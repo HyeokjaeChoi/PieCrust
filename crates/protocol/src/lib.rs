@@ -52,12 +52,19 @@
 pub mod approval;
 mod ask;
 pub mod attach;
+pub mod diff;
+pub mod doctor;
 mod environment;
 pub mod files;
 mod frame;
 pub mod git;
+pub mod instructions;
+pub mod jobs;
 mod kept;
+pub mod mcp;
+pub mod memory;
 mod places;
+pub mod review;
 
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};
@@ -201,13 +208,44 @@ pub struct SessionEntry {
 }
 
 impl SessionEntry {
-    /// The name that the user gave, or the first line of the first prompt. Empty if there is
-    /// neither.
+    /// The name that the user gave, or a title taken from the first prompt without asking a
+    /// model. Empty if there is neither.
     pub fn title(&self) -> &str {
-        let text = self.name.as_ref().unwrap_or(&self.first_prompt);
-        let mut lines = text.as_str().lines();
-        lines.find(|line| !line.trim().is_empty()).unwrap_or("")
+        match &self.name {
+            Some(name) => name.as_str(),
+            None => heading(self.first_prompt.as_str()),
+        }
     }
+}
+
+/// Characters before the end of a sentence may end a title. Without it `1. ` of a list would.
+const SHORTEST_SENTENCE: usize = 10;
+
+/// The first line of a prompt that has words, without the marks of Markdown before them, up to
+/// the end of its first sentence.
+fn heading(prompt: &str) -> &str {
+    let mut lines = prompt.lines().map(|line| {
+        let line = line.trim();
+        // What is behind a fence names a language.
+        if line.starts_with("```") {
+            return "";
+        }
+        line.trim_start_matches(['#', '>', '-', '*', ' '])
+    });
+    let line = lines.find(|line| line.chars().any(char::is_alphanumeric));
+    let line = line.unwrap_or("");
+    let mut ends = line.char_indices().enumerate().filter(|(at, (byte, c))| {
+        let next = line.get(byte + c.len_utf8()..);
+        let ends =
+            matches!(c, '.' | '?' | '!' | '。') && next.is_some_and(|it| it.starts_with(' '));
+        ends && *at >= SHORTEST_SENTENCE
+    });
+    let end = ends.next().map(|(_, (byte, c))| {
+        // A question stays one.
+        byte + if matches!(c, '?' | '!') { 1 } else { 0 }
+    });
+    let title = line.get(..end.unwrap_or(line.len())).unwrap_or(line);
+    title.strip_suffix(['.', '。']).unwrap_or(title)
 }
 
 /// The secret that a UI must show. It lies in a file that no sandbox can read.
@@ -255,4 +293,48 @@ pub fn build(program: &[u8]) -> String {
     let mut hasher = DefaultHasher::new();
     hasher.write(program);
     format!("{:016x}", hasher.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cp12_title_is_not_taken_from_the_words_of_the_first_prompt() {
+        for (prompt, title) in [
+            ("", ""),
+            ("\n\n## 작업\n내용", "작업"),
+            ("> - 목록을 고쳐 줘", "목록을 고쳐 줘"),
+            ("```rust\n---\n이 코드를 봐 줘", "이 코드를 봐 줘"),
+            (
+                "README를 고쳐 주세요. 그리고 시험도",
+                "README를 고쳐 주세요",
+            ),
+            (
+                "이 시험이 왜 실패하지? 어제는 됐어",
+                "이 시험이 왜 실패하지?",
+            ),
+            ("고쳐 주세요.", "고쳐 주세요"),
+            ("1. 시험을 더한다", "1. 시험을 더한다"),
+            ("v1.2로 올려 줘", "v1.2로 올려 줘"),
+            ("abcdefghij. 다음", "abcdefghij"),
+            ("abcdefghi. 다음", "abcdefghi. 다음"),
+            (
+                "이 저장소의 시험을 모두 돌려 줘",
+                "이 저장소의 시험을 모두 돌려 줘",
+            ),
+        ] {
+            assert_eq!(heading(prompt), title, "{prompt:?}");
+        }
+        let entry = SessionEntry {
+            id: SessionId::new(1),
+            workspace: Text::new("/work"),
+            name: Some(Text::new("## 내가 지은 이름. 그대로")),
+            first_prompt: Text::new("다른 말"),
+            last_used: 0,
+            running: false,
+            approvals: 0,
+        };
+        assert_eq!(entry.title(), "## 내가 지은 이름. 그대로");
+    }
 }

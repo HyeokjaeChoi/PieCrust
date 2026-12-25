@@ -10,8 +10,19 @@
 {"Answer":{"id":{"session":"0123456789abcdef","process":18446744073709551615,"number":2},"unknown":0,"answer":"Deny"}}
 "Pong"
 {"Ask":"Git"}
+{"Ask":"Instructions"}
+{"Ask":"Commands"}
+{"Ask":{"Review":"Discarded"}}
+{"Ask":{"Review":{"Discard":{"path":"d/가","blobs":["00","0a"],"mode":33261,"hunk":null}}}}
+{"Ask":{"Review":{"Discard":{"path":"d/가","blobs":["00","0a"],"mode":33261,"hunk":{"old":[1,2],"new":[1,0]}}}}}
+{"Ask":{"Review":{"Undo":3}}}
+{"Ask":{"Memory":"List"}}
+{"Ask":{"Memory":{"Keep":"가\n나"}}}
+{"Ask":{"Memory":{"Forget":"가"}}}
+{"Ask":{"Memory":{"ForgetFrom":"0123456789abcdef"}}}
 {"Steer":"가"}
 "Unqueue"
 {"Attach":{"text":"가","steers":true,"files":[{"name":"그림.png","data":"iVBORw=="}]}}
 {"Reply":{"id":"가","answer":null}}
 {"Shell":"ls 가"}
+{"Ask":"Mcp"}

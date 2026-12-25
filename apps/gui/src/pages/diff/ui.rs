@@ -5,11 +5,14 @@ use piecrust_core::Sourced;
 
 use super::model::Diff;
 use crate::shared::Port;
-use crate::shared::kit::theme::{self, S2, S4};
+use crate::shared::kit::glyphs::{CHECK, CLOSE};
+use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    COLUMNS, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus, GrowthSpec, Kit,
-    LineKind, ScrollSpec, Side, Tx, col, el, icon_button, paragraph, path, row, side_row, tag,
+    COLUMNS, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus, GrowthSpec, Key,
+    KeyEvent, Kit, LineKind, ScrollSpec, Side, TextArea, Tx, col, el, icon_button, label,
+    paragraph, path, row, side_row, tag,
 };
+use crate::shared::kit::{TO_INPUT, TRASH, UNDO};
 use crate::shared::panel::{Top, panel};
 
 pub(crate) const NAME: &str = "바뀐 내용";
@@ -50,9 +53,19 @@ pub(crate) fn view<S: 'static>(
             Some(Err(why)) => why.as_str(),
         };
         let note = paragraph(words, theme::UI, k.c.text_muted);
-        return page.child(col().w_full().grow(1.0).center().px(S4).child(note));
+        return page
+            .children(notes(diff, k, port))
+            .child(col().w_full().grow(1.0).center().px(S4).child(note));
     }
+    let (of_head, of_below) = (k.clone(), k.clone());
     let lines = signed(rows(port), k, port, lines_width)
+        .on_comment(move |state: &mut S, lines, tx: &mut Tx| {
+            if (port.get_mut)(state).write(lines) {
+                tx.focus(FIELD, true);
+            }
+        })
+        .header_actions(move |state, file| of_file((port.get)(state), file, &of_head, port))
+        .annotation(move |state, below| annotation((port.get)(state), &below.id, &of_below, port))
         .key("diff")
         .focusable(true)
         .header_height(theme::BAR)
@@ -62,8 +75,9 @@ pub(crate) fn view<S: 'static>(
         .on_visible_file(|_, _| ())
         .build(state, k)
         .label("바뀐 줄");
-    page.child(
+    page.children(notes(diff, k, port)).child(
         row()
+            .key("body")
             .w_full()
             .grow(1.0)
             .min_h(0.0)
@@ -180,13 +194,20 @@ fn head<S: 'static>(
     } else {
         columns
     };
-    let summary = match diff.files {
+    let mut summary = match diff.files {
         0 => String::new(),
         files => format!(
             "파일 {files}개 · 추가 {}줄 · 삭제 {}줄",
             diff.added, diff.removed
         ),
     };
+    let (seen, hunks) = diff.review.seen.count(&diff.review.files);
+    if seen > 0 {
+        summary += &format!(" · 본 묶음 {seen}/{hunks}");
+    }
+    if !diff.review.comments.0.is_empty() {
+        summary += &format!(" · 의견 {}개", diff.review.comments.0.len());
+    }
     // The page says so itself while it has nothing else to say.
     let summary = if diff.reading && diff.found.is_some() {
         format!("{summary} · 다시 읽는 중")
@@ -194,13 +215,182 @@ fn head<S: 'static>(
         summary
     };
     let two = split || width >= theme::SPLIT_DIFF;
+    let undo = diff.review.discarded.first().map(|newest| {
+        let words = format!("버린 내용 되돌리기: {}", newest.path.shown().as_str());
+        icon_button(k, &UNDO, &words)
+            .press_on_return(true)
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                if let Some(request) = (port.get_mut)(state).undo() {
+                    (port.ask)(state, request, tx);
+                }
+            })
+            .build(k)
+            .key("undo")
+    });
+    let comments = diff.review.comments.0.len();
+    let compose = (comments > 0).then(|| {
+        icon_button(k, &TO_INPUT, &format!("의견 {comments}개를 입력란에 넣기"))
+            .press_on_return(true)
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                let request = (port.get_mut)(state).compose();
+                (port.ask)(state, request, tx);
+            })
+            .build(k)
+            .key("compose")
+    });
     let top = Top {
         name: NAME,
         summary,
         source: Some(Changes::SOURCE),
         covers,
     };
-    panel(top, k, port.ask, two.then(|| columns.build(k)))
+    let columns = two.then(|| columns.build(k).key("columns"));
+    let buttons = undo.into_iter().chain(compose).chain(columns);
+    panel(top, k, port.ask, buttons)
+}
+
+/// The key of the field for a comment.
+const FIELD: &str = "comment";
+
+/// Why something was not done, and the comments whose lines are gone.
+fn notes<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>) -> Vec<El> {
+    let problem = diff.review.problem.as_ref().map(|why| {
+        paragraph(why.as_str(), theme::SMALL, k.c.warning.fg)
+            .key("problem")
+            .role("alert")
+            .w_full()
+            .px(S4)
+            .pb(S2)
+    });
+    let gone = diff.review.comments.0.iter().enumerate();
+    let gone = gone.filter(|(_, comment)| comment.gone);
+    let gone = gone.map(|(number, comment)| {
+        let words = format!(
+            "의견의 줄이 이제 없습니다: {} · {}",
+            comment.place(),
+            comment.note
+        );
+        noted(k, port, number, &words)
+    });
+    problem.into_iter().chain(gone).collect()
+}
+
+/// A comment with the way to remove it.
+fn noted<S: 'static>(k: &Kit, port: Port<S, Diff>, number: usize, words: &str) -> El {
+    let remove = icon_button(k, &CLOSE, "의견 지우기")
+        .press_on_return(true)
+        .on_press(move |state: &mut S| (port.get_mut)(state).delete(number));
+    row()
+        .key(format!("comment {number}"))
+        .w_full()
+        .px(S4)
+        .py(S1)
+        .gap(S2)
+        .center_y()
+        .fill(k.alpha(k.c.text_base, theme::OPEN))
+        .child(paragraph(words, theme::UI, k.c.text_base).grow(1.0))
+        .child(remove.build(k))
+}
+
+/// What a file offers at the end of its head.
+fn of_file<S: 'static>(diff: &Diff, file: usize, k: &Kit, port: Port<S, Diff>) -> El {
+    let Some(changed) = diff.review.files.get(file) else {
+        return el();
+    };
+    let words = format!("{}의 바뀐 것 모두 버리기", changed.name);
+    discard_button(k, port, file, None, &words)
+}
+
+fn discard_button<S: 'static>(
+    k: &Kit,
+    port: Port<S, Diff>,
+    file: usize,
+    hunk: Option<usize>,
+    words: &str,
+) -> El {
+    icon_button(k, &TRASH, words)
+        .press_on_return(true)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            if let Some(request) = (port.get_mut)(state).discard(file, hunk) {
+                (port.ask)(state, request, tx);
+            }
+        })
+        .build(k)
+}
+
+/// What is below a line: a comment, the field for one, or what a hunk offers.
+fn annotation<S: 'static>(diff: &Diff, id: &str, k: &Rc<Kit>, port: Port<S, Diff>) -> El {
+    let mut words = id.split(' ');
+    let kind = words.next();
+    let mut number = || words.next().and_then(|word| word.parse::<usize>().ok());
+    match (kind, number(), number()) {
+        (Some("c"), Some(at), _) => {
+            let comment = diff.review.comments.0.get(at);
+            comment.map_or_else(el, |comment| noted(k, port, at, &comment.note))
+        }
+        (Some("w"), ..) => writing(diff, k, port),
+        (Some("h"), Some(file), Some(hunk)) => hunk_bar(diff, k, port, file, hunk),
+        _ => el(),
+    }
+}
+
+fn hunk_bar<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>, file: usize, hunk: usize) -> El {
+    let Some(changed) = diff.review.files.get(file) else {
+        return el();
+    };
+    let seen = diff.review.seen.has(changed, hunk);
+    let name = if seen {
+        "봤음 표시 지우기"
+    } else {
+        "봤음으로 표시"
+    };
+    let mark = icon_button(k, &CHECK, name)
+        .press_on_return(true)
+        .pressed(seen)
+        .on_press(move |state: &mut S| (port.get_mut)(state).toggle_seen(file, hunk));
+    let mark = if seen {
+        let ground = k.alpha(k.c.text_base, theme::OPEN);
+        mark.skin_with(move |skin| skin.fill(ground))
+    } else {
+        mark
+    };
+    let words = format!(
+        "묶음 {}/{}{}",
+        hunk + 1,
+        changed.hunks.len(),
+        if seen { " · 봤음" } else { "" }
+    );
+    row()
+        .key(format!("hunk {file} {hunk}"))
+        .w_full()
+        .px(S4)
+        .gap(S2)
+        .center_y()
+        .child(label(words, theme::SMALL, k.c.text_muted).grow(1.0))
+        .child(mark.build(k))
+        .child(discard_button(k, port, file, Some(hunk), "이 묶음 버리기"))
+}
+
+fn writing<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>) -> El {
+    let get_mut = port.get_mut;
+    let save = move |state: &mut S, _: &mut Tx| get_mut(state).save();
+    let input = TextArea::new(&diff.review.field)
+        .label("의견")
+        .placeholder("의견을 쓰고 Enter. Esc로 그만둡니다")
+        .width(None)
+        .auto_grow(1, theme::INPUT_ROWS.1)
+        .on_edit(move |state: &mut S| &mut get_mut(state).review.field)
+        .on_submit(save)
+        .on_key_preview(move |state: &mut S, key: &KeyEvent, _: &mut Tx| {
+            // While the input method composes, the key is for it.
+            if key.key != Key::Escape || (port.get)(state).review.field.is_composing() {
+                return false;
+            }
+            get_mut(state).cancel();
+            true
+        })
+        .build(k);
+    col().w_full().px(S4).py(S2).child(input.key(FIELD))
 }
 
 fn korean(label: &DiffLabel<'_>) -> Option<String> {

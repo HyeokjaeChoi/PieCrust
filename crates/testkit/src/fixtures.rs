@@ -4,10 +4,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{Directory, Question, RequestId, What};
 use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
-use piecrust_core::status::{Command, Context, Effort, Model, Report, Usage};
+use piecrust_client::jobs::{Commands, Job, NOTE, State};
+use piecrust_core::status::{Command, Context, Effort, Model, Order, Report, Usage};
 use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
+use piecrust_protocol::diff::shown;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
-use piecrust_protocol::{Environment, SessionId};
+use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
+use piecrust_protocol::mcp::{
+    Mcp, Place as ServerPlace, Remote, Server, State as ServerState, Token, Tool,
+};
+use piecrust_protocol::memory::{Memory, Note};
+use piecrust_protocol::{Changes, Environment, SessionId};
 
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
 pub fn questions() -> [(Question, &'static [&'static str]); 3] {
@@ -146,6 +153,122 @@ pub fn short_session() -> Vec<Event> {
     events
 }
 
+/// The session of [`short_session`], then in plan mode with a list of steps and a plan that waits.
+pub fn planning_session() -> Vec<Event> {
+    let note = |key: &str, text: &str| {
+        Event::Reported(Report::Note {
+            key: key.into(),
+            text: Some(text.into()),
+        })
+    };
+    let mut events = short_session();
+    events.push(Event::Ordered(Order::Plan(true)));
+    events.push(note(
+        "todo",
+        "x 실패하는 테스트 확인\n> 줄 나누기 고치기\n- 테스트 다시 돌리기",
+    ));
+    events.push(note(
+        "plan",
+        "1. `src/parser.rs`의 `split('\\n')`을 `lines()`로 바꿉니다.\n\
+         2. CRLF 테스트를 더합니다.\n3. `cargo test -p parser`로 확인합니다.\n\n\
+         확실하지 않은 것: 마지막 줄에 줄바꿈이 없는 파일.",
+    ));
+    events
+}
+
+/// Proposals of a session. The first is kept already, and the second has more lines than one.
+pub const PROPOSALS: [&str; 3] = [
+    "테스트는 `cargo test -p parser`로 돌린다.",
+    "줄 나누기는 `lines()`를 쓴다.\nCRLF 파일도 읽어야 한다. [문서](https://example.com)",
+    "커밋 메시지는 한국어로 쓴다.",
+];
+
+/// The tool `remember` called once for each of [`PROPOSALS`].
+pub fn remembering_session() -> Vec<Event> {
+    remembering(&PROPOSALS)
+}
+
+/// The tool `remember` called once for each text.
+pub fn remembering(texts: &[&str]) -> Vec<Event> {
+    let mut events = prompt("다음에도 알아야 할 것을 기억해 줘");
+    for (at, text) in texts.iter().enumerate() {
+        let (call, name) = (at.to_string(), "remember".to_owned());
+        let input = serde_json::json!({ "text": text }).to_string();
+        events.extend(message(&[Block::Tool {
+            call: call.clone(),
+            name: name.clone(),
+            input: input.clone(),
+        }]));
+        events.push(Event::ToolStarted {
+            call: call.clone(),
+            name,
+            input,
+        });
+        events.push(Event::ToolFinished {
+            call,
+            output: "Proposed.".into(),
+            failed: false,
+        });
+    }
+    events.push(Event::RunSettled);
+    events
+}
+
+/// The notes that the user keeps: one of this session and one of a session that is gone.
+pub fn memory() -> Memory {
+    let note = |text: &str, session, kept| Note {
+        text: Text::new(text),
+        session: SessionId::new(session),
+        kept,
+    };
+    Memory {
+        entries: vec![
+            note(PROPOSALS[0], 1, 1_766_500_000),
+            note(
+                "이 저장소의 main에는 직접 push하지 않는다.",
+                99,
+                1_766_000_000,
+            ),
+        ],
+        room: 15 << 10,
+    }
+}
+
+/// What a model was told: the user's own file, and one of the workspace that changed.
+pub fn instructions() -> Instructions {
+    let file = |origin, name: &str, text: &str, change| Instruction {
+        origin,
+        name: Text::new(name),
+        text: Text::new(text),
+        cut: None,
+        change,
+    };
+    Instructions {
+        own: Text::new(
+            "# Where you work (from PieCrust)\n\nYou run in a sandbox on the user's computer.\n\
+             - Workspace: /Users/me/work/parser.\n- git reaches only these repositories: \
+             github.com/me/parser. A push asks the user and waits.\n",
+        ),
+        files: vec![
+            file(
+                Origin::User,
+                "AGENTS.md",
+                "# 내 규칙\n\n- 답은 한국어로.\n- 커밋 전에 테스트를 돌린다.\n",
+                Since::Same,
+            ),
+            file(
+                Origin::Folder,
+                "CLAUDE.md",
+                "# parser\n\n- `cargo test -p parser`로 확인한다.\n- unwrap을 쓰지 않는다.\n",
+                Since::Changed(Text::new(
+                    "- - 경고는 무시해도 된다.\n+ - unwrap을 쓰지 않는다.\n",
+                )),
+            ),
+        ],
+        left_out: Vec::new(),
+    }
+}
+
 /// `turns` rounds of a prompt, a tool call and an answer. Every line is numbered, so that a test
 /// sees when one is missing.
 pub fn long_session(turns: usize) -> Vec<Event> {
@@ -256,6 +379,17 @@ pub fn large_diff(files: usize, lines: usize) -> String {
     diff
 }
 
+/// What a UI gets when git writes this.
+pub fn changes(diff: &str) -> Changes {
+    let (diff, paths) = shown(diff.as_bytes());
+    Changes {
+        diff,
+        paths,
+        cut: None,
+        hidden: Some(0),
+    }
+}
+
 /// A commit in every place, pushes with every result, and commits that an earlier session kept.
 pub fn git() -> Git {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -364,6 +498,73 @@ pub fn git() -> Git {
     }
 }
 
+/// The jobs inside, as the extension reports them.
+pub fn jobs() -> Event {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let since = |ago: u64| now.saturating_sub(ago);
+    let note = format!(
+        r#"[
+        {{"id":4,"command":"cargo test --workspace --no-fail-fast","state":"Running","since":{},"until":null,
+        "output":["   Compiling parser v0.3.0","    Finished `test` profile in 41.20s","     Running tests/lines.rs"]}},
+        {{"id":3,"command":"npx vite --port 5173","state":{{"Exited":1}},"since":{},"until":{},
+        "output":["error when starting dev server:","Error: listen EPERM: operation not permitted 127.0.0.1:5173"]}},
+        {{"id":2,"command":"npm run watch","state":"Stopped","since":{},"until":{},"output":[]}},
+        {{"id":1,"command":"cargo build --release","state":{{"Exited":0}},"since":{},"until":{},
+        "output":["    Finished `release` profile in 2m 08s"]}}
+        ]"#,
+        since(74),
+        since(300),
+        since(298),
+        since(1500),
+        since(900),
+        since(2000),
+        since(1872),
+    );
+    Event::Reported(Report::Note {
+        key: NOTE.to_owned(),
+        text: Some(note),
+    })
+}
+
+/// The host commands of the same session.
+pub fn commands() -> Commands {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let job = |command: &str, state, times: Option<(u64, u64)>, output: &str| Job {
+        command: Text::new(command),
+        state,
+        since: times.map(|(since, _)| now.saturating_sub(since)),
+        until: times
+            .filter(|_| state != State::Running)
+            .map(|(_, until)| now.saturating_sub(until)),
+        output: Text::new(output),
+    };
+    Commands {
+        commands: vec![
+            job(
+                "/usr/local/bin/docker build -t parser .",
+                State::Running,
+                Some((192, 0)),
+                "",
+            ),
+            job(
+                "/usr/bin/xcrun simctl boot \"iPhone 17\"",
+                State::Exited(149),
+                Some((610, 607)),
+                "Unable to boot device in current state: Booted",
+            ),
+            job(
+                "/opt/homebrew/bin/gh release list --repo owner/parser",
+                State::Failed,
+                None,
+                "",
+            ),
+        ],
+        more: 0,
+    }
+}
+
 /// What the harness says about itself when it has started and a run is over.
 pub fn status() -> Vec<Event> {
     let model = |id: &str, name: &str| Model {
@@ -402,7 +603,15 @@ pub fn status() -> Vec<Event> {
             command("skill:release-notes", "바뀐 점을 릴리스 노트로 정리하기"),
         ]),
     ];
-    reports.map(Event::Reported).to_vec()
+    let notes = mcp_notes().map(|(key, text)| Report::Note {
+        key: key.to_owned(),
+        text: Some(text.to_owned()),
+    });
+    reports
+        .into_iter()
+        .chain(notes)
+        .map(Event::Reported)
+        .collect()
 }
 
 /// What a session may do with a policy that opens something of every kind.
@@ -422,6 +631,61 @@ pub fn environment() -> Environment {
             .to_vec(),
         models: texts(&["claude-sonnet-5-5"]),
     }
+}
+
+/// A local server that runs, one that did not start, and a remote one.
+pub fn mcp() -> Mcp {
+    let server = |name: &str, place| Server {
+        name: Text::new(name),
+        place,
+    };
+    let inside = |command: &[&str]| ServerPlace::Inside {
+        command: command.iter().map(|part| Text::new(part)).collect(),
+    };
+    let tool = |name: &str, about: &str, asks, sent| Tool {
+        name: Text::new(name),
+        about: Text::new(about),
+        asks,
+        sent,
+    };
+    Mcp {
+        file: Text::new("~/Library/Application Support/PieCrust/mcp.toml"),
+        servers: vec![
+            server("docs", inside(&["/opt/homebrew/bin/docs-mcp", "--quiet"])),
+            server(
+                "linear",
+                ServerPlace::Remote(Box::new(Remote {
+                    address: Text::new("https://mcp.example.com/mcp"),
+                    token: Token::Stored,
+                    state: ServerState::Works { at: 1_797_000_000 },
+                    tools: vec![
+                        tool("create_issue", "이슈를 만듭니다.", true, 0),
+                        tool("get_issue", "이슈 하나를 읽습니다.", false, 3),
+                    ],
+                    left_out: 1,
+                })),
+            ),
+            server("search-index", inside(&["/usr/local/bin/search-mcp"])),
+        ],
+        not_read: vec![Text::new(".mcp.json"), Text::new(".cursor/mcp.json")],
+    }
+}
+
+/// What the extension reports of the local servers of [`mcp`].
+fn mcp_notes() -> [(&'static str, &'static str); 2] {
+    [
+        (
+            "piecrust.mcp.docs",
+            r#"{"state":"running","error":"","output":[],"more":0,"tools":[
+                ["search","설치된 문서에서 찾습니다. 낱말을 띄어 적으면 모두 든 곳을 찾습니다."],
+                ["read_page","문서 한 쪽을 글로 읽습니다."]]}"#,
+        ),
+        (
+            "piecrust.mcp.search-index",
+            r#"{"state":"failed","error":"MCP connection closed","tools":[],"more":0,
+                "output":["search-mcp: starting","Error: EPERM: operation not permitted, open '/Users/me/index.db'"]}"#,
+        ),
+    ]
 }
 
 /// A small workspace: every file in it, the ones that git ignores last.

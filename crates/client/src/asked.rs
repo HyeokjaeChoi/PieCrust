@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::Open;
+use crate::{Check, Config, Health, Open};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Asked {
@@ -11,6 +11,8 @@ pub enum Asked {
     Help,
     /// Begin with this session, or with the list.
     Begin(Option<Open>),
+    /// Say what would stop a session here: [`doctor`].
+    Doctor,
 }
 
 /// How a UI of this name is started.
@@ -18,8 +20,10 @@ pub fn usage(name: &str) -> String {
     format!(
         "{name}                 이 폴더에서 새 세션을 시작합니다. 홈 폴더에서는 목록을 엽니다\n\
          {name} <폴더>          그 폴더에서 새 세션을 시작합니다\n\
+         {name} --continue      이 폴더의 마지막 세션을 이어서 합니다\n\
          {name} --resume        세션 목록에서 고릅니다\n\
          {name} --resume <ID>   그 세션을 이어서 합니다\n\
+         {name} doctor          세션이 열리지 않을 까닭을 찾고 고치는 법을 알려 줍니다\n\
          {name} --version       버전을 보여 줍니다"
     )
 }
@@ -38,7 +42,14 @@ fn read(arguments: &[OsString], folder: &Path, home: Option<&Path>) -> Result<As
     match *words {
         [] => begin(is_project(folder, home).then(|| Open::New(folder.to_owned()))),
         [Some("--version")] => Ok(Asked::Version),
+        // A folder of that name is `./doctor`.
+        [Some("doctor")] => Ok(Asked::Doctor),
         [Some("--help" | "-h")] => Ok(Asked::Help),
+        [Some("--continue" | "-c")] => match is_project(folder, home) {
+            true => begin(Some(Open::Last(folder.to_owned()))),
+            // No session belongs here, so the list is all that there is to continue.
+            false => begin(None),
+        },
         [Some("--resume")] => begin(None),
         [Some("--resume"), Some(id)] => begin(Some(Open::Existing(id.to_owned()))),
         [Some(option)] if option.starts_with('-') => Err(format!("{option}: 모르는 옵션입니다")),
@@ -55,8 +66,34 @@ fn read(arguments: &[OsString], folder: &Path, home: Option<&Path>) -> Result<As
     }
 }
 
+/// `doctor` for this folder, as the lines for a terminal, and whether nothing fails.
+pub fn doctor() -> (String, bool) {
+    let looked = Config::beside_this_program().and_then(|config| {
+        let folder = std::env::current_dir().map_err(|error| error.to_string())?;
+        Ok(crate::diagnose(&config, &folder))
+    });
+    match looked {
+        Ok(checks) => (
+            report(&checks),
+            checks.iter().all(|check| check.health != Health::Fail),
+        ),
+        Err(problem) => (problem, false),
+    }
+}
+
+fn report(checks: &[Check]) -> String {
+    let mut lines = Vec::new();
+    for check in checks {
+        let (name, said) = (check.name.as_str(), check.said.as_str());
+        lines.push(format!("[{}] {name}: {said}", check.health.words()));
+        let fix = check.fix.iter().flat_map(|fix| fix.as_str().lines());
+        lines.extend(fix.map(|line| format!("    {line}")));
+    }
+    lines.join("\n")
+}
+
 /// The folder in which this process was started, if a session belongs there.
-pub(crate) fn here() -> Option<PathBuf> {
+pub fn here() -> Option<PathBuf> {
     let folder = std::env::current_dir().ok()?;
     is_project(&folder, std::env::home_dir().as_deref()).then_some(folder)
 }
@@ -92,6 +129,12 @@ mod tests {
         let root = here.ancestors().last().unwrap();
         assert_eq!(read(&[], root), Ok(Asked::Begin(None)));
         assert_eq!(read(&["--resume"], &here), Ok(Asked::Begin(None)));
+        assert_eq!(read(&["doctor"], &here), Ok(Asked::Doctor));
+        for flag in ["--continue", "-c"] {
+            let last = Open::Last(here.clone());
+            assert_eq!(read(&[flag], &here), Ok(Asked::Begin(Some(last))));
+            assert_eq!(read(&[flag], &home), Ok(Asked::Begin(None)));
+        }
         let existing = Open::Existing("7f3a".into());
         assert_eq!(
             read(&["--resume", "7f3a"], &here),

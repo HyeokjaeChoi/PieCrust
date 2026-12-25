@@ -9,6 +9,8 @@ use piecrust_policy::Policy;
 use piecrust_protocol::Environment;
 use piecrust_proxy::Models;
 
+use crate::mcp::Mcp;
+
 #[derive(Debug, Clone)]
 pub struct Surroundings {
     pub(crate) sandbox: &'static str,
@@ -17,6 +19,7 @@ pub struct Surroundings {
     pub(crate) policy: Arc<Mutex<Policy>>,
     pub(crate) programs: Vec<(Text, Text)>,
     pub(crate) models: Models,
+    pub(crate) mcp: Mcp,
 }
 
 impl Surroundings {
@@ -42,6 +45,13 @@ impl Surroundings {
             programs: self.programs.clone(),
             models: shown(self.models.seen()),
         })
+    }
+}
+
+impl Surroundings {
+    /// The MCP servers. Call it off the runtime: it looks into the workspace.
+    pub fn mcp(&self) -> piecrust_protocol::mcp::Mcp {
+        self.mcp.shown(&self.workspace)
     }
 }
 

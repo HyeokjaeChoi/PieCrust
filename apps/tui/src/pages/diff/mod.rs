@@ -2,6 +2,7 @@
 //! read and never the ground for an approval.
 
 mod model;
+mod review;
 mod ui;
 
 use crate::shared::keys;

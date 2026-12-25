@@ -49,7 +49,7 @@ Parameters: `WS` workspace, `GIT` its common git directory, `SES` session direct
 | `syscall*`, `system-mac-syscall`, `mach-bootstrap`, `dynamic-code-generation` and similar | Under version 3 no process starts without them; node's JIT needs code generation |
 | Read `/System /usr /bin /sbin`, Homebrew `bin lib opt Cellar share`, `NODE`, `PI`, `DEV` | Tools. Not `/opt/homebrew/etc` or `var`, which hold service configuration and data |
 | A few `/private/etc` files, timezone, TLS roots (under `/etc/ssl` **and** `/private/etc/ssl`: Seatbelt also checks the unresolved spelling), the Xcode licence plist | Needed by shells, `getpwuid`, TLS; without the plist `cc` and Apple's `git` refuse to start |
-| Existence only of `pnpm-workspace.yaml` and `node_modules/.bin/*` in any folder | **Without it `npm run` and `pnpm` fail everywhere.** They look in every parent folder and stop at "not permitted" where they expect "not found". Reading or running a file found there still fails |
+| Existence only of `pnpm-workspace.yaml` and `node_modules/.bin/*` in any folder | **Without it `npm run` and `pnpm` fail everywhere.** They look in every parent folder and stop at "not permitted" where they expect "not found". Reading or running a file found there still fails. **Replaced in M7:** see [below](#folders-above-the-workspace-m7) |
 | Metadata only on the parents of allowed paths | `realpath()` works, listing does not |
 | Read and write `WS` and `SES`; deny setuid bits | The working area. `TMPDIR` and `HOME` point into `SES` |
 | Deny writes to `SES/ro` and `SES/agent`, except `auth.json`, `models-store.json`, their locks and `settings.json.lock` | Injected settings stay as injected. With a fully read-only agent directory pi does not start: it creates those lock names even when it changes nothing |
@@ -160,6 +160,34 @@ What each gap would cost to close (`s3_optional.py`; none is in the profile):
 `rg` is not installed on this Mac as a binary, so pi's `grep` tool needs one supplied.
 
 **TLS roots from the keychain are missing inside.** Apple's `curl` asks a Mach service for roots that are not in `/etc/ssl/cert.pem`. That is denied, so `https://example.com` fails with error 60 inside and works outside, while GitHub, npm and PyPI work. Company certificates will fail the same way. Export the keychain roots to a file outside and inject it with `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`; I did not try that.
+
+## Folders above the workspace (M7)
+
+`file-test-existence` for the names of pnpm and npm was not enough: other tools look upwards for other names. Tried on macOS 27.2 with the profile of a session, once below `/private/tmp` and once below a home folder, with nothing and with real files above the workspace.
+
+| Tool | Before | With `(deny file-read* file-test-existence (with errno ENOENT))` first |
+|---|---|---|
+| node 24: CommonJS, `.ts`, `.js` with `import`, `require` of a missing package | stops: `Cannot read package config <parent>/package.json: operation not permitted` | works |
+| node: `.mjs`, `--test` | works | works |
+| pnpm and yarn through corepack | stops at `<parent>/.corepack.env` | gets as far as the download, which the proxy decides |
+| `next dev` 16.5 in a folder with a lockfile and no `.git` | stops at the first request: `EPERM: stat '<parent>/.git'` | works (tried with loopback `bind` open, which a session does not have) |
+| `git` outside a repository | stops at `/etc/gitconfig`, unless told not to read it, as a session does | says that there is no repository |
+| python and ruby of Homebrew | do not start: `realpath` of `/opt/homebrew/bin` | works, with metadata on that path's parents |
+| `deno task` | stops | works |
+| npm, npx, tsc, cargo, rustc, prettier, Apple's python, deno, Apple's make | works | works |
+
+eslint, ruff and go were not on that Mac.
+
+What each way tells code inside, measured on files and folders that are there and that are not:
+
+| Rule for a name above the workspace | It is missing | It is there |
+|---|---|---|
+| plain deny | `EPERM` | `EPERM` |
+| `file-test-existence` allowed | `ENOENT` | `access` succeeds, `stat` and `open` say `EPERM`: its existence shows, and the tool still stops |
+| `file-read-metadata` allowed as well | `ENOENT` | kind, size and times show |
+| deny `(with errno ENOENT)` | `ENOENT` | `ENOENT` |
+
+With the last one, 28 calls that take a path (reading, making, renaming, linking, `getattrlist`, `clonefile`, `connect` and others) gave the same answer for a file, a folder and nothing. Seatbelt also takes the number (`(with errno 2)`). It refuses the whole profile for a modifier that it does not know. The sandbox of the git that only reads does not get this rule: with it, a planted `[include]` of a closed file was skipped, and commits came out that have to stay kept (`cp04_bringing_commits_out_runs_code_on_the_host` found it).
 
 ## What this means for the design
 

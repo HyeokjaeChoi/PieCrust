@@ -14,6 +14,11 @@ use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, Req
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
+use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
+use piecrust_protocol::jobs::{Commands, Job, State};
+use piecrust_protocol::mcp::{self, Mcp};
+use piecrust_protocol::memory::{Memory, Note, Remember};
+use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
     MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
@@ -73,7 +78,9 @@ fn events() -> Vec<Event> {
             Event::QueueHeld { .. } => Event::Ordered(Order::Model("m".into())),
             Event::Ordered(Order::Model(_)) => Event::Ordered(Order::Effort(Effort::XHigh)),
             Event::Ordered(Order::Effort(_)) => Event::Ordered(Order::Compact),
-            Event::Ordered(Order::Compact) => Event::PromptAnswered(PromptAnswer::Started),
+            Event::Ordered(Order::Compact) => Event::Ordered(Order::Plan(true)),
+            Event::Ordered(Order::Plan(_)) => Event::Ordered(Order::RefusePlan),
+            Event::Ordered(Order::RefusePlan) => Event::PromptAnswered(PromptAnswer::Started),
             Event::PromptAnswered(PromptAnswer::Started) => {
                 Event::PromptAnswered(PromptAnswer::Queued)
             }
@@ -334,6 +341,55 @@ fn session() -> Session {
     after(&events)
 }
 
+/// Every place of a server, and every state of a remote one and of its token.
+fn servers() -> Mcp {
+    let server = |name, place| mcp::Server {
+        name: Text::new(name),
+        place,
+    };
+    let remote = |token, state| {
+        let tool = mcp::Tool {
+            name: Text::new("get"),
+            about: Text::new("읽는다"),
+            asks: false,
+            sent: 2,
+        };
+        mcp::Place::Remote(Box::new(mcp::Remote {
+            address: Text::new("https://a.example/mcp"),
+            token,
+            state,
+            tools: vec![tool],
+            left_out: 1,
+        }))
+    };
+    let account = Text::new("mcp https://a.example/mcp");
+    let why = Text::new("503");
+    let command = vec![Text::new("/bin/docs")];
+    Mcp {
+        file: Text::new("~/mcp.toml"),
+        servers: vec![
+            server("docs", mcp::Place::Inside { command }),
+            server("a", remote(mcp::Token::NotUsed, mcp::State::NotCalled)),
+            server(
+                "b",
+                remote(mcp::Token::NotRead, mcp::State::Works { at: 1 }),
+            ),
+            server(
+                "c",
+                remote(
+                    mcp::Token::Missing { account },
+                    mcp::State::TokenRefused { at: 2 },
+                ),
+            ),
+            server(
+                "d",
+                remote(mcp::Token::Stored, mcp::State::Failed { why, at: 3 }),
+            ),
+        ],
+        not_read: vec![Text::new(".mcp.json")],
+    }
+}
+
 fn environment() -> Environment {
     let one = |text| vec![Text::new(text)];
     Environment {
@@ -385,8 +441,14 @@ fn cp15_ui_hides_something_that_is_open() {
     assert_ne!(note(Some("n")), note(None));
     // New files that the session has hidden are said, and also that nobody could count them.
     let hiding = |hidden| {
-        let (diff, cut) = (Text::new(""), None);
-        Changes { diff, cut, hidden }.hiding()
+        let (diff, paths, cut) = (Text::new(""), Vec::new(), None);
+        let changes = Changes {
+            diff,
+            paths,
+            cut,
+            hidden,
+        };
+        changes.hiding()
     };
     assert_eq!(hiding(Some(0)), None);
     assert!(hiding(Some(2)).unwrap().contains("2개"));
@@ -528,6 +590,46 @@ fn git() -> Git {
     }
 }
 
+/// Every state of a command. The match has no wildcard, as above.
+fn commands() -> Commands {
+    let (mut commands, mut state) = (Vec::new(), Some(State::Running));
+    while let Some(now) = state {
+        state = match now {
+            State::Running => Some(State::Exited(3)),
+            State::Exited(_) => Some(State::Killed(9)),
+            State::Killed(_) => Some(State::Stopped),
+            State::Stopped => Some(State::NotStarted),
+            State::NotStarted => Some(State::Failed),
+            State::Failed => Some(State::Unknown),
+            State::Unknown => None,
+        };
+        commands.push(Job {
+            command: Text::new("/bin/docker ps"),
+            state: now,
+            since: Some(1_766_500_000),
+            until: (now != State::Running).then_some(1_766_500_007),
+            output: Text::new("가\n"),
+        });
+    }
+    Commands { commands, more: 1 }
+}
+
+fn hunk() -> Hunk {
+    Hunk {
+        old: (1, 2),
+        new: (1, 0),
+    }
+}
+
+fn discard(hunk: Option<Hunk>) -> Discard {
+    Discard {
+        path: path("d/가"),
+        blobs: Some(("00".into(), "0a".into())),
+        mode: Some(0o100_755),
+        hunk,
+    }
+}
+
 fn hello() -> Hello {
     Hello {
         protocol: 7,
@@ -546,6 +648,37 @@ fn lines<T: Serialize>(messages: &[T]) -> serde_json::Result<String> {
 
 fn read<T: DeserializeOwned>(lines: &str) -> serde_json::Result<Vec<T>> {
     lines.lines().map(serde_json::from_str).collect()
+}
+
+fn instructions() -> Instructions {
+    let file = |origin, change| Instruction {
+        origin,
+        name: Text::new("AGENTS.md"),
+        text: Text::new("가\n"),
+        cut: Some(Text::new("c")),
+        change,
+    };
+    Instructions {
+        own: Text::new("o"),
+        files: vec![
+            file(Origin::User, Since::Same),
+            file(Origin::User, Since::New),
+            file(Origin::Folder, Since::Changed(Text::new("+ 가\n"))),
+            file(Origin::Folder, Since::Gone),
+        ],
+        left_out: vec![Text::new("l")],
+    }
+}
+
+fn memory() -> Memory {
+    Memory {
+        entries: vec![Note {
+            text: Text::new("가\n나"),
+            session: id(),
+            kept: 2,
+        }],
+        room: 3,
+    }
 }
 
 /// What this version said when it was new. Another build may speak it, so nobody may change it.
@@ -573,6 +706,18 @@ fn cp11_message_changes_without_a_new_version() {
         answer(0, Answer::Deny),
         ToSession::Pong,
         ToSession::Ask(Ask::Git),
+        ToSession::Ask(Ask::Instructions),
+        ToSession::Ask(Ask::Commands),
+        ToSession::Ask(Ask::Review(Review::Discarded)),
+        ToSession::Ask(Ask::Review(Review::Discard(Box::new(discard(None))))),
+        ToSession::Ask(Ask::Review(Review::Discard(Box::new(discard(
+            Some(hunk()),
+        ))))),
+        ToSession::Ask(Ask::Review(Review::Undo(3))),
+        ToSession::Ask(Ask::Memory(Remember::List)),
+        ToSession::Ask(Ask::Memory(Remember::Keep("가\n나".into()))),
+        ToSession::Ask(Ask::Memory(Remember::Forget("가".into()))),
+        ToSession::Ask(Ask::Memory(Remember::ForgetFrom(id()))),
         ToSession::Steer("가".into()),
         ToSession::Unqueue,
         ToSession::Attach {
@@ -585,10 +730,15 @@ fn cp11_message_changes_without_a_new_version() {
             answer: None,
         },
         ToSession::Shell("ls 가".into()),
+        ToSession::Ask(Ask::Mcp),
     ];
     let changes = |cut, hidden| {
-        let diff = Text::new("+가\n");
-        let changes = Changes { diff, cut, hidden };
+        let changes = Changes {
+            diff: Text::new("+가\n"),
+            paths: vec![Some(path("d/가")), None],
+            cut,
+            hidden,
+        };
         found(Ask::Changes, Found::Changes(Ok(changes)))
     };
     let mut to_ui = vec![
@@ -624,6 +774,26 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(found(Ask::Git, Found::Git(Ok(Box::new(git())))));
     to_ui.push(found(Ask::Git, Found::Git(Ok(Box::default()))));
     to_ui.push(failed(Ask::Git));
+    to_ui.push(found(
+        Ask::Instructions,
+        Found::Instructions(Ok(Box::new(instructions()))),
+    ));
+    to_ui.push(failed(Ask::Instructions));
+    to_ui.push(found(Ask::Commands, Found::Commands(Ok(commands()))));
+    to_ui.push(failed(Ask::Commands));
+    let discarded = Discarded {
+        id: 3,
+        path: path("d/가"),
+        hunk: Some(hunk()),
+    };
+    let asked = Ask::Review(Review::Discarded);
+    to_ui.push(found(asked.clone(), Found::Review(Ok(vec![discarded]))));
+    to_ui.push(failed(asked));
+    let asked = Ask::Memory(Remember::List);
+    to_ui.push(found(asked.clone(), Found::Memory(Ok(memory()))));
+    to_ui.push(failed(asked));
+    to_ui.push(found(Ask::Mcp, Found::Mcp(Ok(Box::new(servers())))));
+    to_ui.push(failed(Ask::Mcp));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -632,7 +802,9 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Steer(_) | ToSession::Unqueue | ToSession::Attach { .. } => {}
             ToSession::Reply { .. } | ToSession::Shell(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
-            ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
+            ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
+            ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
+            ToSession::Ask(Ask::Review(_) | Ask::Memory(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -643,7 +815,9 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Approval(_) | ToUi::Ping => {}
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
-                Found::Changes(_) | Found::Environment(_) | Found::Git(_) => {}
+                Found::Changes(_) | Found::Environment(_) | Found::Git(_) | Found::Mcp(_) => {}
+                Found::Instructions(_) | Found::Commands(_) => {}
+                Found::Review(_) | Found::Memory(_) => {}
             },
         }
     }
@@ -882,6 +1056,7 @@ fn any_event() -> impl Strategy<Value = Event> {
         Just(Event::PromptAnswered(PromptAnswer::Queued)),
         hostile_text().prop_map(Event::Notice),
         Just(Event::Ordered(Order::Compact)),
+        any::<bool>().prop_map(|plans| Event::Ordered(Order::Plan(plans))),
         any_report().prop_map(Event::Reported),
         (block.clone(), any_block())
             .prop_map(|(block, content)| Event::BlockStarted { block, content }),

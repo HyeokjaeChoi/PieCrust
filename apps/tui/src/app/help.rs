@@ -72,11 +72,12 @@ const LABELS: u16 = 24;
 /// in number, and everything else is known from other terminals.
 fn rows() -> Vec<(Vec<&'static str>, String)> {
     let command = |entry: &Entry| {
-        let labels = entry.key.iter().map(|key| key.label).collect();
+        let key = keys::of(entry.names[1], entry.key);
+        let labels = key.iter().map(|key| key.label).collect();
         (labels, format!("/{}  {}", entry.names[0], entry.about))
     };
     let key = |(bound, words): &Line| {
-        let labels = bound.iter().map(|key| key.label).collect();
+        let labels = bound.iter().map(|key| key.now().label).collect();
         (labels, (*words).to_owned())
     };
     let blank = || std::iter::once((Vec::new(), String::new()));

@@ -16,6 +16,7 @@ type Execute = (
 test("the question goes to the UI, and its answer back to the model", async () => {
   let execute: Execute | undefined;
   piecrust({
+    on: () => {},
     registerTool: (definition: { name: string; execute: Execute }) => {
       if (definition.name === "ask_user") execute = definition.execute;
     },

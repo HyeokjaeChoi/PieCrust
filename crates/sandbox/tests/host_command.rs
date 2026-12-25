@@ -272,6 +272,18 @@ fn all_there(alive: &Path, count: usize) -> Tried<(BufReader<File>, String)> {
     Ok((alive, String::from_utf8(lines)?))
 }
 
+/// macOS wakes who waits for the death of a child also when it is only stopped.
+#[test]
+fn cp14_command_that_is_only_stopped_counts_as_ended() -> Tried {
+    let place = Place::new()?;
+    // The time after it is stopped is for the watcher, to take that for something it is not.
+    let script = "(until /bin/ps -o state= -p $$ | grep -q T; do sleep 0.1; done; \
+                  sleep 1; kill -CONT $$) & kill -STOP $$; wait; exit 7";
+    let done = finished(&place.0, BASH, &["-c", script])?;
+    assert_eq!(done.end, End::Exited(7), "{}", text(&done));
+    Ok(())
+}
+
 #[test]
 fn cp08_stopped_command_leaves_a_process_behind() -> Tried {
     let place = Place::new()?;

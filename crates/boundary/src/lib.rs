@@ -22,7 +22,8 @@
 //!
 //! 1. [`harden`], by the caller, first in `main`.
 //! 2. The policy file `policy.toml` in [`Start::state_dir`] is read once and compared with the
-//!    disk. No file is the empty policy of ADR 0006. A file that is not understood refuses.
+//!    disk. No file is the empty policy of ADR 0006. A file that is not understood refuses. So is
+//!    `mcp.toml`, the servers of ADR 0011: no file is no server.
 //! 3. The git directory of the workspace is found and resolved, once. A linked worktree counts
 //!    only if the repository it names lists this very worktree. A workspace that is not the root
 //!    of its repository gets a session without git: [`Started::without_git`].
@@ -77,15 +78,22 @@ mod author;
 #[cfg(unix)]
 pub mod bring_out;
 mod commits;
+#[cfg(unix)]
+pub mod doctor;
 mod environment;
 #[cfg(unix)]
 mod files;
 pub mod host_command;
 #[cfg(unix)]
 pub mod index;
+#[cfg(unix)]
+mod instructions;
 pub mod journal;
 #[cfg(unix)]
 pub mod kept;
+mod mcp;
+#[cfg(unix)]
+mod memory;
 #[cfg(unix)]
 pub mod repositories;
 #[cfg(unix)]
@@ -118,6 +126,9 @@ pub use environment::Surroundings;
 #[cfg(unix)]
 pub use files::Files;
 pub use host_command::UserEnvironment;
+pub use mcp::MCP_FILE;
+#[cfg(unix)]
+pub use memory::Notes;
 use piecrust_core::status::Effort;
 use piecrust_policy::PolicyError;
 pub use piecrust_protocol::SessionId;
@@ -129,9 +140,11 @@ use serde::{Deserialize, Serialize};
 pub use versions::node_version;
 
 #[cfg(unix)]
-pub use start::{Started, git_token, harden, llm_key, start};
+pub use start::{Started, git_token, harden, has_llm_key, llm_key, start};
 #[cfg(not(unix))]
-pub use unsupported::{Attachments, Commits, Files, Started, git_token, harden, llm_key, start};
+pub use unsupported::{
+    Attachments, Commits, Files, Notes, Started, git_token, harden, llm_key, start,
+};
 
 /// The name of the policy file in [`Start::state_dir`].
 pub const POLICY_FILE: &str = "policy.toml";
@@ -148,6 +161,9 @@ pub struct Start {
     /// PieCrust's own files, where nothing inside a sandbox may reach: the policy file. A push that waits lies here too, in a file without a name.
     /// Made if it is not there.
     pub state_dir: PathBuf,
+    /// The instructions of the user for every session, a file outside every workspace. No file is
+    /// none.
+    pub instructions: PathBuf,
     /// The [`journal`] of this session's approvals, one file for each session. Made if it is not
     /// there. The session does not start if something inside could reach its directory.
     pub journal: PathBuf,
@@ -212,6 +228,11 @@ pub enum Refusal {
     Policy {
         file: PathBuf,
         error: PolicyError,
+    },
+    /// `mcp.toml` is there and was not accepted.
+    Mcp {
+        file: PathBuf,
+        problem: String,
     },
     /// The policy file is there and cannot be read as text of a sensible size.
     PolicyFile {
@@ -295,6 +316,12 @@ impl fmt::Display for Refusal {
                     file.display()
                 )
             }
+            Self::Mcp { file, problem } => write!(
+                f,
+                "MCP 설정 {}에 고칠 곳이 있습니다. {problem}. 고치거나, 파일을 옮기면 MCP 서버 없이 \
+                 시작합니다",
+                file.display()
+            ),
             Self::Directory { path, problem } => write!(f, "{}: {problem}", path.display()),
             Self::Private { own, reached } => write!(
                 f,

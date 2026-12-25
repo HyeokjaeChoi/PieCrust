@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
-use crate::session::Event;
+use crate::session::{Event, STOP_JOB};
 
 /// Messages that can wait at once. Each of them is kept and sent to every UI.
 const MOST: usize = 16;
@@ -64,7 +64,10 @@ impl Queue {
     /// What the harness has not taken up yet, as far as is known, oldest first. This is what goes
     /// back to the user when it is taken out of the queue.
     pub fn waiting(&self) -> impl Iterator<Item = &Waiting> {
-        let unanswered = self.sent.iter().filter(|(_, during_run)| *during_run);
+        let unanswered = self.sent.iter().filter(|(message, during_run)| {
+            // The stop of a job is no word of the user: the extension takes it.
+            *during_run && !message.text.starts_with(STOP_JOB)
+        });
         self.waiting
             .iter()
             .chain(unanswered.map(|(message, _)| message))
@@ -139,6 +142,9 @@ mod tests {
         }
         let settled = Event::RunSettled;
         assert_eq!(session.queue().returned_by(&settled), [""; 0]);
+
+        let session = run([Event::Submit(format!("{STOP_JOB}1"))]);
+        assert_eq!(waiting(&session), []);
 
         // An answer that says started or refused is for nothing that waits.
         for answer in [PromptAnswer::Started, PromptAnswer::Handled] {

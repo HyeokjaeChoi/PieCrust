@@ -27,6 +27,12 @@ pub enum Kept {
     Delete { id: SessionId, told: Option<u32> },
     /// Looks for these words in the names of all sessions and in what was said and done in them.
     Search(String),
+    /// Writes the conversation as Markdown into a new file at this absolute path, which the user
+    /// chose. It never writes over anything.
+    Export { id: SessionId, file: String },
+    /// Makes a session of this workspace from the conversation of another tool in this file, which
+    /// the user picked. The file is only read.
+    Import { workspace: String, file: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +51,10 @@ pub enum KeptAnswer {
         /// Sessions that were not looked through to the end. There may be words in them.
         unread: u32,
     },
+    /// The path of the file that was written.
+    Exported(Text),
+    /// The new session, which opening continues.
+    Imported(SessionId),
     /// Nothing was done. A sentence for the user.
     Refused(Text),
 }

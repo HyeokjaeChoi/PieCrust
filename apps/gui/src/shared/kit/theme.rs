@@ -91,6 +91,8 @@ pub(crate) const MARGIN_SIGN: f32 = ICON + S1;
 pub(crate) const OUTPUT: f32 = 324.0;
 /// As many lines of code as fit in it.
 pub(crate) const OUTPUT_LINES: usize = 17;
+/// The lines at the end of an output that a job shows.
+pub(crate) const JOB_LINES: usize = 8;
 /// How soft the edge is under which a list goes on.
 pub(crate) const FADE: f32 = 16.0;
 /// The least and the most of a line that the name of a tool takes. The short names are the common
@@ -169,12 +171,15 @@ pub(crate) const DOT: f32 = 6.0;
 pub(crate) const SMALL_STRONG: TextStyle = TextStyle::new(12.0, STRONG).lh(18.0);
 pub(crate) const CODE: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0).mono();
 
-/// The tokens for the appearance that the system asks for.
-pub(crate) fn kit<S>(cx: &Cx<S>) -> Rc<Kit> {
+/// The tokens for the appearance that the user chose, or else the one that the system asks for.
+pub(crate) fn kit<S>(cx: &Cx<S>, dark: Option<bool>) -> Rc<Kit> {
     thread_local! {
         static THEME: KitTheme = KitTheme::new(build);
     }
-    THEME.with(|theme| theme.kit(&KitEnv::of(cx)))
+    let mut env = KitEnv::of(cx);
+    // Not every system repaints a window in the scheme that it was told to have.
+    env.dark = dark.unwrap_or(env.dark);
+    THEME.with(|theme| theme.kit(&env))
 }
 
 pub(crate) fn build(env: &KitEnv) -> Kit {
@@ -207,6 +212,8 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
         k.c.text_accent = Color::srgb(link);
         k.roles.link = Some(Color::srgb(link));
     }
+    // The track of a switch that is off. rune's is white, which cannot be seen on a white card.
+    k.c.layer_04 = Color::srgb(if env.dark { 0x0073_7473 } else { 0x008E_8F8E });
     k.ty.ui = UI;
     // The label of a button. Its ground says what it is, not its weight.
     k.ty.ui_medium = UI;

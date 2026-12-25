@@ -127,6 +127,12 @@ impl Places {
         self.kept.join("sessions")
     }
 
+    /// What the list shows of a session, the path of its workspace among it. The session process
+    /// writes it, and a UI reads that one path.
+    pub fn about(&self, id: &SessionId) -> PathBuf {
+        self.sessions().join(id.as_str()).join("about.json")
+    }
+
     /// Locked by the session process for as long as it lives. The socket and the token mean
     /// nothing without that: a process that was killed leaves them behind.
     pub fn lock(&self, id: &SessionId) -> PathBuf {

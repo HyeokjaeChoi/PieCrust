@@ -1,7 +1,9 @@
 //! The start and the end of a session.
 
 use std::fs::{self, DirBuilder, OpenOptions};
+use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, TcpListener};
 use std::num::NonZeroU16;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -12,7 +14,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
+use piecrust_policy::mcp::{self, Servers};
 use piecrust_policy::path::PathFlavor;
+use piecrust_protocol::instructions::Instructions;
 use piecrust_proxy::{Config, Proxy};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
@@ -27,13 +31,16 @@ use crate::approvals::{self, Approvals, BringOut, Driver};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::host_command::Commands;
+use crate::instructions;
+use crate::mcp::{MCP_FILE, Mcp};
+use crate::memory::{self, Notes};
 use crate::repositories::{DotGit, remember};
 #[cfg(target_os = "linux")]
 use crate::repository::make as make_directory;
 use crate::repository::{Host, Unusable, git_of};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
 #[cfg(target_os = "linux")]
-use crate::secret::{NoSecret, secret};
+use crate::secret::{NoSecret, secret, there};
 use crate::versions::versions;
 use crate::{
     Attachments, Files, GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal,
@@ -81,8 +88,35 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         "features/host-command/index.ts",
         include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
     ),
+    (
+        "features/plan/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/plan/index.ts"),
+    ),
+    (
+        "features/todo/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/todo/index.ts"),
+    ),
+    (
+        "features/remember/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/remember/index.ts"),
+    ),
+    (
+        "features/jobs/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/jobs/index.ts"),
+    ),
+    (
+        "features/mcp-tools/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/mcp-tools/index.ts"),
+    ),
 ];
 const EXTENSION: &str = "ro/extension";
+/// There while the session only plans. The extension looks for it, and nothing inside can make or
+/// remove it.
+const PLANS: &str = "ro/plan";
+/// What the model is told beside the conversation, and where the note of it lies that the next
+/// session of the workspace compares with.
+const PROMPT: &str = "ro/instructions.md";
+const INSTRUCTIONS_GIVEN: &str = "instructions.json";
 /// What came of bringing commits out before a push, until somebody reads it. Pushes come one after
 /// the other, and seldom.
 const WAITING_NEWS: usize = 16;
@@ -105,10 +139,14 @@ pub struct Started {
     pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
     /// The repository uses git LFS, and git inside does not. Tell the user when it starts.
     pub uses_lfs: bool,
+    /// Why the model was not given the notes that the user keeps. Tell the user when it starts.
+    pub no_memory: Option<String>,
     /// What became of sessions whose processes were killed. Tell the user.
     pub earlier: Vec<Left>,
     surroundings: Surroundings,
     files: Files,
+    instructions: Instructions,
+    notes: Notes,
     attachments: Attachments,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
@@ -161,6 +199,32 @@ impl Drop for Ending {
 /// before the runtime and any other thread.
 pub fn harden() -> Result<(), Refusal> {
     piecrust_sandbox::harden_process().map_err(|error| Refusal::Process(error.to_string()))
+}
+
+/// Whether the user has put the LLM key into the Keychain, `None` if nobody can say. Only the
+/// attributes of the item are asked for: the key is not read, and nothing is asked of the user.
+#[cfg(target_os = "macos")]
+pub fn has_llm_key(_kept: &Path) -> Option<bool> {
+    use security_framework::item::{ItemClass, ItemSearchOptions};
+    /// `errSecItemNotFound`.
+    const NOT_FOUND: i32 = -25_300;
+    let found = ItemSearchOptions::new()
+        .class(ItemClass::generic_password())
+        .service(KEY_SERVICE)
+        .account(KEY_ACCOUNT)
+        .load_attributes(true)
+        .search();
+    match found {
+        Ok(found) => Some(!found.is_empty()),
+        Err(error) => (error.code() == NOT_FOUND).then_some(false),
+    }
+}
+
+/// Whether the user has put the LLM key where [`llm_key`] looks for it, `None` if nobody can say.
+/// The key is not read.
+#[cfg(target_os = "linux")]
+pub fn has_llm_key(kept: &Path) -> Option<bool> {
+    there(kept, KEY_ACCOUNT)
 }
 
 /// The user's key for the LLM API, from the Keychain (ADR 0007). The system may ask the user
@@ -250,6 +314,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         session,
         workspace,
         state_dir,
+        instructions: own_instructions,
         journal,
         run_dir,
         private,
@@ -261,6 +326,10 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         git_token,
         outside,
     } = start;
+    // Beside what is kept of the session, so it goes with it.
+    let copies = record.as_deref().and_then(Path::parent);
+    let copies = copies.map(|session| session.join("discarded"));
+    let own_id = session.clone();
 
     let own = Own {
         private,
@@ -269,6 +338,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let pi_cli = programs.pi_cli.clone();
     let node_dir = programs.node.clone();
     let node = node_dir.join("bin/node");
+    let home = environment.home.clone();
     let (prepared, left) =
         part(move || prepare(&workspace, &state_dir, &run_dir, &own, programs)).await?;
     let Prepared {
@@ -276,7 +346,13 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         mut inputs,
         own,
         mut directory,
+        servers,
     } = prepared;
+    let mcp = Mcp {
+        file: inputs.state_dir.join(MCP_FILE),
+        servers: Arc::new(servers),
+        home,
+    };
     // A command whose session process and watcher were killed may still work in the workspace.
     #[cfg(target_os = "linux")]
     part(|| {
@@ -324,6 +400,10 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         ))
     })
     .await?;
+    let notes = Notes {
+        state_dir: inputs.state_dir.clone(),
+        session: own_id,
+    };
     let attachments = Attachments::new(inputs.session_dir.join("ro").join("attached"));
     let files = Files {
         commits: commits.as_ref().ok().cloned(),
@@ -332,6 +412,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         denied: denied_in(&inputs.workspace, &policy),
         developer_dir: inputs.developer_dir.clone(),
         helper: inputs.helper.clone(),
+        copies,
     };
     let policy = Arc::new(Mutex::new(policy));
     let (questions, asked) = mpsc::channel(4);
@@ -397,6 +478,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         policy: Arc::clone(&policy),
         programs,
         models: proxy.models(),
+        mcp: mcp.clone(),
     };
     let port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("듣는 포트가 없습니다".to_owned()))?;
@@ -416,6 +498,9 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         file.write_all(content.as_bytes())
     };
     settings_file("agent/models.json", &models).map_err(settings)?;
+    if let Some(servers) = mcp.config() {
+        settings_file("agent/mcp.json", &servers).map_err(settings)?;
+    }
     // Defaults and not arguments, so that pi goes on with what the conversation has.
     let mut defaults = json!({
         "defaultProvider": "anthropic",
@@ -425,8 +510,30 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         defaults.insert("defaultThinkingLevel".to_owned(), json!(effort));
     }
     settings_file("agent/settings.json", &defaults.to_string()).map_err(settings)?;
-    let git_config = format!("{}{author}", proxy.git_config().expose_secret());
+    let (user, name) = author;
+    let git_config = format!("{}{user}", proxy.git_config().expose_secret());
     settings_file("home/.gitconfig", &git_config).map_err(settings)?;
+
+    let (of_files, environment) = (files.clone(), surroundings.environment());
+    let environment = environment.map_err(Refusal::Harness)?;
+    let given = inputs.state_dir.join(INSTRUCTIONS_GIVEN);
+    let by = commits.is_ok().then_some(name);
+    let of_notes = inputs.state_dir.clone();
+    let (instructions, prompt, no_memory) = part(move || {
+        let (instructions, mut prompt) = instructions::gather(
+            &of_files,
+            &own_instructions,
+            &given,
+            &environment,
+            by.as_deref(),
+        );
+        // A session goes on without them, and says so.
+        let notes = memory::prompt(&of_notes);
+        prompt.push_str(notes.as_deref().unwrap_or_default());
+        Ok((instructions, prompt, notes.err()))
+    })
+    .await?;
+    settings_file(PROMPT, &prompt).map_err(settings)?;
 
     let text = |path: PathBuf| {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
@@ -442,6 +549,10 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         "--no-extensions".to_owned(),
         "--extension".to_owned(),
         text(session_dir.join(EXTENSION).join("index.ts"))?,
+        // `PieCrust` reads them itself, so that what the user is shown is what the model gets.
+        "--no-context-files".to_owned(),
+        "--append-system-prompt".to_owned(),
+        text(session_dir.join(PROMPT))?,
         "--agent-dir".to_owned(),
         text(session_dir.join("agent"))?,
         "--session-dir".to_owned(),
@@ -451,6 +562,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         text(session_dir.join(RECORD))?,
     ];
     let record = record.map(text).transpose()?;
+    let helper = text(inputs.helper.clone())?;
     let https_proxy = proxy.https_proxy();
 
     // The probe and the start of pi block for as long as a process takes.
@@ -478,6 +590,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             ("HTTPS_PROXY", https_proxy.expose_secret()),
             ("https_proxy", https_proxy.expose_secret()),
             ("NODE_USE_ENV_PROXY", "1"),
+            ("PIECRUST_INSIDE", &helper),
             // The files of the whole machine are closed inside, and git gives up on "not
             // permitted" where it expects "not found".
             ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -515,11 +628,14 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         brought,
         surroundings,
         files,
+        instructions,
         attachments,
         proxy,
         driver,
         inside,
         uses_lfs,
+        no_memory,
+        notes,
         earlier: Vec::new(),
     })
 }
@@ -531,6 +647,45 @@ struct Prepared {
     /// The git directory of the workspace itself, if it has one.
     own: Option<PathBuf>,
     directory: Directory,
+    servers: Servers,
+}
+
+/// What a start does up to the probe, with an empty workspace, no policy and no proxy. Leaves
+/// nothing behind. `kept` and `run_dir` are those of a session.
+pub(crate) fn probe(kept: &Path, run_dir: &Path, programs: Programs) -> Result<(), Refusal> {
+    let name = format!("piecrust-doctor-{:016x}", RandomState::new().hash_one(0_u8));
+    let base = std::env::temp_dir().join(name);
+    let cleared = probe_in(&base, kept, run_dir, programs);
+    drop(fs::remove_dir_all(&base));
+    cleared
+}
+
+fn probe_in(base: &Path, kept: &Path, run_dir: &Path, programs: Programs) -> Result<(), Refusal> {
+    let [workspace, journal] = ["workspace", "journal"].map(|part| base.join(part));
+    own_directory(&workspace)?;
+    own_directory(&journal)?;
+    let own = Own {
+        private: kept.exists().then(|| kept.to_owned()).into_iter().collect(),
+        journal: journal.join("doctor"),
+    };
+    let state = base.join("state");
+    // What dead sessions have left stays for the next start of a session.
+    let (prepared, _left) = prepare(&workspace, &state, run_dir, &own, programs)?;
+    let Prepared {
+        policy,
+        mut inputs,
+        directory: _unused,
+        ..
+    } = prepared;
+    #[cfg(target_os = "linux")]
+    make_directory(&inputs.git_dir)
+        .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
+    let unheard = |error: io::Error| Refusal::Proxy(error.to_string());
+    let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(unheard)?;
+    let port = proxy.local_addr().map_err(unheard)?.port();
+    inputs.proxy_port = NonZeroU16::new(port).unwrap_or(NonZeroU16::MIN);
+    let cleared = piecrust_sandbox::clear(&inputs, &policy);
+    cleared.map(drop).map_err(Refusal::Sandbox)
 }
 
 /// What nothing inside may reach, beside the directories that every session has.
@@ -550,6 +705,7 @@ fn prepare(
 ) -> Result<(Prepared, Vec<Directory>), Refusal> {
     let state_dir = own_directory(state_dir)?;
     let policy = read_policy(&state_dir)?;
+    let servers = read_servers(&state_dir)?;
     // Resolved once: the rules, the objects that are read and the way out are all about the
     // repository that is judged here.
     let unresolved =
@@ -591,6 +747,7 @@ fn prepare(
         inputs,
         own,
         directory,
+        servers,
     };
     Ok((prepared, left))
 }
@@ -749,6 +906,34 @@ impl Started {
         spawn_blocking(inside.running.settle(ends)).await?
     }
 
+    /// Whether the session only plans from now on. When this returns with `true`, no push, new
+    /// host or host command is asked about or starts any more: see [`Approvals::plan`].
+    ///
+    /// That the agent changes no file is only what the extension sees to. The rules of the sandbox
+    /// are fixed when it starts. Fails if the extension could not be told, and the rest holds
+    /// all the same.
+    pub async fn plan(&self, plans: bool) -> io::Result<()> {
+        self.approvals.plan(plans).await;
+        let Some(directory) = self.directory() else {
+            return Err(io::Error::other("세션이 끝났습니다"));
+        };
+        let mark = directory.join(PLANS);
+        spawn_blocking(move || match plans {
+            true => fs::write(&mark, ""),
+            false => fs::remove_file(&mark),
+        })
+        .await?
+        .or_else(|error| match error.kind() {
+            io::ErrorKind::NotFound if !plans => Ok(()),
+            _ => Err(error),
+        })
+    }
+
+    /// What the model was told beside the conversation when the session began.
+    pub fn instructions(&self) -> &Instructions {
+        &self.instructions
+    }
+
     /// Why the session has no git, if it has none. Tell the user when it starts.
     pub fn without_git(&self) -> Option<&WithoutGit> {
         self.inside.0.as_ref()?.commits.as_ref().err()
@@ -767,6 +952,11 @@ impl Started {
     /// Reads the workspace for the user.
     pub fn files(&self) -> Files {
         self.files.clone()
+    }
+
+    /// The notes that the user keeps for the workspace.
+    pub fn notes(&self) -> Notes {
+        self.notes.clone()
     }
 
     /// The commits of the session, if it has git. They are in the user's repository only after
@@ -956,6 +1146,24 @@ pub(crate) fn small_text(path: &Path, limit: u64) -> io::Result<String> {
         return Err(io::Error::other(format!("more than {limit} bytes")));
     }
     Ok(text)
+}
+
+/// Whether there is a policy file, which a start would accept, beside the MCP servers.
+pub(crate) fn own_policy(state_dir: &Path) -> Result<bool, Refusal> {
+    read_policy(state_dir)?;
+    read_servers(state_dir)?;
+    Ok(state_dir.join(POLICY_FILE).exists())
+}
+
+/// The MCP servers of this session. No file is none.
+fn read_servers(state_dir: &Path) -> Result<Servers, Refusal> {
+    let file = state_dir.join(MCP_FILE);
+    let text = match small_text(&file, MAX_POLICY_FILE) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        read => read.map_err(|error| format!("link가 아닌 텍스트 파일이어야 합니다: {error}")),
+    };
+    text.and_then(|text| mcp::parse(&text).map_err(|error| error.to_string()))
+        .map_err(|problem| Refusal::Mcp { file, problem })
 }
 
 /// The policy of this session: the file as it is now, compared with the disk as it is now.

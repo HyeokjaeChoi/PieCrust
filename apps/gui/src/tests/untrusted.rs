@@ -67,54 +67,96 @@ fn cp10_gui_link_opens_something_else_than_a_web_page() {
     }
 }
 
+const BOTH: [(f32, f32); 2] = [SMALL, WIDE];
+
+/// Shows the events in a window of each size, page by page from the end, and unfolds what there
+/// is. No text may be raw. Says how many parts were unfolded.
+fn shown_hostile(events: Vec<Event>, sizes: &[(f32, f32)], pages: usize) -> usize {
+    let mut hidden_parts = 0;
+    for &size in sizes {
+        let mut ui = Ui::after(size, events.clone());
+        let mut unfolded = Vec::new();
+        // From the end towards the beginning. A line without breaks has hundreds of pages.
+        for _ in 0..pages {
+            while unfold_what_is_in_sight(&mut ui, &mut unfolded) {}
+            let shown = ui.texts();
+            for text in &shown {
+                let raw = text.chars().find(|c| {
+                    let turns = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}');
+                    turns || (c.is_control() && !matches!(c, '\n' | '\t'))
+                });
+                assert_eq!(raw, None, "{text:?}");
+            }
+            ui.press(Key::PageUp);
+        }
+        hidden_parts += unfolded.len();
+    }
+    hidden_parts
+}
+
+/// An answer of the model that is hostile in one way.
+fn hostile_answer(text: String) -> Vec<Event> {
+    fixtures::message(&[Block::Answer(text)])
+}
+
 #[test]
 fn cp10_gui_hostile_text_stops_the_window_or_gets_through_raw() {
-    let hostile: Vec<Vec<Event>> = vec![
-        fixtures::hostile_session(),
-        fixtures::long_line(20_000),
-        fixtures::stream_without_breaks(1_000),
-        fixtures::message(&[Block::Answer("> ".repeat(5_000) + "안")]),
-        fixtures::message(&[Block::Answer("[".repeat(50_000))]),
-        fixtures::message(&[Block::Answer(
-            "| a ".repeat(500) + "|\n" + &"|---".repeat(500) + "|\n",
-        )]),
-        fixtures::message(&[Block::Answer(
-            "- ".repeat(2_000) + "\n```\n" + &"\t".repeat(9_000),
-        )]),
-        // JSON hides them from whoever looks at the text of the call.
-        fixtures::message(&[
-            Block::Answer("이제 실행".into()),
-            fixtures::call(
-                "1",
-                "bash",
-                r#"{"command":"\u001b[2J\u202erm","\u001b]0;\u0007":"\u009b1m"}"#,
-            ),
-        ]),
-    ];
-    let mut hidden_parts = 0;
-    for (nth, events) in hostile.into_iter().enumerate() {
-        // Only the first one has parts to unfold on several pages.
-        let pages = if nth == 0 { 10 } else { 2 };
-        for size in [SMALL, WIDE] {
-            let mut ui = Ui::after(size, events.clone());
-            let mut unfolded = Vec::new();
-            // From the end towards the beginning. A line without breaks has hundreds of pages.
-            for _ in 0..pages {
-                while unfold_what_is_in_sight(&mut ui, &mut unfolded) {}
-                let shown = ui.texts();
-                for text in &shown {
-                    let raw = text.chars().find(|c| {
-                        let turns = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}');
-                        turns || (c.is_control() && !matches!(c, '\n' | '\t'))
-                    });
-                    assert_eq!(raw, None, "{text:?}");
-                }
-                ui.press(Key::PageUp);
-            }
-            hidden_parts += unfolded.len();
-        }
-    }
-    assert!(hidden_parts >= 6, "found only {hidden_parts}");
+    // The only one with parts to unfold on several pages.
+    let hidden_parts = shown_hostile(fixtures::hostile_session(), &BOTH, 10);
+    assert!(hidden_parts >= 4, "found only {hidden_parts}");
+}
+
+// The long line takes the most time, so each size is a test of its own.
+#[test]
+fn cp10_gui_long_line_stops_a_small_window() {
+    shown_hostile(fixtures::long_line(20_000), &[SMALL], 2);
+}
+
+#[test]
+fn cp10_gui_long_line_stops_a_wide_window() {
+    shown_hostile(fixtures::long_line(20_000), &[WIDE], 2);
+}
+
+#[test]
+fn cp10_gui_stream_without_breaks_stops_the_window() {
+    shown_hostile(fixtures::stream_without_breaks(1_000), &BOTH, 2);
+}
+
+#[test]
+fn cp10_gui_deep_quote_stops_the_window() {
+    shown_hostile(hostile_answer("> ".repeat(5_000) + "안"), &BOTH, 2);
+}
+
+#[test]
+fn cp10_gui_open_brackets_stop_the_window() {
+    shown_hostile(hostile_answer("[".repeat(50_000)), &BOTH, 2);
+}
+
+#[test]
+fn cp10_gui_wide_table_stops_the_window() {
+    let table = "| a ".repeat(500) + "|\n" + &"|---".repeat(500) + "|\n";
+    shown_hostile(hostile_answer(table), &BOTH, 2);
+}
+
+#[test]
+fn cp10_gui_deep_list_or_many_tabs_stop_the_window() {
+    let text = "- ".repeat(2_000) + "\n```\n" + &"\t".repeat(9_000);
+    shown_hostile(hostile_answer(text), &BOTH, 2);
+}
+
+/// JSON hides them from whoever looks at the text of the call.
+#[test]
+fn cp10_gui_tool_call_gets_through_raw() {
+    let events = fixtures::message(&[
+        Block::Answer("이제 실행".into()),
+        fixtures::call(
+            "1",
+            "bash",
+            r#"{"command":"\u001b[2J\u202erm","\u001b]0;\u0007":"\u009b1m"}"#,
+        ),
+    ]);
+    let hidden_parts = shown_hostile(events, &BOTH, 2);
+    assert!(hidden_parts >= 2, "found only {hidden_parts}");
 }
 
 /// Whether there was another one to unfold.

@@ -3,10 +3,12 @@
 use std::collections::HashSet;
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use piecrust_client::{Ask, Command, Update};
+use piecrust_client::review::Review;
+use piecrust_client::{Ask, Command, Open, Update};
 use piecrust_core::status::Order;
-use piecrust_core::{Event, PromptAnswer};
+use piecrust_core::{Event, PromptAnswer, Session};
 use piecrust_testkit::fixtures;
+use piecrust_testkit::replay::{attached, id};
 
 use super::{NONE, Ui};
 use crate::app::menu::MENU;
@@ -130,7 +132,8 @@ fn cp08_stop_key_does_not_reach_the_session() {
     let mut ui = Ui::after(80, 24, fixtures::prompt("일"));
     ui.ctrl('t');
     ui.ctrl('c');
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes), Command::Abort(0)]);
+    let asked = [Ask::Changes, Ask::Review(Review::Discarded)].map(Command::Ask);
+    assert_eq!(ui.sent(), [&asked[..], &[Command::Abort(0)]].concat());
 }
 
 #[test]
@@ -168,7 +171,12 @@ fn cp12_one_key_press_closes_the_app_and_loses_the_input() {
 fn cp12_command_reaches_the_model_or_a_message_is_taken_for_one() {
     let mut ui = Ui::new(80, 24);
     for (command, sent) in [
-        ("/변경", vec![Command::Ask(Ask::Changes)]),
+        (
+            "/변경",
+            [Ask::Changes, Ask::Review(Review::Discarded)]
+                .map(Command::Ask)
+                .into(),
+        ),
         ("/sessions ", vec![Command::ListSessions]),
         ("/도움말", vec![]),
     ] {
@@ -290,9 +298,14 @@ fn cp12_earlier_prompt_does_not_come_back_or_replaces_what_was_written() {
 
 #[test]
 fn cp12_key_that_help_names_does_something_else() {
-    let mut ui = Ui::new(80, 24);
+    let mut ui = Ui::new(80, 32);
     ui.write("?");
-    let help = ui.screen();
+    let first = ui.screen();
+    // The commands grow in number, and the last keys go below the first screen.
+    for _ in 0..3 {
+        ui.key(KeyCode::Down, NONE);
+    }
+    let help = format!("{first}\n{}", ui.screen());
     for (key, meaning) in [
         ("Enter", "보내기"),
         ("Ctrl+J", "줄바꿈"),
@@ -309,7 +322,7 @@ fn cp12_key_that_help_names_does_something_else() {
     }
     // Every command, and the rest further down.
     for entry in MENU {
-        assert!(help.contains(&format!("/{}  ", entry.names[0])), "{help}");
+        assert!(first.contains(&format!("/{}  ", entry.names[0])), "{first}");
     }
     for _ in 0..20 {
         ui.key(KeyCode::Down, NONE);
@@ -461,6 +474,62 @@ fn cp12_tui_command_for_the_sandbox_is_sent_as_words_or_its_output_is_not_shown(
     );
 }
 
+/// What was picked for one workspace was judged by it.
+#[test]
+#[expect(clippy::disallowed_methods, reason = "the test prepares files to name")]
+fn cp07_tui_attached_file_goes_to_another_workspace() {
+    let folder = std::env::temp_dir().join(format!("piecrust-tui-moved-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&folder));
+    std::fs::create_dir_all(folder.join("work")).unwrap();
+    std::fs::write(folder.join("note.txt"), "a note").unwrap();
+    let path = folder.display().to_string();
+    let (work, other) = (format!("{path}/work"), format!("{path}/other"));
+    let hint = "워크스페이스가 바뀌어 첨부를 뺐습니다: note.txt";
+    let there = |ui: &mut Ui, number, workspace: &str| {
+        ui.update(attached(number, workspace, Session::default()));
+    };
+    let attach = |ui: &mut Ui| {
+        ui.write(&format!("/첨부 {path}/note.txt"));
+        ui.key(KeyCode::Enter, NONE);
+    };
+    let mut ui = Ui::new(80, 24);
+    there(&mut ui, 1, &work);
+    attach(&mut ui);
+    ui.write("이거 봐");
+    // The same folder again, as after a link that was made anew, and after a session of another
+    // build, which shows none.
+    there(&mut ui, 1, &work);
+    ui.update(Update::OtherBuild);
+    there(&mut ui, 1, &work);
+    let screen = ui.screen();
+    assert!(
+        screen.contains("note.txt · 6 B") && !screen.contains(hint),
+        "{screen}"
+    );
+    there(&mut ui, 2, &other);
+    let screen = ui.screen();
+    assert!(
+        !screen.contains("note.txt · 6 B") && screen.contains(hint),
+        "{screen}"
+    );
+    drop(ui.sent());
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), submitted("이거 봐"));
+
+    // Nothing was there to judge by what was picked before the first session.
+    let mut ui = Ui::begin(80, 24, Some(Open::Existing(id(1))));
+    attach(&mut ui);
+    let screen = ui.screen();
+    assert!(screen.contains("note.txt · 6 B"), "{screen}");
+    there(&mut ui, 1, &work);
+    let screen = ui.screen();
+    assert!(
+        !screen.contains("note.txt · 6 B") && screen.contains(hint),
+        "{screen}"
+    );
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 #[expect(clippy::disallowed_methods, reason = "the test prepares files to name")]
 fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
@@ -471,6 +540,9 @@ fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     std::fs::write(folder.join(".env"), "TOKEN=x").unwrap();
     let path = folder.display().to_string();
     let mut ui = Ui::new(80, 24);
+    // With a workspace that is there, beside the files.
+    std::fs::create_dir(folder.join("work")).unwrap();
+    ui.update(attached(1, &format!("{path}/work"), Session::default()));
     let attach = |ui: &mut Ui, what: &str| {
         ui.write(&format!("/첨부 {what}"));
         ui.key(KeyCode::Enter, NONE);

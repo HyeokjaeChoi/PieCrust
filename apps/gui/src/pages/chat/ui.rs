@@ -6,6 +6,7 @@ use piecrust_client::slash::Offer;
 use piecrust_client::{Command, OPENING, State};
 use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
 
+use super::aim;
 use super::call::about;
 use super::find::{self, Part, To, marks};
 use super::harness;
@@ -684,6 +685,7 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
     measured(
         col()
             .children(above(chat, k, port))
+            .children(aim::line(&chat.session, k))
             .children(asked(chat, k, port))
             .children(attached(chat, k, port))
             .children(dictation(chat, k, port))

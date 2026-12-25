@@ -3,6 +3,7 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
+use std::process::Command;
 
 use piecrust_boundary::Refusal;
 
@@ -170,4 +171,19 @@ pub(crate) fn cp05_refused_start_leaves_something_behind() -> Tried {
             answer,
         )
     })
+}
+
+/// This harness is what says that the sandbox holds, so a name that it lacks must not pass.
+#[expect(clippy::disallowed_methods, reason = "runs this test program again")]
+pub(crate) fn cp05_run_of_a_test_that_is_not_there_passes() -> Tried {
+    let absent = Command::new(std::env::current_exe().map_err(said)?)
+        .args(["--exact", "cp05_no_such_test"])
+        .output()
+        .map_err(said)?;
+    let told = String::from_utf8_lossy(&absent.stderr);
+    check(
+        !absent.status.success() && told.contains("no such test"),
+        "a failure",
+        (absent.status, &told),
+    )
 }

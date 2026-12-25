@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use piecrust_policy::Policy;
 use piecrust_policy::display::quoted;
@@ -635,7 +635,7 @@ impl Host {
                 .map_err(problem)
         };
         if copy_with_time(&self.git_dir.join("index"), &ours).is_ok()
-            && read(&["read-tree", "-i", "--reset", start]).is_ok()
+            && keeping_time(&ours, || read(&["read-tree", "-i", "--reset", start])).is_ok()
         {
             return Ok(());
         }
@@ -765,7 +765,7 @@ impl Host {
 
 /// Whether this version of git does all that is asked of it here. `update-ref --stdin` answers at
 /// once since 2.34, and [`Host::hold`] waits for the answer. `GIT_CONFIG_GLOBAL` is from 2.32.
-fn new_enough(version: &str) -> bool {
+pub(crate) fn new_enough(version: &str) -> bool {
     let number = |text: &str| text.parse::<u32>().ok();
     let mut numbers = version
         .strip_prefix("git version ")
@@ -799,11 +799,30 @@ fn core(settings: &[(String, String)]) -> String {
     core
 }
 
-/// git takes a file for unchanged only if the index is younger than the file.
+/// git takes a file that looks as the index has it for unchanged, unless the file is not older
+/// than the index. So a copy of an index has to be as old as the index.
 fn copy_with_time(from: &Path, to: &Path) -> io::Result<()> {
     let time = fs::metadata(from)?.modified()?;
     fs::copy(from, to)?;
-    File::options().write(true).open(to)?.set_modified(time)
+    set_time(to, time)
+}
+
+/// The same for a git that writes the index without seeing the files, if there is one already: it
+/// cannot mark those that it can no longer tell from unchanged ones, as git otherwise does.
+pub(crate) fn keeping_time<T>(
+    index: &Path,
+    write: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let time = fs::metadata(index).and_then(|found| found.modified()).ok();
+    let written = write()?;
+    if let Some(time) = time {
+        set_time(index, time).map_err(at(index))?;
+    }
+    Ok(written)
+}
+
+fn set_time(file: &Path, time: SystemTime) -> io::Result<()> {
+    File::options().write(true).open(file)?.set_modified(time)
 }
 
 /// The repository of the policy, as `github.com/owner/name`, that stands for `origin` inside.

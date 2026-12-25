@@ -18,6 +18,8 @@ pub(crate) struct Inbox {
     pub(crate) updates: Receiver<Option<Update>>,
     /// Comes with the window.
     waker: Arc<OnceLock<Waker>>,
+    /// The session of a notification that was clicked, the first one until the window has seen it.
+    clicked: (SyncSender<String>, Receiver<String>),
 }
 
 impl Inbox {
@@ -35,7 +37,29 @@ impl Inbox {
             updates: forward,
             waker: Arc::clone(&waker),
         };
-        (Self { updates, waker }, forward)
+        let clicked = sync_channel(1);
+        let inbox = Self {
+            updates,
+            waker,
+            clicked,
+        };
+        (inbox, forward)
+    }
+
+    /// Takes the clicks on the notifications, on whatever thread the system hands them over.
+    pub(crate) fn clicks(&self) -> impl Fn(String) + Send + Sync + 'static {
+        let (clicked, waker) = (self.clicked.0.clone(), Arc::clone(&self.waker));
+        move |session| {
+            // The window has one already.
+            drop(clicked.try_send(session));
+            if let Some(waker) = waker.get() {
+                waker();
+            }
+        }
+    }
+
+    pub(crate) fn take_click(&self) -> Option<String> {
+        self.clicked.1.try_recv().ok()
     }
 
     pub(crate) fn open(&self, waker: Waker) {

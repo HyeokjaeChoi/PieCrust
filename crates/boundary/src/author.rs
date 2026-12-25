@@ -47,21 +47,23 @@ struct Setting {
 }
 
 impl Asked<'_> {
-    /// The settings that tell the session's git who makes a commit.
-    pub(crate) fn settings(&self) -> String {
+    /// The settings that tell the session's git who makes a commit, and the name in them.
+    pub(crate) fn settings(&self) -> (String, String) {
         let said = self.said(Instant::now() + PATIENCE).unwrap_or_default();
         let value = |key: &[u8], otherwise: &str| {
             // As for git, the last one counts.
             let said = said.iter().rfind(|setting| setting.key == key);
             let value = said.and_then(|setting| clean(&setting.value));
-            let value = value.unwrap_or_else(|| otherwise.to_owned());
-            value.replace('\\', "\\\\").replace('"', "\\\"")
+            value.unwrap_or_else(|| otherwise.to_owned())
         };
-        format!(
+        let quoted = |value: &str| value.replace('\\', "\\\\").replace('"', "\\\"");
+        let name = value(b"user.name", NAME);
+        let settings = format!(
             "[user]\n\tname = \"{}\"\n\temail = \"{}\"\n",
-            value(b"user.name", NAME),
-            value(b"user.email", EMAIL),
-        )
+            quoted(&name),
+            quoted(&value(b"user.email", EMAIL)),
+        );
+        (settings, name)
     }
 
     /// `None` if git does not say it, or not without a file that code inside can write.

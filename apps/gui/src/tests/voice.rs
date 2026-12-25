@@ -173,3 +173,18 @@ fn issue_73_gui_recording_goes_when_a_page_covers_the_conversation() {
     assert!(ui.shows("가려져"), "{:#?}", ui.texts());
     assert_eq!(ui.window.state.draft(), "");
 }
+
+#[test]
+fn issue_73_gui_recording_goes_when_a_dialog_covers_the_conversation() {
+    let voice = FakeVoice::new("gui-dialog", "가려진 채 들은 말");
+    let mut ui = Ui::new(USUAL);
+    ui.window.state.listens(Some(voice.dictation()));
+    ui.click("button", "받아쓰기");
+    ui.listens();
+    ui.chord(Key::Command('/'), COMMAND);
+    ui.pass(Duration::from_millis(500));
+    ui.press(Key::Escape);
+    assert!(!ui.shows("듣는 중"), "{:#?}", ui.texts());
+    assert!(ui.shows("가려져"), "{:#?}", ui.texts());
+    assert_eq!(ui.window.state.draft(), "");
+}

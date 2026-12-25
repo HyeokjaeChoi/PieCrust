@@ -183,6 +183,98 @@ fn cp03_result_of_a_push_is_called_something_else() {
     assert!(matches!(written, rules::Event::IntentRecorded(told) if told == id(7)));
 }
 
+/// What the panel for jobs says of a host command. What the session process remembers of it adds
+/// to the journal and never speaks against it.
+#[test]
+fn cp14_host_command_is_shown_with_an_end_that_it_did_not_have() {
+    let outer = Outer::new("ends", at_once);
+    let policy = Policy::parse(POLICY, PathFlavor::Linux, |_| None).unwrap();
+    let (mut journal, _) = Journal::open(&outer.directory().join("journal"), &policy).unwrap();
+    let ran = |outcome| Some(Conclusion::Ran(outcome));
+    let id = |number| rules::RequestId { process: 1, number };
+    let known = |state| Job {
+        command: Text::new("something else"),
+        state,
+        since: Some(3),
+        until: Some(5),
+        output: Text::new("written"),
+    };
+    let mut remembered = BTreeMap::new();
+    let mut expected = Vec::new();
+    for (number, conclusion, knows, shown) in [
+        (1, None, None, State::Unknown),
+        (2, ran(rules::Outcome::Failed), None, State::Failed),
+        (3, None, Some(State::Running), State::Running),
+        (
+            4,
+            ran(rules::Outcome::Failed),
+            Some(State::Killed(9)),
+            State::Killed(9),
+        ),
+        (
+            5,
+            ran(rules::Outcome::Succeeded),
+            Some(State::Exited(0)),
+            State::Exited(0),
+        ),
+        (
+            6,
+            ran(rules::Outcome::Cut(Stop::Aborted)),
+            Some(State::Running),
+            State::Stopped,
+        ),
+        (
+            7,
+            Some(Conclusion::DidNotRun(Stop::Aborted)),
+            None,
+            State::NotStarted,
+        ),
+        (
+            8,
+            ran(rules::Outcome::Failed),
+            Some(State::Running),
+            State::Failed,
+        ),
+    ] {
+        let fields = ["empty", "/bin/echo", "/bin/echo", &number.to_string()];
+        let action = Action::HostCommand(HostCommand::from_fields(&fields).unwrap());
+        let id = id(number);
+        journal.record(&Record::Intent { id, action });
+        if let Some(conclusion) = conclusion {
+            journal.record(&Record::Result { id, conclusion });
+        }
+        let known = knows.map(known);
+        expected.insert(0, (format!("/bin/echo {number}"), shown, known.is_some()));
+        remembered.extend(known.map(|job| (id, job)));
+    }
+    let journal = Mutex::new(journal);
+    let show = |ran| crate::approvals::commands_in(&journal, &BTreeSet::from([id(1)]), ran);
+    let shown = show(remembered).unwrap();
+    assert_eq!(shown.more, 0);
+    let shown = shown.commands.into_iter();
+    let shown: Vec<_> = shown
+        .map(|job| {
+            let known =
+                (job.since, job.until, job.output.as_str()) == (Some(3), Some(5), "written");
+            assert!(known || job.since.is_none() && job.output.as_str().is_empty());
+            (job.command.as_str().to_owned(), job.state, known)
+        })
+        .collect();
+    assert_eq!(shown, expected);
+
+    // Only the last of many, and it says that there are more.
+    for number in 9..=30 {
+        let fields = ["empty", "/bin/echo", "/bin/echo", &number.to_string()];
+        let action = Action::HostCommand(HostCommand::from_fields(&fields).unwrap());
+        let id = id(number);
+        lock(&journal).record(&Record::Intent { id, action });
+    }
+    let shown = show(BTreeMap::new()).unwrap();
+    assert_eq!((shown.commands.len(), shown.more), (20, 10));
+    let last = shown.commands.first().unwrap();
+    assert_eq!(last.command.as_str(), "/bin/echo 30");
+}
+
 /// Where the session process is killed.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Point {

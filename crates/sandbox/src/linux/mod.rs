@@ -18,10 +18,11 @@ mod seccomp;
 mod start;
 
 pub use crate::os::user_id;
-pub use git::{HOST_OBJECTS, read_files, read_repository};
+pub use git::{HOST_OBJECTS, read_files, read_repository, write_files};
 pub use inside::inside;
 pub(crate) use inside::{State, state};
 pub use remove::remove;
+pub(crate) use start::unguessable;
 pub use start::{Cleared, Running, check, clear, harden_process, refusal_without};
 
 /// One part of the sandbox. The probe must notice the loss of each.

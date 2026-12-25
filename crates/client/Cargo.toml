@@ -10,7 +10,8 @@ publish.workspace = true
 [dependencies]
 piecrust-core = { version = "0.0.0", path = "../core" }
 piecrust-protocol = { version = "0.0.0", path = "../protocol" }
-# What the voice helper says, and the voice settings.
+# What a proposed note is, out of the arguments of a tool call, what the voice helper says,
+# the voice settings, the report of a local MCP server, and the file of the settings.
 serde_json = "1.0.157"
 # The time of day where the user is, which std does not know.
 time = { version = "0.3.55", default-features = false, features = ["local-offset"] }
@@ -19,6 +20,8 @@ time = { version = "0.3.55", default-features = false, features = ["local-offset
 tokio = { version = "1.54.2", default-features = false, features = ["sync"] }
 
 [target.'cfg(unix)'.dependencies]
+# Opening without following or waiting, and on macOS where an open file is. std has neither.
+rustix = { version = "1.1.6", features = ["fs"] }
 # One loop over the socket, the UI's commands and time. std has no stable way to ask who is at the
 # other end of a socket.
 tokio = { version = "1.54.2", default-features = false, features = ["rt", "net", "io-util", "time", "macros"] }
