@@ -320,12 +320,6 @@ pub fn is_closed(file: &Path, home: &Path, workspace: &Path) -> Result<bool, Str
     let Some(real) = real else {
         return Ok(true);
     };
-    // The name by number that macOS has for everything on a disk. It may stand for any file.
-    let first = real.components().nth(1).map(|first| first.as_os_str());
-    let by_number = first.is_some_and(|first| first.eq_ignore_ascii_case(".vol"));
-    if cfg!(target_vendor = "apple") && by_number {
-        return Ok(true);
-    }
     let denied = real.to_str().is_none_or(|real| {
         let judged = policy.check_path(real, Access::Read);
         matches!(judged, Err(PathDenial::Denied | PathDenial::Unreadable(_)))
@@ -538,6 +532,7 @@ mod tests {
         ] {
             assert!(!closed(&file), "{file:?}");
         }
+        // The name by number that macOS has for everything on a disk.
         #[cfg(target_os = "macos")]
         for file in [denied.join("a"), work.join(".env")] {
             use std::os::unix::fs::MetadataExt;
