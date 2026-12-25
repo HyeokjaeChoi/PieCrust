@@ -1891,6 +1891,7 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_what_increased_contrast_asks_for_has_no_edge` | macos |
 | CP-12 | `cp12_gui_what_increased_contrast_asks_for_has_no_edge` | linux |
 | CP-26 | `cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch` | all |
+| CP-26 | `cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation` | all |
 | CP-26 | `cp26_gui_switch_of_the_costs_sends_another_order_or_shows_its_own_state` | all |
 | CP-26 | `cp26_gui_typed_limit_is_lost_or_wrong_words_are_sent` | all |
 | CP-26 | `cp26_gui_damaged_record_shows_no_way_on_or_sends_another_order` | all |

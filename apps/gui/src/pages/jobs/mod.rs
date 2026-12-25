@@ -294,8 +294,9 @@ fn shown(job: &Job, model: Option<&Text>, now: u64, stop: Option<El>, k: &Kit) -
         None => stands,
     };
     let words = paragraph(stands, theme::NOTE, color);
+    // Beside the first of the lines, whose height neither sign has.
     let sign = if job.failed() {
-        Some(failed(k))
+        Some(failed(k).mt((theme::NOTE.line_height - theme::ICON) / 2.0))
     } else {
         job.runs()
             .then(|| live(k).mt((theme::NOTE.line_height - theme::LIVE) / 2.0))
