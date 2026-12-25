@@ -264,7 +264,7 @@ fn watch(lifeline: &OsStr, ports: &OsStr, terminal: Option<&OsStr>) -> ExitCode 
             continue;
         }
         if !probe {
-            serve::announce(ports.clone(), &order);
+            serve::announce(ports.clone(), &order, terminal.is_some().into());
         }
         // The probe must find that there is none.
         code = run(&order, probe, terminal.as_ref().filter(|_| !probe));
