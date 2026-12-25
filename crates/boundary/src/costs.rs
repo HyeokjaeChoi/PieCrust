@@ -13,7 +13,7 @@ use piecrust_proxy::{Account, News, Spending};
 use tokio::sync::{mpsc, watch};
 
 #[cfg(unix)]
-pub(crate) use record::costs;
+pub(crate) use record::{costs, hand_on};
 
 /// What the session costs, for whoever runs it. All of it is known out here.
 #[derive(Debug)]

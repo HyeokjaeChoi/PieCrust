@@ -21,11 +21,13 @@ use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+use piecrust_core::cost::Cost;
 use piecrust_core::{ItemId, Text};
 use piecrust_protocol::{Places, SessionEntry, SessionId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::costs::hand_on;
 use crate::points::{RESTORE, RESTORED, restored};
 use crate::run_dir::Directory;
 use crate::start::{directory_problem, own_directory, replace, small_text, sweep};
@@ -197,6 +199,13 @@ impl Held {
         replace(&self.record(), record)
     }
 
+    /// For a new session that is branched from this one: the same limit and choices, and nothing
+    /// spent. Returns them. It fails if those of the other cannot be read.
+    pub fn begin_costs(&self, places: &Places, from: &SessionId) -> io::Result<Cost> {
+        let from = places.sessions().join(from.as_str()).join(COSTS);
+        hand_on(&from, self.directory.join(COSTS))
+    }
+
     /// For a new session, before the list has it. See [`kept::rename`](crate::kept::rename).
     pub fn write_name(&self, name: &str) -> io::Result<()> {
         crate::kept::write_name(&self.directory, name)
@@ -208,7 +217,7 @@ impl Held {
         drop(fs::remove_file(
             self.directory.join(ABOUT).with_extension("new"),
         ));
-        for name in [RECORD, VIEW, IMAGES, NAME, RESTORE] {
+        for name in [RECORD, VIEW, IMAGES, NAME, COSTS, RESTORE] {
             let file = self.directory.join(name);
             // With what `replace` had not renamed yet. Neither may be there.
             drop(fs::remove_file(file.with_extension("new")));

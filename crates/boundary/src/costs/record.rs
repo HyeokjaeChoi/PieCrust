@@ -5,6 +5,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use piecrust_core::cost::Cost;
 use piecrust_policy::cost::{Choices, Kept, Ledger};
 use piecrust_proxy::Spending;
 use serde::{Deserialize, Serialize};
@@ -89,6 +90,23 @@ pub(crate) fn costs(file: Option<PathBuf>) -> (Spending, Costs) {
     (spending, costs)
 }
 
+/// Begins the record of a session that is branched from another, with the limit and the choices of
+/// the other and nothing spent. Returns what the new one begins with.
+pub(crate) fn hand_on(from: &PathBuf, to: PathBuf) -> io::Result<Cost> {
+    let ledger = ledger(Some(from));
+    if ledger.is_damaged() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let Kept { limit, choices, .. } = ledger.kept();
+    let begins = Kept {
+        limit,
+        choices,
+        ..Kept::default()
+    };
+    replace(&to, &mut &*serde_json::to_vec(&Record::of(&begins))?)?;
+    Ok(costs(Some(to)).1.now())
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -96,7 +114,6 @@ mod tests {
     use std::path::Path;
 
     use piecrust_core::Text;
-    use piecrust_core::cost::Cost;
     use piecrust_core::status::Order;
 
     use super::*;

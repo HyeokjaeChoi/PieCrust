@@ -1964,5 +1964,7 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-26 | `cp26_refusal_does_not_say_where_to_choose_another_model` | linux |
 | CP-26 | `cp26_damaged_record_leaves_no_way_on` | macos |
 | CP-26 | `cp26_damaged_record_leaves_no_way_on` | linux |
+| CP-26 | `cp26_branched_session_runs_without_the_limit_of_the_user` | macos |
+| CP-26 | `cp26_branched_session_runs_without_the_limit_of_the_user` | linux |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | macos |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | linux |

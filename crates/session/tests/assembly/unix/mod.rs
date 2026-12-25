@@ -168,6 +168,7 @@ tests! {
         cp26_fast_mode_or_another_model_runs_without_the_choice_of_the_user
         cp26_refusal_does_not_say_where_to_choose_another_model
         cp26_damaged_record_leaves_no_way_on
+        cp26_branched_session_runs_without_the_limit_of_the_user
         cp26_answers_that_the_user_stops_cost_nothing_or_all;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token

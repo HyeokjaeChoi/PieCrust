@@ -22,7 +22,7 @@ use super::ui::{Home, Ui, words};
 
 impl Ui {
     /// Asks for a branch before this message and returns the answer.
-    fn branch(&mut self, id: u64, before: ItemId) -> Tried<Result<SessionId, String>> {
+    pub(crate) fn branch(&mut self, id: u64, before: ItemId) -> Tried<Result<SessionId, String>> {
         let id = SessionId::new(id);
         self.send(Command::Ask(Ask::Branch(Branch {
             id,

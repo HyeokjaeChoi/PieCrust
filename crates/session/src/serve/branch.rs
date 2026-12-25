@@ -11,6 +11,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek};
 use piecrust_boundary::Files;
 use piecrust_boundary::index::{self, About};
 use piecrust_boundary::points::Points;
+use piecrust_core::cost::dollars;
 use piecrust_core::{Event, Item, Session, Text, Turn, step};
 use piecrust_pi::{EntryKind, MAX_LINE};
 use piecrust_protocol::branch::Branch;
@@ -29,6 +30,8 @@ const IMPORTED: &str = "다른 도구에서 가져온 메시지에서는 갈라�
                         메시지를 고르세요";
 const LOST: &str = "에이전트의 기록에서 이 메시지의 자리를 확인하지 못했습니다. 다른 메시지에서 \
                     갈라내거나, 이 메시지의 글을 복사해 새 세션을 시작하세요";
+const LIMIT: &str = "이 세션의 비용 한도와 고른 모델을 확인하지 못해 갈라내지 않았습니다. 비용 \
+                     패널에서 한도를 다시 정한 뒤에 하세요";
 const TAKEN: &str = "새 세션의 ID를 다른 세션이 쓰고 있습니다. 다시 하세요";
 
 impl Handle {
@@ -122,12 +125,28 @@ fn make(
             None => "작업 폴더의 파일은 그대로이고, ",
         }
     );
+    let limit = session.cost().limit.map(|limit| {
+        let limit = dollars(limit);
+        format!(" 비용 한도 {limit}도 이어받았고, 쓴 금액은 0부터 셉니다.")
+    });
+    let said = said + &limit.unwrap_or_default();
     drop(step(&mut view, Event::Announced(said)));
     file.rewind().map_err(unread)?;
     // Before the session is there: one that says nothing of its files must not be opened.
     if let Some(files) = asked.files.clone() {
         let points = points.ok_or("이 세션에서는 파일을 되돌릴 수 없습니다")?;
         points.order(&held, files).inspect_err(|_| held.unmake())?;
+    }
+    // The file is written after the screen, or not at all if the disk is full. Only what holds in
+    // this session is handed on.
+    let begins = held.begin_costs(places, own);
+    let holds = begins.is_ok_and(|begins| {
+        let now = session.cost();
+        begins.limit == now.limit && begins.fast == now.fast && begins.fallbacks == now.fallbacks
+    });
+    if !holds {
+        held.unmake();
+        return Err(LIMIT.to_owned());
     }
     keep(
         &held,

@@ -3,14 +3,18 @@
 
 use std::cell::Cell;
 use std::fs;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use piecrust_client::{Command, Open};
 use piecrust_core::status::Order;
 use piecrust_core::{Session, Text, Turn};
+use piecrust_protocol::SessionId;
 use piecrust_testkit::{Block, Reply, Request};
 use serde_json::json;
 
-use super::fixture::{Root, Tried, bash, check, done, output, said, same};
+use super::branch::mine;
+use super::fixture::{PATIENCE, Root, Tried, bash, check, done, output, said, same};
 use super::ui::{Home, Ui, words};
 
 const FABLE: &str = "claude-fable-5-2";
@@ -237,6 +241,58 @@ pub(crate) fn cp26_damaged_record_leaves_no_way_on() -> Tried {
         ui.session.cost(),
     )?;
     same("spent later", ui.session.cost().spent, spent)?;
+    ui.end()
+}
+
+pub(crate) fn cp26_branched_session_runs_without_the_limit_of_the_user() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done()])?;
+    let mut ui = with_model(&home, FABLE)?;
+    ui.send(Command::Order(Order::Limit(Some(PLENTY))))?;
+    ui.send(Command::Order(Order::Fallback {
+        model: OPUS.into(),
+        on: true,
+    }))?;
+    ui.until(|session| session.cost().limit.is_some() && !session.cost().fallbacks.is_empty())?;
+    ui.turn()?;
+    ui.until(|session| session.cost().spent > 0 && session.cost().held == 0)?;
+    let message = *mine(&ui.session).first().ok_or("no message")?;
+    let record = |id: &str| home.places.sessions().join(id).join("costs.json");
+    let own = record(&ui.id);
+    // It is written after it is shown.
+    let spent = format!(r#""spent":{},"#, ui.session.cost().spent);
+    let until = Instant::now() + PATIENCE;
+    let kept = loop {
+        let kept = fs::read_to_string(&own).map_err(said)?;
+        if kept.contains(&spent) {
+            break kept;
+        }
+        check(Instant::now() < until, "the record", kept)?;
+        thread::sleep(Duration::from_millis(10));
+    };
+
+    // What cannot be read may have held another limit, and so may what is not what holds here.
+    let other = kept.replace("50000000", "null");
+    for (id, text) in [(20, "{"), (21, other.as_str())] {
+        fs::write(&own, text).map_err(said)?;
+        let why = ui.branch(id, message)?.err().unwrap_or_default();
+        check(why.contains("한도"), "why there is no branch", why)?;
+        let id = SessionId::new(id).to_string();
+        check(!record(&id).exists(), "left behind", id)?;
+    }
+
+    fs::write(&own, kept).map_err(said)?;
+    let branch = ui.branch(22, message)??.to_string();
+    ui.end()?;
+    let mut ui = home.open(Open::Existing(branch))?;
+    ui.until(|session| !model(session).is_empty())?;
+    let cost = ui.session.cost();
+    let taken = (cost.limit, cost.spent, cost.fallbacks.as_slice());
+    let chosen = [Text::new(OPUS)];
+    let wanted = (Some(PLENTY), 0, chosen.as_slice());
+    same("what the branch begins with", taken, wanted)?;
+    let line = told(&ui.session, &["갈라낸 세션", "비용 한도 $50.00"]);
+    same("told", line, 1)?;
     ui.end()
 }
 
