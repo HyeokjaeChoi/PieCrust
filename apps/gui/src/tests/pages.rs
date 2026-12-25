@@ -1871,8 +1871,6 @@ fn shade([r, g, b, a]: [f32; 4]) -> Color {
     }
 }
 
-/// The composer has no dark outline at rest. Its surface, its words and its buttons set it off,
-/// and the outline comes with the keyboard or with increased contrast.
 #[test]
 fn cp12_gui_composer_looks_focused_while_another_field_or_a_button_is() {
     let mut ui = Ui::new(WIDE);
@@ -1924,6 +1922,8 @@ fn cp12_gui_composer_looks_focused_while_another_field_or_a_button_is() {
     assert!(!edged(&ui), "the search of the files has the keyboard");
 }
 
+/// The composer has no dark outline at rest. Its surface, its words and its buttons set it off,
+/// and the outline comes with the keyboard or with increased contrast.
 #[test]
 fn cp12_gui_composer_cannot_be_told_from_its_ground_or_has_no_edge_when_needed() {
     let composer = |ui: &Ui| {
@@ -2238,5 +2238,66 @@ fn cp12_gui_what_increased_contrast_asks_for_has_no_edge() {
             &menu.path,
             menu.border_color.expect("no edge on a menu"),
         );
+    }
+}
+
+#[test]
+fn cp12_gui_bar_says_again_what_was_asked_first() {
+    let listed = |name: Option<&str>| {
+        let mut session = entry(9, "~/work/parser", "파서를 고쳐 줘", 5, true);
+        session.name = name.map(Text::new);
+        Update::Sessions(vec![session])
+    };
+    // What the heading of the bar shows, and what it is called.
+    let heading = |ui: &Ui| {
+        let mut elements = ui.window.elements().into_iter();
+        let title = elements.find(|element| element.key.as_deref() == Some("title"));
+        let title = title.unwrap();
+        let shown = title.text.unwrap().replace('\u{2060}', "");
+        (shown, title.accessible_name.unwrap())
+    };
+    let said = |shown: &str, name: &str| (shown.to_owned(), name.to_owned());
+    let mut ui = Ui::new(WIDE);
+    assert_eq!(heading(&ui), said("work", "새 대화"));
+    ui.events([Event::UserMessage("파서를 고쳐 줘".into())]);
+    ui.update(listed(None));
+    // The folder, once: no path beside it or below the input.
+    assert_eq!(heading(&ui), said("work", "파서를 고쳐 줘"));
+    assert!(!ui.shows("~/"), "{:#?}", ui.texts());
+    ui.update(listed(Some("파서 손보기")));
+    assert_eq!(heading(&ui), said("파서 손보기", "파서 손보기"));
+    assert!(ui.shows("~/"));
+}
+
+#[test]
+fn cp12_gui_question_touches_the_conversation() {
+    // A window without margins gives it one of its own.
+    for size in [SMALL, WIDE] {
+        let mut ui = Ui::new(size);
+        ui.events(fixtures::stream_without_breaks(1));
+        ui.events([Event::Asked {
+            id: "q1".into(),
+            question: "어느 쪽으로 할까요?".into(),
+            choices: vec!["하나".into()],
+        }]);
+        let elements = ui.window.elements();
+        let above = elements
+            .iter()
+            .find(|element| element.path.ends_with("/chat/#0"));
+        let [_, y, _, height] = above.unwrap().rect;
+        let apart = named(&ui, "group", "에이전트의 질문").rect[1] - y - height;
+        assert!(apart >= theme::S2 - 0.5, "{size:?}: {apart}");
+    }
+}
+
+#[test]
+fn cp12_gui_hint_of_the_field_breaks_in_a_narrow_window() {
+    for size in [SMALL, (800.0, 700.0)] {
+        let height = |ui: &Ui| named(ui, "textbox", "메시지").rect[3];
+        let mut ui = Ui::new(size);
+        let one_line = height(&ui);
+        ui.events([Event::UserMessage("고쳐 줘".into()), Event::RunStarted]);
+        // A second line would be as tall again as the first.
+        assert!(height(&ui) < 1.5 * one_line, "{size:?}: {}", height(&ui));
     }
 }

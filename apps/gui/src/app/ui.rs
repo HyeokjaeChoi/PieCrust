@@ -9,9 +9,9 @@ use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, TextEdit, TextInput,
-    Tx, WRITE, button, card, choosing_button, col, danger, dialog_pops, dot, el, field, grip,
-    icon_button, keycaps, kit, label, mark, panel, paragraph, primary, row, side_row, signed,
+    Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, TextEdit,
+    TextInput, Tx, WRITE, button, card, choosing_button, col, danger, dialog_pops, dot, el, field,
+    grip, icon_button, keycaps, kit, label, mark, panel, paragraph, primary, row, side_row, signed,
     waits_for_another,
 };
 use crate::shared::{Change, Request};
@@ -242,7 +242,7 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32) -> El {
 }
 
 /// The icon of a panel: the only way to it beside its shortcut, and the way back.
-fn opener(app: &App, k: &Kit, shown: &'static Panel) -> El {
+fn opener(app: &App, k: &Kit, shown: &'static Panel, behind: Color) -> El {
     let sign = shown.sign.and_then(|sign| sign(app));
     let name = match &sign {
         Some(sign) => format!("{}, {}", shown.name, sign.words),
@@ -266,14 +266,16 @@ fn opener(app: &App, k: &Kit, shown: &'static Panel) -> El {
         Side::Left => button,
         Side::Right => button.help_side(HelpSide::Left),
     };
-    signed(k, shown.id, button, sign.as_ref()).key(format!("icon of {}", shown.id))
+    // Its count lies on the tile of the chosen one, or else on what is behind the icon.
+    let ground = if open { k.bg.default.rest } else { behind };
+    signed(k, shown.id, button, sign.as_ref(), ground).key(format!("icon of {}", shown.id))
 }
 
 /// The icons of the left side lie beside the buttons of the window, where a column of them would
 /// have to begin.
-fn openers(app: &App, k: &Kit) -> impl Iterator<Item = El> {
+fn openers(app: &App, k: &Kit, behind: Color) -> impl Iterator<Item = El> {
     let panels = app.layout.on(Side::Left);
-    panels.map(|panel| opener(app, k, panel))
+    panels.map(move |panel| opener(app, k, panel, behind))
 }
 
 /// The icons of the right side. They stay where they are, whatever opens and closes beside them.
@@ -294,7 +296,7 @@ fn rail(app: &App, k: &Kit) -> El {
         .children(
             app.layout
                 .on(Side::Right)
-                .map(|panel| opener(app, k, panel)),
+                .map(|panel| opener(app, k, panel, k.bg.basement.rest)),
         )
 }
 
@@ -318,7 +320,7 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
         .key("sidebar")
         .h_full()
         .min_h(0.0)
-        .child(bar(place.inset).children(openers(app, k)))
+        .child(bar(place.inset).children(openers(app, k, k.bg.basement.rest)))
         .child(row().w_full().px(S2).child(new))
         .child(sessions::view(
             &app.sessions,
@@ -332,19 +334,27 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
 fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Vec<El>) -> El {
     // In one look the bar says which session this is also beside the list, and where it works.
     let narrow_row = app.layout.row() < theme::ROOMY;
-    let folder = k.form.then(|| chat::headed(&app.chat, narrow_row, k));
-    let folder = folder.flatten();
-    // Or else the list beside it says which session this is.
-    let title = (alone || folder.is_some()).then(|| {
-        label(
-            title(app).unwrap_or("새 대화"),
-            theme::UI_STRONG,
-            k.fg.neutral,
-        )
-        .role("heading")
-        .level(1)
-        .key("title")
-    });
+    let heading = |words: String| {
+        label(words, theme::UI_STRONG, k.fg.neutral)
+            .role("heading")
+            .level(1)
+            .key("title")
+    };
+    let session = || title(app).unwrap_or("새 대화").to_owned();
+    // Until the user names a session, its name is only what was asked first, which stands right
+    // below. The bar says the folder then, and the heading is still that of the session.
+    let named = app.desk.id().is_some_and(|id| app.sessions.named(id));
+    let unnamed = (k.form && !named).then(|| chat::folder_of(&app.chat));
+    let (title, folder) = match unnamed.flatten() {
+        Some((name, whole)) => (Some(heading(name).label(session()).help(whole)), Some(el())),
+        None => {
+            let folder = k.form.then(|| chat::headed(&app.chat, narrow_row, k));
+            let folder = folder.flatten();
+            // Or else the list beside it says which session this is.
+            let title = (alone || folder.is_some()).then(|| heading(session()));
+            (title, folder)
+        }
+    };
     let new = icon_button(k, &WRITE, "새 세션")
         .press_on_return(true)
         .on_press(new_session);
@@ -354,8 +364,15 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
     };
     // Elsewhere the icons have a column of their own.
     let last = app.layout.narrow().then(|| app.layout.last());
+    // What the icons of the bar lie on.
+    let lies = if chat::sheet(&app.chat, k) && !app.layout.narrow() {
+        k.bg.default.rest
+    } else {
+        k.around().rest
+    };
+    let placed = folder.is_some();
     let head = bar(inset)
-        .children(alone.then(|| openers(app, k)).into_iter().flatten())
+        .children(alone.then(|| openers(app, k, lies)).into_iter().flatten())
         .children(alone.then(|| new.build(k)));
     let head = match folder {
         Some(folder) => {
@@ -384,11 +401,12 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
         // A column of icons beside it has its own space.
         .pr(if app.layout.narrow() { S2 } else { 0.0 })
         .child(more(app, k, layers))
-        .children(last.map(|last| opener(app, k, last)));
+        .children(last.map(|last| opener(app, k, last, lies)));
     let around = chat::Around {
         head,
         narrow: app.layout.narrow(),
         row: app.layout.row(),
+        placed,
     };
     let view = chat::view(&app.chat, app.waited, around, k, App::chat_port(), layers);
     col()
@@ -582,11 +600,20 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
             col()
                 .w_full()
                 .gap(S4)
-                .child(col().w_full().gap(S1).children(which).child(paragraph(
-                    about,
-                    theme::BODY,
-                    k.fg.neutral,
-                )))
+                .child(
+                    col()
+                        .w_full()
+                        .gap(S1)
+                        .children(which)
+                        // A paragraph for each line of the words.
+                        .child(
+                            col().w_full().gap(S2).children(
+                                about
+                                    .split('\n')
+                                    .map(|line| paragraph(line, theme::BODY, k.fg.neutral)),
+                            ),
+                        ),
+                )
                 .child(buttons),
         )
         .build(k, layers);

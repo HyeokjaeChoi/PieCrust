@@ -124,6 +124,10 @@ impl Sessions {
         self.note = match (unread, hits.len()) {
             (0, 0) => Some(Text::new("맞는 세션이 없습니다")),
             (0, _) => None,
+            // What the search found comes first, which is nothing.
+            (_, 0) => Some(Text::new(&format!(
+                "맞는 세션이 없습니다. 세션 {unread}개는 끝까지 찾아보지 못했습니다"
+            ))),
             _ => Some(Text::new(&format!(
                 "세션 {unread}개는 끝까지 찾아보지 못했습니다"
             ))),
@@ -163,6 +167,12 @@ impl Sessions {
         entries
             .find(|entry| entry.id.as_str() == id)
             .map(SessionEntry::title)
+    }
+
+    /// Whether the user gave this session a name, as far as the last list knows.
+    pub(crate) fn named(&self, id: &str) -> bool {
+        let mut entries = self.entries.iter().flatten();
+        entries.any(|entry| entry.id.as_str() == id && entry.name.is_some())
     }
 
     pub(crate) fn close_menu(&mut self) {

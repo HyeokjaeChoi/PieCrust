@@ -430,7 +430,14 @@ pub(crate) struct Sign {
 
 /// An icon button with its sign in the corner, on a ground that keeps it apart from the icon.
 /// `name` is the button's alone, and stays while the count changes.
-pub(crate) fn signed(k: &Kit, name: &str, button: El, sign: Option<&Sign>) -> El {
+pub(crate) fn signed(
+    k: &Kit,
+    name: &str,
+    button: El,
+    sign: Option<&Sign>,
+    // A count lies on a chip of the ground behind it, which keeps it apart from the icon.
+    ground: rune::Color,
+) -> El {
     let Some(sign) = sign else { return button };
     let color = if sign.urgent {
         k.fg.warning
@@ -451,7 +458,7 @@ pub(crate) fn signed(k: &Kit, name: &str, button: El, sign: Option<&Sign>) -> El
                 .px(3.0)
                 .center()
                 .radius(theme::COUNT.line_height / 2.0)
-                .fill(k.bg.basement.rest)
+                .fill(ground)
                 .child(
                     RollingText::new(format!("count of {name}"), words)
                         .font(theme::COUNT)

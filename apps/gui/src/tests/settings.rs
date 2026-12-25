@@ -111,6 +111,21 @@ fn to_the_shortcuts(ui: &mut Ui) {
     ui.settle();
 }
 
+/// Why a key was refused stands right below the row with this button, not above all rows.
+fn below_the_row(ui: &Ui, button: &str) {
+    let elements = ui.window.elements();
+    let alert = elements.iter().find(|element| element.role == "alert");
+    let row = elements
+        .iter()
+        .find(|element| element.accessible_name.as_deref() == Some(button));
+    let ([_, top, ..], [_, y, _, height]) = (alert.unwrap().rect, row.unwrap().rect);
+    let below = top - y - height;
+    assert!(
+        (0.0..crate::shared::kit::theme::SETTING_ROW).contains(&below),
+        "{below}"
+    );
+}
+
 #[test]
 fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
     let home = Home::default();
@@ -125,9 +140,11 @@ fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
     // Copy stays copy.
     ui.chord(Key::Command('c'), COMMAND);
     assert!(ui.shows("다른 일에 쓰는 키라서 바꿀 수 없습니다"));
+    below_the_row(&ui, "바뀐 내용 바꾸기");
     ui.click("button", "바뀐 내용 바꾸기");
     ui.chord(Key::Command('f'), COMMAND);
     assert!(ui.shows("이미 '대화에서 찾기'에 쓰는 키입니다"));
+    below_the_row(&ui, "바뀐 내용 바꾸기");
     // Esc ends the wait and leaves the card.
     ui.click("button", "바뀐 내용 바꾸기");
     ui.press(Key::Escape);
@@ -247,9 +264,21 @@ fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
     assert_eq!(ui.sent(), asks);
     assert!(ui.shows("확인하는 중입니다"));
     ui.update(Update::Diagnosis(checks()));
-    assert!(ui.shows("[문제] LLM key"));
+    let words = |start: &str| {
+        let mut elements = ui.window.elements().into_iter();
+        let found = elements.find(|element| {
+            let text = element.text.as_deref().unwrap_or_default();
+            text.replace('\u{2060}', "").starts_with(start)
+        });
+        found.unwrap_or_else(|| panic!("no {start}"))
+    };
+    // The word of what was found stands at the end of the line with the name.
+    let ([x, y, _, height], [left, top, _, tall]) = (words("LLM key").rect, words("문제").rect);
+    assert!((y + height / 2.0 - top - tall / 2.0).abs() < 2.0 && left > x);
+    // Only what is a command and nothing else lies in a box for one.
+    assert!(words("xcode-select --install").fill.a > 0.0);
+    assert!(words("LLM key가 없습니다").fill.a == 0.0);
     assert!(ui.shows("security add-generic-password"));
-    assert!(ui.shows("xcode-select --install"));
     ui.click("button", "다시 확인");
     assert_eq!(ui.sent(), asks);
     // From the card of the settings too.
