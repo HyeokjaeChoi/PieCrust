@@ -97,6 +97,9 @@ pub(crate) trait Overlay {
     /// The time, before each key and frame. For a page where a key counts only after a while.
     fn tick(&mut self, _now: Instant) {}
 
+    /// The card of an approval lies over it.
+    fn covered(&mut self) {}
+
     /// The servers of the session: when it opens, and whenever they may have changed.
     fn servers(&mut self, _servers: &Servers) {}
 

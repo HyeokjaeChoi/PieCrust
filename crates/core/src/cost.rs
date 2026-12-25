@@ -30,8 +30,12 @@ pub struct Cost {
     pub fallbacks: Vec<Text>,
     /// The model that was asked last, and the one that answered.
     pub last: Option<(Text, Text)>,
-    /// The last request was not sent, because it may have cost more than is left of the limit.
+    /// Since the user did something last, a request was not sent because it may have cost more than
+    /// is left of the limit.
     pub over: bool,
+    /// A request was not sent because others that run hold what is left of the limit, and none as
+    /// dear was sent since.
+    pub busy: bool,
     /// The record of the session cannot be read. No request is sent before the user has set a
     /// limit, or none.
     pub damaged: bool,
@@ -64,20 +68,24 @@ pub struct Group {
 impl Cost {
     /// What is wrong, and what the user can do about it.
     pub fn problem(&self) -> Option<&'static str> {
-        match (self.damaged, self.unkept, self.over) {
-            (true, _, _) => Some(
+        match (self.damaged, self.unkept, self.over, self.busy) {
+            (true, ..) => Some(
                 "비용 기록이 손상되어 지금까지 쓴 금액을 모릅니다. 한도를 새로 정하거나 한도 없이 \
                  계속하기를 고를 때까지 모델에 요청을 보내지 않습니다. 비용은 0부터 다시 셉니다.",
             ),
-            (false, true, _) => Some(
+            (false, true, ..) => Some(
                 "비용을 디스크에 적지 못했습니다. 디스크에 빈 곳이 있는지 확인하세요. 한도가 \
                  있으면 다시 적을 수 있을 때까지 요청을 보내지 않습니다.",
             ),
-            (false, false, true) => Some(
-                "남은 금액이 모자랄 수 있어 마지막 요청을 보내지 않았습니다. 한도를 올리거나 새 \
-                 세션을 시작하세요.",
+            (false, false, true, _) => Some(
+                "남은 금액이 모자랄 수 있어 요청을 보내지 않았습니다. 한도를 올리거나 새 세션을 \
+                 시작하세요.",
             ),
-            (false, false, false) => None,
+            (false, false, false, true) => Some(
+                "한도까지 남은 금액을 지금 도는 요청이 잡아 두고 있어 요청을 보내지 않았습니다. 그 \
+                 요청이 끝난 뒤 다시 시도하거나 한도를 올리세요.",
+            ),
+            (false, false, false, false) => None,
         }
     }
 

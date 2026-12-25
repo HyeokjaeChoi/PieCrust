@@ -14,9 +14,10 @@
 //! What is over a limit is left out as a whole, and said. Part of a skill would be another skill.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs::{self, DirBuilder};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -25,11 +26,12 @@ use piecrust_policy::display::{DisplayText, quoted, revealed};
 use piecrust_protocol::files::{Folder, Kind, MAX_FOLDERS};
 use piecrust_protocol::instructions::{self, Instructions, Origin, Skill, Trust};
 use piecrust_sandbox::State;
+use piecrust_sandbox::folder::OpenFolder;
 use ring::digest;
 
 use crate::files::Files;
-use crate::repositories::itself;
-use crate::start::{O_NOFOLLOW, O_NONBLOCK, holds};
+use crate::repositories::enter;
+use crate::start::holds;
 
 /// Where the user's own lie, in the folder of what stays.
 const OWN_SKILLS: &str = "skills";
@@ -345,7 +347,8 @@ fn own_skills(
             }
             let mut parts = Vec::new();
             let mut notes = Vec::new();
-            walk(&real, "", MOST_DEPTH, &mut parts, &mut notes)?;
+            let skill = enter(&real).map_err(unread)?;
+            walk(&skill, "", MOST_DEPTH, &mut parts, &mut notes)?;
             checked(&mut parts)?;
             left_out.extend(notes.iter().map(|note| named(&name, note)));
             Ok(parts)
@@ -366,17 +369,14 @@ fn named(skill: &str, why: &str) -> Text {
 /// Nothing may write there ([`mine`]). Whoever does so nevertheless and puts a link or a pipe in
 /// the place of something gets nothing else read, and holds nobody up.
 fn walk(
-    folder: &Path,
+    folder: &OpenFolder,
     below: &str,
     depth: usize,
     parts: &mut Vec<Part>,
     notes: &mut Vec<String>,
 ) -> Result<(), Why> {
-    let problem = |error: io::Error| format!("읽지 못했습니다: {error}");
-    let (_open, itself) = itself(folder).map_err(problem)?;
-    for entry in fs::read_dir(&itself).map_err(problem)? {
-        let entry = entry.map_err(problem)?;
-        let name = entry.file_name();
+    for entry in folder.entries().map_err(unread)? {
+        let (name, kind) = entry.map_err(unread)?;
         let name = name.to_str().ok_or("이름이 글이 아닌 파일이 있습니다")?;
         if name.starts_with('.') || name == "node_modules" {
             continue;
@@ -386,21 +386,25 @@ fn walk(
             note(notes, &path, &why)?;
             continue;
         }
-        let kind = entry.file_type().map_err(problem)?;
         if kind.is_symlink() {
             note(notes, &path, "link라 주지 않았습니다")?;
         } else if kind.is_dir() {
             let depth = depth.checked_sub(1).ok_or_else(too_deep)?;
-            walk(&folder.join(name), &format!("{path}/"), depth, parts, notes)?;
+            let folder = folder.folder(name.as_ref()).map_err(unread)?;
+            walk(&folder, &format!("{path}/"), depth, parts, notes)?;
         } else if kind.is_file() {
             if parts.len() == MOST_FILES {
                 return Err(too_many());
             }
-            let (runs, bytes) = read(&entry.path(), MOST_BYTES).map_err(problem)?;
+            let (runs, bytes) = read(folder, name.as_ref(), MOST_BYTES).map_err(unread)?;
             parts.push(Part { path, runs, bytes });
         }
     }
     Ok(())
+}
+
+fn unread(error: io::Error) -> Why {
+    format!("읽지 못했습니다: {error}")
 }
 
 fn too_deep() -> Why {
@@ -415,20 +419,13 @@ fn too_many() -> Why {
     format!("파일이 {MOST_FILES}개보다 많아 주지 않았습니다")
 }
 
-/// A plain file, which is no link itself: whether it can be run, and its bytes, one more than `most` of them at most.
-fn read(path: &Path, most: usize) -> io::Result<(bool, Vec<u8>)> {
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(O_NOFOLLOW | O_NONBLOCK)
-        .open(path)?;
-    let about = file.metadata()?;
-    if !about.is_file() {
-        return Err(io::Error::other("일반 파일이 아닙니다"));
-    }
+/// A plain file: whether it can be run, and its bytes, one more than `most` of them at most.
+fn read(folder: &OpenFolder, name: &OsStr, most: usize) -> io::Result<(bool, Vec<u8>)> {
+    let file = folder.file(name)?;
+    let runs = file.metadata()?.permissions().mode() & 0o111 != 0;
     let mut bytes = Vec::new();
     file.take(most as u64 + 1).read_to_end(&mut bytes)?;
-    let mode = std::os::unix::fs::PermissionsExt::mode(&about.permissions());
-    Ok((mode & 0o111 != 0, bytes))
+    Ok((runs, bytes))
 }
 
 /// Sorts them, and holds them against the limits.
@@ -711,8 +708,7 @@ fn command_file(real: &Path) -> io::Result<Vec<u8>> {
         .parent()
         .zip(real.file_name())
         .ok_or(io::ErrorKind::NotFound)?;
-    let (_open, folder) = itself(folder)?;
-    Ok(read(&folder.join(name), MOST_TEXT)?.1)
+    Ok(read(&enter(folder)?, name, MOST_TEXT)?.1)
 }
 
 /// Without a record, or with one that cannot be read, nothing of the workspace is on.
@@ -772,6 +768,7 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
+    use crate::repositories::tests::{after_the_swap, swap_once_entered};
 
     fn folder() -> PathBuf {
         let name = format!("pc-skills-{:016x}", RandomState::new().hash_one(0_u8));
@@ -899,6 +896,39 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn cp04_own_skill_is_read_where_a_link_leads_that_came_meanwhile() {
+        let root = folder();
+        for (place, text) in [("own", "inside"), ("outside", "outside")] {
+            write(&root.join(place).join("s/SKILL.md"), text);
+            write(&root.join(place).join("s/folder/deep"), text);
+            write(&root.join(place).join("c/c.md"), text);
+        }
+        let own = root.join("own");
+        swap_once_entered(&own.join("s"), &root.join("outside/s"));
+        let mut left_out = Vec::new();
+        let skills = own_skills(&own, &[], &mut left_out);
+        after_the_swap(&own);
+        let mut texts = skills.iter().flat_map(|(_, parts)| parts);
+        assert!(texts.all(|part| part.bytes == b"inside"), "from elsewhere");
+        // `c` has no `SKILL.md`, and is not there any more to be asked.
+        let read = skills.iter().map(|(name, parts)| (&**name, parts.len()));
+        let read: Vec<_> = read.collect();
+        assert_eq!(read, [("s", 2)], "{left_out:?}");
+
+        fs::remove_dir_all(own.join("aside")).unwrap();
+        swap_once_entered(&own.join("c"), &root.join("outside/c"));
+        let mut left_out = Vec::new();
+        let commands = own_commands(&own.join("c"), &[], &mut left_out);
+        after_the_swap(&own);
+        assert_eq!(
+            commands,
+            [("c.md".to_owned(), b"inside".to_vec())],
+            "{left_out:?}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
     /// Code that swaps a file for a link or a pipe, and a folder for a link, as fast as it can.
     /// It gets nowhere near a skill of the user's own, but only as long as [`mine`] holds.
     #[test]
@@ -930,7 +960,9 @@ mod tests {
             let began = Instant::now();
             while began.elapsed() < Duration::from_secs(4) {
                 let (mut parts, mut notes) = (Vec::new(), Vec::new());
-                let done = walk(&skill, "", MOST_DEPTH, &mut parts, &mut notes);
+                let done = enter(&skill)
+                    .map_err(unread)
+                    .and_then(|skill| walk(&skill, "", MOST_DEPTH, &mut parts, &mut notes));
                 seen[0] += usize::from(done.is_err() || !notes.is_empty());
                 for part in parts.iter().filter(|part| part.path != HEAD) {
                     assert!(part.bytes == inside.as_bytes(), "{}", part.path);
