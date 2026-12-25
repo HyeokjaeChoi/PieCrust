@@ -98,7 +98,7 @@ async fn cp02_nobody_hears_that_nothing_can_be_recorded_or_that_it_works_again()
         this_session(),
         Arc::clone(&journal),
         policy,
-        there(),
+        (there(), mpsc::channel(1).0),
         commands,
         WAIT,
     );
@@ -149,7 +149,7 @@ async fn cp03_work_that_died_is_waited_for_forever() {
         this_session(),
         journal,
         Arc::new(Mutex::new(policy)),
-        there(),
+        (there(), mpsc::channel(1).0),
         commands(&outer.directory()),
         WAIT,
     );

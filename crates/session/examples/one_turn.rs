@@ -88,6 +88,7 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         environment: piecrust_session::environment()?,
         llm_key: Box::new(|| Ok(KEY.to_owned().into())),
         git_token: std::sync::Arc::new(|| Ok(None)),
+        mcp_token: std::sync::Arc::new(|_| Ok(None)),
         outside: fake.into(),
     };
 

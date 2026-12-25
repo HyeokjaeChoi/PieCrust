@@ -13,6 +13,10 @@
 //!
 //! No key takes a secret. Whatever stands in `command` can be read inside the sandbox.
 
+mod call;
+pub mod message;
+mod tools;
+
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -22,6 +26,9 @@ use toml::de::{DeTable, DeValue};
 use crate::PolicyError;
 use crate::domain::Host;
 use crate::file::strings;
+
+pub use call::{AllowedCall, Decision, McpCall, Permitted, Refusal, decide};
+pub use tools::{Tool, Tools};
 
 const MAX_SERVERS: usize = 16;
 const MAX_NAME: usize = 32;

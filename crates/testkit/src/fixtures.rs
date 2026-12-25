@@ -19,8 +19,11 @@ use piecrust_protocol::mcp::{
 use piecrust_protocol::memory::{Memory, Note};
 use piecrust_protocol::{Changes, Environment, SessionId};
 
+/// With text that would like to be a member of its own, and a sign that no screen draws.
+pub const MCP_ARGUMENTS: &str = r#"{"title":"로그인 오류, \"priority\": 1","body":"첫 줄\n둘째 줄\u202e","labels":["bug","한 줄에 다 들어가지 않는 긴 이름표 한 줄에 다 들어가지 않는 긴 이름표 끝"],"parent":{}}"#;
+
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
-pub fn questions() -> [(Question, &'static [&'static str]); 3] {
+pub fn questions() -> [(Question, &'static [&'static str]); 4] {
     let question = |number, what, warnings: &[&str], hold| Question {
         id: RequestId {
             session: SessionId::new(1),
@@ -55,6 +58,12 @@ pub fn questions() -> [(Question, &'static [&'static str]); 3] {
         directory: Directory::Workspace,
     };
     let host = What::Host("new.example.net".into());
+    let call = What::McpCall {
+        server: "linear".into(),
+        address: "https://mcp.example.com/mcp".into(),
+        tool: "create_issue".into(),
+        arguments: MCP_ARGUMENTS.into(),
+    };
     // More than most commands have, and a path of about a thousand characters.
     let outside = format!(
         "5번째 인수는 워크스페이스 밖으로 이어집니다: /{}끝까지.sh",
@@ -122,6 +131,37 @@ pub fn questions() -> [(Question, &'static [&'static str]); 3] {
                 "백그라운드에 남긴 프로세스도 함께 끝납니다.",
                 "실행 시간 제한은 없습니다. 멈추려면 작업을 중지하세요.",
                 "밖에서 한 번 실행",
+            ],
+        ),
+        (
+            question(
+                4,
+                call,
+                &[
+                    "이 요청은 당신의 계정으로 서버에 전달되고 되돌릴 수 없습니다.",
+                    "샌드박스 안의 어떤 프로그램이든 보냈을 수 있습니다.",
+                    "답은 에이전트와 LLM 제공자에게 전달됩니다.",
+                ],
+                1,
+            ),
+            &[
+                "MCP 호출",
+                "이 도구를 부를까요?",
+                "linear",
+                "https://mcp.example.com/mcp",
+                "create_issue",
+                "213바이트",
+                r#""title":"로그인 오류,"#,
+                r#""body":"첫 줄\n"#,
+                "↳ 둘째 줄\\u202e\"",
+                r#""labels":["#,
+                r#""bug""#,
+                r#""parent":{}"#,
+                "당신의 계정으로",
+                "어떤 프로그램이든",
+                "LLM 제공자에게",
+                "한 번만 보냅니다.",
+                "한 번 보내기",
             ],
         ),
     ]
@@ -769,6 +809,7 @@ pub fn mcp() -> Mcp {
                         tool("create_issue", "이슈를 만듭니다.", true, 0),
                         tool("get_issue", "이슈 하나를 읽습니다.", false, 3),
                     ],
+                    missing: vec![Text::new("get_isue")],
                     left_out: 1,
                 })),
             ),
