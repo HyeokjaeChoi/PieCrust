@@ -59,6 +59,8 @@ pub(crate) fn view<S: 'static>(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        // The ring is above the first line.
+        .pt(S2)
         .pb(S4)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
