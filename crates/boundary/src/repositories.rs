@@ -266,7 +266,7 @@ impl Known {
                 .file_name()
                 .is_some_and(|name| name.eq_ignore_ascii_case(".git"));
             let key = if usual {
-                key(&head, [open.about(".".as_ref())], false)
+                key(&head, [open.itself()], false)
             } else {
                 let parts = ["HEAD", "config", "commondir", "hooks"];
                 let parts = parts.map(|name| open.about(name.as_ref()));

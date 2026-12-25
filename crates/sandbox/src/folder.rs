@@ -35,7 +35,7 @@ impl OpenFolder {
     /// through some.
     #[cfg(target_os = "macos")]
     pub fn open(path: &Path) -> io::Result<Self> {
-        absolute(path)?;
+        resolved(path)?;
         let flags = LISTED.difference(OFlags::NOFOLLOW) | OFlags::NOFOLLOW_ANY;
         Ok(Self(open(path, flags, Mode::empty())?))
     }
@@ -45,7 +45,7 @@ impl OpenFolder {
     #[cfg(target_os = "linux")]
     pub fn open(path: &Path) -> io::Result<Self> {
         use std::path::Component;
-        absolute(path)?;
+        resolved(path)?;
         // Passes through without reading.
         let passed = LISTED | OFlags::PATH;
         let mut at = open("/", passed, Mode::empty())?;
@@ -91,18 +91,24 @@ impl OpenFolder {
         Ok(renameat(&self.0, one(old)?, &self.0, one(new)?)?)
     }
 
-    /// What has this name, a link itself. `.` is the folder.
+    /// What the folder itself is.
+    pub fn itself(&self) -> io::Result<Stat> {
+        Ok(fstat(&self.0)?)
+    }
+
+    /// What has this name, a link itself.
     pub fn about(&self, name: &OsStr) -> io::Result<Stat> {
         Ok(statat(&self.0, one(name)?, AtFlags::SYMLINK_NOFOLLOW)?)
     }
 
-    /// The name and the kind of everything in it.
+    /// The name and the kind of everything in it. Each is the name of one thing, so that whoever
+    /// goes down by them does not come out.
     pub fn entries(
         &self,
     ) -> io::Result<impl Iterator<Item = io::Result<(OsString, FileType)>> + '_> {
         let entry = |entry: rustix::io::Result<rustix::fs::DirEntry>| {
             let entry = entry?;
-            let name = OsStr::from_bytes(entry.file_name().to_bytes()).to_owned();
+            let name = one(OsStr::from_bytes(entry.file_name().to_bytes()))?.to_owned();
             // Some disks do not say it here.
             let kind = match entry.file_type() {
                 FileType::Unknown => FileType::from_raw_mode(self.about(&name)?.st_mode),
@@ -110,21 +116,28 @@ impl OpenFolder {
             };
             Ok((name, kind))
         };
-        let entries = Dir::read_from(&self.0)?.map(entry);
-        Ok(entries.filter(|entry| !matches!(entry, Ok((name, _)) if name == "." || name == "..")))
+        let own = |entry: &rustix::io::Result<rustix::fs::DirEntry>| {
+            let name = entry.as_ref().map(|entry| entry.file_name().to_bytes());
+            matches!(name, Ok(b"." | b".."))
+        };
+        let entries = Dir::read_from(&self.0)?;
+        Ok(entries.filter(move |entry| !own(entry)).map(entry))
     }
 }
 
-fn absolute(path: &Path) -> io::Result<()> {
-    match path.is_absolute() {
+/// Refuses a path that a walk could climb out with, and one that starts anywhere.
+fn resolved(path: &Path) -> io::Result<()> {
+    let mut names = path.as_os_str().as_bytes().split(|byte| *byte == b'/');
+    match path.is_absolute() && !names.any(|name| matches!(name, b"." | b"..")) {
         true => Ok(()),
         false => Err(io::ErrorKind::InvalidInput.into()),
     }
 }
 
-/// Refuses what is more than one name: a link in the middle would be followed, and `..` leads out.
+/// Refuses what is not the name of one thing in a folder: `..` leads out, `.` is no way down, and a
+/// link in the middle of a path would be followed.
 fn one(name: &OsStr) -> io::Result<&OsStr> {
-    match name == ".." || name.as_bytes().contains(&b'/') {
+    match matches!(name.as_bytes(), b"" | b"." | b"..") || name.as_bytes().contains(&b'/') {
         true => Err(io::ErrorKind::InvalidInput.into()),
         false => Ok(name),
     }
@@ -156,8 +169,23 @@ mod tests {
         for way in ["in/way", "in/way/below", "in/text", "in/none"] {
             assert!(OpenFolder::open(&root.join(way)).is_err(), "opened {way}");
         }
-        assert!(OpenFolder::open("in".as_ref()).is_err(), "relative");
-        for way in ["way", "..", "way/below", "below/../way", "text"] {
+        // It is there, where the tests run.
+        assert!(OpenFolder::open("src".as_ref()).is_err(), "relative");
+        // A walk that came by such a name would climb.
+        for way in ["in/..", "in/below/..", "in/../in", "in/.", "in/./below"] {
+            assert!(OpenFolder::open(&root.join(way)).is_err(), "opened {way}");
+        }
+        assert!(OpenFolder::open(&root.join("in/below")).is_ok());
+        for way in [
+            "way",
+            "..",
+            ".",
+            "",
+            "way/below",
+            "below/../way",
+            "below/",
+            "text",
+        ] {
             assert!(open.folder(name(way)).is_err(), "went to {way}");
         }
         for way in ["link", "way/below/text", "below/text", "..", "below"] {
