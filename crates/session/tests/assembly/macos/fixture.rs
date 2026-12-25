@@ -134,6 +134,10 @@ pub(crate) struct Place {
     pub(crate) key: String,
 }
 
+/// What the user is told first in every session here, because no [`Place`] is a repository.
+pub(crate) const NO_GIT: &str = "This session has no git: the folder is not the root of a git \
+    repository. Start in the root, or run `git init` here first";
+
 impl Place {
     pub(crate) fn new(
         root: &Root,
@@ -247,7 +251,7 @@ impl Place {
     pub(crate) async fn refusal(&self) -> Tried<Refusal> {
         match piecrust_boundary::start(self.inputs()?).await {
             Ok(_) => Err("the session started".to_owned()),
-            Err(refusal) => Ok(refusal),
+            Err(refused) => Ok(refused.refusal),
         }
     }
 }

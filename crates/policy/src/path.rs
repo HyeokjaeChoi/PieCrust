@@ -355,6 +355,28 @@ pub(crate) const IGNORABLE: [RangeInclusive<char>; 17] = [
     '\u{e0000}'..='\u{e0fff}',
 ];
 
+/// Whether a commit that adds or changes this path would touch a file that the sandbox closes: a
+/// `.env` file, or something in or around a path of `denied`. Every path is relative to the
+/// workspace and has `/` between its names.
+///
+/// Code inside can neither read nor write such a file, but it can commit any name. The next git
+/// command of the user then puts the committed content in the file's place, or commits what is in
+/// the file, where code inside can read it.
+pub fn commit_touches_closed(path: &str, denied: &[String]) -> bool {
+    let is_env = |name: &str| {
+        // The sandbox leaves these three open, in this spelling.
+        let example = matches!(name, ".env.example" | ".env.sample" | ".env.template");
+        let folded = fold(name).unwrap_or_default();
+        let env = folded.strip_prefix(".env");
+        !example && env.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    };
+    let names = |path: &str| path.split('/').map(fold).collect::<Vec<_>>();
+    let folded = names(path);
+    path.split('/').any(is_env)
+        // Also a file in the place of a folder that a denied path is in.
+        || denied.iter().any(|denied| folded.iter().zip(&names(denied)).all(may_be_same))
+}
+
 /// How far `root` covers `path`. The order matters: the best cover wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Cover {
@@ -364,10 +386,12 @@ enum Cover {
     Exact,
 }
 
+/// Whether some file system takes two folded names for the same.
+fn may_be_same((one, other): (&Option<String>, &Option<String>)) -> bool {
+    one.is_none() || other.is_none() || one == other
+}
+
 fn cover(root: &ResolvedPath, path: &ResolvedPath) -> Cover {
-    let may_be_same = |(root, name): (&Option<String>, &Option<String>)| {
-        root.is_none() || name.is_none() || root == name
-    };
     if path.names.starts_with(&root.names) {
         Cover::Exact
     } else if root.folded.len() <= path.folded.len()

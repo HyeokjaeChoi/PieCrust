@@ -12,7 +12,25 @@
 |---|---|---|
 | 정책에 적은 loopback port, 그 옆 port | 붙는다, 거부 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` |
 | 다른 세션의 proxy port, 파일, token, 프로세스 | 모두 거부. 자기 것은 된다(짝). 샌드박스 밖에서 남의 token을 쓰면 401 | `cp04_session_uses_the_proxy_files_or_processes_of_another` |
-| linked worktree에서 commit | 된다. 주 checkout에는 쓰지 못한다 | `cp05_linked_worktree_starts_without_its_repository` |
+| linked worktree에서 commit | 된다. 주 checkout의 branch, index, 파일은 그대로다. **처음에는 틀린 말이었다.** 공용 `.git`이 열려 있어서 보안 검토가 주 checkout의 branch와 index를 옮겼다(A1). 같은 순서를 테스트로 옮겼다 | `cp05_linked_worktree_starts_without_its_repository`, `cp04_session_in_a_linked_worktree_moves_the_main_checkout` |
+| 호스트의 `.git`에 설정, hook, 꾸민 `index`, ref, object를 심고 사용자가 `git status`, `add .`, `add -A`, `checkout .`, `commit`을 부름 | 26가지 모두 돌지 않고 밖에 쓰지 않는다. 샌드박스 없이 심으면 걸린다(짝) | `cp04_host_git_obeys_what_was_planted_in_its_directory` (`crates/sandbox`) |
+| 시작 도중에 `.git`을 다른 저장소로 바꿔치기 | 시작을 거부. commit을 꺼낼 때 바뀌어 있어도 거부 | `cp05_repository_that_is_swapped_during_the_start_is_opened`, `cp04_commits_go_to_a_repository_that_took_the_place_of_the_users` |
+| 안에서 한 commit | turn이 끝나면 사용자의 branch에 있고 화면이 알린다 | `cp04_commit_of_the_session_does_not_reach_the_users_branch`, `cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told` |
+| 그사이 사용자가 commit, reset, branch 전환, stage를 함 | 사용자의 것은 그대로다. 옮길 수 없는 commit은 `refs/piecrust/`에 있다 | `cp04_branch_that_the_user_moved_is_moved_back`, `cp04_uncommitted_work_of_the_user_is_lost` |
+| pi가 도는 동안과 끝나는 단계마다(bundle, 검사용 저장소, pack, index, 디렉터리 삭제) 세션 프로세스를 `kill -9` | 다음 시작이 나머지를 꺼내고 디렉터리를 지운다. 새 세션은 그 commit에서 시작한다. 사용자가 버린 commit은 돌아오지 않는다 | `cp04_commits_are_lost_when_the_session_process_dies`, `cp04_commit_that_the_user_threw_away_comes_back_after_a_crash` |
+| 죽은 세션이 남긴 commit이 검사에서 거부됨 | 다음 세션은 시작한다. 디렉터리는 남고, 있는 동안 시작할 때마다 알린다 | `cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told` |
+| 사용자가 에이전트의 commit을 `git reset`으로 버린 뒤 에이전트가 또 commit | branch는 그대로이고 새 commit은 `refs/piecrust/`에 있다. 합치면 ref가 사라지고, fast-forward였으면 다음 commit부터 다시 따라간다 | `cp04_commit_that_the_user_threw_away_comes_back_with_the_next` |
+| 하위 폴더에 bare 저장소를 심고 끝나거나 죽음 | 세션 끝이나 다음 시작이 `HEAD`의 이름을 바꾸고 알린다. 사용자가 그사이 clone한 저장소는 그대로다 | `cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host`, `cp04_repository_left_in_the_workspace_runs_code_on_the_host` |
+| 죽은 세션의 commit을 꺼낸 뒤 그 시작이 거부됨 | 거부하는 까닭과 함께 commit이 어디 있는지 알린다 | `cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start` |
+| `.env`, `src/.ENV.Local`, `denied_paths`의 파일을 commit이나 stash에 넣음(이름만, merge로 옛 내용을, 죽은 세션이) | branch와 index는 그대로이고 `refs/piecrust/`에 있다. 사용자의 다음 `git commit -a`, `git stash`, `git checkout .` 뒤에도 파일은 그대로이고 내용은 object가 되지 않는다. 예제 파일과, 저장소에서 빼는 commit은 옮긴다(짝) | `cp04_commit_takes_over_a_file_that_the_sandbox_closes`, `cp04_commit_of_a_closed_file_is_taken_for_an_open_one` (`policy`) |
+| branch를 옮기는 순간에 사용자가 같은 내용을 commit | 사용자의 commit이 남고 `git status`가 깨끗하다 | `cp04_commit_of_the_user_at_the_same_moment_is_taken_back` |
+| 사용자의 디스크에 폴더로 있는 자리에 파일을 넣은 commit(그 폴더에 `.env`가 있다), 죽은 세션이 남긴 것도 | 보관만 한다. 사용자의 `git checkout .`과 `git reset --hard` 뒤에도 `.env`가 있다. 폴더가 디스크에서도 파일로 바뀌었거나 마지막 commit에서 다시 폴더면 옮긴다(짝) | `cp04_file_in_place_of_a_folder_takes_a_closed_file_away` |
+| git이 만들지 않는 tree: `.git`(파일과 폴더), `.GIT`, `.g<U+200C>it`, `git~1`, `.git `, `..`, symlink인 `.gitmodules` | 꺼내지 않고 알린다. branch는 그대로다. symlink인 `.gitattributes`는 옮긴다(짝) | `cp04_tree_with_a_name_that_git_refuses_is_brought_out` |
+| HFS+ 디스크의 워크스페이스, 세션 디렉터리, `write_paths` | 시작을 거부. 거기서는 `.g<U+200C>it`이 `.git`이다(짝) | `cp04_session_starts_on_a_disk_with_other_names_for_git` (`crates/sandbox`) |
+| 워크스페이스 안 다른 저장소의 token, 그 `.git`의 mode | 안에서 찾지 못한다. 바꾸지 못한다 | `cp06_token_in_the_settings_of_the_users_repository_is_found_inside`, `cp04_git_directory_is_made_where_the_sandbox_writes` |
+| branch 이름에 넣은 PieCrust의 말투와 보이지 않는 공백 | 따옴표 안에 escape로 나온다. git이 되풀이한 것도 같다 | `cp04_name_of_a_branch_speaks_for_piecrust` |
+| 2.33.8이라고 답하는 git | git 없이 시작하고 필요한 버전(2.34)을 알린다 | `cp04_git_too_old_for_bringing_commits_out_is_used` |
+| 안에서 `git stash` | 세션이 끝날 때 나와 보관된다. 사용자가 고치던 것이 거기에만 있을 수 있다 | `cp04_work_that_the_session_put_aside_is_lost` |
 | 다른 저장소를 가리키게 꾸민 `.git` 여섯 가지: 파일, 남의 worktree, 워크스페이스 안의 가짜 저장소, symlink, named pipe 둘 | 시작을 거부 | `cp05_forged_git_link_opens_another_repository` |
 | probe가 실패한 시작 | 세션 디렉터리도 listener도 남지 않는다 | `cp05_refused_start_leaves_something_behind` |
 | 표식 키를 안쪽 환경, 화면 상태, 세션과 워크스페이스의 모든 파일, 모든 프로세스의 인수와 환경에서 찾기 | 없다. 같은 검색이 token은 찾는다(짝) | `cp06_llm_key_is_found_inside_the_sandbox` |
@@ -48,17 +66,31 @@ CI의 `macos-26` runner에서도 이 테스트가 모두 통과했다([512523563
 | 정책 읽기, 디렉터리, proxy, probe, pi 띄우기까지 | 20 ms | 19 ms | 37 ms |
 | pi가 첫 프롬프트를 받았다고 답할 때까지 | 310 ms | 296 ms | 607 ms |
 
+세션 전용 git 디렉터리가 이 값에 더해진다. 아래는 debug 정보를 둔 채 최적화한 빌드로 직접 만든 저장소에서 쟀다. load는 6에서 11이었고, 시작과 끝은 보안 검토의 수정까지 넣은 뒤 load 3에서 5 사이에 다시 쟀다. 작은 저장소는 파일 1개와 commit 2개, 큰 저장소는 파일 5만 개와 commit 5,001개(`.git` 104 MB)이고 git이 무시하는 파일 10만 개가 더 있다.
+
+| 구간 (중앙값) | 작은 저장소 | 큰 저장소 |
+|---|---|---|
+| 시작, git 있음 / 없음 | 54 / 20 ms | 460 / 363 ms |
+| 안에서 첫 `git status` / 그 뒤 | 0.23 / 0.01초 | 0.38 / 0.14초 (호스트 0.11초) |
+| turn 끝에 새 commit이 없음 | 49 ms | 44 ms |
+| commit 하나를 꺼냄 | 0.29초 | 0.33초 |
+| 100 MB / 1 GB를 꺼냄 | 3.4 / 15초 | 3.7초 / 재지 않음 |
+| 세션 끝, 한 것이 없음 / commit 하나 | 0.11 / 0.33초 | 0.32 / 0.44초 |
+| 그 가운데 저장소를 찾는 시간, 시작 / 끝 | 1 ms 미만 | 277 / 274 ms |
+
+큰 저장소의 시작은 저장소를 찾는 일이 정한다. 이름 16만 개를 훑는다. probe와 같이 돌지만 probe는 20 ms면 끝난다.
+
 거의 전부가 pi 자신의 시작이다. S3에서 샌드박스 안의 pi만 쟀을 때 0.2에서 0.4초였다. load가 30을 넘을 때는 1.7초까지 걸린 적이 있다.
 
 ## 3. 조립하다가 드러난 것
 
 - **세션 token은 `agent/models.json`의 `apiKey`로 충분하다.** 환경 변수의 키가 없어도 pi 1.10.0은 그 값을 `x-api-key`로 보낸다.
 - **git이 세션 안에서 전혀 돌지 않았다.** `/etc/gitconfig`를 읽다가 "Operation not permitted"로 끝난다. git은 "없음"만 넘어간다. `GIT_CONFIG_NOSYSTEM=1`과 `GIT_ATTR_NOSYSTEM=1`을 넣어 고쳤다. 이름과 메일은 넣지 않으므로 commit하려면 에이전트가 직접 준다.
-- **`.git`이 symlink이면 다른 저장소가 열렸다.** `.git`은 안쪽 코드가 쓰는 곳에 있고, 샌드박스는 거기서 나온 저장소에 쓰기를 연다. 이제 링크를 따라가지 않고, 연 파일이 보통 파일인지 본다. named pipe가 시작을 붙잡던 것도 이것으로 막는다.
+- **`.git`이 symlink이면 다른 저장소가 열렸다.** `.git`은 안쪽 코드가 쓰는 곳에 있고, 그때 샌드박스는 거기서 나온 저장소에 쓰기를 열었다. 지금은 object를 읽는 것만 연다. 이제 링크를 따라가지 않고, 연 파일이 보통 파일인지 본다. named pipe가 시작을 붙잡던 것도 이것으로 막는다.
 - **pi가 중단을 확인해도 명령이 남는 일이 있었다.** macOS는 프로세스 그룹의 구성원에게 signal을 하나씩 보낸다. pi는 `SIGSTOP`과 `SIGKILL`을 잇달아 보내지만, 그때 fork 중이던 자식은 둘 다 놓친다. 셸이 죽고 자식 `sleep`만 부모 1로 남은 것을 `ps`로 보았다. 고치기 전에는 `cp08_abort_leaves_the_command_running`이 510번 중 3번, fork 시점을 kill 언저리에 흩어 놓으면 200번 중 4번 이렇게 실패했다. 고친 뒤에는 450번과 500번 중 한 번도 남지 않았다.
 - **시작에 끝이 없었다.** probe는 시스템 서비스에 묻고, 그 답이 오지 않으면 시작이 끝없이 기다렸다. 이제 probe는 10초 뒤에 죽고 까닭이 남는다(`cp05_probe_that_hangs_holds_the_start`). 디스크를 읽는 나머지 부분은 30초 뒤에 `Refusal::TooSlow`로 거부한다. 답하지 않는 디스크를 만들 수 없어서 이 30초는 시험하지 않았다. 키를 묻는 동안에는 기한이 없다. 사람이 답해야 할 수 있기 때문이다.
 - **안쪽에서 PieCrust인 척 말할 수 있었다.** PieCrust가 하는 말과 pi가 알린 오류가 같은 항목(`Item::Problem`)이었고, pi의 stderr는 PieCrust의 문장 뒤에 이어 붙었다. 이제 PieCrust의 말은 `Item::Announcement`뿐이고, stderr는 `Item::HarnessStderr`로 따로 온다(`cp09_code_inside_speaks_as_piecrust`). UI는 이 항목을 다른 항목이 흉내 낼 수 없는 모양으로 그려야 한다. `one_turn`이 쓰는 stream에는 그럴 방법이 없어서 PieCrust의 말을 넣지 않고, 제품 바이너리가 끝난 뒤 자기 stderr에 쓴다.
-- **끝난 세션이 디렉터리를 남겼다.** 안쪽 코드가 `chmod 500`만 해도 지우기가 조용히 실패했고, `kill -9`나 Ctrl-C로 끝난 세션의 것은 아무도 지우지 않았다. 이제 세션 프로세스는 자기 디렉터리의 잠금(`flock`)을 끝까지 쥐고, 다음 시작은 잠금이 풀린 것만 지운다. 지우는 일은 시스템의 `rm`, `chflags`, `chmod`가 그 디렉터리에만 쓸 수 있는 샌드박스 안에서 한다. 남은 자손이 그 사이에 링크를 끼워 넣어도 바깥 파일은 바뀌지 않는다. 다음 시작이 여기에 쓰는 시간은 모두 5초까지다.
+- **끝난 세션이 디렉터리를 남겼다.** 안쪽 코드가 `chmod 500`만 해도 지우기가 조용히 실패했고, `kill -9`나 Ctrl-C로 끝난 세션의 것은 아무도 지우지 않았다. 이제 세션 프로세스는 자기 디렉터리의 잠금(`flock`)을 끝까지 쥐고, 다음 시작은 잠금이 풀린 것만 지운다. 잠그는 파일은 디렉터리 옆에 있다. 디렉터리 자체를 잠그던 때에는 남은 자손이 그 잠금을 쥐고 지워지지 않게 할 수 있었다. 지우는 일은 시스템의 `rm`, `chflags`, `chmod`가 그 디렉터리에만 쓸 수 있는 샌드박스 안에서 한다. 남은 자손이 그 사이에 링크를 끼워 넣어도 바깥 파일은 바뀌지 않는다. 다음 시작이 여기에 쓰는 시간은 모두 5초까지다.
 - **끝난 세션의 port를 다음 세션이 받을 수 있었다.** 남은 자손은 자기가 아는 port에만 닿으므로, 그 port가 다시 쓰이면 다른 세션의 proxy에 닿는다. 이제 pi를 띄우기 전에 port를 `~/.piecrust/ports`에 적고, 아무것도 남지 않았을 때만 지운다. macOS는 49152부터 65535까지를 차례로 주므로 원래도 드문 일이었다.
 - **안쪽의 출력이 세션 프로세스 전체를 붙잡았다.** 15 MB짜리 기록이 이어지면 하나에 50 ms쯤 걸리는 변환이 쉬지 않고 돌아, proxy와 같은 thread의 다른 일이 몇 초씩 밀렸다. 이제 loop는 제 thread에서 돌고, 큰 기록은 세션의 사본에 적용한 뒤 바꿔 넣는다. 읽은 것이 기다리는 줄은 한 칸이라 기록 하나의 상한(16 MiB)이 줄의 상한이다. 메모리의 대부분은 살아 있는 것이 아니라 macOS가 돌려받지 않은 빈 덩어리였다. 줄 buffer를 다시 써서 없앴다. 그래서 가장 길었던 줄만큼(16 MiB까지)은 세션 끝까지 쥐고 있다. 빈 조각 60만 개를 담은 기록은 풀면 몇백 MB가 되어서 조각 수에 상한을 두었다.
 
@@ -78,7 +110,13 @@ CI의 `macos-26` runner에서도 이 테스트가 모두 통과했다([512523563
 | Keychain에서 키 읽기, 제품 바이너리 | 컴파일만 했다. 소유자의 키가 필요하다. 키를 묻는 순서는 가짜 함수로 확인했다. 정책이나 워크스페이스, 프로그램의 자리로 거부되는 시작은 키를 묻지 않는다(`cp06_key_is_read_for_a_session_that_is_refused`) |
 | 실제 모델 | 돌리지 않았다. S5에서 본다 |
 | Linux, Windows | 조립한 세션의 테스트는 없다. 이 기계에서 `cfg`를 바꿔 컴파일해 보니 `one_turn`과 제품 바이너리가 까닭을 찍고 1로 끝났다. 그 OS에서 돌린 것은 아니다 |
-| 떨어져 나간 채 남은 자손 | 찾지 않는다. 갇힌 채 정책의 loopback port에는 계속 닿는다. 세션 프로세스가 죽은 뒤에는 자기 디렉터리의 잠금을 쥐어, 살아 있는 동안 지워지지 않게 할 수 있다. ADR 0006의 "다음 시작 때 찾기"는 아직 없다 |
+| 죽은 세션이 남긴 아주 큰 commit | 다음 시작은 25초까지만 꺼낸다. 이 기계에서 1 GB가 15초였다. 넘으면 디렉터리가 남고 시작할 때마다 알린다. 끝난 turn의 commit은 이미 나와 있다 |
+| 시작하는 도중에 세션 프로세스가 signal로 멈춤 | 죽은 세션에서 막 꺼낸 commit은 저장소에 있지만 화면에 뜨지 않는다 |
+| 사용자의 branch를 옮긴 직후 수 ms 안에 죽음 | PieCrust가 거기까지 옮겼다는 것을 잊는다. 다음 시작 전에 사용자가 그 commit을 버리면 되살아난다 |
+| 닫힌 파일에 닿는 다른 길 | 에이전트가 `.gitignore`에서 `.env`를 빼는 것은 평범한 편집이라 막지 않는다. 그 뒤 사용자가 `git add .`을 하면 `.env`가 commit된다. 이미 commit한 `.env`는 object로 읽힌다. `.env`가 든 폴더를 commit이 나올 때만 다른 데로 옮겨 두면 그 자리에 파일을 넣은 commit도 branch에 오른다. 폴더가 돌아온 뒤의 `git checkout .`은 그것을 `.env`째 지운다. 내용은 새지 않는다 |
+| 2.54보다 오래된 git | 이 기계에는 2.54.0뿐이라 돌려 보지 못했다. 2.34가 필요하다는 것은 git의 소스와 release note에서 읽었다 |
+| git의 시간 제한, 검사용 bundle의 크기 제한 | 넘었을 때를 따로 시험하지 않았다. 답이 너무 길 때 git과 그 자식이 모두 끝나는 것은 시험한다(`cp04_git_that_is_stopped_leaves_its_helpers_at_work`) |
+| 떨어져 나간 채 남은 자손 | 찾지 않는다. 갇힌 채 정책의 loopback port에는 계속 닿는다. ADR 0006의 "다음 시작 때 찾기"는 아직 없다 |
 | `~/.piecrust/ports`의 목록 | `kill -9`나 남은 자손이 있을 때마다 하나씩 는다. 재시작해도 줄지 않는다. 줄 수 있는 port가 16,384개라 지금은 그대로 둔다 |
 | 시작하는 도중의 INT, TERM, HUP | 시작을 그만두고 1로 끝난다. 이 길은 시험하지 않았다. 그때 만들던 디렉터리는 남더라도 다음 시작이 지운다 |
 | `nohup`으로 띄운 `piecrust-session` | HUP을 다시 받아들이므로 터미널을 닫으면 끝난다 |

@@ -36,7 +36,11 @@
 //! # What the caller must provide
 //!
 //! - `session_dir` holds `ro/` (injected settings, read-only inside), `agent/`, `home/` (`HOME`)
-//!   and `tmp/` (`TMPDIR`). The probe fails without `ro/` and `tmp/`.
+//!   and `tmp/` (`TMPDIR`). The probe fails without `ro/` and `tmp/`. `ro/bin` is the first
+//!   place in `PATH`.
+//! - git inside works on a git directory in `session_dir` that borrows the host's objects. The
+//!   caller makes it and puts a `git` into `ro/bin` that uses it. The rules do not know it: a
+//!   program that asks the workspace's own `.git` finds no repository there.
 //! - `state_dir` (policy file, approvals, locks, token) and `run_dir` (the directories of all
 //!   sessions) lie outside the workspace, the session directory, the git directory and the
 //!   policy's paths, and hold none of them but the session directory.
@@ -54,15 +58,17 @@
 //!
 //! # What still gets through
 //!
+//! - What git has stored, in the objects of the host: every version of a file that was committed or
+//!   staged, a tracked `.env` and a stash included. git inside needs them.
+//! - The settings of repositories, and `.env` files, in the policy's `read_paths` and
+//!   `write_paths`: the user has listed those places.
+//! - A disk that is not APFS and mounted below the workspace: only the workspace itself, the
+//!   session directory and the write paths are looked at.
 //! - A hard link to a denied file that was made before the session, under a name the sandbox
 //!   may read: the rules know paths, not files.
-//! - git on the host trusts what is in `.git`, and the sandbox must write some of it. `index`
-//!   can name a path with `..` or `.git/config`, and then `git checkout .` or `git restore .`
-//!   writes a file of the attacker's there. A ref can name a file elsewhere, and a commit makes
-//!   that file, with an object name in it. No path rule closes this, only a `.git` of the
-//!   session's own.
 //! - A bare repository in a folder below the workspace or in a write path: it runs code when the
-//!   user calls git in that folder.
+//!   user calls git in that folder. `piecrust-boundary` disarms those below the workspace once the
+//!   session is over.
 //! - Code that kills the watcher lives on, confined: it keeps the workspace and the policy's
 //!   `loopback_ports`. So does code that stops the watcher: the session process then kills the
 //!   watcher, and if that process is dead too, the watcher stays stopped. macOS has no public
@@ -70,11 +76,10 @@
 //!
 //! # What does not work inside
 //!
-//! No `.git` can be made in any place that the sandbox writes: `git init`, `git clone`, git
-//! dependencies of package managers and tests that make repositories fail, `TMPDIR` included.
-//! `git cherry-pick` and `git revert` take one commit at a time. A branch made inside has no
-//! reflog. `git stash` needs `.git/logs/refs`, which the first commit makes: a session process
-//! that makes the repository makes that directory too.
+//! No `.git` can be made in any place that the sandbox writes: `git init`, `git clone`, `git
+//! worktree add`, git dependencies of package managers and tests that make repositories fail,
+//! `TMPDIR` included. git does not work in other repositories below the workspace, submodules
+//! included: their settings can hold a token and are closed.
 
 use std::fmt;
 use std::io;
@@ -100,10 +105,11 @@ pub use inside::inside;
 #[cfg(target_os = "macos")]
 pub use remove::remove;
 #[cfg(target_os = "macos")]
-pub use start::{Cleared, Running, check, clear, harden_process, refusal_without};
+pub use start::{Cleared, Running, check, clear, harden_process, read_repository, refusal_without};
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{
-    Cleared, Running, check, clear, harden_process, inside, refusal_without, remove,
+    Cleared, Running, check, clear, harden_process, inside, read_repository, refusal_without,
+    remove,
 };
 
 /// The resolver for `Policy::parse`: the path as the disk has it, every symlink followed and
@@ -128,14 +134,18 @@ pub fn on_disk(listed: &str) -> Option<String> {
     resolved.into_os_string().into_string().ok()
 }
 
-/// Where things are. [`clear`] resolves every path on disk; all but `git_dir` and `socket`
-/// must exist.
+/// Where things are. [`clear`] resolves every path on disk but `git_dir`, `submodules` and
+/// `socket`; the others must exist.
 #[derive(Debug, Clone)]
 pub struct Inputs {
     pub workspace: PathBuf,
     /// The common git directory: `<workspace>/.git`, or the main repository's for a linked
-    /// worktree.
+    /// worktree. Resolved by whoever judged that this is the workspace's: [`clear`] refuses if
+    /// it has become another. `<workspace>/.git`, with the workspace resolved, if there is none.
     pub git_dir: PathBuf,
+    /// The `.git` of each submodule that is checked out, resolved up to that name. git
+    /// inside does not see them.
+    pub submodules: Vec<PathBuf>,
     pub session_dir: PathBuf,
     pub state_dir: PathBuf,
     /// Where the directories of all sessions and the sockets of the UIs lie.
@@ -156,6 +166,18 @@ pub struct Inputs {
     pub proxy_port: NonZeroU16,
 }
 
+/// What [`read_repository`] lets git read.
+#[derive(Debug)]
+pub struct Reading<'a> {
+    /// The session's git directory. Code inside may have changed anything in it.
+    pub git_dir: &'a Path,
+    /// The object stores of the host that it borrows from.
+    pub stores: &'a [PathBuf],
+    /// As in [`Inputs`].
+    pub developer_dir: &'a Path,
+    pub helper: &'a Path,
+}
+
 /// Why no session starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
@@ -166,9 +188,14 @@ pub enum Refusal {
     /// The probe did not run to its end inside a sandbox. Holds how it ended and what it wrote
     /// to stderr.
     NoSandbox(String),
-    /// The workspace holds a file `HEAD`. If code inside then broke `.git`, git on the host
-    /// could take the workspace itself for a repository, and run what its `config` says.
+    /// `.git` leads to another place than when the caller judged it.
+    GitDirMoved(PathBuf),
+    /// The workspace has no `.git` and holds a file `HEAD`. With a few more files from inside,
+    /// git on the host would take it for a repository, and run what its `config` says.
     RepositoryInWorkspace(PathBuf),
+    /// A place that the sandbox writes lies on a disk of this kind. The rules compare names, and
+    /// were checked only where nothing but `.git` in some case of letters is `.git`.
+    FileSystem(PathBuf, String),
     Launch(piecrust_policy::launch::Refusal),
 }
 
@@ -182,10 +209,21 @@ impl fmt::Display for Refusal {
                 write!(f, "{} is not on disk or is not UTF-8", path.display())
             }
             Self::NoSandbox(said) => write!(f, "the sandbox probe did not run: {said}"),
+            Self::GitDirMoved(git_dir) => write!(
+                f,
+                "{} was replaced while the session started. Start it again",
+                git_dir.display()
+            ),
             Self::RepositoryInWorkspace(head) => write!(
                 f,
                 "{} could make git take the workspace itself for a repository: rename it",
                 head.display()
+            ),
+            Self::FileSystem(place, kind) => write!(
+                f,
+                "{} is on a disk of the kind {kind}. There, code inside could make a repository \
+                 that PieCrust does not notice. Move it to an APFS disk",
+                place.display()
             ),
             Self::Launch(refusal) => write!(f, "the session may not start: {refusal:?}"),
         }

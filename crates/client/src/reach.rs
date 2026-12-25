@@ -34,8 +34,9 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const TICK: Duration = Duration::from_millis(20);
 /// One read of the socket.
 const READ: usize = 64 << 10;
-/// What a session process says before it gives up. It is one sentence.
-const MAX_REASON: u64 = 8 << 10;
+/// What a session process says before it gives up: one sentence, and then maybe a line for each thing
+/// that it brought out of sessions that were cut short.
+const MAX_REASON: u64 = 64 << 10;
 
 /// A connection to a session process that has accepted the token.
 pub(crate) struct Connection {

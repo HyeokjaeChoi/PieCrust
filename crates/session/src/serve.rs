@@ -5,10 +5,11 @@ use std::future::Future;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use piecrust_boundary::index::{self, About, Held};
-use piecrust_boundary::{Refusal, Start, Started};
+use piecrust_boundary::{Left, Refusal, Start, Started};
 use piecrust_core::{Event, Session, step};
 use piecrust_protocol::{Hello, MAX_SOCKET_PATH, PROTOCOL, Places, SessionId, TAKEN, build};
 use tokio::task::spawn_blocking;
@@ -80,9 +81,6 @@ fn serve(
         },
         (None, None) => return Err(unknown()),
     };
-    if let Some(left) = &about.directory {
-        held.recover(places.running(), left);
-    }
     // Now, and not when somebody asks: the program may be built anew while this process runs.
     let program = std::env::current_exe().and_then(fs::read);
     let hello = Hello {
@@ -103,12 +101,13 @@ fn serve(
         // The door opens first, so that a UI knows that the session is on its way.
         let door = Door::open(places, id, hello, sockets.handle().clone())
             .map_err(|error| format!("{}: {error}", socket.display()))?;
-        let (started, unattended) = tokio::select! {
+        let held = Arc::new(held);
+        let begun = tokio::select! {
             started = start(places, &held, &about, world) => started?,
             // What the start holds goes with it. The next one removes what this process cannot.
             () = &mut stop => return Err("세션이 시작되기 전에 멈췄습니다".to_owned()),
         };
-        attend(started, unattended, id, about, held, door, stop).await;
+        attend(begun, id, about, held, door, stop).await;
         Ok(ExitCode::SUCCESS)
     });
     if done.is_err() {
@@ -126,12 +125,19 @@ fn too_long(socket: &Path) -> String {
     )
 }
 
+struct Begun {
+    started: Started,
+    unattended: Duration,
+    /// What became of the files of the last process of this session, if it was killed.
+    earlier: Vec<String>,
+}
+
 async fn start(
     places: &Places,
-    held: &Held,
+    held: &Arc<Held>,
     about: &About,
     world: impl FnOnce() -> Result<World, String> + Send + 'static,
-) -> Result<(Started, Duration), String> {
+) -> Result<Begun, String> {
     let World {
         programs,
         llm_key,
@@ -140,6 +146,18 @@ async fn start(
     } = spawn_blocking(world)
         .await
         .map_err(|error| error.to_string())??;
+    let mut earlier = Vec::new();
+    if let Some(left) = about.directory.clone() {
+        let (held, programs) = (Arc::clone(held), programs.clone());
+        let run_dir = places.running().to_owned();
+        let recovered = spawn_blocking(move || held.recover(&run_dir, &left, &programs)).await;
+        let recovered = recovered.map_err(|error| error.to_string())?;
+        let recovered = recovered.map_err(|refusal| refusal.to_string())?;
+        earlier.extend(recovered.iter().flat_map(Left::lines));
+        if recovered.iter().any(|left| left.not_removed.is_some()) {
+            return Err(earlier.join("\n"));
+        }
+    }
     let start = Start {
         workspace: about.workspace.clone(),
         state_dir: places.policy(&about.workspace),
@@ -151,20 +169,33 @@ async fn start(
         outside,
     };
     let started = piecrust_boundary::start(start).await;
-    let started = started.map_err(|refusal| refusal.to_string())?;
-    Ok((started, unattended))
+    let started = started.map_err(|refused| {
+        // Nobody else knows of the commits that are out by now.
+        let mut lines = vec![refused.to_string()];
+        lines.extend(earlier.iter().cloned());
+        lines.join("\n")
+    })?;
+    Ok(Begun {
+        started,
+        unattended,
+        earlier,
+    })
 }
 
 /// Runs the session until it is over and everything of it is kept. `stop` ends it.
 async fn attend(
-    started: Started,
-    unattended: Duration,
+    begun: Begun,
     id: &SessionId,
     mut about: About,
-    held: Held,
+    held: Arc<Held>,
     door: Door,
     stop: impl Future<Output = ()>,
 ) {
+    let Begun {
+        started,
+        unattended,
+        earlier,
+    } = begun;
     let mut session = Session::default();
     if !about.first_prompt.is_empty() {
         let mut problems = Vec::new();
@@ -186,6 +217,9 @@ async fn attend(
         for problem in problems {
             drop(step(&mut session, Event::Announced(problem.to_owned())));
         }
+    }
+    for line in earlier {
+        drop(step(&mut session, Event::Announced(line)));
     }
     let name = started.directory().and_then(Path::file_name);
     let name = name.and_then(|name| name.to_str());

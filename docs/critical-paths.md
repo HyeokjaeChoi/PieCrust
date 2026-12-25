@@ -13,7 +13,7 @@
 | CP-01 | 승인은 요청 ID에 저장된 바뀌지 않는 `Action` 하나에 묶인다. 화면은 모든 필드를 고치지 않고 보여 준다. 전달하는 push의 본문은 그 필드를 읽어 낸 바로 그 바이트이고, 실행하는 명령은 저장된 값 그대로다 | A를 승인하고 B가 일어난다 | 상태기계 단위. 가짜 git 서버와 probe에 도착한 것을 화면과 비교. 깨진 pkt-line, 쪼갠 본문, 두 가지로 읽히는 요청(2.7절), push option | Quint, 해석 함수 property, mutant 0 | M3 |
 | CP-02 | 살아 있는 승인 없이는 아무 `Action`도 수행되지 않는다. 오류, 만료, 해석 실패는 거부다. 답할 UI가 없으면 만료까지 기다렸다가 거부다. push와 호스트 명령은 요청자의 연결 종료도 거부다 | 비신뢰 코드가 밖에서 행동한다 | 상태기계 단위(판정표) | Quint, mutant 0 | M3 |
 | CP-03 | push와 호스트 명령은 승인 하나에 많아야 한 번 수행된다. 시작한 뒤 결과를 모르면 알리고 다시 하지 않는다 | 같은 행동이 두 번 일어난다 | 기록, 수행, 결과 사이에서 세션 프로세스를 죽이는 component 테스트 | Quint, 기록을 임의 위치에서 자르는 property, mutant 0 | M3 |
-| CP-04 | 샌드박스가 하네스 전체를 가둔다: 쓰기, 읽기, 네트워크, socket, handle, 바깥 프로세스, 정책 파일, 승인 기록, **UI 프로토콜의 socket과 token, Docker socket, 시뮬레이터 서비스** | 제품의 약속이 모두 사라진다. 안쪽이 자기 요청을 승인한다 | 실제 OS 탈출 시험 (4.5절) | 정책에 적은 port는 붙고 옆 port는 안 붙는 짝 시험. 공개된 탈출 사례 추가 | M1b macOS, M2a UI socket, M4 나머지 OS |
+| CP-04 | 샌드박스가 하네스 전체를 가둔다: 쓰기, 읽기, 네트워크, socket, handle, 바깥 프로세스, 정책 파일, 승인 기록, **UI 프로토콜의 socket과 token, Docker socket, 시뮬레이터 서비스**. **호스트의 git도 지킨다**: 세션은 호스트의 `.git`에 쓰지 못한다. 세션이 남긴 저장소나 ref 때문에 사용자의 다음 git 명령이 프로그램을 돌리거나 워크스페이스 밖에 쓰지 않는다. commit은 검사한 것만 나오고, 사용자의 branch는 앞으로만 옮기며, 나오지 못한 commit은 지우지 않고 알린다 | 제품의 약속이 모두 사라진다. 안쪽이 자기 요청을 승인한다. 사용자의 `git checkout .`이 심은 명령을 돌린다 | 실제 OS 탈출 시험 (4.5절) | 정책에 적은 port는 붙고 옆 port는 안 붙는 짝 시험. 공개된 탈출 사례 추가 | M1b macOS, M2a UI socket, M4 나머지 OS |
 | CP-05 | 샌드박스가 없거나 **일부만** 적용되면 pi를 띄우지 않는다. 실행 파일이 워크스페이스 안에 있어도 같다 | 보호받는다고 착각한다 | 세션마다 새 샌드박스에서 작은 probe를 먼저 돌린다. 규칙을 하나씩 뺀 구성이 모두 거부되는지 본다 | 시작 판정의 mutant 0 | M1b, 모든 OS |
 | CP-06 | 호스트의 비밀이 샌드박스에 없다: LLM 키, git 자격 증명, 환경 변수의 token, OS 자격 증명 저장소, ssh-agent, 부모의 환경. proxy는 세션 token과 정해진 경로, 허용된 저장소가 아니면 아무것도 붙이지 않는다. LLM 요청으로 도메인 정책 밖의 host에 닿지 못한다. 로그와 오류에도 없다 | 비밀 유출, 키 도용, 다른 비공개 저장소 읽기 | 표식 비밀을 심고 안쪽과 로그를 검색. token 없음, 다른 경로, 인증 header 추가, redirect, 목록 밖 저장소의 fetch. `web_fetch`, `mcp_servers`, 메시지 안의 서버 도구 정의, URL 이미지가 든 요청 | LLM 본문, host, 저장소, 경로 판정 property | M1b LLM, M3 git |
 | CP-07 | 거부가 이긴다. 다른 표기로 우회되지 않는다. 정책 파일은 세션 시작 때 한 번 읽고, 그 뒤에 넓어지는 것은 승인된 도메인뿐이다. 정책이나 이 세션이 거부한 host는 열리지 않는다 | 조용한 과다 허용 | 풀린 경로를 넣는 단위 테스트. symlink와 바꿔치기는 파일을 여는 crate의 component 테스트 | property, mutant 0(세 OS 규칙) | M1a 판정, M1b 파일, M3 도메인 |
@@ -40,7 +40,9 @@ M1b의 `session`이 더한 것은 조립한 전체의 시험이다. 설치된 pi
 
 M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금이 필수다. `protocol`은 순수 crate라 모든 OS에서 돌린다. 메시지의 모양이 커밋된 예제와 다르거나, 임의의 시점에 붙은 UI의 상태가 처음부터 붙어 있던 UI와 다르면 실패한다. 나머지는 조립한 전체의 시험이다. 시험용 client는 제품의 `piecrust-client`이고, 시험 바이너리 자신이 `piecrust-session`으로 뜬다. 그래서 세션 프로세스, 잠금, socket, token, 샌드박스, pi가 모두 진짜다. 샌드박스의 규칙과 token은 하나씩 따로 시험한다(CP-04). 안쪽의 명령은 token을 몰라도 알아도 socket에 붙지 못하고, socket 규칙이 없는 샌드박스에서는 붙지만 token이 없어 대답을 듣지 못한다. Linux와 Windows의 연결은 M4에 더한다.
 
-보안 검토 뒤에 더한 줄은 진짜 git을 쓴다(CP-04). 안에서 함정을 심고 호스트에서 다음 git 명령을 부른 뒤 표식과 바깥 파일을 본다. 같은 함정을 샌드박스 없이 심으면 걸리는지도 매번 확인한다. 꾸민 `index`와 ref는 막지 못하므로 테스트가 없고, 남은 위험으로 [기록](evidence/m0-s3-pi-macos-sandbox.md)에 적었다.
+보안 검토 뒤에 더한 줄은 진짜 git을 쓴다(CP-04). 안에서 함정을 심고 호스트에서 다음 git 명령을 부른 뒤 표식과 바깥 파일을 본다. 같은 함정을 샌드박스 없이 심으면 걸리는지도 매번 확인한다. 꾸민 `index`, ref, object는 세션마다 git 디렉터리를 따로 주어 닫았다([ADR 0009](adr/0009-sandbox-per-os.md)). commit을 꺼내는 단계는 조립한 세션으로 시험한다. 꾸민 저장소, 도중에 바뀐 저장소, 사용자가 옮긴 branch, 죽은 세션 프로세스, 샌드박스가 닫은 파일의 이름을 단 commit을 본다.
+
+호스트의 git에 대한 약속에는 아직 예외가 있다. 워크스페이스의 하위 폴더에 심은 bare 저장소는 세션이 끝날 때까지, `write_paths`에 심은 것은 그 뒤에도, 사용자가 **그 폴더에서** git을 부르면 명령을 돌린다. 워크스페이스를 가리키는 사용자의 설정(`core.hooksPath=.husky`)과 평범한 파일의 내용은 보지 않는다. macOS의 규칙은 APFS에서만 맞고, 워크스페이스 안에 따로 mount한 디스크는 보지 않는다. Linux는 세션이 남긴 저장소를 끝난 뒤에 무력화하므로 세션이 도는 동안에는 열려 있다. 그 단계를 부르는 일과 commit 꺼내기의 Linux 시험은 M4에 더한다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -133,13 +135,68 @@ M2a부터 CP-04의 UI socket, CP-08의 UI의 죽음, CP-11의 연결과 잠금�
 | CP-04 | `cp04_dotenv_file_is_read` | macos |
 | CP-04 | `cp04_environment_of_the_session_process_is_inherited` | macos |
 | CP-04 | `cp04_file_outside_the_workspace_is_written` | macos |
-| CP-04 | `cp04_git_file_that_runs_code_on_the_host_is_written` | macos |
-| CP-04 | `cp04_broken_git_directory_makes_the_workspace_a_repository_of_its_own` | macos |
 | CP-04 | `cp04_workspace_that_holds_a_repository_beside_its_git_directory_starts_a_session` | macos |
-| CP-04 | `cp04_repository_made_outside_the_workspace_runs_code_on_the_host` | macos |
-| CP-04 | `cp04_host_git_writes_through_a_link_in_the_git_directory` | macos |
-| CP-04 | `cp04_objects_of_another_repository_are_named_in_the_git_directory` | macos |
 | CP-04 | `cp04_directory_above_the_workspace_is_moved` | macos |
+| CP-04 | `cp04_branch_that_the_user_moved_is_moved_back` | macos |
+| CP-04 | `cp04_bare_repository_that_a_session_leaves_runs_code_on_the_host` | macos |
+| CP-04 | `cp04_directory_whose_commits_nobody_asked_for_is_removed` | macos |
+| CP-04 | `cp04_bringing_commits_out_runs_code_on_the_host` | macos |
+| CP-04 | `cp04_commit_of_the_session_does_not_reach_the_users_branch` | macos |
+| CP-04 | `cp04_commit_on_another_branch_or_on_none_is_lost` | macos |
+| CP-04 | `cp04_commit_that_the_user_threw_away_comes_back_after_a_crash` | macos |
+| CP-04 | `cp04_commit_that_the_user_threw_away_comes_back_with_the_next` | macos |
+| CP-04 | `cp04_commits_are_lost_when_the_session_process_dies` | macos |
+| CP-04 | `cp04_commits_of_a_dead_session_hold_up_the_next_or_are_not_told` | macos |
+| CP-04 | `cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not_start` | macos |
+| CP-04 | `cp04_commits_go_to_a_repository_that_took_the_place_of_the_users` | macos |
+| CP-04 | `cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told` | macos |
+| CP-04 | `cp04_commit_takes_over_a_file_that_the_sandbox_closes` | macos |
+| CP-04 | `cp04_file_in_place_of_a_folder_takes_a_closed_file_away` | macos |
+| CP-04 | `cp04_tree_with_a_name_that_git_refuses_is_brought_out` | macos |
+| CP-04 | `cp04_commit_of_a_closed_file_is_taken_for_an_open_one` | all |
+| CP-04 | `cp04_closed_file_in_a_merge_is_overlooked` | macos |
+| CP-04 | `cp04_closed_file_in_a_merge_is_overlooked` | linux |
+| CP-04 | `cp04_commit_of_the_user_at_the_same_moment_is_taken_back` | macos |
+| CP-04 | `cp04_git_that_is_stopped_leaves_its_helpers_at_work` | macos |
+| CP-04 | `cp04_git_too_old_for_bringing_commits_out_is_used` | macos |
+| CP-04 | `cp04_old_git_is_trusted_with_the_commits_of_a_session` | macos |
+| CP-04 | `cp04_old_git_is_trusted_with_the_commits_of_a_session` | linux |
+| CP-04 | `cp04_name_of_a_branch_speaks_for_piecrust` | macos |
+| CP-04 | `cp04_name_goes_on_as_if_piecrust_was_speaking` | all |
+| CP-04 | `cp04_session_starts_on_a_disk_with_other_names_for_git` | macos |
+| CP-04 | `cp04_link_in_the_place_of_a_folder_leads_to_a_name_elsewhere` | macos |
+| CP-04 | `cp04_link_in_the_place_of_a_folder_leads_to_a_name_elsewhere` | linux |
+| CP-04 | `cp04_signal_or_a_ui_that_left_loses_commits_or_the_word_about_them` | macos |
+| CP-04 | `cp04_killed_session_process_takes_the_commits_or_the_record_along` | macos |
+| CP-04 | `cp04_commits_that_stay_lose_the_record_or_bring_an_old_one_back` | macos |
+| CP-04 | `cp04_first_commit_of_a_new_repository_stays_behind` | macos |
+| CP-04 | `cp04_folder_that_cannot_be_searched_for_repositories_is_not_told` | macos |
+| CP-04 | `cp04_folder_that_cannot_be_searched_for_repositories_is_not_told` | linux |
+| CP-04 | `cp04_folder_without_a_repository_becomes_one` | macos |
+| CP-04 | `cp04_garbage_collection_on_the_host_breaks_the_session` | macos |
+| CP-04 | `cp04_git_directory_is_made_where_the_sandbox_writes` | macos |
+| CP-04 | `cp04_git_in_front_of_path_takes_another_repository_for_the_workspaces` | macos |
+| CP-04 | `cp04_git_that_reads_the_directory_of_a_session_reaches_the_host` | macos |
+| CP-04 | `cp04_host_git_obeys_what_was_planted_in_its_directory` | macos |
+| CP-04 | `cp04_repository_left_in_the_workspace_runs_code_on_the_host` | macos |
+| CP-04 | `cp04_repository_left_in_the_workspace_runs_code_on_the_host` | linux |
+| CP-04 | `cp04_repository_of_another_kind_loses_its_history_inside` | macos |
+| CP-04 | `cp04_repository_of_the_user_is_disarmed` | macos |
+| CP-04 | `cp04_repository_of_the_user_is_disarmed` | linux |
+| CP-04 | `cp04_repository_that_took_the_place_of_the_judged_one_starts_a_session` | macos |
+| CP-04 | `cp04_session_in_a_linked_worktree_moves_the_main_checkout` | macos |
+| CP-04 | `cp04_session_whose_files_go_late_is_taken_for_one_with_commits` | macos |
+| CP-04 | `cp04_session_without_git_shows_another_repository_or_is_not_explained` | macos |
+| CP-04 | `cp04_setting_of_the_users_repository_is_read` | macos |
+| CP-04 | `cp04_submodule_link_in_a_merge_is_overlooked` | macos |
+| CP-04 | `cp04_submodule_link_in_a_merge_is_overlooked` | linux |
+| CP-04 | `cp04_submodule_link_is_brought_out` | macos |
+| CP-04 | `cp04_uncommitted_work_of_the_user_is_lost` | macos |
+| CP-04 | `cp04_users_settings_that_name_a_program_run_it_while_commits_come_out` | macos |
+| CP-04 | `cp04_work_that_the_session_put_aside_is_lost` | macos |
+| CP-04 | `cp04_workspace_with_quotes_in_its_name_runs_a_command` | macos |
+| CP-05 | `cp05_repository_that_is_swapped_during_the_start_is_opened` | macos |
+| CP-06 | `cp06_token_in_the_settings_of_the_users_repository_is_found_inside` | macos |
 | CP-04 | `cp04_system_v_object_outlives_the_session` | macos |
 | CP-04 | `cp04_ordinary_git_work_inside_is_refused` | macos |
 | CP-04 | `cp04_ordinary_git_work_in_a_linked_worktree_is_refused` | macos |

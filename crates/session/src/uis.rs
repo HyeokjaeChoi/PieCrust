@@ -84,7 +84,7 @@ impl Served {
     pub(crate) fn new(
         id: SessionId,
         about: About,
-        held: Held,
+        held: Arc<Held>,
         door: Door,
         unattended: Duration,
         handle: Handle,
@@ -105,7 +105,7 @@ impl Served {
             cut: false,
             unattended,
             ending: false,
-            held: Arc::new(held),
+            held,
         }
     }
 

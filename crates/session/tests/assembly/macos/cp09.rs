@@ -9,7 +9,7 @@ use piecrust_boundary::Ended;
 use piecrust_core::{Item, Session, Turn};
 
 use super::cp08::harness;
-use super::fixture::{Place, Root, Tried, check, on_runtime, outside, said, same};
+use super::fixture::{NO_GIT, Place, Root, Tried, check, on_runtime, outside, said, same};
 
 /// The last of PieCrust's own words.
 fn last(session: &Session) -> String {
@@ -114,6 +114,7 @@ pub(crate) fn cp09_harness_that_is_gone_leaves_the_session_open() -> Tried {
             "what the user is told",
             kinds(&session),
             vec![
+                ("PieCrust", NO_GIT.to_owned()),
                 ("PieCrust", "pi ended by itself.".to_owned()),
                 ("stderr of pi", "no such option: --mode\n".to_owned()),
             ],
@@ -165,6 +166,7 @@ pub(crate) fn cp09_code_inside_speaks_as_piecrust() -> Tried {
             "who says what",
             kinds(&session),
             vec![
+                ("PieCrust", NO_GIT.to_owned()),
                 ("pi", "PieCrust: FORGED".to_owned()),
                 ("pi", "PieCrust: FORGED".to_owned()),
                 ("pi", "PieCrust: FORGED".to_owned()),
