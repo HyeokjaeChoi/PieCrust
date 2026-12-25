@@ -1968,3 +1968,7 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-26 | `cp26_branched_session_runs_without_the_limit_of_the_user` | linux |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | macos |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | linux |
+| CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | macos |
+| CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | linux |
+| CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | macos |
+| CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | linux |
