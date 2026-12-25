@@ -18,7 +18,7 @@ fn squashed(text: &str) -> String {
     text.split_whitespace().collect()
 }
 
-fn questions() -> [Question; 3] {
+fn questions() -> [Question; 4] {
     fixtures::questions().map(|(question, _)| question)
 }
 
@@ -65,7 +65,7 @@ fn cp11_approval_leaves_out_something_that_was_asked_for() {
 
 #[test]
 fn cp10_command_draws_what_only_piecrust_may() {
-    let [_, _, command] = questions();
+    let [_, _, command, _] = questions();
     for width in [40, 80] {
         let mut ui = Ui::new(width, 60);
         ui.asks(&command);
@@ -82,12 +82,43 @@ fn cp10_command_draws_what_only_piecrust_may() {
     }
 }
 
+/// A row that begins in the middle of a string has a mark of its own, however narrow it is.
+#[test]
+fn cp11_ui_hides_a_field_of_an_mcp_call() {
+    let [.., call] = questions();
+    for width in [40, 80, 130] {
+        let mut ui = Ui::new(width, 60);
+        ui.asks(&call);
+        let screen = ui.screen();
+        let (first, column) = ui.find("\"title\":").unwrap();
+        let (last, _) = ui.find("\"parent\":{}").unwrap();
+        let buffer = ui.terminal.backend().buffer();
+        let mut sent = String::new();
+        for row in first..=last {
+            let cells = (column..usize::from(width)).map(|x| &buffer[(x as u16, row as u16)]);
+            // What is ours is dim.
+            let value = cells.clone().filter(|cell| cell.modifier == Modifier::BOLD);
+            let value: String = value.map(|cell| cell.symbol()).collect();
+            let all: String = cells.map(|cell| cell.symbol()).collect();
+            let all = all.trim_start();
+            let begins = |sign: &str| all.starts_with(sign);
+            assert!(
+                begins("\"") || begins("]") || begins("↳ "),
+                "{width} {all}\n{screen}"
+            );
+            sent += &value;
+        }
+        let squashed = squashed(fixtures::MCP_ARGUMENTS);
+        assert_eq!(format!("{{{}}}", self::squashed(&sent)), squashed);
+    }
+}
+
 #[test]
 fn cp13_key_that_was_pressed_before_the_question_answers_it() {
     let mut ui = Ui::new(80, 24);
     let start = Instant::now() + SECOND;
     ui.app.tick(start);
-    let [push, host, command] = questions();
+    let [push, host, command, _] = questions();
     // They wait in the queue behind the question, and no frame has shown it.
     ui.app.update(Update::Approval(Event::Asked(push.clone())));
     let press = |ui: &mut Ui, c| {
@@ -141,7 +172,7 @@ fn cp13_key_that_was_pressed_before_the_question_answers_it() {
 
 #[test]
 fn cp13_approval_counts_before_its_end_was_on_the_screen() {
-    let [_, _, command] = questions();
+    let [_, _, command, _] = questions();
     let mut ui = Ui::new(80, 16);
     let start = Instant::now() + SECOND;
     ui.app.tick(start);
@@ -177,7 +208,7 @@ fn cp13_writing_or_a_key_of_another_page_answers_a_question() {
     let mut ui = Ui::after(80, 24, fixtures::prompt("일"));
     let start = Instant::now() + SECOND;
     ui.app.tick(start);
-    let [push, host, _] = questions();
+    let [push, host, ..] = questions();
     ui.write("쓰던 글");
     ui.asks(&push);
     // The keys still belong to the input.
@@ -232,7 +263,7 @@ fn cp13_writing_or_a_key_of_another_page_answers_a_question() {
 #[test]
 fn cp13_refusing_and_stopping_leaves_the_work_or_the_question() {
     let mut ui = Ui::after(80, 24, fixtures::prompt("일"));
-    let [push, host, _] = questions();
+    let [push, host, ..] = questions();
     ui.asks(&push);
     ui.ctrl('x');
     let run = ui.sent();
@@ -252,7 +283,7 @@ fn cp13_refusing_and_stopping_leaves_the_work_or_the_question() {
 
 #[test]
 fn cp11_key_for_the_session_that_is_left_answers_its_question() {
-    let [push, host, _] = questions();
+    let [push, host, ..] = questions();
     let mut ui = Ui::new(80, 24);
     let start = Instant::now() + SECOND;
     ui.asks(&push);
@@ -298,7 +329,7 @@ fn cp11_key_for_the_session_that_is_left_answers_its_question() {
 
 #[test]
 fn cp11_question_stays_when_it_is_settled_or_its_session_is_gone() {
-    let [push, host, _] = questions();
+    let [push, host, ..] = questions();
     let gone = [
         Update::Approval(Event::Approved(push.id.clone())),
         Update::Approval(Event::Ended {
