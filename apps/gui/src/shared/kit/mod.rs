@@ -14,15 +14,16 @@ mod words;
 
 pub(crate) use fonts::{FAMILIES, FILES as FONTS};
 pub(crate) use icons::{
-    ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COLUMNS, COMMIT, COPY, FILE_DIFF,
-    FOLDERS, GLOBE, LIST_CHECKS, MORE, PLUG, PULL_REQUEST, SHIELD, SIDEBAR, STOP, TERMINAL,
+    ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COINS, COLUMNS, COMMIT, COPY,
+    FILE_DIFF, FOLDERS, GLOBE, LIST_CHECKS, MORE, PLUG, PULL_REQUEST, SHIELD, SIDEBAR, STOP,
+    TERMINAL,
     TO_INPUT, TRASH, UNDO, WARNING, WRITE,
 };
 pub(crate) use icons::{CORNER_DOWN_RIGHT, MIC, PAPERCLIP};
 pub(crate) use parts::{
-    Sign, answer, arrives, boxed, button, chevron, disclosure, field, floating, grip, icon_button,
-    keycaps, label, lines, mark, panel, paragraph, path, quiet, side_row, signed, starts, swapping,
-    tag, unfolding, waits_for_another,
+    Sign, answer, arrives, boxed, button, check, chevron, disclosure, field, floating, grip,
+    icon_button, keycaps, label, lines, mark, panel, paragraph, path, quiet, side_row, signed,
+    starts, swapping, tag, unfolding, waits_for_another,
 };
 pub(crate) use pictures::{Picture, Pictures, thumbnail};
 pub(crate) use prose::{copies_words, prose};

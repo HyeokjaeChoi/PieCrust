@@ -115,6 +115,11 @@ impl App {
     /// By the English name.
     pub(super) fn run(&mut self, name: &str, tx: &mut Tx) {
         self.chat.sent();
+        self.open(name, tx);
+    }
+
+    /// The same, and what is written in the input stays there.
+    pub(super) fn open(&mut self, name: &str, tx: &mut Tx) {
         if let Some(panel) = self.layout.of_id(name) {
             if self.layout.shows(panel) {
                 (panel.focus)(tx);

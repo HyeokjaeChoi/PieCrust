@@ -12,6 +12,7 @@ mod cp11;
 mod cp15;
 mod cp16;
 mod cp25;
+mod cp26;
 mod doctor;
 mod files;
 mod fixture;
@@ -138,6 +139,13 @@ tests! {
         cp25_port_of_the_policy_is_closed_by_its_name_or_opens_another
         #[cfg(target_os = "linux")] cp25_server_at_another_address_or_in_another_language_is_not_found
         #[cfg(target_os = "macos")] cp25_file_for_node_stops_pi_or_a_program;
+    cp26:
+        cp26_pi_sends_a_request_that_may_pass_the_limit
+        cp26_code_inside_goes_around_the_limit_or_the_count
+        cp26_fast_mode_or_another_model_runs_without_the_choice_of_the_user
+        cp26_refusal_does_not_say_where_to_choose_another_model
+        cp26_damaged_record_leaves_no_way_on
+        cp26_answers_that_the_user_stops_cost_nothing_or_all;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token

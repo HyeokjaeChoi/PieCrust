@@ -224,7 +224,6 @@ fn cp12_chosen_theme_or_key_is_not_painted_or_forgotten() {
 fn cp12_status_line_shows_what_was_switched_off_or_not_what_was_switched_on() {
     let mut ui = Ui::new(80, 40);
     let usage = Usage {
-        cost: 1_230_000,
         context: Some(Context {
             tokens: Some(50_000),
             window: 200_000,
@@ -244,6 +243,7 @@ fn cp12_status_line_shows_what_was_switched_off_or_not_what_was_switched_on() {
         ]
         .map(Event::Reported),
     );
+    ui.events([Event::Costs(fixtures::costs())]);
     ui.shows("Sonnet · 추론 높음 · 컨텍스트 25%");
     assert!(!ui.screen().contains("$1.23"), "{}", ui.screen());
     ui.command("/설정");
@@ -252,7 +252,7 @@ fn cp12_status_line_shows_what_was_switched_off_or_not_what_was_switched_on() {
     ui.pick("모델");
     ui.key(KeyCode::Enter, NONE);
     ui.key(KeyCode::Esc, NONE);
-    ui.shows("추론 높음 · 컨텍스트 25% · $1.23");
+    ui.shows("추론 높음 · 컨텍스트 25% · 약 $1.23");
     assert!(!ui.screen().contains("Sonnet"), "{}", ui.screen());
 }
 

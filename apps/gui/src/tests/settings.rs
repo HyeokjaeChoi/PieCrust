@@ -3,6 +3,7 @@
 
 use piecrust_client::Notice;
 use piecrust_client::approval::Event as Decision;
+use piecrust_core::status::{Effort, Model, Report};
 use piecrust_testkit::replay::{Home, checks};
 
 use super::pages::{contrast, faint, ground};
@@ -155,8 +156,10 @@ fn cp12_gui_theme_or_status_line_is_not_what_was_chosen() {
     let home = Home::default();
     let mut ui = Ui::of(&home);
     ui.events(fixtures::status());
-    const BOTH: &str = "토큰과 비용, 컨텍스트 24%";
-    assert!(ui.names("button").iter().any(|name| name == BOTH));
+    ui.events([Event::Costs(fixtures::costs())]);
+    let buttons = ui.names("button");
+    assert!(buttons.iter().any(|name| name == "토큰, 컨텍스트 24%"));
+    assert!(!buttons.iter().any(|name| name.contains("$1.23")));
     assert!(!ui.is_dark());
     ui.choose("설정");
     ui.click("radio", "다크");
@@ -167,9 +170,16 @@ fn cp12_gui_theme_or_status_line_is_not_what_was_chosen() {
     ui.press(Key::Escape);
     let buttons = ui.names("button");
     let has = |start: &str| buttons.iter().any(|name| name.starts_with(start));
-    assert!(has("토큰과 비용, $0.41"), "{buttons:#?}");
+    assert!(has("비용, 약 $1.23") && !has("토큰, "), "{buttons:#?}");
     assert!(!has("모델, "), "{buttons:#?}");
     assert!(has("추론 강도, "), "{buttons:#?}");
+    // The rest of the costs is one click away, and nothing that is written is lost.
+    ui.write("아직");
+    ui.click("button", "비용, 약 $1.23");
+    assert!(ui.shows("한도 $5.00, 남은 금액 $3.35") && ui.shows("아직"));
+    ui.press(Key::Escape);
+    ui.click("textbox", "메시지");
+    ui.chord(Key::Command('a'), COMMAND);
     // Its command still opens the menu of the models.
     ui.write("/모델");
     ui.press(Key::Enter);
@@ -178,6 +188,17 @@ fn cp12_gui_theme_or_status_line_is_not_what_was_chosen() {
         offered.iter().any(|name| name == "Claude Opus 5.5"),
         "{offered:?}"
     );
+    // Twice the price is no matter of taste.
+    ui.press(Key::Escape);
+    ui.events([Event::Reported(Report::Uses {
+        model: Some(Model {
+            id: Text::new("claude-opus-5-5"),
+            name: Text::new("Claude Opus 5.5"),
+        }),
+        effort: Effort::Medium,
+    })]);
+    let fast = "모델, Claude Opus 5.5 · 빠른 모드".to_owned();
+    assert!(ui.names("button").contains(&fast));
     // The next window of this user, on a light system.
     assert!(Ui::of(&home).is_dark());
 }

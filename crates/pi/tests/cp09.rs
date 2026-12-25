@@ -443,7 +443,6 @@ fn cp09_status_of_the_harness_is_misread() {
                 output: 2,
                 cache_read: 3,
                 cache_write: 4,
-                cost: 12_346,
                 context: Some(Context {
                     tokens: None,
                     window: 200_000,
@@ -468,17 +467,12 @@ fn cp09_status_of_the_harness_is_misread() {
         assert_eq!(one(record), Ok(Event::Reported(report)), "{record}");
     }
     // No number of a hostile extension becomes another one.
-    let stats = |cost: &str, input: &str| {
+    let stats = |input: &str| {
         one(&format!(
-            r#"{{"type":"response","command":"get_session_stats","success":true,"data":{{"tokens":{{"input":{input},"output":0,"cacheRead":0,"cacheWrite":0}},"cost":{cost}}}}}"#
+            r#"{{"type":"response","command":"get_session_stats","success":true,"data":{{"tokens":{{"input":{input},"output":0,"cacheRead":0,"cacheWrite":0}}}}}}"#
         ))
     };
-    let cost = |cost: &str| match stats(cost, "0") {
-        Ok(Event::Reported(Report::Usage(usage))) => usage.cost,
-        other => panic!("{other:?}"),
-    };
-    assert_eq!((cost("-1"), cost("1e300")), (0, u64::MAX));
-    assert_eq!(stats("0", "-1"), Err(Rejected::Malformed("response")));
+    assert_eq!(stats("-1"), Err(Rejected::Malformed("response")));
     // Nobody asked for it, or it changes nothing.
     assert_eq!(
         decode("{\"type\":\"response\",\"command\":\"clear_queue\",\"success\":true}\n"),

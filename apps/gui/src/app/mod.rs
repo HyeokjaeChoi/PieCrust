@@ -569,6 +569,7 @@ impl App {
         match request {
             Request::Send(command) => self.send(command, tx),
             Request::Run(name) => self.run(name, tx),
+            Request::Open(name) => self.open(name, tx),
             Request::Stop => self.stop(),
             Request::StopJob(id) => self.stop_job(id),
             Request::New if self.desk.folder().is_none() => self.pick_folder(tx),

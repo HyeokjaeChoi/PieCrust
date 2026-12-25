@@ -158,6 +158,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "지침과 기억",
         "MCP 서버",
         "브라우저",
+        "비용",
         "실행 환경",
         "모델",
         "대화 압축",

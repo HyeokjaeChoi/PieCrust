@@ -254,9 +254,8 @@ impl App {
 
     /// What the status line shows of the session.
     fn status_words(&self) -> String {
-        let status = self.session.status();
         let parts = self.settings.status.iter();
-        let words: Vec<String> = parts.filter_map(|part| part.of(status)).collect();
+        let words: Vec<String> = parts.filter_map(|part| part.of(&self.session)).collect();
         words.join(" · ")
     }
 
@@ -511,7 +510,8 @@ impl App {
                 if matches!(event, Event::RunSettled | Event::Announced(_)) {
                     self.look();
                 }
-                let reported = matches!(event, Event::Reported(_));
+                // What an open page may show, beside the conversation.
+                let reported = matches!(event, Event::Reported(_) | Event::Costs(_));
                 let grew = Chat::grows_text(&event);
                 let was_busy = self.is_busy();
                 let tells_of_jobs = matches!(&event, Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE);

@@ -60,8 +60,10 @@ impl slash::Own for Own {
 /// What a page wants from the app.
 pub(crate) enum Request {
     Send(Command),
-    /// One of its own commands, by its English name.
+    /// One of its own commands, by its English name. It is written in the input.
     Run(&'static str),
+    /// The same, but the input has something else.
+    Open(&'static str),
     /// Stop the run, if one goes on.
     Stop,
     /// End one job inside, by its number.

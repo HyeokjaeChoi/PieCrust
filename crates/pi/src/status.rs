@@ -82,23 +82,12 @@ pub(crate) fn answer(command: &str, data: Option<&RawValue>) -> Result<Option<Re
             Report::Commands(commands.collect())
         }
         "get_session_stats" => {
-            let Stats {
-                tokens,
-                cost,
-                context,
-            } = parse(data()?, KIND)?;
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "it stops at the ends, and no number is 0"
-            )]
-            let cost = (cost * 1e6).round() as u64;
+            let Stats { tokens, context } = parse(data()?, KIND)?;
             Report::Usage(Usage {
                 input: tokens.input,
                 output: tokens.output,
                 cache_read: tokens.cache_read,
                 cache_write: tokens.cache_write,
-                cost,
                 context: context.map(|context| Context {
                     tokens: context.tokens,
                     window: context.window,
@@ -226,8 +215,6 @@ impl PiCommand {
 #[derive(Deserialize)]
 struct Stats {
     tokens: Tokens,
-    /// In US dollars, from the prices that pi has.
-    cost: f64,
     #[serde(rename = "contextUsage")]
     context: Option<ContextUsage>,
 }

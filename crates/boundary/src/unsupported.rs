@@ -19,7 +19,9 @@ use secrecy::SecretString;
 use tokio::sync::mpsc;
 
 use crate::approvals::Approvals;
-use crate::{Brought, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit};
+use crate::{
+    Brought, Costs, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit,
+};
 #[cfg(unix)]
 use crate::{Commits, Files, Notes, Servers};
 
@@ -138,6 +140,7 @@ pub struct Started {
     pub stderr: Option<ChildStderr>,
     pub approvals: Approvals,
     pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
+    pub costs: Option<Costs>,
     pub uses_lfs: bool,
     pub no_memory: Option<String>,
     pub earlier: Vec<Left>,

@@ -78,6 +78,7 @@ mod author;
 #[cfg(unix)]
 pub mod bring_out;
 mod commits;
+mod costs;
 #[cfg(unix)]
 pub mod doctor;
 mod environment;
@@ -126,6 +127,7 @@ pub use bring_out::Commits;
 pub use commits::{
     Brought, Disarmed, Kept, Landed, Left, NotBrought, NotRemoved, Renamed, Stays, WithoutGit,
 };
+pub use costs::{CostNews, Costs, not_chosen};
 pub use environment::Surroundings;
 #[cfg(unix)]
 pub use files::Files;

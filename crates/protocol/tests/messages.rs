@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use piecrust_core::cost::Cost;
 use piecrust_core::status::{
     Command, CommandOrigin, Compacted, Compacting, Context, Effort, Model, Order, Report, Retry,
     Usage,
@@ -84,7 +85,17 @@ fn events() -> Vec<Event> {
             Event::Ordered(Order::Effort(_)) => Event::Ordered(Order::Compact),
             Event::Ordered(Order::Compact) => Event::Ordered(Order::Plan(true)),
             Event::Ordered(Order::Plan(_)) => Event::Ordered(Order::RefusePlan),
-            Event::Ordered(Order::RefusePlan) => Event::PromptAnswered(PromptAnswer::Started),
+            Event::Ordered(Order::RefusePlan) => Event::Ordered(Order::Fast {
+                model: "m".into(),
+                on: true,
+            }),
+            Event::Ordered(Order::Fast { .. }) => Event::Ordered(Order::Fallback {
+                model: "n".into(),
+                on: false,
+            }),
+            Event::Ordered(Order::Fallback { .. }) => Event::Ordered(Order::Limit(Some(1))),
+            Event::Ordered(Order::Limit(Some(_))) => Event::Ordered(Order::Limit(None)),
+            Event::Ordered(Order::Limit(None)) => Event::PromptAnswered(PromptAnswer::Started),
             Event::PromptAnswered(PromptAnswer::Started) => {
                 Event::PromptAnswered(PromptAnswer::Queued)
             }
@@ -170,7 +181,8 @@ fn events() -> Vec<Event> {
             Event::BlockFinished { .. } => Event::RunSettled,
             Event::RunSettled => Event::Abort,
             Event::Abort => Event::AbortConfirmed,
-            Event::AbortConfirmed => Event::HarnessExited,
+            Event::AbortConfirmed => Event::Costs(cost()),
+            Event::Costs(_) => Event::HarnessExited,
             // They have a line each, below.
             Event::Reported(_) => return events,
             Event::HarnessExited => {
@@ -179,6 +191,22 @@ fn events() -> Vec<Event> {
             }
         };
         events.push(std::mem::replace(&mut last, next));
+    }
+}
+
+fn cost() -> Cost {
+    Cost {
+        limit: Some(9),
+        spent: 1,
+        held: 2,
+        uncounted: 3,
+        guessed: 4,
+        fast: vec![Text::new("m")],
+        fallbacks: vec![Text::new("n")],
+        last: Some((Text::new("m"), Text::new("n"))),
+        over: true,
+        damaged: true,
+        unkept: true,
     }
 }
 
@@ -208,7 +236,6 @@ fn reports() -> Vec<Report> {
                 output: 2,
                 cache_read: 3,
                 cache_write: 4,
-                cost: 5,
                 context: Some(Context {
                     tokens: None,
                     window: 6,
@@ -408,6 +435,7 @@ fn environment() -> Environment {
         ports: vec![5432],
         programs: vec![(Text::new("node"), Text::new("24.0.0"))],
         models: vec![Text::new("m"), Text::new("n")],
+        instead: vec![Text::new("o")],
     }
 }
 
@@ -434,6 +462,7 @@ fn cp15_ui_hides_something_that_is_open() {
             "node 24.0.0",
             "m (마지막 요청)",
             "n",
+            "o (거부할 때 대신 답함)",
         ]
     );
     // Another model than the one that the UI shows is said, and only that.
@@ -1109,6 +1138,7 @@ fn any_event() -> impl Strategy<Value = Event> {
         Just(Event::Ordered(Order::Compact)),
         any::<bool>().prop_map(|plans| Event::Ordered(Order::Plan(plans))),
         any_report().prop_map(Event::Reported),
+        Just(Event::Costs(cost())),
         (block.clone(), any_block())
             .prop_map(|(block, content)| Event::BlockStarted { block, content }),
         (block.clone(), hostile_text()).prop_map(|(block, text)| Event::BlockGrew { block, text }),

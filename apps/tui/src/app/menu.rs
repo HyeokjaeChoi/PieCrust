@@ -5,8 +5,8 @@ use piecrust_client::{Action, Command, slash};
 
 use crate::app::help;
 use crate::pages::{
-    browser, diff, doctor, environment, files, git, guidance, jobs, mcp, memory, model, settings,
-    todo,
+    browser, cost, diff, doctor, environment, files, git, guidance, jobs, mcp, memory, model,
+    settings, todo,
 };
 use crate::shared::menu::{Does, Entry};
 use crate::shared::{Place, keys};
@@ -30,6 +30,7 @@ pub(crate) const MENU: &[Entry] = &[
     environment::ENTRY,
     model::ENTRY,
     model::COMPACT,
+    cost::ENTRY,
     Entry {
         names: ["검토", "review"],
         key: None,

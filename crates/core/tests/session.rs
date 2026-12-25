@@ -721,18 +721,9 @@ fn cp16_status_stays_after_what_it_tells_of() {
 }
 
 #[test]
-fn cp16_number_of_tokens_or_price_is_misread() {
+fn cp16_number_of_tokens_is_misread() {
     let words = [0, 999, 1_000, 12_345, 999_999, 1_250_000].map(tokens);
     assert_eq!(words, ["0", "999", "1.0k", "12.3k", "999.9k", "1.2M"]);
-    let dollars = |cost| {
-        let usage = Usage {
-            cost,
-            ..Usage::default()
-        };
-        usage.dollars()
-    };
-    let costs = [0, 1_234, 9_999, 10_000, 1_234_567].map(dollars);
-    assert_eq!(costs, ["$0.0000", "$0.0012", "$0.0100", "$0.01", "$1.23"]);
     let percent = |tokens, window| Context { tokens, window }.percent();
     assert_eq!(percent(Some(50_100), 200_000), Some(25));
     assert_eq!(percent(Some(1), 0), None);
@@ -742,7 +733,6 @@ fn cp16_number_of_tokens_or_price_is_misread() {
         output: 2,
         cache_read: 3,
         cache_write: 4,
-        cost: 5_000_000,
         context: Some(Context {
             tokens: Some(50_100),
             window: 200_000,
@@ -754,7 +744,6 @@ fn cp16_number_of_tokens_or_price_is_misread() {
             "컨텍스트 25%, 200.0k 토큰 중 50.1k",
             "입력 1.0k, 출력 2",
             "캐시 읽기 3, 쓰기 4",
-            "비용 $5.00, pi가 셈한 값"
         ]
     );
     // After a compaction.
@@ -764,7 +753,7 @@ fn cp16_number_of_tokens_or_price_is_misread() {
     assert!(usage.lines()[0].contains("다음 답이 오면"));
     assert!(!usage.lines()[0].contains('%'));
     usage.context = None;
-    assert_eq!(usage.lines().len(), 3);
+    assert_eq!(usage.lines().len(), 2);
 }
 
 #[test]

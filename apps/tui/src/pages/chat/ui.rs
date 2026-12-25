@@ -115,10 +115,18 @@ impl Chat {
             voice.status().map(|line| line + get.unwrap_or_default())
         }));
         let under = input_rows + 1 + waiting.len();
+        // Fast mode costs more, so it is said first, where a long line is not cut.
+        let plan = session.aim();
+        let command = if plan.is_some() {
+            "/할 일"
+        } else {
+            "/비용"
+        };
+        let fast = session.is_fast().then(|| "빠른 모드".to_owned());
+        let words: Vec<String> = fast.into_iter().chain(plan).collect();
         // Only where it leaves a line of the conversation.
-        let aim = session
-            .aim()
-            .filter(|_| usize::from(area.height) > under + 1);
+        let aim =
+            (!words.is_empty() && usize::from(area.height) > under + 1).then(|| words.join(" · "));
         let above_aim = usize::from(area.height).saturating_sub(under + usize::from(aim.is_some()));
         let above = above_aim + usize::from(aim.is_some());
         let transcript = Rect {
@@ -130,7 +138,7 @@ impl Chat {
         let buffer = frame.buffer_mut();
         self.draw_transcript(buffer, transcript, session, about);
         if let Some(words) = &aim {
-            aim::draw(buffer, row(area, above_aim), words);
+            aim::draw(buffer, row(area, above_aim), words, command);
         }
         self.draw_divider(buffer, row(area, above), session, about);
         let space = Rect {

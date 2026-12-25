@@ -16,6 +16,7 @@ use piecrust_client::{
     Ask, Changes, Check, Command, Config, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
     SessionEntry, SettingsFile, Update,
 };
+use piecrust_core::cost::Cost;
 use piecrust_core::find::Words;
 use piecrust_core::status::{Compacted, Effort, Order, Report};
 use piecrust_core::{
@@ -126,7 +127,7 @@ pub struct Replay {
 
 impl Replay {
     /// `short`, `plan`, `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
-    /// `jobs`, `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
+    /// `jobs`, `costs`, `damaged` (the record of the costs), `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
     /// `refused` (none starts)
     /// `build` (it runs in a process of another build) or `approval` (it asks one question after
     /// the other).
@@ -165,6 +166,15 @@ impl Replay {
                 events.push(fixtures::jobs());
                 events
             }
+            "costs" => {
+                let mut events = fixtures::short_session();
+                events.push(Event::Costs(fixtures::costs()));
+                events
+            }
+            "damaged" => vec![Event::Costs(Cost {
+                damaged: true,
+                ..Cost::default()
+            })],
             "approval" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
             "empty" | "first" | "connecting" | "refused" | "build" => Vec::new(),
             _ => return None,
@@ -514,6 +524,17 @@ impl Process {
 
     /// As the harness would do it, and at once.
     fn order(&mut self, order: Order) -> Sent {
+        let mut cost = self.session.cost().clone();
+        let switch = |chosen: &mut Vec<Text>, id: &str, on: bool| {
+            chosen.retain(|other| other.as_str() != id);
+            chosen.extend(on.then(|| Text::new(id)));
+        };
+        match &order {
+            Order::Fast { model, on } => switch(&mut cost.fast, model, *on),
+            Order::Fallback { model, on } => switch(&mut cost.fallbacks, model, *on),
+            Order::Limit(limit) => (cost.limit, cost.damaged) = (*limit, false),
+            _ => {}
+        }
         for effect in self.event(Event::Ordered(order))? {
             let status = self.session.status();
             let report = match effect {
@@ -532,6 +553,9 @@ impl Process {
                 _ => continue,
             };
             self.event(Event::Reported(report))?;
+        }
+        if cost != *self.session.cost() {
+            self.event(Event::Costs(cost))?;
         }
         Ok(())
     }

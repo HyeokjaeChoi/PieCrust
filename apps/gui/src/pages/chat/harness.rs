@@ -3,6 +3,7 @@
 
 use piecrust_client::{Command, StatusPart};
 use piecrust_core::Sourced;
+use piecrust_core::cost;
 use piecrust_core::status::{Effort, Order, Status};
 
 use super::model::Chat;
@@ -38,8 +39,9 @@ pub(super) fn buttons<S: 'static>(
 ) -> El {
     let status = chat.session.status();
     let shows = |part| chat.status.contains(&part);
-    // Its command opens it where it is not shown.
-    let has_model = shows(StatusPart::Model) || chat.menus.model.is_open();
+    // Its command opens it where it is not shown, and that it costs twice as much is always shown.
+    let has_model =
+        shows(StatusPart::Model) || chat.menus.model.is_open() || chat.session.is_fast();
     let menu = |name: &'static str, words: String, of: fn(&mut Menus) -> &mut MenuState, open| {
         Menu::new(name)
             .label(name)
@@ -65,9 +67,15 @@ pub(super) fn buttons<S: 'static>(
         offered.fold(menu, Menu::item)
     };
     let model = status.model.as_ref().filter(|_| has_model).map(|model| {
-        let name = model.name.as_str().to_owned();
+        let mut name = model.name.as_str().to_owned();
+        if chat.session.is_fast() {
+            name.push_str(" · 빠른 모드");
+        }
         let offered = status.models.iter().map(|offered| {
-            let item = MenuItem::new(offered.name.as_str()).radio(offered.id == model.id);
+            let mut item = MenuItem::new(offered.name.as_str()).radio(offered.id == model.id);
+            if chat.session.cost().fast.contains(&offered.id) {
+                item = item.description(cost::fast());
+            }
             orders(item, Order::Model(offered.id.as_str().to_owned()))
         });
         let menu = menu("모델", name, |menus| &mut menus.model, &chat.menus.model);
@@ -94,41 +102,34 @@ pub(super) fn buttons<S: 'static>(
         );
         efforts(menu, effort, "").build(k, layers)
     });
-    let context = shows(StatusPart::Context).then(|| {
-        let words = StatusPart::Context.of(status);
-        words.unwrap_or_else(|| "컨텍스트".into())
-    });
-    let cost = StatusPart::Cost
-        .of(status)
-        .filter(|_| shows(StatusPart::Cost));
-    let words: Vec<String> = context.into_iter().chain(cost).collect();
-    let usage = status
-        .usage
-        .as_ref()
-        .filter(|_| !words.is_empty())
-        .map(|usage| {
-            let words = words.join(" · ");
-            let source = Status::SOURCE.label().to_owned();
-            let lines = usage.lines().into_iter().chain([source]);
-            let lines = lines.map(|line| tag(line, theme::SMALL, k.c.text_muted));
-            let compact = MenuItem::new("대화 압축")
-                .description("앞의 대화를 요약해 컨텍스트를 줄입니다")
-                .aria_disabled(!chat.session.takes(&Order::Compact));
-            menu(
-                "토큰과 비용",
-                words,
-                |menus| &mut menus.usage,
-                &chat.menus.usage,
-            )
+    let usage = status.usage.as_ref().filter(|_| shows(StatusPart::Context));
+    let usage = usage.map(|usage| {
+        let words = StatusPart::Context.of(&chat.session);
+        let words = words.unwrap_or_else(|| "컨텍스트".into());
+        let source = Status::SOURCE.label().to_owned();
+        let lines = usage.lines().into_iter().chain([source]);
+        let lines = lines.map(|line| tag(line, theme::SMALL, k.c.text_muted));
+        let compact = MenuItem::new("대화 압축")
+            .description("앞의 대화를 요약해 컨텍스트를 줄입니다")
+            .aria_disabled(!chat.session.takes(&Order::Compact));
+        menu("토큰", words, |menus| &mut menus.usage, &chat.menus.usage)
             .custom(col().px(S3).py(S1).children(lines))
             .separator()
             .item(orders(compact, Order::Compact))
             .build(k, layers)
-        });
+    });
+    // Its panel has the rest.
+    let cost = StatusPart::Cost.of(&chat.session);
+    let cost = cost.filter(|_| shows(StatusPart::Cost)).map(|words| {
+        quiet(k, format!("비용, {words}"), words).on_press(move |state: &mut S, tx: &mut Tx| {
+            (port.ask)(state, Request::Open("cost"), tx);
+        })
+    });
     row()
         .shrink()
         .min_w(0.0)
         .children(model)
         .children(effort)
         .children(usage)
+        .children(cost)
 }

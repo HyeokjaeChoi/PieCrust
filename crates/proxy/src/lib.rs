@@ -4,6 +4,8 @@
 //! - **LLM**: `POST /v1/messages?beta=true`, as pi sends it with the session token as its
 //!   API key. `piecrust_policy::llm` decides the request. What it accepts is sent to the
 //!   LLM API as a new request with the real key, and the answer is passed on as it arrives.
+//!   What the answer costs is counted on the way ([`Spending`]), and a request that may cost more
+//!   than the user allows is not sent.
 //! - **`CONNECT`**: a tunnel to port 443 of a host that the policy opens. The name is
 //!   resolved here, every address must be public, and the connection goes to an address
 //!   that was checked. A host that nobody has decided about is a [`Question`] first. The LLM host is never tunnelled. A tunnel carries TLS and nothing
@@ -71,16 +73,20 @@
 //! # -> std::io::Result<()> {
 //! use std::sync::{Arc, Mutex};
 //!
-//! use piecrust_proxy::{Config, Outside, Proxy};
+//! use piecrust_policy::cost::Ledger;
+//! use piecrust_proxy::{Config, Outside, Proxy, Spending};
 //! use secrecy::ExposeSecret;
 //!
 //! let (questions, mut asked) = tokio::sync::mpsc::channel(4);
+//! // Every change of what the session has cost is written down before a request is sent.
+//! let (spending, news) = Spending::new(Ledger::default(), Arc::new(|kept| Ok(())));
 //! let proxy = Proxy::start(Config {
 //!     llm_key: "the user's key".into(),
 //!     git_token: Arc::new(|| Ok(Some("the user's token".into()))),
 //!     policy: Arc::new(Mutex::new(policy)),
 //!     packs: private,
 //!     questions,
+//!     spending,
 //!     outside: Outside::real(),
 //! })
 //! .await?;
@@ -128,6 +134,7 @@ mod host_command;
 mod llm;
 mod outside;
 mod serve;
+mod spending;
 #[cfg(test)]
 #[expect(clippy::indexing_slicing, reason = "a test may panic")]
 mod tests;
@@ -170,6 +177,7 @@ pub use crate::llm::Models;
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
 pub use crate::serve::{Server, Servers};
+pub use crate::spending::{Account, Keep, News, Spending};
 pub use crate::tunnel::HostQuestion;
 use crate::tunnel::Tunnel;
 
@@ -194,6 +202,8 @@ pub struct Config {
     /// Where the proxy asks. Once the other end is dropped, everything that would be asked
     /// about is refused.
     pub questions: mpsc::Sender<Question>,
+    /// What the user pays for, and what that has cost.
+    pub spending: Spending,
     pub outside: Outside,
 }
 
@@ -346,6 +356,7 @@ struct Shared {
     advertised: Mutex<Advertised>,
     packs: PathBuf,
     questions: mpsc::Sender<Question>,
+    spending: Spending,
 }
 
 /// What a connection holds while its one request is answered.
@@ -430,6 +441,7 @@ impl Proxy {
             advertised: Mutex::default(),
             packs: config.packs,
             questions: config.questions,
+            spending: config.spending,
         });
         let git_config = git::config(port, shared.proxy_authorization.expose_secret());
         let (tell, stalled) = watch::channel(false);
@@ -850,6 +862,7 @@ fn refusal(status: StatusCode, message: &str) -> Answer {
         StatusCode::FORBIDDEN => "permission_error",
         StatusCode::NOT_FOUND => "not_found_error",
         StatusCode::PAYLOAD_TOO_LARGE => "request_too_large",
+        StatusCode::TOO_MANY_REQUESTS => "rate_limit_error",
         _ => "api_error",
     };
     // A name from the request is in some messages. `policy::llm` cuts it down to letters,

@@ -1,0 +1,214 @@
+//! What a session costs, and what the user is told of that.
+
+#[cfg(unix)]
+mod record;
+
+use std::collections::BTreeSet;
+
+use piecrust_core::Text;
+use piecrust_core::cost::{Cost, dollars, name};
+use piecrust_core::status::Order;
+use piecrust_policy::cost::{Ledger, NotSent};
+use piecrust_proxy::{Account, News, Spending};
+use tokio::sync::{mpsc, watch};
+
+#[cfg(unix)]
+pub(crate) use record::costs;
+
+/// What the session costs, for whoever runs it. All of it is known out here.
+#[derive(Debug)]
+pub struct Costs {
+    spending: Spending,
+    account: watch::Receiver<Account>,
+    news: mpsc::Receiver<News>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CostNews {
+    /// The numbers are others than before: [`Costs::now`].
+    Changed,
+    /// A sentence for the user.
+    Line(String),
+    /// A request for this model was sent. If the user has not chosen it, tell them: [`not_chosen`].
+    Asked(String),
+}
+
+/// What the user is told of a request for a model that they have not chosen.
+pub fn not_chosen(model: &str) -> String {
+    format!(
+        "고르지 않은 모델 {}에 요청이 나갔습니다. 서브에이전트나 샌드박스 안의 코드가 보낸 것일 수 \
+         있고, 비용에 들어갑니다.",
+        name(model)
+    )
+}
+
+impl Costs {
+    pub fn now(&mut self) -> Cost {
+        let account = self.account.borrow_and_update();
+        let texts = |ids: &BTreeSet<&str>| ids.iter().map(|id| Text::new(id)).collect();
+        let last = account.last.as_ref();
+        Cost {
+            limit: account.limit,
+            spent: account.spent,
+            held: account.held,
+            uncounted: account.uncounted,
+            guessed: account.guessed,
+            fast: texts(&account.choices.fast),
+            fallbacks: texts(&account.choices.fallbacks),
+            last: last.map(|(asked, by)| (Text::new(asked), Text::new(by))),
+            over: account.over,
+            damaged: account.damaged,
+            unkept: account.unkept,
+        }
+    }
+
+    /// Waits for the next thing to tell, and for ever once there can be none. Nothing is lost if
+    /// it is dropped before.
+    pub async fn next(&mut self) -> CostNews {
+        tokio::select! {
+            Some(news) = self.news.recv() => match news {
+                News::Asked(model) => CostNews::Asked(model),
+                news => CostNews::Line(line(&news)),
+            },
+            Ok(()) = self.account.changed() => CostNews::Changed,
+            else => std::future::pending().await,
+        }
+    }
+
+    /// Does what the user ordered. It is written down aside.
+    pub fn order(&self, order: &Order) {
+        match order {
+            Order::Fast { model, on } => {
+                let change = |ledger: &mut Ledger| ledger.choices().switch_fast(model, *on);
+                self.spending.change(change);
+            }
+            Order::Fallback { model, on } => {
+                let change = |ledger: &mut Ledger| ledger.choices().switch_fallback(model, *on);
+                self.spending.change(change);
+            }
+            Order::Limit(limit) => self.spending.change(|ledger| ledger.set_limit(*limit)),
+            // It makes a request of its own.
+            Order::Compact => self.asked_again(),
+            Order::Model(_) | Order::Effort(_) | Order::Plan(_) | Order::RefusePlan => {}
+        }
+    }
+
+    /// The user has written something. What was told before may be told again.
+    pub fn asked_again(&self) {
+        self.spending.asked_again();
+    }
+
+    /// The user has stopped the work. Call it before anything inside breaks off because of that.
+    pub fn stopped(&self) {
+        self.spending.stopped();
+    }
+}
+
+fn line(news: &News) -> String {
+    match news {
+        News::Asked(model) => not_chosen(model),
+        News::Instead { asked, by } => format!(
+            "{} 모델 대신 {} 모델이 답했습니다. 거부할 때 대신 답하도록 고른 모델입니다.",
+            name(asked),
+            name(by)
+        ),
+        News::Refused {
+            model,
+            chosen: false,
+        } => format!(
+            "{} 모델의 안전 검사가 답을 거부했습니다. 이럴 때 대신 답할 모델을 비용 패널에서 고를 \
+             수 있습니다.",
+            name(model)
+        ),
+        News::Refused {
+            model,
+            chosen: true,
+        } => format!(
+            "{} 모델의 안전 검사가 답을 거부했습니다. 한도에 남은 금액이 모자라 대신 답할 모델에는 \
+             묻지 않았습니다.",
+            name(model)
+        ),
+        News::NotSent { model, why } => not_sent(&name(model), *why),
+        News::InFull => "한 시간에 여러 답이 끝까지 오지 않고 끊겼습니다. 이제부터 그런 답은 \
+             끝까지 쓴 것으로 셉니다. 직접 멈춘 답은 걸린 시간으로 어림합니다."
+            .to_owned(),
+    }
+}
+
+fn not_sent(model: &str, why: NotSent) -> String {
+    match why {
+        // A summary is a request too, and no smaller than this one.
+        NotSent::Limit { needs, left } => format!(
+            "모델에 요청을 보내지 않았습니다. 최대 {}가 들 수 있는데, 한도까지 남은 금액은 약 \
+             {}입니다. 비용 패널에서 한도를 올리거나 새 세션을 시작하세요. 한도를 조금 올려 앞의 \
+             대화를 요약하면 다음 요청부터 덜 듭니다.",
+            dollars(needs),
+            dollars(left)
+        ),
+        NotSent::Busy => "다른 요청이 끝나기를 기다립니다.".to_owned(),
+        NotSent::Unpriced => format!(
+            "{model} 모델에 요청을 보내지 않았습니다. 가격을 몰라 한도를 지킬 수 없습니다. 다른 \
+             모델을 고르거나 비용 패널에서 한도를 없애세요."
+        ),
+        NotSent::Damaged => "모델에 요청을 보내지 않았습니다. 비용 기록이 손상되어 지금까지 쓴 \
+             금액을 모릅니다. 비용 패널에서 한도를 새로 정하거나 한도 없이 계속하기를 고르세요."
+            .to_owned(),
+        NotSent::NotKept => "모델에 요청을 보내지 않았습니다. 비용을 디스크에 적지 못하면 한도를 \
+             지킬 수 없습니다. 디스크에 빈 곳을 만들거나 비용 패널에서 한도를 없애세요."
+            .to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Says what is left, why nothing was sent and what the user can do, and never that the model
+    /// or its API has failed.
+    #[test]
+    fn cp26_user_is_not_told_what_to_do_about_a_request_that_was_not_sent() {
+        let limit = NotSent::Limit {
+            needs: 1_500_000,
+            left: 420_000,
+        };
+        let all = [
+            (
+                limit,
+                &["$1.50", "$0.42", "한도를 올리거나", "새 세션", "요약"][..],
+            ),
+            (
+                NotSent::Unpriced,
+                &["Opus 5.5", "가격", "다른 모델", "한도를 없애"],
+            ),
+            (NotSent::Damaged, &["손상", "새로 정하거나", "한도 없이"]),
+            (NotSent::NotKept, &["디스크", "한도를 없애"]),
+        ];
+        for (why, words) in all {
+            let model = "claude-opus-5-5".to_owned();
+            let said = line(&News::NotSent { model, why });
+            assert!(said.contains("보내지 않았습니다"), "{said}");
+            for word in words {
+                assert!(said.contains(word), "{word}: {said}");
+            }
+        }
+    }
+
+    #[test]
+    fn cp26_user_is_not_told_who_answered_or_where_to_choose() {
+        let model = "claude-fable-5-2".to_owned();
+        let refused = |chosen| {
+            let model = model.clone();
+            line(&News::Refused { model, chosen })
+        };
+        assert!(refused(false).contains("비용 패널에서 고를 수 있습니다"));
+        assert!(refused(true).contains("한도에 남은 금액이 모자라"));
+        let by = "claude-opus-5".to_owned();
+        let instead = line(&News::Instead { asked: model, by });
+        assert!(
+            instead.contains("Fable 5.2 모델 대신 Opus 5 모델"),
+            "{instead}"
+        );
+        // A name of code inside is shown as it is, and it was made harmless before.
+        assert!(not_chosen("gpt-x").contains("모델 gpt-x에 요청"));
+    }
+}

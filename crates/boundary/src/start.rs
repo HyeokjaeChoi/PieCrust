@@ -17,7 +17,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::mcp;
 use piecrust_policy::path::PathFlavor;
 use piecrust_protocol::instructions::Instructions;
-use piecrust_proxy::{Config, Proxy};
+use piecrust_proxy::{Config, Proxy, Spending};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -30,7 +30,9 @@ use crate::KEY_SERVICE;
 use crate::approvals::{self, Approvals, BringOut, Driver};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
+use crate::costs::{Costs, costs};
 use crate::host_command::Commands;
+use crate::index::COSTS;
 use crate::instructions;
 use crate::mcp::{MCP_FILE, Mcp};
 use crate::memory::{self, Notes};
@@ -138,6 +140,8 @@ pub struct Started {
     /// What came of [`Commits::bring_out`] before each push that the user is asked about. Tell the
     /// user, like after a turn.
     pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
+    /// What the session costs. Take it, and show the user what it says all the time.
+    pub costs: Option<Costs>,
     /// The repository uses git LFS, and git inside does not. Tell the user when it starts.
     pub uses_lfs: bool,
     /// Why the model was not given the notes that the user keeps. Tell the user when it starts.
@@ -150,6 +154,7 @@ pub struct Started {
     notes: Notes,
     attachments: Attachments,
     servers: Servers,
+    spending: Spending,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -328,9 +333,10 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         git_token,
         outside,
     } = start;
-    // Beside what is kept of the session, so it goes with it.
-    let copies = record.as_deref().and_then(Path::parent);
-    let copies = copies.map(|session| session.join("discarded"));
+    // Beside what is kept of the session, so they go with it.
+    let kept = record.as_deref().and_then(Path::parent);
+    let copies = kept.map(|session| session.join("discarded"));
+    let cost_record = kept.map(|session| session.join(COSTS));
     let own_id = session.clone();
 
     let own = Own {
@@ -454,6 +460,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         .map_err(|error| Refusal::Key(error.to_string()))??;
     // They keep their ports until there is a better one, so that it is not one of theirs.
     let mut set_aside = Vec::new();
+    let (spending, costs) = part(move || Ok(costs(cost_record))).await?;
     let proxy = loop {
         let config = Config {
             llm_key: llm_key.clone(),
@@ -461,6 +468,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             policy: Arc::clone(&policy),
             packs: inputs.state_dir.clone(),
             questions: questions.clone(),
+            spending: spending.clone(),
             outside: outside.clone(),
         };
         let proxy = Proxy::start(config)
@@ -649,6 +657,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         stderr: pipes.as_mut().and_then(|pipes| pipes.stderr.take()),
         approvals,
         brought,
+        costs: Some(costs),
+        spending,
         surroundings,
         files,
         instructions,
@@ -1010,14 +1020,19 @@ impl Started {
             proxy,
             driver,
             mut inside,
+            spending,
             ..
         } = self;
         drop(stdin);
+        // What runs now breaks off because the session ends.
+        spending.stopped();
         // First, so that whatever holds the killing up has no way out meanwhile.
         drop(proxy);
         drop(driver);
         let inside = inside.0.take();
-        inside.map_or((Ended::SurvivorsPossible, Left::default()), Inside::end)
+        let ended = inside.map_or((Ended::SurvivorsPossible, Left::default()), Inside::end);
+        spending.finish();
+        ended
     }
 }
 

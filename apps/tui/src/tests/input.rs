@@ -251,7 +251,7 @@ fn cp12_slash_menu_hides_a_command_or_runs_another() {
     }
     ui.key(KeyCode::Up, NONE);
     ui.key(KeyCode::Enter, NONE);
-    assert!(ui.screen().contains("모델과 비용"), "{}", ui.screen());
+    assert!(ui.rows()[0].starts_with("모델 "), "{}", ui.screen());
     ui.key(KeyCode::Esc, NONE);
 
     // Esc closes it, and only then stops the work.
