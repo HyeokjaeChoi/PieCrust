@@ -43,7 +43,12 @@ pub(super) fn buttons<S: 'static>(
     let menu = |name: &'static str, words: String, of: fn(&mut Menus) -> &mut MenuState, open| {
         Menu::new(name)
             .label(name)
-            .trigger(quiet(k, format!("{name}, {words}"), words))
+            // Both this and what holds it give way, so that a long name is cut inside them.
+            .trigger(
+                quiet(k, format!("{name}, {words}"), words)
+                    .shrink()
+                    .min_w(0.0),
+            )
             .placement(Placement::TopEnd)
             .min_width(theme::MENU)
             .open_state(open, move |state: &mut S| {

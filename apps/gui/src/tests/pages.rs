@@ -101,7 +101,15 @@ fn cp16_gui_row_below_the_input_lays_one_thing_over_another() {
             let input = elements
                 .iter()
                 .find(|element| element.key.as_deref() == Some("input"));
-            let [left, top, width, height] = input.unwrap().rect;
+            let [left, top, _, height] = input.unwrap().rect;
+            // The field ends before the buttons beside it, which end where the row has to.
+            let beside = elements.iter().filter(|element| {
+                let [_, y, _, tall] = element.rect;
+                element.role == "button" && y < top + height && top < y + tall
+            });
+            let right = beside
+                .map(|element| element.rect[0] + element.rect[2])
+                .fold(left, f32::max);
             let row: Vec<(&str, [f32; 4])> = elements
                 .iter()
                 .filter(|element| !element.exiting && element.rect[1] >= top + height)
@@ -110,7 +118,8 @@ fn cp16_gui_row_below_the_input_lays_one_thing_over_another() {
                 .filter(|(_, rect)| rect[2] > 0.0)
                 .collect();
             for (at, (words, [x, _, wide, _])) in row.iter().enumerate() {
-                assert!(x + wide <= left + width + 1.0, "{case}: {words} sticks out");
+                let ends = right + theme::S2;
+                assert!(x + wide <= ends, "{case}: {words} sticks out: {row:?}");
                 for (others, [other, _, broad, _]) in &row[at + 1..] {
                     let apart = x + wide <= other + 0.5 || other + broad <= x + 0.5;
                     assert!(apart, "{case}: {words} and {others} overlap: {row:?}");
