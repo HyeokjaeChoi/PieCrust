@@ -984,7 +984,9 @@ mod without_chrome {
     fn cp24_process_of_the_browser_writes_after_its_end() {
         let place = place("helpers");
         let program = place.join("program");
-        let helper = "while :; do mkdir -p \"$HOME/data/late\"; done";
+        // It has an end, for when this fails and nobody stops it.
+        let helper =
+            "n=0; while [ $n -lt 100000 ]; do n=$((n+1)); mkdir -p \"$HOME/data/late\"; done";
         let program_text = format!("#!/bin/sh\n({helper}) 3<&- 4>&- 5>&- &\nread -r _ <&3\n");
         fs::write(&program, program_text).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
