@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use rune::{Color, Spring, SpringPair, TextStyle};
 use rune_kit::{
-    ButtonMetrics, BySize, DialogMetrics, IconButtonMetrics, KeybindMetrics, Kit, KitEnv, KitTheme,
-    MenuMetrics, Radius, TextAreaMetrics,
+    ButtonMetrics, BySize, CheckboxColors, DialogMetrics, IconButtonMetrics, KeybindMetrics, Kit,
+    KitEnv, KitTheme, MenuMetrics, Radius, TextAreaMetrics,
 };
 
 use super::Cx;
@@ -85,6 +85,8 @@ pub(crate) const FOLDER: usize = 24;
 /// A button in a row of small words.
 pub(crate) const QUIET: f32 = 24.0;
 pub(crate) const ICON: f32 = 16.0;
+/// The side of the box of a choice that is on or off.
+pub(crate) const CHECK: f32 = 16.0;
 /// How far the sign of PieCrust's own words is out in the margin: the icon and the gap to them.
 pub(crate) const MARGIN_SIGN: f32 = ICON + S1;
 /// The output of a tool scrolls inside this height.
@@ -279,6 +281,15 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
         label: SMALL,
         fill: Some(k.alpha(k.c.text_base, BUTTON_INK)),
         ..KeybindMetrics::kit(&k)
+    });
+    // rune's box has an edge that can hardly be seen while it is off.
+    k.metrics.checkbox = Some(CheckboxColors {
+        size: CHECK,
+        fill: k.c.bg_accent,
+        border: k.c.bg_accent,
+        mark: k.c.knob_on,
+        unchecked_border: Some(k.c.border_strong),
+        ..CheckboxColors::kit(&k)
     });
     k.metrics.text_area = Some(TextAreaMetrics {
         style: BODY,

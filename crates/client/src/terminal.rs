@@ -421,7 +421,7 @@ mod tests {
         // There was room for a part of it, and a letter may be cut.
         let rest = TerminalAsk::Type {
             at: 3,
-            keys: "가".as_bytes()[1..].to_vec(),
+            keys: "가".as_bytes().get(1..).unwrap_or_default().to_vec(),
         };
         let sent = answer(&mut terminal, keys(1, "b가"), found(3, 3));
         assert_eq!(sent, [ask(rest.clone())]);

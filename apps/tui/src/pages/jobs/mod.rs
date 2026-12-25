@@ -1,5 +1,5 @@
-//! What the agent left running inside, and the host commands that the user approved. The two come
-//! from different places and stand in different sections.
+//! What the agent left running inside, its explorers, and the host commands that the user approved.
+//! What is inside and what is outside stands in sections of its own.
 //!
 //! What a job inside says of itself is what the code inside chose to say. A job starts one step
 //! further in than our titles, its command stays in one row of the list, and what it wrote stands
@@ -8,7 +8,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossterm::event::KeyEvent;
-use piecrust_client::jobs::{self, Commands, Inside, Job};
+use piecrust_client::could_not_listen;
+use piecrust_client::jobs::{self, Commands, Explorers, Inside, Job};
 use piecrust_client::{Ask, Found};
 use piecrust_core::{Session, Source, Sourced, Text};
 use ratatui::Frame;
@@ -24,7 +25,7 @@ use crate::shared::{Reply, keys, theme};
 pub(crate) const ENTRY: Entry = Entry {
     names: ["작업", "jobs"],
     key: None,
-    about: "안에서 돌린 작업과 호스트 명령",
+    about: "안에서 돌린 작업, 탐색자, 호스트 명령",
     does: Does::Open(|| Box::<Page>::default()),
 };
 
@@ -38,6 +39,7 @@ type Answer<'a> = Option<Result<&'a Commands, &'a Text>>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Id {
     Inside(u32),
+    Explorer(u32),
     /// Counted from the first that was approved, which later ones do not change.
     Host(usize),
 }
@@ -52,6 +54,9 @@ struct Page {
     open: bool,
     scroll: Scroll,
 }
+
+/// What the notes from inside say: the jobs and the explorers.
+struct Note<'a>(Result<Inside, &'a str>, Result<Explorers, &'a str>);
 
 struct Line {
     words: String,
@@ -82,8 +87,8 @@ fn section(lines: &mut Vec<Line>, title: &str, source: Source) {
     lines.push(line(source.label(), theme::QUIET));
 }
 
-/// How it goes. A failed one says so, and in another colour.
-fn standing(id: Id, job: &Job, now: u64) -> Line {
+/// How it goes, of an explorer after its model. A failed one says so, and in another colour.
+fn standing(id: Id, job: &Job, model: Option<&Text>, now: u64) -> Line {
     let style = if job.failed() {
         theme::BAD
     } else if job.runs() {
@@ -91,10 +96,15 @@ fn standing(id: Id, job: &Job, now: u64) -> Line {
     } else {
         theme::QUIET
     };
+    let stands = job.standing(now);
+    let words = match model {
+        Some(model) => format!("{} · {stands}", model.as_str()),
+        None => stands,
+    };
     Line {
         of: Some(id),
         steps: 3,
-        ..line(job.standing(now), style)
+        ..line(words, style)
     }
 }
 
@@ -107,15 +117,15 @@ fn output(id: Id, words: &str) -> Line {
     }
 }
 
-/// One job as it stands in the list.
-fn brief(lines: &mut Vec<Line>, id: Id, job: &Job, now: u64) {
+/// One job or explorer as it stands in the list.
+fn brief(lines: &mut Vec<Line>, id: Id, job: &Job, model: Option<&Text>, now: u64) {
     lines.push(Line {
         of: Some(id),
         steps: 2,
         clipped: true,
         ..line(job.command.as_str().replace('\n', " ↵ "), theme::PLAIN)
     });
-    lines.push(standing(id, job, now));
+    lines.push(standing(id, job, model, now));
     let written = job.output.as_str().trim_end();
     let mut last: Vec<&str> = written.lines().rev().take(LAST).collect();
     last.reverse();
@@ -123,6 +133,15 @@ fn brief(lines: &mut Vec<Line>, id: Id, job: &Job, now: u64) {
         clipped: true,
         ..output(id, words)
     }));
+}
+
+/// Why the server of a job did not come up, in our words. It is wrapped, never cut.
+fn hint(id: Id, job: &Job) -> Option<Line> {
+    could_not_listen(job.output.as_str()).map(|words| Line {
+        of: Some(id),
+        steps: 3,
+        ..line(words, theme::QUIET)
+    })
 }
 
 /// The host commands with what each is picked by.
@@ -139,7 +158,8 @@ impl Page {
         self.drawn.iter().find(is).map(|(id, _)| *id)
     }
 
-    fn list(&self, inside: &Result<Inside, &str>, found: Answer<'_>, now: u64) -> Vec<Line> {
+    fn list(&self, inside: &Note<'_>, found: Answer<'_>, now: u64) -> Vec<Line> {
+        let Note(inside, explorers) = inside;
         let mut lines = Vec::new();
         section(&mut lines, "샌드박스 안의 작업", Inside::SOURCE);
         match inside {
@@ -149,13 +169,36 @@ impl Page {
             }
             Ok(Inside(jobs)) => {
                 for (id, job) in jobs {
-                    brief(&mut lines, Id::Inside(*id), job, now);
+                    brief(&mut lines, Id::Inside(*id), job, None, now);
+                    lines.extend(hint(Id::Inside(*id), job));
                 }
             }
         }
         lines.push(line(jobs::NOT_ALL, theme::QUIET));
         if cfg!(target_os = "macos") {
-            lines.push(line(jobs::NO_PORTS, theme::QUIET));
+            lines.push(line(jobs::ONLY_NODE_SERVERS, theme::QUIET));
+        }
+
+        lines.push(line("", theme::PLAIN));
+        section(&mut lines, "탐색자", Explorers::SOURCE);
+        lines.push(line(jobs::EXPLORERS_ARE, theme::QUIET));
+        match explorers {
+            Err(why) => lines.push(line(*why, theme::PLAIN)),
+            Ok(explorers) => {
+                lines.extend(explorers.limited().map(|why| line(why, theme::BUSY)));
+                if explorers.each.is_empty() {
+                    lines.push(line("띄운 탐색자가 없습니다", theme::PLAIN));
+                }
+                for (id, one) in &explorers.each {
+                    brief(
+                        &mut lines,
+                        Id::Explorer(*id),
+                        &one.job,
+                        Some(&one.model),
+                        now,
+                    );
+                }
+            }
         }
 
         lines.push(line("", theme::PLAIN));
@@ -175,7 +218,7 @@ impl Page {
             lines.push(line("승인한 호스트 명령이 없습니다", theme::PLAIN));
         }
         for (id, job) in host(commands) {
-            brief(&mut lines, id, job, now);
+            brief(&mut lines, id, job, None, now);
         }
         if commands.more > 0 {
             let more = format!("앞선 {}개는 생략했습니다", commands.more);
@@ -188,20 +231,25 @@ impl Page {
     }
 
     /// All of the picked job.
-    fn whole(&self, inside: &Result<Inside, &str>, found: Answer<'_>, now: u64) -> Vec<Line> {
+    fn whole(&self, inside: &Note<'_>, found: Answer<'_>, now: u64) -> Vec<Line> {
+        let Note(inside, explorers) = inside;
         let commands = found.and_then(Result::ok);
         let found = match self.picked {
             Some(id @ Id::Inside(number)) => inside.as_ref().ok().and_then(|Inside(jobs)| {
                 let job = jobs.iter().find(|(other, _)| *other == number);
-                job.map(|(_, job)| (id, job, Inside::SOURCE))
+                job.map(|(_, job)| (id, job, None, Inside::SOURCE))
+            }),
+            Some(id @ Id::Explorer(number)) => explorers.as_ref().ok().and_then(|explorers| {
+                let one = explorers.each.iter().find(|(other, _)| *other == number);
+                one.map(|(_, one)| (id, &one.job, Some(&one.model), Explorers::SOURCE))
             }),
             Some(picked) => commands.and_then(|commands| {
                 let job = host(commands).find(|(id, _)| *id == picked);
-                job.map(|(id, job)| (id, job, Commands::SOURCE))
+                job.map(|(id, job)| (id, job, None, Commands::SOURCE))
             }),
             None => None,
         };
-        let Some((id, job, source)) = found else {
+        let Some((id, job, model, source)) = found else {
             return Vec::new();
         };
         let mut lines = vec![line(source.label(), theme::QUIET)];
@@ -211,9 +259,12 @@ impl Page {
             steps: 2,
             ..output(id, job.command.as_str())
         });
-        lines.push(standing(id, job, now));
+        lines.push(standing(id, job, model, now));
         let written = job.output.as_str().trim_end();
         lines.extend((!written.is_empty()).then(|| output(id, written)));
+        if let Id::Inside(_) = id {
+            lines.extend(hint(id, job));
+        }
         lines
     }
 
@@ -259,7 +310,7 @@ impl Overlay for Page {
     fn hints(&self) -> Vec<Key> {
         let mut hints = Vec::new();
         match self.running() {
-            Some(Id::Inside(_)) => hints.push(keys::STOP_JOB),
+            Some(Id::Inside(_) | Id::Explorer(_)) => hints.push(keys::STOP_JOB),
             // It ends the run, as Esc in the chat does.
             Some(Id::Host(_)) => hints.push(keys::STOP_JOB.to("중단")),
             None => {}
@@ -287,6 +338,7 @@ impl Overlay for Page {
         if keys::STOP_JOB.is(key) {
             return match self.running() {
                 Some(Id::Inside(number)) => Reply::StopJob(number),
+                Some(Id::Explorer(number)) => Reply::StopExplorer(number),
                 Some(Id::Host(_)) => Reply::Stop,
                 None => Reply::Nothing,
             };
@@ -309,7 +361,7 @@ impl Overlay for Page {
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
         // Read anew each time, so that it is never older than the session.
-        let inside = Inside::read(session);
+        let inside = Note(Inside::read(session), Explorers::read(session));
         let found = self.found.as_ref();
         let found = found.map(|found| found.as_ref().map(|commands| commands.now(session)));
         let found = found
@@ -319,9 +371,13 @@ impl Overlay for Page {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |now| now.as_secs());
 
-        let jobs = inside.iter().flat_map(|Inside(jobs)| jobs);
+        let jobs = inside.0.iter().flat_map(|Inside(jobs)| jobs);
         let jobs = jobs.map(|(number, job)| (Id::Inside(*number), job));
-        let all = jobs.chain(commands.into_iter().flat_map(host));
+        let explorers = inside.1.iter().flat_map(|explorers| &explorers.each);
+        let explorers = explorers.map(|(number, one)| (Id::Explorer(*number), &one.job));
+        let all = jobs
+            .chain(explorers)
+            .chain(commands.into_iter().flat_map(host));
         self.drawn = all.map(|(id, job)| (id, job.runs())).collect();
         if !self.drawn.iter().any(|(id, _)| Some(*id) == self.picked) {
             self.picked = self.drawn.first().map(|(id, _)| *id);

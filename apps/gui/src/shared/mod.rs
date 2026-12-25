@@ -60,12 +60,16 @@ impl slash::Own for Own {
 /// What a page wants from the app.
 pub(crate) enum Request {
     Send(Command),
-    /// One of its own commands, by its English name.
+    /// One of its own commands, by its English name. It is written in the input.
     Run(&'static str),
+    /// The same, but the input has something else.
+    Open(&'static str),
     /// Stop the run, if one goes on.
     Stop,
     /// End one job inside, by its number.
     StopJob(u32),
+    /// The same for an explorer.
+    StopExplorer(u32),
     /// Another session in the same folder.
     New,
     /// The session of the window again, after its link or itself has ended.
@@ -80,6 +84,8 @@ pub(crate) enum Request {
     Export(SessionId),
     /// Show the address, and open it only if the user says so.
     OpenLink(String),
+    /// The user wants the server on this port of the sandbox in their own browser.
+    Browse(u16),
     /// Something for the panel that asks. If nobody can be asked, the panel hears why.
     Look(Ask),
     /// Puts the words for a file into the message that is being written, and goes there.

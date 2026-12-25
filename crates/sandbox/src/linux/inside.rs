@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use piecrust_policy::launch::Outcome;
 
-use super::relay;
+use super::{relay, serve};
 use crate::process_tree::system::host;
 use crate::{Settle, os, reader, writer};
 
@@ -262,6 +262,9 @@ fn watch(lifeline: &OsStr, ports: &OsStr, terminal: Option<&OsStr>) -> ExitCode 
         let Ok(order) = orders.recv() else { break };
         if probe && order.is_empty() {
             continue;
+        }
+        if !probe {
+            serve::announce(ports.clone(), &order);
         }
         // The probe must find that there is none.
         code = run(&order, probe, terminal.as_ref().filter(|_| !probe));

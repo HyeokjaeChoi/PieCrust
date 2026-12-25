@@ -629,6 +629,12 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
         .active_descendant(active)
         // The input would only give up the keyboard.
         .on_key_preview(move |state: &mut S, key: &KeyEvent, tx: &mut Tx| {
+            // Words that have just come have not been read: no Enter sends them or takes a
+            // command from them. Shift+Enter breaks the line; with ⌘ it sends.
+            let breaks = key.mods.shift && !key.mods.cmd;
+            if key.key == Key::Enter && !breaks && (port.get)(state).holds_enter() {
+                return true;
+            }
             if menu_key(state, port, key, tx) {
                 return true;
             }
@@ -918,8 +924,9 @@ fn commands<S: 'static>(
             }
         }
         Offer::Prompt(command) => {
-            PopupItem::new(at.to_string(), format!("/{}", command.name.as_str()))
-                .description(format!("pi의 명령. {}", first_line(&command.about)))
+            PopupItem::new(at.to_string(), format!("/{}", command.name.as_str())).description(
+                format!("{}. {}", command.origin.label(), first_line(&command.about)),
+            )
         }
     });
     let get_mut = port.get_mut;

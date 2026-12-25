@@ -60,6 +60,7 @@ pub(crate) fn gather(
     last: &Path,
     environment: &Environment,
     commits_by: Option<&str>,
+    began: Option<&str>,
 ) -> (Instructions, String) {
     let looked = [
         (Origin::User, user_file(own_file)),
@@ -71,7 +72,7 @@ pub(crate) fn gather(
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
     let mut now = Last::default();
     let mut said = Instructions {
-        own: Text::new(&about(environment, commits_by)),
+        own: Text::new(&about(environment, commits_by, began)),
         ..Instructions::default()
     };
     let mut prompt = said.own.as_str().to_owned();
@@ -267,7 +268,13 @@ fn changed_lines(old: &str, new: &str) -> String {
 }
 
 /// What `PieCrust` says to the model about this session, from the rules that hold it.
-fn about(environment: &Environment, commits_by: Option<&str>) -> String {
+fn about(environment: &Environment, commits_by: Option<&str>, began: Option<&str>) -> String {
+    let began = began.map_or_else(String::new, |commit| {
+        format!(
+            "\n- This session began at commit {commit}. `git diff {commit}` shows what has changed \
+             since, committed or not; new files show in `git status`."
+        )
+    });
     // The name is the user's own setting, without what a commit cannot hold.
     let commits = commits_by.map_or_else(String::new, |name| {
         format!("\n- Your commits carry the user's git name, {name}. Do not set another author.")
@@ -284,11 +291,14 @@ fn about(environment: &Environment, commits_by: Option<&str>) -> String {
         let all = ports.fold(first, |all, port| format!("{all}, {port}"));
         format!("\n- Of this computer you reach these ports on 127.0.0.1: {all}.")
     });
+    // The hosts of macOS let only Node listen, by the file that it loads first.
     let servers = if cfg!(target_os = "macos") {
-        "Servers cannot listen on any port on macOS for now, so start none, and no test that needs \
-one."
+        "Node servers can listen on localhost. Other servers (Python, Go, esbuild --serve, workerd) \
+cannot on this system. Call them as localhost, not 127.0.0.1. If Next.js fails with \"binding to a \
+port\", use `next dev --webpack` and `next build --webpack`. If you set NODE_OPTIONS yourself, keep \
+its present value.\n- "
     } else {
-        "A server that you start is reached from inside this sandbox only, not by the user."
+        ""
     };
     format!(
         "# Where you work (from PieCrust)
@@ -302,8 +312,9 @@ user, and the connection waits for the answer.
 - git reaches only these repositories: {repositories}. A push asks the user and waits.
 - For what the sandbox cannot do, such as docker, use the host_command tool. It asks every time.
 - An answer can take long. A refusal or no answer means no: do not ask for the same again.
-- {servers}
-- git LFS does not work here.{commits}{ports}
+- {servers}The user sees the servers that you start in a list and can open one in their own browser; \
+you cannot do that for them.
+- git LFS does not work here.{commits}{began}{ports}
 - A command that takes long, such as a build or a watcher, goes into the background with the \
 job_start tool. It ends with the session.",
         workspace = environment.workspace.as_str(),
@@ -321,9 +332,39 @@ mod tests {
     #[test]
     fn cp12_model_is_told_another_name_than_that_of_its_commits() {
         let environment = piecrust_testkit::fixtures::environment();
-        let said = about(&environment, Some("Kim"));
+        let said = about(&environment, Some("Kim"), Some("abc123"));
         assert!(said.contains("git name, Kim.") && said.contains("job_start"));
-        assert!(!about(&environment, None).contains("git name"));
+        assert!(said.contains("git diff abc123"));
+        let said = about(&environment, None, None);
+        assert!(!said.contains("git name") && !said.contains("began at"));
+    }
+
+    #[test]
+    fn cp12_model_is_told_another_thing_of_servers_than_holds() {
+        let said = about(&piecrust_testkit::fixtures::environment(), None, None);
+        assert!(
+            said.contains("The user sees the servers that you start in a list"),
+            "{said}"
+        );
+        let node_only = [
+            "Node servers can listen on localhost.",
+            "workerd) cannot on this system.",
+            "as localhost, not 127.0.0.1.",
+            "`next dev --webpack`",
+            "If you set NODE_OPTIONS yourself",
+        ];
+        for words in node_only {
+            assert_eq!(
+                said.contains(words),
+                cfg!(target_os = "macos"),
+                "{words}: {said}"
+            );
+        }
+        // What held before there was a list of servers.
+        assert!(
+            !said.contains("start none") && !said.contains("not by the user"),
+            "{said}"
+        );
     }
 
     #[test]

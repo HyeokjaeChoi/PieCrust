@@ -5,7 +5,8 @@
 //! Each name says what is broken when it fails.
 
 use piecrust_core::status::{
-    Command, Compacted, Compacting, Context, Effort, Model, Order, Question, Report, Retry, Usage,
+    Command, CommandOrigin, Compacted, Compacting, Context, Effort, Model, Order, Question, Report,
+    Retry, Usage,
 };
 use piecrust_core::{
     Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
@@ -330,10 +331,12 @@ fn cp09_status_of_the_harness_is_misread() {
         name: Text::new("Claude Sonnet 4.6"),
     };
     let models = r#"{"type":"response","command":"get_available_models","success":true,"data":{"models":[{"id":"claude-sonnet-4-6","name":"Claude Sonnet 4.6","provider":"anthropic","cost":{}},{"id":"gpt","name":"G","provider":"openai"}]}}"#;
-    let command = |name: &str, about: &str| Command {
+    let written = |name: &str, about: &str, origin| Command {
         name: Text::new(name),
         about: Text::new(about),
+        origin,
     };
+    let command = |name: &str, about: &str| written(name, about, CommandOrigin::Harness);
     let retry = || {
         Report::Retrying(Retry {
             attempt: 1,
@@ -426,13 +429,20 @@ fn cp09_status_of_the_harness_is_misread() {
             Report::Commands(vec![command("c", ""), command("skill:s", "a")]),
         ),
         (
+            r#"{"type":"response","command":"get_commands","success":true,"data":{"commands":[{"name":"a","sourceInfo":{"path":"/r/s/ro/commands/a.md"}},{"name":"skill:b","sourceInfo":{"path":"/r/s/ro/skills/own/b/SKILL.md"}},{"name":"skill:c","sourceInfo":{"path":"/r/s/ro/skills/folder/c/SKILL.md"}}]}}"#,
+            Report::Commands(vec![
+                written("a", "", CommandOrigin::MyCommand),
+                written("skill:b", "", CommandOrigin::MySkill),
+                written("skill:c", "", CommandOrigin::FolderSkill),
+            ]),
+        ),
+        (
             r#"{"type":"response","command":"get_session_stats","success":true,"data":{"userMessages":1,"tokens":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4,"total":10},"cost":0.0123456,"contextUsage":{"tokens":null,"contextWindow":200000,"percent":null}}}"#,
             Report::Usage(Usage {
                 input: 1,
                 output: 2,
                 cache_read: 3,
                 cache_write: 4,
-                cost: 12_346,
                 context: Some(Context {
                     tokens: None,
                     window: 200_000,
@@ -457,17 +467,12 @@ fn cp09_status_of_the_harness_is_misread() {
         assert_eq!(one(record), Ok(Event::Reported(report)), "{record}");
     }
     // No number of a hostile extension becomes another one.
-    let stats = |cost: &str, input: &str| {
+    let stats = |input: &str| {
         one(&format!(
-            r#"{{"type":"response","command":"get_session_stats","success":true,"data":{{"tokens":{{"input":{input},"output":0,"cacheRead":0,"cacheWrite":0}},"cost":{cost}}}}}"#
+            r#"{{"type":"response","command":"get_session_stats","success":true,"data":{{"tokens":{{"input":{input},"output":0,"cacheRead":0,"cacheWrite":0}}}}}}"#
         ))
     };
-    let cost = |cost: &str| match stats(cost, "0") {
-        Ok(Event::Reported(Report::Usage(usage))) => usage.cost,
-        other => panic!("{other:?}"),
-    };
-    assert_eq!((cost("-1"), cost("1e300")), (0, u64::MAX));
-    assert_eq!(stats("0", "-1"), Err(Rejected::Malformed("response")));
+    assert_eq!(stats("-1"), Err(Rejected::Malformed("response")));
     // Nobody asked for it, or it changes nothing.
     assert_eq!(
         decode("{\"type\":\"response\",\"command\":\"clear_queue\",\"success\":true}\n"),

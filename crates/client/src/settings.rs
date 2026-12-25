@@ -7,7 +7,8 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::PathBuf;
 
-use piecrust_core::status::Status;
+use piecrust_core::Session;
+use piecrust_core::cost::dollars;
 use piecrust_protocol::Places;
 use serde_json::{Map, Value};
 
@@ -75,8 +76,9 @@ impl StatusPart {
         }
     }
 
-    /// What it shows of the status, once the harness has said it.
-    pub fn of(self, status: &Status) -> Option<String> {
+    /// What it shows of the session, once that is known. The harness says all but the cost.
+    pub fn of(self, session: &Session) -> Option<String> {
+        let status = session.status();
         match self {
             Self::Model => Some(status.model.as_ref()?.name.as_str().to_owned()),
             Self::Effort => Some(format!("추론 {}", status.effort?.words())),
@@ -84,7 +86,11 @@ impl StatusPart {
                 let percent = status.usage.as_ref()?.context.as_ref()?.percent()?;
                 Some(format!("컨텍스트 {percent}%"))
             }
-            Self::Cost => Some(status.usage.as_ref()?.dollars()),
+            // An estimate.
+            Self::Cost => {
+                let cost = Some(session.cost()).filter(|cost| !cost.damaged)?;
+                Some(format!("약 {}", dollars(cost.spent)))
+            }
         }
     }
 }

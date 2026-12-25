@@ -90,14 +90,20 @@ fn latin(seed: usize) -> String {
 
 fn hangul(seed: usize) -> Vec<char> {
     (0..COLS / 2)
-        .map(|at| char::from_u32(0xAC00 + ((at * 37 + seed * 101) % 2350) as u32 * 4).unwrap())
+        .map(|at| {
+            char::from_u32(0xAC00 + ((at * 37 + seed * 101) % 2350) as u32 * 4)
+                .unwrap_or(char::REPLACEMENT_CHARACTER)
+        })
         .collect()
 }
 
 fn signs(state: &State, seed: usize) -> Vec<char> {
     let from = |first: u32, count: usize| {
         (0..COLS / 2)
-            .map(move |at| char::from_u32(first + ((at * 37 + seed * 101) % count) as u32).unwrap())
+            .map(move |at| {
+                char::from_u32(first + ((at * 37 + seed * 101) % count) as u32)
+                    .unwrap_or(char::REPLACEMENT_CHARACTER)
+            })
             .collect::<Vec<_>>()
     };
     match state.what.as_str() {
@@ -147,7 +153,7 @@ fn one(state: &State, seed: usize, wide: bool) -> Rc<GridRow> {
 fn wide(state: &State, row: usize) -> bool {
     match state.what.as_str() {
         "hangul" | "han" | "emoji" | "blend" => true,
-        "mixed" => row % 2 == 0,
+        "mixed" => row.is_multiple_of(2),
         _ => false,
     }
 }
@@ -164,7 +170,7 @@ fn poll(state: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     }
     if state.what == "scroll" && state.rows.len() == ROWS {
         state.rows.remove(0);
-        let row = one(state, state.tick, state.tick % 2 == 0);
+        let row = one(state, state.tick, state.tick.is_multiple_of(2));
         state.rows.push(row);
     } else {
         state.rows = (0..ROWS)
@@ -195,6 +201,10 @@ fn view(state: &State, _: &mut Cx<State>) -> El {
 }
 
 fn main() {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a development benchmark; the UI itself reads none"
+    )]
     let var = |name: &str| std::env::var(name).unwrap_or_default();
     let state = State {
         tick: 0,

@@ -4,11 +4,13 @@ mod run;
 
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
+use piecrust_client::attach;
+
 use crate::shared::args::{self, Args, Schedule, USAGE};
-use crate::shared::schedule::{Job, Written};
+use crate::shared::schedule::{Job, Put, Written};
 
 /// Wrong arguments. The other codes are those of a run.
 const WRONG: u8 = 2;
@@ -77,16 +79,34 @@ fn schedule(args: &Args, wanted: &Schedule, prompt: &str) -> Result<(), String> 
         arguments: &arguments,
         when: wanted.when,
     };
-    // Without the `.` of `--out .`.
-    let at = wanted
-        .out
-        .as_ref()
-        .map(|out| folder.join(out).components().collect::<PathBuf>());
-    let Written { files, how } = if wanted.systemd {
-        job.systemd(at.as_deref())?
+    let home = std::env::home_dir().ok_or("이 사용자에게 홈 폴더가 없습니다")?;
+    let at = wanted.out.as_deref().map(|out| under(&folder, out));
+    // What the sandbox can change here later runs outside it, at the next time of the schedule.
+    if let Some(at) = &at
+        && attach::reached_from_inside(at, &home, &folder)?
+    {
+        return Err(format!(
+            "{}: 샌드박스 안의 코드가 쓸 수 있는 곳이라 예약 파일을 두지 않습니다. 안에서 바꾼 \
+             파일을 켜면 샌드박스 밖에서 승인 없이 돕니다. 작업 폴더 밖의 폴더를 --out 으로 \
+             주세요",
+            at.display()
+        ));
+    }
+    // Where launchd and systemd read the files of this user.
+    let own = home.join(if wanted.systemd {
+        ".config/systemd/user"
     } else {
-        let home = std::env::home_dir().ok_or("이 사용자에게 홈 폴더가 없습니다")?;
-        job.launchd(&home, at.as_deref())?
+        "Library/LaunchAgents"
+    });
+    let put = match &at {
+        None => Put::Printed,
+        Some(at) if attach::same_folder(at, &own) => Put::Installed,
+        Some(at) => Put::Written(at),
+    };
+    let Written { files, how } = if wanted.systemd {
+        job.systemd(put)?
+    } else {
+        job.launchd(&home, put)?
     };
     let mut out = io::stdout().lock();
     for (name, content) in &files {
@@ -100,24 +120,41 @@ fn schedule(args: &Args, wanted: &Schedule, prompt: &str) -> Result<(), String> 
                 if files.len() > 1 {
                     writeln!(out, "# ---- {name}").map_err(error)?;
                 } else {
-                    drop(writeln!(io::stderr(), "아래 내용을 {name} 로 저장하세요."));
+                    let to = format!("~/Library/LaunchAgents/{name}");
+                    drop(writeln!(io::stderr(), "아래 내용을 {to} 로 저장하세요."));
                 }
                 out.write_all(content.as_bytes()).map_err(error)?;
             }
         }
     }
     out.flush().map_err(error)?;
-    if at.is_none() && files.len() > 1 {
-        drop(writeln!(
-            io::stderr(),
-            "파일로 받으려면 --out <폴더> 를 붙이세요."
-        ));
-    }
-    drop(writeln!(
-        io::stderr(),
-        "아직 아무것도 설치하지 않았습니다.\n{how}"
-    ));
+    let state = match put {
+        Put::Installed if wanted.systemd => "파일을 넣었고 아직 켜지 않았습니다.",
+        Put::Installed => "파일을 넣었습니다. 지금 켜지 않아도 다음 로그인부터 launchd가 돌립니다.",
+        Put::Printed | Put::Written(_) => "아직 아무것도 설치하지 않았습니다.",
+    };
+    drop(writeln!(io::stderr(), "{state}\n{how}"));
     Ok(())
+}
+
+/// `--out` as the shell means it. The folder of a shell has no link in it, so a `..` that leaves
+/// it leaves what stands there, and the way does not lead through the folder.
+fn under(folder: &Path, out: &Path) -> PathBuf {
+    let mut at = folder.to_path_buf();
+    let mut leaving = true;
+    for part in out.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if leaving => {
+                at.pop();
+            }
+            part => {
+                leaving = false;
+                at.push(part);
+            }
+        }
+    }
+    at
 }
 
 /// Never over a file that is there.

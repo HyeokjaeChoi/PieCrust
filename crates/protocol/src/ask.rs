@@ -43,6 +43,14 @@ pub enum Ask {
     Memory(Remember),
     Mcp,
     Terminal(TerminalAsk),
+    /// Opens the server on this port of the sandbox to the user's own browser. The user has
+    /// confirmed [`OFFER_WARNING`](crate::servers::OFFER_WARNING).
+    Offer(u16),
+    /// Ends that, and every connection that came of it.
+    Withdraw(u16),
+    /// The user's yes or no to a skill of the workspace, by its name, as
+    /// [`Instructions`] shows it. Answered with [`Found::Instructions`].
+    Skill(Text, bool),
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -63,6 +71,9 @@ pub enum Found {
     Memory(Result<Memory, Text>),
     Mcp(Result<Box<Mcp>, Text>),
     Terminal(Result<Box<Screen>, Text>),
+    /// The address for the user's browser.
+    Offered(u16, Result<String, Text>),
+    Withdrawn(u16, Result<(), Text>),
 }
 
 impl Found {
@@ -77,12 +88,14 @@ impl Found {
             }
             Ask::File(path) => Self::File(path.clone(), Err(why)),
             Ask::Git => Self::Git(Err(why)),
-            Ask::Instructions => Self::Instructions(Err(why)),
+            Ask::Instructions | Ask::Skill(..) => Self::Instructions(Err(why)),
             Ask::Commands => Self::Commands(Err(why)),
             Ask::Review(_) => Self::Review(Err(why)),
             Ask::Memory(_) => Self::Memory(Err(why)),
             Ask::Mcp => Self::Mcp(Err(why)),
             Ask::Terminal(_) => Self::Terminal(Err(why)),
+            Ask::Offer(port) => Self::Offered(*port, Err(why)),
+            Ask::Withdraw(port) => Self::Withdrawn(*port, Err(why)),
         }
     }
 }

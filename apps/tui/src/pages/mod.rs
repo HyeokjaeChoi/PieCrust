@@ -1,4 +1,6 @@
+pub(crate) mod browser;
 pub(crate) mod chat;
+pub(crate) mod cost;
 pub(crate) mod diff;
 pub(crate) mod doctor;
 pub(crate) mod environment;

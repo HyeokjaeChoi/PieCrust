@@ -20,6 +20,7 @@ use std::{fs, thread};
 use piecrust_core::status::{Order, Question};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
 use piecrust_pi::{Decoder, encode};
+use piecrust_policy::cost::Rules;
 use piecrust_policy::llm;
 use piecrust_testkit::{Block, FakeAnthropic, Reply};
 use serde_json::{Value, json};
@@ -505,12 +506,13 @@ fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
                             .map(|(name, value)| (name.as_str(), value.as_bytes()))
                             .collect();
                         let body = request.body.to_string();
-                        let decided = llm::check(&llm::Request {
+                        let request = llm::Request {
                             method: &request.method,
                             target: &request.path,
                             headers: &headers,
                             body: body.as_bytes(),
-                        });
+                        };
+                        let decided = llm::check(&request, &Rules::default());
                         assert_eq!(decided.err(), None, "{id}");
                         sent += &body;
                     }

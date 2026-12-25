@@ -43,6 +43,8 @@ cd <프로젝트 폴더>
 
 말로 적으려면 창에서는 마이크 버튼이나 ⇧⌘R(Linux는 Ctrl+Shift+R), 터미널에서는 `/받아쓰기`다. 글은 입력란에 들어갈 뿐이고 보내지 않는다. Linux와 WSL2는 whisper.cpp가 필요하다([설계](docs/design-voice.md)).
 
+비용 패널(⇧⌘E, Linux는 Ctrl+Shift+E, 터미널에서는 `/비용`)에서 세션의 비용 한도를 정하고, 가격이 2배인 빠른 모드와 거부할 때 대신 답할 모델을 켠다. 처음에는 모두 꺼져 있다. 비용은 샌드박스 밖에서 셈한 **추정**이고, 한도를 넘을 수 있는 요청은 보내지 않는다. 계정 전체의 한도는 Claude Console에 있다([ADR 0015](docs/adr/0015-cost-limit.md)).
+
 화면을 닫아도 도는 작업은 끝까지 돈다. 쉬는 세션은 마지막 화면이 닫히면 끝나고, 에이전트가 띄운 서버도 그때 끝난다. 대화는 남아서 다시 열면 이어진다.
 
 ### macOS
@@ -84,10 +86,10 @@ piecrust -p "테스트를 돌리고 실패를 고쳐 줘"           # 답만 출
 git log -3 | piecrust -p                              # 글을 표준 입력에서 읽는다
 piecrust -p "이어서 해" --continue --timeout 10m --max-cost 1
 piecrust -p "…" --json                                # 한 줄에 사건 하나
-piecrust -p "어제 바뀐 것을 요약해" --at 09:00 --out .  # 예약 파일을 쓰고 켜고 끄는 법을 알려 준다
+piecrust -p "어제 바뀐 것을 요약해" --at 09:00         # 예약 파일을 출력하고 켜고 끄는 법을 알려 준다
 ```
 
-지금 폴더에서 새 세션을 만들고, 끝나면 세션과 그 안에서 띄운 것을 모두 끝낸다. 대화는 목록에 남는다. **승인할 사람이 없으므로 승인이 필요한 일은 모두 거절하고**, 무엇을 거절했는지 stderr에 적는다. 승인하거나 샌드박스를 끄는 옵션은 없다. 정책이 이미 허락하는 일은 된다. 계획 모드인 세션을 이어서 하면 계획 모드가 그대로이고 답으로 계획이 나온다. 끄는 것은 화면에서 한다. 종료 코드는 0 끝남, 1 실패, 2 잘못된 인수, 3 거절한 것이 있음, 4 시간이나 비용 한도, 130/143 Ctrl+C나 TERM이다. `--model`, `--effort`, `--resume <ID>`와 전체 옵션은 `piecrust --help`에 있다. `kill -9`로 죽이면 세션 프로세스는 화면 없는 세션처럼 남아서 돈다.
+지금 폴더에서 새 세션을 만들고, 끝나면 세션과 그 안에서 띄운 것을 모두 끝낸다. 대화는 목록에 남는다. **승인할 사람이 없으므로 승인이 필요한 일은 모두 거절하고**, 무엇을 거절했는지 stderr에 적는다. 승인하거나 샌드박스를 끄는 옵션은 없다. 정책이 이미 허락하는 일은 된다. 계획 모드인 세션을 이어서 하면 계획 모드가 그대로이고 답으로 계획이 나온다. 끄는 것은 화면에서 한다. **pipe와 파일에서는 답이 모델이 쓴 그대로다.** 제어 문자도 남으니 `| cat`이나 `| tee`로 terminal에 잇거나 log를 그대로 열 때는 모델의 글임을 알고 본다. PieCrust의 줄은 stderr에 있다. 종료 코드는 0 끝남, 1 실패, 2 잘못된 인수, 3 거절한 것이 있음, 4 시간이나 비용 한도, 130/143 Ctrl+C나 TERM이다. `--max-cost 1`은 세션의 비용 한도를 지금까지 쓴 것에 $1을 더한 금액으로 정한다. 추정한 비용이 한도를 넘을 수 있는 요청은 보내지 않고 멈추며, 한도는 실행이 끝나도 세션에 남는다. `--model`, `--effort`, `--resume <ID>`와 전체 옵션은 `piecrust --help`에 있다. `kill -9`로 죽이면 세션 프로세스는 화면 없는 세션처럼 남아서 돈다.
 
 `--json`의 줄은 `type`으로 가른다. 글의 제어 문자는 언제나 지운다. 첫 줄의 `format`이 1인 동안 아래 필드는 없어지거나 뜻이 바뀌지 않고, 새 `type`과 필드는 더해질 수 있다.
 
@@ -97,10 +99,13 @@ piecrust -p "어제 바뀐 것을 요약해" --at 09:00 --out .  # 예약 파일
 | `text` | `text` (모델의 답 한 덩어리) |
 | `tool`, `tool_end` | `id`, `name`, `input` / `id`, `failed`, `output` |
 | `refused` | `kind` (`push`, `host`, `command`), `what` |
-| `notice`, `problem` | `text` (PieCrust의 말 / 잘못된 것) |
-| `end` | `status` (`done`, `failed`, `refused`, `limit`, `interrupted`), `reason`, `answer`, `refused`, `cost_usd`, `session` |
+| `notice`, `problem` | `text` (PieCrust의 말 / 잘못된 것. 안에서 온 이름과 글은 따옴표 안에 한 줄로 든다) |
+| `inside` | `from` (`stderr`, `error`), `text` (샌드박스 안 pi의 오류 출력과 오류를 그대로) |
+| `end` | `status` (`done`, `failed`, `refused`, `limit`, `interrupted`), `reason`, `answer`, `refused`, `cost_usd`(추정), `session` |
 
-예약은 `--at 09:00`(매일)이나 `--every 2h`다. macOS는 launchd plist, Linux는 systemd user timer를 출력하고 아무것도 설치하지 않는다. `--timeout`이 없으면 1시간을 적는다. 지금 셸의 `PATH`를 함께 적어 node를 찾게 한다. 글은 그 파일과 프로세스의 인수에 그대로 보인다.
+`text`, `tool`, `tool_end`, `inside`, `end`의 긴 글은 1 MiB에서 잘리고, 그러면 그 줄의 `dropped`에 뺀 byte 수가 있다. 앞 판과 다른 점: pi의 오류 출력과 오류는 `problem`이 아니라 `inside`로 온다. 릴리스하기 전에 바꿨으므로 `format`은 1이다.
+
+예약은 `--at 09:00`(매일)이나 `--every 2h`다. macOS는 launchd plist, Linux는 systemd user timer를 출력하고 아무것도 설치하지 않는다. `--timeout`이 없으면 1시간을 적는다. 지금 셸의 `PATH`를 함께 적어 node를 찾게 한다. 예약 파일은 작업 폴더, PieCrust의 폴더, 정책이 샌드박스에서 쓰게 하는 폴더에는 쓰지 않는다. 안에서 바꾼 파일을 켜면 샌드박스 밖에서 돌기 때문이다. `--out ~/Library/LaunchAgents`(Linux는 `~/.config/systemd/user`)로 바로 넣거나 그 밖의 폴더를 고른다. launchd의 답과 PieCrust의 줄은 `~/Library/Logs`의 `<이름>.log`와 `<이름>.err.log`에 따로 쌓인다. 글은 그 파일과 프로세스의 인수에 그대로 보인다.
 
 ## 앱으로 쓰기 (macOS)
 
@@ -135,6 +140,22 @@ open target/bundle/PieCrust.app
 - **Linux에는 `bubblewrap`이 필요하다.** 없거나 배포판이 막으면 시작을 거부하고 할 일을 알린다. Windows에서는 WSL2 안에서 쓰고, 워크스페이스도 WSL 안에 둔다. `/mnt/c`의 폴더에서는 시작을 거부한다.
 - **Linux에서 Secret Service가 답하지 않으면 키를 파일에서 읽는다.** LLM 키는 `~/.local/share/piecrust/anthropic-api-key`, GitHub token은 그 옆의 `github-token`이다. 만드는 명령은 LLM 키가 없을 때 PieCrust가 알리고, token도 이름만 바꿔 같은 명령으로 만든다. 평문으로 남아서 세션 밖의 사용자 프로그램이 읽을 수 있고 백업에도 들어간다. 다른 사용자가 닿을 수 있는 파일이면 쓰지 않는다. 키라면 세션이 시작하지 않고, token이라면 첫 fetch나 push가 실패한다.
 
+## 스킬과 명령
+
+PieCrust 폴더(macOS는 `~/Library/Application Support/PieCrust`, Linux는 `~/.local/share/piecrust`)에 둔다. 샌드박스 안에는 읽기 전용 복사본이 간다.
+
+- `skills/<이름>/SKILL.md`: 내 스킬. 모든 세션에 켜진다. 머리말에 `description`이 있어야 pi가 쓴다.
+- `commands/<이름>.md`: 내 명령. 입력란에서 `/<이름>`으로 부르고, 글 안의 `$1`, `$@`에 뒤에 쓴 말이 들어간다.
+
+저장소의 `.agents/skills/<이름>/`은 저장소를 쓴 사람의 말이라서 지침과 기억 패널에서 읽고 켜야 쓴다. 내용이 바뀌면 다시 켜야 한다. 켜고 끈 것은 작업 폴더마다 따로 적고 다음 세션부터 따른다. 스킬은 샌드박스와 승인이 주지 않는 권한을 주지 않는다.
+
+- 한도는 스킬 32개, 스킬 하나에 파일 64개와 4단 폴더와 1 MiB, `SKILL.md`와 명령 하나에 64 KiB, 명령 64개다. 저장소 스킬의 파일은 모두 128개까지 본다. 넘으면 통째로 빼고 까닭을 패널에 보인다.
+- 저장소 스킬은 패널에서 모든 파일의 글을 세션이 시작할 때 읽은 그대로 보고 켠다. 보일 글이 256 KiB보다 많은 스킬은 켤 수 없다. 글이 아닌 바이트는 `\xff`처럼 적어 보인다. 그렇게 적어 256 KiB에 들지 않는 파일(그림, 글꼴)은 이름과 크기만 보이고, 켜는 자리에 그 파일도 함께 켜진다고 적는다.
+- 이름은 그대로 보이는 글자로만 짓는다. 줄바꿈이나 보이지 않는 글자가 든 이름의 스킬, 파일, 명령은 주지 않고 까닭을 패널에 보인다.
+- 스킬 안의 link, `.`으로 시작하는 파일, `node_modules`는 복사하지 않는다. 내 스킬 폴더 자체는 link여도 따라가지만, 에이전트가 쓸 수 있는 곳이 걸리면 주지 않는다.
+
+`/review`(`/검토`)는 이 세션이 바꾼 것을 살펴보게 하고, `/init`(`/지침 초안`)은 `AGENTS.md`를 제안하게 한다.
+
 ## 호스트 명령
 
 에이전트는 `docker`나 `xcrun simctl`처럼 샌드박스 안에서 안 되는 프로그램을 밖에서 돌려 달라고 부탁할 수 있다. **부탁마다 묻는다.** 같은 명령도 다시 묻는다.
@@ -145,6 +166,18 @@ open target/bundle/PieCrust.app
 - **프로그램은 PieCrust를 시작한 셸의 `PATH`에서 찾는다.** 워크스페이스와 `write_paths` 안에 있는 것은 돌리지 않는다. `git`은 샌드박스 안에서만 돈다.
 - **입력과 터미널이 없고, 시간 제한도 없다.** 멈추려면 작업을 중지한다. 명령이 끝나면 백그라운드에 남긴 프로세스도 끝난다. Linux에서는 Gradle daemon처럼 스스로 떨어져 나간 서버까지 끝나고, macOS에서는 그런 것은 남는다. Docker의 container처럼 다른 프로그램에게 시킨 일은 남는다.
 - **출력은 모델이 읽고 LLM 제공자에게 간다.** 비밀을 찍는 명령은 승인하지 않는다.
+
+## 안의 서버
+
+에이전트가 샌드박스 안에서 띄운 개발 서버는 두 화면의 브라우저 목록에 나온다(GUI ⇧⌘U, TUI `/브라우저`). 사용자가 골라 확인하면 자기 브라우저로 열린다.
+
+- **연 페이지에는 샌드박스의 제한이 없다.** 에이전트가 쓴 페이지가 인터넷과 이 컴퓨터의 다른 서비스에 닿을 수 있고, 열려 있는 동안 안의 코드도 그 페이지를 거쳐 밖에 닿을 수 있다. 다 보면 페이지를 닫고 `그만 내주기`를 누른다. 세션이 끝나면 주소도 닫힌다.
+- **macOS에서는 Node로 도는 서버만 된다.** 안에서는 아무도 port를 듣지 못하므로, Node에 끼운 파일이 대신 이어 준다. Python, Go, Ruby, Bun, Deno와 esbuild의 `--serve`, workerd는 뜨지 않는다. Linux와 WSL2에서는 모두 된다.
+- **macOS에서 Next.js의 Turbopack은 PostCSS 설정(Tailwind)이 있으면 뜨지 않는다.** `next dev --webpack`과 `next build --webpack`을 쓴다. `next.config`의 `experimental.turbopackPluginRuntimeStrategy: 'forceWorkerThreads'`로도 개발 서버가 뜨지만, Next.js는 이 설정에서 Node가 알려진 결함으로 죽을 수 있다고 경고한다.
+- **macOS의 안에서 Node가 아닌 프로그램은 `http://127.0.0.1:5173`이 아니라 `http://localhost:5173`으로 부른다.** Go로 만든 client는 `localhost`를 부를 때 proxy를 쓰지 않아서 둘 다 안 된다.
+- **macOS에서 `NODE_OPTIONS`를 덮어쓰는 script의 서버는 뜨지 않는다.** 있던 값을 남기고 더한다(`NODE_OPTIONS="$NODE_OPTIONS --inspect"`).
+- 서버는 32개까지 보인다. macOS에서 일꾼이 8개를 넘는 `cluster`는 아홉째부터 `ENOBUFS`로 실패하고, `req.socket.localPort`는 부른 port가 아니다. 안에서 `https`로 띄운 서버는 목록에는 나와도 열리지 않는다.
+- **webpack-dev-server는 연 페이지를 저절로 고치지 않는다.** 그 페이지가 주소에 보이는 port가 아니라 서버 자신의 port를 부르기 때문이다. 새로 고치면 바뀐 것이 보인다. 저절로 바뀌게 하려면 설정의 `devServer`에 `client: { webSocketURL: 'auto://0.0.0.0:0/ws' }`를 더한다. vite, Next.js, astro는 그대로 된다.
 
 ## 저장소 설정 (소유자)
 

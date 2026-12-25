@@ -169,11 +169,11 @@ fn until_kept(home: &Home, id: &str) -> Tried {
     Ok(())
 }
 
-/// The next update that is no report of pi's: what the turn has cost may come only after it.
+/// The next update that is no report: what the turn has cost may come only after it.
 fn next_but_reports(ui: &mut Ui) -> Tried<Update> {
     loop {
         let next = ui.next()?;
-        if !matches!(next, Update::Event(Event::Reported(_))) {
+        if !matches!(next, Update::Event(Event::Reported(_) | Event::Costs(_))) {
             return Ok(next);
         }
     }
@@ -186,7 +186,7 @@ fn received_but_reports(raw: &mut Raw) -> Tried<Option<ToUi>> {
             Some(ToUi::Events { events, .. })
                 if events
                     .iter()
-                    .all(|event| matches!(event, Event::Reported(_))) => {}
+                    .all(|event| matches!(event, Event::Reported(_) | Event::Costs(_))) => {}
             next => return Ok(next),
         }
     }

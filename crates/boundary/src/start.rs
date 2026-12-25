@@ -14,10 +14,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
-use piecrust_policy::mcp::{self, Servers};
+use piecrust_policy::mcp;
 use piecrust_policy::path::PathFlavor;
 use piecrust_protocol::instructions::Instructions;
-use piecrust_proxy::{Config, Proxy};
+use piecrust_proxy::{Config, Proxy, Spending};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -30,7 +30,9 @@ use crate::KEY_SERVICE;
 use crate::approvals::{self, Approvals, BringOut, Driver};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
+use crate::costs::{Costs, costs};
 use crate::host_command::Commands;
+use crate::index::COSTS;
 use crate::instructions;
 use crate::mcp::{MCP_FILE, Mcp};
 use crate::memory::{self, Notes};
@@ -41,11 +43,12 @@ use crate::repository::{Host, Unusable, git_of};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
 #[cfg(target_os = "linux")]
 use crate::secret::{NoSecret, secret, there};
+use crate::skills;
 use crate::terminal::{Terminal, shell};
 use crate::versions::versions;
 use crate::{
     Attachments, Files, GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal,
-    Start, Surroundings, WithoutGit, shim,
+    Servers, Start, Surroundings, WithoutGit, servers, shim,
 };
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
@@ -109,6 +112,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         "features/mcp-tools/index.ts",
         include_str!("../../../packages/pi-extension/src/features/mcp-tools/index.ts"),
     ),
+    (
+        "features/explore/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/explore/index.ts"),
+    ),
 ];
 const EXTENSION: &str = "ro/extension";
 /// There while the session only plans. The extension looks for it, and nothing inside can make or
@@ -138,6 +145,8 @@ pub struct Started {
     /// What came of [`Commits::bring_out`] before each push that the user is asked about. Tell the
     /// user, like after a turn.
     pub brought: mpsc::Receiver<Result<Vec<Brought>, NotBrought>>,
+    /// What the session costs. Take it, and show the user what it says all the time.
+    pub costs: Option<Costs>,
     /// The repository uses git LFS, and git inside does not. Tell the user when it starts.
     pub uses_lfs: bool,
     /// Why the model was not given the notes that the user keeps. Tell the user when it starts.
@@ -150,6 +159,8 @@ pub struct Started {
     notes: Notes,
     attachments: Attachments,
     terminal: Terminal,
+    servers: Servers,
+    spending: Spending,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -333,9 +344,10 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         git_token,
         outside,
     } = start;
-    // Beside what is kept of the session, so it goes with it.
-    let copies = record.as_deref().and_then(Path::parent);
-    let copies = copies.map(|session| session.join("discarded"));
+    // Beside what is kept of the session, so they go with it.
+    let kept = record.as_deref().and_then(Path::parent);
+    let copies = kept.map(|session| session.join("discarded"));
+    let cost_record = kept.map(|session| session.join(COSTS));
     let own_id = session.clone();
 
     let own = Own {
@@ -420,6 +432,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         developer_dir: inputs.developer_dir.clone(),
         helper: inputs.helper.clone(),
         copies,
+        confirmed: inputs.state_dir.join(skills::CONFIRMED),
     };
     let policy = Arc::new(Mutex::new(policy));
     let (questions, asked) = mpsc::channel(4);
@@ -464,6 +477,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         .map_err(|error| Refusal::Key(error.to_string()))??;
     // They keep their ports until there is a better one, so that it is not one of theirs.
     let mut set_aside = Vec::new();
+    let (spending, costs) = part(move || Ok(costs(cost_record))).await?;
     let proxy = loop {
         let config = Config {
             llm_key: llm_key.clone(),
@@ -471,6 +485,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             policy: Arc::clone(&policy),
             packs: inputs.state_dir.clone(),
             questions: questions.clone(),
+            spending: spending.clone(),
             outside: outside.clone(),
         };
         let proxy = Proxy::start(config)
@@ -492,6 +507,10 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         programs,
         models: proxy.models(),
         mcp: mcp.clone(),
+    };
+    let servers = Servers {
+        proxy: proxy.servers(),
+        run_dir: inputs.run_dir.clone(),
     };
     let port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("듣는 포트가 없습니다".to_owned()))?;
@@ -531,28 +550,40 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let environment = environment.map_err(Refusal::Harness)?;
     let given = inputs.state_dir.join(INSTRUCTIONS_GIVEN);
     let by = commits.is_ok().then_some(name);
+    let began = commits.as_ref().ok().and_then(Commits::began);
+    // The user's skills and commands lie where their instructions do.
+    let kept_folder = own_instructions.with_file_name("");
+    let problem = |error| directory_problem(session_dir, error);
+    let writable = surroundings.writable().map_err(Refusal::Harness)?;
     let of_notes = inputs.state_dir.clone();
-    let (instructions, prompt, no_memory) = part(move || {
-        let (instructions, mut prompt) = instructions::gather(
+    let (instructions, prompt, skill_arguments, no_memory) = part(move || {
+        let (mut instructions, mut prompt) = instructions::gather(
             &of_files,
             &own_instructions,
             &given,
             &environment,
             by.as_deref(),
+            began.as_deref(),
         );
         // A session goes on without them, and says so.
         let notes = memory::prompt(&of_notes);
         prompt.push_str(notes.as_deref().unwrap_or_default());
-        Ok((instructions, prompt, notes.err()))
+        let found = skills::gather(&of_files, &kept_folder, &of_files.confirmed, &writable);
+        Ok(found.map(|found| {
+            instructions.skills = found.skills;
+            instructions.left_out.extend(found.left_out);
+            (instructions, prompt, found.arguments, notes.err())
+        }))
     })
-    .await?;
+    .await?
+    .map_err(problem)?;
     settings_file(PROMPT, &prompt).map_err(settings)?;
 
     let text = |path: PathBuf| {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
         path.to_str().map(str::to_owned).ok_or_else(not_text)
     };
-    let arguments = [
+    let mut arguments = vec![
         text(pi_cli)?,
         "--mode".to_owned(),
         "rpc".to_owned(),
@@ -574,6 +605,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         "--session".to_owned(),
         text(session_dir.join(RECORD))?,
     ];
+    arguments.extend(skill_arguments);
     let record = record.map(text).transpose()?;
     let helper = text(inputs.helper.clone())?;
     let https_proxy = proxy.https_proxy();
@@ -582,7 +614,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     let way_out = vec![
         // Tools read one spelling or the other. Node reads neither without the third.
         ("HTTPS_PROXY", https_proxy.clone()),
-        ("https_proxy", https_proxy),
+        ("https_proxy", https_proxy.clone()),
         ("NODE_USE_ENV_PROXY", on()),
         // The files of the whole machine are closed inside, and git gives up on "not
         // permitted" where it expects "not found".
@@ -606,6 +638,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             });
             (piecrust_sandbox::clear(&inputs, &policy), look.join())
         });
+        let https_proxy = https_proxy.expose_secret();
+        let for_servers = servers::environment(&inputs.session_dir, https_proxy, &policy);
         drop(policy);
         let cleared = cleared.map_err(Refusal::Sandbox)?;
         known
@@ -616,7 +650,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             .iter()
             .map(|(name, value)| (*name, value.expose_secret()));
         let own = [("PI_OFFLINE", "1"), ("PIECRUST_INSIDE", &*helper)];
-        let environment: Vec<_> = way_out.chain(own).collect();
+        let for_servers = for_servers.iter().map(|(name, value)| (*name, &**value));
+        let environment: Vec<_> = way_out.chain(own).chain(for_servers).collect();
         // Before pi can do anything. A process that is killed later leaves it there.
         change_ports(&inputs.run_dir, |ports| {
             ports.insert(port.get());
@@ -648,11 +683,14 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         stderr: pipes.as_mut().and_then(|pipes| pipes.stderr.take()),
         approvals,
         brought,
+        costs: Some(costs),
+        spending,
         surroundings,
         files,
         instructions,
         attachments,
         terminal,
+        servers,
         proxy,
         driver,
         inside,
@@ -670,7 +708,7 @@ struct Prepared {
     /// The git directory of the workspace itself, if it has one.
     own: Option<PathBuf>,
     directory: Directory,
-    servers: Servers,
+    servers: mcp::Servers,
 }
 
 /// What a start does up to the probe, with an empty workspace, no policy and no proxy. Leaves
@@ -987,6 +1025,11 @@ impl Started {
         self.terminal.clone()
     }
 
+    /// The servers that run in the sandbox.
+    pub fn servers(&self) -> Servers {
+        self.servers.clone()
+    }
+
     /// The commits of the session, if it has git. They are in the user's repository only after
     /// [`Commits::bring_out`]: call it when a turn has ended. Before a push is shown it has been
     /// called already, see [`brought`](Self::brought).
@@ -1009,14 +1052,19 @@ impl Started {
             proxy,
             driver,
             mut inside,
+            spending,
             ..
         } = self;
         drop(stdin);
+        // What runs now breaks off because the session ends.
+        spending.stopped();
         // First, so that whatever holds the killing up has no way out meanwhile.
         drop(proxy);
         drop(driver);
         let inside = inside.0.take();
-        inside.map_or((Ended::SurvivorsPossible, Left::default()), Inside::end)
+        let ended = inside.map_or((Ended::SurvivorsPossible, Left::default()), Inside::end);
+        spending.finish();
+        ended
     }
 }
 
@@ -1074,7 +1122,7 @@ fn keep_apart(own: &[PathBuf], reached: &[&PathBuf], policy: &Policy) -> Result<
 
 /// Whether `below` is `above` or lies under it. The files are compared and not the names, which
 /// a disk can spell in several ways.
-fn holds(above: &Path, below: &Path) -> io::Result<bool> {
+pub(crate) fn holds(above: &Path, below: &Path) -> io::Result<bool> {
     let identity = |path: &Path| fs::metadata(path).map(|found| (found.dev(), found.ino()));
     let above = identity(above)?;
     for ancestor in fs::canonicalize(below)?.ancestors() {
@@ -1116,6 +1164,11 @@ fn fill(directory: &Path, run_dir: &Path, state_dir: &Path) -> Result<(), Refusa
         let mut private = DirBuilder::new();
         let made = private.recursive(true).mode(0o700).create(above);
         made.and_then(|()| private_file(&path)?.write_all(content.as_bytes()))
+            .map_err(problem)?;
+    }
+    if let Some((name, content)) = servers::file() {
+        private_file(&directory.join(name))
+            .and_then(|mut file| file.write_all(content.as_bytes()))
             .map_err(problem)?;
     }
     // What this process makes is its user's. A directory of someone else's is not ours to use.
@@ -1184,7 +1237,7 @@ pub(crate) fn own_policy(state_dir: &Path) -> Result<bool, Refusal> {
 }
 
 /// The MCP servers of this session. No file is none.
-fn read_servers(state_dir: &Path) -> Result<Servers, Refusal> {
+fn read_servers(state_dir: &Path) -> Result<mcp::Servers, Refusal> {
     let file = state_dir.join(MCP_FILE);
     let text = match small_text(&file, MAX_POLICY_FILE) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),

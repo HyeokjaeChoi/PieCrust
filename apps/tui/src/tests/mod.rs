@@ -2,9 +2,11 @@
 //! test fails. They look at words and places, not at colours and signs.
 
 mod approval;
+mod browser;
 mod budget;
 mod chat;
 mod connection;
+mod cost;
 mod files;
 mod guidance;
 mod input;

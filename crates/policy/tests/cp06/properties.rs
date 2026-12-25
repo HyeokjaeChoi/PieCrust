@@ -332,13 +332,20 @@ fn members_at<'a>(
     members.ok_or_else(|| TestCaseError::fail(format!("no object at {pointer}")))
 }
 
+/// What goes upstream. `serde_json` writes the one form of that, so nothing else may change. Only
+/// the user says who answers instead.
+fn sent(body: &Value) -> String {
+    let mut body = body.clone();
+    body.as_object_mut()
+        .map(|members| members.remove("fallbacks"));
+    body.to_string()
+}
+
 #[test]
 fn cp06_request_made_of_what_pi_sends_is_refused_or_changed() -> Fixture {
     forall(request(), |body| {
-        // `serde_json` writes the one form that goes upstream, so nothing may change.
-        let written = body.to_string();
-        let upstream = decide(written.as_bytes()).map(|upstream| upstream.body);
-        prop_assert_eq!(upstream.map(String::from_utf8), Ok(Ok(written)));
+        let upstream = decide(body.to_string().as_bytes()).map(|upstream| upstream.body);
+        prop_assert_eq!(upstream.map(String::from_utf8), Ok(Ok(sent(&body))));
         Ok(())
     })
 }
@@ -376,7 +383,7 @@ fn cp06_field_from_outside_the_list_is_forwarded_somewhere() -> Fixture {
                 );
             } else {
                 // The check is on structure: a tool may call its own fields anything.
-                prop_assert_eq!(decision, Ok(body.to_string().into_bytes()), "{}", pointer);
+                prop_assert_eq!(decision, Ok(sent(&body).into_bytes()), "{}", pointer);
             }
             Ok(())
         },
@@ -418,7 +425,7 @@ fn cp06_type_from_outside_the_list_is_forwarded_somewhere() -> Fixture {
             if pis {
                 prop_assert_eq!(decision, Err(refusal), "{}", pointer);
             } else {
-                prop_assert_eq!(decision, Ok(body.to_string().into_bytes()), "{}", pointer);
+                prop_assert_eq!(decision, Ok(sent(&body).into_bytes()), "{}", pointer);
             }
             Ok(())
         },

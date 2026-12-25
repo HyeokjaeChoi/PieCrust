@@ -5,6 +5,15 @@ use piecrust_core::Session;
 use piecrust_core::find::strokes;
 use piecrust_core::status::Command;
 
+/// What `/review` of both UIs says to the model. The changes are those of the session, in the
+/// sandbox.
+pub const REVIEW: &str = "이 세션에서 바뀐 것을 검토해 주세요. 세션을 시작한 commit과 견주어 git diff와 \
+git status로 바뀐 곳을 모두 보고, 버그, 빠진 경우, 깨질 테스트를 파일과 줄을 들어 알려 주세요. 파일은 \
+고치지 마세요.";
+/// What `/init` says. The file that comes of it is a change like any other.
+pub const INIT: &str = "이 저장소를 살펴보고 에이전트를 위한 AGENTS.md를 워크스페이스 뿌리에 써 주세요. \
+빌드와 테스트 방법, 지켜야 할 규칙처럼 코드에서 확인한 것만 짧게 적고, 이미 있으면 고칠 곳만 바꾸세요.";
+
 /// What a UI does itself.
 pub trait Own {
     /// In Korean and in English.
@@ -141,7 +150,7 @@ pub fn meaning<'a, T: Own>(written: &str, own: &'a [T], session: &Session) -> Me
 
 #[cfg(test)]
 mod tests {
-    use piecrust_core::status::Report;
+    use piecrust_core::status::{CommandOrigin, Report};
     use piecrust_core::{Event, Text, step};
 
     use super::*;
@@ -166,6 +175,7 @@ mod tests {
         let command = |name: &str| Command {
             name: Text::new(name),
             about: Text::new("x"),
+            origin: CommandOrigin::Harness,
         };
         let commands = ["skill:helper", "review", "Help", "new"]
             .map(command)

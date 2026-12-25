@@ -2,7 +2,7 @@
 //!
 //! Each name says what is broken when the test fails.
 
-use piecrust_policy::display::{DisplayText, MAX_LINE, MAX_MARKS, composed};
+use piecrust_policy::display::{DisplayText, MAX_LINE, MAX_MARKS, composed, revealed};
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
 use proptest::test_runner::Config;
@@ -186,6 +186,32 @@ fn cp10_strict_check_accepts_text_the_screen_would_change() {
     assert_eq!(DisplayText::verbatim(&"x".repeat(MAX_LINE + 1)), None);
 }
 
+#[test]
+fn cp10_character_of_a_file_is_missing_without_a_trace_when_it_is_confirmed() {
+    for (text, drawn) in [
+        ("a\tb\r\nc\n", "a    b\nc\n"),
+        ("각 e\u{301} 漢 🎉 \\u", "각 e\u{301} 漢 🎉 \\u"),
+        ("❤\u{fe0f}", "❤\\u{fe0f}"),
+        ("a\u{200d}\u{e0101}b", "a\\u{200d}\\u{e0101}b"),
+        // Letters that only a model reads, spaces that are none, and text that turns around.
+        (
+            "\u{e0041}\u{200b}\u{a0}\u{3164}",
+            "\\u{e0041}\\u{200b}\\u{a0}\\u{3164}",
+        ),
+        ("\u{202e}x\u{2028}y", "\\u{202e}x\\u{2028}y"),
+        // What a line break takes along, and what is drawn like another character.
+        ("a␍\nb\rc\r\r\n", "a\\u{240d}\nb\\u{d}c\\u{d}\n"),
+        ("\u{1b}[8m\0", "\\u{1b}[8m\\u{0}"),
+        ("\u{301}a", "\\u{301}a"),
+        (
+            "a\u{301}\u{301}\u{301}\u{301}\u{302}",
+            "a\u{301}\u{301}\u{301}\u{301}\\u{302}",
+        ),
+    ] {
+        assert_eq!(shown(&revealed(text)), drawn, "{text:?}");
+    }
+}
+
 /// Mostly the characters that mean something to the conversion.
 fn hostile() -> impl Strategy<Value = String> {
     let special = UNSAFE.iter().map(|(first, last)| {
@@ -224,6 +250,16 @@ proptest! {
                 prop_assert!(run <= MAX_MARKS);
             }
         }
+    }
+
+    #[test]
+    fn cp10_confirmed_text_loses_something_when_it_is_drawn(untrusted in hostile()) {
+        let text = revealed(&untrusted);
+        let spaces = text.replace("\r\n", "\n").replace('\t', "    ");
+        // A long line goes on in the next one.
+        let whole = |text: &str| text.replace('\n', "");
+        prop_assert_eq!(whole(&shown(&text)), whole(&spaces));
+        prop_assert!(shown(&text).matches('\n').count() >= spaces.matches('\n').count());
     }
 
     #[test]

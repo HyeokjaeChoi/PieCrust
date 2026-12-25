@@ -85,11 +85,11 @@ UI ◀── ~/.piecrust/voice-<pid>-<n>/s (0700) ──▶ 헬퍼 ── 마이
 - socket은 UI가 만든다. 폴더는 0700이고, 양쪽이 상대의 사용자를 확인하며, 헬퍼는 상대의 프로그램도 확인한다. 샌드박스는 Unix socket을 열 수 없고 그 폴더에도 닿지 못한다.
 - 헬퍼는 UI 실행 파일 옆, 또는 앱의 `Contents/Helpers`에서만 찾는다. `PATH`와 workspace는 보지 않는다.
 - 헬퍼가 보내는 것: `listening`, `partial`, `final`, `installed`, `error{code}`. 한 줄이 64 KiB를 넘거나 모르는 모양이면 실패다.
-- 시간: 헬퍼와 UI가 각각 60초를 지킨다. 끝내고 15초 안에 글이 없으면 실패다. 10초 안에 헬퍼가 오지 않으면 실패다.
+- 시간: 헬퍼와 UI가 각각 60초를 지킨다. 끝내고 15초 안에 글이 없으면 실패다. 10초 안에 헬퍼가 오지 않으면 실패다. 온 헬퍼가 60초 안에 듣기 시작하지 않아도 실패다(macOS가 마이크 허용을 묻는 시간이 여기에 든다).
 - 소리를 파일에 쓰지 않고 글을 log에 남기지 않는다. 모델은 `--install`로만 받고, 사용자가 "받기"를 눌렀을 때만 부른다.
 - `piecrust-voice --file <녹음 파일>`은 파일의 말을 글로 적는다. 권한이 필요 없다.
 
-Linux, WSL2: `parec`(16 kHz raw)의 출력을 메모리에 모으고, 끝나면 0700 폴더에 0600 wav로 적어 `whisper-cli -l ko`에 주고, 지운다. 설정은 `~/.local/share/piecrust/voice.json`(샌드박스가 못 쓰는 PieCrust의 폴더)의 `{"model": "...", "whisper": "...", "recorder": "..."}`이고, 전체 경로만 받는다. `whisper`의 기본값은 `/usr/local/bin/whisper-cli`, `recorder`는 `/usr/bin/parec`다. PieCrust는 모델을 받지 않는다. 가짜 프로그램으로만 시험했다.
+Linux, WSL2: `parec`(16 kHz raw)의 출력을 메모리에 모으고, 끝나면 0700 폴더에 0600 wav로 적어 `whisper-cli -l ko`에 주고, 지운다. 설정은 `~/.local/share/piecrust/voice.json`(샌드박스가 못 쓰는 PieCrust의 폴더)의 `{"model": "...", "whisper": "...", "recorder": "..."}`이고, 전체 경로만 받는다. `whisper`의 기본값은 `/usr/local/bin/whisper-cli`, `recorder`는 `/usr/bin/parec`다. PieCrust는 모델을 받지 않는다. 받은 모델은 `shasum <파일>`의 값을 whisper.cpp [`models/README.md`](https://github.com/ggml-org/whisper.cpp/blob/master/models/README.md)의 표에 있는 SHA와 견줘 확인한다. 가짜 프로그램으로만 시험했다.
 
 ### 3.3 위협
 
@@ -99,10 +99,12 @@ Linux, WSL2: `parec`(16 kHz raw)의 출력을 메모리에 모으고, 끝나면 
 | 터미널에 준 마이크 허용을 다른 프로그램이 쓴다 | 터미널은 허용을 받지 않는다. 헬퍼 앱만 받는다 |
 | 샌드박스 안의 코드가 마이크나 socket에 닿는다 | seatbelt `(deny default)`: 마이크, 음성 서비스, Unix socket이 모두 없다 |
 | 샌드박스가 설정을 바꿔 UI가 다른 프로그램을 실행한다 | 설정은 PieCrust의 폴더에만 있다. workspace의 설정은 읽지 않는다 |
-| 녹음이 켜진 채 남는다 | 보이는 상태 줄, 60초 제한, UI가 죽으면 socket이 닫혀 헬퍼가 끝남, macOS의 마이크 표시 |
-| 옆 사람이나 영상의 말이 지시가 된다 | 입력란에 넣기만 한다. 음성으로 보내기, 승인, 명령 실행이 안 된다 |
+| 녹음이 켜진 채 남는다 | 보이는 상태 줄, 60초 제한, UI가 죽으면 socket이 닫혀 헬퍼가 끝남, macOS의 마이크 표시. 대화가 가려지면 버리고 그렇게 알린다 |
+| 옆 사람이나 영상의 말이 지시가 된다 | 입력란에 넣기만 한다. 음성으로 보내기, 승인, 명령 실행이 안 된다. 받아쓴 글이 화면에 나온 뒤 1초 안의 Enter는 보내지 않는다. 60초 제한이나 승인 카드로 끝났으면 저절로 끝났다고 알린다 |
+| 받아쓰던 것이 디스크와 프로세스에 남는다 | UI는 나가기 전에 녹음 프로그램과 whisper가 끝나는 것을 잠시 기다린다. UI가 죽었으면 다음에 받아쓰기를 시작할 때 그 `voice-*` 폴더를 지운다. 쓰는 중인 폴더는 잠겨 있어 건드리지 않는다. 죽은 UI가 띄운 whisper는 하던 일을 마치고 끝난다 |
 | 글에 제어 문자나 방향 문자가 섞인다 | 붙여넣기와 같은 정리를 거치고 줄바꿈은 빈칸으로 바꾼다 |
-| 샌드박스 밖의 다른 프로그램이 헬퍼를 띄워, 이미 허용한 마이크를 빌려 쓴다 | 헬퍼는 상대가 자기 옆(또는 같은 앱)의 `piecrust`, `piecrust-gui`일 때만 붙는다. 그 폴더에 파일을 쓸 수 있는 프로그램까지 막지는 못한다. macOS의 마이크 표시는 뜬다 |
+| 샌드박스 밖의 다른 프로그램이 헬퍼를 띄워, 이미 허용한 마이크를 빌려 쓴다 | 막는 것은 다른 사용자와 샌드박스 안의 코드까지다. 샌드박스 밖에서 도는 같은 사용자의 프로그램은 헬퍼를 빌려 한 번에 60초까지 받아쓴 글을 얻을 수 있고, 그동안 macOS의 마이크 표시가 뜬다. 헬퍼는 상대의 이름과 폴더를 보지만, 듣고 나서 `piecrust`가 되는 프로그램은 이것으로 가를 수 없다 |
+| 다른 프로그램의 코드가 헬퍼 안에서 돌며 마이크를 쓴다 | 헬퍼는 hardened runtime과 `com.apple.security.device.audio-input` 하나로 서명한다. `DYLD_INSERT_LIBRARIES`는 무시된다. 이 막음은 System Integrity Protection이 켜져 있을 때(Mac의 기본값)만 선다. 꺼진 Mac에서는 막지 못한다. `scripts/build-voice.sh`가 서명을 확인하고, SIP가 켜진 곳에서는 무시되는 것도 확인한다. 꺼진 곳에서는 확인하지 않았다고 알린다 |
 
 ### 3.4 시험
 

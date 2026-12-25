@@ -1,7 +1,11 @@
 //! The way out. The network namespace hides the host's loopback, so for each allowed port
 //! there is one Unix socket in the sandbox. Inside, `piecrust-inside` listens on the port and
 //! passes connections to the socket; outside, the session process passes them on to the port.
+//!
+//! One more socket leads to the proxy, for the connections that wait for clients of servers in
+//! the sandbox. See [`serve`](super::serve).
 
+use std::fmt::Display;
 use std::fs::{self, DirBuilder, File, Permissions};
 use std::io;
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
@@ -19,8 +23,13 @@ use crate::os;
 
 /// Where the sandbox finds the sockets.
 pub(super) const SOCKETS: &str = "/run/piecrust";
+/// The name of the socket for servers in the sandbox. Those for ports are called by their number.
+pub(super) const SERVE: &str = "serve";
 /// Connections that one side serves at once. More are closed as they arrive.
 const CONNECTIONS: usize = 256;
+/// The same for servers in the sandbox: 32 * 4 that wait and 64 that have a client. They are
+/// counted apart, so that no server takes the way out from pi.
+pub(super) const SERVED: usize = 192;
 /// Pause after `accept` failed, as it does while the process has no descriptor left.
 const AFTER_FAILURE: Duration = Duration::from_millis(100);
 /// How long this may go on before the way out counts as lost. The proxy waits as long.
@@ -48,8 +57,12 @@ impl Lost {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-struct Connections(Arc<Mutex<Live>>);
+#[derive(Debug, Clone)]
+pub(super) struct Connections {
+    live: Arc<Mutex<Live>>,
+    /// At once.
+    most: usize,
+}
 
 #[derive(Debug, Default)]
 struct Live {
@@ -60,14 +73,19 @@ struct Live {
 }
 
 impl Connections {
+    pub(super) fn new(most: usize) -> Self {
+        let live = Arc::default();
+        Self { live, most }
+    }
+
     /// Passes bytes both ways until both ends are done, on threads of its own.
-    fn join(&self, tcp: TcpStream, unix: UnixStream) {
+    pub(super) fn join(&self, tcp: TcpStream, unix: UnixStream) {
         let tcp = Arc::new(tcp);
         {
-            let mut live = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
             live.served
                 .retain(|connection| connection.strong_count() > 0);
-            if live.closed || live.served.len() >= CONNECTIONS {
+            if live.closed || live.served.len() >= self.most {
                 return;
             }
             live.served.push(Arc::downgrade(&tcp));
@@ -91,7 +109,7 @@ impl Connections {
     }
 
     fn close(&self) {
-        let mut live = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
         live.closed = true;
         for connection in live.served.iter().filter_map(Weak::upgrade) {
             drop(connection.shutdown(Shutdown::Both));
@@ -105,13 +123,14 @@ pub(super) struct Relay {
     /// Holds the sockets. The sandbox sees them one by one, never this directory.
     directory: PathBuf,
     listeners: Vec<(Arc<UnixListener>, SyncSender<()>)>,
-    connections: Connections,
+    connections: [Connections; 2],
     lost: Arc<Lost>,
 }
 
 impl Relay {
-    /// Listens in `directory`, which it makes anew, on one socket for each port.
-    pub(super) fn start(directory: PathBuf, ports: &[u16]) -> io::Result<Self> {
+    /// Listens in `directory`, which it makes anew, on one socket for each port and on
+    /// [`SERVE`], which leads to the proxy.
+    pub(super) fn start(directory: PathBuf, ports: &[u16], proxy: u16) -> io::Result<Self> {
         // Only an earlier start of this same session can have left something here.
         match fs::remove_dir_all(&directory) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -125,17 +144,22 @@ impl Relay {
         let mut relay = Self {
             directory,
             listeners: Vec::new(),
-            connections: Connections::default(),
+            connections: [CONNECTIONS, SERVED].map(Connections::new),
             lost: Arc::new(Lost(Mutex::new((false, Waker::noop().clone())))),
         };
-        for &port in ports {
-            let socket = format!("{short}/{port}.sock");
+        let [for_ports, for_servers] = relay.connections.clone();
+        let named = ports
+            .iter()
+            .map(|port| (port.to_string(), *port, &for_ports));
+        let all = named.chain([(SERVE.to_owned(), proxy, &for_servers)]);
+        for (name, port, connections) in all {
+            let socket = format!("{short}/{}", file(name));
             let listener = Arc::new(UnixListener::bind(&socket)?);
             fs::set_permissions(&socket, Permissions::from_mode(0o600))?;
             // Never used to send: `accept_all` sees that the other end is gone.
             let (stop, stopped) = sync_channel(0);
             relay.listeners.push((Arc::clone(&listener), stop));
-            let connections = relay.connections.clone();
+            let connections = connections.clone();
             let lost = Arc::clone(&relay.lost);
             thread::Builder::new().spawn(move || {
                 accept_all(
@@ -157,10 +181,9 @@ impl Relay {
         Ok(relay)
     }
 
-    /// The socket for this port, outside and inside.
-    pub(super) fn socket(&self, port: u16) -> (PathBuf, PathBuf) {
-        let name = format!("{port}.sock");
-        (self.directory.join(&name), Path::new(SOCKETS).join(name))
+    /// The socket for this port, or [`SERVE`], outside and inside.
+    pub(super) fn socket(&self, name: impl Display) -> (PathBuf, PathBuf) {
+        (self.directory.join(file(&name)), inside(&name))
     }
 
     /// Ready once no connection could be taken for a while, as when this process has no
@@ -176,7 +199,7 @@ impl Drop for Relay {
             drop(stop);
             os::stop_listening(&listener);
         }
-        self.connections.close();
+        self.connections.iter().for_each(Connections::close);
     }
 }
 
@@ -203,12 +226,21 @@ fn accept_all<C>(
     }
 }
 
+fn file(name: impl Display) -> String {
+    format!("{name}.sock")
+}
+
+/// Where the sandbox finds the socket for this port, or [`SERVE`].
+pub(super) fn inside(name: impl Display) -> PathBuf {
+    Path::new(SOCKETS).join(file(name))
+}
+
 /// The inner half: listens on each port whose socket is in the sandbox. Returns once every
 /// listener is there; the threads end with the process.
 pub(super) fn listen_inside(ports: &[u16]) -> io::Result<()> {
-    let connections = Connections::default();
+    let connections = Connections::new(CONNECTIONS);
     for &port in ports {
-        let socket = Path::new(SOCKETS).join(format!("{port}.sock"));
+        let socket = inside(port);
         // A sandbox without the socket has nothing behind the port, and says so by refusing.
         if !fs::metadata(&socket).is_ok_and(|found| found.file_type().is_socket()) {
             continue;
@@ -240,7 +272,7 @@ mod tests {
     use std::net::{Ipv4Addr, TcpListener, TcpStream};
     use std::os::unix::net::UnixStream;
 
-    use super::Connections;
+    use super::{CONNECTIONS, Connections};
 
     /// What comes out of the other end, after `late` was sent into this one.
     fn passes(connections: &Connections) -> io::Result<String> {
@@ -258,7 +290,7 @@ mod tests {
 
     #[test]
     fn cp08_connection_accepted_just_before_the_end_passes_bytes_after_it() -> io::Result<()> {
-        let connections = Connections::default();
+        let connections = Connections::new(CONNECTIONS);
         // The twin comes first: until the end, bytes pass.
         assert_eq!(passes(&connections)?, "late");
         connections.close();

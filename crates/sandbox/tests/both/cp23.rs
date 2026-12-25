@@ -83,7 +83,6 @@ impl Shell {
                 return Err(format!("no {until:?} but the end after {:?}", self.said));
             }
             let read = buffer.get(..read).unwrap_or_default();
-            eprintln!("PTY READ ({until:?}): {:?}", String::from_utf8_lossy(read));
             self.said.push_str(&String::from_utf8_lossy(read));
         }
     }
@@ -97,7 +96,6 @@ impl Shell {
                 break;
             }
             let read = buffer.get(..read).unwrap_or_default();
-            eprintln!("PTY REST: {:?}", String::from_utf8_lossy(read));
             self.said.push_str(&String::from_utf8_lossy(read));
         }
         let ended = self.running.end().map_err(said)?;

@@ -1,5 +1,5 @@
-//! What the panel for jobs shows: what the agent left running inside, and the host commands that
-//! the user approved.
+//! What the panel for jobs shows: what the agent left running inside, its explorers, and the host
+//! commands that the user approved.
 //!
 //! The two never mix. [`Inside`] is read from a note of the extension, which any code inside can
 //! forge. [`Commands`] is the answer to [`Ask::Commands`](crate::Ask::Commands) and comes from the
@@ -7,18 +7,23 @@
 
 use std::borrow::Cow;
 
-use piecrust_core::{STOP_JOB, Session, Source, Sourced, Text, Turn};
+use piecrust_core::{STOP_JOB, Session, Source, Sourced, Text, Turn, quoted};
 use serde::{Deserialize, Serialize};
 
 /// The name of the note.
 pub const NOTE: &str = "jobs";
+/// The name of the note about the explorers, which are a second model inside.
+pub const EXPLORERS: &str = "explore";
+/// Over the explorers. They run with the rights of the agent, so this promises nothing.
+pub const EXPLORERS_ARE: &str =
+    "읽기만 하도록 꾸민 탐색자입니다. 샌드박스와 권한은 에이전트와 같습니다.";
 
 /// Under the jobs inside, because the list says less than everything.
 pub const NOT_ALL: &str =
     "여기에 없는 프로세스도 안에서 돌 수 있습니다. 세션을 끝내면 안의 것은 모두 끝납니다.";
 /// Where a user looks for a server.
-pub const NO_PORTS: &str = "macOS에서는 샌드박스 안에서 포트를 열 수 없어 개발 서버가 돌지 않습니다. \
-    개발 서버는 직접 터미널에서 실행하세요.";
+pub const ONLY_NODE_SERVERS: &str = "macOS의 샌드박스 안에서는 Node로 도는 개발 서버만 뜹니다. \
+    뜬 서버는 브라우저 목록에서 열 수 있습니다.";
 /// How a host command that runs is stopped.
 pub const STOPS_WITH_THE_RUN: &str = "호스트 명령은 지금 작업을 중단하면 함께 끝납니다.";
 /// The line in the app when [`Inside::ended_since`] says so. Nothing from inside is in it.
@@ -32,6 +37,33 @@ pub struct Inside(pub Vec<(u32, Job)>);
 
 impl Sourced for Inside {
     const SOURCE: Source = Source::Inside;
+}
+
+/// The explorers, the newest first, each with its number.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Explorers {
+    /// Programs for searching that are not there, so that they were given fewer tools.
+    missing: Vec<Program>,
+    pub each: Vec<(u32, Explorer)>,
+}
+
+impl Sourced for Explorers {
+    const SOURCE: Source = Source::Inside;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Explorer {
+    /// In quotes and on one line, like the task: code inside chose both.
+    pub model: Text,
+    /// Its task in the place of the command, and what it did and answered in that of the output.
+    pub job: Job,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Program {
+    Rg,
+    Fd,
 }
 
 /// Host commands that the user approved in this session, the newest first.
@@ -71,6 +103,10 @@ pub enum State {
     NotStarted,
     /// It did not succeed, and nobody has written down more.
     Failed,
+    /// An explorer has answered.
+    Done,
+    /// An explorer was stopped at its limit of time or of answers.
+    Limit,
     /// It ran or may have run.
     Unknown,
 }
@@ -92,7 +128,7 @@ impl Job {
         match self.state {
             State::Exited(status) => status != 0,
             State::Killed(_) | State::NotStarted | State::Failed => true,
-            State::Running | State::Stopped | State::Unknown => false,
+            State::Running | State::Stopped | State::Unknown | State::Done | State::Limit => false,
         }
     }
 
@@ -107,6 +143,8 @@ impl Job {
             State::NotStarted => "시작하지 못함".to_owned(),
             State::Failed => "실패".to_owned(),
             State::Unknown => "결과를 모름".to_owned(),
+            State::Done => "끝남".to_owned(),
+            State::Limit => "한도에 닿아 멈춤".to_owned(),
         };
         let until = if self.runs() { Some(now) } else { self.until };
         match (self.since, until) {
@@ -127,7 +165,7 @@ fn span(seconds: u64) -> String {
     }
 }
 
-/// One job as the extension writes it.
+/// One job or explorer as the extension writes it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Told {
@@ -137,33 +175,38 @@ struct Told {
     since: u64,
     until: Option<u64>,
     output: Vec<String>,
+    /// An explorer says which.
+    model: Option<String>,
+}
+
+impl Told {
+    /// JSON can spell what the note itself could not hold, so all of it is made safe again. With
+    /// the harness all of them have ended, whatever its last note says.
+    fn job(self, session: &Session) -> (u32, Job) {
+        let mut job = Job {
+            command: Text::new(&self.command),
+            state: self.state,
+            since: Some(self.since),
+            until: self.until,
+            output: Text::new(&self.output.join("\n")),
+        };
+        if session.turn() == Turn::Ended {
+            job.end(State::Stopped);
+        }
+        (self.id, job)
+    }
 }
 
 impl Inside {
     /// Without a note there is no job. `Err` is a sentence for the user: something else than our
-    /// extension wrote the note. With the harness all of them have ended, whatever its last note
-    /// says.
+    /// extension wrote the note.
     pub fn read(session: &Session) -> Result<Self, &'static str> {
         let Some(note) = session.status().note(NOTE) else {
             return Ok(Self::default());
         };
         let told: Vec<Told> = serde_json::from_str(note.as_str())
             .map_err(|_| "안에서 온 작업 목록을 읽을 수 없습니다")?;
-        // JSON can spell what the note itself could not hold, so all of it is made safe again.
-        let job = |told: Told| {
-            let mut job = Job {
-                command: Text::new(&told.command),
-                state: told.state,
-                since: Some(told.since),
-                until: told.until,
-                output: Text::new(&told.output.join("\n")),
-            };
-            if session.turn() == Turn::Ended {
-                job.end(State::Stopped);
-            }
-            (told.id, job)
-        };
-        Ok(Self(told.into_iter().map(job).collect()))
+        Ok(Self(told.into_iter().map(|one| one.job(session)).collect()))
     }
 
     pub fn running(&self) -> usize {
@@ -174,6 +217,54 @@ impl Inside {
     pub fn ended_since(&self, before: &Self) -> bool {
         let ran = |id: u32| before.0.iter().any(|(was, job)| *was == id && job.runs());
         self.0.iter().any(|(id, job)| !job.runs() && ran(*id))
+    }
+}
+
+impl Explorers {
+    /// As [`Inside::read`].
+    pub fn read(session: &Session) -> Result<Self, &'static str> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Note {
+            missing: Vec<Program>,
+            explorers: Vec<Told>,
+        }
+        const UNREADABLE: &str = "안에서 온 탐색자 목록을 읽을 수 없습니다";
+        let Some(note) = session.status().note(EXPLORERS) else {
+            return Ok(Self::default());
+        };
+        let note: Note = serde_json::from_str(note.as_str()).map_err(|_| UNREADABLE)?;
+        let each = |mut one: Told| {
+            let model = Text::new(&quoted(&one.model.take().ok_or(UNREADABLE)?));
+            one.command = quoted(&one.command);
+            let (id, job) = one.job(session);
+            Ok::<_, &str>((id, Explorer { model, job }))
+        };
+        Ok(Self {
+            missing: note.missing,
+            each: note
+                .explorers
+                .into_iter()
+                .map(each)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    /// One line about what the explorers cannot search, and which program is missing for it.
+    pub fn limited(&self) -> Option<&'static str> {
+        let missing = |program| self.missing.contains(&program);
+        match (missing(Program::Rg), missing(Program::Fd)) {
+            (false, false) => None,
+            (true, false) => Some("ripgrep(rg)이 없어 탐색자는 파일 내용을 검색하지 못합니다"),
+            (false, true) => Some("fd가 없어 탐색자는 파일 이름을 검색하지 못합니다"),
+            (true, true) => {
+                Some("ripgrep(rg)과 fd가 없어 탐색자는 검색 없이 파일을 읽고 폴더만 봅니다")
+            }
+        }
+    }
+
+    pub fn running(&self) -> usize {
+        self.each.iter().filter(|(_, one)| one.job.runs()).count()
     }
 }
 
@@ -201,9 +292,15 @@ pub fn stop(id: u32) -> String {
     format!("{STOP_JOB}{id}")
 }
 
-/// Whether this is what [`stop`] made. A session that did not take it gives it back, and it is
-/// no words of the user.
+/// The prompt that ends one explorer. It begins as [`stop`] does, so it is no word of the user
+/// for the session either.
+pub fn stop_explorer(id: u32) -> String {
+    format!("{STOP_JOB}explorer {id}")
+}
+
+/// Whether this is what [`stop`] or [`stop_explorer`] made. A session that did not take it gives
+/// it back, and it is no words of the user.
 pub fn stops(prompt: &str) -> bool {
     let id = prompt.rsplit(' ').next().and_then(|id| id.parse().ok());
-    id.is_some_and(|id| stop(id) == prompt)
+    id.is_some_and(|id| stop(id) == prompt || stop_explorer(id) == prompt)
 }

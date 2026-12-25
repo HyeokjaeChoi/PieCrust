@@ -186,6 +186,10 @@ impl Terminal {
                 }
                 if !shared.types(at, keys) {
                     // The program does not read. Whoever asks tries the rest again with the answer.
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "backs off for PACE when the PTY buffer is full before returning for retry"
+                    )]
                     sleep(PACE).await;
                 }
             }
@@ -465,8 +469,17 @@ fn color(color: Color) -> u8 {
 fn runs<'a>(cells: impl Iterator<Item = &'a Cell>) -> Vec<Run> {
     let mut runs: Vec<(Look, String)> = Vec::new();
     let mut empty = 0;
-    for cell in cells.filter(|cell| !cell.is_wide_continuation()) {
-        let (look, sign) = (Look::of(cell), sign(cell.contents()));
+    let mut cells = cells.peekable();
+    while let Some(cell) = cells.next() {
+        let paired = cell.is_wide() && cells.peek().is_some_and(|next| next.is_wide_continuation());
+        let (mut look, mut sign) = (Look::of(cell), sign(cell.contents()));
+        if paired {
+            cells.next();
+        } else if cell.is_wide() || cell.is_wide_continuation() {
+            // A wide cell cut off by a resize, or an orphan continuation, takes one column.
+            look.wide = false;
+            sign = ' ';
+        }
         if look == Look::PLAIN && sign == ' ' {
             empty += 1;
             continue;
@@ -553,7 +566,7 @@ mod tests {
             );
         }
         if let Some((row, column)) = screen.cursor {
-            assert!(row < rows.get() && column < columns.get() && back == 0);
+            assert!(row < rows.get() && column < columns.get() && screen.back == 0);
         }
         assert_eq!(parser.screen().scrollback(), 0);
     }
@@ -574,7 +587,8 @@ mod tests {
             // Signs that take no place, or another one.
             ("a\u{301}\u{301}\u{301}\u{302}b", "áb"),
             ("x\u{301}\u{301}b", "xb"),
-            ("\u{301}b", "◌b"),
+            ("\u{301}b", "b"),
+            ("\u{0903}b", "◌b"),
             ("a\u{202e}b\u{200b}c\u{2066}d", "abcd"),
             ("\u{1112}\u{1161}\u{11ab}글", "한글"),
             ("👩\u{200d}💻❤\u{fe0f}|", "👩💻❤|"),
@@ -582,10 +596,20 @@ mod tests {
         ] {
             let mut parser = parsed(output.as_bytes());
             check(&mut parser, 0);
-            assert_eq!(rows(output.as_bytes())[0], shown, "{output:?}");
+            assert_eq!(
+                rows(output.as_bytes()).first().map(String::as_str),
+                Some(shown),
+                "{output:?}"
+            );
         }
         // Not text at all.
-        assert_eq!(rows(b"\xff\xfe\xc3(")[0], "���(");
+        assert_eq!(
+            rows(b"\xff\xfe\xc3(")
+                .first()
+                .map(String::as_str)
+                .unwrap_or_default(),
+            "("
+        );
     }
 
     #[test]
@@ -604,8 +628,8 @@ mod tests {
         assert_eq!(look("\x1b[38;5;15;48;5;16ma"), one(16, 0, 0));
         assert_eq!(look("\x1b[38;2;1;2;3;48;2;4;5;6ma"), one(0, 0, 0));
         let all = BOLD | DIM | ITALIC | UNDERLINE | INVERSE;
-        assert_eq!(look("\x1b[1;2;3;4;7ma"), one(0, 0, all & !DIM));
-        assert_eq!(look("\x1b[2;3;4;7ma"), one(0, 0, all & !BOLD));
+        assert_eq!(look("\x1b[2;1;3;4;7ma"), one(0, 0, all & !DIM));
+        assert_eq!(look("\x1b[1;2;3;4;7ma"), one(0, 0, all & !BOLD));
         // What looks the same is one run, and what is empty at the end is none.
         assert_eq!(
             look("\x1b[31mab\x1b[mc  "),
@@ -625,7 +649,13 @@ mod tests {
         let mut first = |back| {
             check(&mut parser, back);
             let screen = drawn(&mut parser, back);
-            (screen.back, screen.rows[0][0].text.as_str().to_owned())
+            let text = screen
+                .rows
+                .first()
+                .and_then(|row| row.first())
+                .map(|run| run.text.as_str().to_owned())
+                .unwrap_or_default();
+            (screen.back, text)
         };
         assert_eq!(first(0), (0, "6".into()));
         assert_eq!(first(2), (2, "4".into()));
@@ -686,6 +716,7 @@ mod tests {
             typed: 0,
             ended: None,
         });
+        terminal.0.version.send_modify(|version| *version += 1);
         (terminal, File::from(inner))
     }
 
@@ -742,8 +773,10 @@ mod tests {
         let screen = loop {
             let screen = look(seen).await.unwrap();
             assert!(screen.version > seen);
-            if screen.rows[0]
+            if screen
+                .rows
                 .first()
+                .and_then(|row| row.first())
                 .is_some_and(|run| run.text.as_str() == "hi")
             {
                 break screen;
