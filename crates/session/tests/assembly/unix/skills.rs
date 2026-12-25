@@ -189,8 +189,10 @@ pub(crate) fn cp12_skill_of_the_workspace_works_without_a_yes_or_after_it_change
 pub(crate) fn cp04_skill_is_written_from_inside_or_takes_a_closed_file_along() -> Tried {
     let root = Root::new()?;
     let original = root.0.join("a/skills/mine/SKILL.md");
+    // One pipe for all, or what it says comes in any order.
     let script = format!(
-        "cd \"$HOME/../ro/skills/own/mine\" || exit; echo changed >> SKILL.md; rm -f SKILL.md; \
+        "exec 2>&1; cd \"$HOME/../ro/skills/own/mine\" || exit; echo changed >> SKILL.md; \
+         rm -f SKILL.md; \
          echo changed >> '{}'; ./run.sh; grep -c MARKER-OWN SKILL.md",
         original.display()
     );
