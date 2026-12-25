@@ -16,7 +16,7 @@ use piecrust_testkit::Fate;
 use super::approvals::Cloned;
 use super::cp08::announced;
 use super::fixture::{
-    PATIENCE, Root, Tried, bash, check, done, hear, listen, named_pipe, on_runtime, outputs,
+    PATIENCE, Place, Root, Tried, bash, check, done, hear, listen, named_pipe, on_runtime, outputs,
     outside, said, same,
 };
 use super::served::COMMIT;
@@ -265,7 +265,32 @@ pub(crate) fn cp08_terminal_outlives_its_session() -> Tried {
         process.wait().map_err(said)?;
         same("alive", &*on_runtime(hear(alive))?, "")?;
     }
-    Ok(())
+    // Whoever still holds the terminal holds no shell, and what it writes stays nowhere.
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [])?;
+    named_pipe(&place.path("ws/alive"))?;
+    on_runtime(async {
+        let started = piecrust_boundary::start(place.inputs()?).await;
+        let started = started.map_err(|refusal| refusal.to_string())?;
+        let terminal = started.terminal();
+        let (rows, columns) = PLACE;
+        let open = TerminalAsk::Open { rows, columns };
+        terminal.answer(&open).await?;
+        let writes = r#"exec 9> alive; while :; do i=$((i+1)); echo x > "$HOME/f$i"; done"#;
+        let keys = format!("{writes}\r").into_bytes();
+        terminal.answer(&TerminalAsk::Type { at: 0, keys }).await?;
+        let alive = listen(place.path("ws/alive")).await?;
+        tokio::task::spawn_blocking(|| started.end())
+            .await
+            .map_err(said)?;
+        same("alive", &*hear(alive).await?, "")?;
+        same("session directories", place.session_directories()?, vec![])?;
+        check(
+            terminal.answer(&open).await.is_err(),
+            "no other shell",
+            "one opened",
+        )
+    })
 }
 
 /// A run of the agent and the terminal have nothing to do with each other.
