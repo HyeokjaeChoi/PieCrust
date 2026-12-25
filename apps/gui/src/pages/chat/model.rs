@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use piecrust_client::attach::{Attachment, Picked, Tray, listed, pick, written};
+use piecrust_client::attach::{Attachment, Folders, Picked, Tray, listed, pick, written};
 use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
@@ -46,7 +46,7 @@ pub(crate) struct Chat {
     pub(crate) told: Option<Text>,
     pub(super) workspace: Text,
     /// The same as it is named on the disk, for the files that are attached. Empty before.
-    folder: PathBuf,
+    folder: Folders,
     pub(super) session: Session,
     /// The items that `session` still has, oldest first. They give a row its item.
     pub(super) items: VecDeque<ItemId>,
@@ -110,7 +110,7 @@ impl Chat {
     }
 
     /// Another session is shown. The input stays.
-    pub(crate) fn attach(&mut self, workspace: Text, folder: PathBuf, session: Session) {
+    pub(crate) fn attach(&mut self, workspace: Text, folder: Folders, session: Session) {
         // What was said belongs to where it was said.
         self.drop_dictation();
         if let Some(voice) = &mut self.voice {
@@ -118,7 +118,7 @@ impl Chat {
         }
         // Files were judged by the folder they were picked for, and another one does not get them
         // unasked. Without a folder there is no other one yet: a session of another build.
-        let other = !folder.as_os_str().is_empty() && folder != self.folder;
+        let other = !folder.workspace.as_os_str().is_empty() && folder != self.folder;
         let left = other.then(|| self.tray.leave()).flatten();
         let folder = if other {
             folder

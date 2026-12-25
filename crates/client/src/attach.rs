@@ -70,19 +70,54 @@ pub enum Picked {
     File(Attachment),
 }
 
+/// Where the sandbox of a session writes, and so where code inside can put links. The policy is
+/// read when a UI attaches: a folder that the user has taken out of it since the session started
+/// is not among these, though the sandbox still writes there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folders {
+    /// Its path as it is on the disk, and empty before a session is open.
+    pub workspace: PathBuf,
+    /// Those of the policy, or why they are not known.
+    listed: Result<Vec<PathBuf>, String>,
+}
+
+impl Folders {
+    pub fn new(home: &Path, workspace: PathBuf) -> Self {
+        let listed = write_paths(&Places::new(home), &workspace);
+        Self { workspace, listed }
+    }
+}
+
+/// With a policy that opens nothing.
+impl<P: Into<PathBuf>> From<P> for Folders {
+    fn from(workspace: P) -> Self {
+        Self {
+            workspace: workspace.into(),
+            listed: Ok(Vec::new()),
+        }
+    }
+}
+
+impl Default for Folders {
+    fn default() -> Self {
+        PathBuf::new().into()
+    }
+}
+
 /// Reads what the user named. A relative path starts at the workspace. An image goes as a file
-/// wherever it is, so that the model sees it. The workspace is its path as it is on the disk, and
-/// empty before a session is open.
-pub fn pick(path: &Path, workspace: &Path) -> Result<Picked, String> {
-    pick_with(path, workspace, open_named)
+/// wherever it is, so that the model sees it.
+pub fn pick(path: &Path, folders: &Folders) -> Result<Picked, String> {
+    pick_with(path, folders, open_named)
 }
 
 /// What is judged and read is what `open` gave, whatever the path says before or after.
 fn pick_with(
     path: &Path,
-    workspace: &Path,
+    folders: &Folders,
     open: impl FnOnce(&Path) -> io::Result<File>,
 ) -> Result<Picked, String> {
+    let workspace = folders.workspace.as_path();
+    let listed = folders.listed.as_ref().map_err(String::clone)?;
     let path = workspace.join(path);
     let unreadable = |_| "파일을 읽을 수 없습니다".to_owned();
     // One that is known and cannot be found would leave nothing to hold the path against.
@@ -118,6 +153,13 @@ fn pick_with(
     // Chosen through the workspace, under whatever spelling or other name of it.
     if inside.is_none() && root.as_deref().is_some_and(|root| through(&path, root)) {
         return Err("링크를 따라 워크스페이스 밖으로 나가는 경로입니다".to_owned());
+    }
+    // What is not there is on no way, and `through` would take it for a yes.
+    let mut listed = listed.iter().filter(|listed| listed.exists());
+    let is_in = |listed: &PathBuf| folder_place(listed).is_some_and(|it| real.starts_with(it));
+    if inside.is_none() && listed.clone().any(|listed| through(&path, listed)) && !listed.any(is_in)
+    {
+        return Err("링크를 따라 샌드박스가 쓰는 폴더 밖으로 나가는 경로입니다".to_owned());
     }
     let mut bytes = Vec::new();
     let start = file.by_ref().take(16).read_to_end(&mut bytes);
@@ -219,6 +261,11 @@ fn through(path: &Path, workspace: &Path) -> bool {
         } else {
             at.push(part);
         }
+        // Below it macOS names everything on a disk by its number, and shows none of the folders and
+        // links that it goes through.
+        if cfg!(target_vendor = "apple") && at.as_os_str().eq_ignore_ascii_case("/.vol") {
+            return true;
+        }
         if let Ok(target) = fs::read_link(&at) {
             at.pop();
             ahead = target.join(rest);
@@ -243,6 +290,16 @@ fn through(path: &Path, workspace: &Path) -> bool {
 /// policy lets it write. Told by which folders those are, as for an attached file.
 pub fn reached_from_inside(folder: &Path, home: &Path, workspace: &Path) -> Result<bool, String> {
     let places = Places::new(home);
+    let own = [workspace, places.kept(), places.running()].map(Path::to_path_buf);
+    let file = folder.join("file");
+    let listed = write_paths(&places, workspace)?;
+    // What is not there is on no way, and `through` would take it for a yes.
+    let mut roots = own.into_iter().chain(listed).filter(|root| root.exists());
+    Ok(roots.any(|root| through(&file, &root)))
+}
+
+/// What the policy of this workspace lets the sandbox write, as listed.
+fn write_paths(places: &Places, workspace: &Path) -> Result<Vec<PathBuf>, String> {
     let file = places.policy(workspace).join(POLICY_FILE);
     let said = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
     let text = match fs::read_to_string(&file) {
@@ -258,12 +315,7 @@ pub fn reached_from_inside(folder: &Path, home: &Path, workspace: &Path) -> Resu
     let policy = Policy::parse(&text, flavor, |listed| Some(listed.to_owned()))
         .map_err(|error| said(&error))?;
     let listed = policy.write_paths().iter();
-    let listed = listed.map(|path| PathBuf::from(path.to_string()));
-    let own = [workspace, places.kept(), places.running()].map(Path::to_path_buf);
-    let file = folder.join("file");
-    // What is not there is on no way, and `through` would take it for a yes.
-    let mut roots = own.into_iter().chain(listed).filter(|root| root.exists());
-    Ok(roots.any(|root| through(&file, &root)))
+    Ok(listed.map(|path| path.to_string().into()).collect())
 }
 
 /// Whether two names are of the same folder, links followed.
@@ -405,6 +457,10 @@ impl Tray {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pick(path: &Path, workspace: &Path) -> Result<Picked, String> {
+        super::pick(path, &workspace.into())
+    }
 
     fn folder(name: &str) -> std::path::PathBuf {
         let at =
@@ -573,6 +629,72 @@ mod tests {
         fs::remove_dir_all(at).unwrap();
     }
 
+    #[test]
+    #[cfg(unix)]
+    fn cp07_attached_link_out_lies_in_a_folder_that_the_policy_opens() {
+        use std::os::unix::fs::symlink;
+        let at = folder("listed");
+        let (work, out, cache) = (at.join("work"), at.join("out"), at.join("cache"));
+        fs::create_dir(&cache).unwrap();
+        fs::write(out.join("kept.png"), PNG).unwrap();
+        fs::write(cache.join("own.png"), PNG).unwrap();
+        fs::write(work.join("own.txt"), "inside").unwrap();
+        symlink(&out, cache.join("folder")).unwrap();
+        symlink(&work, cache.join("work")).unwrap();
+        symlink(cache.join("folder"), at.join("twice")).unwrap();
+        let policy = Places::new(&at).policy(&work);
+        fs::create_dir_all(&policy).unwrap();
+        let listed = |paths: &str| {
+            fs::write(policy.join(POLICY_FILE), paths).unwrap();
+            Folders::new(&at, work.clone())
+        };
+        let is_file = |picked: &Result<Picked, String>| matches!(picked, Ok(Picked::File(_)));
+        let linked = cache.join("folder/kept.png");
+        // The user's own link, as long as nothing inside can make it.
+        assert!(is_file(&super::pick(&linked, &listed(""))));
+
+        let gone = at.join("gone");
+        let folders = listed(&format!(
+            "write_paths = ['{}', '{}']",
+            gone.display(),
+            cache.display()
+        ));
+        for out in [linked, at.join("twice/kept.png")] {
+            refused(super::pick(&out, &folders), "밖으로");
+        }
+        for own in [cache.join("own.png"), out.join("kept.png")] {
+            let picked = super::pick(&own, &folders);
+            assert!(is_file(&picked), "{own:?}: {picked:?}");
+        }
+        let own = Ok(Picked::Mention("own.txt".to_owned()));
+        assert_eq!(super::pick(&cache.join("work/own.txt"), &folders), own);
+        // Nobody knows what the policy opens.
+        let unread = super::pick(&out.join("kept.png"), &listed("write_paths = "));
+        refused(unread, "policy.toml");
+        fs::remove_dir_all(at).unwrap();
+    }
+
+    /// The system has a name by number for everything on a disk, and a link that code inside has
+    /// made is followed under it too.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn cp07_attached_link_out_is_named_by_its_number() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+        let at = folder("number");
+        let (work, out) = (at.join("work"), at.join("out"));
+        fs::write(out.join("kept.png"), PNG).unwrap();
+        symlink(&out, work.join("folder")).unwrap();
+        let number = |path: &Path| {
+            let it = fs::symlink_metadata(path).unwrap();
+            format!(".vol/{}/{}", it.dev(), it.ino())
+        };
+        for folder in [work.join("folder"), out] {
+            let named = format!("/{}/kept.png", number(&folder));
+            refused(pick(Path::new(&named), &work), "밖으로");
+        }
+        fs::remove_dir_all(at).unwrap();
+    }
+
     /// Code inside changes what a name stands for just before the open, and back just after.
     #[test]
     #[cfg(unix)]
@@ -602,7 +724,7 @@ mod tests {
                 opened
             };
             refused(
-                pick_with(Path::new("sub/shot.png"), &work, meanwhile),
+                pick_with(Path::new("sub/shot.png"), &(&work).into(), meanwhile),
                 saying,
             );
         }
@@ -630,7 +752,7 @@ mod tests {
                 assert!(made.unwrap().success());
                 open_named(path)
             };
-            drop(done.send(pick_with(&path, &work, meanwhile)));
+            drop(done.send(pick_with(&path, &(&work).into(), meanwhile)));
         });
         let picked = waits.recv_timeout(std::time::Duration::from_secs(30));
         refused(picked.expect("pick() waits for a writer"), "일반 파일만");
