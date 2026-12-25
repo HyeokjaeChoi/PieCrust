@@ -55,6 +55,7 @@ impl Surroundings {
 
     /// What the sandbox may write. The paths of an [`Environment`] are for a person: drawn, one can
     /// be another path or none.
+    #[cfg(unix)]
     pub(crate) fn writable(&self) -> Result<Vec<PathBuf>, String> {
         let policy = self.policy()?;
         let paths = policy.write_paths().iter();
