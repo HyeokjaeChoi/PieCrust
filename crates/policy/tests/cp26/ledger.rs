@@ -487,12 +487,18 @@ fn acts() -> impl Strategy<Value = Vec<Act>> {
     prop::collection::vec(prop_oneof![send, end], 1..60)
 }
 
-/// The API counts a token for each byte at the most and the same text always alike, answers no longer than `max_tokens`, and lets
-/// any of the models of the request answer. Then no order of requests and answers costs more than
-/// the limit, as long as each answer ends or the user stops it.
+/// The API counts a token for each byte at the most and the same text always alike, answers no
+/// longer than `max_tokens`, and lets any of the models of the request answer. Then no order of
+/// requests and answers costs more than the limit, as long as each answer ends or the user stops
+/// it.
 #[test]
 fn cp26_some_order_of_requests_and_answers_passes_the_limit() {
-    let mut runner = TestRunner::new(Config::with_cases(400));
+    let mut runner = TestRunner::new(Config {
+        cases: 400,
+        max_shrink_iters: 400,
+        failure_persistence: None,
+        ..Config::default()
+    });
     let world = (acts(), 1_u64..20 * DOLLAR, any::<bool>());
     let run = |(acts, limit, chooses): (Vec<Act>, u64, bool)| {
         let instead: &[&str] = if chooses {

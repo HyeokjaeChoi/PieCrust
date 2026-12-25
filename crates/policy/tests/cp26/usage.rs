@@ -135,8 +135,8 @@ fn cp26_answer_without_its_end_is_counted_as_a_whole_one() {
         (
             vec![
                 start(OPUS),
-                json!({"type": "ping", "delta": {"stop_reason": "end_turn"},
-                    "usage": {"output_tokens": 15}}),
+                json!({"type": "ping", "of": "message_delta",
+                    "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 15}}),
             ],
             cut(Some(OPUS), begun),
         ),
