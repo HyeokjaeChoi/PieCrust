@@ -1,5 +1,6 @@
 //! `piecrust-session`: one process for one session, which UIs start, leave and come back to.
 
+use std::cell::LazyCell;
 use std::fs;
 use std::future::Future;
 use std::io::{self, Read, Write};
@@ -78,7 +79,8 @@ fn do_with_kept(
     let read = io::stdin().take(MAX_KEPT as u64).read_to_end(&mut json);
     read.map_err(|error| error.to_string())?;
     let kept = serde_json::from_slice(&json).map_err(|error| error.to_string())?;
-    let programs = || Ok(world()?.programs);
+    let programs = LazyCell::new(|| Ok(world()?.programs));
+    let programs = || (*programs).clone();
     let done = match kept {
         Kept::Rename { id, name } => kept::rename(places, &id, &name).map(|()| KeptAnswer::Renamed),
         Kept::Weigh(id) => kept::weigh(places, &id, programs).map(KeptAnswer::Weighed),
@@ -185,6 +187,7 @@ struct Begun {
     started: Started,
     unattended: Duration,
     silence: Duration,
+    recording: Duration,
     /// What became of the files of the last process of this session, if it was killed.
     earlier: Vec<String>,
 }
@@ -204,6 +207,7 @@ async fn start(
         outside,
         unattended,
         silence,
+        recording,
     } = spawn_blocking(world)
         .await
         .map_err(|error| error.to_string())??;
@@ -230,6 +234,7 @@ async fn start(
         run_dir: places.running().to_owned(),
         private: vec![places.kept().to_owned()],
         record: Some(held.record()),
+        places: Some(places.clone()),
         choice: about.choice.clone(),
         programs,
         environment,
@@ -248,6 +253,7 @@ async fn start(
         started,
         unattended,
         silence,
+        recording,
         earlier,
     })
 }
@@ -265,6 +271,7 @@ async fn attend(
         started,
         unattended,
         silence,
+        recording,
         earlier,
     } = begun;
     let mut session = Session::default();
@@ -292,6 +299,16 @@ async fn attend(
     for line in earlier {
         drop(step(&mut session, Event::Announced(line)));
     }
+    let restored = held.restored();
+    if !restored.is_empty() {
+        for line in restored {
+            drop(step(&mut session, Event::Announced(line)));
+        }
+        // It is the only word about it, so it is there twice rather than never.
+        if held.write_view(&session).is_ok() {
+            held.forget_restored();
+        }
+    }
     let name = started.directory().and_then(Path::file_name);
     let name = name.and_then(|name| name.to_str());
     about.directory = name.and_then(|name| name.parse().ok());
@@ -302,6 +319,9 @@ async fn attend(
     let kept = (places.clone(), id.clone());
     let (handle, mut ended) = begin(started, session, |mut handle| {
         handle.kept = Some(kept);
+        if let Some(recorder) = &mut handle.recorder {
+            recorder.patience = recording;
+        }
         Some(Served::new(
             id, about, held, door, unattended, silence, handle,
         ))

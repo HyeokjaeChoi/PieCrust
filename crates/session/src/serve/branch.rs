@@ -10,6 +10,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek};
 
 use piecrust_boundary::Files;
 use piecrust_boundary::index::{self, About};
+use piecrust_boundary::points::Points;
 use piecrust_core::{Event, Item, Session, Text, Turn, step};
 use piecrust_pi::{EntryKind, MAX_LINE};
 use piecrust_protocol::branch::Branch;
@@ -37,7 +38,11 @@ impl Handle {
         };
         let (files, session) = (self.files.clone(), self.session.clone());
         let asked = asked.clone();
-        beside(move || make(&places, &own, &files, &session, &asked)).await
+        let points = self
+            .recorder
+            .as_ref()
+            .map(|recorder| recorder.points().clone());
+        beside(move || make(&places, &own, &files, points.as_ref(), &session, &asked)).await
     }
 }
 
@@ -45,6 +50,7 @@ fn make(
     places: &Places,
     own: &SessionId,
     files: &Files,
+    points: Option<&Points>,
     watched: &watch::Receiver<Session>,
     asked: &Branch,
 ) -> Result<SessionId, String> {
@@ -109,10 +115,20 @@ fn make(
     let first_prompt = stays.or_else(|| screen.get(at)).ok_or(LOST)?;
     let first_prompt = shown_prompt(first_prompt.as_str());
     let said = format!(
-        "“{title}”에서 갈라낸 세션입니다. 작업 폴더의 파일은 그대로이고, 앞 세션도 목록에 남아 있습니다."
+        "“{title}”에서 갈라낸 세션입니다. {}앞 세션도 목록에 남아 있습니다.",
+        match asked.files {
+            // What came of them is told when it is done.
+            Some(_) => "",
+            None => "작업 폴더의 파일은 그대로이고, ",
+        }
     );
     drop(step(&mut view, Event::Announced(said)));
     file.rewind().map_err(unread)?;
+    // Before the session is there: one that says nothing of its files must not be opened.
+    if let Some(files) = asked.files.clone() {
+        let points = points.ok_or("이 세션에서는 파일을 되돌릴 수 없습니다")?;
+        points.order(&held, files).inspect_err(|_| held.unmake())?;
+    }
     keep(
         &held,
         &mut file.take(cut),

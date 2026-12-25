@@ -5,6 +5,7 @@ use std::hash::{BuildHasher, RandomState};
 use piecrust_core::{Item, ItemId, Session};
 use piecrust_protocol::attach;
 use piecrust_protocol::branch::Branch;
+use piecrust_protocol::points::Restore;
 
 use crate::SessionId;
 
@@ -33,10 +34,11 @@ pub fn prompts(session: &Session) -> Vec<Prompt> {
 }
 
 /// A request for a new session, which gets this id. Asked once more, it makes no second one.
-pub fn branch(before: ItemId) -> Branch {
+pub fn branch(before: ItemId, files: Option<Restore>) -> Branch {
     Branch {
         id: SessionId::new(RandomState::new().hash_one(0_u8)),
         before,
+        files,
     }
 }
 

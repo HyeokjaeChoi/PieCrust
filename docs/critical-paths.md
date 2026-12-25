@@ -28,6 +28,7 @@
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델, 추론 강도, 비용은 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token과 비용은 pi의 값 그대로다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
 | CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청과 열린 저장소를 읽는 git 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령은 묻지도 시작하지도 않고, 원격 MCP 서버 호출처럼 뒤에 생기는 것도 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
+| CP-21 **(새로 더함, 소유자 승인 전)** | 갈라내기와 되돌리기는 사용자의 파일, commit, 대화를 잃지 않는다. 앞 세션은 그대로 남고, 새 세션의 모델은 고른 메시지부터를 모른다. 파일은 사용자가 본 목록에서 고른 것만, 본 그대로일 때만 바뀐다. 에이전트의 편집 도구가 고치지 않은 파일은 처음에 골라 두지 않는다. 바꾸기 전에 돌아가는 길이 디스크에 있고, 30일 동안 남는다. 도중에 멈추면(kill, 가득 찬 디스크) 다음 시작이 무엇이 되돌아갔고 무엇이 아닌지 말하고, 그 상태에서도 취소할 수 있다 | 사용자의 일이 사라진다. 되돌렸다고 믿는다 | 진짜 세션을 단계마다 `kill -9`, 작은 디스크, 그 사이 바뀐 파일, 이상한 이름, 옆 세션 | 고르는 규칙의 property, mutant 0(`policy::points`) | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -64,6 +65,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 부분(CP-09), 패널의 키가 승인의 키와 겹치지 않는 것(CP-13), 슬래시 메뉴가 한글을 조합하는 동안에도 맞는 명령을 보이고 고른 것만 실행하는 것(CP-12)이다. CP-15와 CP-16은 소유자가 아직 승인하지 않은 새 불변식이다.
 M7의 지침과 계획이 더한 것은 CP-19와, 모델이 받은 지침이 화면에 보이는 것과 같고 워크스페이스 밖이나 닫힌 파일이 섞이지 않는 것(CP-12, CP-04)이다. CP-19는 소유자가 아직 승인하지 않은 새 불변식이다.
 M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이다. 새 불변식은 없다. 삭제는 사용자가 들은 것만 지우고, 심어 둔 링크를 따라 세션 밖으로 나가지 않으며(CP-04), 도중에 죽어도 반쪽 세션을 남기지 않고, 두 UI가 함께 해도 도는 세션을 지우지 않는다(CP-11). 검색과 이름은 CP-12다. 세션 쪽의 줄은 진짜 세션 프로세스와 pi로 돈다.
+M7의 갈라내기와 되돌리기가 더한 것은 CP-21과, 파일을 담는 git이 워크스페이스가 적은 프로그램을 돌리지 않고 자기 저장소 밖에 쓰지 않는 것(CP-04), 가져오기와 내보내기에서 사용자가 적은 경로를 이름이 아니라 폴더 자체로 비교하는 것(CP-07, CP-08)이다. 작은 디스크를 만드는 시험은 macOS에만 있다. Linux에서는 root만 만들 수 있다. CP-21은 소유자가 아직 승인하지 않은 새 불변식이다.
 M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 WSL2 안에서도 돌린다. 파일 패널이 읽는 프로그램은 세션마다가 아니라 읽을 때마다 자기 샌드박스를 띄운다. Linux에서는 닫힌 것이 덮여 있으므로, 덮개를 빈 파일이나 장치로 보이지 않고 닫혔다고 말하는지를 `crates/sandbox/tests/linux/files.rs`가 본다. 같은 까닭으로 git 패널은 사용자의 object를 샌드박스 안의 이름으로 찾는다.
 
 | CP | 테스트 | OS |
@@ -1535,12 +1537,6 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-04 | `cp04_closed_path_reaches_the_program_that_writes` | linux |
 | CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | macos |
 | CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | linux |
-| CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | macos |
-| CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | linux |
-| CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | macos |
-| CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | linux |
-| CP-08 | `cp08_picked_pipe_holds_up_the_import` | macos |
-| CP-08 | `cp08_picked_pipe_holds_up_the_import` | linux |
 | CP-21 | `cp21_model_hears_what_was_cut_off` | macos |
 | CP-21 | `cp21_model_hears_what_was_cut_off` | linux |
 | CP-21 | `cp21_branch_changes_the_earlier_session` | macos |
@@ -1553,7 +1549,50 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-21 | `cp21_branch_keeps_the_ids_after_a_forgotten_beginning` | all |
 | CP-21 | `cp21_branch_reads_the_record_otherwise_than_it_is` | all |
 | CP-21 | `cp21_branch_does_not_know_what_import_wrote` | all |
+| CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | macos |
+| CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | linux |
+| CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | macos |
+| CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | linux |
+| CP-08 | `cp08_picked_pipe_holds_up_the_import` | macos |
+| CP-08 | `cp08_picked_pipe_holds_up_the_import` | linux |
+| CP-04 | `cp04_git_that_takes_files_runs_a_program_or_writes_elsewhere` | macos |
+| CP-04 | `cp04_git_that_takes_files_runs_a_program_or_writes_elsewhere` | linux |
+| CP-04 | `cp04_recording_of_files_runs_a_program` | macos |
+| CP-04 | `cp04_recording_of_files_runs_a_program` | linux |
+| CP-21 | `cp21_file_that_the_user_changed_is_restored` | all |
+| CP-21 | `cp21_ignored_file_is_taken_for_a_new_one` | all |
+| CP-21 | `cp21_file_that_must_stay_is_offered` | all |
+| CP-21 | `cp21_difference_is_read_wrongly` | all |
+| CP-21 | `cp21_file_comes_back_before_its_folder_is_gone` | all |
 | CP-21 | `cp21_message_comes_back_with_the_list_of_its_files` | all |
+| CP-21 | `cp21_killed_restore_loses_a_file` | macos |
+| CP-21 | `cp21_killed_restore_loses_a_file` | linux |
+| CP-21 | `cp21_first_prompt_is_taken_for_one_of_an_earlier_process` | macos |
+| CP-21 | `cp21_first_prompt_is_taken_for_one_of_an_earlier_process` | linux |
+| CP-21 | `cp21_message_shows_the_files_of_another_run` | macos |
+| CP-21 | `cp21_message_shows_the_files_of_another_run` | linux |
+| CP-21 | `cp21_way_back_goes_with_one_of_its_sessions` | macos |
+| CP-21 | `cp21_way_back_goes_with_one_of_its_sessions` | linux |
+| CP-21 | `cp21_file_of_a_long_edit_is_not_known` | macos |
+| CP-21 | `cp21_file_of_a_long_edit_is_not_known` | linux |
+| CP-21 | `cp21_undo_takes_a_change_of_the_user_along` | macos |
+| CP-21 | `cp21_undo_takes_a_change_of_the_user_along` | linux |
+| CP-21 | `cp21_killed_undo_loses_a_file_or_its_way_back` | macos |
+| CP-21 | `cp21_killed_undo_loses_a_file_or_its_way_back` | linux |
+| CP-21 | `cp21_half_an_undo_is_told_as_a_whole_one` | macos |
+| CP-21 | `cp21_half_an_undo_is_told_as_a_whole_one` | linux |
+| CP-21 | `cp21_undo_overwrites_what_changed_since_it_was_shown` | macos |
+| CP-21 | `cp21_undo_overwrites_what_changed_since_it_was_shown` | linux |
+| CP-21 | `cp21_undo_beside_another_session_changes_its_files` | macos |
+| CP-21 | `cp21_undo_beside_another_session_changes_its_files` | linux |
+| CP-21 | `cp21_file_with_an_odd_name_is_lost_or_not_put_back` | macos |
+| CP-21 | `cp21_file_with_an_odd_name_is_lost_or_not_put_back` | linux |
+| CP-21 | `cp21_slow_recording_holds_up_the_run_or_is_not_said` | macos |
+| CP-21 | `cp21_slow_recording_holds_up_the_run_or_is_not_said` | linux |
+| CP-21 | `cp21_way_back_goes_early_or_unsaid` | macos |
+| CP-21 | `cp21_way_back_goes_early_or_unsaid` | linux |
+| CP-21 | `cp21_full_disk_loses_a_file` | macos |
+| CP-21 | `cp21_undo_without_room_begins_all_the_same` | macos |
 | CP-21 | `cp21_gui_branch_is_before_another_message_than_the_one_pressed` | all |
 | CP-21 | `cp21_gui_branch_from_menu_or_command_takes_another_message_than_the_newest` | all |
 | CP-21 | `cp21_gui_branch_opens_no_session_or_loses_the_message` | all |

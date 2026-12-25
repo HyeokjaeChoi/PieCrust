@@ -24,7 +24,11 @@ impl Ui {
     /// Asks for a branch before this message and returns the answer.
     fn branch(&mut self, id: u64, before: ItemId) -> Tried<Result<SessionId, String>> {
         let id = SessionId::new(id);
-        self.send(Command::Ask(Ask::Branch(Branch { id, before })))?;
+        self.send(Command::Ask(Ask::Branch(Branch {
+            id,
+            before,
+            files: None,
+        })))?;
         loop {
             if let Update::Found(_, Found::Branch(found)) = self.next()? {
                 return Ok(found.map_err(|why| why.as_str().to_owned()));

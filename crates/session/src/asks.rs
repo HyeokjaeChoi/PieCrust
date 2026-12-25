@@ -4,6 +4,8 @@
 use std::time::Duration;
 
 use piecrust_core::Text;
+#[cfg(unix)]
+use piecrust_core::Turn;
 use piecrust_protocol::{Ask, Found};
 use tokio::task::spawn_blocking;
 
@@ -57,9 +59,25 @@ impl Handle {
             }
             #[cfg(unix)]
             Ask::Branch(asked) => Found::Branch(self.branch(asked).await),
+            #[cfg(unix)]
+            Ask::Points(at) => {
+                let (at, session) = (*at, self.session.borrow().clone());
+                Found::Points(at, self.recorded(move |of| of.look(at, &session)).await)
+            }
+            #[cfg(unix)]
+            Ask::WaysBack => {
+                Found::WaysBack(self.recorded(crate::points::Recorder::ways_back).await)
+            }
+            #[cfg(unix)]
+            Ask::TakeBack { run, files } => {
+                let (run, files) = (*run, files.clone());
+                Found::TakeBack(self.recorded(move |of| of.take_back(run, files)).await)
+            }
             // No session is served on other systems.
             #[cfg(not(unix))]
-            Ask::Branch(_) => Found::failed(ask, Text::new("이 시스템에서는 할 수 없습니다")),
+            Ask::Branch(_) | Ask::Points(_) | Ask::WaysBack | Ask::TakeBack { .. } => {
+                Found::failed(ask, Text::new("이 시스템에서는 할 수 없습니다"))
+            }
             // Read when the session began, so there is nothing to wait for.
             Ask::Instructions => Found::Instructions(Ok(Box::new((*self.instructions).clone()))),
             Ask::File(path) => {
@@ -68,6 +86,27 @@ impl Handle {
                 Found::File(path.clone(), read)
             }
         }
+    }
+}
+
+#[cfg(unix)]
+impl Handle {
+    /// Asks what the files were, while no run changes them.
+    async fn recorded<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&crate::points::Recorder) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, Text> {
+        let recorder = self.recorder.clone();
+        let recorder = recorder
+            .ok_or_else(|| Text::new("저장하지 않는 세션에서는 파일을 되돌릴 수 없습니다"))?;
+        if self.session.borrow().turn() != Turn::Idle {
+            return Err(Text::new(
+                "에이전트가 일하는 중에는 파일을 되돌릴 수 없습니다. 멈추거나 끝난 뒤에 하세요",
+            ));
+        }
+        // The files after the last run may still be on their way.
+        recorder.end(u64::MAX).await;
+        beside(move || work(&recorder)).await
     }
 }
 

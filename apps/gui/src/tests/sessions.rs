@@ -38,7 +38,7 @@ fn delete(ui: &mut Ui, n: u64) {
 }
 
 fn weighed(n: u64, count: Option<u32>) -> Update {
-    Update::Kept(Kept::Weigh(of(n)), KeptAnswer::Weighed(count))
+    Update::Kept(Kept::Weigh(of(n)), KeptAnswer::Weighed(count.into()))
 }
 
 #[test]
@@ -62,10 +62,16 @@ fn cp04_gui_session_is_deleted_without_saying_what_is_lost() {
         ui.update(weighed(3, Some(0)));
         assert!(!ui.shows("commit"));
         ui.click("button", "지우기");
-        let kept = |told| Kept::Delete { id: of(3), told };
+        let kept = |told: Option<u32>| Kept::Delete {
+            id: of(3),
+            told: told.into(),
+        };
         assert_eq!(ui.sent(), [Command::Kept(kept(Some(0)))]);
         // There is more by now, and it is asked again.
-        ui.update(Update::Kept(kept(Some(0)), KeptAnswer::Weighed(None)));
+        ui.update(Update::Kept(
+            kept(Some(0)),
+            KeptAnswer::Weighed(None.into()),
+        ));
         assert!(ui.shows("확인하지 못했습니다"));
         ui.click("button", "지우기");
         assert_eq!(ui.sent(), [Command::Kept(kept(None))]);
@@ -86,7 +92,7 @@ fn cp04_gui_session_that_was_deleted_stays_on_the_screen() {
     drop(ui.sent());
     let kept = Kept::Delete {
         id: of(3),
-        told: Some(0),
+        told: Some(0).into(),
     };
     ui.update(Update::Kept(kept, KeptAnswer::Deleted(Vec::new())));
     let new = Command::Open(Open::New("~/work".into()));
@@ -452,7 +458,7 @@ fn cp21_gui_branch_is_before_another_message_than_the_one_pressed() {
         assert_eq!(ui.sent(), []);
         ui.click("button", "갈라내기");
         let asked = requested(&ui);
-        assert_eq!(asked.before, prompts[1].before);
+        assert_eq!((asked.before, asked.files), (prompts[1].before, None));
     }
 }
 

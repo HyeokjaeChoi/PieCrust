@@ -14,6 +14,7 @@ use crate::git::Git;
 use crate::instructions::Instructions;
 use crate::jobs::Commands;
 use crate::mcp::Mcp;
+use crate::points::{At, Look, Restore, WaysBack};
 use crate::review::{Discarded, Review};
 use crate::{Environment, SessionId};
 
@@ -41,6 +42,15 @@ pub enum Ask {
     Mcp,
     /// Makes a new kept session, which opening continues.
     Branch(Branch),
+    /// What would change if the files were as they were then.
+    Points(At),
+    /// Which times that files were put back can be undone.
+    WaysBack,
+    /// Undoes one of them, with these files. The next start of the session in the answer does it.
+    TakeBack {
+        run: u64,
+        files: Restore,
+    },
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -58,8 +68,12 @@ pub enum Found {
     /// What can be got back now.
     Review(Result<Vec<Discarded>, Text>),
     Mcp(Result<Box<Mcp>, Text>),
-    /// The new session.
+    /// The new session. End this one before you open it if it puts files back.
     Branch(Result<SessionId, Text>),
+    Points(At, Result<Look, Text>),
+    WaysBack(Result<WaysBack, Text>),
+    /// The same. It can be the one that was asked.
+    TakeBack(Result<SessionId, Text>),
 }
 
 impl Found {
@@ -79,6 +93,9 @@ impl Found {
             Ask::Review(_) => Self::Review(Err(why)),
             Ask::Mcp => Self::Mcp(Err(why)),
             Ask::Branch(_) => Self::Branch(Err(why)),
+            Ask::Points(at) => Self::Points(*at, Err(why)),
+            Ask::WaysBack => Self::WaysBack(Err(why)),
+            Ask::TakeBack { .. } => Self::TakeBack(Err(why)),
         }
     }
 }

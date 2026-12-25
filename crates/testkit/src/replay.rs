@@ -12,7 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use piecrust_client::approval::{self, Answer, Ending};
 use piecrust_client::attach::ATTACHED_MARK;
 use piecrust_client::{
-    Ask, Changes, Command, Desk, Found, Hit, Kept, KeptAnswer, Link, Open, SessionEntry, Update,
+    Ask, Changes, Command, Desk, Found, Hit, Kept, KeptAnswer, Link, Open, SessionEntry, SessionId,
+    Update,
 };
 use piecrust_core::find::Words;
 use piecrust_core::status::{Compacted, Effort, Order, Report};
@@ -357,9 +358,9 @@ impl Process {
                 }
                 KeptAnswer::Renamed
             }
-            Kept::Weigh(of) if of.as_str() == id(3) => KeptAnswer::Weighed(Some(2)),
-            Kept::Weigh(of) if of.as_str() == id(4) => KeptAnswer::Weighed(None),
-            Kept::Weigh(_) => KeptAnswer::Weighed(Some(0)),
+            Kept::Weigh(of) if of.as_str() == id(3) => KeptAnswer::Weighed(Some(2).into()),
+            Kept::Weigh(of) if of.as_str() == id(4) => KeptAnswer::Weighed(None.into()),
+            Kept::Weigh(_) => KeptAnswer::Weighed(Some(0).into()),
             Kept::Delete { id: of, .. } => {
                 self.sessions.retain(|entry| entry.id != *of);
                 KeptAnswer::Deleted(Vec::new())
@@ -533,7 +534,6 @@ pub fn found(ask: &Ask) -> Found {
             ..fixtures::changes(&fixtures::large_diff(2, 3))
         })),
         Ask::Environment => Found::Environment(Ok(Box::new(fixtures::environment()))),
-        Ask::Branch(asked) => Found::Branch(Ok(asked.id.clone())),
         Ask::Mcp => Found::Mcp(Ok(Box::new(fixtures::mcp()))),
         Ask::Files => Found::Files(Ok(fixtures::files())),
         Ask::Folders(paths) => {
@@ -545,6 +545,10 @@ pub fn found(ask: &Ask) -> Found {
         Ask::Instructions => Found::Instructions(Ok(Box::new(fixtures::instructions()))),
         Ask::Commands => Found::Commands(Ok(fixtures::commands())),
         Ask::Review(_) => Found::Review(Ok(Vec::new())),
+        Ask::Branch(asked) => Found::Branch(Ok(asked.id.clone())),
+        Ask::Points(at) => Found::Points(*at, Ok(fixtures::look())),
+        Ask::WaysBack => Found::WaysBack(Ok(fixtures::ways_back())),
+        Ask::TakeBack { .. } => Found::TakeBack(Ok(SessionId::new(1))),
     }
 }
 

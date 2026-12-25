@@ -17,7 +17,7 @@ use piecrust_client::jobs::{self, Inside};
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, OPENING, Open, SessionEntry, SessionId,
-    State, Update, review::Review,
+    State, Update, Weighed, review::Review,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Source, Text, Turn, step};
@@ -526,7 +526,7 @@ impl App {
     }
 
     /// Asks whether to delete it. More may have come since the user was asked the last time.
-    fn weighed(&mut self, id: SessionId, weighed: Option<u32>) {
+    fn weighed(&mut self, id: SessionId, weighed: Weighed) {
         if self.page != Page::Sessions {
             // The user has gone on to something else.
             return self.say("세션을 지우지 않았습니다");
@@ -998,7 +998,7 @@ impl App {
             Reply::Branch(prompt) => {
                 // A second press while the first is on its way sends nothing.
                 if self.branching.is_none() {
-                    let asked = branching::branch(prompt.before);
+                    let asked = branching::branch(prompt.before, None);
                     self.branching = Some(prompt);
                     self.look_for(Asked::Branch(asked));
                 }

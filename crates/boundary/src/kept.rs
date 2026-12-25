@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use piecrust_core::find::{Words, excerpt};
 use piecrust_core::{Session, Text, markdown};
-use piecrust_protocol::{Hit, KeptAnswer, MAX_NAME, Places, SessionId};
+use piecrust_protocol::{Hit, KeptAnswer, MAX_NAME, Places, SessionId, Weighed};
 
 use crate::bring_out;
 use crate::index::{self, ABOUT, MAX_VIEW, NAME, VIEW};
@@ -32,7 +32,7 @@ use crate::run_dir::{Directory, is_directory, is_session, left_by, locked};
 #[cfg(target_os = "macos")]
 use crate::start::O_NOFOLLOW_ANY;
 use crate::start::{O_NOFOLLOW, O_NONBLOCK, SWEEP_PATIENCE, replace, small_text, text_of};
-use crate::{Commits, Left, Programs};
+use crate::{Commits, Left, Programs, points};
 
 /// What a deleted session is called after its id until all of it is gone.
 const DELETED: &str = "deleted";
@@ -83,8 +83,8 @@ pub(crate) fn write_name(directory: &Path, name: &str) -> io::Result<()> {
 pub fn weigh(
     places: &Places,
     id: &SessionId,
-    programs: impl FnOnce() -> Result<Programs, String>,
-) -> Result<Option<u32>, String> {
+    programs: impl Fn() -> Result<Programs, String>,
+) -> Result<Weighed, String> {
     if !places.sessions().join(id.as_str()).join(ABOUT).exists() {
         return Err(UNKNOWN.to_owned());
     }
@@ -94,15 +94,18 @@ pub fn weigh(
     // A session that starts now takes them away under this. Then they cannot be counted, and it
     // cannot be deleted either.
     let left = left_by(places.running(), &record_of(places, id)?).map_err(|_| BUSY)?;
-    Ok(count(&left, programs))
+    Ok(Weighed {
+        commits: count(&left, &programs),
+        ways_back: points::lost(places, id, &programs)?,
+    })
 }
 
 /// Deletes the session if no more would be lost than the user was `told`.
 pub fn delete(
     places: &Places,
     id: &SessionId,
-    told: Option<u32>,
-    programs: impl FnOnce() -> Result<Programs, String>,
+    told: Weighed,
+    programs: impl Fn() -> Result<Programs, String>,
 ) -> Result<KeptAnswer, String> {
     let mut lines = finish_deletions(places);
     let directory = places.sessions().join(id.as_str());
@@ -116,9 +119,13 @@ pub fn delete(
     let left = left.into_iter().map(Directory::unless_locked);
     let left: Vec<Directory> = left.collect::<io::Result<_>>().map_err(|_| BUSY)?;
     let paths: Vec<PathBuf> = left.iter().map(|left| left.path.clone()).collect();
-    let now = count(&paths, programs);
+    let now = Weighed {
+        commits: count(&paths, &programs),
+        ways_back: points::lost(places, id, &programs)?,
+    };
     // Who was told that nobody knows has agreed to any number.
-    if told.is_some_and(|told| now.is_none_or(|now| now > told)) {
+    let more = |told: u32| now.commits.is_none_or(|now| now > told);
+    if told.commits.is_some_and(more) || now.ways_back.ways > told.ways_back.ways {
         return Ok(KeptAnswer::Weighed(now));
     }
     let deleted = directory.with_extension(DELETED);
@@ -208,6 +215,9 @@ fn remove(places: &Places, id: &SessionId, deleted: &Path, left: Vec<Directory>)
     }
     for file in [places.socket(id), places.token(id)] {
         drop(fs::remove_file(file));
+    }
+    if let Some(about) = index::about_in(deleted) {
+        points::forget(places, &about.workspace);
     }
     // Without it nobody would know whose the rest is.
     if !all_gone || fs::remove_dir_all(deleted).is_err() {

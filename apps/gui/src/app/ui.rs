@@ -415,7 +415,7 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
     let (title, about, no, yes) = match question {
         Question::Delete(_, weighed) => (
             "이 세션을 지울까요?",
-            &*what_goes(*weighed),
+            &*what_goes(weighed),
             "그대로 두기",
             "지우기",
         ),

@@ -62,7 +62,10 @@ fn answer(ui: &mut Ui, ask: Ask, result: Result<u64, &str>) {
 
 fn chosen(ask: &Ask) -> ItemId {
     match ask {
-        Ask::Branch(branch) => branch.before,
+        Ask::Branch(branch) => {
+            assert!(branch.files.is_none());
+            branch.before
+        }
         _ => panic!("{ask:?}"),
     }
 }

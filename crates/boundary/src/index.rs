@@ -24,6 +24,7 @@ use piecrust_protocol::{Places, SessionEntry, SessionId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::points::{RESTORE, RESTORED, restored};
 use crate::run_dir::Directory;
 use crate::start::{directory_problem, own_directory, replace, small_text, sweep};
 use crate::{Choice, Left, Programs, Refusal, Stays};
@@ -204,12 +205,27 @@ impl Held {
         drop(fs::remove_file(
             self.directory.join(ABOUT).with_extension("new"),
         ));
-        for name in [RECORD, VIEW, IMAGES, NAME] {
+        for name in [RECORD, VIEW, IMAGES, NAME, RESTORE] {
             let file = self.directory.join(name);
             // With what `replace` had not renamed yet. Neither may be there.
             drop(fs::remove_file(file.with_extension("new")));
             drop(fs::remove_file(file));
         }
+    }
+
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    /// What came of putting files back, for the user. [`forget_restored`](Self::forget_restored)
+    /// when they have it.
+    pub fn restored(&self) -> Vec<String> {
+        restored(&self.directory).map_or_else(Vec::new, |restored| restored.lines)
+    }
+
+    pub fn forget_restored(&self) {
+        // Otherwise it is said once more.
+        drop(fs::remove_file(self.directory.join(RESTORED)));
     }
 
     /// For [`Start::journal`](crate::Start::journal).

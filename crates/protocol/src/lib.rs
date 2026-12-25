@@ -63,6 +63,7 @@ pub mod jobs;
 mod kept;
 pub mod mcp;
 mod places;
+pub mod points;
 pub mod review;
 
 use std::fmt;
@@ -75,7 +76,7 @@ use serde::{Deserialize, Serialize};
 pub use ask::{Ask, Changes, Found};
 pub use environment::{Environment, Section};
 pub use frame::{Broken, Incoming, MAX_FRAME, encode};
-pub use kept::{Hit, Kept, KeptAnswer, MAX_KEPT, MAX_NAME};
+pub use kept::{Hit, Kept, KeptAnswer, MAX_KEPT, MAX_NAME, Weighed};
 pub use places::{MAX_SOCKET_PATH, NotAnId, Places, SessionId};
 
 /// Raise it with every change to a message.

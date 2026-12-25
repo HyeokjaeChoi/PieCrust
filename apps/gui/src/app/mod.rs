@@ -17,7 +17,7 @@ use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Open, SessionEntry, SessionId,
-    State, Update, export_name,
+    State, Update, Weighed, export_name,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, ItemId, SECRETS, Session, Text, Turn};
@@ -83,8 +83,8 @@ enum Dialog {
 #[derive(Clone, PartialEq, Eq)]
 enum Question {
     End,
-    /// The commits that are lost, as `KeptAnswer::Weighed` says it.
-    Delete(SessionId, Option<u32>),
+    /// What is lost.
+    Delete(SessionId, Weighed),
     /// The session runs in a process of another build.
     Restart,
 }
@@ -434,7 +434,7 @@ impl App {
         if self.branching.is_some() {
             return;
         }
-        let asked = branching::branch(prompt.before);
+        let asked = branching::branch(prompt.before, None);
         match self.desk.send(Command::Ask(Ask::Branch(asked.clone()))) {
             Ok(()) => {
                 *refused = None;

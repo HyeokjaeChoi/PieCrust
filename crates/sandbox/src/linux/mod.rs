@@ -18,7 +18,7 @@ mod seccomp;
 mod start;
 
 pub use crate::os::user_id;
-pub use git::{HOST_OBJECTS, read_files, read_repository, write_files};
+pub use git::{HOST_OBJECTS, read_files, read_repository, record_repository, write_files};
 pub use inside::inside;
 pub(crate) use inside::{State, state};
 pub use remove::remove;
