@@ -230,10 +230,13 @@ fn serve(proxy: &Proxy, port: u16, pages: Vec<Page>, seen: &Arc<Mutex<Vec<String
             let request = head(&mut lines)?;
             seen.lock().unwrap().push(request.clone());
             let path = request.split(' ').nth(1).unwrap_or_default();
-            if path == "/slow" {
-                let (_never, nothing) = std::sync::mpsc::sync_channel::<()>(0);
-                let _it_is_time = nothing.recv_timeout(Duration::from_secs(12));
-            }
+            let seconds = match path {
+                "/slow" => 12,
+                "/soon" => 2,
+                _ => 0,
+            };
+            let (_never, nothing) = std::sync::mpsc::sync_channel::<()>(0);
+            let _it_is_time = nothing.recv_timeout(Duration::from_secs(seconds));
             let page = pages.iter().find(|(name, _)| *name == path);
             let none = "HTTP/1.1 404 No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
             let answer = page.map_or(none, |(_, answer)| answer);
@@ -745,8 +748,17 @@ async fn cp24_server_that_has_just_begun_is_not_found() {
 /// The first page of a development server can take longer than Chrome may take for an answer.
 #[tokio::test]
 async fn cp24_server_that_is_slow_ends_the_browser() {
-    let pages = [("/", "<a id=a href=/slow>x</a>"), ("/slow", "<p>there")];
+    let goes =
+        "<p>gone</p><script>onload = () => setTimeout(() => { location = '/soon' })</script>";
+    let pages = [
+        ("/", "<a id=a href=/slow>x</a>"),
+        ("/slow", "<p>there"),
+        ("/goes", goes),
+        ("/soon", "<p>there"),
+    ];
     let mut world = World::new("slow", "", &pages).await;
+    let text = world.show("/goes").await;
+    assert!(text.contains("\ntext \"there\"\n"), "{text}");
     let slow = "address: http://localhost:5173/slow\nthe server has not answered yet";
     let text = world.show("/slow").await;
     assert!(text.contains(slow), "{text}");

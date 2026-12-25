@@ -357,6 +357,8 @@ impl Chrome {
         // A page may load for ever and show something all the same.
         if self.wait(until, |tab| tab.loaded).await? {
             self.settle().await?;
+            // By then it may have gone on to another place.
+            self.wait(until, |tab| !tab.asks).await?;
         }
         Ok(())
     }
