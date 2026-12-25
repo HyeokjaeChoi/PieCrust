@@ -79,7 +79,7 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 
 M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`의 시험은 약속대로 전화하는 가짜 서버를 쓴다. `session`의 시험은 진짜 샌드박스에서 Node 서버를 띄우고, 같은 port에 밖의 덫을 놓는다. macOS에서는 Node에 끼운 파일이, Linux와 WSL2에서는 `piecrust-inside`가 전화하므로 두 OS에서 저마다 돈다. 끼운 파일의 나머지 경우는 `packages/pi-extension/test/serve.test.ts`가 본다. 화면의 시험은 경고 없이, 또는 늦게 온 답으로 브라우저가 열리는지 본다(CP-25). 안에서 온 글이 목록을 꾸미지 못하고(CP-10), 내준 서버를 찾아 닫을 수 있다(CP-12).
 
-M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. 켜는 화면과 안의 도구, 진짜 pi로 보는 시험은 다음 PR에 온다.
+M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. `assembly`의 테스트는 진짜 pi와 안의 도구로 검색하고, 안의 코드가 켜려고 하는 여러 모양과 다시 연 세션을 넣고, 가짜 API에 도착한 검색어를 사용자의 목록과 비교한다. TUI의 테스트는 켜는 질문이 다 보일 때만 켜지는지 본다. GUI의 스위치는 아직 없다.
 
 M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`).
 
@@ -2334,6 +2334,18 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_answer_in_another_form_costs_less_than_was_held` | all |
 | CP-30 | `cp30_image_of_a_size_that_nobody_knows_leaves_under_a_limit` | all |
 | CP-27 | `cp27_search_goes_out_with_the_key_of_another_maker` | all |
+| CP-27 | `cp27_code_inside_turns_the_search_on` | macos |
+| CP-27 | `cp27_code_inside_turns_the_search_on` | linux |
+| CP-27 | `cp27_search_is_missing_in_the_list_of_the_user` | macos |
+| CP-27 | `cp27_search_is_missing_in_the_list_of_the_user` | linux |
+| CP-27 | `cp27_next_session_searches_by_itself` | macos |
+| CP-27 | `cp27_next_session_searches_by_itself` | linux |
+| CP-27 | `cp27_switch_names_another_company_than_the_one_that_gets_the_words` | macos |
+| CP-27 | `cp27_switch_names_another_company_than_the_one_that_gets_the_words` | linux |
+| CP-27 | `cp27_state_searches_without_the_user_or_in_the_next_process` | all |
+| CP-27 | `cp27_search_is_on_without_the_users_word_or_all_that_it_means` | all |
+| CP-27 | `cp27_question_about_the_search_stays_when_it_means_nothing` | all |
+| CP-27 | `cp27_headless_run_searches_unasked_or_does_not_say_who_gets_the_words` | all |
 | CP-30 | `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after` | macos |
 | CP-30 | `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after` | linux |
 | CP-30 | `cp30_session_opens_the_maker_that_pi_names` | macos |

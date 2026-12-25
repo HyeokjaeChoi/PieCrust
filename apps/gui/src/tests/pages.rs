@@ -689,7 +689,7 @@ fn cp15_gui_environment_is_not_there_or_out_of_date() {
     let known = fixtures::environment();
     ui.update(found(Ok(Box::new(known.clone()))));
     assert!(ui.shows("밖에서 확인한"));
-    for section in known.sections(None) {
+    for section in known.sections(None, 0) {
         assert!(ui.shows(section.title), "{}", section.title);
         for line in section.lines {
             assert!(ui.shows(&line), "{line}");

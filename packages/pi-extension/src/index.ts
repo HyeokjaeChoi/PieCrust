@@ -7,6 +7,7 @@ import { jobs } from "./features/jobs/index.ts";
 import { mcpTools } from "./features/mcp-tools/index.ts";
 import { plan } from "./features/plan/index.ts";
 import { remember } from "./features/remember/index.ts";
+import { search } from "./features/search/index.ts";
 import { todo } from "./features/todo/index.ts";
 
 /**
@@ -21,6 +22,7 @@ import { todo } from "./features/todo/index.ts";
  */
 export default async function piecrust(pi: ExtensionAPI): Promise<void> {
   hostCommand(pi);
+  search(pi);
   plan(pi);
   todo(pi);
   jobs(pi);

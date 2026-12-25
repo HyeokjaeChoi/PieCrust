@@ -5,6 +5,7 @@
 //! size.
 
 use piecrust_policy::cost::{FAST, all_stand_ins};
+use piecrust_policy::search;
 use serde::{Deserialize, Serialize};
 
 use crate::source::{Source, Sourced};
@@ -268,6 +269,9 @@ pub enum Order {
     },
     /// The session may cost so much, in millionths of a dollar. `None` is no limit.
     Limit(Option<u64>),
+    /// Let the maker with this name search the web for the agent from now on, or nobody. The user
+    /// has confirmed [`search::switch`](crate::search::switch).
+    Search(Option<String>),
 }
 
 /// What the harness tells only when it is asked. The answer is a [`Report`].
@@ -342,6 +346,7 @@ impl Status {
             Order::Fast { model, .. } => FAST.contains(&model.as_str()),
             Order::Fallback { model, .. } => all_stand_ins().contains(model.as_str()),
             Order::Limit(_) => true,
+            Order::Search(by) => by.as_ref().is_none_or(|by| by == search::BY.id),
         }
     }
 

@@ -1,6 +1,8 @@
 use piecrust_core::{Source, Sourced, Text};
 use serde::{Deserialize, Serialize};
 
+use crate::git::age;
+
 /// What the sandbox of the session opens, as the session process enforces it now, and what the
 /// session runs with. No path of PieCrust's own is in it, and nothing about a key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +30,23 @@ pub struct Environment {
     /// Those that these requests let answer when the model that is asked refuses.
     #[serde(default)]
     pub instead: Vec<Text>,
+    /// Every web search that was to leave in this session, the oldest one first. `None` if what an
+    /// earlier process of it wrote down cannot be read: then no other one leaves.
+    pub searches: Option<Vec<WebSearch>>,
+}
+
+/// One web search, as it was written down before it left.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebSearch {
+    /// In seconds since 1970.
+    pub at: u64,
+    /// As they are sent.
+    pub words: Text,
+    /// Whether they have left, `None` if nobody knows.
+    pub left: Option<bool>,
+    /// What the answer says was searched for, where it is something else.
+    pub instead: Vec<Text>,
 }
 
 impl Sourced for Environment {
@@ -45,10 +64,27 @@ pub struct Section {
     pub stays: bool,
 }
 
+impl WebSearch {
+    fn line(&self, now: u64) -> String {
+        // It comes before the words, which are the agent's and may say the same.
+        let left = match self.left {
+            Some(true) => "",
+            Some(false) => "나가지 않음 · ",
+            None => "나갔는지 모름 · ",
+        };
+        let words = format!("{} · {left}{}", age(self.at, now), self.words.as_str());
+        let instead: Vec<&str> = self.instead.iter().map(Text::as_str).collect();
+        match &*instead {
+            [] => words,
+            _ => format!("{words} (검색한 모델이 바꾼 말: {})", instead.join(", ")),
+        }
+    }
+}
+
 impl Environment {
     /// `chosen` is the model that the UI shows as the one in use. pi says which that is, and code
-    /// inside can ask another one all the same.
-    pub fn sections(&self, chosen: Option<&Text>) -> Vec<Section> {
+    /// inside can ask another one all the same. `now` is in seconds since 1970.
+    pub fn sections(&self, chosen: Option<&Text>, now: u64) -> Vec<Section> {
         let shown = |texts: &[Text]| texts.iter().map(|text| text.as_str().to_owned()).collect();
         let write = [std::slice::from_ref(&self.workspace), &self.write].concat();
         let ports = self.ports.iter().map(|port| format!("localhost:{port}"));
@@ -94,6 +130,22 @@ impl Environment {
                 "이 세션에서 승인한 도메인",
                 shown(&self.approved),
                 "세션이 끝나면 다시 묻습니다.",
+            ),
+            section(
+                "웹 검색",
+                match &self.searches {
+                    Some(searches) => {
+                        let newest_first = searches.iter().rev();
+                        newest_first.map(|search| search.line(now)).collect()
+                    }
+                    None => vec!["이 세션에서 검색한 목록을 읽지 못했습니다".to_owned()],
+                },
+                match &self.searches {
+                    Some(_) => {
+                        "이 세션에서 나간 검색어는 모두 여기 있습니다. 나가기 전에 적습니다."
+                    }
+                    None => "그래서 더는 검색하지 않습니다. 새 세션에서는 할 수 있습니다.",
+                },
             ),
             section(
                 "GitHub 저장소",

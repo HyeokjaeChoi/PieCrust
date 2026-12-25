@@ -82,7 +82,7 @@ use piecrust_boundary::{
     Surroundings, UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::status::{Compacted, Order, Question, Report};
-use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, step};
+use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, search, step};
 use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
@@ -367,11 +367,11 @@ enum Next {
     Costs(CostNews),
     News(Option<Vec<String>>),
     Records(Option<Records>),
-    /// Why the user cannot have the model that they chose.
-    NotOpened(Refusal),
+    /// Why the user cannot have what they ordered.
+    NotOpened(String),
 }
 
-/// Reads the key of a maker for a model that the user has chosen, and then chooses that.
+/// Reads the key that an order of the user needs, and then gives the order again.
 type Opening = Pin<Box<dyn Future<Output = Next> + Send>>;
 
 struct Loop {
@@ -384,6 +384,8 @@ struct Loop {
     model: Option<String>,
     /// The choice that waits for its key. The next choice takes its place.
     opening: Option<Opening>,
+    /// The same for the switch of the web search.
+    opening_search: Option<Opening>,
     /// Who waits until that is decided.
     undecided: Vec<oneshot::Sender<()>>,
     /// The UIs in other processes. `None` for a session that only its [`Handle`]s use.
@@ -511,6 +513,7 @@ fn begin(
         chosen: started.model.clone().into_iter().collect(),
         model: started.model.clone().ok(),
         opening: None,
+        opening_search: None,
         undecided: Vec::new(),
         // The other one is closed.
         before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
@@ -718,6 +721,7 @@ impl Loop {
                 unasked,
                 costs,
                 opening,
+                opening_search,
                 ..
             } = self;
             let came_or_left = async {
@@ -752,6 +756,7 @@ impl Loop {
                             lines = news.next() => Next::News(lines),
                             Some(lines) = point_news.recv() => Next::News(Some(lines)),
                             chosen = opened(opening) => chosen,
+                            switched = opened(opening_search) => switched,
                         }
                     } => Some(next),
                 }
@@ -793,9 +798,9 @@ impl Loop {
                     self.explain_all(lines.unwrap_or_else(|| vec![OVER.to_owned()]));
                     continue;
                 }
-                // The conversation stays with the model that it had.
-                Next::NotOpened(refusal) => {
-                    self.explain(refusal.to_string());
+                // The model stays, and the search off.
+                Next::NotOpened(why) => {
+                    self.explain(why);
                     continue;
                 }
                 Next::Command(Some(Command::Abort(run))) => {
@@ -895,18 +900,11 @@ impl Loop {
                         self.explain(NO_ROOM.to_owned());
                         continue;
                     }
-                    // Only here is a maker opened: a choice of the user's comes this way, and
-                    // nothing that pi says does.
+                    // Only here is a maker opened and the search turned on: a choice of the
+                    // user's comes this way, and nothing that pi says does.
                     if let Order::Model(model) = &order {
-                        let order = order.clone();
-                        self.opening = started.opening(model).map(|opens| -> Opening {
-                            Box::pin(async {
-                                let opened = opens.await;
-                                opened.map_or_else(Next::NotOpened, |()| {
-                                    Next::Command(Some(Command::Order(order)))
-                                })
-                            })
-                        });
+                        let opens = started.opening(model);
+                        self.opening = opens.map(|opens| then(opens, &order, ""));
                         if self.opening.is_some() {
                             continue;
                         }
@@ -925,6 +923,15 @@ impl Loop {
                         self.chosen.insert(model.clone());
                         self.model = Some(model.clone());
                         self.decide(started);
+                    }
+                    if let Order::Search(by) = &order {
+                        let opens = by.as_ref().and_then(|_| started.opening_search());
+                        let failed = "웹 검색을 켜지 못했습니다. ";
+                        self.opening_search = opens.map(|opens| then(opens, &order, failed));
+                        if self.opening_search.is_none() {
+                            self.search(started, by.is_some());
+                        }
+                        continue;
                     }
                     // Before any screen says that it plans, and after all say that it does not.
                     if let Order::Plan(true) = order {
@@ -1004,6 +1011,17 @@ impl Loop {
                 "에이전트에게 계획 모드를 알리지 못했습니다: {error}. push, 새 호스트, 호스트 명령에는 \
                  그대로 적용됩니다."
             ));
+        }
+    }
+
+    /// The screen says that it searches for as long as a search can leave.
+    fn search(&mut self, started: &Started, on: bool) {
+        if !on {
+            started.search(false);
+        }
+        drop(self.step(Event::Searches(on.then(|| search::BY.name.to_owned()))));
+        if on {
+            started.search(true);
         }
     }
 
@@ -1118,6 +1136,21 @@ async fn finished(bringing: &mut Option<JoinHandle<Commits>>) -> Commits {
     let commits = task.await;
     *bringing = None;
     commits.unwrap_or_else(|error| Err(NotBrought::Failed(error.to_string())))
+}
+
+/// Does what an order of the user needs, and gives the order again if that went well.
+fn then(
+    needs: impl Future<Output = Result<(), Refusal>> + Send + 'static,
+    order: &Order,
+    failed: &'static str,
+) -> Opening {
+    let order = order.clone();
+    Box::pin(async move {
+        match needs.await {
+            Ok(()) => Next::Command(Some(Command::Order(order))),
+            Err(refusal) => Next::NotOpened(format!("{failed}{refusal}")),
+        }
+    })
 }
 
 /// Waits until the key of a maker is read, and for ever if none is asked for.

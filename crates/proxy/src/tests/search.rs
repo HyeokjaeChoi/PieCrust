@@ -16,8 +16,8 @@ use tokio_rustls::server::TlsStream;
 
 use super::spending::DOLLAR;
 use super::{
-    Authority, KEY, Limits, OK, Reply, Seen, World, llm, outside, read_request, render, tls_server,
-    with, world_with_llm,
+    Authority, KEY, Limits, OK, Reply, Seen, TARGET, World, llm, outside, read_request, render,
+    tls_server, with, world_with_llm,
 };
 use crate::News;
 
@@ -397,17 +397,28 @@ async fn cp27_unreachable_api_leaves_a_search_in_the_list() {
     assert_eq!(world.settled().await.spent, 0);
 }
 
-/// A session with a model of another maker. Its key is not for this.
+/// A session with a model of another maker. Its key is not for this, and the key of the searches is
+/// for nothing else.
 #[tokio::test]
 async fn cp27_search_goes_out_with_the_key_of_another_maker() {
+    let found: &'static str = answer("tokio 2.0");
     let authority = Authority::new();
-    let (llm, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    let (llm, mut requests) = llm(authority.server("api.anthropic.com"), found).await;
     let world = World::new("", outside(&authority, llm)).await;
     world.makers.now().keys.clear();
     world.makers.open(&MINIMAX, "sk-other".into()).unwrap();
     world.search.switch(true);
+    assert_eq!(world.search(BODY).await.body, FOUND);
+    let head = requests.try_recv().unwrap().head;
+    assert!(head.contains(&format!("x-api-key: {KEY}\r\n")), "{head}");
+    // The conversation is still closed to the company that searches.
+    let request = render(TARGET, &world.pi(super::BODY.len()), super::BODY);
+    assert_eq!(world.exchange(&request).await.status, 403);
+
+    // The user has none for it.
+    world.search.keys().now().keys.clear();
     let reply = world.search(BODY).await;
     assert!(refused(&reply).contains("could not reach"), "{reply:?}");
-    assert!(world.asked().is_empty() && requests.try_recv().is_err());
-    assert!(world.words().is_empty());
+    assert!(requests.try_recv().is_err());
+    assert_eq!(world.words().len(), 1);
 }
