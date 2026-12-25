@@ -358,7 +358,7 @@ impl Chrome {
         if self.wait(until, |tab| tab.loaded).await? {
             self.settle().await?;
             // By then it may have gone on to another place.
-            self.wait(until, |tab| !tab.asks).await?;
+            self.wait(until, |tab| tab.loaded).await?;
         }
         Ok(())
     }
@@ -576,7 +576,9 @@ impl Chrome {
             .then(|| self.refuses(&to))
             .flatten();
         let Some(why) = refused else {
-            self.tab.asks |= whole_tab;
+            if whole_tab {
+                (self.tab.asks, self.tab.loaded) = (true, false);
+            }
             let go_on = json!({ "requestId": request });
             return self
                 .pipe
