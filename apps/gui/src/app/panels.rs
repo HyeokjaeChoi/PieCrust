@@ -253,7 +253,12 @@ impl Layout {
 
     /// A page lies where the conversation would be drawn.
     pub(super) fn hides_conversation(&self) -> bool {
-        self.narrow() && self.left().is_some() || self.covers()
+        self.hides_right() || self.covers()
+    }
+
+    /// The panel on the left is a page over everything, also over the panel on the right.
+    pub(super) fn hides_right(&self) -> bool {
+        self.narrow() && self.left().is_some()
     }
 
     /// The panel on the left, if it is open in a window like this one.

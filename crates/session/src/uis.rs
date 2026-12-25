@@ -5,7 +5,7 @@
 //! bounded queue of its own. When the queue is full the UI is cut, and may attach again. So is one
 //! that does not answer a ping: it is stopped or hangs, and nobody watches the session with it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::pending;
 use std::io;
 use std::pin::pin;
@@ -242,14 +242,16 @@ impl Served {
     }
 
     /// Keeps the view whenever the session comes to rest, so that a killed process loses only
-    /// what the last run showed.
-    pub(crate) fn keep(&mut self, session: &Session) {
+    /// what the last run showed. The next process begins with the model of this one, unless only
+    /// pi says that it is that.
+    pub(crate) fn keep(&mut self, session: &Session, chosen: &BTreeSet<String>) {
         let status = session.status();
+        let model = status.model.as_ref().map(|model| model.id.as_str());
+        let model = model.filter(|model| chosen.contains(*model));
         let choice = Choice {
-            model: status
-                .model
-                .as_ref()
-                .map(|model| model.id.as_str().to_owned()),
+            model: model
+                .map(str::to_owned)
+                .or_else(|| self.about.choice.model.clone()),
             effort: status.effort,
         };
         // pi says one after the other.

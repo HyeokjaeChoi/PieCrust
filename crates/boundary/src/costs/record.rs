@@ -4,13 +4,14 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use piecrust_policy::cost::{Choices, Kept, Ledger};
 use piecrust_proxy::Spending;
 use serde::{Deserialize, Serialize};
 
 use super::Costs;
-use crate::start::{replace, small_text};
+use crate::start::{replace, replace_on_disk, small_text};
 
 /// It is some hundred bytes long.
 const MAX_RECORD: u64 = 16 << 10;
@@ -27,6 +28,9 @@ struct Record {
     guessed: u64,
     fast: Vec<String>,
     fallbacks: Vec<String>,
+    /// In seconds since 1970. A record from before this was kept has none.
+    #[serde(default)]
+    cuts: Vec<u64>,
 }
 
 impl Record {
@@ -39,6 +43,7 @@ impl Record {
             guessed: kept.guessed,
             fast: names(&kept.choices.fast),
             fallbacks: names(&kept.choices.fallbacks),
+            cuts: kept.cuts.iter().map(Duration::as_secs).collect(),
         }
     }
 
@@ -53,6 +58,7 @@ impl Record {
                 self.fast.iter().map(String::as_str),
                 self.fallbacks.iter().map(String::as_str),
             ),
+            cuts: self.cuts.iter().copied().map(Duration::from_secs).collect(),
         }
     }
 }
@@ -78,7 +84,13 @@ pub(crate) fn costs(file: Option<PathBuf>) -> (Spending, Costs) {
         let Some(file) = &file else {
             return Ok(());
         };
-        replace(file, &mut &*serde_json::to_vec(&Record::of(kept))?)
+        let record = serde_json::to_vec(&Record::of(kept))?;
+        // No request leaves before this is done, so under a limit nothing that was sent is forgotten
+        // when the power fails. On a Mac it takes 6 ms, and 16 at the 99th percentile.
+        match kept.limit {
+            Some(_) => replace_on_disk(file, &mut &*record),
+            None => replace(file, &mut &*record),
+        }
     });
     let (spending, news) = Spending::new(ledger, keep);
     let costs = Costs {
@@ -140,6 +152,21 @@ mod tests {
         assert_eq!(opened(&file).limit, None);
     }
 
+    #[test]
+    fn cp26_answers_that_were_cut_off_are_forgotten_when_the_session_is_opened_again() {
+        let kept = Kept {
+            limit: Some(1),
+            cuts: vec![Duration::from_secs(1_798_000_000)],
+            ..Kept::default()
+        };
+        let text = serde_json::to_string(&Record::of(&kept)).unwrap();
+        let read: Record = serde_json::from_str(&text).unwrap();
+        assert_eq!(read.kept(), kept);
+        // One that was written before this was kept.
+        let read: Record = serde_json::from_str(WHOLE).unwrap();
+        assert!(read.kept().cuts.is_empty());
+    }
+
     /// Prices and models of another version of PieCrust are not those of this one.
     #[test]
     fn cp26_new_version_changes_what_was_spent() {
@@ -199,6 +226,25 @@ mod tests {
         costs.order(&Order::Limit(Some(1)));
         assert_eq!(fs::read_to_string(&target).unwrap(), WHOLE);
         assert_eq!(opened(&file).limit, Some(1));
+    }
+
+    /// No test cuts the power. A folder that may not be read can be written to, but not synced.
+    #[test]
+    fn cp26_power_failure_takes_back_what_was_sent_under_a_limit() {
+        let file = record("power", None);
+        let folder = file.parent().unwrap();
+        let mode = |mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+        let (_, mut costs) = costs(Some(file.clone()));
+        mode(0o300);
+        // Whoever has set no limit does not wait for the disk.
+        costs.order(&Order::Limit(None));
+        assert!(!costs.now().unkept);
+        costs.order(&Order::Limit(Some(1)));
+        assert!(costs.now().unkept);
+        mode(0o700);
+        costs.order(&Order::Limit(Some(2)));
+        assert!(!costs.now().unkept);
+        assert_eq!(opened(&file).limit, Some(2));
     }
 
     #[test]

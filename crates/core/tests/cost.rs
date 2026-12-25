@@ -86,10 +86,11 @@ fn cp26_estimate_looks_like_a_bill_or_leaves_something_out() {
 /// Each says what to do, and the worst one comes first.
 #[test]
 fn cp26_trouble_with_the_costs_is_not_told() {
-    let mut cost = Cost {
-        over: true,
-        ..cost()
-    };
+    let mut cost = cost();
+    assert_eq!(cost.problem(), None);
+    cost.busy = true;
+    assert!(cost.problem().unwrap().contains("지금 도는 요청"));
+    cost.over = true;
     assert!(cost.problem().unwrap().contains("한도를 올리거나"));
     cost.unkept = true;
     assert!(cost.problem().unwrap().contains("디스크"));

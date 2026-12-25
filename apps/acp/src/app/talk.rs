@@ -412,16 +412,19 @@ impl Talk {
         if self.session.turn() == Turn::Ended {
             return Err(Fault::failed("세션이 끝났습니다. 다시 열면 이어집니다"));
         }
-        if self.session.cost().over {
-            let why = "비용 한도에 닿아 멈췄습니다. 한도는 PieCrust의 화면에서 바꿉니다";
-            return Err(Fault::failed(why));
-        }
         match &running.end {
             End::Whole => stopped("end_turn"),
             End::Cut => stopped("max_tokens"),
             End::Failed(why) => {
-                let why = quoted(Text::new(why).as_str());
-                Err(Fault::failed(format!("끝까지 하지 못했습니다: {why}")))
+                let mut why = format!(
+                    "끝까지 하지 못했습니다: {}",
+                    quoted(Text::new(why).as_str())
+                );
+                // It may be why.
+                if let Some(problem) = self.session.cost().problem() {
+                    why += &format!(". {problem} 한도는 PieCrust의 화면에서 바꿉니다");
+                }
+                Err(Fault::failed(why))
             }
             End::Lost => {
                 let why = "세션이 이 프롬프트를 받지 않았거나, 받았는지 알 수 없습니다";
@@ -466,6 +469,7 @@ fn unknown(value: &str) -> Fault {
 mod tests {
     use piecrust_client::approval::{self, Ending, Question, What};
     use piecrust_client::{Config, SessionId, connect};
+    use piecrust_core::cost::Cost;
     use piecrust_core::status::{Model, Report};
 
     use super::*;
@@ -632,6 +636,28 @@ mod tests {
             assert_eq!(end["result"]["stopReason"].as_str(), reason, "{end}");
             assert_eq!(end["error"].is_null(), reason.is_some());
             assert!(talk.running.is_none());
+        }
+        // The limit is named where it may be why, and only there.
+        for (end, named) in [(failed("429"), true), (MessageEnd::Complete, false)] {
+            let mut talk = talk();
+            told(&mut talk);
+            runs(&mut talk, "x");
+            let cost = Cost {
+                over: true,
+                ..Cost::default()
+            };
+            let answered = Event::PromptAnswered(PromptAnswer::Started);
+            for event in [
+                answered,
+                message(end),
+                Event::Costs(cost),
+                Event::RunSettled,
+            ] {
+                talk.take(Update::Event(event)).unwrap();
+            }
+            let end = told(&mut talk).pop().unwrap().to_string();
+            assert_eq!(end.contains("한도를 올리거나"), named, "{end}");
+            assert_eq!(end.contains("end_turn"), !named, "{end}");
         }
         // One that the session has not taken.
         let mut talk = talk();
