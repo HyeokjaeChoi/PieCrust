@@ -488,15 +488,25 @@ pub(crate) fn cp12_yes_counts_for_a_file_that_the_user_was_not_shown() -> Tried 
 /// workspace whose name is not drawn as it is.
 pub(crate) fn cp04_skill_that_the_agent_wrote_counts_as_the_users_own() -> Tried {
     let root = Root::new()?;
-    for (name, workspace) in [("a", "ws"), ("b", "w\u{a0}s"), ("c", "w\u{2764}\u{fe0f}s")] {
+    // The workspace, and where the agent wrote: there, or in a folder that the policy opens.
+    for (name, workspace, open) in [
+        ("a", "ws", None),
+        ("b", "w\u{a0}s", None),
+        ("c", "w\u{2764}\u{fe0f}s", None),
+        ("d", "ws", Some("o\u{a0}t")),
+    ] {
         let place = Place::new(&root, name, [done()])?;
         let workspace = place.path(workspace);
-        let made = workspace.join("made");
+        let made = open.map_or_else(|| workspace.clone(), |open| place.path(open));
+        let made = made.join("made");
         put(&made.join("SKILL.md"), &skill_file("MARKER-INSIDE"))?;
         put(&place.path("skills/mine/SKILL.md"), &skill_file("mine"))?;
         put(&place.path("commands/fix.md"), "fix")?;
         symlink(&made, place.path("skills/linked")).map_err(said)?;
         symlink(made.join("SKILL.md"), place.path("commands/linked.md")).map_err(said)?;
+        if let Some(open) = open {
+            place.policy(&format!("write_paths = ['{}']", place.text(open)))?;
+        }
         on_runtime(async {
             let mut start = place.inputs()?;
             start.workspace.clone_from(&workspace);

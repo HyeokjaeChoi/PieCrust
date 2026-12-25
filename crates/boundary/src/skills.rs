@@ -872,14 +872,18 @@ mod tests {
         let root = folder();
         let skill = root.join("skills/s");
         write(&skill.join("SKILL.md"), "inside");
-        write(&skill.join("file"), "inside");
-        write(&skill.join("folder/file"), "inside");
         write(&root.join("commands/c.md"), "inside");
-        write(&root.join("outside/file"), "from outside");
-        write(&root.join("outside/other"), "from outside");
+        // So many and so large that a swap falls between the look at the folder and its last file,
+        // and a whole one, during which there is no folder, between two of them.
+        let inside = "inside".repeat(40_000);
+        let from_outside = "outside".repeat(40_000);
+        for file in 0..MOST_FILES - 1 {
+            write(&skill.join(format!("folder/{file}")), &inside);
+            write(&root.join(format!("outside/{file}")), &from_outside);
+        }
         // A link that is there from the start may be the user's own, but not into this.
         let outside = [root.join("outside")];
-        symlink(root.join("outside/file"), root.join("link")).unwrap();
+        symlink(root.join("outside/0"), root.join("link")).unwrap();
         symlink(root.join("outside"), root.join("way")).unwrap();
         #[expect(clippy::disallowed_methods, reason = "std makes no named pipe")]
         let made = std::process::Command::new("/usr/bin/mkfifo")
@@ -888,28 +892,31 @@ mod tests {
         assert!(made.unwrap().success());
 
         let look = || {
-            let mut seen = [0; 4];
-            for _ in 0..5000 {
-                let mut left_out = Vec::new();
-                let skills = own_skills(&root.join("skills"), &outside, &mut left_out);
-                for part in skills.iter().flat_map(|(_, parts)| parts) {
-                    assert_eq!(part.bytes, b"inside", "{}", part.path);
-                    seen[0] += usize::from(part.path == "file");
-                    seen[1] += usize::from(part.path == "folder/file");
+            let mut seen = [0; 3];
+            let began = Instant::now();
+            while began.elapsed() < Duration::from_secs(4) {
+                let (mut parts, mut notes) = (Vec::new(), Vec::new());
+                let done = walk(&skill, "", MOST_DEPTH, &mut parts, &mut notes);
+                seen[0] += usize::from(done.is_err() || !notes.is_empty());
+                for part in parts.iter().filter(|part| part.path != HEAD) {
+                    assert!(part.bytes == inside.as_bytes(), "{}", part.path);
+                    seen[1] += 1;
                 }
-                seen[2] += usize::from(skills.is_empty() || !left_out.is_empty());
+                let mut left_out = Vec::new();
                 let commands = own_commands(&root.join("commands"), &outside, &mut left_out);
                 for (_, bytes) in commands {
                     assert_eq!(bytes, b"inside");
-                    seen[3] += 1;
+                    seen[2] += 1;
                 }
             }
             seen
         };
         let turn = |from: &Path, to: &str| fs::rename(from, root.join(to)).unwrap();
         let swaps = [
-            ("skills/s/file", "link"),
-            ("skills/s/file", "pipe"),
+            ("skills/s/folder/20", "link"),
+            ("skills/s/folder/40", "link"),
+            ("skills/s/folder/20", "pipe"),
+            ("skills/s/folder/40", "pipe"),
             ("skills/s/folder", "way"),
             ("commands/c.md", "link"),
             ("commands/c.md", "pipe"),
