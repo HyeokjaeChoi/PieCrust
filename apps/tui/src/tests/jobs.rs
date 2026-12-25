@@ -225,7 +225,7 @@ fn cp12_stop_of_a_job_is_told_as_a_finished_run() {
     ui.write("x");
     ui.events([
         Event::Submit(jobs::stop(1)),
-        Event::PromptAnswered(PromptAnswer::Handled),
+        Event::PromptAnswered(0, PromptAnswer::Handled),
     ]);
     // No bell and no title, and nothing is read as after a run.
     assert_eq!(ui.app.take_news(), None);

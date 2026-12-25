@@ -52,6 +52,9 @@ export default function (pi) {
     });
     pi.setActiveTools(["read", "bash", "late"]);
   } });
+  pi.on("before_agent_start", async ({ prompt }) => {
+    if (prompt === "slow") await new Promise((done) => setTimeout(done, 500));
+  });
 }
 "#;
 
@@ -309,6 +312,23 @@ fn cp09_real_pi_works_on_after_an_abort() {
     assert_eq!(pi.lines()[2..], ["> go on", "Complete: next"]);
     assert_eq!(pi.rejected, [""; 0]);
     assert_eq!(model.requests().len(), 2);
+}
+
+#[test]
+fn issue_127_waiting_words_are_lost_when_pi_answers_a_later_prompt_first() {
+    let model = FakeAnthropic::start([Reply::Hang(vec![Block::Text("half an ")])]).unwrap();
+    let mut pi = Pi::start("order", &model);
+    pi.submit("slow");
+    pi.submit("second");
+    pi.until("the first words", |session| {
+        let last = session.transcript().iter().last();
+        matches!(last, Some((_, Item::Answer(text, _))) if text.as_str() == "half an ")
+    });
+    let back = pi.session.queue().returned_by(&Event::Abort);
+    assert_eq!(back, ["second"]);
+    pi.apply(Event::Abort);
+    pi.until_idle();
+    assert_eq!(pi.rejected, [""; 0]);
 }
 
 #[test]

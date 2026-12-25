@@ -6,7 +6,7 @@
 //! use piecrust_pi::{Decoder, encode};
 //!
 //! // To pi's stdin.
-//! let line = encode(&Effect::SendPrompt("hi".into()));
+//! let line = encode(&Effect::SendPrompt(0, "hi".into()));
 //! assert!(line.ends_with(b"\n"));
 //!
 //! // From pi's stdout, in whatever pieces it arrives.

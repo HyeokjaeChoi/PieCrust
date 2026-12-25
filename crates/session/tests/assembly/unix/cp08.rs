@@ -404,7 +404,7 @@ const LEFT: &str = r#"left() {
         perl -MPOSIX -e 'POSIX::setsid(); open(my $held, "+<", shift) or die; exit if fork; sleep 1000' "$1"
     }
     begin() {
-        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        started
         echo '{"type":"agent_start"}'
     }
     stopped() {
@@ -597,6 +597,11 @@ const READ: &str = r#"read() {
         case $line in *'"type":"get_'*) ;; *) for name; do :; done; eval "$name=\$line"; return ;; esac
     done
     return 1
+}
+# The answer to the prompt that was read last into `prompt`, with its number.
+started() {
+    id=${prompt#*'"id":"'}
+    echo '{"id":"'"${id%%'"'*}"'","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
 }"#;
 
 /// A harness of the test's own in place of node, as hostile as the test needs.
@@ -623,7 +628,7 @@ pub(crate) fn cp08_flood_from_the_harness_holds_off_the_deadline() -> Tried {
         &root,
         r#"exec 9<> alive
         read -r prompt
-        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        started
         exec yes '{"type":"extension_ui_request","id":"1","method":"notify","message":"\u001b\u001b\u001b\u001b"}'"#,
     )?;
     let place = Place::new(&root, "a", [])?;

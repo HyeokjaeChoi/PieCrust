@@ -367,7 +367,7 @@ fn cp12_waiting_message_is_lost_or_steering_is_not_told_apart() {
     ui.write("파서부터");
     ui.key(KeyCode::Tab, NONE);
     assert_eq!(ui.sent(), [Command::Steer("파서부터".into())]);
-    let queued = Event::PromptAnswered(PromptAnswer::Queued);
+    let queued = Event::PromptAnswered(0, PromptAnswer::Queued);
     ui.events([
         Event::Submit("테스트도 고쳐 줘".into()),
         queued.clone(),
