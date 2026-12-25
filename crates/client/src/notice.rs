@@ -49,7 +49,7 @@ impl Watch {
             Event::MessageFinished { end, .. } => {
                 self.failed = matches!(end, MessageEnd::Failed(_));
             }
-            Event::PromptAnswered(PromptAnswer::Refused(_)) => self.failed = true,
+            Event::PromptAnswered(_, PromptAnswer::Refused(_)) => self.failed = true,
             _ => {}
         }
         Before {
@@ -96,7 +96,7 @@ mod tests {
             told
         };
         let asked = || Event::Submit("secret words".into());
-        let started = || Event::PromptAnswered(PromptAnswer::Started);
+        let started = || Event::PromptAnswered(0, PromptAnswer::Started);
         let failed = Event::MessageFinished {
             blocks: Vec::new(),
             end: MessageEnd::Failed("529".into()),

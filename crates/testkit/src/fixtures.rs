@@ -364,6 +364,7 @@ pub fn instructions() -> Instructions {
 /// `turns` rounds of a prompt, a tool call and an answer. Every line is numbered, so that a test
 /// sees when one is missing.
 pub fn long_session(turns: usize) -> Vec<Event> {
+    let mut answers = 0;
     (0..turns)
         .flat_map(|turn| {
             let mut events = prompt(&format!("질문 {turn}"));
@@ -378,6 +379,7 @@ pub fn long_session(turns: usize) -> Vec<Event> {
             events.push(Event::RunSettled);
             events
         })
+        .map(|event| numbered(&mut answers, event))
         .collect()
 }
 
@@ -1009,11 +1011,21 @@ pub fn expression(lexer: &mut Lexer<'_>, least: u8) -> Result<Expression, ParseE
 }
 "#;
 
+/// Gives each answer to a prompt the next number, as if they came in the order of the prompts. A
+/// fixture does not know how many came before it.
+pub fn numbered(answers: &mut u64, mut event: Event) -> Event {
+    if let Event::PromptAnswered(number, _) = &mut event {
+        *number = *answers;
+        *answers += 1;
+    }
+    event
+}
+
 /// A run that has begun with this prompt.
 pub fn prompt(text: &str) -> Vec<Event> {
     vec![
         Event::Submit(text.into()),
-        Event::PromptAnswered(PromptAnswer::Started),
+        Event::PromptAnswered(0, PromptAnswer::Started),
         Event::RunStarted,
         Event::UserMessage(text.into()),
     ]

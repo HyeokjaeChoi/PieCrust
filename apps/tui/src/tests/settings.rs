@@ -62,7 +62,7 @@ impl Ui {
     fn run_one(&mut self) {
         self.events([
             Event::Submit("secret words".into()),
-            Event::PromptAnswered(PromptAnswer::Started),
+            Event::PromptAnswered(0, PromptAnswer::Started),
             Event::RunSettled,
         ]);
     }
