@@ -149,17 +149,20 @@ impl Query {
         // What is counted, listed and sent is the same text: some characters are more than one in
         // this form, and many that look like one are more in another.
         let words: String = words.nfc().collect();
-        let words = words.trim();
+        // A screen may draw several spaces as one, and then nobody sees what their number says. No
+        // other space is let through below.
+        let words = words.trim().split(' ').filter(|word| !word.is_empty());
+        let words = words.collect::<Vec<_>>().join(" ");
         if words.is_empty() {
             return Err(Refusal::Empty);
         }
         if words.chars().count() > MAX_QUERY {
             return Err(Refusal::TooLong);
         }
-        if !is_line(words) {
+        if !is_line(&words) {
             return Err(Refusal::Unshowable);
         }
-        Ok(Self(words.to_owned()))
+        Ok(Self(words))
     }
 
     pub fn words(&self) -> &str {
@@ -182,13 +185,16 @@ pub fn hold(ledger: &mut Ledger) -> Result<Hold, NotSent> {
     ledger.admit_search(MODEL, INPUT, OUTPUT)
 }
 
-/// A search that has left, for the user.
+/// A search for the user to see. It is written down before it leaves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Searched {
     /// Since 1970.
     pub at: Duration,
-    /// As they were sent.
+    /// As they are sent.
     pub words: String,
+    /// Whether they have left, `None` if nobody knows: no answer has come, or this process ended
+    /// before it could write down what became of it.
+    pub left: Option<bool>,
     /// What the answer says was searched for, where it is something else.
     pub instead: Vec<String>,
 }
@@ -199,6 +205,8 @@ pub struct Searches {
     on: bool,
     runs: bool,
     lost: bool,
+    /// The one that was listed last has not begun to leave.
+    waits: bool,
     listed: Vec<Searched>,
 }
 
@@ -250,27 +258,43 @@ impl Searches {
 
     /// Before the request leaves. Only what is listed is counted.
     pub fn list(&mut self, query: &Query, now: Duration) {
+        self.waits = true;
         self.listed.push(Searched {
             at: now,
             words: query.0.clone(),
+            left: None,
             instead: Vec::new(),
         });
     }
 
-    /// The one that was listed last did not leave after all.
+    /// PieCrust does not send the one that was listed last after all.
     pub fn withdraw(&mut self) {
+        self.waits = false;
         self.listed.pop();
     }
 
-    /// What the answer to the one that was listed last says of it.
-    pub fn searched_instead(&mut self, instead: Vec<String>) {
+    /// The one that was listed last begins to leave.
+    pub fn send(&mut self) {
+        self.waits = false;
+    }
+
+    /// It has left: there is an answer to it. `instead` is what that says was searched for.
+    pub fn answered(&mut self, instead: Vec<String>) {
         if let Some(last) = self.listed.last_mut() {
+            last.left = Some(true);
             last.instead = instead;
         }
     }
 
+    /// The one that began is over, wherever it was. One that the agent gave up before it left stays
+    /// in the list and is counted.
     pub fn end(&mut self) {
         self.runs = false;
+        if std::mem::take(&mut self.waits)
+            && let Some(last) = self.listed.last_mut()
+        {
+            last.left = Some(false);
+        }
     }
 }
 
@@ -326,14 +350,14 @@ pub fn read(query: &Query, answer: &[u8]) -> Found {
             _ => {}
         }
     }
+    let refuses = text(answer.member("stop_reason")) == Some("refusal");
     let instead = instead.into_iter().take(MAX_INSTEAD);
     Found {
         text: match (found, error) {
             (true, _) => Ok(told(&words, &sources)),
             (false, Some(code)) => Err(format!("the search failed with `{}`", shown(code))),
-            (false, None) => {
-                Err("the model that searches has not done it. Other words may help".to_owned())
-            }
+            (false, None) if refuses => Err("the model that searches refuses to do it".to_owned()),
+            (false, None) => Err("the model that searches has not done it".to_owned()),
         },
         instead: instead.map(|asked| line(asked, MAX_QUERY)).collect(),
         end: cost(&answer, found),

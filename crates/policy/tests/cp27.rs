@@ -100,6 +100,8 @@ fn cp27_words_that_do_not_show_leave() {
     ] {
         assert_eq!(parse(words), Err(Refusal::Unshowable), "{words:?}");
     }
+    // Their number would say something that a screen may leave out.
+    assert_eq!(query("  a b  c     d ").words(), "a b c d");
     for words in ["", " ", "\n\t ", "\u{3000}"] {
         assert_eq!(parse(words), Err(Refusal::Empty), "{words:?}");
     }
@@ -123,6 +125,8 @@ fn cp27_longer_text_leaves_in_another_form() {
     assert_eq!(read.words(), "한".repeat(300));
     assert_eq!(sent(&read), expected(&"한".repeat(300)));
     assert_eq!(parse(&shrinks.repeat(301)), Err(Refusal::TooLong));
+    let spaced = format!("a{}b", " ".repeat(300));
+    assert_eq!(query(&spaced).words(), "a b");
     // What is around the words does not leave.
     let around = format!(" \n{most}\t ");
     assert_eq!(query(&around).words(), most);
@@ -144,7 +148,7 @@ proptest! {
             let words = query.words();
             prop_assert_eq!(sent(&query), expected(words));
             prop_assert!((1..=300).contains(&words.chars().count()));
-            prop_assert!(!words.chars().any(|c| c.is_control()));
+            prop_assert!(!words.chars().any(|c| c.is_control()) && !words.contains("  "));
             // Reading it again changes nothing.
             prop_assert_eq!(parse(words), Ok(query.clone()));
             let mut searches = Searches::new(Some(Vec::new()));
@@ -227,6 +231,50 @@ fn cp27_search_that_did_not_leave_is_listed_or_counted() {
         searches.end();
     }
     assert_eq!(searches.listed(), []);
+}
+
+/// The user reads this of each search, so it may say no more than what is known.
+#[test]
+fn cp27_list_says_of_a_search_that_it_left_or_not_without_knowing() {
+    let mut searches = on(Vec::new());
+    let left = |searches: &Searches| -> Vec<Option<bool>> {
+        searches.listed().iter().map(|one| one.left).collect()
+    };
+    // The agent gives up while it is written down. That is no way to more of them.
+    assert_eq!(searches.begin(NOW), Ok(()));
+    searches.list(&query("a"), NOW);
+    assert_eq!(left(&searches), [None]);
+    searches.end();
+    assert_eq!(left(&searches), [Some(false)]);
+
+    // An answer comes to the next one and none to the last one.
+    for answer in [true, false] {
+        assert_eq!(searches.begin(NOW), Ok(()));
+        searches.list(&query("a"), NOW);
+        searches.send();
+        if answer {
+            searches.answered(Vec::new());
+        }
+        searches.end();
+    }
+    assert_eq!(left(&searches), [Some(false), Some(true), None]);
+
+    // One that ends before it is listed, or is taken out again, says nothing of the one before it.
+    for listed in [false, true] {
+        assert_eq!(searches.begin(NOW), Ok(()));
+        if listed {
+            searches.list(&query("a"), NOW);
+            searches.withdraw();
+        }
+        searches.end();
+    }
+    assert_eq!(left(&searches), [Some(false), Some(true), None]);
+    for _ in 3..10 {
+        assert_eq!(searches.begin(NOW), Ok(()));
+        searches.list(&query("a"), NOW);
+        searches.end();
+    }
+    assert_eq!(searches.begin(NOW), Err(Refusal::TooFast));
 }
 
 #[test]
@@ -380,10 +428,18 @@ fn cp27_failed_search_is_told_as_an_answer() {
     ] {
         let found = read(&query, &answer(&content));
         let why = found.text.expect_err("it failed");
-        assert!(why.contains(word), "{why}");
+        // Each other try is paid, so none is asked for.
+        assert!(why.contains(word) && !why.contains("Other words"), "{why}");
         // The tokens are paid all the same.
         assert!(matches!(found.end, End::Counted(_)));
     }
+    // The model that searches does not want to, and that is no reason to go on with other words.
+    let mut refusal: Value = serde_json::from_slice(&answer(&[])).expect("it is JSON");
+    refusal["stop_reason"] = json!("refusal");
+    let found = read(&query, refusal.to_string().as_bytes());
+    let why = found.text.expect_err("it failed");
+    assert_eq!(why, "the model that searches refuses to do it");
+    assert!(matches!(found.end, End::Counted(_)));
     // One that failed after another has found something is no failure.
     let both = answer(&[results(&json!([])), failure("max_uses_exceeded")]);
     assert!(read(&query, &both).text.is_ok());
@@ -420,12 +476,14 @@ fn cp27_other_words_than_the_sent_ones_are_not_listed() {
     for words in ["a", "b"] {
         assert_eq!(searches.begin(NOW), Ok(()));
         searches.list(&query(words), NOW);
-        searches.searched_instead(vec![format!("{words}{words}")]);
+        searches.send();
+        searches.answered(vec![format!("{words}{words}")]);
         searches.end();
     }
     let listed = |words: &str| Searched {
         at: NOW,
         words: words.to_owned(),
+        left: Some(true),
         instead: vec![format!("{words}{words}")],
     };
     assert_eq!(searches.listed(), [listed("a"), listed("b")]);

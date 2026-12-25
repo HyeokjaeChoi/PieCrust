@@ -59,14 +59,20 @@ impl World {
         self.search.listed().into_iter().map(words).collect()
     }
 
+    /// Whether each search of the list has left.
+    fn left(&self) -> Vec<Option<bool>> {
+        self.search.listed().iter().map(|one| one.left).collect()
+    }
+
     fn reached_nobody(&self) -> bool {
         self.asked().is_empty() && self.dialed().is_empty()
     }
 }
 
-/// Why nothing was searched.
+/// Why nothing was sent.
 fn refused(reply: &Reply) -> &str {
-    let text = reply.body.strip_prefix(r#"{"failed":true,"text":""#);
+    let start = r#"{"failed":true,"text":"Nothing was sent: "#;
+    let text = reply.body.strip_prefix(start);
     text.unwrap_or_else(|| panic!("{reply:?}"))
 }
 
@@ -126,7 +132,7 @@ async fn cp27_search_leaves_before_it_is_in_the_list() {
         let left = Handle::current().block_on(async { left.await.is_ok() });
         let words = listed
             .iter()
-            .map(|one| (one.words.clone(), one.instead.clone()));
+            .map(|one| (one.words.clone(), one.left, one.instead.clone()));
         writes
             .lock()
             .unwrap()
@@ -134,11 +140,11 @@ async fn cp27_search_leaves_before_it_is_in_the_list() {
         Ok(())
     });
     assert!(world.search(BODY).await.body.contains("It is out."));
-    let entry = |instead: Vec<String>| vec![("tokio 2.0".to_owned(), instead)];
+    let entry = |left, instead| vec![("tokio 2.0".to_owned(), left, instead)];
     // And again with what the API says it was.
     let expected = [
-        (false, entry(Vec::new())),
-        (true, entry(vec!["tokio 2".to_owned()])),
+        (false, entry(None, Vec::new())),
+        (true, entry(Some(true), vec!["tokio 2".to_owned()])),
     ];
     assert_eq!(*written.lock().unwrap(), expected);
 
@@ -153,6 +159,34 @@ async fn cp27_search_leaves_before_it_is_in_the_list() {
     assert!(requests.lock().unwrap().try_recv().is_err());
     assert_eq!(world.words(), ["tokio 2.0"]);
     assert_eq!(world.settled().await.spent, spent);
+}
+
+/// While its words are written down nothing has left, and the agent may be gone.
+#[tokio::test]
+async fn cp27_search_that_the_agent_gave_up_leaves_or_is_said_to_have_left() {
+    let (world, mut requests) = world_with_llm(answer("tokio 2.0")).await;
+    world.search.switch(true);
+    let (began, mut begun) = mpsc::channel(8);
+    let (goes_on, gate) = std::sync::mpsc::sync_channel::<()>(1);
+    *world.keeping.lock().unwrap() = Box::new(move |listed| {
+        began.try_send(listed[0].left).unwrap();
+        let _open = gate.recv();
+        Ok(())
+    });
+    let mut client = world.connect().await;
+    let request = render(FIRST, &world.pi(BODY.len()), BODY);
+    client.write_all(&request).await.unwrap();
+    // This is what is on the disk if the process ends now, or a moment after it has left.
+    let kept = timeout(PATIENCE, begun.recv()).await.unwrap();
+    assert_eq!(kept, Some(None));
+    drop(client);
+    assert_eq!(world.settled().await.spent, 0);
+    assert_eq!(world.left(), [Some(false)]);
+    drop(goes_on);
+
+    assert_eq!(world.search(BODY).await.body, FOUND);
+    assert_eq!(world.left(), [Some(false), Some(true)]);
+    assert!(requests.try_recv().is_ok() && requests.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -273,27 +307,30 @@ async fn cp26_failed_search_costs_too_little_or_too_much() {
     let cut = "HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n{\"usage\":";
     let redirect =
         "HTTP/1.1 302 Found\r\nlocation: https://evil.example/\r\ncontent-length: 0\r\n\r\n";
-    for (answer, cost, word) in [
-        (head("400 Bad Request", "{}"), 0, "Claude Console"),
-        (head("529 Overloaded", "{}"), 0, "(529)"),
-        (redirect, 0, "did not come"),
-        (OK, MOST, "has not done it"),
-        (html, MOST, "could not be read"),
-        (long, MOST, "did not come"),
-        (cut, MOST, "did not come"),
+    let known = "The search was sent and has no result: ";
+    let unknown = "The search may have been sent, and its answer did not come.";
+    for (answer, cost, start, word) in [
+        (head("400 Bad Request", "{}"), 0, known, "Claude Console"),
+        (head("529 Overloaded", "{}"), 0, known, "(529)"),
+        (redirect, 0, unknown, ""),
+        (OK, MOST, known, "has not done it"),
+        (html, MOST, known, "could not be read"),
+        (long, MOST, unknown, ""),
+        (cut, MOST, unknown, ""),
     ] {
         let (world, _requests) = world_with_llm(answer).await;
         world.search.switch(true);
         let reply = world.search(BODY).await;
         let head: String = answer.chars().take(40).collect();
-        assert!(
-            reply.body.starts_with(r#"{"failed":true"#),
-            "{head} {reply:?}"
-        );
+        // The agent does not hear that nothing has left.
+        let start = format!(r#"{{"failed":true,"text":"{start}"#);
+        assert!(reply.body.starts_with(&start), "{head} {reply:?}");
         assert!(reply.body.contains(word), "{head} {reply:?}");
         assert_eq!(world.settled().await.spent, cost, "{head}");
-        // It has left, whatever came of it.
         assert_eq!(world.words(), ["tokio 2.0"]);
+        // An answer that is not taken counts as none.
+        let left = (answer != redirect).then_some(true);
+        assert_eq!(world.left(), [left], "{head}");
     }
 }
 
@@ -328,6 +365,7 @@ async fn cp27_search_that_runs_lets_another_one_begin_or_none_after_it() {
     // The agent gives up. The API may have searched all the same.
     drop(client);
     assert_eq!(world.settled().await.spent, MOST);
+    assert_eq!(world.left(), [None]);
     let mut client = world.connect().await;
     client.write_all(&first).await.unwrap();
     timeout(PATIENCE, requests.recv()).await.unwrap().unwrap();
@@ -344,6 +382,7 @@ async fn cp27_search_without_an_answer_never_ends() {
     let reply = timeout(PATIENCE, world.search(BODY)).await.unwrap();
     assert!(reply.body.contains("did not come"), "{reply:?}");
     assert_eq!(world.settled().await.spent, MOST);
+    assert_eq!(world.left(), [None]);
 }
 
 #[tokio::test]

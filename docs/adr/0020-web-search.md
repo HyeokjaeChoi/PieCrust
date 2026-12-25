@@ -19,7 +19,7 @@
 
 **새 계정은 필요 없다.** 대화의 제공사가 둘 가운데 하나면 그곳이 하고, 아니면 키가 있는 곳이 위의 차례로 한다. 스위치에 누가 하는지 적혀 있고, 켜져 있는 동안 바뀌지 않는다. 바뀌어야 하면 꺼지고 다시 묻는다. 그곳의 키는 켤 때 읽는다. 이것으로 그 제공사가 대화에 열리지는 않는다. 검색어만 간다.
 
-둘 다 1,000번에 $10이고 결과가 되는 token은 따로다. OpenAI는 이 설정에서 색인과 cache만 쓴다고 적는다. Anthropic은 페이지를 그때 여는지 적지 않았다. 어느 쪽이든 안에서 주소를 정할 자리가 없다. 다른 제공사의 검색은 페이지를 열거나 끄는 법을 찾지 못해 쓰지 않는다([본 것](../evidence/m7-model-makers.md)).
+둘 다 1,000번에 $10이고 결과가 되는 token은 따로다. OpenAI는 이 설정에서 색인과 cache만 쓴다고 적는다. Anthropic은 페이지를 그때 여는지 적지 않았다. 우리 요청에 주소를 열라는 말은 없지만, 검색어가 주소일 수는 있다([막지 못하는 것](#지키는-것)). 다른 제공사의 검색은 페이지를 열거나 끄는 법을 찾지 못해 쓰지 않는다([본 것](../evidence/m7-model-makers.md)).
 
 키가 둘 다 없는 사람에게는 스위치가 "Anthropic이나 OpenAI의 키가 있어야 합니다"라고 말한다. 이것이 모자라면 Brave Search를 셋째로 더한다. 자기 색인만 쓰고 모델을 거치지 않는다. 대신 계정과 카드가 있어야 하고 검색어를 90일까지 둔다.
 
@@ -32,13 +32,17 @@
 
 ## 지키는 것
 
-`policy::search`가 정한다: 본문은 `{"query"}` 하나, 1~300자 한 줄, 화면에서 달라지는 문자는 거부, 한 번에 하나, 1분에 10번, 세션에 100번. 글자는 NFC로 바꾼 뒤에 세고, 센 것과 적은 것과 보낸 것이 같은 글이다. 답은 정한 자리의 글만 꺼내고, 글과 주소를 신뢰하지 않는 글로 그린다.
+`policy::search`가 정한다: 본문은 `{"query"}` 하나, 1~300자 한 줄, 화면에서 달라지는 문자는 거부, 한 번에 하나, 1분에 10번, 세션에 100번. 글자는 NFC로 바꾸고 이어진 빈칸을 하나로 줄인 뒤에 세고, 센 것과 적은 것과 보낸 것이 같은 글이다. 답은 정한 자리의 글만 꺼내고, 글과 주소를 신뢰하지 않는 글로 그린다.
 
 보내는 차례는 이렇다. 켜져 있나, 수가 남았나, 값을 잡았나([ADR 0015](0015-cost-limit.md)), API에 닿았나, 목록을 디스크에 적었나, 아직 켜져 있나, 그리고 보낸다. 목록은 세션의 폴더에 있어 다시 연 세션도 이어 세고, 읽지 못하면 그 세션에서는 검색하지 않는다.
+
+보내기 전에 적으므로 목록에 있다고 나간 것은 아니다. 그래서 검색마다 셋 가운데 하나로 적는다: 나갔다(답이 왔다), 나갔는지 모른다(답이 없거나, 적기 전에 프로세스가 끝났다), 나가지 않았다(적는 동안 에이전트가 그만두었다). 화면은 이것보다 많이 말하지 않는다. 나가지 않은 것도 센다. 그만두기를 되풀이해 디스크에 끝없이 쓰게 하지 못한다. 에이전트에게도 "보내지 않았다"와 "보냈지만 결과가 없다"를 갈라 말하고, 다른 말로 다시 해 보라고 하지 않는다. 그때마다 값이 든다.
 
 잡아 두는 값은 $0.033이다. 검색 $0.01에, 모델이 읽는 100,000 token과 쓰는 20,480 token을 더한 것이다. 서버 도구가 든 요청은 모델을 여러 번 부를 수 있어 `max_tokens`보다 많이 쓰고, 몇 번까지인지와 결과가 얼마나 긴지는 문서에 없다. 문서의 예는 모두 6,039 token이다. 실제 값은 `usage`로 센다. 보낸 뒤에 답을 읽지 못하면 잡은 값을 모두 쓴 것으로 센다. **빈틈:** 결과가 그보다 길면 그 검색 하나는 잡은 값보다 비쌀 수 있다. Haiku 5.5는 100,000 token을 넘는 요청의 값이 다섯 배다. 넘은 값도 세므로 그다음 요청부터는 한도가 막는다.
 
 **막지 못하는 것.** 검색어에 담긴 비밀. 도메인 승인이 지키던 것 가운데 이것 하나를 연다. 받는 쪽이 공격자의 서버가 아니라 정해진 회사라는 것, 길이와 횟수, 남는 목록이 양을 줄이고 드러낼 뿐이다. 비밀처럼 생긴 글을 찾아 막는 검사는 넣지 않는다. 바꿔 적으면 지나가고, 막아 준다고 믿게 한다.
+
+**검색어가 주소일 때도 막지 못한다.** `https://a.example/?d=…`도 검색어가 된다. 열라고 시키는 요청은 없지만, Anthropic은 검색할 때 페이지를 그때 여는지 적지 않았다. 그래서 그 주소가 절대 열리지 않는다고는 말하지 못한다. 열린다면 그 서버가 주소에 담긴 글을 받는다. 주소처럼 생긴 검색어를 막는 검사도 같은 까닭으로 넣지 않는다.
 
 ## Considered Options
 
@@ -60,7 +64,7 @@
 
 | ID | 불변식 | 깨지면 | 첫 시험 | 강화 | 필수 |
 |---|---|---|---|---|---|
-| CP-27 **(새로 더함, 소유자 승인 전)** | 웹 검색은 사용자가 그 세션에서 켰을 때만, 켤 때 화면에 적힌 회사로만 나간다. 안에서 정하는 것은 검색어뿐이고, 나간 검색어는 모두 밖에 남아 화면에 보인다. 안에서 고른 주소를 열게 하는 요청은 없다. 횟수와 비용 한도에 든다. **빈틈:** 검색어에 담긴 비밀은 막지 못하고, 켤 때 그렇게 말한다 | 모르는 사이에 폴더의 내용이 나간다. 검색을 핑계로 아무 서버에나 닿는다 | 켜기 전, 끈 뒤, 다른 필드, 긴 글. 가짜 API에 도착한 것과 목록을 비교 | 검색어 property, mutant 0 | M7 |
+| CP-27 **(새로 더함, 소유자 승인 전)** | 웹 검색은 사용자가 그 세션에서 켰을 때만, 켤 때 화면에 적힌 회사로만 나간다. 안에서 정하는 것은 검색어뿐이고, 나간 검색어는 모두 밖에 남아 화면에 보인다. 안에서 고른 주소를 열라는 요청은 없다. 횟수와 비용 한도에 든다. **빈틈:** 검색어에 담긴 비밀은 막지 못하고, 켤 때 그렇게 말한다. 검색어가 주소일 수 있고, 검색하는 회사가 그것을 열지 않는다고 적은 문서는 없다 | 모르는 사이에 폴더의 내용이 나간다. 검색을 핑계로 아무 서버에나 닿는다 | 켜기 전, 끈 뒤, 다른 필드, 긴 글. 가짜 API에 도착한 것과 목록을 비교 | 검색어 property, mutant 0 | M7 |
 
 ## 만드는 순서
 
@@ -77,7 +81,7 @@
 
 - 켠 동안에만 나간다: `cp27_search_is_sent_before_the_user_turns_it_on`, `cp27_search_leaves_after_the_user_has_turned_it_off`, `cp27_search_is_on_in_a_session_that_goes_on_or_after_it_was_turned_off`.
 - 안에서 정하는 것은 검색어뿐이다: `cp27_more_than_the_words_of_a_search_leaves`, `cp27_any_words_change_the_request_or_leave_unseen`, `cp27_request_of_a_search_holds_something_of_the_sandbox`, `cp27_longer_text_leaves_in_another_form`, `cp27_words_that_do_not_show_leave`.
-- 보내기 전에 목록에 적고, 다시 열어도 있다: `cp27_search_leaves_before_it_is_in_the_list`, `cp27_other_words_than_the_sent_ones_are_not_listed`, `cp27_next_process_of_a_session_forgets_what_was_searched_or_searches_by_itself`, `cp27_damaged_list_is_taken_for_an_empty_one`.
+- 보내기 전에 목록에 적고, 다시 열어도 있다: `cp27_search_leaves_before_it_is_in_the_list`, `cp27_other_words_than_the_sent_ones_are_not_listed`, `cp27_list_says_of_a_search_that_it_left_or_not_without_knowing`, `cp27_search_that_the_agent_gave_up_leaves_or_is_said_to_have_left`, `cp27_next_process_of_a_session_forgets_what_was_searched_or_searches_by_itself`, `cp27_damaged_list_is_taken_for_an_empty_one`.
 - 횟수와 비용: `cp27_searches_go_on_past_their_number`, `cp27_two_searches_run_at_the_same_time`, `cp26_cost_of_a_search_is_left_out`, `cp26_search_that_may_pass_the_limit_is_sent`, `cp26_failed_search_costs_too_little_or_too_much`.
 - 답: `cp27_answer_brings_more_than_text_and_addresses`, `cp27_page_draws_on_the_screen_or_fills_the_conversation`, `cp27_failed_search_is_told_as_an_answer`.
 - 본 대화의 요청에 든 서버 도구는 그대로 거부한다: `cp06_type_that_pi_never_sent_is_forwarded`.

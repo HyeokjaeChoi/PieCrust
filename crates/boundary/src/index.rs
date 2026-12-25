@@ -12,7 +12,7 @@
 //! - `record.jsonl`: pi's own record, which code in the sandbox writes. Nothing here reads it.
 //! - `costs.json`: what the session has cost and the limit that the user set, see
 //!   [`Costs`](crate::Costs).
-//! - `searches.json`: every web search that has left the session.
+//! - `searches.json`: every web search of the session, written down before it leaves.
 //! - `approvals`: the [`journal`](crate::journal) of what the user was asked and what became of it.
 //!
 //! The list is made from `about.json` and `name` alone, never from what a sandbox wrote.

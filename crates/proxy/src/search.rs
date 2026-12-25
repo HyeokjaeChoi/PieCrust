@@ -1,7 +1,7 @@
 //! `POST /search`: the sandbox asks for one web search.
 //!
 //! `piecrust_policy::search` decides, and writes the request that goes to the LLM API with the real
-//! key. The switch and the list of what has left are the owner's ([`Search`]): no request can reach
+//! key. The switch and the list of the searches are the owner's ([`Search`]): no request can reach
 //! them. The answer has the form of the one to a host command.
 
 use std::io;
@@ -21,9 +21,9 @@ use crate::{Answer, Shared, llm, refusal};
 
 /// The one request target.
 pub(crate) const TARGET: &str = "/search";
-const LOST: &str = "The search has left, and its answer did not come.";
+const LOST: &str = "The search may have been sent, and its answer did not come.";
 
-/// Writes down every search that has left. It may block, and is called on threads for that.
+/// Writes down every search of the session. It may block, and is called on threads for that.
 pub type KeepSearches = Arc<dyn Fn(&[Searched]) -> io::Result<()> + Send + Sync>;
 
 /// The web searches of a session, for whoever runs it. Every clone is the same one.
@@ -56,7 +56,7 @@ impl Search {
         self.now().is_on()
     }
 
-    /// Every search that has left, the oldest one first.
+    /// Every search, the oldest one first.
     pub fn listed(&self) -> Vec<Searched> {
         self.now().listed().to_vec()
     }
@@ -117,7 +117,7 @@ pub(crate) async fn ask(shared: &Shared, request: Request<Incoming>) -> Result<A
     };
     let found = match query {
         Ok(query) => run(shared, query).await,
-        Err(refused) => Err(not_searched(refused)),
+        Err(refused) => Err(not_sent(refused)),
     };
     let (failed, text) = match &found {
         Ok(text) => (false, text),
@@ -130,28 +130,33 @@ pub(crate) async fn ask(shared: &Shared, request: Request<Incoming>) -> Result<A
     Ok(answer)
 }
 
-fn not_searched(why: impl std::fmt::Display) -> String {
-    format!("Nothing was searched: {why}.")
+fn not_sent(why: impl std::fmt::Display) -> String {
+    format!("Nothing was sent: {why}.")
+}
+
+/// The words are with the LLM API then, and it may cost something.
+fn no_result(why: impl std::fmt::Display) -> String {
+    format!("The search was sent and has no result: {why}.")
 }
 
 /// What the agent hears. Nothing leaves before the search is on, counted, paid for and listed.
 async fn run(shared: &Shared, query: Query) -> Result<String, String> {
     let list = &shared.search;
-    let _turn = list.begin().map_err(not_searched)?;
+    let _turn = list.begin().map_err(not_sent)?;
     let spending = shared.spending.clone();
     let held = spawn_blocking(move || spending.admit_search()).await;
-    let held = held.map_err(|_| not_searched("PieCrust could not count its cost"))?;
-    let mut open = held.map_err(not_searched)?;
+    let held = held.map_err(|_| not_sent("PieCrust could not count its cost"))?;
+    let mut open = held.map_err(not_sent)?;
     let request = llm::ready(shared, &[].into(), query.request()).await;
-    let request = request.map_err(|_| not_searched("PieCrust could not reach the LLM API"))?;
+    let request = request.map_err(|_| not_sent("PieCrust could not reach the LLM API"))?;
 
     list.now().list(&query, clock());
     let refused = match list.saved().await {
-        false => Some(not_searched(
+        false => Some(not_sent(
             "it could not be written into the list of the user",
         )),
         // The user may have turned it off meanwhile.
-        true => (!list.is_on()).then(|| not_searched(Refusal::Off)),
+        true => (!list.is_on()).then(|| not_sent(Refusal::Off)),
     };
     if let Some(refused) = refused {
         list.now().withdraw();
@@ -159,24 +164,27 @@ async fn run(shared: &Shared, query: Query) -> Result<String, String> {
         return Err(refused);
     }
 
+    list.now().send();
     let answering = async {
         let (head, body, _connection) = request.send(&mut open).await.map_err(|_| LOST)?;
         let status = head.status;
+        list.now().answered(Vec::new());
         let body = Limited::new(body, shared.limits.search_answer).collect();
         let body = body.await.map_err(|_| LOST)?;
         Ok::<_, &str>((status, body.to_bytes()))
     };
     let answered = timeout(shared.limits.search_time, answering).await;
-    let (status, body) = answered.map_err(|_| LOST)??;
-    if !status.is_success() {
-        return Err(not_searched(search::refused(status.as_u16())));
-    }
-    let found = search::read(&query, &body);
-    open.costs(found.end);
-    if !found.instead.is_empty() {
-        list.now().searched_instead(found.instead);
-        // It has left, so there is nothing to refuse if this fails. The user sees it all the same.
-        list.saved().await;
-    }
-    found.text.map_err(not_searched)
+    let told = match answered.unwrap_or(Err(LOST)) {
+        Ok((status, body)) if status.is_success() => {
+            let found = search::read(&query, &body);
+            open.costs(found.end);
+            list.now().answered(found.instead);
+            found.text.map_err(no_result)
+        }
+        Ok((status, _)) => Err(no_result(search::refused(status.as_u16()))),
+        Err(lost) => Err(lost.to_owned()),
+    };
+    // There is nothing to refuse any more if this fails, and what the file says then is true too.
+    list.saved().await;
+    told
 }

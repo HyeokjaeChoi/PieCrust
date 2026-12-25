@@ -19,6 +19,8 @@ struct Record {
     /// In seconds since 1970.
     at: u64,
     words: String,
+    /// As `Searched` has it.
+    left: Option<bool>,
     instead: Vec<String>,
 }
 
@@ -42,6 +44,7 @@ fn listed(file: Option<&PathBuf>) -> Option<Vec<Searched>> {
     let searched = |record: Record| Searched {
         at: Duration::from_secs(record.at),
         words: record.words,
+        left: record.left,
         instead: record.instead,
     };
     Some(records.into_iter().map(searched).collect())
@@ -55,6 +58,7 @@ fn keep(file: Option<PathBuf>) -> KeepSearches {
         let record = |searched: &Searched| Record {
             at: searched.at.as_secs(),
             words: searched.words.clone(),
+            left: searched.left,
             instead: searched.instead.clone(),
         };
         let records: Vec<Record> = listed.iter().map(record).collect();
@@ -70,7 +74,7 @@ mod tests {
 
     use super::*;
 
-    const KEPT: &str = r#"[{"at":1800000000,"words":"a","instead":["b"]}]"#;
+    const KEPT: &str = r#"[{"at":1800000000,"words":"a","left":true,"instead":["b"]}]"#;
 
     /// The place of a record in a new folder, and the record in it, if there is one.
     fn record(test: &str, text: Option<&str>) -> PathBuf {
@@ -89,6 +93,7 @@ mod tests {
         Searched {
             at: Duration::from_secs(1_800_000_000),
             words: words.to_owned(),
+            left: Some(true),
             instead: instead.iter().map(|&words| words.to_owned()).collect(),
         }
     }
@@ -102,7 +107,13 @@ mod tests {
         // The longest list that there can be.
         let words = "\"\u{10ffff}".repeat(150);
         let each = searched(&words, &[words.as_str(); 4]);
-        let all = vec![each; 100];
+        // What nobody knew stays unknown, and what did not leave has not left.
+        let states = [Some(true), None, Some(false)].into_iter().cycle();
+        let each = |left| Searched {
+            left,
+            ..each.clone()
+        };
+        let all: Vec<Searched> = states.map(each).take(100).collect();
         keep(Some(file.clone()))(&all).unwrap();
         let mode = fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
