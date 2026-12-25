@@ -1649,3 +1649,10 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-07 | `cp07_attached_link_of_the_user_points_at_a_planted_one` | linux |
 | CP-07 | `cp07_tui_attached_file_goes_to_another_workspace` | all |
 | CP-07 | `cp07_gui_attached_file_goes_to_another_workspace` | all |
+| CP-04 | `cp04_headless_schedule_file_lies_where_the_sandbox_writes` | macos |
+| CP-04 | `cp04_headless_schedule_file_lies_where_the_sandbox_writes` | linux |
+| CP-10 | `cp10_headless_words_from_inside_stand_as_lines_of_piecrust` | macos |
+| CP-10 | `cp10_headless_words_from_inside_stand_as_lines_of_piecrust` | linux |
+| CP-10 | `cp10_words_from_inside_stand_as_words_of_piecrust` | all |
+| CP-10 | `cp10_scheduled_run_writes_the_answer_and_piecrust_into_one_log` | all |
+| CP-12 | `cp12_long_answer_is_cut_without_a_word` | all |

@@ -47,7 +47,9 @@ mod transcript;
 
 pub use file_path::FilePath;
 pub use markdown::{SECRETS, markdown};
-pub use piecrust_policy::display::composed;
+pub use piecrust_policy::display::{composed, quoted};
+/// The policy file of a workspace, for a UI that asks where the sandbox can write.
+pub use piecrust_policy::{Policy, path::PathFlavor};
 pub use question::Asked;
 pub use queue::{Queue, Waiting};
 pub use session::{

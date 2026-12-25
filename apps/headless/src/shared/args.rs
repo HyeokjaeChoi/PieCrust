@@ -23,7 +23,7 @@ piecrust -p <글>       화면 없이 글 하나를 실행하고 답만 출력�
   --at <HH:MM>         매일 그 시각
   --every <시간>       그 간격마다
   --launchd, --systemd 형식. 없으면 이 운영체제의 것
-  --out <폴더>         출력하는 대신 그 폴더에 씁니다";
+  --out <폴더>         출력하는 대신 그 폴더에 씁니다. 샌드박스가 쓸 수 있는 곳은 안 됩니다";
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Args {
