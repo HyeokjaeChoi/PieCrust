@@ -34,7 +34,6 @@ use crate::commits::{Brought, Left, NotBrought};
 use crate::costs::{Costs, costs};
 use crate::host_command::Commands;
 use crate::index::COSTS;
-use crate::instructions;
 use crate::mcp::{MCP_FILE, Mcp, mcp_account};
 use crate::memory::{self, Notes};
 use crate::points::Points;
