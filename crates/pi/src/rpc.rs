@@ -30,12 +30,6 @@ pub(crate) fn is_summary(start: &[u8]) -> bool {
         .any(|summary| start.starts_with(summary.as_bytes()))
 }
 
-/// The number of the prompt that this line answers, if [`encode`] gave it one.
-pub(crate) fn answered(line: &[u8]) -> Option<u64> {
-    let answer: Answer<'_> = serde_json::from_slice(line).ok()?;
-    answer.id.parse().ok()
-}
-
 pub(crate) fn decode(line: &[u8]) -> Result<Option<Event>, Rejected> {
     let line = std::str::from_utf8(line).map_err(|_| Rejected::NotJson)?;
     // serde also reads a struct from a JSON array.
@@ -223,18 +217,22 @@ fn response(line: &str) -> Result<Option<Event>, Rejected> {
     const KIND: &str = "response";
     let response: Response<'_> = parse(line, KIND)?;
     let error = response.error.unwrap_or_default();
+    // As [`encode`] gave it to a prompt.
+    let number = response.id.and_then(|id| id.parse().ok());
+    let number = number.ok_or(Rejected::Malformed(KIND));
     Ok(match (response.command.as_ref(), response.success) {
         ("prompt", true) => {
             let data = response.data.ok_or(Rejected::Malformed(KIND))?;
             let data: PromptData<'_> = parse(data.get(), KIND)?;
-            Some(Event::PromptAnswered(match data.disposition.as_ref() {
+            let answer = match data.disposition.as_ref() {
                 "started" => PromptAnswer::Started,
                 "queued" => PromptAnswer::Queued,
                 "handled" => PromptAnswer::Handled,
                 unknown => return Err(unknown_name(unknown)),
-            }))
+            };
+            Some(Event::PromptAnswered(number?, answer))
         }
-        ("prompt", false) => Some(Event::PromptAnswered(PromptAnswer::Refused(error))),
+        ("prompt", false) => Some(Event::PromptAnswered(number?, PromptAnswer::Refused(error))),
         ("abort", true) => Some(Event::AbortConfirmed),
         ("bash", true) => {
             let data = response.data.ok_or(Rejected::Malformed(KIND))?;
@@ -420,20 +418,19 @@ fn surrogate(escape: &str) -> Option<Half> {
     }
 }
 
-/// `number` is the one of a prompt.
-pub(crate) fn encode(effect: &Effect, number: &str, images: &[Image]) -> Vec<u8> {
+pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
     let images = (!images.is_empty()).then_some(images);
     match effect {
         // During a run the prompt waits for its end. pi ignores the field when none is going on.
-        Effect::SendPrompt(message) => line(&Command {
-            id: Some(number),
+        Effect::SendPrompt(number, message) => line(&Command {
+            id: Some(&number.to_string()),
             streaming: Some("followUp"),
             message: Some(message),
             images,
             ..Command::new("prompt")
         }),
-        Effect::SendSteer(message) => line(&Command {
-            id: Some(number),
+        Effect::SendSteer(number, message) => line(&Command {
+            id: Some(&number.to_string()),
             streaming: Some("steer"),
             message: Some(message),
             images,
@@ -673,18 +670,14 @@ struct UiRequest<'a> {
 
 #[derive(Deserialize)]
 struct Response<'a> {
+    #[serde(default, borrow)]
+    id: Option<Cow<'a, str>>,
     #[serde(borrow)]
     command: Cow<'a, str>,
     success: bool,
     error: Option<String>,
     #[serde(borrow)]
     data: Option<&'a RawValue>,
-}
-
-#[derive(Deserialize)]
-struct Answer<'a> {
-    #[serde(borrow)]
-    id: Cow<'a, str>,
 }
 
 /// The result of a command of the user.

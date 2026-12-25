@@ -46,7 +46,7 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
     let node = harness(
         &root,
         r#"read -r prompt
-        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        started
         exec perl -e '
             my $part = q({"type":"text","text":") . "x" x 1000000 . q("});
             my $message = q({"role":"assistant","stopReason":"stop","content":[) . join(",", ($part) x 15) . "]}";
@@ -146,7 +146,7 @@ pub(crate) fn cp09_flood_of_large_records_goes_before_a_command() -> Tried {
     let node = harness(
         &root,
         r#"read -r prompt
-        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        started
         exec perl -e '
             my $part = q({"type":"text","text":") . "x" x 300000 . q("});
             my $message = qq({"role":"assistant","stopReason":"stop","content":[$part]});

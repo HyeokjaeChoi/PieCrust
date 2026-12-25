@@ -2,7 +2,7 @@
 //! user's own, as a UI sent them, so they can go back into an input. Only that the harness holds
 //! them, and when it takes one, is reported from inside.
 
-use std::collections::VecDeque;
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -18,35 +18,72 @@ pub struct Waiting {
     pub steers: bool,
 }
 
+/// How far a message has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Place {
+    /// Sent to begin a run, and not answered.
+    Sent,
+    /// Sent while a run went on, and not answered.
+    SentInRun,
+    /// Taken back, or stopped. Its answer may still come.
+    Gone,
+    /// The harness has said that it holds it.
+    Held,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Queue {
-    /// Sent and not answered, oldest first. The flag says that a run was going on. `None` for one
-    /// that was taken back: its answer still comes, and is not for the next one.
-    sent: VecDeque<Option<(Waiting, bool)>>,
-    /// In the harness, oldest first.
-    waiting: VecDeque<Waiting>,
+    /// The number of the next message to this harness.
+    next: u64,
+    /// By their numbers, so in the order in which they were sent. The answers come in any order,
+    /// and one may never come.
+    messages: BTreeMap<u64, (Waiting, Place)>,
     /// How many the harness last said that it holds: to steer with, and to follow up.
     held: [u32; 2],
 }
 
 impl Queue {
     pub(crate) fn takes_more(&self) -> bool {
-        self.sent.len() + self.waiting.len() < MOST
+        self.messages.len() < MOST
     }
 
-    pub(crate) fn sent(&mut self, text: &str, steers: bool, during_run: bool) {
+    /// Returns the number that its answer has to carry.
+    pub(crate) fn sent(&mut self, text: &str, steers: bool, during_run: bool) -> u64 {
         let text = text.to_owned();
-        let message = Waiting { text, steers };
-        self.sent.push_back(Some((message, during_run)));
+        let place = if during_run {
+            Place::SentInRun
+        } else {
+            Place::Sent
+        };
+        let number = self.next;
+        self.next += 1;
+        let message = (Waiting { text, steers }, place);
+        self.messages.insert(number, message);
+        number
     }
 
-    /// The harness has answered the oldest one.
-    pub(crate) fn answered(&mut self, queued: bool) {
-        if let Some(Some((message, _))) = self.sent.pop_front()
-            && queued
-        {
-            self.waiting.push_back(message);
+    /// Whether every answer has come. One that has not can still start a run after an abort.
+    pub(crate) fn all_answered(&self) -> bool {
+        self.messages
+            .values()
+            .all(|(_, place)| *place == Place::Held)
+    }
+
+    /// The harness has answered the one with this number, and may hold it now. `false` if none
+    /// waits for this answer: code inside can write any.
+    pub(crate) fn answered(&mut self, number: u64, holds: bool) -> bool {
+        let Some((_, place)) = self.messages.get_mut(&number) else {
+            return false;
+        };
+        match place {
+            Place::Held => return false,
+            Place::Sent | Place::SentInRun if holds => *place = Place::Held,
+            Place::Sent | Place::SentInRun | Place::Gone => {
+                self.messages.remove(&number);
+            }
         }
+        true
     }
 
     /// The harness holds so many now. Fewer than before means that it took the oldest ones.
@@ -55,8 +92,12 @@ impl Queue {
             let [steering, follow_up] = &mut self.held;
             let before = if steers { steering } else { follow_up };
             for _ in now..*before {
-                if let Some(at) = self.waiting.iter().position(|one| one.steers == steers) {
-                    self.waiting.remove(at);
+                let taken = self
+                    .messages
+                    .iter()
+                    .find(|(_, (one, place))| *place == Place::Held && one.steers == steers);
+                if let Some(number) = taken.map(|(number, _)| *number) {
+                    self.messages.remove(&number);
                 }
             }
             *before = now;
@@ -66,13 +107,12 @@ impl Queue {
     /// What the harness has not taken up yet, as far as is known, oldest first. This is what goes
     /// back to the user when it is taken out of the queue.
     pub fn waiting(&self) -> impl Iterator<Item = &Waiting> {
-        let unanswered = self.sent.iter().flatten().filter(|(message, during_run)| {
+        let waits = |(message, place): &&(Waiting, Place)| {
             // The stop of a job is no word of the user: the extension takes it.
-            *during_run && !message.text.starts_with(STOP_JOB)
-        });
-        self.waiting
-            .iter()
-            .chain(unanswered.map(|(message, _)| message))
+            matches!(place, Place::SentInRun | Place::Held) && !message.text.starts_with(STOP_JOB)
+        };
+        let waiting = self.messages.values().filter(waits);
+        waiting.map(|(message, _)| message)
     }
 
     /// The words that this event is about to take out of the queue without a run for them. A UI
@@ -85,8 +125,10 @@ impl Queue {
 
     /// The queue is emptied. Answers to what was sent before may still come.
     pub(crate) fn clear(&mut self) {
-        self.sent.iter_mut().for_each(|message| *message = None);
-        self.waiting.clear();
+        self.messages.retain(|_, (_, place)| *place != Place::Held);
+        for (_, place) in self.messages.values_mut() {
+            *place = Place::Gone;
+        }
     }
 }
 
@@ -104,7 +146,7 @@ mod tests {
         let mut session = Session::default();
         let started = [
             Event::Submit("first".into()),
-            Event::PromptAnswered(PromptAnswer::Started),
+            Event::PromptAnswered(0, PromptAnswer::Started),
             Event::RunStarted,
         ];
         for event in started.into_iter().chain(events) {
@@ -115,7 +157,7 @@ mod tests {
 
     #[test]
     fn cp12_message_that_waits_is_lost_or_kept_after_it_was_taken() {
-        let queued = Event::PromptAnswered(PromptAnswer::Queued);
+        let queued = |number| Event::PromptAnswered(number, PromptAnswer::Queued);
         let held = |steering, follow_up| Event::QueueHeld {
             steering,
             follow_up,
@@ -125,10 +167,10 @@ mod tests {
         assert_eq!(waiting(&session), [("later", false)]);
         for event in [
             held(0, 1),
-            queued.clone(),
+            queued(1),
             Event::Steer("turn".into()),
             held(1, 1),
-            queued.clone(),
+            queued(2),
         ] {
             step(&mut session, event);
         }
@@ -150,23 +192,39 @@ mod tests {
 
         // An answer that says started or refused is for nothing that waits.
         for answer in [PromptAnswer::Started, PromptAnswer::Handled] {
-            let session = run([Event::Submit("x".into()), Event::PromptAnswered(answer)]);
+            let session = run([Event::Submit("x".into()), Event::PromptAnswered(1, answer)]);
             assert_eq!(waiting(&session), []);
         }
     }
 
     #[test]
-    fn issue_127_answer_to_words_taken_back_is_paired_with_later_ones() {
+    fn issue_127_answers_in_another_order_are_paired_with_the_wrong_messages() {
+        let answer = Event::PromptAnswered;
         let mut session = run([
             Event::Submit("taken back".into()),
             Event::Unqueue,
             Event::Submit("later".into()),
-            // This is for the one that the user has back.
-            Event::PromptAnswered(PromptAnswer::Handled),
+            Event::Steer("turn".into()),
         ]);
-        assert_eq!(waiting(&session), [("later", false)]);
-        step(&mut session, Event::PromptAnswered(PromptAnswer::Queued));
-        assert_eq!(waiting(&session), [("later", false)]);
+        let both = [("later", false), ("turn", true)];
+        assert_eq!(waiting(&session), both);
+        // The last is answered first, and the one that the user has back is not there again.
+        for event in [
+            answer(3, PromptAnswer::Queued),
+            answer(1, PromptAnswer::Queued),
+            answer(2, PromptAnswer::Queued),
+        ] {
+            step(&mut session, event);
+            assert_eq!(waiting(&session), both);
+        }
+        // Answered already, and never sent.
+        for number in [0, 1, 3, 4, u64::MAX] {
+            let before = session.clone();
+            for answer in [PromptAnswer::Handled, PromptAnswer::Refused("no".into())] {
+                step(&mut session, Event::PromptAnswered(number, answer));
+            }
+            assert_eq!(session, before);
+        }
     }
 
     #[test]

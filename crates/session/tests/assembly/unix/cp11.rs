@@ -470,7 +470,7 @@ fn counting(home: &Home, root: &Root) -> Tried {
         done
         read -r prompt
         say 'the end'
-        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        started
         echo '{"type":"agent_start"}'
         echo '{"type":"agent_settled","aborted":false}'
         exec sleep 1000"#;

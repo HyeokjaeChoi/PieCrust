@@ -547,7 +547,7 @@ impl Run {
                 long(&mut end, "output", output);
                 self.report.event("tool_end", end);
             }
-            Event::PromptAnswered(PromptAnswer::Refused(why)) => {
+            Event::PromptAnswered(_, PromptAnswer::Refused(why)) => {
                 let why = format!("에이전트가 글을 받지 않았습니다: {}", quoted(why));
                 self.unfinished = Some(why);
             }
@@ -727,7 +727,7 @@ mod tests {
             let id = "d".to_owned();
             run.observe(&Event::DialogOpened { id, title });
             let refused = PromptAnswer::Refused(forged.to_owned());
-            run.observe(&Event::PromptAnswered(refused));
+            run.observe(&Event::PromptAnswered(0, refused));
             let refused = run.unfinished.take().unwrap();
             run.observe(&Event::MessageFinished {
                 blocks: Vec::new(),

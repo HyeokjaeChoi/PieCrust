@@ -80,7 +80,7 @@ use piecrust_boundary::{
 };
 use piecrust_core::status::{Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
-use piecrust_pi::{Decoder, Encoder, Image, Rejected};
+use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -337,7 +337,6 @@ struct Loop {
     commands: mpsc::Receiver<Command>,
     records: mpsc::Receiver<Records>,
     to_harness: mpsc::Sender<Vec<u8>>,
-    encoder: Encoder,
     /// What the last abort ends.
     aborted: Settle,
     /// Set when pi has come to rest, until the sandbox has settled.
@@ -409,8 +408,7 @@ fn begin(
         Question::Usage,
         Question::Commands,
     ];
-    let mut encoder = Encoder::default();
-    let questions = questions.map(|question| encoder.encode(&Effect::Ask(question), &[]));
+    let questions = questions.map(|question| encode(&Effect::Ask(question)));
     drop(to_harness.try_send(questions.concat()));
     let handle = Handle {
         approvals: started.approvals.clone(),
@@ -436,7 +434,6 @@ fn begin(
         commands,
         records,
         to_harness,
-        encoder,
         aborted: Settle::New,
         rested: None,
         bringing: None,
@@ -877,12 +874,11 @@ impl Loop {
         // Of the prompt in this very step, if one is.
         let images = std::mem::take(&mut self.images);
         let (aborted, rested) = (self.aborted, &mut self.rested);
-        let encoder = &mut self.encoder;
         let change = |session: &mut Session| {
             for event in events {
                 let (before, ran) = (session.turn(), session.shell_runs());
                 for effect in step(session, event) {
-                    told.extend(encoder.encode(&effect, &images));
+                    told.extend(encode_with(&effect, &images));
                 }
                 // Here, because the next event may say that pi runs again. A command of the
                 // user may also have committed.
