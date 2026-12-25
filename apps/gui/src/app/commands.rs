@@ -6,7 +6,7 @@ use std::rc::Rc;
 use piecrust_client::Command;
 use piecrust_core::status::Order;
 
-use super::panels::Panel;
+use super::panels::{MEMORY_KEY, Panel};
 use super::ui::{DICTATE, FIND, HELP, NEW, keys};
 use super::{App, Dialog};
 use crate::shared::kit::Tx;
@@ -37,6 +37,11 @@ const COMMANDS: &[Entry] = &[
             let plans = !app.chat.session().plans();
             app.ask(Request::Send(Command::Order(Order::Plan(plans))), tx);
         },
+    },
+    Entry {
+        names: ["기억", "memory"],
+        key: Some(MEMORY_KEY),
+        does: |app, tx| app.memory(false, tx),
     },
     Entry {
         names: ["새 세션", "new"],

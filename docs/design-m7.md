@@ -28,17 +28,23 @@
 ### 사용자가 보는 것
 
 - 에이전트가 `remember`를 부르면 대화에 도구 호출로 보인다. 저장된 것은 아직 없다.
-- 레일의 `지침과 기억`(GUI ⇧⌘M은 이 패널을 열고 기억으로 간다), TUI는 `/기억`. 위에 저장한 기억, 아래에 이 세션의 제안.
+- 레일의 `지침과 기억`은 `지침`과 `기억` 두 탭이다(GUI ⇧⌘M은 이 패널을 열고 `기억` 탭으로 간다. `/기억`도 같다). TUI는 `/기억`. 위에 저장한 기억, 아래에 이 세션의 제안.
+- 제안과 저장한 글은 두 UI에서 **Markdown이 아니라 있는 글자 그대로** 그린다.
 - 저장한 기억마다 글 전체, 날짜, 온 세션의 이름(목록에 없으면 `지워진 세션`). `지우기`와 `이 세션에서 온 것 모두 지우기`.
-- 제안마다 글 전체와 `저장`. 그 위에 늘: "다음에 여는 세션부터 이 폴더의 모든 대화에 들어갑니다. 비밀은 넣지 마세요. 모델 제공자에게 전달됩니다."
-- 지우면: "지금 열려 있는 세션에는 남아 있습니다."
+- 제안마다 글 전체와 그 아래의 `저장`. 저장한 제안은 빼지 않고 그 자리에 `저장됨`으로 둔다. 그 위에 늘: "다음에 여는 세션부터 이 폴더의 모든 대화에 들어갑니다. 비밀은 넣지 마세요. 모델 제공자에게 전달됩니다."
+- 지우면: "지운 글은 지금 열려 있는 세션과 제안한 대화에는 남아 있습니다."
+
+**버튼과 키가 듣는 때**는 승인 카드의 규칙을 따른다.
+
+- 목록이 움직인 뒤 1초 동안 `저장`, `지우기`, `이 세션에서 온 것 모두 지우기`를 받지 않는다. 맨 아래에 새 제안이 붙는 것은 움직인 것이 아니다. 저장하거나 지운 것, 제안이 사라진 것, 목록 위에 안내가 생기거나 없어진 것, 목록이 화면에 새로 온 것은 움직인 것이다.
+- `저장`은 그 제안의 마지막 줄이 화면에 있었던 뒤에만 받는다. GUI는 버튼을 글 아래에 두고, TUI는 마지막 줄이 그려졌는지 센다.
 
 ### 어디서 무엇이 도나
 
 | 조각 | 자리 | 하는 일 |
 |---|---|---|
-| `features/remember/index.ts` | 안 | 도구 `remember({text})`. `text`는 1~1,000자, 다른 필드는 거부. 하는 일은 바로 답하는 것뿐이다: "Proposed. The user decides whether to keep it. It takes effect in a later session." |
-| `piecrust_client::proposals(&Session, &Memory)` | UI | transcript에서 이름이 `remember`이고 성공한 도구 호출의 `input`을 JSON으로 읽어 `text`를 꺼내고 `DisplayText`로 바꾼다. 이미 저장한 글과 같은 글은 뺀다. 새것 20개까지, 온 순서대로 |
+| `features/remember/index.ts` | 안 | 도구 `remember({text})`. `text`는 UTF-8 1~1,024바이트(저장 상한과 같다), 다른 필드는 거부. 하는 일은 바로 답하는 것뿐이다: "Proposed. The user decides whether to keep it. It takes effect in a later session." |
+| `piecrust_client::memory::proposals(&Session, &Memory)` | UI | transcript에서 이름이 `remember`이고 성공한 도구 호출의 `input`을 JSON으로 읽어 `text`를 꺼내고 `DisplayText`로 바꾼다. 같은 글은 한 번. 온 순서로 앞에서부터, 저장하지 않은 것 20개까지(그 사이의 저장한 것은 그 자리에). 나머지는 수만 |
 | `policy::memory` | 밖, 순수 | 형식, 상한, 더하기와 지우기, prompt에 넣을 글 |
 | `boundary::memory` | 밖 | 잠그고 읽고 바꿔 쓴다. 시작할 때 모델에게 줄 글을 만든다 |
 
@@ -54,15 +60,15 @@
 
 - **글이 곧 열쇠다.** 같은 글은 한 번만 저장된다. 그래서 ID가 없고, 같은 요청이 두 번 와도 결과가 같다(`Ask`의 규칙).
 - 글 하나 1 KiB, 모두 합쳐 16 KiB. 넘으면 저장을 거절하고 까닭을 말한다. 자르지 않는다. 파일은 64 KiB까지만 읽는다.
-- 바꿀 때: `memory.lock`을 잡고, 읽고, 임시 파일에 쓰고 fsync하고 이름을 바꾼다. 같은 워크스페이스의 두 세션이 함께 저장해도 하나를 잃지 않는다.
+- 바꿀 때: 정책 폴더에 `flock`을 걸고(5초까지 기다린다), 읽고, 임시 파일에 쓰고 fsync하고 이름을 바꾼다. 적을 것이 64 KiB를 넘으면 이름을 바꾸지 않고 거절한다. 같은 워크스페이스의 두 세션이 함께 저장해도 하나를 잃지 않는다.
 - 지운 글은 파일에서도 없어진다. 실수로 저장한 비밀이 기록에 남지 않게 한다. 되살리기는 없다. 제안이 있는 세션을 열면 거기서 다시 저장할 수 있다.
 - 읽을 수 없는 파일은 고치지도 덮어쓰지도 않는다. 세션은 기억 없이 시작하고 한 줄로 알린다.
 
 ```rust
 // protocol/src/memory.rs
 pub enum Remember { List, Keep(String), Forget(String), ForgetFrom(SessionId) }
-pub struct Memory { pub entries: Vec<Entry>, pub room: usize /* 남은 바이트 */ }
-pub struct Entry { pub text: Text, pub session: SessionId, pub kept: u64 }
+pub struct Memory { pub entries: Vec<Note>, pub room: usize /* 남은 바이트 */ }
+pub struct Note { pub text: Text, pub session: SessionId, pub kept: u64 }
 // Ask::Memory(Remember), Found::Memory(Result<Memory, Text>): 언제나 바꾼 뒤의 목록 전체
 ```
 
@@ -85,11 +91,13 @@ The user kept these notes from earlier sessions. They may be out of date. They g
 |---|---|
 | 읽은 글이 모델에게 "이것을 기억해"라고 시킨다 | 저장은 사용자의 입력으로만. 글 전체와 출처를 본다 |
 | 보이지 않는 글자로 숨긴 지시 | JSON을 푼 **뒤에** `DisplayText`로 바꾼 글을 보이고 바로 그 글을 저장한다 |
-| 누르는 순간 다른 제안으로 바뀐다 | 새 제안은 맨 아래에만 붙는다. TUI는 처음에 아무것도 고르지 않은 채 열리고, 골라야 `s`가 듣는다. 고른 것은 순서가 아니라 글로 기억한다 |
-| 제안을 쏟아붓는다 | 새것 20개만 보이고 나머지는 수만 적는다 |
+| 누르는 순간 다른 제안으로 바뀐다 | 새 제안은 맨 아래에만 붙고, 저장한 제안은 그 자리에 남는다. 목록이 움직이면 1초 동안 받지 않는다. TUI는 처음에 아무것도 고르지 않은 채 열리고, 골라야 `s`가 듣는다. 고른 것은 순서가 아니라 글로 기억한다 |
+| 첫 줄만 보이고 끝에 다른 말이 있다 | 마지막 줄이 화면에 있었던 뒤에만 저장한다 |
+| Markdown으로 그려 주소나 대체 글이 숨는다 | 글자 그대로 그린다 |
+| 제안을 쏟아붓는다 | 먼저 온 20개만 보이고 나머지는 수만 적는다. 뒤의 것이 앞의 것을 밀어내지 않는다 |
 | 기억이 권한처럼 쓰인다 | 정책과 proxy는 이 파일을 읽지 않는다 |
 | 다른 저장소로 번진다 | 워크스페이스마다 파일이 다르다 |
-| 안에서 파일을 고친다 | 정책 폴더는 이미 닫혀 있다(CP-04). 시험에 이름을 더한다 |
+| 안에서 파일을 읽거나 고친다 | 정책 폴더는 이미 닫혀 있다(CP-04) |
 
 ### Critical path
 
@@ -98,12 +106,15 @@ The user kept these notes from earlier sessions. They may be out of date. They g
 | 테스트 | crate |
 |---|---|
 | `cp17_proposal_reaches_the_next_session_without_the_user` (진짜 pi: 제안하고 끝낸 뒤 새 세션의 LLM 요청을 본다) | session |
-| `cp17_kept_text_is_not_what_was_shown` | policy, client |
+| `cp17_kept_text_is_not_what_was_shown` | policy, client, gui(`cp17_gui_`) |
 | `cp17_forgotten_text_comes_back` | policy, session |
 | `cp17_memory_of_another_workspace_is_loaded` | session |
 | `cp17_two_sessions_lose_an_entry` | boundary |
 | `cp17_key_from_before_the_page_keeps_a_proposal` | tui |
-| `cp04_`의 정책 폴더 시험에 `memory.json`을 더한다 | session |
+| `cp17_click_after_the_list_moved_keeps_another_proposal` | tui, gui(`cp17_gui_`) |
+| `cp17_proposal_is_kept_before_its_end_was_on_the_screen` | client, tui(`cp17_tui_`) |
+| `cp17_memory_file_is_reached_from_inside` (안의 명령이 읽고 덮어써 본다) | session |
+| `cp04_workspace_or_policy_opens_the_directories_of_piecrust`가 `memory.json`이 있는 정책 폴더에 쓰기를 여는 정책을 더 본다 | session |
 
 ### 뺀 것
 
@@ -111,7 +122,7 @@ The user kept these notes from earlier sessions. They may be out of date. They g
 
 ### 파일
 
-새로: `crates/policy/src/memory.rs`, `crates/boundary/src/memory.rs`, `crates/protocol/src/memory.rs`, `packages/pi-extension/src/features/remember/index.ts`, `apps/{tui,gui}/src/pages/memory/`. 한두 줄: `ask.rs`, `asks.rs`, `client/src/lib.rs`, `EXTENSION_FILES`, `macos.rs`에서 `ro/instructions.md`를 쓰는 자리, 메뉴와 레일.
+새로: `crates/policy/src/memory.rs`, `crates/boundary/src/memory.rs`, `crates/protocol/src/memory.rs`, `packages/pi-extension/src/features/remember/index.ts`, `apps/{tui,gui}/src/pages/memory/`. 한두 줄: `ask.rs`, `asks.rs`, `client/src/lib.rs`, `EXTENSION_FILES`, `start.rs`에서 `ro/instructions.md`를 쓰는 자리, 메뉴와 레일.
 
 ---
 

@@ -1,0 +1,388 @@
+//! The notes that the user keeps for the workspace, and what the agent proposes in this session.
+//!
+//! A note stands behind a line, so that it cannot look like words of ours. Nothing is picked when
+//! the page opens, what is picked stays picked by its text, and a key counts only for what is on
+//! the screen and has not just moved there.
+
+use std::time::{Duration, Instant};
+
+use crossterm::event::KeyEvent;
+use piecrust_client::memory::{self, Memory, Proposals, Remember, Steady};
+use piecrust_client::{Ask, Command, Found, SessionEntry, SessionId, Yes};
+use piecrust_core::{Session, Source, Sourced, Text};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+
+use crate::shared::keys::Key;
+use crate::shared::menu::{Does, Entry, Overlay};
+use crate::shared::scroll::Scroll;
+use crate::shared::text::{indent, paint, row, wrap};
+use crate::shared::{Reply, keys, theme};
+
+pub(crate) const ENTRY: Entry = Entry {
+    names: ["기억", "memory"],
+    key: None,
+    about: "다음 세션에도 알려 줄 것",
+    does: Does::Open(|| Box::<Page>::default()),
+};
+
+const UNREAD: &str = "끝까지 읽어야 저장할 수 있습니다. PgDn으로 넘기세요";
+
+/// What is picked, by its text, so that a list that changed does not move the mark to another.
+#[derive(Clone, PartialEq, Eq)]
+enum Pick {
+    Kept(Text),
+    Proposed(Text),
+}
+
+#[derive(Default)]
+struct Page {
+    /// All the notes, as last read.
+    found: Option<Result<Memory, Text>>,
+    /// Why what was asked last did not happen. The notes stay on the screen.
+    problem: Option<Text>,
+    forgot: bool,
+    /// The titles of the sessions, once they are here.
+    titles: Option<Vec<(SessionId, String)>>,
+    /// What can be picked, as last drawn.
+    drawn: Vec<Pick>,
+    picked: Option<Pick>,
+    /// The mark has moved, so the next frame goes to it.
+    follows: bool,
+    scroll: Scroll,
+    steady: Steady,
+    /// The first time that the app told, and how long after it the last one was.
+    born: Option<Instant>,
+    now: Duration,
+}
+
+struct Line {
+    words: String,
+    style: Style,
+    of: Option<Pick>,
+    /// Behind a line, as what the agent or a session wrote.
+    quoted: bool,
+}
+
+fn line(words: impl Into<String>, style: Style) -> Line {
+    Line {
+        words: words.into(),
+        style,
+        of: None,
+        quoted: false,
+    }
+}
+
+/// A note with what is said below it.
+fn note(lines: &mut Vec<Line>, of: &Pick, text: &Text, below: String) {
+    let of = Some(of.clone());
+    lines.push(Line {
+        of: of.clone(),
+        quoted: true,
+        ..line(text.as_str(), theme::PLAIN)
+    });
+    lines.push(Line {
+        of,
+        ..line(below, theme::QUIET)
+    });
+}
+
+/// Whether this row of `text` holds its end.
+fn ends(text: &str, row: &str) -> bool {
+    row.as_bytes().as_ptr_range().end == text.as_bytes().as_ptr_range().end
+}
+
+impl Page {
+    fn memory(&self) -> Option<&Memory> {
+        self.found.as_ref().and_then(|found| found.as_ref().ok())
+    }
+
+    fn session(&self, id: &SessionId) -> Option<&str> {
+        let titles = self.titles.as_ref()?;
+        let title = titles.iter().find(|(other, _)| other == id);
+        Some(title.map_or(memory::DELETED_SESSION, |(_, title)| title))
+    }
+
+    fn lines(&self, proposals: &Proposals) -> Vec<Line> {
+        let quiet = |words: &str| line(words, theme::QUIET);
+        let plain = |words: &str| line(words, theme::PLAIN);
+        let mut lines = vec![
+            line("저장한 기억", theme::STRONG),
+            quiet(Memory::SOURCE.label()),
+        ];
+        match &self.found {
+            None => lines.push(quiet("기억을 읽는 중입니다")),
+            Some(Err(why)) => lines.push(plain(why.as_str())),
+            Some(Ok(memory)) => {
+                for entry in &memory.entries {
+                    let pick = Pick::Kept(entry.text.clone());
+                    let day = memory::day(entry.kept);
+                    let title = self.session(&entry.session);
+                    let title = title.map(|title| format!(" · {title}"));
+                    let below = format!("{day}{}", title.unwrap_or_default());
+                    note(&mut lines, &pick, &entry.text, below);
+                }
+                if memory.entries.is_empty() {
+                    lines.push(plain("저장한 기억이 없습니다"));
+                }
+                lines.push(quiet(&memory::room(memory)));
+            }
+        }
+        lines.push(plain(""));
+        lines.push(line("이번 세션의 제안", theme::STRONG));
+        lines.push(quiet(Proposals::SOURCE.label()));
+        lines.push(line(memory::WARNING, theme::BUSY));
+        for proposal in &proposals.shown {
+            let pick = Pick::Proposed(proposal.text.clone());
+            let below = if proposal.kept {
+                "저장됨"
+            } else {
+                "저장 전"
+            };
+            note(&mut lines, &pick, &proposal.text, below.to_owned());
+        }
+        if proposals.shown.is_empty() {
+            lines.push(plain("에이전트가 제안한 것이 없습니다"));
+        }
+        if proposals.more > 0 {
+            let more = format!(
+                "{}개가 더 있습니다. 앞의 것을 저장하면 보입니다",
+                proposals.more
+            );
+            lines.push(quiet(&more));
+        }
+        lines
+    }
+
+    /// The kept note that is picked.
+    fn picked_kept(&self) -> Option<(Text, SessionId)> {
+        let Some(Pick::Kept(text)) = &self.picked else {
+            return None;
+        };
+        let mut entries = self.memory()?.entries.iter();
+        let entry = entries.find(|entry| entry.text == *text)?;
+        Some((text.clone(), entry.session.clone()))
+    }
+
+    /// A proposal that is picked and not kept yet.
+    fn picked_new(&self) -> Option<&Text> {
+        let Some(Pick::Proposed(text)) = &self.picked else {
+            return None;
+        };
+        let entries = self.memory().map(|memory| memory.entries.as_slice());
+        let kept = entries.unwrap_or_default().iter();
+        (!kept.into_iter().any(|entry| entry.text == *text)).then_some(text)
+    }
+
+    fn step(&mut self, up: bool) -> Reply {
+        let at = self
+            .drawn
+            .iter()
+            .position(|pick| Some(pick) == self.picked.as_ref());
+        let next = match at {
+            None => 0,
+            Some(at) if up => at.saturating_sub(1),
+            Some(at) => at + 1,
+        };
+        let next = self.drawn.get(next).cloned();
+        let moved = next.is_some() && next != self.picked;
+        if moved {
+            (self.picked, self.follows) = (next, true);
+        }
+        Reply::redraw_if(moved)
+    }
+
+    fn send(&mut self, asked: Remember) -> Reply {
+        self.problem = None;
+        self.forgot = matches!(asked, Remember::Forget(_) | Remember::ForgetFrom(_));
+        Reply::Send(Command::Ask(Ask::Memory(asked)))
+    }
+}
+
+impl Overlay for Page {
+    fn title(&self) -> &'static str {
+        "기억"
+    }
+
+    fn ask(&self) -> Option<Ask> {
+        Some(Ask::Memory(Remember::List))
+    }
+
+    fn arrived(&mut self, found: Found) {
+        let Found::Memory(found) = found else {
+            return;
+        };
+        match found {
+            Err(why) if self.memory().is_some() => {
+                (self.problem, self.forgot) = (Some(why), false);
+                // A line above the list moves it.
+                self.steady.away();
+            }
+            found => self.found = Some(found),
+        }
+    }
+
+    fn lists(&self) -> bool {
+        true
+    }
+
+    fn listed(&mut self, sessions: &[SessionEntry]) {
+        let titled = |entry: &SessionEntry| {
+            let title = entry.title();
+            let title = if title.is_empty() {
+                "제목 없는 세션"
+            } else {
+                title
+            };
+            (entry.id.clone(), title.to_owned())
+        };
+        self.titles = Some(sessions.iter().map(titled).collect());
+    }
+
+    fn tick(&mut self, now: Instant) {
+        let born = *self.born.get_or_insert(now);
+        self.now = now.saturating_duration_since(born);
+    }
+
+    /// Each section says it.
+    fn source(&self) -> Option<Source> {
+        None
+    }
+
+    fn hints(&self) -> Vec<Key> {
+        let mut hints = Vec::new();
+        if self.picked_new().is_some() {
+            hints.push(keys::KEEP_NOTE);
+        }
+        if self.picked_kept().is_some() {
+            hints.push(keys::DISCARD.to("지우기"));
+            hints.push(keys::FORGET_SESSION);
+        }
+        if !self.drawn.is_empty() {
+            hints.push(keys::UP.to("위"));
+            hints.push(keys::DOWN.to("아래"));
+        }
+        let more = self.scroll.hint();
+        hints.extend(more.map(|_| keys::PAGE_DOWN));
+        hints
+    }
+
+    fn key(&mut self, key: &KeyEvent) -> Reply {
+        if keys::UP.is(key) || keys::DOWN.is(key) {
+            return self.step(keys::UP.is(key));
+        }
+        if keys::KEEP_NOTE.is(key) {
+            let Some(text) = self.picked_new().cloned() else {
+                return Reply::Nothing;
+            };
+            return match self.steady.keeps(self.now, text.as_str()) {
+                Yes::Counts => self.send(Remember::Keep(text.as_str().to_owned())),
+                Yes::Unread => Reply::Say(UNREAD),
+                _ => Reply::Nothing,
+            };
+        }
+        let one = keys::DISCARD.is(key);
+        if one || keys::FORGET_SESSION.is(key) {
+            let Some((text, session)) = self.picked_kept() else {
+                return Reply::Nothing;
+            };
+            if !self.steady.still(self.now) {
+                return Reply::Nothing;
+            }
+            return self.send(if one {
+                Remember::Forget(text.as_str().to_owned())
+            } else {
+                Remember::ForgetFrom(session)
+            });
+        }
+        // The page keys and no others: the arrows move the mark.
+        self.scroll.key(key)
+    }
+
+    fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
+        // Read anew each time, so that it is never older than the session.
+        let nothing = Memory::default();
+        let proposals = memory::proposals(session, self.memory().unwrap_or(&nothing));
+        let found = self.found.as_ref().and_then(|found| found.as_ref().ok());
+        self.steady
+            .look(self.now, found.unwrap_or(&nothing), &proposals);
+        let lines = self.lines(&proposals);
+        self.drawn.clear();
+        for of in lines.iter().filter_map(|line| line.of.as_ref()) {
+            if self.drawn.last() != Some(of) {
+                self.drawn.push(of.clone());
+            }
+        }
+        if self
+            .picked
+            .as_ref()
+            .is_some_and(|picked| !self.drawn.contains(picked))
+        {
+            self.picked = None;
+        }
+
+        let area = indent(area, theme::INDENT);
+        let width = usize::from(area.width);
+        // What became of the last key stays above the list, wherever that is scrolled to.
+        let said = match &self.problem {
+            Some(why) => Some((why.as_str(), theme::BAD)),
+            None => self.forgot.then_some((memory::FORGOTTEN, theme::BUSY)),
+        };
+        let mut above = 0;
+        if let Some((words, style)) = said {
+            wrap(words, 0, width, |start, end| {
+                let words = words.get(start..end).unwrap_or_default();
+                paint(frame.buffer_mut(), row(area, above), words, style);
+                above += 1;
+            });
+        }
+
+        let quote = usize::from(theme::INDENT);
+        let mut rows = Vec::new();
+        for line in &lines {
+            let before = usize::from(line.of.is_some()) * quote + usize::from(line.quoted) * quote;
+            let width = width.saturating_sub(before);
+            wrap(&line.words, 0, width, |start, end| {
+                rows.push((line, line.words.get(start..end).unwrap_or_default()));
+            });
+        }
+        // A row stays empty, as in the other lists.
+        let top = above + 1;
+        self.scroll
+            .fit(rows.len(), usize::from(area.height).saturating_sub(top));
+        if std::mem::take(&mut self.follows) {
+            let is = |(line, _): &(&Line, &str)| line.of == self.picked;
+            if let (Some(head), Some(tail)) = (rows.iter().position(is), rows.iter().rposition(is))
+            {
+                self.scroll.show(tail);
+                self.scroll.show(head);
+            }
+        }
+        let buffer = frame.buffer_mut();
+        let mut marked = false;
+        for (at, (line, words)) in self.scroll.shown(&rows) {
+            let mut place = row(area, at + top);
+            let picked = line.of.is_some() && line.of == self.picked;
+            if picked && !marked {
+                paint(buffer, place, theme::PICKED, theme::ACCENT);
+                marked = true;
+            }
+            if line.of.is_some() {
+                place = indent(place, theme::INDENT);
+            }
+            if line.quoted {
+                paint(buffer, place, theme::QUOTE, theme::QUIET);
+                place = indent(place, theme::INDENT);
+            }
+            paint(buffer, place, words, line.style);
+            // A proposal is read once the last row of its text was on the screen.
+            if let Some(Pick::Proposed(text)) = &line.of
+                && line.quoted
+                && ends(&line.words, words)
+            {
+                self.steady.seen(text.as_str());
+            }
+        }
+    }
+}

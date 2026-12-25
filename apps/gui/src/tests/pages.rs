@@ -738,7 +738,8 @@ fn cp12_gui_panel_from_the_keyboard_is_waited_for() {
         ..COMMAND
     };
     // It opens, another one takes its place, and Esc leaves it in a window where it covers.
-    for (letter, name) in [('d', "바뀐 내용"), ('b', "브랜치")] {
+    // The last one is the second tab of its panel.
+    for (letter, name) in [('d', "바뀐 내용"), ('b', "브랜치"), ('m', "지침과 기억")] {
         ui.window.key(KeyEvent {
             key: Key::Command(letter),
             mods: shift,

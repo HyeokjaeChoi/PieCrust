@@ -847,6 +847,16 @@ impl App {
                 self.find(tx);
             }
             Key::Command('/') => self.dialog = Some(Dialog::Shortcuts),
+            // The second tab of a panel, so it has no icon of its own.
+            Key::Command(letter)
+                if key.mods.shift
+                    && letter
+                        .to_string()
+                        .eq_ignore_ascii_case(panels::MEMORY_KEY.0) =>
+            {
+                self.memory(true, tx);
+                tx.instant();
+            }
             Key::Command('r' | 'R') if key.mods.shift => {
                 self.chat.dictate();
                 chat::focus(tx);
