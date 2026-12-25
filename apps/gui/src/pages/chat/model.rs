@@ -6,7 +6,7 @@ use piecrust_client::attach::{Attachment, Picked, Tray, listed, pick, written};
 use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
-use piecrust_client::{Ask, Command, Naming, State};
+use piecrust_client::{Ask, Command, Naming, State, StatusPart};
 use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn, USER_SHELL, step};
 
 use super::call::{Part, parts};
@@ -71,6 +71,8 @@ pub(crate) struct Chat {
     pub(crate) menus: Menus,
     /// What the window does itself when it is written behind a `/`.
     own: Rc<[Own]>,
+    /// What the line under the input shows of the session, as the user chose it.
+    pub(crate) status: BTreeSet<StatusPart>,
     slash: slash::Menu,
     /// The files behind an `@`.
     pub(super) naming: Naming,
@@ -102,6 +104,11 @@ impl Chat {
         }
     }
 
+    /// The window's own commands, with the shortcuts that they have now.
+    pub(crate) fn commands(&mut self, own: Rc<[Own]>) {
+        self.own = own;
+    }
+
     /// Another session is shown. The input stays.
     pub(crate) fn attach(&mut self, workspace: Text, folder: PathBuf, session: Session) {
         // What was said belongs to where it was said.
@@ -115,6 +122,7 @@ impl Chat {
             attached: self.attached.wrapping_add(1),
             draft: std::mem::take(&mut self.draft),
             own: self.own.clone(),
+            status: std::mem::take(&mut self.status),
             // It is told only when it changes.
             row: self.row,
             // What was about to be sent stays with the input.

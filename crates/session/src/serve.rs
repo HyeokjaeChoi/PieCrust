@@ -1,15 +1,18 @@
 //! `piecrust-session`: one process for one session, which UIs start, leave and come back to.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::future::Future;
 use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use piecrust_boundary::doctor::Examined;
 use piecrust_boundary::index::{self, About, Held};
-use piecrust_boundary::{Choice, Left, Refusal, Start, Started, kept};
+use piecrust_boundary::{Choice, Left, Programs, Refusal, Start, Started, kept};
 use piecrust_core::{Event, Session, Text, step};
 use piecrust_protocol::{
     Hello, Kept, KeptAnswer, MAX_KEPT, MAX_SOCKET_PATH, PROTOCOL, Places, SessionId, TAKEN, build,
@@ -55,6 +58,34 @@ pub fn run(
         .parse()
         .map_err(|_| format!("{id}: 세션 ID가 아닙니다"))?;
     serve(places, &id, workspace, world)
+}
+
+/// A path is no longer.
+const MAX_FOLDER: u64 = 4096;
+
+/// `piecrust-session --doctor`, with the folder on stdin: prints what
+/// [`doctor`](piecrust_boundary::doctor) finds, as a JSON list of
+/// [`Check`](piecrust_protocol::doctor::Check). `key` says whether the user has put an LLM key,
+/// and reads none.
+pub fn doctor(
+    places: &Places,
+    programs: Result<Programs, String>,
+    key: Option<bool>,
+) -> Result<ExitCode, String> {
+    let mut folder = Vec::new();
+    let read = io::stdin().take(MAX_FOLDER).read_to_end(&mut folder);
+    read.map_err(|error| error.to_string())?;
+    // The policy that a session in it would read. A folder that is not there has none.
+    let workspace = fs::canonicalize(OsStr::from_bytes(&folder)).ok();
+    let state_dir = workspace.map(|workspace| places.policy(&workspace));
+    let checks = piecrust_boundary::doctor::doctor(Examined {
+        kept: places.kept(),
+        run_dir: places.running(),
+        state_dir: state_dir.as_deref(),
+        programs,
+        key,
+    });
+    print(serde_json::to_vec(&checks)).map(|()| ExitCode::SUCCESS)
 }
 
 fn list(places: &Places) -> Result<(), String> {

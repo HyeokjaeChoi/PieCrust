@@ -169,6 +169,8 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "세션 끝내기",
         "대화에서 찾기",
         "받아쓰기",
+        "설정",
+        "진단",
         "도움말과 단축키",
         "/review",
         "/skill:release-notes",

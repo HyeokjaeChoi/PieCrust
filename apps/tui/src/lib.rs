@@ -7,7 +7,7 @@
 //! use piecrust_client::{Open, connect_beside_this_program};
 //!
 //! let open = Open::New("/work/project".into());
-//! let status = piecrust_tui::run(connect_beside_this_program, Some(open))?;
+//! let status = piecrust_tui::run(connect_beside_this_program, Some(open), None)?;
 //! # drop(status);
 //! # Ok::<(), std::io::Error>(())
 //! ```
