@@ -583,9 +583,26 @@ pub struct Attempt {
     pub scope: Scope,
 }
 
+/// Every name in IANA's list of OAuth parameters, as of 2026-12-26. Some of them have a login
+/// server read the whole request somewhere else, as `request_uri` does.
+const REGISTERED: &str = "\
+    client_id client_secret response_type redirect_uri scope state code error \
+    error_description error_uri grant_type access_token token_type expires_in username \
+    password refresh_token nonce display prompt max_age ui_locales claims_locales \
+    id_token_hint login_hint acr_values claims registration request request_uri id_token \
+    session_state assertion client_assertion client_assertion_type code_verifier \
+    code_challenge code_challenge_method claim_token pct rpt ticket upgraded vtr device_code \
+    resource audience requested_token_type subject_token subject_token_type actor_token \
+    actor_token_type issued_token_type response_mode nfv_token iss sub aud exp nbf iat jti \
+    ace_profile nonce1 nonce2 ace_client_recipientid ace_server_recipientid req_cnf rs_cnf \
+    cnf authorization_details dpop_jkt sign_info kdcchallenge trust_chain dcql_query \
+    client_metadata request_uri_method transaction_data wallet_nonce response_uri vp_token \
+    verifier_info expected_origins ecdh_info kdc_dh_creds";
+
 impl Attempt {
-    /// The address for the user's browser. `None` if the login server has already put one of
-    /// these words into its own: of two answers to one question nobody knows which one counts.
+    /// The address for the user's browser. `None` if the login server has put a word into its own
+    /// address that OAuth gives a meaning: then it may do something else than what the user was
+    /// shown.
     pub fn page(&self, state: &str, challenge: &str) -> Option<String> {
         let scope = self.scope.to_string();
         let mut pairs = vec![
@@ -605,7 +622,10 @@ impl Attempt {
         let own = own.split('&').map(|pair| pair.split('=').next());
         for name in own.flatten() {
             let name = decode(name)?;
-            if name == "scope" || pairs.iter().any(|(known, _)| *known == name) {
+            if REGISTERED
+                .split(' ')
+                .any(|known| known.eq_ignore_ascii_case(&name))
+            {
                 return None;
             }
         }

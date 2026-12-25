@@ -467,6 +467,16 @@ fn cp22_page_says_something_else_than_what_was_checked() {
         "state",
         "%",
         "scope=all",
+        "response_type=token",
+        "request=e30.e30.",
+        "tenant=7&request_uri=https://evil.example/r",
+        "Request_URI=x",
+        "response_mode=fragment",
+        "prompt=none",
+        "claims=x",
+        "resource=x",
+        "client_secret=x",
+        "kdc_dh_creds=x",
     ] {
         attempt.server.authorization = url(&format!("https://login.example/authorize?{query}"));
         assert_eq!(attempt.page("S", "C"), None, "{query}");
