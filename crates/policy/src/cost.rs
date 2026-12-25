@@ -23,8 +23,8 @@ pub const PRICES_OF: &str = "2026-12-25";
 pub(crate) const IMAGE: u64 = 5_000;
 /// What the API adds to a request by itself, for example to explain the tools.
 const ADDED: u64 = 1_000;
-/// Another model may count more tokens for the same text.
-const OTHER_MODEL: (u64, u64) = (3, 2);
+/// Another model may count more tokens for the same text: this many for each two.
+const OTHER_MODEL: u64 = 3;
 /// An answer that could not get this long is not begun, unless the request wants less.
 const LEAST: u64 = 8_192;
 /// Tokens that a model writes in a second at the most. Fast mode writes up to 2.5 times as many.
@@ -344,6 +344,11 @@ impl Hold {
     pub fn instead(&self) -> impl Iterator<Item = &str> {
         self.chain.iter().skip(1).map(|(model, _)| model.as_str())
     }
+
+    /// The most that the request may cost.
+    pub fn amount(&self) -> u64 {
+        self.amount
+    }
 }
 
 /// Why a request is not sent.
@@ -351,8 +356,8 @@ impl Hold {
 pub enum NotSent {
     /// It may cost `needs`, and `left` is left of the limit.
     Limit { needs: u64, left: u64 },
-    /// It would fit if no other request ran.
-    Busy,
+    /// It may cost `needs`, and would fit if no other request ran.
+    Busy { needs: u64 },
     /// Its model has no price here, so no limit can hold.
     Unpriced,
     /// What was spent is not known, and the user has not said how to go on.
@@ -370,7 +375,7 @@ impl fmt::Display for NotSent {
                 "out of budget: this request may cost more than is left of the user's limit for \
                  the session. Only the user can raise it"
             }
-            Self::Busy => {
+            Self::Busy { .. } => {
                 "rate limit: the rest of the user's limit for the session is held for requests \
                  that still run"
             }
@@ -423,6 +428,8 @@ pub struct Kept {
     /// Answers that did not say what they cost.
     pub guessed: u64,
     pub choices: Choices,
+    /// When answers were cut off by something else than the user, of those that were guessed last.
+    pub cuts: Vec<Duration>,
 }
 
 #[derive(Debug, Default)]
@@ -446,6 +453,7 @@ impl Ledger {
             spent: kept.spent,
             uncounted: kept.uncounted,
             guessed: kept.guessed,
+            cuts: kept.cuts.into(),
             rules: Rules {
                 choices: kept.choices,
                 ..Rules::default()
@@ -473,6 +481,7 @@ impl Ledger {
             uncounted: self.uncounted,
             guessed: self.guessed,
             choices: self.rules.choices.clone(),
+            cuts: self.cuts.iter().copied().collect(),
         }
     }
 
@@ -523,11 +532,10 @@ impl Ledger {
             return Err(NotSent::Damaged);
         }
         let most = self.most(ask);
-        let (times, of) = OTHER_MODEL;
         let input = std::iter::once((ask.model.clone(), most)).chain(
             ask.fallbacks
                 .iter()
-                .map(|id| ((*id).to_owned(), most.saturating_mul(times).div_ceil(of))),
+                .map(|id| ((*id).to_owned(), by_another(most))),
         );
         let input: Vec<(String, u64)> = input.collect();
         let mut hold = Hold {
@@ -539,7 +547,11 @@ impl Ledger {
             mark: ask.parts.last().map(|part| part.mark),
         };
         let Some(limit) = self.limit else {
-            hold.amount = hold.most(ask.max_tokens).unwrap_or_default();
+            // What has no price is counted at once, for the same reason as the rest is held.
+            match hold.most(ask.max_tokens) {
+                Some(amount) => hold.amount = amount,
+                None => self.uncounted = self.uncounted.saturating_add(1),
+            }
             self.held = self.held.saturating_add(hold.amount);
             return Ok(hold);
         };
@@ -555,7 +567,7 @@ impl Ledger {
             }
             if hold.fallbacks == 0 {
                 return Err(match needs <= left {
-                    true => NotSent::Busy,
+                    true => NotSent::Busy { needs },
                     false => NotSent::Limit { needs, left },
                 });
             }
@@ -575,10 +587,13 @@ impl Ledger {
         Ok(hold)
     }
 
-    /// `now` is any clock that does not go back. True if the answer was cut off and counts in full,
-    /// because there were too many like that.
+    /// `now` is of a clock that is the same for every process of the session. True if the answer was
+    /// cut off and counts in full, because there were too many like that.
     pub fn settle(&mut self, hold: Hold, end: End, now: Duration) -> bool {
         self.held = self.held.saturating_sub(hold.amount);
+        if hold.most(hold.max_tokens).is_none() {
+            self.uncounted = self.uncounted.saturating_sub(1);
+        }
         let known = match &end {
             End::Free | End::Unsaid => None,
             End::Counted(attempts) => attempts.first().map(|(model, tokens)| (model, tokens)),
@@ -634,13 +649,21 @@ impl Ledger {
     }
 }
 
+/// The most tokens that another model counts for a text of so many.
+fn by_another(tokens: u64) -> u64 {
+    tokens.saturating_mul(OTHER_MODEL).div_ceil(2)
+}
+
 impl Hold {
-    /// The most that it can cost with this many `max_tokens`: every model reads all of it, writes
-    /// all of it to the cache and answers as long as it may. `None` if one has no price.
+    /// The most that it can cost with this many `max_tokens`: every model answers as long as it may
+    /// and only then refuses. The next one reads the request and all of these answers, and writes
+    /// it to the cache. `None` if one has no price.
     fn most(&self, max_tokens: u64) -> Option<u64> {
-        self.chain.iter().try_fold(0_u64, |sum, (model, input)| {
+        let mut chain = self.chain.iter().zip(0_u64..);
+        chain.try_fold(0_u64, |sum, ((model, input), before)| {
+            let answers = by_another(before.saturating_mul(max_tokens));
             let tokens = Tokens {
-                write: *input,
+                write: input.saturating_add(answers),
                 output: max_tokens,
                 ..Tokens::default()
             };

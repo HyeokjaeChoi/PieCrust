@@ -59,6 +59,7 @@ jobs:
                 done
               done
               PROPTEST_CASES=20000 PROPTEST_RNG_SEED=$GITHUB_RUN_ID cargo nextest run -p piecrust-policy --locked approval::
+              PROPTEST_CASES=5000 PROPTEST_RNG_SEED=$GITHUB_RUN_ID cargo nextest run -p piecrust-proxy --locked model::
     name: ${{ matrix.name }}
     runs-on: ubuntu-26.04
     timeout-minutes: 180

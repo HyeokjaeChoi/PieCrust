@@ -154,6 +154,8 @@ pub struct Started {
     pub uses_lfs: bool,
     /// Why the model was not given the notes that the user keeps. Tell the user when it starts.
     pub no_memory: Option<String>,
+    /// The model that the session begins with, as this side knows it and not as pi says it.
+    pub model: String,
     /// What became of sessions whose processes were killed. Tell the user.
     pub earlier: Vec<Left>,
     surroundings: Surroundings,
@@ -559,10 +561,11 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     if let Some(servers) = mcp.config(&proxy.llm_base_url(), proxy.token().expose_secret()) {
         settings_file("agent/mcp.json", &servers).map_err(settings)?;
     }
+    let model = choice.model.unwrap_or_else(|| MODEL.to_owned());
     // Defaults and not arguments, so that pi goes on with what the conversation has.
     let mut defaults = json!({
         "defaultProvider": "anthropic",
-        "defaultModel": choice.model.as_deref().unwrap_or(MODEL),
+        "defaultModel": model,
     });
     if let (Some(effort), Some(defaults)) = (choice.effort, defaults.as_object_mut()) {
         defaults.insert("defaultThinkingLevel".to_owned(), json!(effort));
@@ -713,6 +716,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         inside,
         uses_lfs,
         no_memory,
+        model,
         notes,
         earlier: Vec::new(),
     })

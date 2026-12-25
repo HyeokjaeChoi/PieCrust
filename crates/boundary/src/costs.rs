@@ -57,6 +57,7 @@ impl Costs {
             fallbacks: texts(&account.choices.fallbacks),
             last: last.map(|(asked, by)| (Text::new(asked), Text::new(by))),
             over: account.over,
+            busy: account.busy,
             damaged: account.damaged,
             unkept: account.unkept,
         }
@@ -132,6 +133,9 @@ fn line(news: &News) -> String {
         News::InFull => "한 시간에 여러 답이 끝까지 오지 않고 끊겼습니다. 이제부터 그런 답은 \
              끝까지 쓴 것으로 셉니다. 직접 멈춘 답은 걸린 시간으로 어림합니다."
             .to_owned(),
+        News::More => "요청한 모델의 이름이 너무 많아 이제부터 하나씩 알리지 않습니다. 샌드박스 \
+             안의 코드가 지어낸 이름일 수 있습니다. 든 비용은 이름과 관계없이 셉니다."
+            .to_owned(),
     }
 }
 
@@ -145,7 +149,10 @@ fn not_sent(model: &str, why: NotSent) -> String {
             dollars(needs),
             dollars(left)
         ),
-        NotSent::Busy => "다른 요청이 끝나기를 기다립니다.".to_owned(),
+        NotSent::Busy { .. } => "모델에 요청을 보내지 않았습니다. 한도까지 남은 금액을 지금 도는 \
+             요청이 잡아 두고 있습니다. 그 요청이 끝난 뒤 다시 시도하거나 비용 패널에서 한도를 \
+             올리세요."
+            .to_owned(),
         NotSent::Unpriced => format!(
             "{model} 모델에 요청을 보내지 않았습니다. 가격을 몰라 한도를 지킬 수 없습니다. 다른 \
              모델을 고르거나 비용 패널에서 한도를 없애세요."
@@ -179,6 +186,10 @@ mod tests {
             (
                 NotSent::Unpriced,
                 &["Opus 5.5", "가격", "다른 모델", "한도를 없애"],
+            ),
+            (
+                NotSent::Busy { needs: 1 },
+                &["지금 도는 요청", "끝난 뒤", "한도를 올리세요"],
             ),
             (NotSent::Damaged, &["손상", "새로 정하거나", "한도 없이"]),
             (NotSent::NotKept, &["디스크", "한도를 없애"]),

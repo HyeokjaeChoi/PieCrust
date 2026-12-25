@@ -194,8 +194,9 @@ fn cp26_damaged_record_hides_what_is_wrong_or_a_way_out() {
 
 #[test]
 fn cp26_picked_line_or_text_beyond_it_cannot_be_seen_on_a_small_screen() {
+    // What this one says is the longest.
     let cost = Cost {
-        over: true,
+        busy: true,
         ..fixtures::costs()
     };
     let switches = cost.groups().into_iter().flat_map(|group| group.switches);
@@ -223,7 +224,7 @@ fn cp26_picked_line_or_text_beyond_it_cannot_be_seen_on_a_small_screen() {
         for _ in 0..30 {
             ui.key(KeyCode::Up, NONE);
         }
-        assert!(said(&ui).contains("남은 금액이 모자랄"), "{}", ui.screen());
+        assert!(said(&ui).contains("지금 도는 요청이"), "{}", ui.screen());
         // Enter does nothing to a line that was scrolled away, and brings it back.
         if height == 8 {
             assert!(!ui.screen().contains('▌'), "{}", ui.screen());

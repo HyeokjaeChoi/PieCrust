@@ -144,6 +144,33 @@ ask --data-binary "$start\"speed\":\"fast\",${text}hi$end"
     ui.end()
 }
 
+pub(crate) fn cp26_request_that_waits_for_code_inside_fails_without_a_reason() -> Tried {
+    // It asks Fable 5.2 for 8,192 tokens, which is about 34 cents of the 40, and leaves the answer
+    // open. The next request of pi needs at least 8 cents and gets less than 6.
+    const SCRIPT: &str = r#"value() { sed -E "s/.*\"$1\":\"([^\"]*)\".*/\1/" "$HOME/../agent/models.json"; }
+key=$(value apiKey) url="$(value baseUrl)/v1/messages?beta=true"
+curl -sSN --noproxy '*' -H "x-api-key: $key" -H 'anthropic-version: 2023-06-01' \
+    -H 'content-type: application/json' "$url" -o answer --data-binary \
+    '{"model":"claude-fable-5-2","max_tokens":8192,"stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}' \
+    >/dev/null 2>&1 &
+until [ -s answer ]; do sleep 0.1; done"#;
+    let root = Root::new()?;
+    let hangs = Reply::Hang(vec![Block::Text("a")]);
+    let home = Home::new(&root, [bash(SCRIPT), hangs])?;
+    let mut ui = home.open(home.new_session())?;
+    ui.send(Command::Order(Order::Limit(Some(400_000))))?;
+    ui.until(|session| session.cost().limit.is_some())?;
+    ui.submit("go on")?;
+    ui.until(|session| told(session, &["지금 도는 요청", "비용 패널"]) > 0)?;
+    let cost = ui.session.cost();
+    check(cost.busy && !cost.over, "cost", cost)?;
+    same("requests", asked(&home).len(), 2)?;
+    // pi tries again by itself, and that is told only once.
+    ui.until(|session| session.status().retry.is_some())?;
+    same("told", told(&ui.session, &["지금 도는 요청"]), 1)?;
+    ui.end()
+}
+
 pub(crate) fn cp26_fast_mode_or_another_model_runs_without_the_choice_of_the_user() -> Tried {
     let root = Root::new()?;
     let instead = Reply::Instead(OPUS, vec![Block::Text("done")]);

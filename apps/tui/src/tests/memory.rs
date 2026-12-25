@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use crossterm::event::KeyCode;
+use piecrust_client::approval::Event;
 use piecrust_client::memory::{Memory, Remember};
 use piecrust_client::{Ask, Command, Found, SessionEntry, SessionId, Update};
 use piecrust_core::Text;
@@ -114,6 +115,23 @@ fn cp17_tui_key_keeps_or_forgets_what_is_not_picked() {
     page.down(1);
     let keep = asked(Remember::Keep(fixtures::PROPOSALS[1].into()));
     assert_eq!(page.key(KeyCode::Char('ㄴ')), [keep]);
+}
+
+#[test]
+fn cp17_tui_time_before_a_key_counts_runs_under_a_card() {
+    let mut page = Page::open(60, &["짧은 제안"]);
+    // Below the two notes that are kept.
+    page.down(3);
+    let [(question, _), ..] = fixtures::questions();
+    page.ui.update(Update::Approval(Event::Asked(question)));
+    page.wait();
+    page.wait();
+    page.ui.update(Update::Approval(Event::Over));
+    assert!(page.ui.screen().contains("짧은 제안"));
+    assert_eq!(page.key(KeyCode::Char('s')), []);
+    page.wait();
+    let keep = asked(Remember::Keep("짧은 제안".into()));
+    assert_eq!(page.key(KeyCode::Char('s')), [keep]);
 }
 
 #[test]
