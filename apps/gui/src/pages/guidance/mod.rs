@@ -11,7 +11,8 @@ use crate::shared::kit::{El, Kit, ScrollSpec, Tx, boxed, button, col, paragraph,
 use crate::shared::panel::{Top, panel};
 
 pub(crate) const NAME: &str = "지침과 기억";
-const BODY: &str = "instructions";
+/// Not the key of the panel around it, so that paging finds the part that scrolls.
+pub(crate) const BODY: &str = "instructions body";
 
 /// `None` until the first answer.
 #[derive(Default)]
@@ -30,6 +31,7 @@ pub(crate) fn view<S: 'static>(
     covers: Option<f32>,
     tabs: El,
     other: Option<Vec<El>>,
+    laid: fn(&mut S, [f32; 4]),
 ) -> El {
     let known = matches!(page.0, Some(Ok(_))) && other.is_none();
     let top = Top {
@@ -63,6 +65,7 @@ pub(crate) fn view<S: 'static>(
         .gap(S5)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
+        .on_layout(laid)
         .children(content);
     let from = known.then(|| {
         let words = Instructions::SOURCE.words();

@@ -138,4 +138,7 @@ test("a note that is too long to keep is proposed", async () => {
   const pi = load(remember);
   await pi.call({ text: "a".repeat(1024) });
   await assert.rejects(async () => pi.call({ text: "가".repeat(342) }), /longer/);
+  // What is around the text is not kept, so it does not count.
+  await pi.call({ text: `\n${"x\n".repeat(20)}` });
+  await assert.rejects(async () => pi.call({ text: "x\n".repeat(21) }), /20 lines/);
 });

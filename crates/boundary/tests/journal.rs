@@ -500,7 +500,8 @@ fn cp02_file_larger_than_a_journal_gets_is_read() {
     file.set_len(MAX_LEN + 1).unwrap();
     assert!(matches!(try_open(&path), Err(OpenError::TooLarge)));
     file.set_len(MAX_LEN).unwrap();
-    assert!(try_open(&path).is_ok());
+    // It says why, if not.
+    try_open(&path).unwrap();
 }
 
 // ------------------------------------------------------------------ opened
