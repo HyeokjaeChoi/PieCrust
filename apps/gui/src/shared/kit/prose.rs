@@ -32,6 +32,8 @@ pub(crate) fn prose<S: 'static>(
     let style = MarkdownStyle::from_kit(k)
         .body_font(theme::BODY)
         .inline_code_bg(k.bg.neutral_weak.rest)
+        // Mono looks larger and heavier than the words around it at their size.
+        .inline_code_font(0.85, 400.0)
         .link_underline(k.fg.link);
     Markdown::new(source)
         .key(key)

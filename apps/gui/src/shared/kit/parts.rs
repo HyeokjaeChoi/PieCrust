@@ -352,7 +352,7 @@ pub(crate) fn choosing_button(
     chosen: bool,
 ) -> IconButton {
     let ink = if chosen { k.fg.accent } else { k.fg.muted };
-    let (fill, ground) = (k.bg.accent_weak, k.bg.neutral_weak);
+    let (fill, ground) = (k.bg.default.rest, k.bg.neutral_weak);
     let radius = IconButtonMetrics::kit(k).large.radius;
     let glyph = move |ink| {
         // As large as the button around the icon.

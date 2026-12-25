@@ -237,7 +237,6 @@ pub(crate) struct Bg {
     pub neutral_weak: Ground,
     pub accent_solid: Ground,
     pub critical_solid: Ground,
-    pub accent_weak: Color,
     pub critical_weak: Color,
     /// Only the approval of a host, to keep the kinds of an approval apart.
     pub informative_weak: Color,
@@ -339,7 +338,6 @@ shadow 000000 000000
 bg_accent_solid 1A1C20 F3F4F5
 bg_accent_solid_hover 2A3038 FFFFFF
 bg_accent_solid_pressed 454C59 DCDEE3
-bg_accent_weak DCDEE3 393D46
 fg_accent 1A1C20 F3F4F5
 fg_on_accent FFFFFF 16171B
 ";
@@ -391,7 +389,6 @@ impl Kit {
             neutral_weak: ground("bg_neutral_weak"),
             accent_solid: ground("bg_accent_solid"),
             critical_solid: ground("bg_critical_solid"),
-            accent_weak: one("bg_accent_weak"),
             critical_weak: one("bg_critical_weak"),
             informative_weak: one("bg_informative_weak"),
             warning_weak: one("bg_warning_weak"),
@@ -610,7 +607,7 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
     });
     k.metrics.switch_look = Some(SwitchLook::flat(&k));
     k.metrics.segmented_look = Some(SegmentedLook {
-        track_fill: bg.neutral_weak.rest,
+        track_fill: bg.floating.pressed,
         indicator_fill: bg.accent_solid.rest,
         active_ink: fg.on_accent,
         inactive_ink: fg.muted,

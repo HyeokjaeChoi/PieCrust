@@ -176,6 +176,8 @@ fn look(k: &Kit) -> DiffLook {
     DiffLook::from_kit(k)
         .added_number(k.fg.muted)
         .removed_number(k.fg.muted)
+        .gap(k.bg.default.rest)
+        .faint(k.fg.subtle)
 }
 
 /// Puts `+` and `−` before the changed lines. rune only colours them.

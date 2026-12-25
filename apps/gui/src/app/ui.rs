@@ -168,14 +168,12 @@ fn sheet(k: &Kit, content: El) -> El {
     if !k.crust {
         return content;
     }
-    let sheet = col()
-        .w_full()
+    // The content is the sheet itself: a column in between would leave it no definite height.
+    let sheet = content
         .grow(1.0)
         .min_h(0.0)
         .radius(k.radius.lg)
-        .clip_rounded(k.radius.lg)
-        .fill(k.bg.default.rest)
-        .child(content);
+        .clip_rounded(k.radius.lg);
     col().h_full().pl(S2).py(S2).child(sheet)
 }
 
