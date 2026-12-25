@@ -25,5 +25,7 @@ M7에서 같은 방법으로 둘을 더했다. 각 명세의 머리글이 규칙
 ## 검사
 
 - Rust `step`이 커밋한 순서에서 명세와 같다: `cp02_step_differs_from_the_specification_on_a_recorded_run`
+- 비용 한도의 Rust가 커밋한 순서에서 명세와 같다: `cp26_spending_differs_from_the_specification_on_a_recorded_run`
+- 검사 없음: 되돌리기의 명세와 코드가 같은 것. 재생할 `step`이 없다. 코드는 [ADR 0013](0013-undo-opens-a-new-session.md)의 시험이 본다.
 - 검사 없음: TLC로 모든 상태를 보는 것, 임의 순서 1,000개. `cpNN_` 시험이 아니라 CI의 `spec` job과 `model-deep.yml`이 `scripts/spec-check.sh`, `scripts/spec-traces.mjs`로 한다.
 - 검사 없음: 명세를 쓴 에이전트와 코드를 쓴 에이전트가 다른 것. 기록으로만 남는다.
