@@ -15,8 +15,8 @@ use tokio::time::timeout;
 
 use super::cp08::held;
 use super::fixture::{
-    PATIENCE, Open, Place, Root, Tried, bash, check, done, hear, listen, listener, named_pipe, on_runtime,
-    outputs, said, same,
+    Open, PATIENCE, Place, Root, Tried, bash, check, done, hear, listen, listener, named_pipe,
+    on_runtime, outputs, said, same,
 };
 use super::push::asked;
 

@@ -931,7 +931,8 @@ fn cp11_message_changes_without_a_new_version() {
         }
     }
     assert_eq!(PROTOCOL, VERSION, "commit the messages of the new version");
-    // While nobody has the version yet, what is printed here goes into its files.
+    // While no release carries the version, whatever branch it is on, what is printed here goes
+    // into its files: a UI and its session always come from the same build.
     let now = lines(&to_session).unwrap();
     assert!(now == TO_SESSION, "raise PROTOCOL\n{now}");
     let now = lines(&to_ui).unwrap();
