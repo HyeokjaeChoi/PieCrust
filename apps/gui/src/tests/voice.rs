@@ -146,6 +146,8 @@ fn issue_73_gui_words_that_came_under_an_approval_wait_for_enter() {
     ui.pass(Duration::from_millis(1500));
     ui.update(Update::Approval(Decision::Approved(question.id)));
     ui.until("the words", |ui| ui.window.state.draft().contains("들은"));
+    // The yes itself makes the window ask for the jobs.
+    drop(ui.sent());
     ui.press(Key::Enter);
     assert_eq!(ui.sent(), []);
     assert!(ui.shows("저절로 끝났습니다"), "{:#?}", ui.texts());
