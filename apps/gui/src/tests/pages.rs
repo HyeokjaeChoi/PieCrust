@@ -1874,6 +1874,57 @@ fn shade([r, g, b, a]: [f32; 4]) -> Color {
 /// The composer has no dark outline at rest. Its surface, its words and its buttons set it off,
 /// and the outline comes with the keyboard or with increased contrast.
 #[test]
+fn cp12_gui_composer_looks_focused_while_another_field_or_a_button_is() {
+    let mut ui = Ui::new(WIDE);
+    ui.update(Update::Sessions(sessions()));
+    // The edge that says that the keyboard is in the composer: a line around its frame.
+    let edged = |ui: &Ui| {
+        let editor = named(ui, "textbox", "메시지").path;
+        let path = editor.strip_suffix("/scroll/input").unwrap().to_owned();
+        let mut elements = ui.window.elements().into_iter();
+        let [x, y, width, height] = elements.find(|element| element.path == path).unwrap().rect;
+        let around = [x, y, width, height];
+        outlines(ui).iter().any(|(rect, _)| {
+            let apart = rect.iter().zip(around).map(|(a, b)| (a - b).abs());
+            apart.fold(0.0, f32::max) < 3.0
+        })
+    };
+    // Tabs until the keyboard is on this.
+    let reach = |ui: &mut Ui, role: &str, name: &str| {
+        for _ in 0..40 {
+            ui.press(Key::Tab);
+            let on_it = |element: &ElementInfo| {
+                let named = element.accessible_name.as_ref().or(element.label.as_ref());
+                element.focus_visible && element.role == role && named.is_some_and(|n| n == name)
+            };
+            if ui.window.elements().iter().any(on_it) {
+                return;
+            }
+        }
+        panic!("no way to {name}");
+    };
+    ui.write("말");
+    reach(&mut ui, "textbox", "메시지");
+    assert!(edged(&ui), "the composer has the keyboard");
+    reach(&mut ui, "button", "보내기");
+    assert!(!edged(&ui), "a button in it has the keyboard");
+
+    ui.click("button", "파서를 고쳐 줘 메뉴");
+    ui.click("menuitem", "이름 바꾸기…");
+    reach(&mut ui, "textbox", "세션 이름");
+    assert!(!edged(&ui), "the name of a session has the keyboard");
+    ui.press(Key::Escape);
+
+    let mods = Mods {
+        shift: true,
+        ..COMMAND
+    };
+    ui.chord(Key::Command('f'), mods);
+    reach(&mut ui, "textbox", "파일 이름 찾기");
+    assert!(!edged(&ui), "the search of the files has the keyboard");
+}
+
+#[test]
 fn cp12_gui_composer_cannot_be_told_from_its_ground_or_has_no_edge_when_needed() {
     let composer = |ui: &Ui| {
         let found = ui.window.find_all_by_role("textbox", "메시지");
