@@ -171,6 +171,8 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "세션 끝내기",
         "대화에서 찾기",
         "받아쓰기",
+        "설정",
+        "진단",
         "도움말과 단축키",
         "/fix-tests",
         "/skill:release-notes",
@@ -764,4 +766,47 @@ fn cp10_gui_small_picture_takes_huge_memory_to_decode() {
     // Not interlaced, it is read row by row, and so is as welcome as any screenshot.
     let rows = why(cut(0, 0x5d98_87cb));
     assert!(!rows.contains("budget"), "refused: {rows}");
+}
+
+/// What was picked for one workspace was judged by it.
+#[test]
+fn cp07_gui_attached_file_goes_to_another_workspace() {
+    let folder = to_attach("moved");
+    let work = folder.join("work").display().to_string();
+    let other = folder.join("other").display().to_string();
+    let hint = "워크스페이스가 바뀌어 첨부를 뺐습니다: note.txt";
+    let mut ui = beside(&folder);
+    drops(&mut ui, &[folder.join("note.txt")]);
+    ui.write("이거 봐");
+    // The same folder again, as after a link that was made anew, and after a session of another
+    // build, which shows none.
+    ui.update(attached(9, &work, Session::default()));
+    ui.update(Update::OtherBuild);
+    ui.update(attached(9, &work, Session::default()));
+    assert!(
+        ui.shows("note.txt · 6 B") && !ui.shows(hint),
+        "{:?}",
+        ui.texts()
+    );
+    ui.update(attached(8, &other, Session::default()));
+    assert!(
+        !ui.shows("note.txt · 6 B") && ui.shows(hint),
+        "{:?}",
+        ui.texts()
+    );
+    drop(ui.sent());
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Submit("이거 봐".into())]);
+
+    // Nothing was there to judge by what was picked before the first session.
+    let mut ui = Ui::begin(USUAL, false, Some(Open::Existing(id(9))));
+    drops(&mut ui, &[folder.join("note.txt")]);
+    assert!(ui.shows("note.txt · 6 B"), "{:?}", ui.texts());
+    ui.update(attached(9, &work, Session::default()));
+    assert!(
+        !ui.shows("note.txt · 6 B") && ui.shows(hint),
+        "{:?}",
+        ui.texts()
+    );
+    remove(folder);
 }

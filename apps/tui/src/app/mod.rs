@@ -15,8 +15,9 @@ use piecrust_client::attach::{Picked, pick};
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
-    Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, OPENING, Open, SessionEntry, SessionId,
-    State, Update, review::Review,
+    Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open,
+    SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, bound, rebind,
+    review::Review,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Source, Text, Turn, step};
@@ -27,12 +28,13 @@ use ratatui::layout::Rect;
 use crate::app::approval::{Approval, Did};
 use crate::app::ask::{Answer, Ask, Question};
 use crate::pages::chat::{About, Chat};
+use crate::pages::doctor;
 use crate::pages::sessions::Sessions;
-use crate::shared::menu::{Does, Entry, Overlay};
+use crate::shared::menu::{Does, Entry, Overlay, Shown};
 use crate::shared::text::{
     indent, paint, paint_clipped, paint_hints, paint_path, row, width, wrap,
 };
-use crate::shared::{Place, Reply, keys, theme};
+use crate::shared::{Change, Place, Reply, keys, theme};
 
 pub use terminal::run;
 #[cfg(test)]
@@ -95,6 +97,14 @@ pub(crate) struct App {
     moved: Instant,
     /// `NO_COLOR` is not set.
     colour: bool,
+    settings: Settings,
+    /// Without one they hold as long as this UI does.
+    file: Option<SettingsFile>,
+    /// Whether the terminal is in front. `None` while it has not said, as some never do.
+    focused: Option<bool>,
+    watch: Watch,
+    /// What the user is to be told of outside the screen.
+    notice: Option<Notice>,
     /// The next frame sends every cell, for a terminal that something else wrote to.
     repaint: bool,
     /// The screen no longer shows what is here.
@@ -128,6 +138,11 @@ impl App {
             busy_since: None,
             moved: Instant::now(),
             colour,
+            settings: Settings::default(),
+            file: None,
+            focused: None,
+            watch: Watch::default(),
+            notice: None,
             repaint: false,
             changed: true,
             copied: None,
@@ -137,6 +152,117 @@ impl App {
             app.go(Place::Sessions);
         }
         app
+    }
+
+    /// Takes the settings of this file, and keeps them there.
+    pub(crate) fn settings_from(&mut self, file: SettingsFile) {
+        self.settings = file.read();
+        self.file = Some(file);
+        self.bind();
+    }
+
+    /// The keys as the settings have them.
+    fn bind(&self) {
+        let actions = menu::actions();
+        let actions: Vec<Action> = actions.iter().map(menu::Named::action).collect();
+        let chords = bound(&actions, &self.settings.keys, keys::reserved);
+        let chosen: Vec<(&str, Option<&str>)> = menu::actions()
+            .iter()
+            .zip(chords)
+            .filter(|(named, chord)| named.default.as_deref() != *chord)
+            .map(|(named, chord)| (named.entry.names[1], chord))
+            .collect();
+        keys::choose(&chosen);
+    }
+
+    /// Makes one change of the settings. The error is for the page.
+    fn change(&mut self, change: Change) -> Option<String> {
+        let mut refused = None;
+        let apply = |settings: &mut Settings| match change {
+            Change::Theme(theme) => settings.theme = theme,
+            Change::Notify(notify) => settings.notify = notify,
+            Change::Status(part, shows) => {
+                if shows {
+                    settings.status.insert(part);
+                } else {
+                    settings.status.remove(&part);
+                }
+            }
+            Change::Key(id, chord) => {
+                let actions = menu::actions();
+                let actions: Vec<Action> = actions.iter().map(menu::Named::action).collect();
+                let chord = chord.as_deref();
+                let done = rebind(&actions, &mut settings.keys, keys::reserved, id, chord);
+                refused = done.err();
+            }
+        };
+        let kept = match &self.file {
+            Some(file) => file.change(apply),
+            None => {
+                let mut settings = self.settings.clone();
+                apply(&mut settings);
+                Ok(settings)
+            }
+        };
+        let problem = match kept {
+            Ok(settings) => {
+                self.settings = settings;
+                refused
+            }
+            Err(problem) => Some(problem),
+        };
+        self.bind();
+        // The terminal has the colours of the other theme on every cell.
+        self.changed = true;
+        problem
+    }
+
+    /// Gives the overlay the settings as they are now.
+    fn configure(&mut self, problem: Option<String>) {
+        let keys = menu::actions().into_iter().map(|named| {
+            let entry = named.entry;
+            let key = keys::of(entry.names[1], entry.key);
+            (entry, key.map_or("", |key| key.label))
+        });
+        let shown = Shown {
+            settings: self.settings.clone(),
+            keys: keys.collect(),
+            problem,
+        };
+        if let Some(over) = self.over() {
+            over.configure(shown);
+        }
+    }
+
+    fn diagnose(&mut self) {
+        let sent = self.desk.diagnose(self.workspace.as_str());
+        self.sent(sent);
+    }
+
+    /// What the status line shows of the session.
+    fn status_words(&self) -> String {
+        let status = self.session.status();
+        let parts = self.settings.status.iter();
+        let words: Vec<String> = parts.filter_map(|part| part.of(status)).collect();
+        words.join(" · ")
+    }
+
+    /// Tells of it, if the terminal is not in front and the user wants to hear.
+    fn tell_outside(&mut self, notice: Notice) {
+        if self.settings.notify && self.focused == Some(false) {
+            self.notice = Some(notice);
+            self.changed = true;
+        }
+    }
+
+    pub(crate) fn take_notice(&mut self) -> Option<Notice> {
+        self.notice.take()
+    }
+
+    /// Whether a bell for an approval is all that can be done: the terminal has not said whether
+    /// it is in front.
+    pub(crate) fn rings_blind(&self) -> bool {
+        self.focused.is_none() && self.settings.notify
     }
 
     pub(crate) fn listens(&mut self, voice: Option<Dictation>) {
@@ -305,8 +431,15 @@ impl App {
                 session,
                 ..
             } => {
+                // Files were judged by the folder they were picked for, and another one does not
+                // get them unasked.
+                let other = folder != self.folder;
+                let left = other.then(|| self.chat.tray.leave()).flatten();
                 self.folder = folder;
                 self.show(workspace, *session);
+                if let Some(why) = left {
+                    self.tell(Told::Problem(Text::new(&why)));
+                }
                 // A list that the user is waiting for says it as well.
                 if self.desk.is_new() && self.desk.send(Command::ListSessions).is_ok() {
                     self.looks_around = true;
@@ -331,8 +464,12 @@ impl App {
                 let tells_of_jobs = matches!(&event, Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE);
                 let jobs_before = tells_of_jobs.then(|| Inside::read(&self.session));
                 let back = self.session.queue().returned_by(&event);
+                let before = self.watch.before(&self.session, &event);
                 // Only the session process carries out effects.
                 step(&mut self.session, event);
+                if let Some(notice) = self.watch.after(before, &self.session) {
+                    self.tell_outside(notice);
+                }
                 for message in &back {
                     self.chat.returned(message);
                 }
@@ -372,6 +509,12 @@ impl App {
             }
             Update::Sessions(entries) => self.listed(entries),
             Update::Kept(kept, answer) => self.kept(kept, answer),
+            Update::Diagnosis(checks) => {
+                if let Some(over) = self.over() {
+                    over.diagnosed(checks);
+                    self.changed = true;
+                }
+            }
             Update::Approval(event) => {
                 // What was approved may have changed what is on the page, and a host command
                 // starts with the approval.
@@ -379,6 +522,10 @@ impl App {
                     self.look();
                 }
                 if self.approval.take(event) {
+                    // It says yes also when a question is gone.
+                    if self.approval.waits() {
+                        self.tell_outside(Notice::Approval);
+                    }
                     // Whoever writes goes on writing, and opens it with Tab.
                     let writes = self.page == Page::Chat
                         && (self.chat.has_draft() || self.chat.is_picking());
@@ -389,7 +536,6 @@ impl App {
                 self.changed = true;
             }
             Update::OtherBuild => {
-                self.folder = PathBuf::new();
                 self.show(Text::default(), Session::default());
                 self.ask(Question::Restart);
             }
@@ -411,6 +557,7 @@ impl App {
         }
         self.busy_since = None;
         self.looks_around = false;
+        self.watch = Watch::default();
         self.told.take_if(|told| !matches!(told, Told::Left(_)));
         self.approval.forget();
         self.chat.attached();
@@ -492,7 +639,7 @@ impl App {
             && self.desk.has_neighbour(&entries, &self.workspace)
         {
             self.tell(Told::Hint(
-                "이 폴더에서 다른 세션도 돌고 있습니다. 서로의 변경을 덮어쓸 수 있습니다. Ctrl+S로 볼 수 있습니다",
+                "이 폴더에서 다른 세션도 돌고 있습니다. 서로의 변경을 덮어쓸 수 있습니다. /세션으로 볼 수 있습니다",
             ));
         }
         if let Some(over) = self.over() {
@@ -533,11 +680,9 @@ impl App {
                 }
             }
             Input::Resize(..) => self.changed = true,
-            Input::Key(_)
-            | Input::Paste(_)
-            | Input::Mouse(_)
-            | Input::FocusGained
-            | Input::FocusLost => {}
+            Input::FocusGained => (self.focused, self.notice) = (Some(true), None),
+            Input::FocusLost => self.focused = Some(false),
+            Input::Key(_) | Input::Paste(_) | Input::Mouse(_) => {}
         }
         if let Some(ask) = self.chat.asks() {
             self.look_for(ask);
@@ -640,7 +785,8 @@ impl App {
         let Some((entry, over)) = &mut self.over else {
             return Reply::Leave;
         };
-        let closes = keys::ESCAPE.is(key) || entry.key.as_ref().is_some_and(|own| own.is(key));
+        let own = keys::of(entry.names[1], entry.key);
+        let closes = keys::ESCAPE.is(key) || own.is_some_and(|own| own.is(key));
         match over.key(key) {
             Reply::Nothing if closes => Reply::Leave,
             reply => reply,
@@ -776,6 +922,10 @@ impl App {
                     self.desk.send(Command::ListSessions).ok();
                 }
                 self.look();
+                self.configure(None);
+                if self.over().is_some_and(|over| over.diagnoses()) {
+                    self.diagnose();
+                }
                 self.changed = true;
             }
         }
@@ -805,6 +955,7 @@ impl App {
                 self.sent(sent);
                 return;
             }
+            Place::Doctor => return self.run(&doctor::ENTRY),
             Place::Find => {
                 self.chat.find("");
                 Page::Chat
@@ -958,6 +1109,14 @@ impl App {
                 self.changed = true;
             }
             Reply::Stop => self.stop(),
+            Reply::Change(change) => {
+                let problem = self.change(change);
+                self.configure(problem);
+            }
+            Reply::Diagnose => {
+                self.diagnose();
+                self.changed = true;
+            }
             // Not as `Send`, which empties the input after a prompt.
             Reply::StopJob(id) => {
                 self.send(Command::Submit(jobs::stop(id)));
@@ -993,9 +1152,7 @@ impl App {
         if self.approval.is_open() {
             self.approval
                 .draw(frame, self.workspace.as_str(), self.note);
-            if !self.colour {
-                theme::without_colour(frame.buffer_mut());
-            }
+            self.paint_theme(frame.buffer_mut());
             return;
         }
         let area = frame.area();
@@ -1025,6 +1182,7 @@ impl App {
         let seconds = self.seconds();
         let workspace = self.workspace.as_str().split('\n').next();
         let workspace = workspace.unwrap_or_default();
+        let status = self.status_words();
         match self.page {
             Page::Chat => {
                 let place = format!(
@@ -1036,6 +1194,7 @@ impl App {
                     below,
                     input,
                     seconds,
+                    status: &status,
                 };
                 self.chat.draw(frame, body, &self.session, &about);
             }
@@ -1058,7 +1217,14 @@ impl App {
         if area.height > header {
             self.draw_footer(buffer, row(area, usize::from(below - area.y)));
         }
-        if !self.colour {
+        self.paint_theme(buffer);
+    }
+
+    /// The last thing on a frame. `NO_COLOR` counts for more than a theme.
+    fn paint_theme(&self, buffer: &mut Buffer) {
+        if self.colour {
+            theme::of(buffer, self.settings.theme);
+        } else {
             theme::without_colour(buffer);
         }
     }
@@ -1073,7 +1239,7 @@ impl App {
             ),
             State::Choosing => (
                 "열린 세션이 없습니다",
-                "Ctrl+S로 세션을 고르거나 /새로로 새 세션을 시작하세요.",
+                "/세션으로 고르거나 /새로로 새 세션을 시작하세요.",
                 Some("먼저 세션을 고르세요"),
             ),
             State::Attached => ("새 대화입니다", new, None),
@@ -1089,7 +1255,7 @@ impl App {
             ),
             State::Lost => (
                 "세션을 열지 못했습니다",
-                "Enter로 다시 시도하거나 Ctrl+S로 다른 세션을 고르세요.",
+                "Enter로 다시 시도하세요. /진단은 까닭을 찾고, /세션은 다른 세션을 고릅니다.",
                 Some("Enter로 다시 시도하세요"),
             ),
         }
@@ -1191,14 +1357,22 @@ impl App {
             Page::Over => {
                 let over = self.over.as_ref();
                 let mut hints = over.map_or_else(Vec::new, |(_, over)| over.hints());
-                hints.push(keys::ESCAPE.to("돌아가기"));
+                // Unless the page has a use for Esc just now.
+                if !hints.iter().any(|hint| hint.label == keys::ESCAPE.label) {
+                    hints.push(keys::ESCAPE.to("돌아가기"));
+                }
                 // The way back always shows: where not all fit, others go, from the end.
                 let columns = |hint: &keys::Key| {
+                    let hint = hint.now();
                     width(hint.label) + 1 + width(hint.meaning) + usize::from(theme::HINT_GAP)
                 };
                 let room = usize::from(area.width + theme::HINT_GAP);
-                while hints.len() > 1 && hints.iter().map(columns).sum::<usize>() > room {
-                    hints.remove(hints.len() - 2);
+                while hints.iter().map(columns).sum::<usize>() > room {
+                    let other = |hint: &keys::Key| hint.label != keys::ESCAPE.label;
+                    let Some(last) = hints.iter().rposition(other) else {
+                        break;
+                    };
+                    hints.remove(last);
                 }
                 hints
             }

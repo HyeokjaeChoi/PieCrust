@@ -11,6 +11,7 @@ mod cp09;
 mod cp11;
 mod cp15;
 mod cp16;
+mod doctor;
 mod files;
 mod fixture;
 mod git;
@@ -49,6 +50,9 @@ tests! {
         cp12_images_pile_up_until_the_model_takes_no_request
         cp12_images_that_the_model_never_got_fill_its_budget
         cp07_attached_link_is_followed_out_of_a_workspace_with_an_odd_name;
+    doctor:
+        cp06_doctor_says_more_of_the_key_than_whether_it_is_there
+        cp12_doctor_finds_nothing_where_a_session_cannot_start;
     approvals:
         cp01_push_is_asked_about_unseen_or_lost_with_the_ui_or_sent_twice
         cp01_yes_to_one_session_sends_the_push_of_another
@@ -286,7 +290,7 @@ pub(crate) fn main() -> ExitCode {
     let done = match *arguments {
         ["try" | "watch" | "host" | "read" | "put", ..] => return piecrust_sandbox::inside(),
         // As a UI starts it. nextest asks for the tests with more than this one argument.
-        ["serve", ..] | ["--list" | "--kept"] => program::be_the_program(&own),
+        ["serve", ..] | ["--list" | "--kept" | "--doctor"] => program::be_the_program(&own),
         [ui::UI_PROCESS, home, workspace] => {
             ui::be_a_ui(home, workspace).map(|()| ExitCode::SUCCESS)
         }

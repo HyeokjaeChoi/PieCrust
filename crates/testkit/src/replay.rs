@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
@@ -12,7 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use piecrust_client::approval::{self, Answer, Ending};
 use piecrust_client::attach::ATTACHED_MARK;
 use piecrust_client::{
-    Ask, Changes, Command, Desk, Found, Hit, Kept, KeptAnswer, Link, Open, SessionEntry, Update,
+    Ask, Changes, Check, Command, Config, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
+    SessionEntry, SettingsFile, Update,
 };
 use piecrust_core::find::Words;
 use piecrust_core::status::{Compacted, Effort, Order, Report};
@@ -366,6 +368,7 @@ impl Process {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
                 }
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
+                Ok(Command::Diagnose(_)) => self.tell(Update::Diagnosis(checks()))?,
                 Ok(Command::Open(Open::Last(_))) => self.open(&id(1))?,
                 Err(RecvTimeoutError::Timeout) => self.answer_on()?,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -608,4 +611,67 @@ fn sessions() -> Vec<SessionEntry> {
         )
     };
     (1..).zip(entries).map(entry).collect()
+}
+
+/// A made-up diagnosis with something of each kind.
+pub fn checks() -> Vec<Check> {
+    let check = |name: &str, health, said: &str, fix: Option<&str>| Check {
+        name: Text::new(name),
+        health,
+        said: Text::new(said),
+        fix: fix.map(Text::new),
+    };
+    vec![
+        check("PieCrust", Health::Ok, "0.0.0 · macos aarch64", None),
+        check(
+            "git",
+            Health::Warn,
+            "git version 2.30.1",
+            Some("xcode-select --install"),
+        ),
+        check("샌드박스", Health::Ok, "시험에 통과했습니다", None),
+        check(
+            "LLM key",
+            Health::Fail,
+            "없습니다",
+            // As long as the real words for macOS.
+            Some(
+                "LLM key가 없습니다: 항목이 없습니다. 이 명령으로 넣으세요: security \
+                 add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n-T를 비워 두면 \
+                 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다. 전에 넣은 \
+                 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security \
+                 delete-generic-password -s PieCrust -a anthropic-api-key",
+            ),
+        ),
+    ]
+}
+
+/// A home of nobody, for the file of the settings. Its folder goes with it.
+#[derive(Default)]
+pub struct Home(Folder);
+
+struct Folder(std::path::PathBuf);
+
+impl Default for Folder {
+    fn default() -> Self {
+        let random = RandomState::new().hash_one(0_u8);
+        Self(std::env::temp_dir().join(format!("piecrust-home-{random:016x}")))
+    }
+}
+
+impl Home {
+    /// The file as this UI sees it.
+    pub fn settings(&self, ui: &'static str) -> SettingsFile {
+        let config = Config {
+            program: std::path::PathBuf::new(),
+            home: self.0.0.clone(),
+        };
+        SettingsFile::new(&config, ui)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
 }

@@ -26,6 +26,9 @@ pub(crate) use parts::{
 };
 pub(crate) use pictures::{Picture, Pictures, thumbnail};
 pub(crate) use prose::{copies_words, prose};
+pub(crate) use rune::ColorScheme;
+pub(crate) use rune_kit::Switch;
+pub(crate) use rune_notify::{Notification, bring_to_front, on_click, post};
 pub(crate) use theme::kit;
 pub(crate) use words::speak_korean;
 
