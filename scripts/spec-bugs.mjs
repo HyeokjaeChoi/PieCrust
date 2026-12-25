@@ -1,8 +1,8 @@
-// Shows that the checks of the approval protocol can fail. Puts one bug at a time into a copy:
+// Shows that the checks of the specifications can fail. Puts one bug at a time into a copy:
 //   of the specification: the model checker has to find it by the invariant named here, and
-//     random runs of the broken specification must not replay on the real `step`
-//   of the Rust code: the runs in specs/traces must not replay on it
-// Usage: spec-bugs.mjs [part of a bug's name]      Needs QUINT_HOME, see spec-setup.sh.
+//     random runs of the broken specification must not replay on the real code, if it has a pure one
+//   of the Rust code: the checked-in runs must not replay on it
+// Usage: spec-bugs.mjs <specification> [part of a bug's name]      Needs QUINT_HOME, see spec-setup.sh.
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 
 // name, invariant, text, replacement
-const SPEC = [
+const APPROVAL_SPEC = [
   ['an answer counts for a request that is not on screen', 'startsWhatWasApproved',
     'not(front(m).contains(a.id))', 'not(m.isIn(a.id, Pending))'],
   ['a connection waits for the question about another host', 'waitsForItsOwnRequest',
@@ -103,7 +103,7 @@ const SPEC = [
 // name, file, text, replacement
 const STEP = 'crates/policy/src/approval.rs';
 const RECOVERY = 'crates/policy/src/recovery.rs';
-const RUST = [
+const APPROVAL_RUST = [
   ['an answer counts for a request that is not on screen', STEP,
     '|| self.front() != Some(id)', '|| !self.requests.get(&id).is_some_and(Request::is_pending)'],
   ['an answer counts from a UI that has left', STEP,
@@ -165,6 +165,142 @@ const RUST = [
     '&& intents.get_mut(&id).is_some_and(|a| a.take().is_some())', '&& intents.get_mut(&id).is_some()'],
 ];
 
+// The first two are rules that the code had until they were found in review, and the next two are
+// faults that this specification found.
+const SPENDING_SPEC = [
+  ['made-up names silence the limit', 'refusalIsTold',
+    '    val one = if (told.filter(other => alike(other, n)).size() < EACH) n else More\n' +
+    '    if (told.contains(gist(n)) or told.contains(one)) d\n',
+    '    val one = n\n    if (told.contains(gist(n)) or told.size() >= EACH) d\n'],
+  ['a cheap request takes the mark away', 'overUntilTheUserActs',
+    '...hold(l, ask), busy:', '...hold(l, ask), over: false, busy:'],
+  ['a killed process forgets a request without a price', 'restartForgetsNothing',
+    'uncounted: l.uncounted + l.pending', 'uncounted: l.uncounted'],
+  ['a request that is not sent ends the wait of another', 'busyUntilOneAsDearIsSent',
+    'refuse(l, ask, NotKept)', 'refuse({ ...l, busy: if (ask.needs >= l.busy) 0 else l.busy }, ask, NotKept)'],
+  ['a restart forgets how many cut answers were guessed', 'everyEndIsCounted',
+    'cuts: k.cuts, stopped', 'cuts: 0, stopped'],
+  ['a killed process forgets what ran', 'restartForgetsNothing',
+    'spent: l.spent + l.held, uncounted', 'spent: l.spent, uncounted'],
+  ['a restart forgets the limit', 'limitIsTheUsers', 'limit: k.limit, spent', 'limit: NoLimit, spent'],
+  ['requests beside each other pass the limit', 'limitHolds',
+    'l.spent + l.held + ask.needs <= limit', 'l.spent + ask.needs <= limit'],
+  ['a request that has to wait is over the limit', 'refusedForAReason',
+    'else if (l.spent + ask.needs <= limit)', 'else if (false)'],
+  ['a model without a price runs under a limit', 'limitHolds',
+    'if (ask.needs == 0) refuse(l, ask, Unpriced)\n          else if (l.spent', 'if (l.spent'],
+  ['a request is sent though its cost is not written', 'writtenBeforeSent',
+    'if (not(works) and l.limit != NoLimit)', 'if (false)'],
+  ['an answer that says nothing costs nothing', 'everyEndIsCounted',
+    'ignore(spend({ ...l, guessed: l.guessed + 1 }, ask, ask.needs))', 'ignore({ ...l, guessed: l.guessed + 1 })'],
+  ['a request that the API refused stays held', 'everyEndIsCounted', '| Free => ignore(l)', '| Free => ignore(before)'],
+  ['one more cut answer is guessed', 'everyEndIsCounted', 'l.cuts >= CUTS', 'l.cuts > CUTS'],
+  ['a request after the stop is taken for a stopped one', 'everyEndIsCounted', 'id > l.stopped', 'l.stopped == 0'],
+  ['an answer that the user stopped counts as cut inside', 'everyEndIsCounted', 'id > l.stopped and l.limit', 'l.limit'],
+  ['nobody hears that cut answers count in full', 'fullCountIsTold',
+    'ignore(spend(after, ask, ask.needs)).tell(InFull)', 'ignore(spend(after, ask, ask.needs))'],
+  ['a damaged record is replaced', 'damagedRecordStays',
+    '    if (d.ledger.damaged) d\n    else {', '    {'],
+  ['a session with a damaged record goes on', 'limitHolds',
+    'if (l.damaged) refuse(l, ask, Damaged)\n    else match', 'match'],
+  ['a damaged record is taken for a new session', 'limitIsTheUsers', 'damaged: r == Unreadable', 'damaged: false'],
+  ['a failed write is not shown', 'failedWriteIsShown', 'unkept: not(works)', 'unkept: false'],
+  ['a failed write is shown for ever', 'failedWriteIsShown', 'unkept: not(works)', 'unkept: d.ledger.unkept or not(works)'],
+  ['a new limit is not written', 'recordSaysWhatIsTrue', 'damaged: false }).save(s.works)', 'damaged: false })'],
+  ['what an answer cost is not written', 'recordSaysWhatIsTrue', '.save(e.works)', ''],
+  ['a cheaper request ends the wait of a dearer one', 'busyUntilOneAsDearIsSent',
+    'busy: if (ask.needs >= l.busy) 0 else l.busy }).save', 'busy: 0 }).save'],
+  ['a refusal is not told again after the user has spoken', 'refusalIsTold',
+    'told: l.told.filter(n => alike(n, Asked(Own)))', 'told: l.told'],
+  ['every message tells of the same models', 'newsAreFew',
+    'told: l.told.filter(n => alike(n, Asked(Own)))', 'told: Set()'],
+  ['one more of a kind is told', 'newsAreFew',
+    'told.filter(other => alike(other, n)).size() < EACH', 'told.filter(other => alike(other, n)).size() <= EACH'],
+  ['nobody hears that there are more', 'modelsAreTold', 'if (told.contains(gist(n)) or told.contains(one)) d',
+    'if (told.contains(gist(n)) or one == More) d'],
+  ['a refused model without a price stands for all', 'refusalIsTold', 'if (it.why == Unpriced) n else', 'if (false) n else'],
+];
+
+const LEDGER = 'crates/policy/src/cost.rs';
+const NOTICES = 'crates/proxy/src/spending.rs';
+const SPENDING_RUST = [
+  ['made-up names silence the limit', NOTICES,
+    '        let kind = now.told.iter().filter(|told| told.kind() == news.kind());\n        if kind.count() >= EACH {\n            return self.tell(now, News::More);\n        }\n',
+    '        if now.told.len() >= EACH {\n            return;\n        }\n'],
+  ['a cheap request takes the mark away', NOTICES, 'Err(NotSent::Limit { .. }) => now.over = true,',
+    'Err(NotSent::Limit { .. }) => now.over = true,\n            #[expect(unreachable_patterns, reason = "a bug")]\n            Ok(_) => {}'],
+  ['requests beside each other pass the limit', LEDGER, 'let free = left.saturating_sub(self.held);', 'let free = left;'],
+  ['a request that has to wait is over the limit', LEDGER, 'match needs <= left {', 'match needs <= free {'],
+  ['a killed process forgets what ran', LEDGER, 'spent: self.spent.saturating_add(self.held),', 'spent: self.spent,'],
+  ['a restart forgets how many cut answers were guessed', LEDGER, '            cuts: kept.cuts.into(),\n', ''],
+  ['an answer that says nothing costs nothing', LEDGER,
+    'hold.most(hold.max_tokens)\n            }\n            End::Cut {', 'Some(0)\n            }\n            End::Cut {'],
+  ['one more cut answer is guessed', LEDGER, 'self.cuts.len() < CUTS', 'self.cuts.len() <= CUTS'],
+  ['an answer that the user stopped counts as cut inside', LEDGER, 'in_full = !by_user && ', 'let _ = by_user;\n                in_full = '],
+  ['a session with a damaged record goes on', LEDGER,
+    '        if self.damaged {\n            return Err(NotSent::Damaged);\n        }\n', ''],
+  ['what was held is not given back', LEDGER, '        self.held = self.held.saturating_sub(hold.amount);\n', ''],
+  ['a request after the stop is taken for a stopped one', NOTICES, 'sent < stopped && ', 'sent <= Instant::now() && '],
+  ['a request is sent though its cost is not written', NOTICES, 'if !self.save() && limited {', 'if !self.save() && limited && false {'],
+  ['a cost is not written before the request is sent', NOTICES, 'if !self.save() && limited {', 'if false && limited {'],
+  ['a damaged record is replaced', NOTICES, 'if now.ledger.is_damaged() {', 'if false {'],
+  ['a failed write is not shown', NOTICES, 'now.unkept = !saved;', 'now.unkept = false;'],
+  ['a new limit is not written', NOTICES, 'drop(now);\n        self.save_aside();', 'drop(now);'],
+  ['what an answer cost is not written', NOTICES, 'drop(now);\n        spending.save_aside();', 'drop(now);'],
+  ['nobody hears that cut answers count in full', NOTICES, 'spending.tell(&mut now, News::InFull);', ''],
+  ['a refusal is not told again after the user has spoken', NOTICES,
+    '        self.told.retain(|news| matches!(news, News::Asked(_)));\n', ''],
+  ['every message tells of the same models', NOTICES,
+    'self.told.retain(|news| matches!(news, News::Asked(_)));', 'self.told.clear();'],
+  ['one more of a kind is told', NOTICES, 'if kind.count() >= EACH {', 'if kind.count() > EACH {'],
+  ['nobody hears that there are more', NOTICES, 'return self.tell(now, News::More);', 'return;'],
+  ['a refused model without a price stands for all', NOTICES, 'if *why != NotSent::Unpriced =>', 'if *why != NotSent::NotKept || true =>'],
+  ['the user does not take the mark away', NOTICES, '    fn begins_anew(&mut self) {\n        self.over = false;\n', '    fn begins_anew(&mut self) {\n'],
+];
+
+// The first is a fault that this specification found. Its order is no pure step in Rust, so there
+// is nothing to replay.
+const UNDO_SPEC = [
+  ['a file that somebody else wrote is not told after another stop', 'everyReportIsWhole',
+    '{ ...way, elsewhere: since }', '{ ...way, files: way.files.exclude(since), elsewhere: since }'],
+  ['a stopped undo goes on by itself', 'onlyWhatWasConfirmed',
+    'else if (d.runs.exists(r => r.number == order.number)) Telling(order.number)\n',
+    'else if (d.runs.exists(r => r.number == order.number)) Writing({ order: order, left: order.files })\n'],
+  ['files are changed though one is not as shown', 'nothingUnlessAsShown',
+    'else if (order.files.exists(f => d.files.get(f) != order.shown.get(f)))', 'else if (false)'],
+  ['what the user saves meanwhile is overwritten', 'nothingIsOverwritten',
+    'if (d.files.get(f) != w.order.shown.get(f)) go(after)\n            else', ''],
+  ['all files are changed and not the chosen ones', 'onlyWhatWasConfirmed',
+    'left: n.order.files }', 'left: FILES }'],
+  ['files are changed before the way back is noted', 'nothingIsOverwritten',
+    'else Noting({ order: order, before: d.files })', 'else Writing({ order: order, left: order.files })'],
+  ['the way back is not on the disk yet', 'wayBackIsThere',
+    'elsewhere: Set(),\n          })) },\n          synced: true,', 'elsewhere: Set(),\n          })) },\n          synced: false,'],
+  ['the order goes before the report is there', 'userHearsOfEveryFile',
+    'disk: { ...d, runs: d.runs.exclude(Set(way))', 'disk: { ...d, orders: Set(), runs: d.runs.exclude(Set(way))'],
+  ['the agent starts beside an open order', 'agentWaits',
+    '| Clearing => { phase: Attending, disk: { ...d, orders: Set() }, synced: false }', '| Clearing => go(Attending)'],
+  ['the report goes before the screen has it', 'userHearsOfEveryFile',
+    'if (d.report.subseteq(d.view))', 'if (true)'],
+  ['an undo that was begun is told as none', 'reportIsTrue',
+    'number: way.number, begun: true,', 'number: way.number, begun: false,'],
+  ['files that are not back are not told', 'everyReportIsWhole',
+    'not: way.files.exclude(back) })', 'not: Set() })'],
+  ['a new session is in the list without its limit', 'listedMeansWhole',
+    'if (not(d.costs)) { phase: Making, disk: { ...d, costs: true }, synced: false }\n          else { phase: Nobody, disk: { ...d, listed: true }, synced: false }',
+    'if (not(d.listed)) { phase: Making, disk: { ...d, listed: true }, synced: false }\n          else { phase: Nobody, disk: { ...d, costs: true }, synced: false }'],
+  ['a new session is in the list without what it has to do', 'listedMeansWhole',
+    'keep({ ...disk, orders: Set(it) }, true)', 'keep(if (begins == Making) disk else { ...disk, orders: Set(it) }, true)'],
+];
+
+const { crate, traces: checkedIn, spec: SPEC, rust: RUST } = {
+  approval: { crate: 'piecrust-policy', traces: 'traces', spec: APPROVAL_SPEC, rust: APPROVAL_RUST },
+  spending: { crate: 'piecrust-proxy', traces: 'spending_traces', spec: SPENDING_SPEC, rust: SPENDING_RUST },
+  undo: { spec: UNDO_SPEC, rust: [] },
+}[process.argv[2]] ?? {};
+if (!SPEC) throw new Error('usage: spec-bugs.mjs <specification> [part of a bug\'s name]');
+const main = process.argv[2];
+
 function run(command, args, options) {
   const { status, error, stdout, stderr } = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 1 << 30, ...options });
   if (error) throw error;
@@ -189,7 +325,7 @@ function plant(dir, file, text, replacement) {
 
 /// True if the traces do not replay. A build that fails is a bad bug, not a caught one.
 function replayFails(dir, traces) {
-  const { status, output } = run('cargo', ['nextest', 'run', '-p', 'piecrust-policy', '--locked', 'recorded_run'], {
+  const { status, output } = run('cargo', ['nextest', 'run', '-p', crate, '--locked', 'recorded_run'], {
     cwd: dir,
     env: { ...process.env, CARGO_TARGET_DIR: join(root, 'target/spec-bugs'), TRACE_DIR: traces },
   });
@@ -197,41 +333,45 @@ function replayFails(dir, traces) {
   return status !== 0;
 }
 
-const only = process.argv[2] ?? '';
+const only = process.argv[3] ?? '';
 const missed = [];
 const report = (side, name, found) => {
   console.log(`${Object.values(found).every(Boolean) ? 'caught' : 'MISSED'} ${side}: ${name} ${JSON.stringify(found)}`);
   if (!Object.values(found).every(Boolean)) missed.push(name);
 };
 
-const sound = copyOfCode();
-if (replayFails(sound, join(root, 'specs/traces'))) throw new Error('the traces do not replay on the code without a bug');
+const sound = crate && copyOfCode();
+if (sound && replayFails(sound, join(root, 'specs', checkedIn))) throw new Error('the traces do not replay on the code without a bug');
 
 for (const [name, invariant, text, replacement] of SPEC.filter(([name]) => name.includes(only))) {
   const dir = mkdtempSync(join(tmpdir(), 'spec-bug-'));
-  for (const file of ['approval.qnt', 'approval_check.qnt', 'approval_replay.qnt']) cpSync(join(root, 'specs', file), join(dir, file));
-  plant(dir, 'approval.qnt', text, replacement);
+  for (const file of [`${main}.qnt`, `${main}_check.qnt`, ...(sound ? [`${main}_replay.qnt`] : [])]) cpSync(join(root, 'specs', file), join(dir, file));
+  plant(dir, `${main}.qnt`, text, replacement);
   const { status, output } = run(join(root, 'specs/node_modules/.bin/quint'),
-    ['verify', '--backend', 'tlc', '--main', 'approval_small',
+    ['verify', '--backend', 'tlc', '--main', `${main}_small`,
       ...(invariant === 'everyRequestEnds' ? ['--no-invariant', '--temporal'] : ['--invariant']), invariant,
-      'approval_check.qnt'], { cwd: dir });
+      `${main}_check.qnt`], { cwd: dir });
   const model = status !== 0 && output.includes('[violation]');
   if (status !== 0 && !model) throw new Error(output);
-  const traces = join(dir, 'traces');
-  const made = run('node', [join(root, 'scripts/spec-traces.mjs'), traces, '5000000', '300'], { env: { ...process.env, SPECS: dir } });
-  if (made.status !== 0) throw new Error(made.output);
-  report('specification', name, { [invariant]: model, replay: replayFails(sound, traces) });
+  const found = { [invariant]: model };
+  if (sound) {
+    const traces = join(dir, 'traces');
+    const made = run('node', [join(root, 'scripts/spec-traces.mjs'), main, traces, '5000000', '300'], { env: { ...process.env, SPECS: dir } });
+    if (made.status !== 0) throw new Error(made.output);
+    found.replay = replayFails(sound, traces);
+  }
+  report('specification', name, found);
   rmSync(dir, { recursive: true });
 }
 
 for (const [name, file, text, replacement] of RUST.filter(([name]) => name.includes(only))) {
   const dir = copyOfCode();
   plant(dir, file, text, replacement);
-  report('Rust', name, { replay: replayFails(dir, join(root, 'specs/traces')) });
+  report('Rust', name, { replay: replayFails(dir, join(root, 'specs', checkedIn)) });
   rmSync(dir, { recursive: true });
 }
 
-rmSync(sound, { recursive: true });
+if (sound) rmSync(sound, { recursive: true });
 if (missed.length > 0) {
   console.error(`spec-bugs: ${missed.length} not caught`);
   process.exit(1);

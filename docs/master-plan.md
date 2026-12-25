@@ -72,7 +72,7 @@ PieCrust/
 ├── packages/
 │   └── pi-extension/          # 하네스 레이어. TypeScript, 일반 feature 모듈
 │       └── src/{index.ts, features/host-command/}
-├── specs/approval.qnt         # 승인 규약의 Quint 명세
+├── specs/                     # Quint 명세: 승인 규약, 비용 한도, 되돌리기
 ├── scripts/                   # gate.sh  check-repo-rules.sh  arch-check.mjs  mutation-floor.mjs
 ├── .githooks/  .claude/  .github/workflows/
 └── docs/{master-plan.md, adr/, critical-paths.md, evidence/}

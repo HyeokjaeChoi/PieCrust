@@ -219,6 +219,7 @@ module spending {
     | Forgotten             // a restart counts less than was spent
     | Untold(Why)
     | AskedUntold
+    | FullUntold
     | ToldTwice
   type Watch = {
     life: int,
@@ -338,6 +339,7 @@ module spending {
           val guess = w.guesses < CUTS or not(inside)
           { ...w, guessed: w.guessed + 1, guesses: w.guesses + if (guess and inside) 1 else 0 }
             .costs(if (guess) cost else ask.needs)
+            .blame(not(guess) and not(w.heard.contains(InFull)), FullUntold)
         }
     }
     after.blame(end != Unreached and not(w.heard.contains(Asked(ask.model))) and not(w.heard.contains(More)), AskedUntold)
@@ -501,6 +503,7 @@ module spending {
   invariant refusalIsTold = not(Set(OverLimit, Busy, Unpriced, Damaged, NotKept).exists(why =>
     watch.faults.contains(Untold(why))))
   invariant modelsAreTold = not(watch.faults.contains(AskedUntold))
+  invariant fullCountIsTold = not(watch.faults.contains(FullUntold))
   invariant newsAreFew = not(watch.faults.contains(ToldTwice)) and
     watch.heard.forall(n => watch.heard.filter(other => alike(other, n)).size() <= EACH)
   /// 7.

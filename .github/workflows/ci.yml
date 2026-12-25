@@ -228,10 +228,22 @@ jobs:
         env:
           PART: ${{ strategy.job-index }}/${{ strategy.job-total }}
 
-  # The approval protocol: the small model in every order of events, and the real `step` against
-  # runs of the specification. model-deep.yml has the large model. When nothing here is affected,
+  # The specifications: the small models in every order of events, and the real code against runs
+  # of the specification. model-deep.yml has the large models. When nothing here is affected,
   # the steps are skipped and not the job.
   spec:
+    name: spec (${{ matrix.spec }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - spec: approval
+            crate: policy
+            models: approval_small
+          # Nothing in Rust replays the undo, so its model has no job of its own.
+          - spec: spending
+            crate: proxy
+            models: spending_small undo_small
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -241,7 +253,7 @@ jobs:
           fetch-depth: 2
       - id: affected
         run: |
-          if git diff --quiet HEAD^1 HEAD -- specs 'scripts/spec-*' scripts/toolchain.sh crates/policy Cargo.toml \
+          if git diff --quiet HEAD^1 HEAD -- specs 'scripts/spec-*' scripts/toolchain.sh crates/policy crates/${{ matrix.crate }} Cargo.toml \
             Cargo.lock .cargo .config rust-toolchain.toml package.json pnpm-lock.yaml pnpm-workspace.yaml .github; then
             echo "spec: unaffected, nothing checked"
           else
@@ -258,9 +270,12 @@ jobs:
           pnpm install --frozen-lockfile --filter @piecrust/specs
           echo "QUINT_HOME=$(scripts/spec-setup.sh)" >>"$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >>"$GITHUB_ENV"
-      - name: Check the small model
+      - name: Check the small models
         if: steps.affected.outputs.yes
-        run: scripts/spec-check.sh approval_small
+        run: |
+          for model in ${{ matrix.models }}; do
+            scripts/spec-check.sh "$model"
+          done
       - name: The checked-in runs are those of the specification
         if: steps.affected.outputs.yes
         run: |
@@ -277,8 +292,8 @@ jobs:
       - name: Replay 1000 random runs
         if: steps.affected.outputs.yes
         run: |
-          node scripts/spec-traces.mjs "$RUNNER_TEMP/traces" 1 1000
-          TRACE_DIR=$RUNNER_TEMP/traces cargo nextest run -p piecrust-policy --locked recorded_run
+          node scripts/spec-traces.mjs ${{ matrix.spec }} "$RUNNER_TEMP/traces" 1 1000
+          TRACE_DIR=$RUNNER_TEMP/traces cargo nextest run -p piecrust-${{ matrix.crate }} --locked recorded_run
 
   # A stock Ubuntu, where a session must be refused with words that help.
   sandbox-linux-restricted:
