@@ -2,21 +2,26 @@
 
 use std::fs;
 use std::future::Future;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use piecrust_boundary::index::{self, About, Held};
-use piecrust_boundary::{Left, Refusal, Start, Started};
-use piecrust_core::{Event, Session, step};
-use piecrust_protocol::{Hello, MAX_SOCKET_PATH, PROTOCOL, Places, SessionId, TAKEN, build};
+use piecrust_boundary::{Choice, Left, Refusal, Start, Started, kept};
+use piecrust_core::{Event, Session, Text, step};
+use piecrust_protocol::{
+    Hello, Kept, KeptAnswer, MAX_KEPT, MAX_SOCKET_PATH, PROTOCOL, Places, SessionId, TAKEN, build,
+};
 use tokio::task::spawn_blocking;
 
 use crate::door::Door;
 use crate::uis::{Served, now};
 use crate::{World, begin, told_to_stop};
+
+/// How long a search reads. The user waits for it.
+const SEARCH_TIME: Duration = Duration::from_secs(10);
 
 /// Runs `piecrust-session` with these arguments:
 ///
@@ -25,6 +30,7 @@ use crate::{World, begin, told_to_stop};
 ///   from stderr. INT, TERM and HUP end the session as a UI would.
 /// - `--list` prints the sessions as a JSON list of
 ///   [`SessionEntry`](piecrust_protocol::SessionEntry).
+/// - `--kept` does what a [`Kept`] on stdin says, and prints the [`KeptAnswer`].
 ///
 /// `world` is asked for once, off the runtime: looking for the programs starts some.
 pub fn run(
@@ -35,9 +41,13 @@ pub fn run(
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let (id, workspace) = match *arguments {
         ["--list"] => return list(places).map(|()| ExitCode::SUCCESS),
+        ["--kept"] => return do_with_kept(places, world).map(|()| ExitCode::SUCCESS),
         ["serve", id] => (id, None),
         ["serve", id, workspace] => (id, Some(Path::new(workspace))),
-        _ => return Err("usage: piecrust-session serve <id> [<workspace>] | --list".to_owned()),
+        _ => {
+            let usage = "usage: piecrust-session serve <id> [<workspace>] | --list | --kept";
+            return Err(usage.to_owned());
+        }
     };
     let id = id
         .parse()
@@ -47,9 +57,36 @@ pub fn run(
 
 fn list(places: &Places) -> Result<(), String> {
     let entries = index::list(places).map_err(|refusal| refusal.to_string())?;
-    let json = serde_json::to_vec(&entries).map_err(|error| error.to_string())?;
+    print(serde_json::to_vec(&entries))
+}
+
+fn print(json: serde_json::Result<Vec<u8>>) -> Result<(), String> {
+    let json = json.map_err(|error| error.to_string())?;
     let written = io::stdout().write_all(&json);
     written.map_err(|error| error.to_string())
+}
+
+/// What the user typed comes over stdin, because everybody on this machine can read arguments.
+fn do_with_kept(
+    places: &Places,
+    world: impl FnOnce() -> Result<World, String>,
+) -> Result<(), String> {
+    let mut json = Vec::new();
+    let read = io::stdin().take(MAX_KEPT as u64).read_to_end(&mut json);
+    read.map_err(|error| error.to_string())?;
+    let kept = serde_json::from_slice(&json).map_err(|error| error.to_string())?;
+    let programs = || Ok(world()?.programs);
+    let done = match kept {
+        Kept::Rename { id, name } => kept::rename(places, &id, &name).map(|()| KeptAnswer::Renamed),
+        Kept::Weigh(id) => kept::weigh(places, &id, programs).map(KeptAnswer::Weighed),
+        Kept::Delete { id, told } => kept::delete(places, &id, told, programs),
+        Kept::Search(words) => {
+            let found = kept::search(places, &words, Instant::now() + SEARCH_TIME);
+            found.map(|(hits, unread)| KeptAnswer::Hits { hits, unread })
+        }
+    };
+    let answer = done.unwrap_or_else(|why| KeptAnswer::Refused(Text::new(&why)));
+    print(serde_json::to_vec(&answer))
 }
 
 fn serve(
@@ -78,6 +115,7 @@ fn serve(
             first_prompt: String::new(),
             last_used: now(),
             directory: None,
+            choice: Choice::default(),
             approvals: 0,
         },
         (None, None) => return Err(unknown()),
@@ -152,7 +190,9 @@ async fn start(
     } = spawn_blocking(world)
         .await
         .map_err(|error| error.to_string())??;
-    let mut earlier = Vec::new();
+    let of_places = places.clone();
+    let finished = spawn_blocking(move || kept::finish_deletions(&of_places)).await;
+    let mut earlier = finished.map_err(|error| error.to_string())?;
     if let Some(left) = about.directory.clone() {
         let (held, programs) = (Arc::clone(held), programs.clone());
         let run_dir = places.running().to_owned();
@@ -172,6 +212,7 @@ async fn start(
         run_dir: places.running().to_owned(),
         private: vec![places.kept().to_owned()],
         record: Some(held.record()),
+        choice: about.choice.clone(),
         programs,
         environment,
         llm_key,

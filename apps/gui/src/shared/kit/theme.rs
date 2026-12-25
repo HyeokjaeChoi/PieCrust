@@ -31,6 +31,9 @@ pub(crate) const SPLIT_DIFF: f32 = 800.0;
 /// The list of changed files, and the least width of the lines beside it.
 pub(crate) const FILES: f32 = 200.0;
 pub(crate) const DIFF: f32 = 400.0;
+/// The tree of the workspace beside an open file, and the most that a name in it moves in.
+pub(crate) const TREE: f32 = 240.0;
+pub(crate) const TREE_INSET: f32 = 96.0;
 /// With as many files or fewer the list is not worth its room.
 pub(crate) const FEW_FILES: usize = 8;
 pub(crate) const DIALOG: f32 = 440.0;
@@ -65,12 +68,16 @@ pub(crate) const S5: f32 = 24.0;
 
 /// A line of the column at the side.
 pub(crate) const SIDE_ROW: f32 = 32.0;
+/// The same with the line that was found below it.
+pub(crate) const FOUND_ROW: f32 = 52.0;
 pub(crate) const TOOL_ROW: f32 = 28.0;
 /// The height of a button.
 pub(crate) const BUTTON: f32 = 32.0;
 /// The highest that the reason of a notice gets before it scrolls.
 pub(crate) const NOTICE: f32 = 120.0;
 pub(crate) const STATUS_ROW: f32 = 32.0;
+/// A button in a row of small words.
+pub(crate) const QUIET: f32 = 24.0;
 pub(crate) const ICON: f32 = 16.0;
 /// How far the sign of PieCrust's own words is out in the margin: the icon and the gap to them.
 pub(crate) const MARGIN_SIGN: f32 = ICON + S1;
@@ -98,8 +105,12 @@ pub(crate) const FEW_STEPS: usize = 2;
 pub(crate) const EMPTY_BELOW: f32 = 1.2;
 /// The line between two pages.
 pub(crate) const HAIR: f32 = 1.0;
+/// The line before words that come from the sandbox, among words that do not.
+pub(crate) const QUOTE: f32 = 2.0;
 /// The least width of the menu.
 pub(crate) const MENU: f32 = 208.0;
+/// The menu of the slash commands, and at most.
+pub(crate) const COMMANDS: (f32, f32) = (400.0, 280.0);
 /// This far from the end the way back to it shows.
 pub(crate) const BEHIND: f32 = 120.0;
 /// Where the sign of a changed line is, from the end of the numbers and from the top.
@@ -138,6 +149,7 @@ pub(crate) const APPROVAL_VALUE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22
 /// The title of a dialog.
 const HEADING: TextStyle = TextStyle::new(16.0, STRONG).lh(24.0);
 pub(crate) const BODY: TextStyle = TextStyle::new(15.0, REGULAR).lh(24.0);
+pub(crate) const BODY_STRONG: TextStyle = TextStyle::new(15.0, STRONG).lh(24.0);
 pub(crate) const UI: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0);
 pub(crate) const UI_STRONG: TextStyle = TextStyle::new(13.0, STRONG).lh(20.0);
 /// The smallest text there is. Its digits are all as wide.
@@ -168,6 +180,8 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
     k.c.bg_base = Color::srgb(page);
     k.c.bg_deep = Color::srgb(side);
     k.c.layer_01 = Color::srgb(layer);
+    // The row that the keyboard is on has to be seen in a menu too, which is lighter than the page.
+    k.c.hover = k.alpha(k.c.text_base, 0.08);
     // rune's own values stay under 4.5:1 as text and under 3:1 as the edge of a control. With
     // increased contrast rune already goes further than these.
     if !env.increased_contrast {
@@ -191,10 +205,7 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
     k.ty.small = SMALL;
     k.ty.small_medium = SMALL_STRONG;
     k.ty.body = BODY;
-    k.ty.body_medium = TextStyle {
-        weight: STRONG,
-        ..BODY
-    };
+    k.ty.body_medium = BODY_STRONG;
     k.ty.text_small = UI;
     k.ty.text_small_medium = UI_STRONG;
     k.ty.text_xsmall = SMALL;
@@ -234,6 +245,7 @@ pub(crate) fn build(env: &KitEnv) -> Kit {
     });
     // What floats has a shadow. On a dark page that can hardly be seen, so there it is lighter too.
     let raised = if env.dark { layer } else { page };
+    k.c.surface_raised = Color::srgb(raised);
     k.metrics.menu = Some(MenuMetrics {
         fill: Some(Color::srgb(raised)),
         padding: S1,

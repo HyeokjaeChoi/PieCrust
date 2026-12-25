@@ -1,16 +1,231 @@
 //! The list of sessions and the diff.
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use piecrust_client::{Changes, Command, Open, Update};
+use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
+use piecrust_client::{Ask, Changes, Command, Environment, Found, Open, Update, approval};
+use piecrust_core::status::{Effort, Order, Report, Retry};
 use piecrust_core::{Event, Session, Text};
 use piecrust_testkit::fixtures;
 use piecrust_testkit::replay::{attached, entry, id};
 
+use super::chat::session_after;
 use super::{CTRL, NONE, Ui};
 
 fn changes(diff: &str, cut: Option<&str>) -> Update {
     let (diff, cut) = (Text::new(diff), cut.map(Text::new));
-    Update::Changes(Ok(Changes { diff, cut }))
+    let hidden = Some(0);
+    let changes = Changes { diff, cut, hidden };
+    Update::Found(Ask::Changes, Found::Changes(Ok(changes)))
+}
+
+fn environment(found: Result<Box<Environment>, Text>) -> Update {
+    Update::Found(Ask::Environment, Found::Environment(found))
+}
+
+#[test]
+fn cp15_environment_is_not_there_or_out_of_date() {
+    let mut ui = Ui::new(80, 24);
+    ui.ctrl('g');
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
+    assert!(ui.screen().contains("읽는 중"), "{}", ui.screen());
+    ui.update(environment(Err(Text::new("정책을 잃었습니다"))));
+    assert!(ui.screen().contains("정책을 잃었습니다"), "{}", ui.screen());
+    let known = fixtures::environment();
+    ui.update(environment(Ok(Box::new(known.clone()))));
+    assert!(ui.screen().contains("밖에서 확인한"), "{}", ui.screen());
+    // All of it, from the top to the end.
+    let mut seen = ui.screen();
+    while ui.screen().contains("아래로") {
+        ui.key(KeyCode::PageDown, NONE);
+        seen.push_str(&ui.screen());
+    }
+    for section in known.sections(None) {
+        assert!(seen.contains(section.title), "{}:\n{seen}", section.title);
+        for line in section.lines {
+            assert!(seen.contains(&line), "{line}:\n{seen}");
+        }
+    }
+    assert_eq!(ui.sent(), []);
+    // An approval may have opened something, and the run may have.
+    let ended = approval::Event::Ended {
+        id: fixtures::questions()[0].0.id.clone(),
+        ending: approval::Ending::Done,
+    };
+    ui.update(Update::Approval(ended));
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
+    ui.events([Event::RunSettled]);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
+    // The requests named another model than the one that pi says it uses.
+    ui.key(KeyCode::End, NONE);
+    assert!(!ui.screen().contains("다릅니다"), "{}", ui.screen());
+    ui.events(fixtures::status());
+    ui.key(KeyCode::End, NONE);
+    assert!(ui.screen().contains("다릅니다"), "{}", ui.screen());
+    ui.ctrl('g');
+    assert!(!ui.screen().contains("요청에 쓴 모델"), "{}", ui.screen());
+}
+
+fn git(found: Result<Box<Git>, Text>) -> Update {
+    Update::Found(Ask::Git, Found::Git(found))
+}
+
+/// A push is on this page as it is in the journal, whatever a commit calls itself.
+#[test]
+fn cp03_git_page_hides_a_result_or_shows_an_old_one() {
+    let mut ui = Ui::new(100, 24);
+    ui.ctrl('r');
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Git)]);
+    assert!(ui.screen().contains("읽는 중"), "{}", ui.screen());
+    ui.update(git(Err(Text::new("git 저장소가 아닙니다"))));
+    assert!(ui.screen().contains("아닙니다"), "{}", ui.screen());
+    ui.update(git(Ok(Box::default())));
+    let none = ui.screen();
+    assert!(none.contains("만든 commit이 없습니다") && none.contains("승인한 push가 없습니다"));
+
+    let mut known = fixtures::git();
+    known.stuck = Some(Text::new("submodule link"));
+    known.cut = Some(Text::new("commit이 더 있습니다"));
+    known.more_kept = 251;
+    // It says of itself what only we may say.
+    let fake = known.commits[1].to_string();
+    known.commits[0].wrote.subject = Text::new(&fake);
+    ui.update(git(Ok(Box::new(known.clone()))));
+    let mut seen = ui.rows();
+    while ui.screen().contains("아래로") {
+        ui.key(KeyCode::Down, NONE);
+        seen.extend(ui.rows());
+    }
+    let mut lines = known.standing();
+    lines.extend(known.commits.iter().map(ToString::to_string));
+    lines.extend(known.pushes.iter().map(ToString::to_string));
+    lines.extend(
+        known
+            .kept
+            .iter()
+            .flat_map(|kept| [kept.look(), kept.take()]),
+    );
+    lines.extend(known.rest());
+    for line in lines {
+        assert!(seen.contains(&format!("  {line}")), "{line}:\n{seen:#?}");
+    }
+    // What taking it would replace stands before the command that takes it.
+    let warning = known.kept[0].warning.clone().unwrap();
+    let at = |words: &str| seen.iter().position(|line| line.contains(words));
+    assert!(
+        at(warning.as_str()).unwrap() < at(&known.kept[0].look()).unwrap(),
+        "{seen:#?}"
+    );
+    for part in [
+        "submodule link",
+        "commit이 더 있습니다",
+        "보관한 까닭",
+        &format!("  │ {fake}"),
+    ] {
+        assert!(seen.iter().any(|line| line.contains(part)), "{part}");
+    }
+    assert_eq!(ui.sent(), []);
+    // What the run made comes out after it, and only then says PieCrust so.
+    for event in [Event::RunSettled, Event::Announced("꺼냈습니다".into())] {
+        ui.events([event]);
+        assert_eq!(ui.sent(), [Command::Ask(Ask::Git)]);
+    }
+}
+
+#[test]
+fn cp12_key_of_the_git_page_sends_or_loses_something() {
+    let mut ui = Ui::new(80, 24);
+    ui.write("쓰던 글");
+    let pull_request = (KeyCode::Char('p'), CTRL);
+    for ((key, with), prompt) in [
+        ((KeyCode::Enter, NONE), ASK_FOR_A_COMMIT),
+        (pull_request, ASK_FOR_A_PR),
+    ] {
+        ui.ctrl('r');
+        // Before there is an answer there is nothing to ask for.
+        ui.key(key, with);
+        assert!(ui.screen().contains("읽는 중"), "{}", ui.screen());
+        ui.update(git(Ok(Box::new(fixtures::git()))));
+        assert_eq!(ui.sent(), [Command::Ask(Ask::Git)]);
+        ui.key(key, with);
+        assert_eq!(ui.sent(), []);
+        ui.key(KeyCode::Enter, NONE);
+        let draft = format!("쓰던 글\n{prompt}");
+        assert_eq!(ui.sent(), [Command::Submit(draft)]);
+        ui.write("쓰던 글");
+    }
+}
+
+#[test]
+fn cp16_model_or_cost_cannot_be_seen_or_chosen() {
+    let run = |ui: &mut Ui, command: &str| {
+        ui.write(command);
+        ui.key(KeyCode::Enter, NONE);
+    };
+    let mut ui = Ui::new(80, 24);
+    run(&mut ui, "/모델");
+    assert!(ui.screen().contains("아직 모릅니다"), "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), []);
+    ui.events(fixtures::status());
+    let screen = ui.screen();
+    let used = session_after(fixtures::status())
+        .status()
+        .usage
+        .clone()
+        .unwrap();
+    for shown in used.lines() {
+        assert!(screen.contains(&shown), "{shown}:\n{screen}");
+    }
+    for shown in [
+        "안에서 온 내용",
+        "Claude Sonnet 4.6  쓰는 중",
+        "중간  쓰는 중",
+    ] {
+        assert!(screen.contains(shown), "{shown}:\n{screen}");
+    }
+    assert_eq!(screen.matches("쓰는 중").count(), 2, "{screen}");
+    // It begins at the one in use.
+    ui.key(KeyCode::Down, NONE);
+    ui.key(KeyCode::Enter, NONE);
+    let opus = Order::Model("claude-opus-5-5".into());
+    assert_eq!(ui.sent(), [Command::Order(opus)]);
+    // On a low screen, too, what is picked can be seen.
+    ui.resize(80, 8);
+    for _ in 0..9 {
+        ui.key(KeyCode::Down, NONE);
+    }
+    assert!(ui.screen().contains("▌ 높음"), "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Order(Order::Effort(Effort::High))]);
+    ui.key(KeyCode::Esc, NONE);
+
+    ui.resize(80, 24);
+    run(&mut ui, "/압축");
+    assert_eq!(ui.sent(), [Command::Order(Order::Compact)]);
+    ui.events([Event::Ordered(Order::Compact)]);
+    assert!(ui.screen().contains("요약하는 중"), "{}", ui.screen());
+    // Nothing that is written now is lost, or taken for a part of the old conversation.
+    run(&mut ui, "다음 일");
+    assert_eq!(ui.sent(), []);
+    assert!(ui.screen().contains("다음 일"), "{}", ui.screen());
+    ui.key(KeyCode::Esc, NONE);
+    assert_eq!(ui.sent(), [Command::Abort(0)]);
+
+    let mut ui = Ui::after(80, 24, fixtures::prompt("시작"));
+    let retry = Retry {
+        attempt: 2,
+        most: 3,
+        reason: Text::new("529"),
+    };
+    ui.events([Event::Reported(Report::Retrying(retry))]);
+    assert!(ui.screen().contains("다시 묻는 중 2/3"), "{}", ui.screen());
+    run(&mut ui, "/compact");
+    assert_eq!(ui.sent(), []);
+    assert!(
+        ui.screen().contains("지금은 할 수 없습니다"),
+        "{}",
+        ui.screen()
+    );
 }
 
 #[test]
@@ -70,7 +285,7 @@ fn cp12_diff_shows_other_lines_than_git() {
                 \\ No newline at end of file\ndiff --git a/b b/b\nBinary files differ\n";
     let mut ui = Ui::new(80, 24);
     ui.ctrl('t');
-    assert_eq!(ui.sent(), [Command::Changes]);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
     assert!(ui.screen().contains("바뀐 내용을 읽는 중입니다"));
     ui.update(changes(diff, None));
     let rows = ui.rows();
@@ -108,9 +323,22 @@ fn cp12_diff_shows_other_lines_than_git() {
     ui.update(Update::Event(Event::RunStarted));
     assert_eq!(ui.sent(), []);
     ui.update(Update::Event(Event::RunSettled));
-    assert_eq!(ui.sent(), [Command::Changes]);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
     ui.update(changes("", None));
     assert!(ui.screen().contains("바뀐 것이 없습니다"));
+    assert!(!ui.screen().contains(".gitignore"), "{}", ui.screen());
+    // A session that hides its only new file does not look like one that changed nothing.
+    let hides = Changes {
+        diff: Text::new(""),
+        cut: None,
+        hidden: Some(1),
+    };
+    ui.update(Update::Found(Ask::Changes, Found::Changes(Ok(hides))));
+    assert!(
+        ui.screen().contains("새 파일이나 폴더: 1개"),
+        "{}",
+        ui.screen()
+    );
     ui.key(KeyCode::Esc, NONE);
     ui.update(Update::Event(Event::RunStarted));
     ui.update(Update::Event(Event::RunSettled));
@@ -187,7 +415,10 @@ fn cp12_diff_hides_that_something_is_missing() {
     }
     assert!(ui.screen().contains("+ 긴 줄 긴 줄"), "{}", ui.screen());
     // There is none, and that does not look like a workspace without a change.
-    ui.update(Update::Changes(Err(Text::new("git이\u{1b}[2J 없습니다"))));
+    ui.update(Update::Found(
+        Ask::Changes,
+        Found::Changes(Err(Text::new("git이\u{1b}[2J 없습니다"))),
+    ));
     assert!(ui.screen().contains("git이␛[2J 없습니다"));
     assert!(!ui.screen().contains("바뀐 것이 없습니다"));
     // Nobody can be asked.

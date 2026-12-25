@@ -43,6 +43,7 @@ use std::num::NonZeroU64;
 
 use crate::Policy;
 use crate::approval::{Action, Approvals, Conclusion, Outcome, RequestId, Stop};
+use crate::push::Push;
 
 /// What the journal is told while the session runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,43 +79,66 @@ pub struct Unreadable {
     pub at: usize,
 }
 
+/// Every intent of a journal with what became of it, `None` while there is no result.
+struct Intents {
+    last_process: u64,
+    intents: BTreeMap<RequestId, (Action, Option<Conclusion>)>,
+    intact: usize,
+}
+
+impl Intents {
+    fn read(journal: &[u8]) -> Result<Self, Unreadable> {
+        let mut last_process = 0;
+        let mut intents: BTreeMap<RequestId, (Action, Option<Conclusion>)> = BTreeMap::new();
+        let mut intact = 0;
+        for bytes in journal.split_inclusive(|&byte| byte == b'\n') {
+            let end = intact + bytes.len();
+            let refused = Err(Unreadable { at: intact });
+            let Some(line) = Line::parse(bytes) else {
+                if end == journal.len() && !is_whole(bytes) {
+                    break;
+                }
+                return refused;
+            };
+            let in_place = match line {
+                // The same number again is a repair of the journal, see `Past::start`.
+                Line::Start(process) => {
+                    let in_place = process.get() >= last_process;
+                    last_process = process.get();
+                    in_place
+                }
+                Line::Record(Record::Intent { id, action }) => {
+                    last_process != 0
+                        && id.process == last_process
+                        && intents.insert(id, (action, None)).is_none()
+                }
+                Line::Record(Record::Result { id, conclusion }) => {
+                    id.process == last_process
+                        && intents
+                            .get_mut(&id)
+                            .is_some_and(|(_, result)| result.replace(conclusion).is_none())
+                }
+            };
+            if !in_place {
+                return refused;
+            }
+            intact = end;
+        }
+        Ok(Self {
+            last_process,
+            intents,
+            intact,
+        })
+    }
+}
+
 /// Reads a journal. An empty one is a session that never ran.
 pub fn read(journal: &[u8]) -> Result<Past, Unreadable> {
-    let mut last_process = 0;
-    // `None` once there is a result.
-    let mut intents: BTreeMap<RequestId, Option<Action>> = BTreeMap::new();
-    let mut intact = 0;
-    for bytes in journal.split_inclusive(|&byte| byte == b'\n') {
-        let end = intact + bytes.len();
-        let refused = Err(Unreadable { at: intact });
-        let Some(line) = Line::parse(bytes) else {
-            if end == journal.len() && !is_whole(bytes) {
-                break;
-            }
-            return refused;
-        };
-        let in_place = match line {
-            // The same number again is a repair of the journal, see `Past::start`.
-            Line::Start(process) => {
-                let in_place = process.get() >= last_process;
-                last_process = process.get();
-                in_place
-            }
-            Line::Record(Record::Intent { id, action }) => {
-                last_process != 0
-                    && id.process == last_process
-                    && intents.insert(id, Some(action)).is_none()
-            }
-            Line::Record(Record::Result { id, .. }) => {
-                id.process == last_process
-                    && intents.get_mut(&id).is_some_and(|a| a.take().is_some())
-            }
-        };
-        if !in_place {
-            return refused;
-        }
-        intact = end;
-    }
+    let Intents {
+        last_process,
+        intents,
+        intact,
+    } = Intents::read(journal)?;
     let process = last_process.checked_add(1).and_then(NonZeroU64::new);
     let may_have_run = |action: &Action| match action {
         Action::Push(_) | Action::HostCommand(_) => true,
@@ -124,10 +148,36 @@ pub fn read(journal: &[u8]) -> Result<Past, Unreadable> {
         process: process.ok_or(Unreadable { at: intact })?,
         unknown: intents
             .into_iter()
-            .filter_map(|(id, action)| Some((id, action.filter(may_have_run)?)))
+            .filter(|(_, (action, result))| result.is_none() && may_have_run(action))
+            .map(|(id, (action, _))| (id, action))
             .collect(),
         intact,
     })
+}
+
+/// An approved push in a journal, for showing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pushed {
+    pub id: RequestId,
+    pub push: Push,
+    /// `None` while there is no result: it is still on its way, or nobody knows.
+    pub conclusion: Option<Conclusion>,
+}
+
+/// Every approved push of a session, the first one first. What nobody approved was never sent,
+/// and is not in the journal.
+pub fn pushes(journal: &[u8]) -> Result<Vec<Pushed>, Unreadable> {
+    let intents = Intents::read(journal)?.intents.into_iter();
+    Ok(intents
+        .filter_map(|(id, (action, conclusion))| match action {
+            Action::Push(push) => Some(Pushed {
+                id,
+                push,
+                conclusion,
+            }),
+            Action::HostCommand(_) | Action::OpenHost(_) => None,
+        })
+        .collect())
 }
 
 /// The state of a new session process, from the policy file and the journal alone.

@@ -46,7 +46,7 @@ impl Home {
     }
 
     /// The subject of the user's last commit.
-    fn last(&self) -> Tried<String> {
+    pub(crate) fn last(&self) -> Tried<String> {
         let log = self.git("log -1 --format=%s")?;
         Ok(log.trim().to_owned())
     }
@@ -66,7 +66,7 @@ impl Home {
         Ok(told.any(|line| line.contains(commit.trim()) && line.contains("\"main\"")))
     }
 
-    fn directories(&self) -> Tried<Vec<PathBuf>> {
+    pub(crate) fn directories(&self) -> Tried<Vec<PathBuf>> {
         let mut left = entries(self.places.running())?;
         left.retain(|entry| entry.is_dir());
         Ok(left)
@@ -152,15 +152,20 @@ pub(crate) fn cp04_nobody_hears_about_large_files_or_again_and_again() -> Tried 
     next.end()
 }
 
-/// A session process that is killed in its second turn, which has made a commit.
-fn killed(home: &Home, id: &SessionId) -> Tried {
+/// A session process that is killed in its second turn, which has made a commit. The user's last
+/// one is still this.
+pub(crate) fn killed(home: &Home, id: &SessionId, last: &str) -> Tried {
     let mut process = home.serve(id, true)?;
     let mut ui = home.open(Open::Existing(id.to_string()))?;
     ui.turn()?;
+    if last != "zero" {
+        // The commit of the first turn is out.
+        ui.until(|session| !announced(session).is_empty())?;
+    }
     ui.submit("go on")?;
     home.committed()?;
     signal(&mut process, "-KILL")?;
-    same("nobody else has it", &*home.last()?, "zero")
+    same("nobody else has it", &*home.last()?, last)
 }
 
 /// Every one of them goes on, tells of the commit where it has to, and knows the conversation.
@@ -179,7 +184,7 @@ pub(crate) fn cp04_killed_session_process_takes_the_commits_or_the_record_along(
     // The same session goes on.
     let root = Root::new()?;
     let home = Home::with_git(&root, script())?;
-    killed(&home, &id)?;
+    killed(&home, &id, "zero")?;
     let mut ui = home.open(existing())?;
     same("the same session", &*home.last()?, "agent")?;
     check(home.tells(&ui.session)?, "the same session", &ui.session)?;
@@ -189,7 +194,7 @@ pub(crate) fn cp04_killed_session_process_takes_the_commits_or_the_record_along(
     // Another one starts before.
     let root = Root::new()?;
     let home = Home::with_git(&root, script())?;
-    killed(&home, &id)?;
+    killed(&home, &id, "zero")?;
     let mut other = home.open(home.new_session())?;
     same("another session", &*home.last()?, "agent")?;
     check(home.tells(&other.session)?, "another", &other.session)?;
@@ -203,7 +208,7 @@ pub(crate) fn cp04_killed_session_process_takes_the_commits_or_the_record_along(
     // all the same.
     let root = Root::new()?;
     let home = Home::with_git(&root, script())?;
-    killed(&home, &id)?;
+    killed(&home, &id, "zero")?;
     let lock = home.places.lock(&id);
     let kept = lock.parent().ok_or("no folder")?;
     let mode = |mode| fs::set_permissions(kept, Permissions::from_mode(mode)).map_err(said);

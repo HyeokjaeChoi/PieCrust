@@ -1,10 +1,13 @@
 //! Conversations and diffs that both UIs replay, so that their tests can expect the same.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{Directory, Question, RequestId, What};
-use piecrust_core::{Block, Event, MessageEnd, PromptAnswer};
-use piecrust_protocol::SessionId;
+use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
+use piecrust_core::status::{Command, Context, Effort, Model, Report, Usage};
+use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
+use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
+use piecrust_protocol::{Environment, SessionId};
 
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
 pub fn questions() -> [(Question, &'static [&'static str]); 3] {
@@ -252,6 +255,282 @@ pub fn large_diff(files: usize, lines: usize) -> String {
     }
     diff
 }
+
+/// A commit in every place, pushes with every result, and commits that an earlier session kept.
+pub fn git() -> Git {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let id = |number: u8| Text::new(&format!("{number:02x}").repeat(20));
+    let wrote = |subject: &str, minutes: u64, files: &[&str]| Wrote {
+        subject: Text::new(subject),
+        time: now.saturating_sub(minutes * 60),
+        files: files.iter().map(|file| Text::new(file)).collect(),
+        more_files: 0,
+    };
+    let commit = |number, place, pushed, wrote| Commit {
+        id: id(number),
+        place,
+        pushed,
+        wrote,
+    };
+    let kept = |number, ours, stash, wrote| Kept {
+        id: id(number),
+        ours,
+        stash,
+        warning: None,
+        wrote,
+    };
+    let push = |number, branch: &str, ended| Push {
+        repository: Text::new("github.com/owner/parser"),
+        branch: Text::new(branch),
+        id: id(number),
+        ended,
+    };
+    let because = "세션이 시작한 branch가 아닙니다";
+    Git {
+        branch: Some(Text::new("main")),
+        head: Some(id(0xb3)),
+        upstream: Some(Upstream {
+            name: Text::new("origin/main"),
+            apart: Some((2, 1)),
+        }),
+        commits: vec![
+            commit(
+                0xe6,
+                Place::Session,
+                false,
+                wrote("큰 파일을 읽는 시간을 잰다", 0, &["benches/read.rs"]),
+            ),
+            commit(
+                0xd5,
+                Place::Kept(Some(Text::new(because))),
+                false,
+                wrote("다른 방법을 시험한다", 4, &["src/lexer.rs"]),
+            ),
+            commit(
+                0xc4,
+                Place::Loose,
+                false,
+                wrote("줄 번호를 고쳐 본다", 9, &["src/parser.rs"]),
+            ),
+            commit(
+                0xb3,
+                Place::Branch,
+                false,
+                wrote(
+                    "파서가 Windows 줄바꿈을 남기지 않게 한다",
+                    12,
+                    &["src/parser.rs", "src/parser/lines.rs", "tests/lines.rs"],
+                ),
+            ),
+            commit(
+                0xa2,
+                Place::Branch,
+                true,
+                wrote("줄 나누기 테스트를 더한다", 65, &["tests/lines.rs"]),
+            ),
+        ],
+        cut: None,
+        stuck: None,
+        kept: vec![
+            Kept {
+                warning: Some(Text::new("가져오면 세션에 닫힌 파일을 바꿉니다: \".env\"")),
+                ..kept(
+                    0xd5,
+                    true,
+                    false,
+                    wrote("다른 방법을 시험한다", 4, &[".env", "src/lexer.rs"]),
+                )
+            },
+            kept(
+                0x91,
+                false,
+                false,
+                wrote("설정을 두 파일로 나눈다", 3 * 1440, &["src/config.rs"]),
+            ),
+            kept(
+                0x80,
+                false,
+                true,
+                wrote("WIP on main: 빈 줄을 센다", 3 * 1440, &["src/parser.rs"]),
+            ),
+        ],
+        more_kept: 0,
+        pushes: vec![
+            push(0xb3, "main", Pushed::Unknown),
+            push(0xb3, "main", Pushed::Refused),
+            push(0xa2, "main", Pushed::Done),
+        ],
+    }
+}
+
+/// What the harness says about itself when it has started and a run is over.
+pub fn status() -> Vec<Event> {
+    let model = |id: &str, name: &str| Model {
+        id: Text::new(id),
+        name: Text::new(name),
+    };
+    let command = |name: &str, about: &str| Command {
+        name: Text::new(name),
+        about: Text::new(about),
+    };
+    let models = vec![
+        model("claude-haiku-4-5", "Claude Haiku 4.5"),
+        model("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+        model("claude-opus-5-5", "Claude Opus 5.5"),
+    ];
+    let reports = [
+        Report::Uses {
+            model: models.get(1).cloned(),
+            effort: Effort::Medium,
+        },
+        Report::Models(models),
+        Report::Efforts(vec![Effort::Off, Effort::Low, Effort::Medium, Effort::High]),
+        Report::Usage(Usage {
+            input: 1_240,
+            output: 9_800,
+            cache_read: 312_000,
+            cache_write: 46_900,
+            cost: 412_300,
+            context: Some(Context {
+                tokens: Some(48_200),
+                window: 200_000,
+            }),
+        }),
+        Report::Commands(vec![
+            command("review", "고친 내용을 살펴보기"),
+            command("skill:release-notes", "바뀐 점을 릴리스 노트로 정리하기"),
+        ]),
+    ];
+    reports.map(Event::Reported).to_vec()
+}
+
+/// What a session may do with a policy that opens something of every kind.
+pub fn environment() -> Environment {
+    let texts = |texts: &[&str]| texts.iter().map(|text| Text::new(text)).collect();
+    Environment {
+        sandbox: Text::new("macOS Seatbelt"),
+        workspace: Text::new("/Users/me/work/parser"),
+        write: texts(&["/Users/me/Library/Caches/ms-playwright"]),
+        read: texts(&["/Users/me/work/shared-fixtures"]),
+        domains: texts(&["crates.io", "*.crates.io"]),
+        approved: texts(&["docs.rs"]),
+        repositories: texts(&["github.com/me/parser"]),
+        ports: vec![5432],
+        programs: [("node", "24.22.1"), ("pi", "1.10.0"), ("git", "2.54.0")]
+            .map(|(name, version)| (Text::new(name), Text::new(version)))
+            .to_vec(),
+        models: texts(&["claude-sonnet-5-5"]),
+    }
+}
+
+/// A small workspace: every file in it, the ones that git ignores last.
+const FILES: [&str; 19] = [
+    ".github/workflows/ci.yml",
+    ".gitignore",
+    "Cargo.lock",
+    "Cargo.toml",
+    "README.md",
+    "assets/logo.png",
+    "docs/설계 노트.md",
+    "docs/adr/0001-parser.md",
+    "latest",
+    "src/lexer.rs",
+    "src/lib.rs",
+    "src/parser/expression.rs",
+    "src/parser/mod.rs",
+    "src/parser/statement.rs",
+    "src/span.rs",
+    "tests/golden.rs",
+    "tests/recovery.rs",
+    ".env",
+    "target/debug/parser",
+];
+
+fn file_path(path: &str) -> FilePath {
+    FilePath::new(path).unwrap_or_default()
+}
+
+pub fn files() -> Files {
+    let changed = [
+        ("docs/설계 노트.md", Change::Added),
+        ("src/lib.rs", Change::Modified),
+        ("src/parser/expression.rs", Change::Modified),
+        ("src/parser/statement.rs", Change::Added),
+    ];
+    Files {
+        names: FILES.iter().take(17).map(|path| file_path(path)).collect(),
+        changed: changed
+            .map(|(path, change)| (file_path(path), change))
+            .into(),
+        ignored: vec![file_path(".env"), file_path("target")],
+        note: None,
+    }
+}
+
+pub fn folder(folder: &FilePath) -> Folder {
+    let above = match folder.as_str() {
+        "" => String::new(),
+        above => format!("{above}/"),
+    };
+    let mut entries: Vec<Entry> = Vec::new();
+    for rest in FILES.iter().filter_map(|path| path.strip_prefix(&above)) {
+        let (name, kind) = match rest.split_once('/') {
+            Some((name, _)) => (name, Kind::Folder),
+            None if rest == "latest" => (rest, Kind::Link),
+            None => (rest, Kind::File),
+        };
+        let path = file_path(&format!("{above}{name}"));
+        if !entries.iter().any(|entry| entry.path == path) {
+            entries.push(Entry { path, kind });
+        }
+    }
+    entries
+        .sort_by(|a, b| (a.kind != Kind::Folder, &a.path).cmp(&(b.kind != Kind::Folder, &b.path)));
+    Folder {
+        entries,
+        left_out: 0,
+    }
+}
+
+pub fn file(path: &FilePath) -> File {
+    match path.as_str() {
+        "latest" => File::Link(Text::new("target/debug/parser")),
+        "assets/logo.png" | "target/debug/parser" => File::Binary(48_213),
+        _ => File::Text {
+            text: Text::new(SOURCE),
+            cut: None,
+        },
+    }
+}
+
+const SOURCE: &str = r#"//! 토큰을 식으로 읽는다. 우선순위는 묶는 힘으로 정한다.
+
+use crate::lexer::{Lexer, Token};
+use crate::span::Span;
+
+/// 왼쪽과 오른쪽을 묶는 힘.
+fn power(token: &Token) -> Option<(u8, u8)> {
+    Some(match token {
+        Token::Plus | Token::Minus => (1, 2),
+        Token::Star | Token::Slash => (3, 4),
+        _ => return None,
+    })
+}
+
+pub fn expression(lexer: &mut Lexer<'_>, least: u8) -> Result<Expression, ParseError> {
+    let mut left = operand(lexer)?;
+    while let Some((before, after)) = lexer.peek().and_then(power) {
+        if before < least {
+            break;
+        }
+        let operator = lexer.next().ok_or(ParseError::End(lexer.span()))?;
+        let right = expression(lexer, after)?;
+        left = Expression::binary(operator, left, right);
+    }
+    Ok(left)
+}
+"#;
 
 /// A run that has begun with this prompt.
 pub fn prompt(text: &str) -> Vec<Event> {

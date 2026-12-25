@@ -1,21 +1,22 @@
 use std::rc::Rc;
 
 use piecrust_client::Changes;
+use piecrust_core::Sourced;
 
 use super::model::Diff;
-use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::Port;
+use crate::shared::kit::theme::{self, S2, S4};
 use crate::shared::kit::{
-    ARROW_LEFT, COLUMNS, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus,
-    GrowthSpec, Kit, LineKind, ScrollSpec, Side, Tx, col, el, icon_button, label, paragraph, path,
-    row, side_row, tag,
+    COLUMNS, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffView, El, FileStatus, GrowthSpec, Kit,
+    LineKind, ScrollSpec, Side, Tx, col, el, icon_button, paragraph, path, row, side_row, tag,
 };
-use crate::shared::{Port, Request};
+use crate::shared::panel::{Top, panel};
 
-const PAGE: &str = "diff-page";
+pub(crate) const NAME: &str = "바뀐 내용";
 
 /// Gives the keyboard to the first control of the page.
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus_next_in(PAGE, true);
+    tx.focus_next_in(NAME, true);
 }
 
 /// `state` holds the diff. `width` is what the page has. With `covers` it hides the
@@ -28,34 +29,20 @@ pub(crate) fn view<S: 'static>(
     covers: Option<f32>,
 ) -> El {
     let diff = (port.get)(state);
-    let cut = match &diff.found {
-        Some(Ok(changes)) => changes.cut.as_ref(),
-        _ => None,
-    };
+    let changes = diff.found.as_ref().and_then(|found| found.as_ref().ok());
+    let cut = changes.and_then(|changes| changes.cut.as_ref());
+    let hiding = changes.and_then(Changes::hiding);
     let list = diff.files > theme::FEW_FILES && width >= theme::FILES + theme::DIFF;
     let lines_width = if list { width - theme::FILES } else { width };
-    let page = col()
-        .key(PAGE)
-        .role("region")
-        .label("바뀐 내용")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .fill(k.c.bg_base)
-        .child(head(diff, k, port, lines_width, covers))
-        .child(
-            col()
-                .w_full()
-                .px(S4)
-                .pb(S2)
-                .child(paragraph(
-                    "샌드박스 안에서 온 내용입니다. 승인의 근거가 아닙니다.",
-                    theme::SMALL,
-                    k.c.text_muted,
-                ))
-                .child(paragraph(Changes::LEFT_OUT, theme::SMALL, k.c.text_muted))
-                .children(cut.map(|cut| paragraph(cut.as_str(), theme::SMALL, k.c.warning.fg))),
-        );
+    let page = head(diff, k, port, lines_width, covers).child(
+        col()
+            .w_full()
+            .px(S4)
+            .pb(S2)
+            .child(paragraph(Changes::LEFT_OUT, theme::SMALL, k.c.text_muted))
+            .children(hiding.map(|hiding| paragraph(hiding, theme::SMALL, k.c.text_muted)))
+            .children(cut.map(|cut| paragraph(cut.as_str(), theme::SMALL, k.c.warning.fg))),
+    );
     if diff.files == 0 {
         let words = match &diff.found {
             None => "바뀐 내용을 읽는 중입니다",
@@ -182,10 +169,6 @@ fn head<S: 'static>(
     width: f32,
     covers: Option<f32>,
 ) -> El {
-    let back = icon_button(k, &ARROW_LEFT, "돌아가기")
-        .shortcut("Esc")
-        .press_on_return(true)
-        .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, Request::Leave, tx));
     let split = diff.state.mode() == DiffMode::Split;
     let columns = icon_button(k, &COLUMNS, "두 열로 보기")
         .press_on_return(true)
@@ -211,24 +194,13 @@ fn head<S: 'static>(
         summary
     };
     let two = split || width >= theme::SPLIT_DIFF;
-    row()
-        .w_full()
-        .h(theme::BAR)
-        .pl(covers.unwrap_or(S4))
-        .pr(S2)
-        .gap(S2)
-        .center_y()
-        .window_drag()
-        .children(covers.map(|_| back.build(k)))
-        .child(
-            tag("바뀐 내용", theme::UI_STRONG, k.c.text_base)
-                .role("heading")
-                .level(1)
-                // Clear of the ring around the way back.
-                .pl(if covers.is_some() { S1 } else { 0.0 }),
-        )
-        .child(label(summary, theme::SMALL, k.c.text_muted).grow(1.0))
-        .children(two.then(|| columns.build(k)))
+    let top = Top {
+        name: NAME,
+        summary,
+        source: Some(Changes::SOURCE),
+        covers,
+    };
+    panel(top, k, port.ask, two.then(|| columns.build(k)))
 }
 
 fn korean(label: &DiffLabel<'_>) -> Option<String> {

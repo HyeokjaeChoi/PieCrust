@@ -5,10 +5,12 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{
-    Cursor, El, GrowthSpec, Icon, Key, Phase, ScrollSpec, Spring, TextStyle, Transition, col, el,
-    icon, row, text,
+    Cursor, El, GrowthSpec, Icon, Key, Phase, ScrollSpec, Spring, TextHighlight, TextStyle,
+    Transition, col, el, icon, row, text,
 };
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, Kit};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, Kit, TextInput,
+};
 
 use super::theme;
 
@@ -83,6 +85,24 @@ pub(crate) fn button(name: &str, k: &Kit) -> Button {
         .control_size(ControlSize::Large)
         .skin_with(move |skin| skin.fill(ground).ring(edge).shadows(Vec::new()))
         .press_on_return(true)
+}
+
+/// A field for one line. Like a button it lies flat on a ground of its own.
+pub(crate) fn field(input: TextInput, k: &Kit) -> El {
+    let edge = if k.is_increased_contrast() {
+        theme::HAIR
+    } else {
+        0.0
+    };
+    input
+        .plain()
+        .width(None)
+        .height(theme::BUTTON)
+        .build(k)
+        .fill(k.alpha(k.c.text_base, theme::BUTTON_INK))
+        .border(edge, k.c.border_strong)
+        .radius(k.radius.md)
+        .focus_within_ring(theme::RING, 0.0, k.c.border_focus)
 }
 
 /// A button that answers an approval: higher, and as wide as the others beside it.
@@ -282,12 +302,16 @@ pub(crate) fn floating(k: &Kit, content: El) -> El {
     content.shadow(y, blur, k.c.black.alpha(ink))
 }
 
+/// Points down when what belongs to it is shown.
+pub(crate) fn chevron(k: &Kit, open: bool) -> El {
+    mark(&rune_kit::glyphs::CHEVRON_RIGHT, k.c.icon_muted)
+        .rotate(if open { FRAC_PI_2 } else { 0.0 })
+        .rotate_motion(theme::spring(theme::UNFOLD, open))
+}
+
 /// The line that shows and hides what belongs to it. Its words start where all text starts, and
 /// the ground under the pointer reaches out from there.
 pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: El) -> El {
-    let sign = mark(&rune_kit::glyphs::CHEVRON_RIGHT, k.c.icon_muted)
-        .rotate(if open { FRAC_PI_2 } else { 0.0 })
-        .rotate_motion(theme::spring(theme::UNFOLD, open));
     row()
         .role("button")
         .label(name)
@@ -303,7 +327,22 @@ pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: 
         .radius(k.radius.md)
         .hover(k.c.hover)
         .child(content.shrink().min_w(0.0))
-        .child(sign)
+        .child(chevron(k, open))
+}
+
+/// A button among small words, which it looks like until the pointer is on it.
+pub(crate) fn quiet(k: &Kit, name: String, words: String) -> El {
+    row()
+        .role("button")
+        .label(name)
+        .focusable(true)
+        .press_on_return()
+        .h(theme::QUIET)
+        .px(theme::S2)
+        .center_y()
+        .radius(k.radius.sm)
+        .hover(k.c.hover)
+        .child(label(words, theme::SMALL, k.c.text_muted))
 }
 
 /// A line of the column at the side: what it opens, in one line.
@@ -343,13 +382,14 @@ pub(crate) fn starts(output: &str) -> Rc<[usize]> {
 }
 
 /// Fixed-width text of any length that scrolls in a box. Only the lines in sight are built.
-/// `whole` finds the text that `starts` was made from.
+/// `whole` finds the text that `starts` was made from. `marks` gets a line and where it begins.
 pub(crate) fn lines<S: 'static>(
     k: &Kit,
     key: impl Into<String>,
     name: &str,
     starts: Rc<[usize]>,
     whole: impl Fn(&S) -> &str + 'static,
+    marks: impl Fn(&S, usize, &str) -> Vec<TextHighlight> + 'static,
 ) -> El {
     let color = k.c.text_muted;
     let height = theme::CODE.line_height;
@@ -364,8 +404,14 @@ pub(crate) fn lines<S: 'static>(
             |_, at| at.to_string().into(),
             move |state, at| {
                 let line = starts.get(at).zip(starts.get(at + 1));
-                let line = line.and_then(|(from, to)| whole(state).get(*from..to - 1));
-                paragraph(line.unwrap_or_default(), theme::CODE, color).w_full()
+                let line = line.and_then(|(from, to)| {
+                    let line = whole(state).get(*from..to - 1)?;
+                    Some((line, marks(state, *from, line)))
+                });
+                let (line, marks) = line.unwrap_or_default();
+                paragraph(line, theme::CODE, color)
+                    .text_highlights(marks)
+                    .w_full()
             },
         )
         .virtual_rows_version(count);

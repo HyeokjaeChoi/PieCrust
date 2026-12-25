@@ -31,6 +31,7 @@
 
 mod frame;
 mod rpc;
+mod status;
 
 use std::fmt;
 

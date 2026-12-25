@@ -91,7 +91,7 @@ pub(super) fn watch(
     let mut command = Command::new(program);
     command.arg0(name).args(arguments);
     os::lead_session(&mut command);
-    os::limit_message_queues_of(&mut command, COMMAND);
+    os::limit_program(&mut command, COMMAND, None);
     os::enter_program(&mut command, None);
     match command.spawn() {
         Ok(program) => drop(begin.send(program.id().cast_signed())),

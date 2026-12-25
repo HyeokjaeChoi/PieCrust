@@ -13,6 +13,10 @@ pub(crate) const STRONG: Style = Style::new().add_modifier(Modifier::BOLD);
 /// A key in a hint, and what is picked.
 pub(crate) const ACCENT: Style = Style::new().fg(Color::Cyan);
 pub(crate) const USER: Style = STRONG;
+/// Words that were looked for.
+pub(crate) const FOUND: Style = Style::new()
+    .add_modifier(Modifier::BOLD)
+    .add_modifier(Modifier::UNDERLINED);
 /// Not yellow: that is hard to read on the white of many light themes.
 pub(crate) const BUSY: Style = STRONG;
 pub(crate) const GOOD: Style = Style::new().fg(Color::Green);
@@ -65,6 +69,9 @@ pub(crate) const FOLDED_OUTPUT: usize = 5;
 pub(crate) const FOLDED_THOUGHT: usize = 3;
 /// The input takes at most one row in this many.
 pub(crate) const INPUT_SHARE: u16 = 3;
+/// Slash commands on the screen at once, and columns for their names.
+pub(crate) const COMMANDS: usize = 8;
+pub(crate) const COMMAND: u16 = 16;
 
 /// For `NO_COLOR`. Bold, dim and reversed stay. crossterm has a switch of its own, but that one
 /// also ends those three whenever a colour changes.

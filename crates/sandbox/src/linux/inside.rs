@@ -7,6 +7,8 @@
 //! only if the host is satisfied, and so runs in the very sandbox that was tried. After that the
 //! lifeline carries what `Running::settle` asks for, and the answers.
 //!
+//! `read` shows the user what is in the workspace, see [`reader`].
+//!
 //! `host` is the one mode for outside, see [`process_tree`](crate::process_tree).
 
 use std::ffi::{OsStr, OsString};
@@ -28,7 +30,7 @@ use piecrust_policy::launch::Outcome;
 
 use super::relay;
 use crate::process_tree::system::host;
-use crate::{Settle, os};
+use crate::{Settle, os, reader};
 
 /// `EX_CONFIG`: the watcher was started in a way it does not accept.
 const MISUSED: u8 = 78;
@@ -57,12 +59,18 @@ pub fn inside() -> ExitCode {
             let line = line.and_then(os::inherited).map(OwnedFd::from);
             host(line.map(UnixStream::from), program, name, arguments)
         }
-        _ => complain(
-            "usage: piecrust-inside try <tag> <attempt>... | watch <lifeline> <ports> | \
-             host <lifeline> <program> <name> <argument>...",
-        ),
+        [mode, what, ..] if *mode == "read" => {
+            reader::read(what, arguments.get(2..).unwrap_or_default())
+                .unwrap_or(Ok(complain(USAGE)))
+                .unwrap_or(ExitCode::FAILURE)
+        }
+        _ => complain(USAGE),
     }
 }
+
+const USAGE: &str = "usage: piecrust-inside try <tag> <attempt>... | watch <lifeline> <ports> | \
+                     read folders <path>... | read file <path> | \
+                     host <lifeline> <program> <name> <argument>...";
 
 fn complain(message: &str) -> ExitCode {
     // Nothing more can be done if stderr is gone too.

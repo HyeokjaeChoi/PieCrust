@@ -18,14 +18,13 @@ piecrust-proxy = { version = "0.0.0", path = "../proxy" }
 piecrust-sandbox = { version = "0.0.0", path = "../sandbox" }
 # The LLM key does not show in `Debug` and is wiped when dropped. The proxy takes it as this type.
 secrecy = "0.10.3"
+# What is kept of a session between two processes.
+serde = { version = "1.0.230", features = ["derive"] }
 # The approvals run on the runtime that the proxy lives on. What blocks, like the journal, the
 # probe and the start of pi, runs beside it.
 tokio = { version = "1.54.2", default-features = false, features = ["rt", "sync", "time", "macros"] }
 
 [target.'cfg(unix)'.dependencies]
-# The list of sessions shows texts that the user can draw.
-piecrust-core = { version = "0.0.0", path = "../core" }
-serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -416,7 +416,7 @@ fn cleared(
     let mut words = vec![OsStr::new("try"), OsStr::new(&tag)];
     words.extend(attempts.iter().map(OsString::as_os_str));
     let probe = inside::order(OsStr::new(helper), &words, &[]).map_err(no_sandbox)?;
-    let mut running = start(&options, &ports, helper).map_err(no_sandbox)?;
+    let mut running = start(&options, &ports, helper, None).map_err(no_sandbox)?;
     running.relay = Some(relay);
     let report = match running.report(probe) {
         Ok(report) => report,
@@ -668,7 +668,12 @@ fn smallest_sandbox_starts() -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// Starts a program in a sandbox of these options, under the watcher and without a probe.
+/// Bytes for a program that reads what a session has written. git reads whole files of a
+/// repository into memory, however long they are.
+const READER_MEMORY: u64 = 1 << 30;
+
+/// Starts a program that only reads in a sandbox of these options, under the watcher and without a
+/// probe.
 pub(super) fn launch(
     options: &Options,
     ports: &[u16],
@@ -678,14 +683,19 @@ pub(super) fn launch(
     environment: &[(&str, &str)],
 ) -> io::Result<Running> {
     let order = inside::order(program, arguments, environment)?;
-    let mut running = start(options, ports, helper)?;
+    let mut running = start(options, ports, helper, Some(READER_MEMORY))?;
     running.tell(&0_u32.to_ne_bytes())?;
     running.tell(&order)?;
     Ok(running)
 }
 
 /// Makes a sandbox of these options. The watcher in it waits for the probe and the program.
-fn start(options: &Options, ports: &[u16], helper: &str) -> io::Result<Running> {
+fn start(
+    options: &Options,
+    ports: &[u16],
+    helper: &str,
+    memory: Option<u64>,
+) -> io::Result<Running> {
     let (lifeline, theirs) = UnixStream::pair()?;
     lifeline.set_read_timeout(Some(ANSWER_TIME))?;
     let (information, informing) = io::pipe()?;
@@ -712,7 +722,7 @@ fn start(options: &Options, ports: &[u16], helper: &str) -> io::Result<Running> 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     os::hand_over(&mut command, descriptors);
-    os::limit_message_queues_of(&mut command, WATCHER);
+    os::limit_program(&mut command, WATCHER, memory);
 
     // `--die-with-parent` follows the thread that starts `bwrap`, not the process. So a thread
     // of its own does it, and lives for as long as `bwrap` does.

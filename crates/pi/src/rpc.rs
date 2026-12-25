@@ -6,12 +6,13 @@
 use std::borrow::Cow;
 use std::fmt;
 
+use piecrust_core::status::{Compacted, Effort, Order, Question, Report};
 use piecrust_core::{Block, Effect, Event, MessageEnd, PromptAnswer};
 use serde::de::{Deserializer, Error, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use crate::Rejected;
+use crate::{Rejected, status};
 
 /// Ids are kept or sent back, so they must be short.
 const MAX_ID: usize = 1024;
@@ -73,10 +74,6 @@ pub(crate) fn decode(line: &[u8]) -> Result<Option<Event>, Rejected> {
                 failed: record.failed,
             }
         }
-        "compaction_end" => {
-            let record: CompactionEnd = parse(&whole, "compaction_end")?;
-            return Ok(record.error.map(Event::Problem));
-        }
         "extension_error" => {
             let record: ExtensionError = parse(&whole, "extension_error")?;
             Event::Problem(format!("{}: {}", record.path, record.error))
@@ -89,15 +86,12 @@ pub(crate) fn decode(line: &[u8]) -> Result<Option<Event>, Rejected> {
         | "queue_update"
         | "entry_appended"
         | "session_info_changed"
-        | "thinking_level_changed"
-        | "compaction_start"
-        | "auto_retry_start"
-        | "auto_retry_end"
-        | "summarization_retry_scheduled"
         | "summarization_retry_attempt_start"
-        | "summarization_retry_finished"
         | "bash_execution_update" => return Ok(None),
-        unknown => return Err(unknown_name(unknown)),
+        kind => match status::record(kind, &whole)? {
+            Some(report) => Event::Reported(report),
+            None => return Err(unknown_name(kind)),
+        },
     };
     Ok(Some(event))
 }
@@ -198,7 +192,11 @@ fn extension_ui(line: &str) -> Result<Option<Event>, Rejected> {
             title: request.title.unwrap_or_default(),
         }),
         "notify" => request.message.map(Event::Notice),
-        "setStatus" | "setWidget" | "setTitle" | "set_editor_text" => None,
+        "setStatus" => Some(Event::Reported(Report::Note {
+            key: id(request.key.ok_or(Rejected::Malformed(KIND))?, KIND)?,
+            text: request.text,
+        })),
+        "setWidget" | "setTitle" | "set_editor_text" => None,
         unknown => return Err(unknown_name(unknown)),
     })
 }
@@ -220,12 +218,17 @@ fn response(line: &str) -> Result<Option<Event>, Rejected> {
         }
         ("prompt", false) => Some(Event::PromptAnswered(PromptAnswer::Refused(error))),
         ("abort", true) => Some(Event::AbortConfirmed),
-        (_, true) => None,
+        // `compaction_end` has said why.
+        ("compact", false) => Some(Event::Reported(Report::Compacted(Compacted::Stopped))),
+        (command, true) => status::answer(command, response.data)?.map(Event::Reported),
         (command, false) => Some(Event::Problem(format!("{command}: {error}"))),
     })
 }
 
-fn parse<'a, T: Deserialize<'a>>(json: &'a str, kind: &'static str) -> Result<T, Rejected> {
+pub(crate) fn parse<'a, T: Deserialize<'a>>(
+    json: &'a str,
+    kind: &'static str,
+) -> Result<T, Rejected> {
     serde_json::from_str(json).map_err(|_| Rejected::Malformed(kind))
 }
 
@@ -391,6 +394,24 @@ pub(crate) fn encode(effect: &Effect) -> Vec<u8> {
             cancelled: Some(true),
             ..Command::new("extension_ui_response")
         }),
+        Effect::Order(Order::Model(id)) => line(&Command {
+            provider: Some(status::PROVIDER),
+            model: Some(id),
+            ..Command::new("set_model")
+        }),
+        Effect::Order(Order::Effort(effort)) => line(&Command {
+            level: Some(*effort),
+            ..Command::new("set_thinking_level")
+        }),
+        Effect::Order(Order::Compact) => line(&Command::new("compact")),
+        Effect::Ask(Question::Models) => line(&Command::new("get_available_models")),
+        Effect::Ask(Question::Uses) => {
+            let mut lines = line(&Command::new("get_state"));
+            lines.extend(line(&Command::new("get_available_thinking_levels")));
+            lines
+        }
+        Effect::Ask(Question::Usage) => line(&Command::new("get_session_stats")),
+        Effect::Ask(Question::Commands) => line(&Command::new("get_commands")),
     }
 }
 
@@ -412,6 +433,12 @@ struct Command<'a> {
     streaming: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cancelled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<&'static str>,
+    #[serde(rename = "modelId", skip_serializing_if = "Option::is_none")]
+    model: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    level: Option<Effort>,
 }
 
 impl Command<'_> {
@@ -422,6 +449,9 @@ impl Command<'_> {
             message: None,
             streaming: None,
             cancelled: None,
+            provider: None,
+            model: None,
+            level: None,
         }
     }
 }
@@ -519,12 +549,6 @@ struct ToolResult<'a> {
 }
 
 #[derive(Deserialize)]
-struct CompactionEnd {
-    #[serde(rename = "errorMessage")]
-    error: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct ExtensionError {
     #[serde(rename = "extensionPath")]
     path: String,
@@ -538,6 +562,10 @@ struct UiRequest<'a> {
     method: Cow<'a, str>,
     title: Option<String>,
     message: Option<String>,
+    #[serde(rename = "statusKey")]
+    key: Option<String>,
+    #[serde(rename = "statusText")]
+    text: Option<String>,
 }
 
 #[derive(Deserialize)]

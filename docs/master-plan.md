@@ -144,8 +144,24 @@ FSD는 모든 레이어를 쓰지 않아도 된다 ([레이어](https://fsd.how/
 - 두 UI는 `core`의 데이터를 함께 쓰고 위젯, 줄바꿈, 색, 키 배치는 함께 쓰지 않는다. 의존성 검사로 막는다.
 - `crates/`는 일반 feature 모듈이고, `approval`처럼 같은 일은 어디서나 같은 이름을 쓴다.
 - **세션 목록**은 `boundary::index`의 색인을 보여 준다: 세션 ID, 워크스페이스, 시각, 사용자가 쓴 첫 프롬프트의 앞부분. 샌드박스가 쓴 세션 파일은 목록을 만들려고 열지 않는다. 앱은 파일을 열지 않으므로 `piecrust-session --list`가 읽어 준다. 고르면 도는 세션에는 붙고 끝난 세션은 재개한다.
+- **남은 세션의 이름, 삭제, 검색** (M7)은 연결이 필요 없으므로 UI 프로토콜에 없다. UI마다 `client`가 `piecrust-session --kept`를 띄우고 요청 하나(`protocol::kept`)를 준다. 이름은 색인에, 곧 샌드박스 밖에 둔다. 삭제는 세션의 잠금을 쥐고 하므로 도는 세션은 거부하고, 폴더의 이름을 먼저 바꾼 뒤 지우므로 도중에 죽으면 다음 시작이 마저 지운다. 나오지 못한 commit은 갇힌 git으로 세어 먼저 말한다. 검색은 pi의 기록이 아니라 세션 프로세스가 샌드박스 밖에 남긴 대화(`view.json`)를 읽는다. 내용은 안쪽에서 온 것이라 믿지 않는다. 파일마다 크기에, 전체에 시간의 상한이 있고, 다 못 본 세션은 그 수를 말한다. 색인은 없다: 세션 400개, 168MB에서 0.2~1.6초였다(2026-12-24, 릴리스 빌드).
 - **diff 화면**의 내용은 샌드박스 안에서 나온다. pi의 edit 도구가 돌려주는 diff와 ([edit.ts](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/edit.ts)), pi RPC의 `bash`로 실행한 `git diff`다. `excludeFromContext`를 켜면 결과가 모델에 가지 않는다 ([rpc-commands.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc-commands.md)). 비신뢰 글이므로 승인의 근거로 보여 주지 않는다.
 - **하네스 레이어.** 새 기능은 `src/features/<이름>/`에 두고 등록 함수 하나만 내보낸다. `index.ts`만 그 함수를 부른다. [#11](https://github.com/HyeokjaeChoi/PieCrust/issues/11)의 권고안이다. 첫 기능은 모델에게 호스트 명령 도구를 주는 `host-command`다. 판정은 하지 않는다. 모델이 알아야 할 것은 pi의 `--append-system-prompt`로 넣는다: 허용된 저장소와 도메인, 승인을 기다리는 push에는 긴 timeout이 필요하다는 것, 실패하는 git 명령(2.7절), `gh`를 쓰는 법.
+
+**패널을 더하는 법** (M7). 갈래마다 자기 모듈을 두고, 함께 쓰는 파일에는 한 줄씩만 더한다. 자리는 셋이다.
+
+| 보일 것이 | 자리 | 더하는 줄 |
+|---|---|---|
+| 밖에서 알아보거나 밖에서 할 일 (정책, git, 파일) | `protocol`에 타입 하나를 둔 모듈. 일은 `boundary`나 `session`의 모듈 | `Ask`와 `Found`의 variant, `Found::failed`와 `session/src/asks.rs`의 `find`에 갈래 하나씩 |
+| pi가 말해 주는 것 (모델, 비용, 압축) | `core/src/status.rs`의 `Report`, pi의 말은 `pi/src/status.rs` | `Report`의 variant, `Status::take`와 `pi`에 갈래 하나씩 |
+| 확장의 feature가 아는 것 (할 일, 안의 작업) | `src/features/<이름>/`이 `ctx.ui.setStatus(key, text)`로 말하고 화면이 `Status::note(key)`로 읽는다 | `index.ts`의 호출, `boundary/src/macos.rs`의 `EXTENSION_FILES` |
+
+- `Ask`는 세션 loop 밖에서 돌므로 오래 걸려도 대화를 막지 않는다. 답을 만드는 동안 같은 것을 또 물으면 한 번 더 만든다. 메시지를 더하면 예제 파일(`protocol/messages/`)에도 줄을 더한다.
+- 화면에 보일 타입은 `core::Sourced`로 **어디서 온 값인지**를 적는다: 샌드박스 밖에서 확인한 것(`Outside`)이거나 안에서 온 것(`Inside`)이다. 안에서 온 것은 `Text`로 읽혀 길이가 제한되고 정리되며, 승인의 근거로 쓰지 않는다.
+- TUI: `pages/<이름>`이 `Overlay`를 구현하고 `ENTRY`를 내보낸다. `app/menu.rs`의 `MENU`에 한 줄. 이름, 명령, 키, 도움말이 거기서 나온다. 키는 Ctrl과 글자 하나이고 승인의 Ctrl+Y, Ctrl+N, Ctrl+X와 겹치면 시험이 실패한다.
+- GUI: `pages/<이름>`의 화면과, 그것을 앱에 잇는 `app/panels/<이름>.rs`의 `PANEL`. `app/panels.rs`의 `PANELS`, `Beside`, `Beside::arrived`에 한 줄씩. 머리줄과 출처 문장은 `shared/panel.rs`가 그린다.
+- 슬래시 메뉴에는 `MENU`와 `PANELS`에 있는 것이 저절로 나온다. 찾는 규칙은 두 UI가 `client::slash`를 함께 쓴다. GUI에서 패널이 아닌 명령은 `app/commands.rs`에 있다.
+- 승인은 어느 패널 위에든 뜨고 그동안 다른 키는 듣지 않는다.
 
 ### 2.5 순수한 상태기계
 
@@ -212,7 +228,7 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 - **샌드박스의 환경.** 환경 변수는 상속하지 않고 허용 목록으로 만든다. 제어 터미널이나 console 없이 시작한다. stderr도 pipe로 받아 `policy::display`를 거친다.
 - **파일 위치.** 설정은 세션마다 새 디렉터리에 만들어 읽기 전용으로 보여 준다. 승인 기록, 색인, 잠금, 정책 파일은 샌드박스가 닿지 못하는 사용자 설정 위치에 둔다. socket과 token은 홈 바로 아래의 짧은 사용자 전용 디렉터리에 둔다. macOS는 socket 경로를 104바이트까지만 받아 설정 위치 아래의 긴 이름이 들어가지 않았다(로컬 확인). 시작할 때 길이를 검사한다. 샌드박스가 쓸 수 있는 곳의 파일은 handle 기준으로 열고 symlink를 따라가지 않는다.
 - **proxy.** pi가 가진 가짜 키는 세션마다 만든 임의의 token이다. 실행 인수가 아니라 주입한 설정 파일로 준다. proxy는 token과 `Host`를 확인하고, **원격으로 가는 요청을 새로 만든다.** 정해진 method와 경로, 허용 목록의 header만 옮기고 진짜 키를 붙인다. redirect는 따르지 않는다. 키를 훔치지 못해도 proxy로 키를 **쓰는** 것이 같은 피해를 내기 때문이다(추론).
-- **LLM 요청의 본문.** Anthropic API는 요청자를 대신해 밖에 접속해 준다: web fetch 같은 서버 도구와 MCP connector ([도구 목록](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference)), URL로 준 이미지와 PDF ([이미지](https://platform.claude.com/docs/en/build-with-claude/vision), [PDF](https://platform.claude.com/docs/en/build-with-claude/pdf-support)). 그대로 두면 안쪽의 코드가 승인 없이 워크스페이스의 내용을 내보낸다. 그래서 `policy::llm`이 본문을 상한 안에서 한 번 해석하고 **pi가 실제로 보내는 최상위 필드, content block, source 종류, `anthropic-beta` 값만** 통과시킨다. 도구 정의는 사용자 정의만 받는다. 정의는 `tools`뿐 아니라 메시지 안의 `tool_addition`으로도 오고 ([문서](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)) pi도 그 길을 쓰므로 ([코드](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/api/anthropic-messages.ts)) 둘 다 본다. 중복된 키는 거부한다. 목록은 pi 1.10.0이 여섯 모델에서 보낸 요청을 기록해 만들었고([S4](evidence/m0-s4-approvals-push-llm.md)), pi를 올릴 때마다 다시 만든다.
+- **LLM 요청의 본문.** Anthropic API는 요청자를 대신해 밖에 접속해 준다: web fetch 같은 서버 도구와 MCP connector ([도구 목록](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference)), URL로 준 이미지와 PDF ([이미지](https://platform.claude.com/docs/en/build-with-claude/vision), [PDF](https://platform.claude.com/docs/en/build-with-claude/pdf-support)). 그대로 두면 안쪽의 코드가 승인 없이 워크스페이스의 내용을 내보낸다. 그래서 `policy::llm`이 본문을 상한 안에서 한 번 해석하고 **pi가 실제로 보내는 최상위 필드, content block, source 종류, `anthropic-beta` 값만** 통과시킨다. 도구 정의는 사용자 정의만 받는다. 정의는 `tools`뿐 아니라 메시지 안의 `tool_addition`으로도 오고 ([문서](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)) pi도 그 길을 쓰므로 ([코드](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/api/anthropic-messages.ts)) 둘 다 본다. 중복된 키는 거부한다. 목록은 pi 1.10.0이 여섯 모델에서 보낸 요청을 기록해 만들었고([S4](evidence/m0-s4-approvals-push-llm.md)), pi를 올릴 때마다 다시 만든다. pi가 고르게 해 주는 모델 16개가 모두 통과하는지는 실제 pi로 시험한다.
 - **자기 보호.** PieCrust 실행 파일이나 pi 사본이 워크스페이스 안에 있으면 시작을 거부한다. PieCrust를 고칠 때는 다른 clone에서 빌드한 것을 쓴다. core dump와 debugger 부착을 막고 주입용 환경 변수(`LD_*`, `DYLD_*`)를 지운다.
 
 ### 2.7 안에서 하는 일, 승인받고 밖으로 나가는 일
@@ -804,6 +820,32 @@ UI 없이 도는 시간의 상한(M2a), 승인 화면의 문구와 CP-13의 지�
 
 **켜지는 게이트.** 수치 예산 래칫.
 
+### 8.10 M7. 대화 옆의 패널
+
+**목표.** 두 UI에서 에이전트의 상태와 작업을 보고 다룬다. 소유자가 v1의 제외 목록에서 풀어 달라고 한 것이다: 파일, git, 실행 환경, 백그라운드 작업, MCP 상태, 지침, 기억.
+
+**먼저 필요한 것.** M5의 코드. M6과 순서를 지킬 필요는 없다.
+
+**순서.** 공통 틀(2.4절)과 그 위의 첫 두 기능, 그다음 여섯 갈래를 동시에: 상태와 슬래시 메뉴 / 파일과 `@` / git / 세션 / 실행 환경과 작업 / 지침, 기억, 할 일.
+
+**산출물.** 먼저 만든 것은 이렇다.
+
+- **실행 환경.** 읽고 쓰는 경로, 허용한 도메인, 이 세션에서 승인한 host, push할 수 있는 저장소, port, 샌드박스, 프로그램 버전. 모두 밖에서 확인한 값이다. 버전은 설치된 파일에서 읽고 프로그램을 돌리지 않는다. 비밀과 그것이 있는 자리는 보이지 않는다.
+- **git.** branch와 upstream의 차이(마지막 fetch 기준), 이 세션의 commit이 있는 곳과 보관한 까닭, push의 결과, 보관한 commit을 가져오는 명령. push의 결과는 승인 기록에서만 온다. "커밋 요청"과 "PR에 쓸 글 요청"은 입력란에 글만 넣는다. branch 전환, ref 삭제, fetch는 하지 않는다.
+- **모델과 비용.** 모델과 추론 강도를 고르고, token, context, 비용, 압축, 재시도를 본다. 고른 것은 세션에 남아 다시 열어도 그대로다. 모두 pi가 말하는 값이고, 비용도 pi가 계산한 것이다.
+
+그 위에 여섯 갈래가 함께 쓰는 입구가 하나 더 있다.
+
+- **슬래시 메뉴.** 글 맨 앞에 `/`를 쓰면 우리 패널과 명령, pi의 명령이 뜬다. 한글을 조합하는 동안에도 맞는 것이 보인다. 이름이 겹치면 우리 것이 이긴다. 없는 이름은 모델에 보내지 않는다.
+
+**종료 조건.**
+
+- 기능마다 진짜 세션 프로세스와 pi, 가짜 모델로 끝까지 도는 시험이 하나 있다. 두 UI가 같은 것을 보인다.
+- 패널마다 어디서 온 값인지 적혀 있고, 승인이 언제나 그 위에 뜬다.
+- 새 CP를 소유자가 승인한다.
+
+**켜지는 게이트.** CP-15, CP-16.
+
 ## 9. 위험과 제외한 것
 
 ### 9.1 위험 등록부
@@ -830,10 +872,13 @@ UI 없이 도는 시간의 상한(M2a), 승인 화면의 문구와 CP-13의 지�
 
 ### 9.2 일부러 뺀 것
 
-- ACP, 첫 기능을 넘는 하네스 레이어의 기능.
+M7이 푼 것은 8.10절에 있다. 아래는 그대로 뺀다.
+
+- ACP. 하네스 레이어의 기능은 M7의 목록에 있는 것만 만든다.
+- 터미널, 서브에이전트, MCP의 OAuth 로그인, 웹 미리보기. 소유자가 아직 정하지 않았다.
 - 승인을 끄는 모드, "항상 허용" 단추, 대화형 호스트 명령.
 - 세션 중 쓰기 경로나 loopback port 추가. GitHub 밖의 git 원격. LLM API의 서버 도구. proxy를 거친 GitHub API, Git LFS, tag, branch 삭제.
-- 세션보다 오래 사는 상주 데몬, 원격 접속, GUI 안의 대화형 터미널, 설정 화면.
+- 세션보다 오래 사는 상주 데몬, 원격 접속, 설정 화면.
 - 커버리지 게이트, 화면 픽셀 비교, 시간 기준 성능 게이트, PR에서의 실제 모델 호출.
 - Intel macOS, arm64 Linux, arm64 Windows의 정기 CI. 그 플랫폼의 사용자가 생기면 켠다.
 - 구독 로그인, Anthropic 밖의 필수 프로바이더.

@@ -8,6 +8,9 @@ import { hostCommand } from "./features/host-command/index.ts";
  *
  * The session process brings these files along and puts them where nothing in the sandbox writes
  * (`crates/boundary`), so a new file has to be named there.
+ *
+ * What a feature wants to show, it says with `ctx.ui.setStatus(key, text)`, one value per line.
+ * It arrives as `Status::note(key)` in `crates/core`, short, cleaned and marked as from inside.
  */
 export default function piecrust(pi: ExtensionAPI): void {
   hostCommand(pi);

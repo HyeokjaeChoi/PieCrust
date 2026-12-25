@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use piecrust_core::status::Order;
 use piecrust_core::{Session, Text, Turn};
 
 use crate::asked::here;
@@ -135,7 +136,8 @@ impl Desk {
             | Update::Event(_)
             | Update::Returned(_)
             | Update::Approval(_)
-            | Update::Changes(_)
+            | Update::Found(..)
+            | Update::Kept(..)
             | Update::Sessions(_) => {}
         }
     }
@@ -157,7 +159,8 @@ impl Desk {
             (_, Command::Open(_) | Command::Restart) if self.opening.is_some() => {
                 return Err("세션을 여는 중입니다");
             }
-            (_, Command::ListSessions | Command::Open(_)) | (State::Attached, _) => {}
+            (_, Command::ListSessions | Command::Kept(_) | Command::Open(_))
+            | (State::Attached, _) => {}
             (State::OtherBuild, Command::Restart) => {}
             (State::OtherBuild, _) => {
                 return Err("다른 빌드의 세션입니다. 다시 시작한 뒤에 쓸 수 있습니다");
@@ -185,18 +188,28 @@ impl Desk {
         Ok(())
     }
 
-    /// Stops the run. While the session is idle an abort would end what earlier runs left running,
-    /// a server for example, so nothing is sent then.
+    /// Stops what goes on. While nothing does an abort would end what earlier runs left running, a
+    /// server for example, so nothing is sent then.
     pub fn stop(&mut self, session: &Session) -> Sent {
         let run = session.run();
         match session.turn() {
-            Turn::Waiting | Turn::Running if self.stopping != Some(run) => {
-                self.send(Command::Abort(run))
-            }
-            Turn::Waiting | Turn::Running | Turn::Stopping => Err("멈추는 중입니다"),
-            Turn::Idle => Err("멈출 작업이 없습니다"),
+            _ if session.works() && self.stopping != Some(run) => self.send(Command::Abort(run)),
+            Turn::Idle if !session.works() => Err("멈출 작업이 없습니다"),
             Turn::Ended => Err("끝난 세션입니다"),
+            Turn::Idle | Turn::Waiting | Turn::Running | Turn::Stopping => Err("멈추는 중입니다"),
         }
+    }
+
+    /// Tells the harness something beside a prompt. The session would drop without a word what does
+    /// not fit now.
+    pub fn order(&mut self, session: &Session, order: Order) -> Sent {
+        if self.state == State::Attached && !session.takes(&order) {
+            return Err(match session.turn() {
+                Turn::Ended => "끝난 세션입니다",
+                _ => "지금은 할 수 없습니다. 작업이 끝난 뒤에 다시 하세요",
+            });
+        }
+        self.send(Command::Order(order))
     }
 
     /// Asks for the list, over a new link if there is none.
@@ -221,6 +234,12 @@ impl Desk {
             Some(folder) => self.open(Open::New(folder)),
             None => Err("새 세션은 프로젝트 폴더에서 실행했을 때 시작할 수 있습니다"),
         }
+    }
+
+    /// Call it when a session was deleted. If the UI shows that one, another begins in its folder.
+    pub fn deleted(&mut self, id: &str) -> Option<Sent> {
+        let shown = self.id() == Some(id) && !self.is_opening();
+        shown.then(|| self.open_new())
     }
 
     /// Opens the session of this UI again, after the link was lost or the session has ended.
@@ -251,6 +270,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    use piecrust_core::status::Effort;
     use piecrust_core::{Event, step};
     use tokio::sync::mpsc::{Receiver, channel};
 
@@ -313,6 +333,17 @@ mod tests {
         let next = after(&[&over[..], &over[..1]].concat());
         assert!(desk.stop(&next).is_ok());
         assert_eq!(sent(&dialled), [Command::Abort(1)]);
+        // So can a compaction, which is no run. It is ordered only when nothing goes on.
+        assert!(desk.order(&next, Order::Compact).is_err());
+        let mut rests = after(&[&over[..], &over].concat());
+        assert!(desk.order(&rests, Order::Effort(Effort::Max)).is_err());
+        assert!(desk.order(&rests, Order::Compact).is_ok());
+        drop(step(&mut rests, Event::Ordered(Order::Compact)));
+        assert!(desk.stop(&rests).is_ok());
+        assert_eq!(
+            sent(&dialled),
+            [Command::Order(Order::Compact), Command::Abort(2)]
+        );
     }
 
     #[test]
@@ -356,6 +387,16 @@ mod tests {
         assert!(desk.open_new().is_ok());
         assert!(desk.open_new().is_err());
         // The folder of the session on the screen, not the one that the UI was started with.
+        assert_eq!(sent(&dialled), [Command::Open(Open::New("/work".into()))]);
+    }
+
+    #[test]
+    fn cp04_deleted_session_is_kept_open_or_another_one_is_left() {
+        let (mut desk, dialled) = desk(Some(existing("a")));
+        desk.take(&attached("a"));
+        assert!(desk.deleted("b").is_none());
+        assert!(desk.deleted("a").is_some_and(|sent| sent.is_ok()));
+        assert!(desk.deleted("a").is_none(), "another one is on its way");
         assert_eq!(sent(&dialled), [Command::Open(Open::New("/work".into()))]);
     }
 

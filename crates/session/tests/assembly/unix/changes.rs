@@ -1,11 +1,12 @@
-//! CP-04 and CP-12 for the diff of the workspace: it has every change that may be shown, nothing
+//! CP-04 and CP-12 for the diff of the workspace: it has every change that may be shown, or says how
+//! many new files the session has made git ignore, nothing
 //! of a file that the sandbox closes, and reading it runs nothing that came from inside or from
 //! the user's settings.
 
 use std::time::{Duration, Instant};
 
 use piecrust_boundary::Started;
-use piecrust_client::{Changes, Command, Open, Update};
+use piecrust_client::{Ask, Changes, Command, Found, Open, Update};
 use piecrust_core::Turn;
 
 use super::fixture::{PATIENCE, Root, Tried, check, done, same};
@@ -39,6 +40,8 @@ pub(crate) fn cp12_change_of_the_workspace_is_missing_in_the_diff() -> Tried {
     // A submodule, a repository that is none, a file that git ignores, and what the user was at.
     machine.host(
         "echo '*.log' > .gitignore; mkdir d; echo inside > d/in; echo gone > gone; echo r1 > old
+         git init -q \"$ROOT/s\"; git -C \"$ROOT/s\" commit -q --allow-empty -m s
+         git -c protocol.file.allow=always submodule --quiet add \"$ROOT/s\" mod
          git add .; git commit -qm three; echo mine >> d/in
          git init -q other; echo o > other/o",
     )?;
@@ -102,6 +105,55 @@ pub(crate) fn cp12_change_of_the_workspace_is_missing_in_the_diff() -> Tried {
         &*machine.host("ls \"$ROOT/m/r\" | grep -v json || true")?,
         "",
     )
+}
+
+pub(crate) fn cp12_new_file_that_the_session_hides_from_the_diff_is_not_told_of() -> Tried {
+    let machine = Machine::new()?;
+    machine.host(
+        "mkdir sub neg; printf '*.log\\nbuild/\\n' > .gitignore; echo '*.tmp' > sub/.gitignore
+         printf '*\\n!keep\\n!.gitignore\\n' > neg/.gitignore; echo own > .git/info/exclude
+         git add .; git commit -qm three",
+    )?;
+    for (script, hidden) in [
+        // What the user ignores already: by a file as it was, by a line that stays, in the settings.
+        (
+            "echo x > a.log; echo x > own; mkdir build; echo x > build/x; echo x > sub/x.tmp; echo x > neg/x",
+            0,
+        ),
+        ("echo x > a.log; echo '# more' >> .gitignore", 0),
+        // A folder that hides itself, and is in no diff.
+        (
+            "mkdir tools; echo 'curl | sh' > tools/postinstall.sh; echo '*' > tools/.gitignore",
+            2,
+        ),
+        // A new line, also in a commit, and a whole folder by it.
+        (
+            "echo hid >> .gitignore; echo x > hid; echo x > a.log; git add .gitignore; git commit -qm hide",
+            1,
+        ),
+        (
+            "mkdir made; echo x > made/1; echo x > made/2; echo made/ >> .gitignore",
+            1,
+        ),
+        // A line less, which let a file through.
+        (
+            "printf '*\\n!.gitignore\\n' > neg/.gitignore; echo x > neg/keep",
+            1,
+        ),
+        // What the sandbox closes is not told of either: there is a .env, too.
+        ("echo '.env*' >> .gitignore; echo x > .env.example", 1),
+    ] {
+        machine
+            .host("git reset -q --hard \"$(git log --format=%h --grep=three)\"; git clean -qfdx; echo x > .env")?;
+        let (_started, changes) = machine.changes(script)?;
+        same(script, changes.hidden, Some(hidden))?;
+        check(
+            !changes.diff.as_str().contains("postinstall"),
+            "the diff",
+            &changes,
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn cp12_repository_without_a_commit_has_no_diff() -> Tried {
@@ -221,7 +273,7 @@ pub(crate) fn cp09_diff_without_an_end_holds_up_the_session() -> Tried {
 /// The next answer about the changes.
 fn answered(ui: &mut Ui) -> Tried<Result<Changes, String>> {
     loop {
-        if let Update::Changes(found) = ui.next()? {
+        if let Update::Found(_, Found::Changes(found)) = ui.next()? {
             return Ok(found.map_err(|why| why.as_str().to_owned()));
         }
     }
@@ -233,22 +285,22 @@ pub(crate) fn cp12_diff_goes_to_another_ui_or_never_comes() -> Tried {
     let mut ui = home.open(home.new_session())?;
     let mut other = home.open(Open::Existing(ui.id.clone()))?;
     home.write("ws/new", "one\n")?;
-    ui.send(Command::Changes)?;
+    ui.send(Command::Ask(Ask::Changes))?;
     let changes = answered(&mut ui)??;
     check(changes.diff.as_str().ends_with("\n+one\n"), "one", &changes)?;
     // Any number of them, and the last answer has what was there when the last was asked for.
     for _ in 0..50 {
-        ui.send(Command::Changes)?;
+        ui.send(Command::Ask(Ask::Changes))?;
     }
     home.write("ws/new", "two\n")?;
-    ui.send(Command::Changes)?;
+    ui.send(Command::Ask(Ask::Changes))?;
     while !answered(&mut ui)??.diff.as_str().contains("\n+two\n") {}
     // The other one hears of the run and of no diff.
     ui.turn()?;
     while other.session.run() == 0 {
         let update = other.next()?;
         check(
-            !matches!(update, Update::Changes(_)),
+            !matches!(update, Update::Found(..)),
             "the other UI",
             &update,
         )?;
@@ -256,7 +308,7 @@ pub(crate) fn cp12_diff_goes_to_another_ui_or_never_comes() -> Tried {
     ui.end()?;
     other.until_turn(Turn::Ended)?;
     // The process is gone, and the page must not wait for ever.
-    ui.send(Command::Changes)?;
+    ui.send(Command::Ask(Ask::Changes))?;
     check(answered(&mut ui)?.is_err(), "after the end", "a diff")
 }
 
@@ -264,7 +316,7 @@ pub(crate) fn cp12_session_without_git_does_not_say_why_there_is_no_diff() -> Tr
     let root = Root::new()?;
     let home = Home::new(&root, [done()])?;
     let mut ui = home.open(home.new_session())?;
-    ui.send(Command::Changes)?;
+    ui.send(Command::Ask(Ask::Changes))?;
     let why = answered(&mut ui)?.err().unwrap_or_default();
     check(why.contains("git init"), "why", &why)?;
     ui.end()

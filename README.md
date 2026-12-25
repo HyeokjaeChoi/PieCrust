@@ -79,7 +79,8 @@ WSL2 안에서 두 화면이 세션을 처음부터 끝까지 돌리는 것은 C
 에이전트는 세션마다 따로 만든 git 디렉터리에서 일한다. 사용자의 `.git`은 고치지 못한다.
 
 - **commit은 turn이 끝날 때 나타난다.** 사용자의 branch가 그 commit의 조상이면 앞으로 옮긴다. 작업 파일과 stage한 것은 건드리지 않는다. PieCrust가 강제로 끝났으면 다음 세션을 시작할 때 나오고, 그 화면이 알린다.
-- **옮길 수 없으면 보관하고 알린다.** 사용자가 그사이 commit했거나, 다른 branch로 갔거나, stage한 것이 부딪칠 때다. `git log refs/piecrust/<세션>/…`으로 보고 직접 합친다. 세션이 도는 동안 합치면 PieCrust가 그 ref를 지운다. 에이전트가 `git stash`한 것도 세션이 끝나면 여기에 있다. 이 ref는 `git log --all`에 보이고 `git push --mirror`에 딸려 나간다. 끝난 세션의 것은 `git update-ref -d <ref>`로 지운다.
+- **옮길 수 없으면 보관하고 알린다.** 사용자가 그사이 commit했거나, 다른 branch로 갔거나, stage한 것이 부딪칠 때다. `git diff --merge-base HEAD refs/piecrust/<세션>/…`으로 가져올 것을 모두 보고 직접 합친다. `git log -p`는 merge commit이 넣은 파일을 보이지 않는다. 세션이 도는 동안 합치면 PieCrust가 그 ref를 지운다. 에이전트가 `git stash`한 것도 세션이 끝나면 여기에 있다. 이 ref는 `git log --all`에 보이고 `git push --mirror`에 딸려 나간다. 끝난 세션의 것은 `git update-ref -d <ref>`로 지운다.
+- **브랜치 패널이 이것을 모아 보여 준다.** TUI는 Ctrl+R이나 `/브랜치`, GUI는 ⇧⌘B다. 이 세션의 commit이 어디에 있고 왜 보관했는지, 무엇이 push되었는지, 보관한 commit을 살펴보고 가져오는 명령이 있다. push의 결과는 승인 기록에서만 읽고 네트워크는 쓰지 않는다. 메시지와 시각과 파일 이름은 안에서 적은 것이라 세로줄 뒤에 둔다.
 - **`git reset`으로 버린 commit은 돌아오지 않는다.** 에이전트의 commit을 branch에서 떼어 내면, 그 뒤의 commit은 branch를 옮기지 않고 보관한다. 버린 것 위에 쌓여 있어서 함께 딸려 오기 때문이다. 그 ref를 fast-forward로 합치거나 원래 자리로 돌아가면 다시 옮긴다.
 - **세션에 닫힌 파일을 건드린 commit도 보관만 한다.** `.env`와 `.env.*`(`.example`, `.sample`, `.template`은 제외), 정책의 `denied_paths`가 그렇다. branch에 오르면 다음 `git commit -a`가 그 파일의 내용을 세션에 내주거나 `git checkout .`이 덮어쓰기 때문이다. 밖에서 받은 merge가 그런 파일을 바꿔도 같다. 디스크에 아직 폴더로 있는 자리에 파일을 넣은 commit도 보관만 한다. `git checkout .`이 그 폴더를 안에 든 `.env`째 지우기 때문이다. 알림이 파일 이름을 댄다. **합치거나 `git stash apply`를 하면 그 파일이 에이전트의 것으로 바뀌므로 먼저 내용을 본다.**
 - **git에 들어간 적이 있는 내용은 에이전트가 읽는다.** commit한 `.env`, stage하거나 stash한 것, 다른 branch의 파일이 모두 그렇다. 안의 git이 사용자의 object를 읽어야 하기 때문이다. 그런 비밀은 이미 샌 것으로 보고 바꾼다.

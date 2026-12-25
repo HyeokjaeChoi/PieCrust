@@ -16,7 +16,7 @@ const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
 pub(crate) struct Key {
     pub(crate) label: &'static str,
     pub(crate) meaning: &'static str,
-    codes: &'static [(KeyCode, KeyModifiers)],
+    pub(crate) codes: &'static [(KeyCode, KeyModifiers)],
 }
 
 impl Key {
@@ -62,12 +62,17 @@ pub(crate) const ESCAPE: Key = key("Esc", "중단", &[(KeyCode::Esc, NONE)]);
 pub(crate) const INTERRUPT: Key = key("Ctrl+C", "나가기", &[(KeyCode::Char('c'), CTRL)]);
 pub(crate) const LEAVE: Key = key("Ctrl+D", "나가기", &[(KeyCode::Char('d'), CTRL)]);
 pub(crate) const SESSIONS: Key = key("Ctrl+S", "세션", &[(KeyCode::Char('s'), CTRL)]);
-pub(crate) const DIFF: Key = key("Ctrl+T", "변경", &[(KeyCode::Char('t'), CTRL)]);
+pub(crate) const DIFF: Key = key("Ctrl+T", "바뀐 내용", &[(KeyCode::Char('t'), CTRL)]);
+pub(crate) const ENVIRONMENT: Key = key("Ctrl+G", "실행 환경", &[(KeyCode::Char('g'), CTRL)]);
+pub(crate) const FILES: Key = key("Ctrl+F", "파일", &[(KeyCode::Char('f'), CTRL)]);
+pub(crate) const MENTION: Key = key("Tab", "대화에 넣기", &[(KeyCode::Tab, NONE)]);
+pub(crate) const GIT: Key = key("Ctrl+R", "브랜치", &[(KeyCode::Char('r'), CTRL)]);
 pub(crate) const HELP: Key = key(
     "?",
     "도움말",
     &[(KeyCode::Char('?'), NONE), (KeyCode::Char('?'), SHIFT)],
 );
+pub(crate) const SLASH: Key = key("/", "명령", &[(KeyCode::Char('/'), NONE)]);
 pub(crate) const REPAINT: Key = key("Ctrl+L", "다시 그리기", &[(KeyCode::Char('l'), CTRL)]);
 pub(crate) const OLDER: Key = key("Ctrl+P", "이전 입력", &[(KeyCode::Char('p'), CTRL)]);
 pub(crate) const NEWER: Key = key("Ctrl+N", "다음 입력", &[(KeyCode::Char('n'), CTRL)]);
@@ -159,6 +164,11 @@ pub(crate) const WORD_RIGHT: Key = key(
         (KeyCode::Char('f'), ALT),
     ],
 );
+
+/// While something of the conversation is picked, where no letter is typed.
+pub(crate) const FIND: Key = key("/", "찾기", &[(KeyCode::Char('/'), NONE)]);
+/// On the picked session.
+pub(crate) const ACTIONS: Key = key("Tab", "이름·삭제", &[(KeyCode::Tab, NONE)]);
 
 /// The character that a key types, if it types one.
 pub(crate) fn typed(key: &KeyEvent) -> Option<char> {

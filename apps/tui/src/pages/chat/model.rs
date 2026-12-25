@@ -2,17 +2,21 @@
 
 use crossterm::event::KeyEvent;
 use piecrust_client::Command;
+use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_core::{Event, Item, ItemId, Session, Text, Turn};
 
-use super::draft::Draft;
+use super::find::Find;
 use super::layout::{Row, Shelf, can_unfold};
-use crate::shared::{Place as Page, Reply, keys, theme};
+use crate::shared::draft::Draft;
+use crate::shared::menu::Entry;
+use crate::shared::scroll::Scroll;
+use crate::shared::{Reply, keys, theme};
 
 /// A row of an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Place {
-    item: ItemId,
-    row: usize,
+pub(super) struct Place {
+    pub(super) item: ItemId,
+    pub(super) row: usize,
 }
 
 /// Some rows of one item that are on the screen.
@@ -26,11 +30,17 @@ pub(super) struct Shown {
 #[derive(Default)]
 pub(crate) struct Chat {
     pub(super) draft: Draft,
+    /// What the UI does itself when it is written behind a `/`.
+    commands: &'static [Entry],
+    menu: slash::Menu,
+    pub(super) menu_scroll: Scroll,
     pub(super) shelf: Shelf,
     /// The first row on the screen. Without one the screen follows the end.
     anchor: Option<Place>,
     /// The picked item, while the keys go to the transcript and not to the input.
     pub(super) picked: Option<ItemId>,
+    /// The keys go to the words to look for.
+    pub(super) find: Option<Find>,
     pub(super) shown: Vec<Shown>,
     /// An earlier prompt is in the input, and this was there before.
     recalled: Option<(ItemId, String)>,
@@ -40,6 +50,13 @@ pub(crate) struct Chat {
 }
 
 impl Chat {
+    pub(crate) fn new(commands: &'static [Entry]) -> Self {
+        Self {
+            commands,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn has_command(&self) -> bool {
         self.draft.text().starts_with('/')
     }
@@ -48,6 +65,7 @@ impl Chat {
     pub(crate) fn attached(&mut self) {
         *self = Self {
             draft: std::mem::take(&mut self.draft),
+            commands: self.commands,
             height: self.height,
             width: self.width,
             ..Self::default()
@@ -67,8 +85,14 @@ impl Chat {
         self.anchor.is_none()
     }
 
+    /// Whether the keys go to the transcript and not to the input.
     pub(crate) fn is_picking(&self) -> bool {
-        self.picked.is_some()
+        self.picked.is_some() || self.find.is_some()
+    }
+
+    /// Whether a character that is typed goes into a text.
+    pub(crate) fn is_writing(&self) -> bool {
+        self.find.is_some() || self.picked.is_none() && self.has_draft()
     }
 
     /// The first rows of the transcript are on the screen.
@@ -81,9 +105,19 @@ impl Chat {
     }
 
     pub(crate) fn paste(&mut self, pasted: &str) -> Reply {
+        if let Some(find) = &mut self.find {
+            find.paste(pasted);
+            return Reply::Redraw;
+        }
         self.picked = None;
         self.draft.insert(pasted);
         Reply::Redraw
+    }
+
+    /// The words for a file, at the cursor and apart from the words around it.
+    pub(crate) fn mention(&mut self, file: &str) {
+        let apart = if self.draft.ends_word() { " " } else { "" };
+        self.paste(&format!("{apart}{file} "));
     }
 
     /// The submitted prompt is on its way.
@@ -108,8 +142,12 @@ impl Chat {
     }
 
     pub(crate) fn key(&mut self, key: &KeyEvent, session: &Session) -> Reply {
+        self.menu.follow(self.draft.text());
         if let Some(reply) = self.scroll_key(key, session) {
             return reply;
+        }
+        if self.find.is_some() {
+            return self.find_key(key, session);
         }
         if let Some(picked) = self.picked {
             return self.picking_key(key, session, picked);
@@ -124,11 +162,11 @@ impl Chat {
                 None => Reply::Say("아직 기록이 없습니다"),
             };
         }
+        if let Some(reply) = self.menu_key(key, session) {
+            return reply;
+        }
         if keys::ENTER.is(key) {
             return self.submit(session);
-        }
-        if keys::HELP.is(key) && !self.has_draft() {
-            return Reply::Open(Page::Help);
         }
         if keys::OLDER.is(key) || keys::NEWER.is(key) {
             return Reply::redraw_if(self.recall(session, keys::OLDER.is(key)));
@@ -179,37 +217,70 @@ impl Chat {
         true
     }
 
-    /// What a `/` at the start asks for. pi would look for a command of an extension in it, and
-    /// send the model what is none, so nothing that looks like a command gets there. A path is
-    /// not one: it has a second `/`.
-    fn command(&mut self) -> Option<Reply> {
-        let text = self.draft.text().trim_end();
-        let name = text.strip_prefix('/')?;
-        let page = match name {
-            "변경" | "diff" => Page::Diff,
-            "세션" | "sessions" => Page::Sessions,
-            "도움말" | "help" => Page::Help,
-            "새로" | "new" => Page::New,
-            "종료" | "end" => Page::End,
-            _ if name.split(char::is_whitespace).next()?.contains('/') => return None,
-            _ => {
-                return Some(Reply::Say(
-                    "없는 명령이라 보내지 않았습니다. /세션 /새로 /종료 /변경 /도움말이 있습니다",
-                ));
+    /// The commands that fit what is written, and the one that Enter takes. Nothing while there
+    /// are none, or after the user closed them.
+    pub(super) fn open_menu<'a>(
+        &self,
+        session: &'a Session,
+    ) -> Option<(Vec<Offer<'static, 'a, Entry>>, usize)> {
+        let written = self.draft.text();
+        let picked = self
+            .menu
+            .picked(written)
+            .filter(|_| self.picked.is_none() && self.find.is_none())?;
+        let offers = offers(written, self.commands, session);
+        let last = offers.len().checked_sub(1)?;
+        Some((offers, picked.min(last)))
+    }
+
+    /// Returns whether it was open.
+    pub(crate) fn close_menu(&mut self, session: &Session) -> bool {
+        let open = self.open_menu(session).is_some();
+        if open {
+            self.menu.close(self.draft.text());
+        }
+        open
+    }
+
+    fn menu_key(&mut self, key: &KeyEvent, session: &Session) -> Option<Reply> {
+        let (offers, picked) = self.open_menu(session)?;
+        let next = if keys::UP.is(key) {
+            picked.saturating_sub(1)
+        } else if keys::DOWN.is(key) {
+            (picked + 1).min(offers.len() - 1)
+        } else if keys::ENTER.is(key) {
+            let written = match offers.get(picked)? {
+                Offer::Own(entry) => return Some(Reply::Run(entry)),
+                Offer::Prompt(command) => format!("/{}", command.name.as_str()),
+            };
+            // Something may have to follow it, so only what is written already is sent.
+            if self.draft.text() == written {
+                return None;
             }
+            self.draft.replace(&format!("{written} "));
+            return Some(Reply::Redraw);
+        } else {
+            return None;
         };
-        self.clear_draft();
-        Some(Reply::Open(page))
+        self.menu.pick(self.draft.text(), next);
+        Some(Reply::redraw_if(next != picked))
     }
 
     fn submit(&mut self, session: &Session) -> Reply {
         if self.draft.text().trim().is_empty() {
             return Reply::Nothing;
         }
-        if let Some(reply) = self.command() {
-            return reply;
+        match meaning(self.draft.text(), self.commands, session) {
+            Meaning::Prompt => {}
+            Meaning::Own(entry) => return Reply::Run(entry),
+            Meaning::Unknown => {
+                return Reply::Say("없는 명령이라 보내지 않았습니다. /도움말에 목록이 있습니다");
+            }
         }
         match session.turn() {
+            Turn::Idle if !session.takes_prompts() => {
+                Reply::Say("앞의 대화를 요약하는 중입니다. 끝난 뒤에 보낼 수 있습니다")
+            }
             Turn::Idle | Turn::Waiting | Turn::Running => {
                 Reply::Send(Command::Submit(self.draft.text().to_owned()))
             }
@@ -244,6 +315,9 @@ impl Chat {
         } else if keys::ESCAPE.is(key) || keys::PICK.is(key) {
             self.picked = None;
             return Reply::Redraw;
+        } else if keys::FIND.is(key) {
+            self.find("");
+            return Reply::Redraw;
         } else if keys::TOGGLE.is(key) {
             if !transcript.get(picked).is_some_and(can_unfold) {
                 return Reply::Say("이 항목은 접힌 부분이 없습니다");
@@ -271,6 +345,17 @@ impl Chat {
         self.settle(session);
         if !self.shown.iter().any(visible) {
             self.go_to(session, Some(Place { item: id, row: 0 }));
+        }
+    }
+
+    /// Scrolls to the row unless it is on the screen. Some rows above it are shown too.
+    pub(super) fn show_row(&mut self, session: &Session, place: Place) {
+        self.settle(session);
+        let visible =
+            |shown: &Shown| shown.item == place.item && (shown.from..shown.to).contains(&place.row);
+        if !self.shown.iter().any(visible) {
+            self.go_to(session, Some(place));
+            self.scroll(session, true, self.height / 3);
         }
     }
 
@@ -345,6 +430,7 @@ impl Chat {
             }
         }
         self.height = height;
+        self.begin_find(session);
         self.settle(session);
     }
 

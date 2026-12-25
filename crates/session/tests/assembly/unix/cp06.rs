@@ -145,7 +145,7 @@ pub(crate) fn cp06_llm_request_that_reaches_another_host_leaves_a_session() -> T
         same(
             "requests that left, by model",
             models.map(Option::unwrap_or_default).collect(),
-            vec!["claude-sonnet-4-6", "claude-opus-5-5", "claude-sonnet-4-6"],
+            vec!["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-5"],
         )?;
         open.end().await.map(drop)
     })

@@ -168,7 +168,15 @@ Recorded by the fake server from six models, 24 requests each: text, all thinkin
 | `mid-conversation-output-config-2026-07-01`, `thinking-binding-controls-2026-08-01` | `claude-opus-5-5`, `claude-fable-5-2` |
 | `server-side-fallback-2026-07-01` | `claude-fable-5`, `claude-fable-5-2` |
 
-The other models in pi's catalogue combine the same features and were not run. The compaction request has no tools and drops the inline-tools beta.
+The compaction request has no tools and drops the inline-tools beta.
+
+**Update of 2026-12-24.** The other ten models in pi's catalogue combine the same features. The test `cp16_model_in_the_menu_sends_what_the_proxy_refuses` now has all 16 hold the conversation above (17 to 19 requests each, and at its end a change to another model) and gives every request to `policy::llm`. **Nothing is refused**, so the menu offers all of them, and a new session begins with `claude-sonnet-5-5`. Betas of the ten:
+
+| `anthropic-beta` | Models |
+|---|---|
+| none | `claude-opus-4-6`, `claude-opus-4-7`, `claude-sonnet-5` |
+| `interleaved-thinking-2025-05-14` | `claude-haiku-4-5-20251001`, `claude-opus-4-5`, `claude-opus-4-5-20251101` |
+| `inline-tools-2026-09-15`, `mid-conversation-output-config-2026-07-01`, `thinking-binding-controls-2026-08-01` | `claude-fable-5-1`, `claude-haiku-5-5`, `claude-opus-5`, `claude-sonnet-5-5` |
 
 Headers: `x-api-key`, `anthropic-version: 2023-06-01`, `anthropic-beta`, `anthropic-dangerous-direct-browser-access`, `content-type`, `accept`, `user-agent: pi/1.10.0 (...)`, eight `x-stainless-*`, and Node's own (`accept-encoding`, `accept-language`, `sec-fetch-mode`, `connection`, `host`, `content-length`). Upstream needs only version, beta, content type, accept and the real key; the proxy writes those itself.
 

@@ -1,22 +1,47 @@
 //! How the diff looks.
 
-use piecrust_client::Changes;
+use crossterm::event::KeyEvent;
+use piecrust_client::{Ask, Changes, Found};
+use piecrust_core::{Session, Source, Sourced};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use unicode_segmentation::UnicodeSegmentation;
 
 use super::model::{Diff, Kind};
 use crate::shared::keys::Key;
+use crate::shared::menu::Overlay;
 use crate::shared::text::{
-    from, indent, paint, paint_clipped, paint_path, paint_wrapped, row, width,
+    indent, paint, paint_clipped, paint_path, paint_wrapped, row, skip_columns, width,
 };
-use crate::shared::{keys, theme};
+use crate::shared::{Reply, keys, theme};
 
-impl Diff {
-    pub(crate) fn hints(&self) -> Vec<Key> {
+impl Overlay for Diff {
+    fn title(&self) -> &'static str {
+        "바뀐 내용"
+    }
+
+    fn ask(&self) -> Option<Ask> {
+        Some(Ask::Changes)
+    }
+
+    fn arrived(&mut self, found: Found) {
+        let Found::Changes(found) = found else {
+            return;
+        };
+        self.show(found);
+    }
+
+    fn source(&self) -> Option<Source> {
+        (!self.lines.is_empty()).then_some(Changes::SOURCE)
+    }
+
+    fn key(&mut self, key: &KeyEvent) -> Reply {
+        self.press(key)
+    }
+
+    fn hints(&self) -> Vec<Key> {
         if self.lines.is_empty() {
-            return vec![keys::ESCAPE.to("돌아가기")];
+            return Vec::new();
         }
         let mut hints = vec![keys::NEXT_FILE, keys::NEXT_HUNK, keys::PAGE_DOWN];
         if self.left > 0 {
@@ -25,12 +50,11 @@ impl Diff {
         if self.hidden() > self.left {
             hints.push(keys::RIGHT.to("긴 줄 보기"));
         }
-        hints.push(keys::ESCAPE.to("돌아가기"));
         hints
     }
 
     /// Which file the screen starts in, and how much changed.
-    pub(crate) fn about(&self) -> String {
+    fn about(&self) -> String {
         let Some(changes) = self.changes().filter(|_| !self.lines.is_empty()) else {
             return String::new();
         };
@@ -49,7 +73,7 @@ impl Diff {
         )
     }
 
-    pub(crate) fn draw(&mut self, frame: &mut Frame, area: Rect) {
+    fn draw(&mut self, frame: &mut Frame, area: Rect, _session: &Session) {
         let buffer = frame.buffer_mut();
         let mut below = 0;
         let mut note = |note: &str, style| {
@@ -67,6 +91,10 @@ impl Diff {
                 }
                 if self.lines.is_empty() || area.height >= theme::HEADER_FROM {
                     note(Changes::LEFT_OUT, theme::QUIET);
+                }
+                // Also on a low screen: a new file may be there that the lines do not show.
+                if let Some(hiding) = changes.hiding() {
+                    note(&hiding, theme::QUIET);
                 }
             }
         }
@@ -134,7 +162,9 @@ impl Diff {
         self.wide_columns = wide_columns;
         self.columns = wide_columns.saturating_sub(gutter);
     }
+}
 
+impl Diff {
     /// The changed files, with a mark on the one at the top of the screen.
     fn draw_files(&self, buffer: &mut Buffer, area: Rect) {
         let area = Rect {
@@ -155,16 +185,4 @@ impl Diff {
             paint_path(buffer, indent(place, theme::INDENT), self.name(file), style);
         }
     }
-}
-
-/// What is left of a text that is scrolled out by some columns.
-fn skip_columns(text: &str, columns: usize) -> &str {
-    let mut left = columns;
-    for (at, grapheme) in text.grapheme_indices(true) {
-        if left == 0 {
-            return from(text, at);
-        }
-        left = left.saturating_sub(width(grapheme));
-    }
-    if left == 0 && columns == 0 { text } else { "" }
 }

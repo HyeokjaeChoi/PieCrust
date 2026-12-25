@@ -16,6 +16,7 @@ use piecrust_policy::path::PathFlavor;
 use piecrust_proxy::{Config, Proxy};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
+use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
@@ -23,7 +24,7 @@ use tokio::time::timeout;
 #[cfg(target_os = "macos")]
 use crate::KEY_SERVICE;
 use crate::approvals::{self, Approvals, BringOut, Driver};
-use crate::bring_out::{Commits, PRIVATE};
+use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::host_command::Commands;
 use crate::repositories::{DotGit, remember};
@@ -33,8 +34,10 @@ use crate::repository::{Host, Unusable, git_of};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
 #[cfg(target_os = "linux")]
 use crate::secret::{NoSecret, secret};
+use crate::versions::versions;
 use crate::{
-    GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal, Start, WithoutGit, shim,
+    Files, GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal, Start,
+    Surroundings, WithoutGit, shim,
 };
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
@@ -57,9 +60,15 @@ pub(crate) const SWEEP_PATIENCE: Duration = Duration::from_secs(25);
 const HERE: (PathFlavor, DotGit) = (PathFlavor::MacOs, DotGit::Closed);
 #[cfg(not(target_os = "macos"))]
 const HERE: (PathFlavor, DotGit) = (PathFlavor::Linux, DotGit::Open);
+/// Its name for the user.
+const SANDBOX: &str = if cfg!(target_os = "macos") {
+    "macOS Seatbelt"
+} else {
+    "Linux bubblewrap"
+};
 /// What PieCrust adds to pi, below [`EXTENSION`] in the session directory. It is a part of this
 /// program, so what runs is what was built, and nothing inside writes there.
-const EXTENSION_FILES: [(&str, &str); 2] = [
+const EXTENSION_FILES: &[(&str, &str)] = &[
     (
         "index.ts",
         include_str!("../../../packages/pi-extension/src/index.ts"),
@@ -73,8 +82,8 @@ const EXTENSION: &str = "ro/extension";
 /// What came of bringing commits out before a push, until somebody reads it. Pushes come one after
 /// the other, and seldom.
 const WAITING_NEWS: usize = 16;
-/// What pi asks the LLM API for until the user can choose.
-const MODEL: &str = "claude-sonnet-4-6";
+/// The model of a new session. Without one pi takes a dearer one.
+const MODEL: &str = "claude-sonnet-5-5";
 
 /// A running session. Dropping it ends the session like [`end`](Self::end), without waiting, and
 /// nobody hears where the last commits are. If the process exits meanwhile, the session directory
@@ -94,6 +103,8 @@ pub struct Started {
     pub uses_lfs: bool,
     /// What became of sessions whose processes were killed. Tell the user.
     pub earlier: Vec<Left>,
+    surroundings: Surroundings,
+    files: Files,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -238,6 +249,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         run_dir,
         private,
         record,
+        choice,
         programs,
         environment,
         llm_key,
@@ -250,7 +262,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         journal: journal.clone(),
     };
     let pi_cli = programs.pi_cli.clone();
-    let node = programs.node.join("bin/node");
+    let node_dir = programs.node.clone();
+    let node = node_dir.join("bin/node");
     let (prepared, left) =
         part(move || prepare(&workspace, &state_dir, &run_dir, &own, programs)).await?;
     let Prepared {
@@ -281,7 +294,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     )
     .map_err(|error| directory_problem(&inputs.workspace, error))?;
     let kept = record.clone();
-    let (policy, mut inputs, commits, uses_lfs, commands, author) = part(move || {
+    let cli = pi_cli.clone();
+    let (policy, mut inputs, commits, uses_lfs, commands, author, programs) = part(move || {
         if let Some(record) = &kept {
             continue_record(record, &inputs.session_dir)?;
         }
@@ -298,10 +312,21 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
             Some(own) => own_git(&own, &mut inputs, &policy)?,
         };
         let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
-        Ok((policy, inputs, commits, uses_lfs, commands, author))
+        let git = commits.as_ref().ok().map(Commits::git_version);
+        let programs = versions(&node_dir, &cli, git);
+        Ok((
+            policy, inputs, commits, uses_lfs, commands, author, programs,
+        ))
     })
     .await?;
-
+    let files = Files {
+        commits: commits.as_ref().ok().cloned(),
+        workspace: inputs.workspace.clone(),
+        session_dir: inputs.session_dir.clone(),
+        denied: denied_in(&inputs.workspace, &policy),
+        developer_dir: inputs.developer_dir.clone(),
+        helper: inputs.helper.clone(),
+    };
     let policy = Arc::new(Mutex::new(policy));
     let (questions, asked) = mpsc::channel(4);
     let shared = Arc::clone(&policy);
@@ -360,6 +385,13 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         set_aside.push(proxy);
     };
     drop(set_aside);
+    let surroundings = Surroundings {
+        sandbox: SANDBOX,
+        workspace: inputs.workspace.clone(),
+        policy: Arc::clone(&policy),
+        programs,
+        models: proxy.models(),
+    };
     let port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("듣는 포트가 없습니다".to_owned()))?;
     inputs.proxy_port = port;
@@ -378,7 +410,15 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         file.write_all(content.as_bytes())
     };
     settings_file("agent/models.json", &models).map_err(settings)?;
-    settings_file("agent/settings.json", "{}").map_err(settings)?;
+    // Defaults and not arguments, so that pi goes on with what the conversation has.
+    let mut defaults = json!({
+        "defaultProvider": "anthropic",
+        "defaultModel": choice.model.as_deref().unwrap_or(MODEL),
+    });
+    if let (Some(effort), Some(defaults)) = (choice.effort, defaults.as_object_mut()) {
+        defaults.insert("defaultThinkingLevel".to_owned(), json!(effort));
+    }
+    settings_file("agent/settings.json", &defaults.to_string()).map_err(settings)?;
     let git_config = format!("{}{author}", proxy.git_config().expose_secret());
     settings_file("home/.gitconfig", &git_config).map_err(settings)?;
 
@@ -396,10 +436,6 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         "--no-extensions".to_owned(),
         "--extension".to_owned(),
         text(session_dir.join(EXTENSION).join("index.ts"))?,
-        "--provider".to_owned(),
-        "anthropic".to_owned(),
-        "--model".to_owned(),
-        MODEL.to_owned(),
         "--agent-dir".to_owned(),
         text(session_dir.join("agent"))?,
         "--session-dir".to_owned(),
@@ -471,6 +507,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         stderr: pipes.as_mut().and_then(|pipes| pipes.stderr.take()),
         approvals,
         brought,
+        surroundings,
+        files,
         proxy,
         driver,
         inside,
@@ -707,6 +745,16 @@ impl Started {
     /// Why the session has no git, if it has none. Tell the user when it starts.
     pub fn without_git(&self) -> Option<&WithoutGit> {
         self.inside.0.as_ref()?.commits.as_ref().err()
+    }
+
+    /// What the sandbox opens, for the user to see.
+    pub fn surroundings(&self) -> Surroundings {
+        self.surroundings.clone()
+    }
+
+    /// Reads the workspace for the user.
+    pub fn files(&self) -> Files {
+        self.files.clone()
     }
 
     /// The commits of the session, if it has git. They are in the user's repository only after

@@ -58,6 +58,8 @@ pub struct Host {
     common: PathBuf,
     /// Tells this directory from one that takes its place.
     inode: u64,
+    /// Of git, without the words before it.
+    pub(crate) version: String,
     /// `sha1` or `sha256`.
     pub(crate) format: String,
     /// The full name of the checked-out branch.
@@ -180,13 +182,18 @@ fn kill(git: &mut Child) -> io::Result<()> {
 }
 
 /// Runs a program to its end, which has a group of its own: the git of a [`command`].
-pub(crate) fn answer(mut command: Command, input: Stdio, until: Instant) -> io::Result<Answer> {
+pub(crate) fn answer(command: Command, input: Stdio, until: Instant) -> io::Result<Answer> {
+    answer_of(command, input, ANSWER_LIMIT, until)
+}
+
+/// The same, if it says no more than this.
+fn answer_of(mut command: Command, input: Stdio, limit: u64, until: Instant) -> io::Result<Answer> {
     let mut child = command.stdin(input).stderr(Stdio::piped()).spawn()?;
     let read = read_all(
         child.stdout.take(),
         child.stderr.take(),
         Vec::new(),
-        ANSWER_LIMIT,
+        limit,
         until,
     );
     if read.is_err() {
@@ -340,6 +347,7 @@ impl Host {
             git_dir: git_dir.to_owned(),
             common: common.to_owned(),
             inode: fs::metadata(git_dir).map_err(at(git_dir))?.ino(),
+            version: String::new(),
             format: String::new(),
             branch: None,
             start: None,
@@ -349,6 +357,7 @@ impl Host {
         if !new_enough(&version) {
             return Err(Unusable::Without(WithoutGit::OldGit(version)));
         }
+        host.version = version.trim_start_matches("git version ").to_owned();
         host.format = host
             .run(&["rev-parse", "--show-object-format"])?
             .line()
@@ -376,6 +385,18 @@ impl Host {
         self.stays()?;
         let command = command(&self.program, Path::new("/"), &self.git_dir, arguments);
         answer(command, input, self.until).map_err(problem)
+    }
+
+    /// The same git, for an answer that may be long or come late and is not needed then.
+    pub(crate) fn run_within(
+        &self,
+        arguments: &[&str],
+        limit: u64,
+        until: Instant,
+    ) -> Result<Answer, String> {
+        self.stays()?;
+        let command = command(&self.program, Path::new("/"), &self.git_dir, arguments);
+        answer_of(command, Stdio::null(), limit, until).map_err(problem)
     }
 
     /// Locks a branch that is to go from `old` to `new`. All zeros stand for no branch. `None` if
@@ -599,8 +620,7 @@ impl Host {
         if let Some(start) = &self.start {
             self.index(directory, start)?;
         }
-        let inside = alternates(&self.common, stores);
-        write(&directory.join("objects/info/alternates"), &inside)
+        self.borrow_inside(directory, stores)
     }
 
     /// Writes the index of the commit at HEAD, without what the user has staged. It begins as a
@@ -688,6 +708,18 @@ impl Host {
         write(&directory.join("objects/info/alternates"), here.as_bytes())
     }
 
+    /// Names them by the paths that they have in a sandbox.
+    fn borrow_inside(&self, directory: &Path, stores: &[PathBuf]) -> Result<(), String> {
+        let inside = alternates(&self.common, stores);
+        write(&directory.join("objects/info/alternates"), &inside)
+    }
+
+    /// As [`Host::empty`], for a git in a sandbox.
+    pub(crate) fn empty_inside(&self, directory: &Path, stores: &[PathBuf]) -> Result<(), String> {
+        self.empty(directory)?;
+        self.borrow_inside(directory, stores)
+    }
+
     /// Makes an empty bare repository that knows this one's objects and the commit at HEAD.
     pub(crate) fn empty(&self, directory: &Path) -> Result<(), String> {
         self.layout(directory, "\tbare = true\n", "")?;
@@ -721,6 +753,7 @@ impl Host {
             git_dir: path("git-dir")?,
             common: path("common")?,
             inode: text("inode")?.parse().ok()?,
+            version: String::new(),
             // It goes into the settings of the empty repository.
             format: text("format").filter(|format| ["sha1", "sha256"].contains(&&**format))?,
             branch: text("branch"),

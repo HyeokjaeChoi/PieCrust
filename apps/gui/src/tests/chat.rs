@@ -1,3 +1,5 @@
+use piecrust_core::status::Order;
+
 use super::*;
 
 #[test]
@@ -133,6 +135,95 @@ fn cp12_gui_korean_input_is_changed_or_sent_too_early() {
 }
 
 #[test]
+fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
+    let mut ui = Ui::new(WIDE);
+    ui.events(fixtures::status());
+    let composes = |ui: &mut Ui, text: &str| {
+        ui.window.ime(Ime::Preedit(text.into(), None, Vec::new()));
+        ui.settle();
+    };
+    ui.write("/");
+    let all = [
+        "세션",
+        "바뀐 내용",
+        "파일",
+        "브랜치",
+        "실행 환경",
+        "모델",
+        "대화 압축",
+        "새 세션",
+        "세션 끝내기",
+        "대화에서 찾기",
+        "도움말과 단축키",
+        "/review",
+        "/skill:release-notes",
+    ];
+    assert_eq!(ui.names("option"), all);
+    assert!(ui.shows("pi의 명령. 고친 내용을 살펴보기"));
+    // It follows a syllable that is not finished, and leaves Enter and Esc to the input method.
+    for preedit in ["ㄷ", "도", "동"] {
+        composes(&mut ui, preedit);
+        assert!(
+            ui.names("option").contains(&"도움말과 단축키".into()),
+            "{preedit}"
+        );
+    }
+    assert_eq!(ui.names("option"), ["도움말과 단축키"]);
+    ui.press(Key::Enter);
+    ui.press(Key::Escape);
+    assert_eq!(ui.names("option"), ["도움말과 단축키"]);
+    composes(&mut ui, "");
+    ui.press(Key::Backspace);
+    assert!(ui.names("option").is_empty());
+
+    // Enter takes what is picked. One of the harness may need more words.
+    ui.write("/r");
+    ui.press(Key::Down);
+    ui.press(Key::Up);
+    ui.press(Key::Enter);
+    assert_eq!(ui.window.state.draft(), "/review ");
+    ui.write("src");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Submit("/review src".into())]);
+    ui.write("/review");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Submit("/review".into())]);
+    ui.write("/");
+    for _ in 0..4 {
+        ui.press(Key::Down);
+    }
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
+    assert_eq!(ui.window.state.draft(), "");
+    // It begins at the top again, and a click does the same as Enter.
+    ui.write("/");
+    ui.press(Key::Escape);
+    assert!(ui.names("option").is_empty());
+    ui.press(Key::Backspace);
+    ui.write("/");
+    ui.press(Key::Down);
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
+    // The panel has the keyboard now.
+    ui.click("textbox", "메시지");
+    ui.write("/압축");
+    ui.click("option", "대화 압축");
+    assert_eq!(ui.sent(), [Command::Order(Order::Compact)]);
+    // The menu that opens has the keyboard.
+    ui.write("/model");
+    ui.press(Key::Enter);
+    ui.press(Key::Down);
+    ui.press(Key::Enter);
+    assert!(matches!(&ui.sent()[..], [Command::Order(Order::Model(_))]));
+
+    // Nothing that looks like a command gets to the model.
+    ui.write("/reload");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+    assert!(ui.shows("없는 명령"));
+}
+
+#[test]
 fn cp12_gui_prompt_is_lost_when_it_cannot_be_sent() {
     let mut ui = Ui::after(WIDE, fixtures::stream_without_breaks(1));
     ui.write("하나");
@@ -148,7 +239,10 @@ fn cp12_gui_prompt_is_lost_when_it_cannot_be_sent() {
 
     ui.events([Event::AbortConfirmed, Event::RunSettled]);
     ui.click("button", "보내기");
-    assert_eq!(ui.sent(), [Command::Changes, Command::Submit("둘".into())]);
+    assert_eq!(
+        ui.sent(),
+        [Command::Ask(Ask::Changes), Command::Submit("둘".into())]
+    );
 
     // Nobody takes the commands out.
     ui.write("셋");
@@ -183,10 +277,10 @@ fn cp12_gui_work_cannot_be_stopped() {
     ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
     ui.events(fixtures::stream_without_breaks(3));
     ui.click("button", "작업 중단");
-    assert_eq!(ui.sent(), [Command::Changes, Command::Abort(1)]);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes), Command::Abort(1)]);
     // Nothing runs, so there is nothing to stop. An abort would end what earlier runs left.
     ui.events([Event::Abort, Event::AbortConfirmed, Event::RunSettled]);
-    assert_eq!(ui.sent(), [Command::Changes]);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Changes)]);
     ui.press(Key::Escape);
     assert_eq!(ui.sent(), []);
     assert!(ui.shows("멈출 작업이 없습니다"));

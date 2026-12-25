@@ -1,0 +1,97 @@
+//! What a UI asks the session process to find out or do outside the sandbox, beside the
+//! conversation.
+//!
+//! One more question is one more variant in [`Ask`] and [`Found`] with a type in a module of its
+//! own, one arm in [`Found::failed`], and one in `find` of the session process. The way there and
+//! back needs nothing else.
+
+use piecrust_core::{FilePath, Source, Sourced, Text};
+use serde::{Deserialize, Serialize};
+
+use crate::Environment;
+use crate::files::{File, Files, Folders};
+use crate::git::Git;
+
+/// The same one asked again while its answer is made is answered once more, of what is there then.
+/// So an answer never is older than the last time that it was asked for, and one that does
+/// something must bear being asked twice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum Ask {
+    Changes,
+    Environment,
+    /// The names of all files, and which of them changed.
+    Files,
+    /// What is in these folders, at most [`MAX_FOLDERS`](crate::files::MAX_FOLDERS).
+    Folders(Vec<FilePath>),
+    /// The content of one file.
+    File(FilePath),
+    Git,
+}
+
+/// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum Found {
+    Changes(Result<Changes, Text>),
+    Environment(Result<Box<Environment>, Text>),
+    Files(Result<Files, Text>),
+    Folders(Folders),
+    File(FilePath, Result<File, Text>),
+    Git(Result<Box<Git>, Text>),
+}
+
+impl Found {
+    pub fn failed(ask: &Ask, why: Text) -> Self {
+        match ask {
+            Ask::Changes => Self::Changes(Err(why)),
+            Ask::Environment => Self::Environment(Err(why)),
+            Ask::Files => Self::Files(Err(why)),
+            Ask::Folders(paths) => {
+                let each = |path: &FilePath| (path.clone(), Err(why.clone()));
+                Self::Folders(paths.iter().map(each).collect())
+            }
+            Ask::File(path) => Self::File(path.clone(), Err(why)),
+            Ask::Git => Self::Git(Err(why)),
+        }
+    }
+}
+
+/// How the files of the workspace differ from the commit at which the session was opened, whether
+/// they are committed or not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Changes {
+    /// A unified diff as git writes it. Empty if nothing is different.
+    pub diff: Text,
+    /// Why the diff ends before its end, as a sentence for the user.
+    pub cut: Option<Text>,
+    /// How many new files are not in the diff because of what the session has written into a
+    /// `.gitignore`. A whole folder that is ignored counts once. `None` if they could not all be
+    /// counted.
+    pub hidden: Option<u32>,
+}
+
+/// Read outside, but the files are what the agent made of them.
+impl Sourced for Changes {
+    const SOURCE: Source = Source::Inside;
+}
+
+impl Changes {
+    /// What is never in a diff. Show it with every one: a file that is missing there may still be
+    /// changed.
+    pub const LEFT_OUT: &str =
+        "보이지 않는 것: .env, 정책이 닫은 파일, git이 무시하는 파일, submodule 안";
+
+    /// The line about [`hidden`](Self::hidden), if there is anything to say.
+    pub fn hiding(&self) -> Option<String> {
+        match self.hidden {
+            Some(0) => None,
+            Some(count) => Some(format!(
+                "세션이 고친 .gitignore 때문에 보이지 않는 새 파일이나 폴더: {count}개. \
+                 git status --ignored로 볼 수 있습니다"
+            )),
+            None => Some("새 파일이 .gitignore에 가려졌는지 다 확인하지 못했습니다".to_owned()),
+        }
+    }
+}

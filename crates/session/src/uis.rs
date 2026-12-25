@@ -5,6 +5,7 @@
 //! bounded queue of its own. When the queue is full the UI is cut, and may attach again. So is one
 //! that does not answer a ping: it is stopped or hangs, and nobody watches the session with it.
 
+use std::collections::HashMap;
 use std::future::pending;
 use std::io;
 use std::pin::pin;
@@ -12,16 +13,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use piecrust_boundary::Choice;
 use piecrust_boundary::index::{About, Held};
 use piecrust_core::{Event, Session, Text, Turn};
 use piecrust_protocol::approval;
 use piecrust_protocol::{
-    Attached, Incoming, MAX_PROMPT, MAX_TO_SESSION, SessionId, ToSession, ToUi, encode,
+    Ask, Attached, Found, Incoming, MAX_PROMPT, MAX_TO_SESSION, SessionId, ToSession, ToUi, encode,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
 use tokio::sync::{Notify, mpsc, watch};
-use tokio::task::{AbortHandle, JoinHandle, JoinSet, spawn_blocking};
+use tokio::task::{AbortHandle, Id, JoinHandle, JoinSet, spawn_blocking};
 use tokio::time::{Instant, interval_at, timeout};
 
 use crate::Handle;
@@ -39,6 +41,8 @@ const FOR_THE_END: usize = 8;
 const MAX_WAITING_BYTES: usize = 32 << 20;
 /// How long the UIs get to read the end of the session.
 const LAST_WORDS: Duration = Duration::from_secs(2);
+/// Questions of one UI that are looked into at once.
+const MAX_ASKS: usize = 8;
 /// Characters of the first prompt that the list of sessions shows.
 const SHOWN_PROMPT: usize = 200;
 
@@ -234,6 +238,19 @@ impl Served {
     /// Keeps the view whenever the session comes to rest, so that a killed process loses only
     /// what the last run showed.
     pub(crate) fn keep(&mut self, session: &Session) {
+        let status = session.status();
+        let choice = Choice {
+            model: status
+                .model
+                .as_ref()
+                .map(|model| model.id.as_str().to_owned()),
+            effort: status.effort,
+        };
+        // pi says one after the other.
+        if choice.model.is_some() && choice.effort.is_some() && choice != self.about.choice {
+            self.about.choice = choice;
+            drop(self.held.write_about(&self.about));
+        }
         // One that is skipped here is made up for by the next one, or by the end.
         let saving = self.saving.as_ref().is_some_and(|save| !save.is_finished());
         if self.unsaved && session.turn() == Turn::Idle && !saving {
@@ -294,6 +311,71 @@ impl Ui {
     }
 }
 
+/// What one UI has asked for and was not told yet.
+struct Asks {
+    handle: Handle,
+    tasks: JoinSet<Found>,
+    under_way: HashMap<Id, Ask>,
+    /// Asked again meanwhile. Each of them is under way, so there are not more.
+    again: Vec<Ask>,
+}
+
+impl Asks {
+    fn new(handle: Handle) -> Self {
+        Self {
+            handle,
+            tasks: JoinSet::new(),
+            under_way: HashMap::new(),
+            again: Vec::new(),
+        }
+    }
+
+    /// The answer comes from [`next`](Self::next), unless there is one at once.
+    fn take(&mut self, ask: Ask) -> Option<Found> {
+        if self.under_way.values().any(|other| *other == ask) {
+            if !self.again.contains(&ask) {
+                self.again.push(ask);
+            }
+        } else if self.under_way.len() >= MAX_ASKS {
+            let why = "한꺼번에 너무 많이 열었습니다. 잠시 뒤에 다시 여세요";
+            return Some(Found::failed(&ask, Text::new(why)));
+        } else {
+            self.start(ask);
+        }
+        None
+    }
+
+    fn start(&mut self, ask: Ask) {
+        let (handle, asked) = (self.handle.clone(), ask.clone());
+        let task = self.tasks.spawn(async move { handle.find(&asked).await });
+        self.under_way.insert(task.id(), ask);
+    }
+
+    /// Waits for ever if nothing is under way. It may be dropped anywhere.
+    async fn next(&mut self) -> (Ask, Found) {
+        loop {
+            let Some(done) = self.tasks.join_next_with_id().await else {
+                return pending().await;
+            };
+            let id = match &done {
+                Ok((id, _)) => *id,
+                Err(error) => error.id(),
+            };
+            let Some(ask) = self.under_way.remove(&id) else {
+                continue;
+            };
+            let failed =
+                |error: tokio::task::JoinError| Found::failed(&ask, Text::new(&error.to_string()));
+            let found = done.map_or_else(failed, |(_, found)| found);
+            if let Some(at) = self.again.iter().position(|other| *other == ask) {
+                let again = self.again.swap_remove(at);
+                self.start(again);
+            }
+            return (ask, found);
+        }
+    }
+}
+
 /// Talks to one UI until either side has had enough. True if the UI may come back: it was cut,
 /// because it did not read what it was told of the approvals, or did not answer.
 async fn converse(
@@ -308,7 +390,7 @@ async fn converse(
     let mut approvals = handle.approvals().attach().await;
     let answers = approvals.answers();
     let (back_in, mut back) = mpsc::channel(1);
-    let wanted = Notify::new();
+    let (asked_in, mut asked) = mpsc::channel(1);
     let (ping, pong) = (Notify::new(), Notify::new());
     let reading = async {
         let mut incoming = Incoming::new(MAX_TO_SESSION);
@@ -324,8 +406,12 @@ async fn converse(
                     unknown,
                     answer,
                 } => answers.answer(id, unknown, answer).await,
-                // Those that come while an answer is made get one more, of what is there then.
-                ToSession::Changes => wanted.notify_one(),
+                ToSession::Order(order) => handle.order(order).await,
+                ToSession::Ask(ask) => {
+                    if asked_in.send(ask).await.is_err() {
+                        return;
+                    }
+                }
                 ToSession::Pong => pong.notify_one(),
                 ToSession::Submit(text) => {
                     let taken = if text.len() > MAX_PROMPT {
@@ -348,11 +434,7 @@ async fn converse(
         let whole = whole.await.map_err(io::Error::other)?;
         write.write_all(&whole.map_err(io::Error::other)?).await?;
         let mut over = false;
-        let look = async || {
-            wanted.notified().await;
-            handle.changes().await
-        };
-        let mut changes = pin!(look());
+        let mut asks = Asks::new(handle.clone());
         loop {
             tokio::select! {
                 bytes = queued.recv() => match bytes {
@@ -371,10 +453,15 @@ async fn converse(
                 Some(message) = back.recv() => {
                     write.write_all(&encode(&message).map_err(io::Error::other)?).await?;
                 }
-                found = &mut changes => {
-                    let message = encode(&ToUi::Changes(found)).map_err(io::Error::other)?;
-                    changes.set(look());
-                    write.write_all(&message).await?;
+                Some(ask) = asked.recv() => {
+                    if let Some(found) = asks.take(ask.clone()) {
+                        let message = encode(&ToUi::Found { ask, found });
+                        write.write_all(&message.map_err(io::Error::other)?).await?;
+                    }
+                }
+                (ask, found) = asks.next() => {
+                    let message = encode(&ToUi::Found { ask, found });
+                    write.write_all(&message.map_err(io::Error::other)?).await?;
                 }
                 () = ping.notified() => {
                     write.write_all(&encode(&ToUi::Ping).map_err(io::Error::other)?).await?;

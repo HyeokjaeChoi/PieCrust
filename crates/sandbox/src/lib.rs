@@ -148,6 +148,8 @@ mod os;
 pub mod process_tree;
 #[cfg(target_os = "macos")]
 mod profile;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod reader;
 #[cfg(target_os = "macos")]
 mod remove;
 #[cfg(target_os = "macos")]
@@ -162,17 +164,19 @@ pub use inside::inside;
 pub use libc::{O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
 #[cfg(target_os = "linux")]
 pub use linux::{
-    Cleared, HOST_OBJECTS, RuleGroup, Running, check, clear, harden_process, inside,
+    Cleared, HOST_OBJECTS, RuleGroup, Running, check, clear, harden_process, inside, read_files,
     read_repository, refusal_without, remove, user_id,
 };
 #[cfg(target_os = "macos")]
 pub use remove::remove;
 #[cfg(target_os = "macos")]
-pub use start::{Cleared, Running, check, clear, harden_process, read_repository, refusal_without};
+pub use start::{
+    Cleared, Running, check, clear, harden_process, read_files, read_repository, refusal_without,
+};
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub use unsupported::{
-    Cleared, Running, check, clear, harden_process, inside, read_repository, refusal_without,
-    remove,
+    Cleared, Running, check, clear, harden_process, inside, read_files, read_repository,
+    refusal_without, remove,
 };
 
 /// The resolver for `Policy::parse`: the path as the disk has it, every symlink followed and
@@ -250,7 +254,14 @@ pub struct Work<'a> {
     pub root: &'a Path,
     /// What the policy denies in it, relative to it.
     pub denied: &'a [String],
+    /// Whether git sees the repositories in it. If not, nothing in a `.git` can be read.
+    pub repositories: bool,
 }
+
+/// How much of a file [`read_files`] hands out, in bytes.
+pub const MAX_FILE: usize = 1024 * 1024;
+/// How many entries of one folder it names.
+pub const MAX_ENTRIES: usize = 2000;
 
 /// Why no session starts.
 #[derive(Debug, Clone, PartialEq, Eq)]

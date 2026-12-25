@@ -10,8 +10,14 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{self, Answer, Ending};
-use piecrust_client::{Changes, Command, Desk, Link, Open, SessionEntry, Update};
-use piecrust_core::{Block, Effect, Event, MessageEnd, PromptAnswer, Session, Text, step};
+use piecrust_client::{
+    Ask, Changes, Command, Desk, Found, Hit, Kept, KeptAnswer, Link, Open, SessionEntry, Update,
+};
+use piecrust_core::find::Words;
+use piecrust_core::status::{Compacted, Effort, Order, Report};
+use piecrust_core::{
+    Block, Effect, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, step,
+};
 
 use crate::fixtures;
 
@@ -89,6 +95,7 @@ pub fn entry(
     SessionEntry {
         id: id(number).parse().expect("16 digits"),
         workspace: Text::new(workspace),
+        name: None,
         first_prompt: Text::new(prompt),
         last_used: now.map_or(0, |now| now.as_secs()) - minutes * 60,
         running,
@@ -167,7 +174,11 @@ impl Replay {
             answer: Vec::new(),
             said: String::new(),
             queued: VecDeque::new(),
-            first: self.name == "first",
+            sessions: if self.name == "first" {
+                Vec::new()
+            } else {
+                sessions()
+            },
             on_list: self.on_list,
         };
         let replay = self.clone();
@@ -186,7 +197,7 @@ struct Process {
     answer: Vec<String>,
     said: String,
     queued: VecDeque<String>,
-    first: bool,
+    sessions: Vec<SessionEntry>,
     on_list: Option<fn()>,
 }
 
@@ -221,7 +232,7 @@ impl Process {
 
     fn attach(&mut self, number: u64, workspace: &str, events: Vec<Event>) -> Sent {
         let mut session = Session::default();
-        for event in events {
+        for event in events.into_iter().chain(fixtures::status()) {
             step(&mut session, event);
         }
         self.session = session.clone();
@@ -266,10 +277,11 @@ impl Process {
                     self.tell(Update::Approval(approval::Event::Ended { id, ending }))?;
                     self.ask(next)?;
                 }
-                Ok(Command::Changes) => self.tell(Update::Changes(Ok(Changes {
-                    diff: Text::new(&fixtures::large_diff(2, 3)),
-                    cut: None,
-                })))?,
+                Ok(Command::Order(order)) => self.order(order)?,
+                Ok(Command::Ask(ask)) => {
+                    let found = found(&ask);
+                    self.tell(Update::Found(ask, found))?;
+                }
                 Ok(Command::End) => {
                     self.answer.clear();
                     self.event(Event::HarnessExited)?;
@@ -279,8 +291,11 @@ impl Process {
                     if let Some(on_list) = self.on_list {
                         on_list();
                     }
-                    let sessions = if self.first { Vec::new() } else { sessions() };
-                    self.tell(Update::Sessions(sessions))?;
+                    self.tell(Update::Sessions(self.sessions.clone()))?;
+                }
+                Ok(Command::Kept(kept)) => {
+                    let answer = self.keep(&kept);
+                    self.tell(Update::Kept(kept, answer))?;
                 }
                 Ok(Command::Open(Open::New(workspace))) => {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
@@ -288,6 +303,42 @@ impl Process {
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
                 Err(RecvTimeoutError::Timeout) => self.answer_on()?,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+        }
+    }
+
+    /// The third session has commits that are nowhere else, and the fourth has them uncounted.
+    fn keep(&mut self, kept: &Kept) -> KeptAnswer {
+        match kept {
+            Kept::Rename { id: of, name } => {
+                let named = self.sessions.iter_mut().find(|entry| entry.id == *of);
+                if let Some(entry) = named {
+                    entry.name = (!name.trim().is_empty()).then(|| Text::new(name.trim()));
+                }
+                KeptAnswer::Renamed
+            }
+            Kept::Weigh(of) if of.as_str() == id(3) => KeptAnswer::Weighed(Some(2)),
+            Kept::Weigh(of) if of.as_str() == id(4) => KeptAnswer::Weighed(None),
+            Kept::Weigh(_) => KeptAnswer::Weighed(Some(0)),
+            Kept::Delete { id: of, .. } => {
+                self.sessions.retain(|entry| entry.id != *of);
+                KeptAnswer::Deleted(Vec::new())
+            }
+            Kept::Search(typed) => {
+                let words = Words::new(typed);
+                let has = |entry: &&SessionEntry| {
+                    words
+                        .as_ref()
+                        .is_some_and(|words| words.are_in(entry.title()))
+                };
+                let hit = |entry: &SessionEntry| Hit {
+                    id: entry.id.clone(),
+                    line: Some(entry.first_prompt.clone()),
+                };
+                KeptAnswer::Hits {
+                    hits: self.sessions.iter().filter(has).map(hit).collect(),
+                    unread: 1,
+                }
             }
         }
     }
@@ -366,6 +417,30 @@ impl Process {
         Ok(())
     }
 
+    /// As the harness would do it, and at once.
+    fn order(&mut self, order: Order) -> Sent {
+        for effect in self.event(Event::Ordered(order))? {
+            let status = self.session.status();
+            let report = match effect {
+                Effect::Order(Order::Model(id)) => {
+                    let mut models = status.models.iter();
+                    Report::Uses {
+                        model: models.find(|model| model.id.as_str() == id).cloned(),
+                        effort: status.effort.unwrap_or(Effort::Medium),
+                    }
+                }
+                Effect::Order(Order::Effort(effort)) => Report::Effort(effort),
+                Effect::Order(Order::Compact) => Report::Compacted(Compacted::Done {
+                    before: 48_200,
+                    after: Some(6_100),
+                }),
+                _ => continue,
+            };
+            self.event(Event::Reported(report))?;
+        }
+        Ok(())
+    }
+
     fn ask(&self, at: usize) -> Sent {
         match fixtures::questions().into_iter().nth(at) {
             Some((question, _)) => self.tell(Update::Approval(approval::Event::Asked(question))),
@@ -381,6 +456,25 @@ impl Process {
         self.event(Event::AbortConfirmed)?;
         self.event(Event::RunSettled)?;
         Ok(())
+    }
+}
+
+/// An answer to each question that a UI can ask.
+pub fn found(ask: &Ask) -> Found {
+    match ask {
+        Ask::Changes => Found::Changes(Ok(Changes {
+            diff: Text::new(&fixtures::large_diff(2, 3)),
+            cut: None,
+            hidden: Some(2),
+        })),
+        Ask::Environment => Found::Environment(Ok(Box::new(fixtures::environment()))),
+        Ask::Files => Found::Files(Ok(fixtures::files())),
+        Ask::Folders(paths) => {
+            let each = |path: &FilePath| (path.clone(), Ok(fixtures::folder(path)));
+            Found::Folders(paths.iter().map(each).collect())
+        }
+        Ask::File(path) => Found::File(path.clone(), Ok(fixtures::file(path))),
+        Ask::Git => Found::Git(Ok(Box::new(fixtures::git()))),
     }
 }
 

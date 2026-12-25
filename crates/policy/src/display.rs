@@ -21,6 +21,7 @@
 
 use std::ops::RangeInclusive;
 
+use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
 use crate::path::IGNORABLE;
@@ -120,6 +121,12 @@ pub fn quoted(untrusted: &str) -> String {
         }
     }
     quoted
+}
+
+/// The same letters, each as one character where there is one. macOS hands out many names of files
+/// in parts, and git and people write them whole.
+pub fn composed(name: &str) -> String {
+    name.nfc().collect()
 }
 
 /// Joiners and variation selectors only choose the form of their neighbours.

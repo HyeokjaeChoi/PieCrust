@@ -50,20 +50,29 @@
 #![deny(clippy::indexing_slicing)]
 
 pub mod approval;
+mod ask;
+mod environment;
+pub mod files;
 mod frame;
+pub mod git;
+mod kept;
 mod places;
 
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};
 
+use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 use serde::{Deserialize, Serialize};
 
+pub use ask::{Ask, Changes, Found};
+pub use environment::{Environment, Section};
 pub use frame::{Broken, Incoming, MAX_FRAME, encode};
+pub use kept::{Hit, Kept, KeptAnswer, MAX_KEPT, MAX_NAME};
 pub use places::{MAX_SOCKET_PATH, NotAnId, Places, SessionId};
 
 /// Raise it with every change to a message.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// Bytes of a message before the token was right.
 pub const MAX_HELLO: usize = 4 << 10;
@@ -103,8 +112,10 @@ pub enum ToSession {
     /// run that the UI shows, by [`Session::run`]: one that comes after that run is over does not
     /// reach the idle session.
     Abort(u64),
-    /// Asks for [`ToUi::Changes`]. While one is on its way, all that ask again get one more.
-    Changes,
+    /// To the harness, if [`Session::takes`] it. Then it comes back as an event.
+    Order(Order),
+    /// Gets a [`ToUi::Found`].
+    Ask(Ask),
     /// To [`approval::Event::Asked`], with the values of its question. If it counts, or something
     /// else came first, an event says so. An answer to a question that is gone changes nothing.
     Answer {
@@ -131,9 +142,11 @@ pub enum ToUi {
     /// A prompt that the session did not take. Only the UI that sent it gets it back.
     Returned(String),
     Approval(approval::Event),
-    /// The answer to [`ToSession::Changes`], for the UI that asked. `Err` is a sentence for the
-    /// user.
-    Changes(Result<Changes, Text>),
+    /// The answer to [`ToSession::Ask`], for the UI that asked.
+    Found {
+        ask: Ask,
+        found: Found,
+    },
     /// Why there is no session. The connection ends with it.
     Refused(Text),
     /// To be answered with [`ToSession::Pong`], by the code that reads the connection and not by
@@ -152,30 +165,14 @@ pub struct Attached {
     pub session: Session,
 }
 
-/// How the files of the workspace differ from the commit at which the session was opened, whether
-/// they are committed or not.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Changes {
-    /// A unified diff as git writes it. Empty if nothing is different.
-    pub diff: Text,
-    /// Why the diff ends before its end, as a sentence for the user.
-    pub cut: Option<Text>,
-}
-
-impl Changes {
-    /// What is never in a diff. Show it with every one: a file that is missing there may still be
-    /// changed.
-    pub const LEFT_OUT: &str =
-        "보이지 않는 것: .env, 정책이 닫은 파일, git이 무시하는 파일, submodule 안";
-}
-
 /// One line in the list of sessions, as `piecrust-session --list` prints them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionEntry {
     pub id: SessionId,
     pub workspace: Text,
+    /// What the user calls it. See [`title`](Self::title).
+    pub name: Option<Text>,
     /// The beginning of it. Empty before the first prompt.
     pub first_prompt: Text,
     /// Seconds since 1970.
@@ -184,6 +181,16 @@ pub struct SessionEntry {
     pub running: bool,
     /// Requests that wait for the user's approval.
     pub approvals: u32,
+}
+
+impl SessionEntry {
+    /// The name that the user gave, or the first line of the first prompt. Empty if there is
+    /// neither.
+    pub fn title(&self) -> &str {
+        let text = self.name.as_ref().unwrap_or(&self.first_prompt);
+        let mut lines = text.as_str().lines();
+        lines.find(|line| !line.trim().is_empty()).unwrap_or("")
+    }
 }
 
 /// The secret that a UI must show. It lies in a file that no sandbox can read.

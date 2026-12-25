@@ -240,7 +240,8 @@ fn cp12_copied_text_does_not_reach_the_clipboard_of_the_terminal() {
     let mut shell = replay(&["empty"]);
     shell.until_shows("새 대화입니다");
     shell.write("안녕\r");
-    shell.until_shows("▸ 안녕");
+    // The prompt itself is on the screen before it is in the conversation.
+    shell.until_shows("보낸 글은");
     shell.write("\u{f}\u{1b}[A\r");
     shell.until_shows("터미널에 복사를 요청했습니다");
     shell.write("\u{4}");

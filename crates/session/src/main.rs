@@ -1,5 +1,6 @@
 //! `piecrust-session`: the process of one session. A UI starts it with `piecrust-client`, leaves
-//! and comes back; nobody types this. `--list` prints the sessions as JSON.
+//! and comes back; nobody types this. `--list` prints the sessions as JSON, and
+//! `--kept` names, deletes or searches them.
 //!
 //! Where its files lie is in `piecrust_protocol::Places`. The policy of a workspace is
 //! `workspaces/<path of the workspace>/policy.toml` in `~/Library/Application Support/PieCrust` on

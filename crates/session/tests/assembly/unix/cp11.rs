@@ -53,7 +53,7 @@ pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried
             if during % 2 == 0 {
                 ui.until_turn(Turn::Idle)?;
                 let after = home.open(id.clone())?;
-                same("a UI that stayed", &ui.session, &after.session)?;
+                ui.until_like(&after)?;
                 return Ok(during);
             }
         }
@@ -70,7 +70,7 @@ pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried
     check(during > 0, "UIs that attached during the turn", during)?;
 
     let mut last = home.open(id)?;
-    same("the last UI", &last.session, &first.session)?;
+    first.until_like(&last)?;
     // Both may speak, and each sees what the other said.
     last.submit("from the other")?;
     first.until(|session| words(session).contains(&"> from the other".to_owned()))?;
@@ -149,6 +149,27 @@ fn until_kept(home: &Home, id: &str) -> Tried {
     Ok(())
 }
 
+/// The next update that is no report of pi's: what the turn has cost may come only after it.
+fn next_but_reports(ui: &mut Ui) -> Tried<Update> {
+    loop {
+        let next = ui.next()?;
+        if !matches!(next, Update::Event(Event::Reported(_))) {
+            return Ok(next);
+        }
+    }
+}
+
+/// How many messages the last request has of the user and the model. For some models pi says the
+/// effort between them.
+fn remembered(home: &Home) -> Tried<usize> {
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    let messages = request.body["messages"].as_array().ok_or("no messages")?;
+    let said = messages
+        .iter()
+        .filter(|message| message["role"] != "system");
+    Ok(said.count())
+}
+
 pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [done(), done()])?;
@@ -162,8 +183,9 @@ pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
     process.wait().map_err(said)?;
 
     // Whoever was attached is told, and the link ends.
-    let Update::Problem(sentence) = ui.next()? else {
-        return Err("no word about the end".to_owned());
+    let next = next_but_reports(&mut ui)?;
+    let Update::Problem(sentence) = next else {
+        return Err(format!("no word about the end but {next:?}"));
     };
     check(
         sentence.as_str().contains("다시 열면"),
@@ -209,9 +231,7 @@ pub(crate) fn cp11_files_of_a_killed_process_block_the_next_one() -> Tried {
     check(directory(&left) != directory(&now), "the directory", &now)?;
     // pi knows the conversation too: its record came out of the directory that was left.
     ui.turn()?;
-    let request = home.place.model.requests().pop().ok_or("no request")?;
-    let messages = request.body["messages"].as_array().map(Vec::len);
-    same("messages of the request", messages, Some(3))?;
+    same("what the model remembers", remembered(&home)?, 3)?;
     ui.end()?;
     home.wait_for_the_end(id.as_str())?;
     same("what an ended session leaves", but_ports()?, vec![])?;
@@ -249,9 +269,7 @@ pub(crate) fn cp11_start_of_another_session_loses_the_record_of_a_killed_one() -
 
     let mut ui = home.open(Open::Existing(id.to_string()))?;
     ui.turn()?;
-    let request = home.place.model.requests().pop().ok_or("no request")?;
-    let messages = request.body["messages"].as_array().map(Vec::len);
-    same("messages of the request", messages, Some(3))?;
+    same("what the model remembers", remembered(&home)?, 3)?;
     ui.end()
 }
 
@@ -499,7 +517,7 @@ pub(crate) fn cp11_ui_that_was_cut_goes_on_with_an_old_state() -> Tried {
     }
     sleeps.until(|session| notices(session).last() == Some(&"the end"))?;
     let late = home.open(Open::Existing(id))?;
-    same("the two", &sleeps.session, &late.session)?;
+    sleeps.until_like(&late)?;
     sleeps.end()
 }
 
@@ -539,7 +557,7 @@ pub(crate) fn cp11_silent_uis_keep_the_user_out() -> Tried {
     same("half of the session", deaf.receive()?, None)?;
     // It answered, or it would have come back since.
     lives.send(Command::Submit("again".to_owned()))?;
-    let next = lives.next()?;
+    let next = next_but_reports(&mut lives)?;
     let submitted = Event::Submit("again".to_owned());
     check(next == Update::Event(submitted), "the UI that lives", next)?;
     home.open(Open::Existing(id.to_string()))?;

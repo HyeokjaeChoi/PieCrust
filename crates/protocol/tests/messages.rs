@@ -4,11 +4,18 @@
 use std::path::Path;
 use std::time::Duration;
 
-use piecrust_core::{Block, Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step};
+use piecrust_core::status::{
+    Command, Compacted, Compacting, Context, Effort, Model, Order, Report, Retry, Usage,
+};
+use piecrust_core::{
+    Block, Event, FilePath, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
+};
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
+use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
+use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::{
-    Attached, Broken, Changes, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION, MAX_TO_UI, PROTOCOL,
-    Places, SessionId, ToSession, ToUi, Token, encode,
+    Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
+    MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
 };
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
@@ -56,7 +63,10 @@ fn events() -> Vec<Event> {
     let mut last = Event::Submit("go".into());
     loop {
         let next = match &last {
-            Event::Submit(_) => Event::PromptAnswered(PromptAnswer::Started),
+            Event::Submit(_) => Event::Ordered(Order::Model("m".into())),
+            Event::Ordered(Order::Model(_)) => Event::Ordered(Order::Effort(Effort::XHigh)),
+            Event::Ordered(Order::Effort(_)) => Event::Ordered(Order::Compact),
+            Event::Ordered(Order::Compact) => Event::PromptAnswered(PromptAnswer::Started),
             Event::PromptAnswered(PromptAnswer::Started) => {
                 Event::PromptAnswered(PromptAnswer::Queued)
             }
@@ -128,12 +138,77 @@ fn events() -> Vec<Event> {
             Event::RunSettled => Event::Abort,
             Event::Abort => Event::AbortConfirmed,
             Event::AbortConfirmed => Event::HarnessExited,
+            // They have a line each, below.
+            Event::Reported(_) => return events,
             Event::HarnessExited => {
                 events.push(last);
                 return events;
             }
         };
         events.push(std::mem::replace(&mut last, next));
+    }
+}
+
+/// One of every kind, in the same way, and in an order that leaves something in every field.
+fn reports() -> Vec<Report> {
+    let model = |id: &str| Model {
+        id: Text::new(id),
+        name: Text::new("M"),
+    };
+    let note = |text: Option<&str>| Report::Note {
+        key: "todo".into(),
+        text: text.map(str::to_owned),
+    };
+    let mut reports = Vec::new();
+    let mut last = Report::Models(vec![model("m"), model("n")]);
+    loop {
+        let next = match &last {
+            Report::Models(_) => Report::Efforts(vec![Effort::Off, Effort::XHigh]),
+            Report::Efforts(_) => Report::Uses {
+                model: Some(model("m")),
+                effort: Effort::Off,
+            },
+            Report::Uses { .. } => Report::Effort(Effort::XHigh),
+            Report::Effort(_) => Report::Switched,
+            Report::Switched => Report::Usage(Usage {
+                input: 1,
+                output: 2,
+                cache_read: 3,
+                cache_write: 4,
+                cost: 5,
+                context: Some(Context {
+                    tokens: None,
+                    window: 6,
+                }),
+            }),
+            Report::Usage(_) => Report::Compacted(Compacted::Stopped),
+            Report::Compacted(Compacted::Stopped) => {
+                Report::Compacted(Compacted::Failed("no".into()))
+            }
+            Report::Compacted(Compacted::Failed(_)) => Report::Compacted(Compacted::Done {
+                before: 7,
+                after: Some(8),
+            }),
+            Report::Compacted(Compacted::Done { .. }) => Report::Retried,
+            Report::Retried => Report::Commands(vec![Command {
+                name: Text::new("skill:s"),
+                about: Text::new("d"),
+            }]),
+            Report::Commands(_) => note(None),
+            Report::Note { text: None, .. } => note(Some("1/3")),
+            Report::Note { text: Some(_), .. } => Report::Compacting(Compacting::Ordered),
+            Report::Compacting(Compacting::Ordered) => Report::Compacting(Compacting::Full),
+            Report::Compacting(Compacting::Full) => Report::Retrying(Retry {
+                attempt: 1,
+                most: 3,
+                reason: Text::new("529"),
+            }),
+            Report::Retrying(_) => {
+                reports.push(last);
+                return reports;
+            }
+        };
+        reports.push(std::mem::replace(&mut last, next));
     }
 }
 
@@ -233,7 +308,202 @@ fn session() -> Session {
             input: String::new(),
         },
     });
+    events.extend(reports().into_iter().map(Event::Reported));
     after(&events)
+}
+
+fn environment() -> Environment {
+    let one = |text| vec![Text::new(text)];
+    Environment {
+        sandbox: Text::new("box"),
+        workspace: Text::new("/w"),
+        write: one("/write"),
+        read: one("/read"),
+        domains: one("*.listed.example"),
+        approved: one("approved.example"),
+        repositories: one("github.com/a/b"),
+        ports: vec![5432],
+        programs: vec![(Text::new("node"), Text::new("24.0.0"))],
+        models: vec![Text::new("m"), Text::new("n")],
+    }
+}
+
+#[test]
+fn cp15_ui_hides_something_that_is_open() {
+    let chosen = Text::new("m");
+    let sections = environment().sections(Some(&chosen));
+    let lines: Vec<&str> = sections
+        .iter()
+        .flat_map(|part| &part.lines)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "box",
+            "/w",
+            "/write",
+            "/read",
+            "*.listed.example",
+            "approved.example",
+            "github.com/a/b",
+            "localhost:5432",
+            "node 24.0.0",
+            "m (마지막 요청)",
+            "n",
+        ]
+    );
+    // Another model than the one that the UI shows is said, and only that.
+    let note = |chosen: Option<&str>| {
+        let sections = environment().sections(chosen.map(Text::new).as_ref());
+        let models = sections.iter().find(|part| part.title == "요청에 쓴 모델");
+        models.unwrap().note
+    };
+    assert_eq!(note(Some("m")), note(None));
+    assert_ne!(note(Some("n")), note(None));
+    // New files that the session has hidden are said, and also that nobody could count them.
+    let hiding = |hidden| {
+        let (diff, cut) = (Text::new(""), None);
+        Changes { diff, cut, hidden }.hiding()
+    };
+    assert_eq!(hiding(Some(0)), None);
+    assert!(hiding(Some(2)).unwrap().contains("2개"));
+    assert!(hiding(None).is_some());
+}
+
+fn path(path: &str) -> FilePath {
+    FilePath::new(path).unwrap_or_default()
+}
+
+#[test]
+fn cp04_message_asks_for_a_file_outside_the_workspace() {
+    for path in ["/etc/passwd", "../x", "a/../../x"] {
+        let asks = format!(
+            "{{\"Ask\":{{\"File\":\"{path}\"}}}}\n{{\"Ask\":{{\"Folders\":[\"{path}\"]}}}}"
+        );
+        for ask in asks.lines() {
+            assert!(read::<ToSession>(ask).is_err(), "{ask}");
+            assert!(read::<ToSession>(&ask.replace(path, "x")).is_ok());
+        }
+    }
+}
+
+fn folders() -> Ask {
+    Ask::Folders(vec![path(""), path("d")])
+}
+
+/// Every answer about files.
+fn files() -> Vec<ToUi> {
+    let changes = [Change::Added, Change::Modified, Change::Deleted];
+    let listed = Files {
+        names: vec![path("a")],
+        changed: changes.map(|change| (path("a"), change)).into(),
+        ignored: vec![path("b")],
+        note: Some(Text::new("note")),
+    };
+    let entry = |kind| Entry {
+        path: path("a"),
+        kind,
+    };
+    let kinds = [Kind::Folder, Kind::File, Kind::Link, Kind::Other];
+    let folder = Folder {
+        entries: kinds.map(entry).into(),
+        left_out: 3,
+    };
+    let read = [
+        File::Text {
+            text: Text::new("1\n"),
+            cut: Some(Text::new("long")),
+        },
+        File::Binary(7),
+        File::Link(Text::new("/x")),
+        File::Other,
+    ];
+    let gone = Err(Text::new("gone"));
+    let answer = Found::Folders(vec![(path(""), Ok(folder)), (path("d"), gone)]);
+    let one = Ask::File(path("a"));
+    let read = read.map(|file| found(one.clone(), Found::File(path("a"), Ok(file))));
+    let mut answers = vec![
+        found(Ask::Files, Found::Files(Ok(listed))),
+        failed(Ask::Files),
+        found(folders(), answer),
+        failed(folders()),
+        failed(one),
+    ];
+    answers.extend(read);
+    answers
+}
+
+fn found(ask: Ask, found: Found) -> ToUi {
+    ToUi::Found { ask, found }
+}
+
+fn failed(ask: Ask) -> ToUi {
+    let why = Found::failed(&ask, Text::new("no git"));
+    found(ask, why)
+}
+
+/// Every place of a commit and every end of a push. The matches have no wildcard, as above.
+fn git() -> Git {
+    let text = Text::new;
+    let wrote = |subject| Wrote {
+        subject: text(subject),
+        time: 1_766_500_000,
+        files: vec![text("a b")],
+        more_files: 2,
+    };
+    let (mut commits, mut place) = (Vec::new(), Some(Place::Branch));
+    while let Some(now) = place {
+        place = match &now {
+            Place::Branch => Some(Place::Kept(Some(text("가")))),
+            Place::Kept(Some(_)) => Some(Place::Kept(None)),
+            Place::Kept(None) => Some(Place::Loose),
+            Place::Loose => Some(Place::Session),
+            Place::Session => None,
+        };
+        commits.push(Commit {
+            id: text("0a"),
+            pushed: now == Place::Branch,
+            place: now,
+            wrote: wrote("가\n\u{1b}"),
+        });
+    }
+    let (mut pushes, mut ended) = (Vec::new(), Some(Pushed::Running));
+    while let Some(now) = ended {
+        ended = match now {
+            Pushed::Running => Some(Pushed::Done),
+            Pushed::Done => Some(Pushed::Refused),
+            Pushed::Refused => Some(Pushed::NotSent),
+            Pushed::NotSent => Some(Pushed::Unknown),
+            Pushed::Unknown => None,
+        };
+        pushes.push(Push {
+            repository: text("github.com/owner/name"),
+            branch: text("main"),
+            id: text("0b"),
+            ended: now,
+        });
+    }
+    Git {
+        branch: Some(text("main")),
+        head: Some(text("0a")),
+        upstream: Some(Upstream {
+            name: text("origin/main"),
+            apart: Some((1, 2)),
+        }),
+        commits,
+        cut: Some(text("more")),
+        stuck: Some(text("no")),
+        kept: vec![Kept {
+            id: text("0c"),
+            ours: false,
+            stash: true,
+            warning: Some(text("가")),
+            wrote: wrote("k"),
+        }],
+        more_kept: 1,
+        pushes,
+    }
 }
 
 fn hello() -> Hello {
@@ -257,9 +527,9 @@ fn read<T: DeserializeOwned>(lines: &str) -> serde_json::Result<Vec<T>> {
 }
 
 /// What this version said when it was new. Another build may speak it, so nobody may change it.
-const VERSION: u32 = 4;
-const TO_SESSION: &str = include_str!("../messages/v4-to-session.jsonl");
-const TO_UI: &str = include_str!("../messages/v4-to-ui.jsonl");
+const VERSION: u32 = 5;
+const TO_SESSION: &str = include_str!("../messages/v5-to-session.jsonl");
+const TO_UI: &str = include_str!("../messages/v5-to-ui.jsonl");
 
 #[test]
 fn cp11_message_changes_without_a_new_version() {
@@ -271,14 +541,21 @@ fn cp11_message_changes_without_a_new_version() {
     let to_session = [
         ToSession::Submit("가\n\"\u{1b}".into()),
         ToSession::Abort(2),
-        ToSession::Changes,
+        ToSession::Order(Order::Model("m".into())),
+        ToSession::Ask(Ask::Changes),
+        ToSession::Ask(Ask::Environment),
+        ToSession::Ask(Ask::Files),
+        ToSession::Ask(folders()),
+        ToSession::Ask(Ask::File(path("d/가"))),
         answer(1, Answer::Approve),
         answer(0, Answer::Deny),
         ToSession::Pong,
+        ToSession::Ask(Ask::Git),
     ];
-    let changes = |cut| {
+    let changes = |cut, hidden| {
         let diff = Text::new("+가\n");
-        ToUi::Changes(Ok(Changes { diff, cut }))
+        let changes = Changes { diff, cut, hidden };
+        found(Ask::Changes, Found::Changes(Ok(changes)))
     };
     let mut to_ui = vec![
         ToUi::Attached(Box::new(Attached {
@@ -292,18 +569,34 @@ fn cp11_message_changes_without_a_new_version() {
             events: events(),
         },
         ToUi::Returned("later".into()),
-        changes(Some(Text::new("long"))),
-        changes(None),
-        ToUi::Changes(Err(Text::new("no git"))),
+        changes(Some(Text::new("long")), Some(1)),
+        changes(None, None),
+        failed(Ask::Changes),
+        found(
+            Ask::Environment,
+            Found::Environment(Ok(Box::new(environment()))),
+        ),
+        failed(Ask::Environment),
     ];
+    to_ui.extend(files());
+    let report = |report| ToUi::Events {
+        first: 3,
+        events: vec![Event::Reported(report)],
+    };
+    to_ui.extend(reports().into_iter().map(report));
     to_ui.extend(approvals().into_iter().map(ToUi::Approval));
     to_ui.push(ToUi::Refused(Text::new("no key")));
     to_ui.push(ToUi::Ping);
+    to_ui.push(found(Ask::Git, Found::Git(Ok(Box::new(git())))));
+    to_ui.push(found(Ask::Git, Found::Git(Ok(Box::default()))));
+    to_ui.push(failed(Ask::Git));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
             ToSession::Hello { .. } | ToSession::End => {}
-            ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Changes => {}
+            ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
+            ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
+            ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -311,12 +604,19 @@ fn cp11_message_changes_without_a_new_version() {
         match kind {
             ToUi::Hello(_) => {}
             ToUi::Attached(_) | ToUi::Events { .. } | ToUi::Returned(_) | ToUi::Refused(_) => {}
-            ToUi::Approval(_) | ToUi::Changes(_) | ToUi::Ping => {}
+            ToUi::Approval(_) | ToUi::Ping => {}
+            ToUi::Found { found, .. } => match found {
+                Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
+                Found::Changes(_) | Found::Environment(_) | Found::Git(_) => {}
+            },
         }
     }
     assert_eq!(PROTOCOL, VERSION, "commit the messages of the new version");
-    assert_eq!(lines(&to_session).unwrap(), TO_SESSION, "raise PROTOCOL");
-    assert_eq!(lines(&to_ui).unwrap(), TO_UI, "raise PROTOCOL");
+    // While nobody has the version yet, what is printed here goes into its files.
+    let now = lines(&to_session).unwrap();
+    assert!(now == TO_SESSION, "raise PROTOCOL\n{now}");
+    let now = lines(&to_ui).unwrap();
+    assert!(now == TO_UI, "raise PROTOCOL\n{now}");
     assert_eq!(read::<ToSession>(TO_SESSION).unwrap(), to_session);
     assert_eq!(read::<ToUi>(TO_UI).unwrap(), to_ui);
 
@@ -513,6 +813,18 @@ fn any_block() -> impl Strategy<Value = Block> {
     ]
 }
 
+fn any_report() -> impl Strategy<Value = Report> {
+    let text = || hostile_text().prop_map(|text| Text::new(&text));
+    let model = || (text(), text()).prop_map(|(id, name)| Model { id, name });
+    prop_oneof![
+        Just(Report::Compacting(Compacting::Full)),
+        Just(Report::Compacted(Compacted::Stopped)),
+        vec(model(), 0..3).prop_map(Report::Models),
+        ("[x-z]", proptest::option::of(hostile_text()))
+            .prop_map(|(key, text)| Report::Note { key, text }),
+    ]
+}
+
 /// Any event in any order, as code inside the sandbox can forge them.
 fn any_event() -> impl Strategy<Value = Event> {
     let call = || "[x-z]";
@@ -527,6 +839,8 @@ fn any_event() -> impl Strategy<Value = Event> {
         Just(Event::PromptAnswered(PromptAnswer::Started)),
         Just(Event::PromptAnswered(PromptAnswer::Queued)),
         hostile_text().prop_map(Event::Notice),
+        Just(Event::Ordered(Order::Compact)),
+        any_report().prop_map(Event::Reported),
         (block.clone(), any_block())
             .prop_map(|(block, content)| Event::BlockStarted { block, content }),
         (block.clone(), hostile_text()).prop_map(|(block, text)| Event::BlockGrew { block, text }),
@@ -633,4 +947,109 @@ fn cp07_policy_of_one_workspace_lies_where_another_looks() {
         assert!(!policies_of[..at].contains(policy), "{policy:?} twice");
     }
     assert_eq!(policies_of[1], policies.join("%2Fw%2Fsub"));
+}
+
+/// What a user pastes into a shell.
+#[test]
+fn cp04_command_for_a_kept_commit_is_another_one() {
+    let kept = |stash| Kept {
+        id: Text::new("0c"),
+        ours: false,
+        stash,
+        warning: None,
+        wrote: Wrote::default(),
+    };
+    assert_eq!(kept(false).look(), "git diff --merge-base HEAD 0c");
+    assert_eq!(kept(false).take(), "git merge --no-overwrite-ignore 0c");
+    assert_eq!(kept(true).look(), "git stash show -p -u 0c");
+    assert_eq!(kept(true).take(), "git stash apply 0c");
+}
+
+#[test]
+fn cp12_git_panel_tells_another_time_or_place_than_there_is() {
+    let wrote = Wrote {
+        time: 1_000_000,
+        ..Wrote::default()
+    };
+    for (later, expected) in [
+        (0, "방금"),
+        (59, "방금"),
+        (60, "1분 전"),
+        (3599, "59분 전"),
+        (3600, "1시간 전"),
+        (86_399, "23시간 전"),
+        (86_400, "1일 전"),
+    ] {
+        assert_eq!(wrote.age(1_000_000 + later), expected, "{later}");
+    }
+    // Whoever made the commit chose its time.
+    assert_eq!(wrote.age(0), "방금");
+    let mut git = git();
+    let upstream = |apart| {
+        Some(Upstream {
+            name: Text::new("origin/main"),
+            apart,
+        })
+    };
+    let head = Some(Text::new("0123456789abcdef"));
+    for (branch, head, upstream, expected) in [
+        (
+            true,
+            None,
+            None,
+            "main · 아직 commit이 없습니다/따라가는 원격 branch가 없습니다",
+        ),
+        (
+            false,
+            head.clone(),
+            None,
+            "branch 없이 0123456789에 있습니다 (detached HEAD)",
+        ),
+        (true, head.clone(), upstream(None), "이제 없습니다"),
+        (true, head.clone(), upstream(Some((0, 0))), "같습니다"),
+        (true, head.clone(), upstream(Some((1, 0))), "1개 앞섬"),
+        (true, head.clone(), upstream(Some((0, 2))), "2개 뒤처짐"),
+        (
+            true,
+            head.clone(),
+            upstream(Some((1, 2))),
+            "1개 앞섬, 2개 뒤처짐",
+        ),
+    ] {
+        git.branch = branch.then(|| Text::new("main"));
+        (git.head, git.upstream) = (head, upstream);
+        let expected = match git.upstream {
+            Some(_) => format!("main · 0123456789/origin/main: {expected} (마지막 fetch 기준)"),
+            None => expected.to_owned(),
+        };
+        assert_eq!(git.standing().join("/"), expected);
+    }
+    let mut wrote = git.commits.remove(0).wrote;
+    assert_eq!(wrote.changed(), "a b 외 2개");
+    wrote.files.push(Text::new("c"));
+    wrote.more_files = 0;
+    assert_eq!(wrote.changed(), "a b, c");
+    assert_eq!(Wrote::default().changed(), "바뀐 파일 없음");
+    assert!(git.rest().is_some_and(|rest| rest.starts_with("1개 더")));
+    git.more_kept = 0;
+    assert_eq!(git.rest(), None);
+    let push = git.pushes[1].to_string();
+    assert_eq!(push, "완료 · 0b · github.com/owner/name · main");
+    let mut kept = git.kept.remove(0);
+    assert_eq!(kept.to_string(), "0c · 이전 세션 · stash");
+    (kept.ours, kept.stash) = (true, false);
+    assert_eq!(kept.to_string(), "0c · 이 세션");
+    // No two of them read alike.
+    let mut words: Vec<String> = Vec::new();
+    let git = self::git();
+    assert!(
+        git.commits
+            .iter()
+            .all(|one| one.to_string().ends_with(" · push됨") == one.pushed)
+    );
+    words.extend(git.commits.iter().map(|commit| commit.place.to_string()));
+    words.extend(git.pushes.iter().map(|push| push.ended.to_string()));
+    words.sort();
+    words.dedup();
+    assert_eq!(words.len(), 4 + 5, "{words:?}");
 }

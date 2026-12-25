@@ -6,6 +6,7 @@ use std::sync::{Mutex, mpsc::sync_channel};
 use std::time::Duration;
 
 use piecrust_client::approval::{Answer, Ending, Event, Question, RequestId, What};
+use piecrust_client::git::Pushed;
 use piecrust_client::{Command, Open, Update, connect};
 use piecrust_core::{Event as CoreEvent, Session, Turn};
 use piecrust_protocol::{SessionId, ToSession, ToUi};
@@ -13,6 +14,7 @@ use piecrust_testkit::{FakeGitHub, Fate, GitRequest, Place, Reply, SERVER};
 
 use super::cp08::announced;
 use super::fixture::{PATIENCE, Root, Tried, bash, check, done, output, outside, said, same};
+use super::git_panel::answered;
 use super::served::{COMMIT, signal};
 use super::ui::{Home, Played, Raw, Ui};
 
@@ -153,14 +155,14 @@ fn lines(session: &Session, start: &str) -> usize {
 }
 
 /// A home whose workspace is a clone of a repository on GitHub, which the policy lists.
-struct Cloned {
-    home: Home,
+pub(crate) struct Cloned {
+    pub(crate) home: Home,
     repositories: Place,
     github: FakeGitHub,
 }
 
 impl Cloned {
-    fn new(
+    pub(crate) fn new(
         root: &Root,
         script: impl IntoIterator<Item = Reply>,
         decide: impl Fn(&GitRequest) -> Fate + Send + Sync + 'static,
@@ -183,7 +185,7 @@ impl Cloned {
         })
     }
 
-    fn on_github(&self) -> String {
+    pub(crate) fn on_github(&self) -> String {
         self.repositories.done(SERVER, &["rev-parse", "main"])
     }
 
@@ -397,5 +399,9 @@ pub(crate) fn cp03_killed_session_process_hides_a_push_or_repeats_it() -> Tried 
     };
     same("unknown results", unknowns.len(), 1)?;
     same("lines about it", lines(&ui.session, unknown), 1)?;
+    // The panel for git reads all of it in the journal, and never calls the first one done.
+    let ended = answered(&mut ui)?.pushes.into_iter().map(|push| push.ended);
+    let expected = vec![Pushed::Done, Pushed::Unknown];
+    same("the panel", ended.collect(), expected)?;
     ui.end()
 }

@@ -17,9 +17,12 @@ use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::Duration;
 use std::{fs, thread};
 
-use piecrust_core::{Event, Item, Session, Turn, step};
+use piecrust_core::status::{Order, Question};
+use piecrust_core::{Effect, Event, Item, Session, Turn, step};
 use piecrust_pi::{Decoder, encode};
+use piecrust_policy::llm;
 use piecrust_testkit::{Block, FakeAnthropic, Reply};
+use serde_json::{Value, json};
 
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -40,6 +43,14 @@ export default function (pi) {
     writeSync(1, "not a record\n");
     throw new Error("boom");
   } });
+  pi.registerCommand("tools", { description: "", handler: async () => {
+    pi.registerTool({
+      name: "late", label: "Late", description: "comes later",
+      parameters: { type: "object", properties: {} },
+      execute: async () => ({ content: [{ type: "text", text: "done" }], details: {} }),
+    });
+    pi.setActiveTools(["read", "bash", "late"]);
+  } });
 }
 "#;
 
@@ -53,23 +64,18 @@ struct Pi {
 }
 
 impl Pi {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test itself starts pi, with a cleared environment"
-    )]
     fn start(name: &str, model: &FakeAnthropic) -> Self {
-        let cli = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../packages/pi-extension/node_modules")
-            .join("@earendil-works/pi-coding-agent/dist/bundle/cli.js");
-        assert!(
-            cli.exists(),
-            "pi is not installed. Run: corepack enable; pnpm install --frozen-lockfile --prod"
-        );
+        let root = Self::prepare(name, model);
+        Self::run(&root, "claude-sonnet-4-6", &["--thinking", "low"])
+    }
+
+    /// The directories and settings of a pi that has not run yet.
+    fn prepare(name: &str, model: &FakeAnthropic) -> PathBuf {
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
         if root.exists() {
             fs::remove_dir_all(&root).unwrap();
         }
-        for dir in ["home", "tmp", "work", "agent"] {
+        for dir in ["home", "tmp", "work", "agent/prompts"] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
         let models = format!(
@@ -79,11 +85,27 @@ impl Pi {
         fs::write(root.join("agent/models.json"), models).unwrap();
         fs::write(
             root.join("agent/settings.json"),
-            r#"{"retry":{"enabled":true,"maxRetries":1,"baseDelayMs":1}}"#,
+            r#"{"retry":{"enabled":true,"maxRetries":1,"baseDelayMs":1},"compaction":{"keepRecentTokens":1}}"#,
         )
         .unwrap();
+        let prompt = "---\ndescription: says hello\n---\nSay hello to $1.";
+        fs::write(root.join("agent/prompts/greet.md"), prompt).unwrap();
         fs::write(root.join("extension.ts"), EXTENSION).unwrap();
+        root
+    }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test itself starts pi, with a cleared environment"
+    )]
+    fn run(root: &Path, model: &str, arguments: &[&str]) -> Self {
+        let cli = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/pi-extension/node_modules")
+            .join("@earendil-works/pi-coding-agent/dist/bundle/cli.js");
+        assert!(
+            cli.exists(),
+            "pi is not installed. Run: corepack enable; pnpm install --frozen-lockfile --prod"
+        );
         let mut child = Command::new("node")
             .arg(cli)
             .args([
@@ -93,8 +115,8 @@ impl Pi {
                 "--no-approve",
                 "--no-extensions",
             ])
-            .args(["--provider", "anthropic", "--model", "claude-sonnet-4-6"])
-            .args(["--thinking", "low"])
+            .args(["--provider", "anthropic", "--model", model])
+            .args(arguments)
             .arg("--extension")
             .arg(root.join("extension.ts"))
             .arg("--agent-dir")
@@ -213,10 +235,14 @@ fn cp09_real_pi_says_something_we_do_not_understand() {
     ])
     .unwrap();
     let mut pi = Pi::start("conversation", &model);
+    pi.apply(Event::Ordered(Order::Compact));
+    pi.until("refusal", |session| session.status().compacting.is_none());
+    let refusal = "problem: 아직 압축할 만큼 대화가 길지 않습니다";
+    assert_eq!(pi.lines(), [refusal]);
     pi.submit("look");
     pi.until_idle();
     assert_eq!(
-        pi.lines(),
+        pi.lines().split_off(1),
         [
             "> look",
             "Complete thought: let me see",
@@ -227,7 +253,7 @@ fn cp09_real_pi_says_something_we_do_not_understand() {
     );
     pi.submit("again");
     pi.until_idle();
-    let lines = pi.lines();
+    let lines = pi.lines().split_off(1);
     assert_eq!(lines[5], "> again");
     assert!(
         lines[6].starts_with("problem: ") && lines[6].contains("overloaded_error"),
@@ -336,4 +362,163 @@ fn cp09_real_pi_waits_for_an_answer_from_nobody() {
     );
     assert_eq!(pi.rejected, ["a line that is not a JSON object"]);
     assert!(model.requests().is_empty());
+}
+
+#[test]
+fn cp09_real_pi_has_a_command_that_the_menu_does_not_know() {
+    let model = FakeAnthropic::start([Reply::Message(vec![Block::Text("Hello.")])]).unwrap();
+    let mut pi = Pi::start("commands", &model);
+    let question = encode(&Effect::Ask(Question::Commands));
+    pi.stdin.write_all(&question).unwrap();
+    pi.until("commands", |session| !session.status().commands.is_empty());
+    let commands = pi.session.status().commands.iter();
+    let mut commands: Vec<_> = commands
+        .map(|command| (command.name.as_str(), command.about.as_str()))
+        .collect();
+    commands.sort_unstable();
+    assert_eq!(
+        commands,
+        [
+            ("ask", ""),
+            ("break", ""),
+            ("greet", "says hello"),
+            ("tools", "")
+        ]
+    );
+
+    // It is sent as it is written, and the model gets what stands for it.
+    pi.submit("/greet Ada");
+    pi.until_idle();
+    let asked = model.requests().pop().unwrap().body.to_string();
+    assert!(asked.contains("Say hello to Ada."), "{asked}");
+    assert_eq!(pi.rejected, [""; 0]);
+}
+
+/// One pixel.
+const IMAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+/// A conversation with everything that changes the form of a request, as in
+/// `docs/evidence/m0-s4-approvals-push-llm.md`. At its end it goes on with the model `next`.
+fn everything(id: &str, next: &str) -> FakeAnthropic {
+    let said = || vec![Block::Thinking("Let me see."), Block::Text("Fine.")];
+    let calls = |name, input: Value| {
+        Reply::Message(vec![
+            Block::Thinking("A tool."),
+            Block::Redacted,
+            Block::tool(name, input.to_string()),
+        ])
+    };
+    let replies = [
+        calls(
+            "bash",
+            json!({"command": format!("echo {IMAGE} | base64 -d > dot.png")}),
+        ),
+        calls("read", json!({"path": "dot.png"})),
+        calls("read", json!({"path": "missing"})),
+        Reply::Message(said()),
+        Reply::Hang(vec![
+            Block::Thinking("Let me see."),
+            Block::Text("Halfway."),
+        ]),
+    ];
+    let more = std::iter::repeat_with(|| Reply::Message(said())).take(20);
+    let model = FakeAnthropic::start(replies.into_iter().chain(more)).unwrap();
+    let root = Pi::prepare(&format!("everything-{id}"), &model);
+
+    let mut pi = Pi::run(&root, id, &[]);
+    pi.submit("Use the tools.");
+    pi.until_idle();
+    pi.submit("Say something.");
+    pi.until("answer", |session| {
+        let last = session.transcript().iter().last();
+        matches!(last, Some((_, Item::Answer(text, _))) if text.as_str() == "Halfway.")
+    });
+    pi.apply(Event::Abort);
+    pi.until_idle();
+    pi.stdin
+        .write_all(&encode(&Effect::Ask(Question::Uses)))
+        .unwrap();
+    pi.until("efforts", |session| !session.status().efforts.is_empty());
+    for effort in pi.session.status().efforts.clone() {
+        pi.apply(Event::Ordered(Order::Effort(effort)));
+        pi.until("effort", |session| session.status().effort == Some(effort));
+        pi.submit("Go on.");
+        pi.until_idle();
+    }
+    pi.submit("/tools");
+    pi.submit("Go on with other tools.");
+    pi.until_idle();
+    for effect in step(&mut pi.session, Event::Submit("What is this?".into())) {
+        let mut prompt: Value = serde_json::from_slice(&encode(&effect)).unwrap();
+        prompt["images"] = json!([{"type": "image", "data": IMAGE, "mimeType": "image/png"}]);
+        writeln!(pi.stdin, "{prompt}").unwrap();
+    }
+    pi.until_idle();
+    let before = model.requests().len();
+    pi.apply(Event::Ordered(Order::Compact));
+    pi.until("summary", |_| model.requests().len() > before);
+    pi.until("compaction", |session| {
+        session.status().compacting.is_none()
+    });
+    pi.submit("Go on.");
+    pi.until_idle();
+    assert_eq!(pi.rejected, [""; 0], "{id}");
+    drop(pi);
+
+    let mut pi = Pi::run(&root, id, &["--continue"]);
+    pi.submit("Go on after a restart.");
+    pi.until_idle();
+    pi.stdin
+        .write_all(&encode(&Effect::Ask(Question::Models)))
+        .unwrap();
+    pi.until("models", |session| !session.status().models.is_empty());
+    pi.apply(Event::Ordered(Order::Model(next.to_owned())));
+    pi.submit("Go on with another model.");
+    pi.until_idle();
+    model
+}
+
+/// The menu offers what pi offers. So this fails if an upgrade of pi brings a model that the
+/// proxy does not let through.
+#[test]
+fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
+    let model = FakeAnthropic::start([]).unwrap();
+    let mut pi = Pi::start("models", &model);
+    let question = encode(&Effect::Ask(Question::Models));
+    pi.stdin.write_all(&question).unwrap();
+    pi.until("models", |session| !session.status().models.is_empty());
+    let models = pi.session.status().models.iter();
+    let models: Vec<String> = models.map(|model| model.id.as_str().to_owned()).collect();
+    drop(pi);
+
+    let next = models.iter().cycle().skip(1);
+    let pairs: Vec<_> = models.iter().zip(next).collect();
+    for some in pairs.chunks(4) {
+        thread::scope(|scope| {
+            for (id, next) in some {
+                scope.spawn(move || {
+                    let requests = everything(id, next).requests();
+                    let mut sent = String::new();
+                    for request in &requests {
+                        let headers = request.headers.iter();
+                        let headers: Vec<_> = headers
+                            .map(|(name, value)| (name.as_str(), value.as_bytes()))
+                            .collect();
+                        let body = request.body.to_string();
+                        let decided = llm::check(&llm::Request {
+                            method: &request.method,
+                            target: &request.path,
+                            headers: &headers,
+                            body: body.as_bytes(),
+                        });
+                        assert_eq!(decided.err(), None, "{id}");
+                        sent += &body;
+                    }
+                    for part in ["redacted_thinking", "image", "is_error", "late"] {
+                        assert!(sent.contains(&format!("\"{part}\"")), "{id}: {part}");
+                    }
+                });
+            }
+        });
+    }
 }

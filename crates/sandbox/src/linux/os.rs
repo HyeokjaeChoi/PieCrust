@@ -105,24 +105,43 @@ pub(crate) fn adopt_orphans() -> io::Result<()> {
 /// Sets the soft limit on the memory for POSIX message queues, which every program that this
 /// process starts inherits and others can read. It fails if the hard limit is lower.
 pub(crate) fn limit_message_queues(bytes: libc::rlim_t) -> io::Result<()> {
+    change_limit(libc::RLIMIT_MSGQUEUE, |limit| limit.rlim_cur = bytes)
+}
+
+fn change_limit(
+    of: libc::__rlimit_resource_t,
+    change: impl FnOnce(&mut libc::rlimit),
+) -> io::Result<()> {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
     };
     // SAFETY: getrlimit writes one `rlimit` through a pointer that is valid for the call.
-    done(unsafe { libc::getrlimit(libc::RLIMIT_MSGQUEUE, &raw mut limit) })?;
-    limit.rlim_cur = bytes;
+    done(unsafe { libc::getrlimit(of, &raw mut limit) })?;
+    change(&mut limit);
     // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
-    done(unsafe { libc::setrlimit(libc::RLIMIT_MSGQUEUE, &raw const limit) })
+    done(unsafe { libc::setrlimit(of, &raw const limit) })
 }
 
-/// Does the same in the program that `command` starts, where it can be done.
-pub(crate) fn limit_message_queues_of(command: &mut Command, bytes: libc::rlim_t) {
+/// Does the same in the program that `command` starts, where it can be done. With `memory`,
+/// neither that program nor any that it starts can take more bytes than this to write in. A file
+/// that they map to read does not count, so a large pack does no harm.
+pub(crate) fn limit_program(
+    command: &mut Command,
+    message_queues: libc::rlim_t,
+    memory: Option<libc::rlim_t>,
+) {
     let enter = move || {
-        drop(limit_message_queues(bytes));
-        Ok(())
+        drop(limit_message_queues(message_queues));
+        match memory {
+            Some(memory) => change_limit(libc::RLIMIT_DATA, |limit| {
+                limit.rlim_max = limit.rlim_max.min(memory);
+                limit.rlim_cur = limit.rlim_max;
+            }),
+            None => Ok(()),
+        }
     };
-    // SAFETY: the closure runs in the forked child before exec. It makes two system calls that
+    // SAFETY: the closure runs in the forked child before exec. It makes four system calls that
     // take no lock, and an error of the system neither allocates nor frees.
     unsafe { command.pre_exec(enter) };
 }

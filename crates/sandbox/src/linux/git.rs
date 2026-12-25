@@ -157,10 +157,12 @@ fn lend(store: &Path, options: &mut Options) {
 /// Shows a workspace that nobody can write, and closes in it what a session does not see. That goes
 /// by what lies there now: a session that runs beside this can move only what it sees anyway,
 /// because what is closed for it has to stay in its place.
+///
+/// `git_dir` is where the [`cover`] of the repositories goes. Without it they are closed.
 fn show_work(
     work: &Work<'_>,
     root: &Path,
-    git_dir: &Path,
+    git_dir: Option<&Path>,
     options: &mut Options,
 ) -> io::Result<()> {
     let mut found = Found::default();
@@ -170,9 +172,13 @@ fn show_work(
     if entry.symlink_metadata().is_ok_and(|it| !it.is_symlink()) {
         options.hide(&entry);
     }
-    let cover = cover(git_dir)?;
-    options.bind_read_only(&cover, COVER);
-    options.cover_repositories(&found, &cover);
+    if let Some(git_dir) = git_dir {
+        let cover = cover(git_dir)?;
+        options.bind_read_only(&cover, COVER);
+        options.cover_repositories(&found, &cover);
+    } else {
+        found.unseen.append(&mut found.repositories);
+    }
     let denied = work.denied.iter().map(|path| root.join(path));
     let denied = denied.filter(|path| path.symlink_metadata().is_ok());
     let closed = found.unseen.into_iter().chain(found.sockets);
@@ -180,6 +186,50 @@ fn show_work(
         options.hide(&path);
     }
     Ok(())
+}
+
+/// The path as the disk has it, for a mount.
+fn resolved(path: &Path) -> io::Result<String> {
+    existing(path).map_err(|_| {
+        let problem = format!("{} is not on disk or is not UTF-8", path.display());
+        io::Error::new(io::ErrorKind::NotFound, problem)
+    })
+}
+
+/// A sandbox that has only the system and these programs, and no way out.
+fn only_reading(programs: &[&str]) -> Options {
+    let mut options = Options::new(None);
+    for program in programs {
+        if !Path::new(program).starts_with("/usr") {
+            options.bind_read_only(program, program);
+        }
+    }
+    // A link to one of these, in place of a file that git reads whole, would have no end.
+    for device in ["/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"] {
+        options.hide(Path::new(device));
+    }
+    options
+}
+
+/// Reads folders or one file of a workspace, in a sandbox that holds [`Work`] and nothing else of
+/// the user's. `arguments` and what it writes are described in `reader.rs`. Handle it as
+/// [`read_repository`].
+///
+/// ponytail: it looks through the whole workspace for what to close, each time that the user opens
+/// a folder. Look only on the way to what is asked if a workspace is ever so large that this shows.
+pub fn read_files(
+    work: &Work<'_>,
+    _developer_dir: &Path,
+    helper: &Path,
+    arguments: &[&str],
+) -> io::Result<Running> {
+    let (root, helper) = (resolved(work.root)?, resolved(helper)?);
+    let mut options = only_reading(&[&helper]);
+    show_work(work, Path::new(&root), None, &mut options)?;
+    let mut words = vec![OsStr::new("read")];
+    words.extend(arguments.iter().map(OsStr::new));
+    let options = options.finish(Path::new(&root));
+    launch(&options, &[], &helper, OsStr::new(&helper), &words, &[])
 }
 
 /// Starts git on one git directory, in a sandbox of its own that has only this directory, the
@@ -190,29 +240,19 @@ fn show_work(
 /// Without a probe: nothing that this could open is worth more than what a session sees, and a
 /// `bwrap` that makes no sandbox starts nothing.
 pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<Running> {
-    let on_disk = |path: &Path| {
-        existing(path).map_err(|_| {
-            let problem = format!("{} is not on disk or is not UTF-8", path.display());
-            io::Error::new(io::ErrorKind::NotFound, problem)
-        })
-    };
-    let helper = on_disk(reading.helper)?;
-    let developer_dir = on_disk(reading.developer_dir)?;
+    let helper = resolved(reading.helper)?;
+    let developer_dir = resolved(reading.developer_dir)?;
     let git = format!("{developer_dir}/bin/git");
-    let mut options = Options::new(None);
-    for program in [&helper, &developer_dir] {
-        if !Path::new(program).starts_with("/usr") {
-            options.bind_read_only(program, program);
-        }
-    }
+    let mut options = only_reading(&[&helper, &developer_dir]);
     let mut directory = "/".to_owned();
     if let Some(work) = &reading.work {
-        directory = on_disk(work.root)?;
-        show_work(work, Path::new(&directory), reading.git_dir, &mut options)?;
+        directory = resolved(work.root)?;
+        let git_dir = work.repositories.then_some(reading.git_dir);
+        show_work(work, Path::new(&directory), git_dir, &mut options)?;
     }
     // The first is the repository's own.
     for (index, store) in reading.stores.iter().enumerate() {
-        let store = on_disk(store)?;
+        let store = resolved(store)?;
         match index {
             0 => lend(Path::new(&store), &mut options),
             _ => options.bind_read_only(&store, &store),

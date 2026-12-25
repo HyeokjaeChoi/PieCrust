@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use piecrust_policy::Policy;
 
-use crate::{Ended, Inputs, Reading, Refusal, RuleGroup, Settle, UNSUPPORTED};
+use crate::{Ended, Inputs, Reading, Refusal, RuleGroup, Settle, UNSUPPORTED, Work};
 
 /// Never made on this system.
 #[derive(Debug)]
@@ -45,6 +45,16 @@ pub fn refusal_without(_inputs: &Inputs, _policy: &Policy, _group: RuleGroup) ->
 
 /// Fails: this system has no sandbox.
 pub fn read_repository(_reading: &Reading<'_>, _arguments: &[&str]) -> io::Result<Running> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, UNSUPPORTED))
+}
+
+/// Fails: this system has no sandbox.
+pub fn read_files(
+    _work: &Work<'_>,
+    _developer_dir: &Path,
+    _helper: &Path,
+    _arguments: &[&str],
+) -> io::Result<Running> {
     Err(io::Error::new(io::ErrorKind::Unsupported, UNSUPPORTED))
 }
 

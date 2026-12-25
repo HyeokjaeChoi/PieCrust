@@ -1,21 +1,25 @@
 //! What every page uses. Knows no page.
 
+pub(crate) mod draft;
 pub(crate) mod keys;
+pub(crate) mod menu;
+pub(crate) mod scroll;
 pub(crate) mod text;
 pub(crate) mod theme;
 
+use menu::Entry;
 use piecrust_client::Command;
 
-/// Where to go from the conversation.
+/// Where only the app can go.
 #[derive(Clone, Copy)]
 pub(crate) enum Place {
     Sessions,
-    Diff,
-    Help,
     /// A new session in the folder of this one.
     New,
     /// The question whether to end the session.
     End,
+    /// Looking for words in the conversation.
+    Find,
 }
 
 /// What a page asks of the app after a key.
@@ -24,11 +28,17 @@ pub(crate) enum Reply {
     Nothing,
     Redraw,
     Send(Command),
-    Open(Place),
+    Go(Place),
+    /// A slash command.
+    Run(&'static Entry),
     /// Text for the clipboard.
     Copy(String),
     /// Something to say to the user until the next key.
     Say(&'static str),
+    /// Puts the words for a file into the message that is being written, and goes there.
+    Mention(String),
+    /// Back to the chat, with this in the input behind what is there. The user sends it or not.
+    Write(&'static str),
     /// Back to the chat.
     Leave,
 }

@@ -1,7 +1,10 @@
 //! A question about the session. The answer that changes nothing is picked at first, so that a key
 //! that was held down agrees to nothing. The approvals of the agent are not asked here.
 
+use std::borrow::Cow;
+
 use crossterm::event::KeyEvent;
+use piecrust_client::{SessionId, what_goes};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
@@ -9,9 +12,16 @@ use crate::shared::keys::Key;
 use crate::shared::text::{indent, paint, paint_clipped, paint_wrapped, row};
 use crate::shared::{keys, theme};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum Question {
     End,
+    /// Of a session that is kept.
+    Delete {
+        id: SessionId,
+        title: String,
+        /// How much would be lost that is nowhere else, if that is known.
+        weighed: Option<u32>,
+    },
     /// The session runs in a process of another build.
     Restart,
 }
@@ -68,25 +78,31 @@ impl Ask {
     }
 
     pub(super) fn draw(&self, frame: &mut Frame, area: Rect) {
-        let (title, about, no, yes) = match self.question {
+        let (title, about, no, yes): (_, Cow<str>, _, _) = match &self.question {
+            Question::Delete { title, weighed, .. } => (
+                Cow::from(format!("이 세션을 지울까요? {title}")),
+                what_goes(*weighed).into(),
+                "그대로 두기",
+                "세션 지우기",
+            ),
             Question::End => (
-                "이 세션을 끝낼까요?",
-                "도는 작업과 에이전트가 띄운 서버가 바로 끝납니다. 대화는 남아서 목록에서 이어서 할 수 있습니다.",
+                "이 세션을 끝낼까요?".into(),
+                "도는 작업과 에이전트가 띄운 서버가 바로 끝납니다. 대화는 남아서 목록에서 이어서 할 수 있습니다.".into(),
                 "계속 두기",
                 "세션 종료",
             ),
             Question::Restart => (
-                "다른 빌드의 PieCrust가 이 세션을 돌리고 있습니다",
-                "이 화면에는 보여 줄 수 없습니다. 다시 시작하면 도는 작업과 에이전트가 띄운 서버가 끝나고, 대화는 이어집니다.",
+                "다른 빌드의 PieCrust가 이 세션을 돌리고 있습니다".into(),
+                "이 화면에는 보여 줄 수 없습니다. 다시 시작하면 도는 작업과 에이전트가 띄운 서버가 끝나고, 대화는 이어집니다.".into(),
                 "그대로 두기",
                 "세션을 끝내고 다시 시작",
             ),
         };
         let buffer = frame.buffer_mut();
         let place = |at| indent(row(area, at), theme::INDENT);
-        paint_clipped(buffer, place(1), title, theme::STRONG);
+        paint_clipped(buffer, place(1), &title, theme::STRONG);
         let inner = indent(area, theme::INDENT);
-        let mut at = paint_wrapped(buffer, inner, 2, about, theme::PLAIN);
+        let mut at = paint_wrapped(buffer, inner, 2, &about, theme::PLAIN);
         for (answer, words) in [(false, no), (true, yes)] {
             at += 1;
             let picked = answer == self.yes;

@@ -24,6 +24,8 @@
 | CP-12 | 한 사이클이 UI마다 끝까지 돈다 | 제품을 쓸 수 없다 | 실제 바이너리와 pi, 가짜 모델 서버와 git 서버 e2e | 예약된 실제 모델 시험 | M2b 대화, M3 TUI 승인, M5 GUI |
 | CP-13 | 승인은 화면에 그려진 뒤의 새 입력으로만 된다. 그 전에 쌓인 입력은 버린다. 승인 키는 다른 dialog와 겹치지 않고 GUI의 기본 포커스는 "거부"다. 필드를 다 못 보이면 승인을 받지 않는다 | 다른 질문에 누른 키가 승인이 된다 | 승인이 뜨는 frame에 키를 넣는 테스트, 작은 화면 테스트 | property | M3 TUI, M5 GUI |
 | CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. `git`과, 뿌리에서 부르는 `gh`, `hub`, `glab`은 이름으로 거부한다. 다른 프로그램이 git을 부르는 것은 막지 않는다. 샌드박스가 만든 링크로 밖에 이어지는 인수는 진짜 경로를 보인다(완전하지 않다). 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
+| CP-15 **(새로 더함, 소유자 승인 전)** | 실행 환경 패널은 샌드박스 밖에서 확인한 값만 보인다. 보이는 권한은 지금 강제되는 정책과 같고, 이 세션에서 승인한 host는 따로 보인다. 비밀, 그것이 있는 자리, PieCrust 자신의 폴더는 보이지 않는다. 버전을 알려고 프로그램을 돌리지 않는다 | 열려 있는 것을 닫혔다고 믿는다. 비밀의 자리가 드러난다 | 진짜 세션의 정책과 패널을 비교 | 정책 접근자의 mutant 0 | M7 |
+| CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델, 추론 강도, 비용은 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token과 비용은 pi의 값 그대로다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -56,6 +58,10 @@ M3의 승인 규약이 더한 것은 `policy::approval`, `policy::recovery`, `bo
 M3의 proxy가 더한 것은 앞의 두 판정을 실제 연결에 잇는 부분이다. `proxy`의 테스트는 요청 하나하나를 본다. 기다리는 push가 LLM 요청을 막지 않는지, 저장한 pack의 상한과 수명, 침묵하거나 끝없이 말하는 상대, 물어보기 전에 열리는 host다. `boundary::approvals`의 테스트는 순서를 본다. 진짜 git client와 `git http-backend` 사이에 실제 proxy, 실제 승인 기록, 실제 상태기계를 두고, TLS와 host 이름만 가짜다. 의도 기록, 전송, 결과 기록, 알림의 순서(CP-02), 다섯 시점에서 죽인 세션 프로세스와 그다음 프로세스(CP-03), 승인 앞뒤에 떠난 client와 중단(CP-02, CP-03), 꽉 찬 디스크(CP-02), 표식 token(CP-06), host 질문(CP-07), 늦거나 읽지 않는 UI(CP-11)를 본다. git과 프로세스 그룹을 쓰므로 macOS와 Linux에서만 돈다.
 
 M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부분이다. `policy::host_command`의 테스트는 순수 함수를 본다. 읽을 수 없는 요청, 샌드박스가 바꿀 수 있는 프로그램, 스크립트의 해석기, 거부하는 이름이다. `sandbox::process_tree`의 테스트는 이 바이너리의 `host` 모드를 실제로 띄워 프로그램이 받은 인수, 환경, 입력과 끝난 뒤에 남은 프로세스를 본다. 남은 프로세스는 이름 있는 pipe로 찾는다. 살아 있는 것이 모두 그 pipe를 쥐고 있어서 시간을 재지 않는다. `boundary::approvals`의 테스트는 승인 뒤에 바뀐 프로그램과 폴더, 결과를 모르는 명령을 본다. 조립한 세션의 테스트에서는 실제 pi가 PieCrust의 도구를 부르고, 세션 프로세스를 `kill -9`한다. 도구와 policy가 같은 요청과 답을 말하는지는 `crates/policy/tests/fixtures/host_command_messages.json`을 양쪽 테스트가 읽어 본다. 명령을 실행하는 줄은 macOS와 Linux(WSL2 안 포함)에 있다. Linux에서는 스스로 `setsid`를 부른 프로세스도 명령과 함께 끝나야 하고, 감시 프로세스가 `kill -9`로 죽어 남은 것은 다음 세션이 시작할 때 끝나야 한다(`cp08_command_without_session_process_and_watcher_outlives_the_next_start`). 네이티브 Windows에는 세션이 없다.
+
+M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 부분(CP-09), 패널의 키가 승인의 키와 겹치지 않는 것(CP-13), 슬래시 메뉴가 한글을 조합하는 동안에도 맞는 명령을 보이고 고른 것만 실행하는 것(CP-12)이다. CP-15와 CP-16은 소유자가 아직 승인하지 않은 새 불변식이다.
+M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이다. 새 불변식은 없다. 삭제는 사용자가 들은 것만 지우고, 심어 둔 링크를 따라 세션 밖으로 나가지 않으며(CP-04), 도중에 죽어도 반쪽 세션을 남기지 않고, 두 UI가 함께 해도 도는 세션을 지우지 않는다(CP-11). 검색과 이름은 CP-12다. 세션 쪽의 줄은 진짜 세션 프로세스와 pi로 돈다.
+M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 WSL2 안에서도 돌린다. 파일 패널이 읽는 프로그램은 세션마다가 아니라 읽을 때마다 자기 샌드박스를 띄운다. Linux에서는 닫힌 것이 덮여 있으므로, 덮개를 빈 파일이나 장치로 보이지 않고 닫혔다고 말하는지를 `crates/sandbox/tests/linux/files.rs`가 본다. 같은 까닭으로 git 패널은 사용자의 object를 샌드박스 안의 이름으로 찾는다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -1163,7 +1169,161 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 | CP-08 | `cp08_silent_ui_ends_a_command_or_keeps_it_running` | linux |
 | CP-14 | `cp14_command_runs_without_a_yes_or_with_more_than_was_shown` | macos |
 | CP-14 | `cp14_command_runs_without_a_yes_or_with_more_than_was_shown` | linux |
+| CP-09 | `cp09_status_of_the_harness_is_misread` | all |
+| CP-09 | `cp09_status_from_inside_grows_without_end` | all |
+| CP-13 | `cp13_key_of_an_overlay_answers_an_approval_or_types_something` | all |
+| CP-16 | `cp16_order_reaches_the_harness_that_it_does_not_offer` | all |
+| CP-16 | `cp16_order_or_question_is_said_to_pi_in_other_words` | all |
+| CP-16 | `cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped` | all |
+| CP-16 | `cp16_status_stays_after_what_it_tells_of` | all |
+| CP-16 | `cp16_number_of_tokens_or_price_is_misread` | all |
+| CP-10 | `cp10_what_comes_from_inside_looks_checked` | all |
+| CP-16 | `cp16_two_efforts_have_the_same_name` | all |
+| CP-16 | `cp16_chosen_model_or_effort_is_not_used_or_forgotten` | macos |
+| CP-16 | `cp16_chosen_model_or_effort_is_not_used_or_forgotten` | linux |
+| CP-16 | `cp16_model_or_cost_cannot_be_seen_or_chosen` | all |
+| CP-16 | `cp16_gui_model_or_cost_cannot_be_seen_or_chosen` | all |
+| CP-15 | `cp15_shown_hosts_are_not_those_that_are_open` | all |
+| CP-15 | `cp15_ui_hides_something_that_is_open` | all |
+| CP-15 | `cp15_version_is_made_up_from_a_file_that_says_none` | macos |
+| CP-15 | `cp15_version_is_made_up_from_a_file_that_says_none` | linux |
+| CP-15 | `cp15_environment_differs_from_the_session_or_names_a_secret` | macos |
+| CP-15 | `cp15_environment_differs_from_the_session_or_names_a_secret` | linux |
+| CP-15 | `cp15_environment_is_not_there_or_out_of_date` | all |
+| CP-15 | `cp15_gui_environment_is_not_there_or_out_of_date` | all |
+| CP-03 | `cp03_push_is_listed_with_another_result_than_it_had` | all |
+| CP-03 | `cp03_result_of_a_push_is_called_something_else` | macos |
+| CP-03 | `cp03_result_of_a_push_is_called_something_else` | linux |
+| CP-03 | `cp03_git_panel_shows_a_push_that_the_user_refused_as_pushed` | macos |
+| CP-03 | `cp03_git_panel_shows_a_push_that_the_user_refused_as_pushed` | linux |
+| CP-10 | `cp10_session_says_itself_what_was_pushed_or_brought_out` | macos |
+| CP-10 | `cp10_session_says_itself_what_was_pushed_or_brought_out` | linux |
+| CP-04 | `cp04_command_for_a_kept_commit_runs_something_else_or_does_not_work` | macos |
+| CP-04 | `cp04_command_for_a_kept_commit_runs_something_else_or_does_not_work` | linux |
+| CP-04 | `cp04_command_for_a_kept_commit_is_another_one` | all |
+| CP-09 | `cp09_commit_without_an_end_holds_up_the_git_panel` | macos |
+| CP-09 | `cp09_commit_without_an_end_holds_up_the_git_panel` | linux |
+| CP-12 | `cp12_commit_is_shown_in_another_place_than_it_is` | macos |
+| CP-12 | `cp12_commit_is_shown_in_another_place_than_it_is` | linux |
+| CP-12 | `cp12_repository_of_some_kind_has_no_git_panel` | macos |
+| CP-12 | `cp12_repository_of_some_kind_has_no_git_panel` | linux |
+| CP-12 | `cp12_git_panel_tells_another_time_or_place_than_there_is` | all |
+| CP-03 | `cp03_git_page_hides_a_result_or_shows_an_old_one` | all |
+| CP-03 | `cp03_gui_git_panel_hides_a_result_or_shows_an_old_one` | all |
+| CP-12 | `cp12_key_of_the_git_page_sends_or_loses_something` | all |
+| CP-12 | `cp12_gui_button_of_the_git_panel_sends_or_loses_something` | all |
+| CP-04 | `cp04_gui_copies_another_command_than_the_shown_one` | all |
+| CP-10 | `cp10_name_of_a_file_makes_up_a_commit` | macos |
+| CP-10 | `cp10_name_of_a_file_makes_up_a_commit` | linux |
+| CP-03 | `cp03_commit_beside_a_pushed_one_counts_as_pushed` | macos |
+| CP-03 | `cp03_commit_beside_a_pushed_one_counts_as_pushed` | linux |
+| CP-12 | `cp12_upstream_is_ahead_when_the_branch_is` | macos |
+| CP-12 | `cp12_upstream_is_ahead_when_the_branch_is` | linux |
+| CP-10 | `cp10_line_of_a_commit_goes_on_as_another_one` | macos |
+| CP-10 | `cp10_line_of_a_commit_goes_on_as_another_one` | linux |
+| CP-12 | `cp12_slash_menu_hides_a_command_or_runs_another` | all |
+| CP-12 | `cp12_gui_slash_menu_hides_a_command_or_runs_another` | all |
+| CP-12 | `cp12_command_is_not_found_while_its_syllables_are_composed` | all |
+| CP-12 | `cp12_menu_offers_something_else_than_what_is_written` | all |
+| CP-12 | `cp12_message_does_something_else_than_it_says` | all |
+| CP-12 | `cp12_menu_picks_what_was_picked_for_other_letters` | all |
 | CP-14 | `cp14_empty_directory_lies_beside_the_policy` | macos |
 | CP-14 | `cp14_empty_directory_lies_beside_the_policy` | linux |
 | CP-14 | `cp14_link_of_the_sandbox_brings_a_file_of_the_user_inside_unseen` | macos |
 | CP-14 | `cp14_link_of_the_sandbox_brings_a_file_of_the_user_inside_unseen` | linux |
+| CP-09 | `cp09_real_pi_has_a_command_that_the_menu_does_not_know` | macos |
+| CP-09 | `cp09_real_pi_has_a_command_that_the_menu_does_not_know` | linux |
+| CP-12 | `cp12_gui_file_cannot_be_found_read_or_named_in_a_message` | all |
+| CP-12 | `cp12_gui_search_misses_what_is_being_typed` | all |
+| CP-10 | `cp10_gui_name_of_a_file_gets_through_raw_or_covers_an_approval` | all |
+| CP-12 | `cp12_file_cannot_be_found_read_or_named_in_a_message` | all |
+| CP-12 | `cp12_escape_loses_the_search_or_the_tree` | all |
+| CP-12 | `cp12_new_file_moves_another_one_under_the_mark` | all |
+| CP-12 | `cp12_long_tree_file_or_line_cannot_be_read_to_its_end` | all |
+| CP-10 | `cp10_name_of_a_file_draws_over_the_screen_or_speaks_as_piecrust` | all |
+| CP-12 | `cp12_missing_name_is_not_told` | macos |
+| CP-12 | `cp12_missing_name_is_not_told` | linux |
+| CP-09 | `cp09_names_from_inside_make_an_answer_that_no_ui_takes` | macos |
+| CP-09 | `cp09_names_from_inside_make_an_answer_that_no_ui_takes` | linux |
+| CP-12 | `cp12_folder_shows_what_is_in_another` | macos |
+| CP-12 | `cp12_folder_shows_what_is_in_another` | linux |
+| CP-12 | `cp12_number_of_a_line_is_not_that_of_the_file` | macos |
+| CP-12 | `cp12_number_of_a_line_is_not_that_of_the_file` | linux |
+| CP-10 | `cp10_link_or_answer_from_inside_speaks_as_piecrust` | macos |
+| CP-10 | `cp10_link_or_answer_from_inside_speaks_as_piecrust` | linux |
+| CP-12 | `cp12_tree_shows_a_folder_that_is_closed_gone_or_not_read` | all |
+| CP-12 | `cp12_search_hides_that_something_is_missing` | all |
+| CP-12 | `cp12_answer_for_another_file_is_shown` | all |
+| CP-04 | `cp04_path_of_a_ui_leads_out_of_the_workspace` | all |
+| CP-12 | `cp12_folder_above_a_file_is_not_found` | all |
+| CP-10 | `cp10_name_of_a_file_puts_words_into_the_prompt` | all |
+| CP-12 | `cp12_mark_of_another_file_is_shown` | all |
+| CP-12 | `cp12_search_misses_a_file_or_puts_it_last` | all |
+| CP-04 | `cp04_message_asks_for_a_file_outside_the_workspace` | all |
+| CP-04 | `cp04_link_that_appears_between_look_and_read_is_followed` | macos |
+| CP-04 | `cp04_link_that_appears_between_look_and_read_is_followed` | linux |
+| CP-04 | `cp04_link_of_the_agent_shows_a_file_from_outside` | macos |
+| CP-04 | `cp04_link_of_the_agent_shows_a_file_from_outside` | linux |
+| CP-04 | `cp04_file_that_the_sandbox_closes_is_shown` | macos |
+| CP-04 | `cp04_file_that_the_sandbox_closes_is_shown` | linux |
+| CP-04 | `cp04_pipe_or_a_huge_folder_holds_the_reader_up` | macos |
+| CP-04 | `cp04_pipe_or_a_huge_folder_holds_the_reader_up` | linux |
+| CP-04 | `cp04_files_of_the_user_are_shown_through_a_link_of_the_agent` | macos |
+| CP-04 | `cp04_files_of_the_user_are_shown_through_a_link_of_the_agent` | linux |
+| CP-12 | `cp12_tree_or_search_misses_a_file_or_marks_the_wrong_one` | macos |
+| CP-12 | `cp12_tree_or_search_misses_a_file_or_marks_the_wrong_one` | linux |
+| CP-12 | `cp12_workspace_without_git_has_no_files_to_find` | macos |
+| CP-12 | `cp12_workspace_without_git_has_no_files_to_find` | linux |
+| CP-09 | `cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files` | macos |
+| CP-09 | `cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files` | linux |
+| CP-12 | `cp12_one_name_of_a_file_is_two` | all |
+| CP-04 | `cp04_deleted_session_takes_more_along_than_the_user_was_told` | macos |
+| CP-04 | `cp04_deleted_session_takes_more_along_than_the_user_was_told` | linux |
+| CP-04 | `cp04_deletion_follows_a_link_out_of_the_session` | macos |
+| CP-04 | `cp04_deletion_follows_a_link_out_of_the_session` | linux |
+| CP-04 | `cp04_session_is_deleted_without_saying_what_is_lost` | all |
+| CP-04 | `cp04_question_whether_to_delete_comes_over_something_else` | all |
+| CP-04 | `cp04_gui_session_is_deleted_without_saying_what_is_lost` | all |
+| CP-04 | `cp04_gui_question_whether_to_delete_comes_over_something_else` | all |
+| CP-04 | `cp04_gui_refused_deletion_goes_unnoticed` | all |
+| CP-11 | `cp11_deletion_that_is_killed_leaves_half_a_session` | macos |
+| CP-11 | `cp11_deletion_that_is_killed_leaves_half_a_session` | linux |
+| CP-11 | `cp11_two_uis_delete_open_or_name_one_session_at_once` | macos |
+| CP-11 | `cp11_two_uis_delete_open_or_name_one_session_at_once` | linux |
+| CP-12 | `cp12_search_misses_a_session_or_shows_what_nobody_said` | macos |
+| CP-12 | `cp12_search_misses_a_session_or_shows_what_nobody_said` | linux |
+| CP-12 | `cp12_words_are_missed_or_taken_for_others` | all |
+| CP-12 | `cp12_line_around_the_words_does_not_show_them` | all |
+| CP-12 | `cp12_part_of_an_item_cannot_be_found` | all |
+| CP-12 | `cp12_words_from_a_text_are_not_found_in_it` | all |
+| CP-12 | `cp12_session_has_another_title_than_its_name` | all |
+| CP-12 | `cp12_name_is_given_to_another_session_or_is_not_shown` | all |
+| CP-12 | `cp12_search_opens_another_session_or_another_place` | all |
+| CP-12 | `cp12_search_without_a_hit_starts_a_session` | all |
+| CP-12 | `cp12_gui_name_is_given_to_another_session_or_is_not_shown` | all |
+| CP-12 | `cp12_gui_search_opens_another_session_or_another_place` | all |
+| CP-12 | `cp12_gui_search_without_a_hit_has_no_way_back` | all |
+| CP-16 | `cp16_model_that_was_chosen_before_the_first_prompt_is_forgotten` | macos |
+| CP-16 | `cp16_model_that_was_chosen_before_the_first_prompt_is_forgotten` | linux |
+| CP-16 | `cp16_model_in_the_menu_sends_what_the_proxy_refuses` | macos |
+| CP-16 | `cp16_model_in_the_menu_sends_what_the_proxy_refuses` | linux |
+| CP-04 | `cp04_deleted_session_is_kept_open_or_another_one_is_left` | all |
+| CP-04 | `cp04_session_that_was_deleted_stays_on_the_screen` | all |
+| CP-04 | `cp04_gui_session_that_was_deleted_stays_on_the_screen` | all |
+| CP-04 | `cp04_command_to_look_at_a_kept_commit_hides_what_taking_it_changes` | macos |
+| CP-04 | `cp04_command_to_look_at_a_kept_commit_hides_what_taking_it_changes` | linux |
+| CP-09 | `cp09_git_directory_of_the_session_hides_what_is_known_outside` | macos |
+| CP-09 | `cp09_git_directory_of_the_session_hides_what_is_known_outside` | linux |
+| CP-09 | `cp09_git_directory_without_an_end_holds_up_the_deletion` | macos |
+| CP-09 | `cp09_git_directory_without_an_end_holds_up_the_deletion` | linux |
+| CP-09 | `cp09_git_that_reads_a_long_file_of_a_session_fills_the_memory` | macos |
+| CP-09 | `cp09_git_that_reads_a_long_file_of_a_session_fills_the_memory` | linux |
+| CP-10 | `cp10_session_takes_its_commits_back_or_claims_those_of_the_user` | macos |
+| CP-10 | `cp10_session_takes_its_commits_back_or_claims_those_of_the_user` | linux |
+| CP-12 | `cp12_new_file_that_the_session_hides_from_the_diff_is_not_told_of` | macos |
+| CP-12 | `cp12_new_file_that_the_session_hides_from_the_diff_is_not_told_of` | linux |
+| CP-12 | `cp12_file_that_a_commit_takes_away_counts_as_new` | macos |
+| CP-12 | `cp12_file_that_a_commit_takes_away_counts_as_new` | linux |
+| CP-16 | `cp16_model_that_code_inside_asks_is_not_shown` | macos |
+| CP-16 | `cp16_model_that_code_inside_asks_is_not_shown` | linux |
+| CP-16 | `cp16_model_of_a_request_is_not_remembered_or_of_one_that_was_refused_is` | all |

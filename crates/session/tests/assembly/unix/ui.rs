@@ -165,6 +165,12 @@ impl Ui {
         Ok(())
     }
 
+    /// Reads until the copy is like that of a UI that attached later. What pi reports at the end
+    /// of a turn may still have been on its way to this one.
+    pub(crate) fn until_like(&mut self, later: &Self) -> Tried {
+        self.until(|session| *session == later.session)
+    }
+
     pub(crate) fn until_turn(&mut self, turn: Turn) -> Tried {
         self.until(|session| session.turn() == turn)
     }

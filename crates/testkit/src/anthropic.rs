@@ -36,6 +36,8 @@ pub enum Reply {
 pub enum Block {
     Text(&'static str),
     Thinking(&'static str),
+    /// Thinking that only the API can read.
+    Redacted,
     Tool {
         name: &'static str,
         /// JSON. It is sent in small pieces that cut through it anywhere.
@@ -325,6 +327,10 @@ impl<'a, C: Write> Stream<'a, C> {
                         json!({"type": "thinking_delta", "thinking": text}),
                         json!({"type": "signature_delta", "signature": "c2ln"}),
                     ],
+                ),
+                Block::Redacted => (
+                    json!({"type": "redacted_thinking", "data": "c2VjcmV0"}),
+                    Vec::new(),
                 ),
                 Block::Tool { name, input } => (
                     json!({

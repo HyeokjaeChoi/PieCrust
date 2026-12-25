@@ -37,11 +37,14 @@ impl LayoutFile {
 
 #[cfg(test)]
 mod tests {
+    use std::hash::{BuildHasher, RandomState};
+
     use super::*;
 
     #[test]
     fn cp12_layout_of_the_window_makes_a_folder_or_reads_without_end() {
-        let home = std::env::temp_dir().join(format!("piecrust-layout-{}", std::process::id()));
+        let name = format!("piecrust-layout-{:016x}", RandomState::new().hash_one(0_u8));
+        let home = std::env::temp_dir().join(name);
         let config = Config {
             program: PathBuf::new(),
             home: home.clone(),

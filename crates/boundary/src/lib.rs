@@ -75,10 +75,15 @@ mod author;
 #[cfg(unix)]
 pub mod bring_out;
 mod commits;
+mod environment;
+#[cfg(unix)]
+mod files;
 pub mod host_command;
 #[cfg(unix)]
 pub mod index;
 pub mod journal;
+#[cfg(unix)]
+pub mod kept;
 #[cfg(unix)]
 pub mod repositories;
 #[cfg(unix)]
@@ -93,6 +98,8 @@ mod shim;
 mod start;
 #[cfg(not(unix))]
 mod unsupported;
+#[cfg(unix)]
+mod versions;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -103,17 +110,22 @@ pub use bring_out::Commits;
 pub use commits::{
     Brought, Disarmed, Kept, Landed, Left, NotBrought, NotRemoved, Renamed, Stays, WithoutGit,
 };
+pub use environment::Surroundings;
+#[cfg(unix)]
+pub use files::Files;
 pub use host_command::UserEnvironment;
+use piecrust_core::status::Effort;
 use piecrust_policy::PolicyError;
 pub use piecrust_protocol::SessionId;
 pub use piecrust_proxy::{GitToken, Outside};
 pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 pub use start::{Started, git_token, harden, llm_key, start};
 #[cfg(not(unix))]
-pub use unsupported::{Commits, Started, git_token, harden, llm_key, start};
+pub use unsupported::{Commits, Files, Started, git_token, harden, llm_key, start};
 
 /// The name of the policy file in [`Start::state_dir`].
 pub const POLICY_FILE: &str = "policy.toml";
@@ -143,6 +155,8 @@ pub struct Start {
     /// file is there, pi continues it. Code inside the sandbox writes the record, so nothing
     /// outside may read more into it than bytes. `None` keeps nothing.
     pub record: Option<PathBuf>,
+    /// What pi begins with if the record does not say it.
+    pub choice: Choice,
     pub programs: Programs,
     /// What approved host commands get of the user's environment.
     pub environment: UserEnvironment,
@@ -156,6 +170,14 @@ pub struct Start {
     pub outside: Outside,
 }
 
+/// The model of a conversation and how much it thinks. Without them the one that `PieCrust` begins
+/// with, and as much as pi thinks right for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+}
+
 /// The programs that take part. None may lie where the sandbox writes.
 #[derive(Debug, Clone)]
 pub struct Programs {
@@ -167,7 +189,8 @@ pub struct Programs {
     pub node: PathBuf,
     /// Xcode's developer directory or the command line tools. On Linux `/usr`.
     pub developer_dir: PathBuf,
-    /// The executable that is `piecrust-inside` when its first argument is `try` or `watch`.
+    /// The executable that is `piecrust-inside` when its first argument is `try`, `watch` or
+    /// `read`.
     pub helper: PathBuf,
     /// Every other PieCrust executable that takes part.
     pub executables: Vec<PathBuf>,

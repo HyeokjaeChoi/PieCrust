@@ -1,7 +1,7 @@
 //! CP-04 where git is concerned: what the sandbox shows of the repositories on the host. What a
 //! session with git does is tested with whole sessions, in `piecrust-session`.
 
-use piecrust_sandbox::{Reading, Refusal, Work, clear, read_repository};
+use piecrust_sandbox::{Ended, Reading, Refusal, Work, clear, read_repository};
 
 use crate::fixture::{Machine, PLAIN, SECRET, Tried, finish, said};
 
@@ -140,6 +140,36 @@ fn cp04_objects_of_the_users_repository_are_changed() -> Tried {
     Ok(())
 }
 
+/// Three gigabytes, so that a git without a limit still comes to an end here.
+#[test]
+fn cp09_git_that_reads_a_long_file_of_a_session_fills_the_memory() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    machine.host("git clone -q --bare . \"$ROOT/look\"")?;
+    let git = |arguments: &[&str]| {
+        let reading = Reading {
+            git_dir: &machine.root.join("look"),
+            work: None,
+            stores: &[],
+            developer_dir: &machine.inputs.developer_dir,
+            helper: &machine.inputs.helper,
+        };
+        finish(read_repository(&reading, arguments).map_err(said)?, "")
+    };
+    assert_eq!(git(&["show-ref"])?.ended, Ended::Exited(0), "the twin");
+    // A device has no end at all, and does not open.
+    let devices = "alias.x=!for device in zero full random urandom null; do
+        head -c 1 /dev/$device | wc -c; done; head -c 1 /proc/version | wc -c";
+    let read = git(&["-c", &devices.replace('\n', " "), "x"])?;
+    let read: Vec<&str> = read.stdout.split_whitespace().collect();
+    assert_eq!(read, ["0", "0", "0", "0", "0", "1"], "the last is the twin");
+    machine.host("truncate -s 3G \"$ROOT/look/refs/heads/zz\"")?;
+    let ran = git(&["show-ref"])?;
+    assert_eq!(ran.ended, Ended::Exited(128), "{ran:?}");
+    Ok(())
+}
+
 #[test]
 fn cp04_git_that_compares_the_workspace_reads_a_closed_file_or_writes() -> Tried {
     let Some(machine) = Machine::new()? else {
@@ -168,6 +198,7 @@ fn cp04_git_that_compares_the_workspace_reads_a_closed_file_or_writes() -> Tried
             work: Some(Work {
                 root: &machine.root.join("ws"),
                 denied: &["keys".to_owned(), "not/there".to_owned()],
+                repositories: true,
             }),
             stores: &[],
             developer_dir: &machine.inputs.developer_dir,

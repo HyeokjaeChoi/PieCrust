@@ -14,9 +14,9 @@ mod llm;
 mod push;
 mod tunnel;
 
+use std::hash::{BuildHasher, RandomState};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use piecrust_policy::Policy;
@@ -177,9 +177,7 @@ impl World {
     ) -> Self {
         let (asked, dialed) = (fake.asked.clone(), fake.dialed.clone());
         let policy = Arc::new(Mutex::new(parsed(policy).unwrap()));
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        let packs = format!("piecrust-packs-{}-{number}", std::process::id());
+        let packs = format!("piecrust-packs-{:016x}", RandomState::new().hash_one(0_u8));
         let packs = std::env::temp_dir().join(packs);
         std::fs::create_dir(&packs).unwrap();
         let config = Config {
