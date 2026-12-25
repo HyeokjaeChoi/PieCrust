@@ -211,6 +211,7 @@ async fn start(
         policy: Arc::clone(&policy),
         packs: directory.join("packs"),
         questions,
+        browser: mpsc::channel(1).0,
         outside: outside.into(),
     };
     let proxy = Proxy::start(config).await.unwrap();

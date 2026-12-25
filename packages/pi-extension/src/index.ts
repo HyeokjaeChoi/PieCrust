@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+import { browser } from "./features/browser/index.ts";
 import { hostCommand } from "./features/host-command/index.ts";
 
 /**
@@ -14,4 +15,5 @@ import { hostCommand } from "./features/host-command/index.ts";
  */
 export default function piecrust(pi: ExtensionAPI): void {
   hostCommand(pi);
+  browser(pi);
 }

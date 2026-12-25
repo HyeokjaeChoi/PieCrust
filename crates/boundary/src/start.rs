@@ -78,6 +78,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         "features/host-command/index.ts",
         include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
     ),
+    (
+        "features/browser/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/browser/index.ts"),
+    ),
 ];
 const EXTENSION: &str = "ro/extension";
 /// What came of bringing commits out before a push, until somebody reads it. Pushes come one after

@@ -188,3 +188,28 @@ fn cp24_request_with_more_or_less_than_one_action_is_obeyed() {
     let told = answer(false, "", Some("/9j/"));
     assert_eq!(told, r#"{"failed":false,"text":"","picture":"/9j/"}"#);
 }
+
+/// The other half of this is `packages/pi-extension/test/browser.test.ts`.
+#[test]
+fn cp24_tool_and_policy_speak_differently() {
+    let examples = include_str!("fixtures/browser_messages.json");
+    let examples: serde_json::Value = serde_json::from_str(examples).unwrap();
+    let requests = examples["requests"].as_array().unwrap();
+    for request in requests {
+        let request = request.as_str().unwrap();
+        assert!(Request::parse(request.as_bytes()).is_ok(), "{request}");
+    }
+    let answers = examples["answers"].as_array().unwrap();
+    for example in answers {
+        let failed = example["failed"].as_bool().unwrap();
+        let (text, picture) = (
+            example["text"].as_str().unwrap(),
+            example["picture"].as_str(),
+        );
+        assert_eq!(
+            answer(failed, text, picture),
+            example["body"].as_str().unwrap()
+        );
+    }
+    assert!(requests.len() > 2 && answers.len() > 2);
+}

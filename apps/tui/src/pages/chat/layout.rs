@@ -247,8 +247,8 @@ fn lines(text: &str) -> usize {
     text.bytes().filter(|byte| *byte == b'\n').count() + usize::from(!text.is_empty())
 }
 
-/// The one argument that says what a call of pi's own tools does. All of them are there when the
-/// item is unfolded. Anything else is shown as it is.
+/// The one argument that says what a call of pi's own tools or of `browser_open` does. All of them
+/// are there when the item is unfolded. Anything else is shown as it is.
 fn about(input: &Text) -> Text {
     /// More would take long to read for one line.
     const MOST: usize = 64 << 10;
@@ -257,7 +257,7 @@ fn about(input: &Text) -> Text {
         .filter(|whole| whole.len() <= MOST)
         .and_then(|whole| serde_json::from_str::<serde_json::Value>(whole).ok());
     let argument = arguments.as_ref().and_then(|arguments| {
-        ["command", "pattern", "path"]
+        ["command", "pattern", "path", "url"]
             .iter()
             .find_map(|name| arguments.get(name)?.as_str())
     });
