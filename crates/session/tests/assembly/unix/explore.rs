@@ -3,7 +3,7 @@
 //!
 //! A tool of an explorer that runs is its read of a named pipe that nobody writes to: it waits in
 //! opening it. A probe for a reader lets it go on, so the test looks only after the end, and then
-//! keeps the writing end: whoever is left goes on to read, and stays a reader.
+//! keeps a writing end: whoever is left goes on to read, and stays a reader.
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -90,7 +90,8 @@ fn gone(pipe: PathBuf, mark: &str) -> Tried {
         thread::sleep(Duration::from_millis(20));
     }
     // Without it a reader that is left would hear the end of the pipe and leave it.
-    let mut kept = Vec::new();
+    // One is enough, and more would use up what a process may open.
+    let mut kept = None;
     let what = format!("something inside still reads {}", pipe.display());
     let free = until_free(end, &what, || {
         let opened = OpenOptions::new()
@@ -99,7 +100,7 @@ fn gone(pipe: PathBuf, mark: &str) -> Tried {
             .open(&pipe);
         match opened {
             Ok(writer) => {
-                kept.push(writer);
+                kept.get_or_insert(writer);
                 Ok(false)
             }
             // ENXIO: a pipe without a reader.
