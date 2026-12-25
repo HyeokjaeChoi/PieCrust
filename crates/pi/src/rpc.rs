@@ -331,7 +331,10 @@ fn block(part: Part<'_>, kind: &'static str) -> Result<Block, Rejected> {
 }
 
 /// The content of a user message or a tool result: a string, or a list of texts and images.
-fn content_text(content: Option<&RawValue>, kind: &'static str) -> Result<String, Rejected> {
+pub(crate) fn content_text(
+    content: Option<&RawValue>,
+    kind: &'static str,
+) -> Result<String, Rejected> {
     let Some(content) = content.map(RawValue::get) else {
         return Ok(String::new());
     };
@@ -368,7 +371,7 @@ fn tool_output(result: Option<&RawValue>) -> String {
 
 /// JavaScript strings may hold half of a surrogate pair, for example where pi cut a text, and
 /// `JSON.stringify` writes it as `\ud83d`. serde refuses the whole record for that.
-fn replace_lone_surrogates(line: &str) -> Cow<'_, str> {
+pub(crate) fn replace_lone_surrogates(line: &str) -> Cow<'_, str> {
     if !line.contains("\\ud") && !line.contains("\\uD") {
         return Cow::Borrowed(line);
     }

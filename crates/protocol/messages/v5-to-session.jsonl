@@ -22,3 +22,4 @@
 {"Reply":{"id":"가","answer":null}}
 {"Shell":"ls 가"}
 {"Ask":"Mcp"}
+{"Ask":{"Branch":{"id":"0123456789abcdef","before":0}}}

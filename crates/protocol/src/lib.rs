@@ -52,6 +52,7 @@
 pub mod approval;
 mod ask;
 pub mod attach;
+pub mod branch;
 pub mod diff;
 mod environment;
 pub mod files;

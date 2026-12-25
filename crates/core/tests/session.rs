@@ -1031,3 +1031,54 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn cp21_branch_keeps_what_came_after_the_message() {
+    let mut session = after([
+        Event::UserMessage("one".into()),
+        Event::Notice("kept".into()),
+        Event::Ordered(Order::Plan(true)),
+        Event::UserMessage("two".into()),
+        Event::Notice("cut".into()),
+    ]);
+    note(&mut session, "plan", "1. x");
+    assert!(session.proposal().is_some());
+    let ids = |session: &Session| -> Vec<_> {
+        let items = session.transcript().iter();
+        items.map(|(id, _)| id).collect()
+    };
+    let [one, notice, two, cut] = ids(&session)[..] else {
+        panic!("{:?}", lines(&session));
+    };
+    // Only a message of the user can be branched before.
+    assert_eq!(session.before(notice), None);
+    let before = session.before(two).unwrap();
+    assert_eq!(lines(&before), ["user one", "notice kept"]);
+    assert_eq!(ids(&before), [one, notice]);
+    assert_eq!(before.before(cut), None);
+    assert!(before.plans() && before.proposal().is_none());
+    assert_eq!(lines(&session.before(one).unwrap()), [""; 0]);
+    // The session itself is as it was.
+    assert_eq!(lines(&session).len(), 4);
+}
+
+#[test]
+fn cp21_branch_keeps_the_ids_after_a_forgotten_beginning() {
+    // More than the transcript holds.
+    let long = "x".repeat(1 << 20);
+    let said = (0..20).map(|at| Event::UserMessage(format!("{at} {long}")));
+    let session = after(said);
+    assert!(session.transcript().forgotten() > 0);
+    let (last, _) = session.transcript().iter().next_back().unwrap();
+    let before = session.before(last).unwrap();
+    assert_eq!(
+        before.transcript().forgotten(),
+        session.transcript().forgotten()
+    );
+    assert!(
+        before.transcript().iter().eq(session
+            .transcript()
+            .iter()
+            .take_while(|(id, _)| *id != last))
+    );
+}

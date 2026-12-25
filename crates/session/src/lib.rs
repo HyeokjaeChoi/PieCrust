@@ -81,6 +81,8 @@ use piecrust_core::{Effect, Event, Item, Session, Turn, step};
 use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
+#[cfg(unix)]
+use piecrust_protocol::{Places, SessionId};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout, timeout_at};
@@ -175,6 +177,9 @@ pub struct Handle {
     commits: Result<piecrust_boundary::Commits, String>,
     surroundings: Surroundings,
     files: Files,
+    /// Where a served session is kept, so that one can be branched from it.
+    #[cfg(unix)]
+    kept: Option<(Places, SessionId)>,
     instructions: Arc<Instructions>,
     attachments: Attachments,
     commands: mpsc::Sender<Command>,
@@ -398,6 +403,8 @@ fn begin(
         commits: started.commits().ok_or(none),
         surroundings: started.surroundings(),
         files: started.files(),
+        #[cfg(unix)]
+        kept: None,
         instructions: Arc::new(started.instructions().clone()),
         attachments: started.attachments(),
         commands: commands_in,

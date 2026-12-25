@@ -1,5 +1,6 @@
 mod approvals;
 mod attach;
+mod branch;
 mod bring_out;
 mod changes;
 mod cp04;
@@ -42,6 +43,10 @@ macro_rules! tests {
 }
 
 tests! {
+    branch:
+        cp21_model_hears_what_was_cut_off
+        cp21_branch_changes_the_earlier_session
+        cp21_branch_is_made_twice_or_half;
     attach:
         cp04_attached_file_can_be_changed_or_does_not_reach_the_model
         cp12_images_pile_up_until_the_model_takes_no_request;

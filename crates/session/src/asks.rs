@@ -55,6 +55,11 @@ impl Handle {
                 let read = beside(move || files.folders(&paths, READ_TIME)).await;
                 read.map_or_else(|why| Found::failed(ask, why), Found::Folders)
             }
+            #[cfg(unix)]
+            Ask::Branch(asked) => Found::Branch(self.branch(asked).await),
+            // No session is served on other systems.
+            #[cfg(not(unix))]
+            Ask::Branch(_) => Found::failed(ask, Text::new("이 시스템에서는 할 수 없습니다")),
             // Read when the session began, so there is nothing to wait for.
             Ask::Instructions => Found::Instructions(Ok(Box::new((*self.instructions).clone()))),
             Ask::File(path) => {
@@ -67,7 +72,7 @@ impl Handle {
 }
 
 /// Work that reads files or waits for a program. Whoever does it sets a limit to its time.
-async fn beside<T: Send + 'static>(
+pub(crate) async fn beside<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, Text> {
     let done = spawn_blocking(work).await;

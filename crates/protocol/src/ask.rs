@@ -8,13 +8,14 @@
 use piecrust_core::{FilePath, Source, Sourced, Text};
 use serde::{Deserialize, Serialize};
 
-use crate::Environment;
+use crate::branch::Branch;
 use crate::files::{File, Files, Folders};
 use crate::git::Git;
 use crate::instructions::Instructions;
 use crate::jobs::Commands;
 use crate::mcp::Mcp;
 use crate::review::{Discarded, Review};
+use crate::{Environment, SessionId};
 
 /// The same one asked again while its answer is made is answered once more, of what is there then.
 /// So an answer never is older than the last time that it was asked for, and one that does
@@ -38,6 +39,8 @@ pub enum Ask {
     /// Throws away changes, or gets them back.
     Review(Review),
     Mcp,
+    /// Makes a new kept session, which opening continues.
+    Branch(Branch),
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -55,6 +58,8 @@ pub enum Found {
     /// What can be got back now.
     Review(Result<Vec<Discarded>, Text>),
     Mcp(Result<Box<Mcp>, Text>),
+    /// The new session.
+    Branch(Result<SessionId, Text>),
 }
 
 impl Found {
@@ -73,6 +78,7 @@ impl Found {
             Ask::Commands => Self::Commands(Err(why)),
             Ask::Review(_) => Self::Review(Err(why)),
             Ask::Mcp => Self::Mcp(Err(why)),
+            Ask::Branch(_) => Self::Branch(Err(why)),
         }
     }
 }

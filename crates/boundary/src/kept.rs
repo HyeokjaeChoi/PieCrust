@@ -61,17 +61,22 @@ pub fn rename(places: &Places, id: &SessionId, name: &str) -> Result<(), String>
     if !directory.join(ABOUT).exists() {
         return Err(UNKNOWN.to_owned());
     }
+    write_name(&directory, name).map_err(problem)
+}
+
+/// On one line and not too long. An empty one is taken away.
+pub(crate) fn write_name(directory: &Path, name: &str) -> io::Result<()> {
     let one_line = name.split_whitespace().collect::<Vec<_>>().join(" ");
     let name: String = one_line.chars().take(MAX_NAME).collect();
     let file = directory.join(NAME);
     if name.is_empty() {
         return match fs::remove_file(file) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(problem(error)),
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         };
     }
     let name = Text::new(&name);
-    replace(&file, &mut name.as_str().as_bytes()).map_err(problem)
+    replace(&file, &mut name.as_str().as_bytes())
 }
 
 /// Counts what [`KeptAnswer::Weighed`] tells of. Nothing changes.

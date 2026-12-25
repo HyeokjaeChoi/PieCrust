@@ -36,7 +36,7 @@ const LAST_FRAME: Duration = Duration::from_secs(1);
 
 pub(crate) enum Message {
     Input(Input),
-    Update(Update),
+    Update(Box<Update>),
     /// The link has ended.
     Lost,
     /// The frame is written.
@@ -88,7 +88,7 @@ pub fn run(connect: impl Fn(Option<Open>) -> Link + 'static, open: Option<Open>)
         let to_loop = to_loop.clone();
         thread::spawn(move || {
             for update in updates {
-                if to_loop.send(Message::Update(update)).is_err() {
+                if to_loop.send(Message::Update(Box::new(update))).is_err() {
                     return;
                 }
             }
@@ -159,7 +159,7 @@ pub(crate) fn drive(
         for message in first.into_iter().chain(messages.try_iter().take(WAITING)) {
             match message {
                 Message::Input(input) => app.input(input),
-                Message::Update(update) => app.update(update),
+                Message::Update(update) => app.update(*update),
                 Message::Lost => app.link_lost(),
                 Message::Written => {
                     writing = false;

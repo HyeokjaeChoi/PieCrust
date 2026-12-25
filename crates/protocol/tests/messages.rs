@@ -12,6 +12,7 @@ use piecrust_core::{
 };
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
 use piecrust_protocol::attach::Upload;
+use piecrust_protocol::branch::Branch;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::instructions::{Change as Since, Instruction, Instructions, Origin};
@@ -471,6 +472,12 @@ fn cp04_message_asks_for_a_file_outside_the_workspace() {
     }
 }
 
+#[expect(clippy::unwrap_used, reason = "the session has items")]
+fn branch() -> Ask {
+    let (before, _) = session().transcript().iter().next().unwrap();
+    Ask::Branch(Branch { id: id(), before })
+}
+
 fn folders() -> Ask {
     Ask::Folders(vec![path(""), path("d")])
 }
@@ -681,7 +688,7 @@ fn cp11_message_changes_without_a_new_version() {
         unknown,
         answer,
     };
-    let to_session = [
+    let mut to_session = vec![
         ToSession::Submit("가\n\"\u{1b}".into()),
         ToSession::Abort(2),
         ToSession::Order(Order::Model("m".into())),
@@ -716,6 +723,7 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Shell("ls 가".into()),
         ToSession::Ask(Ask::Mcp),
     ];
+    to_session.push(ToSession::Ask(branch()));
     let changes = |cut, hidden| {
         let changes = Changes {
             diff: Text::new("+가\n"),
@@ -775,6 +783,7 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(failed(asked));
     to_ui.push(found(Ask::Mcp, Found::Mcp(Ok(Box::new(servers())))));
     to_ui.push(failed(Ask::Mcp));
+    to_ui.extend([found(branch(), Found::Branch(Ok(id()))), failed(branch())]);
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -785,7 +794,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
-            ToSession::Ask(Ask::Review(_)) => {}
+            ToSession::Ask(Ask::Review(_) | Ask::Branch(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -798,7 +807,7 @@ fn cp11_message_changes_without_a_new_version() {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
                 Found::Changes(_) | Found::Environment(_) | Found::Git(_) | Found::Mcp(_) => {}
                 Found::Instructions(_) | Found::Commands(_) => {}
-                Found::Review(_) => {}
+                Found::Review(_) | Found::Branch(_) => {}
             },
         }
     }

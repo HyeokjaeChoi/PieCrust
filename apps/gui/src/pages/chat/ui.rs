@@ -13,10 +13,10 @@ use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
-    FindBar, GrowthSpec, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Placement,
-    PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
-    col, copies_words, disclosure, el, floating, glyphs, icon_button, label, lines, mark,
+    ARROW_DOWN, ARROW_UP, Align, AutoComplete, BRANCH, CORNER_DOWN_RIGHT, Color, El,
+    FileDialogOptions, FindBar, GrowthSpec, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP,
+    Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed,
+    button, col, copies_words, disclosure, el, floating, glyphs, icon_button, label, lines, mark,
     paragraph, path, prose, row, swapping, tag, thumbnail, unfolding, waits_for_another,
 };
 use crate::shared::{Port, Request};
@@ -376,25 +376,43 @@ impl<S: 'static> Row<S> {
                 .on_press(self.toggle(id))
                 .build(k)
         });
-        // What was asked starts a part of the conversation.
-        col().pt(S5).pb(S2).items_end().child(
-            col()
+        let ask = self.port.ask;
+        let branch = icon_button(k, &BRANCH, "여기서 갈라내기")
+            .press_on_return(true)
+            .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Branch(id), tx))
+            .build(k)
+            // On the middle of the last line.
+            .mb(S1)
+            .group_opacity(0.0, 1.0);
+        let bubble = col()
+            .max_w(theme::PROMPT)
+            .shrink()
+            .min_w(0.0)
+            .items_start()
+            .gap(S2)
+            .px(S4)
+            .py(S2)
+            .radius(theme::PROMPT_ROUND)
+            .fill(k.c.layer_01)
+            .children((!shown.is_empty()).then(|| {
+                let words = paragraph(shown, theme::BODY, k.c.text_base);
+                self.marked(chat, id, Part::Text, words)
+            }))
+            .children(files)
+            .children(button)
+            .children(shortened(k, text));
+        // What was asked starts a part of the conversation. The button shows while the pointer is
+        // on the message or the keyboard is in it.
+        row().pt(S5).pb(S2).justify_end().child(
+            row()
                 .role("article")
                 .label("내 메시지")
-                .max_w(theme::PROMPT)
-                .items_start()
-                .gap(S2)
-                .px(S4)
-                .py(S2)
-                .radius(theme::PROMPT_ROUND)
-                .fill(k.c.layer_01)
-                .children((!shown.is_empty()).then(|| {
-                    let words = paragraph(shown, theme::BODY, k.c.text_base);
-                    self.marked(chat, id, Part::Text, words)
-                }))
-                .children(files)
-                .children(button)
-                .children(shortened(k, text)),
+                .hover_group()
+                .max_w_full()
+                .items_end()
+                .gap(S1)
+                .child(branch)
+                .child(bubble),
         )
     }
 

@@ -2,9 +2,9 @@
 //! picked. Nothing runs: it is kept like a session that has ended, and opening it continues it.
 
 use std::hash::{BuildHasher, RandomState};
-use std::path::Path;
+use std::io::Read;
 
-use piecrust_boundary::index::{self, About};
+use piecrust_boundary::index::{self, About, Held};
 use piecrust_boundary::{Choice, kept};
 use piecrust_core::{Event, Session, step};
 use piecrust_protocol::{Places, SessionId};
@@ -39,39 +39,47 @@ pub(crate) fn import(places: &Places, workspace: &str, file: &str) -> Result<Ses
     }
     let mut session = session.resumed();
     drop(step(&mut session, Event::Announced(said)));
-    keep(places, &workspace, prompt.unwrap_or_default(), &session)
-}
 
-fn keep(
-    places: &Places,
-    workspace: &Path,
-    prompt: String,
-    session: &Session,
-) -> Result<SessionId, String> {
     let id = SessionId::new(RandomState::new().hash_one(0_u8));
     let held = index::hold(places, &id).map_err(|refusal| refusal.to_string())?;
     let held = held.ok_or("세션을 만들지 못했습니다")?;
-    let problem = |error: std::io::Error| format!("세션을 저장하지 못했습니다: {error}");
     let text = workspace
         .to_str()
         .ok_or("작업 폴더의 경로가 UTF-8이 아닙니다")?;
-    held.write_record(&piecrust_pi::record(session, id.as_str(), text))
-        .map_err(problem)?;
-    held.write_view(session).map_err(problem)?;
-    // Last: from here on the list has it. One without a prompt would be hidden.
-    let first_prompt = if prompt.is_empty() {
-        "가져온 대화".to_owned()
-    } else {
-        prompt
-    };
-    held.write_about(&About {
-        workspace: workspace.to_owned(),
-        first_prompt,
+    let record = piecrust_pi::record(&session, id.as_str(), text);
+    // One without a prompt would be hidden.
+    let first_prompt = prompt.filter(|prompt| !prompt.is_empty());
+    let about = About {
+        workspace,
+        first_prompt: first_prompt.unwrap_or_else(|| "가져온 대화".to_owned()),
         last_used: now(),
         directory: None,
         choice: Choice::default(),
         approvals: 0,
-    })
-    .map_err(problem)?;
+        from: None,
+    };
+    keep(&held, &mut record.as_bytes(), &session, &[], None, &about)?;
     Ok(id)
+}
+
+/// Writes what is kept of a new session. about.json last: from then on the list has it. If one
+/// step fails, nothing of it stays.
+pub(super) fn keep(
+    held: &Held,
+    record: &mut impl Read,
+    view: &Session,
+    images: &[(String, usize)],
+    name: Option<&str>,
+    about: &About,
+) -> Result<(), String> {
+    let written = held
+        .write_record(record)
+        .and_then(|()| held.write_view(view))
+        .and_then(|()| held.write_images(images))
+        .and_then(|()| name.map_or(Ok(()), |name| held.write_name(name)))
+        .and_then(|()| held.write_about(about));
+    written.map_err(|error| {
+        held.unmake();
+        format!("세션을 저장하지 못했습니다: {error}")
+    })
 }

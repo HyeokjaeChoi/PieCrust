@@ -16,6 +16,7 @@ use piecrust_protocol::{
 };
 use tokio::task::spawn_blocking;
 
+mod branch;
 mod import;
 
 use crate::door::Door;
@@ -132,6 +133,7 @@ fn serve(
             directory: None,
             choice: Choice::default(),
             approvals: 0,
+            from: None,
         },
         (None, None) => return Err(unknown()),
     };
@@ -161,7 +163,7 @@ fn serve(
             // What the start holds goes with it. The next one removes what this process cannot.
             () = &mut stop => return Err("세션이 시작되기 전에 멈췄습니다".to_owned()),
         };
-        attend(begun, id, about, held, door, stop).await;
+        attend(begun, (places, id), about, held, door, stop).await;
         Ok(ExitCode::SUCCESS)
     });
     if done.is_err() {
@@ -253,7 +255,7 @@ async fn start(
 /// Runs the session until it is over and everything of it is kept. `stop` ends it.
 async fn attend(
     begun: Begun,
-    id: &SessionId,
+    (places, id): (&Places, &SessionId),
     mut about: About,
     held: Arc<Held>,
     door: Door,
@@ -297,7 +299,9 @@ async fn attend(
     // Without this the next process does not find what a killed one leaves. It can still run.
     drop(held.write_about(&about));
     let id = id.clone();
-    let (handle, mut ended) = begin(started, session, |handle| {
+    let kept = (places.clone(), id.clone());
+    let (handle, mut ended) = begin(started, session, |mut handle| {
+        handle.kept = Some(kept);
         Some(Served::new(
             id, about, held, door, unattended, silence, handle,
         ))

@@ -49,6 +49,7 @@
 mod asked;
 mod asking;
 pub mod attach;
+pub mod branching;
 mod desk;
 mod kept;
 mod layout;
@@ -83,8 +84,8 @@ pub use piecrust_protocol::diff::{
     Changed, Kind as DiffKind, REST, Row as DiffRow, read as read_diff, rows as diff_rows,
 };
 pub use piecrust_protocol::{
-    Ask, Changes, Environment, Found, Section, SessionEntry, approval, files, git, instructions,
-    jobs, mcp::Mcp, review,
+    Ask, Changes, Environment, Found, Section, SessionEntry, approval, branch::Branch, files, git,
+    instructions, jobs, mcp::Mcp, review,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId};
 pub use reviewing::{Comment, Comments, Seen};

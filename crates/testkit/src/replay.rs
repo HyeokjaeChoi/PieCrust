@@ -533,6 +533,7 @@ pub fn found(ask: &Ask) -> Found {
             ..fixtures::changes(&fixtures::large_diff(2, 3))
         })),
         Ask::Environment => Found::Environment(Ok(Box::new(fixtures::environment()))),
+        Ask::Branch(asked) => Found::Branch(Ok(asked.id.clone())),
         Ask::Mcp => Found::Mcp(Ok(Box::new(fixtures::mcp()))),
         Ask::Files => Found::Files(Ok(fixtures::files())),
         Ask::Folders(paths) => {

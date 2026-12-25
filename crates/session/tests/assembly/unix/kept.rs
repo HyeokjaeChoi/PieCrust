@@ -32,7 +32,7 @@ fn answer(updates: &Receiver<Update>) -> Tried<KeptAnswer> {
 
 impl Home {
     /// As a UI without a session asks for it.
-    fn keep(&self, kept: Kept) -> Tried<KeptAnswer> {
+    pub(super) fn keep(&self, kept: Kept) -> Tried<KeptAnswer> {
         let link = connect(self.config.clone(), None);
         link.commands.try_send(Command::Kept(kept)).map_err(said)?;
         answer(&link.updates)
@@ -54,7 +54,7 @@ impl Home {
         Ok(child)
     }
 
-    fn listed(&self) -> Tried<Vec<(String, String)>> {
+    pub(super) fn listed(&self) -> Tried<Vec<(String, String)>> {
         let link = connect(self.config.clone(), None);
         let asked = link.commands.try_send(Command::ListSessions);
         asked.map_err(said)?;
@@ -67,7 +67,7 @@ impl Home {
         }
     }
 
-    fn folder(&self, id: &SessionId) -> PathBuf {
+    pub(super) fn folder(&self, id: &SessionId) -> PathBuf {
         self.places.sessions().join(id.as_str())
     }
 
@@ -106,7 +106,7 @@ impl Home {
 }
 
 /// Every path below, with the text of the files.
-fn tree(root: &Path) -> Tried<Vec<(PathBuf, String)>> {
+pub(super) fn tree(root: &Path) -> Tried<Vec<(PathBuf, String)>> {
     let mut found = Vec::new();
     let mut to_read = vec![root.to_owned()];
     while let Some(folder) = to_read.pop() {

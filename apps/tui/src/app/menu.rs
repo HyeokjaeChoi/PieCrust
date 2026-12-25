@@ -4,7 +4,7 @@ use crossterm::event::KeyEvent;
 use piecrust_client::Command;
 
 use crate::app::help;
-use crate::pages::{diff, environment, files, git, guidance, jobs, mcp, model, todo};
+use crate::pages::{branch, diff, environment, files, git, guidance, jobs, mcp, model, todo};
 use crate::shared::menu::{Does, Entry};
 use crate::shared::{Place, keys};
 
@@ -43,6 +43,7 @@ pub(crate) const MENU: &[Entry] = &[
         about: "다른 도구의 대화 파일로 세션 만들기",
         does: Does::Go(Place::Import),
     },
+    branch::ENTRY,
     Entry {
         names: ["새로", "new"],
         key: None,

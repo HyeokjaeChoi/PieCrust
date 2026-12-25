@@ -10,6 +10,7 @@ pub(crate) mod theme;
 
 use menu::Entry;
 use piecrust_client::Command;
+use piecrust_client::branching::Prompt;
 
 /// Where only the app can go.
 #[derive(Clone, Copy)]
@@ -58,6 +59,8 @@ pub(crate) enum Reply {
     Compose(String),
     /// Back to the chat.
     Leave,
+    /// A new session from before this message, which goes into its input.
+    Branch(Prompt),
     /// What Esc does in the chat while work goes on.
     Stop,
     /// Ends one job inside. What is written in the input stays there.

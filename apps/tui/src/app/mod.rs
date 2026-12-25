@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::attach::{Picked, pick};
+use piecrust_client::branching::{self, Prompt};
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
@@ -26,6 +27,7 @@ use ratatui::layout::Rect;
 
 use crate::app::approval::{Approval, Did};
 use crate::app::ask::{Answer, Ask, Question};
+use crate::pages::branch;
 use crate::pages::chat::{About, Chat};
 use crate::pages::sessions::Sessions;
 use crate::shared::menu::{Does, Entry, Overlay};
@@ -49,6 +51,8 @@ enum Page {
 
 /// How soon voice input is asked again while it works.
 const HEARD_AGAIN: Duration = Duration::from_millis(200);
+
+const NO_BRANCH_ANSWER: &str = "갈라내기의 답을 받지 못했습니다. 만들어졌다면 세션 목록에 있습니다";
 
 /// What stays on the screen until the user closes it or goes on.
 enum Told {
@@ -79,6 +83,10 @@ pub(crate) struct App {
     told: Option<Told>,
     /// The words that a session was picked for, until it is there.
     looks_for: Option<(String, String)>,
+    /// The message that a branch was asked for, until the answer is there.
+    branching: Option<Prompt>,
+    /// The session that was made of it, and the message, until that session is there.
+    brings: Option<(String, Prompt)>,
     /// The list was asked for to see whether another session runs in this folder.
     looks_around: bool,
     /// Said in place of the hints until the next key.
@@ -118,6 +126,8 @@ impl App {
             desk,
             told: None,
             looks_for: None,
+            branching: None,
+            brings: None,
             looks_around: false,
             note: None,
             leaving: false,
@@ -187,9 +197,35 @@ impl App {
             self.chat.files_arrived(files.clone());
             self.changed = true;
         }
+        if let Found::Branch(answer) = &found
+            && let Some(prompt) = self.branching.take()
+        {
+            self.branched(answer, prompt);
+        }
         if let Some(over) = self.over() {
             over.arrived(found);
             self.changed = true;
+        }
+    }
+
+    /// Opens the new session, unless the user has gone on to something else.
+    fn branched(&mut self, answer: &Result<SessionId, Text>, prompt: Prompt) {
+        let own = matches!(&self.over, Some((own, _)) if own.names == branch::ENTRY.names);
+        let on_page = self.page == Page::Over && own;
+        let here = (on_page || self.page == Page::Chat)
+            && !self.desk.is_opening()
+            && !self.approval.waits();
+        match answer {
+            // Else the page says it.
+            Err(why) if !on_page => self.tell(Told::Problem(why.clone())),
+            Err(_) => {}
+            Ok(id) if here => {
+                self.page = Page::Chat;
+                self.brings = Some((id.to_string(), prompt));
+                let sent = self.desk.open(Open::Existing(id.to_string()));
+                self.sent(sent);
+            }
+            Ok(_) => self.tell(Told::Hint("갈라낸 세션은 세션 목록에 있습니다")),
         }
     }
 
@@ -278,6 +314,9 @@ impl App {
         self.sessions.failed();
         self.busy_since = None;
         self.looks_around = false;
+        if self.branching.is_some() {
+            self.found(Found::Branch(Err(Text::new(NO_BRANCH_ANSWER))));
+        }
         if self.page == Page::Ask {
             self.page = Page::Chat;
         }
@@ -315,7 +354,8 @@ impl App {
                 if matches!(event, Event::RunSettled | Event::Announced(_)) {
                     self.look();
                 }
-                let reported = matches!(event, Event::Reported(_));
+                // What a page over the chat may show.
+                let shown_over = matches!(event, Event::Reported(_) | Event::UserMessage(_));
                 let grew = Chat::grows_text(&event);
                 let was_busy = self.is_busy();
                 let tells_of_jobs = matches!(&event, Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE);
@@ -348,7 +388,7 @@ impl App {
                 if self.page == Page::Ask && about_it && self.has_ended() {
                     self.page = Page::Chat;
                 }
-                self.changed |= self.page == Page::Chat || reported && self.page == Page::Over;
+                self.changed |= self.page == Page::Chat || shown_over && self.page == Page::Over;
             }
             // Nobody wrote it, so it does not go into the input.
             Update::Returned(prompt) if jobs::stops(&prompt) => {
@@ -397,12 +437,32 @@ impl App {
             self.kept_for = self.desk.id().map(str::to_owned);
             self.kept = None;
             self.over.take_if(|(_, over)| over.stays());
+            // Its answer does not come over the link of another session.
+            if self.branching.take().is_some() {
+                self.say(NO_BRANCH_ANSWER);
+            }
         }
         self.busy_since = None;
         self.looks_around = false;
         self.told.take_if(|told| !matches!(told, Told::Left(_)));
         self.approval.forget();
         self.chat.attached();
+        if let Some((id, prompt)) = self.brings.take()
+            && self.desk.id() == Some(&id)
+        {
+            if self.chat.has_draft() {
+                self.tell(Told::Hint(
+                    "쓰던 글이 있어 메시지를 입력란에 넣지 않았습니다. 메시지는 앞 세션에 있습니다",
+                ));
+            } else {
+                self.chat.returned(&prompt.written);
+                if prompt.had_files {
+                    self.tell(Told::Hint(
+                        "그때 첨부한 파일은 함께 오지 않습니다. 필요하면 다시 첨부하세요",
+                    ));
+                }
+            }
+        }
         if let Some((id, words)) = self.looks_for.take()
             && self.desk.id() == Some(&id)
         {
@@ -935,6 +995,15 @@ impl App {
                 self.changed = true;
             }
             Reply::Stop => self.stop(),
+            Reply::Branch(prompt) => {
+                // A second press while the first is on its way sends nothing.
+                if self.branching.is_none() {
+                    let asked = branching::branch(prompt.before);
+                    self.branching = Some(prompt);
+                    self.look_for(Asked::Branch(asked));
+                }
+                self.changed = true;
+            }
             // Not as `Send`, which empties the input after a prompt.
             Reply::StopJob(id) => {
                 self.send(Command::Submit(jobs::stop(id)));
