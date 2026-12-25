@@ -221,6 +221,8 @@ pub(crate) const UI_STRONG: TextStyle = TextStyle::new(14.0, STRONG).lh(20.0);
 pub(crate) const SMALL: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0).features("'tnum' 1");
 pub(crate) const SMALL_STRONG: TextStyle =
     TextStyle::new(12.0, STRONG).lh(18.0).features("'tnum' 1");
+/// A name over the lines that belong to it, as small as they are.
+pub(crate) const SMALL_LABEL: TextStyle = TextStyle::new(12.0, MEDIUM).lh(18.0);
 /// The count on an icon, the one thing smaller than that. Its tooltip says it in words.
 pub(crate) const COUNT: TextStyle = TextStyle::new(10.0, STRONG).lh(14.0);
 pub(crate) const DOT: f32 = 6.0;

@@ -202,7 +202,8 @@ fn of_tree<S: 'static>(page: &Page, line: &Row, k: &Kit, port: Port<S, Page>) ->
 fn ink_of(mark: Option<Mark>, k: &Kit) -> Color {
     match mark {
         Some(Mark::Added) => k.fg.positive,
-        Some(Mark::Modified | Mark::Within) => k.fg.accent,
+        // Not the accent, which is that of what is chosen and of what is at work.
+        Some(Mark::Modified | Mark::Within) => k.fg.neutral,
         Some(Mark::Ignored) | None => k.fg.subtle,
     }
 }

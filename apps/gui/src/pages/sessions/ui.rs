@@ -250,7 +250,11 @@ fn list<S: 'static>(
 
 fn workspace(k: &Kit, sessions: &Sessions, entry: &SessionEntry) -> El {
     let whole = entry.workspace.as_str();
-    let name = path(sessions.workspace_name(whole), theme::SMALL, k.fg.subtle);
+    let name = path(
+        sessions.workspace_name(whole),
+        theme::SMALL_LABEL,
+        k.fg.neutral,
+    );
     row()
         .w_full()
         .px(S2)
