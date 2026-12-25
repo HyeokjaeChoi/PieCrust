@@ -1,5 +1,6 @@
-//! `piecrust-inside put`: changes files of the workspace, which is the working directory. It runs in the sandbox of [`write_files`](crate::write_files), which can write
-//! nothing but that workspace, and there neither `.git` nor `.env` files nor denied paths.
+//! `piecrust-inside put`: changes files of the workspace, which is the working directory. It runs
+//! in the sandbox of [`write_files`](crate::write_files), which can write nothing but that
+//! workspace, and there neither `.git` nor `.env` files nor denied paths.
 //!
 //! Its standard input holds one [`encode_change`](crate::encode_change) for each file. For each it
 //! writes `+` and NUL, or `!`, why not and NUL: see [`Why`]. A refused file stops no other one.
@@ -33,8 +34,9 @@ use crate::{State, decode_state};
 /// was to be written or what was there before.
 const TEMPORARY: &str = ".piecrust-tmp-";
 
-/// `None` if it cannot say what happened.
-pub(crate) fn write() -> Option<ExitCode> {
+/// `None` if it cannot say what happened. The sandbox of macOS refuses the `denied` paths by
+/// itself. A mount covers only what is there, so on Linux they are arguments.
+pub(crate) fn write(denied: &[String]) -> Option<ExitCode> {
     // ponytail: all of it is read before the first answer, so that neither side waits for the
     // other. Who asks bounds what one start holds.
     let mut asked = Vec::new();
@@ -48,8 +50,13 @@ pub(crate) fn write() -> Option<ExitCode> {
         let (expected, states) = decode_state(states.get(1..)?)?;
         let (new, after) = decode_state(states)?;
         rest = after;
-        let path = OsStr::from_bytes(path);
-        let answer = match put(&root, path.as_ref(), &expected, &new, &|_| ()) {
+        let path = Path::new(OsStr::from_bytes(path));
+        let done = if cfg!(target_os = "linux") && closed_name(path, denied) {
+            Err(Why::Closed(Some(libc::EPERM)))
+        } else {
+            put(&root, path, &expected, &new, &|_| ())
+        };
+        let answer = match done {
             Ok(()) => "+\0".to_owned(),
             Err(why) => format!("!{}\0", why.said()),
         };
@@ -128,15 +135,16 @@ fn make_way(root: &Path, folder: &Path) -> Result<(), Why> {
     }
 }
 
-/// Whether no session may make or change a file of this name: git's own, and `.env` files.
-fn closed_name(path: &Path) -> bool {
+/// Whether no session may make or change a file of this name: git's own, `.env` files, and what is
+/// denied.
+fn closed_name(path: &Path, denied: &[String]) -> bool {
     let Some(path) = path.to_str() else {
         return true;
     };
     let git = path
         .split('/')
         .any(|name| name.eq_ignore_ascii_case(".git"));
-    git || commit_touches_closed(path, &[])
+    git || commit_touches_closed(path, denied)
 }
 
 /// The step before which the test writes the file, as the agent might.
@@ -154,10 +162,6 @@ fn put(
     new: &State,
     before: &dyn Fn(Step),
 ) -> Result<(), Why> {
-    // The sandbox of macOS refuses these names by itself. A mount cannot.
-    if cfg!(target_os = "linux") && closed_name(path) {
-        return Err(Why::Closed(Some(libc::EPERM)));
-    }
     let name = path.file_name().ok_or(Why::Closed(None))?;
     let folder = path.parent().ok_or(Why::Closed(None))?;
     if expected.is_none() && new.is_some() {

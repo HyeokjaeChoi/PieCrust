@@ -82,9 +82,10 @@ pub(crate) fn cp18_local_server_runs_outside_the_sandbox() -> Tried {
         let open = place.open().await?;
         let session = open.turn().await?;
         let found = output(&session)?;
-        // On Linux the file is not there at all, and a write may land in a place of its own.
+        // On Linux the file is not there at all, and a write may land in a place of its own. On
+        // macOS what is not open looks absent too, and what is closed in an open place says so.
         if cfg!(target_os = "macos") {
-            for line in ["read: EPERM", "write: EPERM", "configuration: EPERM"] {
+            for line in ["read: ENOENT", "write: ENOENT", "configuration: EPERM"] {
                 check(found.contains(line), line, &found)?;
             }
         }

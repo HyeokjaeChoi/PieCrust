@@ -6,8 +6,9 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use piecrust_client::review::Review;
 use piecrust_client::{Ask, Command, Update};
 use piecrust_core::status::Order;
-use piecrust_core::{Event, PromptAnswer};
+use piecrust_core::{Event, PromptAnswer, Session};
 use piecrust_testkit::fixtures;
+use piecrust_testkit::replay::attached;
 
 use super::{NONE, Ui};
 use crate::app::menu::MENU;
@@ -483,6 +484,9 @@ fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     std::fs::write(folder.join(".env"), "TOKEN=x").unwrap();
     let path = folder.display().to_string();
     let mut ui = Ui::new(80, 24);
+    // With a workspace that is there, beside the files.
+    std::fs::create_dir(folder.join("work")).unwrap();
+    ui.update(attached(1, &format!("{path}/work"), Session::default()));
     let attach = |ui: &mut Ui, what: &str| {
         ui.write(&format!("/첨부 {what}"));
         ui.key(KeyCode::Enter, NONE);

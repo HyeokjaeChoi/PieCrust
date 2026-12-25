@@ -79,6 +79,7 @@ pub fn attached(number: u64, workspace: &str, session: Session) -> Update {
     Update::Attached {
         id: id(number),
         workspace: Text::new(workspace),
+        folder: workspace.into(),
         session: Box::new(session),
     }
 }
@@ -529,9 +530,8 @@ impl Process {
 pub fn found(ask: &Ask) -> Found {
     match ask {
         Ask::Changes => Found::Changes(Ok(Changes {
-            diff: Text::new(&fixtures::large_diff(2, 3)),
-            cut: None,
             hidden: Some(2),
+            ..fixtures::changes(&fixtures::large_diff(2, 3))
         })),
         Ask::Environment => Found::Environment(Ok(Box::new(fixtures::environment()))),
         Ask::Mcp => Found::Mcp(Ok(Box::new(fixtures::mcp()))),

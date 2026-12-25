@@ -203,8 +203,11 @@ pub(crate) fn enter(root: &Path, folder: &Path) -> Result<(), Closed> {
         }
     })?;
     let here = std::env::current_dir().map_err(closed)?;
-    // The disk may spell the same letters in another way.
-    let same = |path: &Path| Some(composed(path.to_str()?).to_lowercase());
+    // The disk of macOS may spell the same letters in another way. On Linux those are other names.
+    let same = |path: &Path| match path.to_str()? {
+        path if cfg!(target_os = "macos") => Some(composed(path).to_lowercase()),
+        path => Some(path.to_owned()),
+    };
     let there = here.strip_prefix(root).ok().and_then(same);
     if there.is_some() && there == same(folder) {
         Ok(())

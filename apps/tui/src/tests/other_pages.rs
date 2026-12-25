@@ -15,9 +15,10 @@ use super::chat::session_after;
 use super::{CTRL, NONE, Ui};
 
 fn changes(diff: &str, cut: Option<&str>) -> Update {
-    let (diff, cut) = (Text::new(diff), cut.map(Text::new));
-    let hidden = Some(0);
-    let changes = Changes { diff, cut, hidden };
+    let changes = Changes {
+        cut: cut.map(Text::new),
+        ..fixtures::changes(diff)
+    };
     Update::Found(Ask::Changes, Found::Changes(Ok(changes)))
 }
 
@@ -339,9 +340,8 @@ fn cp12_diff_shows_other_lines_than_git() {
     assert!(!ui.screen().contains(".gitignore"), "{}", ui.screen());
     // A session that hides its only new file does not look like one that changed nothing.
     let hides = Changes {
-        diff: Text::new(""),
-        cut: None,
         hidden: Some(1),
+        ..fixtures::changes("")
     };
     ui.update(Update::Found(Ask::Changes, Found::Changes(Ok(hides))));
     assert!(

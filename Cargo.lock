@@ -861,6 +861,7 @@ version = "0.0.0"
 dependencies = [
  "piecrust-core",
  "piecrust-protocol",
+ "rustix",
  "serde_json",
  "time",
  "tokio",

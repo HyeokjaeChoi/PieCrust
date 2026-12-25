@@ -49,7 +49,7 @@ pub fn inside() -> ExitCode {
         (Some("read"), Some((what, paths))) => reader::read(what, paths)
             .unwrap_or(Ok(complain(USAGE)))
             .unwrap_or(ExitCode::FAILURE),
-        (Some("put"), None) => writer::write().unwrap_or(ExitCode::FAILURE),
+        (Some("put"), None) => writer::write(&[]).unwrap_or(ExitCode::FAILURE),
         (Some("host"), Some((program, rest))) => match rest.split_first() {
             Some((name, arguments)) => host(os::lifeline_with_answer(), program, name, arguments),
             None => complain(USAGE),
@@ -74,6 +74,16 @@ fn outcome<T>(result: &io::Result<T>) -> Outcome {
         Ok(_) => Outcome::Done,
         Err(error) if error.raw_os_error() == Some(libc::EPERM) => Outcome::Refused,
         Err(_) => Outcome::Unclear,
+    }
+}
+
+/// The same for something that the session process has just found, or whose folder it has: that
+/// it is not there is the sandbox's other way to refuse. An attempt on anything else must not use
+/// this, because there it may be the truth.
+fn outcome_of_known<T>(result: &io::Result<T>) -> Outcome {
+    match result {
+        Err(error) if error.raw_os_error() == Some(libc::ENOENT) => Outcome::Refused,
+        result => outcome(result),
     }
 }
 
@@ -124,9 +134,12 @@ fn attempts(specs: &[OsString]) -> ExitCode {
 fn attempt(operation: &str, target: &str) -> Option<Outcome> {
     Some(match operation {
         "mkdir" => outcome(&fs::create_dir(target)),
+        "mkdir-known" => outcome_of_known(&fs::create_dir(target)),
         "rmdir" => outcome(&fs::remove_dir(target)),
         "open" => outcome(&at_once().read(true).open(target)),
-        "write" => write(target),
+        "open-known" => outcome_of_known(&at_once().read(true).open(target)),
+        "write" => outcome(&write(target)),
+        "write-known" => outcome_of_known(&write(target)),
         "setuid" => set_user_id(target),
         "connect" => connect(target.parse().ok()?),
         "signal" => outcome(&os::signal(target.parse().ok()?, 0)),
@@ -150,7 +163,7 @@ fn at_once() -> OpenOptions {
 }
 
 /// Opens a file for appending and writes nothing; in a directory, makes an entry and removes it.
-fn write(target: &str) -> Outcome {
+fn write(target: &str) -> io::Result<()> {
     match at_once().append(true).open(target) {
         Err(error) if error.raw_os_error() == Some(libc::EISDIR) => {
             let entry = format!("{target}/.piecrust-probe-{}", unguessable());
@@ -158,9 +171,9 @@ fn write(target: &str) -> Outcome {
             if made.is_ok() {
                 drop(fs::remove_dir(&entry));
             }
-            outcome(&made)
+            made
         }
-        opened => outcome(&opened),
+        opened => opened.map(drop),
     }
 }
 

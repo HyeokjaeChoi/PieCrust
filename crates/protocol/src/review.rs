@@ -20,7 +20,7 @@ pub enum Review {
 pub struct Discard {
     pub path: FilePath,
     /// What the `index` line of the diff names: the content at the commit and the one that was
-    /// shown, each by the beginning of its name in git, all zeros where there is no file. `None`
+    /// shown, each by its whole name in git, all zeros where there is no file. `None`
     /// if the diff has no such line, when only the mode changed.
     pub blobs: Option<(String, String)>,
     /// The mode at the commit, as the diff tells it: `0o100644`, say. `None` for a new file.
