@@ -1120,6 +1120,17 @@ impl App {
             Key::Escape => self.stop(),
             Key::PageUp if self.page_notes(-1, tx) => {}
             Key::PageDown if self.page_notes(1, tx) => {}
+            // Rune pages what has the keyboard, so the panel at the right keeps these two. Where
+            // it lies over the conversation it is the page.
+            Key::PageUp | Key::PageDown
+                if tx.focus_within(if self.layout.covers() {
+                    "page"
+                } else {
+                    "right"
+                }) =>
+            {
+                return false;
+            }
             Key::PageUp => chat::scroll(-1, tx),
             Key::PageDown => chat::scroll(1, tx),
             Key::Command(letter)

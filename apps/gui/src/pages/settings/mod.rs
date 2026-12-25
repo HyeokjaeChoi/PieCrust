@@ -6,8 +6,8 @@ use piecrust_client::{Check, Health, Settings, StatusPart, Theme};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, Kit, SegmentedControl, Switch, Tx, button, col, keycaps, label, meanwhile, paragraph,
-    quiet, row, still, unfolding, waits_for_another,
+    El, Kit, SegmentedControl, Switch, Tx, WARNING, button, col, failed, glyphs, keycaps, label,
+    mark, meanwhile, paragraph, quiet, row, still, tag, unfolding, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -19,6 +19,8 @@ pub(crate) struct Shown<'a> {
     pub(crate) takes_key: Option<&'static str>,
     /// Why the last change was not made.
     pub(crate) problem: Option<&'a str>,
+    /// The action whose shortcut that was about.
+    pub(crate) problem_at: Option<&'static str>,
 }
 
 pub(crate) struct Shortcut {
@@ -106,6 +108,16 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, wide: bool, k: &Rc<Kit>, ask: 
         let shows = settings.status.contains(&part);
         switch(shows, part.words(), Change::Status(part, !shows))
     });
+    let problem = |at: Option<&str>| {
+        let words = shown.problem.filter(|_| at == shown.problem_at);
+        let words = words.map(|words| {
+            paragraph(words, theme::NOTE, k.fg.critical)
+                .role("alert")
+                .pb(S2)
+        });
+        // What opens takes no room, not even a gap, while there is nothing in it.
+        unfolding(words)
+    };
     let shortcuts = shown.shortcuts.iter().map(|shortcut| {
         let takes = shown.takes_key == Some(shortcut.id);
         // What comes and goes in a row keeps who it is.
@@ -138,7 +150,7 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, wide: bool, k: &Rc<Kit>, ask: 
             None => (change.mr(-S2), None),
         };
         // The next key is typed into it, so it changes at once.
-        row()
+        let line = row()
             .key(shortcut.id)
             .instant_changes()
             .w_full()
@@ -152,17 +164,18 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, wide: bool, k: &Rc<Kit>, ask: 
             )
             .child(keys.key("keys"))
             .child(change)
-            .children(reset)
+            .children(reset);
+        // Why its key was refused is said right below.
+        col()
+            .key(format!("setting {}", shortcut.id))
+            .w_full()
+            .child(line)
+            .child(problem(Some(shortcut.id)))
     });
-    let problem = shown.problem.map(|words| {
-        paragraph(words, theme::NOTE, k.fg.critical)
-            .role("alert")
-            .pb(S2)
-    });
-    // What opens takes no room, not even a gap, while there is nothing in it.
+    // What is not about one shortcut is said above them.
     let shortcuts = col()
         .w_full()
-        .child(unfolding(problem))
+        .child(problem(None))
         .child(col().w_full().gap(S1).children(shortcuts));
     let diagnose = button("진단 열기", k)
         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Diagnose, tx))
@@ -182,6 +195,13 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, wide: bool, k: &Rc<Kit>, ask: 
         ))
 }
 
+/// Whether what to do is only a command, such as `chmod 700 'a folder'`, and no sentence, which
+/// is Korean. A folder in quotes may have any name.
+fn command(fix: &str) -> bool {
+    let unquoted = fix.split('\'').next().unwrap_or_default();
+    !unquoted.chars().any(|c| ('가'..='힣').contains(&c))
+}
+
 /// Nothing while the answer is on its way.
 pub(crate) fn diagnosis<S: 'static>(checks: Option<&[Check]>, k: &Rc<Kit>, ask: Ask<S>) -> El {
     let Some(checks) = checks else {
@@ -190,14 +210,24 @@ pub(crate) fn diagnosis<S: 'static>(checks: Option<&[Check]>, k: &Rc<Kit>, ask: 
         return meanwhile(waits.key("waits"));
     };
     let found = checks.iter().map(|check| {
-        let color = match check.health {
-            Health::Ok => k.fg.muted,
-            Health::Warn => k.fg.neutral,
-            Health::Fail => k.fg.critical,
+        let (sign, color) = match check.health {
+            Health::Ok => (mark(&glyphs::CHECK, k.fg.muted), k.fg.muted),
+            Health::Warn => (mark(&WARNING, k.fg.warning), k.fg.warning),
+            Health::Fail => (failed(k), k.fg.critical),
         };
-        let name = format!("[{}] {}", check.health.words(), check.name.as_str());
+        let head = row()
+            .w_full()
+            .gap(S2)
+            .center_y()
+            .child(sign)
+            .child(paragraph(check.name.as_str(), theme::UI_STRONG, k.fg.neutral).grow(1.0))
+            .child(tag(check.health.words(), theme::SMALL, color));
         let fix = check.fix.as_ref().map(|fix| {
-            paragraph(fix.as_str(), theme::CODE, k.fg.neutral)
+            let words = fix.as_str();
+            if !command(words) {
+                return paragraph(words, theme::NOTE, k.fg.neutral);
+            }
+            paragraph(words, theme::CODE, k.fg.neutral)
                 .w_full()
                 .px(S3)
                 .py(S2)
@@ -207,8 +237,8 @@ pub(crate) fn diagnosis<S: 'static>(checks: Option<&[Check]>, k: &Rc<Kit>, ask: 
         col()
             .w_full()
             .gap(S1)
-            .child(paragraph(name, theme::UI_STRONG, color))
-            .child(paragraph(check.said.as_str(), theme::NOTE, k.fg.neutral))
+            .child(head)
+            .child(paragraph(check.said.as_str(), theme::NOTE, k.fg.muted))
             .children(fix)
     });
     let again = button("다시 확인", k)

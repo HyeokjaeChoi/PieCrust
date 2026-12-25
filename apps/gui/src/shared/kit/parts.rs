@@ -143,6 +143,14 @@ pub(crate) fn card(k: &Kit, content: El) -> El {
     content.fill(k.bg.floating.rest).border(theme::HAIR, edge)
 }
 
+/// rune writes its own words in a diff, such as the note on a binary file, in the face of the
+/// code, where Korean is wide. The code itself has its face by the look of the diff.
+pub(crate) fn interface_words(k: &Kit) -> rune_kit::Kit {
+    let mut words = rune_kit::Kit::clone(k);
+    words.ty.mono = words.ty.small;
+    words
+}
+
 /// A field for one line: the ground of the page, with an edge that it is found by. Its ring is
 /// inside, where no scrolling body cuts it.
 pub(crate) fn field(input: TextInput, k: &Kit) -> El {
@@ -434,7 +442,14 @@ pub(crate) struct Sign {
 
 /// An icon button with its sign in the corner, on a ground that keeps it apart from the icon.
 /// `name` is the button's alone, and stays while the count changes.
-pub(crate) fn signed(k: &Kit, name: &str, button: El, sign: Option<&Sign>) -> El {
+pub(crate) fn signed(
+    k: &Kit,
+    name: &str,
+    button: El,
+    sign: Option<&Sign>,
+    // A count lies on a chip of the ground behind it, which keeps it apart from the icon.
+    ground: rune::Color,
+) -> El {
     let Some(sign) = sign else { return button };
     let color = if sign.urgent {
         k.fg.warning
@@ -455,7 +470,7 @@ pub(crate) fn signed(k: &Kit, name: &str, button: El, sign: Option<&Sign>) -> El
                 .px(3.0)
                 .center()
                 .radius(theme::COUNT.line_height / 2.0)
-                .fill(k.bg.basement.rest)
+                .fill(ground)
                 .child(
                     RollingText::new(format!("count of {name}"), words)
                         .font(theme::COUNT)

@@ -16,7 +16,7 @@ pub(crate) const NAME: &str = "브랜치";
 const BODY: &str = "git body";
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, tx.focus_visible());
+    tx.focus(BODY, tx.by_keys());
 }
 
 pub(crate) fn view<S: 'static>(
@@ -50,20 +50,31 @@ pub(crate) fn view<S: 'static>(
         Some(Err(why)) => note(why.as_str()),
         Some(Ok(_)) => parts(page, k, port),
     };
-    page_of_panel.child(
-        col()
-            .key(BODY)
-            .role("group")
-            .label("저장소의 상태")
-            .focusable(true)
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .pb(S4)
-            .scroll(ScrollSpec::default())
-            .scroll_edge_fade(theme::FADE)
-            .child(body),
-    )
+    let body = col()
+        .key(BODY)
+        .role("group")
+        .label("저장소의 상태")
+        .focusable(true)
+        .no_focus_ring()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        // The ring is above the first line.
+        .pt(S2)
+        .pb(S4)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(theme::FADE)
+        .child(body);
+    // Around the body itself, its scroll and edge fade would cut the ring.
+    let framed = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        // As round as the sheet that clips it.
+        .radius(k.radius.lg)
+        .focus_ring_for(BODY, theme::RING, -theme::RING, k.fg.accent)
+        .child(body);
+    page_of_panel.child(framed)
 }
 
 /// A button that only writes into the input.
@@ -130,7 +141,7 @@ fn part<S: 'static>(
             // What the line before some of them means, too.
             let sources = row()
                 .w_full()
-                .wrap()
+                .flex_wrap()
                 .gap(S3)
                 .mt(S1)
                 .child(source(Git::SOURCE))
@@ -219,12 +230,11 @@ fn kept<S: 'static>(kept: &Kept, page: &Page, k: &Kit, port: Port<S, Page>) -> E
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 (port.get_mut)(state).copied.copy(command.clone(), tx);
             });
-        row()
+        // The button is below: beside the words it left too little room for the SHA at their end.
+        col()
             .w_full()
-            .gap(S1)
-            .center_y()
-            .child(words.grow(1.0))
-            .child(copy.build(k))
+            .child(words)
+            .child(row().w_full().child(el().grow(1.0)).child(copy.build(k)))
     };
     let commands = col()
         .w_full()

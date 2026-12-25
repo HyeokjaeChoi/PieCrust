@@ -310,6 +310,15 @@ fn cp12_gui_search_without_a_hit_has_no_way_back() {
     ui.press(Key::Escape);
     assert!(!ui.shows("맞는 세션이 없습니다") && ui.shows("질문 4"));
     assert_eq!(ui.sent(), []);
+
+    // Nothing in those that were read through, and not all were.
+    ui.click("textbox", "모든 세션에서 찾기");
+    ui.write("없는 말");
+    ui.press(Key::Enter);
+    let search = Kept::Search("없는 말".into());
+    let hits = Vec::new();
+    ui.update(Update::Kept(search, KeptAnswer::Hits { hits, unread: 2 }));
+    assert!(ui.shows("맞는 세션이 없습니다. 세션 2개는 끝까지 찾아보지 못했습니다"));
 }
 
 /// Plays the dialog of the system: says what it was asked for, and chooses this path or closes it.

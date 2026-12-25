@@ -763,6 +763,20 @@ M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `
 | CP-12 | `cp12_list_of_changed_files_names_another_file` | all |
 | CP-12 | `cp12_gui_changed_file_cannot_be_picked_from_the_list` | macos |
 | CP-12 | `cp12_gui_changed_file_cannot_be_picked_from_the_list` | linux |
+| CP-12 | `cp12_gui_hunk_and_its_buttons_are_apart` | macos |
+| CP-12 | `cp12_gui_hunk_and_its_buttons_are_apart` | linux |
+| CP-12 | `cp12_gui_diff_has_colours_or_faces_that_are_not_ours` | macos |
+| CP-12 | `cp12_gui_diff_has_colours_or_faces_that_are_not_ours` | linux |
+| CP-12 | `cp12_gui_composer_looks_focused_while_another_field_or_a_button_is` | macos |
+| CP-12 | `cp12_gui_composer_looks_focused_while_another_field_or_a_button_is` | linux |
+| CP-12 | `cp12_gui_bar_says_again_what_was_asked_first` | macos |
+| CP-12 | `cp12_gui_bar_says_again_what_was_asked_first` | linux |
+| CP-12 | `cp12_gui_question_touches_the_conversation` | macos |
+| CP-12 | `cp12_gui_question_touches_the_conversation` | linux |
+| CP-12 | `cp12_gui_hint_of_the_field_breaks_in_a_narrow_window` | macos |
+| CP-12 | `cp12_gui_hint_of_the_field_breaks_in_a_narrow_window` | linux |
+| CP-12 | `cp12_gui_icon_of_the_rail_is_out_of_reach` | macos |
+| CP-12 | `cp12_gui_icon_of_the_rail_is_out_of_reach` | linux |
 | CP-12 | `cp12_gui_diff_hides_that_something_is_missing` | all |
 | CP-04 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` | macos |
 | CP-04 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` | linux |
@@ -1805,6 +1819,7 @@ M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `
 | CP-12 | `cp12_offered_server_cannot_be_found_or_withdrawn` | all |
 | CP-12 | `cp12_gui_offered_server_cannot_be_found_or_withdrawn` | all |
 | CP-12 | `cp12_gui_reason_of_a_failure_is_out_of_sight` | all |
+| CP-12 | `cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse` | all |
 | CP-12 | `cp12_hint_for_a_server_is_missing_or_stays` | all |
 | CP-12 | `cp12_model_is_told_another_thing_of_servers_than_holds` | macos |
 | CP-12 | `cp12_model_is_told_another_thing_of_servers_than_holds` | linux |
@@ -1879,6 +1894,7 @@ M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `
 | CP-12 | `cp12_gui_what_increased_contrast_asks_for_has_no_edge` | macos |
 | CP-12 | `cp12_gui_what_increased_contrast_asks_for_has_no_edge` | linux |
 | CP-26 | `cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch` | all |
+| CP-26 | `cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation` | all |
 | CP-26 | `cp26_gui_switch_of_the_costs_sends_another_order_or_shows_its_own_state` | all |
 | CP-26 | `cp26_gui_typed_limit_is_lost_or_wrong_words_are_sent` | all |
 | CP-26 | `cp26_gui_damaged_record_shows_no_way_on_or_sends_another_order` | all |

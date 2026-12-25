@@ -108,6 +108,8 @@ pub(super) struct Choices {
     pub(super) outside: Rc<dyn Fn(Outside<'_>)>,
     /// Why the last change was not made.
     pub(super) problem: Option<String>,
+    /// The action whose shortcut the problem is about.
+    problem_at: Option<&'static str>,
     pub(super) takes_key: Option<&'static str>,
     /// What the diagnosis found, once it is there.
     pub(super) checks: Option<Vec<Check>>,
@@ -139,6 +141,7 @@ impl Choices {
             in_front: true,
             outside: Rc::new(system),
             problem: None,
+            problem_at: None,
             takes_key: None,
             checks: None,
         };
@@ -199,6 +202,10 @@ impl Choices {
             self.takes_key = takes;
             return;
         }
+        self.problem_at = match change {
+            Change::Key(id, _) => Some(id),
+            _ => None,
+        };
         let actions = Self::actions(&self.actions);
         let mut refused = None;
         let apply = |settings: &mut Settings| match change {
@@ -260,6 +267,7 @@ impl Choices {
             shortcuts: shortcuts.collect(),
             takes_key: self.takes_key,
             problem: self.problem.as_deref(),
+            problem_at: self.problem_at,
         }
     }
 }

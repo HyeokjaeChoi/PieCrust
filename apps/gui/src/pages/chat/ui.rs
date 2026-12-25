@@ -39,6 +39,8 @@ pub(crate) struct Around {
     pub(crate) narrow: bool,
     /// How wide the row below the input is.
     pub(crate) row: f32,
+    /// The bar says where the agent works, so the row below the input does not.
+    pub(crate) placed: bool,
 }
 
 /// `waited` is whether the start already took longer than anyone overlooks.
@@ -73,6 +75,7 @@ pub(crate) fn view<S: 'static>(
                 }),
         )
         .children(chat.behind.then(|| to_the_end::<S>(k)));
+    let (bare, placed) = (around.narrow, around.placed);
     col()
         .key("chat")
         .role("main")
@@ -82,7 +85,7 @@ pub(crate) fn view<S: 'static>(
         .h_full()
         .min_h(0.0)
         .child(work(chat, around, session, k, port))
-        .child(composer(chat, narrow, k, port, layers))
+        .child(composer(chat, narrow, (bare, placed), k, port, layers))
         // The input is in the middle as long as there is nothing above it.
         .child(
             el().key("below")
@@ -90,10 +93,15 @@ pub(crate) fn view<S: 'static>(
         )
 }
 
+/// Whether the conversation and its bar are a sheet on the frame.
+pub(crate) fn sheet(chat: &Chat, k: &Kit) -> bool {
+    k.crust && !chat.items.is_empty()
+}
+
 /// The bar and the conversation. Where the ground of the window is a frame, they are a sheet on
 /// it while there is a conversation, and what the user writes lies on the frame.
 fn work<S: 'static>(chat: &Chat, around: Around, session: El, k: &Kit, port: Port<S, Chat>) -> El {
-    let sheet = k.crust && !chat.items.is_empty();
+    let sheet = sheet(chat, k);
     let middle = col()
         .w_full()
         .grow(1.0)
@@ -240,7 +248,14 @@ fn find_bar<S: 'static>(find: &find::Find, k: &Kit, port: Port<S, Chat>) -> El {
         .on_close(move |state: &mut S, tx| {
             get_mut(state).close_find();
             focus(tx);
-        })
+        });
+    // rune writes that nothing was found in the colour of a failure. Words of our own are muted.
+    let bar = if find.count == 0 && !find.field.text.is_empty() {
+        bar.status_text("없습니다")
+    } else {
+        bar
+    };
+    let bar = bar
         .build(k)
         .fill(k.bg.default.rest)
         // The bar is the box of its field, which rune draws without one.
@@ -638,7 +653,7 @@ fn announcement(k: &Kit, event: El) -> El {
             col()
                 .h(theme::UI.line_height + 2.0 * S2)
                 .justify_center()
-                .child(mark(&SHIELD, k.fg.accent)),
+                .child(mark(&SHIELD, k.fg.muted)),
         )
         .child(event.shrink().min_w(0.0));
     // The column of the conversation is centered, which would move the words by half the sign.
@@ -660,9 +675,14 @@ fn first_line(text: &Text) -> &str {
     lines.find(|line| !line.trim().is_empty()).unwrap_or("")
 }
 
+/// What Enter does while a run goes on.
+const WHILE_IT_WORKS: &str = "Enter는 이 작업 뒤에 이어서, ⌘Enter는 지금 방향 바꾸기";
+
 fn composer<S: 'static>(
     chat: &Chat,
     narrow: bool,
+    // The window has no margins, and the bar says where the agent works.
+    (bare, placed): (bool, bool),
     k: &Kit,
     port: Port<S, Chat>,
     layers: &mut Vec<El>,
@@ -684,7 +704,13 @@ fn composer<S: 'static>(
         } else {
             "보내기"
         };
-        swapping(&ARROW_UP, name, nothing, k).on_press(submit)
+        let send = swapping(&ARROW_UP, name, nothing, k).on_press(submit);
+        // Its tooltip has all of what the field may say only in short.
+        if goes_on && chat.answers().is_none() {
+            send.help(WHILE_IT_WORKS)
+        } else {
+            send
+        }
     };
     // Beside it while a run goes on: what is written can also reach the agent now.
     let steer = (goes_on && !nothing).then(|| {
@@ -715,9 +741,9 @@ fn composer<S: 'static>(
             (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
             (State::Opening | State::Choosing, _) => "세션을 연 뒤에 보낼 수 있습니다",
             _ if chat.answers().is_some() => "답을 직접 적고 Enter로 보낼 수도 있습니다",
-            (_, Turn::Waiting | Turn::Running) => {
-                "Enter는 이 작업 뒤에 이어서, ⌘Enter는 지금 방향 바꾸기"
-            }
+            // The longer words would break inside one.
+            (_, Turn::Waiting | Turn::Running) if narrow => "Enter는 이어서, ⌘Enter는 바로",
+            (_, Turn::Waiting | Turn::Running) => WHILE_IT_WORKS,
             (_, Turn::Stopping) => "멈추는 중입니다",
             (_, Turn::Ended) => "끝난 세션입니다",
             (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
@@ -771,6 +797,7 @@ fn composer<S: 'static>(
         })
         .trailing(
             row()
+                .key("actions")
                 .gap(S1)
                 .children(microphone(chat, k, port))
                 // By name, so that one that goes is not taken for the one beside it and left
@@ -789,8 +816,11 @@ fn composer<S: 'static>(
         .fill(ground)
         .radius(k.radius.xl)
         .key(PROMPT)
-        // Where the keyboard came to it, the dark edge says so, over the weak one.
-        .focus_ring_for("input", theme::HAIR, -theme::HAIR, k.stroke.contrast);
+        // Where the keyboard came to the field, the dark edge says so, over the weak one. A
+        // button in it has its own ring. (A ring for the key "input" would also light up for
+        // every other field: the last part of the path of each is "input".)
+        .focus_visible_within_ring(theme::HAIR, -theme::HAIR, k.stroke.contrast)
+        .focus_within_ring_except("actions");
     // What comes above the input opens, so that the conversation does not jump. What a session
     // brings along is there: its place is new with it.
     let opens = |name: &str, content: Option<El>| {
@@ -798,17 +828,24 @@ fn composer<S: 'static>(
             .key(format!("{name} {}", chat.attached))
             .mount_whole()
     };
+    let mut parts = [
+        ("above", above(chat, k, port)),
+        ("aim", aim::line(&chat.session, k)),
+        ("asked", asked(chat, k, port)),
+        ("files", attached(chat, k, port)),
+        // The nearest to the input is what the next Enter does.
+        ("shell", chat.writes_shell().then(|| shell_note(k))),
+        ("dictation", dictation(chat, k, port)),
+    ];
+    // Without margins the first of these would begin right at the edge of the conversation.
+    if bare && let Some((_, first)) = parts.iter_mut().find(|(_, part)| part.is_some()) {
+        *first = first.take().map(|part| part.mt(theme::S2));
+    }
     measured(
         col()
-            .child(opens("above", above(chat, k, port)))
-            .child(opens("aim", aim::line(&chat.session, k)))
-            .child(opens("asked", asked(chat, k, port)))
-            .child(opens("files", attached(chat, k, port)))
-            // The nearest to the input is what the next Enter does.
-            .child(opens("shell", chat.writes_shell().then(|| shell_note(k))))
-            .child(opens("dictation", dictation(chat, k, port)))
+            .children(parts.map(|(name, part)| opens(name, part)))
             .child(input)
-            .child(status(chat, narrow, k, port, layers)),
+            .child(status(chat, narrow, placed, k, port, layers)),
     )
 }
 
@@ -868,7 +905,7 @@ fn dictation<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El
         .w_full()
         .gap(S2)
         .px(S4)
-        .pb(S1)
+        .pb(S2)
         .center_y()
         .children(heard.map(|_| dot(k.fg.critical)))
         .child(words)
@@ -884,7 +921,7 @@ fn shell_note(k: &Kit) -> El {
     paragraph(words, theme::NOTE, k.fg.muted)
         .key("shell note")
         .px(S4)
-        .pb(S1)
+        .pb(S2)
 }
 
 /// The dialog of the system for files.
@@ -937,7 +974,8 @@ fn asked<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .px(S2)
             .py(S2)
             .gap(S3)
-            .radius(k.radius.md)
+            // Its corners run beside those of the card, which lie `S2` outside them.
+            .radius(k.radius.lg)
             // A ground of its own on the card: it is something to press.
             .fill(k.bg.neutral_weak.rest)
             .press_group();
@@ -1300,7 +1338,7 @@ fn queued<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
         .label("대기 중")
         .w_full()
         .px(S4)
-        .pb(S1)
+        .pb(S2)
         .child(head)
         .children(rows)
         .children(more);
@@ -1344,6 +1382,7 @@ fn notice(k: &Kit, title: &'static str, text: &str, button: Option<El>) -> El {
 fn status<S: 'static>(
     chat: &Chat,
     narrow: bool,
+    placed: bool,
     k: &Kit,
     port: Port<S, Chat>,
     layers: &mut Vec<El>,
@@ -1378,8 +1417,7 @@ fn status<S: 'static>(
     };
     // Where the agent works, while there is nothing else to say. It stays there without words, as
     // what leaves would fade out below the state. A bar that names it leaves nothing to say here.
-    let named = k.form && !chat.items.is_empty();
-    let place = place(chat, words.is_empty() && attached && !named, narrow, k);
+    let place = place(chat, words.is_empty() && attached && !placed, narrow, k);
     row()
         .w_full()
         .h(theme::STATUS_ROW)
@@ -1415,6 +1453,16 @@ fn place(chat: &Chat, shown: bool, narrow: bool, k: &Kit) -> El {
     row()
         .child(path(parent, theme::SMALL, k.fg.subtle))
         .child(label(folder(name), theme::SMALL, k.fg.subtle))
+}
+
+/// The folder that the agent works in, by its name and by its whole path, once that is known.
+pub(crate) fn folder_of(chat: &Chat) -> Option<(String, String)> {
+    let whole = chat.workspace();
+    let known = chat.seat.state == State::Attached && !whole.is_empty();
+    known.then(|| {
+        let name = whole.rsplit('/').find(|part| !part.is_empty());
+        (folder(name.unwrap_or(whole)), whole.to_owned())
+    })
 }
 
 /// What the bar says about where the agent works. `None` while there is no conversation.

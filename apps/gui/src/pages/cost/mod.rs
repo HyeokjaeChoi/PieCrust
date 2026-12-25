@@ -26,7 +26,7 @@ pub(crate) struct Page {
 }
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, true);
+    tx.focus(BODY, tx.by_keys());
 }
 
 pub(crate) fn view<S: 'static>(
@@ -45,15 +45,19 @@ pub(crate) fn view<S: 'static>(
     let problem = cost
         .problem()
         .map(|words| paragraph(words, theme::NOTE, k.fg.warning));
-    let lines = cost.lines().into_iter();
-    let so_far =
-        section("지금까지", k).children(lines.map(|line| paragraph(line, theme::UI, k.fg.neutral)));
+    let mut lines = cost.lines().into_iter();
+    // The first line is what was spent.
+    let spent = lines.next();
+    let so_far = section("지금까지", k)
+        .children(spent.map(|line| paragraph(line, theme::PANEL_TITLE, k.fg.neutral)))
+        .children(lines.map(|line| paragraph(line, theme::NOTE, k.fg.muted)));
     let groups = cost.groups().map(|part| group(part, k, port.ask));
     let body = col()
         .key(BODY)
         .role("group")
         .label("비용의 내용")
         .focusable(true)
+        .no_focus_ring()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -67,7 +71,16 @@ pub(crate) fn view<S: 'static>(
         .child(limit(page, cost, k, port))
         .children(groups)
         .child(paragraph(Cost::note(), theme::NOTE, k.fg.muted));
-    panel(top, k, port.ask, None).child(body)
+    // Around the body itself, its scroll and edge fade would cut the ring.
+    let framed = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        // As round as the sheet that clips it.
+        .radius(k.radius.lg)
+        .focus_ring_for(BODY, theme::RING, -theme::RING, k.fg.accent)
+        .child(body);
+    panel(top, k, port.ask, None).child(framed)
 }
 
 fn section(title: &'static str, k: &Kit) -> El {

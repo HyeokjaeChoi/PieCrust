@@ -15,7 +15,7 @@ use piecrust_client::attach::ATTACHED_MARK;
 use piecrust_client::review::{Discarded, Review};
 use piecrust_client::{
     Ask, Changes, Check, Command, Config, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
-    SessionEntry, SettingsFile, Update,
+    Server, SessionEntry, SettingsFile, Update,
 };
 use piecrust_core::cost::Cost;
 use piecrust_core::find::Words;
@@ -137,7 +137,9 @@ impl Replay {
     /// `empty`, `first` (no session was ever saved), `connecting` (none ever comes), `refused`
     /// (none starts), `nokey` (none starts for want of a key), `question` (the model asks),
     /// `build` (it runs in a process of another build), `approval` (it asks one question after
-    /// the other), `terminal` (a shell with a prompt) or `terminal-ended` (its shell has ended).
+    /// the other), `servers` (a `short` with three servers: 5173 runs without an address, 3000
+    /// runs and is offered, 8080 stopped; an offer of 5173 fails, so that no browser opens),
+    /// `terminal` (a shell with a prompt) or `terminal-ended` (its shell has ended).
     pub fn new(name: &str) -> io::Result<Self> {
         let (name, address) = name.split_once(' ').unwrap_or((name, ""));
         let replay = Self {
@@ -153,7 +155,7 @@ impl Replay {
 
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
-            "short" => fixtures::short_session(),
+            "short" | "servers" => fixtures::short_session(),
             "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
@@ -261,6 +263,7 @@ impl Replay {
             waits: self.name == "waits",
             shell: self.shell(),
             rows: 0,
+            refuses_offers: self.name == "servers",
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -290,6 +293,8 @@ struct Process {
     shell: Option<Screen>,
     /// The rows that the UI has room for.
     rows: u16,
+    /// An address would open the user's real browser.
+    refuses_offers: bool,
 }
 
 /// The UI has gone.
@@ -320,6 +325,10 @@ impl Process {
                 let events = replay.events().unwrap_or_default();
                 self.attach(1, "~/work/parser", events)?;
             }
+        }
+        // After the session: a new one has no servers.
+        if replay.name == "servers" {
+            self.tell(Update::Servers(servers()))?;
         }
         if replay.name == "approval" {
             self.ask(0)?;
@@ -431,6 +440,10 @@ impl Process {
                 }
                 Ok(Command::Ask(Ask::Terminal(asked))) if self.shell.is_some() => {
                     self.terminal(asked)?;
+                }
+                Ok(Command::Ask(ask @ Ask::Offer(port))) if self.refuses_offers => {
+                    let found = Found::Offered(port, Err(Text::new("그 서버가 답하지 않습니다")));
+                    self.tell(Update::Found(ask, found))?;
                 }
                 Ok(Command::Ask(ask)) => {
                     let found = found(&ask);
@@ -799,6 +812,20 @@ pub fn found(ask: &Ask) -> Found {
         ),
         Ask::Withdraw(port) => Found::Withdrawn(*port, Ok(())),
     }
+}
+
+/// The servers of the fixture `servers`.
+fn servers() -> Vec<Server> {
+    let server = |port, running, address: Option<&str>| Server {
+        port,
+        running,
+        address: address.map(str::to_owned),
+    };
+    vec![
+        server(5173, true, None),
+        server(3000, true, Some("http://127.0.0.1:49152/")),
+        server(8080, false, None),
+    ]
 }
 
 /// The last used first. The first two have more to show than the others.

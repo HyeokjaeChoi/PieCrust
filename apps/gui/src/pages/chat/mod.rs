@@ -8,4 +8,4 @@ mod model;
 mod ui;
 
 pub(crate) use model::Chat;
-pub(crate) use ui::{Around, focus, headed, scroll, scroll_to_end, view};
+pub(crate) use ui::{Around, focus, folder_of, headed, scroll, scroll_to_end, sheet, view};
