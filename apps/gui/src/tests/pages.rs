@@ -1081,6 +1081,31 @@ fn above(ui: &Ui) -> Vec<(String, [i32; 4], i32)> {
         .collect()
 }
 
+/// What is below the top of the input, where each thing is, how strong, and whether it is on its
+/// way out.
+fn below(ui: &Ui) -> Vec<(String, [i32; 4], i32, bool)> {
+    let elements = ui.window.elements();
+    let by_key = |key: &str| {
+        let found = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some(key));
+        found.unwrap()
+    };
+    let (page, top) = (by_key("conversation"), by_key("input").rect[1]);
+    let under = elements
+        .iter()
+        .filter(|element| element.path.starts_with(&page.path) && element.rect[1] >= top);
+    under
+        .filter_map(|element| {
+            let name = element.text.clone();
+            let name = name.or_else(|| element.accessible_name.clone())?;
+            let rect = element.rect.map(|edge| edge.round() as i32);
+            let opacity = (element.opacity * 100.0).round() as i32;
+            Some((name, rect, opacity, element.exiting))
+        })
+        .collect()
+}
+
 /// The left edges of the sheets of both sides, also of one that is leaving, and how opaque each
 /// is in hundredths.
 fn sheets(ui: &Ui) -> Vec<(i32, i32)> {
@@ -1107,10 +1132,13 @@ fn ringed(ui: &Ui) -> Vec<String> {
 #[test]
 fn cp12_gui_conversation_moves_while_a_panel_opens() {
     let mut wrong = Vec::new();
-    for size in [USUAL, WIDE] {
+    // In the first two a panel leaves the row below the input no room for all of its buttons, and
+    // in them one panel takes the place of another with the row narrow before and after.
+    for size in [(1000.0, 760.0), USUAL, WIDE] {
         for reading in ["at the end", "scrolled up", "searching"] {
             let scrolled = reading != "at the end";
             let mut ui = Ui::after(size, fixtures::long_session(12));
+            ui.events(fixtures::status());
             if reading == "scrolled up" {
                 ui.press(Key::PageUp);
             }
@@ -1137,6 +1165,13 @@ fn cp12_gui_conversation_moves_while_a_panel_opens() {
                 ui.window.frame(FRAME);
                 let first = conversation(&ui);
                 let bar = above(&ui);
+                let under = below(&ui);
+                // The placeholder is not among the elements: rune does not tell it.
+                for part in ["추론", "샌드박스 안"] {
+                    let there = under.iter().any(|(name, ..)| name.contains(part));
+                    // A narrow row has the effort in the menu of the model.
+                    assert!(there || part == "추론", "{case}: no {part} in {under:?}");
+                }
                 if !ringed(&ui).is_empty() {
                     wrong.push(format!("{case}: ring on {:?}", ringed(&ui)));
                 }
@@ -1152,6 +1187,14 @@ fn cp12_gui_conversation_moves_while_a_panel_opens() {
                         let now = above(&ui);
                         wrong.push(format!(
                             "{case}: the bar changes in frame {}: {bar:?} then {now:?}",
+                            frame + 2
+                        ));
+                        break;
+                    }
+                    if below(&ui) != under {
+                        let now = below(&ui);
+                        wrong.push(format!(
+                            "{case}: below the input changes in frame {}: {under:?} then {now:?}",
                             frame + 2
                         ));
                         break;

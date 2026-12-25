@@ -26,7 +26,7 @@ use piecrust_client::{Found, LayoutFile};
 use super::App;
 use crate::pages::diff::Diff;
 use crate::pages::memory;
-use crate::shared::kit::theme::{PAGE, RAIL, TWO_COLUMNS, WINDOW};
+use crate::shared::kit::theme::{MEASURE, PAGE, RAIL, S5, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{El, Icon, Kit, Sign, Tx};
 
 /// Left says which conversation, right what belongs to it.
@@ -309,6 +309,14 @@ impl Layout {
             let beside = self.width_of(Side::Left) + RAIL + PAGE;
             self.narrow() || self.window.get() - beside < panel.width.0
         })
+    }
+
+    /// How wide the row below the input is, where the conversation is shown. It is known before
+    /// the layout, so that nothing of the row waits for a second frame.
+    pub(super) fn row(&self) -> f32 {
+        let rail = if self.narrow() { 0.0 } else { RAIL };
+        let sides = self.width_of(Side::Left) + self.width_of(Side::Right);
+        (self.window.get() - rail - sides - 2.0 * S5).min(MEASURE)
     }
 
     /// `None` is the width it had at first.

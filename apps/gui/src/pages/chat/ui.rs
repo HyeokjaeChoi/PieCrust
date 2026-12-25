@@ -31,15 +31,19 @@ struct Row<S: 'static> {
     port: Port<S, Chat>,
 }
 
-/// `waited` is whether the start already took longer than anyone overlooks.
+/// `waited` is whether the start already took longer than anyone overlooks, and `row` how wide
+/// the row below the input is.
 pub(crate) fn view<S: 'static>(
     chat: &Chat,
     waited: bool,
+    row: f32,
     k: &Rc<Kit>,
     port: Port<S, Chat>,
     layers: &mut Vec<El>,
 ) -> El {
     let nothing = chat.items.is_empty();
+    // The input and the row below it, which is as wide, have no room for everything then.
+    let narrow = row < theme::ROOMY;
     let session = col()
         .key(format!("session {}", chat.attached))
         .w_full()
@@ -70,7 +74,7 @@ pub(crate) fn view<S: 'static>(
         .min_h(0.0)
         .children(chat.find.as_ref().map(|find| find_bar(find, k, port)))
         .child(waits_for_another(session))
-        .child(composer(chat, k, port, layers))
+        .child(composer(chat, narrow, k, port, layers))
         // The input is in the middle as long as there is nothing above it.
         .child(
             el().key("below")
@@ -594,7 +598,13 @@ fn first_line(text: &Text) -> &str {
     lines.find(|line| !line.trim().is_empty()).unwrap_or("")
 }
 
-fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Vec<El>) -> El {
+fn composer<S: 'static>(
+    chat: &Chat,
+    narrow: bool,
+    k: &Kit,
+    port: Port<S, Chat>,
+    layers: &mut Vec<El>,
+) -> El {
     let submit = move |state: &mut S, tx: &mut Tx| send(state, port, false, tx);
     let active = commands(chat, k, port, layers).or_else(|| files(chat, k, port, layers));
     let get_mut = port.get_mut;
@@ -638,7 +648,7 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             (_, Turn::Ended) => "끝난 세션입니다",
             (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
             // The longer words would break inside one.
-            (_, Turn::Idle) if narrow(chat) => "메시지를 입력하세요",
+            (_, Turn::Idle) if narrow => "메시지를 입력하세요",
             (_, Turn::Idle) => "메시지를 입력하고 Enter로 보내세요",
         })
         .width(None)
@@ -716,7 +726,7 @@ fn composer<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut 
             .child(opens("shell", chat.writes_shell().then(|| shell_note(k))))
             .child(opens("dictation", dictation(chat, k, port)))
             .child(input)
-            .child(status(chat, k, port, layers)),
+            .child(status(chat, narrow, k, port, layers)),
     )
 }
 
@@ -1244,7 +1254,13 @@ fn notice(k: &Kit, title: &'static str, text: &str, button: Option<El>) -> El {
 }
 
 /// What is going on, always at the same place.
-fn status<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Vec<El>) -> El {
+fn status<S: 'static>(
+    chat: &Chat,
+    narrow: bool,
+    k: &Kit,
+    port: Port<S, Chat>,
+    layers: &mut Vec<El>,
+) -> El {
     let with_time = |words: &str| match chat.seconds {
         0 => words.to_owned(),
         seconds @ 1..60 => format!("{words} {seconds}초"),
@@ -1280,7 +1296,6 @@ fn status<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Ve
     } else {
         ""
     };
-    let narrow = narrow(chat);
     // The name of the folder stays when the rest of the path has no room.
     let cut = place.rfind('/').map_or(0, |at| at + 1);
     let (parent, name) = place.split_at_checked(cut).unwrap_or(("", place));
@@ -1288,13 +1303,13 @@ fn status<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Ve
     let place = row()
         .child(path(parent, theme::SMALL, k.c.text_muted))
         .child(label(folder(name), theme::SMALL, k.c.text_muted));
-    let get_mut = port.get_mut;
     row()
         .w_full()
         .h(theme::STATUS_ROW)
         .px(S4)
         .center_y()
-        .on_layout(move |state: &mut S, [_, _, width, _]| get_mut(state).row = width)
+        // A panel or a turn changes it in one step: nothing in it fades or glides.
+        .instant_changes()
         .child(
             row()
                 .role("status")
@@ -1311,11 +1326,6 @@ fn status<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>, layers: &mut Ve
         )
         // As far from the button before it as the buttons are from each other.
         .children(inside.then(|| tag("샌드박스 안", theme::SMALL, k.c.text_muted).pl(S2)))
-}
-
-/// The input and the row below it, which is as wide, have no room for everything then.
-fn narrow(chat: &Chat) -> bool {
-    chat.row > 0.0 && chat.row < theme::ROOMY
 }
 
 /// A folder whose name would push everything else out of the row is shortened.
