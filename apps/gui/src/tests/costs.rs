@@ -163,7 +163,7 @@ fn cp26_gui_damaged_record_shows_no_way_on_or_sends_another_order() {
 
 #[test]
 fn cp26_gui_trouble_with_the_costs_is_unseen_or_cannot_be_read() {
-    let (unkept, over) = (
+    let (unkept, over, busy) = (
         Cost {
             unkept: true,
             ..fixtures::costs()
@@ -172,9 +172,13 @@ fn cp26_gui_trouble_with_the_costs_is_unseen_or_cannot_be_read() {
             over: true,
             ..fixtures::costs()
         },
+        Cost {
+            busy: true,
+            ..fixtures::costs()
+        },
     );
     for dark in [false, true] {
-        for cost in [&unkept, &over] {
+        for cost in [&unkept, &over, &busy] {
             let mut ui = Ui::with(HIGH, dark, Session::default());
             ui.events([Event::Costs(cost.clone())]);
             ui.click("button", WAITS);

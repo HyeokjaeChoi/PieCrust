@@ -5,9 +5,9 @@
 
 use std::fmt;
 use std::io;
-use std::mem::{discriminant, take};
+use std::mem::{Discriminant, discriminant, take};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_policy::cost::{Choices, End, Hold, Kept, Ledger, NotSent, same, stand_ins};
 use piecrust_policy::llm::{Checked, Upstream, shown};
@@ -23,10 +23,11 @@ pub type Keep = Arc<dyn Fn(&Kept) -> io::Result<()> + Send + Sync>;
 const STOPPING: Duration = Duration::from_secs(10);
 /// How long the requests may take to end once their proxy is gone.
 const LAST: Duration = Duration::from_secs(2);
-/// News that wait to be read. Those beyond it are lost, and [`Account`] has the numbers.
-const NEWS: usize = 32;
-/// Different news until the user does something. Code inside can name any number of models.
-const TOLD: usize = 32;
+/// News of one kind until the user does something. Code inside can name any number of models, and
+/// nothing that it does may keep another kind of news from the user.
+const EACH: usize = 8;
+/// News that wait to be read: more than there can be until the user does something.
+const NEWS: usize = 8 * EACH;
 
 /// What the user should hear of once.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +43,27 @@ pub enum News {
     NotSent { model: String, why: NotSent },
     /// Too many answers were cut off. From now on each of them counts as if it had gone on.
     InFull,
+    /// There is more of one kind than is told.
+    More,
+}
+
+impl News {
+    fn kind(&self) -> (Discriminant<Self>, Option<Discriminant<NotSent>>) {
+        let why = match self {
+            Self::NotSent { why, .. } => Some(discriminant(why)),
+            _ => None,
+        };
+        (discriminant(self), why)
+    }
+
+    /// Whether whoever was told this knows the other one too.
+    fn covers(&self, news: &Self) -> bool {
+        match news {
+            // They are about the limit and not the model, and the amounts change each time.
+            Self::NotSent { why, .. } if *why != NotSent::Unpriced => self.kind() == news.kind(),
+            _ => self == news,
+        }
+    }
 }
 
 /// How the session stands. All amounts are in millionths of a dollar.
@@ -58,8 +80,12 @@ pub struct Account {
     pub choices: Choices,
     /// The model that was asked last, and the one that answered.
     pub last: Option<(String, String)>,
-    /// The last request was not sent, because it may have cost more than is left of the limit.
+    /// Since the user did something last, a request was not sent because it may have cost more than
+    /// is left of the limit.
     pub over: bool,
+    /// A request was not sent because others that run hold what is left of the limit, and none as
+    /// dear was sent since.
+    pub busy: bool,
     /// What was spent is not known, and nothing is sent before the user has set a limit or none.
     pub damaged: bool,
     /// The numbers could not be written down.
@@ -81,7 +107,6 @@ struct Shared {
     news: mpsc::Sender<News>,
     /// [`STOPPING`], and less in a test.
     stopping: Duration,
-    start: Instant,
 }
 
 struct Now {
@@ -90,6 +115,8 @@ struct Now {
     last: Option<(String, String)>,
     unkept: bool,
     over: bool,
+    /// What the dearest request may cost for which [`Account::busy`] is said.
+    busy: Option<u64>,
     /// When the user stopped the work the last time.
     stopped: Option<Instant>,
     told: Vec<News>,
@@ -120,6 +147,7 @@ impl Spending {
             last: None,
             unkept: false,
             over: false,
+            busy: None,
             stopped: None,
             told: Vec::new(),
         };
@@ -131,7 +159,6 @@ impl Spending {
             keep,
             news,
             stopping,
-            start: Instant::now(),
         }));
         (spending, told)
     }
@@ -145,8 +172,7 @@ impl Spending {
     pub fn change(&self, change: impl FnOnce(&mut Ledger)) {
         let mut now = self.now();
         change(&mut now.ledger);
-        now.over = false;
-        now.told.retain(|news| matches!(news, News::Asked(_)));
+        now.begins_anew();
         self.show(&now);
         drop(now);
         self.save_aside();
@@ -155,8 +181,7 @@ impl Spending {
     /// The user has said something, so what was told before may be told again.
     pub fn asked_again(&self) {
         let mut now = self.now();
-        now.told.retain(|news| matches!(news, News::Asked(_)));
-        now.over = false;
+        now.begins_anew();
         self.show(&now);
     }
 
@@ -187,11 +212,16 @@ impl Spending {
         let model = checked.model();
         let mut now = self.now();
         let admitted = checked.admit(&mut now.ledger);
-        let over = matches!(&admitted, Err(NotSent::Limit { .. }));
-        if over != now.over {
-            now.over = over;
-            self.show(&now);
+        // A small request nearly always fits, and code inside can send one at any time. So one that
+        // was sent says nothing about one that was not and is dearer.
+        let waited = now.busy;
+        match &admitted {
+            Ok((_, hold)) => drop(now.busy.take_if(|needs| *needs <= hold.amount())),
+            Err(NotSent::Limit { .. }) => now.over = true,
+            Err(NotSent::Busy { needs }) => now.busy = now.busy.max(Some(*needs)),
+            Err(_) => {}
         }
+        self.show(&now);
         let (upstream, hold) = admitted.inspect_err(|&why| {
             let model = model.clone();
             self.tell(&mut now, News::NotSent { model, why });
@@ -210,7 +240,12 @@ impl Spending {
         };
         if !self.save() && limited {
             let why = NotSent::NotKept;
-            self.tell(&mut self.now(), News::NotSent { model, why });
+            let mut now = self.now();
+            // Nothing was sent.
+            now.busy = now.busy.max(waited);
+            self.tell(&mut now, News::NotSent { model, why });
+            self.show(&now);
+            drop(now);
             return Err(why);
         }
         Ok((upstream, open))
@@ -221,21 +256,25 @@ impl Spending {
     }
 
     fn show(&self, now: &Now) {
-        self.0.account.send_replace(now.account());
+        let account = now.account();
+        self.0.account.send_if_modified(|shown| {
+            let changed = *shown != account;
+            *shown = account;
+            changed
+        });
     }
 
     fn tell(&self, now: &mut Now, news: News) {
-        let known = |told: &News| match (told, &news) {
-            // The amounts change each time.
-            (News::NotSent { why: told, .. }, News::NotSent { why, .. }) => {
-                discriminant(told) == discriminant(why)
-            }
-            (told, news) => told == news,
-        };
-        let waits = matches!(&news, News::NotSent { why, .. } if *why == NotSent::Busy);
-        if !waits && now.told.len() < TOLD && !now.told.iter().any(known) {
-            now.told.push(news.clone());
-            drop(self.0.news.try_send(news));
+        if now.told.iter().any(|told| told.covers(&news)) {
+            return;
+        }
+        let kind = now.told.iter().filter(|told| told.kind() == news.kind());
+        if kind.count() >= EACH {
+            return self.tell(now, News::More);
+        }
+        // Without room it is told the next time.
+        if self.0.news.try_send(news.clone()).is_ok() {
+            now.told.push(news);
         }
     }
 
@@ -273,6 +312,13 @@ impl Spending {
 }
 
 impl Now {
+    /// The user has done something.
+    fn begins_anew(&mut self) {
+        self.over = false;
+        self.busy = None;
+        self.told.retain(|news| matches!(news, News::Asked(_)));
+    }
+
     fn account(&self) -> Account {
         let kept = self.ledger.kept();
         Account {
@@ -284,6 +330,7 @@ impl Now {
             choices: kept.choices,
             last: self.last.clone(),
             over: self.over,
+            busy: self.busy.is_some(),
             damaged: self.ledger.is_damaged(),
             unkept: self.unkept,
         }
@@ -363,7 +410,9 @@ impl Drop for Open {
             }
             end = take(&mut self.meter).end_of(self.whole, sent.elapsed(), by_user);
         }
-        if now.ledger.settle(hold, end, spending.0.start.elapsed()) {
+        // If it goes back, the last cuts count for longer.
+        let clock = SystemTime::now().duration_since(UNIX_EPOCH);
+        if now.ledger.settle(hold, end, clock.unwrap_or_default()) {
             spending.tell(&mut now, News::InFull);
         }
         now.open -= 1;
