@@ -839,8 +839,10 @@ async fn cp24_page_that_hangs_holds_the_browser() {
 
     // Nor does one that crashes.
     let chrome = world.chrome.as_mut().unwrap();
+    let begun = Instant::now();
     let crash = chrome.tab("Page.crash", serde_json::json!({})).await;
     assert_eq!(crash, Err(Problem::Gone));
+    assert!(begun.elapsed() < chrome::PATIENCE, "Chrome said so before");
     let look = world.ask(Request::Look { picture: false }).await;
     assert_eq!(look, Err(Problem::Gone));
     let text = world.show("/").await;
