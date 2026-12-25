@@ -1072,23 +1072,52 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         ui.click("button", "더 보기");
         assert!(ui.texts().len() > 40);
         assert_eq!(faint(&ui), [""; 0], "dark {dark}");
-        let elements = ui.window.elements();
-        // The ground of the open session is the strongest tint under any words. No link and
-        // nothing faint need be on it now, and either may come to be.
-        // The frame of a field has its role too, and the border. The composer's frame, the one
-        // around the box named 메시지, has a test of its own below.
-        let composer = elements.iter().find(|element| {
-            element.role == "textbox" && element.accessible_name.as_deref() == Some("메시지")
-        });
-        let composer = composer.unwrap().path.clone();
-        let edges: Vec<f32> = elements
-            .iter()
-            .filter(|element| element.role == "textbox")
-            .filter(|element| !composer.starts_with(&format!("{}/", element.path)))
-            .filter_map(|element| Some(contrast(element.border_color?, ground(&ui, &element.path))))
-            .collect();
-        assert!(edges.iter().all(|edge| *edge >= 3.0), "{edges:?}");
+        // The only text box here is the composer's, which has a test of its own.
+        assert_eq!(edged_fields(&ui), 0);
     }
+}
+
+/// How many text fields there are. Each has an edge of 3:1 on both sides of it, except two with
+/// a test of their own: the composer and the search of the sessions.
+fn edged_fields(ui: &Ui) -> usize {
+    let elements = ui.window.elements();
+    let boxes: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| element.role == "textbox")
+        .collect();
+    let within = |inner: &ElementInfo, outer: &ElementInfo| {
+        inner.path.starts_with(&format!("{}/", outer.path))
+    };
+    let mut fields = 0;
+    // A field is the box around its editor, and draws the edge.
+    for field in boxes
+        .iter()
+        .filter(|field| !boxes.iter().any(|outer| within(field, outer)))
+    {
+        let excepted = boxes.iter().any(|inner| {
+            let name = inner.accessible_name.as_deref();
+            (inner.path == field.path || within(inner, field))
+                && matches!(name, Some("메시지" | "모든 세션에서 찾기"))
+        });
+        if excepted {
+            continue;
+        }
+        // The field of a find bar has its box in the bar.
+        let bar = elements
+            .iter()
+            .find(|bar| bar.role == "search" && within(field, bar));
+        let field = bar.unwrap_or(field);
+        let Some(edge) = field.border_color else {
+            panic!("no edge: {field:#?}");
+        };
+        let (around, _) = field.path.rsplit_once('/').unwrap();
+        for side in [ground(ui, &field.path), ground(ui, around)] {
+            let ratio = contrast(over(edge, side), side);
+            assert!(ratio >= 3.0, "{}: {ratio}", field.path);
+        }
+        fields += 1;
+    }
+    fields
 }
 
 /// What is wide gets smaller by a distance, not by a share of itself, and a row keeps its ground.
@@ -1559,6 +1588,32 @@ fn cp12_gui_words_of_a_card_are_outside_of_it() {
     }
 }
 
+/// The lines that are drawn around something: where, and in which colour.
+fn outlines(ui: &Ui) -> Vec<([f32; 4], [f32; 4])> {
+    let instances = ui.window.instances.iter();
+    let lines = instances.filter(|i| i.fill == [0.0; 4] && i.border[3] > 0.0);
+    lines.map(|i| (i.rect, i.border)).collect()
+}
+
+/// An instance holds its colour as the screen takes it.
+fn shade([r, g, b, a]: [f32; 4]) -> Color {
+    let linear = |c: f32| {
+        // It is also multiplied by how opaque it is.
+        let c = c / a;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Color {
+        r: linear(r),
+        g: linear(g),
+        b: linear(b),
+        a,
+    }
+}
+
 /// The composer has no dark outline at rest. Its surface, its words and its buttons set it off,
 /// and the outline comes with the keyboard or with increased contrast.
 #[test]
@@ -1638,13 +1693,8 @@ fn cp12_gui_composer_cannot_be_told_from_its_ground_or_has_no_edge_when_needed()
         glyphs(&mut ui, &["작업 중단"]);
 
         // What the keyboard came to has an edge that is seen against both sides of it.
-        let ring = |ui: &Ui| -> Vec<[f32; 4]> {
-            let instances = ui.window.instances.iter();
-            let edges = instances.filter(|i| i.fill == [0.0; 4] && i.border[3] > 0.0);
-            edges.map(|i| i.border).collect()
-        };
         let mut ui = Ui::with(WIDE, dark, Session::default());
-        let before = ring(&ui);
+        let before = outlines(&ui);
         ui.press(Key::Tab);
         ui.chord(
             Key::Tab,
@@ -1655,30 +1705,17 @@ fn cp12_gui_composer_cannot_be_told_from_its_ground_or_has_no_edge_when_needed()
         );
         ui.settle();
         assert!(composer(&ui).focus_visible);
-        let new: Vec<[f32; 4]> = ring(&ui)
+        let new: Vec<_> = outlines(&ui)
             .into_iter()
-            .filter(|edge| !before.contains(edge))
+            .filter(|outline| !before.contains(outline))
             .collect();
         assert!(!new.is_empty(), "no edge for the keyboard, dark {dark}");
         let frame_path = frame(&ui).path;
         let (around, _) = frame_path.rsplit_once('/').unwrap();
-        for [r, g, b, _] in new {
-            // An instance holds its colour as the screen takes it.
-            let linear = |c: f32| {
-                if c <= 0.04045 {
-                    c / 12.92
-                } else {
-                    ((c + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            let edge = Color {
-                r: linear(r),
-                g: linear(g),
-                b: linear(b),
-                a: 1.0,
-            };
+        for (_, edge) in new {
+            let edge = shade(edge);
             for side in [ground(&ui, &frame_path), ground(&ui, around)] {
-                let ratio = contrast(edge, side);
+                let ratio = contrast(over(edge, side), side);
                 assert!(ratio >= 3.0, "keyboard, dark {dark}: {ratio}");
             }
         }
@@ -1690,8 +1727,208 @@ fn cp12_gui_composer_cannot_be_told_from_its_ground_or_has_no_edge_when_needed()
         let frame = frame(&ui);
         let (around, _) = frame.path.rsplit_once('/').unwrap();
         for side in [ground(&ui, &frame.path), ground(&ui, around)] {
-            let ratio = contrast(frame.border_color.unwrap(), side);
+            let ratio = contrast(over(frame.border_color.unwrap(), side), side);
             assert!(ratio >= 3.0, "increased contrast, dark {dark}: {ratio}");
         }
+    }
+}
+
+#[test]
+fn cp12_gui_field_has_no_edge_to_be_found_by() {
+    let command_shift = Mods {
+        shift: true,
+        ..COMMAND
+    };
+    for dark in [false, true] {
+        let new = |events: Vec<Event>| {
+            let mut ui = Ui::with(WIDE, dark, Session::default());
+            ui.events(events);
+            ui
+        };
+        // The search of the files.
+        let mut ui = new(Vec::new());
+        ui.chord(Key::Command('f'), command_shift);
+        assert_eq!(edged_fields(&ui), 1, "files, dark {dark}");
+        // The limit of the costs.
+        let mut ui = new(vec![Event::Costs(fixtures::costs())]);
+        ui.chord(Key::Command('e'), command_shift);
+        assert_eq!(edged_fields(&ui), 1, "costs, dark {dark}");
+        // The name of a session.
+        let mut ui = new(fixtures::short_session());
+        ui.update(Update::Sessions(sessions()));
+        ui.click("button", "파서를 고쳐 줘 메뉴");
+        ui.click("menuitem", "이름 바꾸기…");
+        assert_eq!(edged_fields(&ui), 1, "name, dark {dark}");
+        // A comment on a line of the diff.
+        let mut ui = new(Vec::new());
+        ui.click("button", "바뀐 내용");
+        ui.changes(&fixtures::large_diff(1, 3));
+        let mut marks = ui
+            .window
+            .elements()
+            .into_iter()
+            .filter(|element| element.label.as_deref() == Some("이 줄에 의견 쓰기"));
+        let [x, y, width, height] = marks.next_back().unwrap().rect;
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        ui.window.pointer_move(x, y);
+        ui.window.pointer_down(x, y);
+        ui.window.pointer_up(x, y);
+        ui.settle();
+        assert_eq!(edged_fields(&ui), 1, "comment, dark {dark}");
+        // What is looked for in the conversation.
+        let mut ui = new(fixtures::short_session());
+        ui.chord(Key::Command('f'), COMMAND);
+        assert_eq!(edged_fields(&ui), 1, "find, dark {dark}");
+    }
+}
+
+/// The search of the sessions looks like the rows around it. Its words and its icon set it off,
+/// an edge comes with the keyboard, and one is there with increased contrast.
+#[test]
+fn cp12_gui_search_of_sessions_cannot_be_seen_or_has_no_edge_when_needed() {
+    const SEARCH: &str = "모든 세션에서 찾기";
+    let search = |ui: &Ui| {
+        let found = ui.window.find_all_by_role("textbox", SEARCH);
+        found.into_iter().next().unwrap()
+    };
+    // The box around the editor.
+    let frame = |ui: &Ui| {
+        let inner = search(ui).path;
+        let mut elements = ui.window.elements().into_iter();
+        let frame = elements.find(|element| {
+            element.role == "textbox" && inner.starts_with(&format!("{}/", element.path))
+        });
+        frame.unwrap()
+    };
+    for dark in [false, true] {
+        let k = theme::build(&KitEnv::new(dark));
+        let mut ui = Ui::with(WIDE, dark, Session::default());
+        ui.update(Update::Sessions(sessions()));
+        let rest = frame(&ui);
+        let under = ground(&ui, &rest.path);
+        for (ink, least) in [(k.c.text_base, 4.5), (k.field_placeholder_color(), 4.5)] {
+            let ratio = contrast(ink, under);
+            assert!(ratio >= least, "words, dark {dark}: {ratio}");
+        }
+        let within = format!("{}/", rest.path);
+        let elements = ui.window.elements();
+        let icon = elements
+            .iter()
+            .find(|element| element.role == "icon" && element.path.starts_with(&within));
+        let icon = icon.unwrap();
+        let ratio = contrast(icon.text_color.unwrap(), ground(&ui, &icon.path));
+        assert!(ratio >= 3.0, "icon, dark {dark}: {ratio}");
+
+        let before = outlines(&ui);
+        ui.click("textbox", SEARCH);
+        ui.write("파서");
+        assert_eq!(search(&ui).text_color, Some(k.c.text_base));
+        let new: Vec<_> = outlines(&ui)
+            .into_iter()
+            .filter(|outline| !before.contains(outline))
+            .collect();
+        assert!(!new.is_empty(), "no edge with the keyboard, dark {dark}");
+        let path = frame(&ui).path;
+        let (around, _) = path.rsplit_once('/').unwrap();
+        for (_, edge) in new {
+            for side in [ground(&ui, &path), ground(&ui, around)] {
+                let ratio = contrast(over(shade(edge), side), side);
+                assert!(ratio >= 3.0, "keyboard, dark {dark}: {ratio}");
+            }
+        }
+
+        let mut ui = Ui::with(WIDE, dark, Session::default());
+        ui.update(Update::Sessions(sessions()));
+        ui.window.set_system_increased_contrast(true);
+        ui.settle();
+        let frame = frame(&ui);
+        let (around, _) = frame.path.rsplit_once('/').unwrap();
+        for side in [ground(&ui, &frame.path), ground(&ui, around)] {
+            let edge = frame.border_color.expect("no edge with increased contrast");
+            let ratio = contrast(over(edge, side), side);
+            assert!(ratio >= 3.0, "increased contrast, dark {dark}: {ratio}");
+        }
+    }
+}
+
+/// With increased contrast, what its ground alone sets apart has an edge too.
+#[test]
+fn cp12_gui_what_increased_contrast_asks_for_has_no_edge() {
+    for dark in [false, true] {
+        // The open session is one of the list, and a run of it asks.
+        let mut ui = Ui::with(WIDE, dark, Session::default());
+        ui.update(attached(1, "~/work/parser", Session::default()));
+        ui.update(Update::Sessions(sessions()));
+        ui.events(fixtures::stream_without_breaks(1));
+        ui.events([Event::Asked {
+            id: "q1".into(),
+            question: "어느 쪽으로 할까요?".into(),
+            choices: vec!["하나".into()],
+        }]);
+        let find = |ui: &Ui, role: &str, words: &str| {
+            let mut elements = ui.window.elements().into_iter();
+            let found = elements.find(|element| {
+                let name = element.accessible_name.as_ref().or(element.label.as_ref());
+                element.role == role && name.is_some_and(|name| name.contains(words))
+            });
+            found.unwrap_or_else(|| panic!("no {role} {words}"))
+        };
+        let row = |ui: &Ui| find(ui, "button", "지금 열린 세션");
+        let card = |ui: &Ui| find(ui, "group", "에이전트의 질문");
+        // The line around what has this rect.
+        let around = |ui: &Ui, [x, y, width, height]: [f32; 4]| {
+            let near = |line: [f32; 4]| {
+                let ends = [line[0] - x, line[1] - y, line[2] - width, line[3] - height];
+                ends.iter().all(|end| end.abs() <= 1.5)
+            };
+            outlines(ui).into_iter().find(|(rect, _)| near(*rect))
+        };
+        let (was_row, was_card) = (row(&ui).rect, card(&ui).rect);
+        assert!(
+            around(&ui, was_row).is_none(),
+            "a line at rest, dark {dark}"
+        );
+
+        ui.window.set_system_increased_contrast(true);
+        ui.settle();
+        // Nothing moves.
+        assert_eq!((row(&ui).rect, card(&ui).rect), (was_row, was_card));
+        let edge = |ui: &Ui, path: &str, color: Color| {
+            let (outer, _) = path.rsplit_once('/').unwrap();
+            for side in [ground(ui, path), ground(ui, outer)] {
+                let ratio = contrast(over(color, side), side);
+                assert!(
+                    ratio >= 3.0,
+                    "{path}, dark {dark}: {ratio} {color:?} {side:?}"
+                );
+            }
+        };
+        let (_, line) = around(&ui, was_row).expect("no edge on the chosen session");
+        edge(&ui, &row(&ui).path, shade(line));
+        let card = card(&ui);
+        edge(
+            &ui,
+            &card.path,
+            card.border_color.expect("no edge on the question"),
+        );
+        // The chosen icon of the rail.
+        ui.click("button", "바뀐 내용");
+        let elements = ui.window.elements();
+        let chosen = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some("chosen"));
+        let chosen = chosen.unwrap();
+        let (_, line) = around(&ui, chosen.rect).expect("no edge on the chosen icon");
+        edge(&ui, &chosen.path, shade(line));
+        // A menu.
+        ui.click("button", "더 보기");
+        let elements = ui.window.elements();
+        let menu = elements.iter().find(|element| element.role == "menu");
+        let menu = menu.unwrap();
+        edge(
+            &ui,
+            &menu.path,
+            menu.border_color.expect("no edge on a menu"),
+        );
     }
 }

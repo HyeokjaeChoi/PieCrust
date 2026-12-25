@@ -15,10 +15,10 @@ use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
     FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Picture, Placement, PopupItem,
-    PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button, col,
-    copies_words, disclosure, dot, el, failed, faint_button, floating, gives, glyphs, icon_button,
-    label, lines, live, mark, paragraph, path, popping, pressable, prose, raised, row, swapping,
-    tag, thumbnail, unfolding, waits_for_another,
+    PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
+    card as kit_card, col, copies_words, disclosure, dot, el, failed, faint_button, floating,
+    gives, glyphs, icon_button, label, lines, live, mark, paragraph, path, popping, pressable,
+    prose, raised, row, swapping, tag, thumbnail, unfolding, waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -242,7 +242,9 @@ fn find_bar<S: 'static>(find: &find::Find, k: &Kit, port: Port<S, Chat>) -> El {
             focus(tx);
         })
         .build(k)
-        .fill(k.bg.default.rest);
+        .fill(k.bg.default.rest)
+        // The bar is the box of its field, which rune draws without one.
+        .border(theme::HAIR, k.stroke.contrast);
     row()
         .key("find")
         .w_full()
@@ -843,7 +845,7 @@ fn dictation<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El
             does((port.get_mut)(state));
             focus(tx);
         };
-        button(name, k).on_press(press).build(k)
+        raised(name, k).on_press(press).build(k)
     };
     let get = voice
         .offers_install()
@@ -936,6 +938,8 @@ fn asked<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .py(S2)
             .gap(S3)
             .radius(k.radius.md)
+            // A ground of its own on the card: it is something to press.
+            .fill(k.bg.neutral_weak.rest)
             .press_group();
         let words = row()
             .w_full()
@@ -954,7 +958,6 @@ fn asked<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
         .pt(S1)
         .pb(S2)
         .radius(k.radius.xl)
-        .fill(k.bg.neutral_weak.rest)
         .child(head)
         .child(
             col()
@@ -967,7 +970,7 @@ fn asked<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
                 .child(paragraph(asked.text.as_str(), theme::BODY, k.fg.neutral).px(S2))
                 .child(col().w_full().gap(S1).children(choices)),
         );
-    Some(card)
+    Some(kit_card(k, card))
 }
 
 /// The small picture of a file, or its icon in the same room.
@@ -1005,7 +1008,7 @@ fn attached<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El>
             .secret
             .then(|| tag("비밀로 보입니다", theme::SMALL, k.fg.warning));
         let label = Text::new(&file.label());
-        row()
+        let chip = row()
             .key(format!("attached {at} {}", name.as_str()))
             .role("group")
             .label(label.as_str().to_owned())
@@ -1015,16 +1018,17 @@ fn attached<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El>
             .center_y()
             .pl(S1)
             .radius(k.radius.md)
-            .fill(if file.secret {
-                k.bg.warning_weak
-            } else {
-                k.bg.neutral_weak.rest
-            })
             .child(sign(k, picture))
             .child(tag(label.as_str(), theme::SMALL, k.fg.neutral))
             .children(warning)
             .children(allow)
-            .child(remove.build(k))
+            .child(remove.build(k));
+        let chip = kit_card(k, chip);
+        if file.secret {
+            chip.fill(k.bg.warning_weak)
+        } else {
+            chip
+        }
     });
     let chips: Vec<El> = chips.collect();
     (!chips.is_empty()).then(|| row().w_full().flex_wrap().gap(S2).pb(S2).children(chips))
@@ -1199,7 +1203,7 @@ fn menu_key<S>(state: &mut S, port: Port<S, Chat>, key: &KeyEvent, tx: &mut Tx) 
 fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
     let told = chat.told.as_ref().map(Text::as_str);
     let ask = |words: &str, request: fn() -> Request| {
-        raised(words, k)
+        button(words, k)
             .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, request(), tx))
             .build(k)
     };
@@ -1237,7 +1241,7 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
         (State::Opening | State::Attached, _) => {}
     }
     if let Some(told) = told {
-        let button = raised("닫기", k).on_press(move |state: &mut S, tx: &mut Tx| {
+        let button = button("닫기", k).on_press(move |state: &mut S, tx: &mut Tx| {
             (port.get_mut)(state).told = None;
             focus(tx);
         });
@@ -1319,7 +1323,7 @@ fn notice(k: &Kit, title: &'static str, text: &str, button: Option<El>) -> El {
                 .scroll(ScrollSpec::default())
                 .child(paragraph(text, theme::NOTE, k.fg.muted)),
         );
-    row()
+    let notice = row()
         .key("notice")
         .role("note")
         .label(title)
@@ -1330,10 +1334,10 @@ fn notice(k: &Kit, title: &'static str, text: &str, button: Option<El>) -> El {
         .py(S3)
         .mb(S2)
         .radius(k.radius.xl)
-        .fill(k.bg.neutral_weak.rest)
         .items_start()
         .child(words)
-        .children(button)
+        .children(button);
+    kit_card(k, notice)
 }
 
 /// What is going on, always at the same place.

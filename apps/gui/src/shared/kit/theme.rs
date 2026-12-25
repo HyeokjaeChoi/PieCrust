@@ -315,12 +315,12 @@ bg_basement_pressed E2DED9 23211F
 bg_default FFFFFF 1C1A18
 bg_default_hover F5F3F0 262523
 bg_default_pressed ECEAE7 2F2D2C
-bg_floating FFFFFF 272524
-bg_floating_hover F2F0ED 333130
-bg_floating_pressed E8E6E2 3C3938
-bg_neutral_weak F1EFEC 292725
-bg_neutral_weak_hover E8E6E2 33312F
-bg_neutral_weak_pressed DFDDD9 3B3937
+bg_floating FFFFFF 242221
+bg_floating_hover F2F0ED 2D2B29
+bg_floating_pressed E8E6E2 353331
+bg_neutral_weak F1EFEC 322F2D
+bg_neutral_weak_hover E8E6E2 383533
+bg_neutral_weak_pressed DFDDD9 3D3A38
 fg_neutral 1D1B19 ECEBEA
 fg_muted 595653 B6B4B2
 fg_subtle 5F5C5A A5A4A2
@@ -422,17 +422,17 @@ impl Kit {
             warning: one("fg_warning"),
             positive: one("fg_positive"),
         };
-        let mut stroke = Stroke {
+        let stroke = Stroke {
             muted: one("stroke_muted"),
             weak: one("stroke_weak"),
             contrast: one("stroke_contrast"),
         };
-        // With increased contrast rune already goes further than these.
+        // With increased contrast rune already goes further than these words. Its strong edge is
+        // translucent, though, and weaker than ours.
         if env.increased_contrast {
             fg.muted = kit.c.text_muted;
             fg.subtle = kit.c.text_faint;
             fg.link = kit.c.text_accent;
-            stroke.contrast = kit.c.border_strong;
         }
         Self {
             crust: role("crust").is_some_and(|(on, _)| on == "1"),
@@ -510,16 +510,28 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
         state.icon = ink;
         state.bg = ground;
     }
+    // With increased contrast what floats has an edge too: its ground alone says little. The
+    // edge is a shadow, which takes no room.
+    let edge = env.increased_contrast.then_some(Shadow {
+        x: 0.0,
+        y: 0.0,
+        blur: 0.0,
+        spread: HAIR,
+        color: stroke.contrast,
+        inset: false,
+    });
     let shadow = |(y, blur, light, night): (f32, f32, f32, f32)| {
         let strength = if env.dark { night } else { light };
-        vec![Shadow {
+        let mut shadows = vec![Shadow {
             x: 0.0,
             y,
             blur,
             spread: 0.0,
             color: color("shadow", env.dark).alpha(strength),
             inset: false,
-        }]
+        }];
+        shadows.extend(edge);
+        shadows
     };
     // A round button over the text.
     k.elevation.raised = shadow(ROUND_SHADOW);
@@ -581,7 +593,11 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
     k.metrics.menu = Some(MenuMetrics {
         fill: Some(bg.floating.rest),
         border_width: HAIR,
-        border_color: Some(stroke.weak),
+        border_color: Some(if env.increased_contrast {
+            stroke.contrast
+        } else {
+            stroke.weak
+        }),
         padding: S1,
         ..MenuMetrics::kit(&k)
     });

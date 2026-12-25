@@ -8,7 +8,7 @@ use super::model::Page;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     AT_SIGN, Color, El, FOLDERS, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
-    chevron, col, el, icon_button, label, paragraph, path, row, side_row, tag,
+    chevron, col, el, field, icon_button, label, paragraph, path, row, side_row, tag,
 };
 use crate::shared::panel::{Top, panel};
 use crate::shared::{Port, Request};
@@ -65,8 +65,6 @@ fn tree<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
     let search = TextInput::new(&page.typed)
         .label(SEARCH)
         .placeholder(SEARCH)
-        .width(None)
-        .large()
         .on_edit(move |state: &mut S| &mut get_mut(state).typed)
         .on_submit(move |state: &mut S, tx: &mut Tx| {
             get_mut(state).search();
@@ -85,10 +83,8 @@ fn tree<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
                 page.typed.replace_text("");
             }
             clears
-        })
-        .build(k)
-        .border(theme::HAIR, k.stroke.contrast)
-        .fill(k.bg.default.rest);
+        });
+    let search = field(search, k);
     let of_row = k.clone();
     let rows = col()
         .w_full()

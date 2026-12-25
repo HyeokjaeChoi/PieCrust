@@ -122,22 +122,39 @@ fn filled(name: &str, k: &Kit, ground: Ground, ink: Color) -> Button {
         .press_on_return(true)
 }
 
-/// A field for one line. Like a button it lies flat on a ground of its own.
-pub(crate) fn field(input: TextInput, k: &Kit) -> El {
-    let edge = if k.is_increased_contrast() {
-        theme::HAIR
+/// With increased contrast, what its ground alone sets apart has an edge too. It is drawn
+/// inside, so that nothing moves.
+pub(crate) fn edged(k: &Kit, content: El) -> El {
+    if k.is_increased_contrast() {
+        content.outline(theme::HAIR, -theme::HAIR, k.stroke.contrast)
     } else {
-        0.0
+        content
+    }
+}
+
+/// What lies on the frame of the window: the ground of what floats, with a light edge, which is
+/// a strong one with increased contrast.
+pub(crate) fn card(k: &Kit, content: El) -> El {
+    let edge = if k.is_increased_contrast() {
+        k.stroke.contrast
+    } else {
+        k.stroke.weak
     };
+    content.fill(k.bg.floating.rest).border(theme::HAIR, edge)
+}
+
+/// A field for one line: the ground of the page, with an edge that it is found by. Its ring is
+/// inside, where no scrolling body cuts it.
+pub(crate) fn field(input: TextInput, k: &Kit) -> El {
     input
         .plain()
         .width(None)
         .height(theme::BUTTON)
         .build(k)
-        .fill(k.bg.neutral_weak.rest)
-        .border(edge, k.stroke.contrast)
+        .fill(k.bg.default.rest)
+        .border(theme::HAIR, k.stroke.contrast)
         .radius(k.radius.md)
-        .focus_within_ring(theme::RING, 0.0, k.fg.accent)
+        .focus_within_ring(theme::RING, -theme::RING, k.fg.accent)
 }
 
 /// A field that looks like the rows around it until the keyboard is in it.
@@ -150,7 +167,15 @@ pub(crate) fn search_field(input: TextInput, k: &Kit, key: &'static str) -> El {
         .fill(k.bg.default.rest)
         .group_opacity(0.0, 1.0)
         .group_focus_within(BOX);
+    // It has an edge only with increased contrast: the rows around it have none.
+    let edge = if k.is_increased_contrast() {
+        theme::HAIR
+    } else {
+        0.0
+    };
     let input = field(input, k)
+        .border(edge, k.stroke.contrast)
+        .focus_within_ring(theme::RING, 0.0, k.fg.accent)
         .fill(Color::TRANSPARENT)
         .hover_fill(k.bg.basement.hover)
         .key(key);
@@ -354,6 +379,13 @@ pub(crate) fn choosing_button(
     let ink = if chosen { k.fg.accent } else { k.fg.muted };
     let (fill, ground) = (k.bg.default.rest, k.bg.neutral_weak);
     let radius = IconButtonMetrics::kit(k).large.radius;
+    // As `edged` draws it, on the ground that slides to the chosen one.
+    let outline = if k.is_increased_contrast() {
+        theme::HAIR
+    } else {
+        0.0
+    };
+    let edge = k.stroke.contrast;
     let glyph = move |ink| {
         // As large as the button around the icon.
         let out = Some(-(theme::BUTTON - theme::ICON) / 2.0);
@@ -362,6 +394,7 @@ pub(crate) fn choosing_button(
                 .pin(out, out, out, out)
                 .radius(radius)
                 .fill(fill)
+                .outline(outline, -outline, edge)
                 .matched(group)
                 .matched_in_place()
                 .matched_motion(theme::SLIDE)

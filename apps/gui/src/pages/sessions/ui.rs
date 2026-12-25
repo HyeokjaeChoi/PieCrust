@@ -8,8 +8,8 @@ use super::model::{Line, Sessions};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     El, FocusGroupAxis, GrowthSpec, InputMode, Key, Kit, LiveRegion, MORE, MenuItem, PointerPress,
-    ScrollSpec, TextInput, Tx, button, col, context_menu, el, icon_button, label, live, paragraph,
-    path, row, search_field, side_row, tag, waits,
+    ScrollSpec, TextInput, Tx, col, context_menu, edged, el, icon_button, label, live, paragraph,
+    path, raised, row, search_field, side_row, tag, waits,
 };
 use crate::shared::{Port, Request};
 
@@ -190,7 +190,7 @@ fn list<S: 'static>(
                     k.fg.muted,
                 ))
                 .child(
-                    button("다시 읽기", k)
+                    raised("다시 읽기", k)
                         .on_press(move |state: &mut S, tx: &mut Tx| {
                             (port.ask)(state, Request::List, tx);
                         })
@@ -338,7 +338,9 @@ fn entry<S: 'static>(
     // The chosen one lets the page through.
     let ground = if open { k.bg.default } else { k.bg.basement };
     let words = row().child(col().grow(1.0).min_w(0.0).child(first).children(second));
-    let line = side_row(k, ground, name, width, words)
+    let line = side_row(k, ground, name, width, words);
+    let line = if open { edged(k, line) } else { line };
+    let line = line
         .key(row_key(&entry.id))
         .h(height)
         .on_press(move |state: &mut S, tx: &mut Tx| {

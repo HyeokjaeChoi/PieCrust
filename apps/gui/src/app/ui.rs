@@ -10,8 +10,9 @@ use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, TextEdit, TextInput,
-    Tx, WRITE, button, choosing_button, col, danger, dialog_pops, el, field, grip, icon_button,
-    keycaps, kit, label, mark, panel, paragraph, primary, row, side_row, signed, waits_for_another,
+    Tx, WRITE, button, card, choosing_button, col, danger, dialog_pops, dot, el, field, grip,
+    icon_button, keycaps, kit, label, mark, panel, paragraph, primary, row, side_row, signed,
+    waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -128,23 +129,30 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
 /// Says that the conversation by voice is on, and turns it off.
 fn talking(app: &App, k: &Kit) -> El {
     let words = if app.chat.is_reading() {
-        "● 음성 대화 · 읽는 중, Esc로 멈춥니다"
+        "음성 대화 · 읽는 중, Esc로 멈춥니다"
     } else {
-        "● 음성 대화"
+        "음성 대화"
     };
     let off = button("음성 대화 끄기", k).on_press(|app: &mut App, tx: &mut Tx| {
         app.chat.converse();
         chat::focus(tx);
     });
-    row()
-        .key("talk")
+    let line = row()
         .w_full()
         .px(S4)
         .py(S1)
         .gap(S2)
         .center_y()
+        .radius(k.radius.xl)
+        .child(dot(k.fg.critical))
         .child(label(words, theme::SMALL, k.fg.neutral).grow(1.0))
-        .child(off.build(k))
+        .child(off.build(k));
+    col()
+        .key("talk")
+        .w_full()
+        .px(S2)
+        .pb(S2)
+        .child(card(k, line))
 }
 
 fn bar(inset: f32) -> El {
