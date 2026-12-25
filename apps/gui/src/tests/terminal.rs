@@ -464,6 +464,19 @@ fn cp12_gui_terminal_ends_a_shell_unasked() {
         "{tree}"
     );
 
+    // The upper end of the button is not that of the edge which resizes the sheet.
+    let button = ui.window.elements().into_iter().find(|element| {
+        element.role == "button" && element.accessible_name.as_deref() == Some("끝내기")
+    });
+    let [x, y, width, _] = button.unwrap().rect;
+    let (x, y) = (x + width / 2.0, y + 2.5);
+    ui.window.pointer_move(x, y);
+    ui.window.pointer_down(x, y);
+    ui.window.pointer_up(x, y);
+    ui.settle();
+    assert!(ui.shows(ASKS));
+    ui.press(Key::Escape);
+
     // Enter and Esc keep the shell, and the agent goes on. The question resizes no shell.
     for key in [Key::Enter, Key::Escape] {
         ui.click("button", "끝내기");

@@ -502,8 +502,9 @@ pub(crate) fn grip<S: 'static>(
         Edge::Right => el()
             .pin(Some(0.0), Some(0.0), None, Some(0.0))
             .w(theme::GRIP),
+        // Half of it lies above the sheet, whose buttons begin right below.
         Edge::Bottom => el()
-            .pin(Some(0.0), Some(0.0), Some(0.0), None)
+            .pin(Some(0.0), Some(-theme::GRIP / 2.0), Some(0.0), None)
             .h(theme::GRIP),
     };
     edge.key("grip")

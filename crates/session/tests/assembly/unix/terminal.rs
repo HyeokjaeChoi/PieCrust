@@ -276,7 +276,9 @@ pub(crate) fn cp08_terminal_outlives_its_session() -> Tried {
         let (rows, columns) = PLACE;
         let open = TerminalAsk::Open { rows, columns };
         terminal.answer(&open).await?;
-        let writes = r#"exec 9> alive; while :; do i=$((i+1)); echo x > "$HOME/f$i"; done"#;
+        // While one of these lives, the folder cannot go.
+        let writes = "exec 9> alive; cd; for n in 1 2 3 4 5 6 7 8; do \
+                      (while :; do i=$((i+1)); : > $n.$i; done) & done";
         let keys = format!("{writes}\r").into_bytes();
         terminal.answer(&TerminalAsk::Type { at: 0, keys }).await?;
         let alive = listen(place.path("ws/alive")).await?;
