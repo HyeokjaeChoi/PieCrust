@@ -25,8 +25,8 @@ pub struct Costs {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CostNews {
-    /// How it stands now.
-    Now(Cost),
+    /// The numbers are others than before: [`Costs::now`].
+    Changed,
     /// A sentence for the user.
     Line(String),
     /// A request for this model was sent. If the user has not chosen it, tell them: [`not_chosen`].
@@ -70,7 +70,7 @@ impl Costs {
                 News::Asked(model) => CostNews::Asked(model),
                 news => CostNews::Line(line(&news)),
             },
-            Ok(()) = self.account.changed() => CostNews::Now(self.now()),
+            Ok(()) = self.account.changed() => CostNews::Changed,
             else => std::future::pending().await,
         }
     }

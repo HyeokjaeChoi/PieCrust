@@ -258,14 +258,13 @@ fn rewrite(
 }
 
 /// How many images a message has that the API sees as images, and how many bytes of base64 they
-/// are. What a tool gets as its input is text, whatever it looks like.
+/// are. Of the blocks that [`BLOCK`] lets through only an image has a source. What a tool gets as
+/// its input is text, whatever it looks like.
 fn images(message: &Json<'_>) -> (u64, usize) {
-    let of = |block: &Json<'_>| match (block.member("type"), block.member("source")) {
-        (Some(Json::Text(tag)), Some(source)) if tag == "image" => match source.member("data") {
-            Some(Json::Text(data)) => (1, data.len()),
-            _ => (1, 0),
-        },
-        _ => (0, 0),
+    let of = |block: &Json<'_>| match block.member("source").map(|source| source.member("data")) {
+        Some(Some(Json::Text(data))) => (1, data.len()),
+        Some(_) => (1, 0),
+        None => (0, 0),
     };
     let blocks = message.member("content").map_or(&[][..], Json::items);
     let inner = blocks.iter().flat_map(|block| {

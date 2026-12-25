@@ -32,9 +32,11 @@ fn answered(ledger: &mut Ledger, body: &Value, input: u64) {
     ledger.settle(hold, end, NOW);
 }
 
-/// What is held for the request that was sent last, if nothing else runs.
+/// What is held for the request that was sent last, if nothing else runs. It counts as spent for a
+/// process that is killed now.
 fn held(ledger: &Ledger) -> u64 {
-    ledger.kept().spent - ledger.spent()
+    assert_eq!(ledger.kept().spent, ledger.spent() + ledger.held());
+    ledger.held()
 }
 
 #[test]
@@ -120,6 +122,7 @@ fn cp26_requests_beside_each_other_pass_the_limit_together() {
             Ok((_, hold)) => holds.push(hold),
             Err(why) => break why,
         }
+        assert!(holds.len() < 1_000, "they cost nothing");
         assert!(ledger.kept().spent <= DOLLAR);
     };
     // One after the other could still be sent, so whoever asks may ask again.
@@ -160,6 +163,15 @@ fn cp26_beginning_that_the_api_has_counted_is_counted_by_its_bytes() {
     // Other effort and another length of the answer change nothing in what was counted.
     next["output_config"] = json!({"effort": "low"});
     assert_eq!(hold(&mut ledger, &next), (80_000 + new + MARGIN) * 5);
+
+    // The last 64 conversations are remembered beside each other, and each of them once.
+    let other = |at: u64| request(OPUS, 1, &[&at.to_string()]);
+    for at in (1..64).chain([1]) {
+        answered(&mut ledger, &other(at), 1);
+    }
+    assert_eq!(hold(&mut ledger, &first), (80_000 + MARGIN) * 5);
+    answered(&mut ledger, &other(64), 1);
+    assert!(hold(&mut ledger, &first) > 300_000 * 5);
 }
 
 #[test]
@@ -234,6 +246,14 @@ fn cp26_input_that_looks_like_an_image_is_counted_as_one() {
     ] {
         let seen = input(block);
         assert!(seen > bytes, "{seen}");
+    }
+    // Nothing else with a source gets through, or it would be counted as an image.
+    for tag in ["text", "document", "search_result"] {
+        let mut asks = request(OPUS, 1, &["a"]);
+        let block = json!({"type": tag, "text": "a", "source": image["source"]});
+        asks["messages"][0]["content"][0] = block;
+        let refusal = refused(&mut Ledger::default(), &asks);
+        assert!(matches!(refusal, Some(Not::Checked(_))), "{refusal:?}");
     }
 }
 

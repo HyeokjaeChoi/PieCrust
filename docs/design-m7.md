@@ -902,7 +902,7 @@ node <pi> --mode json -p --no-session --no-approve --no-context-files --offline
 - `child.ts`는 `bash`의 명령이 `m7/guidance`의 `onlyReads`를 지나지 않으면 막는다. **정직한 모델을 위한 것이고 경계가 아니다.** 경계는 같은 샌드박스다.
 - 자식에게는 `explore`, 호스트 명령, `remember`, MCP가 없다. 그래서 다시 가지를 치지 못하고 승인을 물을 도구도 없다. 저장소의 `.pi/agents`는 읽지 않는다.
 - 한계: 40턴 또는 10분이면 끝내고 그때까지의 마지막 말을 답으로 준다. 한 줄 1 MiB, 답 하나 16 KiB. 넘으면 자르고 그렇게 적는다.
-- `message_end`의 `usage`를 더해 자식이 끝날 때 `pi.appendUsage({kind: "explore", …})`로 한 번 적는다. 실패하거나 중단된 것도 적는다. pi의 `get_session_stats`가 이것을 세므로 지금의 비용 표시가 맞는다.
+- `message_end`의 `usage`를 더해 자식이 끝날 때 `pi.appendUsage({kind: "explore", …})`로 한 번 적는다. 실패하거나 중단된 것도 적는다. pi의 `get_session_stats`가 이것을 세므로 token의 표시가 맞는다. 비용은 proxy가 센다.
 - 계획 모드에서도 쓴다. `plan`의 읽는 도구 목록에 `explore`를 더한다.
 
 ### 비용의 한계

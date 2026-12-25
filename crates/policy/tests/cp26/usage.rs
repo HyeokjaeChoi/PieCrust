@@ -131,6 +131,15 @@ fn cp26_answer_without_its_end_is_counted_as_a_whole_one() {
             ],
             cut(Some(OPUS), begun),
         ),
+        // Another event that looks like the end.
+        (
+            vec![
+                start(OPUS),
+                json!({"type": "ping", "delta": {"stop_reason": "end_turn"},
+                    "usage": {"output_tokens": 15}}),
+            ],
+            cut(Some(OPUS), begun),
+        ),
         // The beginning is missing or says nothing of the input.
         (
             vec![delta("end_turn", &json!({"output_tokens": 15}))],
@@ -188,6 +197,21 @@ fn cp26_line_without_an_end_fills_the_memory_or_hides_the_usage() {
             .as_bytes(),
     );
     assert!(matches!(meter.end_of(true, AFTER, false), End::Cut { .. }));
+
+    // Whether it comes in one piece or two.
+    let data = format!("data: {end}");
+    for (more, is_read) in [(0, true), (1, false)] {
+        let line = format!("{data}{}", " ".repeat((64 << 10) - data.len() + more));
+        for cut_at in [0, 1_000] {
+            let (first, second) = line.as_bytes().split_at(cut_at);
+            let mut meter = read(&[start(OPUS)]);
+            [first, second, b"\n"]
+                .iter()
+                .for_each(|part| meter.feed(part));
+            let counted = matches!(meter.end_of(true, AFTER, false), End::Counted(_));
+            assert_eq!(counted, is_read, "{more} {cut_at}");
+        }
+    }
 
     let mut meter = read(&[start(OPUS), words(&"a".repeat(1 << 20))]);
     meter.feed(event(&end).as_bytes());

@@ -56,7 +56,10 @@ fn cp26_request_names_the_models_that_may_answer_instead() {
         {"model": "claude-opus-4-8", "speed": null},
     ]);
     assert_eq!(body(&sent)["fallbacks"], instead);
-    assert_eq!(sent.expect("not sent").0.betas, BTreeSet::from([FALLBACK]));
+    let (upstream, hold) = sent.expect("not sent");
+    assert_eq!(upstream.betas, BTreeSet::from([FALLBACK]));
+    let shown: Vec<&str> = hold.instead().collect();
+    assert_eq!(shown, ["claude-fable-5-1", "claude-opus-4-8"]);
 
     // The API would refuse a request that names a model that cannot stand in for it.
     let sent = send_with(&mut ledger, &request(OPUS, 1, &["a"]), &headers);

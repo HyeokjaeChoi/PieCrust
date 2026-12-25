@@ -1,4 +1,4 @@
-use piecrust_policy::cost::{Ledger, Tokens, all_stand_ins, known, stand_ins};
+use piecrust_policy::cost::{Ledger, Tokens, all_stand_ins, known, same, stand_ins};
 
 use crate::{NOW, OPUS, choosing, counted, request, send};
 
@@ -117,7 +117,10 @@ fn cp26_name_that_is_not_a_model_has_a_price() {
     ] {
         assert_eq!(known(name), None, "{name}");
     }
-    assert_eq!(known("claude-opus-5-5-20260101"), known(OPUS));
+    let dated = "claude-opus-5-5-20260101";
+    assert_eq!(known(dated), known(OPUS));
+    assert!(same(dated, OPUS) && same("m", "m"));
+    assert!(!same(OPUS, "claude-opus-5") && !same("m", "n"));
 }
 
 /// From the table of the documentation, without the pairs that refuse what pi sends.

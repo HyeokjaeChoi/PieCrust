@@ -660,7 +660,7 @@ impl Loop {
                 }
                 Next::Costs(news) => {
                     match news {
-                        CostNews::Now(cost) => drop(self.step(Event::Costs(cost))),
+                        CostNews::Changed => self.show_costs(),
                         CostNews::Line(line) => self.explain(line),
                         CostNews::Asked(model) if !self.used.contains(&model) => {
                             self.explain(not_chosen(&model));
@@ -815,9 +815,11 @@ impl Loop {
         }
     }
 
-    /// Shows how the costs stand now.
+    /// Shows how the costs stand now, if that is something new.
     fn show_costs(&mut self) {
-        if let Some(cost) = self.costs.as_mut().map(Costs::now) {
+        if let Some(cost) = self.costs.as_mut().map(Costs::now)
+            && cost != *self.session.borrow().cost()
+        {
             drop(self.step(Event::Costs(cost)));
         }
     }

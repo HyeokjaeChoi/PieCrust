@@ -1638,6 +1638,8 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 | CP-26 | `cp26_fast_mode_is_not_said_or_is_said_when_it_is_off` | all |
 | CP-26 | `cp26_headless_run_forgets_what_the_session_has_cost` | macos |
 | CP-26 | `cp26_headless_run_forgets_what_the_session_has_cost` | linux |
+| CP-26 | `cp26_headless_run_believes_a_pi_that_says_too_little` | macos |
+| CP-26 | `cp26_headless_run_believes_a_pi_that_says_too_little` | linux |
 | CP-26 | `cp26_user_is_not_told_what_to_do_about_a_request_that_was_not_sent` | all |
 | CP-26 | `cp26_user_is_not_told_who_answered_or_where_to_choose` | all |
 | CP-26 | `cp26_limit_or_choices_are_lost_when_the_session_is_opened_again` | macos |

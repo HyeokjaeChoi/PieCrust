@@ -221,10 +221,11 @@ async fn cp26_other_model_answers_and_nobody_says_so() {
         }]
     );
     // There is none to choose for this one.
-    let (mut world, _requests) = world_with_llm(answer(OPUS, "refusal", refused)).await;
-    world.exchange(&world.request(BODY)).await;
+    let last = "claude-opus-4-8";
+    let (mut world, _requests) = world_with_llm(answer(last, "refusal", refused)).await;
+    world.exchange(&world.request(&asks(last))).await;
     world.settled().await;
-    assert_eq!(world.news(), [News::Asked(OPUS.to_owned())]);
+    assert_eq!(world.news(), [News::Asked(last.to_owned())]);
 
     let attempt = |kind, model, output| {
         format!(
