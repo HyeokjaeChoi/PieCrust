@@ -408,9 +408,11 @@ pub(crate) fn cp29_panel_shows_another_state_than_the_hooks_have() -> Tried {
             let why = shown.each.first().map(|own| &own.unused);
             check(why.is_some_and(|why| !why.is_empty()), what, &shown)?;
             same(what, state(&shown), Some(Turned::Unusable))?;
-            // Turning it on changes nothing, and does not look as if it did.
-            let shown = manage(&open, Manage::Turn(Whose::Mine, true)).await?;
-            same(what, state(&shown), Some(Turned::Unusable))?;
+            // Turning it changes nothing, and does not look as if it did.
+            for on in [false, true] {
+                let shown = manage(&open, Manage::Turn(Whose::Mine, on)).await?;
+                same(what, state(&shown), Some(Turned::Unusable))?;
+            }
             open.end().await.map(drop)
         })
     };
