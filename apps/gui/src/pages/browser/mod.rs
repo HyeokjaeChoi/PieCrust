@@ -233,7 +233,16 @@ pub(crate) fn view<S: 'static>(
     panel(top, k, port.ask, None)
         .children(why)
         .children(tabs.map(|tabs| tabs.key("browser tabs row")))
-        .child(chrome::bar(page, k, port).key("browser bar"))
+        // Without the tabs the ring of the address would touch the line above.
+        .child(
+            chrome::bar(page, k, port)
+                .key("browser bar")
+                .mt(if page.browser.tabs.is_empty() {
+                    S1
+                } else {
+                    0.0
+                }),
+        )
         .children(status.map(|status| status.key("browser status")))
         .children(list)
         .children(chrome::notice(page, k))

@@ -1,9 +1,11 @@
 //! The page of the servers in the sandbox, and the way of one into the user's own browser.
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent};
+use piecrust_client::approval::Event as Approval;
 use piecrust_client::browser::{Browser, Tab};
 use piecrust_client::{Ask, Command, Found, MAX_SERVERS, OFFER_WARNING, Server, Update};
 use piecrust_core::{Event, Session, Text};
+use piecrust_testkit::fixtures;
 use piecrust_testkit::replay::attached;
 
 use super::{NONE, Ui};
@@ -464,4 +466,18 @@ fn cp24_tui_errors_of_a_page_are_sent_or_lost() {
             "another text went"
         );
     }
+
+    // Under an approval the key puts nothing into the message.
+    let mut ui = Ui::new(80, 30);
+    ui.open_servers();
+    ui.browser(browser);
+    let [push, ..] = fixtures::questions().map(|(question, _)| question);
+    ui.update(Update::Approval(Approval::Asked(push)));
+    assert!(ui.screen().contains("PieCrust 승인"), "{}", ui.screen());
+    ui.key(KeyCode::Tab, NONE);
+    // Put down, then out of the overlay: nothing is there to send.
+    ui.key(KeyCode::Esc, NONE);
+    ui.key(KeyCode::Esc, NONE);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), []);
 }

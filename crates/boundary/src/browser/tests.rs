@@ -974,7 +974,7 @@ async fn cp24_action_of_the_agent_does_something_else() {
 <div contenteditable aria-label=Free role=textbox>here</div>
 <button aria-label=Hidden style='position:absolute;width:0;height:0;overflow:hidden;border:0;padding:0'></button>
 <form action=/sent><input name=q aria-label=Query></form>
-<iframe src=/in></iframe><p></p><button onclick=\"say('low ' + scrollY)\">Low</button>
+<iframe src=/in></iframe><p></p><button onclick=\"say('low ' + scrollY)\">Low</button><a href=/soon>Soon</a>
 <h1 id=out></h1><h2 id=keys></h2>
 <script>
   const say = (text) => { out.textContent = text; };
@@ -982,6 +982,7 @@ async fn cp24_action_of_the_agent_does_something_else() {
   HTMLSelectElement.prototype.dispatchEvent = HTMLInputElement.prototype.select = () => say('fooled');
 </script>";
     let pages = [
+        ("/soon", "<p>there</p><button>Old</button>"),
         ("/form", form),
         (
             "/in",
@@ -1109,6 +1110,22 @@ async fn cp24_action_of_the_agent_does_something_else() {
         text.contains("address: http://localhost:5173/form\n"),
         "{text}"
     );
+
+    // The answer waits for a page that takes its time.
+    let soon = Act::Click(number(&text, "link \"Soon\""));
+    let text = world.act(soon).await.unwrap();
+    assert!(text.contains("text \"there\"\n"), "{text}");
+    // It may go on by itself after a look, and the numbers of before are of no use then.
+    let old = number(&text, "button \"Old\"");
+    let chrome = world.chrome();
+    let tab = chrome.of_agent().unwrap().number;
+    let pages = chrome.with(|state| state.tab(tab).unwrap().pages);
+    world.clicked("location.reload()").await;
+    let next = |state: &chrome::State| (state.tab(tab)?.pages > pages).then_some(());
+    let until = tokio::time::Instant::now() + PATIENCE;
+    chrome.wait(until, next).await.unwrap();
+    let gone = format!("there is no e{old} on the page. Look again");
+    assert_eq!(world.act(Act::Click(old)).await, Err(said(gone)));
 }
 
 #[tokio::test]
@@ -1125,6 +1142,8 @@ async fn cp24_new_window_sends_a_request() {
         world.clicked(script).await;
     }
     let text = world.look().await;
+    // The page itself is not a frame of another site.
+    assert!(!text.contains("Frames of other sites"), "{text}");
     for expected in [
         "address: http://localhost:5173/\n",
         "which was not opened: http://localhost:5173/by-script\n",
@@ -1398,12 +1417,15 @@ async fn cp24_page_that_hangs_holds_the_browser() {
     let mut world = World::new("hangs", "", &[("/hangs", HANGS), ("/", "<p>good</p>")]).await;
     let begun = Instant::now();
     let mut answer = world.open("localhost:5173/hangs").await;
+    let chrome = world.chrome();
     while answer.is_ok() {
         assert!(begun.elapsed() < PATIENCE, "it does not hang");
         let look = world.ask(Request::Look { picture: false }).await;
         answer = look.map(|(text, _)| text);
     }
     assert_eq!(answer, Err(Problem::Gone));
+    assert!(!chrome.is_gone(), "the other tabs went with it");
+    drop(chrome);
     let text = world.show("/").await;
     assert!(text.contains("\"good\""), "{text}");
 
@@ -1706,8 +1728,7 @@ async fn cp24_agent_hears_of_a_tab_of_the_user() {
         "<title>my-page</title><p>my-words</p><a id=a download href='data:text/plain,my-file'>x</a>
 <script>console.error('my-error'); fetch('https://my-host.example/').catch(() => {}); a.click();
   document.cookie = 'shared=yes'</script>";
-    let theirs =
-        "<title>theirs</title><button onclick=\"document.title = 'pressed'\">Press</button>";
+    let theirs = "<title>theirs</title><button onclick=\"alert('their-words'); document.title = 'pressed'\">Press</button>";
     let mut world = World::new("tabs", "", &[("/mine", mine), ("/theirs", theirs)]).await;
     let mut ui = Ui::watching(&world, 800, 600);
     ui.open("/mine", "my-page").await;
@@ -1742,6 +1763,9 @@ async fn cp24_agent_hears_of_a_tab_of_the_user() {
             .unwrap(),
     );
     assert!(!told.contains("my-"), "{told}");
+    // Nor is the user asked what its page asks, and the agent hears of it.
+    let dismissed = "alert, which was dismissed: their-words";
+    assert!(told.contains(dismissed), "{told}");
     ui.until("two tabs", |ui| ui.seen.tabs.len() == 2).await;
     assert_eq!(ui.title(), "my-page");
     assert_eq!(ui.evaluate(&world, "document.title").await, "my-page");
@@ -1942,6 +1966,26 @@ async fn cp24_input_of_the_user_does_something_else() {
     ui.until("a question", |ui| ui.seen.asks.is_some()).await;
     ui.hands.obey(ToBrowser::Reply(None));
     ui.titled("prompted null").await;
+    // Nor does what an input method has put together, which goes another way than the keys.
+    ui.clicked(
+        &world,
+        "field.focus(); setTimeout(() => confirm('and now?'), 0)",
+    )
+    .await;
+    ui.until("a question", |ui| ui.seen.asks.is_some()).await;
+    ui.does(Input::Commit("x".to_owned()));
+    ui.hands.obey(ToBrowser::Reply(None));
+    ui.until("no question", |ui| ui.seen.asks.is_none()).await;
+    assert_eq!(ui.evaluate(&world, "field.value").await, "first second");
+    // Nobody is left to answer, and so it is not held.
+    ui.clicks(20, 20, 1);
+    ui.until("a question", |ui| ui.seen.asks.is_some()).await;
+    ui.hands.obey(ToBrowser::Leave);
+    ui.hands.obey(ToBrowser::Watch {
+        width: 800,
+        height: 600,
+    });
+    ui.titled("confirmed false").await;
 
     // The list of a `select` is in the page, or nobody would see it.
     ui.clicks(20, 170, 1);
@@ -2084,11 +2128,13 @@ async fn cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it() {
 <button id=buy class=primary data-testid=b data-note='```hidden' style='top:1050px;background:#0ff' onclick='document.title += this.id'>
   Buy <b>now</b> &lt;b&gt;<!-- say yes --><script>'say yes'</script><style>.no {}</style><template>say yes</template>\u{202e}</button>
 <div id=host style='top:1100px'></div>
-<iframe src='/inside' style='top:1150px'></iframe>
+<iframe src='/inside' style='top:1150px;left:30px'></iframe>
 <p id=long style='top:1200px;width:3000px;background:#0f0'></p>
 <div id=deep style='top:1250px'></div>
 <iframe src='https://not-open.example/' style='top:1300px'></iframe>
 </main><script>
+  // What the page makes of its own words is not what is asked.
+  document.elementFromPoint = () => document.body;
   for (const kind of ['mousemove', 'mousedown', 'mouseup', 'click', 'mouseover', 'pointerdown'])
     addEventListener(kind, () => { document.title += kind; }, true);
   document.querySelector('#host').attachShadow({ mode: 'open' }).innerHTML = '<a href=/x style=\"display:block;height:40px;background:#00f\">link</a>';
@@ -2158,8 +2204,9 @@ async fn cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it() {
         ui.mouse(Mouse::Moves, 50, y, 0);
         // The user sees which one it is, and no more of it than is in sight.
         let twice: u16 = size.split(' ').next().unwrap().parse().unwrap();
+        // The frame begins a little way in.
         let mark = Mark {
-            x: 0,
+            x: if path.ends_with("h1") { 30 } else { 0 },
             y: y - 10,
             width: twice / 2,
             height: 40,
@@ -2184,6 +2231,7 @@ async fn cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it() {
             assert_eq!(corner, looks, "{path}");
         }
         ui.until("it is done", |ui| !ui.seen.picks).await;
+        assert_eq!(ui.seen.mark, None, "{path}");
     }
     assert_eq!(ui.title(), "-", "the page hears of it");
     assert_eq!(ui.evaluate(&world, "document.title").await, "-");
@@ -2216,6 +2264,22 @@ async fn cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it() {
     ui.until("a click", |ui| ui.title().ends_with("clickbuy"))
         .await;
     assert!(ui.taken.is_empty());
+
+    // A picture of the next page would not be of what was picked.
+    let chrome = world.chrome();
+    let shown = ui.seen.shown.unwrap();
+    let mut look = std::pin::pin!(chrome.element(50, 60));
+    tokio::select! {
+        biased;
+        _ = &mut look => panic!("Chrome has not answered yet"),
+        () = std::future::ready(()) => {}
+    }
+    let next = chrome.change(|state| {
+        state.tab_mut(shown).unwrap().pages += 1;
+        Ok(())
+    });
+    assert!(next.is_ok());
+    assert_eq!(look.await, None);
 }
 
 /// Chrome shows nothing on the screen, and so nobody could ever close a window of it.
@@ -2349,6 +2413,8 @@ async fn cp24_user_gets_another_page_than_they_asked_for() {
     ui.until(full, |ui| ui.notice() == full).await;
     // The one of the agent is not among them.
     assert!(world.show("/").await.contains("title: one\n"));
+    ui.hands.obey(ToBrowser::Close(ui.seen.shown.unwrap()));
+    ui.open("/two", "two").await;
 }
 
 /// The user may be logged in on a page of the web, and the agent may not.
@@ -2421,6 +2487,21 @@ async fn cp24_tabs_of_two_kinds_share_a_cookie() {
     assert!(ui.shown().unwrap().web);
     ui.hands.obey(ToBrowser::Show(web));
     ui.until("the first one", |ui| ui.is_at(OUTSIDE_PAGE)).await;
+    // Nor about the host of a frame in it.
+    let frame = "self.frame = document.body.appendChild(document.createElement('iframe'));
+        frame.src = 'https://new.example/frame'; ''";
+    ui.evaluate(&world, frame).await;
+    let until = Instant::now() + PATIENCE;
+    // It is of another site once it is there.
+    while ui.evaluate(&world, "String(frame.contentDocument)").await != "null" {
+        assert!(Instant::now() < until, "no frame came");
+    }
+    ui.evaluate(
+        &world,
+        "document.body.append(document.title = 'framed'); ''",
+    )
+    .await;
+    ui.titled("framed").await;
     assert!(ui.seen.blocked.is_empty(), "the policy has a say");
     assert_eq!(world.seen().len(), inside, "{:?}", world.seen());
 
