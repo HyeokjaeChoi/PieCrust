@@ -1816,6 +1816,17 @@ fn cp12_gui_mcp_panel_leaves_out_a_server_or_what_became_of_it() {
         }
     }
     assert!(ui.shows(".cursor/mcp.json") && ui.shows("EPERM"));
+    // What is said of the names is prose, in the font and the color of a warning.
+    let elements = ui.window.elements();
+    let said = elements.iter().find(|element| {
+        let text = element.text.as_deref();
+        text == Some("allow에 적었지만 서버에 없는 도구: get_isue")
+    });
+    let said = said.unwrap_or_else(|| panic!("{:#?}", ui.texts()));
+    let k = theme::build(&KitEnv::new(false));
+    assert_eq!(said.text_color, Some(k.fg.warning), "{said:#?}");
+    let size = said.text_style.as_ref().map(|style| style.size);
+    assert_eq!(size, Some(theme::NOTE.size), "{said:#?}");
 }
 
 /// What is seen of a card's words outside of it.
@@ -2439,5 +2450,23 @@ fn cp12_gui_tooltip_of_a_button_above_the_code_covers_it() {
             let [_, top, _, tall] = tip.rect;
             assert!(top + tall <= y + 0.5, "{name}: {top}+{tall} over {y}");
         }
+    }
+}
+
+#[test]
+fn cp12_gui_place_is_lost_when_the_sidebar_comes_back_by_its_key() {
+    // The column is as wide with the sidebar as without it, so no line wraps anew.
+    for size in [USUAL, WIDE] {
+        let mut ui = Ui::after(size, fixtures::long_session(12));
+        ui.press(Key::PageUp);
+        let before = conversation(&ui);
+        ui.chord(Key::Command('b'), COMMAND);
+        ui.chord(Key::Command('b'), COMMAND);
+        assert_eq!(conversation(&ui), before, "{size:?}");
+        // The keyboard goes with what came.
+        let elements = ui.window.elements();
+        let focused = elements.iter().find(|element| element.focused).unwrap();
+        assert_eq!(focused.accessible_name.as_deref(), Some("세션"), "{size:?}");
+        assert!(focused.focus_visible, "{focused:#?}");
     }
 }

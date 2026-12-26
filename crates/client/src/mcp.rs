@@ -16,6 +16,8 @@ pub const NOT_READ: &str = "이 폴더에 MCP 설정이 있습니다. PieCrust�
 /// Beside the path of the configuration: where a command is written.
 pub const COMMAND_NOTE: &str =
     "command에 적은 글은 모두 샌드박스 안에서 읽힙니다. 비밀을 적지 마세요.";
+/// Before the names of [`McpServer::missing`].
+pub const MISSING_TOOLS: &str = "allow에 적었지만 서버에 없는 도구:";
 /// Below the servers.
 pub const SCHEMA_NOTE: &str = "모델은 도구의 설명과 입력 형식에 서버가 적은 글을 읽습니다. 입력 형식은 여기에 보이지 않습니다.";
 
@@ -37,6 +39,8 @@ pub struct McpServer {
     pub how: String,
     /// Why it does not work, and what it wrote before it ended.
     pub trouble: Vec<String>,
+    /// Tools that the configuration allows and the server does not have.
+    pub missing: Vec<String>,
     /// What the user can do.
     pub advice: Option<String>,
     pub tools: Vec<McpTool>,
@@ -164,6 +168,7 @@ fn inside(name: &str, command: &[Text], note: Option<&str>) -> McpServer {
         from: Source::Inside,
         how: parts.join(" "),
         trouble: Vec::new(),
+        missing: Vec::new(),
         advice: None,
         tools: Vec::new(),
         more: None,
@@ -345,9 +350,6 @@ fn remote(name: &str, server: &Remote) -> McpServer {
             mark: Some(format!("{asks}{}", sent.unwrap_or_default())),
         }
     });
-    let missing: Vec<&str> = server.missing.iter().map(Text::as_str).collect();
-    let missing = (!missing.is_empty())
-        .then(|| format!("allow에 적었지만 서버에 없는 도구: {}", missing.join(", ")));
     McpServer {
         name: name.to_owned(),
         place: "원격",
@@ -356,7 +358,12 @@ fn remote(name: &str, server: &Remote) -> McpServer {
         source: OUTSIDE,
         from: Source::Outside,
         how: server.address.as_str().to_owned(),
-        trouble: missing.into_iter().collect(),
+        trouble: Vec::new(),
+        missing: server
+            .missing
+            .iter()
+            .map(|name| name.as_str().to_owned())
+            .collect(),
         advice,
         tools: tools.collect(),
         more: (server.left_out > 0).then(|| format!("쓸 수 없는 도구 {}개", server.left_out)),
@@ -520,6 +527,9 @@ mod tests {
             ]
         );
         assert_eq!(servers[0].more.as_deref(), Some("쓸 수 없는 도구 1개"));
+        // Apart from what the server wrote, so that only the names are drawn as code.
+        assert_eq!(servers[0].missing, ["get_isue"]);
+        assert_eq!(servers[0].trouble, Vec::<String>::new());
     }
 
     /// Everything that speaks for or against a login server is on the card.

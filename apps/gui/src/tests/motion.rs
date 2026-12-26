@@ -743,3 +743,32 @@ fn cp12_gui_button_is_past_the_edge_of_the_input_on_its_way() {
     none(frames(&mut ui, 40, past), "sent to stopped");
     assert!(called(&ui, "작업 중단").is_none());
 }
+
+#[test]
+fn cp12_gui_words_below_a_panel_glide_over_what_arrives_first() {
+    // The panels that ask for what they show and have explanations below it.
+    for letter in ['j', 'g', 'i', 'k'] {
+        let mut ui = Ui::after(USUAL, fixtures::prompt("빌드해 줘"));
+        // The list of the jobs is there before the host commands are.
+        ui.update(jobs(&[1]));
+        drop(ui.sent());
+        let mods = Mods {
+            shift: true,
+            ..COMMAND
+        };
+        ui.chord(Key::Command(letter), mods);
+        for command in ui.sent() {
+            let Command::Ask(ask) = command else { continue };
+            let found = piecrust_testkit::replay::found(&ask);
+            arrives(&ui, Update::Found(ask, found));
+        }
+        let at = |ui: &Ui| called(ui, "자세히").map(|words| words.rect);
+        let way = frames(&mut ui, 40, at);
+        assert!(way[39].is_some(), "{letter}");
+        let first = way.iter().position(Option::is_some).unwrap();
+        assert!(
+            way[first..].iter().all(|place| *place == way[39]),
+            "{letter}: {way:?}"
+        );
+    }
+}

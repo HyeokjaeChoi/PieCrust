@@ -1,15 +1,15 @@
 //! The MCP servers of the session: what each is, where it runs and what it offers.
 
 use piecrust_client::{
-    Ask, COMMAND_NOTE, Mcp, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, SIGN_OUT,
-    SignIn, SignInCard, Tone, mcp_servers,
+    Ask, COMMAND_NOTE, MISSING_TOOLS, Mcp, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE,
+    SIGN_OUT, SignIn, SignInCard, Tone, mcp_servers,
 };
 use piecrust_core::Text;
 use piecrust_core::status::Status;
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, Kit, Tx, boxed, button, col, meanwhile, paragraph, row, tag, waits_for_another,
+    El, Kit, Tx, boxed, button, col, meanwhile, named, paragraph, row, tag, waits_for_another,
 };
 use crate::shared::panel::{self, Top, details, panel, source_mark};
 use crate::shared::{Port, Request};
@@ -149,6 +149,8 @@ fn one<S: 'static>(
     let code = |words: &String| paragraph(words.as_str(), theme::CODE, k.fg.neutral);
     let trouble = (!server.trouble.is_empty())
         .then(|| boxed(k, col().children(server.trouble.iter().map(code))));
+    let missing = (!server.missing.is_empty())
+        .then(|| named(MISSING_TOOLS, &server.missing, theme::NOTE, k.fg.warning));
     let advice = server.advice.as_deref();
     let advice = advice.map(|words| paragraph(words, theme::NOTE, k.fg.neutral));
     let tools = (!server.tools.is_empty()).then(|| {
@@ -171,6 +173,7 @@ fn one<S: 'static>(
         )
         .child(paragraph(server.how.as_str(), theme::CODE, k.fg.muted))
         .children(trouble)
+        .children(missing)
         .children(advice)
         .children(
             server
