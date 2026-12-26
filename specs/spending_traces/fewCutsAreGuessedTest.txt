@@ -1,0 +1,16 @@
+boot -> limit none spent 0 held 0 uncounted 0 guessed 0
+limit 9 works -> limit 9 spent 0 held 0 uncounted 0 guessed 0, wrote 9 0 0 0 0
+arrived 1 own 2 works -> limit 9 spent 0 held 2 uncounted 0 guessed 0, sent, wrote 9 2 0 0 0
+ended 1 Cut 1 works -> limit 9 spent 1 held 0 uncounted 0 guessed 1, told Asked own, wrote 9 1 0 1 1
+arrived 2 own 2 works -> limit 9 spent 1 held 2 uncounted 0 guessed 1, sent, wrote 9 3 0 1 1
+ended 2 Cut 1 works -> limit 9 spent 2 held 0 uncounted 0 guessed 2, wrote 9 2 0 2 2
+arrived 3 own 2 works -> limit 9 spent 2 held 2 uncounted 0 guessed 2, sent, wrote 9 4 0 2 2
+ended 3 Cut 1 works -> limit 9 spent 3 held 0 uncounted 0 guessed 3, wrote 9 3 0 3 3
+arrived 4 own 2 works -> limit 9 spent 3 held 2 uncounted 0 guessed 3, sent, wrote 9 5 0 3 3
+stopped -> limit 9 spent 3 held 2 uncounted 0 guessed 3
+ended 4 Cut 1 works -> limit 9 spent 4 held 0 uncounted 0 guessed 4, wrote 9 4 0 4 3
+arrived 5 own 2 works -> limit 9 spent 4 held 2 uncounted 0 guessed 4, sent, wrote 9 6 0 4 3
+ended 5 Cut 1 works -> limit 9 spent 6 held 0 uncounted 0 guessed 5, told InFull, wrote 9 6 0 5 3
+crash 9 6 0 5 3 -> limit 9 spent 6 held 0 uncounted 0 guessed 5
+arrived 6 own 2 works -> limit 9 spent 6 held 2 uncounted 0 guessed 5, sent, wrote 9 8 0 5 3
+ended 6 Cut 1 works -> limit 9 spent 8 held 0 uncounted 0 guessed 6, told Asked own, told InFull, wrote 9 8 0 6 3

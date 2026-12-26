@@ -1,0 +1,3 @@
+boot -> limit none spent 0 held 0 uncounted 0 guessed 0
+arrived 1 made-1 0 works -> limit none spent 0 held 0 uncounted 1 guessed 0, sent, wrote none 0 1 0 0
+crash none 0 1 0 0 -> limit none spent 0 held 0 uncounted 1 guessed 0

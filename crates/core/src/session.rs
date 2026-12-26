@@ -64,7 +64,8 @@ pub enum Event {
     HarnessStderr(String),
 
     // From the harness, and so from anything inside the sandbox.
-    PromptAnswered(PromptAnswer),
+    /// With the number of the prompt, as [`Effect::SendPrompt`] gave it.
+    PromptAnswered(u64, PromptAnswer),
     /// The harness says how many messages wait in it.
     QueueHeld {
         steering: u32,
@@ -155,8 +156,9 @@ pub enum MessageEnd {
 /// What to tell the harness.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
-    SendPrompt(String),
-    SendSteer(String),
+    /// With the number that its answer has to carry.
+    SendPrompt(u64, String),
+    SendSteer(u64, String),
     /// Empties the harness's queue.
     SendUnqueue,
     /// Also empties the harness's queue.
@@ -194,8 +196,6 @@ pub struct Session {
     /// How often it has come to rest since the harness started.
     #[serde(default)]
     run: u64,
-    /// Prompts sent and not answered. One of them can still start a run after an abort.
-    prompts: u32,
     /// Aborts sent and not confirmed.
     aborts: u32,
     transcript: Transcript,
@@ -372,7 +372,9 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
         Event::Announced(text) => session.say(Item::Announcement(Text::new(&text))),
         Event::Costs(cost) => session.cost = cost,
         Event::HarnessStderr(text) => session.say(Item::HarnessStderr(Text::new(&text))),
-        Event::PromptAnswered(answer) => return session.prompt_answered(answer),
+        Event::PromptAnswered(number, answer) => {
+            return session.prompt_answered(number, answer);
+        }
         Event::AbortConfirmed => {
             session.aborts = session.aborts.saturating_sub(1);
             session.come_to_rest();
@@ -482,19 +484,18 @@ impl Session {
         if !self.takes_prompts() {
             return Vec::new();
         }
-        self.queue.sent(&text, steers, self.turn != Turn::Idle);
+        let number = self.queue.sent(&text, steers, self.turn != Turn::Idle);
         if self.turn == Turn::Idle {
             self.turn = Turn::Waiting;
         }
-        self.prompts = self.prompts.saturating_add(1);
         // This is the answer to it. The stop of a job is none: the extension takes it.
         if !text.starts_with(STOP_JOB) {
             self.status.put(PLAN, None);
         }
         vec![if steers {
-            Effect::SendSteer(text)
+            Effect::SendSteer(number, text)
         } else {
-            Effect::SendPrompt(text)
+            Effect::SendPrompt(number, text)
         }]
     }
 
@@ -574,9 +575,10 @@ impl Session {
         vec![Effect::SendAbort]
     }
 
-    fn prompt_answered(&mut self, answer: PromptAnswer) -> Vec<Effect> {
-        self.prompts = self.prompts.saturating_sub(1);
-        self.queue.answered(answer == PromptAnswer::Queued);
+    fn prompt_answered(&mut self, number: u64, answer: PromptAnswer) -> Vec<Effect> {
+        if !self.queue.answered(number, answer == PromptAnswer::Queued) {
+            return Vec::new();
+        }
         match answer {
             // The harness confirms an abort while it is still preparing an earlier prompt, and
             // then runs that prompt. So abort again.
@@ -598,8 +600,8 @@ impl Session {
     /// Idle, once nothing that was sent can still start or stop a run.
     fn come_to_rest(&mut self) {
         let rests = match self.turn {
-            Turn::Waiting => self.prompts == 0,
-            Turn::Stopping => self.prompts == 0 && self.aborts == 0,
+            Turn::Waiting => self.queue.all_answered(),
+            Turn::Stopping => self.queue.all_answered() && self.aborts == 0,
             Turn::Idle | Turn::Running | Turn::Ended => false,
         };
         if rests {

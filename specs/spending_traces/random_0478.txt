@@ -1,0 +1,41 @@
+boot -> limit none spent 0 held 0 uncounted 0 guessed 0
+arrived 1 made-1 0 works -> limit none spent 0 held 0 uncounted 1 guessed 0, sent, wrote none 0 1 0 0
+arrived 2 own 3 works -> limit none spent 0 held 3 uncounted 1 guessed 0, sent, wrote none 3 1 0 0
+ended 2 Cut 1 works -> limit none spent 1 held 0 uncounted 1 guessed 1, told Asked own, wrote none 1 1 1 0
+limit 1 works -> limit 1 spent 1 held 0 uncounted 1 guessed 1, wrote 1 1 1 1 0
+limit none works -> limit none spent 1 held 0 uncounted 1 guessed 1, wrote none 1 1 1 0
+limit none full -> limit none spent 1 held 0 uncounted 1 guessed 1 unkept, wrote none 1 1 1 0
+limit 1 works -> limit 1 spent 1 held 0 uncounted 1 guessed 1, wrote 1 1 1 1 0
+arrived 3 own 2 works -> limit 1 spent 1 held 0 uncounted 1 guessed 1 over, refused OverLimit, told NotSent own OverLimit
+arrived 3 own 2 works -> limit 1 spent 1 held 0 uncounted 1 guessed 1 over, refused OverLimit
+arrived 3 own 3 works -> limit 1 spent 1 held 0 uncounted 1 guessed 1 over, refused OverLimit
+ended 1 Unsaid works -> limit 1 spent 1 held 0 uncounted 1 guessed 2 over, told Asked made-1, wrote 1 1 1 2 0
+arrived 3 own 3 works -> limit 1 spent 1 held 0 uncounted 1 guessed 2 over, refused OverLimit
+closed full -> limit 1 spent 1 held 0 uncounted 1 guessed 2 unkept over, wrote 1 1 1 2 0
+arrived 3 own 3 works -> limit 1 spent 1 held 0 uncounted 1 guessed 2 unkept over, refused OverLimit
+limit 5 works -> limit 5 spent 1 held 0 uncounted 1 guessed 2, wrote 5 1 1 2 0
+arrived 3 made-1 0 works -> limit 5 spent 1 held 0 uncounted 1 guessed 2, refused Unpriced, told NotSent made-1 Unpriced
+arrived 3 own 2 works -> limit 5 spent 1 held 2 uncounted 1 guessed 2, sent, wrote 5 3 1 2 0
+arrived 4 own 3 works -> limit 5 spent 1 held 2 uncounted 1 guessed 2 busy, refused Busy, told NotSent own Busy
+arrived 4 own 2 works -> limit 5 spent 1 held 4 uncounted 1 guessed 2 busy, sent, wrote 5 5 1 2 0
+ended 3 Counted 1 works -> limit 5 spent 2 held 2 uncounted 1 guessed 2 busy, wrote 5 4 1 2 0
+limit 1 works -> limit 1 spent 2 held 2 uncounted 1 guessed 2, wrote 1 4 1 2 0
+crash 5 4 1 2 0 -> limit 5 spent 4 held 0 uncounted 1 guessed 2
+arrived 5 own 2 works -> limit 5 spent 4 held 0 uncounted 1 guessed 2 over, refused OverLimit, told NotSent own OverLimit
+arrived 5 own 2 works -> limit 5 spent 4 held 0 uncounted 1 guessed 2 over, refused OverLimit
+crash 5 4 1 2 0 -> limit 5 spent 4 held 0 uncounted 1 guessed 2
+arrived 5 own 3 works -> limit 5 spent 4 held 0 uncounted 1 guessed 2 over, refused OverLimit, told NotSent own OverLimit
+limit 1 works -> limit 1 spent 4 held 0 uncounted 1 guessed 2, wrote 1 4 1 2 0
+arrived 5 own 2 works -> limit 1 spent 4 held 0 uncounted 1 guessed 2 over, refused OverLimit, told NotSent own OverLimit
+limit none works -> limit none spent 4 held 0 uncounted 1 guessed 2, wrote none 4 1 2 0
+arrived 5 own 3 works -> limit none spent 4 held 3 uncounted 1 guessed 2, sent, wrote none 7 1 2 0
+spoke -> limit none spent 4 held 3 uncounted 1 guessed 2
+arrived 6 own 3 works -> limit none spent 4 held 6 uncounted 1 guessed 2, sent, wrote none 10 1 2 0
+limit 9 works -> limit 9 spent 4 held 6 uncounted 1 guessed 2, wrote 9 10 1 2 0
+limit 1 works -> limit 1 spent 4 held 6 uncounted 1 guessed 2, wrote 1 10 1 2 0
+ended 6 Unreached full -> limit 1 spent 4 held 3 uncounted 1 guessed 2 unkept, wrote 1 7 1 2 0
+arrived 7 own 3 works -> limit 1 spent 4 held 3 uncounted 1 guessed 2 unkept over, refused OverLimit, told NotSent own OverLimit
+arrived 7 made-1 0 works -> limit 1 spent 4 held 3 uncounted 1 guessed 2 unkept over, refused Unpriced, told NotSent made-1 Unpriced
+arrived 7 own 2 works -> limit 1 spent 4 held 3 uncounted 1 guessed 2 unkept over, refused OverLimit
+arrived 7 own 2 works -> limit 1 spent 4 held 3 uncounted 1 guessed 2 unkept over, refused OverLimit
+stopped -> limit 1 spent 4 held 3 uncounted 1 guessed 2 unkept over

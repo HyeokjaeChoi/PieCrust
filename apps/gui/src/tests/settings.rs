@@ -23,7 +23,7 @@ impl Ui {
     fn run_one(&mut self) {
         self.events([
             Event::Submit("secret words".into()),
-            Event::PromptAnswered(PromptAnswer::Started),
+            Event::PromptAnswered(0, PromptAnswer::Started),
             Event::RunSettled,
         ]);
     }
@@ -71,7 +71,7 @@ fn cp12_gui_notification_comes_while_in_front_or_says_more_than_what_waits() {
     };
     ui.events([
         Event::Submit("secret words".into()),
-        Event::PromptAnswered(PromptAnswer::Started),
+        Event::PromptAnswered(0, PromptAnswer::Started),
         Event::RunStarted,
         asked,
     ]);
