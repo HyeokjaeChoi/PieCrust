@@ -82,7 +82,7 @@ use piecrust_boundary::{
     Surroundings, UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::status::{Compacted, Order, Question, Report};
-use piecrust_core::{Effect, Event, Item, Session, Turn, step};
+use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, step};
 use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
@@ -113,6 +113,8 @@ const READ: usize = 64 << 10;
 const WAITING_READS: usize = 1;
 /// Writes that wait for pi. All that follows from one read is one write.
 const WAITING_WRITES: usize = 64;
+const NO_ROOM: &str = "pi가 지금 입력을 받지 않아 방금 고른 것을 전하지 못했습니다. 바뀐 것은 없습니다. \
+    잠시 뒤에 다시 고르세요.";
 /// How long pi gets to confirm an abort. Measured, it takes some milliseconds.
 const STOP_PATIENCE: Duration = Duration::from_secs(5);
 /// How much of the end of pi's stderr is shown when pi ends by itself.
@@ -794,8 +796,10 @@ impl Loop {
                     }
                     self.abort().await
                 }
+                // What only takes something back is never refused for want of room, and it cannot
+                // fill the queue: it means something that is there, and does so once.
                 Next::Command(Some(Command::Unqueue)) => {
-                    if !self.has_room() {
+                    if self.session.borrow().queue().waiting().next().is_none() {
                         continue;
                     }
                     self.step(Event::Unqueue)
@@ -810,13 +814,13 @@ impl Loop {
                     self.step(Event::Shell(command))
                 }
                 Next::Command(Some(Command::Reply(id, answer))) => {
-                    if !self.has_room() {
-                        continue;
-                    }
                     self.step(Event::Reply { id, answer })
                 }
                 Next::Command(Some(Command::Submit(text, steers, images, answer))) => {
-                    let mut takes = self.has_room() && self.session.borrow().takes_prompts();
+                    // The stop of a job takes something back too. No more of them wait than of all
+                    // prompts.
+                    let fits = text.starts_with(STOP_JOB) || self.has_room();
+                    let mut takes = fits && self.session.borrow().takes_prompts();
                     if takes && attached::full(&self.sent, &images) {
                         takes = false;
                         self.explain_all([attached::FULL.to_owned()]);
@@ -855,7 +859,15 @@ impl Loop {
                     told
                 }
                 Next::Command(Some(Command::Order(order))) => {
-                    if !self.has_room() || !self.session.borrow().takes(&order) {
+                    if !self.session.borrow().takes(&order) {
+                        continue;
+                    }
+                    // pi is told nothing of the others, so they hold whether it reads or not: the
+                    // plan mode, for example, and a lower limit.
+                    let tells =
+                        matches!(order, Order::Model(_) | Order::Effort(_) | Order::Compact);
+                    if tells && !self.has_room() {
+                        self.explain(NO_ROOM.to_owned());
                         continue;
                     }
                     // Only here is a maker opened: a choice of the user's comes this way, and
@@ -922,6 +934,7 @@ impl Loop {
     }
 
     /// A UI that sends without end must not fill the queue: pi would look as if it did not read.
+    /// Whoever asks says so to the user where there is none.
     fn has_room(&self) -> bool {
         self.to_harness.capacity() > WAITING_WRITES / 2
     }

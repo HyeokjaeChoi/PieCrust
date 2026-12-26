@@ -37,6 +37,7 @@ mod shell;
 mod skills;
 mod ui;
 mod undo;
+mod unread;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -225,6 +226,11 @@ tests! {
         cp08_stopped_watcher_holds_an_abort
         cp08_harness_that_ignores_an_abort_runs_on
         cp08_flood_from_the_harness_holds_off_the_deadline;
+    unread:
+        cp09_choice_is_lost_without_a_word_while_pi_does_not_read
+        cp09_plan_mode_is_lost_while_pi_does_not_read
+        cp09_what_the_user_takes_back_stays_while_pi_does_not_read
+        cp26_lower_limit_is_lost_while_pi_does_not_read;
     cp09:
         cp06_session_runs_on_without_its_way_out
         cp09_code_inside_speaks_as_piecrust

@@ -825,6 +825,14 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-09 | `cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory` | linux |
 | CP-09 | `cp09_harness_that_does_not_read_holds_the_session` | macos |
 | CP-09 | `cp09_harness_that_does_not_read_holds_the_session` | linux |
+| CP-09 | `cp09_choice_is_lost_without_a_word_while_pi_does_not_read` | macos |
+| CP-09 | `cp09_choice_is_lost_without_a_word_while_pi_does_not_read` | linux |
+| CP-09 | `cp09_plan_mode_is_lost_while_pi_does_not_read` | macos |
+| CP-09 | `cp09_plan_mode_is_lost_while_pi_does_not_read` | linux |
+| CP-09 | `cp09_what_the_user_takes_back_stays_while_pi_does_not_read` | macos |
+| CP-09 | `cp09_what_the_user_takes_back_stays_while_pi_does_not_read` | linux |
+| CP-26 | `cp26_lower_limit_is_lost_while_pi_does_not_read` | macos |
+| CP-26 | `cp26_lower_limit_is_lost_while_pi_does_not_read` | linux |
 | CP-09 | `cp09_harness_that_is_gone_leaves_the_session_open` | macos |
 | CP-09 | `cp09_harness_that_is_gone_leaves_the_session_open` | linux |
 | CP-01 | `cp01_answer_depends_on_how_the_body_was_cut` | all |
