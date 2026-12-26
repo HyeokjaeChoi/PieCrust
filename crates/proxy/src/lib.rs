@@ -1,5 +1,5 @@
 //! The sandbox's only way out. One loopback listener per session, on a port the system
-//! picks, with five routes:
+//! picks, with these routes:
 //!
 //! - **LLM**: `POST /v1/messages?beta=true`, as pi sends it with the session token as its
 //!   API key. `piecrust_policy::llm` decides the request. What it accepts is sent to the
@@ -18,6 +18,10 @@
 //! - **Host commands**: `POST /host-command` with the session token as its API key. One that
 //!   `piecrust_policy::host_command` understands is a [`Question`]. Nothing runs here: the owner
 //!   finds the program, asks, runs it and tells the [`Requester`].
+//! - **Web search**: `POST /search`, with the session token as its API key too. It is refused until
+//!   the user has turned the search on for this session ([`Search`]). The sandbox gives the words
+//!   alone. `piecrust_policy::search` writes a new request to the LLM API for them, and what comes
+//!   back are titles, addresses and text.
 //! - **MCP**: `POST /mcp/<server>`, with the session token as its API key too. PieCrust speaks
 //!   MCP here itself. A call of a tool is a [`Question`]. It goes to the server as a new request
 //!   with the user's token once it is approved, or once the owner of the proxy lets one go whose
@@ -82,12 +86,14 @@
 //! use std::sync::{Arc, Mutex};
 //!
 //! use piecrust_policy::cost::Ledger;
-//! use piecrust_proxy::{Config, Outside, Proxy, Spending};
+//! use piecrust_proxy::{Config, Outside, Proxy, Search, Spending};
 //! use secrecy::ExposeSecret;
 //!
 //! let (questions, mut asked) = tokio::sync::mpsc::channel(4);
 //! // Every change of what the session has cost is written down before a request is sent.
 //! let (spending, news) = Spending::new(Ledger::default(), Arc::new(|kept| Ok(())));
+//! // And every web search before it leaves. The user turns it on.
+//! let search = Search::new(Some(Vec::new()), Arc::new(|listed| Ok(())));
 //! let proxy = Proxy::start(Config {
 //!     llm_key: "the user's key".into(),
 //!     git_token: Arc::new(|| Ok(Some("the user's token".into()))),
@@ -98,6 +104,7 @@
 //!     packs: private,
 //!     questions,
 //!     spending,
+//!     search: search.clone(),
 //!     outside: Outside::real(),
 //! })
 //! .await?;
@@ -145,6 +152,7 @@ mod host_command;
 mod llm;
 mod mcp;
 mod outside;
+mod search;
 mod serve;
 #[cfg(any(test, feature = "fake-outside"))]
 mod shelf;
@@ -198,6 +206,7 @@ pub use crate::mcp::{
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
+pub use crate::search::{KeepSearches, Search};
 pub use crate::serve::{Server, Servers};
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::shelf::Shelf;
@@ -234,6 +243,8 @@ pub struct Config {
     pub questions: mpsc::Sender<Question>,
     /// What the user pays for, and what that has cost.
     pub spending: Spending,
+    /// Whether the agent may search the web, and what it has searched for.
+    pub search: Search,
     pub outside: Outside,
 }
 
@@ -333,6 +344,9 @@ struct Limits {
     breath: Duration,
     /// How long GitHub may take nothing or say nothing during a request.
     git_idle: Duration,
+    /// For the LLM API to answer a web search, and the bytes of the answer.
+    search_time: Duration,
+    search_answer: usize,
     /// Request bodies held at once, in KiB, read or about to be read.
     bodies_kib: usize,
     /// Resolving a name and connecting, and again for the TLS handshake.
@@ -388,6 +402,8 @@ impl Limits {
         strangers: 32,
         breath: Duration::from_secs(60),
         git_idle: Duration::from_secs(300),
+        search_time: Duration::from_secs(120),
+        search_answer: 4 << 20,
         bodies_kib: 64 << 10,
         dial_time: Duration::from_secs(10),
         tunnel_grace: Duration::from_secs(10),
@@ -455,6 +471,7 @@ struct Shared {
     /// Closed once the [`Proxy`] is dropped, for what no connection's task owns.
     proxy: watch::Receiver<()>,
     spending: Spending,
+    search: Search,
 }
 
 /// What a connection holds while its one request is answered.
@@ -548,6 +565,7 @@ impl Proxy {
             questions: config.questions,
             proxy,
             spending: config.spending,
+            search: config.search,
         });
         let mcp = mcp::Servers::new(&shared);
         let git_config = git::config(port, shared.proxy_authorization.expose_secret());
@@ -880,6 +898,10 @@ async fn route(
         return serve::wait(shared, connection, &request).await;
     }
     admit(shared, connection, &shared.requests).await?;
+    // It is a request to the LLM API too.
+    if request.uri() == search::TARGET {
+        return search::ask(shared, request).await;
+    }
     llm::forward(shared, request).await
 }
 

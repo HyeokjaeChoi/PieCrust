@@ -87,6 +87,7 @@ impl Host {
             packs: self.directory.join("packs"),
             questions,
             spending: Spending::new(Ledger::default(), Arc::new(|_| Ok(()))).0,
+            search: Search::new(None, Arc::new(|_| Ok(()))),
             outside: outside.into(),
         };
         let proxy = Proxy::start(config).await.unwrap();
