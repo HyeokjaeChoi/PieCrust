@@ -28,7 +28,7 @@ pub(crate) fn within<T: Send + 'static>(look: impl FnOnce() -> T + Send + 'stati
 }
 
 /// Runs this while no other look at the disk gets an answer.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn while_stuck(then: impl FnOnce()) {
     let ends: Vec<_> = (0..MOST_STUCK)
         .map(|_| {
