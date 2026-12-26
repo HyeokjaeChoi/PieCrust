@@ -2,7 +2,7 @@
 //! diagnosis.
 
 use piecrust_client::approval::Event as Decision;
-use piecrust_client::{Notice, Settings};
+use piecrust_client::{Check, Health, Notice, Settings};
 use piecrust_core::status::{Effort, Model, Report};
 use piecrust_testkit::replay::{Home, checks};
 
@@ -277,11 +277,11 @@ fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
         found.unwrap_or_else(|| panic!("no {start}"))
     };
     // The word of what was found stands at the end of the line with the name.
-    let ([x, y, _, height], [left, top, _, tall]) = (words("LLM key").rect, words("문제").rect);
+    let ([x, y, _, height], [left, top, _, tall]) = (words("API key").rect, words("문제").rect);
     assert!((y + height / 2.0 - top - tall / 2.0).abs() < 2.0 && left > x);
     // Only what is a command and nothing else lies in a box for one.
     assert!(words("xcode-select --install").fill.a > 0.0);
-    assert!(words("LLM key가 없습니다").fill.a == 0.0);
+    assert!(words("API key가 없습니다").fill.a == 0.0);
     assert!(ui.shows("security add-generic-password"));
     ui.click("button", "다시 확인");
     assert_eq!(ui.sent(), asks);
@@ -290,6 +290,40 @@ fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
     ui.choose("설정");
     ui.click("button", "진단 열기");
     assert_eq!(ui.sent(), asks);
+}
+
+#[test]
+fn cp12_gui_card_cuts_its_buttons_or_cannot_be_read_to_its_end_by_keys() {
+    const LOW: (f32, f32) = (480.0, 360.0);
+    let within = |ui: &Ui, name: &str| {
+        let elements = ui.window.elements();
+        let card = elements.iter().find(|element| element.role == "dialog");
+        let [_, top, _, height] = card.unwrap().rect;
+        let mut named = elements.iter().filter(|element| {
+            let shown = element.accessible_name.as_deref();
+            shown.or(element.text.as_deref()) == Some(name)
+        });
+        let [_, y, _, tall] = named.next_back().unwrap().rect;
+        y >= top && y + tall <= top + height
+    };
+    let mut ui = Ui::after(LOW, []);
+    ui.choose("진단");
+    ui.update(Update::Diagnosis(checks()));
+    assert!(within(&ui, "다시 확인"));
+    // The help has no control among its lines, so the keys of the card read them.
+    ui.press(Key::Escape);
+    ui.choose("도움말과 단축키");
+    assert!(!within(&ui, "도움말"));
+    for key in [Key::PageDown, Key::Down, Key::End] {
+        ui.press(key);
+    }
+    assert!(within(&ui, "도움말"));
+    ui.press(Key::Home);
+    assert!(!within(&ui, "도움말"));
+    ui.press(Key::PageDown);
+    ui.press(Key::PageDown);
+    ui.press(Key::PageDown);
+    assert!(within(&ui, "도움말"));
 }
 
 #[test]
@@ -403,6 +437,118 @@ fn cp12_gui_keys_of_the_help_are_drawn_past_its_card() {
             elements
                 .iter()
                 .any(|element| element.scroll_axes[1] && element.path.contains("shortcuts"))
+        );
+    }
+}
+
+#[test]
+fn cp12_gui_command_of_a_missing_key_cannot_be_copied_or_is_lost_among_prose() {
+    let command = "security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w";
+    let why = format!(
+        "API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n{command}\n까닭: 항목이 없습니다."
+    );
+    let mut ui = Ui::begin(USUAL, false, Some(Open::New("/work".into())));
+    let clipboard = clipboard::memory();
+    ui.window.use_clipboard(&clipboard);
+    ui.update(Update::Problem(Text::new(&why)));
+    ui.lose_link();
+    assert!(ui.shows("API key가 없습니다"), "{:#?}", ui.texts());
+    // The command on its own, and what explains it only when asked for.
+    assert!(ui.texts().contains(&command.into()), "{:#?}", ui.texts());
+    assert!(!ui.shows("까닭"), "{:#?}", ui.texts());
+    ui.click("button", "명령 복사");
+    assert_eq!(clipboard.text().unwrap().as_str(), command);
+    ui.click("button", "자세히");
+    assert!(ui.shows("까닭"), "{:#?}", ui.texts());
+
+    // The diagnosis draws it so, and says once that it is not there.
+    let mut ui = Ui::new(USUAL);
+    ui.choose("진단");
+    ui.update(Update::Diagnosis(vec![Check {
+        name: Text::new("API key"),
+        health: Health::Fail,
+        said: Text::new("없습니다"),
+        fix: Some(Text::new(&why)),
+    }]));
+    let missing = ui
+        .texts()
+        .iter()
+        .filter(|text| text.contains("없습니다."))
+        .count();
+    assert!(
+        !ui.texts().contains(&"없습니다".into()),
+        "{:#?}",
+        ui.texts()
+    );
+    assert_eq!(missing, 1, "{:#?}", ui.texts());
+    assert!(ui.texts().contains(&command.into()), "{:#?}", ui.texts());
+}
+
+#[test]
+fn cp12_gui_what_explains_a_missing_key_is_cut_off() {
+    let why = "API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n\
+        security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
+        까닭: Keychain에 항목이 없습니다.\n\
+        명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\
+        -T를 비워 두면 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.\n\
+        전에 넣은 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: \
+        security delete-generic-password -s PieCrust -a anthropic-api-key";
+    for size in [USUAL, SMALL] {
+        let mut ui = Ui::begin(size, false, Some(Open::New("/work".into())));
+        ui.update(Update::Problem(Text::new(why)));
+        ui.lose_link();
+        ui.click("button", "자세히");
+        ui.settle();
+        let elements = ui.window.elements();
+        let shown = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some("reason"))
+            .unwrap();
+        let rest = elements
+            .iter()
+            .find(|element| {
+                let text = element.text.as_deref();
+                text.is_some_and(|text| text.starts_with("까닭"))
+            })
+            .unwrap();
+        // The ground of the line that opens reaches out on both sides of its words, and what
+        // scrolls does not cut it. The command of one line is level with the button that copies.
+        let named = |name: &str| {
+            let found = elements.iter().find(|element| {
+                element.role == "button" && element.accessible_name.as_deref() == Some(name)
+            });
+            found.unwrap().rect
+        };
+        let [x, _, width, _] = named("자세히");
+        assert!(
+            x >= shown.rect[0] && x + width <= shown.rect[0] + shown.rect[2],
+            "{size:?}: {x} {width} in {:?}",
+            shown.rect
+        );
+        let command = elements
+            .iter()
+            .find(|element| {
+                let text = element.text.as_deref();
+                text.is_some_and(|text| text.contains("add-generic-password"))
+            })
+            .unwrap()
+            .rect;
+        let copy = named("명령 복사");
+        let middle = |rect: [f32; 4]| rect[1] + rect[3] / 2.0;
+        assert!(
+            (middle(command) - middle(copy)).abs() < 1.0,
+            "{size:?}: {command:?} beside {copy:?}"
+        );
+        let bottom = |rect: [f32; 4]| rect[1] + rect[3];
+        // All of it in the usual window. The smallest one has room for some lines, and the rest
+        // scrolls.
+        let seen = bottom(shown.rect).min(bottom(rest.rect)) - rest.rect[1];
+        let wanted = if size == USUAL { rest.rect[3] } else { 100.0 };
+        assert!(
+            seen + 0.5 >= wanted,
+            "{size:?}: {:?} in {:?}",
+            rest.rect,
+            shown.rect
         );
     }
 }

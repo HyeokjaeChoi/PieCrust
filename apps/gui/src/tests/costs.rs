@@ -275,11 +275,11 @@ fn cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation() {
         let mut elements = ui.window.elements().into_iter();
         let words = elements.find(|element| element.path.ends_with("/지금까지/#0"));
         press_at(&mut ui, words.unwrap().rect);
-        let panel = lies(&ui, "/cost body/");
+        let panel = lies(&ui, "/panel body/");
         ui.press(Key::PageDown);
-        assert_ne!(lies(&ui, "/cost body/"), panel, "{size:?}");
+        assert_ne!(lies(&ui, "/panel body/"), panel, "{size:?}");
         ui.press(Key::PageUp);
-        assert_eq!(lies(&ui, "/cost body/"), panel, "{size:?}");
+        assert_eq!(lies(&ui, "/panel body/"), panel, "{size:?}");
         // At the top of the panel it goes no further, and neither does anything else.
         ui.press(Key::PageUp);
         ui.press(Key::Escape);

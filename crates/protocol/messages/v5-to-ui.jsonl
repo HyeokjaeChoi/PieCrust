@@ -69,6 +69,14 @@
 {"Found":{"ask":{"Terminal":{"Look":{"seen":0,"back":0}}},"found":{"Terminal":{"Ok":{"version":7,"typed":9,"columns":80,"rows":[[{"text":{"shown":"가","dropped":0},"wide":true,"ink":16,"paper":1,"style":17}],[]],"cursor":[1,0],"modes":{"arrows":true,"paste":true},"back":3,"ended":130}}}}}
 {"Found":{"ask":{"Terminal":{"Look":{"seen":0,"back":0}}},"found":{"Terminal":{"Ok":{"version":0,"typed":0,"columns":0,"rows":[],"cursor":null,"modes":{"arrows":false,"paste":false},"back":0,"ended":null}}}}}
 {"Found":{"ask":{"Terminal":{"Look":{"seen":0,"back":0}}},"found":{"Terminal":{"Err":{"shown":"no git","dropped":0}}}}}
+{"Found":{"ask":{"Branch":{"id":"0123456789abcdef","before":0,"files":null}},"found":{"Branch":{"Ok":"0123456789abcdef"}}}}
+{"Found":{"ask":{"Branch":{"id":"0123456789abcdef","before":0,"files":null}},"found":{"Branch":{"Err":{"shown":"no git","dropped":0}}}}}
+{"Found":{"ask":{"Points":{"Restore":4}},"found":{"Points":[{"Restore":4},{"Ok":{"then":"1","now":"2","files":[{"path":"d/가","effect":"Changes","mark":"Chosen"},{"path":"d/가","effect":"Returns","mark":{"Offered":{"shown":"other","dropped":0}}},{"path":"d/가","effect":"Goes","mark":{"Stays":{"shown":"link","dropped":0}}}],"nameless":1}}]}}}
+{"Found":{"ask":{"Points":{"Restore":4}},"found":{"Points":[{"Restore":4},{"Err":{"shown":"no git","dropped":0}}]}}}
+{"Found":{"ask":"WaysBack","found":{"WaysBack":{"Ok":{"ways":[{"run":4,"files":2,"at":5,"until":6}],"bytes":7}}}}}
+{"Found":{"ask":"WaysBack","found":{"WaysBack":{"Err":{"shown":"no git","dropped":0}}}}}
+{"Found":{"ask":{"TakeBack":{"run":4,"files":{"then":"1","now":"2","files":["d/가"]}}},"found":{"TakeBack":{"Ok":"0123456789abcdef"}}}}
+{"Found":{"ask":{"TakeBack":{"run":4,"files":{"then":"1","now":"2","files":["d/가"]}}},"found":{"TakeBack":{"Err":{"shown":"no git","dropped":0}}}}}
 {"Servers":[{"port":3000,"running":true,"address":null},{"port":5173,"running":false,"address":"http://p-00ff.localhost:50000/"}]}
 {"Found":{"ask":{"Offer":5173},"found":{"Offered":[5173,{"Ok":"http://p-00ff.localhost:50000/"}]}}}
 {"Found":{"ask":{"Offer":5173},"found":{"Offered":[5173,{"Err":{"shown":"no git","dropped":0}}]}}}

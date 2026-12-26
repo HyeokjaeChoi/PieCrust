@@ -1,0 +1,108 @@
+//! The files of the workspace as they were before a message of the user, and how to put them back.
+//! They were taken outside, where the session does not reach. Which of them the agent's editing
+//! tools changed is what the agent says, and decides only what is chosen first.
+
+use piecrust_core::{FilePath, ItemId, Text};
+use serde::{Deserialize, Serialize};
+
+/// Which files are meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum At {
+    /// As they were before the agent got this message.
+    Message(ItemId),
+    /// As they were before files were put back. The number is that of a [`WayBack`].
+    Restore(u64),
+}
+
+/// What putting them back would do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Look {
+    /// Stand for the files then and now in a [`Restore`].
+    pub then: String,
+    pub now: String,
+    /// In order.
+    pub files: Vec<Listed>,
+    /// How many more stay as they are because their names cannot be shown.
+    pub nameless: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Listed {
+    pub path: FilePath,
+    pub effect: Effect,
+    pub mark: Mark,
+}
+
+/// What becomes of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Effect {
+    /// It gets its earlier content.
+    Changes,
+    /// It is gone, and is there again.
+    Returns,
+    /// It was not there then, and goes.
+    Goes,
+}
+
+impl Effect {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Changes => "고침",
+            Self::Returns => "되살림",
+            Self::Goes => "지움",
+        }
+    }
+}
+
+/// Whether a file is chosen before the user has looked, and if not, why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mark {
+    Chosen,
+    /// The user can choose it.
+    Offered(Text),
+    /// Nobody can.
+    Stays(Text),
+}
+
+/// The files that the user has chosen of a [`Look`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Restore {
+    pub then: String,
+    pub now: String,
+    pub files: Vec<FilePath>,
+}
+
+/// One time that files were put back, which can be undone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WayBack {
+    pub run: u64,
+    /// How many were chosen then.
+    pub files: u32,
+    /// When, and how long this is possible, in seconds since 1970.
+    pub at: u64,
+    pub until: u64,
+}
+
+/// The ways back that go with a session that is deleted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lost {
+    pub ways: u32,
+    /// What they take on the disk that nothing else needs, if that could be found out.
+    pub bytes: Option<u64>,
+    /// How long the last of them would stay, in seconds since 1970.
+    pub until: u64,
+}
+
+/// All of them, the newest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaysBack {
+    pub ways: Vec<WayBack>,
+    /// What they take on the disk that nothing else needs.
+    pub bytes: u64,
+}

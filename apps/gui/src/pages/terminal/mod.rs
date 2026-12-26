@@ -25,7 +25,7 @@ pub(crate) const NAME: &str = "터미널";
 const SCREEN: &str = "terminal screen";
 /// The answer that keeps the shell.
 const KEEP: &str = "terminal keep";
-const ENDS: &str = "셸과 그 안에서 도는 프로그램을 끝냅니다";
+const ENDS: &str = "셸과 그 안에서 실행 중인 프로그램을 끝냅니다";
 
 #[derive(Default)]
 pub(crate) struct Page {
@@ -307,7 +307,9 @@ fn head<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
     });
     row()
         .w_full()
-        .min_h(theme::SHEET_BAR)
+        // The bar of a panel, which grows where it takes two rows.
+        .min_h(theme::BAR)
+        .py(S2)
         .pl(S4)
         .pr(S2)
         .gap(S2)

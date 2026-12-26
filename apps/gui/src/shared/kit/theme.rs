@@ -8,8 +8,8 @@ use rune::{
 };
 use rune_kit::{
     ButtonMetrics, BySize, CheckboxColors, DialogMetrics, IconButtonMetrics, KeybindMetrics,
-    KitEnv, KitTheme, MenuMetrics, Radius, SegmentedLook, SegmentedMetrics, SwitchLook,
-    TextAreaMetrics,
+    KitEnv, KitTheme, MenuMetrics, PopoverMetrics, Radius, SegmentedLook, SegmentedMetrics,
+    SwitchLook, TextAreaMetrics,
 };
 
 use super::Cx;
@@ -28,10 +28,8 @@ pub(crate) const RAIL: f32 = 48.0;
 /// The least that the sheet at the bottom leaves of the conversation: three lines, and the room
 /// under the last one.
 pub(crate) const TALK: f32 = 3.0 * 26.0 + S5;
-/// The row at the top of the terminal, lower than a bar: the shell gets the rest.
-pub(crate) const SHEET_BAR: f32 = 36.0;
-/// The sentence in that row wraps rather than get narrower than this, and then what is beside it
-/// goes below.
+/// The sentence in the bar of the terminal wraps rather than get narrower than this, and then what
+/// is beside it goes below.
 pub(crate) const SENTENCE: f32 = 200.0;
 /// The edge of a panel that the pointer can take, and how far one press of an arrow moves it.
 pub(crate) const GRIP: f32 = 8.0;
@@ -76,6 +74,10 @@ pub(crate) const WHOLE_WORD: usize = 12;
 
 /// The ring around what has the keyboard, and the gap to it.
 pub(crate) const RING: f32 = 2.0;
+/// What an arrow key scrolls, as rune does in a view that has the keyboard.
+pub(crate) const LINE_STEP: f32 = 40.0;
+/// The mark that says where something comes from.
+pub(crate) const MARK: f32 = 20.0;
 
 pub(crate) const S1: f32 = 4.0;
 pub(crate) const S2: f32 = 8.0;
@@ -96,6 +98,8 @@ pub(crate) const BUTTON: f32 = 32.0;
 pub(crate) const SETTING_ROW: f32 = 32.0;
 /// The highest that the reason of a notice gets before it scrolls.
 pub(crate) const NOTICE: f32 = 120.0;
+/// The same for one whose explanation the user opened: what fits the smallest window.
+pub(crate) const NOTICE_OPENED: f32 = 260.0;
 /// The highest that the question of the model and its choices get before they scroll.
 pub(crate) const ASKED: f32 = 220.0;
 pub(crate) const STATUS_ROW: f32 = 32.0;
@@ -220,8 +224,10 @@ pub(crate) const TITLE: TextStyle = TextStyle::new(26.0, STRONG).lh(34.0).tracki
 pub(crate) const APPROVAL_TITLE: TextStyle = TextStyle::new(20.0, STRONG).lh(28.0).tracking(-0.2);
 /// A host, a path or an argument that is agreed to.
 pub(crate) const APPROVAL_VALUE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22.0).mono();
-/// The title of a dialog or of a panel.
-pub(crate) const PANEL_TITLE: TextStyle = TextStyle::new(18.0, STRONG).lh(26.0).tracking(-0.18);
+/// The title of a dialog, and a sum that stands for a panel.
+pub(crate) const DIALOG_TITLE: TextStyle = TextStyle::new(18.0, STRONG).lh(26.0).tracking(-0.18);
+/// The title of a panel, and of the conversation beside it.
+pub(crate) const PANEL_TITLE: TextStyle = TextStyle::new(16.0, STRONG).lh(24.0).tracking(-0.16);
 pub(crate) const BODY: TextStyle = TextStyle::new(16.0, REGULAR).lh(26.0);
 pub(crate) const BODY_STRONG: TextStyle = TextStyle::new(16.0, STRONG).lh(26.0);
 /// One line of a list, or a field.
@@ -264,6 +270,8 @@ pub(crate) struct Bg {
     pub accent_solid: Ground,
     pub critical_solid: Ground,
     pub critical_weak: Color,
+    /// Behind a mark that is on.
+    pub positive_weak: Color,
     /// Only the approval of a host, to keep the kinds of an approval apart.
     pub informative_weak: Color,
     pub warning_weak: Color,
@@ -447,6 +455,7 @@ impl Kit {
             accent_solid: ground("bg_accent_solid"),
             critical_solid: ground("bg_critical_solid"),
             critical_weak: one("bg_critical_weak"),
+            positive_weak: one("bg_positive_weak"),
             informative_weak: one("bg_informative_weak"),
             warning_weak: one("bg_warning_weak"),
             warning_solid: one("bg_warning_solid"),
@@ -564,11 +573,7 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
     for (state, ink, ground) in [
         (&mut k.c.danger, fg.critical, bg.critical_weak),
         (&mut k.c.warning, fg.warning, bg.warning_weak),
-        (
-            &mut k.c.success,
-            fg.positive,
-            color("bg_positive_weak", env.dark),
-        ),
+        (&mut k.c.success, fg.positive, bg.positive_weak),
     ] {
         state.fg = ink;
         state.icon = ink;
@@ -654,23 +659,31 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
         },
         ..IconButtonMetrics::kit(&k)
     });
+    let edge = if env.increased_contrast {
+        stroke.contrast
+    } else {
+        stroke.weak
+    };
     k.metrics.menu = Some(MenuMetrics {
         fill: Some(bg.floating.rest),
         border_width: HAIR,
-        border_color: Some(if env.increased_contrast {
-            stroke.contrast
-        } else {
-            stroke.weak
-        }),
+        border_color: Some(edge),
         padding: S1,
         ..MenuMetrics::kit(&k)
     });
+    // The list of commands and files takes this one.
+    k.metrics.popover = Some(PopoverMetrics {
+        border_width: HAIR,
+        border_color: Some(edge),
+        ..PopoverMetrics::kit(&k)
+    });
     k.metrics.dialog = Some(DialogMetrics {
         radius: k.radius.xl,
+        padding: S4,
         fill: Some(bg.floating.rest),
         border_width: HAIR,
         border_color: Some(stroke.weak),
-        title: Some(PANEL_TITLE),
+        title: Some(DIALOG_TITLE),
         ..DialogMetrics::kit(&k)
     });
     k.metrics.keybind = Some(KeybindMetrics {

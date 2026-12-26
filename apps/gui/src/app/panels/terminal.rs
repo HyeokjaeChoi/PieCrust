@@ -3,7 +3,7 @@ use crate::app::App;
 pub(super) use crate::pages::terminal::Page;
 use crate::pages::{chat, terminal};
 use crate::shared::Port;
-use crate::shared::kit::theme::{CELL, S2, SHEET_BAR};
+use crate::shared::kit::theme::{BAR, CELL, S2};
 use crate::shared::kit::{Ime, TERMINAL, Tx, col};
 
 pub(super) const PANEL: Panel = Panel {
@@ -12,12 +12,12 @@ pub(super) const PANEL: Panel = Panel {
     name: terminal::NAME,
     icon: &TERMINAL,
     key: ("T", true),
-    // At least its head, which may take two rows, and three rows of the shell.
-    width: (2.0 * SHEET_BAR + 3.0 * CELL.1 + 2.0 * S2, 300.0, 1200.0),
+    // At least its bar, which may take two rows, and three rows of the shell.
+    width: (2.0 * BAR + 3.0 * CELL.1 + 2.0 * S2, 300.0, 1200.0),
     sign: None,
     // It asks once it knows how much of it fits, with a turn of the window.
     read: |_| {},
-    focus: terminal::focus,
+    focus: |_, tx| terminal::focus(tx),
     view: |app, k, place| {
         let page = terminal::view(&app.beside.terminal, k, PORT, covered);
         let column = col().key("terminal").grow(1.0).min_h(0.0);

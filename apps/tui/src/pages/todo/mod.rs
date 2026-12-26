@@ -48,7 +48,7 @@ fn lines(session: &Session) -> Vec<(String, Style)> {
     let mut lines = vec![
         title(&format!("계획 모드: {mode}")),
         quiet(
-            "켜 두면 에이전트는 읽고 계획만 합니다. push, 새 host, 호스트 명령은 PieCrust가 막고, \
+            "켜 두면 에이전트는 읽고 계획만 합니다. push, 새 호스트, 호스트 명령은 PieCrust가 막고, \
              파일을 바꾸지 않는 것은 에이전트 안의 확장이 지키는 것이라 보장이 아닙니다.",
         ),
         blank(),

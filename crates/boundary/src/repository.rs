@@ -239,7 +239,7 @@ impl Held {
         }
         match self.hears("commit: ok")? {
             true => Ok(()),
-            false => Err(problem("branch가 옮겨지지 않았습니다")),
+            false => Err(problem("브랜치가 옮겨지지 않았습니다")),
         }
     }
 }
@@ -370,7 +370,7 @@ impl Host {
             Some(branch) if branch.starts_with("refs/heads/") => {}
             None if host.start.is_some() => {}
             _ => {
-                let problem = "HEAD가 branch도 commit도 가리키지 않습니다";
+                let problem = "HEAD가 브랜치도 커밋도 가리키지 않습니다";
                 return Err(problem.to_owned().into());
             }
         }
@@ -537,6 +537,11 @@ impl Host {
         let files = ":(glob)**/.gitattributes";
         let found = self.run(&["grep", "--cached", "-q", "-E", "-e", line, "--", files]);
         found.is_ok_and(|found| found.code == Some(0))
+    }
+
+    /// The file with what the user keeps out of this repository alone.
+    pub(crate) fn excludes(&self) -> PathBuf {
+        self.common.join("info/exclude")
     }
 
     /// Makes the git directory of a session, which starts where this one is. `alternates` are

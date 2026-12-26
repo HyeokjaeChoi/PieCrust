@@ -143,7 +143,7 @@ fn cp12_gui_diff_shows_other_lines_than_git() {
     assert!(ui.shows("바뀐 내용을 읽는 중입니다"));
     ui.changes(&fixtures::large_diff(2, 3));
     assert!(ui.shows("파일 2개 · 추가 10줄 · 삭제 10줄"));
-    assert!(ui.shows("샌드박스 안에서 온 내용입니다. 승인의 근거가 아닙니다."));
+    assert!(ui.shows("샌드박스 안에서 온 내용입니다. 승인할 때는 믿지 마세요."));
     let lines = ui.names("listitem");
     for expected in [
         "1번째 줄, 그대로: 그대로 0",
@@ -599,7 +599,7 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             "작업",
             'j',
             Some(Ask::Commands),
-            ("안에서 돌린 작업", "승인한 호스트 명령", 3),
+            ("안에서 돌린 작업", "승인한 호스트 명령", 2),
         ),
         (
             "실행 환경",
@@ -611,7 +611,7 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             "브랜치",
             'b',
             Some(Ask::Git),
-            ("이 세션의 commit", "따로 보관한 commit", 3),
+            ("이 세션의 커밋", "따로 보관한 커밋", 3),
         ),
         (
             "지침과 기억",
@@ -706,6 +706,14 @@ fn cp15_gui_environment_is_not_there_or_out_of_date() {
     assert!(!ui.shows("다릅니다"));
     ui.events(fixtures::status());
     assert!(ui.shows("다릅니다"));
+    // The other notes wait below, for whoever asks for them.
+    let note = "세션이 끝나면 다시 묻습니다.";
+    let core = ui.window.core_mut();
+    core.wheel(WIDE.0 - 100.0, WIDE.1 / 2.0, -2000.0);
+    ui.settle();
+    assert!(!ui.shows(note));
+    ui.click("button", "자세히");
+    assert!(ui.shows(note));
     // It is of one session.
     ui.update(attached(2, "~/work/site", Session::default()));
     assert!(!ui.shows("macOS Seatbelt"));
@@ -733,11 +741,11 @@ fn cp03_gui_git_panel_hides_a_result_or_shows_an_old_one() {
     assert!(ui.shows("git 저장소가 아닙니다"));
     assert!(!ui.names("button").contains(&"커밋 요청".into()));
     ui.update(git(Ok(Box::default())));
-    assert!(ui.shows("만든 commit이 없습니다") && ui.shows("승인한 push가 없습니다"));
+    assert!(ui.shows("만든 커밋이 없습니다") && ui.shows("승인한 push가 없습니다"));
 
     let mut known = fixtures::git();
     known.stuck = Some(Text::new("submodule link"));
-    known.cut = Some(Text::new("commit이 더 있습니다"));
+    known.cut = Some(Text::new("커밋이 더 있습니다"));
     known.more_kept = 251;
     ui.update(git(Ok(Box::new(known.clone()))));
     let mut lines = known.standing();
@@ -754,11 +762,17 @@ fn cp03_gui_git_panel_hides_a_result_or_shows_an_old_one() {
     for line in lines {
         assert!(seen.contains(&line), "{line}: {seen:#?}");
     }
+    // The few words about who says what carry the whole sentence.
+    use piecrust_core::Sourced;
+    let notes = ui.names("note");
+    for source in [Git::SOURCE, piecrust_client::git::Wrote::SOURCE] {
+        assert!(notes.contains(&source.words().to_owned()), "{notes:?}");
+    }
     // What taking it would replace stands before the command that takes it.
     let warning = known.kept[0].warning.as_ref().unwrap().as_str();
     let at = |words: &str| seen.iter().position(|line| line == words);
     assert!(at(warning).unwrap() < at(&known.kept[0].take()).unwrap());
-    for part in ["submodule link", "commit이 더 있습니다", "보관한 까닭"] {
+    for part in ["submodule link", "커밋이 더 있습니다", "보관한 까닭"] {
         assert!(seen.iter().any(|line| line.contains(part)), "{part}");
     }
     assert_eq!(ui.sent(), []);
@@ -834,7 +848,7 @@ fn cp16_gui_model_or_cost_cannot_be_seen_or_chosen() {
     assert!(!ui.shows("Claude"));
     ui.events(fixtures::status());
     ui.click("button", USAGE);
-    assert!(ui.shows("안에서 온 내용") && ui.shows("입력 1.2k, 출력 9.8k"));
+    assert!(ui.shows("안의 내용") && ui.shows("입력 1.2k, 출력 9.8k"));
     ui.press(Key::Escape);
     assert!(!ui.shows("입력 1.2k"));
     ui.click("button", "모델, Claude Sonnet 4.6");
@@ -2242,7 +2256,7 @@ fn cp12_gui_what_increased_contrast_asks_for_has_no_edge() {
 }
 
 #[test]
-fn cp12_gui_bar_says_again_what_was_asked_first() {
+fn cp12_gui_bar_does_not_say_which_session_is_open() {
     let listed = |name: Option<&str>| {
         let mut session = entry(9, "~/work/parser", "파서를 고쳐 줘", 5, true);
         session.name = name.map(Text::new);
@@ -2256,17 +2270,22 @@ fn cp12_gui_bar_says_again_what_was_asked_first() {
         let shown = title.text.unwrap().replace('\u{2060}', "");
         (shown, title.accessible_name.unwrap())
     };
-    let said = |shown: &str, name: &str| (shown.to_owned(), name.to_owned());
+    let said = |name: &str| (name.to_owned(), name.to_owned());
     let mut ui = Ui::new(WIDE);
-    assert_eq!(heading(&ui), said("work", "새 대화"));
+    assert_eq!(heading(&ui), said("새 세션"));
     ui.events([Event::UserMessage("파서를 고쳐 줘".into())]);
     ui.update(listed(None));
-    // The folder, once: no path beside it or below the input.
-    assert_eq!(heading(&ui), said("work", "파서를 고쳐 줘"));
-    assert!(!ui.shows("~/"), "{:#?}", ui.texts());
+    // What was asked first, then where it works, once: nothing below the input.
+    assert_eq!(heading(&ui), said("파서를 고쳐 줘"));
+    assert_eq!(
+        ui.texts()
+            .iter()
+            .filter(|text| text.as_str() == "work")
+            .count(),
+        1
+    );
     ui.update(listed(Some("파서 손보기")));
-    assert_eq!(heading(&ui), said("파서 손보기", "파서 손보기"));
-    assert!(ui.shows("~/"));
+    assert_eq!(heading(&ui), said("파서 손보기"));
 }
 
 #[test]
@@ -2331,4 +2350,48 @@ fn cp12_gui_icon_of_the_rail_is_out_of_reach() {
     // Some systems wait for the pointer to move before they call it a drag.
     ui.window.pointer_move(x + 2.0 * theme::RAIL, y);
     assert!(ui.window.core_mut().take_titlebar_action().is_some());
+}
+
+#[test]
+fn cp12_gui_menu_below_the_input_covers_it() {
+    for size in [SMALL, USUAL] {
+        let mut ui = Ui::new(size);
+        ui.events(fixtures::status());
+        ui.events([Event::UserMessage("고쳐 줘".into())]);
+        for button in ["모델, Claude Sonnet 4.6", "토큰, 컨텍스트 24%"] {
+            ui.click("button", button);
+            let elements = ui.window.elements();
+            let menu = elements.iter().find(|element| element.role == "menu");
+            let [_, y, _, height] = menu.unwrap().rect;
+            let input = named(&ui, "textbox", "메시지").rect[1];
+            assert!(
+                y + height <= input,
+                "{size:?} {button}: {} {input}",
+                y + height
+            );
+            ui.press(Key::Escape);
+        }
+    }
+}
+
+#[test]
+fn cp12_gui_tooltip_of_a_button_above_the_code_covers_it() {
+    let mut ui = Ui::new(USUAL);
+    ui.click("button", "바뀐 내용");
+    ui.changes(&four_hunks());
+    for name in ["봤음으로 표시", "이 묶음 버리기", "의 바뀐 것 모두 버리기"] {
+        ui.window.pointer_move(0.0, 0.0);
+        ui.seconds(2);
+        let before = ui.window.drawn_above("바뀐 내용");
+        let [x, y, width, height] = named(&ui, "button", name).rect;
+        ui.window.pointer_move(x + width / 2.0, y + height / 2.0);
+        ui.seconds(2);
+        let mut tips = ui.window.drawn_above("바뀐 내용");
+        tips.retain(|tip| !before.contains(tip));
+        assert!(!tips.is_empty(), "{name}: no tooltip");
+        for tip in tips {
+            let [_, top, _, tall] = tip.rect;
+            assert!(top + tall <= y + 0.5, "{name}: {top}+{tall} over {y}");
+        }
+    }
 }

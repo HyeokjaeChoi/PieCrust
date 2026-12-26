@@ -32,7 +32,7 @@ pub(crate) fn cp06_doctor_says_more_of_the_key_than_whether_it_is_there() -> Tri
     let checks = diagnosis(&home)?;
     let well = checks.iter().all(|found| found.health != Health::Fail);
     check(well, "something is said to be wrong", &checks)?;
-    for name in ["LLM key", "샌드박스", "git"] {
+    for name in ["API key", "샌드박스", "git"] {
         let found = of(&checks, name)?;
         check(found.health == Health::Ok, "not found to be well", found)?;
     }
@@ -52,7 +52,7 @@ pub(crate) fn cp06_doctor_says_more_of_the_key_than_whether_it_is_there() -> Tri
     )?;
     home.write("world.no-key", "")?;
     let checks = diagnosis(&home)?;
-    let key = of(&checks, "LLM key")?;
+    let key = of(&checks, "API key")?;
     let remedy = if cfg!(target_os = "linux") {
         "secret-tool store"
     } else {

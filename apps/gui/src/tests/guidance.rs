@@ -33,14 +33,20 @@ fn cp12_gui_plan_or_list_of_steps_is_not_shown_or_its_buttons_do_another_thing()
         shortcut(&mut ui, 'l');
         drop(ui.sent());
         for text in [
-            "켜짐. 에이전트는 읽고 계획만 합니다.",
-            "보장이 아닙니다",
+            "켜짐. 에이전트에게 읽고 계획만 하게 합니다.",
             "CRLF 테스트를 더합니다",
             "줄 나누기 고치기",
             "완료",
         ] {
             assert!(ui.shows(text), "{text}");
         }
+        // What the mode does not guarantee waits below, for whoever asks for it.
+        assert!(!ui.shows("보장이 아닙니다"));
+        let core = ui.window.core_mut();
+        core.wheel(size.0 - 100.0, size.1 / 2.0, -2000.0);
+        ui.settle();
+        ui.click("button", "자세히");
+        assert!(ui.shows("보장이 아닙니다"));
 
         ui.click("button", "계획 버리기");
         assert_eq!(ui.sent(), [Command::Order(Order::RefusePlan)]);

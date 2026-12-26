@@ -119,6 +119,11 @@ fn cp04_discard_writes_what_the_sandbox_closes() -> Tried {
         "+|"
     );
     assert!(!machine.exists("ws/new folder/새 파일"));
+    // The folder had nothing else. One with something else stays, and so does the workspace.
+    assert!(!machine.exists("ws/new folder"));
+    machine.outside("mkdir -p e/f/g e/h; umask 022; printf x > e/f/g/file")?;
+    assert_eq!(put(&machine, "e/f/g/file", &file("x"), &None)?, "+|");
+    assert_eq!(machine.outside("ls e")?, "h\n");
     // Several in one start: a refused one stops no other.
     let several = [
         encode_change("first", &None, &file("1")),

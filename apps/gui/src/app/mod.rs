@@ -1,5 +1,6 @@
 //! The window: which pages are in it, where a key goes, and what the session process hears.
 
+mod branch;
 mod choices;
 mod commands;
 mod inbox;
@@ -9,6 +10,7 @@ mod ui;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, SystemTime};
 
+use branch::{Branching, Place};
 #[cfg(test)]
 pub(crate) use choices::Outside;
 use choices::{Choices, chord};
@@ -16,27 +18,28 @@ pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
 use piecrust_client::attach::Folders;
+use piecrust_client::branching::Prompt;
 use piecrust_client::jobs::{self, Inside};
+use piecrust_client::points::At;
 use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
-    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Notice, Open, Servers,
-    SessionEntry, SessionId, SettingsFile, State, Update, Watch, export_name,
+    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, NOT_LISTED, Notice, Open,
+    Servers, SessionEntry, SessionId, SettingsFile, State, Update, Watch, Weighed, export_name,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
-use crate::pages::browser;
 use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
 use crate::pages::terminal;
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
     AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Ime, Key, KeyEvent, MenuState,
-    Spring, TextEdit, Tx, Window, on_click, speak_korean,
+    Spring, Steps, TextEdit, Tx, Window, on_click, speak_korean,
 };
-use crate::shared::{Change, Port, Request, Seat};
+use crate::shared::{Change, Port, Request, Seat, panel};
 
 /// Updates that one frame takes in. The rest waits for the next.
 const AT_ONCE: usize = 4096;
@@ -68,6 +71,12 @@ pub(crate) struct App {
     looks_around: bool,
     /// The words that a session was picked for, until it is there.
     looks_for: Option<(String, String)>,
+    /// The request for a new session that is on its way.
+    branching: Option<Branching>,
+    /// The message that goes into the input of this session once it is there.
+    brings: Option<(SessionId, Prompt)>,
+    /// The place opens if files can be put back, though there is no message to branch before.
+    looks_back: bool,
 }
 
 enum Dialog {
@@ -80,6 +89,8 @@ enum Dialog {
     Ask(Question),
     /// The name that this session gets, as it is typed.
     Name(SessionId, Box<TextEdit>),
+    /// A new session from an earlier message, and putting files back.
+    Branch(Box<Place>),
     Settings,
     Doctor,
 }
@@ -87,8 +98,8 @@ enum Dialog {
 #[derive(Clone, PartialEq, Eq)]
 enum Question {
     End,
-    /// The commits that are lost, as `KeptAnswer::Weighed` says it.
-    Delete(SessionId, Option<u32>),
+    /// What is lost.
+    Delete(SessionId, Weighed),
     /// The session runs in a process of another build.
     Restart,
 }
@@ -197,6 +208,9 @@ fn window(
         desk,
         looks_around: false,
         looks_for: None,
+        branching: None,
+        brings: None,
+        looks_back: false,
     };
     app.chat.status = app.choices.settings.status.clone();
     app.listens(voice);
@@ -281,6 +295,7 @@ impl App {
             changed |= self.chat.cover_dictation();
         }
         changed |= panels::tick(self, now, tx);
+        changed |= self.choices.steps.copied.tick(now);
         if let Some(ask) = self.chat.asks() {
             changed = true;
             self.look(ask);
@@ -331,14 +346,21 @@ impl App {
         if self.desk.id().is_none() {
             chat::focus(tx);
         }
+        self.sessions.failed();
+        self.looks_around = false;
+        self.looks_back = false;
+        if let Some(asked) = self.branching.take() {
+            self.chat.tell(asked.unanswered());
+        }
         if self.approval.forget() {
             self.chat.tell(Text::new(
                 "연결이 끊겨 승인에 답할 수 없습니다. 아직 기다리면 다시 연결했을 때 다시 묻습니다.",
             ));
         }
-        self.sessions.failed();
-        self.looks_around = false;
-        if matches!(self.dialog, Some(Dialog::Ask(_) | Dialog::Offer(..))) {
+        if matches!(
+            self.dialog,
+            Some(Dialog::Ask(_) | Dialog::Branch(_) | Dialog::Offer(..))
+        ) {
             self.dialog = None;
         }
     }
@@ -401,9 +423,17 @@ impl App {
                     "세션이 받지 않은 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요.",
                 ));
             }
+            Update::Found(Ask::Branch(asked), Found::Branch(answer)) => {
+                self.branched(At::Message(asked.before), Some(&asked.id), answer);
+            }
+            Update::Found(Ask::TakeBack { run, .. }, Found::TakeBack(answer)) => {
+                self.branched(At::Restore(run), None, answer);
+            }
+            Update::Found(_, Found::Points(at, look)) => self.files_arrived(at, look),
+            Update::Found(_, Found::WaysBack(ways)) => self.ways_arrived(ways),
             Update::Found(ask, found) => {
-                if let Some(address) = self.found(&ask, found) {
-                    self.open_server(&address, tx);
+                if let Some((port, address)) = self.found(&ask, found) {
+                    self.open_server(port, &address, tx);
                 }
                 // The workspace is another one now.
                 if matches!(ask, Ask::Review(Review::Discard(_) | Review::Undo(_))) {
@@ -448,6 +478,9 @@ impl App {
             }
             Update::Problem(problem) => {
                 self.sessions.failed();
+                if problem.as_str().starts_with(NOT_LISTED) {
+                    self.sessions.not_read();
+                }
                 self.chat.tell(problem);
             }
             Update::Diagnosis(checks) => {
@@ -507,6 +540,28 @@ impl App {
             && self.desk.id() == Some(&id)
         {
             self.chat.find(Some(&words), tx);
+        }
+        // What was asked of another session is not answered here.
+        let of = self.desk.id();
+        if let Some(asked) = self.branching.take_if(|asked| asked.of() != of) {
+            self.chat.tell(asked.unanswered());
+        }
+        self.looks_back = false;
+        if let Some((id, prompt)) = self.brings.take()
+            && self.desk.id() == Some(id.as_str())
+        {
+            if self.chat.has_draft() {
+                self.chat.tell(Text::new(
+                    "쓰던 글이 있어 메시지를 입력란에 넣지 않았습니다. 메시지는 앞 세션에 있습니다",
+                ));
+                return;
+            }
+            self.chat.returned(&prompt.written);
+            if prompt.had_files {
+                self.chat.tell(Text::new(
+                    "그때 첨부한 파일은 함께 오지 않습니다. 필요하면 다시 첨부하세요",
+                ));
+            }
         }
     }
 
@@ -568,7 +623,7 @@ impl App {
         let workspace = Text::new(self.chat.workspace());
         if std::mem::take(&mut self.looks_around) && self.desk.has_neighbour(&entries, &workspace) {
             self.chat.tell(Text::new(
-                "이 폴더에서 다른 세션도 돌고 있습니다. 서로의 변경을 덮어쓸 수 있습니다.",
+                "이 폴더에서 다른 세션도 실행 중입니다. 서로의 변경을 덮어쓸 수 있습니다.",
             ));
         }
         self.sessions.arrived(entries, SystemTime::now());
@@ -645,6 +700,7 @@ impl App {
                 self.sent(sent);
             }
             Request::Restart => self.dialog = Some(Dialog::Ask(Question::Restart)),
+            Request::Branch(before) => self.ask_to_branch(Some(before)),
             Request::List => self.list(),
             Request::Name(id) => {
                 let title = self.sessions.title(id.as_str()).unwrap_or_default();
@@ -742,7 +798,7 @@ impl App {
             .find(|server| server.port == port);
         let running = server.filter(|server| server.running);
         match running.map(|server| server.address.clone()) {
-            Some(Some(address)) => self.open_server(&address, tx),
+            Some(Some(address)) => self.open_server(port, &address, tx),
             Some(None) => {
                 let from = tx.clock() + tx.double_click_interval();
                 // A frame then, so that the clock of the window has got there.
@@ -773,9 +829,9 @@ impl App {
         clippy::disallowed_methods,
         reason = "only for the user's own press, and only what was offered after the warning"
     )]
-    fn open_server(&mut self, address: &str, tx: &mut Tx) {
+    fn open_server(&mut self, port: u16, address: &str, tx: &mut Tx) {
         let failed = tx.open_url(address).is_err();
-        self.beside.browser.why = failed.then(|| Text::new("브라우저를 열지 못했습니다"));
+        self.beside.browser.why = failed.then(|| (port, Text::new("브라우저를 열지 못했습니다")));
     }
 
     /// The keyboard goes back to where the card took it.
@@ -906,7 +962,7 @@ impl App {
                 sessions::focus_on(&id, tx);
             }
             // Its panel may cover the conversation, and a second Enter shall not land in the input.
-            Some(Dialog::Offer(..)) => browser::focus(tx),
+            Some(Dialog::Offer(..)) => panel::focus(None, tx),
             _ => chat::focus(tx),
         }
     }
@@ -936,7 +992,7 @@ impl App {
         sent.is_ok()
     }
 
-    fn found(&mut self, ask: &Ask, found: Found) -> Option<String> {
+    fn found(&mut self, ask: &Ask, found: Found) -> Option<(u16, String)> {
         if let Found::Files(files) = &found
             && self.chat.waits_for_files()
         {
@@ -965,7 +1021,7 @@ impl App {
         // Beside the conversation, what belongs to it leaves it the keyboard. The shell at the
         // bottom is typed into.
         if open && (panel.side != Side::Right || self.layout.covers()) {
-            (panel.focus)(tx);
+            (panel.focus)(self, tx);
         } else {
             chat::focus(tx);
         }
@@ -1037,7 +1093,7 @@ impl App {
     fn diagnose(&mut self) {
         self.close_menus();
         self.dialog = Some(Dialog::Doctor);
-        self.choices.checks = None;
+        (self.choices.checks, self.choices.steps) = (None, Steps::default());
         let folder = self.desk.folder();
         let folder = folder.as_ref().map_or(self.chat.workspace(), Text::as_str);
         let sent = self.desk.diagnose(folder);
@@ -1130,18 +1186,26 @@ impl App {
             Key::Escape if self.go_back(tx) => tx.instant(),
             Key::Escape if self.chat.close_find() => chat::focus(tx),
             Key::Escape => self.stop(),
-            Key::PageUp if self.page_notes(-1, tx) => {}
-            Key::PageDown if self.page_notes(1, tx) => {}
-            // Rune pages what has the keyboard, so the panel at the right keeps these two. Where
-            // it lies over the conversation it is the page.
-            Key::PageUp | Key::PageDown
+            // The panel at the right scrolls from all that is in it. Where it lies over the
+            // conversation it is the page.
+            Key::PageUp
+            | Key::PageDown
+            | Key::Up
+            | Key::Down
+            | Key::Home
+            | Key::End
+            | Key::Text(_)
                 if tx.focus_within(if self.layout.covers() {
                     "page"
                 } else {
                     "right"
                 }) =>
             {
-                return false;
+                // A list with a scroll of its own keeps them: rune pages what has the keyboard.
+                let own = tx.focus_within("tree") || tx.focus_within("changed files");
+                if own || !self.scrolls_panel(key, tx) {
+                    return false;
+                }
             }
             Key::PageUp => chat::scroll(-1, tx),
             Key::PageDown => chat::scroll(1, tx),

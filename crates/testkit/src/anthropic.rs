@@ -163,6 +163,11 @@ impl FakeAnthropic {
         lock(&self.shared.requests).clone()
     }
 
+    /// From now on these replies, in place of what is left of the script.
+    pub fn answer_with(&self, script: impl IntoIterator<Item = Reply>) {
+        *lock(&self.shared.script) = script.into_iter().collect();
+    }
+
     /// Replies nobody has asked for yet.
     pub fn unused(&self) -> usize {
         lock(&self.shared.script).len()

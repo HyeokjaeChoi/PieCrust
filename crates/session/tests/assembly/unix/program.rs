@@ -35,6 +35,8 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
     let has_key = !home.join("world.no-key").exists();
     let unattended = time("world.unattended", piecrust_session::UNATTENDED)?;
     let silence = time("world.silence", piecrust_session::SILENCE)?;
+    // The usual one is for a user who waits, and too short for a machine that is busy with tests.
+    let recording = time("world.recording", Duration::from_mins(1))?;
     let github = read("world.github").ok();
     let model = read("world").map_err(said)?;
     if arguments == ["--doctor"] {
@@ -63,13 +65,14 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
             environment: piecrust_session::environment()?,
             llm_key: Box::new(move || {
                 let key = has_key.then(|| "sk-ant-MARKER".to_owned().into());
-                key.ok_or_else(|| Refusal::Key("항목이 없습니다".to_owned()))
+                key.ok_or_else(|| Refusal::NoKey("항목이 없습니다".to_owned()))
             }),
             git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
             mcp_token: std::sync::Arc::new(|_| Ok(None)),
             outside: outside.into(),
             unattended,
             silence,
+            recording,
         })
     };
     piecrust_session::run(&Places::new(&home), arguments, world)

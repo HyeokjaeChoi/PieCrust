@@ -430,6 +430,15 @@ fn packs() -> usize {
     open.filter_map(|file| is_pack(file.ok()?.path())).count()
 }
 
+/// The pictures and tests of the UIs draw cards with the warnings of the test kit.
+#[test]
+fn cp11_cards_that_are_looked_at_have_other_warnings_than_the_real_ones() {
+    use piecrust_testkit::fixtures::{CALL_WARNINGS, COMMAND_WARNINGS, PUSH_WARNINGS};
+    assert_eq!(PUSH_WARNINGS, [MAY_DROP, NOT_CHECKED, UNRELATED]);
+    assert_eq!(COMMAND_WARNINGS, [RUNS_CODE, OUTSIDE, FILES, ENDS]);
+    assert_eq!(CALL_WARNINGS, [WITH_TOKEN, ANYONE, ANSWER]);
+}
+
 /// The intent is on the disk, then the push goes out, then its result is on the disk, and then
 /// somebody hears of it.
 #[tokio::test]
@@ -454,7 +463,7 @@ async fn cp02_push_comes_before_its_intent_or_the_news_before_its_result() {
             new: new.clone(),
             bytes,
         },
-        warnings: [NOT_CHECKED, UNRELATED, MAY_DROP].map(str::to_owned).into(),
+        warnings: [MAY_DROP, NOT_CHECKED, UNRELATED].map(str::to_owned).into(),
         unknown: 0,
         unanswered: None,
         expires: question.expires,

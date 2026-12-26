@@ -204,8 +204,13 @@ impl Transcript {
         self.forgotten
     }
 
+    /// The next item gets it.
+    pub fn next_id(&self) -> ItemId {
+        ItemId(self.forgotten + self.items.len() as u64)
+    }
+
     pub(crate) fn add(&mut self, item: Item) -> ItemId {
-        let id = ItemId(self.forgotten + self.items.len() as u64);
+        let id = self.next_id();
         self.cost += item.cost();
         self.items.push_back(item);
         self.shrink();
@@ -222,6 +227,14 @@ impl Transcript {
         change(item);
         self.cost += item.cost();
         self.shrink();
+    }
+
+    /// Drops this item and all after it.
+    pub(crate) fn cut_from(&mut self, id: ItemId) {
+        if let Some(at) = self.position(id) {
+            self.items.truncate(at);
+            self.cost = self.items.iter().map(Item::cost).sum();
+        }
     }
 
     fn position(&self, id: ItemId) -> Option<usize> {

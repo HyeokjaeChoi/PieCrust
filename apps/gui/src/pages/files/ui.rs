@@ -10,15 +10,16 @@ use crate::shared::kit::{
     AT_SIGN, Color, El, FOLDERS, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
     chevron, col, el, field, icon_button, label, paragraph, path, row, side_row, tag,
 };
-use crate::shared::panel::{Top, panel};
+use crate::shared::panel::{self, Top, panel};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "파일";
 const SEARCH: &str = "파일 이름 찾기";
+const BOTH: &str = "tree and file";
 
-/// Gives the keyboard to the first control of the page.
+/// Gives the keyboard to the first control of the tree, or of the file that is in its place.
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus_next_in(NAME, tx.focus_visible());
+    panel::focus(Some(BOTH), tx);
 }
 
 /// `state` holds the page and `width` is what it has: enough for the tree and a file, or for one
@@ -51,7 +52,7 @@ pub(crate) fn view<S: 'static>(
     });
     panel.child(
         row()
-            .key("tree and file")
+            .key(BOTH)
             .w_full()
             .grow(1.0)
             .min_h(0.0)
@@ -270,10 +271,14 @@ fn content<S: 'static>(
 /// The lines with their numbers. Only those in sight are built.
 fn lines<S: 'static>(page: &Page, file: &Opened, k: &Rc<Kit>, port: Port<S, Page>) -> El {
     let digits = file.count().to_string().len();
-    let k = k.clone();
+    let kit = k.clone();
     let rows = col()
         .w_full()
         .selection_group(true)
+        // As in the conversation: a caret for who has no mouse, and no ring.
+        .caret_browsing(true)
+        .no_focus_ring()
+        .label("파일의 줄")
         .growth(GrowthSpec::default())
         .virtual_rows::<S>(
             file.count(),
@@ -287,22 +292,17 @@ fn lines<S: 'static>(page: &Page, file: &Opened, k: &Rc<Kit>, port: Port<S, Page
                     .w_full()
                     .gap(S3)
                     .items_start()
-                    .child(tag(number, theme::CODE, k.fg.subtle).a11y_hidden())
-                    .child(paragraph(line, theme::CODE, k.fg.neutral).grow(1.0))
+                    .child(tag(number, theme::CODE, kit.fg.subtle).a11y_hidden())
+                    .child(paragraph(line, theme::CODE, kit.fg.neutral).grow(1.0))
             },
         )
         .virtual_rows_version(page.version);
+    let content = col().px(S4).pb(S4).child(rows);
+    // Another file starts at its top.
     col()
         .key(format!("lines of {}", file.path.as_str()))
-        .role("group")
-        .label("파일 내용")
-        .focusable(true)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .px(S4)
-        .pb(S4)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(theme::FADE)
-        .child(rows)
+        .child(panel::body(k, "파일 내용", content))
 }

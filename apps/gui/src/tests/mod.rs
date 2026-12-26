@@ -13,12 +13,14 @@ mod jobs;
 mod memory;
 mod motion;
 mod pages;
+mod panels;
 #[cfg(unix)]
 mod real;
 mod review;
 mod sessions;
 mod settings;
 mod terminal;
+mod undo;
 mod untrusted;
 #[cfg(unix)]
 mod voice;

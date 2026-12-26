@@ -9,6 +9,8 @@ pub(crate) mod text;
 pub(crate) mod theme;
 
 use menu::Entry;
+use piecrust_client::branching::Prompt;
+use piecrust_client::points::Restore;
 use piecrust_client::{Command, StatusPart, Theme};
 
 /// Where only the app can go.
@@ -74,6 +76,11 @@ pub(crate) enum Reply {
     Compose(String),
     /// Back to the chat.
     Leave,
+    /// A new session from before this message, which goes into its input, with these files put
+    /// back if any.
+    Branch(Prompt, Option<Restore>),
+    /// Undoes one time that files were put back, with these files.
+    TakeBack(u64, Restore),
     /// A proposal of a note that is out of the way for this session.
     PutAway(String),
     /// What Esc does in the chat while work goes on.

@@ -1,3 +1,4 @@
+pub(crate) mod branch;
 pub(crate) mod browser;
 pub(crate) mod chat;
 pub(crate) mod cost;

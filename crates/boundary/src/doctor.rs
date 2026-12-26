@@ -79,19 +79,19 @@ pub fn doctor(examined: Examined<'_>) -> Vec<Check> {
     );
     checks.push(match key {
         Some(true) => check(
-            "LLM key",
+            "API key",
             Health::Ok,
             "있습니다. 값은 읽지 않았습니다",
             None,
         ),
         // The words of a session that does not start for it, which name the command.
         Some(false) => check(
-            "LLM key",
+            "API key",
             Health::Fail,
             "없습니다",
-            Some(&Refusal::Key("항목이 없습니다".to_owned()).to_string()),
+            Some(&Refusal::NoKey("넣어 둔 항목이 없습니다".to_owned()).to_string()),
         ),
-        None => check("LLM key", Health::Warn, "있는지 확인하지 못했습니다", None),
+        None => check("API key", Health::Warn, "있는지 확인하지 못했습니다", None),
     });
     checks
 }

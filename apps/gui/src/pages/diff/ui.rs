@@ -14,13 +14,19 @@ use crate::shared::kit::{
     lines_field, meanwhile, paragraph, path, row, side_row, tag, unfolding,
 };
 use crate::shared::kit::{SEEN, TO_INPUT, TRASH, UNDO};
-use crate::shared::panel::{Summary, Top, panel};
+use crate::shared::panel::{self, Summary, Top, panel, source_mark};
 
 pub(crate) const NAME: &str = "바뀐 내용";
 
-/// Gives the keyboard to the first control of the page.
-pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus_next_in(NAME, tx.focus_visible());
+const LEFT_OUT: &str = "left out";
+
+/// Gives the keyboard to the first control of the page: the buttons of the bar, or else the line
+/// about what is left out.
+pub(crate) fn focus(diff: &Diff, tx: &mut Tx) {
+    // Two columns are offered by the width alone, which is not known here.
+    let buttons = !diff.review.discarded.is_empty() || !diff.review.comments.0.is_empty();
+    let first = if buttons { panel::BUTTONS } else { LEFT_OUT };
+    panel::focus(diff.found.is_some().then_some(first), tx);
 }
 
 /// `state` holds the diff. `width` is what the page has. With `covers` it hides the
@@ -52,14 +58,15 @@ pub(crate) fn view<S: 'static>(
     .on_press(move |state: &mut S| {
         let diff = (port.get_mut)(state);
         diff.left_out = !diff.left_out;
-    });
+    })
+    .key(LEFT_OUT);
     let out = diff.left_out.then(|| {
         col()
             .w_full()
             .child(paragraph(Changes::LEFT_OUT, theme::NOTE, k.fg.muted))
             .children(hiding.map(|hiding| paragraph(hiding, theme::NOTE, k.fg.muted)))
     });
-    let source = paragraph(Changes::SOURCE.words(), theme::NOTE, k.fg.muted);
+    let source = source_mark(Changes::SOURCE, k);
     let page = head(diff, k, port, lines_width, covers).child(
         col()
             .w_full()
@@ -70,7 +77,8 @@ pub(crate) fn view<S: 'static>(
                     .w_full()
                     .gap(S4)
                     .center_y()
-                    .child(source.grow(1.0))
+                    .child(source)
+                    .child(row().grow(1.0))
                     .child(toggle),
             )
             .child(unfolding(out))
@@ -104,6 +112,8 @@ pub(crate) fn view<S: 'static>(
         // The list marks it.
         .on_visible_file(|_, _| ())
         .build(state, &interface_words(k))
+        // A ring around all of it says nothing that the row of its cursor does not.
+        .no_focus_ring()
         .label("바뀐 줄");
     page.children(notes(diff, k, port)).child(
         row()
@@ -255,13 +265,18 @@ fn head<S: 'static>(
     covers: Option<f32>,
 ) -> El {
     let split = diff.state.mode() == DiffMode::Split;
-    let columns = icon_button(k, &COLUMNS, "두 열로 보기")
+    let name = if split {
+        "한 열로 보기"
+    } else {
+        "두 열로 보기"
+    };
+    let columns = icon_button(k, &COLUMNS, name)
         .press_on_return(true)
         .pressed(split)
         .on_press(move |state: &mut S| (port.get_mut)(state).split(!split));
     let columns = if split {
-        let ground = k.bg.neutral_weak.rest;
-        columns.skin_with(move |skin| skin.fill(ground))
+        let (ground, ink) = (k.bg.neutral_weak.rest, k.fg.accent);
+        columns.skin_with(move |skin| skin.fill(ground).icon(ink))
     } else {
         columns
     };
@@ -403,6 +418,7 @@ fn discard_button<S: 'static>(
     hunk: Option<usize>,
     words: &str,
 ) -> El {
+    // Its tooltip and that of its neighbor stand above the row: below, they would lie on the code.
     faint_button(k, &TRASH, words)
         .press_on_return(true)
         .on_press(move |state: &mut S, tx: &mut Tx| {
@@ -411,6 +427,7 @@ fn discard_button<S: 'static>(
             }
         })
         .build(k)
+        .help_above()
 }
 
 /// What is below a line: a comment or the field for one.
@@ -449,9 +466,8 @@ fn hunk_head<S: 'static>(
         .pressed(seen)
         .on_press(move |state: &mut S| (port.get_mut)(state).toggle_seen(file, hunk));
     let mark = if seen {
-        let ground = k.bg.neutral_weak.rest;
-        let (rest, over) = (k.fg.subtle, k.fg.neutral);
-        mark.skin_with(move |skin| skin.fill(ground).icon(rest).icon_hover(over))
+        let (ground, ink) = (k.bg.positive_weak, k.fg.positive);
+        mark.skin_with(move |skin| skin.fill(ground).icon(ink).icon_hover(ink))
     } else {
         mark
     };
@@ -467,12 +483,14 @@ fn hunk_head<S: 'static>(
     all.push(part.header());
     let all = all.join(", ");
     // What git wrote after the second `@@`, which names the function. It is cut where the line
-    // ends: all of it is in the tooltip.
+    // ends, and only then a tooltip above the head says all: below, it would lie on the code.
     let place = if !part.section.is_empty() {
         tag(part.section.as_str(), theme::CODE, k.fg.subtle)
             .truncate()
             .min_w(0.0)
             .shrink()
+            .help_when_truncated(all.clone())
+            .help_above()
     } else if let Some(lines) = left {
         tag(
             format!("앞의 {lines}줄은 그대로"),
@@ -485,12 +503,12 @@ fn hunk_head<S: 'static>(
     let bin = discard_button(k, port, file, Some(hunk), "이 묶음 버리기");
     // The ring lies against the button: with a gap it would leave the head and be cut.
     let ring = |button: El| button.focus_ring(theme::RING, 0.0, k.fg.accent);
-    let buttons = row().gap(S1).child(ring(mark.build(k))).child(ring(bin));
+    let mark = ring(mark.build(k).help_above());
+    let buttons = row().gap(S1).child(mark).child(ring(bin));
     let head = row()
         .key(format!("hunk {file} {hunk}"))
         .role("group")
-        .label(all.clone())
-        .help(all)
+        .label(all)
         .w_full()
         .h(theme::HUNK_HEAD)
         .px(S4)

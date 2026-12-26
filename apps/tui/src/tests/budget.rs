@@ -164,7 +164,11 @@ impl Running {
             may_write,
             ui,
         };
-        running.send(Message::Update(attached(1, "", Session::default())));
+        running.send(Message::Update(Box::new(attached(
+            1,
+            "",
+            Session::default(),
+        ))));
         running
     }
 
@@ -200,7 +204,7 @@ fn budget_still_screen_draws_frames() {
         running.key(KeyCode::F(9));
         running.key(KeyCode::Down);
         running.key(KeyCode::PageUp);
-        running.send(Message::Update(Update::Sessions(Vec::new())));
+        running.send(Message::Update(Box::new(Update::Sessions(Vec::new()))));
         running.send(Message::Input(Input::FocusGained));
         running.send(Message::Input(Input::Key(KeyEvent::new_with_kind(
             KeyCode::Char('x'),
@@ -218,13 +222,13 @@ fn budget_still_screen_draws_frames() {
 fn cp08_stop_key_waits_for_a_terminal_that_takes_no_output() {
     let mut running = Running::start();
     for event in fixtures::prompt("시작") {
-        running.send(Message::Update(Update::Event(event)));
+        running.send(Message::Update(Box::new(Update::Event(event))));
     }
     // More than the queue holds, while no frame can leave.
     for _ in 0..1000 {
-        running.send(Message::Update(Update::Event(Event::Notice(
+        running.send(Message::Update(Box::new(Update::Event(Event::Notice(
             "쌓인다".into(),
-        ))));
+        )))));
     }
     running.key(KeyCode::Esc);
     assert_eq!(running.far.wait(), Some(Command::Abort(0)));

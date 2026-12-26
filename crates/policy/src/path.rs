@@ -333,6 +333,15 @@ fn fold(name: &str) -> Option<String> {
     Some(folded)
 }
 
+/// The names of a relative path, the same for two paths that some disk may take for one. Names
+/// that Windows shortens are not looked at.
+pub(crate) fn spelled(path: &str) -> Vec<String> {
+    let names = path.split('/');
+    names
+        .map(|name| fold(name).unwrap_or_else(|| name.to_lowercase()))
+        .collect()
+}
+
 /// Unicode `Default_Ignorable_Code_Point`. HFS+ ignores some of these in names and
 /// case-folding ext4 drops all of them.
 pub(crate) const IGNORABLE: [RangeInclusive<char>; 17] = [

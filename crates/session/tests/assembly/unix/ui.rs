@@ -64,6 +64,11 @@ impl Home {
         self.write("world.silence", &time.as_millis().to_string())
     }
 
+    /// And a prompt waits this long until the files are taken.
+    pub(crate) fn recording(&self, time: Duration) -> Tried {
+        self.write("world.recording", &time.as_millis().to_string())
+    }
+
     /// And this server is GitHub. The session processes have a token for it.
     pub(crate) fn github(&self, github: &FakeGitHub) -> Tried {
         self.write("world.github", &github.address().to_string())

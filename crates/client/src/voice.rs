@@ -25,6 +25,9 @@ mod work;
 
 pub use talk::Speak;
 
+/// Why there is no voice input at all, and nothing that the user could set up.
+const NOT_BUILT: &str = "이 빌드에는 음성 입력이 없습니다";
+const NOT_HERE: &str = "이 시스템에는 음성 입력이 없습니다";
 /// How long one recording may be.
 const LIMIT: Duration = Duration::from_secs(60);
 /// No key puts words into the input, so for this long after they are on the screen an Enter does
@@ -59,11 +62,11 @@ impl Engine {
             let own = std::env::current_exe().and_then(std::fs::canonicalize);
             own.ok()
                 .and_then(|own| Self::app(&own))
-                .ok_or_else(|| "이 빌드에는 음성 입력이 없습니다".to_owned())
+                .ok_or_else(|| NOT_BUILT.to_owned())
         } else if cfg!(unix) {
             Self::whisper(&Places::new(home).kept().join("voice.json"))
         } else {
-            Err("이 시스템에는 음성 입력이 없습니다".to_owned())
+            Err(NOT_HERE.to_owned())
         }
     }
 
@@ -203,6 +206,12 @@ impl Dictation {
             talk: talk::Talk::new(speak),
             by_press: false,
         }
+    }
+
+    /// Whether there is no voice input here, rather than one that is still to be set up. A UI
+    /// offers no microphone then. A key or a command for it still says why.
+    pub fn is_absent(&self) -> bool {
+        matches!(&self.engine, Err(why) if why == NOT_BUILT || why == NOT_HERE)
     }
 
     pub fn speaks_with(&mut self, speak: Speak) {

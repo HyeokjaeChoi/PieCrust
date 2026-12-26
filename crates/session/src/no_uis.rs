@@ -18,7 +18,7 @@ impl Served {
         match *self {}
     }
 
-    pub(crate) fn send(&mut self, _events: Vec<Event>) -> Vec<Event> {
+    pub(crate) fn send(&mut self, _events: Vec<Event>, _change: impl FnOnce(Vec<Event>)) {
         match *self {}
     }
 

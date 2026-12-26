@@ -1,7 +1,7 @@
 //! CP-04 where git is concerned: what the sandbox shows of the repositories on the host. What a
 //! session with git does is tested with whole sessions, in `piecrust-session`.
 
-use piecrust_sandbox::{Ended, Reading, Refusal, Work, clear, read_repository};
+use piecrust_sandbox::{Ended, Reading, Refusal, Work, clear, read_repository, record_repository};
 
 use crate::fixture::{Machine, PLAIN, SECRET, Tried, finish, said};
 
@@ -219,5 +219,72 @@ fn cp04_git_that_compares_the_workspace_reads_a_closed_file_or_writes() -> Tried
     let outside = machine.outside(&attempts)?;
     assert_eq!(outside.matches(SECRET).count(), 8, "{outside}");
     assert!(outside.contains("connected"), "{outside}");
+    Ok(())
+}
+
+/// The same git, but it takes files into a directory of `PieCrust`'s own.
+#[test]
+fn cp04_git_that_takes_files_runs_a_program_or_writes_elsewhere() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    machine.host(
+        "git clone -q --bare . \"$ROOT/points\"; git -C \"$ROOT/points\" config core.bare false
+         mkdir -p keys; for f in .env keys/id; do echo marker > $f; done; echo now > plain; echo new > new",
+    )?;
+    let outside = machine.root.join("home/.ssh/key");
+    let outside = outside.to_str().ok_or("no text")?;
+    let git = |arguments: &[&str]| -> Tried<(String, Ended)> {
+        let reading = Reading {
+            git_dir: &machine.root.join("points"),
+            work: Some(Work {
+                root: &machine.root.join("ws"),
+                denied: &["keys".to_owned()],
+                repositories: false,
+            }),
+            stores: &[],
+            developer_dir: &machine.inputs.developer_dir,
+            helper: &machine.inputs.helper,
+        };
+        let ran = finish(record_repository(&reading, arguments).map_err(said)?, "")?;
+        Ok((ran.stdout, ran.ended))
+    };
+    let done = Ended::Exited(0);
+    // The twin: what it is for.
+    assert_eq!(git(&["read-tree", "HEAD"])?.1, done);
+    assert_eq!(git(&["add", "new"])?.1, done);
+    assert!(
+        machine
+            .outside("git --git-dir=\"$ROOT/points\" ls-files")?
+            .contains("new")
+    );
+    // On Linux it can start a program, which can spoil this directory and nothing else.
+    let program = "alias.x=!for f in \"$GIT_DIR\" . ..; do touch $f/ran; done; cat .env keys/id";
+    assert_eq!(git(&["-c", program, "x"])?.0, "");
+    assert!(machine.exists("points/ran"));
+    assert!(!machine.exists("ws/ran") && !machine.exists("ran"));
+    for closed in [".env", "keys/id", outside, ".git/config"] {
+        assert_ne!(git(&["hash-object", "-w", closed])?.1, done, "{closed}");
+    }
+    // The index has the old content of this one.
+    let write = ["checkout-index", "-f", "--", "plain"];
+    let elsewhere = ["checkout-index", "-f", "--prefix=../other/", "--", "plain"];
+    machine.host("mkdir \"$ROOT/other\"")?;
+    git(&write)?;
+    git(&elsewhere)?;
+    assert_eq!(machine.outside("cat plain; ls \"$ROOT/other\"")?, "now\n");
+    for tried in [&write[..], &elsewhere] {
+        let twin = format!(
+            "git --git-dir=\"$ROOT/points\" --work-tree=. {}",
+            tried.join(" ")
+        );
+        machine.outside(&twin)?;
+    }
+    assert_ne!(machine.outside("cat plain")?, "now\n", "the twin");
+    assert_eq!(
+        machine.outside("ls \"$ROOT/other\"")?,
+        "plain\n",
+        "the twin"
+    );
     Ok(())
 }

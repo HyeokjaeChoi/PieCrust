@@ -31,7 +31,8 @@ use super::App;
 use crate::pages::diff::Diff;
 use crate::pages::memory;
 use crate::shared::kit::theme::{MEASURE, PAGE, RAIL, S5, TALK, TWO_COLUMNS, WINDOW};
-use crate::shared::kit::{El, Icon, Ime, Kit, Sign, Tx};
+use crate::shared::kit::{El, Icon, Ime, KeyEvent, Kit, Sign, Tx, scrolls};
+use crate::shared::panel;
 
 /// Left says which conversation, right what belongs to it, and the bottom is a sheet below both.
 pub(super) use crate::shared::kit::Edge as Side;
@@ -52,7 +53,8 @@ pub(super) struct Panel {
     /// Asks for what the panel shows. It runs when the panel opens. On the right it also
     /// runs when a run has settled, if the panel is open or has a sign.
     pub read: fn(&mut App),
-    pub focus: fn(&mut Tx),
+    /// Moves the keyboard into the panel, when it opens.
+    pub focus: fn(&App, &mut Tx),
     pub view: fn(&App, &Rc<Kit>, Place) -> El,
 }
 
@@ -81,6 +83,19 @@ pub(super) static PANELS: &[Panel] = &[
     environment::PANEL,
     terminal::PANEL,
 ];
+
+impl App {
+    /// The keys that scroll, for the panel at the right. Returns whether `key` is one.
+    pub(super) fn scrolls_panel(&self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        let what = match self.layout.right().map(|panel| panel.id) {
+            Some("changes") => "diff/scroll",
+            // Without a file only the tree is there.
+            Some("files") if !self.beside.files.has_file() => "tree/rows",
+            _ => panel::BODY,
+        };
+        scrolls(key, what, tx)
+    }
+}
 
 /// Runs with every turn of the window. Returns whether a panel shows something else by now.
 pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
@@ -116,6 +131,7 @@ pub(super) struct Beside {
     memory: memory::Page,
     mcp: mcp::Page,
     pub(super) terminal: terminal::Page,
+    todo: todo::Page,
 }
 
 impl Beside {
@@ -137,20 +153,21 @@ impl Beside {
     }
 
     /// Returns an address that the user asked to see in their own browser.
-    pub(super) fn arrived(&mut self, ask: &Ask, found: Found) -> Option<String> {
+    pub(super) fn arrived(&mut self, ask: &Ask, found: Found) -> Option<(u16, String)> {
         match found {
             Found::Changes(found) => self.changes.arrived(found),
-            Found::Environment(found) => self.environment.0 = Some(found),
+            Found::Environment(found) => self.environment.found = Some(found),
             found @ (Found::Files(_) | Found::Folders(_) | Found::File(..)) => {
                 self.files.arrived(found);
             }
             Found::Git(found) => self.git.arrived(found),
-            Found::Instructions(found) => self.guidance.0 = Some(found),
+            Found::Instructions(found) => self.guidance.found = Some(found),
             Found::Commands(found) => self.jobs.arrived(found),
             Found::Review(found) => self.changes.reviewed(found),
             Found::Memory(found) => self.memory.arrived(found),
-            Found::Mcp(found) => self.mcp.0 = Some(found),
+            Found::Mcp(found) => self.mcp.found = Some(found),
             found @ Found::Terminal(_) => self.terminal.arrived(ask, found),
+            Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
                 return self.browser.arrived(found);
             }

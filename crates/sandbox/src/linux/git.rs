@@ -265,6 +265,18 @@ pub fn write_files(work: &Work<'_>, _developer_dir: &Path, helper: &Path) -> io:
 /// Without a probe: nothing that this could open is worth more than what a session sees, and a
 /// `bwrap` that makes no sandbox starts nothing.
 pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<Running> {
+    git(reading, arguments, false)
+}
+
+/// The same for a git that takes files of the workspace into this git directory, which is
+/// `PieCrust`'s own: nothing else can be written. No mount keeps git from starting another
+/// program, so the caller leaves no setting that names one, and shows no repository of the
+/// workspace. What ran all the same could spoil that directory and nothing else.
+pub fn record_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<Running> {
+    git(reading, arguments, true)
+}
+
+fn git(reading: &Reading<'_>, arguments: &[&str], records: bool) -> io::Result<Running> {
     let helper = resolved(reading.helper)?;
     let developer_dir = resolved(reading.developer_dir)?;
     let git = format!("{developer_dir}/bin/git");
@@ -284,7 +296,11 @@ pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<
         }
     }
     let git_dir = format!("{SOCKETS}/{PRIVATE}");
-    options.bind_read_only(reading.git_dir, &git_dir);
+    if records {
+        options.bind(reading.git_dir, &git_dir);
+    } else {
+        options.bind_read_only(reading.git_dir, &git_dir);
+    }
     let mut words = vec![OsStr::new("--git-dir"), OsStr::new(&git_dir)];
     words.extend(arguments.iter().map(OsStr::new));
     launch(

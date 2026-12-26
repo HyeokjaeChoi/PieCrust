@@ -5,6 +5,7 @@
 //! [`read_files`]. The names of all files come from git, as for the diff. The agent has made the
 //! files, the names and what git ignores, and can change them while this reads.
 
+use std::fs::File as Opened;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -18,6 +19,7 @@ use piecrust_sandbox::{MAX_FILE, Reading, Work, read_files, read_repository};
 use crate::Commits;
 use crate::bring_out::{Names, Part, closed, collect, partly};
 use crate::repository::write;
+use crate::run_dir::{RECORD, open_record};
 
 /// The git directory for a workspace that has none.
 const NO_GIT: &str = "ro/files";
@@ -72,6 +74,12 @@ impl Files {
     pub fn file(&self, path: &FilePath, patience: Duration) -> Result<File, String> {
         let limit = MAX_FILE as u64 + 4096;
         file(&self.read(&["file", path.as_str()], limit, patience)?)
+    }
+
+    /// pi's record of the running session. Code inside writes it, also while it is read. `None`
+    /// if there is none that can be taken.
+    pub fn record(&self) -> io::Result<Option<Opened>> {
+        open_record(&self.session_dir.join(RECORD))
     }
 
     pub(crate) fn work(&self) -> Work<'_> {

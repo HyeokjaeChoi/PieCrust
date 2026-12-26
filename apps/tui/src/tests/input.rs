@@ -320,16 +320,58 @@ fn cp12_key_that_help_names_does_something_else() {
             "{key}:\n{help}"
         );
     }
-    // Every command, and the rest further down.
-    for entry in MENU {
-        assert!(help.contains(&format!("/{}  ", entry.names[0])), "{help}");
-    }
+    // Every command in its place, on a screen that has room for all.
+    let mut tall = Ui::new(80, 64);
+    tall.write("?");
+    let command = |row: &String| {
+        let (_, words) = row.split_once(" /")?;
+        let (name, _) = words.split_once("  ")?;
+        (!name.is_empty()).then(|| name.to_owned())
+    };
+    let commands: Vec<String> = tall.rows().iter().filter_map(command).collect();
+    let all = [
+        "바뀐 내용",
+        "파일",
+        "브랜치",
+        "작업",
+        "터미널",
+        "터미널끄기",
+        "할 일",
+        "계획",
+        "지침",
+        "기억",
+        "MCP 서버",
+        "브라우저",
+        "실행 환경",
+        "모델",
+        "압축",
+        "비용",
+        "검토",
+        "지침 초안",
+        "세션",
+        "내보내기",
+        "가져오기",
+        "갈라내기",
+        "새로",
+        "종료",
+        "찾기",
+        "첨부",
+        "받아쓰기",
+        "음성대화",
+        "실행",
+        "되돌리기",
+        "설정",
+        "진단",
+        "도움말",
+    ];
+    assert_eq!(commands, all, "{}", tall.screen());
+    // The rest is further down.
     for _ in 0..20 {
         ui.key(KeyCode::Down, NONE);
     }
     assert!(ui.screen().contains("PgUp을 쓰세요"), "{}", ui.screen());
     ui.write("?");
-    assert!(ui.screen().contains("새 대화입니다"));
+    assert!(ui.screen().contains("새 세션입니다"));
     // Behind other text it is a character like any other.
     ui.write("왜?");
     ui.key(KeyCode::Enter, NONE);
@@ -406,7 +448,7 @@ fn cp10_tui_question_of_the_model_passes_for_an_approval() {
     ui.events([asked("q1")]);
     let screen = ui.screen();
     // The first line says where it comes from, and nothing is where an approval is.
-    let (from, _) = ui.find("샌드박스 안에서 온 내용").unwrap();
+    let (from, _) = ui.find("샌드박스 안의 내용").unwrap();
     let (question, _) = ui.find("push를 허용할까요").unwrap();
     assert!(from < question, "{screen}");
     assert!(!ui.rows()[0].starts_with(" PieCrust 승인"), "{screen}");
@@ -503,13 +545,13 @@ fn cp07_tui_attached_file_goes_to_another_workspace() {
     there(&mut ui, 1, &work);
     let screen = ui.screen();
     assert!(
-        screen.contains("note.txt · 6 B") && !screen.contains(hint),
+        screen.contains("note.txt · 6바이트") && !screen.contains(hint),
         "{screen}"
     );
     there(&mut ui, 2, &other);
     let screen = ui.screen();
     assert!(
-        !screen.contains("note.txt · 6 B") && screen.contains(hint),
+        !screen.contains("note.txt · 6바이트") && screen.contains(hint),
         "{screen}"
     );
     drop(ui.sent());
@@ -520,11 +562,11 @@ fn cp07_tui_attached_file_goes_to_another_workspace() {
     let mut ui = Ui::begin(80, 24, Some(Open::Existing(id(1))));
     attach(&mut ui);
     let screen = ui.screen();
-    assert!(screen.contains("note.txt · 6 B"), "{screen}");
+    assert!(screen.contains("note.txt · 6바이트"), "{screen}");
     there(&mut ui, 1, &work);
     let screen = ui.screen();
     assert!(
-        !screen.contains("note.txt · 6 B") && screen.contains(hint),
+        !screen.contains("note.txt · 6바이트") && screen.contains(hint),
         "{screen}"
     );
     std::fs::remove_dir_all(folder).unwrap();
@@ -555,7 +597,7 @@ fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     };
     attach(&mut ui, &dropped);
     let screen = ui.screen();
-    assert!(screen.contains("그림 · a shot.png · 8 B"), "{screen}");
+    assert!(screen.contains("그림 · a shot.png · 8바이트"), "{screen}");
     attach(&mut ui, "-");
     assert!(!ui.screen().contains("a shot.png"));
 

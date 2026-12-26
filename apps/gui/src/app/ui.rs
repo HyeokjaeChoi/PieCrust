@@ -4,7 +4,7 @@ use piecrust_client::{MAX_NAME, OFFER_WARNING, what_goes};
 
 use super::choices::{self, words};
 use super::panels::{self, Panel, Place, Side};
-use super::{App, Dialog, Question};
+use super::{App, Dialog, Question, branch};
 use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
@@ -12,7 +12,7 @@ use crate::shared::kit::{
     Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, ScrollSpec,
     TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, col, danger, dialog_pops, dot,
     el, field, grip, icon_button, keycaps, kit, label, mark, panel, paragraph, primary, row,
-    side_row, signed, waits_for_another,
+    scrolling, scrolls, side_row, signed, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -106,6 +106,9 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         Some(Dialog::Shortcuts) => shortcuts(app, k, &mut layers),
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
+        Some(Dialog::Branch(place)) => {
+            branch::view(place, app.branching.as_ref(), k, &mut layers);
+        }
         Some(Dialog::Settings) => settings_card(app, k, &mut layers),
         Some(Dialog::Doctor) => diagnosis_card(app, k, &mut layers),
         None => {}
@@ -383,6 +386,7 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
         .child(sessions::view(
             &app.sessions,
             app.waited,
+            app.desk.is_opening(),
             width,
             k,
             App::sessions_port(),
@@ -392,27 +396,16 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
 fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Vec<El>) -> El {
     // In one look the bar says which session this is also beside the list, and where it works.
     let narrow_row = app.layout.row() < theme::ROOMY;
-    let heading = |words: String| {
-        label(words, theme::UI_STRONG, k.fg.neutral)
+    let folder = k.form.then(|| chat::headed(&app.chat, narrow_row, k));
+    let folder = folder.flatten();
+    // Or else the list beside it says which session this is.
+    let title = (alone || folder.is_some()).then(|| {
+        let name = title(app).unwrap_or("새 세션").to_owned();
+        label(name, theme::PANEL_TITLE, k.fg.neutral)
             .role("heading")
             .level(1)
             .key("title")
-    };
-    let session = || title(app).unwrap_or("새 대화").to_owned();
-    // Until the user names a session, its name is only what was asked first, which stands right
-    // below. The bar says the folder then, and the heading is still that of the session.
-    let named = app.desk.id().is_some_and(|id| app.sessions.named(id));
-    let unnamed = (k.form && !named).then(|| chat::folder_of(&app.chat));
-    let (title, folder) = match unnamed.flatten() {
-        Some((name, whole)) => (Some(heading(name).label(session()).help(whole)), Some(el())),
-        None => {
-            let folder = k.form.then(|| chat::headed(&app.chat, narrow_row, k));
-            let folder = folder.flatten();
-            // Or else the list beside it says which session this is.
-            let title = (alone || folder.is_some()).then(|| heading(session()));
-            (title, folder)
-        }
-    };
+    });
     let new = icon_button(k, &WRITE, "새 세션")
         .press_on_return(true)
         .on_press(new_session);
@@ -509,6 +502,8 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
         .item(MenuItem::new("세션 목록 새로 고침").on_select(App::list))
         .item(MenuItem::new("대화 내보내기…").on_select_tx(App::export_open))
         .item(MenuItem::new("대화 가져오기…").on_select_tx(App::import))
+        // Also without a message: putting files back may be undone there.
+        .item(MenuItem::new("갈라내기…").on_select(|app: &mut App| app.ask_to_branch(None)))
         .item(item("설정", "settings").on_select(App::open_settings))
         .item(item("진단", "doctor").on_select(App::diagnose));
     if app.lives() {
@@ -521,29 +516,63 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
     menu.build(k, layers)
 }
 
-fn close(app: &mut App, tx: &mut Tx) {
+pub(super) fn close(app: &mut App, tx: &mut Tx) {
     app.close_dialog(tx);
+}
+
+const DIALOG_BODY: &str = "dialog body";
+
+/// Every dialog: its title, then what is read, which scrolls with a fade and a bar where it is
+/// too long, and then its buttons, which are always in sight.
+pub(super) fn framed(card: Card, k: &Kit, content: El, buttons: Vec<El>, layers: &mut Vec<El>) {
+    let content = col()
+        .key(DIALOG_BODY)
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        // As far from the edges as the title above it.
+        // A list in it that keeps its own height gives way before all of it scrolls.
+        .child(col().w_full().shrink().px(S4).pb(S4).child(content));
+    let card = card
+        .open(true)
+        .fit()
+        .body_padded(false)
+        .child(scrolling(k, content))
+        // Where no control wants them. A key that is being chosen as a shortcut is left alone.
+        .on_key(|app: &mut App, key, tx| {
+            app.choices.takes_key.is_none() && scrolls(key, DIALOG_BODY, tx)
+        });
+    match buttons.is_empty() {
+        true => card.build(k, layers),
+        false => {
+            // They wrap in a narrow window.
+            let buttons = row()
+                .w_full()
+                .gap(S2)
+                .flex_wrap()
+                .justify_end()
+                .center_y()
+                .children(buttons);
+            card.footer(buttons).build(k, layers);
+        }
+    }
 }
 
 /// The model chose the address and its words, so the whole address is shown before it is opened.
 #[expect(clippy::disallowed_methods, reason = "this is the dialog that asks")]
 fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
     let target = address.to_owned();
-    let buttons = row()
-        .w_full()
-        .gap(S2)
-        .child(el().grow(1.0))
-        .child(button("취소", k).on_press(close).build(k).autofocus())
-        .child(
-            primary("브라우저에서 열기", k)
-                .on_press(move |app: &mut App, tx: &mut Tx| {
-                    close(app, tx);
-                    if tx.open_url(&target).is_err() {
-                        app.chat.say("이 주소는 열 수 없습니다");
-                    }
-                })
-                .build(k),
-        );
+    let buttons = vec![
+        button("취소", k).on_press(close).build(k).autofocus(),
+        primary("내 브라우저에서 열기", k)
+            .on_press(move |app: &mut App, tx: &mut Tx| {
+                close(app, tx);
+                if tx.open_url(&target).is_err() {
+                    app.chat.say("이 주소는 열 수 없습니다");
+                }
+            })
+            .build(k),
+    ];
     let whole = paragraph(address, theme::CODE, k.fg.neutral)
         .key("address")
         .w_full()
@@ -551,60 +580,40 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
         .py(S2)
         .radius(k.radius.md)
         .fill(k.bg.neutral_weak.rest);
-    Card::alert("link", "이 주소를 열까요?")
-        .open(true)
-        .fit()
-        .body_scrollable(true)
-        .body_padded(true)
+    let card = Card::alert("link", "이 주소를 열까요?")
         .width(theme::DIALOG)
         .close_button(false)
-        .on_close_tx(close)
-        .child(
-            col()
-                .w_full()
-                .gap(S4)
-                .child(paragraph(
-                    "모델이 쓴 링크입니다. 주소를 확인하세요.",
-                    theme::BODY,
-                    k.fg.neutral,
-                ))
-                .child(whole)
-                .child(buttons),
-        )
-        .build(k, layers);
+        .on_close_tx(close);
+    let content = col()
+        .w_full()
+        .gap(S4)
+        .child(paragraph(
+            "모델이 쓴 링크입니다. 주소를 확인하세요.",
+            theme::BODY,
+            k.fg.neutral,
+        ))
+        .child(whole);
+    framed(card, k, content, buttons, layers);
 }
 
 /// Code in the sandbox wrote the page, and reaches it once it is open. So the user is told first,
 /// and Enter agrees to nothing.
 fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
-    let buttons = row()
-        .w_full()
-        .gap(S2)
-        .child(el().grow(1.0))
-        .child(button("취소", k).on_press(close).build(k).autofocus())
-        .child(button("열기", k).on_press(App::offer).build(k));
+    let buttons = vec![
+        button("취소", k).on_press(close).build(k).autofocus(),
+        button("열기", k).on_press(App::offer).build(k),
+    ];
     let server = format!("샌드박스 안의 서버 localhost:{port}");
-    Card::alert("offer", "내 브라우저에서 열까요?")
-        .open(true)
-        .fit()
-        .body_padded(true)
+    let card = Card::alert("offer", "내 브라우저에서 열까요?")
         .width(theme::DIALOG)
         .close_button(false)
-        .on_close_tx(close)
-        .child(
-            col()
-                .w_full()
-                .gap(S4)
-                .child(
-                    col()
-                        .w_full()
-                        .gap(S1)
-                        .child(paragraph(server, theme::BODY_STRONG, k.fg.neutral))
-                        .child(paragraph(OFFER_WARNING, theme::BODY, k.fg.neutral)),
-                )
-                .child(buttons),
-        )
-        .build(k, layers);
+        .on_close_tx(close);
+    let content = col()
+        .w_full()
+        .gap(S1)
+        .child(paragraph(server, theme::BODY_STRONG, k.fg.neutral))
+        .child(paragraph(OFFER_WARNING, theme::BODY, k.fg.neutral));
+    framed(card, k, content, buttons, layers);
 }
 
 /// A question about the session. The answer that changes nothing has the keyboard, so that Enter
@@ -613,21 +622,21 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
     let (title, about, no, yes) = match question {
         Question::Delete(_, weighed) => (
             "이 세션을 지울까요?",
-            &*what_goes(*weighed),
+            &*what_goes(weighed),
             "그대로 두기",
             "지우기",
         ),
         Question::End => (
             "이 세션을 끝낼까요?",
-            "도는 작업과 에이전트가 띄운 서버가 바로 끝납니다. 대화는 남아서 목록에서 이어서 할 수 \
-             있습니다.",
+            "실행 중인 작업과 터미널, 에이전트가 띄운 서버가 바로 끝납니다. 대화는 남아서 목록에서 \
+             이어서 할 수 있습니다.",
             "계속 두기",
             "끝내기",
         ),
         Question::Restart => (
             "세션을 다시 시작할까요?",
             "다른 빌드의 PieCrust가 이 세션을 돌리고 있어서 이 창에는 보여 줄 수 없습니다. 다시 \
-             시작하면 도는 작업과 에이전트가 띄운 서버가 끝나고, 대화는 이어집니다.",
+             시작하면 실행 중인 작업과 터미널, 에이전트가 띄운 서버가 끝나고, 대화는 이어집니다.",
             "그대로 두기",
             "끝내고 다시 시작",
         ),
@@ -639,45 +648,29 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
     };
     let which = which.map(|title| label(title, theme::BODY_STRONG, k.fg.neutral));
     let answered = question.clone();
-    let buttons = row()
-        .w_full()
-        .gap(S2)
-        .child(el().grow(1.0))
-        .child(button(no, k).on_press(close).build(k).autofocus())
-        .child(
-            danger(yes, k)
-                .on_press(move |app: &mut App, tx: &mut Tx| app.answer(answered.clone(), tx))
-                .build(k),
-        );
-    Card::alert("ask", title)
-        .open(true)
-        .fit()
-        .body_scrollable(true)
-        .body_padded(true)
+    let buttons = vec![
+        button(no, k).on_press(close).build(k).autofocus(),
+        danger(yes, k)
+            .on_press(move |app: &mut App, tx: &mut Tx| app.answer(answered.clone(), tx))
+            .build(k),
+    ];
+    let card = Card::alert("ask", title)
         .width(theme::DIALOG)
         .close_button(false)
-        .on_close_tx(close)
+        .on_close_tx(close);
+    let content = col()
+        .w_full()
+        .gap(S1)
+        .children(which)
+        // A paragraph for each line of the words.
         .child(
-            col()
-                .w_full()
-                .gap(S4)
-                .child(
-                    col()
-                        .w_full()
-                        .gap(S1)
-                        .children(which)
-                        // A paragraph for each line of the words.
-                        .child(
-                            col().w_full().gap(S2).children(
-                                about
-                                    .split('\n')
-                                    .map(|line| paragraph(line, theme::BODY, k.fg.neutral)),
-                            ),
-                        ),
-                )
-                .child(buttons),
-        )
-        .build(k, layers);
+            col().w_full().gap(S2).children(
+                about
+                    .split('\n')
+                    .map(|line| paragraph(line, theme::BODY, k.fg.neutral)),
+            ),
+        );
+    framed(card, k, content, buttons, layers);
 }
 
 /// Asks for the name of a session.
@@ -692,38 +685,24 @@ fn name_it(name: &TextEdit, k: &Kit, layers: &mut Vec<El>) {
         })
         .on_submit(App::rename)
         .autofocus();
-    let buttons = row()
-        .w_full()
-        .gap(S2)
-        .child(el().grow(1.0))
-        .child(button("그대로 두기", k).on_press(close).build(k))
-        .child(primary("이름 저장", k).on_press(App::rename).build(k));
-    Card::new("name", "세션 이름 바꾸기")
-        .open(true)
-        .fit()
-        .body_scrollable(true)
-        .body_padded(true)
+    let buttons = vec![
+        button("그대로 두기", k).on_press(close).build(k),
+        primary("이름 저장", k).on_press(App::rename).build(k),
+    ];
+    let card = Card::new("name", "세션 이름 바꾸기")
         .width(theme::DIALOG)
         .close_button(false)
-        .on_close_tx(close)
-        .child(
-            col()
-                .w_full()
-                .gap(S4)
-                .child(
-                    col()
-                        .w_full()
-                        .gap(S2)
-                        .child(field(input, k))
-                        .child(paragraph(
-                            "비워 두면 첫 메시지가 이름이 됩니다.",
-                            theme::NOTE,
-                            k.fg.muted,
-                        )),
-                )
-                .child(buttons),
-        )
-        .build(k, layers);
+        .on_close_tx(close);
+    let content = col()
+        .w_full()
+        .gap(S2)
+        .child(field(input, k))
+        .child(paragraph(
+            "비워 두면 첫 메시지가 이름이 됩니다.",
+            theme::NOTE,
+            k.fg.muted,
+        ));
+    framed(card, k, content, buttons, layers);
 }
 
 fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
@@ -769,60 +748,49 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
             .child(row().w(theme::KEYS).child(keycaps(&caps, k)))
             .child(paragraph(does, theme::UI, k.fg.neutral))
     });
-    Card::new("shortcuts", "도움말과 단축키")
-        .open(true)
-        .fit()
-        .body_scrollable(true)
-        .body_padded(true)
+    let card = Card::new("shortcuts", "도움말과 단축키")
         .width(theme::DIALOG)
         .close_label("닫기")
-        .on_close_tx(close)
-        .child(
-            col().w_full().gap(S2).children(rows).child(
-                paragraph(
-                    "작업 중에 창을 닫으면 작업은 끝까지 돕니다. 쉴 때 닫으면 에이전트가 띄운 \
-                     서버도 끝납니다.",
-                    theme::NOTE,
-                    k.fg.muted,
-                )
-                .pt(S2),
-            ),
+        .on_close_tx(close);
+    let content = col().w_full().gap(S2).children(rows).child(
+        paragraph(
+            "작업 중에 창을 닫으면 작업은 끝까지 돕니다. 쉴 때 닫으면 터미널과 에이전트가 \
+             띄운 서버도 끝납니다.",
+            theme::NOTE,
+            k.fg.muted,
         )
-        .build(k, layers);
+        .pt(S2),
+    );
+    framed(card, k, content, Vec::new(), layers);
 }
 
 fn settings_card(app: &App, k: &Rc<Kit>, layers: &mut Vec<El>) {
     let shown = app.choices.shown();
     let wide = app.layout.window.get() >= theme::SETTINGS + 2.0 * theme::S5;
-    Card::new("settings", "설정")
-        .open(true)
-        .fit()
-        .body_scrollable(true)
-        .body_padded(true)
+    let card = Card::new("settings", "설정")
         .width(theme::SETTINGS)
         .close_label("닫기")
         // Esc ends the wait for a key before it closes the card.
         .on_close_tx(|app: &mut App, tx: &mut Tx| match app.choices.takes_key {
             Some(_) => app.change(Change::Capture(None), tx),
             None => app.close_dialog(tx),
-        })
-        .child(settings::view(&shown, wide, k, App::ask))
-        .build(k, layers);
+        });
+    let content = settings::view(&shown, wide, k, App::ask);
+    framed(card, k, content, Vec::new(), layers);
 }
 
 fn diagnosis_card(app: &App, k: &Rc<Kit>, layers: &mut Vec<El>) {
-    Card::new("doctor", "진단")
-        .open(true)
-        .fit()
-        .body_scrollable(true)
-        .body_padded(true)
+    let card = Card::new("doctor", "진단")
         .width(theme::DIALOG)
         .close_label("닫기")
-        .on_close_tx(close)
-        .child(settings::diagnosis(
-            app.choices.checks.as_deref(),
-            k,
-            App::ask,
-        ))
-        .build(k, layers);
+        .on_close_tx(close);
+    let checks = app.choices.checks.as_deref();
+    let content = settings::diagnosis(
+        checks,
+        &app.choices.steps,
+        |app: &mut App| &mut app.choices.steps,
+        k,
+    );
+    let again = checks.map(|_| settings::diagnose_again(k, App::ask));
+    framed(card, k, content, again.into_iter().collect(), layers);
 }

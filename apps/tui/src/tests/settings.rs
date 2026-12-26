@@ -264,7 +264,7 @@ fn cp12_diagnosis_is_not_asked_for_or_shows_no_remedy() {
     assert!(ui.sent().iter().any(asks));
     ui.shows("확인하는 중입니다");
     ui.update(Update::Diagnosis(checks()));
-    ui.shows("[문제] LLM key");
+    ui.shows("[문제] API key");
     ui.shows("add-generic-password -s PieCrust");
     ui.shows("xcode-select --install");
     ui.key(KeyCode::Enter, NONE);

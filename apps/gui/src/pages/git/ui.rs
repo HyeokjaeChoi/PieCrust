@@ -4,19 +4,19 @@ use piecrust_client::git::{self, Commit, Git, Kept, Place, Push, Pushed, Wrote};
 use piecrust_core::{Source, Sourced};
 
 use super::model::{Page, Part};
-use crate::shared::kit::theme::{self, S1, S2, S3, S4};
+use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    COMMIT, El, GrowthSpec, Icon, Kit, PULL_REQUEST, ScrollSpec, Tx, boxed, col, copy_button, el,
-    icon_button, meanwhile, paragraph, row, tag,
+    COMMIT, El, GrowthSpec, Icon, Kit, PULL_REQUEST, Tx, boxed, col, copy_button, el, icon_button,
+    meanwhile, paragraph, row, tag,
 };
-use crate::shared::panel::{Top, panel};
+use crate::shared::panel::{self, Top, panel};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "브랜치";
-const BODY: &str = "git body";
 
-pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, tx.by_keys());
+/// To the buttons of the bar, which are there with a repository.
+pub(crate) fn focus(page: &Page, tx: &mut Tx) {
+    panel::focus(page.git().is_some().then_some(panel::BUTTONS), tx);
 }
 
 pub(crate) fn view<S: 'static>(
@@ -50,31 +50,8 @@ pub(crate) fn view<S: 'static>(
         Some(Err(why)) => note(why.as_str()),
         Some(Ok(_)) => parts(page, k, port),
     };
-    let body = col()
-        .key(BODY)
-        .role("group")
-        .label("저장소의 상태")
-        .focusable(true)
-        .no_focus_ring()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        // The ring is above the first line.
-        .pt(S2)
-        .pb(S4)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(theme::FADE)
-        .child(body);
-    // Around the body itself, its scroll and edge fade would cut the ring.
-    let framed = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        // As round as the sheet that clips it.
-        .radius(k.radius.lg)
-        .focus_ring_for(BODY, theme::RING, -theme::RING, k.fg.accent)
-        .child(body);
-    page_of_panel.child(framed)
+    let content = col().pt(S2).pb(S4).child(body);
+    page_of_panel.child(panel::body(k, "저장소의 상태", content))
 }
 
 /// A button that only writes into the input.
@@ -137,15 +114,23 @@ fn part<S: 'static>(
         Part::Standing => {
             let mut lines = git.standing().into_iter();
             let first = lines.next().unwrap_or_default();
-            let source = |of: Source| tag(of.label(), theme::SMALL, k.fg.subtle);
-            // What the line before some of them means, too.
-            let sources = row()
+            // A few words, and the whole sentence for who asks.
+            let source = |words: String, of: Source| {
+                row()
+                    .role("note")
+                    .label(of.words())
+                    .help(of.words())
+                    .child(tag(words, theme::SMALL, k.fg.subtle))
+            };
+            // What the line before some of them means, with the same line before its words.
+            let wrote = format!("선이 있는 글은 {}", Wrote::SOURCE.label());
+            let sources = col()
                 .w_full()
-                .flex_wrap()
-                .gap(S3)
+                .items_start()
+                .gap(S1)
                 .mt(S1)
-                .child(source(Git::SOURCE))
-                .child(quoted(k, source(Wrote::SOURCE)));
+                .child(source(Git::SOURCE.label().to_owned(), Git::SOURCE))
+                .child(quoted(k, source(wrote, Wrote::SOURCE)));
             col()
                 .w_full()
                 .gap(S1)
@@ -156,13 +141,13 @@ fn part<S: 'static>(
         }
         Part::Stuck => {
             let why = git.stuck.as_ref()?.as_str();
-            let words = format!("새 commit을 아직 저장소로 옮기지 못했습니다: {why}");
+            let words = format!("새 커밋을 아직 저장소로 옮기지 못했습니다: {why}");
             apart(paragraph(words, theme::NOTE, k.fg.warning))
         }
         Part::Commits => {
             let none = git.commits.is_empty();
-            let words = none.then_some("이 세션이 만든 commit이 없습니다");
-            title("이 세션의 commit", words, none)
+            let words = none.then_some("이 세션이 만든 커밋이 없습니다");
+            title("이 세션의 커밋", words, none)
         }
         Part::Commit(at) => commit(git.commits.get(at)?, now, k),
         Part::Cut => apart(muted(git.cut.as_ref()?.as_str())),
@@ -172,7 +157,7 @@ fn part<S: 'static>(
             title("이 세션의 push", words, none)
         }
         Part::Push(at) => apart(push(git.pushes.get(at)?, k)),
-        Part::KeptOnes => title("따로 보관한 commit", Some(git::KEPT), false),
+        Part::KeptOnes => title("따로 보관한 커밋", Some(git::KEPT), false),
         Part::Kept(at) => kept(git.kept.get(at)?, page, k, port),
         Part::Rest => apart(muted(&git.rest()?)),
     })

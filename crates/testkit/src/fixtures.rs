@@ -17,11 +17,34 @@ use piecrust_protocol::mcp::{
     Mcp, Place as ServerPlace, Remote, Server, State as ServerState, Token, Tool,
 };
 use piecrust_protocol::memory::{Memory, Note};
+use piecrust_protocol::points::{Effect, Listed, Look, Mark, WayBack, WaysBack};
 use piecrust_protocol::terminal::{BOLD, Run, Screen};
 use piecrust_protocol::{Changes, Environment, SessionId};
 
 /// With text that would like to be a member of its own, and a sign that no screen draws.
 pub const MCP_ARGUMENTS: &str = r#"{"title":"로그인 오류, \"priority\": 1","body":"첫 줄\n둘째 줄\u202e","labels":["bug","한 줄에 다 들어가지 않는 긴 이름표 한 줄에 다 들어가지 않는 긴 이름표 끝"],"parent":{}}"#;
+
+/// The words of the boundary, which has a test for them.
+pub const PUSH_WARNINGS: [&str; 3] = [
+    "기존 커밋이 사라질 수 있습니다.",
+    "PieCrust는 이 커밋의 내용을 확인하지 않았습니다.",
+    "이 커밋과 상관없는 데이터도 올라갈 수 있고, 거부된 뒤에도 원격에 남을 수 있습니다.",
+];
+pub const COMMAND_WARNINGS: [&str; 4] = [
+    "빌드 도구나 스크립트 실행기입니다. 에이전트가 쓴 워크스페이스의 코드가 사용자 계정의 모든 \
+     권한으로 실행될 수 있습니다.",
+    "샌드박스 밖에서 사용자 계정의 모든 권한으로 실행되고, 출력은 에이전트와 LLM 제공자에게 \
+     전달됩니다.",
+    "워크스페이스의 파일은 에이전트가 썼을 수 있고, 파일 이름이 워크스페이스 밖의 파일로 이어질 \
+     수도 있습니다.",
+    "시간 제한은 없고, 작업을 중지하면 멈춥니다. 끝나면 남은 프로세스도 끝내지만, 스스로 분리된 \
+     프로세스는 남을 수 있습니다.",
+];
+pub const CALL_WARNINGS: [&str; 3] = [
+    "이 요청은 사용자의 계정으로 서버에 전달되고 되돌릴 수 없습니다.",
+    "샌드박스 안의 어떤 프로그램이든 보냈을 수 있습니다.",
+    "답은 에이전트와 LLM 제공자에게 전달됩니다.",
+];
 
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
 pub fn questions() -> [(Question, &'static [&'static str]); 4] {
@@ -70,26 +93,22 @@ pub fn questions() -> [(Question, &'static [&'static str]); 4] {
         "5번째 인수는 워크스페이스 밖으로 이어집니다: /{}끝까지.sh",
         "아주-긴-폴더/".repeat(130)
     );
-    let warnings = [
-        "빌드 도구나 스크립트 실행기입니다.",
-        &outside,
-        "이 명령은 샌드박스 밖에서 당신 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 \
-         워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다.",
-        "명령이 끝나면 그 명령이 백그라운드에 남긴 프로세스도 함께 끝납니다.",
-        "실행 시간 제한은 없습니다. 멈추려면 작업을 중지하세요.",
-    ];
+    let [runs, rest @ ..] = COMMAND_WARNINGS;
+    let warnings: Vec<_> = [runs, &outside].into_iter().chain(rest).collect();
     [
         (
-            question(1, push, &["기존 commit이 사라질 수 있습니다."], 1),
+            question(1, push, &PUSH_WARNINGS, 1),
             &[
                 "git push",
-                "옮길까요?",
+                "원격 브랜치를 새 커밋으로 옮길까요?",
                 "github.com/example/shop-api",
                 "fix/login",
                 "3f2c9d0b7a61e4588c1d90ab72e5f6034d1c8e97",
                 "b81e47a2c95d30f6e7124b08d9a3c56f10e2747d",
-                "48213바이트",
-                "기존 commit이 사라질 수 있습니다.",
+                "47 KiB (48,213바이트)",
+                "기존 커밋이 사라질 수 있습니다.",
+                "내용을 확인하지 않았습니다.",
+                "거부된 뒤에도 원격에 남을 수 있습니다.",
                 "다시 push하면 다시 묻습니다.",
                 "에 만료되어 거부됩니다",
                 "push 보내기",
@@ -101,7 +120,7 @@ pub fn questions() -> [(Question, &'static [&'static str]); 4] {
                 "도메인",
                 "new.example.net",
                 "443",
-                "세션이 끝날 때까지 이 host는 다시 묻지 않습니다.",
+                "세션이 끝날 때까지 이 호스트는 다시 묻지 않습니다.",
                 "거부하면 이 세션에서는 다시 묻지 않고 막습니다.",
                 "이 세션 동안 허용",
             ],
@@ -127,24 +146,14 @@ pub fn questions() -> [(Question, &'static [&'static str]); 4] {
                 "빌드 도구나 스크립트 실행기입니다.",
                 "5번째 인수는 워크스페이스 밖으로 이어집니다",
                 "끝까지.sh",
-                "당신 계정의 모든 권한으로 실행됩니다.",
-                "실행 중에도 바뀔 수 있습니다.",
-                "백그라운드에 남긴 프로세스도 함께 끝납니다.",
-                "실행 시간 제한은 없습니다. 멈추려면 작업을 중지하세요.",
+                "실행되고, 출력은 에이전트와",
+                "이어질 수도 있습니다.",
+                "스스로 분리된 프로세스는 남을 수 있습니다.",
                 "밖에서 한 번 실행",
             ],
         ),
         (
-            question(
-                4,
-                call,
-                &[
-                    "이 요청은 당신의 계정으로 서버에 전달되고 되돌릴 수 없습니다.",
-                    "샌드박스 안의 어떤 프로그램이든 보냈을 수 있습니다.",
-                    "답은 에이전트와 LLM 제공자에게 전달됩니다.",
-                ],
-                1,
-            ),
+            question(4, call, &CALL_WARNINGS, 1),
             &[
                 "MCP 호출",
                 "이 도구를 부를까요?",
@@ -158,7 +167,7 @@ pub fn questions() -> [(Question, &'static [&'static str]); 4] {
                 r#""labels":["#,
                 r#""bug""#,
                 r#""parent":{}"#,
-                "당신의 계정으로",
+                "사용자의 계정으로",
                 "어떤 프로그램이든",
                 "LLM 제공자에게",
                 "한 번만 보냅니다.",
@@ -235,7 +244,7 @@ pub fn talk() -> Vec<Event> {
     events.extend(prompt(
         "크기도 같이 비교해 줘. 그리고 바뀐 내용을 짧게 정리해 줘.",
     ));
-    events.extend(message(&[Block::Answer("크기도 비교하도록 했습니다. 정리하면 이렇습니다.\n\n설정은 시작할 때 한 번 읽고, 파일의 수정 시각이나 크기가 달라졌을 때만 다시 읽습니다. 세션 목록은 폴더마다 파일을 열지 않고 이미 읽은 값을 씁니다. 정책은 전과 같이 늘 디스크에서 읽습니다.\n\n파일 두 개에서 41줄을 더하고 17줄을 지웠습니다. 아직 commit하지 않았으니 바뀐 내용을 먼저 보고 결정하세요.".into())]));
+    events.extend(message(&[Block::Answer("크기도 비교하도록 했습니다. 정리하면 이렇습니다.\n\n설정은 시작할 때 한 번 읽고, 파일의 수정 시각이나 크기가 달라졌을 때만 다시 읽습니다. 세션 목록은 폴더마다 파일을 열지 않고 이미 읽은 값을 씁니다. 정책은 전과 같이 늘 디스크에서 읽습니다.\n\n파일 두 개에서 41줄을 더하고 17줄을 지웠습니다. 아직 커밋하지 않았으니 바뀐 내용을 먼저 보고 결정하세요.".into())]));
     events.push(Event::RunSettled);
     events
 }
@@ -527,6 +536,53 @@ pub fn changes(diff: &str) -> Changes {
     }
 }
 
+/// A file for everything that going back can do to one, and for each reason not to choose it.
+pub fn look() -> Look {
+    let listed = |path: &str, effect, mark| Listed {
+        path: FilePath::new(path).unwrap_or_default(),
+        effect,
+        mark,
+    };
+    let others = "편집 도구가 아니라 명령이나 다른 프로그램이 바꿨습니다";
+    Look {
+        then: "1".repeat(40),
+        now: "2".repeat(40),
+        files: vec![
+            listed("src/parser.rs", Effect::Changes, Mark::Chosen),
+            listed("src/lines.rs", Effect::Goes, Mark::Chosen),
+            listed("tests/windows.txt", Effect::Returns, Mark::Chosen),
+            listed(
+                "Cargo.lock",
+                Effect::Changes,
+                Mark::Offered(Text::new(others)),
+            ),
+            listed(
+                "docs/latest",
+                Effect::Changes,
+                Mark::Stays(Text::new("링크는 되돌리지 않습니다")),
+            ),
+        ],
+        nameless: 1,
+    }
+}
+
+/// Files were put back twice, the last time just now.
+pub fn ways_back() -> WaysBack {
+    const DAY: u64 = 24 * 60 * 60;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let way = |run, files, ago| WayBack {
+        run,
+        files,
+        at: now.saturating_sub(ago),
+        until: now.saturating_sub(ago) + 30 * DAY,
+    };
+    WaysBack {
+        ways: vec![way(4, 3, 60), way(2, 1, 2 * DAY)],
+        bytes: 3 << 20,
+    }
+}
+
 /// A commit in every place, pushes with every result, and commits that an earlier session kept.
 pub fn git() -> Git {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -557,7 +613,7 @@ pub fn git() -> Git {
         id: id(number),
         ended,
     };
-    let because = "세션이 시작한 branch가 아닙니다";
+    let because = "세션이 시작한 브랜치가 아닙니다";
     Git {
         branch: Some(Text::new("main")),
         head: Some(id(0xb3)),

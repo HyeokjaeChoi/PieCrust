@@ -85,7 +85,7 @@ fn cp17_key_from_before_the_page_keeps_a_proposal() {
         "저장됨",
         "저장 전",
         "비밀은",
-        "안에서 온 내용",
+        "안의 내용",
         // The list was read outside, the words of the notes are the agent's.
         "글은 에이전트가 쓴 것",
         "남은 공간 15.0 KiB",
@@ -206,7 +206,7 @@ fn cp17_tui_proposals_put_away_block_the_later_ones() {
     let mut page = Page::open(80, &many);
     let screen = page.ui.screen();
     assert!(
-        screen.contains("2개가 더 있습니다. 앞의 것을 저장하거나 치우면 보입니다"),
+        screen.contains("2개가 더 있습니다. 앞의 것을 저장하거나 숨기면 보입니다"),
         "{screen}"
     );
     page.down(3);

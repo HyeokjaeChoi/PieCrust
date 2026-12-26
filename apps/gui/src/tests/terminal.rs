@@ -461,7 +461,7 @@ fn cp12_gui_terminal_ends_a_shell_unasked() {
     let (mut ui, _) = running(USUAL, screen(1, &["$ "]));
     let tree = ui.window.accessibility_json().to_string();
     assert!(
-        tree.contains("셸과 그 안에서 도는 프로그램을 끝냅니다"),
+        tree.contains("셸과 그 안에서 실행 중인 프로그램을 끝냅니다"),
         "{tree}"
     );
 
@@ -515,7 +515,7 @@ fn cp12_gui_terminal_ends_a_shell_unasked() {
 /// and is all there.
 #[test]
 fn cp12_gui_sentence_of_the_terminal_is_cut_or_takes_the_room_of_the_shell() {
-    for (size, most) in [(USUAL, theme::SHEET_BAR), (SMALL, 2.0 * theme::SHEET_BAR)] {
+    for (size, most) in [(USUAL, theme::BAR), (SMALL, 2.0 * theme::BAR)] {
         let (ui, _) = running(size, screen(1, &["$ "]));
         let [left, top, width, _] = ui.region("터미널");
         let mut all = ui.window.elements().into_iter();
@@ -651,7 +651,7 @@ fn cp13_gui_sheet_of_the_terminal_covers_an_approval() {
         ui.window.pointer_up(x, y);
         ui.settle();
     };
-    press(&mut ui, "내리기");
+    press(&mut ui, "나중에");
     assert!(!ui.is_asking());
     press(&mut ui, "승인 보기");
     assert!(ui.is_asking());
@@ -693,9 +693,9 @@ fn cp12_gui_terminal_leaves_nothing_of_the_conversation() {
         ui.asks(&push);
         ui.seconds(3);
         if ui.is_asking() {
-            ui.click("button", "내리기");
+            ui.click("button", "나중에");
         }
-        assert!(!ui.names("button").contains(&"내리기".into()) && ui.shows("승인 보기"));
+        assert!(!ui.names("button").contains(&"나중에".into()) && ui.shows("승인 보기"));
     };
     let gives_way = |ui: &Ui, field: &str| {
         let low = "터미널을 열 자리가 없습니다. 창을 높이세요";

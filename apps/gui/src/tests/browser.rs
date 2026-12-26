@@ -133,9 +133,9 @@ fn cp12_gui_offered_server_cannot_be_found_or_withdrawn() {
     for size in [WIDE, SMALL] {
         let mut ui = Ui::new(size);
         ui.open_servers();
-        assert!(ui.shows("샌드박스 안에서 도는 서버가 없습니다"));
+        assert!(ui.shows("샌드박스 안에서 실행 중인 서버가 없습니다"));
         ui.servers([server(5173, true, Some(ADDRESS))]);
-        assert!(ui.shows(ADDRESS) && ui.shows("돌고 있습니다"));
+        assert!(ui.shows(ADDRESS) && ui.shows("실행 중"));
         // The user has agreed to it before.
         ui.click("button", OPEN_IT);
         assert!(!ui.asks_to_open());
@@ -143,15 +143,15 @@ fn cp12_gui_offered_server_cannot_be_found_or_withdrawn() {
         assert_eq!(ui.sent(), []);
         // One that stopped is still offered.
         ui.servers([server(5173, false, Some(ADDRESS))]);
-        assert!(ui.shows("멈췄습니다") && ui.shows(ADDRESS));
+        assert!(ui.shows("멈춤") && ui.shows(ADDRESS));
         assert!(!ui.names("button").contains(&OPEN_IT.into()));
-        ui.click("button", "그만 내주기");
+        ui.click("button", "공유 중지");
         assert_eq!(ui.sent(), [Command::Ask(Ask::Withdraw(5173))]);
     }
 
     let mut ui = Ui::new(WIDE);
     ui.servers([server(5173, true, None)]);
-    let icon = "브라우저, 도는 서버 있음".to_owned();
+    let icon = "브라우저, 실행 중인 서버 있음".to_owned();
     assert!(ui.names("button").contains(&icon));
     ui.open_servers();
     let why = Text::new("자리가 없습니다");
@@ -186,51 +186,24 @@ fn cp12_gui_reason_of_a_failure_is_out_of_sight() {
     for size in [WIDE, SMALL] {
         let mut ui = Ui::new(size);
         ui.open_servers();
-        let ports = 3000..3000 + u16::try_from(MAX_SERVERS).unwrap();
-        ui.servers(ports.map(|port| server(port, true, None)));
-        let found = Found::Offered(3000, Err(Text::new(why)));
-        ui.update(Update::Found(Ask::Offer(3000), found));
-        // To the end of the list.
+        ui.servers((3000..3003).map(|port| server(port, true, None)));
+        let found = Found::Offered(3001, Err(Text::new(why)));
+        ui.update(Update::Found(Ask::Offer(3001), found));
         let elements = ui.window.elements();
-        let list = elements
-            .iter()
-            .find(|element| element.accessible_name.as_deref() == Some("도는 서버"));
-        let [x, y, width, height] = list.unwrap().rect;
-        ui.window
-            .core_mut()
-            .wheel(x + width / 2.0, y + height / 2.0, -20_000.0);
-        ui.settle();
-
-        let elements = ui.window.elements();
-        let find = |words: &str| {
-            elements.iter().find(|element| {
-                let text = element.text.as_deref().unwrap_or_default();
-                text.replace(['\u{2066}', '\u{2069}'], "").contains(words)
-            })
-        };
-        // It did scroll: the first server is out of sight.
-        assert_eq!(
-            find("localhost:3000").map_or(0.0, |first| first.visible[3]),
-            0.0
-        );
-        // All of the reason is on the screen, inside the panel.
-        let reason = find(why).unwrap();
-        let panel = elements.iter().find(|element| {
-            element.role == "region" && element.accessible_name.as_deref() == Some("브라우저")
+        let row = elements.iter().find(|element| {
+            element.role == "group" && element.accessible_name.as_deref() == Some("localhost:3001")
         });
-        let [_, top, _, tall] = panel.unwrap().rect;
+        let [_, top, _, tall] = row.unwrap().rect;
+        let reason = elements.iter().find(|element| {
+            let text = element.text.as_deref().unwrap_or_default();
+            text.replace(['\u{2066}', '\u{2069}'], "").contains(why)
+        });
+        // All of it is on the screen, at the row of its server, and it says which that is.
+        let reason = reason.unwrap();
         let [_, at, _, high] = reason.rect;
-        assert!(
-            high > 0.0 && reason.visible[3] > high - 0.5,
-            "{size:?} {:?} {:?}",
-            reason.rect,
-            reason.visible
-        );
-        assert!(
-            at >= top && at + high <= top + tall,
-            "{size:?} {:?}",
-            reason.rect
-        );
+        assert!(reason.text.as_deref().unwrap().contains("localhost:3001"));
+        assert!(high > 0.0 && reason.visible[3] > high - 0.5, "{size:?}");
+        assert!(at >= top && at + high <= top + tall, "{size:?}");
     }
 }
 
@@ -261,7 +234,7 @@ fn cp10_gui_page_of_servers_disguises_itself() {
 
 /// The outlines in the colour of the ring: where each is drawn, and what of the window it may draw
 /// in. Lines beside quotes are as wide.
-fn rings(ui: &Ui) -> Vec<([f32; 4], [f32; 4])> {
+pub(super) fn rings(ui: &Ui) -> Vec<([f32; 4], [f32; 4])> {
     let accent = theme::build(&KitEnv::new(false)).fg.accent;
     // An instance holds its colour as the screen takes it.
     let linear = |c: f32| {
@@ -285,15 +258,18 @@ fn rings(ui: &Ui) -> Vec<([f32; 4], [f32; 4])> {
     rings.map(|i| (i.rect, i.clip)).collect()
 }
 
-/// These pages give all of their body the keyboard, and it scrolls.
+/// Opened by a key, the keyboard is on a control of these pages, and by the mouse on their title.
+/// Arrows then scroll them.
 #[test]
 fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
     // A panel covers the conversation here, so that it gets the keyboard, and the rail is there.
     const COVERS: (f32, f32) = (900.0, 400.0);
+    // With what has the keyboard when a key opens the panel.
     let pages = [
-        ("브라우저", 'u', "도는 서버", "localhost:3000"),
-        ("비용", 'e', "비용의 내용", "지금까지"),
-        ("브랜치", 'b', "저장소의 상태", "이 세션의 commit"),
+        ("브라우저", 'u', "내 브라우저에서 열기", "localhost:3000"),
+        ("비용", 'e', "한도(달러)", "지금까지"),
+        // It still reads when it opens, so its title has the keyboard.
+        ("브랜치", 'b', "브랜치", "이 세션의 커밋"),
     ];
     let filled = || {
         let mut ui = Ui::after(COVERS, [Event::Costs(fixtures::costs())]);
@@ -305,11 +281,11 @@ fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
         let git = Found::Git(Ok(Box::new(fixtures::git())));
         ui.update(Update::Found(Ask::Git, git));
     };
-    for (name, letter, body, first) in pages {
-        let has_the_keyboard = |ui: &Ui| {
+    for (name, letter, control, first) in pages {
+        let has_the_keyboard = |ui: &Ui, what: &str| {
             let mut elements = ui.window.elements().into_iter();
             let focused = elements.find(|element| element.focused).unwrap();
-            assert_eq!(focused.accessible_name.as_deref(), Some(body), "{name}");
+            assert_eq!(focused.accessible_name.as_deref(), Some(what), "{name}");
         };
         let at = |ui: &Ui| {
             let elements = ui.window.elements().into_iter();
@@ -327,7 +303,7 @@ fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
         };
         ui.chord(Key::Command(letter), mods);
         answer(&mut ui);
-        has_the_keyboard(&ui);
+        has_the_keyboard(&ui, control);
         let [left, top, wide, tall] = ui.region(name);
         let drawn = rings(&ui);
         let [([x, y, width, height], [x0, y0, x1, y1])] = drawn[..] else {
@@ -348,7 +324,7 @@ fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
         let icon = ui.names("button").into_iter().find(|n| n.starts_with(name));
         ui.click("button", &icon.unwrap());
         answer(&mut ui);
-        has_the_keyboard(&ui);
+        has_the_keyboard(&ui, name);
         assert_eq!(rings(&ui), [], "{name}");
         let before = at(&ui);
         ui.press(Key::Down);

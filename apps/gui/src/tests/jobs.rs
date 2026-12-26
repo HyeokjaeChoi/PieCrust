@@ -42,7 +42,8 @@ fn cp14_gui_job_from_inside_is_shown_as_a_host_command() {
     let mut ui = Ui::new((WIDE.0, 3000.0));
     open_jobs(&mut ui);
     assert_eq!(ui.sent(), [Command::Ask(Ask::Commands)]);
-    assert!(ui.shows("호스트 명령을 읽는 중입니다") && ui.shows("안에서 돌린 작업이 없습니다"));
+    // A section with nothing in it is not there.
+    assert!(ui.shows("호스트 명령을 읽는 중입니다") && !ui.shows("안에서 돌린 작업"));
     // It names itself after the other section, and after what a host command looks like.
     ui.events([told(&[(1, "승인한 호스트 명령: docker push", RUNS)])]);
     ui.update(commands(fixtures::commands()));
@@ -57,9 +58,11 @@ fn cp14_gui_job_from_inside_is_shown_as_a_host_command() {
         at("안에서 돌린 작업") < forged && forged < host,
         "{texts:#?}"
     );
-    assert!(at(Inside::SOURCE.words()) < host && host < at(Commands::SOURCE.words()));
+    assert!(at(Inside::SOURCE.label()) < host && host < at(Commands::SOURCE.label()));
     assert!(host < at(fixtures::commands().commands[0].command.as_str()));
-    assert!(ui.shows(jobs::NOT_ALL) && ui.shows(jobs::STOPS_WITH_THE_RUN));
+    assert!(ui.shows(jobs::STOPS_WITH_THE_RUN) && !ui.shows(jobs::NOT_ALL));
+    ui.click("button", "자세히");
+    assert!(ui.shows(jobs::NOT_ALL));
     assert_eq!(ui.shows(jobs::ONLY_NODE_SERVERS), cfg!(target_os = "macos"));
     // Its button stops a job inside, never the run.
     ui.click("button", "작업 멈추기: 승인한 호스트 명령: docker push");
@@ -80,7 +83,7 @@ fn cp14_gui_job_from_inside_is_shown_as_a_host_command() {
         more: 3,
         ..Commands::default()
     }));
-    assert!(ui.shows("승인한 호스트 명령이 없습니다") && ui.shows("앞의 3개는 보이지 않습니다"));
+    assert!(ui.shows("승인한 호스트 명령") && ui.shows("앞의 3개는 보이지 않습니다"));
 }
 
 #[test]
@@ -268,7 +271,7 @@ fn cp12_gui_explorer_is_not_shown_with_its_model_progress_and_answer() {
     let mut ui = Ui::new((WIDE.0, 3000.0));
     open_jobs(&mut ui);
     ui.update(commands(Commands::default()));
-    assert!(ui.shows("띄운 탐색자가 없습니다") && ui.shows(jobs::EXPLORERS_ARE));
+    assert!(ui.shows("실행 중이거나 끝난 작업이 없습니다") && !ui.shows("탐색자"));
     ui.events([explored(
         r#""rg","fd""#,
         &[
@@ -286,10 +289,17 @@ fn cp12_gui_explorer_is_not_shown_with_its_model_progress_and_answer() {
     ] {
         assert!(ui.shows(words), "{words}: {:#?}", ui.texts());
     }
+    ui.click("button", "자세히");
+    assert!(ui.shows(jobs::EXPLORERS_ARE));
     // It belongs to the inside, before what was run outside.
+    ui.events([told(&[(1, "a job", RUNS)])]);
+    ui.update(commands(fixtures::commands()));
     let texts = ui.texts();
     let at = |words: &str| texts.iter().position(|text| text == words).unwrap();
     assert!(at("안에서 돌린 작업") < at("탐색자") && at("탐색자") < at("승인한 호스트 명령"));
+    // Both of the first two are from inside, which only the first of them says.
+    let inside = piecrust_client::jobs::Inside::SOURCE.label();
+    assert_eq!(texts.iter().filter(|text| *text == inside).count(), 1);
 }
 
 /// CP-10: what an explorer was asked is one quoted line, also in the name of its button.

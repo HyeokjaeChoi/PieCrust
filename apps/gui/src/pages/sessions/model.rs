@@ -22,6 +22,8 @@ pub(crate) struct Sessions {
     pub(super) lines: Vec<Line>,
     /// The list was asked for and is not here yet.
     pub(super) waits: bool,
+    /// The last try to read the list failed.
+    pub(super) unread: bool,
     /// The id of the session that the window shows.
     pub(super) open: Option<String>,
     /// Counts the lists, so that rows know when they changed.
@@ -48,7 +50,7 @@ struct Found {
 
 impl Sessions {
     pub(crate) fn arrived(&mut self, entries: Vec<SessionEntry>, now: SystemTime) {
-        self.waits = false;
+        (self.waits, self.unread) = (false, false);
         self.entries = Some(entries);
         self.arrived = Some(now);
         self.arrange();
@@ -65,7 +67,12 @@ impl Sessions {
     }
 
     pub(crate) fn requested(&mut self) {
-        self.waits = true;
+        (self.waits, self.unread) = (true, false);
+    }
+
+    /// The list itself could not be read.
+    pub(crate) fn not_read(&mut self) {
+        self.unread = true;
     }
 
     /// Something went wrong, perhaps the list.
@@ -169,12 +176,6 @@ impl Sessions {
             .map(SessionEntry::title)
     }
 
-    /// Whether the user gave this session a name, as far as the last list knows.
-    pub(crate) fn named(&self, id: &str) -> bool {
-        let mut entries = self.entries.iter().flatten();
-        entries.any(|entry| entry.id.as_str() == id && entry.name.is_some())
-    }
-
     pub(crate) fn close_menu(&mut self) {
         self.menu = None;
     }
@@ -238,7 +239,7 @@ fn by_workspace(entries: &[SessionEntry], shown: impl Fn(&SessionEntry) -> bool)
     lines.collect()
 }
 
-fn age_text(age: Duration) -> String {
+pub(crate) fn age_text(age: Duration) -> String {
     let minutes = age.as_secs() / 60;
     match minutes {
         0 => "방금".into(),
