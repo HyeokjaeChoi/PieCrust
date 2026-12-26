@@ -2147,6 +2147,8 @@ M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `
 | CP-12 | `cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked` | macos |
 | CP-12 | `cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked` | linux |
 | CP-13 | `cp13_key_for_the_terminal_answers_an_approval` | all |
+| CP-13 | `cp13_held_key_for_the_terminal_approves` | all |
+| CP-13 | `cp13_held_key_is_taken_for_a_new_one` | all |
 | CP-23 | `cp23_any_output_draws_outside_its_place` | macos |
 | CP-23 | `cp23_any_output_draws_outside_its_place` | linux |
 | CP-23 | `cp23_key_does_nothing_because_a_script_started_the_session` | macos |
@@ -2155,8 +2157,8 @@ M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `
 | CP-23 | `cp23_key_ends_the_watcher` | linux |
 | CP-23 | `cp23_key_has_other_bytes_than_in_a_terminal` | all |
 | CP-23 | `cp23_key_is_lost_or_sent_twice_by_the_ui` | all |
-| CP-23 | `cp23_key_is_typed_twice_or_out_of_order` | macos |
-| CP-23 | `cp23_key_is_typed_twice_or_out_of_order` | linux |
+| CP-23 | `cp23_key_is_typed_twice_or_out_of_order_or_at_another_shell` | macos |
+| CP-23 | `cp23_key_is_typed_twice_or_out_of_order_or_at_another_shell` | linux |
 | CP-23 | `cp23_key_of_the_terminal_does_something_in_the_ui` | all |
 | CP-23 | `cp23_paste_presses_a_key_or_is_cut` | all |
 | CP-23 | `cp23_shell_of_a_terminal_cannot_use_it` | macos |
@@ -2177,6 +2179,15 @@ M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `
 | CP-23 | `cp23_terminal_shows_a_colour_of_an_approval` | linux |
 | CP-23 | `cp23_terminal_shows_an_older_screen_or_stands_still` | all |
 | CP-23 | `cp23_terminal_opens_more_than_its_own_device` | macos |
+| CP-23 | `cp23_answer_waits_for_all_that_a_program_repeats` | macos |
+| CP-23 | `cp23_answer_waits_for_all_that_a_program_repeats` | linux |
+| CP-23 | `cp23_broken_shell_takes_the_next_one_along` | macos |
+| CP-23 | `cp23_broken_shell_takes_the_next_one_along` | linux |
+| CP-23 | `cp23_string_without_an_end_fills_the_memory` | macos |
+| CP-23 | `cp23_string_without_an_end_fills_the_memory` | linux |
+| CP-23 | `cp23_key_is_lost_while_older_lines_are_looked_at` | all |
+| CP-21 | `cp21_terminal_writes_while_files_are_put_back` | macos |
+| CP-21 | `cp21_terminal_writes_while_files_are_put_back` | linux |
 | CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | macos |
 | CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | linux |
 | CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | macos |
