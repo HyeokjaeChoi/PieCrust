@@ -97,7 +97,6 @@ impl Mcp {
     }
 }
 
-/// `known` is there for every server of the session.
 /// A path as the user knows it.
 pub(crate) fn from_home(path: &Path, home: &Path) -> Text {
     Text::new(&match path.strip_prefix(home) {
@@ -106,6 +105,7 @@ pub(crate) fn from_home(path: &Path, home: &Path) -> Text {
     })
 }
 
+/// `known` is there for every server of the session.
 fn shown(remote: &Remote, known: Option<McpKnown>) -> mcp::Remote {
     let account = || Text::new(&mcp_account(&remote.address));
     let (token, state) =
