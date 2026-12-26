@@ -31,17 +31,17 @@ const KEYS: usize = 16;
 // ponytail: in a field of one line this is the place of the field and not of the caret, which the
 // web does not tell. A copy of the field with the text before the caret would.
 const PROBE: &str = "((x, y) => {
-  const at = document.elementFromPoint(x, y);
+  const at = document.elementFromPoint(x, y), title = String(document.title).slice(0, 1000);
   const shape = at ? getComputedStyle(at).cursor : '';
   const cursor = shape === 'pointer' ? 'hand' : shape === 'text' || shape === 'auto' && at.isContentEditable ? 'text' : '';
   let focus = document.activeElement;
   while (focus?.shadowRoot?.activeElement) focus = focus.shadowRoot.activeElement;
   const kind = focus?.localName === 'input' ? focus.type : focus?.localName;
   const fields = ['textarea', 'iframe', 'text', 'search', 'email', 'url', 'tel', 'number'];
-  if (!fields.includes(kind) && !focus?.isContentEditable) return [document.title, cursor];
+  if (!fields.includes(kind) && !focus?.isContentEditable) return [title, cursor];
   const lines = focus.isContentEditable && getSelection().rangeCount ? getSelection().getRangeAt(0).getClientRects() : [];
   const box = lines[0] ?? focus.getBoundingClientRect();
-  return [document.title, cursor, box.left, box.top, box.height];
+  return [title, cursor, box.left, box.top, box.height];
 })";
 
 /// Why a key did not go anywhere.
@@ -106,8 +106,9 @@ impl Chrome {
             chrome: self,
             number,
         };
-        let text = page.evaluate("String(getSelection())").await;
-        text.unwrap_or_default()
+        // One more than what is copied, and not all of a page that has no end.
+        let look = format!("String(getSelection()).slice(0, {})", MAX_TYPED + 1);
+        page.evaluate(&look).await.unwrap_or_default()
     }
 
     /// What the user wants of the tabs that are there. The rest takes its time and is done

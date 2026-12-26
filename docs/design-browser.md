@@ -209,8 +209,8 @@ form#login > button.primary
 | 일 | v1 |
 |---|---|
 | 내려받기 | 막는다. 한 줄: "내려받기는 하지 않습니다. 내 브라우저에서 여세요" |
-| 파일 고르기 | 막는다. 같은 한 줄 |
-| 인쇄 | 아무 일도 없다 |
+| 파일 고르기, 저장할 곳 고르기 | 막는다. 창은 뜨지 않는다. `<input type=file>`은 한 줄로 말하고, `showOpenFilePicker` 따위는 페이지가 거절을 받는다 |
+| 인쇄 | 아무 일도 없다. `print()`는 곧 돌아온다 |
 | 새 창 | 3절. 로그인 팝업처럼 부모와 말해야 하는 창은 되지 않는다 |
 | 위치, 카메라, 마이크, 알림, 클립보드 읽기 | 거부. 묻지 않는다 |
 | 클립보드 쓰기 | 프로젝트 탭에서는 되지 않아야 한다. 에이전트의 클릭도 진짜 클릭이라 사용자의 클립보드에 터미널 명령을 넣을 수 있다. 웹 탭은 3b에서 따로 정한다(막으면 문서의 "복사" 단추가 죽는다) |
@@ -285,7 +285,6 @@ CP-25는 [critical-paths.md](critical-paths.md)에 있다.
 
 - 조직 정책 `AutoSelectCertificateForUrls`, `AuthServerAllowlist`가 있는 컴퓨터. 거기서는 프로젝트 탭이 사용자의 인증서와 Kerberos를 쓸 수 있을 것이다. `URLBlocklist`나 `URLAllowlist`가 있는 컴퓨터에서는 시작할 때의 확인이 이 Chrome을 거절할 것이다. 정책을 넣은 Chrome으로 보지는 않았고, 프로필의 목록을 바꾼 것으로 보았다.
 - WSL2의 Chrome. CI의 WSL2에는 Chrome이 없다. Ubuntu에서도 snap으로 깐 Chromium은 보지 않았고, user namespace를 막은 컴퓨터에서 AppArmor profile이 없는 Chrome은 뜨지 않을 것이다. 그때는 까닭을 보이고 서버 목록만 쓴다.
-- 진짜 누름이 있어야 되는 것: 파일 고르기, 인쇄, 클립보드 쓰기. 2에는 누름이 없다. 3과 4 가운데 먼저 나오는 것 전에 본다.
 - macOS의 Keychain. `--use-mock-keychain`을 주지만, 듣는지를 표식으로 보지는 않았다.
 - Edge와 Brave. 시작할 때의 확인을 통과하면 쓴다.
 - 진짜 한글 입력기로 친 것. 사람이 해 봐야 한다.
