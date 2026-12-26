@@ -2232,7 +2232,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-06 | `cp06_oauth_secret_is_in_an_error` | all |
 | CP-22 | `cp22_follower_waits_for_nothing` | all |
 | CP-22 | `cp22_gui_sign_in_opens_without_the_users_word` | all |
-| CP-22 | `cp22_gui_yes_is_in_sight_before_what_speaks_against_it` | all |
+| CP-22 | `cp22_gui_yes_counts_before_what_speaks_against_it_was_in_sight` | all |
 | CP-22 | `cp22_sign_in_opens_without_the_users_word` | all |
 | CP-06 | `cp06_sign_in_is_an_argument_or_a_file_of_its_own` | linux |
 | CP-22 | `cp22_card_leaves_out_where_something_goes` | all |

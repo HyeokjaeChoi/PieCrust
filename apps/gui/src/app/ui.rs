@@ -89,7 +89,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     match &app.dialog {
         Some(Dialog::Link(address)) => ask_about(address, k, &mut layers),
         Some(Dialog::Offer(port, _)) => offer(*port, k, &mut layers),
-        Some(Dialog::SignIn(card, _)) => sign_in(card, k, &mut layers),
+        Some(Dialog::SignIn(card, _, read)) => sign_in(card, *read, k, &mut layers),
         Some(Dialog::Shortcuts) => shortcuts(app, height, k, &mut layers),
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
@@ -541,6 +541,7 @@ fn framed_to(
         .w_full()
         .shrink()
         .min_h(0.0)
+        .on_scroll_tail_gap_if(1.0, App::dialog_goes_on)
         // As far from the edges as the title above it.
         // A list in it that keeps its own height gives way before all of it scrolls.
         .child(col().w_full().shrink().px(S4).pb(S4).child(content));
@@ -631,19 +632,24 @@ fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
 }
 
 /// Where the user signs in at an MCP server, and who gets what of it.
-fn sign_in(card: &SignInCard, k: &Kit, layers: &mut Vec<El>) {
-    // Below all that is read, not in the footer: where the card is higher than the window, the yes
-    // comes after what speaks against it.
-    let buttons = row()
-        .w_full()
-        .gap(S2)
-        .justify_end()
-        .child(button("취소", k).on_press(close).build(k).autofocus())
-        .child(
-            button("브라우저에서 열기", k)
-                .on_press(App::open_sign_in)
-                .build(k),
-        );
+fn sign_in(card: &SignInCard, read: Option<bool>, k: &Kit, layers: &mut Vec<El>) {
+    let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 열 수 있습니다";
+    let more = (read == Some(false)).then(|| paragraph(more, theme::NOTE, k.fg.muted).w_full());
+    // Where the card is higher than the window, both stay in sight, and the yes waits for the end.
+    // Their keys hold the keyboard at the no when the words before them go.
+    let answers = [
+        button("취소", k)
+            .on_press(close)
+            .build(k)
+            .key("no")
+            .autofocus(),
+        button("브라우저에서 열기", k)
+            .aria_disabled(read != Some(true))
+            .on_press(App::open_sign_in)
+            .build(k)
+            .key("yes"),
+    ];
+    let buttons = more.into_iter().chain(answers).collect();
     let lines = card.lines.iter().map(|(what, says)| {
         col()
             .w_full()
@@ -658,13 +664,12 @@ fn sign_in(card: &SignInCard, k: &Kit, layers: &mut Vec<El>) {
         .gap(S4)
         .child(paragraph(server, theme::BODY_STRONG, k.fg.neutral))
         .child(col().w_full().gap(S2).children(lines))
-        .child(col().w_full().gap(S2).children(notes))
-        .child(buttons);
+        .child(col().w_full().gap(S2).children(notes));
     let card = Card::alert("sign-in", SignInCard::QUESTION)
         .width(theme::DIALOG)
         .close_button(false)
         .on_close_tx(close);
-    framed(card, k, content, Vec::new(), layers);
+    framed(card, k, content, buttons, layers);
 }
 
 /// A question about the session. The answer that changes nothing has the keyboard, so that Enter
