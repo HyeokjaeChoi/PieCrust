@@ -498,10 +498,10 @@ impl Process {
             "picks" => {
                 browser.picks = true;
                 browser.mark = Some(Mark {
-                    x: 40,
-                    y: 40,
-                    width: 200,
-                    height: 40,
+                    x: 24,
+                    y: 236,
+                    width: 120,
+                    height: 36,
                 });
             }
             "asks" => {
