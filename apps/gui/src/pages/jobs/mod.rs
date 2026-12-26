@@ -1,13 +1,15 @@
 //! What the agent left running inside, its explorers, and the host commands that the user approved.
 //! What comes from places that are not trusted alike never shares a section.
 
+use std::cell::RefCell;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use piecrust_client::could_not_listen;
 use piecrust_client::jobs::{
-    Commands, EXPLORERS_ARE, Explorers, Inside, Job, NOT_ALL, ONLY_NODE_SERVERS, STOPS_WITH_THE_RUN,
+    Commands, EXPLORERS, EXPLORERS_ARE, Explorers, Inside, Job, NOT_ALL, NOTE, ONLY_NODE_SERVERS,
+    STOPS_WITH_THE_RUN,
 };
-use piecrust_core::{Session, Sourced, Text};
+use piecrust_core::{Session, Sourced, Text, Turn};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
@@ -27,6 +29,9 @@ pub(crate) struct Page {
     second: Option<u64>,
     /// The explanations are open.
     details: bool,
+    /// The two notes from inside that were read last, and how many run by them. Every frame asks
+    /// for that number, and reading a note parses it.
+    inside: RefCell<(Option<Text>, Option<Text>, usize)>,
 }
 
 impl Page {
@@ -42,10 +47,24 @@ impl Page {
 
     /// The jobs that run, inside and on the host, as far as the last answer knows.
     pub(crate) fn running(&self, session: &Session) -> usize {
-        let inside = Inside::read(session).map_or(0, |inside| inside.running());
-        let inside = inside + Explorers::read(session).map_or(0, |explorers| explorers.running());
+        // With the harness all of them have ended.
+        if session.turn() == Turn::Ended {
+            return 0;
+        }
         let found = self.found.as_ref().and_then(|found| found.as_ref().ok());
-        inside + found.map_or(0, |found| found.now(session).running())
+        self.running_inside(session) + found.map_or(0, Commands::running)
+    }
+
+    fn running_inside(&self, session: &Session) -> usize {
+        let note = |key| session.status().note(key);
+        let (jobs, explorers) = (note(NOTE), note(EXPLORERS));
+        let mut kept = self.inside.borrow_mut();
+        if (kept.0.as_ref(), kept.1.as_ref()) != (jobs, explorers) {
+            let jobs_run = Inside::read(session).map_or(0, |inside| inside.running());
+            let explorers_run = Explorers::read(session).map_or(0, |found| found.running());
+            *kept = (jobs.cloned(), explorers.cloned(), jobs_run + explorers_run);
+        }
+        kept.2
     }
 
     /// Lets the run times go on while the page is in sight and `runs`. Returns whether another
