@@ -367,8 +367,17 @@ impl<S: 'static> Row<S> {
                         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Undo, tx));
                     row().pt(S1).child(undo.build(k))
                 });
-                let event = self.event(chat, id, None, "PieCrust 알림", text);
-                announcement(k, event.children(undo))
+                let event = |words| event(k, None, "PieCrust 알림", words);
+                // The missing key of another maker is said here. Words that are looked for are
+                // marked in the whole text.
+                let port = self.port;
+                let looked_for = !chat.found(id, Part::Text, 0, text.as_str()).is_empty();
+                let command = commanded(k, text.as_str(), &chat.steps, move |state: &mut S| {
+                    &mut (port.get_mut)(state).steps
+                });
+                let words = command.filter(|_| !looked_for);
+                let words = words.unwrap_or_else(|| self.words(chat, id, text));
+                announcement(k, event(words).children(undo))
             }
             Item::Problem(text) => {
                 let sign = (&glyphs::CIRCLE_X, k.fg.critical);
@@ -635,21 +644,12 @@ impl<S: 'static> Row<S> {
         name: &'static str,
         text: &Text,
     ) -> El {
-        let k = &*self.k;
-        let title = row()
-            .gap(S1)
-            .center_y()
-            .children(sign.map(|(sign, color)| mark(sign, color)))
-            .child(tag(name, theme::UI_STRONG, k.fg.neutral));
-        let text = paragraph(text.as_str(), theme::NOTE, k.fg.muted);
-        col()
-            .role("note")
-            .label(name)
-            .items_start()
-            .gap(S1)
-            .py(S2)
-            .child(title)
-            .child(self.marked(chat, id, Part::Text, text))
+        event(&self.k, sign, name, self.words(chat, id, text))
+    }
+
+    fn words(&self, chat: &Chat, id: ItemId, text: &Text) -> El {
+        let text = paragraph(text.as_str(), theme::NOTE, self.k.fg.muted);
+        self.marked(chat, id, Part::Text, text)
     }
 
     /// Everything that went into a tool and came out of it.
@@ -741,6 +741,23 @@ type Whole<S> = Box<dyn Fn(&S) -> &str>;
 /// What belongs to the line above it.
 fn inside(content: El) -> El {
     content.w_full().pt(S1).pb(S3)
+}
+
+/// What is neither of the user nor of the model, under the name of what it is.
+fn event(k: &Kit, sign: Option<(&'static Icon, Color)>, name: &'static str, words: El) -> El {
+    let title = row()
+        .gap(S1)
+        .center_y()
+        .children(sign.map(|(sign, color)| mark(sign, color)))
+        .child(tag(name, theme::UI_STRONG, k.fg.neutral));
+    col()
+        .role("note")
+        .label(name)
+        .items_start()
+        .gap(S1)
+        .py(S2)
+        .child(title)
+        .child(words)
 }
 
 /// What PieCrust itself says. Its sign is in the margin, where nothing from the session is drawn.

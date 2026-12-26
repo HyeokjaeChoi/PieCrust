@@ -1742,6 +1742,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | macos |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | linux |
 | CP-12 | `cp12_gui_off_switch_or_words_of_a_card_cannot_be_told_from_their_ground` | all |
+| CP-12 | `cp12_gui_command_of_a_key_that_is_missing_later_cannot_be_copied` | all |
 | CP-10 | `cp10_imported_conversation_runs_a_tool_or_is_unknown_to_the_model` | macos |
 | CP-10 | `cp10_imported_conversation_runs_a_tool_or_is_unknown_to_the_model` | linux |
 | CP-04 | `cp04_export_follows_a_link_of_the_agent_or_takes_a_file_of_the_user` | macos |

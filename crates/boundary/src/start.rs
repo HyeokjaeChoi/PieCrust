@@ -895,7 +895,8 @@ impl Opened {
         // What a panic says is not for a screen: it happened with the key at hand.
         let key = key.map_err(|_| refused("도중에 끊겼습니다".to_owned()))??;
         let opened = self.makers.open(maker, key);
-        opened.map_err(|error| refused(error.to_string()))
+        // It is no value of a header.
+        opened.map_err(|_| refused("줄 바꿈처럼 key에 있을 수 없는 글자가 있습니다".to_owned()))
     }
 }
 

@@ -88,9 +88,7 @@ const NO_KEY: &str = "Anthropic의 API key가 없습니다. 터미널에서 이 
     security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
     까닭: Keychain에 항목이 없습니다.\n\
     명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\
-    -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.\n\
-    전에 넣은 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security delete-generic-password \
-    -s PieCrust -a anthropic-api-key";
+    -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다";
 
 /// The line of the session about the `number`th of [`fixtures::questions`], as it words it.
 fn settled(number: usize, ending: &Ending) -> Option<String> {
