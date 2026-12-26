@@ -62,7 +62,8 @@ impl Home {
     /// And this long without an answer to a ping.
     ///
     /// The session does not read the answer while it takes a prompt, and that waits for the files.
-    /// The product waits much shorter for them than for a UI. So nothing waits for them here.
+    /// For a prompt that is taken the product waits much shorter for them than for a UI. So nothing
+    /// waits for them here.
     pub(crate) fn silence(&self, time: Duration) -> Tried {
         self.recording(Duration::ZERO)?;
         self.write("world.silence", &time.as_millis().to_string())
