@@ -827,8 +827,131 @@ pub static SUBQUADRATIC: Maker = Maker {
     },
 };
 
+/// It serves no model itself. Each has the one company that may, and its name says which where that
+/// is not its maker. Its documents say of most models that the number bounds the thinking too, and
+/// not of which, so the longest answer counts. The prices are those without a discount.
+pub static OPENROUTER: Maker = Maker {
+    id: "openrouter",
+    name: "OpenRouter",
+    family: "",
+    host: "openrouter.ai",
+    others: &[],
+    target: "/api/v1/chat/completions",
+    key: BEARER,
+    way: NEWER_CHAT,
+    models: &[
+        Model {
+            image: Some(0),
+            window: MILLION,
+            longest: 131_072,
+            server: Some("amazon-bedrock/global"),
+            ..model(
+                "amazon/ergo-1.0",
+                "Amazon Ergo 1.0",
+                price(1_000, 1_000, 30, 3_000),
+            )
+        },
+        Model {
+            image: Some(0),
+            window: MILLION,
+            longest: 921_600,
+            server: Some("baidu"),
+            ..model(
+                "baidu/ernie-5.5-flash-preview",
+                "Baidu ERNIE 5.5 Flash Preview",
+                price(280, 280, 28, 1_130),
+            )
+        },
+        Model {
+            image: None,
+            window: 192_000,
+            longest: 64_000,
+            server: Some("cohere/fp8"),
+            ..model(
+                "cohere/command-a-plus",
+                "Cohere Command A+",
+                price(300, 300, 150, 1_500),
+            )
+        },
+        Model {
+            image: None,
+            window: 262_144,
+            longest: 235_929,
+            server: Some("deepinfra/fp4"),
+            ..model(
+                "inclusionai/ling-3.2-flash",
+                "InclusionAI Ling 3.2 Flash (DeepInfra)",
+                price(300, 300, 60, 900),
+            )
+        },
+        Model {
+            image: None,
+            window: MILLION,
+            longest: 943_718,
+            server: Some("coreweave/nvfp4"),
+            ..model(
+                "nvidia/nemotron-3.5-super-vl",
+                "NVIDIA Nemotron 3.5 Super VL (CoreWeave)",
+                price(150, 150, 20, 470),
+            )
+        },
+        Model {
+            image: Some(0),
+            window: MILLION,
+            longest: 131_072,
+            server: Some("reflection"),
+            ..model(
+                "reflection/beam-1.0-501b-a23b",
+                "Reflection Beam 1.0",
+                price(125, 125, 15, 400),
+            )
+        },
+        Model {
+            image: None,
+            window: MILLION,
+            longest: 65_536,
+            server: Some("tencent/fp4"),
+            ..model("tencent/hy4", "Tencent Hy4", price(834, 834, 42, 2_501))
+        },
+        Model {
+            image: None,
+            window: MILLION,
+            longest: 943_718,
+            server: Some("fireworks"),
+            ..model(
+                "thinkingmachines/inkling-2-small",
+                "Thinking Machines Inkling 2 Small (Fireworks)",
+                price(300, 300, 30, 1_000),
+            )
+        },
+    ],
+    tried: false,
+    terms: Terms {
+        place: Some(
+            "OpenRouter를 지나 모델마다 정해진 회사 하나로 감. 이름의 괄호가 그 회사이고, 괄호가 없으면 모델을 만든 회사. Baidu는 중국, Tencent는 싱가포르, Cohere는 캐나다, 나머지는 미국 회사",
+        ),
+        kept: Some(
+            "OpenRouter는 계정에서 켜지 않으면 내용을 적지 않음. 모델을 돌리는 회사도 저장하지 않는다고 표시돼 있음. Baidu와 Tencent에는 그 표시가 없음",
+        ),
+        training: Some(
+            "내용을 모으거나 학습에 쓰는 곳에는 보내지 말라고 요청마다 적음. 그런 곳인지는 OpenRouter가 아는 만큼임",
+        ),
+        limits: Some(
+            "크레딧을 살 때 수수료(카드 5.5%, 최소 $0.80)가 더 붙고, 여기서 세는 비용에는 들지 않음. 계정에서 바꾸지 못하게 켠 plugin은 PieCrust가 끌 수 없음",
+        ),
+        sources: &[
+            "openrouter.ai/docs/faq",
+            "openrouter.ai/docs/guides/routing/provider-selection",
+            "openrouter.ai/docs/guides/features/plugins",
+            "openrouter.ai/api/v1/endpoints/zdr",
+            "openrouter.ai/api/v1/providers",
+        ],
+        read: "2026-12-26",
+    },
+};
+
 /// No two of them have a model of the same name.
-pub static MAKERS: [&Maker; 15] = [
+pub static MAKERS: [&Maker; 16] = [
     &ANTHROPIC,
     &OPENAI,
     &GOOGLE,
@@ -844,6 +967,7 @@ pub static MAKERS: [&Maker; 15] = [
     &STEPFUN,
     &UPSTAGE,
     &SUBQUADRATIC,
+    &OPENROUTER,
 ];
 
 /// The models of the makers that pi does not know, in the form of its `models.json`. pi hears how to

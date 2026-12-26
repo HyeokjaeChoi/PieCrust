@@ -125,7 +125,8 @@ fn chatting() -> impl Iterator<Item = &'static Model> {
 #[test]
 fn cp30_chat_request_that_pi_sends_is_refused() {
     let mut makers = 0;
-    for model in chatting() {
+    // What leaves for a router says more. `router.rs` has that.
+    for model in chatting().filter(|model| model.server.is_none()) {
         let mut body = everything(model.id);
         if model.image == Some(0) {
             body["messages"].as_array_mut().expect("a list").pop();
@@ -417,7 +418,7 @@ const READS: [(&str, Option<u64>, u64); 16] = [
 
 #[test]
 fn cp26_chat_model_reads_more_than_the_table_says() {
-    let models = chatting();
+    let models = chatting().filter(|model| model.server.is_none());
     let sizes = models.map(|model| (model.id, model.image, model.window));
     assert_eq!(sizes.collect::<Vec<_>>(), READS);
 }
@@ -426,7 +427,7 @@ fn cp26_chat_model_reads_more_than_the_table_says() {
 fn cp26_price_of_a_chat_maker_is_not_the_documented_one() {
     const MILLION: u64 = 1_000_000;
     let named: Vec<&str> = DOCUMENTED.iter().map(|(model, ..)| *model).collect();
-    for model in chatting() {
+    for model in chatting().filter(|model| model.server.is_none()) {
         assert!(named.contains(&model.id), "{}", model.id);
     }
     let mut ledger = Ledger::default();
@@ -553,6 +554,7 @@ fn cp26_count_of_another_effort_is_taken_for_this_one() {
         ("reasoning_effort", json!("max")),
         ("enable_thinking", json!(true)),
         ("thinking", json!({"type": "enabled"})),
+        ("reasoning", json!({"effort": "max"})),
         ("tools", json!([tool("read")])),
     ] {
         let mut other = body.clone();

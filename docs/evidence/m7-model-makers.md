@@ -38,18 +38,29 @@
 
 OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 모델을 실제로 돌리는 곳은 다음과 같다. 2026-12-26에 공개 목록(`/api/v1/models/<id>/endpoints`)에서 봤고, 바뀐다.
 
-| 모델 | 회사가 직접 돌리나 | 고를 자리와 값 (입력/출력) |
-|---|---|---|
-| `amazon/ergo-1.0` | 예 | `amazon-bedrock/global` 1.00/3.00 |
-| `tencent/hy4` | 예 | `tencent/fp4` 0.417/1.2505 |
-| `baidu/ernie-5.5-flash-preview` | 예 | `baidu` 0.28/1.13 |
-| `cohere/command-a-plus` | 예 | `cohere/fp8` 0.30/1.50 |
-| `reflection/beam-1.0-501b-a23b` | 예 | `reflection` 0.125/0.40 |
-| `inclusionai/ling-3.2-flash` | 아니오. 공개된 weight를 다른 회사가 돌린다 | `deepinfra/fp4` 0.30/0.90 |
-| `nvidia/nemotron-3.5-super-vl` | 아니오 | `together` 0.15/0.50 들 9곳 |
-| `thinkingmachines/inkling-2-small` | 아니오 | `fireworks` 0.30/1.00 들 11곳 |
+| Model | Run by its maker | Endpoint chosen | Price (input / cache read / output) | window / longest answer |
+|---|---|---|---|---|
+| `amazon/ergo-1.0` | Yes | `amazon-bedrock/global` | 1.00 / 0.03 / 3.00 | 1,048,568 / 131,072 |
+| `tencent/hy4` | Yes | `tencent/fp4` | 0.834 / 0.042 / 2.501 | 1,048,576 / 65,536 |
+| `baidu/ernie-5.5-flash-preview` | Yes | `baidu` | 0.28 / 0.028 / 1.13 | 1,024,000 / 921,600 |
+| `cohere/command-a-plus` | Yes | `cohere/fp8` | 0.30 / 0.15 / 1.50 | 192,000 / 64,000 |
+| `reflection/beam-1.0-501b-a23b` | Yes | `reflection` | 0.125 / 0.015 / 0.40 | 1,048,576 / 131,072 |
+| `inclusionai/ling-3.2-flash` | No. Another company runs the open weights | `deepinfra/fp4` | 0.30 / 0.06 / 0.90 | 262,144 / 235,929 |
+| `nvidia/nemotron-3.5-super-vl` | No | `coreweave/nvfp4` | 0.15 / 0.02 / 0.47 | 1,048,576 / 943,718 |
+| `thinkingmachines/inkling-2-small` | No | `fireworks` | 0.30 / 0.03 / 1.00 | 1,048,576 / 943,718 |
 
-위에 적은 자리는 모두 도구 호출을 받는다고 표시돼 있다. Ling의 가장 새 모델(3.3)은 목록에 없었다.
+- The prices are those before discounts. On 2026-12-26 `tencent/fp4` had 50% off (0.417 / 0.021 / 1.2505); the table counts the full price.
+- For Nemotron `coreweave/nvfp4` was chosen instead of `together`. Its price is the one of the list of pi.
+- Window and longest answer are those of the chosen endpoint. The table of `policy::makers` gives Amazon and Baidu a window of 1,048,576, which counts more. Cohere's input is written as up to 128,000.
+- The list of endpoints that keep nothing [or-zdr] has six of the above. `baidu` and `tencent/fp4` are not in it.
+- All eight endpoints are marked as taking tool calls. The newest model of Ling (3.3) was not in the list.
+
+### Seen about requests to OpenRouter
+
+- `openapi.json` writes the value of `max_price` as text, the example of the guide as a number [or-openapi] [or-routing]. The proxy writes text.
+- The documents say only "on most providers" that the number of a request bounds the thinking too [or-parameters]. Which ones do not is not said, so the price of the longest answer is held.
+- The documents say that with `max_tokens` a request goes only to where an answer of that length is possible [or-routing], and that `max_completion_tokens` means the same [or-parameters]. The list of pi 1.10.0 gives Reflection a longest answer of 943,718 and pi sends that number (seen with a fake `fetch`). The chosen endpoint takes 131,072, so the request as it is could be refused. The proxy therefore lowers a number above the table's longest answer to it. Not tried with a key.
+- `armor` has another model read the tool calls and the conversation; `enabled: false` on the request turns it off [or-armor]. `context-compression` leaves out the middle of a long conversation [or-plugins].
 
 ### 키가 가는 host를 두 곳에서 확인
 
@@ -172,6 +183,7 @@ pi 1.10.0은 답에 든 `server_tool_use`와 `web_search_tool_result`를 읽지 
 - 끊긴 답을 얼마로 받는지. 어느 제공사에서도 찾지 않았다.
 - Tencent의 자기 API, Amazon Nova의 자기 API, Alibaba의 cache 값.
 - Ling, Baidu, Cohere, Reflection의 약관이 OpenRouter를 거칠 때 어떻게 되는지.
+- Whether `data_collection: "deny"` still reaches `baidu` and `tencent/fp4`. Nothing about OpenRouter was tried with a real key.
 - Anthropic의 기본형 검색에 `tool_choice`를 쓸 수 있는지, 검색어의 최대 길이, `gpt-6-luna`가 `external_web_access: false`를 받는지.
 
 ## 출처
@@ -197,6 +209,6 @@ pi 1.10.0은 답에 든 `server_tool_use`와 `web_search_tool_result`를 읽지 
 - Cohere: [cohere-saas](https://cohere.com/saas-agreement), [cohere-compat](https://docs.cohere.com/v2/docs/compatibility-api.md). NVIDIA: [nvidia-terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)
 - Reflection: [reflection-compat](https://developers.reflection.ai/openai-compatibility.md), [reflection-price](https://reflection.ai/legal/beta-pricing-information). Thinking Machines: [tml-serving](https://tinker-docs.thinkingmachines.ai/tinker/serving/overview/index.md)
 - Amazon: [aws-keys](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.md). Baidu: [baidu-chat](https://intl.cloud.baidu.com/en/doc/qianfan/s/3m7of64lb-intl-en), [baidu-models](https://api.baiduqianfan.ai/v1/models)
-- OpenRouter: [or-models](https://openrouter.ai/api/v1/models), [or-routing](https://openrouter.ai/docs/guides/routing/provider-selection.md), [or-plugins](https://openrouter.ai/docs/guides/features/plugins.md), [or-servertools](https://openrouter.ai/docs/guides/features/server-tools.md), [or-faq](https://openrouter.ai/docs/faq.md)
+- OpenRouter: [or-models](https://openrouter.ai/api/v1/models), [or-routing](https://openrouter.ai/docs/guides/routing/provider-selection.md), [or-plugins](https://openrouter.ai/docs/guides/features/plugins.md), [or-servertools](https://openrouter.ai/docs/guides/features/server-tools.md), [or-faq](https://openrouter.ai/docs/faq.md), [or-parameters](https://openrouter.ai/docs/api_reference/parameters.md), [or-armor](https://openrouter.ai/docs/guides/features/plugins/armor.md), [or-openapi](https://openrouter.ai/openapi.json), [or-zdr](https://openrouter.ai/api/v1/endpoints/zdr)
 - 검색: [brave-price](https://api-dashboard.search.brave.com/documentation/pricing), [brave-privacy](https://api-dashboard.search.brave.com/documentation/resources/privacy-notice), [exa-price](https://exa.ai/pricing), [tavily-keyless](https://docs.tavily.com/documentation/keyless.md)
 - 순위: [Artificial Analysis](https://artificialanalysis.ai/leaderboards/providers)

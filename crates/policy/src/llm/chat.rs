@@ -44,11 +44,27 @@ const PART: Shape = Tagged(&[
     ),
 ]);
 
+/// What a model behind a router has thought. What a tool of the router's own has done is one too
+/// there, and is not here.
+const THOUGHT: Shape = Tagged(&[
+    (
+        "reasoning.text",
+        &[("text", Text), SIGNATURE, ID, FORMAT, INDEX],
+    ),
+    ("reasoning.summary", &[("summary", Text), ID, FORMAT, INDEX]),
+    ("reasoning.encrypted", &[("data", Text), ID, FORMAT, INDEX]),
+]);
+const SIGNATURE: (&str, Shape) = ("signature", Either(&Null, &Text));
+const ID: (&str, Shape) = ("id", Either(&Null, &Text));
+const FORMAT: (&str, Shape) = ("format", Either(&Null, &Text));
+const INDEX: (&str, Shape) = ("index", Number);
+
 const MESSAGE: Shape = Record(&[
     ("role", Word(&["system", "user", "assistant", "tool"])),
     ("content", Either(&Null, &Either(&Text, &List(&PART)))),
     ("reasoning_content", Text),
     ("reasoning", Text),
+    ("reasoning_details", List(&THOUGHT)),
     ("tool_calls", List(&CALL)),
     ("tool_call_id", Text),
     ("name", Text),
@@ -71,6 +87,7 @@ pub(super) const REQUEST: Shape = Record(&[
         Tagged(&[("enabled", &[("clear_thinking", Flag)]), ("disabled", &[])]),
     ),
     ("reasoning_effort", Text),
+    ("reasoning", Record(&[("effort", Text)])),
     ("enable_thinking", Flag),
     ("store", Off),
     ("prompt_cache_key", Text),

@@ -81,6 +81,8 @@ pub struct Model {
     pub binds: bool,
     /// With more tokens of input than this, the whole request costs that.
     pub long: Option<(u64, Price)>,
+    /// Behind a router: the one place where it may be served, by the router's name for it.
+    pub server: Option<&'static str>,
 }
 
 impl Model {
@@ -101,6 +103,7 @@ pub(crate) const fn model(id: &'static str, name: &'static str, price: Price) ->
         longest: 0,
         binds: false,
         long: None,
+        server: None,
     }
 }
 

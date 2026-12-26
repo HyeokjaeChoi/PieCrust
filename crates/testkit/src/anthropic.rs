@@ -459,6 +459,17 @@ impl<'a, C: Write> Stream<'a, C> {
                     let part = json!({"type": "thinking", "thinking": thinking});
                     self.piece(&json!({"content": [part]}), None)?;
                 }
+                // OpenRouter says it twice: as text, and as a piece that pi gives back as it came.
+                Block::Thinking(text) if makers::of(self.model) == Some(&makers::OPENROUTER) => {
+                    let detail = json!({
+                        "type": "reasoning.text", "text": text, "format": "unknown",
+                        "index": 0, "signature": null,
+                    });
+                    self.piece(
+                        &json!({"reasoning": text, "reasoning_details": [detail]}),
+                        None,
+                    )?;
+                }
                 Block::Thinking(text) => {
                     self.piece(&json!({"reasoning_content": text}), None)?;
                 }

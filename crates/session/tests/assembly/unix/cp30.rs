@@ -652,6 +652,41 @@ pub(crate) fn cp30_conversation_with_google_breaks_off_or_is_stored_there() -> T
     ui.end()
 }
 
+/// A router serves no model itself: every request says which one company may, and gets back what the
+/// model thought.
+pub(crate) fn cp30_conversation_over_a_router_goes_to_another_company() -> Tried {
+    const HY: &str = "tencent/hy4";
+    let root = Root::new()?;
+    let thought = Reply::Message(vec![
+        Block::Thinking("a tool"),
+        Block::tool("bash", r#"{"command":"echo MARKER-of-the-tool"}"#),
+    ]);
+    let home = Home::new(&root, [thought, done()])?;
+    home.write("world.keys", "anthropic openrouter")?;
+    let mut ui = home.open(home.new_session())?;
+    choose(&mut ui, HY)?;
+    ui.turn()?;
+    ui.until(|session| session.cost().held == 0 && session.cost().spent > 0)?;
+    let expected = vec![to("openrouter.ai", "Bearer sk-MARKER-openrouter"); 2];
+    same("requests", went(&home), expected)?;
+    for request in home.place.model.requests() {
+        same("the path", &*request.path, "/api/v1/chat/completions")?;
+        same("the model", &request.body["model"], &HY.into())?;
+        let only = &request.body["provider"]["only"];
+        same("who serves it", only, &vec!["tencent/fp4"].into())?;
+    }
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    let conversation = request.body["messages"].to_string();
+    for part in ["MARKER-of-the-tool\\n", "\"type\":\"reasoning.text\""] {
+        check(conversation.contains(part), part, &conversation)?;
+    }
+    // Of each of the two 10 tokens in and 20 out, at $0.834 and $2.501 for a million, and each
+    // request rounded up.
+    same("the cost", ui.session.cost().spent, 2 * 59)?;
+    same("guesses", ui.session.cost().guessed, 0)?;
+    ui.end()
+}
+
 /// Who gets the conversation from here on, which a user reads again later.
 pub(crate) fn cp30_change_of_maker_is_not_said() -> Tried {
     let root = Root::new()?;
