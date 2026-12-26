@@ -197,9 +197,10 @@ impl Served {
         Some(self.alone_since + patience)
     }
 
-    /// Sends the events to every UI and gives them back. A UI attached from now on finds them in
-    /// the state.
-    pub(crate) fn send(&mut self, events: Vec<Event>) -> Vec<Event> {
+    /// Lets `change` put the events into the state, and then sends them to every UI. In this order,
+    /// because a UI may ask for something as soon as it hears that the agent rests. A UI attached
+    /// from now on finds them in the state.
+    pub(crate) fn send(&mut self, events: Vec<Event>, change: impl FnOnce(Vec<Event>)) {
         for event in &events {
             match event {
                 Event::Submit(text) => {
@@ -216,10 +217,14 @@ impl Served {
         let first = self.next;
         self.next += events.len() as u64;
         if self.uis.is_empty() || events.is_empty() {
-            return events;
+            change(events);
+            return;
         }
         let message = ToUi::Events { first, events };
         let bytes: Option<Arc<[u8]>> = encode(&message).ok().map(Arc::from);
+        if let ToUi::Events { events, .. } = message {
+            change(events);
+        }
         let reserved = if self.ending { 0 } else { FOR_THE_END };
         self.uis.retain(|ui| {
             let room = ui.queue.capacity() > reserved;
@@ -230,10 +235,6 @@ impl Served {
             }
             takes
         });
-        match message {
-            ToUi::Events { events, .. } => events,
-            _ => Vec::new(),
-        }
     }
 
     /// Keeps the view whenever the session comes to rest, so that a killed process loses only

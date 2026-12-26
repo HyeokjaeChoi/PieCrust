@@ -921,7 +921,7 @@ impl Loop {
             record.map_err(|rejected| log(logged, &rejected)).ok()
         };
         let events = records.decoded.into_iter().filter_map(understood);
-        let mut events: Vec<Event> = events.collect();
+        let events: Vec<Event> = events.collect();
         let compacted = |event: &Event| {
             matches!(
                 event,
@@ -929,14 +929,11 @@ impl Loop {
             )
         };
         let compacted = events.iter().any(compacted);
-        if let Some(served) = &mut self.served {
-            events = served.send(events);
-        }
         attached::seen(&mut self.unseen, &events);
         // Of the prompt in this very step, if one is.
         let images = std::mem::take(&mut self.images);
         let (aborted, rested) = (self.aborted, &mut self.rested);
-        let change = |session: &mut Session| {
+        let mut change = |session: &mut Session, events: Vec<Event>| {
             for event in events {
                 let (before, ran) = (session.turn(), session.shell_runs());
                 for effect in step(session, event) {
@@ -955,13 +952,20 @@ impl Loop {
                 }
             }
         };
-        if records.large {
-            // Aside, because whoever looks at the session waits while it is changed in place.
-            let mut session = self.session.borrow().clone();
-            change(&mut session);
-            drop(self.session.send_replace(session));
-        } else {
-            self.session.send_modify(change);
+        let state = &self.session;
+        let mut change = |events| {
+            if records.large {
+                // Aside, because whoever looks at the session waits while it is changed in place.
+                let mut session = state.borrow().clone();
+                change(&mut session, events);
+                drop(state.send_replace(session));
+            } else {
+                state.send_modify(|session| change(session, events));
+            }
+        };
+        match &mut self.served {
+            Some(served) => served.send(events, change),
+            None => change(events),
         }
         if let Some(served) = &mut self.served {
             served.keep(&self.session.borrow(), &self.chosen);
