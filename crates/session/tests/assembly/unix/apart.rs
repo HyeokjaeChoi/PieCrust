@@ -537,7 +537,7 @@ pub(crate) fn cp21_two_deletions_at_once_take_a_folder_along_unsaid() -> Tried {
         let first = home.end(&mut ui)?;
         // Neither is told of the folder, because the other one has it.
         let told = [home.weigh(&first)?, home.weigh(&second)?];
-        check(told.iter().all(|told| told.folder.is_none()), "told", &told)?;
+        check(told.iter().all(|told| told.folder.is_none()), "told", told)?;
         let deletions = [first, second].into_iter().zip(told);
         let running = deletions.map(|(id, told)| home.start_to(&Kept::Delete { id, told }));
         for mut one in running.collect::<Tried<Vec<_>>>()? {
