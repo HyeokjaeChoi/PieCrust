@@ -223,6 +223,8 @@ pub struct Card {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
     pub name: String,
+    /// The value itself, before it is cut into lines. Empty where the words are PieCrust's.
+    pub value: String,
     /// The value's own lines, in order.
     pub lines: Vec<Line>,
 }
@@ -254,12 +256,16 @@ impl Field {
         };
         Self {
             name: name.to_owned(),
+            value: String::new(),
             lines: vec![line],
         }
     }
 
     fn value(name: &str, value: &str) -> Self {
-        Self::new(name, Part::Value(value.to_owned()))
+        Self {
+            value: value.to_owned(),
+            ..Self::new(name, Part::Value(value.to_owned()))
+        }
     }
 
     fn ours(name: &str, words: &str) -> Self {
@@ -270,6 +276,7 @@ impl Field {
         let lines = value.split('\n').enumerate();
         Self {
             name: format!("인수 {}/{of}", at + 1),
+            value: value.to_owned(),
             lines: lines
                 .map(|(at, line)| Line::of_argument(at > 0, line, value.is_empty()))
                 .collect(),
@@ -498,6 +505,7 @@ impl Card {
                     Field::value("인수의 크기", &size(arguments.len() as u64)),
                     Field {
                         name: "인수".to_owned(),
+                        value: arguments.clone(),
                         lines: json_lines(arguments),
                     },
                 ];

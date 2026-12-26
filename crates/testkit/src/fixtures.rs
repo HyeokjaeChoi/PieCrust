@@ -46,6 +46,47 @@ pub const CALL_WARNINGS: [&str; 3] = [
     "답은 에이전트와 LLM 제공자에게 전달됩니다.",
 ];
 
+/// Some of the same, with letters in their values that no font of the GUI draws. The last has more
+/// of them than are written out.
+pub fn letters() -> [Question; 4] {
+    let mut questions = questions().map(|(question, _)| question);
+    for (question, title) in questions.iter_mut().zip([
+        "",
+        "東京 출장 일정",
+        "",
+        "検索画面の文字が小さいという意見への返事と次回会議の日程調整について",
+    ]) {
+        question.what = match std::mem::replace(&mut question.what, What::Host(String::new())) {
+            What::Push {
+                repository,
+                old,
+                new,
+                bytes,
+                ..
+            } => What::Push {
+                repository,
+                branch: "docs/漢字-정리".into(),
+                old,
+                new,
+                bytes,
+            },
+            What::Command { .. } => What::Command {
+                program: "/usr/bin/open".into(),
+                real: None,
+                arguments: vec!["-R".into(), "회의록/2026-12 會議錄.txt".into()],
+                directory: Directory::Workspace,
+            },
+            _ => What::McpCall {
+                server: "linear".into(),
+                address: "https://mcp.example.com/mcp".into(),
+                tool: "create_issue".into(),
+                arguments: format!(r#"{{"title":"{title}","labels":["일정"]}}"#),
+            },
+        };
+    }
+    questions
+}
+
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
 pub fn questions() -> [(Question, &'static [&'static str]); 4] {
     let question = |number, what, warnings: &[&str], hold| Question {

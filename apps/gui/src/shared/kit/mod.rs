@@ -15,7 +15,7 @@ mod prose;
 pub(crate) mod theme;
 mod words;
 
-pub(crate) use fonts::{FAMILIES, FILES as FONTS};
+pub(crate) use fonts::{FAMILIES, FILES as FONTS, not_ours};
 pub(crate) use icons::{
     ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COINS, COLUMNS, COMMIT,
     FILE_DIFF, FOLDERS, GLOBE, LIST_CHECKS, MORE, NEW_FROM, PLUG, PULL_REQUEST, SEEN, SHIELD,
