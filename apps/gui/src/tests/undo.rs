@@ -18,7 +18,7 @@ const PUTTING: &str = "되돌리는 중";
 const UNDO: &str = "되돌리기 취소";
 const WAY: &str = "1분 전 · 파일 3개 · 30일 남음";
 const OTHERS: &str = "이전 내용으로 · Cargo.lock";
-const STAYS: &str = "이전 내용으로 · docs/latest";
+const STAYS: &str = "그대로 둡니다 · docs/latest";
 const CHOSEN: [&str; 3] = ["src/parser.rs", "src/lines.rs", "tests/windows.txt"];
 const CONFIRMS: [&str; 4] = [
     "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
@@ -573,6 +573,8 @@ fn cp21_gui_row_says_what_was_done_and_not_what_will_happen() {
             format!("{changes} · src/parser.rs"),
             "지워집니다 · src/lines.rs".to_owned(),
             "다시 생깁니다 · tests/windows.txt".to_owned(),
+            // Nobody can choose it, so nothing will happen to it.
+            "그대로 둡니다 · docs/latest".to_owned(),
         ] {
             assert!(names.contains(&wanted), "{wanted}: {names:?}");
         }

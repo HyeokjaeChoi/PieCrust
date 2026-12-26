@@ -438,15 +438,19 @@ pub(super) fn view(place: &Place, waits: Option<&Branching>, k: &Kit, layers: &m
             Some(_) => format!("파일 {count}개를 되돌리기 전으로"),
         };
         let yes = action(primary, &name, Box::new(|app| app.confirm(true)));
-        buttons.push(yes.key("confirm"));
-    }
-    // By the yes, and always in sight.
-    let goes = listing.and_then(|list| warning(list.goes()));
-    if let Some(words) = goes {
-        let words = tag(words, theme::UI, k.fg.critical);
-        let line = row().gap(S1).center_y();
-        let line = line.child(mark(&TRASH, k.fg.critical)).child(words);
-        buttons.insert(0, line.key("warning"));
+        // What it deletes is said beside it, and wraps with it. Always in sight.
+        let goes = listing.and_then(|list| warning(list.goes()));
+        let goes = goes.map(|words| {
+            let words = tag(words, theme::UI, k.fg.critical);
+            let line = row().gap(S1).center_y();
+            line.child(mark(&TRASH, k.fg.critical)).child(words)
+        });
+        let yes = row()
+            .gap(S3)
+            .center_y()
+            .children(goes)
+            .child(yes.key("confirm"));
+        buttons.push(yes.key("yes"));
     }
     let card = Card::alert("branch", title)
         .width(theme::DIALOG)
@@ -563,12 +567,12 @@ fn files(mut body: El, list: &List, k: &Kit) -> El {
     let rows = look.files.iter().zip(&list.chosen).enumerate();
     let rows = rows.map(|(number, (file, chosen))| {
         let path = file.path.shown();
-        let words = file.effect.words(list.at);
+        let words = file.words(list.at);
         let name = format!("{words} · {}", path.as_str());
         let mut choice = Checkbox::new(*chosen).label(name).wrap_anywhere();
         // Drawn here, so that the path is in the font of paths. The label and the
         // description are what is read out.
-        let goes = file.effect == Effect::Goes;
+        let goes = file.deletes();
         let ink = if goes { k.fg.critical } else { k.fg.muted };
         let effect = row().gap(S1).center_y();
         let effect = effect.children(goes.then(|| mark(&TRASH, ink)));

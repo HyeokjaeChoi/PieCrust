@@ -77,6 +77,21 @@ impl Effect {
     }
 }
 
+impl Listed {
+    /// What will happen to the file. To one that nobody can choose, nothing.
+    pub fn words(&self, at: At) -> &'static str {
+        match self.mark {
+            Mark::Stays(_) => "그대로 둡니다",
+            _ => self.effect.words(at),
+        }
+    }
+
+    /// Whether putting it back deletes it, so that it is marked as that.
+    pub fn deletes(&self) -> bool {
+        self.effect == Effect::Goes && !matches!(self.mark, Mark::Stays(_))
+    }
+}
+
 /// Whether a file is chosen before the user has looked, and if not, why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mark {

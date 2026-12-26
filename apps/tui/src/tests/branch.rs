@@ -691,6 +691,12 @@ fn cp21_row_says_what_was_done_and_not_what_will_happen() {
         assert!(!screen.contains(past), "{past}:\n{screen}");
     }
     assert!(says(&ui, "되돌리면 파일이 이렇게 바뀝니다"), "{screen}");
+    // Nobody can choose it, so nothing will happen to it.
+    let stays = screen.lines().find(|line| line.contains("docs/latest"));
+    assert!(
+        stays.is_some_and(|line| line.contains("그대로 둡니다")),
+        "{screen}"
+    );
 
     let mut ui = way();
     let ask = ask_files(&mut ui, KeyCode::Enter);

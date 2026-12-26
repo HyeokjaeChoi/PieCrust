@@ -25,19 +25,21 @@ use crate::uis::{now, shown_prompt};
 
 /// What the name of a branched session ends with.
 const SUFFIX: &str = "(갈라냄)";
-const WORKS: &str = "에이전트가 일하는 중에는 갈라낼 수 없습니다. 멈추거나 끝난 뒤에 하세요";
-const IMPORTED: &str = "다른 도구에서 가져온 메시지에서는 갈라낼 수 없습니다. 이 세션에서 보낸 \
+const WORKS: &str = "에이전트가 일하는 중에는 새 세션을 열 수 없습니다. 멈추거나 끝난 뒤에 하세요";
+const IMPORTED: &str = "다른 도구에서 가져온 메시지에서는 새 세션을 열 수 없습니다. 이 세션에서 보낸 \
                         메시지를 고르세요";
 const LOST: &str = "에이전트의 기록에서 이 메시지의 자리를 확인하지 못했습니다. 다른 메시지에서 \
-                    갈라내거나, 이 메시지의 글을 복사해 새 세션을 시작하세요";
-const LIMIT: &str = "이 세션의 비용 한도와 고른 모델을 확인하지 못해 갈라내지 않았습니다. 비용 \
+                    새 세션을 열거나, 이 메시지의 글을 복사해 새 세션을 시작하세요";
+const LIMIT: &str = "이 세션의 비용 한도와 고른 모델을 확인하지 못해 새 세션을 열지 않았습니다. 비용 \
                      패널에서 한도를 다시 정한 뒤에 하세요";
 const TAKEN: &str = "새 세션의 ID를 다른 세션이 쓰고 있습니다. 다시 하세요";
 
 impl Handle {
     pub(crate) async fn branch(&self, asked: &Branch) -> Result<SessionId, Text> {
         let Some((places, own)) = self.kept.clone() else {
-            return Err(Text::new("저장하지 않는 세션에서는 갈라낼 수 없습니다"));
+            return Err(Text::new(
+                "저장하지 않는 세션에서는 새 세션을 열 수 없습니다",
+            ));
         };
         let (files, session) = (self.files.clone(), self.session.clone());
         let asked = asked.clone();
@@ -118,7 +120,7 @@ fn make(
     let first_prompt = stays.or_else(|| screen.get(at)).ok_or(LOST)?;
     let first_prompt = shown_prompt(first_prompt.as_str());
     let said = format!(
-        "“{title}”에서 갈라낸 세션입니다. {}앞 세션도 목록에 남아 있습니다.",
+        "“{title}”의 앞 대화로 연 새 세션입니다. {}앞 세션도 목록에 남아 있습니다.",
         match asked.files {
             // What came of them is told when it is done.
             Some(_) => "",

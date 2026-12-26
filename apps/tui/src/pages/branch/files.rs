@@ -80,6 +80,7 @@ fn choice(listed: &Listed, chosen: bool) -> &'static str {
 fn column(at: At) -> usize {
     let effects = [Effect::Changes, Effect::Returns, Effect::Goes];
     let widths = effects.map(|effect| width(effect.words(at)));
+    // Those of a file that stays are no wider than the widest of these.
     widths.into_iter().max().unwrap_or_default() + 1
 }
 
@@ -429,9 +430,9 @@ impl Files {
         let style = if marked { theme::STRONG } else { theme::PLAIN };
         let end = paint(buffer, place, choice(listed, *chosen), style);
         let effect = indent(place, end - place.x + 1);
-        let goes = listed.effect == Effect::Goes;
+        let goes = listed.deletes();
         let ink = if goes { theme::BAD } else { style };
-        paint_clipped(buffer, effect, listed.effect.words(self.at()), ink);
+        paint_clipped(buffer, effect, listed.words(self.at()), ink);
         let column = u16::try_from(column(self.at())).unwrap_or(u16::MAX);
         let rest = indent(effect, column);
         let path = listed.path.shown();
