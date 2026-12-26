@@ -10,7 +10,7 @@ use piecrust_client::attach::Upload;
 use piecrust_client::{Command, Kept, KeptAnswer, Open, Update};
 use piecrust_core::{FilePath, ItemId, Turn};
 use piecrust_protocol::branch::Branch;
-use piecrust_protocol::points::{At, Effect, Look, Mark, Restore, WaysBack};
+use piecrust_protocol::points::{At, Effect, Look, Mark, Restore, WAY_BACK, WaysBack};
 use piecrust_protocol::{Ask, Found, SessionId, Weighed};
 use piecrust_testkit::{Block, Reply};
 use serde_json::{Value, json};
@@ -240,8 +240,8 @@ pub(crate) fn cp21_undo_takes_a_change_of_the_user_along() -> Tried {
     check(!home.place.path("ws/deep").exists(), "empty folder", "deep")?;
     let mode = fs::metadata(home.place.path("ws/edited")).map_err(said)?;
     same("mode", mode.permissions().mode() & 0o777, 0o750)?;
-    tells(&ui, "파일 4개를 되돌렸습니다")?;
-    tells(&ui, "30일")?;
+    // In one announcement, which is how a UI knows where to offer the way back.
+    tells(&ui, &format!("파일 4개를 되돌렸습니다\n{WAY_BACK}"))?;
 
     // The user works on, and then wants the way back.
     home.put("gone", "user since")?;
@@ -755,7 +755,7 @@ pub(crate) fn cp04_undo_brings_back_a_repository_that_runs_a_program() -> Tried 
                     fs::rename(path, ws.join("x/HEAD")).map_err(said)?;
                 }
             }
-            let key = home.place.path("world.no-key");
+            let key = home.place.path("world.keys");
             if refused {
                 // The files are back by then, and nobody may start a session here again.
                 fs::write(&key, "").map_err(said)?;

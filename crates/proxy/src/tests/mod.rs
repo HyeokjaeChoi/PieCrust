@@ -11,6 +11,7 @@ mod hostile;
 #[cfg(unix)]
 mod listener;
 mod llm;
+mod makers;
 mod mcp;
 mod oauth;
 mod push;
@@ -31,6 +32,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::approval::{Action, Answer, Approved, Effect, Event, UiId, step};
 use piecrust_policy::cost::{Kept, Ledger};
 use piecrust_policy::domain::Host;
+use piecrust_policy::makers::ANTHROPIC;
 use piecrust_policy::mcp::{Address, Name, Remote};
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::recovery::{read, recover};
@@ -47,15 +49,15 @@ use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
 use crate::{
-    Config, Fake, GitToken, Keep, Limits, McpToken, News, Proxy, Question, Search, Shelf, Spending,
-    provider,
+    Config, Fake, GitToken, Keep, Limits, Makers, McpToken, News, Proxy, Question, Search, Shelf,
+    Spending, provider,
 };
 
 /// Stands for the user's key. It must show up at the fake LLM API and nowhere else.
 const KEY: &str = "sk-ant-MARKER-OF-THE-REAL-KEY";
 /// A public address. Nothing is sent to it: the fake outside routes it to the test.
 const LLM_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(160, 79, 104, 10));
-const TARGET: &str = "POST /v1/messages?beta=true";
+const TARGET: &str = "POST /llm/anthropic/v1/messages?beta=true";
 
 /// What a user's yes to this host gives. No other way leads to an `Approved`.
 fn approved(name: &str) -> Approved<Host> {
@@ -159,6 +161,7 @@ struct World {
     records: Records,
     search: Search,
     keeping: Keeping,
+    makers: Makers,
 }
 
 /// What a test does when the list of searches is written.
@@ -262,8 +265,10 @@ impl World {
         let keep = Arc::clone(&keeping);
         let keep = move |listed: &[Searched]| keep.lock().unwrap()(listed);
         let search = Search::new(Some(Vec::new()), Arc::new(keep));
+        let makers = Makers::default();
+        makers.open(&ANTHROPIC, KEY.into()).unwrap();
         let config = Config {
-            llm_key: KEY.into(),
+            makers: makers.clone(),
             git_token,
             mcp,
             mcp_token,
@@ -289,6 +294,7 @@ impl World {
             records,
             search,
             keeping,
+            makers,
         }
     }
 

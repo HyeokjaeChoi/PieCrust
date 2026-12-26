@@ -521,7 +521,7 @@ impl Session {
         let counted = String::from_utf8_lossy(&counted).trim().parse::<u32>();
         match (code, counted, u32::try_from(aside.count())) {
             (0, Ok(commits), Ok(aside)) => Ok(commits.saturating_add(aside)),
-            _ => Err(problem("세션의 commit을 셀 수 없습니다").into()),
+            _ => Err(problem("세션의 커밋을 셀 수 없습니다").into()),
         }
     }
 
@@ -605,7 +605,7 @@ impl Session {
         }
         for (branch, commit) in &checked {
             if self.host.commit(commit)?.as_ref() != Some(commit) {
-                return Err(format!("{}의 마지막 commit이 오지 않았습니다", quoted(branch)).into());
+                return Err(format!("{}의 마지막 커밋이 오지 않았습니다", quoted(branch)).into());
             }
         }
         Ok(checked)
@@ -644,7 +644,7 @@ impl Session {
             LISTING_LIMIT,
         )?;
         if code != 0 {
-            return Err(problem("세션의 commit을 읽을 수 없습니다").into());
+            return Err(problem("세션의 커밋을 읽을 수 없습니다").into());
         }
         if count == b"0\n" {
             return Ok(false);
@@ -662,7 +662,7 @@ impl Session {
             BUNDLE_LIMIT,
         )? {
             (0, _) => Ok(true),
-            _ => Err(problem("세션의 commit을 묶을 수 없습니다").into()),
+            _ => Err(problem("세션의 커밋을 묶을 수 없습니다").into()),
         }
     }
 
@@ -719,7 +719,7 @@ impl Session {
         // What git says here may hold words that the program inside has chosen.
         let run = |arguments: &[&str], input: Stdio| -> Result<String, NotBrought> {
             let answer = self.host.run_elsewhere(staging, &repo, arguments, input)?;
-            let refused = "commit이 검사를 통과하지 못했습니다. 안에서 `git fsck`를 돌리면 까닭을 알 수 있습니다";
+            let refused = "커밋이 검사를 통과하지 못했습니다. 안에서 `git fsck`를 돌리면 까닭을 알 수 있습니다";
             Ok(answer.line().map_err(|_| problem(refused))?)
         };
 
@@ -745,7 +745,7 @@ impl Session {
         }
         checked.extend_from_slice(stash);
         if checked.len() > BRANCHES {
-            let problem = format!("세션이 만든 branch와 stash가 {BRANCHES}개를 넘었습니다");
+            let problem = format!("세션이 만든 브랜치와 stash가 {BRANCHES}개를 넘었습니다");
             return Err(problem.into());
         }
         if checked.is_empty() {
@@ -760,7 +760,7 @@ impl Session {
             let is_name = ["check-ref-format", "--allow-onelevel", name];
             run(&is_name, Stdio::null())?;
             if run(&["cat-file", "-t", commit], Stdio::null())? != "commit" {
-                return Err(format!("{}은 commit이 아닙니다", quoted(name)).into());
+                return Err(format!("{}은 커밋이 아닙니다", quoted(name)).into());
             }
         }
         let known = self.host.start.as_ref().map(|start| format!("^{start}"));
@@ -789,7 +789,7 @@ impl Session {
             let answer = self.host.run_elsewhere(staging, &repo, arguments, input)?;
             match answer.code {
                 Some(0) => Ok(answer.stdout),
-                _ => Err(problem("commit의 변경을 읽을 수 없습니다").into()),
+                _ => Err(problem("커밋의 변경을 읽을 수 없습니다").into()),
             }
         };
         let mut closed = BTreeMap::new();

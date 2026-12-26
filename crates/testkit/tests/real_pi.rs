@@ -22,6 +22,7 @@ use piecrust_core::{Effect, Event, Item, Session, Turn, step};
 use piecrust_pi::{Decoder, encode};
 use piecrust_policy::cost::Rules;
 use piecrust_policy::llm;
+use piecrust_policy::makers::{self, MAKERS};
 use piecrust_testkit::{Block, FakeAnthropic, Reply};
 use serde_json::{Value, json};
 
@@ -82,10 +83,10 @@ impl Pi {
         for dir in ["home", "tmp", "work", "agent/prompts"] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
-        let models = format!(
-            r#"{{"providers":{{"anthropic":{{"baseUrl":"{}"}}}}}}"#,
-            model.base_url()
-        );
+        let provider = json!({"baseUrl": model.base_url(), "apiKey": "dummy"});
+        let providers = MAKERS.map(|maker| (maker.id.to_owned(), provider.clone()));
+        let providers = serde_json::Map::from_iter(providers);
+        let models = json!({ "providers": providers }).to_string();
         fs::write(root.join("agent/models.json"), models).unwrap();
         fs::write(
             root.join("agent/settings.json"),
@@ -119,7 +120,8 @@ impl Pi {
                 "--no-approve",
                 "--no-extensions",
             ])
-            .args(["--provider", "anthropic", "--model", model])
+            .args(["--provider", makers::of(model).unwrap().id])
+            .args(["--model", model])
             .args(arguments)
             .arg("--extension")
             .arg(root.join("extension.ts"))
@@ -133,7 +135,6 @@ impl Pi {
             .env("HOME", root.join("home"))
             .env("TMPDIR", root.join("tmp"))
             .env("PI_OFFLINE", "1")
-            .env("ANTHROPIC_API_KEY", "dummy")
             .env("HTTPS_PROXY", "http://127.0.0.1:9")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -511,6 +512,10 @@ fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
     let models = pi.session.status().models.iter();
     let models: Vec<String> = models.map(|model| model.id.as_str().to_owned()).collect();
     drop(pi);
+    for maker in MAKERS {
+        let offered = |id: &str| models.iter().any(|offered| offered == id);
+        assert!(maker.models.iter().any(|model| offered(model.id)));
+    }
 
     let next = models.iter().cycle().skip(1);
     let pairs: Vec<_> = models.iter().zip(next).collect();
@@ -521,6 +526,7 @@ fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
                     let requests = everything(id, next).requests();
                     let mut sent = String::new();
                     for request in &requests {
+                        let maker = request.body["model"].as_str().and_then(makers::of);
                         let headers = request.headers.iter();
                         let headers: Vec<_> = headers
                             .map(|(name, value)| (name.as_str(), value.as_bytes()))
@@ -532,7 +538,7 @@ fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
                             headers: &headers,
                             body: body.as_bytes(),
                         };
-                        let decided = llm::check(&request, &Rules::default());
+                        let decided = llm::check(maker.unwrap(), &request, &Rules::default());
                         assert_eq!(decided.err(), None, "{id}");
                         sent += &body;
                     }
