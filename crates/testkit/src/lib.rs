@@ -41,7 +41,7 @@ pub use anthropic::{Block, FakeAnthropic, Reply, Request};
 pub use github::{FakeGitHub, Fate, GitRequest, feed, git_backend};
 pub use mcp::{Account, FakeMcp};
 #[cfg(unix)]
-pub use place::{GITHUB, Place, SERVER};
+pub use place::{GITHUB, NO_MAINTENANCE, Place, SERVER};
 #[cfg(unix)]
 pub use real::RealHome;
 #[cfg(unix)]
