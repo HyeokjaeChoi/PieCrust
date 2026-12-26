@@ -1963,6 +1963,7 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-22 | `cp22_sign_out_leaves_something_behind` | all |
 | CP-03 | `cp03_mcp_call_is_sent_again_after_a_refresh` | all |
 | CP-22 | `cp22_sandbox_has_tokens_made_without_end` | all |
+| CP-22 | `cp22_refused_call_ends_a_sign_in` | all |
 | CP-22 | `cp22_sandbox_sets_the_pace_of_refreshes` | all |
 | CP-22 | `cp22_login_server_out_of_order_is_asked_at_the_same_pace` | all |
 | CP-22 | `cp22_old_account_comes_back_after_a_new_sign_in` | all |

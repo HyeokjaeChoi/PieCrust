@@ -64,6 +64,7 @@ const DOUBLED: u32 = 4;
 const VISITORS: usize = 16;
 
 // For the user.
+const OVER: &str = "로그인이 끝났습니다. 다시 로그인하세요";
 const NOT_KEPT: &str = "이 컴퓨터의 저장소에 쓰지 못해 이 세션에서만 로그인되어 있습니다";
 const OLD_KEPT: &str = "이 컴퓨터의 저장소에 쓰지 못해 이 세션에서만 로그인되어 있습니다. 저장소에는 \
                         전에 한 로그인이 남아 있을 수 있고, 다른 세션은 그것을 씁니다";
@@ -448,6 +449,9 @@ async fn refresh(
             let why = said("로그인 서버가 새 token을 주지 않았습니다", code);
             return Err(in_vain(why));
         }
+    } else if !entry.ends_before(seconds()) {
+        // Maybe it was refused for what code in the sandbox had called. That ends no sign-in.
+        return Err(in_vain(OVER.to_owned()));
     }
     // Nothing gets a new token any more. If the entry stays there, the next session gets to the
     // same point.
@@ -457,8 +461,7 @@ async fn refresh(
     let ended = signed_out();
     let mut held = lock(&account.held);
     // For the case that the entry could not be deleted.
-    let over = "로그인이 끝났습니다. 다시 로그인하세요".to_owned();
-    let asked = Asked::now(before + 1, Some(over));
+    let asked = Asked::now(before + 1, Some(OVER.to_owned()));
     *held = Held {
         apart: held.apart,
         asked,

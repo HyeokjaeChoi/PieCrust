@@ -1364,6 +1364,39 @@ async fn cp22_sandbox_has_tokens_made_without_end() {
     assert_eq!(stage.count("POST /token"), before);
 }
 
+/// Without a refresh token there is nothing to ask for, and the sign-in still lasts as long as its
+/// token: no answer that code in the sandbox can bring about deletes it.
+#[tokio::test]
+async fn cp22_refused_call_ends_a_sign_in() {
+    let limits = Limits {
+        refresh_pause: Duration::ZERO,
+        ..QUICK
+    };
+    let lone = |expires| entry(1, expires).replace(r#""REFRESH-1""#, "null");
+    let mut stage = Stage::with(SERVERS, "", limits, |_| {}).await;
+    *stage.play.given.lock().unwrap() = 1;
+    stage.shelf.put(NOTES, &lone(9_999_999_999));
+    stage.list("notes").await;
+    stage.change(|got| (got.host == MCP).then(|| http("401 Unauthorized", "", "")));
+    for _ in 0..2 {
+        assert!(matches!(stage.call().await, CallEnd::Failed(_)));
+    }
+    stage.change(|_| None);
+    assert_eq!(stage.call().await, CallEnd::Succeeded);
+    assert!(stage.shelf.at(NOTES).is_some());
+
+    // Nor is it deleted before its time.
+    stage
+        .shelf
+        .put(NOTES, &lone(crate::mcp::oauth::seconds() + 40));
+    assert_eq!(stage.call().await, CallEnd::Succeeded);
+    assert!(stage.shelf.at(NOTES).is_some());
+    stage.shelf.put(NOTES, &lone(1));
+    assert!(matches!(stage.call().await, CallEnd::NotSent(_)));
+    assert!(stage.shelf.at(NOTES).is_none());
+    assert_eq!(stage.count("POST /token"), 0);
+}
+
 /// The sandbox does not set the pace at which a login server is asked: not while that one is out of
 /// order, not with tokens that end at once, and not from two sessions that take turns.
 #[tokio::test]
