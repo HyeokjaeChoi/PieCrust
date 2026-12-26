@@ -1,11 +1,12 @@
 use piecrust_core::cost::{Cost, Switch};
 use piecrust_core::status::{Effort, Model, Order, Report};
 
-use super::pages::{faint, inputs};
+use super::pages::{faint, inputs, press_at};
 use super::*;
 
 const PANEL: &str = "비용";
-const WAITS: &str = "비용, 확인 필요";
+/// The button of the menu, when the costs wait for the user.
+const WAITS: &str = "패널 더 보기, 비용: 확인 필요";
 const FIELD: &str = "한도(달러)";
 const SET: &str = "정하기";
 const WITHOUT: &str = "한도 없이 계속하기";
@@ -149,7 +150,8 @@ fn cp26_gui_damaged_record_shows_no_way_on_or_sends_another_order() {
     };
     let mut ui = Ui::after(HIGH, [Event::Costs(damaged.clone())]);
     // The icon says so while the panel is closed.
-    ui.click("button", WAITS);
+    assert!(ui.names("button").contains(&WAITS.into()));
+    ui.open_panel(PANEL);
     assert!(ui.shows(damaged.problem().unwrap()) && ui.shows("모릅니다"));
     ui.click("button", WITHOUT);
     assert_eq!(ui.sent(), limit(None));
@@ -181,7 +183,8 @@ fn cp26_gui_trouble_with_the_costs_is_unseen_or_cannot_be_read() {
         for cost in [&unkept, &over, &busy] {
             let mut ui = Ui::with(HIGH, dark, Session::default());
             ui.events([Event::Costs(cost.clone())]);
-            ui.click("button", WAITS);
+            assert!(ui.names("button").contains(&WAITS.into()));
+            ui.open_panel(PANEL);
             assert!(ui.shows(cost.problem().unwrap()));
             // With what is said below the field.
             ui.click("button", SET);
@@ -248,4 +251,42 @@ fn cp26_gui_costs_panel_does_not_fit_a_narrow_window() {
     }
     ui.click("button", "돌아가기");
     assert_eq!(inputs(&ui), ["메시지"]);
+}
+
+#[test]
+fn cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation() {
+    // What lies where under this part of the window.
+    let lies = |ui: &Ui, part: &str| -> Vec<(String, f32)> {
+        let elements = ui.window.elements().into_iter();
+        let inside = elements.filter(|element| element.path.contains(part));
+        inside
+            .map(|element| (element.path, element.rect[1]))
+            .collect()
+    };
+    // Beside the conversation, and over it in a window that has no room for both.
+    for size in [(WIDE.0, SMALL.1), SMALL] {
+        let mut events = fixtures::stream_without_breaks(8);
+        events.push(Event::Costs(fixtures::costs()));
+        let mut ui = Ui::after(size, events);
+        let open = Mods {
+            shift: true,
+            ..COMMAND
+        };
+        let conversation = lies(&ui, "/transcript/");
+        ui.chord(Key::Command('e'), open);
+        // Beside the conversation the panel leaves it the keyboard, until a press in the panel.
+        let mut elements = ui.window.elements().into_iter();
+        let words = elements.find(|element| element.path.ends_with("/지금까지/#0"));
+        press_at(&mut ui, words.unwrap().rect);
+        let panel = lies(&ui, "/panel body/");
+        ui.press(Key::PageDown);
+        assert_ne!(lies(&ui, "/panel body/"), panel, "{size:?}");
+        ui.press(Key::PageUp);
+        assert_eq!(lies(&ui, "/panel body/"), panel, "{size:?}");
+        // At the top of the panel it goes no further, and neither does anything else.
+        ui.press(Key::PageUp);
+        ui.press(Key::Escape);
+        assert!(!conversation.is_empty());
+        assert_eq!(lies(&ui, "/transcript/"), conversation, "{size:?}");
+    }
 }

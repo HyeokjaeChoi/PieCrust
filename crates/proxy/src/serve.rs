@@ -425,7 +425,7 @@ pub(crate) async fn from_outside(
     }
     admit(shared, connection, &shared.joined).await?;
     let gone = || {
-        let reason = "이 서버가 지금은 돌고 있지 않거나 답하지 않았습니다.";
+        let reason = "이 서버가 지금은 실행 중이 아니거나 답하지 않았습니다.";
         git::text(StatusCode::BAD_GATEWAY, reason)
     };
     let inside = shared.table.take(offered.port).await.ok_or_else(gone)?;

@@ -28,7 +28,7 @@ scripts/gate.sh full
 
 ## 실행
 
-[rustup](https://rustup.rs)과 Node 24 이상이 필요하다. 시스템마다 더 필요한 것과 LLM key를 넣는 법은 아래에 있다. 그다음은 모두 같다. 저장소에서 빌드하고, 프로젝트 폴더에서 화면을 부른다.
+[rustup](https://rustup.rs)과 Node 24 이상이 필요하다. 시스템마다 더 필요한 것과 API key를 넣는 법은 아래에 있다. 그다음은 모두 같다. 저장소에서 빌드하고, 프로젝트 폴더에서 화면을 부른다.
 
 ```sh
 corepack enable; pnpm install --frozen-lockfile --prod   # pi

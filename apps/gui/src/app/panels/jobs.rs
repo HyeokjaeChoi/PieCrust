@@ -5,23 +5,31 @@ use crate::app::App;
 use crate::pages::jobs;
 pub(super) use crate::pages::jobs::Page;
 use crate::shared::Port;
-use crate::shared::kit::{Sign, TERMINAL, col};
+use crate::shared::kit::{SQUARE_PLAY, Sign, col};
 
 pub(super) const PANEL: Panel = Panel {
     id: "jobs",
     side: Side::Right,
+    often: true,
     name: jobs::NAME,
-    icon: &TERMINAL,
+    icon: &SQUARE_PLAY,
     key: ("J", true),
     width: (240.0, 320.0, 640.0),
     sign: Some(sign),
     read: |app| {
         app.look(Ask::Commands);
     },
-    focus: jobs::focus,
+    focus: |_, tx| jobs::focus(tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
-        let page = jobs::view(&app.beside.jobs, app.chat.session(), k, PORT, covers);
+        let page = jobs::view(
+            &app.beside.jobs,
+            app.chat.session(),
+            app.chat.attached,
+            k,
+            PORT,
+            covers,
+        );
         col().key("jobs").min_h(0.0).w(place.width).child(page)
     },
 };

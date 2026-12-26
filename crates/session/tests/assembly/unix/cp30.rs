@@ -302,7 +302,7 @@ pub(crate) fn cp30_choice_without_a_key_changes_the_model_or_says_nothing() -> T
         open.handle.order(Order::Model(OTHER.into())).await;
         let told = |session: &Session| {
             let mut lines = announced(session).into_iter();
-            lines.any(|line| line.starts_with("MiniMax의 LLM key가 없습니다: 거절했습니다"))
+            lines.any(|line| line.starts_with("MiniMax의 API key를 읽지 못했습니다: 거절했습니다"))
         };
         session.wait_for(told).await.map_err(said)?;
         same("the keys", reads()?, vec![ANTHROPIC.id, MINIMAX.id])?;

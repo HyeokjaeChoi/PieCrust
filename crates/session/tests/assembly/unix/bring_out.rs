@@ -144,7 +144,7 @@ pub(crate) fn cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told() -> Tr
         check(
             first
                 .iter()
-                .all(|line| line.starts_with("branch \"main\"를 세션의 commit ")),
+                .all(|line| line.starts_with("브랜치 \"main\"를 세션의 커밋 ")),
             "first",
             &first,
         )?;
@@ -1344,7 +1344,7 @@ pub(crate) fn cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not
     let mut inputs = machine.inputs("true")?;
     inputs.llm_key = Arc::new(|maker| {
         let problem = "there is none".to_owned();
-        Err(Refusal::Key { maker, problem })
+        Err(Refusal::NoKey { maker, problem })
     });
     let started = machine.runtime.block_on(piecrust_boundary::start(inputs));
     let refused = started.err().ok_or("it started")?;
