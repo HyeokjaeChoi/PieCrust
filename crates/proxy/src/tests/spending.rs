@@ -7,8 +7,9 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
-use piecrust_policy::cost::{Ledger, NotSent};
+use piecrust_policy::cost::{Ledger, MODELS, Model, NotSent};
 use piecrust_policy::llm;
+use piecrust_policy::makers::{ANTHROPIC, Maker, of};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
@@ -32,7 +33,7 @@ fn event(name: &str, rest: &str) -> String {
 
 /// 1,000 tokens of input at 4 cents for 10,000, so 0.4 cents.
 fn start(model: &str) -> String {
-    let usage = r#""usage":{"input_tokens":1000,"output_tokens":1}"#;
+    let usage = r#""usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}"#;
     event(
         "message_start",
         &format!(r#","message":{{"model":"{model}",{usage}}}"#),
@@ -77,6 +78,11 @@ impl World {
 
 fn asks(model: &str) -> String {
     BODY.replace(OPUS, model)
+}
+
+/// One of any number of names that the API may know.
+fn dated(number: u64) -> String {
+    asks(&format!("{OPUS}-{}", 20_000_000 + number))
 }
 
 /// Asks for as little as a request can cost.
@@ -177,7 +183,7 @@ async fn cp26_code_inside_silences_what_is_told_of_the_limit() {
     };
     // Nobody reads the news meanwhile.
     for number in 0..80 {
-        assert_eq!(ask(&world, &asks(&format!("claude-x-{number}"))).await, 200);
+        assert_eq!(ask(&world, &dated(number)).await, 200);
         assert!(requests.try_recv().is_ok());
     }
     for round in 0..3 {
@@ -200,7 +206,7 @@ fn cp26_news_without_room_are_never_told() {
         spending.change(|ledger| ledger.set_limit(Some(limit)));
         assert!(matches!(admit(&spending), Err(NotSent::Limit { .. })));
         for number in 0..20 {
-            let unknown = asks(&format!("claude-x-{number}"));
+            let unknown = asks(&format!("{UNPRICED}-{}", 20_000_000 + number));
             assert_eq!(ask(&spending, &unknown).err(), Some(NotSent::Unpriced));
         }
     };
@@ -209,7 +215,8 @@ fn cp26_news_without_room_are_never_told() {
     assert!(read().len() < 20 * 10, "there is room for all of them");
     // Nothing was forgotten that has found no room.
     for number in 0..20 {
-        drop(ask(&spending, &asks(&format!("claude-x-{number}"))));
+        let unknown = asks(&format!("{UNPRICED}-{}", 20_000_000 + number));
+        drop(ask(&spending, &unknown));
     }
     assert!(matches!(admit(&spending), Err(NotSent::Limit { .. })));
     let told = read();
@@ -276,11 +283,14 @@ async fn cp26_code_inside_chooses_what_the_user_pays_for() {
     for more in [9, 1] {
         let mut told = Vec::new();
         for number in (0..40).chain([0]) {
-            let request = world.request(&asks(&format!("claude-x-{number}")));
+            let request = world.request(&dated(number));
             assert_eq!(world.exchange(&request).await.status, 200);
             world.settled().await;
             assert!(requests.try_recv().is_ok());
-            told.extend(world.news());
+            // The answer says nothing of its cost.
+            let mut news = world.news();
+            news.retain(|news| !matches!(news, News::Unsaid(_)));
+            told.extend(news);
         }
         assert_eq!(told.len(), more);
         assert_eq!(told.last(), Some(&News::More));
@@ -340,7 +350,7 @@ async fn cp26_other_model_answers_and_nobody_says_so() {
 
     let attempt = |kind, model, output| {
         format!(
-            r#"{{"type":"{kind}","model":"{model}","input_tokens":1000,"output_tokens":{output}}}"#
+            r#"{{"type":"{kind}","model":"{model}","input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":{output}}}"#
         )
     };
     let both = format!(
@@ -430,6 +440,21 @@ async fn cp26_answers_that_are_cut_off_cost_nothing() {
     assert!(costs[3..].iter().all(|cost| *cost > 20_480), "{costs:?}");
     assert_eq!(world.account().guessed, 5);
     assert_eq!(world.news(), [News::Asked(OPUS.to_owned()), News::InFull]);
+}
+
+/// It has counted more than anybody here would guess.
+#[tokio::test]
+async fn cp26_what_the_api_has_counted_of_an_answer_that_is_cut_off_is_not_read() {
+    let authority = Authority::new();
+    let first = start(OPUS).replace(r#""input_tokens":1000"#, r#""input_tokens":9000"#);
+    let (address, mut events) = watched_llm(&authority, format!("{STREAM}{first}")).await;
+    let world = World::new("", outside(&authority, address)).await;
+    leave(&world, &mut events).await;
+    let account = world.settled().await;
+    assert!(
+        account.spent > 9_000 * 4 && account.guessed == 1,
+        "{account:?}"
+    );
 }
 
 #[tokio::test]
@@ -544,7 +569,11 @@ async fn cp26_cost_that_cannot_be_written_down_is_forgotten() {
     // Without a limit nothing has to hold.
     assert_eq!(world.exchange(&world.request(BODY)).await.status, 200);
     assert!(world.settled().await.unkept);
-    assert_eq!(world.news(), [News::Asked(OPUS.to_owned())]);
+    let model = OPUS.to_owned();
+    assert_eq!(
+        world.news(),
+        [News::Asked(model.clone()), News::Unsaid(model)]
+    );
 
     world.limit(DOLLAR);
     let before = world.account().spent;
@@ -573,6 +602,17 @@ fn admit(spending: &Spending) -> Result<Open, NotSent> {
     ask(spending, BODY)
 }
 
+pub(super) const UNPRICED: &str = "claude-opus-9";
+
+/// Has a model that no table has a price for.
+pub(super) static OTHER: Maker = Maker {
+    models: &[Model {
+        id: UNPRICED,
+        ..MODELS[0]
+    }],
+    ..ANTHROPIC
+};
+
 fn ask(spending: &Spending, body: &str) -> Result<Open, NotSent> {
     let request = llm::Request {
         method: "POST",
@@ -583,7 +623,9 @@ fn ask(spending: &Spending, body: &str) -> Result<Open, NotSent> {
         ],
         body: body.as_bytes(),
     };
-    let checked = llm::check(&request, &spending.rules()).unwrap();
+    let model = body.split('"').nth(3).unwrap();
+    let maker = of(model).unwrap_or(&OTHER);
+    let checked = llm::check(maker, &request, &spending.rules()).unwrap();
     Ok(spending.admit(checked)?.1)
 }
 

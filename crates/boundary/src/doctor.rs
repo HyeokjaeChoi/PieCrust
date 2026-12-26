@@ -10,12 +10,13 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use piecrust_core::Text;
+use piecrust_policy::makers::{ANTHROPIC, MAKERS};
 use piecrust_protocol::doctor::{Check, Health};
 
 use crate::repository::{answer, git_of, new_enough};
 use crate::start::{own_policy, probe};
 use crate::versions::versions;
-use crate::{Programs, Refusal};
+use crate::{HasLlmKey, Programs, Refusal};
 
 /// How long git gets to say its version. It starts in no time.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -31,8 +32,8 @@ pub struct Examined<'a> {
     pub state_dir: Option<&'a Path>,
     /// The programs of a session, or why they were not found.
     pub programs: Result<Programs, String>,
-    /// Whether the user has put an LLM key, `None` if nobody can say: [`crate::has_llm_key`].
-    pub key: Option<bool>,
+    /// [`crate::has_llm_key`].
+    pub has_llm_key: HasLlmKey,
 }
 
 pub fn doctor(examined: Examined<'_>) -> Vec<Check> {
@@ -41,7 +42,7 @@ pub fn doctor(examined: Examined<'_>) -> Vec<Check> {
         run_dir,
         state_dir,
         programs,
-        key,
+        has_llm_key,
     } = examined;
     let mut checks = vec![check(
         "PieCrust",
@@ -77,23 +78,32 @@ pub fn doctor(examined: Examined<'_>) -> Vec<Check> {
             ),
         },
     );
-    checks.push(match key {
-        Some(true) => check(
-            "LLM key",
-            Health::Ok,
-            "있습니다. 값은 읽지 않았습니다",
-            None,
-        ),
-        // The words of a session that does not start for it, which name the command.
-        Some(false) => check(
-            "LLM key",
-            Health::Fail,
-            "없습니다",
-            Some(&Refusal::Key("항목이 없습니다".to_owned()).to_string()),
-        ),
-        None => check("LLM key", Health::Warn, "있는지 확인하지 못했습니다", None),
-    });
+    checks.push(keys(&has_llm_key));
     checks
+}
+
+/// One key is enough. No value is read.
+fn keys(has_llm_key: &HasLlmKey) -> Check {
+    let has = MAKERS.map(|maker| (maker.name, has_llm_key(maker)));
+    let there: Vec<&str> = has
+        .iter()
+        .filter(|(_, has)| *has == Some(true))
+        .map(|(name, _)| *name)
+        .collect();
+    if !there.is_empty() {
+        let said = format!("{}: 있습니다. 값은 읽지 않았습니다", there.join(", "));
+        return check("LLM key", Health::Ok, &said, None);
+    }
+    if has.iter().any(|(_, has)| has.is_none()) {
+        return check("LLM key", Health::Warn, "있는지 확인하지 못했습니다", None);
+    }
+    // The words of a session that does not start for it, which name the command.
+    let refusal = Refusal::Key {
+        maker: &ANTHROPIC,
+        problem: "항목이 없습니다".to_owned(),
+    };
+    let fix = refusal.to_string();
+    check("LLM key", Health::Fail, "없습니다", Some(&fix))
 }
 
 fn check(name: &str, health: Health, said: &str, fix: Option<&str>) -> Check {
@@ -196,7 +206,7 @@ mod tests {
             run_dir: &gone("run"),
             state_dir: None,
             programs: Ok(programs),
-            key: Some(true),
+            has_llm_key: Box::new(|_| Some(true)),
         });
         drop(fs::remove_dir_all(&base));
         let sandbox = checks

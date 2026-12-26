@@ -1,5 +1,6 @@
 //! The start and the end of a session.
 
+use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
@@ -15,10 +16,12 @@ use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
 use piecrust_policy::domain::HostDenial;
+use piecrust_policy::llm::shown;
+use piecrust_policy::makers::{self, Maker};
 use piecrust_policy::mcp::{self, Address};
 use piecrust_policy::path::PathFlavor;
 use piecrust_protocol::instructions::Instructions;
-use piecrust_proxy::{Config, Proxy, Spending};
+use piecrust_proxy::{Config, Makers, Proxy, Spending};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -48,8 +51,8 @@ use crate::secret::{NoSecret, secret, there};
 use crate::skills;
 use crate::versions::versions;
 use crate::{
-    Attachments, Files, GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal,
-    Servers, Start, Surroundings, WithoutGit, servers, shim,
+    Attachments, Files, GIT_ACCOUNT, LlmKey, NotStarted, POLICY_FILE, Programs, Refusal, Servers,
+    Start, Surroundings, WithoutGit, servers, shim,
 };
 use crate::{instructions, points};
 
@@ -156,8 +159,12 @@ pub struct Started {
     pub uses_lfs: bool,
     /// Why the model was not given the notes that the user keeps. Tell the user when it starts.
     pub no_memory: Option<String>,
-    /// The model that the session begins with, as this side knows it and not as pi says it.
-    pub model: String,
+    /// The model that the session begins with, as this side knows it and not as pi says it. An error
+    /// is why the user has to choose one before anything is sent. Tell them.
+    pub model: Result<String, String>,
+    /// The user has chosen it, in this session or in the one that it was cut from. Tell pi: its own
+    /// record may end with another one.
+    pub chosen: bool,
     /// What became of sessions whose processes were killed. Tell the user.
     pub earlier: Vec<Left>,
     surroundings: Surroundings,
@@ -168,6 +175,7 @@ pub struct Started {
     attachments: Attachments,
     servers: Servers,
     spending: Spending,
+    opened: Opened,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -221,17 +229,17 @@ pub fn harden() -> Result<(), Refusal> {
     piecrust_sandbox::harden_process().map_err(|error| Refusal::Process(error.to_string()))
 }
 
-/// Whether the user has put the LLM key into the Keychain, `None` if nobody can say. Only the
-/// attributes of the item are asked for: the key is not read, and nothing is asked of the user.
+/// Whether the user has put the key of this maker into the Keychain, `None` if nobody can say. Only
+/// the attributes of the item are asked for: the key is not read, and nothing is asked of the user.
 #[cfg(target_os = "macos")]
-pub fn has_llm_key(_kept: &Path) -> Option<bool> {
+pub fn has_llm_key(_kept: &Path, maker: &Maker) -> Option<bool> {
     use security_framework::item::{ItemClass, ItemSearchOptions};
     /// `errSecItemNotFound`.
     const NOT_FOUND: i32 = -25_300;
     let found = ItemSearchOptions::new()
         .class(ItemClass::generic_password())
         .service(KEY_SERVICE)
-        .account(KEY_ACCOUNT)
+        .account(&maker.account())
         .load_attributes(true)
         .search();
     match found {
@@ -240,30 +248,34 @@ pub fn has_llm_key(_kept: &Path) -> Option<bool> {
     }
 }
 
-/// Whether the user has put the LLM key where [`llm_key`] looks for it, `None` if nobody can say.
-/// The key is not read.
+/// Whether the user has put the key of this maker where [`llm_key`] looks for it, `None` if nobody
+/// can say. The key is not read.
 #[cfg(target_os = "linux")]
-pub fn has_llm_key(kept: &Path) -> Option<bool> {
-    there(kept, KEY_ACCOUNT)
+pub fn has_llm_key(kept: &Path, maker: &Maker) -> Option<bool> {
+    there(kept, &maker.account())
 }
 
-/// The user's key for the LLM API, from the Keychain (ADR 0007). The system may ask the user
-/// to allow it. Only the session process calls this, once, when it starts.
+/// The user's key for the API of this maker, from the Keychain (ADR 0007). The system may ask the
+/// user to allow it. Only the session process calls this, as [`LlmKey`] says.
 #[cfg(target_os = "macos")]
-pub fn llm_key(_kept: &Path) -> Result<SecretString, Refusal> {
-    let key = security_framework::passwords::get_generic_password(KEY_SERVICE, KEY_ACCOUNT)
-        .map_err(|error| Refusal::Key(error.to_string()))?;
-    let key = String::from_utf8(key).map_err(|_| Refusal::Key("텍스트가 아닙니다".to_owned()))?;
+pub fn llm_key(_kept: &Path, maker: &'static Maker) -> Result<SecretString, Refusal> {
+    let refused = |problem| Refusal::Key { maker, problem };
+    let account = maker.account();
+    let key = security_framework::passwords::get_generic_password(KEY_SERVICE, &account)
+        .map_err(|error| refused(error.to_string()))?;
+    let key = String::from_utf8(key).map_err(|_| refused("텍스트가 아닙니다".to_owned()))?;
     Ok(key.into())
 }
 
-/// The user's key for the LLM API, from the Secret Service, or from a file in `kept` where none
-/// answers (ADR 0007). The system may ask the user to unlock it. Only the session process calls
-/// this, once, when it starts.
+/// The user's key for the API of this maker, from the Secret Service, or from a file in `kept`
+/// where none answers (ADR 0007). The system may ask the user to unlock it. Only the session
+/// process calls this, as [`LlmKey`] says.
 #[cfg(target_os = "linux")]
-pub fn llm_key(kept: &Path) -> Result<SecretString, Refusal> {
-    secret(kept, KEY_ACCOUNT)
-        .map_err(|(NoSecret::NotThere(problem) | NoSecret::Unread(problem))| Refusal::Key(problem))
+pub fn llm_key(kept: &Path, maker: &'static Maker) -> Result<SecretString, Refusal> {
+    let key = secret(kept, &maker.account());
+    key.map_err(
+        |(NoSecret::NotThere(problem) | NoSecret::Unread(problem))| Refusal::Key { maker, problem },
+    )
 }
 
 /// What whoever runs git hears if the token cannot be read.
@@ -418,6 +430,7 @@ async fn begin(
         programs,
         environment,
         llm_key,
+        has_llm_key,
         git_token,
         mcp_token,
         sign_ins,
@@ -588,10 +601,33 @@ async fn begin(
     })
     .await?;
 
+    let chosen = choice.model.is_some();
+    let model = choice.model.unwrap_or_else(|| MODEL.to_owned());
+    let maker = makers::of(&model);
+    let opened = Opened {
+        makers: Makers::default(),
+        llm_key,
+    };
     // Without a limit here: a person may have to answer.
-    let llm_key = spawn_blocking(llm_key)
-        .await
-        .map_err(|error| Refusal::Key(error.to_string()))??;
+    if let Some(maker) = maker {
+        opened.open(maker).await?;
+    }
+    // One that was chosen before an update may be no longer in the table. No other takes its place:
+    // that would send the conversation to a maker that the user has not chosen.
+    let model = match maker {
+        Some(_) => Ok(model),
+        None => Err(format!(
+            "이 세션에서 고른 모델이 이 버전의 모델 목록에 없습니다: {}",
+            shown(&model)
+        )),
+    };
+    let offered = part(move || {
+        let offered =
+            |&other: &&'static Maker| Some(other) == maker || has_llm_key(other) != Some(false);
+        let offered = makers::MAKERS.into_iter().filter(offered);
+        Ok(offered.collect::<Vec<&Maker>>())
+    });
+    let offered = offered.await?;
     let remote = servers.remote();
     let remote: Vec<_> = remote
         .map(|(name, remote)| (name.clone(), remote.clone()))
@@ -602,7 +638,7 @@ async fn begin(
         part(move || Ok((costs(cost_record), search(search_record)))).await?;
     let proxy = loop {
         let config = Config {
-            llm_key: llm_key.clone(),
+            makers: opened.makers.clone(),
             git_token: Arc::clone(&git_token),
             mcp: remote.clone(),
             mcp_token: Arc::clone(&mcp_token),
@@ -652,25 +688,26 @@ async fn begin(
     // pi's key is the session token, and it comes in a file, not in the arguments that every
     // process of this user can list.
     let settings = |problem: io::Error| directory_problem(session_dir, problem);
-    let models = format!(
-        r#"{{"providers":{{"anthropic":{{"baseUrl":"{}","apiKey":"{}"}}}}}}"#,
-        proxy.llm_base_url(),
-        proxy.token().expose_secret()
-    );
+    let token = proxy.token().expose_secret();
+    let provider = |maker: &Maker| {
+        let provider = json!({ "baseUrl": proxy.base_url_of(maker), "apiKey": token });
+        (maker.id.to_owned(), provider)
+    };
+    let providers: serde_json::Map<_, _> = offered.into_iter().map(provider).collect();
+    let models = json!({ "providers": providers }).to_string();
     let settings_file = |name: &str, content: &str| {
         let mut file = private_file(&session_dir.join(name))?;
         file.write_all(content.as_bytes())
     };
     settings_file("agent/models.json", &models).map_err(settings)?;
-    if let Some(servers) = mcp.config(&proxy.llm_base_url(), proxy.token().expose_secret()) {
+    if let Some(servers) = mcp.config(&proxy.base_url(), token) {
         settings_file("agent/mcp.json", &servers).map_err(settings)?;
     }
-    let model = choice.model.unwrap_or_else(|| MODEL.to_owned());
     // Defaults and not arguments, so that pi goes on with what the conversation has.
-    let mut defaults = json!({
-        "defaultProvider": "anthropic",
-        "defaultModel": model,
-    });
+    let mut defaults = match (maker, &model) {
+        (Some(maker), Ok(model)) => json!({ "defaultProvider": maker.id, "defaultModel": model }),
+        _ => json!({}),
+    };
     if let (Some(effort), Some(defaults)) = (choice.effort, defaults.as_object_mut()) {
         defaults.insert("defaultThinkingLevel".to_owned(), json!(effort));
     }
@@ -813,6 +850,7 @@ async fn begin(
         unasked,
         costs: Some(costs),
         spending,
+        opened,
         surroundings,
         files,
         points,
@@ -825,9 +863,34 @@ async fn begin(
         uses_lfs,
         no_memory,
         model,
+        chosen,
         notes,
         earlier: Vec::new(),
     })
+}
+
+/// The makers that the conversation may go to, and how one more gets its key.
+#[derive(Clone)]
+struct Opened {
+    makers: Makers,
+    llm_key: LlmKey,
+}
+
+impl fmt::Debug for Opened {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Opened").field(&self.makers).finish()
+    }
+}
+
+impl Opened {
+    async fn open(&self, maker: &'static Maker) -> Result<(), Refusal> {
+        let refused = |problem: String| Refusal::Key { maker, problem };
+        let llm_key = Arc::clone(&self.llm_key);
+        let key = spawn_blocking(move || llm_key(maker)).await;
+        let key = key.map_err(|error| refused(error.to_string()))??;
+        let opened = self.makers.open(maker, key);
+        opened.map_err(|error| refused(error.to_string()))
+    }
 }
 
 /// What a start has judged before it touches anything but its own directories.
@@ -1162,6 +1225,18 @@ impl Started {
     /// The notes that the user keeps for the workspace.
     pub fn notes(&self) -> Notes {
         self.notes.clone()
+    }
+
+    /// `None` if the conversation may go to the maker of this model already. Else what lets it,
+    /// once the user has chosen the model: it reads the key of that maker, for which the system may
+    /// ask the user, so it takes any time. Never do this for what pi says of its model.
+    pub fn opening(
+        &self,
+        model: &str,
+    ) -> Option<impl Future<Output = Result<(), Refusal>> + Send + use<>> {
+        let maker = makers::of(model).filter(|maker| !self.opened.makers.is_open(maker))?;
+        let opened = self.opened.clone();
+        Some(async move { opened.open(maker).await })
     }
 
     /// The servers that run in the sandbox.

@@ -39,7 +39,7 @@ impl FakeGitHub {
         repositories: PathBuf,
         decide: impl Fn(&GitRequest) -> Fate + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        let (root, tls) = tls::server("github.com")?;
+        let (root, tls) = tls::server(&["github.com"])?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
         let requests: Arc<Mutex<Vec<GitRequest>>> = Arc::default();
