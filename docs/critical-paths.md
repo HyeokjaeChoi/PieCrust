@@ -2065,6 +2065,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | linux |
 | CP-22 | `cp22_session_does_not_hear_of_a_change_by_another` | macos |
 | CP-22 | `cp22_session_does_not_hear_of_a_change_by_another` | linux |
+| CP-06 | `cp06_two_secrets_have_one_name_in_the_store` | macos |
+| CP-06 | `cp06_two_secrets_have_one_name_in_the_store` | linux |
 | CP-22 | `cp22_two_sessions_have_the_lock_at_once` | macos |
 | CP-22 | `cp22_two_sessions_have_the_lock_at_once` | linux |
 | CP-22 | `cp22_token_goes_to_another_than_the_server_that_it_is_for` | all |
@@ -2187,6 +2189,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_tunnel_to_a_maker_is_opened` | all |
 | CP-30 | `cp30_model_goes_by_the_name_of_another_one` | all |
 | CP-30 | `cp30_key_goes_to_the_host_of_another_maker` | all |
+| CP-30 | `cp30_sign_in_at_a_server_is_taken_for_the_key_of_a_maker_or_the_other_way_round` | all |
 | CP-30 | `cp30_code_inside_reaches_a_maker_that_the_user_did_not_choose` | all |
 | CP-30 | `cp30_key_that_is_none_opens_a_maker` | all |
 | CP-30 | `cp30_answer_in_another_form_costs_less_than_was_held` | all |
