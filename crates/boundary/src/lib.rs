@@ -98,6 +98,8 @@ mod memory;
 #[cfg(unix)]
 mod oauth;
 #[cfg(unix)]
+pub mod points;
+#[cfg(unix)]
 pub mod repositories;
 #[cfg(unix)]
 pub mod repository;
@@ -191,6 +193,10 @@ pub struct Start {
     /// file is there, pi continues it. Code inside the sandbox writes the record, so nothing
     /// outside may read more into it than bytes. `None` keeps nothing.
     pub record: Option<PathBuf>,
+    /// Where the session is kept, beside others, if it is. Only then its files are taken before and
+    /// after each run ([`points`]), and only `record` lies there.
+    #[cfg(unix)]
+    pub places: Option<piecrust_protocol::Places>,
     /// What pi begins with if the record does not say it.
     pub choice: Choice,
     pub programs: Programs,

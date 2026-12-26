@@ -13,12 +13,13 @@ use std::time::{Duration, Instant, SystemTime};
 use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::attach::{Folders, Picked, pick};
+use piecrust_client::branching::{self, Prompt};
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Servers,
-    SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, bound, mcp_follow,
-    rebind, review::Review,
+    SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, Weighed, bound,
+    mcp_follow, rebind, review::Review,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Source, Text, Turn, step};
@@ -28,6 +29,7 @@ use ratatui::layout::Rect;
 
 use crate::app::approval::{Approval, Did};
 use crate::app::ask::{Answer, Ask, Question};
+use crate::pages::branch;
 use crate::pages::chat::{About, Chat};
 use crate::pages::doctor;
 use crate::pages::sessions::Sessions;
@@ -52,6 +54,25 @@ enum Page {
 
 /// How soon voice input is asked again while it works.
 const HEARD_AGAIN: Duration = Duration::from_millis(200);
+
+/// What was asked of the page that branches, until the answer is there.
+struct Pending {
+    /// The message of a branch. `None` while files that were put back are being undone.
+    prompt: Option<Prompt>,
+    /// Files are put back, which the next start of a session does.
+    files: bool,
+}
+
+impl Pending {
+    fn unanswered(&self) -> &'static str {
+        match self.prompt {
+            Some(_) => "갈라내기의 답을 받지 못했습니다. 만들어졌다면 세션 목록에 있습니다",
+            None => {
+                "되돌리기 취소의 답을 받지 못했습니다. 접수됐다면 다음에 시작할 때 이루어집니다"
+            }
+        }
+    }
+}
 
 /// What stays on the screen until the user closes it or goes on.
 enum Told {
@@ -86,6 +107,9 @@ pub(crate) struct App {
     told: Option<Told>,
     /// The words that a session was picked for, until it is there.
     looks_for: Option<(String, String)>,
+    pending: Option<Pending>,
+    /// The session that was made of it, and the message, until that session is there.
+    brings: Option<(String, Prompt)>,
     /// The list was asked for to see whether another session runs in this folder.
     looks_around: bool,
     /// Said in place of the hints until the next key.
@@ -141,6 +165,8 @@ impl App {
             desk,
             told: None,
             looks_for: None,
+            pending: None,
+            brings: None,
             looks_around: false,
             note: None,
             leaving: false,
@@ -328,10 +354,53 @@ impl App {
             self.chat.files_arrived(files.clone());
             self.changed = true;
         }
+        if let Found::Branch(answer) | Found::TakeBack(answer) = &found
+            && let Some(pending) = self.pending.take()
+        {
+            self.started(answer, pending);
+        }
         if let Some(over) = self.over() {
             over.arrived(found);
             self.changed = true;
         }
+    }
+
+    /// Opens the session that the answer names, unless the user has gone on to something else.
+    fn started(&mut self, answer: &Result<SessionId, Text>, pending: Pending) {
+        let own = matches!(&self.over, Some((own, _)) if own.names == branch::ENTRY.names);
+        let on_page = self.page == Page::Over && own;
+        let here = (on_page || self.page == Page::Chat)
+            && !self.desk.is_opening()
+            && !self.approval.waits();
+        match answer {
+            // Else the page says it.
+            Err(why) if !on_page => self.tell(Told::Problem(why.clone())),
+            Err(_) => {}
+            Ok(id) if here => self.go_to(id.to_string(), pending),
+            Ok(_) => self.tell(Told::Hint(match pending.prompt {
+                Some(_) => "갈라낸 세션은 세션 목록에 있습니다",
+                None => "되돌리기 취소는 그 세션을 다음에 시작할 때 이루어집니다",
+            })),
+        }
+    }
+
+    /// Files are put back when a session starts, and the one here has to be over by then. The
+    /// new one waits for that by itself.
+    fn go_to(&mut self, id: String, pending: Pending) {
+        self.page = Page::Chat;
+        let open = Open::Existing(id.clone());
+        if self.desk.id() == Some(id.as_str()) {
+            // Only files that were put back are undone in the session itself.
+            if self.send(Command::Restart) {
+                return;
+            }
+        } else if pending.files {
+            // If it cannot be said, the user still gets the other session.
+            self.send(Command::End);
+        }
+        self.brings = pending.prompt.map(|prompt| (id, prompt));
+        let sent = self.desk.open(open);
+        self.sent(sent);
     }
 
     pub(crate) fn needs_frame(&self) -> bool {
@@ -463,6 +532,10 @@ impl App {
         self.sessions.failed();
         self.busy_since = None;
         self.looks_around = false;
+        if let Some(pending) = &self.pending {
+            let why = Text::new(pending.unanswered());
+            self.found(Found::Branch(Err(why)));
+        }
         if self.page == Page::Ask {
             self.page = Page::Chat;
         }
@@ -532,7 +605,10 @@ impl App {
                     self.look();
                 }
                 // What an open page may show, beside the conversation.
-                let reported = matches!(event, Event::Reported(_) | Event::Costs(_));
+                let shown_over = matches!(
+                    event,
+                    Event::Reported(_) | Event::UserMessage(_) | Event::Costs(_)
+                );
                 let grew = Chat::grows_text(&event);
                 let was_busy = self.is_busy();
                 let tells_of_jobs = matches!(&event, Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE);
@@ -569,7 +645,7 @@ impl App {
                 if self.page == Page::Ask && about_it && self.has_ended() {
                     self.page = Page::Chat;
                 }
-                self.changed |= self.page == Page::Chat || reported && self.page == Page::Over;
+                self.changed |= self.page == Page::Chat || shown_over && self.page == Page::Over;
             }
             // Nobody wrote it, so it does not go into the input.
             Update::Returned(prompt) if jobs::stops(&prompt) => {
@@ -631,7 +707,17 @@ impl App {
         if self.kept_for.as_deref() != self.desk.id() {
             self.kept_for = self.desk.id().map(str::to_owned);
             self.kept = None;
-            self.over.take_if(|(_, over)| over.stays());
+            // What the page of branches has read is of the session before.
+            let branches = branch::ENTRY.names;
+            self.over
+                .take_if(|(own, over)| over.stays() || own.names == branches);
+            if self.page == Page::Over && self.over.is_none() {
+                self.page = Page::Chat;
+            }
+            // Its answer does not come over the link of another session.
+            if let Some(pending) = self.pending.take() {
+                self.say(pending.unanswered());
+            }
             self.put_away.clear();
         }
         self.busy_since = None;
@@ -643,6 +729,22 @@ impl App {
         self.approval.forget();
         self.chat.attached();
         self.chat.reset_reading(&self.session);
+        if let Some((id, prompt)) = self.brings.take()
+            && self.desk.id() == Some(&id)
+        {
+            if self.chat.has_draft() {
+                self.tell(Told::Hint(
+                    "쓰던 글이 있어 메시지를 입력란에 넣지 않았습니다. 메시지는 앞 세션에 있습니다",
+                ));
+            } else {
+                self.chat.returned(&prompt.written);
+                if prompt.had_files {
+                    self.tell(Told::Hint(
+                        "그때 첨부한 파일은 함께 오지 않습니다. 필요하면 다시 첨부하세요",
+                    ));
+                }
+            }
+        }
         if let Some((id, words)) = self.looks_for.take()
             && self.desk.id() == Some(&id)
         {
@@ -706,7 +808,7 @@ impl App {
     }
 
     /// Asks whether to delete it. More may have come since the user was asked the last time.
-    fn weighed(&mut self, id: SessionId, weighed: Option<u32>) {
+    fn weighed(&mut self, id: SessionId, weighed: Weighed) {
         if self.page != Page::Sessions {
             // The user has gone on to something else.
             return self.say("세션을 지우지 않았습니다");
@@ -1221,6 +1323,22 @@ impl App {
                 self.changed = true;
             }
             Reply::Stop => self.stop(),
+            Reply::Branch(prompt, files) => {
+                let with_files = files.is_some();
+                let asked = branching::branch(prompt.before, files);
+                let pending = Pending {
+                    prompt: Some(prompt),
+                    files: with_files,
+                };
+                self.request(pending, Asked::Branch(asked));
+            }
+            Reply::TakeBack(run, files) => {
+                let pending = Pending {
+                    prompt: None,
+                    files: true,
+                };
+                self.request(pending, Asked::TakeBack { run, files });
+            }
             Reply::Change(change) => {
                 let problem = self.change(change);
                 self.configure(problem);
@@ -1237,6 +1355,15 @@ impl App {
                 self.send(Command::Submit(jobs::stop_explorer(id)));
             }
         }
+    }
+
+    /// A second press while the first is on its way sends nothing.
+    fn request(&mut self, pending: Pending, ask: Asked) {
+        if self.pending.is_none() {
+            self.pending = Some(pending);
+            self.look_for(ask);
+        }
+        self.changed = true;
     }
 
     fn say(&mut self, note: &'static str) {
@@ -1496,7 +1623,7 @@ impl App {
                 }
                 hints
             }
-            Page::Ask => Ask::hints(),
+            Page::Ask => self.ask.hints(),
         };
         paint_hints(buffer, area, &hints);
     }

@@ -406,6 +406,12 @@ impl Commits {
         self.0.lock().is_ok_and(|session| session.host.uses_lfs())
     }
 
+    /// The file with what the user keeps out of this repository alone.
+    pub(crate) fn excludes(&self) -> PathBuf {
+        let session = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        session.host.excludes()
+    }
+
     /// The commit at which the session was opened. None in a repository without one.
     pub fn began(&self) -> Option<String> {
         let session = self.0.lock().unwrap_or_else(PoisonError::into_inner);

@@ -18,6 +18,7 @@ use piecrust_protocol::mcp::{
     Tool,
 };
 use piecrust_protocol::memory::{Memory, Note};
+use piecrust_protocol::points::{Effect, Listed, Look, Mark, WayBack, WaysBack};
 use piecrust_protocol::{Changes, Environment, SessionId};
 
 /// With text that would like to be a member of its own, and a sign that no screen draws.
@@ -481,6 +482,53 @@ pub fn changes(diff: &str) -> Changes {
         paths,
         cut: None,
         hidden: Some(0),
+    }
+}
+
+/// A file for everything that going back can do to one, and for each reason not to choose it.
+pub fn look() -> Look {
+    let listed = |path: &str, effect, mark| Listed {
+        path: FilePath::new(path).unwrap_or_default(),
+        effect,
+        mark,
+    };
+    let others = "편집 도구가 아니라 명령이나 다른 프로그램이 바꿨습니다";
+    Look {
+        then: "1".repeat(40),
+        now: "2".repeat(40),
+        files: vec![
+            listed("src/parser.rs", Effect::Changes, Mark::Chosen),
+            listed("src/lines.rs", Effect::Goes, Mark::Chosen),
+            listed("tests/windows.txt", Effect::Returns, Mark::Chosen),
+            listed(
+                "Cargo.lock",
+                Effect::Changes,
+                Mark::Offered(Text::new(others)),
+            ),
+            listed(
+                "docs/latest",
+                Effect::Changes,
+                Mark::Stays(Text::new("링크는 되돌리지 않습니다")),
+            ),
+        ],
+        nameless: 1,
+    }
+}
+
+/// Files were put back twice, the last time just now.
+pub fn ways_back() -> WaysBack {
+    const DAY: u64 = 24 * 60 * 60;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    let way = |run, files, ago| WayBack {
+        run,
+        files,
+        at: now.saturating_sub(ago),
+        until: now.saturating_sub(ago) + 30 * DAY,
+    };
+    WaysBack {
+        ways: vec![way(4, 3, 60), way(2, 1, 2 * DAY)],
+        bytes: 3 << 20,
     }
 }
 

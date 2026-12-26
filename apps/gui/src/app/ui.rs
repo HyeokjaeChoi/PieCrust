@@ -4,7 +4,7 @@ use piecrust_client::{MAX_NAME, OFFER_WARNING, SignInCard, what_goes};
 
 use super::choices::{self, words};
 use super::panels::{Panel, Place, Side};
-use super::{App, Dialog, Question};
+use super::{App, Dialog, Question, branch};
 use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
@@ -84,6 +84,9 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         Some(Dialog::Shortcuts) => shortcuts(app, k, &mut layers),
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
+        Some(Dialog::Branch(place)) => {
+            branch::view(place, app.branching.as_ref(), k, &mut layers);
+        }
         Some(Dialog::Settings) => settings_card(app, k, &mut layers),
         Some(Dialog::Doctor) => diagnosis_card(app, k, &mut layers),
         None => {}
@@ -349,6 +352,8 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
         .item(MenuItem::new("세션 목록 새로 고침").on_select(App::list))
         .item(MenuItem::new("대화 내보내기…").on_select_tx(App::export_open))
         .item(MenuItem::new("대화 가져오기…").on_select_tx(App::import))
+        // Also without a message: putting files back may be undone there.
+        .item(MenuItem::new("갈라내기…").on_select(|app: &mut App| app.ask_to_branch(None)))
         .item(item("설정", "settings").on_select(App::open_settings))
         .item(item("진단", "doctor").on_select(App::diagnose));
     if app.lives() {
@@ -361,7 +366,7 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
     menu.build(k, layers)
 }
 
-fn close(app: &mut App, tx: &mut Tx) {
+pub(super) fn close(app: &mut App, tx: &mut Tx) {
     app.close_dialog(tx);
 }
 
@@ -492,7 +497,7 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
     let (title, about, no, yes) = match question {
         Question::Delete(_, weighed) => (
             "이 세션을 지울까요?",
-            &*what_goes(*weighed),
+            &*what_goes(weighed),
             "그대로 두기",
             "지우기",
         ),

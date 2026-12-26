@@ -56,6 +56,8 @@ mod attached;
 #[cfg(unix)]
 mod door;
 mod news;
+#[cfg(unix)]
+mod points;
 mod programs;
 #[cfg(unix)]
 mod serve;
@@ -83,6 +85,8 @@ use piecrust_core::{Effect, Event, Item, Session, Turn, step};
 use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
+#[cfg(unix)]
+use piecrust_protocol::{Places, SessionId};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout, timeout_at};
@@ -136,6 +140,8 @@ pub struct World {
     pub unattended: Duration,
     /// How long a UI may leave a ping without an answer. [`SILENCE`].
     pub silence: Duration,
+    /// How long a prompt waits until the files are taken. [`RECORDING`].
+    pub recording: Duration,
 }
 
 /// How long a run goes on without any UI, and is aborted then.
@@ -152,6 +158,10 @@ pub const UNATTENDED: Duration = Duration::from_secs(2 * 60 * 60);
 /// The thread of the UI that answers does nothing else for long. A UI that was cut attaches again
 /// by itself when it runs, if the session has not ended meanwhile.
 pub const SILENCE: Duration = Duration::from_secs(60);
+
+/// How long a prompt waits until the files are taken as they are before it. Without them the run
+/// goes on all the same, and its files cannot be put back.
+pub const RECORDING: Duration = Duration::from_secs(3);
 
 enum Command {
     /// Hands the text back when the session cannot take it.
@@ -179,6 +189,11 @@ pub struct Handle {
     commits: Result<piecrust_boundary::Commits, String>,
     surroundings: Surroundings,
     files: Files,
+    /// Where a served session is kept, so that one can be branched from it.
+    #[cfg(unix)]
+    kept: Option<(Places, SessionId)>,
+    #[cfg(unix)]
+    recorder: Option<points::Recorder>,
     instructions: Arc<Instructions>,
     notes: Notes,
     attachments: Attachments,
@@ -227,14 +242,27 @@ impl Handle {
         steers: bool,
         images: Vec<(String, Image)>,
     ) -> Result<(), String> {
+        // Until the loop has it, no other prompt takes the files.
+        #[cfg(unix)]
+        let going = match &self.recorder {
+            Some(recorder) => recorder.before(&self.session).await,
+            None => None,
+        };
         let (answer, answered) = oneshot::channel();
         let command = Command::Submit(text, steers, images, answer);
-        match self.commands.send(command).await {
+        let sent = match self.commands.send(command).await {
             // The loop answers every command that it took, so there is an answer.
             Ok(()) => answered.await.unwrap_or(Ok(())),
             Err(mpsc::error::SendError(Command::Submit(text, ..))) => Err(text),
             Err(_) => Ok(()),
+        };
+        #[cfg(unix)]
+        if let (Some(recorder), true, Err(_)) = (&self.recorder, going.is_some(), &sent) {
+            drop(going);
+            // No run follows.
+            recorder.end(u64::MAX).await;
         }
+        sent
     }
 
     /// Takes back what waits in the queue.
@@ -345,6 +373,10 @@ struct Loop {
     bringing: Option<JoinHandle<Commits>>,
     /// What came of the same before a push.
     before_push: mpsc::Receiver<Commits>,
+    #[cfg(unix)]
+    recorder: Option<points::Recorder>,
+    /// What it has to tell the user.
+    told: mpsc::Receiver<Vec<String>>,
     /// The MCP calls that go out without a question, once their line is in the conversation.
     unasked: mpsc::Receiver<Unasked>,
     /// Why that failed the last time. Said once, not after every turn.
@@ -410,11 +442,25 @@ fn begin(
     ];
     let questions = questions.map(|question| encode(&Effect::Ask(question)));
     drop(to_harness.try_send(questions.concat()));
+    let (tell, told) = mpsc::channel(1);
+    #[cfg(unix)]
+    let recorder = started.points().map(|points| {
+        let session = seen.borrow();
+        let mut items = session.transcript().iter();
+        let knows = items.any(|(_, item)| matches!(item, Item::User(_)));
+        points::Recorder::new(points, !knows, tell)
+    });
+    #[cfg(not(unix))]
+    drop(tell);
     let handle = Handle {
         approvals: started.approvals.clone(),
         commits: started.commits().ok_or(none),
         surroundings: started.surroundings(),
         files: started.files(),
+        #[cfg(unix)]
+        kept: None,
+        #[cfg(unix)]
+        recorder: recorder.clone(),
         notes: started.notes(),
         instructions: Arc::new(started.instructions().clone()),
         attachments: started.attachments(),
@@ -428,6 +474,9 @@ fn begin(
         chosen: BTreeSet::from([std::mem::take(&mut started.model)]),
         // The other one is closed.
         before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
+        #[cfg(unix)]
+        recorder,
+        told,
         unasked: std::mem::replace(&mut started.unasked, mpsc::channel(1).1),
         served: served(handle.clone()),
         session,
@@ -480,6 +529,11 @@ impl Loop {
             self.tell(commits);
         }
         let ended = ending.await;
+        // Of a run that the end has cut short, and of one that is not done with it yet.
+        #[cfg(unix)]
+        if let Some(recorder) = &self.recorder {
+            recorder.end(u64::MAX).await;
+        }
         while let Ok(commits) = self.before_push.try_recv() {
             self.tell(commits);
         }
@@ -614,6 +668,7 @@ impl Loop {
                 records,
                 bringing,
                 before_push,
+                told: point_news,
                 unasked,
                 costs,
                 ..
@@ -648,6 +703,7 @@ impl Loop {
                             Some(call) = unasked.recv() => Next::Unasked(call),
                             news = told(costs) => Next::Costs(news),
                             lines = news.next() => Next::News(lines),
+                            Some(lines) = point_news.recv() => Next::News(Some(lines)),
                         }
                     } => Some(next),
                 }
@@ -797,6 +853,10 @@ impl Loop {
                 if started.settle(ends).await.is_err() {
                     return Reason::Unwatched;
                 }
+                #[cfg(unix)]
+                if let Some(recorder) = &self.recorder {
+                    recorder.after(self.session.borrow().run());
+                }
                 // If the last time still goes on, the next one brings these too.
                 if self.bringing.is_none()
                     && let Some(commits) = started.commits()
@@ -862,7 +922,7 @@ impl Loop {
             record.map_err(|rejected| log(logged, &rejected)).ok()
         };
         let events = records.decoded.into_iter().filter_map(understood);
-        let mut events: Vec<Event> = events.collect();
+        let events: Vec<Event> = events.collect();
         let compacted = |event: &Event| {
             matches!(
                 event,
@@ -870,14 +930,11 @@ impl Loop {
             )
         };
         let compacted = events.iter().any(compacted);
-        if let Some(served) = &mut self.served {
-            events = served.send(events);
-        }
         attached::seen(&mut self.unseen, &events);
         // Of the prompt in this very step, if one is.
         let images = std::mem::take(&mut self.images);
         let (aborted, rested) = (self.aborted, &mut self.rested);
-        let change = |session: &mut Session| {
+        let mut change = |session: &mut Session, events: Vec<Event>| {
             for event in events {
                 let (before, ran) = (session.turn(), session.shell_runs());
                 for effect in step(session, event) {
@@ -896,13 +953,20 @@ impl Loop {
                 }
             }
         };
-        if records.large {
-            // Aside, because whoever looks at the session waits while it is changed in place.
-            let mut session = self.session.borrow().clone();
-            change(&mut session);
-            drop(self.session.send_replace(session));
-        } else {
-            self.session.send_modify(change);
+        let state = &self.session;
+        let mut change = |events| {
+            if records.large {
+                // Aside, because whoever looks at the session waits while it is changed in place.
+                let mut session = state.borrow().clone();
+                change(&mut session, events);
+                drop(state.send_replace(session));
+            } else {
+                state.send_modify(|session| change(session, events));
+            }
+        };
+        match &mut self.served {
+            Some(served) => served.send(events, change),
+            None => change(events),
         }
         if let Some(served) = &mut self.served {
             served.keep(&self.session.borrow(), &self.chosen);
