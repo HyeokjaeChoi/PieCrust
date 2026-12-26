@@ -425,6 +425,8 @@ mod tests {
         };
         let read = read_diffs(said.as_bytes()).unwrap();
         assert_eq!(read, [vec![odd, new], vec![], vec![gone]]);
+        let same = format!("{one} {one}\n{two} {two}\n");
+        assert_eq!(read_diffs(same.as_bytes()), Some(vec![vec![], vec![]]));
         for cut in 1..said.len() {
             // Never more than there is, and no file with half a name.
             let read = read_diffs(&said.as_bytes()[..cut]).unwrap_or_default();

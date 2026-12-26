@@ -426,11 +426,11 @@ UNC와 장치 경로는 파일 시스템을 건드리기 **전에** 문자열로
 
 | 단계 | 명령 | 실행하는 것 | 빠져나가는 길 |
 |---|---|---|---|
-| 편집 (PostToolUse) | `gate.sh format <file>` | `.rs`는 `rustfmt`, TS와 JSON은 `biome check --write` | Bash로 고친 파일 |
-| agent stop (Stop) | `gate.sh check` | 코드 변경이 없으면 끝. 형식 확인, repo 규칙, `arch-check`, 작업공간 clippy, 순수 crate의 단위와 property 테스트. TS가 바뀌면 Biome과 `tsc` | 사용자 중단, 연속 8회 상한, 시간 초과 |
-| commit (pre-commit) | `gate.sh fast` | repo 규칙, `cargo fmt --check`, staged TS의 `biome ci` | `--no-verify` |
-| push (pre-push) | `gate.sh full` | 위 전부, `cargo nextest run --workspace`(M3부터 명세의 재생 포함), `cargo test --doc`, 이 OS의 탈출 시험과 e2e, TS 테스트. 문서만 바뀌면 규칙만 | `--no-verify` |
-| CI | 6절 | 전부 다시, 세 OS. 명세의 모델 검사 | 6.3절 |
+| 편집 (PostToolUse) | `gate.sh format <file>` | `.rs`는 `rustfmt` | Bash로 고친 파일 |
+| agent stop (Stop) | `gate.sh check` | 코드 변경이 없으면 끝. repo 규칙, 형식 확인, `arch-check`, 작업공간 clippy, 필수 테스트 이름, 순수 crate의 테스트 | 사용자 중단, 연속 8회 상한, 시간 초과 |
+| commit (pre-commit) | `gate.sh fast` | repo 규칙, `cargo fmt --check` | `--no-verify` |
+| push (pre-push) | `gate.sh full` | 위 전부(순수 crate만이 아닌 `cargo nextest run --workspace`, M3부터 명세의 재생 포함), `cargo test --doc`, 이 OS의 탈출 시험과 e2e, TS 테스트, 확장의 `tsc`, `cargo deny check bans licenses sources`. 문서만 바뀌면 규칙만 | `--no-verify` |
+| CI | 6절 | 전부 다시, 세 OS. `rust` job은 `gate.sh full beside-jobs`를 돌리고, `tsc`와 `cargo deny`는 `harness`와 `deps` job이 돈다. 명세의 모델 검사 | 6.3절 |
 
 - **로컬 hook은 실수를 막는 장치다.** commit 단계에 lint와 테스트가 없는 것은 의도다. Stop과 push가 같은 검사를 한다.
 - `full`은 먼저 여기서 샌드박스와 loopback listener를 쓸 수 있는지 본다. 안 되면 탈출 시험과 e2e를 큰 메시지와 함께 건너뛴다. 에이전트 자신의 샌드박스에서는 안 될 수 있기 때문이고, 같은 이유로 Stop에는 넣지 않는다. CI가 건너뜀 없이 돌린다.
