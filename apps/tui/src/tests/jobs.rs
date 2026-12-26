@@ -298,7 +298,7 @@ fn cp12_tui_explorer_is_not_shown_with_its_model_progress_and_answer() {
         r#""find the names""#,
         r#""anthropic/small" · 실행 중"#,
         "read src/lib.rs",
-        r#""anthropic/small" · 끝남"#,
+        r#""anthropic/small" · 완료"#,
         "seven",
     ] {
         assert!(screen.contains(words), "{words}:\n{screen}");
@@ -308,7 +308,7 @@ fn cp12_tui_explorer_is_not_shown_with_its_model_progress_and_answer() {
     ui.key(KeyCode::Enter, NONE);
     let screen = ui.screen();
     assert!(
-        screen.contains(r#""anthropic/small" · 끝남"#) && screen.contains("seven"),
+        screen.contains(r#""anthropic/small" · 완료"#) && screen.contains("seven"),
         "{screen}"
     );
     assert!(!screen.contains("find the names"), "{screen}");

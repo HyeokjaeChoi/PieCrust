@@ -279,9 +279,18 @@ fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
     // The word of what was found stands at the end of the line with the name.
     let ([x, y, _, height], [left, top, _, tall]) = (words("API key").rect, words("문제").rect);
     assert!((y + height / 2.0 - top - tall / 2.0).abs() < 2.0 && left > x);
-    // Only what is a command and nothing else lies in a box for one.
-    assert!(words("xcode-select --install").fill.a > 0.0);
-    assert!(words("API key가 없습니다").fill.a == 0.0);
+    // Only what is a command lies in a box for one, with a button that copies it beside it.
+    let copied_from = |start: &str| {
+        let [_, y, _, height] = words(start).rect;
+        let elements = ui.window.elements();
+        elements.iter().any(|element| {
+            let [_, top, _, tall] = element.rect;
+            element.accessible_name.as_deref() == Some("명령 복사")
+                && (top + tall / 2.0 - y - height / 2.0).abs() < 2.0
+        })
+    };
+    assert!(copied_from("xcode-select --install"));
+    assert!(!copied_from("API key가 없습니다"));
     assert!(ui.shows("security add-generic-password"));
     ui.click("button", "다시 확인");
     assert_eq!(ui.sent(), asks);
@@ -313,17 +322,17 @@ fn cp12_gui_card_cuts_its_buttons_or_cannot_be_read_to_its_end_by_keys() {
     // The help has no control among its lines, so the keys of the card read them.
     ui.press(Key::Escape);
     ui.choose("도움말과 단축키");
-    assert!(!within(&ui, "도움말"));
+    assert!(!within(&ui, "도움말과 단축키"));
     for key in [Key::PageDown, Key::Down, Key::End] {
         ui.press(key);
     }
-    assert!(within(&ui, "도움말"));
+    assert!(within(&ui, "도움말과 단축키"));
     ui.press(Key::Home);
-    assert!(!within(&ui, "도움말"));
+    assert!(!within(&ui, "도움말과 단축키"));
     ui.press(Key::PageDown);
     ui.press(Key::PageDown);
     ui.press(Key::PageDown);
-    assert!(within(&ui, "도움말"));
+    assert!(within(&ui, "도움말과 단축키"));
 }
 
 #[test]
@@ -558,4 +567,33 @@ fn cp12_gui_what_explains_a_missing_key_is_cut_off() {
             shown.rect
         );
     }
+}
+
+#[test]
+fn cp12_gui_command_of_a_remedy_has_nothing_that_copies_it() {
+    let mut ui = Ui::after((1120.0, 1400.0), []);
+    let clipboard = clipboard::memory();
+    ui.window.use_clipboard(&clipboard);
+    ui.choose("진단");
+    let check = |fix: &str| Check {
+        name: Text::new("git"),
+        health: Health::Warn,
+        said: Text::new("git version 2.30.1"),
+        fix: Some(Text::new(fix)),
+    };
+    let why = "Command Line Tools를 설치하거나 업데이트하세요";
+    let git = check(&format!("{why}: xcode-select --install"));
+    ui.update(Update::Diagnosis(vec![git]));
+    // What was found, why it is to be mended, and the command on its own.
+    assert!(
+        ui.shows("git version 2.30.1") && ui.shows(why),
+        "{:#?}",
+        ui.texts()
+    );
+    ui.click("button", "명령 복사");
+    assert_eq!(clipboard.text().unwrap().as_str(), "xcode-select --install");
+    // A remedy without a command has nothing to copy.
+    ui.update(Update::Diagnosis(vec![check("그 파일을 옮기세요")]));
+    let names = ui.names("button");
+    assert!(!names.iter().any(|name| name.contains("복사")), "{names:?}");
 }

@@ -284,7 +284,7 @@ fn cp12_gui_explorer_is_not_shown_with_its_model_progress_and_answer() {
         r#""find the names""#,
         r#""anthropic/small" · 실행 중"#,
         "read src/lib.rs",
-        r#""anthropic/small" · 끝남"#,
+        r#""anthropic/small" · 완료"#,
         "seven",
     ] {
         assert!(ui.shows(words), "{words}: {:#?}", ui.texts());

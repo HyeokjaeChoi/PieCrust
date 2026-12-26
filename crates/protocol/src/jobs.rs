@@ -136,14 +136,14 @@ impl Job {
     pub fn standing(&self, now: u64) -> String {
         let state = match self.state {
             State::Running => "실행 중".to_owned(),
-            State::Exited(0) => "끝남 · 종료 코드 0".to_owned(),
+            State::Exited(0) => "완료 · 종료 코드 0".to_owned(),
             State::Exited(status) => format!("실패 · 종료 코드 {status}"),
-            State::Killed(signal) => format!("강제로 끝남 · signal {signal}"),
+            State::Killed(signal) => format!("강제 종료됨 · signal {signal}"),
             State::Stopped => "멈춤".to_owned(),
             State::NotStarted => "시작하지 못함".to_owned(),
             State::Failed => "실패".to_owned(),
             State::Unknown => "결과를 모름".to_owned(),
-            State::Done => "끝남".to_owned(),
+            State::Done => "완료".to_owned(),
             State::Limit => "한도에 닿아 멈춤".to_owned(),
         };
         let until = if self.runs() { Some(now) } else { self.until };

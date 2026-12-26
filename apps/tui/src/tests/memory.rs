@@ -88,7 +88,7 @@ fn cp17_key_from_before_the_page_keeps_a_proposal() {
         "안의 내용",
         // The list was read outside, the words of the notes are the agent's.
         "글은 에이전트가 쓴 것",
-        "남은 공간 15.0 KiB",
+        "남은 공간 15 KiB",
     ] {
         assert!(screen.contains(line), "{line}:\n{screen}");
     }

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use piecrust_client::attach::{listed, written};
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
-use piecrust_client::{Command, OPENING, State, tool_row};
+use piecrust_client::{Command, OPENING, State, size, tool_row};
 use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
 
 use super::aim;
@@ -533,7 +533,7 @@ impl<S: 'static> Row<S> {
             .hover_group()
             .max_w_full()
             .items_end()
-            .gap(S1)
+            .gap(S2)
             .child(band.min_w(0.0))
             .child(branch);
         col().w_full().items_start().pt(S5).pb(S2).child(said)
@@ -729,9 +729,9 @@ fn refused(problem: &str) -> Option<&'static str> {
     let status = problem.split_once(' ')?.0;
     Some(match status {
         _ if problem.contains("PieCrust ") => return None,
-        "429" => "모델 제공자의 요청 한도에 걸렸습니다. 잠시 뒤에 다시 시도하세요",
-        "503" | "529" => "모델 제공자가 지금 바쁩니다. 잠시 뒤에 다시 시도하세요",
-        "401" => "API key를 모델 제공자가 받지 않았습니다",
+        "429" => "모델 제공자의 요청 한도에 걸렸습니다. 잠시 뒤에 다시 시도하세요.",
+        "503" | "529" => "모델 제공자가 지금 바쁩니다. 잠시 뒤에 다시 시도하세요.",
+        "401" => "API key를 모델 제공자가 받지 않았습니다.",
         _ => return None,
     })
 }
@@ -766,7 +766,8 @@ fn cut(k: &Kit, progress: Progress) -> Option<El> {
 }
 
 fn shortened(k: &Kit, text: &Text) -> Option<El> {
-    let words = format!("너무 길어서 뒤의 {}바이트를 버렸습니다", text.dropped());
+    let dropped = size(text.dropped() as u64);
+    let words = format!("너무 길어서 뒤의 {dropped}를 버렸습니다");
     (text.dropped() > 0).then(|| label(words, theme::SMALL, k.fg.warning))
 }
 

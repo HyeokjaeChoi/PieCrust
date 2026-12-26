@@ -1728,6 +1728,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-13 | `cp13_gui_menu_of_the_rail_stays_over_an_approval` | all |
 | CP-12 | `cp12_gui_theme_or_status_line_is_not_what_was_chosen` | all |
 | CP-12 | `cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy` | all |
+| CP-12 | `cp12_gui_command_of_a_remedy_has_nothing_that_copies_it` | all |
 | CP-12 | `cp12_gui_command_of_a_missing_key_cannot_be_copied_or_is_lost_among_prose` | all |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | macos |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | linux |
@@ -1974,6 +1975,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-12 | `cp12_gui_panel_opened_by_its_key_takes_the_keyboard_to_what_is_not_chosen` | all |
 | CP-12 | `cp12_gui_card_cuts_its_buttons_or_cannot_be_read_to_its_end_by_keys` | all |
 | CP-12 | `cp12_gui_tooltip_of_a_button_above_the_code_covers_it` | all |
+| CP-12 | `cp12_gui_tooltip_of_a_hunk_button_covers_the_counted_lines` | all |
 | CP-12 | `cp12_hint_for_a_server_is_missing_or_stays` | all |
 | CP-12 | `cp12_model_is_told_another_thing_of_servers_than_holds` | macos |
 | CP-12 | `cp12_model_is_told_another_thing_of_servers_than_holds` | linux |
