@@ -113,7 +113,8 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     let band = approval::band(&app.approval, k, App::approval_port());
     // On every page for as long as it is on.
     let talk = app.chat.is_conversing().then(|| talking(app, k));
-    el().w_full()
+    let window = el()
+        .w_full()
         .h_full()
         // A frame around the work.
         .fill(k.bg.basement.rest)
@@ -126,7 +127,12 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
                 .children(band)
                 .children(talk),
         )
-        .children(layers)
+        .children(layers);
+    // With the wish for less motion the toolkit would still fade what comes, goes and changes.
+    match cx.system_reduced_motion() {
+        true => window.instant_changes().instant_entrances(),
+        false => window,
+    }
 }
 
 /// Says that the conversation by voice is on, and turns it off.
