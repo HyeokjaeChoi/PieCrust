@@ -22,12 +22,12 @@ pub const EXPLORERS_ARE: &str =
 pub const NOT_ALL: &str =
     "여기에 없는 프로세스도 안에서 돌 수 있습니다. 세션을 끝내면 안의 것은 모두 끝납니다.";
 /// Where a user looks for a server.
-pub const ONLY_NODE_SERVERS: &str = "macOS의 샌드박스 안에서는 Node로 도는 개발 서버만 뜹니다. \
+pub const ONLY_NODE_SERVERS: &str = "macOS의 샌드박스 안에서는 Node로 실행하는 개발 서버만 뜹니다. \
     뜬 서버는 브라우저 목록에서 열 수 있습니다.";
 /// How a host command that runs is stopped.
 pub const STOPS_WITH_THE_RUN: &str = "호스트 명령은 지금 작업을 중단하면 함께 끝납니다.";
 /// The line in the app when [`Inside::ended_since`] says so. Nothing from inside is in it.
-pub const ENDED: &str = "안에서 돌던 작업이 끝났다고 합니다. 작업 패널에서 볼 수 있습니다";
+pub const ENDED: &str = "안에서 실행 중이던 작업이 끝났다고 합니다. 작업 패널에서 볼 수 있습니다";
 /// A [`stop`] that did not reach the session.
 pub const NOT_STOPPED: &str = "작업을 멈추라는 요청이 닿지 않았습니다. 다시 눌러 주세요";
 
@@ -136,14 +136,14 @@ impl Job {
     pub fn standing(&self, now: u64) -> String {
         let state = match self.state {
             State::Running => "실행 중".to_owned(),
-            State::Exited(0) => "끝남 · 종료 코드 0".to_owned(),
+            State::Exited(0) => "완료 · 종료 코드 0".to_owned(),
             State::Exited(status) => format!("실패 · 종료 코드 {status}"),
-            State::Killed(signal) => format!("강제로 끝남 · signal {signal}"),
+            State::Killed(signal) => format!("강제 종료됨 · signal {signal}"),
             State::Stopped => "멈춤".to_owned(),
             State::NotStarted => "시작하지 못함".to_owned(),
             State::Failed => "실패".to_owned(),
             State::Unknown => "결과를 모름".to_owned(),
-            State::Done => "끝남".to_owned(),
+            State::Done => "완료".to_owned(),
             State::Limit => "한도에 닿아 멈춤".to_owned(),
         };
         let until = if self.runs() { Some(now) } else { self.until };

@@ -19,7 +19,7 @@ use tokio::task::spawn_blocking;
 
 use crate::attach::Folders;
 use crate::reach::{Connection, Reach, Reached};
-use crate::{Command, Config, Open, Update};
+use crate::{Command, Config, NOT_LISTED, Open, Update};
 
 /// Bytes of the list of sessions, or of what a search found. An entry has some hundred.
 const MAX_ANSWER: u64 = 16 << 20;
@@ -522,7 +522,7 @@ async fn list(config: &Config) -> Result<Vec<SessionEntry>, String> {
     let listing = spawn_blocking(move || ask_program(&config, "--list", b""));
     let json = listing.await.map_err(|error| error.to_string())?;
     let entries = json.and_then(|json| Ok(serde_json::from_slice(&json)?));
-    entries.map_err(|error| format!("세션 목록을 읽지 못했습니다: {error}"))
+    entries.map_err(|error| format!("{NOT_LISTED}: {error}"))
 }
 
 fn do_with_kept(config: &Config, kept: &Kept) -> io::Result<KeptAnswer> {

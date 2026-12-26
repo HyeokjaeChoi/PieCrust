@@ -107,7 +107,7 @@ impl Session {
         commits.extend(outside);
         more |= commits.len() > COMMITS;
         commits.truncate(COMMITS);
-        let more = more.then(|| line("commit이 더 있습니다. 여기까지만 보입니다"));
+        let more = more.then(|| line("커밋이 더 있습니다. 여기까지만 보입니다"));
         pushes.truncate(PUSHES);
         Ok(Git {
             branch: branch
@@ -383,7 +383,7 @@ impl Session {
         if branch.and_then(|branch| branch.strip_prefix("refs/heads/")) != Some(of) {
             let of = quoted(of);
             return Some(line(&format!(
-                "지금 checkout한 branch가 아닌 {of}에 만들었습니다"
+                "지금 checkout한 브랜치가 아닌 {of}에 만들었습니다"
             )));
         }
         let ahead = self.is_ancestor(head?, id).ok()?;
@@ -429,7 +429,7 @@ impl Session {
                 .lines()
                 .map(str::to_owned)
                 .collect()),
-            _ => Err(problem("commit을 다 읽지 못했습니다")),
+            _ => Err(problem("커밋을 다 읽지 못했습니다")),
         }
     }
 
@@ -475,7 +475,7 @@ impl Session {
         let whole = match end {
             End::Code(0) => true,
             End::TooLong | End::TooLate if !logged.is_empty() => false,
-            _ => return Err(problem("commit을 읽을 수 없습니다")),
+            _ => return Err(problem("커밋을 읽을 수 없습니다")),
         };
         let more = logged.len() > COMMITS;
         logged.truncate(COMMITS);

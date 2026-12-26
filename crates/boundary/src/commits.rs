@@ -171,7 +171,7 @@ impl fmt::Display for NotRemoved {
         match &self.because {
             Stays::Commits(why) => write!(
                 f,
-                "끝난 세션의 새 commit을 저장소로 옮기지 못했습니다: {why}. {directory}에 남아 \
+                "끝난 세션의 새 커밋을 저장소로 옮기지 못했습니다: {why}. {directory}에 남아 \
                  있고, 다음 세션을 시작할 때 다시 옮깁니다."
             ),
             Stays::Record(why) => write!(
@@ -203,17 +203,14 @@ impl fmt::Display for Brought {
                 because: because @ Kept::Stash,
             } => write!(
                 f,
-                "commit하지 않은 변경이 {reference}에 있습니다: {because}. 되살리려면 그 이름으로 \
+                "커밋하지 않은 변경이 {reference}에 있습니다: {because}. 되살리려면 그 이름으로 \
                  `git stash apply`를 하세요.",
                 reference = quoted(reference)
             ),
-            Landed::Moved => write!(
-                f,
-                "branch {branch}를 세션의 commit {commit}으로 옮겼습니다."
-            ),
+            Landed::Moved => write!(f, "브랜치 {branch}를 세션의 커밋 {commit}으로 옮겼습니다."),
             Landed::Kept { reference, because } => write!(
                 f,
-                "세션이 {branch}에 만든 commit은 {reference}에 있습니다. 사용자의 branch는 그대로 \
+                "세션이 {branch}에 만든 커밋은 {reference}에 있습니다. 사용자의 브랜치는 그대로 \
                  두었습니다: {because}.",
                 reference = quoted(reference)
             ),
@@ -224,21 +221,21 @@ impl fmt::Display for Brought {
 impl fmt::Display for Kept {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::AnotherBranch => f.write_str("세션이 시작한 branch가 아닙니다"),
-            Self::Stash => f.write_str("세션이 `git stash`로 치워 두었습니다"),
+            Self::AnotherBranch => f.write_str("세션이 시작한 브랜치가 아닙니다"),
+            Self::Stash => f.write_str("세션이 `git stash`에 넣어 두었습니다"),
             Self::CheckedOutAnother => {
-                f.write_str("세션을 시작할 때와 다른 branch가 checkout되어 있습니다")
+                f.write_str("세션을 시작할 때와 다른 브랜치가 checkout되어 있습니다")
             }
-            Self::OtherWorktree => f.write_str("다른 worktree가 이 branch를 checkout했습니다"),
-            Self::MovedMeanwhile => f.write_str("세션에 없는 commit이 branch에 있습니다"),
+            Self::OtherWorktree => f.write_str("다른 worktree가 이 브랜치를 checkout했습니다"),
+            Self::MovedMeanwhile => f.write_str("세션에 없는 커밋이 브랜치에 있습니다"),
             Self::MovedBack => f.write_str(
-                "그사이 branch를 되돌렸으므로, 옮기면 버린 것이 돌아올 수 있습니다. 필요하면 그 \
+                "그사이 브랜치를 되돌렸으므로, 옮기면 버린 것이 돌아올 수 있습니다. 필요하면 그 \
                  이름을 merge하세요",
             ),
-            Self::NotAhead => f.write_str("branch에 있는 commit을 세션이 고쳐 썼습니다"),
+            Self::NotAhead => f.write_str("브랜치에 있는 커밋을 세션이 고쳐 썼습니다"),
             Self::Staged => f.write_str("stage해 둔 변경과 부딪칩니다"),
             Self::Locked => f.write_str(
-                "저장소에서 다른 git이 일하고 있거나, 강제로 끝난 git이 index.lock이나 branch의 \
+                "저장소에서 다른 git이 일하고 있거나, 강제로 끝난 git이 index.lock이나 브랜치의 \
                  .lock 파일을 남겼습니다",
             ),
             Self::ClosedFile(path) => write!(
@@ -256,7 +253,7 @@ impl fmt::Display for NotBrought {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SubmoduleLink(commit) => {
-                write!(f, "commit {commit}이 submodule link를 더하거나 바꿉니다")
+                write!(f, "커밋 {commit}이 submodule link를 더하거나 바꿉니다")
             }
             Self::Failed(said) => f.write_str(said),
         }
@@ -295,7 +292,7 @@ impl fmt::Display for WithoutGit {
             Self::Sparse => f.write_str("저장소가 sparse checkout입니다"),
             Self::OldGit(version) => write!(
                 f,
-                "이 git은 {}입니다. 세션의 commit을 꺼내려면 git 2.34 이상이 필요합니다. git을, \
+                "이 git은 {}입니다. 세션의 커밋을 꺼내려면 git 2.34 이상이 필요합니다. git을, \
                  macOS에서는 Command Line Tools를 업데이트하세요",
                 quoted(version)
             ),
