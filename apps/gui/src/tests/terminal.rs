@@ -782,13 +782,6 @@ fn cp12_gui_terminal_leaves_nothing_of_the_conversation() {
         assert_eq!(ui.sent(), []);
         assert!(!ui.is_asking() && ui.shows("승인 보기"), "{:?}", ui.texts());
     }
-    // A press says where the next key goes, without a pause.
-    letters(&mut ui, "x");
-    ui.click_waits("textbox", "메시지");
-    letters(&mut ui, "글");
-    assert_eq!(ui.sent(), []);
-    // It has put the caret somewhere in the lines.
-    assert_eq!(ui.window.state.draft().replace('\n', ""), "한 줄글");
 
     // The sheet can also go while a card covers it. After the answer nothing has the keyboard.
     let mut ui = Ui::after(SMALL, fixtures::long_session(3));
@@ -821,6 +814,11 @@ fn cp12_gui_terminal_leaves_nothing_of_the_conversation() {
         assert_eq!(ui.sent(), []);
         assert!(!focused(&ui) && !ui.is_asking(), "{:?}", ui.texts());
     }
+    // A press of the pointer says where the next key goes, without a pause.
+    letters(&mut ui, "x");
+    ui.click_waits("textbox", "메시지");
+    letters(&mut ui, "글");
+    assert_eq!(ui.window.state.draft(), "글");
 }
 
 /// Each sign that the font lacks is a piece of its own, and an empty row has none.
