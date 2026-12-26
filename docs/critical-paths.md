@@ -2083,3 +2083,5 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-21 | `cp21_large_folder_is_recorded_or_not_said` | linux |
 | CP-21 | `cp21_file_that_was_closed_comes_back_older_than_it_was` | macos |
 | CP-21 | `cp21_file_that_was_closed_comes_back_older_than_it_was` | linux |
+| CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | macos |
+| CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | linux |
