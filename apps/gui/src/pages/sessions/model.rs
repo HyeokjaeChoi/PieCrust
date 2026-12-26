@@ -169,12 +169,6 @@ impl Sessions {
             .map(SessionEntry::title)
     }
 
-    /// Whether the user gave this session a name, as far as the last list knows.
-    pub(crate) fn named(&self, id: &str) -> bool {
-        let mut entries = self.entries.iter().flatten();
-        entries.any(|entry| entry.id.as_str() == id && entry.name.is_some())
-    }
-
     pub(crate) fn close_menu(&mut self) {
         self.menu = None;
     }

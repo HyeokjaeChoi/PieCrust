@@ -1455,20 +1455,11 @@ fn place(chat: &Chat, shown: bool, narrow: bool, k: &Kit) -> El {
         .child(label(folder(name), theme::SMALL, k.fg.subtle))
 }
 
-/// The folder that the agent works in, by its name and by its whole path, once that is known.
-pub(crate) fn folder_of(chat: &Chat) -> Option<(String, String)> {
-    let whole = chat.workspace();
-    let known = chat.seat.state == State::Attached && !whole.is_empty();
-    known.then(|| {
-        let name = whole.rsplit('/').find(|part| !part.is_empty());
-        (folder(name.unwrap_or(whole)), whole.to_owned())
-    })
-}
-
-/// What the bar says about where the agent works. `None` while there is no conversation.
+/// What the bar says about where the agent works. `None` while neither that nor a conversation is
+/// known.
 pub(crate) fn headed(chat: &Chat, narrow: bool, k: &Kit) -> Option<El> {
     let shown = chat.seat.state == State::Attached;
-    (!chat.items.is_empty()).then(|| place(chat, shown, narrow, k))
+    (shown || !chat.items.is_empty()).then(|| place(chat, shown, narrow, k))
 }
 
 /// A folder whose name would push everything else out of the row is shortened.

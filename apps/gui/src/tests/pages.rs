@@ -2242,7 +2242,7 @@ fn cp12_gui_what_increased_contrast_asks_for_has_no_edge() {
 }
 
 #[test]
-fn cp12_gui_bar_says_again_what_was_asked_first() {
+fn cp12_gui_bar_does_not_say_which_session_is_open() {
     let listed = |name: Option<&str>| {
         let mut session = entry(9, "~/work/parser", "파서를 고쳐 줘", 5, true);
         session.name = name.map(Text::new);
@@ -2256,17 +2256,22 @@ fn cp12_gui_bar_says_again_what_was_asked_first() {
         let shown = title.text.unwrap().replace('\u{2060}', "");
         (shown, title.accessible_name.unwrap())
     };
-    let said = |shown: &str, name: &str| (shown.to_owned(), name.to_owned());
+    let said = |name: &str| (name.to_owned(), name.to_owned());
     let mut ui = Ui::new(WIDE);
-    assert_eq!(heading(&ui), said("work", "새 대화"));
+    assert_eq!(heading(&ui), said("새 세션"));
     ui.events([Event::UserMessage("파서를 고쳐 줘".into())]);
     ui.update(listed(None));
-    // The folder, once: no path beside it or below the input.
-    assert_eq!(heading(&ui), said("work", "파서를 고쳐 줘"));
-    assert!(!ui.shows("~/"), "{:#?}", ui.texts());
+    // What was asked first, then where it works, once: nothing below the input.
+    assert_eq!(heading(&ui), said("파서를 고쳐 줘"));
+    assert_eq!(
+        ui.texts()
+            .iter()
+            .filter(|text| text.as_str() == "work")
+            .count(),
+        1
+    );
     ui.update(listed(Some("파서 손보기")));
-    assert_eq!(heading(&ui), said("파서 손보기", "파서 손보기"));
-    assert!(ui.shows("~/"));
+    assert_eq!(heading(&ui), said("파서 손보기"));
 }
 
 #[test]

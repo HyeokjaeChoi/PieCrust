@@ -346,27 +346,16 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
 fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Vec<El>) -> El {
     // In one look the bar says which session this is also beside the list, and where it works.
     let narrow_row = app.layout.row() < theme::ROOMY;
-    let heading = |words: String| {
-        label(words, theme::UI_STRONG, k.fg.neutral)
+    let folder = k.form.then(|| chat::headed(&app.chat, narrow_row, k));
+    let folder = folder.flatten();
+    // Or else the list beside it says which session this is.
+    let title = (alone || folder.is_some()).then(|| {
+        let name = title(app).unwrap_or("새 세션").to_owned();
+        label(name, theme::PANEL_TITLE, k.fg.neutral)
             .role("heading")
             .level(1)
             .key("title")
-    };
-    let session = || title(app).unwrap_or("새 대화").to_owned();
-    // Until the user names a session, its name is only what was asked first, which stands right
-    // below. The bar says the folder then, and the heading is still that of the session.
-    let named = app.desk.id().is_some_and(|id| app.sessions.named(id));
-    let unnamed = (k.form && !named).then(|| chat::folder_of(&app.chat));
-    let (title, folder) = match unnamed.flatten() {
-        Some((name, whole)) => (Some(heading(name).label(session()).help(whole)), Some(el())),
-        None => {
-            let folder = k.form.then(|| chat::headed(&app.chat, narrow_row, k));
-            let folder = folder.flatten();
-            // Or else the list beside it says which session this is.
-            let title = (alone || folder.is_some()).then(|| heading(session()));
-            (title, folder)
-        }
-    };
+    });
     let new = icon_button(k, &WRITE, "새 세션")
         .press_on_return(true)
         .on_press(new_session);

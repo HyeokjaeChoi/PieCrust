@@ -208,8 +208,10 @@ pub(crate) const TITLE: TextStyle = TextStyle::new(26.0, STRONG).lh(34.0).tracki
 pub(crate) const APPROVAL_TITLE: TextStyle = TextStyle::new(20.0, STRONG).lh(28.0).tracking(-0.2);
 /// A host, a path or an argument that is agreed to.
 pub(crate) const APPROVAL_VALUE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22.0).mono();
-/// The title of a dialog or of a panel.
-pub(crate) const PANEL_TITLE: TextStyle = TextStyle::new(18.0, STRONG).lh(26.0).tracking(-0.18);
+/// The title of a dialog, and a sum that stands for a panel.
+pub(crate) const DIALOG_TITLE: TextStyle = TextStyle::new(18.0, STRONG).lh(26.0).tracking(-0.18);
+/// The title of a panel, and of the conversation beside it.
+pub(crate) const PANEL_TITLE: TextStyle = TextStyle::new(16.0, STRONG).lh(24.0).tracking(-0.16);
 pub(crate) const BODY: TextStyle = TextStyle::new(16.0, REGULAR).lh(26.0);
 pub(crate) const BODY_STRONG: TextStyle = TextStyle::new(16.0, STRONG).lh(26.0);
 /// One line of a list, or a field.
@@ -633,7 +635,7 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
         fill: Some(bg.floating.rest),
         border_width: HAIR,
         border_color: Some(stroke.weak),
-        title: Some(PANEL_TITLE),
+        title: Some(DIALOG_TITLE),
         ..DialogMetrics::kit(&k)
     });
     k.metrics.keybind = Some(KeybindMetrics {

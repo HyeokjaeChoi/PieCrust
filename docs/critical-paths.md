@@ -766,8 +766,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_diff_has_colours_or_faces_that_are_not_ours` | linux |
 | CP-12 | `cp12_gui_composer_looks_focused_while_another_field_or_a_button_is` | macos |
 | CP-12 | `cp12_gui_composer_looks_focused_while_another_field_or_a_button_is` | linux |
-| CP-12 | `cp12_gui_bar_says_again_what_was_asked_first` | macos |
-| CP-12 | `cp12_gui_bar_says_again_what_was_asked_first` | linux |
+| CP-12 | `cp12_gui_bar_does_not_say_which_session_is_open` | macos |
+| CP-12 | `cp12_gui_bar_does_not_say_which_session_is_open` | linux |
 | CP-12 | `cp12_gui_question_touches_the_conversation` | macos |
 | CP-12 | `cp12_gui_question_touches_the_conversation` | linux |
 | CP-12 | `cp12_gui_hint_of_the_field_breaks_in_a_narrow_window` | macos |

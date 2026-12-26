@@ -49,7 +49,7 @@ pub(crate) fn view<S: 'static>(
     // The first line is what was spent.
     let spent = lines.next();
     let so_far = section("지금까지", k)
-        .children(spent.map(|line| paragraph(line, theme::PANEL_TITLE, k.fg.neutral)))
+        .children(spent.map(|line| paragraph(line, theme::DIALOG_TITLE, k.fg.neutral)))
         .children(lines.map(|line| paragraph(line, theme::NOTE, k.fg.muted)));
     let groups = cost.groups().map(|part| group(part, k, port.ask));
     let body = col()
