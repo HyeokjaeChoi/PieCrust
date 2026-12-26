@@ -318,6 +318,23 @@ fn cp13_gui_way_down_approves_or_moves_the_answers() {
 }
 
 #[test]
+fn cp13_gui_answers_are_covered_while_the_pointer_is_on_the_way_down() {
+    for question in questions() {
+        let mut ui = Ui::new((480.0, 360.0));
+        ui.asks(&question);
+        ui.seconds(3);
+        let answers = format!("answers {} {}", question.id.process, question.id.number);
+        let keys = ui.window.elements().into_iter().filter_map(|one| one.key);
+        assert_eq!(keys.filter(|key| **key == *answers).count(), 1);
+        let before = ui.window.drawn_above(&answers);
+        let [x, y, width, height] = ui.rect(DOWN);
+        ui.window.pointer_move(x + width / 2.0, y + height / 2.0);
+        ui.seconds(2);
+        assert_eq!(ui.window.drawn_above(&answers), before);
+    }
+}
+
+#[test]
 fn cp13_gui_enter_or_a_shortcut_approves() {
     let [push, host, ..] = questions();
     let mut ui = Ui::new(USUAL);
