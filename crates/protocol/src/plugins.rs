@@ -77,6 +77,11 @@ impl Plugin {
             Turned::On => ("켜짐", "끄기", false),
             Turned::Off => ("꺼짐", "켜기", true),
             Turned::Next => ("꺼짐 · 다음 세션부터 켜집니다", "끄기", false),
+            Turned::OnlyNow => (
+                "꺼짐 · 저장하지 못해 이 세션에서만 꺼져 있습니다",
+                "켜기",
+                true,
+            ),
         }
     }
 }
@@ -104,6 +109,8 @@ pub enum Turned {
     Off,
     /// Off in this session, on in the next.
     Next,
+    /// The user turned it off, but that could not be saved.
+    OnlyNow,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -334,6 +341,7 @@ mod tests {
             (Turned::On, "켜짐", false),
             (Turned::Off, "꺼짐", true),
             (Turned::Next, "다음 세션", false),
+            (Turned::OnlyNow, "저장하지 못해 이 세션에서만", true),
         ];
         for (turned, word, on) in turned {
             let whose = Whose::Mine;

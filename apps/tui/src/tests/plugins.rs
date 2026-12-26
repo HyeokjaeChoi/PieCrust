@@ -78,6 +78,11 @@ fn cp29_tui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way() {
         (Turned::On, "켜짐", false),
         (Turned::Off, "꺼짐", true),
         (Turned::Next, "꺼짐 · 다음 세션부터 켜집니다", false),
+        (
+            Turned::OnlyNow,
+            "꺼짐 · 저장하지 못해 이 세션에서만 꺼져 있습니다",
+            true,
+        ),
     ] {
         let mut found = fixtures::plugins();
         found.each[0].turned = turned;
