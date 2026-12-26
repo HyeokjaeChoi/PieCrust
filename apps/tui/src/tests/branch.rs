@@ -634,6 +634,7 @@ fn cp21_delete_question_hides_what_is_lost_or_its_answers() {
             bytes: Some(3 << 20),
             until,
         },
+        folder: None,
     };
     ui.update(Update::Kept(Kept::Weigh(of), KeptAnswer::Weighed(weighed)));
     let answers = |ui: &Ui| {

@@ -28,6 +28,7 @@ use tokio::time::timeout;
 
 #[cfg(target_os = "macos")]
 use crate::KEY_SERVICE;
+use crate::apart::{self, Apart};
 use crate::approvals::{self, Approvals, BringOut, Driver, Unasked};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
@@ -377,6 +378,7 @@ async fn begin(
     let Start {
         session,
         workspace,
+        apart,
         state_dir,
         instructions: own_instructions,
         journal,
@@ -407,13 +409,14 @@ async fn begin(
     let node = node_dir.join("bin/node");
     let home = environment.home.clone();
     let (prepared, left) =
-        part(move || prepare(&workspace, &state_dir, &run_dir, &own, programs)).await?;
+        part(move || prepare(&workspace, &apart, &state_dir, &run_dir, &own, programs)).await?;
     let Prepared {
         policy,
         mut inputs,
         own,
         mut directory,
         servers,
+        apart,
     } = prepared;
     // A command whose session process and watcher were killed may still work in the workspace.
     #[cfg(target_os = "linux")]
@@ -438,6 +441,8 @@ async fn begin(
     .map_err(|error| directory_problem(&inputs.workspace, error))?;
     let kept = record.clone();
     let cli = pi_cli.clone();
+    let of_folder = own.clone();
+    let is_apart = apart.is_some();
     let (policy, mut inputs, commits, uses_lfs, commands, asked, programs) = part(move || {
         if let Some(record) = &kept {
             continue_record(record, &inputs.session_dir)?;
@@ -454,7 +459,7 @@ async fn begin(
                     .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
                 Err(WithoutGit::NotTheRoot)
             }
-            Some(own) => own_git(&own, &mut inputs, &policy)?,
+            Some(own) => own_git(&own, &mut inputs, &policy, is_apart)?,
         };
         let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
         let git = commits.as_ref().ok().map(Commits::git_version);
@@ -470,6 +475,18 @@ async fn begin(
         ))
     })
     .await?;
+    let policy = if apart.as_ref().is_some_and(|apart| !apart.made) {
+        let commits = commits.as_ref();
+        commits.map_err(|why| Refusal::Apart(why.to_string()))?;
+        let inputs = inputs.clone();
+        let fill = move || apart::fill(inputs, &policy, of_folder.as_deref()).map(|()| policy);
+        // Not as long as the other parts: it may write thousands of files.
+        let filled = spawn_blocking(fill).await;
+        let filled = filled.map_err(|error| error.to_string()).flatten();
+        filled.map_err(Refusal::Apart)?
+    } else {
+        policy
+    };
     let notes = Notes {
         state_dir: inputs.state_dir.clone(),
         session: own_id,
@@ -490,10 +507,14 @@ async fn begin(
         let of_host = commits.as_ref().ok().map(Commits::excludes);
         Points {
             files: files.clone(),
-            places,
             session: session.clone(),
-            folder: inputs.state_dir.join(points::FOLDER),
+            folder: match apart {
+                // Those of another folder are ways back to other files.
+                Some(_) => places.policy(&inputs.workspace).join(points::FOLDER),
+                None => inputs.state_dir.join(points::FOLDER),
+            },
             excludes: excludes.into_iter().chain(of_host).collect(),
+            places,
         }
     });
     let mut remembered = false;
@@ -803,6 +824,7 @@ struct Prepared {
     own: Option<PathBuf>,
     directory: Directory,
     servers: mcp::Servers,
+    apart: Option<Apart>,
 }
 
 /// What a start does up to the probe, with an empty workspace, no policy and no proxy. Leaves
@@ -825,7 +847,7 @@ fn probe_in(base: &Path, kept: &Path, run_dir: &Path, programs: Programs) -> Res
     };
     let state = base.join("state");
     // What dead sessions have left stays for the next start of a session.
-    let (prepared, _left) = prepare(&workspace, &state, run_dir, &own, programs)?;
+    let (prepared, _left) = prepare(&workspace, &None, &state, run_dir, &own, programs)?;
     let Prepared {
         policy,
         mut inputs,
@@ -835,12 +857,16 @@ fn probe_in(base: &Path, kept: &Path, run_dir: &Path, programs: Programs) -> Res
     #[cfg(target_os = "linux")]
     make_directory(&inputs.git_dir)
         .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
-    let unheard = |error: io::Error| Refusal::Proxy(error.to_string());
-    let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(unheard)?;
-    let port = proxy.local_addr().map_err(unheard)?.port();
-    inputs.proxy_port = NonZeroU16::new(port).unwrap_or(NonZeroU16::MIN);
+    let _proxy = no_proxy(&mut inputs).map_err(|error| Refusal::Proxy(error.to_string()))?;
     let cleared = piecrust_sandbox::clear(&inputs, &policy);
     cleared.map(drop).map_err(Refusal::Sandbox)
+}
+
+/// For a sandbox without a proxy: nobody answers at the port as long as this is held.
+pub(crate) fn no_proxy(inputs: &mut Inputs) -> io::Result<TcpListener> {
+    let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    inputs.proxy_port = NonZeroU16::new(proxy.local_addr()?.port()).unwrap_or(NonZeroU16::MIN);
+    Ok(proxy)
 }
 
 /// What nothing inside may reach, beside the directories that every session has.
@@ -853,13 +879,14 @@ struct Own {
 /// sessions have left.
 fn prepare(
     workspace: &Path,
+    apart: &Option<Apart>,
     state_dir: &Path,
     run_dir: &Path,
     own_files: &Own,
     programs: Programs,
 ) -> Result<(Prepared, Vec<Directory>), Refusal> {
     let state_dir = own_directory(state_dir)?;
-    let policy = read_policy(&state_dir)?;
+    let mut policy = read_policy(&state_dir)?;
     let servers = read_servers(&state_dir)?;
     let closed = Err(HostDenial::DeniedByPolicy);
     if let Some((name, remote)) = servers
@@ -876,6 +903,14 @@ fn prepare(
     let unresolved =
         |_| Refusal::Sandbox(piecrust_sandbox::Refusal::Unresolved(workspace.to_owned()));
     let workspace = fs::canonicalize(workspace).map_err(unresolved)?;
+    if let Some(apart) = apart {
+        let moved = apart.policy_in(&workspace, &mut policy);
+        moved.map_err(Refusal::Apart)?;
+        #[cfg(target_os = "linux")]
+        if !apart.made {
+            apart.cover(&workspace, &policy).map_err(Refusal::Apart)?;
+        }
+    }
     let (own, git_dir) = match git_dir(&workspace)? {
         Some((own, common)) => (Some(own), common),
         None => (None, workspace.join(".git")),
@@ -913,6 +948,7 @@ fn prepare(
         own,
         directory,
         servers,
+        apart: apart.clone(),
     };
     Ok((prepared, left))
 }
@@ -964,6 +1000,7 @@ fn own_git(
     own: &Path,
     inputs: &mut Inputs,
     policy: &Policy,
+    is_apart: bool,
 ) -> Result<Result<Commits, WithoutGit>, Refusal> {
     let git_dir = inputs.git_dir.clone();
     let mut make = || {
@@ -973,6 +1010,10 @@ fn own_git(
         let stores = host.stores(policy)?;
         let session = inputs.session_dir.join(PRIVATE);
         host.private(&session, &alternates(&git_dir, &stores), policy)?;
+        if is_apart {
+            let list = inputs.session_dir.join("ro/closed");
+            host.leave_closed(&session, &denied_in(&inputs.workspace, policy), &list)?;
+        }
         inputs.submodules = host.submodules(&inputs.workspace)?;
 
         let word = |path: &Path| {
@@ -1396,7 +1437,7 @@ pub(crate) fn read_policy(state_dir: &Path) -> Result<Policy, Refusal> {
 ///
 /// `.git` is part of the workspace, so a link is not followed: it could name any repository of
 /// the user, and the session's commits go into the one that is returned here.
-fn git_dir(workspace: &Path) -> Result<Option<(PathBuf, PathBuf)>, Refusal> {
+pub(crate) fn git_dir(workspace: &Path) -> Result<Option<(PathBuf, PathBuf)>, Refusal> {
     let dot_git = workspace.join(".git");
     let found = match fs::symlink_metadata(&dot_git) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),

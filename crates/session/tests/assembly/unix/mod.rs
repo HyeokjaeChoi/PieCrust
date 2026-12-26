@@ -1,3 +1,4 @@
+mod apart;
 mod approvals;
 mod attach;
 mod branch;
@@ -51,6 +52,15 @@ macro_rules! tests {
 }
 
 tests! {
+    apart:
+        cp04_folder_of_its_own_runs_what_the_repository_names
+        cp04_session_in_a_folder_of_its_own_changes_the_users_or_another_branch
+        cp07_what_the_policy_denies_is_open_in_a_folder_of_its_own
+        cp21_folder_of_its_own_goes_with_more_than_the_user_was_told
+        cp21_folder_of_its_own_is_left_half_made_or_goes_with_work_in_it
+        cp21_removal_of_a_folder_that_is_killed_leaves_half_of_it
+        cp05_folder_of_its_own_is_made_of_what_is_no_whole_repository
+        cp12_yes_to_a_skill_counts_for_another_content_in_a_folder_of_its_own;
     branch:
         cp21_model_hears_what_was_cut_off
         cp21_branch_changes_the_earlier_session

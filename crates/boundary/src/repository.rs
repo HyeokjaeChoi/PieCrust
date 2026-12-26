@@ -25,6 +25,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use piecrust_policy::Policy;
 use piecrust_policy::display::quoted;
+use piecrust_policy::path::commit_touches_closed;
 
 use crate::commits::WithoutGit;
 use crate::start::alternates;
@@ -557,13 +558,8 @@ impl Host {
         policy: &Policy,
     ) -> Result<(), Unusable> {
         let settings = self.settings()?;
-        let told = |name: &str| {
-            let mut told = settings.iter().filter(|(key, _)| key == name);
-            told.next_back().map(|(_, value)| value.as_str())
-        };
-        if told("core.sparsecheckout").is_some_and(|value| value == "true") {
-            return Err(Unusable::Without(WithoutGit::Sparse));
-        }
+        whole(&settings)?;
+        let told = |name: &str| last(&settings, name);
         let short = self
             .branch
             .as_ref()
@@ -651,6 +647,51 @@ impl Host {
             _ => {}
         }
         read(&["read-tree", start])
+    }
+
+    /// Marks the files that the sandbox closes in the index of this git directory: they are not in
+    /// the folder that was made for a session, and git is not to take that for a removal. `denied`
+    /// is relative to the workspace. `list` is a file that nothing inside writes. Returns the names
+    /// of the others, as git takes them from stdin with `-z`.
+    pub(crate) fn leave_closed(
+        &self,
+        directory: &Path,
+        denied: &[String],
+        list: &Path,
+    ) -> Result<Vec<u8>, String> {
+        let run = |arguments: &[&str], input| {
+            let answer = self.run_elsewhere(Path::new("/"), directory, arguments, input)?;
+            match answer.code {
+                Some(0) => Ok(answer.stdout),
+                _ => Err(problem(answer.said)),
+            }
+        };
+        let files = run(&["ls-files", "-z"], Stdio::null())?;
+        let names = files.split_inclusive(|byte| *byte == 0);
+        let (closed, open): (Vec<&[u8]>, Vec<&[u8]>) = names.partition(|name| {
+            let name = name.strip_suffix(b"\0").unwrap_or(name);
+            commit_touches_closed(&String::from_utf8_lossy(name), denied)
+        });
+        let open = open.concat();
+        if closed.is_empty() {
+            return Ok(open);
+        }
+        let closed = closed.concat();
+        write(list, &closed)?;
+        let input = File::open(list).map_err(at(list))?;
+        let mark = ["update-index", "--skip-worktree", "-z", "--stdin"];
+        keeping_time(&directory.join("index"), || run(&mark, input.into()))?;
+        fs::remove_file(list).map_err(at(list))?;
+        Ok(open)
+    }
+
+    pub(crate) fn is_of_the_same(&self, other: &Self) -> bool {
+        self.common == other.common
+    }
+
+    /// Whether every file of a commit is meant to be there.
+    pub(crate) fn is_whole(&self) -> Result<(), Unusable> {
+        whole(&self.settings()?)
     }
 
     /// The settings that a session may know something of: names in lower case where git does
@@ -766,6 +807,19 @@ impl Host {
             start: text("start"),
             until: Instant::now(),
         })
+    }
+}
+
+/// What git goes by if a setting is there twice.
+fn last<'a>(settings: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    let told = settings.iter().rfind(|(key, _)| key == name);
+    told.map(|(_, value)| value.as_str())
+}
+
+fn whole(settings: &[(String, String)]) -> Result<(), Unusable> {
+    match last(settings, "core.sparsecheckout") {
+        Some("true") => Err(Unusable::Without(WithoutGit::Sparse)),
+        _ => Ok(()),
     }
 }
 

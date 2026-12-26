@@ -66,6 +66,16 @@ pub struct Weighed {
     /// not be counted: there may be some.
     pub commits: Option<u32>,
     pub ways_back: Lost,
+    /// The session has a folder of its own, and no other session works there: it goes too.
+    pub folder: Option<LostFolder>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LostFolder {
+    /// Files in it that are not as the last commit of its branch has them, without those that git
+    /// ignores. `None` if they could not be counted.
+    pub changes: Option<u32>,
 }
 
 /// Without a way back.
@@ -74,6 +84,7 @@ impl From<Option<u32>> for Weighed {
         Self {
             commits,
             ways_back: Lost::default(),
+            folder: None,
         }
     }
 }

@@ -7,7 +7,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use piecrust_core::{FilePath, PathFlavor, Policy};
+use piecrust_core::{FilePath, PathFlavor, Policy, Text};
 pub use piecrust_protocol::attach::{
     ATTACHED_MARK, MAX_ATTACHED, MAX_ATTACHED_BYTES, Upload, image_type, listed, written,
 };
@@ -77,22 +77,38 @@ pub enum Picked {
 pub struct Folders {
     /// Its path as it is on the disk, and empty before a session is open.
     pub workspace: PathBuf,
+    /// The folder that the user chose. It is another one if `workspace` was made for the session.
+    pub chosen: PathBuf,
+    /// If it was: the branch that it is on.
+    pub branch: Option<Text>,
     /// Those of the policy, or why they are not known.
     listed: Result<Vec<PathBuf>, String>,
 }
 
 impl Folders {
-    pub fn new(home: &Path, workspace: PathBuf) -> Self {
-        let listed = write_paths(&Places::new(home), &workspace);
-        Self { workspace, listed }
+    /// `apart` is the folder that the user chose and the branch, if `workspace` was made from it.
+    pub fn new(home: &Path, workspace: PathBuf, apart: Option<(PathBuf, Text)>) -> Self {
+        let (chosen, branch) = match apart {
+            Some((chosen, branch)) => (chosen, Some(branch)),
+            None => (workspace.clone(), None),
+        };
+        Self {
+            listed: write_paths(&Places::new(home), &chosen),
+            workspace,
+            chosen,
+            branch,
+        }
     }
 }
 
 /// With a policy that opens nothing.
 impl<P: Into<PathBuf>> From<P> for Folders {
     fn from(workspace: P) -> Self {
+        let workspace = workspace.into();
         Self {
-            workspace: workspace.into(),
+            chosen: workspace.clone(),
+            workspace,
+            branch: None,
             listed: Ok(Vec::new()),
         }
     }
@@ -646,7 +662,7 @@ mod tests {
         fs::create_dir_all(&policy).unwrap();
         let listed = |paths: &str| {
             fs::write(policy.join(POLICY_FILE), paths).unwrap();
-            Folders::new(&at, work.clone())
+            Folders::new(&at, work.clone(), None)
         };
         let is_file = |picked: &Result<Picked, String>| matches!(picked, Ok(Picked::File(_)));
         let linked = cache.join("folder/kept.png");
