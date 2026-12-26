@@ -4,7 +4,7 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use piecrust_policy::cost::NotSent;
-use piecrust_policy::makers::{ANTHROPIC, MINIMAX};
+use piecrust_policy::makers::{ANTHROPIC, DEEPSEEK, MINIMAX};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -50,6 +50,19 @@ impl World {
     fn choose_other(&self) {
         self.makers.open(&MINIMAX, OTHER_KEY.into()).unwrap();
         self.makers.choose(Some(&MINIMAX));
+    }
+
+    /// The headers of pi's client for an API of the Chat kind.
+    fn chat(&self, length: usize) -> Vec<(&'static str, String)> {
+        let mut headers = self.pi(length);
+        headers.retain(|(name, _)| !["x-api-key", "anthropic-version"].contains(name));
+        headers.push(("authorization", format!("Bearer {}", self.token)));
+        headers
+    }
+
+    async fn chat_status(&self, target: &str, body: &str) -> u16 {
+        let request = render(target, &self.chat(body.len()), body);
+        self.exchange(&request).await.status
     }
 }
 
@@ -250,4 +263,103 @@ async fn cp30_image_of_a_size_that_nobody_knows_leaves_under_a_limit() {
     world.spending.change(|ledger| ledger.set_limit(None));
     assert_eq!(world.status(OTHER_TARGET, &body).await, 200);
     assert!(other_requests.try_recv().is_ok());
+}
+
+/// A maker with an API of the Chat kind: its own place, its own fields, and what it cost.
+#[tokio::test]
+async fn cp30_chat_request_leaves_as_one_for_claude() {
+    let authority = Authority::new();
+    let (first, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    let answer = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
+        data: {\"model\":\"deepseek-flash\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\
+        \"usage\":{\"prompt_tokens\":1000000,\"prompt_cache_hit_tokens\":500000,\
+        \"completion_tokens\":100000,\"total_tokens\":1100000}}\n\ndata: [DONE]\n\n";
+    let (second, mut other_requests) = llm(authority.server("api.deepseek.com"), answer).await;
+    let mut fake = outside(&authority, first);
+    fake.names
+        .insert("api.deepseek.com.".to_owned(), vec![OTHER_ADDRESS]);
+    let address = SocketAddr::new(OTHER_ADDRESS, 443);
+    fake.routes.insert(address, second);
+    let world = World::new("", fake).await;
+    world.makers.open(&DEEPSEEK, OTHER_KEY.into()).unwrap();
+    world.makers.choose(Some(&DEEPSEEK));
+
+    let body = r#"{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"stream":true,"store":false,"max_tokens":10"#;
+    let target = "POST /llm/deepseek/chat/completions";
+    assert_eq!(world.chat_status(target, &format!("{body}}}")).await, 200);
+    let seen = other_requests.try_recv().unwrap();
+    let sent = format!(r#"{body},"stream_options":{{"include_usage":true}}}}"#);
+    let mut lines: Vec<&str> = seen.head.split("\r\n").collect();
+    lines.retain(|line| !line.is_empty());
+    assert_eq!(lines.remove(0), "POST /chat/completions HTTP/1.1");
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            "accept-encoding: identity",
+            "accept: application/json",
+            "authorization: Bearer sk-api-MARKER-OF-THE-OTHER-KEY",
+            &format!("content-length: {}", sent.len()),
+            "content-type: application/json",
+            "host: api.deepseek.com",
+            "user-agent: piecrust",
+        ]
+    );
+    assert_eq!(seen.body, sent.as_bytes());
+    assert!(requests.try_recv().is_err());
+    // $0.30, $0.006 and $1.20 for a million tokens.
+    let spent = 150_000 + 3_000 + 120_000;
+    let account = world.settled().await;
+    assert_eq!((account.spent, account.guessed), (spent, 0));
+
+    // Without a number that bounds the answer it would cost what the maker likes.
+    let without = body.replace(r#","max_tokens":10"#, "}");
+    assert_eq!(world.chat_status(target, &without).await, 400);
+    let wrong = "POST /llm/deepseek/v1/messages?beta=true";
+    // No maker is named there, so the token is asked for as Claude's client sends it.
+    assert_eq!(world.status(wrong, &format!("{body}}}")).await, 404);
+    assert!(requests.try_recv().is_err() && other_requests.try_recv().is_err());
+}
+
+/// pi's client for these sends its key, which is the token of the session, in another header.
+#[tokio::test]
+async fn cp06_chat_request_without_the_session_token_gets_the_key_used() {
+    let authority = Authority::new();
+    let (first, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    let mut fake = outside(&authority, first);
+    fake.names
+        .insert("api.deepseek.com.".to_owned(), vec![OTHER_ADDRESS]);
+    let world = World::new("", fake).await;
+    world.makers.open(&DEEPSEEK, OTHER_KEY.into()).unwrap();
+    world.makers.choose(Some(&DEEPSEEK));
+    let body =
+        r#"{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"max_tokens":10}"#;
+    let token = &world.token;
+    let right = format!("Bearer {token}");
+    for headers in [
+        vec![],
+        vec![("x-api-key", token.clone())],
+        vec![("authorization", token.clone())],
+        vec![("authorization", format!("bearer {token}"))],
+        vec![("authorization", format!("Bearer {token}0"))],
+        vec![("authorization", format!("Bearer {}", "0".repeat(64)))],
+        vec![("authorization", format!("Bearer {OTHER_KEY}"))],
+        vec![("authorization", right.clone()), ("authorization", right)],
+    ] {
+        let mut all = world.chat(body.len());
+        all.retain(|(name, _)| *name != "authorization");
+        all.extend(headers.clone());
+        let request = render("POST /llm/deepseek/chat/completions", &all, body);
+        let reply = world.exchange(&request).await;
+        let message = "PieCrust needs the session token as authorization";
+        assert_eq!(
+            reply.error(),
+            (401, "authentication_error", message),
+            "{headers:?}"
+        );
+    }
+    assert!(world.asked().is_empty() && world.dialed().is_empty());
+    // And that header does not stand for the one of pi's client for Claude.
+    assert_eq!(world.chat_status(TARGET, BODY).await, 401);
+    assert!(requests.try_recv().is_err());
 }

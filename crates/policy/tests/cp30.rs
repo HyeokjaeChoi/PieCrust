@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use piecrust_policy::Policy;
 use piecrust_policy::cost::Ledger;
 use piecrust_policy::llm::{Refusal, Request, TARGET, Upstream, check};
-use piecrust_policy::makers::{ANTHROPIC, MAKERS, MINIMAX, Maker, named, of};
+use piecrust_policy::makers::{ANTHROPIC, FOR_PI, MAKERS, MINIMAX, Maker, Way, at, named, of};
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::tunnel::{Denial, target};
 
@@ -40,23 +40,89 @@ fn asks(model: &str) -> String {
 
 #[test]
 fn cp30_key_of_a_maker_goes_to_a_host_that_is_not_its_own() {
-    let anthropic = (
-        "anthropic",
-        "api.anthropic.com",
-        "/v1/messages?beta=true",
-        ("x-api-key", ""),
-        "anthropic-api-key",
-    );
-    let minimax = (
-        "minimax",
-        "api.minimax.io",
-        "/anthropic/v1/messages?beta=true",
-        ("authorization", "Bearer "),
-        "minimax-api-key",
-    );
+    const BEARER: (&str, &str) = ("authorization", "Bearer ");
+    let expected = [
+        (
+            "anthropic",
+            "api.anthropic.com",
+            "/v1/messages?beta=true",
+            ("x-api-key", ""),
+            "anthropic-api-key",
+        ),
+        (
+            "deepseek",
+            "api.deepseek.com",
+            "/chat/completions",
+            BEARER,
+            "deepseek-api-key",
+        ),
+        (
+            "moonshotai",
+            "api.moonshot.ai",
+            "/v1/chat/completions",
+            BEARER,
+            "moonshotai-api-key",
+        ),
+        (
+            "minimax",
+            "api.minimax.io",
+            "/anthropic/v1/messages?beta=true",
+            BEARER,
+            "minimax-api-key",
+        ),
+        (
+            "zai",
+            "api.z.ai",
+            "/api/paas/v4/chat/completions",
+            BEARER,
+            "zai-api-key",
+        ),
+        (
+            "alibaba",
+            "dashscope-intl.aliyuncs.com",
+            "/compatible-mode/v1/chat/completions",
+            BEARER,
+            "alibaba-api-key",
+        ),
+        (
+            "mistral",
+            "api.mistral.ai",
+            "/v1/chat/completions",
+            BEARER,
+            "mistral-api-key",
+        ),
+        (
+            "xiaomi",
+            "api.xiaomimimo.com",
+            "/v1/chat/completions",
+            BEARER,
+            "xiaomi-api-key",
+        ),
+        (
+            "stepfun",
+            "api.stepfun.ai",
+            "/v1/chat/completions",
+            BEARER,
+            "stepfun-api-key",
+        ),
+        (
+            "upstage",
+            "api.upstage.ai",
+            "/v1/chat/completions",
+            BEARER,
+            "upstage-api-key",
+        ),
+        (
+            "subquadratic",
+            "api.subq.ai",
+            "/v1/chat/completions",
+            BEARER,
+            "subquadratic-api-key",
+        ),
+    ];
     let row = |maker: &'static Maker| (maker.id, maker.host, maker.target, maker.key);
     let rows = MAKERS.map(|maker| (row(maker), maker.account()));
-    let expected = [anthropic, minimax]
+    let expected = expected
         .map(|(id, host, target, key, account)| ((id, host, target, key), account.to_owned()));
     assert_eq!(rows, expected);
     // No name leads to two of them.
@@ -139,10 +205,67 @@ fn cp30_model_from_outside_the_table_is_sent() {
     assert!(said.contains("'claude-opus-9'"), "{said}");
 }
 
+/// The way from the request of pi to the maker.
+#[test]
+fn cp30_request_target_leads_to_another_maker() {
+    let messages = "/v1/messages?beta=true";
+    for maker in MAKERS {
+        let target = match maker.id {
+            "anthropic" | "minimax" => messages,
+            "mistral" => "/v1/chat/completions",
+            _ => "/chat/completions",
+        };
+        assert_eq!(at(&format!("{}{target}", maker.id)), Some(maker));
+        for other in [
+            format!("{}{target}/", maker.id),
+            format!("{}{target}&a=b", maker.id),
+            format!("{}/{target}", maker.id),
+            format!("{}/v1{target}", maker.id),
+            format!("/{}{target}", maker.id),
+            format!("{}x{target}", maker.id),
+            format!("{}%2f..{target}", maker.id),
+            format!("{}/v1/embeddings", maker.id),
+            format!("{}/v1/messages", maker.id),
+            maker.id.to_owned(),
+            target.to_owned(),
+        ] {
+            assert_eq!(at(&other), None, "{other}");
+        }
+    }
+    assert_eq!(at("anthropic/chat/completions"), None);
+    assert_eq!(at("deepseek/v1/messages?beta=true"), None);
+}
+
+/// pi has to be told of these models, and it is told of no other: the table alone says what is sent.
+#[test]
+fn cp30_pi_is_told_of_models_that_the_table_does_not_have() {
+    let told: serde_json::Value = serde_json::from_str(FOR_PI).expect("JSON");
+    for (id, provider) in told.as_object().expect("makers") {
+        let maker = named(id).expect("a maker of the table");
+        let models = provider["models"].as_array().expect("models");
+        let ids: Vec<&str> = models
+            .iter()
+            .filter_map(|model| model["id"].as_str())
+            .collect();
+        let known: Vec<&str> = maker.models.iter().map(|model| model.id).collect();
+        assert_eq!(ids, known, "{id}");
+        for (told, model) in models.iter().zip(maker.models) {
+            let sees = told["input"].as_array().expect("a list").len() == 2;
+            assert_eq!(sees, model.image != Some(0), "{}", model.id);
+            assert!(told["contextWindow"].as_u64() <= Some(model.window));
+            assert!(model.longest == 0 || told["maxTokens"].as_u64() <= Some(model.longest));
+        }
+    }
+}
+
 /// What a maker is asked for beside the model.
 #[test]
 fn cp30_feature_of_another_maker_is_asked_for() {
-    for beta in ANTHROPIC.betas {
+    let Way::Messages { betas, .. } = ANTHROPIC.way else {
+        panic!("Anthropic has the Messages API");
+    };
+    assert_eq!(betas.len(), 5);
+    for beta in betas {
         let mut headers = HEADERS.to_vec();
         headers.push(("anthropic-beta", beta.as_bytes()));
         let sent = send(&ANTHROPIC, &headers, &asks("claude-opus-5-5"));
@@ -157,9 +280,29 @@ fn cp30_feature_of_another_maker_is_asked_for() {
 
 #[test]
 fn cp30_tunnel_to_a_maker_is_opened() {
-    let hosts = ["api.anthropic.com", "api.minimax.io", "api-us.minimax.io"];
+    let hosts = [
+        "api.anthropic.com",
+        "api.minimax.io",
+        "api-us.minimax.io",
+        "api.deepseek.com",
+        "api.moonshot.ai",
+        "api.moonshot.cn",
+        "api.z.ai",
+        "dashscope-intl.aliyuncs.com",
+        "dashscope.aliyuncs.com",
+        "dashscope-us.aliyuncs.com",
+        "cn-hongkong.dashscope.aliyuncs.com",
+        "api.mistral.ai",
+        "api.eu.mistral.ai",
+        "api.us.mistral.ai",
+        "api.xiaomimimo.com",
+        "api.stepfun.ai",
+        "api.stepfun.com",
+        "api.upstage.ai",
+        "api.subq.ai",
+    ];
     let listed = format!("domains = {hosts:?}");
-    let wild = "domains = ['*.anthropic.com', '*.minimax.io']";
+    let wild = "domains = ['*.anthropic.com', '*.minimax.io', '*.aliyuncs.com', '*.mistral.ai']";
     // What the policy file can say, or as much of that as it takes.
     let policies: Vec<Policy> = [&*listed, wild, ""]
         .into_iter()

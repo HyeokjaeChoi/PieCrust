@@ -504,6 +504,47 @@ pub(crate) fn cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone()
     again.end()
 }
 
+/// A maker with another API than Claude's, of which one model is not known to pi, and which does not
+/// say that the maximum bounds what the model thinks.
+pub(crate) fn cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted() -> Tried {
+    const STEP: &str = "step-5";
+    // 65,536 tokens at $2.70 for a million, which is held for each request.
+    const LEAST: u64 = 176_948;
+    let root = Root::new()?;
+    let home = Home::new(&root, [bash("echo MARKER-of-the-tool"), done()])?;
+    home.write("world.keys", "anthropic stepfun")?;
+    let mut ui = home.open(home.new_session())?;
+    let warned = |session: &Session, words: &str| {
+        let mut lines = announced(session).into_iter();
+        lines.any(|line| line.starts_with("Step 5의 ") && line.contains(words))
+    };
+    ui.send(Command::Order(Order::Limit(Some(LEAST))))?;
+    ui.until(|session| session.cost().limit.is_some())?;
+    check(!warned(&ui.session, ""), "Claude", announced(&ui.session))?;
+    choose(&mut ui, STEP)?;
+    ui.until(|session| warned(session, "지금은 요청을 보내지 못합니다"))?;
+    ui.submit("go on")?;
+    ui.until(|session| session.turn() == Turn::Idle && session.cost().over)?;
+    same("requests past the limit", went(&home), vec![])?;
+
+    ui.send(Command::Order(Order::Limit(Some(10 * LEAST))))?;
+    ui.until(|session| warned(session, "그보다 적어지면"))?;
+    ui.turn()?;
+    ui.until(|session| session.cost().held == 0 && session.cost().spent > 0)?;
+    let expected = vec![to("api.stepfun.ai", "Bearer sk-MARKER-stepfun"); 2];
+    same("requests", went(&home), expected)?;
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    same("the path", &*request.path, "/v1/chat/completions")?;
+    same("the model", &request.body["model"], &STEP.into())?;
+    let conversation = request.body["messages"].to_string();
+    let result = conversation.contains("MARKER-of-the-tool\\n");
+    check(result, "the result of the tool", &conversation)?;
+    // Of each of the two 10 tokens in and 20 out, at $1.00 and $2.70 for a million.
+    same("the cost", ui.session.cost().spent, 2 * (10 + 54))?;
+    same("guesses", ui.session.cost().guessed, 0)?;
+    ui.end()
+}
+
 /// Who gets the conversation from here on, which a user reads again later.
 pub(crate) fn cp30_change_of_maker_is_not_said() -> Tried {
     let root = Root::new()?;

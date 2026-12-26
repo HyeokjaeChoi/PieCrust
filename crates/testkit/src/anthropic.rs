@@ -1,5 +1,6 @@
-//! A server that answers `POST /v1/messages` from a script, over real HTTP and SSE, and over
-//! TLS as the host of every maker when asked to.
+//! A server that answers `POST /v1/messages` from a script, and the makers with an API of the Chat
+//! kind at `/chat/completions`, over real HTTP and SSE, and over TLS as the host of every maker when
+//! asked to.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -9,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use piecrust_core::makers::MAKERS;
+use piecrust_core::makers::{self, MAKERS, Way};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{Value, json};
 
@@ -206,7 +207,8 @@ impl Shared {
         };
         let path = request.path.strip_prefix("/anthropic");
         let path = path.unwrap_or(&request.path);
-        let messages = request.method == "POST" && path.starts_with("/v1/messages");
+        let chats = path.ends_with("/chat/completions");
+        let known = request.method == "POST" && (chats || path.starts_with("/v1/messages"));
         let model = request.body["model"]
             .as_str()
             .unwrap_or_default()
@@ -216,9 +218,14 @@ impl Shared {
             requests.push(request);
             requests.len()
         };
-        if !messages {
+        if !known {
             return send_error(&mut client, 404, "not_found_error", "no such path");
         }
+        let form = match makers::of(&model).map(|maker| maker.way) {
+            Some(Way::Mistral) if chats => Form::Mistral,
+            _ if chats => Form::Chat,
+            _ => Form::Messages,
+        };
         let reply = lock(&self.script).pop_front();
         match reply {
             None => send_error(
@@ -229,10 +236,10 @@ impl Shared {
             ),
             Some(Reply::Error(status, kind)) => send_error(&mut client, status, kind, kind),
             Some(Reply::Message(blocks)) => {
-                Stream::open(&mut client, number, &model)?.message(&blocks)
+                Stream::open(&mut client, number, &model, form)?.message(&blocks)
             }
             Some(Reply::Instead(model, blocks)) => {
-                Stream::open(&mut client, number, model)?.message(&blocks)
+                Stream::open(&mut client, number, model, form)?.message(&blocks)
             }
             Some(Reply::Searched(words)) => {
                 let result = json!({
@@ -258,15 +265,15 @@ impl Shared {
                 });
                 send(&mut client, "200 OK", &body)
             }
-            Some(Reply::Refusal) => Stream::open(&mut client, number, &model)?.end("refusal"),
+            Some(Reply::Refusal) => Stream::open(&mut client, number, &model, form)?.end("refusal"),
             Some(Reply::BreakOff(blocks, kind)) => {
-                let mut stream = Stream::open(&mut client, number, &model)?;
+                let mut stream = Stream::open(&mut client, number, &model, form)?;
                 stream.blocks(&blocks)?;
                 stream.event("error", json!({"error": {"type": kind, "message": kind}}))?;
                 stream.close()
             }
             Some(Reply::Hang(blocks)) => {
-                Stream::open(&mut client, number, &model)?.blocks(&blocks)?;
+                Stream::open(&mut client, number, &model, form)?.blocks(&blocks)?;
                 socket.set_read_timeout(None)?;
                 // The client has sent its request, so this returns only when it leaves.
                 while matches!(client.read(&mut [0; 64]), Ok(1..)) {}
@@ -325,20 +332,39 @@ fn send(client: &mut impl Write, status: &str, body: &Value) -> io::Result<()> {
     )
 }
 
-/// A chunked `text/event-stream` body with Anthropic's events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    Messages,
+    Chat,
+    /// It writes what the model thinks into the content.
+    Mistral,
+}
+
+/// A chunked `text/event-stream` body with Anthropic's events, or with pieces of the Chat kind.
 struct Stream<'a, C> {
     client: &'a mut C,
     /// Makes the ids of this message unlike those of the others.
     number: usize,
+    form: Form,
+    model: &'a str,
 }
 
 impl<'a, C: Write> Stream<'a, C> {
-    fn open(client: &'a mut C, number: usize, model: &str) -> io::Result<Self> {
+    fn open(client: &'a mut C, number: usize, model: &'a str, form: Form) -> io::Result<Self> {
         client.write_all(
             b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
               transfer-encoding: chunked\r\nconnection: close\r\n\r\n",
         )?;
-        let mut stream = Self { client, number };
+        let mut stream = Self {
+            client,
+            number,
+            form,
+            model,
+        };
+        if form != Form::Messages {
+            stream.piece(&json!({"role": "assistant", "content": ""}), None)?;
+            return Ok(stream);
+        }
         let message = json!({
             "id": format!("msg_fake_{number}"),
             "type": "message",
@@ -359,11 +385,64 @@ impl<'a, C: Write> Stream<'a, C> {
         if let Some(fields) = data.as_object_mut() {
             fields.insert("type".into(), kind.into());
         }
-        let event = format!("event: {kind}\ndata: {data}\n\n");
+        let name = match self.form {
+            Form::Messages => format!("event: {kind}\n"),
+            Form::Chat | Form::Mistral => String::new(),
+        };
+        self.write(&format!("{name}data: {data}\n\n"))
+    }
+
+    fn write(&mut self, event: &str) -> io::Result<()> {
         write!(self.client, "{:x}\r\n{event}\r\n", event.len())
     }
 
+    /// Of an answer of the Chat kind.
+    fn piece(&mut self, delta: &Value, end: Option<&str>) -> io::Result<()> {
+        let choice = json!({"index": 0, "delta": delta, "finish_reason": end});
+        let id = format!("chat_fake_{}", self.number);
+        let piece = json!({"id": id, "model": self.model, "choices": [choice], "usage": null});
+        self.write(&format!("data: {piece}\n\n"))
+    }
+
+    fn pieces(&mut self, blocks: &[Block]) -> io::Result<()> {
+        for (index, block) in blocks.iter().enumerate() {
+            match block {
+                Block::Text(text) => {
+                    for word in text.split_inclusive(' ') {
+                        self.piece(&json!({"content": word}), None)?;
+                    }
+                }
+                Block::Thinking(text) if self.form == Form::Mistral => {
+                    let thinking = json!([{"type": "text", "text": text}]);
+                    let part = json!({"type": "thinking", "thinking": thinking});
+                    self.piece(&json!({"content": [part]}), None)?;
+                }
+                Block::Thinking(text) => {
+                    self.piece(&json!({"reasoning_content": text}), None)?;
+                }
+                Block::Redacted => {}
+                Block::Tool { name, input } => {
+                    let id = format!("call_fake_{}_{index}", self.number);
+                    let function = json!({"name": name, "arguments": ""});
+                    let call = json!({
+                        "index": 0, "id": id, "type": "function", "function": function,
+                    });
+                    self.piece(&json!({"tool_calls": [call]}), None)?;
+                    for piece in input.chars().collect::<Vec<_>>().chunks(7) {
+                        let piece = piece.iter().collect::<String>();
+                        let call = json!({"index": 0, "function": {"arguments": piece}});
+                        self.piece(&json!({"tool_calls": [call]}), None)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn blocks(&mut self, blocks: &[Block]) -> io::Result<()> {
+        if self.form != Form::Messages {
+            return self.pieces(blocks);
+        }
         for (index, block) in blocks.iter().enumerate() {
             let (start, deltas) = match block {
                 Block::Text(text) => (
@@ -425,6 +504,19 @@ impl<'a, C: Write> Stream<'a, C> {
     }
 
     fn end(&mut self, reason: &str) -> io::Result<()> {
+        if self.form != Form::Messages {
+            let reason = match reason {
+                "tool_use" => "tool_calls",
+                "refusal" => "content_filter",
+                _ => "stop",
+            };
+            self.piece(&json!({}), Some(reason))?;
+            let usage = json!({"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30});
+            let last = json!({"model": self.model, "choices": [], "usage": usage});
+            self.write(&format!("data: {last}\n\n"))?;
+            self.write("data: [DONE]\n\n")?;
+            return self.close();
+        }
         self.event(
             "message_delta",
             json!({

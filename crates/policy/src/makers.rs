@@ -44,15 +44,65 @@ pub struct Maker {
     pub target: &'static str,
     /// The header of the key, and what comes before the key in it.
     pub key: (&'static str, &'static str),
-    /// `anthropic-beta` values that pi sends to it.
-    pub betas: &'static [&'static str],
-    /// The first event of an answer already says what was read. Otherwise only the last one counts.
-    pub begins: bool,
+    pub way: Way,
     pub models: &'static [Model],
     /// Whether anybody has used it with a real key. Every list says so until then.
     pub tried: bool,
     pub terms: Terms,
 }
+
+/// What kind of API a maker has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// The Messages API of Anthropic.
+    Messages {
+        /// `anthropic-beta` values that pi sends to it.
+        betas: &'static [&'static str],
+        /// The first event of an answer already says what was read. Otherwise only the last one
+        /// counts.
+        begins: bool,
+    },
+    /// Chat Completions of OpenAI, with the field that bounds the answer.
+    Chat { maximum: &'static str },
+    /// Mistral's own form of it. pi asks for it at another place.
+    Mistral,
+}
+
+impl Way {
+    /// What pi asks for behind the name of the maker.
+    pub fn target(&self) -> &'static str {
+        match self {
+            Self::Messages { .. } => crate::llm::TARGET,
+            Self::Chat { .. } => "/chat/completions",
+            Self::Mistral => "/v1/chat/completions",
+        }
+    }
+
+    /// The header in which pi sends its key, which is the token of the session, and what stands
+    /// before it.
+    pub fn key_from_pi(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Messages { .. } => ANTHROPIC.key,
+            Self::Chat { .. } | Self::Mistral => BEARER,
+        }
+    }
+
+    /// The field that bounds the answer.
+    pub fn maximum(&self) -> &'static str {
+        match self {
+            Self::Chat { maximum } => maximum,
+            Self::Messages { .. } | Self::Mistral => "max_tokens",
+        }
+    }
+}
+
+const CHAT: Way = Way::Chat {
+    maximum: "max_tokens",
+};
+const NEWER_CHAT: Way = Way::Chat {
+    maximum: "max_completion_tokens",
+};
+const BEARER: (&str, &str) = ("authorization", "Bearer ");
 
 /// What the documents of a maker say about what it gets from a user, in the words for the user.
 /// `None` is what was not found there, and a user must not read it as a promise.
@@ -78,8 +128,10 @@ pub static ANTHROPIC: Maker = Maker {
     others: &[],
     target: "/v1/messages?beta=true",
     key: ("x-api-key", ""),
-    betas: &crate::llm::BETAS,
-    begins: true,
+    way: Way::Messages {
+        betas: &crate::llm::BETAS,
+        begins: true,
+    },
     models: &MODELS,
     tried: true,
     terms: Terms {
@@ -106,9 +158,11 @@ pub static MINIMAX: Maker = Maker {
     host: "api.minimax.io",
     others: &["api-us.minimax.io"],
     target: "/anthropic/v1/messages?beta=true",
-    key: ("authorization", "Bearer "),
-    betas: &[],
-    begins: false,
+    key: BEARER,
+    way: Way::Messages {
+        betas: &[],
+        begins: false,
+    },
     models: &[
         Model {
             image: None,
@@ -139,8 +193,384 @@ pub static MINIMAX: Maker = Maker {
     },
 };
 
+/// These are the prices of the busy hours. At other times it takes half of them. That `max_tokens`
+/// bounds the thinking too is how its documents read, but no sentence says so alone.
+pub static DEEPSEEK: Maker = Maker {
+    id: "deepseek",
+    name: "DeepSeek",
+    family: "",
+    host: "api.deepseek.com",
+    others: &[],
+    target: "/chat/completions",
+    key: BEARER,
+    way: CHAT,
+    models: &[
+        Model {
+            image: Some(1_200),
+            window: MILLION,
+            ..model(
+                "deepseek-flash",
+                "DeepSeek Flash",
+                price(300, 300, 6, 1_200),
+            )
+        },
+        Model {
+            image: Some(0),
+            window: MILLION,
+            ..model(
+                "deepseek-v4-pro",
+                "DeepSeek V4 Pro",
+                price(1_320, 1_320, 44, 3_960),
+            )
+        },
+    ],
+    tried: false,
+    terms: Terms {
+        place: Some("처리와 보관은 중국"),
+        kept: None,
+        training: Some(
+            "넣은 것과 답을 모델을 고치는 데 쓸 수 있음. 앱에는 끄는 설정이 있으나 API에 대한 말은 찾지 못함",
+        ),
+        limits: None,
+        sources: &[
+            "cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html",
+            "cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html",
+        ],
+        read: "2026-12-26",
+    },
+};
+
+/// Its documents do not say how many tokens an image has at the most, so one counts as a whole
+/// window here and wherever that is so.
+pub static MOONSHOT: Maker = Maker {
+    id: "moonshotai",
+    name: "Moonshot AI",
+    family: "",
+    host: "api.moonshot.ai",
+    others: &["api.moonshot.cn"],
+    target: "/v1/chat/completions",
+    key: BEARER,
+    way: CHAT,
+    models: &[
+        Model {
+            image: None,
+            window: MILLION,
+            ..model(
+                "kimi-k3.1-pro",
+                "Kimi K3.1 Pro",
+                price(2_000, 2_000, 200, 10_000),
+            )
+        },
+        Model {
+            image: None,
+            window: MILLION,
+            ..model("kimi-k3", "Kimi K3", price(3_000, 3_000, 300, 15_000))
+        },
+    ],
+    tried: false,
+    terms: Terms {
+        place: Some("사는 나라 밖의 서버일 수 있다고만 함"),
+        kept: Some("기간이 적혀 있지 않음. 필요한 동안 둔다고 함"),
+        training: Some(
+            "넣은 것과 답을 모델을 학습시키는 데도 쓴다고 함. 싫으면 연락해서 거부해야 함",
+        ),
+        limits: Some("허락 없이 경쟁하는 제품이나 모델을 만드는 데 쓸 수 없음"),
+        sources: &[
+            "platform.kimi.ai/docs/agreement/modeluse",
+            "platform.kimi.ai/docs/agreement/userprivacy",
+        ],
+        read: "2026-12-26",
+    },
+};
+
+/// Not the address of its Coding Plan, which pi has: that is for the tools that it names.
+pub static ZAI: Maker = Maker {
+    id: "zai",
+    name: "Z.ai",
+    family: "",
+    host: "api.z.ai",
+    others: &[],
+    target: "/api/paas/v4/chat/completions",
+    key: BEARER,
+    way: CHAT,
+    models: &[
+        Model {
+            image: None,
+            window: MILLION,
+            longest: 131_072,
+            ..model("glm-5.4", "GLM-5.4", price(1_400, 1_400, 260, 4_400))
+        },
+        Model {
+            image: None,
+            window: MILLION,
+            longest: 131_072,
+            ..model("glm-5.3-flash", "GLM-5.3 Flash", price(150, 150, 30, 500))
+        },
+    ],
+    tried: false,
+    terms: Terms {
+        place: Some("처리는 싱가포르"),
+        kept: Some("기간이 적혀 있지 않음. API를 제공하고 남용을 살피는 데 필요한 동안 둔다고 함"),
+        training: Some(
+            "사업자가 API에 넣은 것은 쓰지 않음. 남용을 막고 안전을 지키는 데 필요한 것은 예외",
+        ),
+        limits: Some(
+            "답을 다른 모델을 만들거나 학습시키는 데 쓸 수 없음. 경쟁하는 기술을 만드는 데도 쓸 수 없음",
+        ),
+        sources: &[
+            "docs.z.ai/legal-agreement/privacy-policy",
+            "docs.z.ai/legal-agreement/terms-of-use",
+        ],
+        read: "2026-12-26",
+    },
+};
+
+/// Its price for reading from the cache could not be read, so that costs as much as other input.
+pub static ALIBABA: Maker = Maker {
+    id: "alibaba",
+    name: "Alibaba Cloud",
+    family: "",
+    host: "dashscope-intl.aliyuncs.com",
+    others: &[
+        "dashscope.aliyuncs.com",
+        "dashscope-us.aliyuncs.com",
+        "cn-hongkong.dashscope.aliyuncs.com",
+    ],
+    target: "/compatible-mode/v1/chat/completions",
+    key: BEARER,
+    way: NEWER_CHAT,
+    models: &[
+        Model {
+            image: None,
+            window: MILLION,
+            ..model("qwen4-max", "Qwen4 Max", price(1_500, 1_500, 1_500, 4_500))
+        },
+        Model {
+            image: Some(17_000),
+            window: MILLION,
+            ..model("qwen3.8-flash", "Qwen3.8 Flash", price(150, 150, 150, 470))
+        },
+    ],
+    tried: false,
+    terms: Terms {
+        place: Some("처리는 싱가포르의 서버"),
+        kept: Some("부른 기록을 둔다고 함. 기간은 찾지 못함"),
+        training: Some("쓰지 않음"),
+        limits: None,
+        sources: &[
+            "www.alibabacloud.com/help/en/model-studio/privacy-notice",
+            "www.alibabacloud.com/help/en/model-studio/base-url",
+        ],
+        read: "2026-12-26",
+    },
+};
+
+pub static MISTRAL: Maker = Maker {
+    id: "mistral",
+    name: "Mistral AI",
+    family: "",
+    host: "api.mistral.ai",
+    others: &["api.eu.mistral.ai", "api.us.mistral.ai"],
+    target: "/v1/chat/completions",
+    key: BEARER,
+    way: Way::Mistral,
+    models: &[Model {
+        image: None,
+        window: MILLION,
+        longest: 262_144,
+        ..model(
+            "mistral-large-4",
+            "Mistral Large 4",
+            price(700, 700, 70, 2_100),
+        )
+    }],
+    tried: false,
+    terms: Terms {
+        place: None,
+        kept: None,
+        training: Some(
+            "학습이 꺼진 채 시작하는 상품은 동의해야 쓰고, 켜진 채 시작하는 상품은 꺼야 쓰지 않음. API가 어느 쪽인지는 찾지 못함. Labs와 Preview 모델과 보낸 의견은 예외",
+        ),
+        limits: None,
+        sources: &["legal.mistral.ai/terms/commercial-terms-of-service"],
+        read: "2026-12-26",
+    },
+};
+
+/// An image has at most 8,192 tokens by its documents, "for reference".
+pub static XIAOMI: Maker = Maker {
+    id: "xiaomi",
+    name: "Xiaomi",
+    family: "",
+    host: "api.xiaomimimo.com",
+    others: &[],
+    target: "/v1/chat/completions",
+    key: BEARER,
+    way: NEWER_CHAT,
+    models: &[
+        Model {
+            image: None,
+            window: MILLION,
+            ..model("mimo-v2.6-pro", "MiMo V2.6 Pro", price(435, 435, 4, 870))
+        },
+        Model {
+            image: None,
+            window: MILLION,
+            ..model(
+                "mimo-v2.6-flash",
+                "MiMo V2.6 Flash",
+                price(140, 140, 3, 280),
+            )
+        },
+    ],
+    tried: false,
+    terms: Terms {
+        place: Some("보관은 유럽과 싱가포르. 회사는 싱가포르"),
+        kept: Some("서비스가 끝나거나 요청하면 지운다고 함. 기간은 적혀 있지 않음"),
+        training: None,
+        limits: None,
+        sources: &["mimo.mi.com/docs/en-US/quick-start/terms/user-agreement"],
+        read: "2026-12-26",
+    },
+};
+
+pub static STEPFUN: Maker = Maker {
+    id: "stepfun",
+    name: "StepFun",
+    family: "",
+    host: "api.stepfun.ai",
+    others: &["api.stepfun.com"],
+    target: "/v1/chat/completions",
+    key: BEARER,
+    way: CHAT,
+    models: &[
+        Model {
+            image: None,
+            window: MILLION,
+            longest: 65_536,
+            ..model("step-5", "Step 5", price(1_000, 1_000, 100, 2_700))
+        },
+        Model {
+            image: None,
+            window: 262_144,
+            longest: 262_144,
+            ..model(
+                "step-3.7-flash",
+                "Step 3.7 Flash",
+                price(200, 200, 40, 1_150),
+            )
+        },
+    ],
+    tried: false,
+    terms: Terms {
+        place: Some("서버는 미국. 회사는 홍콩"),
+        kept: Some("기간이 적혀 있지 않음. 필요한 동안 둔다고 함"),
+        training: Some(
+            "넣은 것과 답을 서비스를 만들고 고치는 데 쓸 수 있고, 어떤 프로그램에서는 모델을 학습시키는 데도 쓴다고 함",
+        ),
+        limits: Some("답을 허락 없이 AI 모델을 학습시키는 데 쓸 수 없음"),
+        sources: &[
+            "platform.stepfun.ai/docs/en/agreement/userprivacy",
+            "platform.stepfun.ai/docs/en/agreement/userservice",
+        ],
+        read: "2026-12-26",
+    },
+};
+
+/// The list price. `solar-pro-4-contributor` is cheaper because the maker learns from what it gets,
+/// so it is not here.
+pub static UPSTAGE: Maker = Maker {
+    id: "upstage",
+    name: "Upstage",
+    family: "",
+    host: "api.upstage.ai",
+    others: &[],
+    target: "/v1/chat/completions",
+    key: BEARER,
+    way: CHAT,
+    models: &[Model {
+        image: Some(0),
+        window: 1 << 19,
+        ..model("solar-pro-4", "Solar Pro 4", price(300, 300, 60, 1_200))
+    }],
+    tried: false,
+    terms: Terms {
+        place: Some("한국의 회사. 처리하는 곳은 찾지 못함"),
+        kept: Some("모델의 문서는 저장하지 않는다고 함"),
+        training: Some("동의하지 않으면 쓰지 않음"),
+        limits: Some("답을 경쟁하는 모델을 학습시키는 데 쓸 수 없음"),
+        sources: &[
+            "console.upstage.ai/docs/models/solar-pro-4",
+            "www.upstage.ai/terms-of-service",
+            "www.upstage.ai/privacy-policy",
+        ],
+        read: "2026-12-26",
+    },
+};
+
+/// The list price: it takes half until the end of 2026-12-27. An image costs twice as much as text,
+/// which the count of the answer does not tell apart, so these models get none.
+pub static SUBQUADRATIC: Maker = Maker {
+    id: "subquadratic",
+    name: "Subquadratic",
+    family: "",
+    host: "api.subq.ai",
+    others: &[],
+    target: "/v1/chat/completions",
+    key: BEARER,
+    way: CHAT,
+    models: &[
+        Model {
+            image: Some(0),
+            window: 1 << 22,
+            ..model(
+                "subq-savant-1.5",
+                "SubQ Savant 1.5",
+                price(100, 100, 10, 500),
+            )
+        },
+        Model {
+            image: Some(0),
+            window: 1 << 22,
+            ..model(
+                "subq-savant-1.4",
+                "SubQ Savant 1.4",
+                price(100, 100, 10, 500),
+            )
+        },
+    ],
+    tried: false,
+    terms: Terms {
+        place: None,
+        kept: Some("60일 안에 지움. 약관을 어긴 것으로 걸린 것은 더 둘 수 있음"),
+        training: Some("쓰지 않음"),
+        limits: Some("답을 다른 모델을 학습시키는 데 쓸 수 없음"),
+        sources: &[
+            "docs.subq.ai/markdown/using-the-api/data-retention",
+            "subq.ai/terms",
+        ],
+        read: "2026-12-26",
+    },
+};
+
 /// No two of them have a model of the same name.
-pub static MAKERS: [&Maker; 2] = [&ANTHROPIC, &MINIMAX];
+pub static MAKERS: [&Maker; 11] = [
+    &ANTHROPIC,
+    &DEEPSEEK,
+    &MOONSHOT,
+    &MINIMAX,
+    &ZAI,
+    &ALIBABA,
+    &MISTRAL,
+    &XIAOMI,
+    &STEPFUN,
+    &UPSTAGE,
+    &SUBQUADRATIC,
+];
+
+/// The models of the makers that pi does not know, in the form of its `models.json`. pi hears how to
+/// ask for them, and nothing here goes by it.
+pub const FOR_PI: &str = include_str!("makers/pi.json");
 
 impl Maker {
     /// The name under which the user keeps its key.
@@ -165,11 +595,18 @@ impl Maker {
         let find = |id: &str| self.models.iter().find(|model| model.id == id);
         let undated = || {
             let (id, date) = id.rsplit_once('-')?;
-            let is_date = date.len() == 8 && date.bytes().all(|digit| digit.is_ascii_digit());
+            let is_date = [6, 8].contains(&date.len());
+            let is_date = is_date && date.bytes().all(|digit| digit.is_ascii_digit());
             find(id).filter(|_| is_date)
         };
         find(id).or_else(undated)
     }
+}
+
+/// The maker that a request target names, and then nothing but what pi asks such an API for.
+pub fn at(target: &str) -> Option<&'static Maker> {
+    let asked = |maker: &&Maker| target.strip_prefix(maker.id) == Some(maker.way.target());
+    MAKERS.into_iter().find(asked)
 }
 
 /// The maker with this name.

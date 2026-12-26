@@ -66,10 +66,22 @@ pub struct Model {
     pub id: &'static str,
     pub name: &'static str,
     pub price: Price,
-    /// The most tokens that one image has. `None` if its maker does not say.
+    /// The most tokens that one image has, 0 for a model that gets none. `None` if its maker does not
+    /// say.
     pub image: Option<u64>,
     /// The most tokens that it can read.
     pub window: u64,
+    /// The longest answer, if the documents do not say that the number in the request bounds what
+    /// the model thinks too. Otherwise 0.
+    pub longest: u64,
+}
+
+impl Model {
+    /// What is held for each request, however short it is, if nothing in it bounds the answer.
+    pub fn least(&self) -> Option<u64> {
+        let answer = self.longest.saturating_mul(self.price.output);
+        (answer > 0).then(|| answer.div_ceil(1_000))
+    }
 }
 
 pub(crate) const fn model(id: &'static str, name: &'static str, price: Price) -> Model {
@@ -79,6 +91,7 @@ pub(crate) const fn model(id: &'static str, name: &'static str, price: Price) ->
         price,
         image: Some(IMAGE),
         window: u64::MAX,
+        longest: 0,
     }
 }
 

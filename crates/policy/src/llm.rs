@@ -1,5 +1,7 @@
 //! One LLM request from the sandbox: forwarded only if it is made of what pi 1.10.0 sends.
 //!
+//! This is about the API of Anthropic. [`chat`] has what is different for the others.
+//!
 //! The Anthropic API acts for its caller. Server tools and MCP connectors reach other
 //! hosts, and an image or document given by URL or file id is fetched for the caller.
 //! Left alone, code in the sandbox would send workspace contents out without an approval.
@@ -25,9 +27,11 @@ use std::ops::Range;
 use std::str::Chars;
 
 use crate::cost::{Ask, Hold, Ledger, Model, NotSent, Part, Rules, stand_ins};
-use crate::makers::Maker;
+use crate::makers::{Maker, Way};
 
-/// The one request target, as pi sends it behind the name of a [`Maker`].
+mod chat;
+
+/// The request target of the Messages API, as pi sends it behind the name of a [`Maker`].
 pub const TARGET: &str = "/v1/messages?beta=true";
 /// The one `anthropic-version`, as pi sends it and as it is sent on.
 pub const VERSION: &str = "2023-06-01";
@@ -70,7 +74,7 @@ pub struct Checked {
     betas: BTreeSet<&'static str>,
     /// The request written again from its parsed value, without its last bracket.
     body: String,
-    /// Where in it the number of `max_tokens` is.
+    /// Where in it the number is that bounds the answer.
     max_tokens: Range<usize>,
     ask: Ask,
 }
@@ -92,7 +96,7 @@ pub struct Upstream {
 pub enum Refusal {
     /// Not `POST`.
     Method,
-    /// Not [`TARGET`].
+    /// Not what pi asks the API of a maker for.
     Target,
     /// This header is missing, given twice, or not what pi sends.
     Header(&'static str),
@@ -116,12 +120,16 @@ pub enum Refusal {
     Kind(String),
     /// Not a model of this maker, as [`crate::makers`] has them.
     Model(String),
+    /// Nothing in this field of the request bounds the answer, or something in another one does.
+    Maximum(&'static str),
 }
 
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Method | Self::Target => write!(f, "only POST {TARGET} is forwarded"),
+            Self::Method | Self::Target => {
+                f.write_str("only a POST of what pi asks the API of a company for is forwarded")
+            }
             Self::Header(name) => write!(f, "header {name} is missing or not what pi sends"),
             Self::Beta(beta) => write!(f, "anthropic-beta '{beta}' is not one that pi sends"),
             Self::TooLarge => write!(f, "the body is larger than {MAX_BODY} bytes"),
@@ -133,6 +141,10 @@ impl fmt::Display for Refusal {
             Self::Type(name) => write!(f, "pi does not send the type '{name}' here"),
             Self::Kind(name) => write!(f, "the field '{name}' is not the kind of value pi sends"),
             Self::Model(name) => write!(f, "PieCrust knows no model '{name}' of this company"),
+            Self::Maximum(name) => write!(
+                f,
+                "only the field '{name}' can bound the answer here, and it must"
+            ),
         }
     }
 }
@@ -143,39 +155,63 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
     if request.method != "POST" {
         return Err(Refusal::Method);
     }
-    if request.target != TARGET {
+    if request.target != maker.way.target() {
         return Err(Refusal::Target);
     }
     if !sole(request, "content-type")?.eq_ignore_ascii_case(b"application/json") {
         return Err(Refusal::Header("content-type"));
     }
-    if sole(request, "anthropic-version")? != VERSION.as_bytes() {
-        return Err(Refusal::Header("anthropic-version"));
-    }
-    let betas = betas(maker, request)?;
+    let (shape, betas) = match maker.way {
+        Way::Messages { betas: known, .. } => {
+            if sole(request, "anthropic-version")? != VERSION.as_bytes() {
+                return Err(Refusal::Header("anthropic-version"));
+            }
+            (&REQUEST, betas(known, request)?)
+        }
+        Way::Chat { .. } | Way::Mistral => (&chat::REQUEST, BTreeSet::new()),
+    };
     if request.body.len() > MAX_BODY {
         return Err(Refusal::TooLarge);
     }
     let text = std::str::from_utf8(request.body).map_err(|_| Refusal::NotJson)?;
     let json = parse(text)?;
-    fits("body", &REQUEST, &json)?;
+    fits("body", shape, &json)?;
     let model = match json.member("model") {
         Some(Json::Text(model)) => model,
         _ => "",
     };
     let known = maker.model(model);
     let known = known.ok_or_else(|| Refusal::Model(shown(model)))?;
+    let messages = json.member("messages").map_or(&[][..], Json::items);
+    if known.image == Some(0) && messages.iter().any(|message| images(message).0 > 0) {
+        return Err(Refusal::Type("image".to_owned()));
+    }
     // A number in another form is no less than nothing, and nobody here knows what it is.
     let count = |name: &str, value: Option<&Json<'_>>| match value.map(Json::count) {
         Some(None) => Err(Refusal::Kind(name.to_owned())),
         known => Ok(known.flatten().unwrap_or_default()),
     };
-    let most = count("max_tokens", json.member("max_tokens"))?;
+    let bound = maker.way.maximum();
+    let mut most = count(bound, json.member(bound))?;
+    // An API of the Chat kind takes a request without it, and then nothing bounds what it costs.
+    let of_another = |name: &&str| *name != bound && json.member(name).is_some();
+    let twice = ["max_tokens", "max_completion_tokens"]
+        .iter()
+        .any(of_another);
+    if twice || (most == 0 && !matches!(maker.way, Way::Messages { .. })) {
+        return Err(Refusal::Maximum(bound));
+    }
     let thinking = json.member("thinking");
     let budget = thinking.and_then(|thinking| thinking.member("budget_tokens"));
-    let budget = count("budget_tokens", budget)?;
+    let mut budget = count("budget_tokens", budget)?;
+    // What the model thinks may come on top of the number. So the longest answer counts, and a
+    // lower number would save nothing.
+    if known.longest > 0 {
+        most = most.max(known.longest);
+        budget = most;
+    }
 
-    let (body, max_tokens, parts) = rewrite(known, &json, model, rules, text.len());
+    let (body, max_tokens, parts) = rewrite(maker, known, &json, model, rules, text.len());
     let instead = stand_ins(model).iter().copied();
     let instead = instead.filter(|id| rules.choices.fallbacks.contains(id));
     Ok(Checked {
@@ -194,8 +230,9 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
 }
 
 /// Writes the request without its last bracket and without what is not its to say. The second
-/// value is where the number of `max_tokens` is, and the last one what can be counted of it.
+/// value is where the number is that bounds the answer, and the last one what can be counted of it.
 fn rewrite(
+    maker: &Maker,
     known: &Model,
     json: &Json<'_>,
     model: &str,
@@ -213,7 +250,7 @@ fn rewrite(
     for (name, value) in json
         .members()
         .iter()
-        .filter(|(name, _)| name != "fallbacks")
+        .filter(|(name, _)| name != "fallbacks" && name != "stream_options")
     {
         body.push_str(comma);
         comma = ",";
@@ -239,17 +276,22 @@ fn rewrite(
                 }
                 body.push(']');
             }
-            ("max_tokens", value) => {
+            (name, value) if name == maker.way.maximum() => {
                 write(value, &mut body);
                 max_tokens = start..body.len();
             }
             // What the count of the tokens goes by, beside the model.
-            ("system" | "tools" | "thinking", value) => {
+            ("system" | "tools" | "thinking" | "reasoning_effort" | "enable_thinking", value) => {
                 write(value, &mut body);
                 (&**name, Unmarked(value)).hash(&mut head);
             }
             (_, value) => write(value, &mut body),
         }
+    }
+    // Without this a stream does not say what it costs. Mistral's always does.
+    let streams = matches!(json.member("stream"), Some(Json::Bool(true)));
+    if streams && matches!(maker.way, Way::Chat { .. }) {
+        body.push_str(r#","stream_options":{"include_usage":true}"#);
     }
     let mut part = Part {
         mark: head.finish(),
@@ -270,13 +312,20 @@ fn rewrite(
 }
 
 /// How many images a message has that the API sees as images, and how many bytes of base64 they
-/// are. Of the blocks that [`BLOCK`] lets through only an image has a source. What a tool gets as
-/// its input is text, whatever it looks like.
+/// are. Of the blocks that [`BLOCK`] lets through only an image has a source, and of those of Chat
+/// only an image has an `image_url`. What a tool gets as its input is text, whatever it looks like.
 fn images(message: &Json<'_>) -> (u64, usize) {
-    let of = |block: &Json<'_>| match block.member("source").map(|source| source.member("data")) {
-        Some(Some(Json::Text(data))) => (1, data.len()),
-        Some(_) => (1, 0),
-        None => (0, 0),
+    let of = |block: &Json<'_>| {
+        let image = block.member("source").or_else(|| block.member("image_url"));
+        let data = image.map(|image| {
+            let data = image.member("data").or_else(|| image.member("url"));
+            data.unwrap_or(image)
+        });
+        match data {
+            Some(Json::Text(data)) => (1, data.len()),
+            Some(_) => (1, 0),
+            None => (0, 0),
+        }
     };
     let blocks = message.member("content").map_or(&[][..], Json::items);
     let inner = blocks.iter().flat_map(|block| {
@@ -389,7 +438,7 @@ fn sole<'a>(request: &Request<'a>, name: &'static str) -> Result<&'a [u8], Refus
     }
 }
 
-fn betas(maker: &Maker, request: &Request<'_>) -> Result<BTreeSet<&'static str>, Refusal> {
+fn betas(known: &[&'static str], request: &Request<'_>) -> Result<BTreeSet<&'static str>, Refusal> {
     request
         .headers
         .iter()
@@ -397,7 +446,7 @@ fn betas(maker: &Maker, request: &Request<'_>) -> Result<BTreeSet<&'static str>,
         .flat_map(|(_, value)| value.split(|byte| *byte == b','))
         .map(|beta| {
             let beta = beta.trim_ascii();
-            let known = maker.betas.iter().find(|known| known.as_bytes() == beta);
+            let known = known.iter().find(|known| known.as_bytes() == beta);
             known
                 .copied()
                 .ok_or_else(|| Refusal::Beta(shown(&String::from_utf8_lossy(beta))))
@@ -421,9 +470,16 @@ pub fn shown(name: &str) -> String {
 /// The form of a value. Nothing here asks for a field to be present: a request that
 /// lacks one is the API's to refuse.
 enum Shape {
+    Null,
     Text,
     Number,
     Flag,
+    /// `false`.
+    Off,
+    /// Of a tool. Moonshot calls one that it runs itself `$web_search`.
+    Name,
+    /// An image that is in the text itself. Any other address would be fetched by the API.
+    Picture,
     /// One of these strings.
     Word(&'static [&'static str]),
     /// Any object. A tool's input and its schema are the tool author's.
@@ -547,10 +603,15 @@ const REQUEST: Shape = Record(&[
 /// Whether `value`, found under the field `name`, has this shape.
 fn fits(name: &str, shape: &Shape, value: &Json<'_>) -> Result<(), Refusal> {
     match (shape, value) {
-        (Text, Json::Text(_))
+        (Shape::Null, Json::Null)
+        | (Text, Json::Text(_))
         | (Number, Json::Number(_))
         | (Flag, Json::Bool(_))
+        | (Shape::Off, Json::Bool(false))
         | (Free, Json::Object(_)) => Ok(()),
+        (Shape::Name, Json::Text(name)) if name.bytes().all(in_name) => Ok(()),
+        (Shape::Picture, Json::Text(url)) if is_picture(url) => Ok(()),
+        (Shape::Name | Shape::Picture, Json::Text(_)) => Err(Refusal::Type(shown(name))),
         (Word(words), Json::Text(word)) => {
             if words.contains(&word.as_str()) {
                 Ok(())
@@ -583,6 +644,21 @@ fn fits(name: &str, shape: &Shape, value: &Json<'_>) -> Result<(), Refusal> {
         }
         _ => Err(Refusal::Kind(shown(name))),
     }
+}
+
+fn in_name(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
+}
+
+/// `data:` and an image of a kind that pi sends, in base64.
+fn is_picture(url: &str) -> bool {
+    let data = url.strip_prefix("data:image/");
+    let data = data.and_then(|data| data.split_once(";base64,"));
+    data.is_some_and(|(kind, data)| {
+        let known = ["png", "jpeg", "gif", "webp"].contains(&kind);
+        let in_base64 = |byte: u8| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte);
+        known && data.bytes().all(in_base64)
+    })
 }
 
 fn field(fields: Fields, key: &str, value: &Json<'_>) -> Result<(), Refusal> {

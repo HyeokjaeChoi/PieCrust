@@ -89,6 +89,40 @@ impl Cost {
         }
     }
 
+    /// What the user reads who has a limit and chooses this model, if that may come as a surprise.
+    pub fn warning(&self, id: &str) -> Option<String> {
+        let left = self.limit?.saturating_sub(self.spent);
+        let model = known(id)?;
+        let answers = model.least().map(|least| {
+            let now = match left > least {
+                true => format!(
+                    "남은 금액 {}가 그보다 적어지면 요청을 보내지 않습니다.",
+                    dollars(left)
+                ),
+                false => format!(
+                    "남은 금액이 {}라서 지금은 요청을 보내지 못합니다. 한도를 올리거나 다른 모델을 \
+                     고르세요.",
+                    dollars(left)
+                ),
+            };
+            format!(
+                "{}의 문서에는 답의 길이를 제한하면 생각의 길이도 제한되는지 나와 있지 않습니다. \
+                 그래서 요청마다 가장 긴 답의 비용 {}를 잡아 둡니다. {now}",
+                model.name,
+                dollars(least)
+            )
+        });
+        let images = model.image.is_none().then(|| {
+            format!(
+                "{}의 문서에는 이미지 한 장의 비용이 많아야 얼마인지 나와 있지 않습니다. 그래서 한도가 \
+                 있는 동안 이미지가 든 대화를 보내지 않습니다.",
+                model.name
+            )
+        });
+        let lines: Vec<String> = answers.into_iter().chain(images).collect();
+        (!lines.is_empty()).then(|| lines.join(" "))
+    }
+
     /// How it stands, one fact on each line.
     pub fn lines(&self) -> Vec<String> {
         if self.damaged {

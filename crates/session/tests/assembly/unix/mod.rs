@@ -198,6 +198,7 @@ tests! {
         cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone
         cp30_conversation_without_its_key_does_not_open_or_sends_unasked
         cp30_change_of_maker_is_not_said
+        cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted
         cp30_session_without_its_first_key_does_not_open_or_sends_unasked;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
