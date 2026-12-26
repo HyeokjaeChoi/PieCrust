@@ -20,13 +20,13 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::super::Records;
-use super::{DOLLAR, FABLE, OPUS, ask};
+use super::{DOLLAR, FABLE, OPUS, UNPRICED, ask};
 use crate::spending::Open;
 use crate::{Account, News, Spending};
 
 const HAIKU: &str = "claude-haiku-5-5";
 /// The last one has no price.
-const MODELS: [&str; 4] = [OPUS, FABLE, HAIKU, "claude-opus-9"];
+const MODELS: [&str; 4] = [OPUS, FABLE, HAIKU, UNPRICED];
 /// Those that the user can choose to answer instead.
 const INSTEAD: [&str; 2] = ["claude-opus-5", "claude-opus-4-8"];
 /// How many of one kind the user hears until they do something.
@@ -56,12 +56,12 @@ enum Act {
         /// Otherwise the network breaks before the API has got it.
         arrives: bool,
     },
-    /// Code inside asks for one model after the other that the API does not know.
+    /// Code inside asks for one name after the other: the same model with a date that nobody knows.
     Invent {
         first: u64,
         names: u64,
-        /// The name of a model that has a price, with a date that nobody knows.
-        dated: bool,
+        /// It is a model that has a price.
+        priced: bool,
     },
     End {
         which: usize,
@@ -538,6 +538,9 @@ impl Model {
             let asked = asked.clone();
             self.tell(News::Instead { asked, by });
         }
+        if matches!(how, How::Unsaid) && request.arrives {
+            self.tell(News::Unsaid(asked.clone()));
+        }
         // Whoever could answer instead was not asked.
         if refuses && request.chain.len() == 1 && [OPUS, FABLE].contains(&&*asked) {
             let chosen = !self.instead().is_empty();
@@ -564,8 +567,10 @@ fn kind(news: &News) -> &'static str {
         News::Asked(_) => "asked",
         News::Instead { .. } => "instead",
         News::Refused { .. } => "refused",
+        News::Closed(_) => "closed",
         News::NotSent { why, .. } => reason(*why),
         News::InFull => "in full",
+        News::Unsaid(_) => "unsaid",
         News::More => "more",
     }
 }
@@ -575,6 +580,7 @@ fn reason(why: NotSent) -> &'static str {
         NotSent::Limit { .. } => "limit",
         NotSent::Busy { .. } => "busy",
         NotSent::Unpriced => "no price",
+        NotSent::Image => "image",
         NotSent::Damaged => "damaged",
         NotSent::NotKept => "not kept",
     }
@@ -684,13 +690,11 @@ impl<'a> Both<'a> {
             Act::Invent {
                 first,
                 names,
-                dated,
+                priced,
             } => {
                 for name in *first..first + names {
-                    let name = match dated {
-                        true => format!("{HAIKU}-{}", 20_000_000 + name),
-                        false => format!("claude-x-{name}"),
-                    };
+                    let model = if *priced { HAIKU } else { UNPRICED };
+                    let name = format!("{model}-{}", 20_000_000 + name);
                     if self.ask((&name, 1, true))? {
                         self.end(self.running.len() - 1, &How::Error)?;
                     }
@@ -829,7 +833,9 @@ impl<'a> Both<'a> {
         }
         let before = self.account();
         let usage = |(input, output): (u64, u64)| {
-            format!(r#"{{"input_tokens":{input},"output_tokens":{output}}}"#)
+            format!(
+                r#"{{"input_tokens":{input},"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":{output}}}"#
+            )
         };
         if request.arrives {
             match &how {
@@ -899,10 +905,10 @@ fn acts() -> impl Strategy<Value = Vec<Act>> {
         arrives: arrives > 0,
     });
     let invent =
-        (0_u64..60, 1_u64..50, any::<bool>()).prop_map(|(first, names, dated)| Act::Invent {
+        (0_u64..60, 1_u64..50, any::<bool>()).prop_map(|(first, names, priced)| Act::Invent {
             first,
             names,
-            dated,
+            priced,
         });
     let how = prop_oneof![
         1 => Just(How::Error),
@@ -954,6 +960,6 @@ fn cp26_some_order_of_events_makes_the_costs_or_the_news_wrong() {
     TestRunner::new(config).run(&acts(), run).unwrap();
     let reached = reached.0.into_inner();
     // Every kind of news, but not that of the damaged record, and what is counted beside.
-    assert_eq!(reached.len(), 9 + 6, "{reached:?}");
+    assert_eq!(reached.len(), 10 + 6, "{reached:?}");
     assert!(reached.values().all(|times| *times > 0), "{reached:?}");
 }

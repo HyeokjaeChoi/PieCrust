@@ -13,8 +13,9 @@ mod usage;
 
 use std::time::Duration;
 
-use piecrust_policy::cost::{Choices, End, Hold, Kept, Ledger, NotSent, Tokens};
+use piecrust_policy::cost::{Choices, End, Hold, Kept, Ledger, MODELS, Model, NotSent, Tokens};
 use piecrust_policy::llm::{Refusal, Request, TARGET, Upstream, check};
+use piecrust_policy::makers::{ANTHROPIC, Maker, of};
 use serde_json::{Value, json};
 
 const HEADERS: &[(&str, &[u8])] = &[
@@ -25,6 +26,15 @@ const NOW: Duration = Duration::from_secs(1_000);
 const DOLLAR: u64 = 1_000_000;
 const OPUS: &str = "claude-opus-5-5";
 const FABLE: &str = "claude-fable-5-2";
+
+/// Has a model that no table has a price for.
+static UNPRICED: Maker = Maker {
+    models: &[Model {
+        id: "claude-opus-9",
+        ..MODELS[0]
+    }],
+    ..ANTHROPIC
+};
 
 /// A ledger of a session with this limit in which nothing was spent.
 fn limited(limit: u64) -> Ledger {
@@ -73,6 +83,7 @@ fn send_with(
     body: &Value,
     headers: &[(&str, &[u8])],
 ) -> Result<(Upstream, Hold), Not> {
+    let maker = body["model"].as_str().and_then(of);
     let body = body.to_string();
     let request = Request {
         method: "POST",
@@ -80,7 +91,8 @@ fn send_with(
         headers,
         body: body.as_bytes(),
     };
-    let checked = check(&request, ledger.rules()).map_err(Not::Checked)?;
+    let checked = check(maker.unwrap_or(&UNPRICED), &request, ledger.rules());
+    let checked = checked.map_err(Not::Checked)?;
     checked.admit(ledger).map_err(Not::Sent)
 }
 

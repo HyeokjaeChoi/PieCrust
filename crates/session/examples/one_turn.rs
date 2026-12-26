@@ -11,11 +11,13 @@ use std::error::Error;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Instant;
 use std::{env, fs, process};
 
 use piecrust_boundary::{SessionId, Start};
 use piecrust_core::Turn;
+use piecrust_core::makers::ANTHROPIC;
 use piecrust_proxy::Fake;
 use piecrust_testkit::{Block, FakeAnthropic, Reply};
 
@@ -88,10 +90,11 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         choice: Default::default(),
         programs: piecrust_session::programs(env::current_exe()?, Vec::new())?,
         environment: piecrust_session::environment()?,
-        llm_key: Box::new(|| Ok(KEY.to_owned().into())),
-        git_token: std::sync::Arc::new(|| Ok(None)),
-        mcp_token: std::sync::Arc::new(|_| Ok(None)),
-        sign_ins: std::sync::Arc::new(piecrust_proxy::Shelf::default()),
+        llm_key: Arc::new(|_| Ok(KEY.to_owned().into())),
+        has_llm_key: Box::new(|maker| Some(*maker == ANTHROPIC)),
+        git_token: Arc::new(|| Ok(None)),
+        mcp_token: Arc::new(|_| Ok(None)),
+        sign_ins: Arc::new(piecrust_proxy::Shelf::default()),
         outside: fake.into(),
     };
 

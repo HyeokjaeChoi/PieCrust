@@ -681,7 +681,7 @@ pub fn checks() -> Vec<Check> {
             "없습니다",
             // As long as the real words for macOS.
             Some(
-                "LLM key가 없습니다: 항목이 없습니다. 이 명령으로 넣으세요: security \
+                "Anthropic의 LLM key가 없습니다: 항목이 없습니다. 이 명령으로 넣으세요: security \
                  add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n-T를 비워 두면 \
                  `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다. 전에 넣은 \
                  항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security \

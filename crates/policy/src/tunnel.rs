@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use crate::Policy;
 use crate::domain::{Host, HostDenial};
-use crate::llm;
+use crate::makers;
 
 /// Why a tunnel is not opened, decided from the request target alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub enum Denial {
     Port,
     /// Not a host name. An address is not one: the policy names hosts.
     Host,
-    /// The LLM API is reached through the LLM route only. A tunnel to it would carry a
+    /// The API of a maker is reached through the LLM route only. A tunnel to it would carry a
     /// key of the caller's own choosing and a body that nothing has read.
     LlmHost,
     /// The policy file denies the host. Never ask.
@@ -33,8 +33,8 @@ pub fn target(policy: &Policy, authority: &str) -> Result<Host, Denial> {
         return Err(Denial::Port);
     }
     let host = Host::parse(name).map_err(|_| Denial::Host)?;
-    // Whatever the policy says, and in any spelling `Host` reads as this name.
-    if host.to_string().trim_end_matches('.') == llm::HOST {
+    // Whatever the policy says.
+    if makers::has_api_at(&host) {
         return Err(Denial::LlmHost);
     }
     match policy.check_host(&host) {

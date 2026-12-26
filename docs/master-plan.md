@@ -195,7 +195,7 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
   piecrust-gui ──┴─► piecrust-session (세션마다 하나)
                       core 상태, boundary, policy, 승인 기록
                       승인된 호스트 명령 ──► docker, xcrun ... (격리 없음)
-                      proxy: 세션 token 검사, LLM 키, git 자격 증명, 도메인
+                      proxy: 세션 token 검사, 제공사마다 LLM 키, git 자격 증명, 도메인
         │ stdin/stdout/stderr 모두 pipe              ▲ 네트워크: proxy, 정책에 적은 loopback port
 ────────┼───────────────── 샌드박스 경계 ─────────────┼────────────
         ▼                                             │
@@ -228,7 +228,8 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 - **샌드박스의 환경.** 환경 변수는 상속하지 않고 허용 목록으로 만든다. 제어 터미널이나 console 없이 시작한다. stderr도 pipe로 받아 `policy::display`를 거친다.
 - **파일 위치.** 설정은 세션마다 새 디렉터리에 만들어 읽기 전용으로 보여 준다. 승인 기록, 색인, 잠금, 정책 파일은 샌드박스가 닿지 못하는 사용자 설정 위치에 둔다. socket과 token은 홈 바로 아래의 짧은 사용자 전용 디렉터리에 둔다. macOS는 socket 경로를 104바이트까지만 받아 설정 위치 아래의 긴 이름이 들어가지 않았다(로컬 확인). 시작할 때 길이를 검사한다. 샌드박스가 쓸 수 있는 곳의 파일은 handle 기준으로 열고 symlink를 따라가지 않는다.
 - **proxy.** pi가 가진 가짜 키는 세션마다 만든 임의의 token이다. 실행 인수가 아니라 주입한 설정 파일로 준다. proxy는 token과 `Host`를 확인하고, **원격으로 가는 요청을 새로 만든다.** 정해진 method와 경로, 허용 목록의 header만 옮기고 진짜 키를 붙인다. redirect는 따르지 않는다. 키를 훔치지 못해도 proxy로 키를 **쓰는** 것이 같은 피해를 내기 때문이다(추론).
-- **LLM 요청의 본문.** Anthropic API는 요청자를 대신해 밖에 접속해 준다: web fetch 같은 서버 도구와 MCP connector ([도구 목록](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference)), URL로 준 이미지와 PDF ([이미지](https://platform.claude.com/docs/en/build-with-claude/vision), [PDF](https://platform.claude.com/docs/en/build-with-claude/pdf-support)). 그대로 두면 안쪽의 코드가 승인 없이 워크스페이스의 내용을 내보낸다. 그래서 `policy::llm`이 본문을 상한 안에서 한 번 해석하고 **pi가 실제로 보내는 최상위 필드, content block, source 종류, `anthropic-beta` 값만** 통과시킨다. 도구 정의는 사용자 정의만 받는다. 정의는 `tools`뿐 아니라 메시지 안의 `tool_addition`으로도 오고 ([문서](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)) pi도 그 길을 쓰므로 ([코드](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/api/anthropic-messages.ts)) 둘 다 본다. 중복된 키는 거부한다. 목록은 pi 1.10.0이 여섯 모델에서 보낸 요청을 기록해 만들었고([S4](evidence/m0-s4-approvals-push-llm.md)), pi를 올릴 때마다 다시 만든다. pi가 고르게 해 주는 모델 16개가 모두 통과하는지는 실제 pi로 시험한다. **웹 검색은 이 길로 가지 않는다.** 사용자가 켠 세션에서만, 안에서 온 검색어 하나로 밖에서 새 요청을 만든다([ADR 0020](adr/0020-web-search.md)).
+- **모델 제공사.** 누구에게 보낼 수 있는지는 밖의 표(`policy::makers`)가 정한다. 안에서는 `/llm/<제공사>/…`로 이름만 부르고, host, 경로, 키의 header는 표의 상수다. 사용자가 그 세션에서 모델을 고른 제공사만 열리고, 그때 그 제공사의 키만 읽는다. pi가 말하는 모델은 아무것도 열지 않는다([ADR 0019](adr/0019-model-makers.md)).
+- **LLM 요청의 본문.** Anthropic API는 요청자를 대신해 밖에 접속해 준다: web fetch 같은 서버 도구와 MCP connector ([도구 목록](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference)), URL로 준 이미지와 PDF ([이미지](https://platform.claude.com/docs/en/build-with-claude/vision), [PDF](https://platform.claude.com/docs/en/build-with-claude/pdf-support)). 그대로 두면 안쪽의 코드가 승인 없이 워크스페이스의 내용을 내보낸다. 그래서 `policy::llm`이 본문을 상한 안에서 한 번 해석하고 **pi가 실제로 보내는 최상위 필드, content block, source 종류, `anthropic-beta` 값만** 통과시킨다. 도구 정의는 사용자 정의만 받는다. 정의는 `tools`뿐 아니라 메시지 안의 `tool_addition`으로도 오고 ([문서](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)) pi도 그 길을 쓰므로 ([코드](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/api/anthropic-messages.ts)) 둘 다 본다. 중복된 키는 거부한다. 목록은 pi 1.10.0이 여섯 모델에서 보낸 요청을 기록해 만들었고([S4](evidence/m0-s4-approvals-push-llm.md)), pi를 올릴 때마다 다시 만든다. 모델은 표에 있는 이름만 받고, pi가 고르게 해 주는 모델이 모두 통과하는지는 실제 pi로 시험한다. **웹 검색은 이 길로 가지 않는다.** 사용자가 켠 세션에서만, 안에서 온 검색어 하나로 밖에서 새 요청을 만든다([ADR 0020](adr/0020-web-search.md)).
 - **자기 보호.** PieCrust 실행 파일이나 pi 사본이 워크스페이스 안에 있으면 시작을 거부한다. PieCrust를 고칠 때는 다른 clone에서 빌드한 것을 쓴다. core dump와 debugger 부착을 막고 주입용 환경 변수(`LD_*`, `DYLD_*`)를 지운다.
 
 ### 2.7 안에서 하는 일, 승인받고 밖으로 나가는 일
@@ -881,7 +882,7 @@ M7이 푼 것은 8.10절에 있다. 아래는 그대로 뺀다.
 - 세션보다 오래 사는 상주 데몬, 원격 접속, 설정 화면.
 - 커버리지 게이트, 화면 픽셀 비교, 시간 기준 성능 게이트, PR에서의 실제 모델 호출.
 - Intel macOS, arm64 Linux, arm64 Windows의 정기 CI. 그 플랫폼의 사용자가 생기면 켠다.
-- 구독 로그인, Anthropic 밖의 필수 프로바이더.
+- 구독 로그인, 필수인 둘째 모델 제공사. Anthropic의 키만으로 모두 쓸 수 있어야 한다.
 
 ## 부록 A. 도구 판정
 

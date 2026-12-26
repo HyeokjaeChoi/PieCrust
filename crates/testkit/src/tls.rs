@@ -27,17 +27,18 @@ fn authority() -> Result<Authority, rcgen::Error> {
     Ok(Authority { issuer, root })
 }
 
-/// The authority in DER, and a server that proves under it to be `host`.
+/// The authority in DER, and a server that proves under it to be any of these hosts.
 #[expect(
     deprecated,
     reason = "rustls prefers aws-lc-rs for its post-quantum key exchange; ring needs no C library build"
 )]
-pub(crate) fn server(host: &str) -> io::Result<(Vec<u8>, Arc<ServerConfig>)> {
+pub(crate) fn server(hosts: &[&str]) -> io::Result<(Vec<u8>, Arc<ServerConfig>)> {
     static AUTHORITY: OnceLock<Result<Authority, rcgen::Error>> = OnceLock::new();
     let make = || -> Result<_, Box<dyn Error + Send + Sync>> {
         let Authority { issuer, root } = AUTHORITY.get_or_init(authority).as_ref()?;
         let key = KeyPair::generate()?;
-        let certificate = CertificateParams::new(vec![host.to_owned()])?.signed_by(&key, issuer)?;
+        let hosts: Vec<String> = hosts.iter().map(|&host| host.to_owned()).collect();
+        let certificate = CertificateParams::new(hosts)?.signed_by(&key, issuer)?;
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
         let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
             .with_safe_default_protocol_versions()?

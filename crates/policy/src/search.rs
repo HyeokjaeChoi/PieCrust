@@ -38,7 +38,7 @@ use crate::cost::{End, Hold, Ledger, NotSent, Tokens};
 use crate::display::DisplayText;
 use crate::host_command::is_line;
 use crate::llm::{Json, parse, quote, shown};
-use crate::usage::{text, tokens};
+use crate::usage::{text, uncached};
 
 /// Characters of one search, as they leave.
 pub const MAX_QUERY: usize = 300;
@@ -424,7 +424,7 @@ fn line(untrusted: &str, most: usize) -> String {
 
 fn cost(answer: &Json<'_>, found: bool) -> End {
     let usage = answer.member("usage");
-    let Some(tokens) = usage.and_then(tokens) else {
+    let Some(tokens) = usage.and_then(uncached) else {
         return End::Unsaid;
     };
     let searches = usage.and_then(|usage| {

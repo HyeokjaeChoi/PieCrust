@@ -21,6 +21,8 @@ fn main() -> ExitCode {
 
 #[cfg(unix)]
 fn run() -> Result<ExitCode, String> {
+    use std::sync::Arc;
+
     use piecrust_boundary::Outside;
     use piecrust_protocol::Places;
     use piecrust_session::{RECORDING, SILENCE, UNATTENDED, World};
@@ -41,10 +43,10 @@ fn run() -> Result<ExitCode, String> {
         let own = std::env::current_exe().map_err(|error| error.to_string())?;
         let helper = own.with_file_name("piecrust-inside");
         let programs = piecrust_session::programs(helper, vec![own]);
-        let key = piecrust_boundary::has_llm_key(&kept);
-        return piecrust_session::doctor(&places, programs, key);
+        let has_llm_key = Box::new(move |maker| piecrust_boundary::has_llm_key(&kept, maker));
+        return piecrust_session::doctor(&places, programs, has_llm_key);
     }
-    let (same, again) = (kept.clone(), kept.clone());
+    let [looked, same, again] = [(); 3].map(|()| kept.clone());
     let world = || {
         let own = std::env::current_exe().map_err(|error| error.to_string())?;
         let helper = own.with_file_name("piecrust-inside");
@@ -52,11 +54,10 @@ fn run() -> Result<ExitCode, String> {
             programs: piecrust_session::programs(helper, vec![own])?,
             environment: piecrust_session::environment()?,
             sign_ins: piecrust_boundary::sign_ins(&same),
-            llm_key: Box::new(move || piecrust_boundary::llm_key(&kept)),
-            git_token: std::sync::Arc::new(move || piecrust_boundary::git_token(&same)),
-            mcp_token: std::sync::Arc::new(move |address| {
-                piecrust_boundary::mcp_token(&again, address)
-            }),
+            llm_key: Arc::new(move |maker| piecrust_boundary::llm_key(&kept, maker)),
+            has_llm_key: Box::new(move |maker| piecrust_boundary::has_llm_key(&looked, maker)),
+            git_token: Arc::new(move || piecrust_boundary::git_token(&same)),
+            mcp_token: Arc::new(move |address| piecrust_boundary::mcp_token(&again, address)),
             outside: Outside::real(),
             unattended: UNATTENDED,
             silence: SILENCE,

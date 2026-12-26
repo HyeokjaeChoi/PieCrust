@@ -146,6 +146,8 @@ fn samples(
     description: &str,
 ) -> Result<Vec<Value>, String> {
     Ok(match description {
+        // Any other is refused, whatever its form. `cp30` has that.
+        "string" if path == "body.model" => vec![json!("claude-opus-5-5")],
         "string" => vec![json!("x")],
         "number" => vec![json!(1)],
         "boolean" => vec![json!(true), json!(false)],
@@ -252,7 +254,13 @@ fn bodies(seen: &Seen) -> Result<Vec<(&str, &str, &Value, Value)>, String> {
     Ok(bodies)
 }
 
+/// Without a model there is no request, so one that has none gets one.
 fn sent(body: &Value) -> Result<(), Refusal> {
+    let mut body = body.clone();
+    if let Some(members) = body.as_object_mut() {
+        let model = members.entry("model");
+        model.or_insert_with(|| json!("claude-opus-5-5"));
+    }
     decide(body.to_string().as_bytes()).map(|_| ())
 }
 
@@ -490,7 +498,7 @@ fn cp06_header_set_that_pi_sends_is_refused() -> Fixture {
                         method,
                         target,
                         headers: &headers,
-                        body: b"{}",
+                        body: br#"{"model":"claude-opus-5-5"}"#,
                     };
                     let upstream = check(&request).map_err(|refusal| {
                         format!(

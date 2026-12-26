@@ -258,6 +258,47 @@ fn cp26_input_that_looks_like_an_image_is_counted_as_one() {
     }
 }
 
+/// Its maker says only roughly how many tokens an image has.
+#[test]
+fn cp26_image_of_a_size_that_nobody_knows_is_sent_under_a_limit() {
+    let image = json!({"type": "image", "source": {
+        "type": "base64", "media_type": "image/png", "data": "a"}});
+    let result = json!({"type": "tool_result", "tool_use_id": "t", "content": [image]});
+    let mut asks = request("MiniMax-M4", 1, &["a", "b", "c"]);
+    let without = asks.clone();
+    let refusal = Some(Not::Sent(NotSent::Image));
+    let mut limited = limited(1_000 * DOLLAR);
+    for block in [result, image.clone()] {
+        asks["messages"][0]["content"][0] = block;
+        assert_eq!(refused(&mut limited, &asks), refusal);
+        assert_eq!(limited.held(), 0);
+    }
+    assert_eq!(refused(&mut limited, &without), None);
+    // That of Claude is known.
+    let mut of_claude = asks.clone();
+    of_claude["model"] = json!(OPUS);
+    assert_eq!(refused(&mut limited, &of_claude), None);
+
+    // Without a limit it goes, and all that the model can read is held for it.
+    let mut ledger = Ledger::default();
+    let (_, hold) = send(&mut ledger, &asks).expect("not sent");
+    assert_eq!(held(&ledger), ((1 << 20) * 800_u64 + 3_100).div_ceil(1_000));
+    ledger.settle(hold, End::Free, NOW);
+    // Once the API has counted it, nobody has to know more. Of the next one they do.
+    answered(&mut ledger, &asks, 3_000);
+    ledger.set_limit(Some(1_000 * DOLLAR));
+    asks["messages"][1]["content"][0]["text"] = json!("other words");
+    assert_eq!(refused(&mut ledger, &asks), refusal);
+    asks["messages"][1]["content"][0]["text"] = json!("b");
+    let more = json!({"role": "user", "content": [{"type": "text", "text": "d"}]});
+    let messages = asks["messages"].as_array_mut().expect("a list");
+    messages.push(more.clone());
+    assert_eq!(refused(&mut ledger, &asks), None);
+    let messages = asks["messages"].as_array_mut().expect("a list");
+    messages.push(json!({"role": "user", "content": [image]}));
+    assert_eq!(refused(&mut ledger, &asks), refusal);
+}
+
 #[test]
 fn cp26_model_without_a_price_runs_under_a_limit() {
     let asks = request("claude-opus-9", 1, &["a"]);
@@ -449,6 +490,7 @@ fn cp26_pi_asks_again_though_only_the_user_can_help() {
         (NotSent::Limit { needs, left }, false),
         (NotSent::Busy { needs }, true),
         (NotSent::Unpriced, false),
+        (NotSent::Image, false),
         (NotSent::Damaged, false),
         (NotSent::NotKept, false),
     ] {

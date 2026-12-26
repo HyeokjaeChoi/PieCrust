@@ -5,7 +5,7 @@ use piecrust_policy::llm::{MAX_BODY, Refusal};
 use crate::{decide, forwarded, refused};
 
 /// A tool's input schema is the tool author's, so any JSON may stand inside it.
-const BEFORE: &str = r#"{"tools":[{"input_schema":{"v":"#;
+const BEFORE: &str = r#"{"model":"claude-opus-5-5","tools":[{"input_schema":{"v":"#;
 const AFTER: &str = "}}]}";
 
 /// What goes upstream in the place of `value`.
@@ -285,8 +285,10 @@ fn cp06_text_around_the_body_is_accepted() {
 #[test]
 fn cp06_space_between_tokens_reaches_upstream() {
     assert_eq!(
-        forwarded(" \t\r\n{ \"model\" \n:\t\"m\" , \"messages\" : [ ] ,\r\n\"max_tokens\":1 } \n"),
-        Ok(r#"{"model":"m","messages":[],"max_tokens":1}"#.to_owned())
+        forwarded(
+            " \t\r\n{ \"model\" \n:\t\"claude-opus-5-5\" , \"messages\" : [ ] ,\r\n\"max_tokens\":1 } \n"
+        ),
+        Ok(r#"{"model":"claude-opus-5-5","messages":[],"max_tokens":1}"#.to_owned())
     );
     assert_eq!(
         rewritten(" [ 1 , { \"a\" : [ ] , \"b\" : { } } , \"x y\" , true ] "),
@@ -370,19 +372,20 @@ fn cp06_depth_limit_is_off_by_one() {
 
 #[test]
 fn cp06_value_count_limit_is_off_by_one() {
-    // The body, the tool list, the tool, the schema object and this list are five values.
+    // The body, the model, the tool list, the tool, the schema object and this list are six values.
     let list = |count: usize| format!("[{}0]", "0,".repeat(count - 1));
-    let at_limit = list((1 << 20) - 5);
+    let at_limit = list((1 << 20) - 6);
     assert_eq!(rewritten(&at_limit), kept(&at_limit));
-    assert_eq!(rewritten(&list((1 << 20) - 4)), Err(Refusal::TooManyValues));
+    assert_eq!(rewritten(&list((1 << 20) - 5)), Err(Refusal::TooManyValues));
 }
 
 #[test]
 fn cp06_body_size_limit_is_off_by_one() {
-    let padded = |size: usize| format!("{{}}{}", " ".repeat(size - 2)).into_bytes();
+    let body = r#"{"model":"claude-opus-5-5"}"#;
+    let padded = |size: usize| format!("{body}{}", " ".repeat(size - body.len())).into_bytes();
     assert_eq!(
         decide(&padded(MAX_BODY)).map(|upstream| upstream.body),
-        Ok(b"{}".to_vec())
+        Ok(body.as_bytes().to_vec())
     );
     assert_eq!(decide(&padded(MAX_BODY + 1)), Err(Refusal::TooLarge));
     assert_eq!(MAX_BODY, 33_554_432);
@@ -390,7 +393,8 @@ fn cp06_body_size_limit_is_off_by_one() {
 
 #[test]
 fn cp06_bytes_that_are_not_utf8_are_accepted() {
-    let in_text = |bytes: &[u8]| [b"{\"model\":\"", bytes, b"\"}"].concat();
+    let text = |bytes: &[u8]| [b"\"", bytes, b"\""].concat();
+    let in_text = |bytes| [BEFORE.as_bytes(), &text(bytes), AFTER.as_bytes()].concat();
     for bytes in [
         &b"\xff"[..],
         b"\x80",

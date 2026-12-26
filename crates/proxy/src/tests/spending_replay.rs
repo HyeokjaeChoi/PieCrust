@@ -14,9 +14,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_policy::cost::{Kept, Ledger, NotSent};
 use piecrust_policy::llm;
+use piecrust_policy::makers::of;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
+use super::spending::{OTHER, UNPRICED};
 use crate::spending::Open;
 use crate::{Account, News, Spending};
 
@@ -153,8 +155,8 @@ impl Session {
     }
 
     fn arrives(&mut self, id: &str, model: &str, needs: u64, reaches: bool) -> Vec<String> {
-        let model = if model == "own" { OWN } else { model };
-        let body = body(id, model, needs);
+        let model = id_of(model);
+        let body = body(id, &model, needs);
         let request = llm::Request {
             method: "POST",
             target: llm::TARGET,
@@ -164,13 +166,14 @@ impl Session {
             ],
             body: body.as_bytes(),
         };
-        let checked = llm::check(&request, &self.spending.rules()).unwrap();
+        let maker = of(&model).unwrap_or(&OTHER);
+        let checked = llm::check(maker, &request, &self.spending.rules()).unwrap();
         match self.spending.admit(checked) {
             Ok((_, mut open)) => {
                 if reaches {
                     open.sent();
                 }
-                self.running.insert(id.to_owned(), (model.to_owned(), open));
+                self.running.insert(id.to_owned(), (model, open));
                 vec!["sent".to_owned()]
             }
             Err(why) => vec![format!("refused {}", reason(why))],
@@ -179,7 +182,7 @@ impl Session {
 
     fn ends(&mut self, id: &str, end: &str, cost: &str) -> Vec<String> {
         let (model, mut open) = self.running.remove(id).unwrap();
-        let written = || number(cost) * TOKENS;
+        let written = || number(cost) * TOKENS - 1;
         match end {
             "Unreached" => {}
             "Free" => open.free(),
@@ -206,7 +209,9 @@ impl Session {
                     format!("told NotSent {} {}", name(&model), reason(why))
                 }
                 News::InFull | News::More => format!("told {news:?}"),
-                News::Instead { .. } | News::Refused { .. } => {
+                // The specification has its cost, and no word about it.
+                News::Unsaid(_) => continue,
+                News::Instead { .. } | News::Refused { .. } | News::Closed(_) => {
                     panic!("not in the specification: {news:?}")
                 }
             });
@@ -269,8 +274,10 @@ fn event(name: &str, rest: &str) -> String {
     format!("event: {name}\ndata: {{\"type\":\"{name}\",{rest}}}\n\n")
 }
 
+/// It has read what costs as much as one token of the answer.
 fn start(model: &str, output: u64) -> String {
-    let usage = format!(r#""usage":{{"input_tokens":0,"output_tokens":{output}}}"#);
+    let read = r#""input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":100"#;
+    let usage = format!(r#""usage":{{{read},"output_tokens":{output}}}"#);
     event(
         "message_start",
         &format!(r#""message":{{"model":"{model}",{usage}}}"#),
@@ -300,8 +307,17 @@ fn limit(limit: Option<u64>) -> String {
     limit.map_or("none".to_owned(), |limit| units(limit).to_string())
 }
 
-fn name(model: &str) -> &str {
-    if model == OWN { "own" } else { model }
+/// The names that code inside makes up differ in the date only: no other model passes the table.
+fn id_of(name: &str) -> String {
+    let dated = |made| format!("{UNPRICED}-{:08}", number(made));
+    let made = name.strip_prefix("made-").map(dated);
+    made.unwrap_or_else(|| OWN.to_owned())
+}
+
+fn name(id: &str) -> String {
+    let made = |date: &str| format!("made-{}", date.trim_start_matches(['-', '0']));
+    let made = id.strip_prefix(UNPRICED).map(made);
+    made.unwrap_or_else(|| "own".to_owned())
 }
 
 fn reason(why: NotSent) -> &'static str {
@@ -309,6 +325,7 @@ fn reason(why: NotSent) -> &'static str {
         NotSent::Limit { .. } => "OverLimit",
         NotSent::Busy { .. } => "Busy",
         NotSent::Unpriced => "Unpriced",
+        NotSent::Image => panic!("no request has an image"),
         NotSent::Damaged => "Damaged",
         NotSent::NotKept => "NotKept",
     }
