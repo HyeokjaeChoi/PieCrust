@@ -1330,19 +1330,21 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .build(k)
     };
     let again = |words| Some(ask(words, || Request::Again));
-    // The missing key brings the command that puts it there.
-    let said = |words: &str| {
-        commanded(k, words, &chat.steps, move |state: &mut S| {
+    let notice = |k: &Kit, title, words: &str, button| {
+        // The missing key brings the command that puts it there.
+        let command = commanded(k, words, &chat.steps, move |state: &mut S| {
             &mut (port.get_mut)(state).steps
-        })
-        .unwrap_or_else(|| paragraph(words, theme::NOTE, k.fg.muted))
+        });
+        // That command and the line that opens the rest are in sight without scrolling for them,
+        // in the narrowest window too.
+        let most = if chat.steps.open || command.is_some() {
+            theme::NOTICE_OPENED
+        } else {
+            theme::NOTICE
+        };
+        let said = command.unwrap_or_else(|| paragraph(words, theme::NOTE, k.fg.muted));
+        notice(k, title, said, most, button)
     };
-    let most = if chat.steps.open {
-        theme::NOTICE_OPENED
-    } else {
-        theme::NOTICE
-    };
-    let notice = |k: &Kit, title, words: &str, button| notice(k, title, said(words), most, button);
     match (chat.seat.state, chat.session.turn()) {
         _ if chat.seat.opening => {}
         (State::Lost, _) if chat.seat.known => {

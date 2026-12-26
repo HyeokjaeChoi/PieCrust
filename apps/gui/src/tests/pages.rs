@@ -1816,6 +1816,17 @@ fn cp12_gui_mcp_panel_leaves_out_a_server_or_what_became_of_it() {
         }
     }
     assert!(ui.shows(".cursor/mcp.json") && ui.shows("EPERM"));
+    // What is said of the names is prose, in the font and the color of a warning.
+    let elements = ui.window.elements();
+    let said = elements.iter().find(|element| {
+        let text = element.text.as_deref();
+        text == Some("allow에 적었지만 서버에 없는 도구: get_isue")
+    });
+    let said = said.unwrap_or_else(|| panic!("{:#?}", ui.texts()));
+    let k = theme::build(&KitEnv::new(false));
+    assert_eq!(said.text_color, Some(k.fg.warning), "{said:#?}");
+    let size = said.text_style.as_ref().map(|style| style.size);
+    assert_eq!(size, Some(theme::NOTE.size), "{said:#?}");
 }
 
 /// What is seen of a card's words outside of it.

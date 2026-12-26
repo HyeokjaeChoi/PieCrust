@@ -85,7 +85,8 @@ pub use layout::LayoutFile;
 #[cfg(unix)]
 pub use link::diagnose;
 pub use mcp::{
-    COMMAND_NOTE, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, Tone, mcp_servers,
+    COMMAND_NOTE, MISSING_TOOLS, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, Tone,
+    mcp_servers,
 };
 pub use naming::{Named, Naming};
 pub use notice::{Before, Notice, Watch};

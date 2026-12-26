@@ -497,6 +497,13 @@ fn cp12_gui_what_explains_a_missing_key_is_cut_off() {
         let mut ui = Ui::begin(size, false, Some(Open::New("/work".into())));
         ui.update(Update::Problem(Text::new(why)));
         ui.lose_link();
+        // Closed, all of it is in sight, and nothing is there to scroll.
+        let elements = ui.window.elements();
+        let bar = elements
+            .iter()
+            .find(|element| element.path.ends_with("reason-scroll-area/scroll-bar"));
+        let bar = bar.unwrap();
+        assert_eq!(bar.rect[3], 0.0, "{size:?}: {bar:?}");
         ui.click("button", "자세히");
         ui.settle();
         let elements = ui.window.elements();
