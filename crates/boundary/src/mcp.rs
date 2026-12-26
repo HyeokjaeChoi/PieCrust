@@ -85,12 +85,8 @@ impl Mcp {
                 place,
             }
         });
-        let file = match self.file.strip_prefix(&self.home) {
-            Ok(below) => format!("~/{}", below.display()),
-            Err(_) => self.file.display().to_string(),
-        };
         mcp::Mcp {
-            file: Text::new(&file),
+            file: from_home(&self.file, &self.home),
             servers: servers.collect(),
             not_read: OF_THE_REPOSITORY
                 .iter()
@@ -99,6 +95,14 @@ impl Mcp {
                 .collect(),
         }
     }
+}
+
+/// A path as the user knows it.
+pub(crate) fn from_home(path: &Path, home: &Path) -> Text {
+    Text::new(&match path.strip_prefix(home) {
+        Ok(below) => format!("~/{}", below.display()),
+        Err(_) => path.display().to_string(),
+    })
 }
 
 /// `known` is there for every server of the session.

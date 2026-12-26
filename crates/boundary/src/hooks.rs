@@ -8,6 +8,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use piecrust_core::{FilePath, Text};
@@ -18,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::files::Files;
+use crate::mcp::from_home;
 use crate::skills::{Part, copy, mine, own_files};
 use crate::start::{private_file, small_text};
 
@@ -65,20 +67,30 @@ pub struct Hooks {
     was_off: bool,
     /// What marks a word of the session process to the extension, if hooks run in this session.
     secret: Option<String>,
+    /// The user turned them off and that is not saved. It is held as long as an answer is made:
+    /// questions come beside each other, and each may write the same files.
+    only_now: Arc<Mutex<bool>>,
 }
 
 /// Reads them and writes what the extension runs. `kept` is the folder of what stays, `writable`
-/// what the sandbox may write: no hook comes from there.
-pub(crate) fn gather(files: &Files, kept: &Path, writable: &[PathBuf]) -> io::Result<Hooks> {
+/// what the sandbox may write: no hook comes from there. `home` is the user's.
+pub(crate) fn gather(
+    files: &Files,
+    kept: &Path,
+    writable: &[PathBuf],
+    home: &Path,
+) -> io::Result<Hooks> {
     let mut hooks = Hooks {
         kept: kept.to_owned(),
         session_dir: files.session_dir.clone(),
         shown: Plugins {
+            file: from_home(&kept.join(OWN).join(LIST), home),
             each: Vec::new(),
             of_the_folder: of_the_folder(files),
         },
         was_off: false,
         secret: None,
+        only_now: Arc::default(),
     };
     let folder = kept.join(OWN);
     // A link that leads nowhere, or a folder that cannot be read, is there and gets a word.
@@ -232,20 +244,31 @@ impl Hooks {
 
     /// Does what was asked, and returns how it then is. `Err` is a sentence for the user.
     pub fn answer(&self, asked: &Manage) -> Result<Plugins, String> {
+        let only_now = self.only_now.lock();
+        let mut only_now = only_now.unwrap_or_else(PoisonError::into_inner);
         if let Manage::Turn(whose, on) = asked {
             if *whose != Whose::Mine {
                 return Err("그런 플러그인이 없습니다".to_owned());
             }
-            self.turn(!on).map_err(unsaved)?;
+            // Off counts at once and whatever becomes of the record, on only once it is saved.
+            *only_now |= !on;
+            match self.save(!on) {
+                Ok(()) => *only_now = false,
+                Err(error) if *on => return Err(unsaved(error)),
+                Err(_) => {}
+            }
         }
         let mut shown = self.shown.clone();
         let read = record(&self.kept).map(|record| record.mine_off);
         // Another session may have turned them. What is shown is what goes on here.
-        self.tell(read.clone().unwrap_or(true)).map_err(unsaved)?;
+        let off = *only_now || read.clone().unwrap_or(true);
+        self.tell(off).map_err(unsaved)?;
         let off = read?;
         for plugin in &mut shown.each {
             if off {
                 plugin.turned = Turned::Off;
+            } else if *only_now {
+                plugin.turned = Turned::OnlyNow;
             } else if self.was_off {
                 plugin.turned = Turned::Next;
             }
@@ -262,9 +285,7 @@ impl Hooks {
         replace(&self.session_dir.join(OFF), list)
     }
 
-    fn turn(&self, off: bool) -> io::Result<()> {
-        // First here: hooks that go on although they are off are worse than the other way round.
-        self.tell(off)?;
+    fn save(&self, off: bool) -> io::Result<()> {
         let record = serde_json::to_vec(&Record { mine_off: off })?;
         replace(&self.kept.join(RECORD), &record)
     }
@@ -283,4 +304,123 @@ fn replace(file: &Path, content: &[u8]) -> io::Result<()> {
     }
     io::Write::write_all(&mut private_file(&new)?, content)?;
     fs::rename(new, file)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Barrier;
+    use std::thread;
+
+    use super::*;
+
+    const ON: Manage = Manage::Turn(Whose::Mine, true);
+    const OFF_NOW: Manage = Manage::Turn(Whose::Mine, false);
+
+    struct Place(PathBuf, Hooks);
+
+    impl Place {
+        fn new(name: &str) -> Self {
+            let name = format!("pc-hooks-{name}-{}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            fs::create_dir_all(folder.join("ro")).unwrap();
+            let mine = Plugin {
+                whose: Whose::Mine,
+                turned: Turned::On,
+                hooks: Vec::new(),
+                unused: Vec::new(),
+            };
+            let hooks = Hooks {
+                kept: folder.clone(),
+                session_dir: folder.clone(),
+                shown: Plugins {
+                    each: vec![mine],
+                    ..Plugins::default()
+                },
+                was_off: false,
+                secret: Some(String::new()),
+                only_now: Arc::default(),
+            };
+            Self(folder, hooks)
+        }
+
+        /// What is shown, and whether the extension runs them.
+        fn after(&self, asked: &Manage) -> (Result<Turned, String>, bool) {
+            let shown = self
+                .1
+                .answer(asked)
+                .map(|shown| match shown.each.as_slice() {
+                    [own] => own.turned,
+                    each => panic!("{each:?}"),
+                });
+            let told = fs::read(self.0.join(OFF));
+            (shown, told.is_ok_and(|told| told == b"[]"))
+        }
+
+        /// Whether they are on or off cannot be saved while there is a folder in the way.
+        fn blocked(&self, blocked: bool) {
+            let way = self.0.join(RECORD).with_extension("new");
+            if blocked {
+                fs::create_dir(way).unwrap();
+            } else {
+                fs::remove_dir(way).unwrap();
+            }
+        }
+    }
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[test]
+    fn cp29_hooks_run_although_turning_them_on_was_not_saved() {
+        let place = Place::new("on");
+        assert_eq!(place.after(&OFF_NOW), (Ok(Turned::Off), false));
+        place.blocked(true);
+        let (shown, run) = place.after(&ON);
+        assert!(shown.is_err_and(|why| why.starts_with("저장하지 못했습니다")));
+        assert!(!run);
+        assert_eq!(place.after(&Manage::List), (Ok(Turned::Off), false));
+        place.blocked(false);
+        assert_eq!(place.after(&ON), (Ok(Turned::On), true));
+    }
+
+    #[test]
+    fn cp29_hooks_turned_off_run_again_because_that_was_not_saved() {
+        let place = Place::new("off");
+        assert_eq!(place.after(&ON), (Ok(Turned::On), true));
+        place.blocked(true);
+        for asked in [&OFF_NOW, &Manage::List, &Manage::List] {
+            assert_eq!(place.after(asked), (Ok(Turned::OnlyNow), false));
+        }
+        // Not on either, as long as that cannot be saved.
+        let (shown, run) = place.after(&ON);
+        assert!(shown.is_err() && !run);
+        assert_eq!(place.after(&Manage::List), (Ok(Turned::OnlyNow), false));
+        place.blocked(false);
+        assert_eq!(place.after(&OFF_NOW), (Ok(Turned::Off), false));
+        assert_eq!(place.after(&ON), (Ok(Turned::On), true));
+        assert_eq!(place.after(&Manage::List), (Ok(Turned::On), true));
+    }
+
+    #[test]
+    fn cp29_look_at_the_hooks_turns_them_on_again() {
+        let place = Place::new("look");
+        let hooks = &place.1;
+        for _ in 0..200 {
+            hooks.answer(&ON).unwrap();
+            let both = Barrier::new(2);
+            let at_once = |asked: Manage| {
+                both.wait();
+                hooks.answer(&asked)
+            };
+            let answers = thread::scope(|scope| {
+                let look = scope.spawn(|| at_once(Manage::List));
+                (at_once(OFF_NOW), look.join().unwrap())
+            });
+            assert!(answers.0.is_ok() && answers.1.is_ok(), "{answers:?}");
+            assert_eq!(fs::read(place.0.join(OFF)).unwrap(), b"[\"\"]");
+        }
+    }
 }

@@ -18,7 +18,7 @@ fn problem(text: &str) -> Update {
 }
 
 impl Ui {
-    fn enter(&mut self, text: &str) {
+    pub(super) fn enter(&mut self, text: &str) {
         self.write(text);
         self.key(KeyCode::Enter, NONE);
     }

@@ -14,7 +14,7 @@ use super::{CTRL, NONE, Ui};
 
 const SECOND: Duration = Duration::from_secs(1);
 
-fn squashed(text: &str) -> String {
+pub(super) fn squashed(text: &str) -> String {
     text.split_whitespace().collect()
 }
 

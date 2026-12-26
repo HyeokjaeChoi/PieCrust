@@ -1059,6 +1059,7 @@ fn plugins() -> Plugins {
         unused: vec![Text::new("\"SessionEnd\"")],
     };
     Plugins {
+        file: Text::new("~/hooks.json"),
         each: vec![
             plugin(Whose::Mine, Turned::On),
             plugin(Whose::Plugin(Text::new("p")), Turned::Off),

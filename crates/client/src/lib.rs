@@ -97,7 +97,7 @@ pub use piecrust_protocol::doctor::{Check, Health};
 pub use piecrust_protocol::servers::{MAX_SERVERS, OFFER_WARNING, Server, could_not_listen};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, branch::Branch, files, git,
-    instructions, jobs, mcp::Mcp, points, review,
+    instructions, jobs, mcp::Mcp, plugins, points, review,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId, Weighed};
 pub use reviewing::{Comment, Comments, Seen};

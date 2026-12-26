@@ -12,6 +12,7 @@ pub(crate) mod jobs;
 pub(crate) mod mcp;
 pub(crate) mod memory;
 pub(crate) mod model;
+pub(crate) mod plugins;
 pub(crate) mod sessions;
 pub(crate) mod settings;
 pub(crate) mod todo;

@@ -601,7 +601,7 @@ async fn begin(
         file: inputs.state_dir.join(MCP_FILE),
         servers: Arc::new(servers),
         remote: proxy.mcp(),
-        home,
+        home: home.clone(),
     };
     let surroundings = Surroundings {
         sandbox: SANDBOX,
@@ -673,7 +673,7 @@ async fn begin(
         let notes = memory::prompt(&of_notes);
         prompt.push_str(notes.as_deref().unwrap_or_default());
         let found = skills::gather(&of_files, &kept_folder, &of_files.confirmed, &writable);
-        let hooks = hooks::gather(&of_files, &kept_folder, &writable);
+        let hooks = hooks::gather(&of_files, &kept_folder, &writable, &home);
         Ok(found.and_then(|found| {
             instructions.skills = found.skills;
             instructions.left_out.extend(found.left_out);
