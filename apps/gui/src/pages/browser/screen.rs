@@ -500,11 +500,19 @@ pub(super) fn view<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El 
             .role("img")
             .label("고를 요소")
             .key("browser mark");
+        // A second line inside, which stands out on a page that has the colour of the first.
+        let within = |points: u16| (at(points) - 2.0 * MARK).max(0.0);
+        let inner = el()
+            .absolute(at(mark.x) + MARK, at(mark.y) + MARK)
+            .size(within(mark.width), within(mark.height))
+            .border(1.0, k.c.submit_fg)
+            .key("browser mark inside");
         screen = screen.child(
             el().absolute(0.0, 0.0)
                 .size(at(wide), at(high))
                 .clip_rounded(0.0)
-                .child(frame),
+                .child(frame)
+                .child(inner),
         );
     }
     if page.screen.focused {

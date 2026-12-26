@@ -1669,5 +1669,34 @@ fn cp24_gui_box_is_drawn_around_another_element() {
         ui.state(&nothing);
         ui.settle();
         assert_eq!(boxed(&ui), None, "a box around nothing");
+
+        // Neither of its two lines goes beyond the page, whatever place is told.
+        let past = Browser {
+            mark: Some(Mark {
+                x: 1100,
+                y: 700,
+                width: 400,
+                height: 200,
+            }),
+            ..marked.clone()
+        };
+        ui.state(&past);
+        ui.settle();
+        let [left, top, wide, high] = ui.rect_of("img", PICTURE).expect("no page");
+        let parts: Vec<[f32; 4]> = ui
+            .window
+            .elements()
+            .into_iter()
+            .filter(|element| {
+                let key = element.key.as_deref();
+                !element.exiting && key.is_some_and(|key| key.starts_with("browser mark"))
+            })
+            .map(|element| element.visible)
+            .collect();
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        for [x, y, w, h] in parts {
+            let beyond = (x + w - left - wide).max(y + h - top - high);
+            assert!(beyond < 0.5, "{beyond} beyond the page");
+        }
     }
 }

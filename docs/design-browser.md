@@ -3,7 +3,6 @@
 결정과 이유는 [ADR 0012](adr/0012-built-in-browser.md), 잰 값은 [기록](evidence/m7-browser.md)에 있다. 여기에는 만들 때 필요한 나머지를 적는다. 다 만든 절은 지운다.
 
 - "안"은 샌드박스 안, "밖"은 세션 프로세스다. 안에서 온 것과 페이지에서 온 것은 모두 위조될 수 있다.
-- 여기 적은 CP와 테스트 이름은 **계획**이다. `critical-paths.md`에는 만드는 PR이 더한다(소유자가 병합한다). CP-24가 다른 갈래와 겹치면 다음 빈 번호를 쓴다.
 - 크기: S는 하루 안, M은 이삼일, L은 그 이상의 한 사람 몫이다.
 
 | 순서 | 일 | 끝나면 되는 것 | 크기 |
@@ -21,7 +20,8 @@
 오른쪽 레일의 `브라우저`(⇧⌘U)는 서버 목록과 두 종류의 탭을 보인다.
 
 ```
-브라우저                                                    ×
+브라우저
+샌드박스 안에서 온 내용입니다. 승인의 근거가 아닙니다.
 [localhost:5173 ×] [developer.mozilla.org ×] [+]
 ←  →  ⟳  [ localhost:5173/login                    ]  ◎  ⌖  ↗
 프로젝트 · 샌드박스 안의 서버 · 에이전트가 보는 탭 · 막은 곳 2
@@ -83,7 +83,7 @@ listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 p
 
 에이전트나 사용자가 처음 페이지를 열 때 띄우고, 마지막 탭이 닫히고 1분 뒤나 세션이 끝날 때 끝낸다.
 
-- 찾는 자리는 상수다. macOS는 `/Applications`와 `~/Applications`의 `Google Chrome`, `Chromium`, `Microsoft Edge`, `Brave Browser`. Linux는 `/usr/bin`의 `google-chrome-stable`, `chromium`, `chromium-browser`, `microsoft-edge-stable`, `brave-browser`. 호스트 명령과 같은 규칙으로, 샌드박스가 쓸 수 있는 곳에 있으면 쓰지 않는다.
+- 찾는 자리는 상수다. macOS는 `/Applications`와 `~/Applications`의 `Google Chrome`, `Chromium`, `Microsoft Edge`, `Brave Browser`. Linux는 `/usr/bin`의 `google-chrome-stable`, `google-chrome`, `chromium`, `chromium-browser`, `microsoft-edge-stable`, `brave-browser`. 호스트 명령과 같은 규칙으로, 샌드박스가 쓸 수 있는 곳에 있으면 쓰지 않는다.
 - `sandbox::Browser::start(program, arguments, home)`이 띄운다. `/bin/sh -c 'exec "$@" 3<&0 4>&1 5>&2 </dev/null >/dev/null 2>&1' sh <program> …`이므로 새 `unsafe`가 없다. 5번에는 아무도 쓰지 않는다. 닫히면 Chrome이 끝난 것이다. 환경은 비우고 `HOME`, `CFFIXED_USER_HOME`, `TMPDIR`(셋 다 프로필 안. Linux의 `TMPDIR`은 `.`다: Chrome이 거기에 만드는 socket의 경로는 107바이트를 넘지 못한다), `PATH`(시스템의 것), `LANG`만 준다.
 - 프로필은 `~/.piecrust/<세션>.browser/`, 0700. 세션 폴더 옆이라 샌드박스가 읽지도 쓰지도 못한다. 끝날 때 지우고, 죽은 세션의 것은 지금의 청소가 세션 폴더와 함께 지운다. 시작하기 전에 `Default/Preferences`에 넷을 쓴다.
   - `{"ssl":{"error_override_allowed":false}}`
@@ -117,10 +117,10 @@ listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 p
 1. `Browser.getVersion`이 159 이상(재어 본 가장 낮은 판).
 2. 브라우저 session에서 `Fetch.enable {handleAuthRequests: true, patterns: [{urlPattern: "*", resourceType: "Document"}]}`와 `Target.setAutoAttach {autoAttach, waitForDebuggerOnStart, flatten, filter: page}`. 우리가 만든 탭은 바로 잇고, 나머지는 아래의 새 창이다.
 3. context: `Target.createBrowserContext {proxyServer, proxyBypassList: "<-loopback>"}`와 `Browser.setDownloadBehavior {behavior: "deny", eventsEnabled: true}`. 프로젝트와 웹의 것이 하나씩이다. 탭마다 `WebAuthn.enable`을 불러 빈 가상 인증기만 보인다(패스키와 Touch ID 창이 뜨지 않게).
-4. **확인**: context마다 세 가지를 본다. **하나라도 어긋나면 이 Chrome을 쓰지 않는다.** "이 Chrome은 PieCrust의 제한을 따르지 않습니다"를 보인다.
+4. **확인**: context마다 세 가지를 본다. **하나라도 어긋나면 이 Chrome을 쓰지 않는다.** "이 Chrome은 PieCrust의 제한을 따르지 않아서 쓰지 않습니다"를 보인다.
    - TCP: `http://localhost:<첫째 listener의 port>/<임의의 경로>`를 연다. 요청이 자기 listener에 오고 첫째 listener에는 아무것도 오지 않아야 한다. listener는 그 경로를 알아보고 표로 넘기지 않는다.
    - 막은 주소: 우리가 `file:///`와 `piecrust-check:`를 연다. 둘 다 `net::ERR_BLOCKED_BY_ADMINISTRATOR`여야 한다.
-   - UDP: 세션 프로세스가 `127.0.0.1`에 UDP socket을 연다(덫). 빈 페이지에서 그 주소를 STUN 서버로 준 `RTCPeerConnection`을 만들고 후보 모으기가 끝날 때까지(많아야 2초) 기다린다. 덫에 한 바이트라도 오거나 UDP 후보가 하나라도 나오면 어긋난 것이다. 모으기가 끝나지 않아도 그렇다.
+   - UDP: 세션 프로세스가 `127.0.0.1`에 UDP socket을 연다(덫). 빈 페이지에서 그 주소를 STUN 서버로 준 `RTCPeerConnection`을 만들고 후보 모으기가 끝날 때까지(많아야 2초) 기다린다. 덫에 한 바이트라도 오거나 후보가 하나라도 나오면 어긋난 것이다. 모으기가 끝나지 않아도 그렇다.
 
 확인한 탭은 닫고 에이전트에게는 새 탭을 준다. `Page.resetNavigationHistory`는 지금 페이지를 남기므로, 그 탭을 그대로 쓰면 에이전트의 첫 페이지가 `history.back()`으로 우리 확인 주소에 간다.
 
@@ -141,20 +141,21 @@ listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 p
 - `Fetch.authRequired`: 출처가 `Proxy`이고 주소가 그 context의 listener일 때만 비밀번호를 준다. 서버가 요구하는 인증(`Server`)은 취소한다.
 - 우리가 부르는 `Page.navigate`는 `policy::browser::address`가 만든 주소만 받는다. Chrome은 우리가 시키면 `file:`과 `chrome:`도 연다. `address`는 이름과 비밀번호가 든 주소(`user:pass@`), 443이 아닌 바깥 port, 바깥의 IP 주소를 거절한다. listener도 뒤의 둘을 거절하므로 까닭을 먼저 말하는 것뿐이다.
 - `http`, `https`, `about`, `blob`, `data`가 아닌 곳으로 가려 하면 보던 페이지를 그대로 두고 한 줄로 말한다. 페이지가 손댈 수 없는 world의 스크립트가 `navigate` 사건에서 막는다. 막는 것은 위의 목록이고, 스크립트는 오류 화면이 페이지를 대신하지 않게 할 뿐이다.
-- 새 창: 멈춘 채 붙은 target에 `Target.closeTarget`, 바로 이어 `Runtime.runIfWaitingForDebugger`. 주소는 부모의 `Page.windowOpen`에서 온다. 사용자가 보는 탭에서 누른 것(`userGesture`)이면 위 표로 새 탭을 열고, 아니면 버리고 센다.
+- 새 창: 멈춘 채 붙은 target에 `Target.closeTarget`, 바로 이어 `Runtime.runIfWaitingForDebugger`. 주소는 부모의 `Page.windowOpen`에서 온다. 사용자의 탭에서 누른 것(`userGesture`)이고 보는 UI가 있으면 위 표로 새 탭을 연다. 아니면 열지 않고 한 줄로 말한다(에이전트의 탭이면 에이전트에게도).
 
 ### 한계
 
 | 무엇 | 한계 | 넘으면 |
 |---|---|---|
-| 탭 | 8 | 더 열지 않고 말한다 |
+| 탭 | 사용자의 것 8. 에이전트의 것 하나는 따로다 | 더 열지 않고 말한다 |
 | CDP 메시지 하나 | 16 MiB | Chrome을 끝낸다 |
 | CDP 답 | 10초 | 그 탭을 닫고 부른 쪽에게 말한다. 멈춘 페이지는 다른 주소로도 가지 않는다. 다른 탭은 그대로다. 탭의 것이 아닌 일에 답이 없으면 Chrome을 끝낸다 |
 | 뜨는 동안의 답 | 30초 | Chrome을 끝내고 "브라우저가 시작하다가 멈췄습니다". 디스크에서 처음 읽거나 여럿이 한꺼번에 뜨면 첫 답이 10초를 넘었다 |
 | 사용자의 입력 | 답이 없는 것 50개 | 더 보내지 않고 "페이지가 답하지 않습니다". 놓기는 언제나 간다 |
 | 서버의 첫 답 | 한 번에 10초 | 탭은 그대로 두고 "the server has not answered yet"라고 답한다. 개발 서버의 첫 화면은 1분도 걸린다. `browser_look`이 다시 10초까지 기다린다. 그동안 Chrome은 그 탭에 시킨 일을 대부분 미루므로 답이 없어도 멈춘 페이지로 보지 않는다 |
 | 주소, 제목 | 2,048자, 200자 | 자른다. 주소의 host는 자르지 않는다 |
-| 콘솔 오류, 실패한 요청, 막은 host | 탭마다 50, 50, 20. 한 줄 500자 | 오래된 것을 버리고 센다 |
+| 콘솔 오류와 실패한 요청의 줄, 페이지가 하려던 일(내려받기, 새 창 따위)의 줄 | 탭마다 50줄씩. 한 줄 500자 | 오래된 것을 버리고 센다 |
+| 막은 host | 탭마다 20 | 더 적지 않는다 |
 
 여는 중인 host를 묻는 동안에도 Chrome의 말은 듣는다. 부른 쪽이 떠나면 질문도 거둔다. Chrome이 죽으면 탭은 사라지고 패널이 까닭을 보인다. 저절로 다시 띄우지 않고, 다음에 여는 주소가 띄운다.
 
@@ -168,11 +169,11 @@ listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 p
 
 ## 6. 대화에 넣기
 
-만들었다. 입력칸의 초안에 들어갈 뿐이다. 보내는 것은 사용자다. 웹 탭에서도 되고, 이것이 웹 탭의 내용이 에이전트에게 가는 유일한 길이다.
+만들었다. 입력칸의 초안에 들어갈 뿐이다. 보내는 것은 사용자다. 웹 탭에서도 된다. 웹 탭의 내용은 사용자가 이것이나 ⌘C로 초안에 넣어 보낼 때만 에이전트에게 간다.
 
 - **화면**: UI가 지금 보이고 있는 JPEG 그대로다. 그래서 들어가는 것과 본 것이 같다. 세션 프로세스에 묻지 않는다.
 - **요소**: `ToBrowser::Pick`이 켜 있는 동안 페이지는 마우스를 모른다. 가리킨 요소의 자리가 `Browser::mark`로 오고, UI가 그림 위에 테두리를 그린다. 누르면 `Taken`이 온다. Chrome의 `Overlay`를 쓰지 않는 까닭: `setInspectMode`는 에이전트가 같은 탭에서 누르는 것까지 삼키고, 바깥 site의 frame에는 누름이 간다. `highlightRect`는 우리 설정에서 테두리를 두 배로 그렸고, 켜 있으면 가만히 있는 페이지도 1초에 그림 60장을 만들었다. 찾는 것과 읽는 것은 격리된 world의 한 스크립트(`panel.rs`의 `TAKE`)라서 테두리를 본 요소가 곧 들어가는 요소다.
-  - HTML은 2 KiB까지다. 주석과 `script`, `style`을 빼고 속성은 `id`, `class`, `role`, `name`, `type`, `href`, `aria-label`, `data-testid`만 남긴다. 칸에 친 값은 들어가지 않는다. 페이지에 보이지 않는 지시가 사용자의 말로 들어가는 것을 줄이려는 것이고, 남은 글은 보내기 전에 사용자에게 다 보인다. 숨은 글자는 글로 바뀐다(`Text`).
+  - HTML은 2 KiB까지다. 주석과 `script`, `style`을 빼고 속성은 `id`, `class`, `role`, `name`, `type`, `href`, `aria-label`, `data-testid`만 남긴다. `input`과 `textarea`에 친 값은 들어가지 않는다. 페이지에 보이지 않는 지시가 사용자의 말로 들어가는 것을 줄이려는 것이고, 남은 글은 보내기 전에 사용자에게 다 보인다. 숨은 글자는 글로 바뀐다(`Text`).
   - 다른 site의 frame은 `<iframe>` 하나로만 들어간다.
 - **오류**: 보이는 탭의 `오류` 목록, 뒤에서부터 4 KiB.
 
@@ -211,8 +212,8 @@ html > body > form#login > button.primary
 | 인쇄 | 아무 일도 없다. `print()`는 곧 돌아온다 |
 | 새 창 | 3절. 로그인 팝업처럼 부모와 말해야 하는 창은 되지 않는다 |
 | 위치, 카메라, 마이크, 알림, 클립보드 읽기 | 거부. 묻지 않는다 |
-| 클립보드 쓰기 | 프로젝트 탭에서는 되지 않아야 한다. 에이전트의 클릭도 진짜 클릭이라 사용자의 클립보드에 터미널 명령을 넣을 수 있다. 웹 탭은 막지 않는다: 에이전트가 누르지 못하고, 막으면 문서의 "복사" 단추가 죽는다. 고른 글은 어느 탭에서든 ⌘C로 가져온다 |
-| 앱의 OAuth 로그인("GitHub으로 로그인") | **패널에서 되지 않는다.** 바깥 페이지에 글쇠가 가지 않는다. 내 브라우저에서 연다 |
+| 클립보드 쓰기 | 프로젝트 탭에서는 되지 않아야 한다. 에이전트의 클릭도 진짜 클릭이라 사용자의 클립보드에 터미널 명령을 넣을 수 있다. 따로 막는 코드는 없고, 화면 없는 Chrome에서 닿지 않는지를 CI의 macOS가 본다. 웹 탭은 에이전트가 누르지 못한다. 고른 글은 어느 탭에서든 ⌘C로 가져오고, 앞서 보낸 글쇠에 Chrome이 답한 뒤에 읽는다 |
+| 앱의 OAuth 로그인("GitHub으로 로그인") | **패널에서 되지 않는다.** 프로젝트 탭의 바깥 페이지에는 글쇠가 가지 않고, 웹 탭은 안의 서버로 돌아오지 못한다. 내 브라우저에서 연다 |
 | 소리, 말하기 | 나지 않는다 |
 | 패스키 | 빈 가상 인증기만 보인다 |
 | USB, HID, Serial, Bluetooth, 화면 공유, 색 뽑기, 결제, 공유하기, 화면 속 문서 | 없다. switch로 꺼서 페이지에는 그 기능이 보이지 않는다. Bluetooth는 켜 두면 macOS가 Chrome을 죽인다 |
@@ -230,9 +231,9 @@ html > body > form#login > button.primary
 | 위협 | 막는 것 |
 |---|---|
 | 페이지가 사용자의 로컬 서비스나 공유기에 닿는다 | 모든 요청이 listener로 온다(`<-loopback>`, 시작할 때 확인). 프로젝트와 웹의 listener는 진짜 loopback에 걸지 않고, 공인 주소만 연다. WebRTC의 UDP는 switch와 설정 둘로 막고 시작할 때마다 덫으로 확인한다 |
-| 페이지가 이름 조회로 데이터를 내보낸다 | `--host-resolver-rules`. **남는다**: 이것이 듣지 않는 판에서는 새고, 시작할 때 볼 방법이 없다. CI만 본다 |
+| 페이지가 이름 조회로 데이터를 내보낸다 | `--host-resolver-rules`. **남는다**: 이것이 듣지 않는 판에서는 새고, 시작할 때 볼 방법이 없다. 시험(`cp24_chrome_goes_around_the_listener`)만 본다 |
 | 에이전트가 페이지로 데이터를 내보낸다: 주소의 query, 양식, 그림, WebSocket, 이동 | 프로젝트 listener가 정책 밖의 host를 모두 막는다. 이동도 같다. **승인한 host로는 나간다** |
-| 페이지가 사용자에게 시킨다: "가려 합니다" 줄의 긴 주소를 웹 탭에서 열게 한다 | 주소 전체를 보인다. 대화의 링크와 같은 위험이고 같은 방법이다. **남는다** |
+| 페이지가 사용자에게 시킨다: `웹 탭에서 열기` 위의 긴 주소를 열게 한다 | 주소 전체를 보인다. 대화의 링크와 같은 위험이고 같은 방법이다. **남는다** |
 | 페이지의 글이 모델을 속인다 | 막지 못한다. 권한은 밖에서 정하고, 승인 카드는 페이지의 글을 옮기지 않는다. 싸고, 자르고, 자료라고 적는다 |
 | 페이지의 글이 사용자의 말로 들어간다 | 사용자가 단추를 누를 때만 초안에 들어가고, 보내는 것도 사용자다. 끝낼 수 없는 울타리 안에 자료라고 적고, 숨은 글자는 보이게 바꾼다. 화면에 안 보이게 꾸민 글이 고른 요소 안에 있으면 **남는다**: 초안에는 보인다 |
 | 페이지가 승인 카드를 흉내 낸다 | 그림은 패널을 벗어나지 못하고 진짜 카드는 창 전체를 가린다. 가짜를 눌러도 페이지가 눌릴 뿐이다 |
@@ -253,13 +254,11 @@ html > body > form#login > button.primary
 
 ## 10. Critical path
 
-새 **CP-24**: 브라우저의 페이지는 그 종류의 listener가 허락한 곳에만 닿고, 승인을 일으키지 못한다. 에이전트는 사용자의 탭을 보지도 움직이지도 못하고, 프로젝트 탭에는 사용자의 로그인이 들어가지 않는다. 웹 탭은 쿠키를 따로 두고 공인 주소에만 닿는다. 사용자의 프로필과 파일을 쓰지 않고, 세션이 끝나면 프로세스와 프로필이 없다.
+**CP-24**: 브라우저의 페이지는 그 종류의 listener가 허락한 곳에만 닿고, 승인을 일으키지 못한다. 에이전트는 사용자의 탭을 보지도 움직이지도 못하고, 프로젝트 탭에는 사용자의 로그인이 들어가지 않는다. 웹 탭은 쿠키를 따로 두고 공인 주소에만 닿는다. 사용자의 프로필과 파일을 쓰지 않고, 세션이 끝나면 프로세스와 프로필이 없다.
 
-CP-25는 [critical-paths.md](critical-paths.md)에 있다.
+CP-25와 시험의 이름은 [critical-paths.md](critical-paths.md)에 있다.
 
-만든 시험은 [critical-paths.md](critical-paths.md)에 있다.
-
-진짜 Chrome의 시험(`boundary::browser::tests`와 `session`의 셋)은 loopback의 가짜 서버만 부르고, 바깥의 이름은 proxy의 시험용 `outside`가 답한다. Chrome이 없으면 건너뛰지 않고 실패한다. 도는 곳은 `ci.yml`의 macOS와 Ubuntu job이다(runner에 Chrome이 있다). WSL2 job은 Chrome이 없으므로 이 시험들만 이름으로 뺀다. `ci.yml`은 게이트 파일이라 그 PR은 소유자가 병합한다. `policy::browser`는 놓친 mutant 0. 페이지가 사용자의 클립보드에 쓸 수 있는지는 CI에서만 본다. 쓸 수 있으면 프로젝트 탭은 `Browser.setPermission`과 스크립트로 막고 나서 3이나 4를 낸다.
+진짜 Chrome의 시험(`boundary::browser::tests`와 `session`의 셋)은 loopback의 가짜 서버만 부르고, 바깥의 이름은 proxy의 시험용 `outside`가 답한다. Chrome이 없으면 건너뛰지 않고 실패한다. 도는 곳은 `ci.yml`의 macOS와 Ubuntu job이다(runner에 Chrome이 있다). WSL2 job은 Chrome이 없으므로 이 시험들만 이름으로 뺀다. `ci.yml`은 게이트 파일이라 그 PR은 소유자가 병합한다. `policy::browser`의 바뀐 줄은 CI의 `mutation-critical`이 본다. 페이지가 사용자의 클립보드에 쓰는지는 `cp24_page_writes_into_the_clipboard_of_the_user`가 macOS에서 본다. 쓰면 사용자의 클립보드를 덮으므로 CI에서만 돌린다. Linux에서는 Chrome에 화면을 알려 주지 않아 클립보드가 없다.
 
 ---
 
