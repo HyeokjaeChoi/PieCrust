@@ -632,6 +632,7 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
     });
     k.metrics.dialog = Some(DialogMetrics {
         radius: k.radius.xl,
+        padding: S4,
         fill: Some(bg.floating.rest),
         border_width: HAIR,
         border_color: Some(stroke.weak),

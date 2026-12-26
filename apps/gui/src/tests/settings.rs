@@ -293,6 +293,40 @@ fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
 }
 
 #[test]
+fn cp12_gui_card_cuts_its_buttons_or_cannot_be_read_to_its_end_by_keys() {
+    const LOW: (f32, f32) = (480.0, 360.0);
+    let within = |ui: &Ui, name: &str| {
+        let elements = ui.window.elements();
+        let card = elements.iter().find(|element| element.role == "dialog");
+        let [_, top, _, height] = card.unwrap().rect;
+        let mut named = elements.iter().filter(|element| {
+            let shown = element.accessible_name.as_deref();
+            shown.or(element.text.as_deref()) == Some(name)
+        });
+        let [_, y, _, tall] = named.next_back().unwrap().rect;
+        y >= top && y + tall <= top + height
+    };
+    let mut ui = Ui::after(LOW, []);
+    ui.choose("진단");
+    ui.update(Update::Diagnosis(checks()));
+    assert!(within(&ui, "다시 확인"));
+    // The help has no control among its lines, so the keys of the card read them.
+    ui.press(Key::Escape);
+    ui.choose("도움말과 단축키");
+    assert!(!within(&ui, "도움말"));
+    for key in [Key::PageDown, Key::Down, Key::End] {
+        ui.press(key);
+    }
+    assert!(within(&ui, "도움말"));
+    ui.press(Key::Home);
+    assert!(!within(&ui, "도움말"));
+    ui.press(Key::PageDown);
+    ui.press(Key::PageDown);
+    ui.press(Key::PageDown);
+    assert!(within(&ui, "도움말"));
+}
+
+#[test]
 fn cp12_gui_card_from_the_keyboard_is_waited_for() {
     let mut ui = Ui::new(USUAL);
     // The settings, then the shortcuts: each is whole on the first frame.

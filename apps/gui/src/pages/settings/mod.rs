@@ -201,7 +201,7 @@ fn command(fix: &str) -> bool {
 }
 
 /// Nothing while the answer is on its way.
-pub(crate) fn diagnosis<S: 'static>(checks: Option<&[Check]>, k: &Rc<Kit>, ask: Ask<S>) -> El {
+pub(crate) fn diagnosis(checks: Option<&[Check]>, k: &Rc<Kit>) -> El {
     let Some(checks) = checks else {
         let waits = "확인하는 중입니다. 몇 초 걸립니다.";
         let waits = paragraph(waits, theme::NOTE, k.fg.muted).role("status");
@@ -239,14 +239,14 @@ pub(crate) fn diagnosis<S: 'static>(checks: Option<&[Check]>, k: &Rc<Kit>, ask: 
             .child(paragraph(check.said.as_str(), theme::NOTE, k.fg.muted))
             .children(fix)
     });
-    let again = button("다시 확인", k)
+    let page = col().w_full().gap(S4).children(found);
+    waits_for_another(page).key("found")
+}
+
+/// Stands below the checks, in the foot of their card.
+pub(crate) fn diagnose_again<S: 'static>(k: &Kit, ask: Ask<S>) -> El {
+    button("다시 확인", k)
         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Diagnose, tx))
         .build(k)
-        .autofocus();
-    let page = col()
-        .w_full()
-        .gap(S4)
-        .children(found)
-        .child(row().w_full().child(row().grow(1.0)).child(again));
-    waits_for_another(page).key("found")
+        .autofocus()
 }
