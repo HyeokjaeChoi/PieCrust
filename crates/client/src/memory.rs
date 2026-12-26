@@ -193,8 +193,7 @@ impl Steady {
 
 /// What is left, for the user.
 pub fn room(memory: &Memory) -> String {
-    let tenths = memory.room * 10 / 1024;
-    format!("남은 공간 {}.{} KiB", tenths / 10, tenths % 10)
+    format!("남은 공간 {}", crate::kept::size(memory.room as u64))
 }
 
 /// The day, where the user is, of seconds since 1970.

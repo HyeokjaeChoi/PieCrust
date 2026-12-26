@@ -16,6 +16,7 @@ use crate::shared::{Port, Request};
 pub(super) const PANEL: Panel = Panel {
     id: "instructions",
     side: Side::Right,
+    often: false,
     name: guidance::NAME,
     icon: &BOOK,
     key: ("I", true),
@@ -114,7 +115,7 @@ impl App {
     pub(super) fn tick_memory(&mut self, now: f64, tx: &mut Tx) -> bool {
         let built = self.layout.shows(&PANEL) && self.beside.guidance.tab == Tab::Notes;
         let over = self.approval.is_open() || self.dialog.is_some();
-        let covered = over || self.layout.hides_right();
+        let covered = over || self.panel_covered();
         let session = self.chat.session();
         self.beside.memory.tick(now, built, covered, session, tx)
     }

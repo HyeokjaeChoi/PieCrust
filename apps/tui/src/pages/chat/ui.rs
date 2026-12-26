@@ -2,6 +2,7 @@
 
 use piecrust_client::attach::{Attachment, Tray};
 use piecrust_client::files::{Files, Mark};
+use piecrust_client::size;
 use piecrust_client::slash::Offer;
 use piecrust_client::voice::Dictation;
 use piecrust_core::find::Words;
@@ -504,8 +505,12 @@ fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: (Op
             paint_clipped(buffer, inner, "여기서 끊겼습니다", theme::BUSY);
         }
         Part::Dropped => {
-            let note = format!("너무 길어서 뒤의 {}바이트를 버렸습니다", line.end);
+            let dropped = size(line.end as u64);
+            let note = format!("너무 길어서 뒤의 {dropped}를 버렸습니다");
             paint_clipped(buffer, inner, &note, theme::BUSY);
+        }
+        Part::WayBack => {
+            paint_clipped(buffer, inner, "되돌리기 취소: /fork", theme::QUIET);
         }
         Part::Gap => {}
     }

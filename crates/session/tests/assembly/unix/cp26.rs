@@ -320,7 +320,7 @@ pub(crate) fn cp26_branched_session_runs_without_the_limit_of_the_user() -> Trie
     let chosen = [Text::new(OPUS)];
     let wanted = (Some(PLENTY), 0, chosen.as_slice());
     same("what the branch begins with", taken, wanted)?;
-    let line = told(&ui.session, &["갈라낸 세션", "비용 한도 $50.00"]);
+    let line = told(&ui.session, &["연 새 세션", "비용 한도 $50.00"]);
     same("told", line, 1)?;
     ui.end()
 }

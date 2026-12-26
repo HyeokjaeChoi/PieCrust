@@ -15,7 +15,7 @@ fn budget_gui_idle_window_draws_frames() {
     ui.open_all();
     rests(&mut ui, "the pages are open");
 
-    ui.click("button", "할 일");
+    ui.open_panel("할 일");
     rests(&mut ui, "a panel opened by the pointer");
     ui.events([Event::Reported(Report::Note {
         key: "todo".into(),

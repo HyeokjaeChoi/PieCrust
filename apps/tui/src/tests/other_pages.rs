@@ -1,6 +1,6 @@
 //! The list of sessions and the diff.
 
-use crossterm::event::{KeyCode, KeyModifiers};
+use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
 use piecrust_client::review::Review;
 use piecrust_client::{
@@ -514,4 +514,88 @@ fn cp12_mcp_panel_leaves_out_a_server_or_what_became_of_it() {
     }
     assert!(seen.contains(".cursor/mcp.json"), "{seen}");
     assert!(seen.contains("EPERM"), "{seen}");
+}
+
+/// The server names the place, and the user sees all that speaks for or against it before their
+/// own browser goes there.
+#[test]
+fn cp22_sign_in_opens_without_the_users_word() {
+    let mcp = |mcp: Mcp| Update::Found(Ask::Mcp, Found::Mcp(Ok(Box::new(mcp))));
+    let card = "내 브라우저에서 로그인할까요?";
+    let page = "https://login.example.com/authorize?state=0123456789abcdef";
+    let mut ui = Ui::new(80, 24);
+    ui.write("/mcp");
+    ui.key(KeyCode::Enter, NONE);
+    drop(ui.sent());
+    // It opens nothing by itself, and asks for the next step.
+    ui.update(mcp(fixtures::mcp_sign_in()));
+    assert_eq!(ui.sent(), [Command::Ask(Ask::McpFollow(0))]);
+    assert_eq!(ui.app.take_to_open(), None);
+    assert!(!ui.screen().contains(card), "{}", ui.screen());
+
+    // A yes that was typed before the card was on the screen, and an Enter too many.
+    for code in [KeyCode::Enter, KeyCode::Char('y')] {
+        ui.app.input(Input::Key(KeyEvent::new(code, NONE)));
+    }
+    ui.draw();
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.app.take_to_open(), None);
+    let screen = ui.screen();
+    for part in [
+        card,
+        "MCP 서버 notes",
+        "https://login.example.com",
+        "https://mcp.example.com/notes/mcp",
+        "로그인 결과를 받는 곳",
+        "https://auth.example.net",
+        "notes.read notes.write offline_access",
+        "저장소가 없습니다",
+        "같은 서비스인지",
+        "y 열기",
+        "Esc 취소",
+    ] {
+        assert!(screen.contains(part), "{part}:\n{screen}");
+    }
+    ui.key(KeyCode::Esc, NONE);
+    ui.write("y");
+    assert_eq!(ui.app.take_to_open(), None);
+    ui.key(KeyCode::Enter, NONE);
+    // The same again changes nothing.
+    ui.update(mcp(fixtures::mcp_sign_in()));
+    ui.write("y");
+    assert_eq!(ui.app.take_to_open().as_deref(), Some(page));
+    // For a browser that did not open.
+    assert!(ui.screen().contains(page), "{}", ui.screen());
+
+    // The question does not outlive what it was about.
+    ui.key(KeyCode::Enter, NONE);
+    ui.update(mcp(fixtures::mcp_signed_out()));
+    assert!(!ui.screen().contains(card), "{}", ui.screen());
+    ui.write("y");
+    assert_eq!(ui.app.take_to_open(), None);
+    drop(ui.sent());
+
+    // One that a low screen cuts off agrees to nothing.
+    let mut low = Ui::new(80, 12);
+    low.write("/mcp");
+    low.key(KeyCode::Enter, NONE);
+    low.update(mcp(fixtures::mcp_sign_in()));
+    low.key(KeyCode::Enter, NONE);
+    low.write("y");
+    assert_eq!(low.app.take_to_open(), None);
+    assert!(low.screen().contains("창을 키워야"), "{}", low.screen());
+
+    // Signed out: Enter begins, and there is nothing to end.
+    assert!(ui.screen().contains("로그인 필요"), "{}", ui.screen());
+    ui.write("d");
+    assert_eq!(ui.sent(), []);
+    ui.key(KeyCode::Enter, NONE);
+    let name = || Text::new("notes");
+    assert_eq!(ui.sent(), [Command::Ask(Ask::McpSignIn(name()))]);
+    // Signed in: Enter does nothing, and `d` ends it.
+    ui.update(mcp(fixtures::mcp_signed_in()));
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), []);
+    ui.write("d");
+    assert_eq!(ui.sent(), [Command::Ask(Ask::McpSignOut(name()))]);
 }

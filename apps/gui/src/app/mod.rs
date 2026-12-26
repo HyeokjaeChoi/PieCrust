@@ -25,7 +25,8 @@ use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, NOT_LISTED, Notice, Open,
-    Servers, SessionEntry, SessionId, SettingsFile, State, Update, Watch, Weighed, export_name,
+    Servers, SessionEntry, SessionId, SettingsFile, SignInCard, State, Update, Watch, Weighed,
+    export_name, mcp_follow,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Text, Turn};
@@ -59,6 +60,8 @@ pub(crate) struct App {
     dialog: Option<Dialog>,
     /// The menu of what is needed now and then is open.
     menu: MenuState,
+    /// The menu of the panels that have no icon of their own in the rail is open.
+    more_panels: MenuState,
     choices: Choices,
     /// Over everything else.
     approval: Approval,
@@ -70,8 +73,9 @@ pub(crate) struct App {
     looks_for: Option<(String, String)>,
     /// The request for a new session that is on its way.
     branching: Option<Branching>,
-    /// The message that goes into the input of this session once it is there.
-    brings: Option<(SessionId, Prompt)>,
+    /// The message that goes into the input of this session once it is there, and whether files
+    /// were put back for it.
+    brings: Option<(SessionId, Prompt, bool)>,
     /// The place opens if files can be put back, though there is no message to branch before.
     looks_back: bool,
 }
@@ -82,6 +86,8 @@ enum Dialog {
     /// Asks before the server on this port is opened to the user's own browser. A yes counts from
     /// this time of the window's clock on.
     Offer(u16, f64),
+    /// Asks before the user's own browser opens the page of this card. A yes counts as above.
+    SignIn(Box<SignInCard>, f64),
     Shortcuts,
     Ask(Question),
     /// The name that this session gets, as it is typed.
@@ -198,6 +204,7 @@ fn window(
         waited: false,
         dialog: None,
         menu: MenuState::default(),
+        more_panels: MenuState::default(),
         choices,
         approval: Approval::default(),
         inbox,
@@ -253,9 +260,12 @@ impl App {
             }
         }
         // Nothing moves for what only arrived. A sign that changes does, and a list that gets other
-        // rows than it had.
+        // rows than it had. With the first answer about the host commands all of their panel is at
+        // its place at once: it had nothing there to make way for them.
         if signs.is_some_and(|(before, rows)| {
-            before != self.signs() || (rows.is_some() && rows != self.beside.job_rows())
+            let now = self.beside.job_rows();
+            let first = rows.is_none() && now.is_some();
+            !first && (before != self.signs() || rows != now)
         }) {
             tx.animated();
         }
@@ -351,9 +361,11 @@ impl App {
                 "연결이 끊겨 승인에 답할 수 없습니다. 아직 기다리면 다시 연결했을 때 다시 묻습니다.",
             ));
         }
+        self.sessions.failed();
+        self.looks_around = false;
         if matches!(
             self.dialog,
-            Some(Dialog::Ask(_) | Dialog::Branch(_) | Dialog::Offer(..))
+            Some(Dialog::Ask(_) | Dialog::Branch(_) | Dialog::Offer(..) | Dialog::SignIn(..))
         ) {
             self.dialog = None;
         }
@@ -385,7 +397,7 @@ impl App {
                 if matches!(event, Event::HarnessExited) {
                     self.beside.browser = Default::default();
                     self.dialog
-                        .take_if(|dialog| matches!(dialog, Dialog::Offer(..)));
+                        .take_if(|dialog| matches!(dialog, Dialog::Offer(..) | Dialog::SignIn(..)));
                 }
                 self.apply(event);
                 if let Some(notice) = self.choices.watch.after(before, self.chat.session()) {
@@ -425,8 +437,17 @@ impl App {
             Update::Found(_, Found::Points(at, look)) => self.files_arrived(at, look),
             Update::Found(_, Found::WaysBack(ways)) => self.ways_arrived(ways),
             Update::Found(ask, found) => {
+                let next = mcp_follow(&found);
                 if let Some((port, address)) = self.found(found) {
                     self.open_server(port, &address, tx);
+                }
+                // The question does not outlive what it was about.
+                if matches!(&self.dialog, Some(Dialog::SignIn(card, _)) if !self.beside.mcp.has(card))
+                {
+                    self.close_dialog(tx);
+                }
+                if let Some(next) = next {
+                    self.look(next);
                 }
                 // The workspace is another one now.
                 if matches!(ask, Ask::Review(Review::Discard(_) | Review::Undo(_))) {
@@ -538,7 +559,7 @@ impl App {
             self.chat.tell(asked.unanswered());
         }
         self.looks_back = false;
-        if let Some((id, prompt)) = self.brings.take()
+        if let Some((id, prompt, files)) = self.brings.take()
             && self.desk.id() == Some(id.as_str())
         {
             if self.chat.has_draft() {
@@ -552,6 +573,8 @@ impl App {
                 self.chat.tell(Text::new(
                     "그때 첨부한 파일은 함께 오지 않습니다. 필요하면 다시 첨부하세요",
                 ));
+            } else if !files {
+                self.chat.say(branch::OPENED);
             }
         }
     }
@@ -692,6 +715,7 @@ impl App {
             }
             Request::Restart => self.dialog = Some(Dialog::Ask(Question::Restart)),
             Request::Branch(before) => self.ask_to_branch(Some(before)),
+            Request::Undo => self.ask_to_undo(),
             Request::List => self.list(),
             Request::Name(id) => {
                 let title = self.sessions.title(id.as_str()).unwrap_or_default();
@@ -702,6 +726,10 @@ impl App {
             Request::Export(id) => self.export(id, tx),
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
             Request::Browse(port) => self.browse(port, tx),
+            Request::SignIn(card) => {
+                let from = Self::after_a_double_click(tx);
+                self.dialog = Some(Dialog::SignIn(card, from));
+            }
             Request::Look(ask) => drop(self.look(ask)),
             Request::Mention(file) => {
                 self.chat.mention(&file);
@@ -791,13 +819,38 @@ impl App {
         match running.map(|server| server.address.clone()) {
             Some(Some(address)) => self.open_server(port, &address, tx),
             Some(None) => {
-                let from = tx.clock() + tx.double_click_interval();
-                // A frame then, so that the clock of the window has got there.
-                tx.wake_at(from);
+                let from = Self::after_a_double_click(tx);
                 self.dialog = Some(Dialog::Offer(port, from));
             }
             None => {}
         }
+    }
+
+    /// When a press counts on a button that has only now come up: the second click of a double
+    /// click may land on it before anything was read.
+    fn after_a_double_click(tx: &mut Tx) -> f64 {
+        let from = tx.clock() + tx.double_click_interval();
+        // A frame then, so that the clock of the window has got there.
+        tx.wake_at(from);
+        from
+    }
+
+    /// The user has seen the whole card and said yes.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only for the user's own press, and only what the card was about"
+    )]
+    fn open_sign_in(&mut self, tx: &mut Tx) {
+        let Some(Dialog::SignIn(card, from)) = &self.dialog else {
+            return;
+        };
+        if tx.clock() < *from {
+            return;
+        }
+        let page = card.page.clone();
+        self.close_dialog(tx);
+        let failed = tx.open_url(&page).is_err();
+        self.beside.mcp.unopened = failed.then_some(page);
     }
 
     /// The user has read the warning and said yes.
@@ -805,7 +858,6 @@ impl App {
         let Some(Dialog::Offer(port, from)) = self.dialog else {
             return;
         };
-        // The second click of a double click may land on the button before anything was read.
         if tx.clock() < from {
             return;
         }
@@ -945,7 +997,7 @@ impl App {
                 sessions::focus_on(&id, tx);
             }
             // Its panel may cover the conversation, and a second Enter shall not land in the input.
-            Some(Dialog::Offer(..)) => panel::focus(None, tx),
+            Some(Dialog::Offer(..) | Dialog::SignIn(..)) => panel::focus(None, tx),
             _ => chat::focus(tx),
         }
     }
@@ -1184,8 +1236,16 @@ impl App {
         self.chat.listens(voice);
     }
 
+    /// Whether something lies over the panel at the right, so that not all of it is seen: the
+    /// page of the left panel, or the menu of the rail. Whatever draws over that panel, or asks
+    /// whether it was seen, asks here.
+    fn panel_covered(&self) -> bool {
+        self.layout.hides_right() || self.more_panels.is_open()
+    }
+
     fn close_menus(&mut self) {
         self.menu.close();
+        self.more_panels.close();
         self.chat.menus.close();
         self.sessions.close_menu();
     }

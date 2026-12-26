@@ -4,9 +4,10 @@ use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
 use std::rc::Rc;
 
+use piecrust_core::makers::MAKERS;
 use piecrust_core::status::Step;
 use rune::{
-    Anim, Color, Cursor, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase, ScrollSpec,
+    Anim, Color, Cursor, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase, ScrollSpec, Span,
     Spring, TextHighlight, TextStyle, Transition, Tx, col, el, icon, row, text,
 };
 use rune_kit::{
@@ -52,6 +53,18 @@ pub(crate) fn paragraph(words: impl Into<String>, font: TextStyle, color: rune::
         .selectable(true)
         .shrink()
         .min_w(0.0)
+}
+
+/// Prose that ends in names from code. The names are in the code font, and the prose is not.
+pub(crate) fn named(words: &str, names: &[String], font: TextStyle, color: rune::Color) -> El {
+    let mut all = words.to_owned();
+    let mut spans = Vec::new();
+    for (nth, name) in names.iter().enumerate() {
+        all.push_str(if nth == 0 { " " } else { ", " });
+        spans.push(Span::new(all.len(), all.len() + name.len()).mono());
+        all.push_str(name);
+    }
+    paragraph(all, font, color).spans(spans)
 }
 
 /// Where the Korean words are that a line should not break, as it does not break Latin ones. rune
@@ -913,7 +926,26 @@ fn unbroken(words: &str, font: TextStyle, color: Color) -> El {
     paragraph(words, font, color).no_wrap_ranges(whole)
 }
 
-/// The message of the missing key: a sentence, the command on a line of its own, and then what
+/// A command in a box of its own, with a button that copies it.
+pub(crate) fn copyable<S: 'static>(
+    k: &Kit,
+    command: &str,
+    steps: &Steps,
+    of: impl Fn(&mut S) -> &mut Steps + 'static,
+) -> El {
+    let command = command.to_owned();
+    let words = unbroken(&command, theme::CODE, k.fg.neutral).grow(1.0);
+    let copied = steps.copied.what() == Some(&*command);
+    let copy = copy_button(k, "명령 복사", copied)
+        .press_on_return(true)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            of(state).copied.copy(command.clone(), tx);
+        })
+        .build(k);
+    boxed(k, row().gap(theme::S2).center_y().child(words).child(copy)).pr(theme::S1)
+}
+
+/// The message of the missing key of a maker: a sentence, the command on a line of its own, and then what
 /// explains it, which stays closed. Nothing for any other words.
 pub(crate) fn commanded<S: 'static>(
     k: &Kit,
@@ -921,20 +953,13 @@ pub(crate) fn commanded<S: 'static>(
     steps: &Steps,
     of: impl Fn(&mut S) -> &mut Steps + Clone + 'static,
 ) -> Option<El> {
-    let mut lines = message
-        .starts_with("API key")
-        .then(|| message.splitn(3, '\n'))?;
-    let (sentence, command) = (lines.next()?, lines.next()?.to_owned());
-    let words = unbroken(&command, theme::CODE, k.fg.neutral).grow(1.0);
-    let copy = {
-        let (of, copied) = (of.clone(), steps.copied.what() == Some(&*command));
-        copy_button(k, "명령 복사", copied)
-            .press_on_return(true)
-            .on_press(move |state: &mut S, tx: &mut Tx| {
-                of(state).copied.copy(command.clone(), tx);
-            })
-            .build(k)
-    };
+    let of_a_key = MAKERS.iter().any(|maker| {
+        let rest = message.strip_prefix(maker.name);
+        rest.is_some_and(|rest| rest.starts_with("의 API key"))
+    });
+    let mut lines = of_a_key.then(|| message.splitn(3, '\n'))?;
+    let (sentence, command) = (lines.next()?, lines.next()?);
+    let command = copyable(k, command, steps, of.clone());
     let rest = lines.next().map(|rest| {
         let line = label("자세히", theme::NOTE, k.fg.muted);
         let head = disclosure(k, "자세히", steps.open, line)
@@ -951,7 +976,7 @@ pub(crate) fn commanded<S: 'static>(
             .w_full()
             .gap(theme::S2)
             .child(paragraph(sentence, theme::NOTE, k.fg.neutral))
-            .child(boxed(k, row().gap(theme::S2).center_y().child(words).child(copy)).pr(theme::S1))
+            .child(command)
             .children(rest),
     )
 }

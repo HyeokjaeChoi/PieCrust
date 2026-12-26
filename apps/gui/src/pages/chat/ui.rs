@@ -3,7 +3,7 @@ use std::rc::Rc;
 use piecrust_client::attach::{listed, written};
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
-use piecrust_client::{Command, OPENING, State, tool_row};
+use piecrust_client::{Command, OPENING, State, size, tool_row};
 use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
 
 use super::aim;
@@ -13,10 +13,10 @@ use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, ARROW_UP, Align, AutoComplete, BRANCH, CORNER_DOWN_RIGHT, Color, El,
-    FileDialogOptions, FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Picture,
-    Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed,
-    button, card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
+    ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
+    FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, NEW_FROM, PAPERCLIP, Picture, Placement,
+    PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
+    card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
     faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark, paragraph, path,
     popping, pressable, prose, raised, row, scrolling, step_line, swapping, tag, thumbnail,
     unfolding, waits_for_another,
@@ -280,6 +280,13 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
         // shows: no ring around all of it.
         .caret_browsing(true)
         .no_focus_ring()
+        // All of the conversation would be brought into view from its top. Scrolling by nothing
+        // says that the place stays.
+        .on_focus_change(|_: &mut S, focused, tx| {
+            if focused {
+                tx.scroll_by_f64(TRANSCRIPT, None, Some(0.0));
+            }
+        })
         .role("log")
         .label("대화 기록")
         .growth(theme::CONVERSATION)
@@ -354,7 +361,14 @@ impl<S: 'static> Row<S> {
                 self.event(chat, id, None, "샌드박스 안 pi의 오류 출력", text)
             }
             Item::Announcement(text) => {
-                announcement(k, self.event(chat, id, None, "PieCrust 알림", text))
+                let ask = self.port.ask;
+                let undo = chat.undoes(id).then(|| {
+                    let undo = raised("되돌리기 취소", k)
+                        .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Undo, tx));
+                    row().pt(S1).child(undo.build(k))
+                });
+                let event = self.event(chat, id, None, "PieCrust 알림", text);
+                announcement(k, event.children(undo))
             }
             Item::Problem(text) => {
                 let sign = (&glyphs::CIRCLE_X, k.fg.critical);
@@ -486,7 +500,7 @@ impl<S: 'static> Row<S> {
                 .build(k)
         });
         let ask = self.port.ask;
-        let branch = icon_button(k, &BRANCH, "여기서 갈라내기")
+        let branch = icon_button(k, &NEW_FROM, "여기서 새 세션")
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Branch(id), tx))
             .build(k)
@@ -519,7 +533,7 @@ impl<S: 'static> Row<S> {
             .hover_group()
             .max_w_full()
             .items_end()
-            .gap(S1)
+            .gap(S2)
             .child(band.min_w(0.0))
             .child(branch);
         col().w_full().items_start().pt(S5).pb(S2).child(said)
@@ -715,9 +729,9 @@ fn refused(problem: &str) -> Option<&'static str> {
     let status = problem.split_once(' ')?.0;
     Some(match status {
         _ if problem.contains("PieCrust ") => return None,
-        "429" => "모델 제공자의 요청 한도에 걸렸습니다. 잠시 뒤에 다시 시도하세요",
-        "503" | "529" => "모델 제공자가 지금 바쁩니다. 잠시 뒤에 다시 시도하세요",
-        "401" => "API key를 모델 제공자가 받지 않았습니다",
+        "429" => "모델 제공자의 요청 한도에 걸렸습니다. 잠시 뒤에 다시 시도하세요.",
+        "503" | "529" => "모델 제공자가 지금 바쁩니다. 잠시 뒤에 다시 시도하세요.",
+        "401" => "API key를 모델 제공자가 받지 않았습니다.",
         _ => return None,
     })
 }
@@ -752,7 +766,8 @@ fn cut(k: &Kit, progress: Progress) -> Option<El> {
 }
 
 fn shortened(k: &Kit, text: &Text) -> Option<El> {
-    let words = format!("너무 길어서 뒤의 {}바이트를 버렸습니다", text.dropped());
+    let dropped = size(text.dropped() as u64);
+    let words = format!("너무 길어서 뒤의 {dropped}를 버렸습니다");
     (text.dropped() > 0).then(|| label(words, theme::SMALL, k.fg.warning))
 }
 
@@ -1330,19 +1345,21 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .build(k)
     };
     let again = |words| Some(ask(words, || Request::Again));
-    // The missing key brings the command that puts it there.
-    let said = |words: &str| {
-        commanded(k, words, &chat.steps, move |state: &mut S| {
+    let notice = |k: &Kit, title, words: &str, button| {
+        // The missing key brings the command that puts it there.
+        let command = commanded(k, words, &chat.steps, move |state: &mut S| {
             &mut (port.get_mut)(state).steps
-        })
-        .unwrap_or_else(|| paragraph(words, theme::NOTE, k.fg.muted))
+        });
+        // That command and the line that opens the rest are in sight without scrolling for them,
+        // in the narrowest window too.
+        let most = if chat.steps.open || command.is_some() {
+            theme::NOTICE_OPENED
+        } else {
+            theme::NOTICE
+        };
+        let said = command.unwrap_or_else(|| paragraph(words, theme::NOTE, k.fg.muted));
+        notice(k, title, said, most, button)
     };
-    let most = if chat.steps.open {
-        theme::NOTICE_OPENED
-    } else {
-        theme::NOTICE
-    };
-    let notice = |k: &Kit, title, words: &str, button| notice(k, title, said(words), most, button);
     match (chat.seat.state, chat.session.turn()) {
         _ if chat.seat.opening => {}
         (State::Lost, _) if chat.seat.known => {

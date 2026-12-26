@@ -14,7 +14,8 @@ use piecrust_protocol::instructions::{
     Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
 };
 use piecrust_protocol::mcp::{
-    Mcp, Place as ServerPlace, Remote, Server, State as ServerState, Token, Tool,
+    Mcp, Place as ServerPlace, Ready, Remote, Server, SignIn, State as ServerState, Step, Token,
+    Tool,
 };
 use piecrust_protocol::memory::{Memory, Note};
 use piecrust_protocol::plugins::{self, Hook, Plugin, Plugins, Turned, When, Whose};
@@ -428,6 +429,74 @@ pub fn long_session(turns: usize) -> Vec<Event> {
                 .map(|line| format!("답 {turn}.{line} 한글과 English가 섞인 줄입니다.\n"))
                 .collect();
             events.extend(message(&[Block::Answer(answer)]));
+            events.push(Event::RunSettled);
+            events
+        })
+        .map(|event| numbered(&mut answers, event))
+        .collect()
+}
+
+/// What [`long_talk`] repeats: a question, one command and what it printed, and the answer.
+const TALK: [(&str, &str, &str, &str); 5] = [
+    (
+        "줄 번호가 하나씩 밀리는데 어디서 그러는지 찾아 줘.",
+        "rg -n \"line \\+= 1\" src",
+        "src/lexer.rs:41:            line += 1;\nsrc/lexer.rs:58:        line += 1;\n",
+        "`lexer.rs`에서 줄을 두 번 세고 있습니다. 41번 줄은 줄바꿈을 읽을 때, 58번 줄은 빈 줄을 \
+         건너뛸 때 더합니다. 빈 줄은 두 곳을 모두 지나가서 하나씩 밀립니다.\n\n\
+         58번 줄을 지우면 됩니다. 고치기 전에 빈 줄이 두 개 이어지는 테스트를 먼저 더하겠습니다.",
+    ),
+    (
+        "테스트 먼저 돌려 보자.",
+        "cargo test -q",
+        "running 14 tests\n..............\ntest result: ok. 14 passed; 0 failed\n",
+        "14개가 모두 통과합니다.",
+    ),
+    (
+        "이 함수는 너무 길어. 어떻게 나누면 좋을까?",
+        "wc -l src/parser.rs",
+        "     412 src/parser.rs\n",
+        "세 가지 일을 한 곳에서 하고 있어서 길어졌습니다.\n\n\
+         - 토큰을 읽고 종류를 고르는 일\n\
+         - 묶는 힘을 비교해 식을 만드는 일\n\
+         - 오류가 난 곳의 위치를 기록하는 일\n\n\
+         가운데 것만 `expression`에 남기고, 나머지 둘은 따로 함수로 빼는 것이 가장 작은 \
+         변경입니다. 위치를 기록하는 쪽은 이미 `Span`이 있으니 새 타입이 필요하지 않습니다.",
+    ),
+    (
+        "Windows에서 만든 파일도 읽혀?",
+        "printf 'a\\r\\nb\\r\\n' | cargo run -q",
+        "a\nb\n",
+        "읽힙니다. 줄을 `lines()`로 나누기 때문에 `\\r\\n`도 줄 끝으로 봅니다.\n\n\
+         ```rust\n\
+         for (number, line) in source.lines().enumerate() {\n    \
+             parse(line, number + 1)?;\n\
+         }\n\
+         ```\n\n\
+         홀로 있는 `\\r`만 쓰는 옛 Mac 형식은 한 줄로 읽힙니다. 필요하면 알려 주세요.",
+    ),
+    (
+        "방금 바꾼 것만 짧게 정리해 줘.",
+        "git diff --stat",
+        " src/lexer.rs | 1 -\n tests/lines.rs | 12 ++++++++++++\n",
+        "- `src/lexer.rs`: 빈 줄을 두 번 세던 한 줄을 지웠습니다.\n\
+         - `tests/lines.rs`: 빈 줄이 이어지는 경우를 더했습니다.",
+    ),
+];
+
+/// A long session that reads as work on code, for pictures and for trying the windows by hand.
+/// Tests that count lines use [`long_session`].
+pub fn long_talk(turns: usize) -> Vec<Event> {
+    let mut answers = 0;
+    (0..turns)
+        .zip(TALK.iter().cycle())
+        .flat_map(|(turn, (asked, command, printed, answer))| {
+            let mut events = prompt(asked);
+            let input = serde_json::json!({ "command": command }).to_string();
+            let bash = call(&turn.to_string(), "bash", &input);
+            events.extend(message(std::slice::from_ref(&bash)));
+            events.extend(ran(bash, printed, false));
+            events.extend(message(&[Block::Answer((*answer).to_owned())]));
             events.push(Event::RunSettled);
             events
         })
@@ -910,6 +979,7 @@ pub fn mcp() -> Mcp {
                 ServerPlace::Remote(Box::new(Remote {
                     address: Text::new("https://mcp.example.com/mcp"),
                     token: Token::Stored,
+                    sign_in: None,
                     state: ServerState::Works { at: 1_797_000_000 },
                     tools: vec![
                         tool("create_issue", "이슈를 만듭니다.", true, 0),
@@ -922,6 +992,7 @@ pub fn mcp() -> Mcp {
             server("search-index", inside(&["/usr/local/bin/search-mcp"])),
         ],
         not_read: vec![Text::new(".mcp.json"), Text::new(".cursor/mcp.json")],
+        version: 0,
     }
 }
 
@@ -959,6 +1030,68 @@ pub fn plugins() -> Plugins {
 /// What the extension reports of the hooks of [`plugins`].
 const HOOKS_NOTE: &str =
     r#"{"0":{"times":12,"millis":230,"last":"done","dropped":0,"rests":false}}"#;
+
+/// A server where the user signs in, and how that stands.
+fn account(token: Token, sign_in: SignIn) -> Mcp {
+    let server = Remote {
+        address: Text::new("https://mcp.example.com/notes/mcp"),
+        token,
+        sign_in: Some(sign_in),
+        state: ServerState::NotCalled,
+        tools: Vec::new(),
+        missing: Vec::new(),
+        left_out: 0,
+    };
+    Mcp {
+        servers: vec![Server {
+            name: Text::new("notes"),
+            place: ServerPlace::Remote(Box::new(server)),
+        }],
+        not_read: Vec::new(),
+        ..mcp()
+    }
+}
+
+/// After the user's press, with everything that a card can say.
+pub fn mcp_sign_in() -> Mcp {
+    let ready = Ready {
+        at: Text::new("https://login.example.com"),
+        result_to: Some(Text::new("https://auth.example.net")),
+        scope: Text::new("notes.read notes.write offline_access"),
+        whole_host: Some(Text::new("https://mcp.example.com")),
+        lasts: false,
+        page: "https://login.example.com/authorize?state=0123456789abcdef".to_owned(),
+    };
+    let step = Some(Step::Ready(Box::new(ready)));
+    account(
+        Token::SignedOut,
+        SignIn {
+            step,
+            ..SignIn::default()
+        },
+    )
+}
+
+pub fn mcp_signed_out() -> Mcp {
+    account(Token::SignedOut, SignIn::default())
+}
+
+/// In the middle of a session that had no tools of the server.
+pub fn mcp_signed_in() -> Mcp {
+    let token = Token::SignedIn {
+        at: Text::new("https://login.example.com"),
+        scope: Text::new("notes.read notes.write offline_access"),
+        kept: true,
+        missing: None,
+    };
+    account(
+        token,
+        SignIn {
+            tools_come_later: true,
+            ..SignIn::default()
+        },
+    )
+}
 
 /// What the extension reports of the local servers of [`mcp`].
 fn mcp_notes() -> [(&'static str, &'static str); 2] {
@@ -1050,12 +1183,42 @@ pub fn file(path: &FilePath) -> File {
     match path.as_str() {
         "latest" => File::Link(Text::new("target/debug/parser")),
         "assets/logo.png" | "target/debug/parser" => File::Binary(48_213),
-        _ => File::Text {
-            text: Text::new(SOURCE),
+        name => File::Text {
+            text: Text::new(match name.rsplit_once('.') {
+                Some((_, "md")) => README,
+                Some((_, "toml" | "lock")) => MANIFEST,
+                _ => SOURCE,
+            }),
             cut: None,
         },
     }
 }
+
+const README: &str = r#"# parser
+
+사칙연산 식을 읽어 나무로 만드는 작은 파서입니다.
+
+## 쓰기
+
+```sh
+echo "1 + 2 * 3" | cargo run -q
+```
+
+## 구조
+
+- `src/lexer.rs`: 글자를 토큰으로 자릅니다.
+- `src/parser/`: 토큰을 묶는 힘에 따라 식으로 읽습니다.
+- `tests/`: 골든 파일과 오류 복구 시험입니다.
+"#;
+
+const MANIFEST: &str = r#"[package]
+name = "parser"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+thiserror = "2"
+"#;
 
 const SOURCE: &str = r#"//! 토큰을 식으로 읽는다. 우선순위는 묶는 힘으로 정한다.
 

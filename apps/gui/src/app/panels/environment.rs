@@ -10,6 +10,7 @@ use crate::shared::kit::{BOX, col};
 pub(super) const PANEL: Panel = Panel {
     id: "environment",
     side: Side::Right,
+    often: false,
     name: environment::NAME,
     icon: &BOX,
     key: ("G", true),

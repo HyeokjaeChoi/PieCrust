@@ -84,7 +84,7 @@ pub fn tool_row(name: &str, input: &Text, half: bool) -> Option<ToolRow> {
                 step.get("text")?.as_str()?;
                 done += usize::from(step.get("state")?.as_str()? == "done");
             }
-            row("", false, &format!("{}개 중 {done}개 끝남", steps.len()))
+            row("", false, &format!("{}개 중 {done}개 완료", steps.len()))
         }
     })
 }
@@ -157,7 +157,7 @@ mod tests {
             (
                 "todo",
                 r#"{"steps":[{"text":"a","state":"done"},{"text":"b","state":"open"}]}"#,
-                "할 일:  2개 중 1개 끝남",
+                "할 일:  2개 중 1개 완료",
             ),
             (
                 "ask_user",

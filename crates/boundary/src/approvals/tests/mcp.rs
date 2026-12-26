@@ -76,12 +76,13 @@ impl Host {
         let servers = servers.remote();
         let (questions, asked) = mpsc::channel(4);
         let config = Config {
-            llm_key: "sk-ant-MARKER-OF-THE-REAL-KEY".into(),
+            makers: Makers::default(),
             git_token: Arc::new(|| Ok(None)),
             mcp: servers
                 .map(|(name, remote)| (name.clone(), remote.clone()))
                 .collect(),
             mcp_token: Arc::new(|_| Ok(Some(MCP_TOKEN.into()))),
+            sign_ins: Arc::new(piecrust_proxy::Shelf::default()),
             policy: Arc::clone(&policy),
             packs: self.directory.join("packs"),
             questions,

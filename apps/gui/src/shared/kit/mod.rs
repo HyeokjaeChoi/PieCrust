@@ -18,17 +18,18 @@ mod words;
 pub(crate) use fonts::{FAMILIES, FILES as FONTS};
 pub(crate) use icons::{
     ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COINS, COLUMNS, COMMIT,
-    FILE_DIFF, FOLDERS, GLOBE, LIST_CHECKS, MORE, PLUG, PULL_REQUEST, SEEN, SHIELD, SIDEBAR,
-    STEP_DONE, STEP_NOW, STEP_OPEN, STOP, TERMINAL, TO_INPUT, TRASH, UNDO, WARNING, WRITE,
+    FILE_DIFF, FOLDERS, GLOBE, LIST_CHECKS, MORE, NEW_FROM, PLUG, PULL_REQUEST, SEEN, SHIELD,
+    SIDEBAR, SQUARE_PLAY, SQUARES, STEP_DONE, STEP_NOW, STEP_OPEN, STOP, TO_INPUT, TRASH, UNDO,
+    WARNING, WRITE,
 };
 pub(crate) use icons::{CORNER_DOWN_RIGHT, MIC, PAPERCLIP};
 pub(crate) use parts::{
     Copied, Sign, Steps, answer, arrives, boxed, button, card, check, chevron, choosing_button,
-    commanded, copy_button, danger, dialog_pops, disclosure, dot, edged, failed, faint_button,
-    field, floating, gives, grip, icon_button, interface_words, keycaps, label, lines, lines_field,
-    listed, live, mark, meanwhile, panel, paragraph, path, popping, pressable, primary, quiet,
-    raised, scrolling, scrolls, search_field, side_row, signed, starts, step_line, still, swapping,
-    tag, turning, unfolding, waits, waits_for_another,
+    commanded, copy_button, copyable, danger, dialog_pops, disclosure, dot, edged, failed,
+    faint_button, field, floating, gives, grip, icon_button, interface_words, keycaps, label,
+    lines, lines_field, listed, live, mark, meanwhile, named, panel, paragraph, path, popping,
+    pressable, primary, quiet, raised, scrolling, scrolls, search_field, side_row, signed, starts,
+    step_line, still, swapping, tag, turning, unfolding, waits, waits_for_another,
 };
 pub(crate) use pictures::{Picture, Pictures, thumbnail};
 pub(crate) use prose::{copies_words, prose};

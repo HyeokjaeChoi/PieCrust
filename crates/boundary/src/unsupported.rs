@@ -8,6 +8,7 @@ use std::time::Duration;
 
 #[cfg(not(unix))]
 use piecrust_core::{FilePath, Text};
+use piecrust_policy::makers::Maker;
 #[cfg(not(unix))]
 use piecrust_protocol::files;
 #[cfg(not(unix))]
@@ -167,7 +168,8 @@ pub struct Started {
     pub costs: Option<Costs>,
     pub uses_lfs: bool,
     pub no_memory: Option<String>,
-    pub model: String,
+    pub model: Result<String, String>,
+    pub chosen: bool,
     pub earlier: Vec<Left>,
     never: Infallible,
 }
@@ -182,7 +184,7 @@ pub fn harden() -> Result<(), Refusal> {
 }
 
 /// Refuses: this system has no sandbox yet, so nothing needs the key.
-pub fn llm_key(_kept: &std::path::Path) -> Result<SecretString, Refusal> {
+pub fn llm_key(_kept: &std::path::Path, _maker: &'static Maker) -> Result<SecretString, Refusal> {
     Err(unsupported())
 }
 
@@ -214,6 +216,10 @@ impl Started {
     }
 
     pub async fn plan(&self, _plans: bool) -> io::Result<()> {
+        match self.never {}
+    }
+
+    pub fn opening(&self, _model: &str) -> Option<std::future::Ready<Result<(), Refusal>>> {
         match self.never {}
     }
 

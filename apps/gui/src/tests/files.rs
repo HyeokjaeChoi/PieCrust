@@ -55,7 +55,7 @@ fn cp12_gui_file_cannot_be_found_read_or_named_in_a_message() {
         for name in [
             "docs, 변경 있음",
             "target, git 무시",
-            "latest, link",
+            "latest, 링크",
             "README.md",
         ] {
             assert!(ui.names("button").contains(&name.into()), "{name}");

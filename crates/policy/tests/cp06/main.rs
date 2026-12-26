@@ -11,6 +11,7 @@ mod request;
 
 use piecrust_policy::cost::Ledger;
 use piecrust_policy::llm::{Refusal, Request, TARGET, Upstream};
+use piecrust_policy::makers::ANTHROPIC;
 
 /// A broken fixture fails the test through `?`.
 type Fixture = Result<(), String>;
@@ -24,7 +25,7 @@ const HEADERS: &[(&str, &[u8])] = &[
 #[expect(clippy::expect_used, reason = "a test may panic")]
 fn check(request: &Request<'_>) -> Result<Upstream, Refusal> {
     let mut ledger = Ledger::default();
-    let checked = piecrust_policy::llm::check(request, ledger.rules())?;
+    let checked = piecrust_policy::llm::check(&ANTHROPIC, request, ledger.rules())?;
     let (upstream, _hold) = checked.admit(&mut ledger).expect("there is no limit");
     Ok(upstream)
 }

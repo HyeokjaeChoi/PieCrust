@@ -103,7 +103,7 @@ fn glides(way: &[f32], from: f32) -> bool {
 #[test]
 fn cp12_gui_step_says_where_it_is_only_by_how_it_looks() {
     let mut ui = Ui::after(USUAL, fixtures::planning_session());
-    ui.click("button", "할 일");
+    ui.open_panel("할 일");
     let mut items = ui.names("listitem");
     // Those of the plan's text have no name of their own.
     items.retain(|name| !name.is_empty());
@@ -193,7 +193,7 @@ fn cp12_gui_wish_for_less_motion_leaves_rows_and_messages_moving() {
         let way = frames(&mut ui, 40, of_job);
         assert_eq!((way[0] - way[39]).abs() < 0.5, reduced, "row: {way:?}");
 
-        ui.click("button", "할 일");
+        ui.open_panel("할 일");
         // The least of the signs that stay.
         let sign = |ui: &Ui| {
             let all = ui.window.elements().into_iter();
@@ -690,7 +690,7 @@ fn cp12_gui_plan_that_goes_fades_under_the_steps() {
     };
     events.push(plan(Some("버릴 계획입니다.\n\n둘째 문단입니다.")));
     let mut ui = Ui::after(USUAL, events);
-    ui.click("button", "할 일");
+    ui.open_panel("할 일");
     let step = |ui: &Ui| keyed(ui, "step 0").unwrap().rect[1];
     let before = step(&ui);
     arrives(&ui, Update::Event(plan(None)));
@@ -742,4 +742,101 @@ fn cp12_gui_button_is_past_the_edge_of_the_input_on_its_way() {
     arrives(&ui, Update::Event(Event::RunSettled));
     none(frames(&mut ui, 40, past), "sent to stopped");
     assert!(called(&ui, "작업 중단").is_none());
+}
+
+#[test]
+fn cp12_gui_words_below_a_panel_glide_over_what_arrives_first() {
+    // The panels that ask for what they show and have explanations below it.
+    for letter in ['j', 'g', 'i', 'k'] {
+        let mut ui = Ui::after(USUAL, fixtures::prompt("빌드해 줘"));
+        // The list of the jobs is there before the host commands are.
+        ui.update(jobs(&[1]));
+        drop(ui.sent());
+        let mods = Mods {
+            shift: true,
+            ..COMMAND
+        };
+        ui.chord(Key::Command(letter), mods);
+        for command in ui.sent() {
+            let Command::Ask(ask) = command else { continue };
+            let found = piecrust_testkit::replay::found(&ask);
+            arrives(&ui, Update::Found(ask, found));
+        }
+        let at = |ui: &Ui| called(ui, "자세히").map(|words| words.rect);
+        let way = frames(&mut ui, 40, at);
+        assert!(way[39].is_some(), "{letter}");
+        let first = way.iter().position(Option::is_some).unwrap();
+        assert!(
+            way[first..].iter().all(|place| *place == way[39]),
+            "{letter}: {way:?}"
+        );
+    }
+}
+
+/// With the wish there is no cross-fade either: what a press does is there in the first frame.
+#[test]
+fn cp12_gui_wish_for_less_motion_is_answered_with_a_fade() {
+    // Where everything is, and how much of it shows.
+    fn shown(ui: &Ui) -> Vec<(String, [i32; 4], i32, i32)> {
+        let elements = ui.window.elements().into_iter();
+        let shown = elements.map(|element| {
+            let rect = element.rect.map(|edge| edge.round() as i32);
+            let opacity = (element.opacity * 100.0).round() as i32;
+            let scale = (element.scale * 100.0).round() as i32;
+            (element.path, rect, opacity, scale)
+        });
+        shown.collect()
+    }
+    fn press(ui: &mut Ui, role: &str, name: &str) {
+        ui.window.click_by_role(role, name);
+    }
+    fn steps_of(ui: &mut Ui) {
+        let mut elements = ui.window.elements().into_iter();
+        let steps = elements.find(|element| {
+            let name = element.accessible_name.as_deref().unwrap_or_default();
+            element.role == "button" && name.starts_with("작업 ") && name.contains("단계")
+        });
+        let [x, y, width, height] = steps.expect("no steps").rect;
+        ui.window.pointer_down(x + width / 2.0, y + height / 2.0);
+        ui.window.pointer_up(x + width / 2.0, y + height / 2.0);
+    }
+    type Case = (&'static str, fn(&mut Ui));
+    let cases: [Case; 10] = [
+        ("panel opens", |ui| press(ui, "button", "작업")),
+        ("row comes", |ui| arrives(ui, jobs(&[2, 1]))),
+        ("panel changes", |ui| press(ui, "button", "파일")),
+        ("panel closes", |ui| press(ui, "button", "파일")),
+        ("sidebar goes", |ui| press(ui, "button", "세션")),
+        ("sidebar comes", |ui| press(ui, "button", "세션")),
+        ("menu opens", |ui| press(ui, "button", "더 보기")),
+        ("dialog closes", |ui| {
+            press(ui, "menuitem", "도움말과 단축키");
+            ui.settle();
+            ui.window.key(KeyEvent {
+                key: Key::Escape,
+                mods: Mods::NONE,
+            });
+        }),
+        ("steps open", steps_of),
+        ("message comes", |ui| {
+            arrives(ui, Update::Event(Event::UserMessage("보낸 말".into())));
+        }),
+    ];
+    for reduced in [true, false] {
+        let mut ui = Ui::after(USUAL, fixtures::planning_session());
+        ui.window.set_system_reduced_motion(reduced);
+        let mut wrong = Vec::new();
+        for (what, act) in cases {
+            ui.settle();
+            act(&mut ui);
+            ui.window.frame(FRAME);
+            let first = shown(&ui);
+            ui.settle();
+            // Without the wish it moves. Otherwise this test shows nothing.
+            if (first == shown(&ui)) != reduced {
+                wrong.push(what);
+            }
+        }
+        assert!(wrong.is_empty(), "reduced {reduced}: {wrong:?}");
+    }
 }

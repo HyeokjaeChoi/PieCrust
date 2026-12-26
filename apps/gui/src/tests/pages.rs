@@ -681,7 +681,7 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
 fn cp15_gui_environment_is_not_there_or_out_of_date() {
     let found = |found| Update::Found(Ask::Environment, Found::Environment(found));
     let mut ui = Ui::new(WIDE);
-    ui.click("button", "실행 환경");
+    ui.open_panel("실행 환경");
     assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
     assert!(ui.shows("읽는 중"));
     ui.update(found(Err(Text::new("정책을 잃었습니다"))));
@@ -926,7 +926,7 @@ fn cp12_gui_wish_for_less_motion_is_ignored() {
                 sheets.map(|(left, _)| left).collect::<Vec<_>>()
             };
             let before = lefts(&ui);
-            ui.window.click_by_role("button", name);
+            ui.press_panel(name);
             let mut places = Vec::new();
             for _ in 0..40 {
                 ui.window.frame(FRAME);
@@ -961,12 +961,12 @@ fn cp12_gui_sheet_jumps_when_it_is_turned_around() {
             let case = format!("{name}, from open: {open}");
             let at = |ui: &Ui| sheets(ui).first().map(|(left, _)| *left);
             let (before, start) = (conversation(&ui), at(&ui));
-            ui.window.click_by_role("button", name);
+            ui.press_panel(name);
             for _ in 0..4 {
                 ui.window.frame(FRAME);
             }
             let turned = at(&ui).unwrap();
-            ui.window.click_by_role("button", name);
+            ui.press_panel(name);
             ui.window.frame(FRAME);
             let page = conversation(&ui);
             assert_eq!(page, before, "{case}");
@@ -1705,7 +1705,7 @@ fn panel_opens(reading: &str, sizes: &[(f32, f32)]) {
         for (what, name) in cases {
             let case = format!("{what}, {reading}, {}", size.0);
             let before = conversation(&ui);
-            ui.window.click_by_role("button", name);
+            ui.press_panel(name);
             // Below the input nothing waits for a second frame.
             let under = below(&ui);
             ui.window.frame(FRAME);
@@ -1790,7 +1790,7 @@ fn panel_opens(reading: &str, sizes: &[(f32, f32)]) {
 #[test]
 fn cp12_gui_mcp_panel_leaves_out_a_server_or_what_became_of_it() {
     let mut ui = Ui::new(USUAL);
-    ui.click("button", "MCP 서버");
+    ui.open_panel("MCP 서버");
     assert_eq!(ui.sent(), [Command::Ask(Ask::Mcp)]);
     assert!(ui.shows("읽는 중"));
     let mcp = |mcp: Mcp| Update::Found(Ask::Mcp, Found::Mcp(Ok(Box::new(mcp))));
@@ -1816,6 +1816,17 @@ fn cp12_gui_mcp_panel_leaves_out_a_server_or_what_became_of_it() {
         }
     }
     assert!(ui.shows(".cursor/mcp.json") && ui.shows("EPERM"));
+    // What is said of the names is prose, in the font and the color of a warning.
+    let elements = ui.window.elements();
+    let said = elements.iter().find(|element| {
+        let text = element.text.as_deref();
+        text == Some("allow에 적었지만 서버에 없는 도구: get_isue")
+    });
+    let said = said.unwrap_or_else(|| panic!("{:#?}", ui.texts()));
+    let k = theme::build(&KitEnv::new(false));
+    assert_eq!(said.text_color, Some(k.fg.warning), "{said:#?}");
+    let size = said.text_style.as_ref().map(|style| style.size);
+    assert_eq!(size, Some(theme::NOTE.size), "{said:#?}");
 }
 
 /// What is seen of a card's words outside of it.
@@ -2372,6 +2383,12 @@ fn cp12_gui_icon_of_the_rail_is_out_of_reach() {
     // A window manager may make a window lower than the smallest one that it asks for.
     let low = (theme::TWO_COLUMNS, 360.0);
     let mut ui = Ui::new(low);
+    // With one of the menu open the column is at its longest.
+    let mods = Mods {
+        shift: true,
+        ..COMMAND
+    };
+    ui.chord(Key::Command('l'), mods);
     let icons = |ui: &Ui| {
         let elements = ui.window.elements().into_iter();
         elements.filter(|element| element.role == "button" && element.path.contains("/rail/"))
@@ -2386,7 +2403,7 @@ fn cp12_gui_icon_of_the_rail_is_out_of_reach() {
             reached.insert(icon.accessible_name);
         }
     }
-    assert!(all > 8 && reached.len() == all, "{all}: {reached:#?}");
+    assert!(all == 7 && reached.len() == all, "{all}: {reached:#?}");
 
     // Below the icons the column still moves the window.
     let mut ui = Ui::new(USUAL);
@@ -2425,7 +2442,12 @@ fn cp12_gui_tooltip_of_a_button_above_the_code_covers_it() {
     let mut ui = Ui::new(USUAL);
     ui.click("button", "바뀐 내용");
     ui.changes(&four_hunks());
-    for name in ["봤음으로 표시", "이 묶음 버리기", "의 바뀐 것 모두 버리기"] {
+    // The buttons of a hunk have theirs beside them, which ends where the button does.
+    for (name, beside) in [
+        ("봤음으로 표시", true),
+        ("이 묶음 버리기", true),
+        ("의 바뀐 것 모두 버리기", false),
+    ] {
         ui.window.pointer_move(0.0, 0.0);
         ui.seconds(2);
         let before = ui.window.drawn_above("바뀐 내용");
@@ -2437,7 +2459,75 @@ fn cp12_gui_tooltip_of_a_button_above_the_code_covers_it() {
         assert!(!tips.is_empty(), "{name}: no tooltip");
         for tip in tips {
             let [_, top, _, tall] = tip.rect;
-            assert!(top + tall <= y + 0.5, "{name}: {top}+{tall} over {y}");
+            let end = if beside { y + height } else { y };
+            assert!(top + tall <= end + 0.5, "{name}: {top}+{tall} over {end}");
+        }
+    }
+}
+
+#[test]
+fn cp12_gui_place_is_lost_when_the_sidebar_comes_back_by_its_key() {
+    // The column is as wide with the sidebar as without it, so no line wraps anew.
+    for size in [USUAL, WIDE] {
+        let mut ui = Ui::after(size, fixtures::long_session(12));
+        ui.press(Key::PageUp);
+        let before = conversation(&ui);
+        ui.chord(Key::Command('b'), COMMAND);
+        ui.chord(Key::Command('b'), COMMAND);
+        assert_eq!(conversation(&ui), before, "{size:?}");
+        // The keyboard goes with what came.
+        let elements = ui.window.elements();
+        let focused = elements.iter().find(|element| element.focused).unwrap();
+        assert_eq!(focused.accessible_name.as_deref(), Some("세션"), "{size:?}");
+        assert!(focused.focus_visible, "{focused:#?}");
+    }
+}
+
+#[test]
+fn cp12_gui_place_that_is_read_is_lost_when_tab_comes_to_the_conversation() {
+    // At the newest of it, and scrolled far up.
+    for (size, up) in [(USUAL, 0), (USUAL, 3), (SMALL, 0)] {
+        let mut ui = Ui::after(size, fixtures::long_session(12));
+        for _ in 0..up {
+            ui.press(Key::PageUp);
+        }
+        let before = conversation(&ui);
+        let there = |ui: &Ui| {
+            let elements = ui.window.elements();
+            elements.iter().any(|element| {
+                element.focused && element.accessible_name.as_deref() == Some("대화 기록")
+            })
+        };
+        for _ in 0..40 {
+            if !there(&ui) {
+                ui.press(Key::Tab);
+            }
+        }
+        assert!(there(&ui), "{size:?}");
+        assert_eq!(conversation(&ui), before, "{size:?} {up}");
+    }
+}
+
+#[test]
+fn cp12_gui_tooltip_of_a_hunk_button_covers_the_counted_lines() {
+    let mut ui = Ui::new(WIDE);
+    ui.click("button", "바뀐 내용");
+    ui.changes(&fixtures::large_diff(2, 30));
+    for name in ["봤음으로 표시", "이 묶음 버리기"] {
+        ui.window.pointer_move(0.0, 0.0);
+        ui.seconds(2);
+        let [x, y, width, height] = named(&ui, "button", name).rect;
+        ui.window.pointer_move(x + width / 2.0, y + height / 2.0);
+        ui.seconds(2);
+        let [left, top, wide, tall] = ui.window.help_tooltip().expect(name).1;
+        // What the head of the first file counts.
+        for count in ["+32", "−32"] {
+            let elements = ui.window.elements();
+            let it = elements.iter().find(|it| it.text.as_deref() == Some(count));
+            let [x, y, width, height] = it.expect(count).rect;
+            let apart =
+                x + width <= left || left + wide <= x || y + height <= top || top + tall <= y;
+            assert!(apart, "{name}: {count} under {:?}", [left, top, wide, tall]);
         }
     }
 }
