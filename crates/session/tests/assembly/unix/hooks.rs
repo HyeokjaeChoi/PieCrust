@@ -421,6 +421,10 @@ pub(crate) fn cp29_panel_shows_another_state_than_the_hooks_have() -> Tried {
         first.end().await?;
         second.end().await?;
 
+        fs::write(&record, r#"{"mine_off":true}"#).map_err(said)?;
+        let open = place.open().await?;
+        same("a record that says off", says_at_start(&open), 0)?;
+        open.end().await?;
         fs::write(&record, "").map_err(said)?;
         let open = place.open().await?;
         same("an empty record", says_at_start(&open), 1)?;
