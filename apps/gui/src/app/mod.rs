@@ -310,15 +310,18 @@ impl App {
                 | ToBrowser::Input(Input::LetGo)
         );
         if looks || !self.approval.is_open() {
-            // What the panel itself said is over with the next thing that the user does.
-            let moves = matches!(
+            // What the panel itself said is over with the next thing that the user does. A move
+            // is nothing done, and letting a button or a key go is the end of what was done.
+            let goes_on = matches!(
                 message,
-                ToBrowser::Input(Input::Mouse {
-                    does: Mouse::Moves,
-                    ..
-                })
+                ToBrowser::Input(
+                    Input::Mouse {
+                        does: Mouse::Moves | Mouse::LetsGo,
+                        ..
+                    } | Input::Key { down: false, .. }
+                )
             );
-            if !looks && !moves {
+            if !looks && !goes_on {
                 self.beside.browser.said = None;
             }
             // Without a link there is nobody to hear it.
