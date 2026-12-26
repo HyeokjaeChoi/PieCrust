@@ -9,12 +9,17 @@
 //! url = 'https://mcp.example.com/mcp'
 //! token = true
 //! allow = ['get_issue']
+//!
+//! [servers.notes]
+//! url = 'https://notes.example.com/mcp'
+//! oauth = true
 //! ```
 //!
 //! No key takes a secret. Whatever stands in `command` can be read inside the sandbox.
 
 mod call;
 pub mod message;
+pub mod oauth;
 mod tools;
 
 use std::borrow::Borrow;
@@ -28,6 +33,7 @@ use crate::domain::Host;
 use crate::file::strings;
 
 pub use call::{AllowedCall, Decision, McpCall, Permitted, Refusal, decide};
+use oauth::{Client, ClientId, Issuer, OAuth, Scope};
 pub use tools::{Tool, Tools};
 
 const MAX_SERVERS: usize = 16;
@@ -71,8 +77,10 @@ pub enum Place {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Remote {
     pub address: Address,
-    /// Whether it gets a token from the credential store.
+    /// Whether it gets a token that the user has put into the credential store.
     pub token: bool,
+    /// If the user signs in at it. Then `token` is not set.
+    pub oauth: Option<OAuth>,
     /// The tools that are called without a question.
     pub allow: BTreeSet<ToolName>,
 }
@@ -196,6 +204,15 @@ pub enum McpError {
     /// Of the server with this name. The text is not repeated: it may hold a secret.
     Address(String),
     Tool(String),
+    /// `token` and `oauth` of the server with this name, which exclude each other.
+    BothTokens(String),
+    /// A key about the sign-in, of a server without `oauth = true`.
+    NoOAuth(String),
+    /// `client_id` without `issuer`, or the other way round, of the server with this name.
+    ClientWithoutIssuer(String),
+    IssuerWithoutClient(String),
+    /// The value of this key, which is not repeated.
+    Value(String),
 }
 
 impl fmt::Display for McpError {
@@ -234,6 +251,24 @@ impl fmt::Display for McpError {
                 "allow의 '{tool}': 도구 이름을 그대로 적으세요. 영문, 숫자, '_', '.', '-'만 \
                  64자까지입니다"
             ),
+            Self::BothTokens(name) => write!(
+                f,
+                "서버 {name}: token과 oauth 가운데 하나만 적으세요. token은 당신이 저장소에 넣은 \
+                 것을, oauth는 로그인해서 받은 것을 씁니다"
+            ),
+            Self::NoOAuth(key) => write!(
+                f,
+                "'{key}'는 로그인하는 서버에만 씁니다. oauth = true를 함께 적으세요"
+            ),
+            Self::ClientWithoutIssuer(name) => write!(
+                f,
+                "서버 {name}: client_id를 준 로그인 서버도 적어야 다른 곳에 쓰이지 않습니다. 이 \
+                 줄을 더하세요: issuer = 'https://로그인.서버의.주소'"
+            ),
+            Self::IssuerWithoutClient(name) => {
+                write!(f, "서버 {name}: issuer는 client_id와 함께만 씁니다")
+            }
+            Self::Value(key) => write!(f, "'{key}'에 쓸 수 없는 글자가 있거나 너무 깁니다"),
         }
     }
 }
@@ -265,6 +300,9 @@ pub fn parse(text: &str) -> Result<Servers, McpError> {
 fn place(text: &str, name: &Name, value: &DeValue<'_>) -> Result<Place, McpError> {
     let name = name.as_str();
     let (mut command, mut address, mut token, mut allow) = (None, None, None, None);
+    let (mut oauth, mut issuer, mut client, mut scope) = (None, None, None, None);
+    // A key that only a server with a sign-in has.
+    let mut of_oauth = None;
     let table = value.as_table();
     for (key, value) in table.ok_or_else(|| McpError::WrongType(name.to_owned()))? {
         let (key, value) = (key.get_ref().as_ref(), value.get_ref());
@@ -283,26 +321,56 @@ fn place(text: &str, name: &Name, value: &DeValue<'_>) -> Result<Place, McpError
                 None => return Err(McpError::Secret(key.to_owned())),
             },
             "allow" => allow = Some(tools(&list()?)?),
-            "env" | "headers" => return Err(McpError::Secret(key.to_owned())),
+            "oauth" => oauth = Some(value.as_bool().ok_or_else(wrong_type)?),
+            "issuer" | "client_id" | "scope" => {
+                let text = value.as_str().ok_or_else(wrong_type)?;
+                let unfit = || McpError::Value(key.to_owned());
+                match key {
+                    "issuer" => issuer = Some(Issuer::parse(text).ok_or_else(unfit)?),
+                    "client_id" => client = Some(ClientId::parse(text).ok_or_else(unfit)?),
+                    _ => scope = Some(Scope::parse(text).ok_or_else(unfit)?),
+                }
+                of_oauth = Some(key);
+            }
+            "env" | "headers" | "client_secret" => return Err(McpError::Secret(key.to_owned())),
             _ => return Err(McpError::UnknownKey(key.to_owned())),
         }
     }
     match (command, address) {
         (Some(command), None) => {
-            // Both say something of a call from outside, which this server never gets.
-            if token.is_some() {
-                return Err(McpError::UnknownKey("token".to_owned()));
+            // Each says something of a call from outside, which this server never gets.
+            let outside = [
+                token.map(|_| "token"),
+                allow.map(|_| "allow"),
+                oauth.map(|_| "oauth"),
+                of_oauth,
+            ];
+            match outside.into_iter().flatten().next() {
+                Some(key) => Err(McpError::UnknownKey(key.to_owned())),
+                None => Ok(Place::Inside { command }),
             }
-            if allow.is_some() {
-                return Err(McpError::UnknownKey("allow".to_owned()));
-            }
-            Ok(Place::Inside { command })
         }
-        (None, Some(address)) => Ok(Place::Remote(Remote {
-            address,
-            token: token.unwrap_or(false),
-            allow: allow.unwrap_or_default(),
-        })),
+        (None, Some(address)) => {
+            let (token, signs_in) = (token.unwrap_or(false), oauth.unwrap_or(false));
+            if token && signs_in {
+                return Err(McpError::BothTokens(name.to_owned()));
+            }
+            if let Some(key) = of_oauth.filter(|_| !signs_in) {
+                return Err(McpError::NoOAuth(key.to_owned()));
+            }
+            let client = match (issuer, client) {
+                (Some(issuer), Some(id)) => Some(Client { issuer, id }),
+                (None, None) => None,
+                (None, Some(_)) => return Err(McpError::ClientWithoutIssuer(name.to_owned())),
+                (Some(_), None) => return Err(McpError::IssuerWithoutClient(name.to_owned())),
+            };
+            Ok(Place::Remote(Remote {
+                address,
+                token,
+                oauth: signs_in.then_some(OAuth { client, scope }),
+                allow: allow.unwrap_or_default(),
+            }))
+        }
         _ => Err(McpError::Place(name.to_owned())),
     }
 }
@@ -327,6 +395,7 @@ fn tools(names: &[&str]) -> Result<BTreeSet<ToolName>, McpError> {
 
 #[cfg(test)]
 mod tests {
+    use super::oauth::{Client, ClientId, Issuer, OAuth, Scope};
     use super::{Address, McpError, Place, Remote, ToolName, parse};
     use crate::PolicyError;
 
@@ -341,6 +410,7 @@ mod tests {
             Place::Remote(Remote {
                 address: Address::parse(url).unwrap(),
                 token,
+                oauth: None,
                 allow: tools.collect(),
             })
         };
@@ -420,6 +490,7 @@ mod tests {
             ("env = { TOKEN = 'abc' }", "env"),
             ("headers = { Authorization = 'Bearer abc' }", "headers"),
             ("token = 'abc'", "token"),
+            ("client_secret = 'abc'", "client_secret"),
         ] {
             for place in ["command = ['x']", "url = 'https://a.example/'"] {
                 let text = format!("[servers.a]\n{place}\n{line}\n");
@@ -435,6 +506,64 @@ mod tests {
             message.contains("비밀은 샌드박스에 넣지 않습니다"),
             "{message}"
         );
+    }
+
+    /// Which program signs in is bound to the login server that knows it, and nothing about a
+    /// sign-in is taken where there is none.
+    #[test]
+    fn cp22_client_id_is_used_at_any_login_server() {
+        let server = |body: &str| {
+            let text = format!("[servers.a]\nurl = 'https://a.example/mcp'\n{body}\n");
+            parse(&text).map(|servers| {
+                let (_, remote) = servers.remote().next().unwrap();
+                (remote.token, remote.oauth.clone())
+            })
+        };
+        let oauth = |client, scope: Option<&str>| {
+            let scope = scope.map(|scope| Scope::parse(scope).unwrap());
+            Ok((false, Some(OAuth { client, scope })))
+        };
+        assert_eq!(server("oauth = true"), oauth(None, None));
+        assert_eq!(server("oauth = false"), Ok((false, None)));
+        let client = Client {
+            issuer: Issuer::parse("https://Login.example/x/").unwrap(),
+            id: ClientId::parse("abc").unwrap(),
+        };
+        let whole = "oauth = true\nclient_id = 'abc'\nissuer = 'https://Login.example/x/'\n\
+                     scope = 'write read'";
+        assert_eq!(server(whole), oauth(Some(client), Some("read write")));
+
+        let a = || "a".to_owned();
+        let missing = McpError::ClientWithoutIssuer(a());
+        assert!(missing.to_string().contains("issuer = '"), "{missing}");
+        assert_eq!(server("oauth = true\nclient_id = 'abc'"), Err(missing));
+        assert_eq!(
+            server("oauth = true\nissuer = 'https://login.example'"),
+            Err(McpError::IssuerWithoutClient(a()))
+        );
+        assert_eq!(
+            server("oauth = true\ntoken = true"),
+            Err(McpError::BothTokens(a()))
+        );
+        for (line, key) in [
+            ("client_id = 'abc'", "client_id"),
+            ("scope = 'read'\noauth = false", "scope"),
+        ] {
+            assert_eq!(server(line), Err(McpError::NoOAuth(key.to_owned())));
+        }
+        for (line, key) in [
+            ("client_id = ''", "client_id"),
+            ("client_id = 'a b'", "client_id"),
+            ("scope = 'a\"b'", "scope"),
+            ("issuer = 'http://login.example'", "issuer"),
+            ("issuer = 'https://login.example:444'", "issuer"),
+            ("issuer = 'https://login.example/?a=b'", "issuer"),
+        ] {
+            let line = format!("oauth = true\n{line}");
+            assert_eq!(server(&line), Err(McpError::Value(key.to_owned())));
+        }
+        let wrong = Err(McpError::WrongType("oauth".to_owned()));
+        assert_eq!(server("oauth = 'yes'"), wrong);
     }
 
     #[test]
@@ -454,6 +583,8 @@ mod tests {
             (server("command = ['x']\ncwd = '/'"), "cwd"),
             (server("command = ['x']\nallow = []"), "allow"),
             (server("command = ['x']\ntoken = false"), "token"),
+            (server("command = ['x']\noauth = false"), "oauth"),
+            (server("command = ['x']\nscope = 'a'"), "scope"),
         ] {
             assert_eq!(error(&text), McpError::UnknownKey(key.to_owned()), "{text}");
         }
