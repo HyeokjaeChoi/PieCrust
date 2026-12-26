@@ -491,8 +491,17 @@ fn cp16_order_or_question_is_said_to_pi_in_other_words() {
     let sent = |effect| String::from_utf8(encode(&effect)).unwrap();
     for (effect, line) in [
         (
+            Effect::Order(Order::Model("claude-opus-5-5".into())),
+            r#"{"type":"set_model","provider":"anthropic","modelId":"claude-opus-5-5"}"#,
+        ),
+        (
+            Effect::Order(Order::Model("MiniMax-M4".into())),
+            r#"{"type":"set_model","provider":"minimax","modelId":"MiniMax-M4"}"#,
+        ),
+        // Of no maker, so pi knows none either.
+        (
             Effect::Order(Order::Model("a\"\n".into())),
-            r#"{"type":"set_model","provider":"anthropic","modelId":"a\"\n"}"#,
+            r#"{"type":"set_model","modelId":"a\"\n"}"#,
         ),
         (
             Effect::Order(Order::Effort(Effort::XHigh)),

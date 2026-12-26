@@ -50,7 +50,7 @@ pub(crate) fn cp06_doctor_says_more_of_the_key_than_whether_it_is_there() -> Tri
         "a directory stays",
         &left,
     )?;
-    home.write("world.no-key", "")?;
+    home.write("world.keys", "")?;
     let checks = diagnosis(&home)?;
     let key = of(&checks, "LLM key")?;
     let remedy = if cfg!(target_os = "linux") {

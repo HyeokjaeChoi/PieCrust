@@ -1,9 +1,10 @@
 //! The sandbox's only way out. One loopback listener per session, on a port the system
 //! picks, with these routes:
 //!
-//! - **LLM**: `POST /v1/messages?beta=true`, as pi sends it with the session token as its
-//!   API key. `piecrust_policy::llm` decides the request. What it accepts is sent to the
-//!   LLM API as a new request with the real key, and the answer is passed on as it arrives.
+//! - **LLM**: `POST /llm/<maker>/v1/messages?beta=true`, as pi sends it with the session token as
+//!   its API key. The maker must be one that the user has chosen a model of ([`Makers`]).
+//!   `piecrust_policy::llm` decides the request. What it accepts is sent to the API of that maker
+//!   as a new request with its real key, and the answer is passed on as it arrives.
 //!   What the answer costs is counted on the way ([`Spending`]), and a request that may cost more
 //!   than the user allows is not sent.
 //! - **`CONNECT`**: a tunnel to port 443 of a host that the policy opens. The name is
@@ -35,8 +36,8 @@
 //! Every request needs the session token and must be free of `Origin`, but for those to a server
 //! in the sandbox, which may care about it. A request to
 //! any route but `CONNECT` must name this listener in `Host`. Code in the sandbox knows the token; the
-//! token keeps out everything else on this machine. The real key never leaves this
-//! process except inside TLS to the LLM API, the git token except inside TLS to GitHub, and the
+//! token keeps out everything else on this machine. The key of a maker never leaves this
+//! process except inside TLS to the API of that maker, the git token except inside TLS to GitHub, and the
 //! token of an MCP server except inside TLS to that server.
 //!
 //! With `HTTPS_PROXY` set, curl, cargo, npm, pnpm, pip, Python's urllib and Ruby's open-uri
@@ -86,7 +87,8 @@
 //! use std::sync::{Arc, Mutex};
 //!
 //! use piecrust_policy::cost::Ledger;
-//! use piecrust_proxy::{Config, Outside, Proxy, Search, Spending};
+//! use piecrust_policy::makers::ANTHROPIC;
+//! use piecrust_proxy::{Config, Makers, Outside, Proxy, Search, Spending};
 //! use secrecy::ExposeSecret;
 //!
 //! let (questions, mut asked) = tokio::sync::mpsc::channel(4);
@@ -94,8 +96,11 @@
 //! let (spending, news) = Spending::new(Ledger::default(), Arc::new(|kept| Ok(())));
 //! // And every web search before it leaves. The user turns it on.
 //! let search = Search::new(Some(Vec::new()), Arc::new(|listed| Ok(())));
+//! // The user has chosen a model of this maker. No other one is reached.
+//! let makers = Makers::default();
+//! makers.open(&ANTHROPIC, "the user's key".into())?;
 //! let proxy = Proxy::start(Config {
-//!     llm_key: "the user's key".into(),
+//!     makers: makers.clone(),
 //!     git_token: Arc::new(|| Ok(Some("the user's token".into()))),
 //!     mcp: Vec::new(),
 //!     mcp_token: Arc::new(|_address| Ok(None)),
@@ -111,8 +116,8 @@
 //!
 //! // The sandbox may open this one loopback port and no other address.
 //! let port = proxy.port();
-//! // For pi: where its API is, and what it sends as its key.
-//! let (base_url, api_key) = (proxy.llm_base_url(), proxy.token().expose_secret());
+//! // For pi: where the API of a maker is, and what it sends as its key.
+//! let (base_url, api_key) = (proxy.base_url_of(&ANTHROPIC), proxy.token().expose_secret());
 //! // For tools, as `HTTPS_PROXY` and `https_proxy`. It holds the token.
 //! let https_proxy = proxy.https_proxy();
 //! // For git, as a configuration file. It holds the token too.
@@ -182,6 +187,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use piecrust_policy::Policy;
 use piecrust_policy::git::Advertised;
+use piecrust_policy::makers::Maker;
 use piecrust_policy::mcp::{AllowedCall, McpCall, Name, Remote};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::io::AsyncWriteExt;
@@ -195,7 +201,7 @@ use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 
 pub use crate::git::{Client, HeldPush};
 pub use crate::host_command::{CommandQuestion, Requester};
-pub use crate::llm::Models;
+pub use crate::llm::{Makers, Models};
 pub use crate::mcp::held::{Caller, HeldCall};
 pub use crate::mcp::oauth::{Ready as SignInReady, SignIns, Step as SignInStep};
 pub use crate::mcp::upstream::CallEnd;
@@ -223,8 +229,8 @@ pub type GitToken = Arc<dyn Fn() -> Result<Option<SecretString>, String> + Send 
 
 /// What one session's proxy works with. It has no `Debug`, so nothing can print its secrets.
 pub struct Config {
-    /// The user's key for the LLM API. It is sent to the LLM host only.
-    pub llm_key: SecretString,
+    /// Whose models the user has chosen, with the user's keys.
+    pub makers: Makers,
     pub git_token: GitToken,
     /// The remote MCP servers of the session. The request target of each is [`MCP_PREFIX`] and
     /// its name.
@@ -437,7 +443,7 @@ struct Shared {
     token: SecretString,
     /// The one `Proxy-Authorization` that is accepted, and the one `Authorization` of git.
     proxy_authorization: SecretString,
-    key: SecretString,
+    makers: Makers,
     git_token: GitToken,
     /// The `Authorization` for GitHub, once somebody has asked for it.
     git_authorization: OnceLock<watch::Receiver<Option<git::Authorization>>>,
@@ -509,11 +515,6 @@ impl Proxy {
     }
 
     async fn start_with(config: Config, limits: Limits) -> io::Result<Self> {
-        // A key with a line break in it would write a header of its own.
-        let unfit = |problem| io::Error::new(io::ErrorKind::InvalidInput, problem);
-        if HeaderValue::from_str(config.llm_key.expose_secret()).is_err() {
-            return Err(unfit("the LLM key is not a header value"));
-        }
         let (listeners, port) = listen()?;
         let token = random::<32>()?;
 
@@ -535,7 +536,7 @@ impl Proxy {
             )
             .into(),
             token: token.clone().into(),
-            key: config.llm_key,
+            makers: config.makers,
             git_token: config.git_token,
             git_authorization: OnceLock::new(),
             policy: config.policy,
@@ -624,9 +625,14 @@ impl Proxy {
         Servers::new(&self.offers)
     }
 
-    /// The base URL of the LLM API as pi must see it.
-    pub fn llm_base_url(&self) -> String {
+    /// Where code in the sandbox finds this proxy.
+    pub fn base_url(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// The base URL of the API of this maker as pi must see it.
+    pub fn base_url_of(&self, maker: &Maker) -> String {
+        format!("{}{}{}", self.base_url(), llm::PREFIX, maker.id)
     }
 
     /// A git configuration file for the sandbox. It leads every address of GitHub to this
