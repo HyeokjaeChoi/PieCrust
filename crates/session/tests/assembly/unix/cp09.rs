@@ -87,8 +87,6 @@ fn memory() -> Tried<(u64, u64)> {
 /// Records of 15 MB without end. Everything else in the process has to go on: the proxy, and
 /// whoever draws the session.
 pub(crate) fn be_flooded() -> Tried {
-    // Ten of them, each with 15 parts. If the process kept them all, it would be over the limit.
-    const PARTS: u64 = 150;
     let root = Root::new()?;
     let node = harness(
         &root,
@@ -116,6 +114,7 @@ pub(crate) fn be_flooded() -> Tried {
                 drop(open.handle.session().borrow().clone());
             }
             let (now, most) = memory()?;
+            #[expect(clippy::disallowed_methods, reason = "throwaway")]
             let leak = std::env::var_os("PLANTED_LEAK").is_some();
             trace(&format!(
                 "leak {leak} record {record} now {now} MB peak {most} MB after {:?}",
