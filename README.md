@@ -48,7 +48,7 @@ cd <프로젝트 폴더>
 
 비용 패널(⇧⌘E, Linux는 Ctrl+Shift+E, 터미널 화면에서는 `/비용`)에서 세션의 비용 한도를 정하고, 가격이 2배인 빠른 모드와 거부할 때 대신 답할 모델을 켠다. 처음에는 모두 꺼져 있다. 비용은 샌드박스 밖에서 셈한 **추정**이고, 한도를 넘을 수 있는 요청은 보내지 않는다. 계정 전체의 한도는 각 제공사의 콘솔에 있다([ADR 0015](docs/adr/0015-cost-limit.md)).
 
-모델은 터미널 화면의 `/모델`에서 제공사별로 고른다. API key가 없는 제공사를 고르면 누가 무엇을 받는지와 API key를 넣는 명령이 나온다. 대화는 세션에서 고른 모델의 제공사에만 간다([ADR 0019](docs/adr/0019-model-makers.md)).
+모델은 터미널 화면의 `/모델`에서 제공사별로 고른다. API key가 없는 제공사를 고르면 누가 무엇을 받는지와 API key를 넣는 명령이 나온다. 대화는 세션에서 고른 모델의 제공사에만 간다([ADR 0019](docs/adr/0019-model-makers.md)). A model that runs on this computer, or another server, appears in the list once it is written into `models.toml` ([how](docs/adr/0019-model-makers.md#직접-적은-주소)).
 
 화면을 닫아도 도는 작업은 끝까지 돈다. 쉬는 세션은 마지막 화면이 닫히면 끝나고, 에이전트가 띄운 서버도 그때 끝난다. 대화는 남아서 다시 열면 이어진다.
 

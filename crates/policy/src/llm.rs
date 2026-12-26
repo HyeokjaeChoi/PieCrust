@@ -27,7 +27,7 @@ use std::hash::{BuildHasher, Hash, Hasher};
 use std::ops::Range;
 use std::str::Chars;
 
-use crate::cost::{Ask, Hold, Ledger, Model, NotSent, Part, Price, Rules, stand_ins};
+use crate::cost::{Ask, Hold, Ledger, Model, NotSent, Part, Price, Rules, price, stand_ins};
 use crate::makers::{self, Maker, OPENAI, Way};
 
 mod chat;
@@ -344,7 +344,9 @@ fn rewrite(
         body.push_str(r#","service_tier":"default""#);
     }
     if let Some(server) = known.server {
-        route(server, &known.price, &mut body);
+        // Nobody serves it for nothing, so it goes nowhere without a price.
+        let price = known.price.unwrap_or(price(0, 0, 0, 0));
+        route(server, &price, &mut body);
     }
     let mut part = Part {
         mark: head.finish(),

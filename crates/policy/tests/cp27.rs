@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use piecrust_policy::cost::{End, MODELS, known};
+use piecrust_policy::cost::{End, MODELS, Model, known};
 use piecrust_policy::makers::{self, Maker};
 use piecrust_policy::search::{
     ANTHROPIC, By, Found, MAX_BODY, OPENAI, Query, Refusal, SEARCHERS, Searched, Searches, by,
@@ -740,8 +740,8 @@ fn cp27_dearer_model_searches() {
     let openai = makers::OPENAI.models;
     for (searches, table) in [(MODEL, &MODELS[..]), (OPENAI_MODEL, openai)] {
         let model = known(searches).expect("it is in the table");
-        let dearer =
-            |other: &&piecrust_policy::cost::Model| other.price.output < model.price.output;
-        assert_eq!(table.iter().find(dearer), None, "{searches}");
+        let output = |model: &Model| model.price.expect("it has one").output;
+        let cheaper = table.iter().find(|other| output(other) < output(model));
+        assert_eq!(cheaper, None, "{searches}");
     }
 }

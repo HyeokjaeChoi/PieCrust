@@ -16,13 +16,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
+use piecrust_policy::cost::Model;
 use piecrust_policy::domain::HostDenial;
 use piecrust_policy::llm::shown;
-use piecrust_policy::makers::{self, Maker};
+use piecrust_policy::makers::{self, Maker, own};
 use piecrust_policy::mcp::{self, Address};
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::search::By;
 use piecrust_protocol::instructions::Instructions;
+use piecrust_protocol::{MAX_MODELS_FILE, MODELS_FILE};
 use piecrust_proxy::{Config, Makers, Proxy, Search, Spending};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
@@ -258,9 +260,21 @@ pub fn harden() -> Result<(), Refusal> {
 /// not answer, each takes until its time is up.
 pub(crate) fn who_has_keys(has: &HasLlmKey) -> Vec<(&'static Maker, Option<bool>)> {
     thread::scope(|scope| {
-        let asked = makers::MAKERS.map(|maker| (maker, scope.spawn(move || has(maker))));
-        let said = asked.map(|(maker, has)| (maker, has.join().ok().flatten()));
-        said.into()
+        let ask = |maker: &'static Maker| {
+            let ask = move || {
+                if maker.is_keyless() {
+                    Some(true)
+                } else {
+                    has(maker)
+                }
+            };
+            (maker, scope.spawn(ask))
+        };
+        // All of them are asked before the first one is waited for.
+        let asked: Vec<_> = makers::all().map(ask).collect();
+        let said = asked.into_iter();
+        said.map(|(maker, has)| (maker, has.join().ok().flatten()))
+            .collect()
     })
 }
 
@@ -784,6 +798,9 @@ async fn begin(
         serde_json::from_str(makers::FOR_PI).map_err(|error| settings(error.into()))?;
     let provider = |maker: &Maker| {
         let mut provider = for_pi.remove(maker.id).unwrap_or_default();
+        if maker.own.is_some() {
+            provider = told_of(maker);
+        }
         provider.insert("baseUrl".to_owned(), json!(proxy.base_url_of(maker)));
         provider.insert("apiKey".to_owned(), json!(token));
         (maker.id.to_owned(), provider.into())
@@ -977,6 +994,34 @@ async fn begin(
     })
 }
 
+/// What pi hears of a server that the user has written down: what every API of its kind takes, and
+/// nothing that only some do. It thinks as it does by itself.
+fn told_of(maker: &Maker) -> serde_json::Map<String, serde_json::Value> {
+    let model = |model: &Model| {
+        json!({
+            "id": model.id,
+            "name": model.name,
+            "reasoning": false,
+            "input": ["text"],
+            "contextWindow": model.window,
+            "maxTokens": model.longest,
+            "compat": {
+                "supportsStore": false,
+                "supportsReasoningEffort": false,
+                "supportsStrictMode": false,
+                "maxTokensField": maker.way.maximum(),
+            },
+        })
+    };
+    let models: Vec<_> = maker.models.iter().map(model).collect();
+    [
+        ("api".to_owned(), json!("openai-completions")),
+        ("models".to_owned(), models.into()),
+    ]
+    .into_iter()
+    .collect()
+}
+
 /// The makers that the conversation may go to, and how one more gets its key.
 #[derive(Clone)]
 struct Opened {
@@ -1000,6 +1045,7 @@ impl Opened {
         let refused = |problem: String| Refusal::Key { maker, problem };
         let key = match self.makers.key(maker) {
             Some(key) => key,
+            None if maker.is_keyless() => SecretString::default(),
             None => {
                 let llm_key = Arc::clone(&self.llm_key);
                 let key = spawn_blocking(move || llm_key(maker)).await;
@@ -1662,6 +1708,19 @@ fn read_servers(state_dir: &Path) -> Result<mcp::Servers, Refusal> {
     };
     text.and_then(|text| mcp::parse(&text).map_err(|error| error.to_string()))
         .map_err(|problem| Refusal::Mcp { file, problem })
+}
+
+/// Puts the servers of the user's own into the table of makers of this process, for as long as it
+/// lives. `kept` is where everything of PieCrust stays, and no file there is no server. The error is
+/// a sentence for the user, and then the table is as it was.
+pub fn add_own_servers(kept: &Path) -> Result<(), String> {
+    let file = kept.join(MODELS_FILE);
+    let text = match small_text(&file, MAX_MODELS_FILE) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        text => text.map_err(|error| error.to_string()),
+    };
+    text.and_then(|text| own::add(&text).map_err(|error| error.to_string()))
+        .map_err(|problem| format!("{}: {problem}", file.display()))
 }
 
 /// The policy of this session: the file as it is now, compared with the disk as it is now.

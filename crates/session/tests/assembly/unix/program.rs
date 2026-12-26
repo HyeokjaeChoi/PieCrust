@@ -47,6 +47,8 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
     let recording = time("world.recording", Duration::from_mins(1))?;
     let github = read("world.github").ok();
     let asks = home.join("world.asks");
+    // A server of the user's own on this machine, where a connection to it may go.
+    let local = read("world.local").ok();
     let model = read("world").map_err(said)?;
     if arguments == ["--doctor"] {
         let programs = piecrust_session::programs(own, Vec::new());
@@ -68,6 +70,10 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         );
         if let Some(github) = &github {
             outside = with_github(outside, github.parse().map_err(said)?);
+        }
+        if let Some(local) = &local {
+            let local = local.parse().map_err(said)?;
+            outside.routes.insert(local, local);
         }
         let token = github.map(|_| "github_pat_MARKER".to_owned());
         Ok(World {

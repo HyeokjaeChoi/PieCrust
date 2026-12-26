@@ -248,7 +248,8 @@ tests! {
         cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_there
         cp30_conversation_with_google_breaks_off_or_is_stored_there
         cp30_conversation_over_a_router_goes_to_another_company
-        cp30_session_without_its_first_key_does_not_open_or_sends_unasked;
+        cp30_session_without_its_first_key_does_not_open_or_sends_unasked
+        cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token

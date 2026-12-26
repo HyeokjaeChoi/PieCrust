@@ -81,6 +81,7 @@ use piecrust_boundary::{
     McpToken, NotBrought, Notes, Outside, Programs, Refusal, Servers, Settle, SignIns, Started,
     Surroundings, Terminal, UserEnvironment, WithoutGit, not_chosen,
 };
+use piecrust_core::keys::OWN;
 use piecrust_core::makers::{self, Maker};
 use piecrust_core::search::{self, By};
 use piecrust_core::status::{Compacted, Order, Question, Report};
@@ -1259,10 +1260,16 @@ fn then(
 }
 
 fn goes_to(maker: &Maker) -> String {
-    format!(
-        "여기부터 {}의 모델입니다. 다음 요청부터 지금까지의 대화도 함께 그 회사로 갑니다.",
-        maker.name
-    )
+    let name = maker.name;
+    match maker.own {
+        Some(_) => format!(
+            "여기부터 직접 적은 서버 {name}의 모델입니다. 다음 요청부터 지금까지의 대화도 함께 그 \
+             서버로 갑니다. {OWN}"
+        ),
+        None => format!(
+            "여기부터 {name}의 모델입니다. 다음 요청부터 지금까지의 대화도 함께 그 회사로 갑니다."
+        ),
+    }
 }
 
 /// Waits until the key of a maker is read, and for ever if none is asked for.

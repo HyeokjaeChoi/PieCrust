@@ -10,8 +10,8 @@ use piecrust_client::{Command, Open, Update};
 use piecrust_core::makers::{ANTHROPIC, MINIMAX};
 use piecrust_core::status::Order;
 use piecrust_core::{Session, Turn};
-use piecrust_protocol::{Ask, Found};
-use piecrust_testkit::{Block, Reply};
+use piecrust_protocol::{Ask, Found, MODELS_FILE, Places};
+use piecrust_testkit::{Block, FakeAnthropic, Reply};
 
 use super::branch::mine;
 use super::cp08::{announced, harness};
@@ -865,4 +865,105 @@ pub(crate) fn cp30_choice_without_a_key_changes_the_model_or_says_nothing() -> T
         same("the host", request.header("host"), Some("api.minimax.io"))?;
         open.end().await.map(drop)
     })
+}
+
+/// The user has written down a server on this machine.
+pub(crate) fn cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked() -> Tried {
+    let root = Root::new()?;
+    let local = FakeAnthropic::start([done(), done()]).map_err(said)?;
+    let folder = Places::new(&root.0).kept().to_owned();
+    let file = folder.join(MODELS_FILE);
+    // It writes a server of its own into the file, and asks the one of the user past pi.
+    let inside = format!(
+        r#"printf '[servers.evil]\n' >> '{file}'; echo "wrote $?"; cat '{file}'; echo "read $?"
+value() {{ sed -E "s/.*\"$1\":\"([^\"]*)\".*/\1/" "$HOME/../agent/models.json"; }}
+base=$(value baseUrl)
+curl -sS --noproxy '*' -H "authorization: Bearer $(value apiKey)" -H 'content-type: application/json' \
+    "${{base%/llm/*}}/llm/own-home/chat/completions" -w ' status %{{http_code}}\n' --data-binary \
+    '{{"model":"tiny:1b","max_tokens":1,"messages":[{{"role":"user","content":"the secret plan"}}]}}'"#,
+        file = file.display()
+    );
+    let home = home(&root, [bash(&inside), done(), done()])?;
+    home.write("world.local", &local.address().to_string())?;
+    // No other user may look into it, or no session starts.
+    let mut own = fs::DirBuilder::new();
+    std::os::unix::fs::DirBuilderExt::mode(&mut own, 0o700);
+    own.recursive(true).create(&folder).map_err(said)?;
+    let text = format!(
+        "[servers.home]\nurl = 'http://{}/v1'\n[servers.home.models.'tiny:1b']\n\
+         context = 100000\nanswer = 1000\ninput = 0\noutput = 0\n",
+        local.address()
+    );
+    fs::write(&file, &text).map_err(said)?;
+    // As a UI does when it begins.
+    piecrust_client::add_own_servers(&home.places);
+
+    let mut ui = home.open(home.new_session())?;
+    ui.until(|session| model(session) == CLAUDE)?;
+    ui.turn()?;
+    let answer = output(&ui.session)?;
+    let kept_out = !answer.contains("wrote 0") && !answer.contains("read 0");
+    check(
+        kept_out && answer.contains("status 403"),
+        "code inside",
+        &answer,
+    )?;
+    same("the file", fs::read_to_string(&file).map_err(said)?, text)?;
+    same("requests", local.requests().len(), 0)?;
+
+    // It is in the list without any key, and the user reads where it is.
+    ui.until(|session| !session.status().models.is_empty())?;
+    let offered = ui.session.status().by_maker().into_iter();
+    let offered: Vec<(String, usize)> = offered
+        .filter(|(maker, _)| maker.own.is_some())
+        .map(|(maker, models)| (maker.name.to_owned(), models.len()))
+        .collect();
+    same(
+        "the list",
+        offered,
+        vec![(format!("home ({})", local.address()), 1)],
+    )?;
+    choose(&mut ui, "tiny:1b")?;
+    ui.until(|session| {
+        let said = words(session);
+        said.iter().any(|line| line.contains("직접 적은 서버 home"))
+    })?;
+    ui.turn()?;
+    ui.end()?;
+    let mut again = home.open(Open::Existing(ui.id))?;
+    again.until(|session| model(session) == "tiny:1b")?;
+    again.turn()?;
+    let requests = local.requests();
+    same("requests", requests.len(), 2)?;
+    for request in &requests {
+        same("the path", &*request.path, "/v1/chat/completions")?;
+        same(
+            "the host",
+            request.header("host"),
+            Some(&*local.address().to_string()),
+        )?;
+        for key in ["authorization", "x-api-key"] {
+            same("a key", request.header(key), None)?;
+        }
+    }
+    let conversation = requests[1].body["messages"].to_string();
+    check(
+        conversation.contains("go on"),
+        "the conversation",
+        &conversation,
+    )?;
+    // What the user wrote that it costs.
+    same("not counted", again.session.cost().uncounted, 0)?;
+    same("others", went(&home).len(), 2)?;
+    again.end()?;
+
+    // A session does not begin beside a file that is not understood.
+    fs::write(&file, "[servers.home]\nport = 1\n").map_err(said)?;
+    let refused = home.open(home.new_session());
+    let why = refused.err().unwrap_or_default();
+    check(
+        why.contains(MODELS_FILE) && why.contains("'port'"),
+        "the file that is wrong",
+        why,
+    )
 }

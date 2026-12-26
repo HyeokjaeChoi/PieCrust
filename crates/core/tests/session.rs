@@ -842,7 +842,7 @@ fn cp09_status_from_inside_grows_without_end() {
         &mut session,
         Report::Models([vec![model(&long), model("")], models].concat()),
     );
-    assert_eq!(session.status().models.len(), 64);
+    assert_eq!(session.status().models.len(), 96);
     assert_eq!(session.status().models[0], model("0"));
     let uses = Report::Uses {
         model: Some(model(&long)),

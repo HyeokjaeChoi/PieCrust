@@ -313,8 +313,8 @@ pub(crate) struct Ready {
     connection: JoinSet<()>,
 }
 
-/// A new request to this maker, made of constants, its key, and a target and a body that the policy
-/// wrote.
+/// A new request to this maker, made of constants and what the user has written down, its key, and a
+/// target and a body that the policy wrote.
 /// Nothing of the client's request is copied into it.
 pub(crate) async fn ready(
     shared: &Shared,
@@ -325,7 +325,10 @@ pub(crate) async fn ready(
     body: Vec<u8>,
 ) -> Result<Ready, Answer> {
     let (name, key) = keys.header(maker).ok_or_else(unreachable)?;
-    let connected = tunnel::https(shared, maker.host).await;
+    let connected = match maker.own.and_then(|own| own.local) {
+        Some(address) => tunnel::local(shared, address).await,
+        None => tunnel::https(shared, maker.host).await,
+    };
     let (sender, connection) = connected.map_err(|refused| refused.unwrap_or_else(unreachable))?;
 
     let betas: Vec<&str> = betas.iter().copied().collect();
@@ -346,7 +349,9 @@ pub(crate) async fn ready(
         let betas = HeaderValue::from_str(&betas.join(",")).map_err(|_| unreachable())?;
         headers.insert("anthropic-beta", betas);
     }
-    headers.insert(name, key);
+    if !maker.is_keyless() {
+        headers.insert(name, key);
+    }
     Ok(Ready {
         sender,
         request,

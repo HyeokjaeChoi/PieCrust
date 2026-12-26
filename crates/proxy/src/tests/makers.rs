@@ -6,14 +6,17 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::makers::{
     ALIBABA, ANTHROPIC, DEEPSEEK, GOOGLE, META, MINIMAX, MISTRAL, MOONSHOT, OPENAI, STEPFUN,
-    SUBQUADRATIC, UPSTAGE, Way, XAI, XIAOMI, ZAI,
+    SUBQUADRATIC, UPSTAGE, Way, XAI, XIAOMI, ZAI, Maker, named, own,
 };
+use secrecy::SecretString;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use super::llm::{STREAM, chunk};
-use super::{Authority, BODY, KEY, OK, Reply, Seen, TARGET, World, llm, outside, render};
+use super::{
+    Authority, BODY, KEY, OK, Reply, Seen, TARGET, World, llm, outside, plain_llm, render,
+};
 use crate::{Account, News};
 
 const OTHER_KEY: &str = "sk-api-MARKER-OF-THE-OTHER-KEY";
@@ -644,4 +647,115 @@ async fn cp30_responses_request_leaves_with_store_false_and_service_tier_on_open
             maker.id
         );
     }
+}
+
+/// Two servers of the user's own, the same for every test here: one on this machine that takes no
+/// key, and one of their team.
+fn own_servers() -> [&'static Maker; 2] {
+    let file = "[servers.local]\nurl = 'http://127.0.0.1:11434/v1'\n\
+                [servers.local.models.small]\ncontext = 9000\nanswer = 100\n\
+                [servers.team]\nurl = 'https://llm.example.com/api'\nkey = true\n\
+                [servers.team.models.big]\ncontext = 9000\nanswer = 100\n";
+    own::add(file).unwrap();
+    ["own-local", "own-team"].map(|id| named(id).unwrap())
+}
+
+const TO_LOCAL: &str = "POST /llm/own-local/chat/completions";
+const TO_TEAM: &str = "POST /llm/own-team/chat/completions";
+
+fn own_body(model: &str) -> String {
+    format!(
+        r#"{{"model":"{model}","messages":[{{"role":"user","content":"hi"}}],"max_tokens":10}}"#
+    )
+}
+
+/// The first line of a request and its headers, sorted.
+fn lines(seen: &Seen) -> (&str, Vec<&str>) {
+    let mut lines = seen.head.split("\r\n").filter(|line| !line.is_empty());
+    let first = lines.next().unwrap();
+    let mut headers: Vec<&str> = lines.collect();
+    headers.sort_unstable();
+    (first, headers)
+}
+
+#[tokio::test]
+async fn cp30_own_server_gets_the_key_or_the_conversation_of_another() {
+    let [local, team] = own_servers();
+    let authority = Authority::new();
+    let (first, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    let (here, mut of_local) = plain_llm(OK).await;
+    let (there, mut of_team) = llm(authority.server("llm.example.com"), OK).await;
+    let mut fake = outside(&authority, first);
+    fake.names
+        .insert("llm.example.com.".to_owned(), vec![OTHER_ADDRESS]);
+    let written: SocketAddr = (Ipv4Addr::LOCALHOST, 11_434).into();
+    let team_address = SocketAddr::new(OTHER_ADDRESS, 443);
+    fake.routes.extend([(written, here), (team_address, there)]);
+    let mut world = World::new("", fake).await;
+
+    // Being in the file opens nothing. The user has to choose a model of it.
+    let (small, big) = (own_body("small"), own_body("big"));
+    assert_eq!(world.chat_status(TO_LOCAL, &small).await, 403);
+    assert_eq!(world.chat_status(TO_TEAM, &big).await, 403);
+    let closed = [local, team].map(|maker| News::Closed(maker.name));
+    assert_eq!(world.news(), closed);
+    assert!(world.asked().is_empty() && world.dialed().is_empty());
+
+    world.makers.open(team, OTHER_KEY.into()).unwrap();
+    world.makers.open(local, SecretString::default()).unwrap();
+    assert_eq!(world.chat_status(TO_LOCAL, &small).await, 200);
+    let seen = of_local.try_recv().unwrap();
+    let length = format!("content-length: {}", small.len());
+    assert_eq!(
+        lines(&seen),
+        (
+            "POST /v1/chat/completions HTTP/1.1",
+            vec![
+                "accept-encoding: identity",
+                "accept: application/json",
+                &*length,
+                "content-type: application/json",
+                "host: 127.0.0.1:11434",
+                "user-agent: piecrust",
+            ]
+        )
+    );
+    assert_eq!(seen.body, small.as_bytes());
+    // No name was looked up for it.
+    assert!(world.asked().is_empty());
+    assert_eq!(world.dialed(), [written]);
+
+    assert_eq!(world.chat_status(TO_TEAM, &big).await, 200);
+    let seen = of_team.try_recv().unwrap();
+    let (first, headers) = lines(&seen);
+    assert_eq!(first, "POST /api/chat/completions HTTP/1.1");
+    let key = format!("authorization: Bearer {OTHER_KEY}");
+    assert!(headers.contains(&&*key) && headers.contains(&"host: llm.example.com"));
+    assert_eq!(world.asked(), ["llm.example.com."]);
+    assert_eq!(world.dialed(), [written, team_address]);
+
+    // A model of one is not asked for at the other.
+    assert_eq!(world.chat_status(TO_LOCAL, &big).await, 400);
+    assert_eq!(world.chat_status(TO_TEAM, &small).await, 400);
+    assert!(of_local.try_recv().is_err() && of_team.try_recv().is_err());
+    assert!(requests.try_recv().is_err());
+}
+
+/// A name that the user has written down may lead there today or later.
+#[tokio::test]
+async fn cp30_own_address_leads_into_the_local_network() {
+    let [_, team] = own_servers();
+    let authority = Authority::new();
+    let (there, mut of_team) = llm(authority.server("llm.example.com"), OK).await;
+    let inside: IpAddr = Ipv4Addr::new(192, 168, 0, 9).into();
+    let mut fake = outside(&authority, there);
+    fake.names
+        .insert("llm.example.com.".to_owned(), vec![inside]);
+    fake.routes.insert(SocketAddr::new(inside, 443), there);
+    let world = World::new("", fake).await;
+    world.makers.open(team, OTHER_KEY.into()).unwrap();
+    let body = own_body("big");
+    assert_eq!(world.chat_status(TO_TEAM, &body).await, 403);
+    assert_eq!(world.asked(), ["llm.example.com."]);
+    assert!(world.dialed().is_empty() && of_team.try_recv().is_err());
 }

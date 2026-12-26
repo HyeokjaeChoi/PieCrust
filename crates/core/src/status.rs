@@ -5,7 +5,7 @@
 //! size.
 
 use piecrust_policy::cost::{FAST, all_stand_ins};
-use piecrust_policy::makers::{self, MAKERS, Maker};
+use piecrust_policy::makers::{self, Maker};
 use serde::{Deserialize, Serialize};
 
 use crate::search;
@@ -13,7 +13,7 @@ use crate::source::{Source, Sourced};
 use crate::transcript::Text;
 
 /// Models that can be offered, and bytes of the name or the id of one.
-const MAX_MODELS: usize = 64;
+const MAX_MODELS: usize = 96;
 const MAX_NAME: usize = 200;
 const MAX_EFFORTS: usize = 7;
 const MAX_COMMANDS: usize = 128;
@@ -349,7 +349,7 @@ impl Status {
             let is_its = |model: &&Model| makers::of(model.id.as_str()) == Some(maker);
             (maker, self.models.iter().filter(is_its).collect())
         };
-        MAKERS.into_iter().map(of).collect()
+        makers::all().map(of).collect()
     }
 
     /// Whether the harness can be told this.

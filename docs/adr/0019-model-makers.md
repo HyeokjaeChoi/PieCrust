@@ -1,6 +1,6 @@
 # 다른 회사의 모델은 프로토콜 넷으로 받고, 사용자가 고른 제공사에만 보낸다
 
-소유자가 2026-12-26에 정했다: Artificial Analysis에 나오는 주요 모델 제공사를 모두 연결할 수 있게 한다. 제공사 23곳 가운데 **15곳은 직접, 8곳은 OpenRouter의 키 하나로** 연결한다. 문서에서 본 것과 출처는 [M7 모델 제공사](../evidence/m7-model-makers.md)에 있다. Built so far are steps 1 to 6 of `만드는 순서` (order of work): Anthropic and MiniMax, the nine makers of the Chat protocol, the three of the Responses protocol, Google, the screens of the TUI, the GUI and headless, and the eight companies of OpenRouter. The rest is design.
+소유자가 2026-12-26에 정했다: Artificial Analysis에 나오는 주요 모델 제공사를 모두 연결할 수 있게 한다. 제공사 23곳 가운데 **15곳은 직접, 8곳은 OpenRouter의 키 하나로** 연결한다. 문서에서 본 것과 출처는 [M7 모델 제공사](../evidence/m7-model-makers.md)에 있다. Built are all steps of `만드는 순서` (order of work): Anthropic and MiniMax, the nine makers of the Chat protocol, the three of the Responses protocol, Google, the screens of the TUI, the GUI and headless, the eight companies of OpenRouter, and the addresses that the user writes down.
 
 경계는 그대로다. pi는 안에서 가짜 키로 proxy를 부르고, proxy가 요청을 해석해 새로 만들고 진짜 키를 붙인다([ADR 0007](0007-credentials.md)). 늘어나는 것은 **밖에 있는 표 하나**(`policy::makers`)와 프로토콜마다 하나씩인 본문 검사다.
 
@@ -76,9 +76,33 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 
 ## 직접 적은 주소
 
-사용자가 폴더 밖의 설정에 주소, 모델의 이름, 값을 적으면 Chat 프로토콜의 제공사가 하나 는다. 이 컴퓨터에서 돌리는 모델도 이것이다. `https`의 공개 host이거나 `http`의 loopback만 받고, 화면에서 더하지 못한다. 값을 적지 않으면 모르는 값이다. `0`이라고 적을 수 있다.
+When the user writes an address, the names of models and their prices into `models.toml`, there is one more maker of the Chat protocol. A model that runs on this computer is one of these too. The file is in the folder where PieCrust keeps its sessions (macOS `~/Library/Application Support/PieCrust/models.toml`, Linux `~/.local/share/piecrust/models.toml`). The sandbox can neither read nor write it, and no screen adds to it.
 
-위험은 넣는 자리에 적는다. 그 서버가 받은 것으로 무엇을 하는지, 스스로 검색을 하는지 PieCrust는 알 수 없다. 요청의 검사는 같지만 **서버 자체는 사용자가 믿는 것**이다. loopback 주소는 proxy만 쓰고 샌드박스에 열리지 않는다.
+```toml
+[servers.local]
+url = 'http://127.0.0.1:11434/v1'   # /chat/completions is put behind it
+[servers.local.models.'qwen3:32b']
+context = 131072                    # tokens of the longest conversation
+answer = 32768                      # tokens of the longest answer
+input = 0                           # dollars for a million tokens. Left out, the price is unknown
+output = 0
+
+[servers.team]
+url = 'https://llm.example.com/v1'
+key = true                          # says that a key is needed. The key is not written here
+[servers.team.models.big]
+context = 200000
+answer = 64000
+```
+
+- An address is a public `https` name (443), or a numeric `http` loopback address with its port. A name is resolved at each call, and nothing goes there when it resolves to this computer or the same network. A host of a maker of the table is not taken, because that would get around the rules and prices of the table.
+- A name that is the same as a model of the table or of another server is not taken. Who answers must be clear from the name. A name with a date also matches only as written.
+- Prices are rounded up to a thousandth of a dollar. `input` and `output` are written together. Nobody can know whether `max_tokens` bounds the thinking, so the price of `answer` is always held. pi is told that it takes no pictures.
+- A key belongs to the **address**, not to the name (`llm:https://llm.example.com/v1`). When the address in the file changes, the old key does not follow and has to be entered again. Without `key`, no key is looked for and none is put on a request.
+- Up to 4 servers, and 16 models in all. With a mistake in the file no session opens, and it says where the mistake is. `doctor` says it too. A session and a screen read the file once at their start; after a change, close PieCrust and open it again.
+- A tunnel to such a host is closed, as to a host of the table. Calling it from inside the sandbox with a key of one's own would get around the checks and the count.
+
+The risk is written where the key is entered and where the model is chosen. PieCrust cannot know what that server does with what it receives, or whether it searches by itself. The request is checked the same way, but **the server itself is something the user trusts**. A loopback address is used by the proxy only and is not opened to the sandbox.
 
 ## 화면
 
@@ -116,7 +140,7 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 | **4. Responses** (M). **Built.** OpenAI, xAI, Meta | `policy/src/llm/responses.rs`, `testkit/src/anthropic.rs` | `cp30_responses_request_lets_the_maker_reach_out`, `cp30_answer_is_stored_at_the_maker`, `cp30_tool_inside_the_conversation_is_not_read`, `cp26_usage_of_responses_is_read_wrong` | `store`를 쓰지 않고 보내기. `additional_tools`를 보지 않기. 긴 입력의 값을 빼기 | 3, 5와 함께 |
 | **5. Google** (M). **Built** | `policy/src/llm/google.rs`, `testkit/src/anthropic.rs` | `cp30_google_request_lets_the_maker_reach_out`, `cp30_path_names_a_model_outside_the_table`, `cp26_thinking_of_google_is_left_out` | 경로의 글을 그대로 보내기. 생각 token을 빼기 | 3, 4와 함께 |
 | **6. OpenRouter** (M). **Built.** Eight makers | `policy/src/{makers,llm,cost}.rs`, `policy/src/llm/chat.rs`, `testkit/src/anthropic.rs`. There is no `llm/router.rs` | `cp30_router_sends_the_conversation_to_another_company`, `cp30_router_searches_because_the_account_does`, `cp26_router_costs_more_than_the_table`, `cp30_conversation_over_a_router_goes_to_another_company` | Drop `only` or `max_price`. Keep the `provider` from inside | after 3 |
-| **7. 직접 적은 주소** (M) | `boundary/src/makers.rs`, `makers.rs`, `proxy/src/llm.rs` | `cp30_own_address_leads_into_the_local_network`, `cp30_own_address_is_added_from_inside`, `cp26_own_model_without_a_price_counts_as_free` | 풀린 주소를 보지 않기. 빈 값을 0으로 읽기 | 2, 3 뒤 |
+| **7. Own addresses** (M). **Built** | `policy/src/makers/own.rs`, `policy/src/{makers,cost}.rs`, `proxy/src/{llm,tunnel}.rs`, `boundary/src/{secret,start,doctor}.rs`, `core/src/{cost,keys}.rs` | `cp30_own_address_leads_into_the_local_network`, `cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked`, `cp26_own_model_without_a_price_counts_as_free` | Do not look at the resolved address. Read an empty value as 0 | after 2 and 3 |
 
 3, 4, 5는 새 파일이 다르고 `makers.rs`와 `usage.rs`에 줄을 더할 뿐이다. 세 개를 함께 만들고 하나씩 합친다. UI 프로토콜은 바뀌지 않는다. 새 의존성은 없다. 각 PR은 자기가 더한 규칙의 시험을 `docs/critical-paths.md`와 아래 `검사`에 옮긴다.
 
@@ -135,7 +159,7 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 - Responses 프로토콜: `cp30_responses_request_that_pi_sends_is_refused`, `cp30_answer_is_stored_at_the_maker`, `cp30_responses_request_lets_the_maker_reach_out`, `cp30_tool_inside_the_conversation_is_not_read`, `cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_there`. 값: `cp26_responses_request_without_a_maximum_is_sent`, `cp26_price_of_a_responses_maker_is_not_the_documented_one`, `cp26_long_input_is_held_at_the_price_of_a_short_one`, `cp26_picture_costs_more_than_was_held_for_it_at_a_responses_maker`, `cp26_count_of_another_conversation_is_taken_for_this_one`, `cp26_usage_of_responses_is_read_wrong`, `cp26_count_of_responses_that_is_missing_or_in_another_form_is_taken_for_nothing`.
 - Google protocol: `cp30_google_request_that_pi_sends_is_refused`, `cp30_google_request_lets_the_maker_reach_out`, `cp30_google_request_is_stored_at_the_maker`, `cp30_path_names_a_model_outside_the_table`, `cp30_google_request_leaves_as_one_for_claude`, `cp30_conversation_with_google_breaks_off_or_is_stored_there`. Cost: `cp26_google_request_without_a_maximum_is_sent`, `cp26_price_of_google_is_not_the_documented_one`, `cp26_picture_costs_more_than_was_held_for_it_at_google`, `cp26_count_of_another_google_conversation_is_taken_for_this_one`, `cp26_thinking_of_google_is_left_out`, `cp26_count_of_google_that_is_missing_or_in_another_form_is_taken_for_nothing`.
 - OpenRouter: `cp30_router_sends_the_conversation_to_another_company`, `cp30_router_searches_because_the_account_does`, `cp30_router_finds_nobody_for_an_answer_of_that_length`, `cp30_conversation_over_a_router_goes_to_another_company`. Cost: `cp26_router_costs_more_than_the_table`.
-- No check: step 7 of `만드는 순서` (order of work). Not implemented yet. The tests to write are in the table above.
+- Own addresses: `cp30_own_server_is_read_otherwise_than_written`, `cp30_mistake_in_the_file_of_own_servers_is_not_said`, `cp30_file_of_own_servers_is_a_link_or_is_read_in_part`. Nothing goes into the local network or to another maker: `cp30_own_address_is_taken_that_leads_into_the_local_network`, `cp30_own_address_leads_into_the_local_network`, `cp30_own_model_is_named_like_another_one`, `cp30_own_server_answers_for_another_maker`, `cp30_own_server_gets_the_key_or_the_conversation_of_another`, `cp30_tunnel_to_an_own_server_is_opened`. It cannot be added from inside and stays closed before it is chosen: `cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked`. The user reads what is not known: `cp30_key_page_of_an_own_server_looks_like_that_of_a_company`. Cost: `cp26_own_price_is_less_than_what_is_written`, `cp26_own_model_without_a_price_counts_as_free`, `cp26_own_model_that_the_limit_blocks_is_chosen_without_a_word`.
 - 검사 없음: 각 제공사의 API가 문서대로 하는지와 가격이 문서와 같은지. 진짜 키로만 안다.
 - Not checked, needs a real key: whether `"service_tier": "default"` is billed at the standard price. OpenAI's page does not say so in words; the last event of an answer names the tier that was used and could be compared.
 - Not checked, needs a real key: whether Meta counts `reasoning_tokens` in `output_tokens` or `total_tokens`. If in neither, an answer would be counted too low.
