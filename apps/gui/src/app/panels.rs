@@ -77,10 +77,10 @@ pub(super) static PANELS: &[Panel] = &[
     files::PANEL,
     git::PANEL,
     jobs::PANEL,
+    browser::PANEL,
     todo::PANEL,
     guidance::PANEL,
     mcp::PANEL,
-    browser::PANEL,
     cost::PANEL,
     environment::PANEL,
 ];
