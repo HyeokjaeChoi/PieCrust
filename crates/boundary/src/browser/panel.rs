@@ -18,7 +18,9 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::cdp::Gone;
-use super::chrome::{ADDRESS, Chrome, PATIENCE, SHORT, State, What, is_outside, metrics, text};
+use super::chrome::{
+    ADDRESS, Chrome, PATIENCE, SHORT, State, Tab, What, is_outside, metrics, text,
+};
 use super::page::cut;
 use super::tab::Page;
 
@@ -88,6 +90,8 @@ pub(super) struct Down {
     keys: Vec<(u8, String, String)>,
     writes: bool,
     pub(super) unanswered: usize,
+    /// For when the windows of the page are gone.
+    held: Vec<Input>,
     /// Asked where the caret is, and not told yet.
     probing: bool,
     /// Something has happened since.
@@ -113,7 +117,7 @@ impl Chrome {
         // The keys before it may be what selects, and Chrome answers a question before it has come
         // to them.
         let answered = |state: &State| match state.tab(number) {
-            Some(tab) if tab.down.unanswered > 0 => None,
+            Some(tab) if tab.down.unanswered > 0 || !tab.down.held.is_empty() => None,
             _ => Some(()),
         };
         if self
@@ -173,7 +177,11 @@ impl State {
         if let Some(number) = self.view.filmed.take() {
             let (mut of_agent, mut let_go) = (false, Vec::new());
             if let Some(tab) = self.tab_mut(number) {
-                (of_agent, let_go) = (tab.of_agent, tab.down.let_go());
+                of_agent = tab.of_agent;
+                match tab.leaving.is_empty() {
+                    true => let_go = tab.down.let_go(),
+                    false => tab.down.hold(Input::LetGo),
+                }
             }
             for (method, params) in let_go {
                 self.order(Some(number), method, params, What::Nothing)?;
@@ -335,9 +343,31 @@ impl State {
     }
 
     fn input(&mut self, input: Input, policy: &Mutex<Policy>) -> Result<(), Gone> {
-        let Some(number) = self.view.shown else {
+        match self.view.shown {
+            Some(number) => self.put(number, input, policy),
+            None => Ok(()),
+        }
+    }
+
+    /// A window of a page is gone. What the user has done in the page meanwhile gets there now, if
+    /// it still may.
+    pub(super) fn left(&mut self, session: &str, policy: &Mutex<Policy>) -> Result<(), Gone> {
+        let opener = |tab: &&mut Tab| tab.leaving.iter().any(|window| window == session);
+        let Some(tab) = self.tabs.iter_mut().find(opener) else {
             return Ok(());
         };
+        tab.leaving.retain(|window| window != session);
+        if !tab.leaving.is_empty() {
+            return Ok(());
+        }
+        let number = tab.number;
+        for input in std::mem::take(&mut tab.down.held) {
+            self.put(number, input, policy)?;
+        }
+        Ok(())
+    }
+
+    fn put(&mut self, number: u32, input: Input, policy: &Mutex<Policy>) -> Result<(), Gone> {
         let writes = matches!(
             input,
             Input::Key { .. } | Input::Preedit(_) | Input::Commit(_)
@@ -352,11 +382,17 @@ impl State {
             return Ok(());
         }
         let down = &mut tab.down;
-        if down.unanswered >= MOST_UNANSWERED && input != Input::LetGo {
+        if down.unanswered + down.held.len() >= MOST_UNANSWERED && input != Input::LetGo {
             // The mouse may come by a page that is only busy.
             if !does_nothing(&input) {
                 self.view.notice = Some((HANGS.to_owned(), None));
             }
+            return Ok(());
+        }
+        // ponytail: what comes before Chrome tells of the window is lost, which are some
+        // milliseconds. One input at a time, each after the answer to the last, would not be.
+        if !tab.leaving.is_empty() {
+            down.hold(input);
             return Ok(());
         }
         let orders = down.take(input);
@@ -461,6 +497,12 @@ impl State {
 }
 
 impl Down {
+    fn hold(&mut self, input: Input) {
+        if input != Input::LetGo || self.held.last() != Some(&input) {
+            self.held.push(input);
+        }
+    }
+
     /// What Chrome is told of this.
     fn take(&mut self, input: Input) -> Vec<(&'static str, Value)> {
         let (mouse, key) = ("Input.dispatchMouseEvent", "Input.dispatchKeyEvent");

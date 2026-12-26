@@ -13,7 +13,9 @@ mod hostile;
 mod listener;
 mod llm;
 mod mcp;
+mod oauth;
 mod push;
+mod search;
 mod serve;
 mod spending;
 mod spending_replay;
@@ -33,6 +35,7 @@ use piecrust_policy::domain::Host;
 use piecrust_policy::mcp::{Address, Name, Remote};
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::recovery::{read, recover};
+use piecrust_policy::search::Searched;
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use secrecy::ExposeSecret;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -45,8 +48,8 @@ use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
 use crate::{
-    Config, Fake, GitToken, Keep, Limits, McpToken, News, PageRequest, Proxy, Question, Spending,
-    provider,
+    Config, Fake, GitToken, Keep, Limits, McpToken, News, PageRequest, Proxy, Question, Search,
+    Shelf, Spending, provider,
 };
 
 /// Stands for the user's key. It must show up at the fake LLM API and nowhere else.
@@ -157,7 +160,12 @@ struct World {
     spending: Spending,
     news: mpsc::Receiver<News>,
     records: Records,
+    search: Search,
+    keeping: Keeping,
 }
+
+/// What a test does when the list of searches is written.
+type Keeping = Arc<Mutex<Box<dyn FnMut(&[Searched]) -> io::Result<()> + Send>>>;
 
 /// What was written down of the costs, the last one last.
 #[derive(Clone, Default)]
@@ -234,6 +242,18 @@ impl World {
         questions: mpsc::Sender<Question>,
         (mcp, mcp_token): (Vec<(Name, Remote)>, McpToken),
     ) -> Self {
+        let of_mcp = (mcp, mcp_token, Shelf::default());
+        Self::with_sign_ins(policy, fake, limits, git_token, questions, of_mcp).await
+    }
+
+    async fn with_sign_ins(
+        policy: &str,
+        fake: Fake,
+        limits: Limits,
+        git_token: GitToken,
+        questions: mpsc::Sender<Question>,
+        (mcp, mcp_token, sign_ins): (Vec<(Name, Remote)>, McpToken, Shelf),
+    ) -> Self {
         let (asked, dialed) = (fake.asked.clone(), fake.dialed.clone());
         let policy = Arc::new(Mutex::new(parsed(policy).unwrap()));
         let packs = format!("piecrust-packs-{:016x}", RandomState::new().hash_one(0_u8));
@@ -242,16 +262,22 @@ impl World {
         let (ask, browser) = mpsc::channel(1);
         let records = Records::default();
         let (spending, news) = Spending::new(Ledger::default(), records.keep());
+        let keeping: Keeping = Arc::new(Mutex::new(Box::new(|_| Ok(()))));
+        let keep = Arc::clone(&keeping);
+        let keep = move |listed: &[Searched]| keep.lock().unwrap()(listed);
+        let search = Search::new(Some(Vec::new()), Arc::new(keep));
         let config = Config {
             llm_key: KEY.into(),
             git_token,
             mcp,
             mcp_token,
+            sign_ins: Arc::new(sign_ins),
             policy: policy.clone(),
             packs: packs.clone(),
             questions,
             browser: ask,
             spending: spending.clone(),
+            search: search.clone(),
             outside: fake.into(),
         };
         let proxy = Proxy::start_with(config, limits).await.unwrap();
@@ -267,6 +293,8 @@ impl World {
             spending,
             news,
             records,
+            search,
+            keeping,
         }
     }
 

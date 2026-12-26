@@ -123,6 +123,7 @@ impl Meter {
                 write: count("cache_creation_input_tokens").unwrap_or(begun.write),
                 read: count("cache_read_input_tokens").unwrap_or(begun.read),
                 output,
+                searches: 0,
             };
             attempts.push((model.to_owned(), tokens));
         }
@@ -157,20 +158,22 @@ impl Meter {
     }
 }
 
-fn text<'a>(value: Option<&'a Json<'_>>) -> Option<&'a str> {
+pub(crate) fn text<'a>(value: Option<&'a Json<'_>>) -> Option<&'a str> {
     match value? {
         Json::Text(text) => Some(text),
         Json::Null | Json::Bool(_) | Json::Number(_) | Json::List(_) | Json::Object(_) => None,
     }
 }
 
-/// Only with the two counts that every usage has. The others may be left out or `null`.
-fn tokens(usage: &Json<'_>) -> Option<Tokens> {
+/// Only with the two counts that every usage has. The others may be left out or `null`. The LLM route
+/// lets no search through, and [`search`](crate::search) counts its own.
+pub(crate) fn tokens(usage: &Json<'_>) -> Option<Tokens> {
     let count = |name: &str| usage.member(name).and_then(Json::count);
     Some(Tokens {
         input: count("input_tokens")?,
         write: count("cache_creation_input_tokens").unwrap_or_default(),
         read: count("cache_read_input_tokens").unwrap_or_default(),
         output: count("output_tokens")?,
+        searches: 0,
     })
 }

@@ -77,7 +77,7 @@ use std::time::Duration;
 use piecrust_boundary::approvals::{Approvals, Unasked};
 use piecrust_boundary::{
     Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, Left, LlmKey, McpToken,
-    NotBrought, Notes, Outside, Panel, Programs, Servers, Settle, Started, Surroundings,
+    NotBrought, Notes, Outside, Panel, Programs, Servers, Settle, SignIns, Started, Surroundings,
     UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::status::{Compacted, Order, Question, Report};
@@ -134,6 +134,7 @@ pub struct World {
     pub llm_key: LlmKey,
     pub git_token: GitToken,
     pub mcp_token: McpToken,
+    pub sign_ins: Arc<dyn SignIns>,
     pub outside: Outside,
     /// How long a run goes on without any UI. [`UNATTENDED`].
     pub unattended: Duration,
