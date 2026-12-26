@@ -2113,3 +2113,11 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_list_of_sessions_does_not_tell_the_branch_of_one` | all |
 | CP-21 | `cp21_folder_of_its_own_is_deleted_without_saying_what_goes_with_it` | all |
 | CP-12 | `cp12_branch_of_the_last_session_is_shown_for_one_of_another_build` | all |
+| CP-21 | `cp21_two_deletions_at_once_take_a_folder_along_unsaid` | macos |
+| CP-21 | `cp21_two_deletions_at_once_take_a_folder_along_unsaid` | linux |
+| CP-21 | `cp21_commit_on_no_branch_goes_with_the_folder` | macos |
+| CP-21 | `cp21_commit_on_no_branch_goes_with_the_folder` | linux |
+| CP-21 | `cp21_file_that_the_sandbox_closes_goes_uncounted` | macos |
+| CP-21 | `cp21_file_that_the_sandbox_closes_goes_uncounted` | linux |
+| CP-21 | `cp21_folder_that_git_is_to_keep_goes` | macos |
+| CP-21 | `cp21_folder_that_git_is_to_keep_goes` | linux |

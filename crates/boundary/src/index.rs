@@ -31,7 +31,7 @@ use crate::apart::Apart;
 use crate::costs::hand_on;
 use crate::points::{RESTORE, RESTORED, restored};
 use crate::run_dir::Directory;
-use crate::start::{directory_problem, own_directory, replace, small_text, sweep};
+use crate::start::{directory_problem, own_directory, replace, replace_on_disk, small_text, sweep};
 use crate::{Choice, Left, Programs, Refusal, Stays};
 
 /// A path and the beginning of a prompt.
@@ -189,6 +189,12 @@ impl Held {
 
     pub fn write_about(&self, about: &About) -> io::Result<()> {
         self.write(ABOUT, about)
+    }
+
+    /// As [`write_about`](Self::write_about), and a power failure does not bring the older one back.
+    pub fn write_about_on_disk(&self, about: &About) -> io::Result<()> {
+        let json = serde_json::to_vec(about)?;
+        replace_on_disk(&self.directory.join(ABOUT), &mut &*json)
     }
 
     /// The images that the model of the session has: their copies and their bytes in base64.

@@ -61,6 +61,10 @@ tests! {
         cp21_folder_of_its_own_is_left_half_made_or_goes_with_work_in_it
         cp21_git_that_outlives_a_killed_start_leaves_a_folder_behind
         cp21_removal_of_a_folder_that_is_killed_leaves_half_of_it
+        cp21_two_deletions_at_once_take_a_folder_along_unsaid
+        cp21_commit_on_no_branch_goes_with_the_folder
+        cp21_file_that_the_sandbox_closes_goes_uncounted
+        cp21_folder_that_git_is_to_keep_goes
         cp05_folder_of_its_own_is_made_of_what_is_no_whole_repository
         cp12_yes_to_a_skill_counts_for_another_content_in_a_folder_of_its_own;
     branch:

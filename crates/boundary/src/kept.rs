@@ -10,8 +10,12 @@
 //! and every deletion begins with.
 //!
 //! A folder that was made for sessions ([`apart`](crate::apart)) goes with the last one that has
-//! it. One that nobody has worked with goes at the next start: the session was never given a
-//! prompt, so no list has it.
+//! it. The session that was never given a prompt goes at the next start, because no list has it.
+//! Its folder goes along if it is as it was made.
+//!
+//! One lock for all these folders is held from the count until the folder is gone, and the last
+//! thing before it goes is another look: only what the user was told of goes. Whatever else is
+//! there keeps the folder, and the user is told.
 //!
 //! Commits of the session that are already in the user's repository stay there, and so do their
 //! refs below `refs/piecrust/`.
@@ -39,6 +43,8 @@ use crate::{Commits, Left, Programs, apart, points};
 const DELETED: &str = "deleted";
 /// Names the run directories of a session that is being deleted, one in each line.
 const RUN: &str = "left";
+/// What the user was told of the folder that goes with a session, if it does.
+const TOLD: &str = "told";
 /// Some bytes for each, and there are few.
 const MAX_RUN: u64 = 4096;
 /// Somebody who makes the list holds each lock for a moment.
@@ -113,23 +119,47 @@ fn folder_of(
     programs: impl FnOnce() -> Result<Programs, String>,
 ) -> Option<LostFolder> {
     let apart = about.apart.as_ref()?;
-    let is_gone = matches!(about.workspace.try_exists(), Ok(false));
-    if is_gone || has_another(places, id, &about.workspace) {
+    let folder = &about.workspace;
+    let is_gone = matches!(folder.try_exists(), Ok(false));
+    if is_gone || has_another(places, id, folder) {
         return None;
     }
-    let count = || {
-        apart::changes(
-            places,
-            &about.workspace,
-            apart,
-            &programs()?,
-            directory,
-            false,
-        )
+    let Ok(programs) = programs() else {
+        return Some(LostFolder { changes: None });
     };
+    if let Ok(Some(_)) = apart::why_it_stays(folder, apart, &programs) {
+        return None;
+    }
+    let changes = apart::changes(places, folder, apart, &programs, directory, false);
     Some(LostFolder {
-        changes: count().ok().map(|(changes, _)| changes),
+        changes: changes.ok().map(|(changes, _)| changes),
     })
+}
+
+/// The lock of all folders that were made for sessions, if this one has such a folder. Two sessions
+/// may share it, so whoever counts, decides and removes does that alone. Fails if somebody else is
+/// at it, unless it is to `wait`.
+fn hold_folders(places: &Places, about: Option<&About>, wait: bool) -> io::Result<Option<File>> {
+    if about.is_none_or(|about| about.apart.is_none()) {
+        return Ok(None);
+    }
+    let folders = match File::open(places.folders()) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        folders => folders?,
+    };
+    match wait {
+        true => folders.lock()?,
+        false => folders.try_lock()?,
+    }
+    Ok(Some(folders))
+}
+
+/// The step that decides. Returns the new place.
+fn mark_deleted(directory: &Path, told: Option<LostFolder>) -> io::Result<PathBuf> {
+    let deleted = directory.with_extension(DELETED);
+    replace(&directory.join(TOLD), &mut &*serde_json::to_vec(&told)?)?;
+    fs::rename(directory, &deleted)?;
+    Ok(deleted)
 }
 
 /// Whether any other session that is kept works in this folder.
@@ -157,6 +187,7 @@ pub fn delete(
     }
     let lock = take_lock(&directory)?;
     let about = index::about(places, id).ok_or(UNKNOWN)?;
+    let _alone = hold_folders(places, Some(&about), true).map_err(|error| error.to_string())?;
     // Before the rename, because these paths have to be there to be resolved.
     let record = record_of(places, id)?;
     let left = left_by(places.running(), &record).map_err(|_| BUSY)?;
@@ -179,8 +210,7 @@ pub fn delete(
     if more(told.commits, now.commits) || now.ways_back.ways > told.ways_back.ways || of_folder {
         return Ok(KeptAnswer::Weighed(now));
     }
-    let deleted = directory.with_extension(DELETED);
-    fs::rename(&directory, &deleted)
+    let deleted = mark_deleted(&directory, told.folder)
         .map_err(|error| format!("세션을 지우지 못했습니다: {error}"))?;
     lines.extend(remove(places, id, &deleted, left, &programs, &lock));
     Ok(KeptAnswer::Deleted(
@@ -212,6 +242,8 @@ pub fn finish_deletions(
         }
         // Otherwise somebody is at it.
         if let Ok(lock) = take_lock(&deleted)
+            && let about = index::about_in(&deleted)
+            && let Ok(_alone) = hold_folders(places, about.as_ref(), false)
             && let Ok(record) = record_of(places, &id)
             && let Ok(left) = left_by(places.running(), &record)
             && let Ok(left) = with_named(left, places, &deleted)
@@ -225,8 +257,8 @@ pub fn finish_deletions(
     lines
 }
 
-/// Deletes the session if it has a folder of its own in which nobody has done anything. `None` if
-/// it stays.
+/// Deletes the session if it was to have a folder of its own and was never given a prompt. `None`
+/// if it stays.
 fn delete_unused(
     places: &Places,
     id: &SessionId,
@@ -242,23 +274,20 @@ fn delete_unused(
     let lock = take_lock(directory).ok()?;
     let about = index::about_in(directory).filter(is_unused)?;
     let apart = about.apart.as_ref()?;
+    let _alone = hold_folders(places, Some(&about), false).ok()?;
     let left = left_by(places.running(), &record_of(places, id).ok()?).ok()?;
     if apart.made {
         // Commits that did not come out of it are a use too.
         if count(&left, &programs) != Some(0) {
             return None;
         }
+        // If nobody can look into it now, the next start may.
         let programs = programs().ok()?;
-        let folder = &about.workspace;
-        match apart::changes(places, folder, apart, &programs, directory, true) {
-            Ok((0, _)) => {}
-            _ => return None,
-        }
+        apart::changes(places, &about.workspace, apart, &programs, directory, true).ok()?;
     }
     let left = left.into_iter().map(Directory::unless_locked);
     let left = left.collect::<io::Result<_>>().ok()?;
-    let deleted = directory.with_extension(DELETED);
-    fs::rename(directory, &deleted).ok()?;
+    let deleted = mark_deleted(directory, None).ok()?;
     Some(remove(places, id, &deleted, left, programs, &lock))
 }
 
@@ -278,7 +307,8 @@ fn with_named(mut left: Vec<PathBuf>, places: &Places, deleted: &Path) -> Vec<Pa
     left
 }
 
-/// Removes all that is left of a deleted session. The caller holds its lock.
+/// Removes all that is left of a deleted session. The caller holds its lock and that of the
+/// folders.
 fn remove(
     places: &Places,
     id: &SessionId,
@@ -325,9 +355,12 @@ fn remove(
             && all_gone
             && !has_another(places, id, &about.workspace)
         {
-            let folder = &about.workspace;
-            let unmake = |programs| apart::unmake(places, folder, apart, &programs, lock);
-            match programs().and_then(unmake) {
+            let told = small_text(&deleted.join(TOLD), MAX_RUN).ok();
+            let told = told.and_then(|told| serde_json::from_str(&told).ok()?);
+            let folder = (&*about.workspace, apart);
+            let take_down =
+                |programs| apart::take_down(places, folder, &programs, deleted, told, lock);
+            match programs().and_then(take_down) {
                 Ok(line) => lines.extend(line),
                 Err(problem) => {
                     all_gone = false;

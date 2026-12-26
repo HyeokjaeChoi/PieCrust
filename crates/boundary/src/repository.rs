@@ -652,13 +652,13 @@ impl Host {
     /// Marks the files that the sandbox closes in the index of this git directory: they are not in
     /// the folder that was made for a session, and git is not to take that for a removal. `denied`
     /// is relative to the workspace. `list` is a file that nothing inside writes. Returns the names
-    /// of the others, as git takes them from stdin with `-z`.
+    /// of the others and then theirs, as git takes them from stdin with `-z`.
     pub(crate) fn leave_closed(
         &self,
         directory: &Path,
         denied: &[String],
         list: &Path,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<(Vec<u8>, Vec<u8>), String> {
         let run = |arguments: &[&str], input| {
             let answer = self.run_elsewhere(Path::new("/"), directory, arguments, input)?;
             match answer.code {
@@ -672,26 +672,20 @@ impl Host {
             let name = name.strip_suffix(b"\0").unwrap_or(name);
             commit_touches_closed(&String::from_utf8_lossy(name), denied)
         });
-        let open = open.concat();
+        let (closed, open) = (closed.concat(), open.concat());
         if closed.is_empty() {
-            return Ok(open);
+            return Ok((open, closed));
         }
-        let closed = closed.concat();
         write(list, &closed)?;
         let input = File::open(list).map_err(at(list))?;
         let mark = ["update-index", "--skip-worktree", "-z", "--stdin"];
         keeping_time(&directory.join("index"), || run(&mark, input.into()))?;
         fs::remove_file(list).map_err(at(list))?;
-        Ok(open)
+        Ok((open, closed))
     }
 
     pub(crate) fn is_of_the_same(&self, other: &Self) -> bool {
         self.common == other.common
-    }
-
-    /// Whether every file of a commit is meant to be there.
-    pub(crate) fn is_whole(&self) -> Result<(), Unusable> {
-        whole(&self.settings()?)
     }
 
     /// The settings that a session may know something of: names in lower case where git does

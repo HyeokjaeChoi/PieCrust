@@ -66,7 +66,8 @@ pub struct Weighed {
     /// not be counted: there may be some.
     pub commits: Option<u32>,
     pub ways_back: Lost,
-    /// The session has a folder of its own, and no other session works there: it goes too.
+    /// The session has a folder of its own that goes too: no other session works there, and git
+    /// would lose nothing else of the user's with it.
     pub folder: Option<LostFolder>,
 }
 

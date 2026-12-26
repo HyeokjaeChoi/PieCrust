@@ -23,19 +23,21 @@
 //! where it began.
 
 use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Write as _};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
-use piecrust_protocol::{Places, SessionId};
+use piecrust_protocol::{LostFolder, Places, SessionId};
 use piecrust_sandbox::{Inputs, Reading, Work, free_space, read_repository};
 use serde::{Deserialize, Serialize};
 
 use crate::Programs;
-use crate::bring_out::{closed, closed_one, collect, denied_in};
+use crate::bring_out::{closed_one, collect, denied_in};
 use crate::commits::WithoutGit;
 use crate::repository::{Answer, Host, Unusable, make as make_folder, problem};
 use crate::start::{SWEEP_PATIENCE, git_dir, holds, no_proxy, own_directory, read_policy};
@@ -110,7 +112,7 @@ pub(crate) fn fill(mut inputs: Inputs, policy: &Policy, own: Option<&Path>) -> R
     let developer_dir = fs::canonicalize(&inputs.developer_dir).map_err(text)?;
     let host = Host::ask(&developer_dir, own, &inputs.git_dir).map_err(unusable)?;
     // The user's git is not to take them for removed either.
-    let files = host.leave_closed(own, &denied, &inputs.session_dir.join("ro/closed"))?;
+    let (files, _) = host.leave_closed(own, &denied, &inputs.session_dir.join("ro/closed"))?;
 
     let _proxy = no_proxy(&mut inputs).map_err(text)?;
     let cleared = piecrust_sandbox::clear(&inputs, policy).map_err(|why| why.to_string())?;
@@ -179,7 +181,6 @@ pub fn plan(
     let folders = places.folders();
     let host = host_of(&origin, programs)?;
     let host = host.ok_or("git 저장소의 맨 위 폴더에서만 만들 수 있습니다")?;
-    host.is_whole().map_err(unusable)?;
     let start = host.start.clone();
     let start = start.ok_or("저장소에 아직 commit이 없습니다. 첫 commit을 한 뒤에 하세요")?;
 
@@ -300,8 +301,18 @@ pub fn unmake(
     if folder.parent() != Some(&*all) || folder.file_name().is_none() {
         return Err(failed(io::Error::other("전용 폴더가 아닙니다")));
     }
+    // Its name goes first, so that half of it is never taken for a folder that somebody has changed.
+    let mut hidden = OsString::from(".");
+    hidden.push(folder.file_name().unwrap_or_default());
+    let hidden = all.join(hidden);
+    let remove = || match hidden.symlink_metadata() {
+        Ok(_) => piecrust_sandbox::remove(&hidden, SWEEP_PATIENCE).map_err(failed),
+        Err(_) => Ok(()),
+    };
+    remove()?;
     if folder.symlink_metadata().is_ok() {
-        piecrust_sandbox::remove(folder, SWEEP_PATIENCE).map_err(failed)?;
+        fs::rename(folder, &hidden).map_err(failed)?;
+        remove()?;
     }
     // The ways back to its files.
     match fs::remove_dir_all(places.policy(folder)) {
@@ -313,29 +324,131 @@ pub fn unmake(
         return Ok(None);
     };
     let name = named(folder)?;
-    let listed = host.run(&["worktree", "list", "--porcelain"])?;
-    let entry = format!("worktree {name}");
-    if listed.line()?.lines().any(|line| line == entry) {
-        let remove = ["worktree", "remove", "--force", name];
+    let (own, others): (Vec<_>, Vec<_>) = worktrees(&host)?
+        .into_iter()
+        .partition(|one| one.path == name);
+    if !own.is_empty() {
+        // Twice: git locks one that it has not finished.
+        let remove = ["worktree", "remove", "--force", "--force", name];
         let removed = run_locked(&host, &remove, lock)?.line();
         if let Err(said) = removed {
-            // The user has locked it. Then the branch is theirs too.
             return Ok(Some(format!(
                 "전용 폴더는 지웠지만 저장소의 worktree 목록에 남아 있습니다: {said}"
             )));
         }
     }
     let branch = apart.reference();
-    if host.commit(&branch)?.as_ref() == Some(&apart.start) {
+    let is_used = others
+        .iter()
+        .any(|one| one.branch.as_ref() == Some(&branch));
+    if !is_used && host.commit(&branch)?.as_ref() == Some(&apart.start) {
         let forget = ["update-ref", "-d", &branch, &apart.start];
         run_locked(&host, &forget, lock)?.line().map_err(problem)?;
     }
     Ok(None)
 }
 
+/// What the user's repository knows of a worktree.
+#[derive(Default)]
+struct Worktree {
+    path: String,
+    commit: String,
+    /// None if no branch is checked out.
+    branch: Option<String>,
+    is_locked: bool,
+}
+
+fn worktrees(host: &Host) -> Result<Vec<Worktree>, String> {
+    let listed = host.run(&["worktree", "list", "--porcelain"])?.line()?;
+    let one = |lines: &str| {
+        let mut one = Worktree::default();
+        for line in lines.lines() {
+            let (name, value) = line.split_once(' ').unwrap_or((line, ""));
+            match name {
+                "worktree" => value.clone_into(&mut one.path),
+                "HEAD" => value.clone_into(&mut one.commit),
+                "branch" => one.branch = Some(value.to_owned()),
+                "locked" => one.is_locked = true,
+                _ => {}
+            }
+        }
+        one
+    };
+    Ok(listed.split("\n\n").map(one).collect())
+}
+
+/// Why the folder stays whatever the user says to its files: git would lose something of theirs
+/// with it that no number of files tells of. A sentence for the user.
+pub(crate) fn why_it_stays(
+    folder: &Path,
+    apart: &Apart,
+    programs: &Programs,
+) -> Result<Option<String>, String> {
+    let host = host_of(&apart.origin, programs)?.ok_or("저장소가 없습니다")?;
+    let name = named(folder)?;
+    let (own, others): (Vec<_>, Vec<_>) = worktrees(&host)?
+        .into_iter()
+        .partition(|one| one.path == name);
+    let branch = Some(apart.reference());
+    if others.iter().any(|one| one.branch == branch) {
+        let why = format!("branch {}를 다른 폴더에서도 쓰고 있습니다", apart.branch);
+        return Ok(Some(why));
+    }
+    let Some(own) = own.first() else {
+        return Ok(Some("저장소의 worktree 목록에 없습니다".to_owned()));
+    };
+    if own.is_locked {
+        return Ok(Some("git worktree lock이 걸려 있습니다".to_owned()));
+    }
+    let refs = ["for-each-ref", "--count=1", "--contains", &own.commit];
+    let is_lost = own.branch.is_none() && host.run(&refs)?.line().map_err(problem)?.is_empty();
+    Ok(is_lost.then(|| "어느 branch에도 없는 commit이 있습니다".to_owned()))
+}
+
+/// Removes the folder if nothing is in it but what the user was `told` of, and says so if it stays.
+/// Without that nobody was asked, and it has to be as it was made. The caller holds the lock of all
+/// such folders, and `lock` is the one of the session.
+pub(crate) fn take_down(
+    places: &Places,
+    (folder, apart): (&Path, &Apart),
+    programs: &Programs,
+    scratch: &Path,
+    told: Option<LostFolder>,
+    lock: &File,
+) -> Result<Option<String>, String> {
+    // Before it was finished nobody has worked there.
+    if !apart.made || folder.symlink_metadata().is_err() {
+        return unmake(places, folder, apart, programs, lock);
+    }
+    let unknown = |problem| format!("안에 무엇이 있는지 보지 못했습니다: {problem}");
+    let agreed_to_all = matches!(told, Some(LostFolder { changes: None }));
+    let look = || changes(places, folder, apart, programs, scratch, told.is_none());
+    let why = match why_it_stays(folder, apart, programs) {
+        Ok(Some(why)) => Some(why),
+        _ if agreed_to_all => None,
+        Err(problem) => Some(unknown(problem)),
+        Ok(None) => match (told.and_then(|told| told.changes), look()) {
+            (_, Err(problem)) => Some(unknown(problem)),
+            (Some(told), Ok((now, _))) if now > told => {
+                Some("말씀드린 뒤에 바뀐 파일이 있습니다".to_owned())
+            }
+            (Some(_), _) | (None, Ok((0, true))) => None,
+            (None, Ok((0, false))) => Some("만든 뒤에 한 commit이 있습니다".to_owned()),
+            (None, Ok((count, _))) => Some(format!("commit하지 않은 파일이 {count}개 있습니다")),
+        },
+    };
+    match why {
+        None => unmake(places, folder, apart, programs, lock),
+        Some(why) => Ok(Some(format!(
+            "전용 폴더 {}를 남겼습니다. {why}. 필요 없으면 git worktree remove로 지우세요.",
+            folder.display()
+        ))),
+    }
+}
+
 /// How many files are not as the last commit of the branch has them, and whether that commit is
 /// still the one that the branch began at. git looks at them in a sandbox. Without `all` those that
-/// git ignores are left out, and `.env` files. `scratch` is a directory of ours.
+/// git ignores are left out. `scratch` is a directory of ours.
 pub(crate) fn changes(
     places: &Places,
     folder: &Path,
@@ -358,15 +471,12 @@ pub(crate) fn changes(
     drop(fs::remove_dir_all(&look.0));
     make_folder(&look.0)?;
     host.for_a_look(&look.0, &stores)?;
-    host.leave_closed(&look.0, &denied, &look.0.join("closed"))?;
+    let (_, left_out) = host.leave_closed(&look.0, &denied, &look.0.join("closed"))?;
     let mut ask = vec!["ls-files", "-z", "-o", "-m", "-d"];
     ask.extend((!all).then_some("--exclude-standard"));
     ask.push("--");
-    // One that is there is somebody's work. What is denied may be a cover that we have put there.
-    let closed = match all {
-        true => denied.iter().map(|path| closed_one(path)).collect(),
-        false => closed(&denied),
-    };
+    // git cannot look into what is denied.
+    let closed: Vec<String> = denied.iter().map(|path| closed_one(path)).collect();
     ask.extend(closed.iter().map(String::as_str));
     let reading = Reading {
         git_dir: &look.0,
@@ -388,7 +498,28 @@ pub(crate) fn changes(
     // One that is gone is named twice.
     let names = listed.split(|byte| *byte == 0);
     let names: BTreeSet<&[u8]> = names.filter(|name| !name.is_empty()).collect();
-    let count = u32::try_from(names.len()).unwrap_or(u32::MAX);
+    // What the sandbox closes was not put there, so what is there is somebody's. Ours is at most an
+    // empty cover.
+    let is_there = |path: &Path| {
+        let path = folder.join(path);
+        match path.symlink_metadata() {
+            Ok(about) if about.is_dir() => {
+                fs::read_dir(path).is_ok_and(|mut inside| inside.next().is_some())
+            }
+            Ok(about) => about.len() > 0,
+            Err(_) => false,
+        }
+    };
+    let left_out: Vec<&Path> = left_out
+        .split(|byte| *byte == 0)
+        .filter(|name| !name.is_empty())
+        .map(|name| Path::new(OsStr::from_bytes(name)))
+        .collect();
+    let whole = denied.iter().map(Path::new);
+    let whole = whole.filter(|path| !left_out.iter().any(|name| name.starts_with(path)));
+    let by_hand = left_out.iter().copied().chain(whole);
+    let count = names.len() + by_hand.filter(|path| is_there(path)).count();
+    let count = u32::try_from(count).unwrap_or(u32::MAX);
     Ok((count, host.start.as_ref() == Some(&apart.start)))
 }
 

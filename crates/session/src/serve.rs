@@ -325,7 +325,7 @@ async fn start(
             apart.branch
         ));
         // Before anybody works there: the next start removes a folder that is not finished.
-        let written = held.write_about(about);
+        let written = held.write_about_on_disk(about);
         written.map_err(|error| format!("세션을 저장하지 못했습니다: {error}"))?;
     }
     Ok(Begun {
@@ -355,7 +355,7 @@ impl Folder {
             about.workspace = folder;
             about.apart = Some(apart);
             // First, so that whoever finds what a killed process has left knows whose it is.
-            let written = self.held.write_about(&about);
+            let written = self.held.write_about_on_disk(&about);
             written.map_err(|error| refused(error.to_string()))?;
         }
         if let Some(apart) = &about.apart {

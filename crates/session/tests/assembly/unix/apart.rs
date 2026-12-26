@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_client::{Kept, KeptAnswer, Open, Update};
-use piecrust_core::Item;
+use piecrust_core::{Item, Text};
 use piecrust_protocol::instructions::Trust;
 use piecrust_protocol::{Ask, Found, LostFolder, SessionId, Weighed};
 use piecrust_testkit::Reply;
@@ -166,7 +166,7 @@ pub(crate) fn cp04_session_in_a_folder_of_its_own_changes_the_users_or_another_b
     ));
     let (_root, home) = repository([commit.clone(), commit, done(), done()])?;
     // What the user has not committed stays out of it, and where it is.
-    home.host("echo users >> plain; echo new > untracked; echo staged > two; git add two")?;
+    home.host("git branch spare; echo users >> plain; echo new > untracked; echo staged > two; git add two")?;
     let state = "git rev-parse HEAD; git status --porcelain; cat plain; git symbolic-ref HEAD";
     let before = home.host(state)?;
 
@@ -204,7 +204,7 @@ pub(crate) fn cp04_session_in_a_folder_of_its_own_changes_the_users_or_another_b
     home.place.model.answer_with([
         bash(&format!(
             "git update-ref refs/heads/{theirs} HEAD; git update-ref refs/heads/main HEAD
-             git -C '{ws}' update-ref refs/heads/main HEAD
+             git update-ref refs/heads/spare HEAD; git -C '{ws}' update-ref refs/heads/main HEAD
              echo x >> '{ws}/plain'; echo x > '{ws}/.git/refs/heads/planted'
              cat '{ws}/untracked'; echo tried"
         )),
@@ -436,6 +436,7 @@ pub(crate) fn cp21_folder_of_its_own_is_left_half_made_or_goes_with_work_in_it()
     home.end(&mut ui)?;
     let mut ui = home.open(home.new_session())?;
     check(folder.join("build").exists(), "gone", &folder)?;
+    kept_and_said(&ui, &folder, "1개")?;
     ui.end()
 }
 
@@ -503,6 +504,125 @@ pub(crate) fn cp21_removal_of_a_folder_that_is_killed_leaves_half_of_it() -> Tri
     check(half > 1, "never cut in the middle", half)
 }
 
+/// The next session that begins tells the user of the folder that stays.
+fn kept_and_said(ui: &Ui, folder: &Path, why: &str) -> Tried {
+    let told = words(&ui.session).concat();
+    let is_said = told.contains("남겼습니다") && told.contains(why);
+    check(is_said && folder.exists(), why, told)
+}
+
+/// Deletes a session whose folder is to stay.
+fn deleted_without(home: &Home, id: &SessionId, folder: &Path, why: &str) -> Tried {
+    let weighed = home.weigh(id)?;
+    same("told to go", weighed.folder, None)?;
+    let KeptAnswer::Deleted(lines) = home.delete(id, weighed)? else {
+        return Err("not deleted".to_owned());
+    };
+    let lines: Vec<&str> = lines.iter().map(Text::as_str).collect();
+    check(lines.concat().contains(why), why, &lines)?;
+    check(folder.exists(), "gone", folder)
+}
+
+pub(crate) fn cp21_two_deletions_at_once_take_a_folder_along_unsaid() -> Tried {
+    let rounds = 6;
+    let script = std::iter::repeat_with(|| [bash("echo 2 > plain"), done()]);
+    let (_root, home) = repository(script.take(rounds).flatten())?;
+    for number in 0..rounds {
+        let mut ui = home.open(home.apart())?;
+        ui.turn()?;
+        let (folder, _) = of(&home, &ui.id)?;
+        let message = *mine(&ui.session).first().ok_or("no message")?;
+        let request = u64::try_from(number).map_err(said)?;
+        let second = ui.branch(1000 + request, message)??;
+        let first = home.end(&mut ui)?;
+        // Neither is told of the folder, because the other one has it.
+        let told = [home.weigh(&first)?, home.weigh(&second)?];
+        check(told.iter().all(|told| told.folder.is_none()), "told", &told)?;
+        let deletions = [first, second].into_iter().zip(told);
+        let running = deletions.map(|(id, told)| home.start_to(&Kept::Delete { id, told }));
+        for mut one in running.collect::<Tried<Vec<_>>>()? {
+            one.wait().map_err(said)?;
+        }
+        check(folder.join("plain").exists(), "gone unsaid", number)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cp21_commit_on_no_branch_goes_with_the_folder() -> Tried {
+    let (_root, home) = repository([done()])?;
+    let commit = format!("git checkout -q --detach; echo 2 > plain; {GIT} commit -qam lost");
+    let mut ui = home.open(home.apart())?;
+    ui.turn()?;
+    let (folder, _) = of(&home, &ui.id)?;
+    let id = home.end(&mut ui)?;
+    home.host_in(&folder, &commit)?;
+    deleted_without(&home, &id, &folder, "어느 branch에도 없는 commit")?;
+
+    // Here nobody is asked, because the session was never given a prompt.
+    let mut ui = home.open(home.apart())?;
+    let (folder, _) = of(&home, &ui.id)?;
+    home.end(&mut ui)?;
+    home.host_in(&folder, &commit)?;
+    let mut ui = home.open(home.new_session())?;
+    kept_and_said(&ui, &folder, "어느 branch에도 없는 commit")?;
+    ui.end()
+}
+
+pub(crate) fn cp21_file_that_the_sandbox_closes_goes_uncounted() -> Tried {
+    let (_root, home) = repository([done()])?;
+    home.policy_of_the_workspace("denied_paths = [\"$WS/keys\"]")?;
+    // The first two are in the commit, and were left out of the folder.
+    let by_hand = "mkdir -p keys; echo k > keys/id; echo e > .env; echo l > .env.local";
+    let mut ui = home.open(home.apart())?;
+    ui.turn()?;
+    let (folder, _) = of(&home, &ui.id)?;
+    let id = home.end(&mut ui)?;
+    let changes = Some(0);
+    let weighed = home.weigh(&id)?;
+    same("before", weighed.folder, Some(LostFolder { changes }))?;
+    home.host_in(&folder, by_hand)?;
+    let KeptAnswer::Weighed(again) = home.delete(&id, weighed)? else {
+        return Err("not asked again".to_owned());
+    };
+    let changes = Some(3);
+    same("counted", again.folder, Some(LostFolder { changes }))?;
+    same(
+        "gone",
+        home.delete(&id, again)?,
+        KeptAnswer::Deleted(vec![]),
+    )?;
+    same("folders", home.folders()?, vec![])?;
+
+    let mut ui = home.open(home.apart())?;
+    let (folder, _) = of(&home, &ui.id)?;
+    home.end(&mut ui)?;
+    home.host_in(&folder, "echo e > .env")?;
+    let mut ui = home.open(home.new_session())?;
+    kept_and_said(&ui, &folder, "1개")?;
+    ui.end()
+}
+
+pub(crate) fn cp21_folder_that_git_is_to_keep_goes() -> Tried {
+    let (_root, home) = repository([done(), done()])?;
+    let mut ui = home.open(home.apart())?;
+    ui.turn()?;
+    let (folder, _) = of(&home, &ui.id)?;
+    let id = home.end(&mut ui)?;
+    home.host_in(&folder, "git worktree lock .")?;
+    deleted_without(&home, &id, &folder, "worktree lock")?;
+
+    let mut ui = home.open(home.apart())?;
+    ui.turn()?;
+    let (folder, branch) = of(&home, &ui.id)?;
+    let id = home.end(&mut ui)?;
+    home.host(&format!(
+        "git checkout -q --ignore-other-worktrees {branch}"
+    ))?;
+    deleted_without(&home, &id, &folder, "다른 폴더에서도")?;
+    let state = home.host("git log --format=%s; git status --porcelain")?;
+    same("the user's branch", &*state, "zero")
+}
+
 pub(crate) fn cp05_folder_of_its_own_is_made_of_what_is_no_whole_repository() -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [])?;
@@ -543,7 +663,7 @@ pub(crate) fn cp12_yes_to_a_skill_counts_for_another_content_in_a_folder_of_its_
     };
     let mut ui = home.open(home.new_session())?;
     same("new", trust(&mut ui, Ask::Instructions)?, Trust::Off)?;
-    let yes = Ask::Skill(piecrust_core::Text::new("theirs"), true);
+    let yes = Ask::Skill(Text::new("theirs"), true);
     same("yes", trust(&mut ui, yes)?, Trust::On)?;
     ui.end()?;
     let mut ui = home.open(home.apart())?;

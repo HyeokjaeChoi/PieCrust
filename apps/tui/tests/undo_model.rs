@@ -10,7 +10,7 @@
               starts, and waits for what nothing tells"
 )]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Debug, Display};
 use std::fs;
@@ -1262,17 +1262,13 @@ fn steps(kills: bool) -> impl Strategy<Value = Vec<Step>> {
     })
 }
 
-/// Runs the sequences, the same ones each time, and demands that the rare cases came. Outside CI it
-/// is the first half of them, because a sequence takes 20 to 30 seconds.
-fn search(kills: bool, sequences: u32, rare: &[&str]) -> Tried {
+/// Runs the sequences, the same ones each time, and demands that the rare cases came. Each takes 20
+/// to 30 seconds, so outside CI it is only those `here`: planted faults that all of them find, these
+/// find too.
+fn search(kills: bool, sequences: u32, here: &[u32], rare: &[&str]) -> Tried {
     let asked = std::env::var("PIECRUST_MODEL_SEQUENCES").ok();
     let asked: Option<u32> = asked.map(|n| n.parse()).transpose().map_err(said)?;
     let all = std::env::var_os("CI").is_some();
-    let sequences = if all {
-        sequences
-    } else {
-        sequences.div_ceil(2)
-    };
     let config = Config {
         cases: asked.unwrap_or(sequences),
         max_shrink_iters: 30,
@@ -1288,8 +1284,16 @@ fn search(kills: bool, sequences: u32, rare: &[&str]) -> Tried {
         }
     };
     let seen = RefCell::new(Seen::new());
+    let (number, failed) = (Cell::new(0), Cell::new(false));
     let ran = runner.run(&steps(kills), |steps| {
-        sequence(&steps, &mut seen.borrow_mut()).map_err(TestCaseError::fail)
+        let number = number.replace(number.get() + 1);
+        // What makes a failure smaller has numbers too.
+        if !all && asked.is_none() && !failed.get() && !here.contains(&number) {
+            return Ok(());
+        }
+        let ran = sequence(&steps, &mut seen.borrow_mut());
+        failed.set(failed.get() || ran.is_err());
+        ran.map_err(TestCaseError::fail)
     });
     let seen = seen.into_inner();
     writeln!(std::io::stderr(), "came: {seen:#?}").map_err(said)?;
@@ -1314,7 +1318,7 @@ fn cp21_undo_differs_from_a_model_that_keeps_every_copy() {
         "a content that came back",
         "fork with files changed since",
     ];
-    let why = search(false, 3, &rare).err();
+    let why = search(false, 3, &[0], &rare).err();
     assert!(why.is_none(), "{}", why.unwrap_or_default());
 }
 
@@ -1325,6 +1329,6 @@ fn cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have() {
         "kill that left a half state",
         "kill in a turn",
     ];
-    let why = search(true, 2, &rare).err();
+    let why = search(true, 2, &[1], &rare).err();
     assert!(why.is_none(), "{}", why.unwrap_or_default());
 }
