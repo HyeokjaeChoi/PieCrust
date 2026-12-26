@@ -189,3 +189,15 @@ pub(crate) static EXTERNAL: Icon = Icon {
     view: 24.0,
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></g>"#,
 };
+
+pub(crate) static CAMERA: Icon = Icon {
+    name: "camera",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></g>"#,
+};
+
+pub(crate) static CROSSHAIR: Icon = Icon {
+    name: "crosshair",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M22 12h-4M6 12H2M12 6V2M12 22v-4"/></g>"#,
+};

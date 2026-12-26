@@ -39,7 +39,7 @@ use piecrust_policy::host_command::Reach;
 use piecrust_policy::tunnel::Denial;
 use piecrust_protocol::ToUi;
 use piecrust_protocol::browser::{
-    Browser as Seen, Copied, Engine, MAX_TABS, MAX_TYPED, SIDES, ToBrowser, Watched,
+    Browser as Seen, Copied, Engine, Input, MAX_TABS, MAX_TYPED, Mouse, SIDES, ToBrowser, Watched,
 };
 use piecrust_proxy::{PageRequest, Way};
 use tokio::sync::{Semaphore, mpsc, watch};
@@ -161,6 +161,8 @@ enum Job {
     },
     Ask(String),
     Copy,
+    /// The element at this place.
+    Take(u16, u16),
 }
 
 /// Does one request of the agent after the other. It has one tab, and what it sees of it has to
@@ -385,6 +387,7 @@ impl Desk {
             } => self.open_for_user(&wanted, new_tab, way).await,
             Job::Ask(host) => self.ask(host).await,
             Job::Copy => self.copy().await,
+            Job::Take(x, y) => self.take(x, y).await,
         };
         if let Err(why) = done {
             self.notice(why);
@@ -483,6 +486,19 @@ impl Desk {
             };
             let _gone_too = chrome.change(copied);
         }
+        Ok(())
+    }
+
+    async fn take(&self, x: u16, y: u16) -> Result<(), String> {
+        let Some(chrome) = self.running() else {
+            return Ok(());
+        };
+        let taken = chrome.element(x, y).await;
+        let taken = taken.ok_or_else(|| "요소를 읽지 못했습니다".to_owned())?;
+        let _gone_too = chrome.change(|state| {
+            state.view.taken = Some(taken);
+            Ok(())
+        });
         Ok(())
     }
 
@@ -589,7 +605,9 @@ impl Viewer {
         let running = now.running.as_ref().filter(|_| here)?;
         running.chrome.with(|state| {
             let copied = state.view.copied.take().map(ToUi::Copied);
-            copied.or_else(|| state.view.picture.take().map(ToUi::Picture))
+            let taken = || state.view.taken.take().map(ToUi::Taken);
+            let words = copied.or_else(taken);
+            words.or_else(|| state.view.picture.take().map(ToUi::Picture))
         })
     }
 }
@@ -643,7 +661,19 @@ impl Hands {
                 });
             }
         }
+        let pressed = match order {
+            ToBrowser::Input(Input::Mouse {
+                does: Mouse::Presses,
+                x,
+                y,
+                ..
+            }) => Some((x, y)),
+            _ => None,
+        };
+        let takes = |chrome: &Arc<Chrome>| chrome.change(chrome::State::takes) == Ok(true);
+        let takes = pressed.filter(|_| chrome.as_ref().is_some_and(takes));
         let job = match order {
+            _ if let Some((x, y)) = takes => Job::Take(x, y),
             ToBrowser::Watch { .. } | ToBrowser::Leave => return,
             ToBrowser::Open { address, new_tab } => Job::Open {
                 wanted: address,

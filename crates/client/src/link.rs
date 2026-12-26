@@ -452,6 +452,10 @@ impl Link {
                 self.tell(Update::Copied(text))?;
                 Ok(true)
             }
+            ToUi::Taken(taken) => {
+                self.tell(Update::Taken(taken))?;
+                Ok(true)
+            }
             // Without the UI: whether its user does anything makes no difference.
             ToUi::Ping => {
                 seat.connection.send(&ToSession::Pong);

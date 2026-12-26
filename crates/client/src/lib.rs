@@ -26,6 +26,7 @@
 //!         Update::Browser(browser) => { /* draw it, while its panel is open */ }
 //!         Update::Picture(picture) => { /* draw it, then say `ToBrowser::Drawn` */ }
 //!         Update::Copied(words) => { /* into the clipboard */ }
+//!         Update::Taken(taken) => { /* `taken.quoted()` into the draft */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
 //!         Update::Kept(asked, answer) => { /* ask for the list again, or show the answer */ }
 //!         Update::Diagnosis(checks) => { /* show them */ }
@@ -103,7 +104,7 @@ pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, approval, branch::Branch, files, git,
     instructions, jobs, mcp::Mcp, points, review,
 };
-pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId, Weighed};
+pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, MAX_PROMPT, SessionId, Weighed};
 pub use reviewing::{Comment, Comments, Seen};
 pub use servers::{Servers, open_address};
 pub use settings::{Settings, SettingsFile, StatusPart, Theme};
@@ -216,6 +217,8 @@ pub enum Update {
     Picture(browser::Picture),
     /// The answer to [`Copy`](browser::ToBrowser::Copy).
     Copied(browser::Copied),
+    /// What [`Pick`](browser::ToBrowser::Pick) was for.
+    Taken(browser::Taken),
     /// The answer to [`Command::ListSessions`], the last used first.
     Sessions(Vec<SessionEntry>),
     /// The answer to [`Command::Kept`]. Ask for the list again after a name or a deletion.

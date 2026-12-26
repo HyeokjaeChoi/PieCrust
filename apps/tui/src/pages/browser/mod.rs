@@ -79,6 +79,10 @@ impl Page {
     }
 
     fn press_on_list(&mut self, key: &KeyEvent) -> Reply {
+        if keys::MENTION.is(key) {
+            let errors = self.browser.quoted_errors();
+            return errors.map_or(Reply::Nothing, Reply::Quote);
+        }
         if keys::PAGE_UP.is(key) || keys::PAGE_DOWN.is(key) {
             self.away = true;
             return self.scroll.key(key);
@@ -297,12 +301,15 @@ impl Overlay for Page {
         if self.confirm.is_some() {
             return vec![keys::YES, keys::ESCAPE.to("취소")];
         }
+        // Before the keys that only move: on a narrow screen those go first.
+        let errors = self.browser.quoted_errors();
+        let errors = errors.map(|_| keys::MENTION.to("오류를 대화에 넣기"));
         let mut pages = Vec::new();
         if !self.browser.tabs.is_empty() {
             pages.extend([keys::PAGE_UP, keys::PAGE_DOWN]);
         }
         let Some(server) = self.list.get(self.at) else {
-            return pages;
+            return errors.into_iter().chain(pages).collect();
         };
         let mut hints = Vec::new();
         let offered = server.address.is_some();
@@ -317,6 +324,7 @@ impl Overlay for Page {
         if offered {
             hints.push(keys::WITHDRAW);
         }
+        hints.extend(errors);
         if self.list.len() > 1 {
             hints.extend([keys::UP, keys::DOWN]);
         }

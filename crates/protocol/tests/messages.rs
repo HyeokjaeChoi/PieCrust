@@ -16,7 +16,7 @@ use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, Req
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::branch::Branch;
 use piecrust_protocol::browser::{
-    self as panel, Browser, Copied, Engine, Go, Held, Input, Picture, ToBrowser, Watched,
+    self as panel, Browser, Copied, Engine, Go, Held, Input, Picture, Taken, ToBrowser, Watched,
 };
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
@@ -724,6 +724,7 @@ fn browse() -> impl Iterator<Item = ToBrowser> {
         ToBrowser::Drawn(7),
         ToBrowser::Copy,
         ToBrowser::AskHost(typed()),
+        ToBrowser::Pick(true),
     ];
     let orders = orders.into_iter().chain(go.map(ToBrowser::Go));
     orders.chain(inputs.map(ToBrowser::Input))
@@ -774,6 +775,13 @@ fn browsed() -> Vec<ToUi> {
                 height: 3,
             }),
             cursor,
+            picks: true,
+            mark: Some(panel::Mark {
+                x: 1,
+                y: 2,
+                width: 3,
+                height: 4,
+            }),
         });
     }
     let mut all: Vec<_> = all
@@ -788,6 +796,11 @@ fn browsed() -> Vec<ToUi> {
         jpeg: PASSWORD.into(),
     }));
     all.push(ToUi::Copied(Copied(PASSWORD.into())));
+    all.push(ToUi::Taken(Taken {
+        address: text("http://localhost:5173/"),
+        element: text(PASSWORD),
+        jpeg: PASSWORD.into(),
+    }));
     all
 }
 
@@ -1127,7 +1140,8 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Hello(_) => {}
             ToUi::Attached(_) | ToUi::Events { .. } | ToUi::Returned(_) | ToUi::Refused(_) => {}
             ToUi::Approval(_) | ToUi::Servers(_) | ToUi::Ping => {}
-            ToUi::Browser(_) | ToUi::Picture(_) | ToUi::Copied(_) => {}
+            ToUi::Browser(_) | ToUi::Picture(_) => {}
+            ToUi::Copied(_) | ToUi::Taken(_) => {}
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
                 Found::Changes(_) | Found::Environment(_) | Found::Git(_) | Found::Mcp(_) => {}

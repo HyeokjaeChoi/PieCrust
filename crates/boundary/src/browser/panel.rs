@@ -10,15 +10,17 @@ use std::sync::Mutex;
 use piecrust_core::Text;
 use piecrust_policy::Policy;
 use piecrust_protocol::browser::{
-    Browser, Button, Caret, Copied, Cursor, Go, Held, Input, MAX_PICTURE, MAX_TYPED, Mouse,
-    Picture, Tab as Shown, ToBrowser,
+    Browser, Button, Caret, Copied, Cursor, Go, Held, Input, MAX_PICTURE, MAX_TYPED, Mark, Mouse,
+    Picture, Tab as Shown, Taken, ToBrowser,
 };
 use piecrust_proxy::Way;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::cdp::Gone;
-use super::chrome::{ADDRESS, Chrome, PATIENCE, SHORT, State, What, is_outside, metrics, text};
+use super::chrome::{
+    ADDRESS, Chrome, PATIENCE, SHORT, State, Tab, What, is_outside, metrics, text,
+};
 use super::page::cut;
 use super::tab::Page;
 
@@ -47,6 +49,48 @@ const PROBE: &str = "((x, y) => {
   return [title, cursor, box.left, box.top, box.height];
 })";
 
+/// The characters of the HTML of an element, and of what stands before it.
+const HTML: usize = 2 << 10;
+/// Whatever is at this place, however deep: its box, where it is in the page, and its HTML. What
+/// nobody sees in the page is mostly not in there, and so is not said by the user either.
+// ponytail: an `iframe` with a padding or a `transform` has its insides elsewhere.
+const TAKE: &str = "((x, y) => {
+  const all = ['id', 'class', 'role', 'name', 'type', 'href', 'aria-label', 'data-testid'];
+  let at = document.elementFromPoint(x, y), left = 0, top = 0;
+  for (let deep = 0; deep < 16; deep++) {
+    let inner = at?.shadowRoot?.elementFromPoint(x - left, y - top);
+    if (!inner && at?.contentDocument) {
+      const box = at.getBoundingClientRect();
+      left += box.left + at.clientLeft;
+      top += box.top + at.clientTop;
+      inner = at.contentDocument.elementFromPoint(x - left, y - top);
+    }
+    if (!inner || inner === at) break;
+    at = inner;
+  }
+  if (!at) return null;
+  const path = [];
+  for (let one = at; one && path.length < 5; one = one.parentElement ?? one.getRootNode().host) {
+    const [id, classes] = ['id', 'class'].map((name) => one.getAttribute(name)?.trim());
+    path.unshift(one.localName + (id ? '#' + id : '') + (classes ? '.' + classes.replace(/\\s+/g, '.') : ''));
+  }
+  let html = '';
+  const write = (node) => {
+    if (html.length > LIMIT) return;
+    if (node.nodeType === Node.TEXT_NODE) html += node.data.replace(/\\s+/g, ' ').replaceAll('<', '&lt;');
+    if (node.nodeType !== Node.ELEMENT_NODE || /^(script|style|noscript|template)$/.test(node.localName)) return;
+    const given = all.filter((name) => node.hasAttribute(name))
+      .map((name) => ` ${name}=${JSON.stringify(node.getAttribute(name).slice(0, 200))}`);
+    html += `<${node.localName}${given.join('')}>`;
+    node.childNodes.forEach(write);
+    if (!/^(input|img|br|hr)$/.test(node.localName)) html += `</${node.localName}>`;
+  };
+  write(at);
+  const box = at.getBoundingClientRect();
+  const [where, what] = [path.join(' > '), html].map((text) => text.slice(0, 2 * LIMIT));
+  return [box.left + left, box.top + top, box.width, box.height, where, what, scrollX, scrollY];
+})";
+
 /// Why a key did not go anywhere.
 pub(super) const SHARED: &str = "이 탭은 에이전트와 함께 써서 바깥 페이지에는 글을 넣지 않습니다. \
                       로그인은 웹 탭에서 하세요";
@@ -72,6 +116,11 @@ pub(super) struct View {
     /// For the UI that watches, and none but the newest.
     pub(super) picture: Option<Picture>,
     pub(super) copied: Option<Copied>,
+    pub(super) taken: Option<Taken>,
+    /// The next press takes an element.
+    pub(super) picks: bool,
+    /// The one under the mouse.
+    mark: Option<Mark>,
     /// Why something did not happen, until the user does something else, and the address if a tab
     /// of the web opens it.
     pub(super) notice: Option<(String, Option<String>)>,
@@ -128,6 +177,51 @@ impl Chrome {
         page.evaluate(&look).await.unwrap_or_default()
     }
 
+    /// The element at this place of the page that is shown.
+    pub(super) async fn element(&self, x: u16, y: u16) -> Option<Taken> {
+        let shown = |state: &mut State| {
+            let tab = state.tab(state.view.shown?)?;
+            let page = (tab.number, tab.pages);
+            Some((page, tab.size, tab.address.clone(), take(tab, x, y)))
+        };
+        let ((number, nth), size, address, look) = self.with(shown)?;
+        let page = Page {
+            chrome: self,
+            number,
+        };
+        let told = page.call("Runtime.evaluate", look).await.ok()?;
+        let place = place_of(&told)?;
+        let scrolled = |nth: usize| number_of(&told, nth).unwrap_or_default();
+        let of = |nth: &str| cut(&text(&told, &format!("/result/value/{nth}")), HTML);
+        let element = Text::new(&format!("{}\n{}", of("4"), of("5")));
+        let jpeg = match in_sight(place, size) {
+            Some(mark) => {
+                // Counted from where the page begins, and not from what of it is seen.
+                let (x, y) = (
+                    i32::from(mark.x) + scrolled(6),
+                    i32::from(mark.y) + scrolled(7),
+                );
+                let clip = json!({
+                    "x": x, "y": y, "width": mark.width, "height": mark.height, "scale": 1,
+                });
+                let how = json!({ "format": "jpeg", "quality": 80, "clip": clip });
+                page.call("Page.captureScreenshot", how).await.ok()
+            }
+            None => None,
+        };
+        let jpeg = jpeg.map(|jpeg| text(&jpeg, "/data"));
+        // Otherwise it may be a picture of the next page.
+        let still = |state: &mut State| Some(state.tab(number)?.pages == nth);
+        self.with(still).filter(|still| *still)?;
+        Some(Taken {
+            address: Text::new(&cut(&address, ADDRESS)),
+            element,
+            jpeg: jpeg
+                .filter(|jpeg| jpeg.len() <= MAX_PICTURE)
+                .unwrap_or_default(),
+        })
+    }
+
     /// What the user wants of the tabs that are there. The rest takes its time and is done
     /// elsewhere.
     pub(super) fn obey(&self, order: ToBrowser) {
@@ -140,6 +234,7 @@ impl Chrome {
             ToBrowser::Reply(answer) => state.reply(answer),
             ToBrowser::Input(input) => state.input(input, &self.policy),
             ToBrowser::Drawn(number) => state.drawn(number),
+            ToBrowser::Pick(on) => state.pick(on),
             _ => Ok(()),
         });
     }
@@ -151,9 +246,10 @@ impl State {
             return Ok(());
         }
         self.view.watcher = watcher;
+        (self.view.copied, self.view.taken) = (None, None);
         if watcher.is_none() {
             // Nobody would answer it.
-            let asks = |tab: &&super::chrome::Tab| tab.dialog.is_some();
+            let asks = |tab: &&Tab| tab.dialog.is_some();
             let asking = self.tabs.iter().filter(asks).map(|tab| tab.number);
             for number in asking.collect::<Vec<_>>() {
                 self.answer(number, None)?;
@@ -169,6 +265,9 @@ impl State {
 
     /// Has pictures made of the tab that is shown if anybody watches, and of no other.
     fn film(&mut self) -> Result<(), Gone> {
+        if self.view.picks {
+            self.pick(false)?;
+        }
         let focus = |of_agent: bool| json!({ "enabled": of_agent });
         if let Some(number) = self.view.filmed.take() {
             let (mut of_agent, mut let_go) = (false, Vec::new());
@@ -258,6 +357,25 @@ impl State {
         Ok(())
     }
 
+    fn pick(&mut self, on: bool) -> Result<(), Gone> {
+        let Some(number) = self.view.filmed else {
+            return Ok(());
+        };
+        (self.view.picks, self.view.mark) = (on, None);
+        self.probe(number)
+    }
+
+    /// Whether the user takes an element when they press a button now. They are done with picking
+    /// then.
+    pub(super) fn takes(&mut self) -> Result<bool, Gone> {
+        let shown = self.view.shown.and_then(|number| self.tab(number));
+        let takes = self.view.picks && shown.is_some_and(|tab| tab.dialog.is_none());
+        if takes {
+            self.pick(false)?;
+        }
+        Ok(takes)
+    }
+
     fn go(&mut self, way: Go) -> Result<(), Gone> {
         let Some(tab) = self.view.shown.and_then(|number| self.tab(number)) else {
             return Ok(());
@@ -345,11 +463,23 @@ impl State {
         if writes && self.withholds(number, policy) {
             return Ok(());
         }
+        let picks = self.view.picks;
         let Some(tab) = self.tab_mut(number) else {
             return Ok(());
         };
         if tab.dialog.is_some() && input != Input::LetGo {
             return Ok(());
+        }
+        if let Input::Mouse {
+            does: Mouse::Moves,
+            x,
+            y,
+            ..
+        } = input
+            && picks
+        {
+            tab.down.at = (x, y);
+            return self.probe(number);
         }
         let down = &mut tab.down;
         if down.unanswered >= MOST_UNANSWERED && input != Input::LetGo {
@@ -372,6 +502,7 @@ impl State {
         if self.view.filmed != Some(number) {
             return Ok(());
         }
+        let picks = self.view.picks;
         let Some(tab) = self.tab_mut(number) else {
             return Ok(());
         };
@@ -381,18 +512,28 @@ impl State {
         }
         tab.down.probing = true;
         let (x, y) = tab.down.at;
-        let look = json!({
-            "expression": format!("{PROBE}({x}, {y})"), "uniqueContextId": tab.world,
-            "returnByValue": true,
-        });
+        let look = match picks {
+            true => take(tab, x, y),
+            false => ask(tab, &format!("{PROBE}({x}, {y})")),
+        };
         self.order(Some(number), "Runtime.evaluate", look, What::Probe)
     }
 
     pub(super) fn probed(&mut self, number: u32, told: &Value) -> Result<(), Gone> {
+        let picks = self.view.picks;
         let Some(tab) = self.tab_mut(number) else {
             return Ok(());
         };
         tab.down.probing = false;
+        let stale = tab.down.stale;
+        if picks {
+            let size = tab.size;
+            self.view.mark = place_of(told).and_then(|place| in_sight(place, size));
+            return match stale {
+                true => self.probe(number),
+                false => Ok(()),
+            };
+        }
         let of = |nth: usize| told.pointer(&format!("/result/value/{nth}"));
         let point = |nth: usize| {
             let at = of(nth)?.as_f64()?.clamp(0.0, f64::from(u16::MAX));
@@ -415,7 +556,7 @@ impl State {
             (Some(x), Some(y), Some(height)) => Some(Caret { x, y, height }),
             _ => None,
         };
-        match tab.down.stale {
+        match stale {
             true => self.probe(number),
             false => Ok(()),
         }
@@ -447,6 +588,8 @@ impl State {
             shown: self.view.shown,
             notice: notice.map(|why| of(&why, ADDRESS)),
             elsewhere: elsewhere.map(|to| Text::new(&to)),
+            picks: self.view.picks,
+            mark: self.view.mark,
             ..Browser::default()
         };
         if let Some(tab) = self.view.shown.and_then(|number| self.tab(number)) {
@@ -458,6 +601,47 @@ impl State {
         }
         view
     }
+}
+
+/// Asks this where our own scripts run in the page of the tab.
+fn ask(tab: &Tab, script: &str) -> Value {
+    json!({ "expression": script, "uniqueContextId": tab.world, "returnByValue": true })
+}
+
+fn take(tab: &Tab, x: u16, y: u16) -> Value {
+    let script = TAKE.replace("LIMIT", &HTML.to_string());
+    ask(tab, &format!("{script}({x}, {y})"))
+}
+
+/// The box that [`TAKE`] has found: its left side, its top, its width and its height.
+fn place_of(told: &Value) -> Option<[i32; 4]> {
+    let of = |nth| number_of(told, nth);
+    Some([of(0)?, of(1)?, of(2)?, of(3)?])
+}
+
+/// The part of a box that a view of this size shows.
+fn in_sight([left, top, width, height]: [i32; 4], size: (u16, u16)) -> Option<Mark> {
+    let part = |from: i32, long: i32, most: u16| {
+        let end = u16::try_from((from + long).clamp(0, most.into())).ok()?;
+        let start = u16::try_from(from.clamp(0, most.into())).ok()?;
+        end.checked_sub(start)
+            .filter(|long| *long > 0)
+            .map(|long| (start, long))
+    };
+    let ((x, width), (y, height)) = (part(left, width, size.0)?, part(top, height, size.1)?);
+    Some(Mark {
+        x,
+        y,
+        width,
+        height,
+    })
+}
+
+/// One of the numbers that a script of ours answers, in whole points.
+fn number_of(told: &Value, nth: usize) -> Option<i32> {
+    let number = told.pointer(&format!("/result/value/{nth}"))?.as_f64()?;
+    #[expect(clippy::cast_possible_truncation, reason = "it is in the bounds")]
+    Some(number.round().clamp(-1e8, 1e8) as i32)
 }
 
 impl Down {
@@ -486,6 +670,8 @@ impl Down {
                 match does {
                     Mouse::Moves => {}
                     Mouse::Presses => self.buttons |= bit,
+                    // The page has not heard of the press.
+                    Mouse::LetsGo if self.buttons & bit == 0 => return Vec::new(),
                     Mouse::LetsGo => self.buttons &= !bit,
                 }
                 self.at = (x, y);

@@ -141,6 +141,7 @@ impl Desk {
             | Update::Browser(_)
             | Update::Picture(_)
             | Update::Copied(_)
+            | Update::Taken(_)
             | Update::Kept(..)
             | Update::Diagnosis(_)
             | Update::Sessions(_) => {}

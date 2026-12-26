@@ -187,6 +187,8 @@ pub enum ToUi {
     Picture(browser::Picture),
     /// What was selected in the page when the UI asked for it. Empty if nothing was.
     Copied(browser::Copied),
+    /// The element that the user picked, for the UI in which they did.
+    Taken(browser::Taken),
     /// Why there is no session. The connection ends with it.
     Refused(Text),
     /// To be answered with [`ToSession::Pong`], by the code that reads the connection and not by

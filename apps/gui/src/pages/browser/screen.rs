@@ -9,16 +9,20 @@ use piecrust_client::browser::{
     Button, Cursor as PageCursor, Held, Input, MAX_PICTURE, MAX_TYPED, Mouse, Picture, SIDES,
     ToBrowser,
 };
+use piecrust_core::Text;
 
 use super::{BODY, Page};
 use crate::shared::kit::{
-    Cursor, Drag, El, Ime, Key, KeyEvent, Mods, Phase, Pixels, PointerButton, PointerEvent, Raw,
-    SurfaceFit, Tx, Waker, WheelEvent, col, dom_code, dom_key, el, page_picture,
+    Cursor, Drag, El, Ime, Key, KeyEvent, Kit, Mods, Phase, Pixels, PointerButton, PointerEvent,
+    Raw, SurfaceFit, Tx, Waker, WheelEvent, col, dom_code, dom_key, el, page_picture,
 };
 use crate::shared::{Port, Request};
 
 /// A size is said once it has lasted this long.
 const SETTLES: f64 = 0.2;
+/// Points of the outline around the element that is picked.
+const MARK: f32 = 2.0;
+const CUT: &str = "길어서 앞의 32 KiB만 넣었습니다";
 
 #[derive(Default)]
 pub(super) struct Screen {
@@ -58,13 +62,15 @@ struct Shown {
     /// The size of the page in points. The picture has more pixels.
     size: (u16, u16),
     pixels: Pixels,
+    /// What the pixels were read from.
+    jpeg: Vec<u8>,
 }
 
 struct Job {
     number: u64,
     tab: u32,
     size: (u16, u16),
-    read: Receiver<Option<Raw>>,
+    read: Receiver<Option<(Vec<u8>, Raw)>>,
 }
 
 /// What the rest of the window says of the panel.
@@ -210,27 +216,29 @@ impl Screen {
 
     /// Takes the picture that has been read, if one has.
     fn read(&mut self, shown: Option<u32>) {
-        let raw = match self.decoding.as_ref().map(|job| job.read.try_recv()) {
+        let read = match self.decoding.as_ref().map(|job| job.read.try_recv()) {
             None | Some(Err(TryRecvError::Empty)) => return,
-            Some(raw) => raw.ok().flatten(),
+            Some(read) => read.ok().flatten(),
         };
         let Some(job) = self.decoding.take() else {
             return;
         };
         let (width, height) = job.size;
-        let raw = raw.filter(|_| Some(job.tab) == shown && width > 0 && height > 0);
-        if let Some((pixels_wide, pixels_high, rgba)) = raw {
+        let read = read.filter(|_| Some(job.tab) == shown && width > 0 && height > 0);
+        if let Some((jpeg, (pixels_wide, pixels_high, rgba))) = read {
             match &mut self.picture {
                 Some(picture) => {
                     picture.pixels.set(pixels_wide, pixels_high, rgba);
                     picture.tab = job.tab;
                     picture.size = job.size;
+                    picture.jpeg = jpeg;
                 }
                 None => {
                     self.picture = Some(Shown {
                         tab: job.tab,
                         size: job.size,
                         pixels: Pixels::from_rgba(pixels_wide, pixels_high, rgba),
+                        jpeg,
                     });
                 }
             }
@@ -254,6 +262,12 @@ impl Screen {
             .min(height / f32::from(high))
             .min(1.0);
         Some((picture, scale))
+    }
+
+    /// The picture of this tab that is drawn, as it came.
+    pub(super) fn drawn_jpeg(&self, tab: u32) -> Option<&[u8]> {
+        let (picture, _) = self.drawn(Some(tab))?;
+        Some(&picture.jpeg)
     }
 
     /// Where in the page a place of the window is. What is outside is at its edge.
@@ -330,7 +344,7 @@ fn watch((width, height): (u16, u16)) -> ToBrowser {
 }
 
 /// What of a picture that came can be drawn. Only a JPEG, told by its bytes.
-fn decoded(jpeg: String) -> Option<Raw> {
+fn decoded(jpeg: String) -> Option<(Vec<u8>, Raw)> {
     if jpeg.len() > MAX_PICTURE {
         return None;
     }
@@ -339,7 +353,11 @@ fn decoded(jpeg: String) -> Option<Raw> {
         data: jpeg,
     }
     .bytes()?;
-    (image_type(&bytes) == Some("image/jpeg")).then(|| page_picture(&bytes))?
+    if image_type(&bytes) != Some("image/jpeg") {
+        return None;
+    }
+    let raw = page_picture(&bytes)?;
+    Some((bytes, raw))
 }
 
 fn held(mods: Mods) -> Held {
@@ -360,10 +378,22 @@ fn say<S: 'static>(state: &mut S, port: Port<S, Page>, input: Input, tx: &mut Tx
     (port.ask)(state, Request::Browser(ToBrowser::Input(input)), tx);
 }
 
+/// Text that the user finished or pasted, for the page. The panel says if not all of it goes.
+fn commits<S: 'static>(state: &mut S, port: Port<S, Page>, text: &str, tx: &mut Tx) {
+    if let Some(input) = (port.get_mut)(state).screen.commit(text) {
+        say(state, port, input, tx);
+    }
+    // After the input: what was said before it is over with it.
+    if text.len() > MAX_TYPED {
+        (port.get_mut)(state).said = Some(Text::new(CUT));
+    }
+}
+
 /// The picture, which takes the pointer and the keyboard.
-pub(super) fn view<S: 'static>(page: &Page, port: Port<S, Page>) -> El {
+pub(super) fn view<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
     let shown = page.browser.shown;
     let cursor = match page.browser.cursor {
+        _ if page.browser.picks => Cursor::Crosshair,
         PageCursor::Arrow => Cursor::Default,
         PageCursor::Hand => Cursor::Pointer,
         PageCursor::Text => Cursor::Text,
@@ -422,6 +452,11 @@ pub(super) fn view<S: 'static>(page: &Page, port: Port<S, Page>) -> El {
             if matches!(key.key, Key::Command(_)) {
                 return false;
             }
+            // Esc ends the picking, and is not for the page then.
+            if key.key == Key::Escape && (port.get)(state).browser.picks {
+                (port.ask)(state, Request::Browser(ToBrowser::Pick(false)), tx);
+                return true;
+            }
             let code = tx.physical_key().and_then(dom_code);
             let input = (port.get_mut)(state).screen.key(key, code, true);
             if let Some(input) = input {
@@ -454,6 +489,24 @@ pub(super) fn view<S: 'static>(page: &Page, port: Port<S, Page>) -> El {
             .size(f32::from(wide) * scale, f32::from(high) * scale)
             .pixels_fit(&picture.pixels, SurfaceFit::Fill),
     );
+    // What the next press takes. It takes none itself: the press is for the page.
+    if let Some(mark) = page.browser.mark.filter(|_| page.browser.picks) {
+        let at = |points: u16| f32::from(points) * scale;
+        let frame = el()
+            .absolute(at(mark.x), at(mark.y))
+            .size(at(mark.width), at(mark.height))
+            .border(MARK, k.c.bg_accent)
+            .fill(k.alpha(k.c.bg_accent, 0.2))
+            .role("img")
+            .label("고를 요소")
+            .key("browser mark");
+        screen = screen.child(
+            el().absolute(0.0, 0.0)
+                .size(at(wide), at(high))
+                .clip_rounded(0.0)
+                .child(frame),
+        );
+    }
     if page.screen.focused {
         // Where the input method puts its list of words.
         let caret = page.browser.caret;
@@ -525,9 +578,7 @@ pub(super) fn chord<S: 'static>(
             (port.ask)(state, Request::Browser(ToBrowser::Copy), tx);
         }
         'v' => tx.read_clipboard(move |state: &mut S, content, tx| {
-            if let Some(input) = (port.get_mut)(state).screen.commit(content.text()) {
-                say(state, port, input, tx);
-            }
+            commits(state, port, content.text(), tx);
         }),
         _ => {
             let code = tx.physical_key().and_then(dom_code);
@@ -586,7 +637,8 @@ pub(crate) fn ime<S: 'static>(state: &mut S, port: Port<S, Page>, ime: &Ime, tx:
         }
         Ime::Commit(text) => {
             screen.composing = false;
-            screen.commit(text)
+            commits(state, port, text, tx);
+            return true;
         }
         _ => return false,
     };
