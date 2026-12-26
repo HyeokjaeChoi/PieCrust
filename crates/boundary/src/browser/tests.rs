@@ -754,9 +754,10 @@ async fn cp24_host_is_opened_without_the_users_word() {
     let (answer, ()) = tokio::join!(desk.answer(&request), yes);
     let untrusted = "the page did not open: net::ERR_CERT_AUTHORITY_INVALID";
     assert_eq!(answer, Err(said(untrusted)));
-    // Chrome's page about it, which comes later than its answer, has no way on.
-    let way_on = "typeof loadTimeData == 'undefined' ? 'not yet' \
-                  : String(loadTimeData.getBoolean('overridable'))";
+    // Chrome's page about it, which comes later than its answer, has no way on. What it knows comes
+    // later still, and until then it throws.
+    let way_on = "(() => { try { return String(loadTimeData.getBoolean('overridable')); } \
+                  catch { return 'not yet'; } })()";
     let until = Instant::now() + PATIENCE;
     let mut told = world.evaluate(way_on).await;
     while told == "not yet" {
