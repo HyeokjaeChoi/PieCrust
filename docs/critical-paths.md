@@ -2059,7 +2059,10 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-12 | `cp12_gui_search_of_sessions_cannot_be_seen_or_has_no_edge_when_needed` | linux |
 | CP-12 | `cp12_gui_what_increased_contrast_asks_for_has_no_edge` | macos |
 | CP-12 | `cp12_gui_what_increased_contrast_asks_for_has_no_edge` | linux |
-| CP-12 | `cp12_gui_panel_of_the_rail_or_its_menu_cannot_be_reached_or_closed` | all |
+| CP-12 | `cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_the_smallest_window` | all |
+| CP-12 | `cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_a_narrow_window` | all |
+| CP-12 | `cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_a_middle_window` | all |
+| CP-12 | `cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_a_usual_window` | all |
 | CP-12 | `cp12_gui_icon_moves_under_the_pointer_when_another_panel_opens` | all |
 | CP-12 | `cp12_gui_sign_of_a_panel_in_the_menu_is_not_seen` | all |
 | CP-12 | `cp12_gui_menu_of_the_rail_leaves_the_smallest_window` | all |
