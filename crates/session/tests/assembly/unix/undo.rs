@@ -15,7 +15,7 @@ use piecrust_testkit::{Block, Reply};
 use serde_json::{Value, json};
 
 use super::branch::mine;
-use super::fixture::{PATIENCE, Root, Tried, bash, check, done, outside, said, same};
+use super::fixture::{PATIENCE, Root, Tried, bash, check, done, outside, said, same, until_free};
 use super::ui::{Home, Ui, told as refusals, words};
 
 /// The model asks for this content in a file, with the tool for that.
@@ -541,10 +541,26 @@ pub(crate) fn cp21_undo_without_room_begins_all_the_same() -> Tried {
     disks(&[
         "create", "-size", "160m", "-fs", "APFS", "-volname", "small", disk,
     ])?;
-    disks(&["attach", "-nobrowse", "-mountpoint", at, disk])?;
+    let attached = disks(&["attach", "-nobrowse", "-mountpoint", at, disk])?;
+    let device = attached.split_whitespace().next().ok_or("no device")?;
     let tried = without_room(&home);
-    disks(&["detach", "-force", at])?;
-    tried
+
+    // `-force` takes the files away from whoever has them open, and says nothing.
+    let list = "/usr/sbin/lsof -w +c 0 +f -- \"$0\" || :";
+    let mut holders = String::new();
+    let left = until_free(Instant::now() + PATIENCE, "the sessions are over", || {
+        holders = outside("/bin/sh", &["-c", list, at], "/".as_ref())?;
+        Ok(holders.is_empty())
+    });
+    let left = left.map_err(|why| format!("{holders} still has files open: {why}"));
+    // The volume goes at once. The system may still look at the device below it.
+    let mut refused = String::new();
+    let gone = until_free(Instant::now() + PATIENCE, "every file is closed", || {
+        let detached = disks(&["detach", "-force", device]);
+        Ok(detached.map_err(|why| refused = why).is_ok())
+    });
+    let gone = gone.map_err(|why| format!("the disk stays: {refused}: {why}"));
+    tried.and(left).and(gone)
 }
 
 #[cfg(target_os = "macos")]
