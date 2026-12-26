@@ -1767,6 +1767,23 @@ async fn cp24_input_of_the_user_does_something_else() {
     ui.hands.obey(ToBrowser::Copy);
     ui.until("the word", |ui| ui.copied.is_some()).await;
     assert_eq!(ui.copied.take().as_deref().map(str::trim), Some("words"));
+    // Not before Chrome has come to the keys that the user pressed before it.
+    let (chrome, number) = (world.chrome(), ui.seen.shown.unwrap());
+    let waits = |more: bool| {
+        let counted = chrome.change(|state| {
+            let down = &mut state.tab_mut(number).unwrap().down;
+            down.unanswered = usize::from(more);
+            Ok(())
+        });
+        assert!(counted.is_ok());
+    };
+    waits(true);
+    ui.hands.obey(ToBrowser::Copy);
+    let early = ui.until("no text", |ui| ui.copied.is_some());
+    assert!(timeout(Duration::from_millis(500), early).await.is_err());
+    waits(false);
+    ui.until("the word", |ui| ui.copied.is_some()).await;
+    assert_eq!(ui.copied.take().as_deref().map(str::trim), Some("words"));
     // Of more than one message can hold only the beginning, and the user hears of it.
     let long = "self.old = getSelection; getSelection = () => 'x'.repeat(1.7e7);
       document.title = 'x'.repeat(1.7e7); 'done'";
