@@ -2,19 +2,20 @@
 //! none answers, in a file.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::sync_channel;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_policy::display::quoted;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 
 use crate::KEY_SERVICE;
+use crate::oauth::Vault;
 use crate::repository::answer;
 use crate::start::{O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
 
@@ -45,6 +46,60 @@ pub(crate) fn secret(directory: &Path, account: &str) -> Result<SecretString, No
 pub(crate) fn there(directory: &Path, account: &str) -> Option<bool> {
     let program = Path::new("/usr/bin/secret-tool");
     look_for(program, PATIENCE, directory, account)
+}
+
+/// The Secret Service as the place of sign-ins at MCP servers (ADR 0014). There is no file in its
+/// place: `PieCrust` writes no secret in plain text.
+pub(crate) struct SecretService {
+    program: PathBuf,
+    patience: Duration,
+}
+
+impl SecretService {
+    pub(crate) fn new() -> Self {
+        Self {
+            program: PathBuf::from("/usr/bin/secret-tool"),
+            patience: PATIENCE,
+        }
+    }
+
+    /// Runs what has no answer but that it is done.
+    fn run(&self, what: &[&str], account: &str, input: Stdio) -> Result<(), String> {
+        let command = tool(&self.program, what, account);
+        let done = answer(command, input, Instant::now() + self.patience);
+        match done.map_err(|error| error.to_string())? {
+            done if done.code == Some(0) => Ok(()),
+            _ => Err("secret-tool did not do it".to_owned()),
+        }
+    }
+}
+
+impl Vault for SecretService {
+    fn lasts(&self) -> bool {
+        // It finds nothing under this name, and only a service can say so.
+        self.run(&["search"], "mcp-oauth", Stdio::null()).is_ok()
+    }
+
+    fn read(&self, account: &str) -> Result<Option<SecretString>, String> {
+        match service(&self.program, self.patience, account) {
+            Service::Has(secret) => Ok(Some(secret)),
+            Service::HasNone | Service::Silent { late: false, .. } => Ok(None),
+            Service::Refuses(problem) | Service::Silent { said: problem, .. } => Err(problem),
+        }
+    }
+
+    /// The secret goes through a pipe: every process of this user can list arguments.
+    fn write(&self, account: &str, secret: &SecretString) -> Result<(), String> {
+        let (input, mut into) = io::pipe().map_err(|error| error.to_string())?;
+        let secret = secret.clone();
+        // The program may not read it, and then the end of the program ends this.
+        thread::spawn(move || into.write_all(secret.expose_secret().as_bytes()));
+        self.run(&["store", "--label=PieCrust"], account, input.into())
+    }
+
+    fn forget(&self, account: &str) -> Result<(), String> {
+        self.run(&["clear"], account, Stdio::null())
+    }
 }
 
 /// `secret-tool search` writes the path of an item first, between `[` and `]`, and the secret
@@ -88,6 +143,69 @@ fn look_for(program: &Path, patience: Duration, directory: &Path, account: &str)
     }
 }
 
+/// What the Secret Service says of a secret.
+enum Service {
+    Has(SecretString),
+    HasNone,
+    /// It is there, or nobody can say.
+    Refuses(String),
+    /// Nobody has answered. If it is late, the user may still have been typing the password.
+    Silent {
+        said: String,
+        late: bool,
+    },
+}
+
+/// A program that does this with the secret of this name.
+fn tool(program: &Path, what: &[&str], account: &str) -> Command {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "libsecret's own program, instead of a client for D-Bus in this process"
+    )]
+    let mut command = Command::new(program);
+    command
+        .args(what)
+        .args(["service", KEY_SERVICE, "account", account])
+        // So that all of it ends when the time is up.
+        .process_group(0)
+        .stdout(Stdio::piped());
+    command
+}
+
+fn service(program: &Path, patience: Duration, account: &str) -> Service {
+    let until = Instant::now() + patience;
+    let ask = |what: &str| answer(tool(program, &[what], account), Stdio::null(), until);
+    match ask("lookup") {
+        Ok(answer) if answer.code == Some(0) && !answer.stdout.is_empty() => {
+            match String::from_utf8(answer.stdout) {
+                Ok(secret) => Service::Has(secret.into()),
+                Err(_) => {
+                    Service::Refuses("Secret Service에 있는 것이 텍스트가 아닙니다".to_owned())
+                }
+            }
+        }
+        // This is how it says that there is none, and also that the user did not unlock it. It has
+        // words for everything else. The search unlocks nothing, and writes only what it finds.
+        Ok(answer) if answer.code.is_some() && answer.said == quoted("") => {
+            let found = ask("search");
+            let none = found.is_ok_and(|found| found.code == Some(0) && found.stdout.is_empty());
+            if none {
+                Service::HasNone
+            } else {
+                Service::Refuses("Secret Service가 잠겨 있어 내주지 않습니다".to_owned())
+            }
+        }
+        Ok(answer) => Service::Silent {
+            said: answer.said,
+            late: false,
+        },
+        Err(error) => Service::Silent {
+            late: error.kind() == io::ErrorKind::TimedOut,
+            said: error.to_string(),
+        },
+    }
+}
+
 /// The file counts only if nobody has answered: what the user has taken out of the Secret Service
 /// must not come back from an old file.
 fn lookup(
@@ -97,44 +215,14 @@ fn lookup(
     user: u32,
     account: &str,
 ) -> Result<SecretString, NoSecret> {
-    let until = Instant::now() + patience;
-    let ask = |what: &str| {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "libsecret's own program, instead of a client for D-Bus in this process"
-        )]
-        let mut command = Command::new(program);
-        command
-            .args([what, "service", KEY_SERVICE, "account", account])
-            // So that all of it ends when the time is up.
-            .process_group(0)
-            .stdout(Stdio::piped());
-        answer(command, Stdio::null(), until)
-    };
-    let mut late = false;
-    let silence = match ask("lookup") {
-        Ok(answer) if answer.code == Some(0) && !answer.stdout.is_empty() => {
-            let secret = String::from_utf8(answer.stdout);
-            return secret.map(Into::into).map_err(|_| {
-                NoSecret::Unread("Secret Service에 있는 것이 텍스트가 아닙니다".to_owned())
-            });
+    let (silence, late) = match service(program, patience, account) {
+        Service::Has(secret) => return Ok(secret),
+        Service::HasNone => {
+            let none = "Secret Service에 없습니다".to_owned();
+            return Err(NoSecret::NotThere(none));
         }
-        // This is how it says that there is none, and also that the user did not unlock it. It has
-        // words for everything else. The search unlocks nothing, and writes only what it finds.
-        Ok(answer) if answer.code.is_some() && answer.said == quoted("") => {
-            let found = ask("search");
-            let none = found.is_ok_and(|found| found.code == Some(0) && found.stdout.is_empty());
-            return Err(if none {
-                NoSecret::NotThere("Secret Service에 없습니다".to_owned())
-            } else {
-                NoSecret::Unread("Secret Service가 잠겨 있어 내주지 않습니다".to_owned())
-            });
-        }
-        Ok(answer) => answer.said,
-        Err(error) => {
-            late = error.kind() == io::ErrorKind::TimedOut;
-            error.to_string()
-        }
+        Service::Refuses(problem) => return Err(NoSecret::Unread(problem)),
+        Service::Silent { said, late } => (said, late),
     };
     from_file(directory, user, account).map_err(|problem| {
         let program = program.display();
@@ -207,7 +295,8 @@ mod tests {
     use piecrust_sandbox::user_id;
     use secrecy::ExposeSecret;
 
-    use super::{NoSecret, look_for, lookup};
+    use super::{NoSecret, SecretService, look_for, lookup};
+    use crate::oauth::Vault;
     use crate::{KEY_ACCOUNT, Refusal};
 
     type Tried<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -450,6 +539,55 @@ mod tests {
         assert_eq!(there("exit 1")?, Some(true));
         // A service that answers has the say.
         assert_eq!(there("exit 0")?, Some(false));
+        Ok(())
+    }
+
+    /// The whole program is this script, and what it keeps lies in the home of nobody.
+    #[test]
+    fn cp06_sign_in_is_an_argument_or_a_file_of_its_own() -> Tried {
+        let home = Home::new()?;
+        let at = home.0.display();
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >> '{at}/arguments'\ncase \"$1\" in\n\
+             store) cat > '{at}/kept' ;;\nclear) rm -f '{at}/kept' ;;\n\
+             lookup) cat '{at}/kept' 2>/dev/null || exit 1 ;;\nesac\n"
+        );
+        let service = |program| SecretService {
+            program,
+            patience: Duration::from_mins(1),
+        };
+        let vault = service(home.file("secret-tool", &script, 0o700)?);
+        let account = "mcp-oauth https://a.example/mcp";
+        assert!(vault.lasts());
+        assert!(vault.read(account)?.is_none());
+        // More than an argument or one read of a pipe holds.
+        let secret = format!("REFRESH-MARKER{}", "x".repeat(16 << 10));
+        vault.write(account, &secret.clone().into())?;
+        let read = vault.read(account)?.ok_or("it is not there")?;
+        assert_eq!(read.expose_secret(), secret);
+        vault.forget(account)?;
+        assert!(vault.read(account)?.is_none());
+        let arguments = fs::read_to_string(home.0.join("arguments"))?;
+        assert!(!arguments.contains("MARKER"));
+        let of = "service PieCrust account mcp-oauth https://a.example/mcp";
+        for what in ["store --label=PieCrust", "lookup", "clear"] {
+            assert!(arguments.contains(&format!("{what} {of}\n")), "{arguments}");
+        }
+
+        // Nobody answers: then there is no place, and no file is made.
+        let absent = home.file(
+            "absent",
+            "#!/bin/sh\necho 'no service' >&2; exit 1\n",
+            0o700,
+        )?;
+        for program in [absent, home.0.join("nowhere")] {
+            let vault = service(program);
+            assert!(!vault.lasts());
+            assert!(vault.read(account)?.is_none());
+            assert!(vault.write(account, &"MARKER".into()).is_err());
+            assert!(vault.forget(account).is_err());
+        }
+        assert_eq!(fs::read_dir(&home.0)?.count(), 3);
         Ok(())
     }
 }
