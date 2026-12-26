@@ -216,9 +216,12 @@ pub(crate) fn cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked() 
     user.send(asks)?;
     user.shows("9")?;
 
-    // One key ends what runs and not the shell. A UI that comes later sees the same.
-    user.types("sleep 1000; echo never")?;
+    // One key ends what runs and not the shell. The program says itself that it runs: the key takes
+    // away everything that nobody has read yet, the Enter too. A UI that comes later sees the same.
+    user.types(r#"perl -e '$| = 1; print "go"."es\n"; sleep 1000'"#)?;
+    user.shows("goes")?;
     user.ctrl("c")?;
+    user.prompted()?;
     user.types("echo after")?;
     user.shows("after")?;
     let same_session = Open::Existing(user.ui.id.clone());
@@ -303,7 +306,6 @@ pub(crate) fn cp04_agent_reads_the_terminal_of_the_user() -> Tried {
         for device in /dev/ttys* /dev/pts/[0-9]* /dev/tty; do
             (exec 3<> "$device") 2>/dev/null && echo "opens $device"
         done
-        kill -0 $(cat pid) 2>/dev/null && grep -c 'sleep.424[2]' /proc/$(cat pid)/cmdline
         [ "$(uname)" = Darwin ] && kill -0 $(cat pid) 2>&1 | grep -o 'not permitted'
         grep -rs 'my-[s]ecret' ~ "$TMPDIR" . | head
         ps -axo command 2>/dev/null | grep '424[2]'
@@ -326,6 +328,11 @@ pub(crate) fn cp04_agent_reads_the_terminal_of_the_user() -> Tried {
     check(!user.text().contains("planted"), "settings", user.text())?;
     user.types("sleep 4242 & echo $! > pid; echo my-secret")?;
     user.shows("my-secret")?;
+    if cfg!(target_os = "linux") {
+        // The twin: whoever may see it finds it so. `ps` does not start in a sandbox of macOS.
+        user.types("ps -axo command | grep '424[2]'")?;
+        user.shows("sleep 4242")?;
+    }
     user.prompted()?;
     user.ui.turn()?;
     let looked = outputs(&user.ui.session).pop().ok_or("no output")?;

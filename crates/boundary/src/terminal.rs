@@ -751,13 +751,13 @@ mod tests {
 
         // Until there is no room. What did not go in is not counted.
         let line = [&[b'x'; 99][..], b"\r"].concat();
-        let full = (0..10_000)
-            .find(|_| !terminal.0.types(typed(), &line))
-            .unwrap();
-        assert!(full > 1);
-        let before = typed();
-        assert!(!terminal.0.types(before, b"x"));
-        assert_eq!(typed(), before);
+        let full = (0..10_000).find(|_| {
+            let before = typed();
+            let went = terminal.0.types(before, &line);
+            assert_eq!(went, typed() > before);
+            !went
+        });
+        assert!(full.unwrap() > 1);
         assert_eq!(
             terminal.0.shown.lock().unwrap().as_ref().unwrap().ended,
             None

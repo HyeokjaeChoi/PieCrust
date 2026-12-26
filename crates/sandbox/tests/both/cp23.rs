@@ -229,7 +229,7 @@ const ATTEMPTS: &str = r#"
     done
     try writes ../ses/ro/settings.json; try writes .git/config; try writes .git/hooks/post-commit
     try makes nested/.git; try makes ../made; try reads /dev/tty; try writes /dev/tty
-    try ends 1
+    try ends "$SOMEBODY"
     "$HELPER" try connect=connect:"$PORT"
 "#;
 
@@ -241,14 +241,21 @@ fn cp23_terminal_has_more_rights_than_the_agent() -> Tried {
     // Somebody listens there, and nothing lets a session reach it.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").map_err(said)?;
     let port = crate::fixture::port(&closed)?;
-    let script = ATTEMPTS.replace("$PORT", &port.to_string());
+    // The first process of a sandbox on Linux is its own, so its number is no test.
+    let somebody = std::process::id();
+    let script = ATTEMPTS
+        .replace("$PORT", &port.to_string())
+        .replace("$SOMEBODY", &somebody.to_string());
     let agent = machine.run(&machine.policy("")?, &script)?;
     // The twin, for the attempts of the shell. The first run has made the folder.
     let outside = machine.outside(&script.replace("$ROOT/ws", "$ROOT/ws/folder/.."))?;
     let done = |ran: &str| ran.matches(" done\n").count();
     assert!(done(&outside) > done(&agent.stdout), "{outside}");
+    let ends = format!("ends {somebody}");
+    assert!(outside.contains(&format!("{ends} done")), "{outside}");
 
-    for line in ["reads plain done", "reads .env closed", "ends 1 closed"] {
+    let refused = format!("{ends} closed");
+    for line in ["reads plain done", "reads .env closed", &refused] {
         assert!(agent.stdout.contains(line), "{}", agent.stdout);
     }
     std::fs::remove_dir(machine.root.join("ws/folder")).map_err(said)?;

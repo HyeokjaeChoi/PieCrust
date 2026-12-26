@@ -14,6 +14,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::mem::ManuallyDrop;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
@@ -227,6 +228,9 @@ fn watch(lifeline: &OsStr, ports: &OsStr, terminal: Option<&OsStr>) -> ExitCode 
         Some(Some(Ok(terminal))) => Some(terminal),
         Some(_) => return complain("watch found no terminal"),
     };
+    // Open until this process is gone. Whoever reads there takes the end of it for the end of the
+    // program, and lets go of the lifeline before the exit code is out.
+    let terminal = ManuallyDrop::new(terminal);
     let ports: Option<Vec<u16>> = ports
         .to_str()
         .map(|ports| ports.split_terminator(','))
