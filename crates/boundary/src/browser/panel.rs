@@ -116,7 +116,11 @@ impl Chrome {
             Some(tab) if tab.down.unanswered > 0 => None,
             _ => Some(()),
         };
-        if self.wait(Instant::now() + PATIENCE, answered).await.is_none() {
+        if self
+            .wait(Instant::now() + PATIENCE, answered)
+            .await
+            .is_none()
+        {
             return String::new();
         }
         // One more than what is copied, and not all of a page that has no end.
