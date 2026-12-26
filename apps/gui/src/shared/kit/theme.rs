@@ -249,6 +249,8 @@ pub(crate) struct Bg {
     pub accent_solid: Ground,
     pub critical_solid: Ground,
     pub critical_weak: Color,
+    /// Behind a mark that is on.
+    pub positive_weak: Color,
     /// Only the approval of a host, to keep the kinds of an approval apart.
     pub informative_weak: Color,
     pub warning_weak: Color,
@@ -413,6 +415,7 @@ impl Kit {
             accent_solid: ground("bg_accent_solid"),
             critical_solid: ground("bg_critical_solid"),
             critical_weak: one("bg_critical_weak"),
+            positive_weak: one("bg_positive_weak"),
             informative_weak: one("bg_informative_weak"),
             warning_weak: one("bg_warning_weak"),
             warning_solid: one("bg_warning_solid"),
@@ -529,11 +532,7 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
     for (state, ink, ground) in [
         (&mut k.c.danger, fg.critical, bg.critical_weak),
         (&mut k.c.warning, fg.warning, bg.warning_weak),
-        (
-            &mut k.c.success,
-            fg.positive,
-            color("bg_positive_weak", env.dark),
-        ),
+        (&mut k.c.success, fg.positive, bg.positive_weak),
     ] {
         state.fg = ink;
         state.icon = ink;
