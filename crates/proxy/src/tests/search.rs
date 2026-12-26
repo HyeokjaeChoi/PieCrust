@@ -407,6 +407,7 @@ async fn cp27_search_goes_out_with_the_key_of_another_maker() {
     let world = World::new("", outside(&authority, llm)).await;
     world.makers.now().keys.clear();
     world.makers.open(&MINIMAX, "sk-other".into()).unwrap();
+    world.makers.choose(Some(&MINIMAX));
     world.search.switch(true);
     assert_eq!(world.search(BODY).await.body, FOUND);
     let head = requests.try_recv().unwrap().head;
