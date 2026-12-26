@@ -289,8 +289,18 @@ fn cp12_gui_state_of_a_tool_changes_without_being_seen() {
     assert!(first[0].0 == "실패" && first[0].1 < 0.5, "{first:?}");
 }
 
+// Ten cases that cost seconds each, so that each half has a test of its own.
 #[test]
 fn cp12_gui_notice_makes_the_conversation_jump() {
+    notice_comes(false);
+}
+
+#[test]
+fn cp12_gui_notice_makes_the_conversation_jump_where_it_was_scrolled_to() {
+    notice_comes(true);
+}
+
+fn notice_comes(scrolled: bool) {
     let queued = [
         Event::Submit("다음에 할 일".into()),
         Event::PromptAnswered(0, PromptAnswer::Queued),
@@ -336,61 +346,64 @@ fn cp12_gui_notice_makes_the_conversation_jump() {
         ),
     ];
     for (runs, comes, shown) in cases {
-        for scrolled in [false, true] {
-            let mut session = fixtures::long_session(12);
-            if runs {
-                session.extend(fixtures::stream_without_breaks(1));
-            }
-            let mut ui = Ui::after(USUAL, session);
+        let mut session = fixtures::long_session(12);
+        if runs {
+            session.extend(fixtures::stream_without_breaks(1));
+        }
+        let mut ui = Ui::after(USUAL, session);
+        if scrolled {
+            ui.press(Key::PageUp);
+        }
+        let case = format!("{shown}, scrolled {scrolled}");
+        // The messages in sight, and where the view ends.
+        let read = |ui: &Ui| {
+            // Once for each frame: reading the window costs more than the frame does.
+            let all = ui.window.elements();
+            let log = all
+                .iter()
+                .find(|element| element.key.as_deref() == Some("transcript"));
+            let [_, y, _, height] = log.unwrap().rect;
+            let all = all.into_iter();
+            let messages = all.filter(|element| {
+                let text = element.text.as_deref().unwrap_or_default();
+                let [_, top, _, tall] = element.rect;
+                text.starts_with('답') && top + tall > y && top < y + height
+            });
+            let messages = messages.map(|element| (element.text, element.rect));
+            (messages.collect::<Vec<_>>(), y + height)
+        };
+        let before = read(&ui);
+        comes(&mut ui);
+        let way = frames(&mut ui, 40, read);
+        assert!(ui.shows(shown), "{case}");
+        let (first, last) = (before.1, way[39].1);
+        assert!(last < first - 20.0, "{case}: nothing takes room");
+        assert!(
+            way.iter().any(|at| at.1 < first - 1.0 && at.1 > last + 1.0),
+            "{case}: it comes at once"
+        );
+        let (words, rect) = before.0.last().unwrap();
+        for (frame, (messages, end)) in way.iter().enumerate() {
+            let found = messages.iter().find(|(text, _)| text == words);
             if scrolled {
-                ui.press(Key::PageUp);
-            }
-            let case = format!("{shown}, scrolled {scrolled}");
-            // The messages in sight, and where the view ends.
-            let read = |ui: &Ui| {
-                let [_, y, _, height] = keyed(ui, "transcript").unwrap().rect;
-                let all = ui.window.elements().into_iter();
-                let messages = all.filter(|element| {
-                    let text = element.text.as_deref().unwrap_or_default();
-                    let [_, top, _, tall] = element.rect;
-                    text.starts_with('답') && top + tall > y && top < y + height
-                });
-                let messages = messages.map(|element| (element.text, element.rect));
-                (messages.collect::<Vec<_>>(), y + height)
-            };
-            let before = read(&ui);
-            comes(&mut ui);
-            let way = frames(&mut ui, 40, read);
-            assert!(ui.shows(shown), "{case}");
-            let (first, last) = (before.1, way[39].1);
-            assert!(last < first - 20.0, "{case}: nothing takes room");
-            assert!(
-                way.iter().any(|at| at.1 < first - 1.0 && at.1 > last + 1.0),
-                "{case}: it comes at once"
-            );
-            let (words, rect) = before.0.last().unwrap();
-            for (frame, (messages, end)) in way.iter().enumerate() {
-                let found = messages.iter().find(|(text, _)| text == words);
-                if scrolled {
-                    // The last one in sight may leave at the lower edge. Nothing moves.
-                    for (text, place) in &before.0 {
-                        let now = messages.iter().find(|(other, _)| other == text);
-                        assert!(
-                            now.is_none_or(|(_, now)| now == place),
-                            "{case}: {text:?} in frame {frame}"
-                        );
-                    }
-                } else {
-                    let now = found.unwrap().1;
+                // The last one in sight may leave at the lower edge. Nothing moves.
+                for (text, place) in &before.0 {
+                    let now = messages.iter().find(|(other, _)| other == text);
                     assert!(
-                        (now[2] - rect[2]).abs() < 0.5 && (now[3] - rect[3]).abs() < 0.5,
-                        "{case}: wraps anew in frame {frame}"
-                    );
-                    assert!(
-                        ((end - now[1]) - (before.1 - rect[1])).abs() <= 1.0,
-                        "{case}: off the end in frame {frame}"
+                        now.is_none_or(|(_, now)| now == place),
+                        "{case}: {text:?} in frame {frame}"
                     );
                 }
+            } else {
+                let now = found.unwrap().1;
+                assert!(
+                    (now[2] - rect[2]).abs() < 0.5 && (now[3] - rect[3]).abs() < 0.5,
+                    "{case}: wraps anew in frame {frame}"
+                );
+                assert!(
+                    ((end - now[1]) - (before.1 - rect[1])).abs() <= 1.0,
+                    "{case}: off the end in frame {frame}"
+                );
             }
         }
     }

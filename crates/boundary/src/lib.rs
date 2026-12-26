@@ -103,6 +103,8 @@ pub mod repositories;
 pub mod repository;
 #[cfg(unix)]
 mod run_dir;
+#[cfg(unix)]
+mod searches;
 #[cfg(target_os = "linux")]
 mod secret;
 #[cfg(unix)]

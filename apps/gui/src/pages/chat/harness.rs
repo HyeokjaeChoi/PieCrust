@@ -49,7 +49,7 @@ pub(super) fn buttons<S: 'static>(
             .label(name)
             // Both this and what holds it give way, so that a long name is cut inside them.
             .trigger(
-                quiet(k, k.around(), format!("{name}, {words}"), words)
+                quiet(k, k.bg.basement, format!("{name}, {words}"), words)
                     .shrink()
                     .min_w(0.0),
             )
@@ -130,7 +130,7 @@ pub(super) fn buttons<S: 'static>(
     // Its panel has the rest.
     let cost = StatusPart::Cost.of(&chat.session);
     let cost = cost.filter(|_| shows(StatusPart::Cost)).map(|words| {
-        quiet(k, k.around(), format!("비용, {words}"), words).on_press(
+        quiet(k, k.bg.basement, format!("비용, {words}"), words).on_press(
             move |state: &mut S, tx: &mut Tx| {
                 (port.ask)(state, Request::Open("cost"), tx);
             },

@@ -15,7 +15,7 @@
 | CP-03 | push, 호스트 명령, 묻는 MCP 호출은 승인 하나에 많아야 한 번 수행된다. 시작한 뒤 결과를 모르면 알리고 다시 하지 않는다 | 같은 행동이 두 번 일어난다 | 기록, 수행, 결과 사이에서 세션 프로세스를 죽이는 component 테스트 | Quint, 기록을 임의 위치에서 자르는 property, mutant 0 | M3 |
 | CP-04 | 샌드박스가 하네스 전체를 가둔다: 쓰기, 읽기, 네트워크, socket, handle, 바깥 프로세스, 정책 파일, 승인 기록, **UI 프로토콜의 socket과 token, Docker socket, 시뮬레이터 서비스**. **호스트의 git도 지킨다**: 세션은 호스트의 `.git`에 쓰지 못한다. 세션이 남긴 저장소나 ref 때문에 사용자의 다음 git 명령이 프로그램을 돌리거나 워크스페이스 밖에 쓰지 않는다. commit은 검사한 것만 나오고, 사용자의 branch는 앞으로만 옮기며, 나오지 못한 commit은 지우지 않고 알린다 | 제품의 약속이 모두 사라진다. 안쪽이 자기 요청을 승인한다. 사용자의 `git checkout .`이 심은 명령을 돌린다 | 실제 OS 탈출 시험 (4.5절) | 정책에 적은 port는 붙고 옆 port는 안 붙는 짝 시험. 공개된 탈출 사례 추가 | M1b macOS, M2a UI socket, M4 나머지 OS |
 | CP-05 | 샌드박스가 없거나 **일부만** 적용되면 pi를 띄우지 않는다. 실행 파일이 워크스페이스 안에 있어도 같다 | 보호받는다고 착각한다 | 세션마다 새 샌드박스에서 작은 probe를 먼저 돌린다. 규칙을 하나씩 뺀 구성이 모두 거부되는지 본다 | 시작 판정의 mutant 0 | M1b, 모든 OS |
-| CP-06 | 호스트의 비밀이 샌드박스에 없다: LLM 키, git 자격 증명, 환경 변수의 token, OS 자격 증명 저장소, ssh-agent, 부모의 환경, MCP 서버의 token. proxy는 세션 token과 정해진 경로, 허용된 저장소가 아니면 아무것도 붙이지 않는다. LLM 요청으로 도메인 정책 밖의 host에 닿지 못한다. 로그와 오류에도 없다 | 비밀 유출, 키 도용, 다른 비공개 저장소 읽기 | 표식 비밀을 심고 안쪽과 로그를 검색. token 없음, 다른 경로, 인증 header 추가, redirect, 목록 밖 저장소의 fetch. `web_fetch`, `mcp_servers`, 메시지 안의 서버 도구 정의, URL 이미지가 든 요청 | LLM 본문, host, 저장소, 경로 판정 property | M1b LLM, M3 git |
+| CP-06 | 호스트의 비밀이 샌드박스에 없다: LLM 키, git 자격 증명, 환경 변수의 token, OS 자격 증명 저장소, ssh-agent, 부모의 환경, MCP 서버의 token. proxy는 세션 token과 정해진 경로, 허용된 저장소가 아니면 아무것도 붙이지 않는다. LLM 요청으로 도메인 정책 밖의 host에 닿지 못한다. 사용자가 켠 웹 검색은 밖에서 만든 다른 요청이다(CP-27). 로그와 오류에도 없다 | 비밀 유출, 키 도용, 다른 비공개 저장소 읽기 | 표식 비밀을 심고 안쪽과 로그를 검색. token 없음, 다른 경로, 인증 header 추가, redirect, 목록 밖 저장소의 fetch. `web_fetch`, `mcp_servers`, 메시지 안의 서버 도구 정의, URL 이미지가 든 요청 | LLM 본문, host, 저장소, 경로 판정 property | M1b LLM, M3 git |
 | CP-07 | 거부가 이긴다. 다른 표기로 우회되지 않는다. 정책 파일은 세션 시작 때 한 번 읽고, 그 뒤에 넓어지는 것은 승인된 도메인뿐이다. 정책이나 이 세션이 거부한 host는 열리지 않는다 | 조용한 과다 허용 | 풀린 경로를 넣는 단위 테스트. symlink와 바꿔치기는 파일을 여는 crate의 component 테스트 | property, mutant 0(세 OS 규칙) | M1a 판정, M1b 파일, M3 도메인 |
 | CP-08 | 중단을 확인한 뒤에는 새 수행이 없다. MCP 호출은 묻는 것도 묻지 않는 것도 그렇다. **세션 프로세스**가 `kill -9`로 죽으면 샌드박스와 호스트 명령의 협조적인 자손은 끝난다. 샌드박스의 적대적인 자손은 Linux와 Windows에서 끝나고, macOS에서는 남더라도 갇힌 채 proxy를 잃는다. 정책에 적은 loopback port에는 계속 닿는다. UI가 죽는 것은 세션을 끝내지 않는다 | "중지"가 중지하지 않는다 | 실제 자식 프로세스 component 테스트. `setsid`와 이중 fork를 하는 probe. UI를 `kill -9`한 뒤 다시 붙기 | 승인과 중단의 경합을 Quint로 | M1b macOS, M2a UI, M3 경합과 호스트 명령, M4 나머지 OS |
 | CP-09 | pi RPC 해석: LF만으로 나눈다 ([rpc.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc.md)). 쪼개진 입력, 모르는 사건, 깨진 JSON, 너무 긴 줄을 견딘다 | 멈춤, 충돌, 오독 | 바이트 단위 테스트, 실제 pi와의 계약 테스트 | 임의로 쪼개는 property | M1b |
@@ -28,11 +28,12 @@
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델과 추론 강도는 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token은 pi의 값 그대로다. 비용은 CP-26이다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
 | CP-17 **(새로 더함, 소유자 승인 전)** | 안에서 온 글은 사용자가 누를 때만 다음 세션으로 간다. 저장되는 글은 화면에 보인 글 전체다. 목록이 움직인 직후나 글 전체가 화면에 온 적 없는 누름은 받지 않는다. 저장한 글은 system prompt에서 제 줄을 벗어나지 못한다. 지운 글은 다음 세션에 없다. 기억은 권한이 아니다 | 한 번의 injection이 영구가 된다. 읽지 않은 글을 저장한다 | 저장 규칙 단위. 두 화면에서 움직인 목록과 긴 글. 진짜 pi와 가짜 모델로 제안하고 저장하고 지우기 | 놓친 mutant 0 | M7 |
 | CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
-| CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
+| CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청, 사용자가 켠 웹 검색(CP-27) 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
 | CP-21 **(새로 더함, 소유자 승인 전)** | 갈라내기와 되돌리기는 사용자의 파일, commit, 대화를 잃지 않는다. 앞 세션은 그대로 남고, 새 세션의 모델은 고른 메시지부터를 모른다. 파일은 사용자가 본 목록에서 고른 것만, 본 그대로일 때만 바뀐다. 에이전트의 편집 도구가 고치지 않은 파일은 처음에 골라 두지 않는다. 바꾸기 전에 돌아가는 길이 디스크에 있고, 30일 동안 남는다. 도중에 멈추면(kill, 가득 찬 디스크) 다음 시작이 무엇이 되돌아갔고 무엇이 아닌지 말하고, 그 상태에서도 취소할 수 있다 | 사용자의 일이 사라진다. 되돌렸다고 믿는다 | 진짜 세션을 단계마다 `kill -9`, 작은 디스크, 그 사이 바뀐 파일, 이상한 이름, 옆 세션 | 고르는 규칙의 property, mutant 0(`policy::points`) | M7 |
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
-| CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
+| CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 웹 검색이 읽는 결과의 길이는 문서에 없어서 넉넉히 잡을 뿐이고, 그보다 긴 검색 하나는 한도를 조금 넘을 수 있다([ADR 0020](adr/0020-web-search.md)). 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
+| CP-27 **(새로 더함, 소유자 승인 전)** | 웹 검색은 사용자가 그 세션에서 켰을 때만, 켤 때 화면에 적힌 회사로만 나간다. 안에서 정하는 것은 검색어뿐이고, 나간 검색어는 모두 밖에 남아 화면에 보인다. 안에서 고른 주소를 열라는 요청은 없다. 횟수와 비용 한도에 든다([ADR 0020](adr/0020-web-search.md)). **빈틈:** 검색어에 담긴 비밀은 막지 못하고, 켤 때 그렇게 말한다. 검색어가 주소일 수 있고, 검색하는 회사가 그것을 열지 않는다고 적은 문서는 없다 | 모르는 사이에 폴더의 내용이 나간다. 검색을 핑계로 아무 서버에나 닿는다 | 켜기 전, 끈 뒤, 다른 필드, 긴 글. 가짜 API에 도착한 것과 목록을 비교 | 검색어 property, mutant 0 | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -75,6 +76,8 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분이다. `policy::mcp`의 테스트는 순수 함수를 본다. 안에서 온 요청, 화면에 보일 인수, 서버의 목록과 답이다. `proxy`의 테스트는 답마다 어긋나는 서버로 결과의 뜻과 두 번 보내지 않는 것을 두 판에서 본다. `boundary::approvals`의 테스트는 순서와 묻지 않는 호출의 줄과 수를 본다. 조립한 세션에서는 진짜 pi가 부르고 표식 token을 찾는다. 진짜 서버와 진짜 token은 쓰지 않는다.
 
 M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`의 시험은 약속대로 전화하는 가짜 서버를 쓴다. `session`의 시험은 진짜 샌드박스에서 Node 서버를 띄우고, 같은 port에 밖의 덫을 놓는다. macOS에서는 Node에 끼운 파일이, Linux와 WSL2에서는 `piecrust-inside`가 전화하므로 두 OS에서 저마다 돈다. 끼운 파일의 나머지 경우는 `packages/pi-extension/test/serve.test.ts`가 본다. 화면의 시험은 경고 없이, 또는 늦게 온 답으로 브라우저가 열리는지 본다(CP-25). 안에서 온 글이 목록을 꾸미지 못하고(CP-10), 내준 서버를 찾아 닫을 수 있다(CP-12).
+
+M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. 켜는 화면과 안의 도구, 진짜 pi로 보는 시험은 다음 PR에 온다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -603,6 +606,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse` | linux |
 | CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens` | macos |
 | CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens` | linux |
+| CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens_in_a_wide_window` | macos |
+| CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens_in_a_wide_window` | linux |
 | CP-12 | `cp12_gui_copies_something_else_than_what_is_shown` | macos |
 | CP-12 | `cp12_gui_copies_something_else_than_what_is_shown` | linux |
 | CP-12 | `cp12_gui_diff_shows_other_lines_than_git` | macos |
@@ -635,8 +640,12 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | linux |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | macos |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | linux |
+| CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens_in_a_wide_window` | macos |
+| CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens_in_a_wide_window` | linux |
 | CP-12 | `cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens` | macos |
 | CP-12 | `cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens` | linux |
+| CP-12 | `cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens_in_a_wide_window` | macos |
+| CP-12 | `cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens_in_a_wide_window` | linux |
 | CP-12 | `cp12_gui_press_moves_the_ground_of_a_row_or_too_far` | macos |
 | CP-12 | `cp12_gui_press_moves_the_ground_of_a_row_or_too_far` | linux |
 | CP-12 | `cp12_gui_prompt_is_lost_when_it_cannot_be_sent` | macos |
@@ -1474,6 +1483,7 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-09 | `cp09_gui_ended_session_shows_something_running` | all |
 | CP-12 | `cp12_gui_end_of_a_job_goes_unnoticed` | all |
 | CP-12 | `cp12_gui_icon_of_the_jobs_counts_something_else` | all |
+| CP-12 | `cp12_gui_count_of_the_jobs_stays_behind_what_it_counts` | all |
 | CP-12 | `cp12_output_or_exit_status_of_a_job_is_lost` | macos |
 | CP-12 | `cp12_output_or_exit_status_of_a_job_is_lost` | linux |
 | CP-08 | `cp08_stop_of_a_job_leaves_a_process_or_ends_another_job` | macos |
@@ -1950,8 +1960,14 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_reason_of_a_failure_is_out_of_sight` | all |
 | CP-12 | `cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse` | all |
 | CP-12 | `cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard` | all |
+| CP-12 | `cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard_in_a_middle_window` | all |
+| CP-12 | `cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard_in_a_usual_window` | all |
+| CP-12 | `cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard_in_a_wide_window` | all |
 | CP-12 | `cp12_gui_panel_that_overflows_cannot_be_scrolled_by_the_keys` | all |
 | CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard` | all |
+| CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_the_later_panels` | all |
+| CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_a_wide_window` | all |
+| CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_the_later_panels_of_a_wide_window` | all |
 | CP-12 | `cp12_gui_panel_opened_by_its_key_takes_the_keyboard_to_what_is_not_chosen` | all |
 | CP-12 | `cp12_gui_card_cuts_its_buttons_or_cannot_be_read_to_its_end_by_keys` | all |
 | CP-12 | `cp12_gui_tooltip_of_a_button_above_the_code_covers_it` | all |
@@ -2010,6 +2026,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_stream_shakes_while_a_panel_opens` | linux |
 | CP-12 | `cp12_gui_notice_makes_the_conversation_jump` | macos |
 | CP-12 | `cp12_gui_notice_makes_the_conversation_jump` | linux |
+| CP-12 | `cp12_gui_notice_makes_the_conversation_jump_where_it_was_scrolled_to` | macos |
+| CP-12 | `cp12_gui_notice_makes_the_conversation_jump_where_it_was_scrolled_to` | linux |
 | CP-12 | `cp12_gui_wish_for_less_motion_leaves_rows_and_messages_moving` | macos |
 | CP-12 | `cp12_gui_wish_for_less_motion_leaves_rows_and_messages_moving` | linux |
 | CP-12 | `cp12_gui_panel_from_the_keyboard_is_waited_for` | macos |
@@ -2168,6 +2186,41 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-07 | `cp07_name_that_a_file_system_takes_for_another_is_told_apart` | linux |
 | CP-26 | `cp26_request_that_waits_for_code_inside_fails_without_a_reason` | macos |
 | CP-26 | `cp26_request_that_waits_for_code_inside_fails_without_a_reason` | linux |
+| CP-26 | `cp26_cost_of_a_search_is_left_out` | all |
+| CP-26 | `cp26_search_that_may_pass_the_limit_is_sent` | all |
+| CP-26 | `cp26_short_search_makes_the_next_one_look_cheap` | all |
+| CP-27 | `cp27_more_than_the_words_of_a_search_leaves` | all |
+| CP-27 | `cp27_words_that_do_not_show_leave` | all |
+| CP-27 | `cp27_longer_text_leaves_in_another_form` | all |
+| CP-27 | `cp27_any_words_change_the_request_or_leave_unseen` | all |
+| CP-27 | `cp27_searches_go_on_past_their_number` | all |
+| CP-27 | `cp27_two_searches_run_at_the_same_time` | all |
+| CP-27 | `cp27_list_says_of_a_search_that_it_left_or_not_without_knowing` | all |
+| CP-27 | `cp27_search_that_did_not_leave_is_listed_or_counted` | all |
+| CP-27 | `cp27_search_is_on_in_a_session_that_goes_on_or_after_it_was_turned_off` | all |
+| CP-27 | `cp27_list_that_cannot_be_read_is_taken_for_an_empty_one` | all |
+| CP-27 | `cp27_answer_brings_more_than_text_and_addresses` | all |
+| CP-27 | `cp27_page_draws_on_the_screen_or_fills_the_conversation` | all |
+| CP-27 | `cp27_failed_search_is_told_as_an_answer` | all |
+| CP-27 | `cp27_other_words_than_the_sent_ones_are_not_listed` | all |
+| CP-27 | `cp27_dearer_model_searches` | all |
+| CP-27 | `cp27_search_is_sent_before_the_user_turns_it_on` | all |
+| CP-27 | `cp27_search_leaves_after_the_user_has_turned_it_off` | all |
+| CP-27 | `cp27_search_leaves_before_it_is_in_the_list` | all |
+| CP-27 | `cp27_search_that_the_agent_gave_up_leaves_or_is_said_to_have_left` | all |
+| CP-27 | `cp27_request_of_a_search_holds_something_of_the_sandbox` | all |
+| CP-27 | `cp27_request_without_the_token_searches` | all |
+| CP-26 | `cp26_search_is_not_counted_where_it_runs` | all |
+| CP-26 | `cp26_failed_search_costs_too_little_or_too_much` | all |
+| CP-27 | `cp27_search_that_runs_lets_another_one_begin_or_none_after_it` | all |
+| CP-27 | `cp27_search_without_an_answer_never_ends` | all |
+| CP-27 | `cp27_unreachable_api_leaves_a_search_in_the_list` | all |
+| CP-27 | `cp27_next_process_of_a_session_forgets_what_was_searched_or_searches_by_itself` | macos |
+| CP-27 | `cp27_next_process_of_a_session_forgets_what_was_searched_or_searches_by_itself` | linux |
+| CP-27 | `cp27_damaged_list_is_taken_for_an_empty_one` | macos |
+| CP-27 | `cp27_damaged_list_is_taken_for_an_empty_one` | linux |
+| CP-27 | `cp27_list_that_cannot_be_written_is_not_seen` | macos |
+| CP-27 | `cp27_list_that_cannot_be_written_is_not_seen` | linux |
 | CP-26 | `cp26_branched_session_allows_more_answers_that_were_cut_off` | macos |
 | CP-26 | `cp26_branched_session_allows_more_answers_that_were_cut_off` | linux |
 | CP-21 | `cp21_large_folder_is_recorded_or_not_said` | macos |

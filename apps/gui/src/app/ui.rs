@@ -71,7 +71,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
                 (over.view)(app, k, place)
             } else {
                 let place = Place {
-                    width: place.width - gap(k),
+                    width: place.width - S2,
                     ..place
                 };
                 sheet(k, (over.view)(app, k, place))
@@ -111,13 +111,12 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         &mut layers,
     );
     let band = approval::band(&app.approval, k, App::approval_port());
-    // The ground of the window, which is a frame around the work in one look.
-    let window = if k.crust { k.bg.basement } else { k.bg.default };
     // On every page for as long as it is on.
     let talk = app.chat.is_conversing().then(|| talking(app, k));
     el().w_full()
         .h_full()
-        .fill(window.rest)
+        // A frame around the work.
+        .fill(k.bg.basement.rest)
         .on_window_focus(|app: &mut App, active, _: &mut Tx| app.window_is_in_front(active))
         .child(
             col()
@@ -169,17 +168,9 @@ fn bar(inset: f32) -> El {
         .window_drag()
 }
 
-/// What a sheet loses of the width of its column to the frame.
-fn gap(k: &Kit) -> f32 {
-    if k.crust { S2 } else { 0.0 }
-}
-
-/// What lies on the ground of the window: a sheet with the frame around it, where the look has
-/// one.
+/// What lies on the ground of the window: a sheet with the frame around it, which takes [`S2`] of
+/// the width of its column.
 fn sheet(k: &Kit, content: El) -> El {
-    if !k.crust {
-        return content;
-    }
     // The content is the sheet itself: a column in between would leave it no definite height.
     let sheet = content
         .grow(1.0)
@@ -198,16 +189,9 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32) -> El {
     };
     let width = layout.width_of(side);
     let content = shown.map(|shown| {
-        // The page and the column of the sessions have grounds of their own, and so has a sheet on
-        // the frame. Two pages need a line.
-        let line = if side == Side::Right && !k.crust {
-            theme::HAIR
-        } else {
-            0.0
-        };
-        let around = if side == Side::Right { gap(k) } else { 0.0 };
+        let around = if side == Side::Right { S2 } else { 0.0 };
         let place = Place {
-            width: width - line - around,
+            width: width - around,
             inset,
             covers: false,
         };
@@ -219,30 +203,26 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32) -> El {
         };
         let name = format!("{} 너비", shown.name);
         let range = layout.range(shown);
-        let content = row()
-            .h_full()
-            .child(el().w(line).h_full().fill(k.stroke.muted))
-            .child(view)
-            .child(grip(
-                k,
-                name,
-                width,
-                range,
-                side == Side::Left,
-                move |app: &mut App, width, done| {
-                    app.layout.resize(shown, width);
-                    if done {
-                        app.layout.save();
-                    }
-                },
-            ));
+        let content = row().h_full().child(view).child(grip(
+            k,
+            name,
+            width,
+            range,
+            side == Side::Left,
+            move |app: &mut App, width, done| {
+                app.layout.resize(shown, width);
+                if done {
+                    app.layout.save();
+                }
+            },
+        ));
         (shown.id, content)
     });
-    let (key, from, ground) = match side {
-        Side::Left => ("left", -theme::PANEL_FROM, k.bg.basement.rest),
-        Side::Right => ("right", theme::PANEL_FROM, k.around().rest),
+    let (key, from) = match side {
+        Side::Left => ("left", -theme::PANEL_FROM),
+        Side::Right => ("right", theme::PANEL_FROM),
     };
-    panel(key, width, from, ground, content)
+    panel(key, width, from, k.bg.basement.rest, content)
 }
 
 /// The icon of a panel: the only way to it beside its shortcut, and the way back.
@@ -348,10 +328,9 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
 }
 
 fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Vec<El>) -> El {
-    // In one look the bar says which session this is also beside the list, and where it works.
+    // The bar says which session this is also beside the list, and where it works.
     let narrow_row = app.layout.row() < theme::ROOMY;
-    let folder = k.form.then(|| chat::headed(&app.chat, narrow_row, k));
-    let folder = folder.flatten();
+    let folder = chat::headed(&app.chat, narrow_row, k);
     // Or else the list beside it says which session this is.
     let title = (alone || folder.is_some()).then(|| {
         let name = title(app).unwrap_or("새 세션").to_owned();
@@ -370,10 +349,10 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
     // Elsewhere the icons have a column of their own.
     let last = app.layout.narrow().then(|| app.layout.last());
     // What the icons of the bar lie on.
-    let lies = if chat::sheet(&app.chat, k) && !app.layout.narrow() {
+    let lies = if chat::sheet(&app.chat) && !app.layout.narrow() {
         k.bg.default.rest
     } else {
-        k.around().rest
+        k.bg.basement.rest
     };
     let placed = folder.is_some();
     let head = bar(inset)

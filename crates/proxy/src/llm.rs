@@ -7,10 +7,12 @@ use std::task::{Context, Poll};
 
 use http_body_util::{BodyExt, Either, Full, Limited};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
+use hyper::client::conn::http1::SendRequest;
 use hyper::header::{
     ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HOST, HeaderValue,
     TRANSFER_ENCODING, USER_AGENT,
 };
+use hyper::http::response::Parts;
 use hyper::{Request, Response, StatusCode};
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::llm::{self, Refusal, Upstream};
@@ -214,23 +216,35 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
     send(shared, upstream, open).await
 }
 
-/// A new request, made of constants, the checked body and the key. Nothing of the
+/// What went wrong stays here: the sandbox learns nothing about this machine's network.
+fn unreachable() -> Answer {
+    refusal(
+        StatusCode::BAD_GATEWAY,
+        "PieCrust could not reach the LLM API",
+    )
+}
+
+/// A request to the LLM API and a connection for it. Nothing of it has left yet.
+pub(crate) struct Ready {
+    sender: SendRequest<Full<Bytes>>,
+    request: Request<Full<Bytes>>,
+    connection: JoinSet<()>,
+}
+
+/// A new request, made of constants, the key and a body that the policy wrote. Nothing of the
 /// client's request is copied into it.
-async fn send(shared: &Shared, upstream: Upstream, mut open: Open) -> Result<Answer, Answer> {
-    // What went wrong stays here: the sandbox learns nothing about this machine's network.
-    let unreachable = || {
-        refusal(
-            StatusCode::BAD_GATEWAY,
-            "PieCrust could not reach the LLM API",
-        )
-    };
+pub(crate) async fn ready(
+    shared: &Shared,
+    betas: &BTreeSet<&'static str>,
+    body: Vec<u8>,
+) -> Result<Ready, Answer> {
     let connected = tunnel::https(shared, llm::HOST).await;
-    let (mut sender, driver) = connected.map_err(|refused| refused.unwrap_or_else(unreachable))?;
+    let (sender, connection) = connected.map_err(|refused| refused.unwrap_or_else(unreachable))?;
 
     let mut key = HeaderValue::from_str(shared.key.expose_secret()).map_err(|_| unreachable())?;
     key.set_sensitive(true);
-    let betas: Vec<&str> = upstream.betas.into_iter().collect();
-    let mut request = Request::new(Full::new(Bytes::from(upstream.body)));
+    let betas: Vec<&str> = betas.iter().copied().collect();
+    let mut request = Request::new(Full::new(Bytes::from(body)));
     *request.method_mut() = hyper::Method::POST;
     *request.uri_mut() = hyper::Uri::from_static(llm::TARGET);
     let headers = request.headers_mut();
@@ -246,29 +260,49 @@ async fn send(shared: &Shared, upstream: Upstream, mut open: Open) -> Result<Ans
         headers.insert("anthropic-beta", betas);
     }
     headers.insert("x-api-key", key);
+    Ok(Ready {
+        sender,
+        request,
+        connection,
+    })
+}
 
+impl Ready {
+    /// The head of the answer, and its body for as long as the connection is kept.
+    pub(crate) async fn send(
+        mut self,
+        open: &mut Open,
+    ) -> Result<(Parts, Incoming, JoinSet<()>), Answer> {
+        open.sent();
+        let (head, body) = self
+            .sender
+            .send_request(self.request)
+            .await
+            .map_err(|_| unreachable())?
+            .into_parts();
+        if !head.status.is_success() {
+            open.free();
+        }
+        // A redirect is not followed and not passed on: the key and the body stay with one host.
+        let encoded = head
+            .headers
+            .get(CONTENT_ENCODING)
+            .is_some_and(|encoding| encoding != "identity");
+        if head.status.is_informational() || head.status.is_redirection() || encoded {
+            return Err(unreachable());
+        }
+        Ok((head, body, self.connection))
+    }
+}
+
+async fn send(shared: &Shared, upstream: Upstream, mut open: Open) -> Result<Answer, Answer> {
+    let request = ready(shared, &upstream.betas, upstream.body).await?;
     shared.models.ask(upstream.model, open.instead());
-    open.sent();
-    let (head, body) = sender
-        .send_request(request)
-        .await
-        .map_err(|_| unreachable())?
-        .into_parts();
-    if !head.status.is_success() {
-        open.free();
-    }
-    // A redirect is not followed and not passed on: the key and the body stay with one host.
-    let encoded = head
-        .headers
-        .get(CONTENT_ENCODING)
-        .is_some_and(|encoding| encoding != "identity");
-    if head.status.is_informational() || head.status.is_redirection() || encoded {
-        return Err(unreachable());
-    }
+    let (head, body, connection) = request.send(&mut open).await?;
     let mut answer = Response::new(Either::Right(Either::Left(Relay {
         body,
         open: Box::new(open),
-        _connection: driver,
+        _connection: connection,
     })));
     *answer.status_mut() = head.status;
     for name in PASSED_ON {
