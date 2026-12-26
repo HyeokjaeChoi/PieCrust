@@ -92,7 +92,7 @@ fn cp12_gui_session_ends_without_a_yes_or_cannot_be_ended() {
         ui.events([Event::HarnessExited]);
         assert!(ui.names("alertdialog").is_empty());
         ui.click("button", "더 보기");
-        assert_eq!(ui.names("menuitem").len(), 7, "nothing is left to end");
+        assert_eq!(ui.names("menuitem").len(), 8, "nothing is left to end");
         ui.press(Key::Escape);
         assert!(!ui.shows("샌드박스 안"));
         ui.sent();
@@ -176,8 +176,15 @@ fn cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation() {
 
     let mut ui = Ui::after(SMALL, fixtures::short_session());
     ui.click("button", "세션");
+    // Said at once, and only of the list: another problem leaves the list as it is.
+    ui.update(problem("다른 문제"));
+    assert!(!ui.shows("다시 읽기"), "{:#?}", ui.texts());
     ui.update(problem("세션 목록을 읽지 못했습니다: 권한 없음"));
-    assert!(ui.shows("아직 없습니다. 다시 읽기를"));
+    assert!(
+        ui.texts().contains(&"세션 목록을 읽지 못했습니다".into()),
+        "{:#?}",
+        ui.texts()
+    );
     ui.sent();
     ui.click("button", "다시 읽기");
     assert_eq!(ui.sent(), [Command::ListSessions]);

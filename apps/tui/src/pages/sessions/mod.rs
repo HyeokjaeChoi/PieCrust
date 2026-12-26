@@ -2,7 +2,7 @@
 //! them, and the picked one is named, exported or deleted. A conversation of another tool is
 //! imported from a file whose path the user writes.
 
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use crossterm::event::KeyEvent;
 use piecrust_client::{Command, Hit, Kept, Open, SessionEntry, SessionId, export_name};
@@ -14,7 +14,7 @@ use ratatui::layout::Rect;
 
 use crate::shared::draft::Draft;
 use crate::shared::keys::Key;
-use crate::shared::text::{indent, mark, paint, paint_clipped, paint_path, row};
+use crate::shared::text::{age, indent, mark, paint, paint_clipped, paint_path, row};
 use crate::shared::{Place, Reply, keys, theme};
 
 /// Rows of one entry: what was asked, and where, when and whether it runs. The line that was
@@ -465,7 +465,7 @@ impl Sessions {
                     paint_clipped(buffer, about, warning, theme::BUSY);
                 }
                 _ => {
-                    let age = age_text(self.arrived, entry.last_used);
+                    let age = age(self.arrived, entry.last_used);
                     let is_open = Some(entry.id.as_str()) == open;
                     draw_state(buffer, about, entry, is_open, &age);
                 }
@@ -541,17 +541,4 @@ fn draw_state(buffer: &mut Buffer, area: Rect, entry: &SessionEntry, open: bool,
     let about = format!(" · {age} · ");
     x = paint(buffer, rest(x), &about, theme::QUIET);
     paint_path(buffer, rest(x), entry.workspace.as_str(), theme::QUIET);
-}
-
-/// `last_used` in seconds since 1970.
-fn age_text(now: Option<SystemTime>, last_used: u64) -> String {
-    let now = now.and_then(|now| now.duration_since(SystemTime::UNIX_EPOCH).ok());
-    let age = now.unwrap_or(Duration::ZERO).as_secs();
-    let minutes = age.saturating_sub(last_used) / 60;
-    match minutes {
-        0 => "방금".into(),
-        1..60 => format!("{minutes}분 전"),
-        60..1440 => format!("{}시간 전", minutes / 60),
-        _ => format!("{}일 전", minutes / 1440),
-    }
 }

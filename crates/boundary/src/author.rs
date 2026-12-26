@@ -49,7 +49,9 @@ struct Setting {
 impl Asked<'_> {
     /// The settings that tell the session's git who makes a commit, and the name in them.
     pub(crate) fn settings(&self) -> (String, String) {
-        let said = self.said(Instant::now() + PATIENCE).unwrap_or_default();
+        let until = Instant::now() + PATIENCE;
+        let said = self.said("--no-type", "^user\\.(name|email)$", until);
+        let said = said.unwrap_or_default();
         let value = |key: &[u8], otherwise: &str| {
             // As for git, the last one counts.
             let said = said.iter().rfind(|setting| setting.key == key);
@@ -67,14 +69,10 @@ impl Asked<'_> {
     }
 
     /// `None` if git does not say it, or not without a file that code inside can write.
-    fn said(&self, until: Instant) -> Option<Vec<Setting>> {
-        let config_home = match &self.user.config_home {
-            Some(config_home) => PathBuf::from(config_home),
-            None => self.user.home.join(".config"),
-        };
+    fn said(&self, kind: &str, names: &str, until: Instant) -> Option<Vec<Setting>> {
         let files = [
             self.user.home.join(".gitconfig"),
-            config_home.join("git/config"),
+            self.config_home().join("git/config"),
         ];
         let mut barred = !files.iter().all(|file| self.is_out_of_reach(file));
         let mut waiting = self.included(None, until)?;
@@ -100,7 +98,26 @@ impl Asked<'_> {
         } else {
             "--includes"
         };
-        self.config(&[includes], "^user\\.(name|email)$", until)
+        self.config(&[includes, kind], names, until)
+    }
+
+    /// The file with what the user keeps out of all repositories, as git finds it. `None` if code
+    /// inside can write it.
+    pub(crate) fn excludes(&self) -> Option<PathBuf> {
+        let until = Instant::now() + PATIENCE;
+        let said = self.said("--type=path", "^core\\.excludesfile$", until)?;
+        let file = match said.last() {
+            Some(setting) => PathBuf::from(OsStr::from_bytes(&setting.value)),
+            None => self.config_home().join("git/ignore"),
+        };
+        (file.is_absolute() && self.is_out_of_reach(&file)).then_some(file)
+    }
+
+    fn config_home(&self) -> PathBuf {
+        match &self.user.config_home {
+            Some(config_home) => PathBuf::from(config_home),
+            None => self.user.home.join(".config"),
+        }
     }
 
     /// Whether code inside can neither write this file nor decide where a link on the way leads.

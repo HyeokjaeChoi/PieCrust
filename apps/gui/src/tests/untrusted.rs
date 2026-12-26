@@ -165,7 +165,7 @@ fn unfold_what_is_in_sight(ui: &mut Ui, unfolded: &mut Vec<String>) -> bool {
     let folded = ui.window.elements().into_iter().find(|element| {
         let [_, y, _, h] = element.rect;
         let name = element.accessible_name.as_deref().unwrap_or_default();
-        let unfolds = ["생각", "bash", "작업"]
+        let unfolds = ["생각", "실행", "작업"]
             .iter()
             .any(|word| name.starts_with(word));
         element.role == "button"

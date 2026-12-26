@@ -31,9 +31,9 @@ fn cp12_part_of_the_conversation_is_missing_from_the_screen() {
         "파서 테스트가 실패해. 원인을 찾아서 고쳐 줘.",
         "생각",
         "접힘 2줄",
-        "bash 실패  cargo test -p parser",
+        "실행 실패  cargo test -p parser",
         "crlf: left: \"a\\r\", right: \"a\"",
-        "edit 완료  src/parser.rs",
+        "고치기 완료  src/parser.rs",
         "`src/parser.rs`에서 `lines()`로 바꿨고, 이제 테스트 셋이 모두 통과합니다.",
     ] {
         assert!(screen.contains(text), "{text} is not in\n{screen}");
@@ -368,9 +368,9 @@ fn cp10_escape_hidden_in_json_reaches_the_screen() {
     let label = ui
         .rows()
         .into_iter()
-        .find(|row| row.contains("bash"))
+        .find(|row| row.contains("실행"))
         .unwrap();
-    assert_eq!(label, "  bash 준비 중  echo ␛[31m\u{fffd}␇ 가");
+    assert_eq!(label, "  실행 준비 중  echo ␛[31m\u{fffd}␇ 가 …");
     // All of the arguments are there when it is unfolded.
     ui.ctrl('o');
     ui.key(KeyCode::Char(' '), NONE);

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use piecrust_client::tool_row;
 use piecrust_core::{Item, ItemId, Progress, Text, ToolState};
 
 use crate::shared::{text, theme};
@@ -35,7 +36,8 @@ pub(super) struct Row {
 
 struct Laid {
     rows: Vec<Row>,
-    /// What a tool call is about, in one line.
+    /// Our word for a tool that we know, and what a tool call is about, in one line.
+    verb: Option<&'static str>,
     about: Text,
     /// The first row of the last line of the body, and the byte where that line starts.
     /// What is before stays when text is added.
@@ -90,9 +92,11 @@ impl Shelf {
         self.laid.remove(&id);
     }
 
-    /// Empty unless the item is a tool call that was laid out.
-    pub(super) fn about(&self, id: ItemId) -> &str {
-        self.laid.get(&id).map_or("", |laid| laid.about.as_str())
+    /// Our word for the tool, and what the call is about. Nothing unless the item is a tool call
+    /// that was laid out.
+    pub(super) fn about(&self, id: ItemId) -> (Option<&'static str>, &str) {
+        let laid = self.laid.get(&id);
+        laid.map_or((None, ""), |laid| (laid.verb, laid.about.as_str()))
     }
 
     pub(super) fn rows(&mut self, id: ItemId, item: &Item) -> &[Row] {
@@ -100,6 +104,7 @@ impl Shelf {
         let width = self.width;
         let laid = self.laid.entry(id).or_insert_with(|| Laid {
             rows: Vec::new(),
+            verb: None,
             about: Text::default(),
             last_line: None,
             open: item.is_open(),
@@ -165,7 +170,22 @@ impl Laid {
                 self.cut(*progress == Progress::Cut);
             }
             Item::Tool(tool) => {
-                self.about = about(&tool.input);
+                let half = tool.state == ToolState::Requested;
+                match tool_row(tool.name.as_str(), &tool.input, half) {
+                    Some(row) => {
+                        let (about, then) = (row.about.as_str(), row.then.as_str());
+                        // Open, it says which tool this was.
+                        let name = if unfolded { tool.name.as_str() } else { "" };
+                        let said = [name, about, then].into_iter();
+                        let said: Vec<_> = said.filter(|words| !words.is_empty()).collect();
+                        self.verb = Some(row.verb);
+                        self.about = Text::new(&said.join(" · "));
+                    }
+                    None => {
+                        self.verb = None;
+                        self.about = about(&tool.input);
+                    }
+                }
                 if unfolded {
                     self.wrapped(Part::Input, &tool.input, quote);
                     self.dropped(&tool.input);

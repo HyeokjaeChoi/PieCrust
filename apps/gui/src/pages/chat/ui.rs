@@ -3,22 +3,23 @@ use std::rc::Rc;
 use piecrust_client::attach::{listed, written};
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
-use piecrust_client::{Command, OPENING, State};
+use piecrust_client::{Command, OPENING, State, tool_row};
 use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
 
 use super::aim;
-use super::call::about;
+use super::call::{Drawn, about};
 use super::find::{self, Part, To, marks};
 use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
-    FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Picture, Placement, PopupItem,
-    PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
-    card as kit_card, col, copies_words, disclosure, dot, el, failed, faint_button, floating,
-    gives, glyphs, icon_button, label, lines, live, mark, paragraph, path, popping, pressable,
-    prose, raised, row, swapping, tag, thumbnail, unfolding, waits_for_another,
+    ARROW_DOWN, ARROW_UP, Align, AutoComplete, BRANCH, CORNER_DOWN_RIGHT, Color, El,
+    FileDialogOptions, FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Picture,
+    Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed,
+    button, card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
+    faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark, paragraph, path,
+    popping, pressable, prose, raised, row, step_line, swapping, tag, thumbnail, unfolding,
+    waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -362,8 +363,27 @@ impl<S: 'static> Row<S> {
                     let words = "메시지를 보내면 여기서 이어집니다.";
                     paragraph(words, theme::NOTE, k.fg.neutral)
                 });
-                self.event(chat, id, Some(sign), "오류", text)
-                    .children(next)
+                let port = self.port;
+                let again = chat.to_retry(id).map(|_| {
+                    let again =
+                        raised("다시 시도", k).on_press(move |state: &mut S, tx: &mut Tx| {
+                            if let Some(request) = (port.get_mut)(state).retry(id) {
+                                (port.ask)(state, request, tx);
+                            }
+                            focus(tx);
+                        });
+                    row().pt(S1).child(again.build(k))
+                });
+                let event = match refused(text.as_str()) {
+                    // What it means in our words, and below it what came.
+                    Some(ours) => {
+                        let came = paragraph(text.as_str(), theme::SMALL, k.fg.muted);
+                        self.event(chat, id, Some(sign), "오류", &Text::new(ours))
+                            .child(self.marked(chat, id, Part::Text, came))
+                    }
+                    None => self.event(chat, id, Some(sign), "오류", text),
+                };
+                event.children(next).children(again)
             }
         }
     }
@@ -460,6 +480,14 @@ impl<S: 'static> Row<S> {
                 .on_press(self.toggle(id))
                 .build(k)
         });
+        let ask = self.port.ask;
+        let branch = icon_button(k, &BRANCH, "여기서 갈라내기")
+            .press_on_return(true)
+            .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Branch(id), tx))
+            .build(k)
+            // On the middle of the last line.
+            .mb(S1)
+            .group_opacity(0.0, 1.0);
         // What was asked starts a part of the conversation. Where the ground of the window is a
         // frame, what the user says is not from inside, and lies on that ground.
         let band = if k.crust {
@@ -468,8 +496,6 @@ impl<S: 'static> Row<S> {
             k.bg.neutral_weak
         };
         let band = col()
-            .role("article")
-            .label("내 메시지")
             .items_start()
             .gap(S2)
             .px(S4)
@@ -485,11 +511,23 @@ impl<S: 'static> Row<S> {
         // As wide as its words, or the whole column. Its words start where those of the answer
         // do either way.
         let band = if k.form {
-            band.max_w(theme::PROMPT).radius(k.radius.lg)
+            band.max_w(theme::PROMPT).shrink().radius(k.radius.lg)
         } else {
-            band.w_full().radius(k.radius.xl)
+            band.grow(1.0).radius(k.radius.xl)
         };
-        col().w_full().items_start().pt(S5).pb(S2).child(band)
+        // The button shows while the pointer is on the message or the keyboard is in it. Its room
+        // is there all the time, so that nothing moves when it shows.
+        let said = row()
+            .role("article")
+            .label("내 메시지")
+            .hover_group()
+            .max_w_full()
+            .items_end()
+            .gap(S1)
+            .child(band.min_w(0.0))
+            .child(branch);
+        let said = if k.form { said } else { said.w_full() };
+        col().w_full().items_start().pt(S5).pb(S2).child(said)
     }
 
     fn thinking(&self, chat: &Chat, id: ItemId, text: &Text, progress: Progress) -> El {
@@ -530,15 +568,29 @@ impl<S: 'static> Row<S> {
             ToolState::Cut => Some(tag(state, theme::SMALL, k.fg.warning)),
         };
         let name = first_line(&tool.name);
-        let about = match (about(&tool.input), tool.state) {
-            (Some(about), _) => about,
-            // Half of it says little, and it would move with each piece.
-            (None, ToolState::Requested) => Text::default(),
-            (None, _) => Text::new(first_line(&tool.input)),
+        let half = tool.state == ToolState::Requested;
+        let ours = tool_row(tool.name.as_str(), &tool.input, half);
+        // Our word for one of our tools, in the font of the app. Any other keeps the name that it
+        // came with, as code.
+        let (called, about, font, then) = match &ours {
+            Some(row) => {
+                let called = tag(row.verb, theme::UI, k.fg.muted).help(name);
+                let font = if row.code { theme::CODE } else { theme::UI };
+                (called, row.about.clone(), font, row.then.as_str())
+            }
+            None => {
+                let called = tag(name, theme::CODE, k.fg.muted).help_when_truncated(name);
+                let about = match (about(&tool.input), tool.state) {
+                    (Some(about), _) => about,
+                    // Half of it says little, and it would move with each piece.
+                    (None, ToolState::Requested) => Text::default(),
+                    (None, _) => Text::new(first_line(&tool.input)),
+                };
+                (called, about, theme::CODE, "")
+            }
         };
         let about = about.as_str();
-        let called = tag(name, theme::UI, k.fg.muted)
-            .help_when_truncated(name)
+        let called = called
             .truncate()
             // What it works on is cut, not its name.
             .shrink_by(0.0)
@@ -548,13 +600,18 @@ impl<S: 'static> Row<S> {
             .gap(S2)
             .center_y()
             .child(self.marked(chat, id, Part::Text, called))
-            .child(label(about, theme::CODE, k.fg.subtle))
+            .children((!about.is_empty()).then(|| label(about, font, k.fg.subtle)))
+            .children((!then.is_empty()).then(|| tag(then, theme::UI, k.fg.subtle)))
             // Another state is another element, which fades in.
             .children(sign.map(|sign| waits_for_another(sign).key(state)));
-        let spoken = if about.is_empty() {
-            format!("{name}, {state}")
-        } else {
-            format!("{name} {about}, {state}")
+        let spoken = match &ours {
+            Some(row) => {
+                let said = [row.verb, about, then].into_iter();
+                let said: Vec<_> = said.filter(|words| !words.is_empty()).collect();
+                format!("{}, {name}, {state}", said.join(" "))
+            }
+            None if about.is_empty() => format!("{name}, {state}"),
+            None => format!("{name} {about}, {state}"),
         };
         let head = disclosure(k, spoken, unfolded.is_some(), line).on_press(self.toggle(id));
         let detail = unfolded.map(|unfolded| self.call(chat, id, tool, unfolded));
@@ -601,6 +658,17 @@ impl<S: 'static> Row<S> {
         let named = |name: El, content: El| col().w_full().gap(S1).child(name).child(content);
         let title = |words: &str| label(words, theme::SMALL, k.fg.muted);
         let input = unfolded.parts.iter().enumerate().map(|(nth, part)| {
+            match part.drawn {
+                Drawn::Code => {}
+                Drawn::Words => {
+                    let text = paragraph(part.text.as_str(), theme::NOTE, k.fg.neutral);
+                    return self.marked(chat, id, Part::Input(nth), text);
+                }
+                Drawn::Step(step) => {
+                    let line = step_line(k, step, part.text.as_str());
+                    return self.marked(chat, id, Part::Input(nth), line);
+                }
+            }
             let name = part.name.as_str();
             let content = if part.starts.len() > theme::OUTPUT_LINES {
                 long(
@@ -629,14 +697,34 @@ impl<S: 'static> Row<S> {
             );
             named(title("출력"), content)
         });
+        // Which tool it was, where the row says our word for it.
+        let real = tool_row(tool.name.as_str(), &tool.input, false).map(|_| {
+            let real = label(first_line(&tool.name), theme::CODE, k.fg.muted);
+            self.marked(chat, id, Part::Text, real)
+        });
         inside(
             col()
                 .gap(S3)
+                .children(real)
                 .children(input)
                 .children(output)
                 .children(shortened(k, &tool.output)),
         )
     }
+}
+
+/// What a failed request of the model means, where the problem has the form that pi gives it: the
+/// HTTP status, a space, and the body. PieCrust's own proxy answers in that form too, and its
+/// words say what happened.
+fn refused(problem: &str) -> Option<&'static str> {
+    let status = problem.split_once(' ')?.0;
+    Some(match status {
+        _ if problem.contains("PieCrust ") => return None,
+        "429" => "모델 제공자의 요청 한도에 걸렸습니다. 잠시 뒤에 다시 시도하세요",
+        "503" | "529" => "모델 제공자가 지금 바쁩니다. 잠시 뒤에 다시 시도하세요",
+        "401" => "API key를 모델 제공자가 받지 않았습니다",
+        _ => return None,
+    })
 }
 
 type Whole<S> = Box<dyn Fn(&S) -> &str>;
@@ -708,11 +796,11 @@ fn composer<S: 'static>(
             "보내기"
         };
         let send = swapping(&ARROW_UP, name, nothing, k).on_press(submit);
-        // Its tooltip has all of what the field may say only in short.
-        if goes_on && chat.answers().is_none() {
-            send.help(WHILE_IT_WORKS)
-        } else {
-            send
+        // Its tooltip has the keys that the field may have no room for.
+        match chat.answers() {
+            None if goes_on => send.help(WHILE_IT_WORKS),
+            None if narrow => send.help("Enter로 보내기"),
+            _ => send,
         }
     };
     // Beside it while a run goes on: what is written can also reach the agent now.
@@ -744,13 +832,12 @@ fn composer<S: 'static>(
             (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
             (State::Opening | State::Choosing, _) => "세션을 연 뒤에 보낼 수 있습니다",
             _ if chat.answers().is_some() => "답을 직접 적고 Enter로 보낼 수도 있습니다",
-            // The longer words would break inside one.
-            (_, Turn::Waiting | Turn::Running) if narrow => "Enter는 이어서, ⌘Enter는 바로",
+            // With less room than the longer words need, the button to send has them.
+            (_, Turn::Waiting | Turn::Running) if narrow => "메시지를 입력하세요",
             (_, Turn::Waiting | Turn::Running) => WHILE_IT_WORKS,
             (_, Turn::Stopping) => "멈추는 중입니다",
             (_, Turn::Ended) => "끝난 세션입니다",
             (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
-            // The longer words would break inside one.
             (_, Turn::Idle) if narrow => "메시지를 입력하세요",
             (_, Turn::Idle) => "메시지를 입력하고 Enter로 보내세요",
         })
@@ -823,7 +910,10 @@ fn composer<S: 'static>(
         // button in it has its own ring. (A ring for the key "input" would also light up for
         // every other field: the last part of the path of each is "input".)
         .focus_visible_within_ring(theme::HAIR, -theme::HAIR, k.stroke.contrast)
-        .focus_within_ring_except("actions");
+        .focus_within_ring_except("actions")
+        .on_layout(move |state: &mut S, rect: [f32; 4]| {
+            (port.get_mut)(state).menus.input = rect[3];
+        });
     // What comes above the input opens, so that the conversation does not jump. What a session
     // brings along is there: its place is new with it.
     let opens = |name: &str, content: Option<El>| {
@@ -853,7 +943,8 @@ fn composer<S: 'static>(
 }
 
 fn microphone<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
-    let voice = chat.voice.as_ref()?;
+    // Where there is no voice input, nothing offers it.
+    let voice = chat.voice.as_ref().filter(|voice| !voice.is_absent())?;
     let name = match (voice.is_recording(), voice.is_conversing()) {
         (false, false) => "받아쓰기",
         (true, false) => "받아쓰기 끝내기",
@@ -988,7 +1079,8 @@ fn asked<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .child(tag(number, theme::SMALL, k.fg.muted))
             .child(paragraph(choice.as_str(), theme::UI, k.fg.neutral).grow(1.0));
         let line = line.child(gives(words, theme::MEASURE, theme::SIDE_ROW));
-        pressable(k, k.bg.neutral_weak, line).on_press(reply(Some(choice.as_str().to_owned())))
+        pressable(k, k.bg.neutral_weak, edged(k, line))
+            .on_press(reply(Some(choice.as_str().to_owned())))
     });
     let card = col()
         .role("group")
@@ -1249,6 +1341,19 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .build(k)
     };
     let again = |words| Some(ask(words, || Request::Again));
+    // The missing key brings the command that puts it there.
+    let said = |words: &str| {
+        commanded(k, words, &chat.steps, move |state: &mut S| {
+            &mut (port.get_mut)(state).steps
+        })
+        .unwrap_or_else(|| paragraph(words, theme::NOTE, k.fg.muted))
+    };
+    let most = if chat.steps.open {
+        theme::NOTICE_OPENED
+    } else {
+        theme::NOTICE
+    };
+    let notice = |k: &Kit, title, words: &str, button| notice(k, title, said(words), most, button);
     match (chat.seat.state, chat.session.turn()) {
         _ if chat.seat.opening => {}
         (State::Lost, _) if chat.seat.known => {
@@ -1259,11 +1364,7 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
         }
         (State::Lost, _) => {
             let next = told.unwrap_or("다시 시도하거나 목록에서 다른 세션을 고르세요.");
-            // The missing key says itself in a few words. The commands that put it there stay.
-            let (title, next) = match next.strip_prefix("LLM key가 없습니다: ") {
-                Some(how) => ("LLM key가 없습니다", how),
-                None => ("세션을 열지 못했습니다", next),
-            };
+            let title = "세션을 열지 못했습니다";
             return Some(notice(k, title, next, again("다시 시도")));
         }
         (State::OtherBuild, _) => {
@@ -1349,7 +1450,7 @@ fn queued<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
 }
 
 /// Said by PieCrust, and what to do about it.
-fn notice(k: &Kit, title: &'static str, text: &str, button: Option<El>) -> El {
+fn notice(k: &Kit, title: &'static str, said: El, most: f32, button: Option<El>) -> El {
     let words = col()
         .grow(1.0)
         .min_w(0.0)
@@ -1360,9 +1461,9 @@ fn notice(k: &Kit, title: &'static str, text: &str, button: Option<El>) -> El {
             col()
                 .key("reason")
                 .w_full()
-                .max_h(theme::NOTICE)
+                .max_h(most)
                 .scroll(ScrollSpec::default())
-                .child(paragraph(text, theme::NOTE, k.fg.muted)),
+                .child(said),
         );
     let notice = row()
         .key("notice")
@@ -1396,6 +1497,8 @@ fn status<S: 'static>(
         seconds => format!("{words} {}분 {}초", seconds / 60, seconds % 60),
     };
     let turn = match (chat.seat.state, chat.session.turn()) {
+        // An empty page says it itself.
+        _ if chat.seat.opening && chat.items.is_empty() => String::new(),
         _ if chat.seat.opening => "세션을 여는 중".into(),
         (State::Lost, _) if chat.seat.known => "연결 끊김".into(),
         (State::Lost, _) => "연결 안 됨".into(),
@@ -1458,20 +1561,11 @@ fn place(chat: &Chat, shown: bool, narrow: bool, k: &Kit) -> El {
         .child(label(folder(name), theme::SMALL, k.fg.subtle))
 }
 
-/// The folder that the agent works in, by its name and by its whole path, once that is known.
-pub(crate) fn folder_of(chat: &Chat) -> Option<(String, String)> {
-    let whole = chat.workspace();
-    let known = chat.seat.state == State::Attached && !whole.is_empty();
-    known.then(|| {
-        let name = whole.rsplit('/').find(|part| !part.is_empty());
-        (folder(name.unwrap_or(whole)), whole.to_owned())
-    })
-}
-
-/// What the bar says about where the agent works. `None` while there is no conversation.
+/// What the bar says about where the agent works. `None` while neither that nor a conversation is
+/// known.
 pub(crate) fn headed(chat: &Chat, narrow: bool, k: &Kit) -> Option<El> {
     let shown = chat.seat.state == State::Attached;
-    (!chat.items.is_empty()).then(|| place(chat, shown, narrow, k))
+    (shown || !chat.items.is_empty()).then(|| place(chat, shown, narrow, k))
 }
 
 /// A folder whose name would push everything else out of the row is shortened.

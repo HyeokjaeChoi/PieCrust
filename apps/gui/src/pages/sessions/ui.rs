@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use piecrust_client::{Command, Kept, Open, SessionEntry, SessionId};
+use piecrust_client::{Command, Kept, NOT_LISTED, Open, SessionEntry, SessionId};
 use piecrust_core::Text;
 use piecrust_core::find::Words;
 
@@ -143,6 +143,8 @@ pub(crate) fn menu<S: 'static>(
 pub(crate) fn view<S: 'static>(
     sessions: &Sessions,
     waited: bool,
+    // A session is being opened, and the list comes after it.
+    opening: bool,
     // That of a row of the list.
     width: f32,
     k: &Rc<Kit>,
@@ -160,13 +162,14 @@ pub(crate) fn view<S: 'static>(
                 .filter(|entries| !entries.is_empty())
                 .map(|_| search(sessions, k, port)),
         )
-        .child(list(sessions, waited, width, k, port))
+        .child(list(sessions, waited, opening, width, k, port))
 }
 
 /// `waited` is whether the start already took longer than anyone overlooks.
 fn list<S: 'static>(
     sessions: &Sessions,
     waited: bool,
+    opening: bool,
     width: f32,
     k: &Rc<Kit>,
     port: Port<S, Sessions>,
@@ -180,15 +183,11 @@ fn list<S: 'static>(
         .min_h(0.0);
     let note = |words: &str, color| paragraph(words, theme::NOTE, color);
     let note = match &sessions.entries {
-        None if waited && sessions.waits => Some(note("세션 목록을 불러오는 중입니다", k.fg.muted)),
-        None if waited => Some(
+        None if sessions.unread => Some(
             col()
                 .gap(S3)
                 .items_start()
-                .child(note(
-                    "세션 목록이 아직 없습니다. 다시 읽기를 눌러 보세요.",
-                    k.fg.muted,
-                ))
+                .child(note(NOT_LISTED, k.fg.muted))
                 .child(
                     raised("다시 읽기", k)
                         .on_press(move |state: &mut S, tx: &mut Tx| {
@@ -197,6 +196,8 @@ fn list<S: 'static>(
                         .build(k),
                 ),
         ),
+        // While it is on its way, a moment shows nothing.
+        None if waited && (sessions.waits || opening) => Some(note("불러오는 중", k.fg.muted)),
         None => return page,
         Some(entries) if entries.is_empty() => Some(
             col()
@@ -277,9 +278,11 @@ fn entry<S: 'static>(
     let title = title.unwrap_or("(빈 대화)");
     let hit = sessions.hit(&entry.id);
     let words = hit.map(|(words, _)| words);
-    let line = hit.map(|(words, line)| match line {
-        Some(line) => near(words, line.as_str()),
-        None => "이름에 있습니다".to_owned(),
+    let line = hit.and_then(|(words, line)| match line {
+        // The title says it already.
+        Some(line) if line.as_str().trim() == title => None,
+        Some(line) => Some(near(words, line.as_str())),
+        None => Some("이름에 있습니다".to_owned()),
     });
     let age = sessions.age(entry);
     let open = sessions.open.as_deref() == Some(entry.id.as_str());
@@ -300,9 +303,10 @@ fn entry<S: 'static>(
     {
         name = format!("{name}, {part}");
     }
-    // What goes on matters more than when. Below a list of past times "ago" says nothing.
+    // What goes on matters more than when.
     let aside = match (entry.running, entry.approvals) {
-        (false, _) => tag(age.trim_end_matches(" 전"), theme::SMALL, k.fg.subtle),
+        // "1일" alone reads as a date.
+        (false, _) => tag(age, theme::SMALL, k.fg.subtle),
         (true, 0) => live(k).help(state.clone()),
         (true, waiting) => waits(k, waiting as usize).help(state.clone()),
     };
@@ -377,7 +381,15 @@ fn entry<S: 'static>(
         .focusable(false)
         .pin(None, Some(0.0), Some(0.0), None)
         .group_opacity(rest, hovered);
-    row().w_full().hover_group().child(line).child(more)
+    // The line paints its own hover, which would make it the group of what stands in it: one
+    // group with the row, so that the button and what makes room for it change together.
+    let group = row_key(&entry.id);
+    let line = line.hover_group_shared(group.clone());
+    row()
+        .w_full()
+        .hover_group_shared(group)
+        .child(line)
+        .child(more)
 }
 
 /// Below its button.

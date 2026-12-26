@@ -29,6 +29,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
+mod entry;
 mod frame;
 mod import;
 mod rpc;
@@ -38,6 +39,7 @@ use std::fmt;
 
 use piecrust_core::{Effect, Event};
 
+pub use entry::{Entry, EntryKind, entry};
 pub use frame::MAX_LINE;
 pub use import::{Foreign, foreign, record};
 pub use rpc::Image;

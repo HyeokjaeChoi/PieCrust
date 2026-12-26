@@ -4,7 +4,7 @@ use piecrust_client::{MAX_NAME, OFFER_WARNING, what_goes};
 
 use super::choices::{self, words};
 use super::panels::{Panel, Place, Side};
-use super::{App, Dialog, Question};
+use super::{App, Dialog, Question, branch};
 use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
@@ -91,6 +91,9 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         Some(Dialog::Shortcuts) => shortcuts(app, k, &mut layers),
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
+        Some(Dialog::Branch(place)) => {
+            branch::view(place, app.branching.as_ref(), k, &mut layers);
+        }
         Some(Dialog::Settings) => settings_card(app, k, &mut layers),
         Some(Dialog::Doctor) => diagnosis_card(app, k, &mut layers),
         None => {}
@@ -337,6 +340,7 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
         .child(sessions::view(
             &app.sessions,
             app.waited,
+            app.desk.is_opening(),
             width,
             k,
             App::sessions_port(),
@@ -346,27 +350,16 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
 fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Vec<El>) -> El {
     // In one look the bar says which session this is also beside the list, and where it works.
     let narrow_row = app.layout.row() < theme::ROOMY;
-    let heading = |words: String| {
-        label(words, theme::UI_STRONG, k.fg.neutral)
+    let folder = k.form.then(|| chat::headed(&app.chat, narrow_row, k));
+    let folder = folder.flatten();
+    // Or else the list beside it says which session this is.
+    let title = (alone || folder.is_some()).then(|| {
+        let name = title(app).unwrap_or("새 세션").to_owned();
+        label(name, theme::PANEL_TITLE, k.fg.neutral)
             .role("heading")
             .level(1)
             .key("title")
-    };
-    let session = || title(app).unwrap_or("새 대화").to_owned();
-    // Until the user names a session, its name is only what was asked first, which stands right
-    // below. The bar says the folder then, and the heading is still that of the session.
-    let named = app.desk.id().is_some_and(|id| app.sessions.named(id));
-    let unnamed = (k.form && !named).then(|| chat::folder_of(&app.chat));
-    let (title, folder) = match unnamed.flatten() {
-        Some((name, whole)) => (Some(heading(name).label(session()).help(whole)), Some(el())),
-        None => {
-            let folder = k.form.then(|| chat::headed(&app.chat, narrow_row, k));
-            let folder = folder.flatten();
-            // Or else the list beside it says which session this is.
-            let title = (alone || folder.is_some()).then(|| heading(session()));
-            (title, folder)
-        }
-    };
+    });
     let new = icon_button(k, &WRITE, "새 세션")
         .press_on_return(true)
         .on_press(new_session);
@@ -460,6 +453,8 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
         .item(MenuItem::new("세션 목록 새로 고침").on_select(App::list))
         .item(MenuItem::new("대화 내보내기…").on_select_tx(App::export_open))
         .item(MenuItem::new("대화 가져오기…").on_select_tx(App::import))
+        // Also without a message: putting files back may be undone there.
+        .item(MenuItem::new("갈라내기…").on_select(|app: &mut App| app.ask_to_branch(None)))
         .item(item("설정", "settings").on_select(App::open_settings))
         .item(item("진단", "doctor").on_select(App::diagnose));
     if app.lives() {
@@ -472,7 +467,7 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
     menu.build(k, layers)
 }
 
-fn close(app: &mut App, tx: &mut Tx) {
+pub(super) fn close(app: &mut App, tx: &mut Tx) {
     app.close_dialog(tx);
 }
 
@@ -569,7 +564,7 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
     let (title, about, no, yes) = match question {
         Question::Delete(_, weighed) => (
             "이 세션을 지울까요?",
-            &*what_goes(*weighed),
+            &*what_goes(weighed),
             "그대로 두기",
             "지우기",
         ),
@@ -732,7 +727,12 @@ fn diagnosis_card(app: &App, k: &Rc<Kit>, layers: &mut Vec<El>) {
         .close_label("닫기")
         .on_close_tx(close);
     let checks = app.choices.checks.as_deref();
-    let content = settings::diagnosis(checks, k);
+    let content = settings::diagnosis(
+        checks,
+        &app.choices.steps,
+        |app: &mut App| &mut app.choices.steps,
+        k,
+    );
     let again = checks.map(|_| settings::diagnose_again(k, App::ask));
     framed(card, k, content, again.into_iter().collect(), layers);
 }

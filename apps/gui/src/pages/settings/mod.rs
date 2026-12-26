@@ -6,8 +6,9 @@ use piecrust_client::{Check, Health, Settings, StatusPart, Theme};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, Kit, SegmentedControl, Switch, Tx, WARNING, button, col, failed, glyphs, keycaps, label,
-    mark, meanwhile, paragraph, quiet, row, still, tag, unfolding, waits_for_another,
+    El, Kit, SegmentedControl, Steps, Switch, Tx, WARNING, button, col, commanded, failed, glyphs,
+    keycaps, label, mark, meanwhile, paragraph, quiet, row, still, tag, unfolding,
+    waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -201,7 +202,12 @@ fn command(fix: &str) -> bool {
 }
 
 /// Nothing while the answer is on its way.
-pub(crate) fn diagnosis(checks: Option<&[Check]>, k: &Rc<Kit>) -> El {
+pub(crate) fn diagnosis<S: 'static>(
+    checks: Option<&[Check]>,
+    steps: &Steps,
+    of: fn(&mut S) -> &mut Steps,
+    k: &Rc<Kit>,
+) -> El {
     let Some(checks) = checks else {
         let waits = "확인하는 중입니다. 몇 초 걸립니다.";
         let waits = paragraph(waits, theme::NOTE, k.fg.muted).role("status");
@@ -222,6 +228,9 @@ pub(crate) fn diagnosis(checks: Option<&[Check]>, k: &Rc<Kit>) -> El {
             .child(tag(check.health.words(), theme::SMALL, color));
         let fix = check.fix.as_ref().map(|fix| {
             let words = fix.as_str();
+            if let Some(key) = commanded(k, words, steps, of) {
+                return key;
+            }
             if !command(words) {
                 return paragraph(words, theme::NOTE, k.fg.neutral);
             }
@@ -232,11 +241,19 @@ pub(crate) fn diagnosis(checks: Option<&[Check]>, k: &Rc<Kit>) -> El {
                 .radius(k.radius.md)
                 .fill(k.bg.neutral_weak.rest)
         });
+        // The sentence of the remedy may say it, and once is enough.
+        let said = check.said.as_str();
+        let remedy = check
+            .fix
+            .as_ref()
+            .and_then(|fix| fix.as_str().lines().next());
+        let said = (!remedy.is_some_and(|line| line.contains(said)))
+            .then(|| paragraph(said, theme::NOTE, k.fg.muted));
         col()
             .w_full()
             .gap(S1)
             .child(head)
-            .child(paragraph(check.said.as_str(), theme::NOTE, k.fg.muted))
+            .children(said)
             .children(fix)
     });
     let page = col().w_full().gap(S4).children(found);

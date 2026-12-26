@@ -14,6 +14,7 @@ use piecrust_core::{
 };
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
 use piecrust_protocol::attach::Upload;
+use piecrust_protocol::branch::Branch;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::instructions::{
@@ -22,6 +23,7 @@ use piecrust_protocol::instructions::{
 use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::mcp::{self, Mcp};
 use piecrust_protocol::memory::{Memory, Note, Remember};
+use piecrust_protocol::points::{At, Effect, Listed, Look, Mark, Restore, WayBack, WaysBack};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_protocol::servers::Server;
 use piecrust_protocol::{
@@ -520,6 +522,79 @@ fn cp04_message_asks_for_a_file_outside_the_workspace() {
     }
 }
 
+#[expect(clippy::unwrap_used, reason = "the session has items")]
+fn branches() -> [Ask; 4] {
+    let session = session();
+    let (before, _) = session.transcript().iter().next().unwrap();
+    let branch = |files| {
+        Ask::Branch(Branch {
+            id: id(),
+            before,
+            files,
+        })
+    };
+    [
+        branch(None),
+        branch(Some(restore())),
+        Ask::Points(At::Message(before)),
+        Ask::Points(At::Restore(4)),
+    ]
+}
+
+fn restore() -> Restore {
+    Restore {
+        then: "1".into(),
+        now: "2".into(),
+        files: vec![path("d/가")],
+    }
+}
+
+fn take_back() -> Ask {
+    Ask::TakeBack {
+        run: 4,
+        files: restore(),
+    }
+}
+
+/// Every answer about how the files were.
+fn points() -> Vec<ToUi> {
+    let listed = |effect, mark| Listed {
+        path: path("d/가"),
+        effect,
+        mark,
+    };
+    let look = Look {
+        then: "1".into(),
+        now: "2".into(),
+        files: vec![
+            listed(Effect::Changes, Mark::Chosen),
+            listed(Effect::Returns, Mark::Offered(Text::new("other"))),
+            listed(Effect::Goes, Mark::Stays(Text::new("link"))),
+        ],
+        nameless: 1,
+    };
+    let ways = WaysBack {
+        ways: vec![WayBack {
+            run: 4,
+            files: 2,
+            at: 5,
+            until: 6,
+        }],
+        bytes: 7,
+    };
+    let [branch, _, _, at] = branches();
+    vec![
+        found(branch.clone(), Found::Branch(Ok(id()))),
+        failed(branch),
+        found(at.clone(), Found::Points(At::Restore(4), Ok(look))),
+        failed(at),
+        found(Ask::WaysBack, Found::WaysBack(Ok(ways))),
+        failed(Ask::WaysBack),
+        found(take_back(), Found::TakeBack(Ok(id()))),
+        failed(take_back()),
+    ]
+}
+
 fn folders() -> Ask {
     Ask::Folders(vec![path(""), path("d")])
 }
@@ -783,7 +858,7 @@ fn cp11_message_changes_without_a_new_version() {
         unknown,
         answer,
     };
-    let to_session = [
+    let mut to_session = vec![
         ToSession::Submit("가\n\"\u{1b}".into()),
         ToSession::Abort(2),
         ToSession::Order(Order::Model("m".into())),
@@ -825,6 +900,8 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Ask(Ask::Withdraw(5173)),
         ToSession::Ask(Ask::Skill(Text::new("s"), true)),
     ];
+    to_session.extend(branches().map(ToSession::Ask));
+    to_session.extend([Ask::WaysBack, take_back()].map(ToSession::Ask));
     let changes = |cut, hidden| {
         let changes = Changes {
             diff: Text::new("+가\n"),
@@ -887,6 +964,7 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(failed(asked));
     to_ui.push(found(Ask::Mcp, Found::Mcp(Ok(Box::new(servers())))));
     to_ui.push(failed(Ask::Mcp));
+    to_ui.extend(points());
     to_ui.extend(served());
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
@@ -898,7 +976,8 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
-            ToSession::Ask(Ask::Review(_) | Ask::Skill(..) | Ask::Memory(_)) => {}
+            ToSession::Ask(Ask::Review(_) | Ask::Branch(_) | Ask::Skill(..) | Ask::Memory(_)) => {}
+            ToSession::Ask(Ask::Points(_) | Ask::WaysBack | Ask::TakeBack { .. }) => {}
             ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
@@ -912,7 +991,8 @@ fn cp11_message_changes_without_a_new_version() {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
                 Found::Changes(_) | Found::Environment(_) | Found::Git(_) | Found::Mcp(_) => {}
                 Found::Instructions(_) | Found::Commands(_) => {}
-                Found::Review(_) | Found::Memory(_) => {}
+                Found::Review(_) | Found::Branch(_) | Found::Memory(_) => {}
+                Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
                 Found::Offered(..) | Found::Withdrawn(..) => {}
             },
         }

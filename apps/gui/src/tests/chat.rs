@@ -16,7 +16,7 @@ fn cp12_gui_part_of_the_conversation_is_missing() {
     let (work, answer) = events.split_at(answer.unwrap());
     // While it works each step has a line.
     let mut ui = Ui::after(USUAL, work.to_vec());
-    let failed = "bash cargo test -p parser, 실패";
+    let failed = "실행 cargo test -p parser, bash, 실패";
     assert!(ui.names("button").contains(&failed.into()));
     // What somebody reads stays open when the answer comes.
     let mut reads = Ui::after(USUAL, work.to_vec());
@@ -34,9 +34,9 @@ fn cp12_gui_part_of_the_conversation_is_missing() {
     for expected in [
         "파서 테스트가 실패해. 원인을 찾아서 고쳐 줘.",
         "먼저 실패하는 테스트를 본다.",
-        "bash",
+        "실행",
         "실패",
-        "edit",
+        "고치기",
         "완료",
         "남긴 것입니다.",
         "이제 테스트 셋이 모두 통과합니다.",
@@ -186,6 +186,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "대화 내보내기",
         "대화 가져오기",
         "세션 끝내기",
+        "갈라내기",
         "대화에서 찾기",
         "받아쓰기",
         "음성대화",
@@ -434,18 +435,27 @@ fn cp12_gui_tool_line_does_not_say_what_the_tool_does() {
     let mut ui = Ui::after(USUAL, events);
     let lines = ui.names("button");
     for expected in [
-        "bash cargo test …, 준비 중",
-        "read src/parser.rs, 준비 중",
+        "실행 cargo test …, bash, 준비 중",
+        "읽기 src/parser.rs 40행부터, read, 준비 중",
+        // A tool that is not one of ours keeps its name.
         r#"tracker {"issue":42}, 실행 중"#,
-        "bash, 준비 중",
+        "실행, bash, 준비 중",
     ] {
         assert!(lines.contains(&expected.into()), "{expected}: {lines:#?}");
     }
     // Nothing of the call is left out below its line.
-    ui.click("button", "bash cargo test …, 준비 중");
+    ui.click("button", "실행 cargo test …, bash, 준비 중");
     for expected in ["cargo clippy", "timeout", "120"] {
         assert!(ui.shows(expected), "{expected}");
     }
+    // What is only words of the model is not shown as JSON, under the real name of the tool.
+    let steps = r#"{"steps":[{"text":"줄 나누기 고치기","state":"done"}]}"#;
+    let events = fixtures::message(&[fixtures::call("1", "todo", steps)]);
+    let mut ui = Ui::after(USUAL, events);
+    ui.click("button", "할 일 1개 중 1개 끝남, todo, 준비 중");
+    assert!(ui.shows("완료, 줄 나누기 고치기"), "{:#?}", ui.texts());
+    assert!(ui.texts().contains(&"todo".into()), "{:#?}", ui.texts());
+    assert!(!ui.shows("steps"), "{:#?}", ui.texts());
 }
 
 #[test]
@@ -528,6 +538,31 @@ fn cp12_gui_error_does_not_say_what_to_do_next() {
     let mut ui = Ui::after(USUAL, fixtures::prompt("시작"));
     ui.events([Event::Problem("429".into()), Event::RunSettled]);
     assert!(ui.shows("메시지를 보내면 여기서 이어집니다."));
+    // A failed request says what it means, above what came, and the message goes again.
+    let came = r#"429 {"type":"error","error":{"type":"rate_limit_error"}}"#;
+    ui.events([Event::Problem(came.into()), Event::RunSettled]);
+    assert!(
+        ui.shows("모델 제공자의 요청 한도에 걸렸습니다"),
+        "{:#?}",
+        ui.texts()
+    );
+    assert!(ui.shows("rate_limit_error"), "{:#?}", ui.texts());
+    // Only at the last problem.
+    let buttons = ui.names("button");
+    assert_eq!(
+        buttons.iter().filter(|name| *name == "다시 시도").count(),
+        1
+    );
+    ui.sent();
+    ui.click("button", "다시 시도");
+    assert_eq!(ui.sent(), [Command::Submit("시작".into())]);
+    assert!(!ui.names("button").contains(&"다시 시도".into()));
+    // PieCrust's own refusal has the same form and keeps its words.
+    let ours = "429 PieCrust refused this request: busy";
+    ui.events([Event::Problem(ours.into()), Event::RunSettled]);
+    assert!(ui.texts().contains(&ours.into()), "{:#?}", ui.texts());
+    ui.events(fixtures::prompt("다음"));
+    assert!(!ui.names("button").contains(&"다시 시도".into()));
     ui.lose_link();
     assert!(ui.shows("대화와 쓰던 글은 그대로 있습니다. 다시 연결하면 이어집니다."));
 }

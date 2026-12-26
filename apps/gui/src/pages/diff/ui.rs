@@ -265,13 +265,18 @@ fn head<S: 'static>(
     covers: Option<f32>,
 ) -> El {
     let split = diff.state.mode() == DiffMode::Split;
-    let columns = icon_button(k, &COLUMNS, "두 열로 보기")
+    let name = if split {
+        "한 열로 보기"
+    } else {
+        "두 열로 보기"
+    };
+    let columns = icon_button(k, &COLUMNS, name)
         .press_on_return(true)
         .pressed(split)
         .on_press(move |state: &mut S| (port.get_mut)(state).split(!split));
     let columns = if split {
-        let ground = k.bg.neutral_weak.rest;
-        columns.skin_with(move |skin| skin.fill(ground))
+        let (ground, ink) = (k.bg.neutral_weak.rest, k.fg.accent);
+        columns.skin_with(move |skin| skin.fill(ground).icon(ink))
     } else {
         columns
     };
@@ -459,9 +464,8 @@ fn hunk_head<S: 'static>(
         .pressed(seen)
         .on_press(move |state: &mut S| (port.get_mut)(state).toggle_seen(file, hunk));
     let mark = if seen {
-        let ground = k.bg.neutral_weak.rest;
-        let (rest, over) = (k.fg.subtle, k.fg.neutral);
-        mark.skin_with(move |skin| skin.fill(ground).icon(rest).icon_hover(over))
+        let (ground, ink) = (k.bg.positive_weak, k.fg.positive);
+        mark.skin_with(move |skin| skin.fill(ground).icon(ink).icon_hover(ink))
     } else {
         mark
     };
@@ -477,12 +481,14 @@ fn hunk_head<S: 'static>(
     all.push(part.header());
     let all = all.join(", ");
     // What git wrote after the second `@@`, which names the function. It is cut where the line
-    // ends: all of it is in the tooltip.
+    // ends, and only then a tooltip above the head says all: below, it would lie on the code.
     let place = if !part.section.is_empty() {
         tag(part.section.as_str(), theme::CODE, k.fg.subtle)
             .truncate()
             .min_w(0.0)
             .shrink()
+            .help_when_truncated(all.clone())
+            .help_above()
     } else if let Some(lines) = left {
         tag(
             format!("앞의 {lines}줄은 그대로"),
@@ -499,8 +505,7 @@ fn hunk_head<S: 'static>(
     let head = row()
         .key(format!("hunk {file} {hunk}"))
         .role("group")
-        .label(all.clone())
-        .help(all)
+        .label(all)
         .w_full()
         .h(theme::HUNK_HEAD)
         .px(S4)

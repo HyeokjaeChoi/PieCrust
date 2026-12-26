@@ -74,6 +74,10 @@ const COMMANDS: &[Entry] = &[
         },
     },
     Entry {
+        names: ["갈라내기", "fork"],
+        does: |app, _| app.ask_to_branch(None),
+    },
+    Entry {
         names: ["대화에서 찾기", "find"],
         does: |app, tx| app.find(tx),
     },

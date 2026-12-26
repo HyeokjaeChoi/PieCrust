@@ -2256,7 +2256,7 @@ fn cp12_gui_what_increased_contrast_asks_for_has_no_edge() {
 }
 
 #[test]
-fn cp12_gui_bar_says_again_what_was_asked_first() {
+fn cp12_gui_bar_does_not_say_which_session_is_open() {
     let listed = |name: Option<&str>| {
         let mut session = entry(9, "~/work/parser", "파서를 고쳐 줘", 5, true);
         session.name = name.map(Text::new);
@@ -2270,17 +2270,22 @@ fn cp12_gui_bar_says_again_what_was_asked_first() {
         let shown = title.text.unwrap().replace('\u{2060}', "");
         (shown, title.accessible_name.unwrap())
     };
-    let said = |shown: &str, name: &str| (shown.to_owned(), name.to_owned());
+    let said = |name: &str| (name.to_owned(), name.to_owned());
     let mut ui = Ui::new(WIDE);
-    assert_eq!(heading(&ui), said("work", "새 대화"));
+    assert_eq!(heading(&ui), said("새 세션"));
     ui.events([Event::UserMessage("파서를 고쳐 줘".into())]);
     ui.update(listed(None));
-    // The folder, once: no path beside it or below the input.
-    assert_eq!(heading(&ui), said("work", "파서를 고쳐 줘"));
-    assert!(!ui.shows("~/"), "{:#?}", ui.texts());
+    // What was asked first, then where it works, once: nothing below the input.
+    assert_eq!(heading(&ui), said("파서를 고쳐 줘"));
+    assert_eq!(
+        ui.texts()
+            .iter()
+            .filter(|text| text.as_str() == "work")
+            .count(),
+        1
+    );
     ui.update(listed(Some("파서 손보기")));
-    assert_eq!(heading(&ui), said("파서 손보기", "파서 손보기"));
-    assert!(ui.shows("~/"));
+    assert_eq!(heading(&ui), said("파서 손보기"));
 }
 
 #[test]
@@ -2345,4 +2350,26 @@ fn cp12_gui_icon_of_the_rail_is_out_of_reach() {
     // Some systems wait for the pointer to move before they call it a drag.
     ui.window.pointer_move(x + 2.0 * theme::RAIL, y);
     assert!(ui.window.core_mut().take_titlebar_action().is_some());
+}
+
+#[test]
+fn cp12_gui_menu_below_the_input_covers_it() {
+    for size in [SMALL, USUAL] {
+        let mut ui = Ui::new(size);
+        ui.events(fixtures::status());
+        ui.events([Event::UserMessage("고쳐 줘".into())]);
+        for button in ["모델, Claude Sonnet 4.6", "토큰, 컨텍스트 24%"] {
+            ui.click("button", button);
+            let elements = ui.window.elements();
+            let menu = elements.iter().find(|element| element.role == "menu");
+            let [_, y, _, height] = menu.unwrap().rect;
+            let input = named(&ui, "textbox", "메시지").rect[1];
+            assert!(
+                y + height <= input,
+                "{size:?} {button}: {} {input}",
+                y + height
+            );
+            ui.press(Key::Escape);
+        }
+    }
 }

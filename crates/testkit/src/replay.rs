@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use piecrust_client::approval::{self, Answer, Ending};
+use piecrust_client::approval::{self, Answer, Ending, What};
 use piecrust_client::attach::ATTACHED_MARK;
 use piecrust_client::review::{Discarded, Review};
 use piecrust_client::{
@@ -25,6 +25,7 @@ use piecrust_core::{
 };
 use piecrust_protocol::SessionId;
 use piecrust_protocol::memory::{Memory, Note, Remember};
+use piecrust_protocol::points::Look;
 
 use crate::fixtures;
 
@@ -66,6 +67,45 @@ const ANNOUNCED: &str = "에이전트의 커밋 2개를 저장소로 꺼냈습�
     abc1234 파서가 Windows 줄바꿈을 남기지 않게 한다\n\
     def5678 줄 나누기 테스트를 더한다\n\
     커밋 1개는 꺼내지 않았습니다: 0badcafe는 .git 밖을 가리키는 심볼릭 링크를 더합니다.";
+
+/// What every prompt is answered with. Long, so that a picture finds it half said.
+const ANSWER: &str = "파서의 줄 나누기를 다시 살펴보겠습니다.\n\n\
+    지금 코드는 `split('\\n')`으로 줄을 나눕니다. 이렇게 하면 Windows에서 만든 파일은 줄마다 `\\r`이 \
+    하나씩 남고, 빈 줄을 비교하는 곳에서 어긋납니다. `lines()`는 `\\r\\n`과 `\\n`을 모두 줄 끝으로 \
+    보기 때문에 따로 지울 필요가 없습니다.\n\n\
+    다만 두 가지는 확인해야 합니다. 첫째, 파일 끝의 줄바꿈 뒤에 생기던 빈 줄이 이제는 생기지 \
+    않습니다. 줄 수를 세는 곳이 이 빈 줄에 기대고 있는지 찾아보겠습니다. 둘째, 홀로 있는 `\\r`은 \
+    그대로 남습니다. 오래된 Mac 형식까지 읽어야 한다면 따로 처리해야 합니다.\n\n\
+    테스트를 먼저 하나 더하겠습니다. 끝에 줄바꿈이 있는 파일과 없는 파일을 나란히 두고, 두 \
+    경우의 줄 수가 같은지 봅니다. 통과하면 나머지 테스트를 다시 돌려 다른 곳이 달라지지 않았는지 \
+    확인하겠습니다.";
+
+/// The lines of `boundary` for a key that is not there, on macOS.
+const NO_KEY: &str = "API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n\
+    security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
+    까닭: Keychain에 항목이 없습니다.\n\
+    명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\
+    -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.\n\
+    전에 넣은 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security delete-generic-password \
+    -s PieCrust -a anthropic-api-key";
+
+/// The line of the session about the `number`th of [`fixtures::questions`], as it words it.
+fn settled(number: usize, ending: &Ending) -> Option<String> {
+    let (question, _) = fixtures::questions()
+        .into_iter()
+        .nth(number.checked_sub(1)?)?;
+    let what = question.what;
+    let (did, did_not) = match what {
+        What::Push { .. } | What::McpCall { .. } => ("보냈습니다", "보내지 않았습니다"),
+        What::Host(_) => ("이 세션이 끝날 때까지 열어 둡니다", "열지 않았습니다"),
+        What::Command { .. } => ("실행했습니다", "실행하지 않았습니다"),
+    };
+    let what = what.in_short();
+    Some(match ending {
+        Ending::Refused => format!("거부함 · {what}. {did_not}."),
+        _ => format!("승인함 · {what}. {did}."),
+    })
+}
 
 /// The links that a [`desk`] has made, and what each began with. The last one is in use.
 pub type Links = Rc<RefCell<Vec<(Option<Open>, FarEnd)>>>;
@@ -153,7 +193,7 @@ impl Replay {
 
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
-            "short" | "servers" => fixtures::short_session(),
+            "short" | "servers" | "untouched" => fixtures::short_session(),
             "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
@@ -184,7 +224,11 @@ impl Replay {
             "tools" => fixtures::tools(),
             "problem" => {
                 let mut events = fixtures::tools();
-                events.push(Event::Problem("모델이 요청을 받지 않았습니다 (429)".into()));
+                // As pi gives a request that failed: the status, a space and the body.
+                events.push(Event::Problem(
+                    r#"429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"},"request_id":"req_011CZw5qkT3mVbN8"}"#
+                        .into(),
+                ));
                 events.push(Event::RunSettled);
                 events
             }
@@ -246,6 +290,8 @@ impl Replay {
             short_diff: self.name == "review",
             waits: self.name == "waits",
             refuses_offers: self.name == "servers",
+            no_files: self.name == "untouched",
+            branched: None,
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -276,6 +322,9 @@ struct Process {
     waits: bool,
     /// An address would open the user's real browser.
     refuses_offers: bool,
+    /// Going back to a message would change no file.
+    no_files: bool,
+    branched: Option<String>,
 }
 
 /// The UI has gone.
@@ -296,9 +345,7 @@ impl Process {
                 return self.tell(Update::Problem(Text::new(why)));
             }
             ("nokey", _) => {
-                let why = "LLM key가 없습니다: 항목이 없습니다. 이 명령으로 넣으세요: security \
-                    add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n-T를 비워 \
-                    두면 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.";
+                let why = NO_KEY;
                 return self.tell(Update::Problem(Text::new(why)));
             }
             ("build", _) => self.tell(Update::OtherBuild)?,
@@ -406,8 +453,10 @@ impl Process {
                         Answer::Approve => Ending::Done,
                         Answer::Deny => Ending::Refused,
                     };
-                    self.event(Event::Announced(format!("지어낸 결과: {ending:?}")))?;
                     let next = usize::try_from(id.number).unwrap_or_default();
+                    if let Some(said) = settled(next, &ending) {
+                        self.event(Event::Announced(said))?;
+                    }
                     self.tell(Update::Approval(approval::Event::Ended { id, ending }))?;
                     self.ask(next)?;
                 }
@@ -423,6 +472,21 @@ impl Process {
                 }
                 Ok(Command::Ask(ask @ Ask::Offer(port))) if self.refuses_offers => {
                     let found = Found::Offered(port, Err(Text::new("그 서버가 답하지 않습니다")));
+                    self.tell(Update::Found(ask, found))?;
+                }
+                Ok(Command::Ask(Ask::Points(at))) if self.no_files => {
+                    let empty = Look {
+                        files: Vec::new(),
+                        nameless: 0,
+                        ..fixtures::look()
+                    };
+                    let found = Found::Points(at, Ok(empty));
+                    self.tell(Update::Found(Ask::Points(at), found))?;
+                }
+                Ok(Command::Ask(Ask::Branch(asked))) => {
+                    self.branched = Some(asked.id.to_string());
+                    let ask = Ask::Branch(asked);
+                    let found = found(&ask);
                     self.tell(Update::Found(ask, found))?;
                 }
                 Ok(Command::Ask(ask)) => {
@@ -467,9 +531,9 @@ impl Process {
                 }
                 KeptAnswer::Renamed
             }
-            Kept::Weigh(of) if of.as_str() == id(3) => KeptAnswer::Weighed(Some(2)),
-            Kept::Weigh(of) if of.as_str() == id(4) => KeptAnswer::Weighed(None),
-            Kept::Weigh(_) => KeptAnswer::Weighed(Some(0)),
+            Kept::Weigh(of) if of.as_str() == id(3) => KeptAnswer::Weighed(Some(2).into()),
+            Kept::Weigh(of) if of.as_str() == id(4) => KeptAnswer::Weighed(None.into()),
+            Kept::Weigh(_) => KeptAnswer::Weighed(Some(0).into()),
             Kept::Delete { id: of, .. } => {
                 self.sessions.retain(|entry| entry.id != *of);
                 KeptAnswer::Deleted(Vec::new())
@@ -505,6 +569,16 @@ impl Process {
             .zip(1..)
             .find(|(entry, _)| entry.id.as_str() == id);
         let Some((entry, number)) = found else {
+            // The session that was just branched off has nothing before its first message.
+            if self.branched.as_deref() == Some(id) {
+                self.session = Session::default();
+                return self.tell(Update::Attached {
+                    id: id.to_owned(),
+                    workspace: Text::new("~/work/parser"),
+                    folder: "~/work/parser".into(),
+                    session: Box::default(),
+                });
+            }
             let why = format!("{id}: 그런 세션이 없습니다");
             return self.tell(Update::Problem(Text::new(&why)));
         };
@@ -564,11 +638,7 @@ impl Process {
             block: 0,
             content: Block::Answer(String::new()),
         })?;
-        let answer = format!(
-            "보낸 글은 이렇습니다: {text}\n\n이 답은 지어낸 것이고 Esc로 멈출 수 있습니다. "
-        )
-        .repeat(4);
-        let words = answer.split_inclusive(' ').rev().map(str::to_owned);
+        let words = ANSWER.split_inclusive(' ').rev().map(str::to_owned);
         self.answer = words.collect();
         Ok(())
     }
@@ -755,6 +825,10 @@ pub fn found(ask: &Ask) -> Found {
             hunk: discard.hunk,
         }])),
         Ask::Review(_) => Found::Review(Ok(Vec::new())),
+        Ask::Branch(asked) => Found::Branch(Ok(asked.id.clone())),
+        Ask::Points(at) => Found::Points(*at, Ok(fixtures::look())),
+        Ask::WaysBack => Found::WaysBack(Ok(fixtures::ways_back())),
+        Ask::TakeBack { .. } => Found::TakeBack(Ok(SessionId::new(1))),
         Ask::Memory(_) => Found::Memory(Ok(fixtures::memory())),
         Ask::Offer(port) => Found::Offered(
             *port,
@@ -827,19 +901,7 @@ pub fn checks() -> Vec<Check> {
             Some("xcode-select --install"),
         ),
         check("샌드박스", Health::Ok, "시험에 통과했습니다", None),
-        check(
-            "LLM key",
-            Health::Fail,
-            "없습니다",
-            // As long as the real words for macOS.
-            Some(
-                "LLM key가 없습니다: 항목이 없습니다. 이 명령으로 넣으세요: security \
-                 add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n-T를 비워 두면 \
-                 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다. 전에 넣은 \
-                 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security \
-                 delete-generic-password -s PieCrust -a anthropic-api-key",
-            ),
-        ),
+        check("API key", Health::Fail, "없습니다", Some(NO_KEY)),
     ]
 }
 
