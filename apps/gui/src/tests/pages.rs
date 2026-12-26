@@ -75,7 +75,7 @@ fn cp16_gui_narrow_window_loses_the_folder_or_the_reasoning_effort() {
             .any(|name| name.starts_with("추론"))
     );
     ui.click("button", "모델, Claude Sonnet 4.6");
-    ui.click("menuitemcheckbox", "추론 높음");
+    ui.click("menuitemradio", "추론 높음");
     assert_eq!(ui.sent(), [Command::Order(Order::Effort(Effort::High))]);
 }
 
@@ -838,12 +838,12 @@ fn cp16_gui_model_or_cost_cannot_be_seen_or_chosen() {
     ui.press(Key::Escape);
     assert!(!ui.shows("입력 1.2k"));
     ui.click("button", "모델, Claude Sonnet 4.6");
-    ui.click("menuitemcheckbox", "Claude Opus 5.5");
+    ui.click("menuitemradio", "Claude Opus 5.5");
     let opus = Order::Model("claude-opus-5-5".into());
     assert_eq!(ui.sent(), [Command::Order(opus)]);
     assert!(!ui.shows("Opus"));
     ui.click("button", "추론 강도, 추론 중간");
-    ui.click("menuitemcheckbox", "높음");
+    ui.click("menuitemradio", "높음");
     let high = Order::Effort(Effort::High);
     assert_eq!(ui.sent(), [Command::Order(high)]);
 

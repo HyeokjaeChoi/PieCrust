@@ -70,7 +70,7 @@ pub(super) fn buttons<S: 'static>(
     let efforts = |menu: Menu, effort: Effort, before: &str| {
         let offered = status.efforts.iter().map(|offered: &Effort| {
             let words = format!("{before}{}", offered.words());
-            let item = MenuItem::new(words).checked(*offered == effort);
+            let item = MenuItem::new(words).radio(*offered == effort);
             orders(item, Order::Effort(*offered))
         });
         offered.fold(menu, Menu::item)
@@ -81,7 +81,7 @@ pub(super) fn buttons<S: 'static>(
             name.push_str(" · 빠른 모드");
         }
         let offered = status.models.iter().map(|offered| {
-            let mut item = MenuItem::new(offered.name.as_str()).checked(offered.id == model.id);
+            let mut item = MenuItem::new(offered.name.as_str()).radio(offered.id == model.id);
             if chat.session.cost().fast.contains(&offered.id) {
                 item = item.description(cost::fast());
             }

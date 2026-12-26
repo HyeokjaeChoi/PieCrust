@@ -214,7 +214,7 @@ fn cp12_gui_theme_or_status_line_is_not_what_was_chosen() {
     // Its command still opens the menu of the models.
     ui.write("/모델");
     ui.press(Key::Enter);
-    let offered = ui.names("menuitemcheckbox");
+    let offered = ui.names("menuitemradio");
     assert!(
         offered.iter().any(|name| name == "Claude Opus 5.5"),
         "{offered:?}"
