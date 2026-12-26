@@ -200,12 +200,21 @@ pub(super) struct State {
     waiting: HashMap<u64, (Option<u32>, What)>,
     pub(super) tabs: Vec<Tab>,
     last: u32,
-    /// New windows, by target and session, that came before Chrome said which one is ours.
-    windows: Vec<(String, String)>,
+    /// New ones that came before Chrome said which one is ours.
+    windows: Vec<Window>,
     /// The frames that Chrome keeps apart because they are of another site, at any depth: the tab
     /// or the frame around each, and its address.
     pub(super) frames: HashMap<String, (String, String)>,
     pub(super) view: View,
+}
+
+/// A window that stands still before its first page, by Chrome's names for it, for our connection
+/// to it and for the tab that has opened it.
+#[derive(Debug)]
+struct Window {
+    target: String,
+    session: String,
+    opener: String,
 }
 
 /// What an answer is for.
@@ -269,6 +278,9 @@ pub(super) struct Tab {
     pub(super) dialog: Option<Asks>,
     /// Chrome's name for where our own scripts run in the page.
     pub(super) world: String,
+    /// The windows of its pages that are not gone yet, by our connection to each. Until then
+    /// Chrome gives the page no input, and says that it did.
+    pub(super) leaving: Vec<String>,
     pub(super) down: Down,
     pub(super) caret: Option<Caret>,
     pub(super) cursor: Cursor,
@@ -617,7 +629,11 @@ impl Chrome {
                 state.order(None, "Fetch.continueWithAuth", answer, What::Nothing)?;
             }
             Some("Target.attachedToTarget") => {
-                state.arrived(of("/targetInfo/targetId"), of("/sessionId"))?;
+                state.arrived(Window {
+                    target: of("/targetInfo/targetId"),
+                    session: of("/sessionId"),
+                    opener: of("/targetInfo/openerId"),
+                })?;
             }
             Some("Target.detachedFromTarget") => {
                 let session = of("/sessionId");
@@ -625,6 +641,7 @@ impl Chrome {
                 if let Some(number) = gone.map(|tab| tab.number) {
                     state.close(number)?;
                 }
+                state.left(&session, &self.policy)?;
             }
             // It tells of the tabs too, which have us attached.
             Some("Target.targetCreated" | "Target.targetInfoChanged")
@@ -818,30 +835,36 @@ impl State {
                 self.order(None, "Target.closeTarget", which, What::Nothing)?;
             }
         }
-        for (target, session) in std::mem::take(&mut self.windows) {
-            self.arrived(target, session)?;
+        for window in std::mem::take(&mut self.windows) {
+            self.arrived(window)?;
         }
         Ok(())
     }
 
-    fn arrived(&mut self, target: String, session: String) -> Result<(), Gone> {
-        let ours = |tab: &&mut Tab| tab.target == target && tab.session.is_empty();
+    fn arrived(&mut self, window: Window) -> Result<(), Gone> {
+        let ours = |tab: &&mut Tab| tab.target == window.target && tab.session.is_empty();
         if let Some(tab) = self.tabs.iter_mut().find(ours) {
-            tab.session = session;
+            tab.session = window.session;
             let number = tab.number;
             return self.equip(number);
         }
-        if self.tabs.iter().any(|tab| tab.target.is_empty()) {
-            self.windows.push((target, session));
+        // Ours have no opener.
+        if window.opener.is_empty() && self.tabs.iter().any(|tab| tab.target.is_empty()) {
+            self.windows.push(window);
             return Ok(());
+        }
+        let opener = |tab: &&mut Tab| tab.target == window.opener;
+        if let Some(tab) = self.tabs.iter_mut().find(opener) {
+            tab.leaving.push(window.session.clone());
         }
         // A window that a page opens. It stands still until the last order, and in this order it
         // goes without having asked for anything.
-        let which = json!({ "targetId": target });
+        let which = json!({ "targetId": window.target });
         self.order(None, "Target.closeTarget", which, What::Nothing)?;
         let orders = self.orders.as_mut().ok_or(Gone)?;
         let go_on = "Runtime.runIfWaitingForDebugger";
-        orders.order(Some(&session), go_on, json!({})).map(drop)
+        let go_on = orders.order(Some(&window.session), go_on, json!({}));
+        go_on.map(drop)
     }
 
     /// Everything that a tab needs before its first page.

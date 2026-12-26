@@ -118,6 +118,12 @@ impl Page<'_> {
 
     /// Uses the page as a user would, and waits for what comes of it.
     pub(super) async fn act(&self, act: &Act) -> Result<(), Problem> {
+        // Beside a window of its own the page would not hear of it.
+        let alone = |state: &State| match state.tab(self.number) {
+            Some(tab) if !tab.leaving.is_empty() => None,
+            _ => Some(()),
+        };
+        self.chrome.wait(Instant::now() + PATIENCE, alone).await;
         match act {
             Act::Click(element) => {
                 let (node, _) = self.element(*element)?;

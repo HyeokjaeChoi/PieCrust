@@ -2148,6 +2148,8 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-24 | `cp24_page_is_shown_wrong_to_the_agent` | linux |
 | CP-24 | `cp24_new_window_sends_a_request` | macos |
 | CP-24 | `cp24_new_window_sends_a_request` | linux |
+| CP-24 | `cp24_input_beside_a_new_window_is_lost` | macos |
+| CP-24 | `cp24_input_beside_a_new_window_is_lost` | linux |
 | CP-24 | `cp24_page_writes_a_file` | macos |
 | CP-24 | `cp24_page_writes_a_file` | linux |
 | CP-24 | `cp24_process_of_the_browser_writes_after_its_end` | macos |

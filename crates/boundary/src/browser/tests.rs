@@ -8,6 +8,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::pin::pin;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -1087,6 +1088,98 @@ async fn cp24_new_window_sends_a_request() {
     assert!(text.contains(line), "{text}");
     let seen = world.seen().concat();
     assert!(!seen.contains("/by-"), "{seen}");
+}
+
+/// As long as a window that the page has opened stands, Chrome answers as if the page got the
+/// input, and gives it to nobody. On a slow machine that is so until long after the user is back.
+#[tokio::test]
+async fn cp24_input_beside_a_new_window_is_lost() {
+    let page = "<title>-</title><style>button { position: absolute; left: 0; width: 200px; height: 40px }</style>
+<button style='top:0' onclick=\"window.open('/other')\">One</button>
+<button style='top:50px' onclick=\"document.title += 'two'\">Two</button>
+<p style='margin-top:200px'>words</p><script>
+  onkeydown = onkeyup = (event) => {
+    if (!event.metaKey && !event.ctrlKey) document.title += event.type.slice(3) + event.key;
+  };
+</script>";
+    let pages = [("/", page), ("/other", "<title>other</title>")];
+    let mut world = World::new("beside", "", &pages).await;
+    let mut ui = Ui::watching(&world, 800, 600);
+    ui.open("/", "-").await;
+    let (chrome, first) = (world.chrome(), ui.seen.shown.unwrap());
+    let mut title = "-".to_owned();
+    for tabs in 2..=5 {
+        ui.clicks(20, 20, 1);
+        let stands = |state: &chrome::State| {
+            let tab = state.tab(first)?;
+            (!tab.leaving.is_empty()).then_some(())
+        };
+        let until = tokio::time::Instant::now() + PATIENCE;
+        chrome.wait(until, stands).await.expect("no window");
+        ui.clicks(20, 70, 1);
+        ui.until("the new one", |ui| {
+            ui.seen.tabs.len() == tabs && ui.seen.shown != Some(first)
+        })
+        .await;
+        ui.back_to(first).await;
+        title.push_str("two");
+        ui.titled(&title).await;
+    }
+
+    let change = |number: u32, change: &dyn Fn(&mut chrome::Tab)| {
+        let changed = chrome.change(|state| {
+            change(state.tab_mut(number).unwrap());
+            Ok(())
+        });
+        assert!(changed.is_ok());
+    };
+    let opens = |number: u32| change(number, &|tab| tab.leaving.push("window".to_owned()));
+    let gone = || {
+        let gone = chrome.change(|state| state.left("window", &chrome.policy));
+        assert!(gone.is_ok());
+    };
+    // A page cannot keep the keys of the user until it is another one.
+    opens(first);
+    ui.presses("a", "KeyA", Held::default());
+    change(first, &|tab| tab.mixed = true);
+    gone();
+    let shared = |ui: &Ui| ui.seen.notice.as_ref().map(Text::as_str) == Some(panel::SHARED);
+    ui.until("no key", shared).await;
+    change(first, &|tab| tab.mixed = false);
+    // What went down comes up again, though the user has looked elsewhere meanwhile.
+    opens(first);
+    ui.key(true, "b", "KeyB", Held::default());
+    let other = ui.seen.tabs.iter().find(|tab| tab.id != first).unwrap().id;
+    ui.back_to(other).await;
+    ui.back_to(first).await;
+    gone();
+    title.push_str("downbupb");
+    ui.titled(&title).await;
+    // The keys before a copy may be what selects.
+    opens(first);
+    let with = Held {
+        meta: cfg!(target_os = "macos"),
+        ctrl: !cfg!(target_os = "macos"),
+        ..Held::default()
+    };
+    ui.presses("a", "KeyA", with);
+    ui.hands.obey(ToBrowser::Copy);
+    let early = ui.until("no text", |ui| ui.copied.is_some());
+    assert!(timeout(Duration::from_millis(500), early).await.is_err());
+    gone();
+    ui.until("the words", |ui| ui.copied.is_some()).await;
+    let copied = ui.copied.take().unwrap();
+    assert!(copied.contains("words"), "{copied}");
+
+    // What the agent does waits as well.
+    let text = world.show("/").await;
+    let agent = chrome.of_agent().unwrap().number;
+    opens(agent);
+    let mut act = pin!(world.act(Act::Click(number(&text, "button \"Two\""))));
+    assert!(timeout(Duration::from_millis(500), &mut act).await.is_err());
+    gone();
+    let text = act.await.unwrap();
+    assert!(text.contains("title: -two\n"), "{text}");
 }
 
 /// Where this fails, the page has opened a program of whoever runs it. Chrome hands `mailto:` and
