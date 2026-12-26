@@ -718,7 +718,7 @@ fn cp21_yes_deletes_files_without_saying_so() {
 
 #[test]
 fn cp21_way_back_is_not_offered_where_it_was_said() {
-    const HOW: &str = "/fork 로 되돌리기 취소";
+    const HOW: &str = "되돌리기 취소: /fork";
     let mut ui = Ui::with(80, 24, said(&["첫 질문"]));
     ui.events([Event::Announced(
         "에이전트의 커밋 1개를 저장소로 꺼냈습니다.".into(),

@@ -731,6 +731,5 @@ fn cp21_gui_list_ends_between_two_rows_as_if_it_were_whole() {
             "{size:?}: edge {edge}, view {view:?}, rows {:?}",
             &rows[..rows.len().min(16)]
         );
-        println!("{size:?}: {whole} whole rows, view {view:?}");
     }
 }

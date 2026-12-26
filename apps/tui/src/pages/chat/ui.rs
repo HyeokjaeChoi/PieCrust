@@ -508,7 +508,7 @@ fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: (Op
             paint_clipped(buffer, inner, &note, theme::BUSY);
         }
         Part::WayBack => {
-            paint_clipped(buffer, inner, "/fork 로 되돌리기 취소", theme::QUIET);
+            paint_clipped(buffer, inner, "되돌리기 취소: /fork", theme::QUIET);
         }
         Part::Gap => {}
     }
