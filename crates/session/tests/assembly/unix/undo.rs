@@ -753,22 +753,22 @@ pub(crate) fn cp04_undo_brings_back_a_repository_that_runs_a_program() -> Tried 
             }
             let key = home.place.path("world.no-key");
             if refused {
-                // The files are back by then, and nothing has run inside.
+                // The files are back by then, and nobody may start a session here again.
                 fs::write(&key, "").map_err(said)?;
                 let refusal = refusals(home.config.clone(), Open::Existing(branch.to_string()))?;
-                check(
-                    refusal.concat().contains("항목이 없습니다"),
-                    "not refused",
-                    refusal,
-                )?;
-                check(ran()?, "nothing was brought back", what)?;
+                let refusal = refusal.concat();
+                check(refusal.contains("항목이 없습니다"), "not refused", &refusal)?;
+                check(refusal.contains("x/HEAD"), "not told", &refusal)?;
+                check(!ran()?, "the program runs after a refusal", what)?;
                 fs::remove_file(&key).map_err(said)?;
             }
             let mut ui = home.open(Open::Existing(branch.to_string()))?;
             ui.end()?;
             home.wait_for_the_end(&ui.id)?;
             check(!ran()?, "the program runs after the end", (what, refused))?;
-            tells(&ui, "x/HEAD")?;
+            if !refused {
+                tells(&ui, "x/HEAD")?;
+            }
             check(!ws.join("x/HEAD").exists(), "HEAD", (what, refused))?;
         }
     }
@@ -925,6 +925,48 @@ pub(crate) fn cp21_slow_recording_holds_up_the_run_or_is_not_said() -> Tried {
     let message = first(&ui)?;
     let refused = ui.look(At::Message(message)).err().unwrap_or_default();
     check(refused.starts_with("그때는"), "why", &refused)?;
+    ui.end()
+}
+
+/// While the policy closes a file, what is taken holds the content from before that.
+pub(crate) fn cp21_file_that_was_closed_comes_back_older_than_it_was() -> Tried {
+    let root = Root::new()?;
+    let script = [
+        writes("shut/a", "agent"),
+        done(),
+        done(),
+        writes("shut/a", "again"),
+        done(),
+    ];
+    let home = Home::new(&root, script)?;
+    home.put("shut/a", "one")?;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    ui.ways_back()?;
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+
+    let workspace = fs::canonicalize(home.place.path("ws")).map_err(said)?;
+    let policy = home.places.policy(&workspace).join("policy.toml");
+    let shut = format!("denied_paths = [\"{}\"]", workspace.join("shut").display());
+    fs::write(&policy, shut).map_err(said)?;
+    home.put("shut/a", "two")?;
+    let mut ui = home.open(Open::Existing(ui.id))?;
+    ui.turn()?;
+    ui.ways_back()?;
+    let second = mine(&ui.session).get(1).copied().ok_or("no second")?;
+    let stays = vec![("shut/a", Effect::Changes, '-')];
+    let look = ui.look(At::Message(first(&ui)?))?;
+    same("listed while it is closed", listed(&look), stays.clone())?;
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+
+    fs::remove_file(&policy).map_err(said)?;
+    let mut ui = home.open(Open::Existing(ui.id))?;
+    ui.turn()?;
+    home.holds(&[("shut/a", "again")])?;
+    let look = ui.look(At::Message(second))?;
+    same("listed", listed(&look), stays)?;
     ui.end()
 }
 

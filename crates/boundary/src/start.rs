@@ -347,14 +347,33 @@ async fn part<T: Send + 'static>(
 /// runtime down in the background after [`Refusal::TooSlow`]: something may still hang.
 pub async fn start(start: Start) -> Result<Started, NotStarted> {
     let mut earlier = Vec::new();
-    match begin(start, &mut earlier).await {
+    let mut restored = None;
+    match begin(start, &mut earlier, &mut restored).await {
         Ok(started) => Ok(Started { earlier, ..started }),
-        Err(refusal) => Err(NotStarted { earlier, refusal }),
+        Err(refusal) => {
+            // Nobody may start a session here again. If a late part still holds the directory, the
+            // next start does this.
+            if let Some((directory, developer_dir, helper)) = restored {
+                let own = part(move || match Directory::unless_locked(directory) {
+                    Ok(own) => sweep(vec![own], &developer_dir, &helper),
+                    Err(_) => Ok(Vec::new()),
+                });
+                earlier.extend(own.await.unwrap_or_default());
+            }
+            Err(NotStarted { earlier, refusal })
+        }
     }
 }
 
+/// The directory of a session that has put files back, and what [`sweep`] needs for it.
+type Restored = Option<(PathBuf, PathBuf, PathBuf)>;
+
 /// `earlier` gets what became of sessions that are over, whatever becomes of this one.
-async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal> {
+async fn begin(
+    start: Start,
+    earlier: &mut Vec<Left>,
+    restored: &mut Restored,
+) -> Result<Started, Refusal> {
     let Start {
         session,
         workspace,
@@ -482,8 +501,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         let (points, order) = (points.clone(), kept.to_owned());
         if order.join(points::RESTORE).exists() {
             // Before the files come back: a repository among them was made inside, and is not the
-            // user's. From here on the directory stays if the start is refused, and the next one
-            // disarms what has come back.
+            // user's. From here on the directory stays if the start is refused, until what has come
+            // back is disarmed.
             let known = (inputs.workspace.clone(), inputs.git_dir.clone());
             let session_dir = inputs.session_dir.clone();
             let known = move || remember(&known.0, Some(&known.1), HERE.1, &session_dir);
@@ -493,12 +512,17 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
                 .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
             directory.used = true;
             remembered = true;
+            *restored = Some((
+                inputs.session_dir.clone(),
+                inputs.developer_dir.clone(),
+                inputs.helper.clone(),
+            ));
         }
         // Not as long as the other parts: it may change thousands of files.
         let restoring = spawn_blocking(move || points.restore(&order));
-        let restored = restoring.await.map_err(|error| error.to_string());
+        let done = restoring.await.map_err(|error| error.to_string());
         // What was to be done is still written down, so the next start says it again.
-        restored.flatten().map_err(Refusal::Harness)?;
+        done.flatten().map_err(Refusal::Harness)?;
     }
     let policy = Arc::new(Mutex::new(policy));
     let (questions, asked) = mpsc::channel(4);

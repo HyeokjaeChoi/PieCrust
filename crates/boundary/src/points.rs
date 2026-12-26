@@ -98,6 +98,10 @@ struct Point {
     tree: String,
     /// What was too large, unreadable or on the move. The tree may hold older contents of these.
     not_taken: Vec<String>,
+    /// What the policy closed then, for the same reason. By rule and not by name, or a large closed
+    /// folder would be too much that is not taken.
+    #[serde(default)]
+    closed: Vec<String>,
 }
 
 /// One run of an agent, or one time that files were put back.
@@ -477,7 +481,7 @@ impl Points {
                 by_tools: &by_tools,
                 not_taken: &BTreeSet::new(),
                 names_then: &[],
-                denied: &self.files.denied,
+                denied: &[],
             },
         );
         let mut nameless = 0;
@@ -838,11 +842,13 @@ fn plan(
     let not_taken = then.not_taken.iter().chain(&now.not_taken);
     let not_taken = not_taken.map(String::as_bytes).collect();
     let names_then: Vec<&[u8]> = words(names_then).collect();
+    let denied = [then.closed.as_slice(), &now.closed].concat();
     points::plan(
         changes,
         Known {
             not_taken: &not_taken,
             names_then: &names_then,
+            denied: &denied,
             ..known
         },
     )
@@ -1122,6 +1128,7 @@ impl Taking<'_> {
             point: Point {
                 tree,
                 not_taken: not_taken.iter().map(text).collect(),
+                closed: self.points.files.denied.clone(),
             },
             left,
         })
@@ -1295,11 +1302,12 @@ impl Taking<'_> {
             by_tools: &|_| false,
             not_taken: &BTreeSet::new(),
             names_then: &[],
-            denied: &self.points.files.denied,
+            denied: &[],
         };
         let of_then = Point {
             tree: then.clone(),
             not_taken: Vec::new(),
+            closed: Vec::new(),
         };
         let mut may = plan(&changes, (&of_then, &from), &names, nobody).into_iter();
         changes.retain(|change| may.next().is_some_and(|may| may.is_ok()) && is_chosen(change));
@@ -1702,6 +1710,7 @@ mod tests {
             from: Some(Point {
                 tree: number.to_string(),
                 not_taken: Vec::new(),
+                closed: Vec::new(),
             }),
             to: None,
             began: number,

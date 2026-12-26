@@ -83,6 +83,7 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         run_dir: root.join("run"),
         private: Vec::new(),
         record: None,
+        #[cfg(unix)]
         places: None,
         choice: Default::default(),
         programs: piecrust_session::programs(env::current_exe()?, Vec::new())?,
