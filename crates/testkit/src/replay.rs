@@ -25,7 +25,7 @@ use piecrust_core::{
 };
 use piecrust_protocol::SessionId;
 use piecrust_protocol::memory::{Memory, Note, Remember};
-use piecrust_protocol::points::Look;
+use piecrust_protocol::points::{Look, WAY_BACK};
 
 use crate::fixtures;
 
@@ -79,6 +79,9 @@ const ANSWER: &str = "파서의 줄 나누기를 다시 살펴보겠습니다.\n
     테스트를 먼저 하나 더하겠습니다. 끝에 줄바꿈이 있는 파일과 없는 파일을 나란히 두고, 두 \
     경우의 줄 수가 같은지 봅니다. 통과하면 나머지 테스트를 다시 돌려 다른 곳이 달라지지 않았는지 \
     확인하겠습니다.";
+
+/// A prompt that comes back, for a picture of that.
+const REFUSED: &str = "줄 끝 테스트를 Windows에서도 돌려 줘";
 
 /// The lines of `boundary` for a key that is not there, on macOS.
 const NO_KEY: &str = "API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n\
@@ -217,6 +220,7 @@ impl Replay {
                 events
             }
             "long" => fixtures::long_session(500),
+            "chatter" => fixtures::long_talk(500),
             "line" => fixtures::long_line(20_000),
             "stream" => fixtures::stream_without_breaks(20_000),
             "links" => fixtures::images_and_links(&self.address),
@@ -324,7 +328,8 @@ struct Process {
     refuses_offers: bool,
     /// Going back to a message would change no file.
     no_files: bool,
-    branched: Option<String>,
+    /// The session that was branched off last, and how many files were put back for it.
+    branched: Option<(String, Option<usize>)>,
 }
 
 /// The UI has gone.
@@ -411,7 +416,7 @@ impl Process {
                 Ok(Command::Submit(text)) => match text.as_str() {
                     "quit" => return Ok(()),
                     "panic" => panic!("asked to panic"),
-                    "refuse" => self.tell(Update::Returned(text))?,
+                    "refuse" | REFUSED => self.tell(Update::Returned(text))?,
                     "say" => {
                         self.event(Event::Announced(ANNOUNCED.into()))?;
                     }
@@ -484,7 +489,8 @@ impl Process {
                     self.tell(Update::Found(Ask::Points(at), found))?;
                 }
                 Ok(Command::Ask(Ask::Branch(asked))) => {
-                    self.branched = Some(asked.id.to_string());
+                    let files = asked.files.as_ref().map(|restore| restore.files.len());
+                    self.branched = Some((asked.id.to_string(), files));
                     let ask = Ask::Branch(asked);
                     let found = found(&ask);
                     self.tell(Update::Found(ask, found))?;
@@ -570,13 +576,20 @@ impl Process {
             .find(|(entry, _)| entry.id.as_str() == id);
         let Some((entry, number)) = found else {
             // The session that was just branched off has nothing before its first message.
-            if self.branched.as_deref() == Some(id) {
-                self.session = Session::default();
+            if let Some((_, files)) = self.branched.as_ref().filter(|(new, _)| new == id) {
+                let said = files.map(|count| {
+                    Event::Announced(format!("파일 {count}개를 되돌렸습니다\n{WAY_BACK}"))
+                });
+                let mut session = Session::default();
+                if let Some(event) = said {
+                    drop(step(&mut session, event));
+                }
+                self.session = session;
                 return self.tell(Update::Attached {
                     id: id.to_owned(),
                     workspace: Text::new("~/work/parser"),
                     folder: "~/work/parser".into(),
-                    session: Box::default(),
+                    session: Box::new(self.session.clone()),
                 });
             }
             let why = format!("{id}: 그런 세션이 없습니다");
