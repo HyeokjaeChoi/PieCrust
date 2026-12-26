@@ -22,7 +22,7 @@
 
 그러니 API가 끝까지 받는 최악에도 한도를 넘는 몫은 한 시간에 요청 셋의 차이와 사용자가 멈춘 요청의 차이까지다. 끊긴 때는 비용의 기록에 적으므로 세션을 다시 열어도 셋을 새로 세지 않는다.
 
-**한도는 세션 하나의 것이다.** 같은 키를 쓰는 다른 세션과 다른 프로그램은 모른다. 계정 전체의 한도는 Claude Console에 있다.
+**한도는 세션 하나의 것이다.** 같은 키를 쓰는 다른 세션과 다른 프로그램은 모른다. 계정 전체의 한도는 Claude Console에 있다. 갈라내거나 되돌려서 만든 세션([ADR 0013](0013-undo-opens-a-new-session.md))은 앞 세션의 한도와 고른 모델을 이어받고, 쓴 금액은 0부터 센다. 값은 샌드박스 밖의 비용 기록에서 읽는다. 읽지 못하거나 앞 세션이 지키는 것과 다르면 새 세션을 만들지 않고 그렇게 말한다.
 
 ## Considered Options
 
@@ -49,6 +49,7 @@
 - 추정이라고 말하고, 쓴 금액은 금액으로 저장한다: `cp26_estimate_looks_like_a_bill_or_leaves_something_out`, `cp26_new_version_changes_what_was_spent`
 - 가격을 모르는 모델은 한도가 있으면 보내지 않는다: `cp26_model_without_a_price_runs_under_a_limit`
 - 거부로 끝나면 어디서 고르는지 말한다: `cp26_refusal_does_not_say_where_to_choose_another_model`
+- 갈라낸 세션은 한도를 이어받고, 못 읽으면 말한다: `cp26_branched_session_runs_without_the_limit_of_the_user`
 - 끊긴 답은 어림하되 한계가 있다: `cp26_answer_that_the_user_stopped_costs_nothing_or_all`, `cp26_answers_that_code_inside_cuts_off_run_on_unnoticed`
 - 기록이 손상되거나 쓸 수 없으면 보내지 않는다: `cp26_damaged_record_is_taken_for_a_session_without_a_limit`, `cp26_session_with_a_damaged_record_goes_on_by_itself`, `cp26_cost_that_cannot_be_written_down_is_forgotten`
 - 검사 없음: 가격과 API의 행동이 문서와 같은지. 시험은 코드의 표를 볼 뿐 문서를 읽지 않는다.

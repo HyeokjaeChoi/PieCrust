@@ -539,6 +539,11 @@ impl Host {
         found.is_ok_and(|found| found.code == Some(0))
     }
 
+    /// The file with what the user keeps out of this repository alone.
+    pub(crate) fn excludes(&self) -> PathBuf {
+        self.common.join("info/exclude")
+    }
+
     /// Makes the git directory of a session, which starts where this one is. `alternates` are
     /// the object stores as the sandbox names them, one path a line.
     ///

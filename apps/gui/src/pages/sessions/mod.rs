@@ -4,5 +4,5 @@
 mod model;
 mod ui;
 
-pub(crate) use model::Sessions;
+pub(crate) use model::{Sessions, age_text};
 pub(crate) use ui::{focus, focus_on, menu, view};

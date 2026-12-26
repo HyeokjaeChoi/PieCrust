@@ -676,6 +676,8 @@ pub(crate) fn cp08_killed_ui_takes_its_turn_along() -> Tried {
         let ready = listen(home.place.path("ws/ready")).await?;
         same("ready", &*hear(ready).await?, "up\n")
     })?;
+    // It may have come before the prompt.
+    stays.until(|session| session.turn() != Turn::Idle)?;
     // The whole process group, as when a terminal is closed, and with no chance to say goodbye.
     let group = format!("-{}", killed.id());
     outside("/bin/kill", &["-KILL", "--", &group], &root.0)?;

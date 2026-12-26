@@ -191,7 +191,7 @@ fn keep_record(session_dir: &Path) -> io::Result<()> {
 
 /// pi's record in a session directory, where hostile code may have put anything in its place: a
 /// link to a file of the user, a pipe, a file without end. `None` if it is not one to keep.
-fn open_record(from: &Path) -> io::Result<Option<File>> {
+pub(crate) fn open_record(from: &Path) -> io::Result<Option<File>> {
     /// Too many files are open, or the disk is broken. No code inside can bring that about.
     const NOT_ITS_FAULT: [i32; 3] = [5, 23, 24];
     let mut options = OpenOptions::new();
