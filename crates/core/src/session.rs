@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use piecrust_policy::makers::NOT_CHOSEN;
 use serde::{Deserialize, Serialize};
 
 use crate::cost::Cost;
@@ -564,7 +565,7 @@ impl Session {
                 self.say(Item::Notice(Text::new(&line)));
                 follows.push(Effect::Ask(Question::Usage));
             }
-            Report::Compacted(Compacted::Failed(why)) => self.say(Item::Problem(Text::new(why))),
+            Report::Compacted(Compacted::Failed(why)) => self.failed(why),
             Report::Switched => {
                 follows.extend([Effect::Ask(Question::Uses), Effect::Ask(Question::Usage)])
             }
@@ -731,7 +732,15 @@ impl Session {
         }
         self.cut_blocks();
         if let MessageEnd::Failed(reason) = end {
-            self.say(Item::Problem(Text::new(&reason)));
+            self.failed(&reason);
+        }
+    }
+
+    /// A request brought no answer. What the proxy says of another maker is for the agent, and the
+    /// user has a line about it already.
+    fn failed(&mut self, why: &str) {
+        if !why.contains(NOT_CHOSEN) {
+            self.say(Item::Problem(Text::new(why)));
         }
     }
 

@@ -39,6 +39,8 @@ impl Handle {
         let Some((places, own)) = self.kept.clone() else {
             return Err(Text::new("저장하지 않는 세션에서는 갈라낼 수 없습니다"));
         };
+        // A choice of the model that was sent before this holds in the branch too.
+        self.decided().await;
         let (files, session) = (self.files.clone(), self.session.clone());
         let asked = asked.clone();
         let points = self

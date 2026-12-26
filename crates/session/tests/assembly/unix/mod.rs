@@ -180,6 +180,11 @@ tests! {
     cp30:
         cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after
         cp30_session_opens_the_maker_that_pi_names
+        cp30_conversation_goes_to_the_maker_before_the_choice_while_pi_has_not_taken_it
+        cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read
+        cp30_refused_request_shows_a_raw_error_or_is_sent_again
+        cp30_turn_that_runs_stops_when_the_user_changes_the_maker
+        cp30_choice_that_is_not_written_down_changes_the_model
         cp30_choice_without_a_key_changes_the_model_or_says_nothing
         cp30_branch_goes_on_with_another_model_than_the_chosen_one
         cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone;

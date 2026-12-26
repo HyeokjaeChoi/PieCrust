@@ -182,6 +182,9 @@ enum Command {
     /// Names the run that it means.
     Abort(u64),
     Order(Order),
+    /// Asks to hear when every command before it is done, also a choice that waits for its key.
+    #[cfg(unix)]
+    Decided(oneshot::Sender<()>),
     End,
 }
 
@@ -301,6 +304,15 @@ impl Handle {
         drop(self.commands.send(Command::Order(order)).await);
     }
 
+    /// Returns when it is decided which model the last choice before this has led to.
+    #[cfg(unix)]
+    async fn decided(&self) {
+        let (answer, answered) = oneshot::channel();
+        drop(self.commands.send(Command::Decided(answer)).await);
+        // A session that is over answers nothing, and decides nothing any more.
+        drop(answered.await);
+    }
+
     /// Stops the run, everything queued and what waits for an approval. While the session is idle it stops what earlier runs
     /// left running, a server for example, so a UI should not send it by accident then. pi that
     /// does not confirm it in time is ended.
@@ -368,8 +380,12 @@ struct Loop {
     /// The model that the session began with, and those that the user has chosen since. What pi
     /// says of its model may come from code inside.
     chosen: BTreeSet<String>,
+    /// The last of them. The conversation goes to its maker and to no other.
+    model: Option<String>,
     /// The choice that waits for its key. The next choice takes its place.
     opening: Option<Opening>,
+    /// Who waits until that is decided.
+    undecided: Vec<oneshot::Sender<()>>,
     /// The UIs in other processes. `None` for a session that only its [`Handle`]s use.
     served: Option<Served>,
     session: watch::Sender<Session>,
@@ -493,7 +509,9 @@ fn begin(
         approvals: started.approvals.clone(),
         costs: started.costs.take(),
         chosen: started.model.clone().into_iter().collect(),
+        model: started.model.clone().ok(),
         opening: None,
+        undecided: Vec::new(),
         // The other one is closed.
         before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
         #[cfg(unix)]
@@ -665,6 +683,8 @@ impl Loop {
         // before the next one, or an end could wait for any number of them.
         let mut after_records = false;
         loop {
+            // Before the next command, and also after a choice that has come to nothing.
+            self.decide(started);
             let turn = self.session.borrow().turn();
             stopping = match turn {
                 Turn::Stopping => stopping.or_else(|| Some(Instant::now() + STOP_PATIENCE)),
@@ -813,6 +833,11 @@ impl Loop {
                     drop(answer.send(Ok(())));
                     self.step(Event::Shell(command))
                 }
+                #[cfg(unix)]
+                Next::Command(Some(Command::Decided(answer))) => {
+                    self.undecided.push(answer);
+                    continue;
+                }
                 Next::Command(Some(Command::Reply(id, answer))) => {
                     self.step(Event::Reply { id, answer })
                 }
@@ -886,15 +911,26 @@ impl Loop {
                             continue;
                         }
                     }
+                    // Before pi and any screen hear of it: pi may take it late or not at all, and
+                    // the next process and a branch go on with what is written.
+                    if let Order::Model(model) = &order {
+                        let written = self.served.as_mut().map(|served| served.choose(model));
+                        if let Some(Err(error)) = written {
+                            self.explain(format!(
+                                "고른 모델을 적어 두지 못해 바꾸지 않았습니다: {error}. 디스크에 \
+                                 남은 공간을 확인하고 다시 고르세요."
+                            ));
+                            continue;
+                        }
+                        self.chosen.insert(model.clone());
+                        self.model = Some(model.clone());
+                    }
                     // Before any screen says that it plans, and after all say that it does not.
                     if let Order::Plan(true) = order {
                         self.plan(started, true).await;
                     }
                     if let Some(costs) = &self.costs {
                         costs.order(&order);
-                    }
-                    if let Order::Model(model) = &order {
-                        self.chosen.insert(model.clone());
                     }
                     let told = self.step(Event::Ordered(order.clone()));
                     if let Order::Plan(false) = order {
@@ -922,6 +958,19 @@ impl Loop {
                 {
                     self.bringing = Some(spawn_blocking(move || commits.bring_out()));
                 }
+            }
+        }
+    }
+
+    /// The conversation goes to the maker of the model that the user has chosen last, whatever pi
+    /// has made of it, and nowhere while the key for that is being read.
+    fn decide(&mut self, started: &Started) {
+        let decided = self.opening.is_none();
+        started.choose(self.model.as_deref().filter(|_| decided));
+        if decided {
+            for waits in self.undecided.drain(..) {
+                // Whoever waits for it may be gone.
+                waits.send(()).ok();
             }
         }
     }
@@ -1029,7 +1078,7 @@ impl Loop {
             None => change(events),
         }
         if let Some(served) = &mut self.served {
-            served.keep(&self.session.borrow(), &self.chosen);
+            served.keep(&self.session.borrow(), self.model.as_deref());
         }
         let session = self.session.borrow();
         let rests = session.turn() == Turn::Idle && session.queue().waiting().next().is_none();

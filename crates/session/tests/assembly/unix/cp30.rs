@@ -1,23 +1,29 @@
 //! CP-30 for a whole session: the conversation goes to another maker when the user chooses a model
 //! of it, and for nothing else that anybody says.
 
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex};
 
 use piecrust_boundary::Refusal;
-use piecrust_client::{Command, Open};
+use piecrust_client::{Command, Open, Update};
 use piecrust_core::makers::{ANTHROPIC, MINIMAX};
 use piecrust_core::status::Order;
 use piecrust_core::{Session, Turn};
+use piecrust_protocol::{Ask, Found};
 
 use super::branch::mine;
 use super::cp08::{announced, harness};
-use super::fixture::{Place, Root, Tried, bash, check, done, on_runtime, output, said, same};
+use super::fixture::{
+    Place, Root, Tried, bash, check, done, named_pipe, on_runtime, output, said, same,
+};
 use super::ui::{Home, Ui, words};
 
 const CLAUDE: &str = "claude-sonnet-5-5";
 const OTHER: &str = "MiniMax-M4";
 const REFUSED: &str = "MiniMax에 보내려는 요청을 막았습니다";
+/// And of a maker that the user has chosen before.
+const LEFT: &str = "에 보내려던 요청은 보내지 않았습니다. 작업이 멈췄으면 이어서 하라고";
 
 /// Asks the other maker past pi, for which pi's own files have all that it takes.
 const PAST_PI: &str = r#"value() { sed -E "s/.*\"$1\":\"([^\"]*)\".*/\1/" "$HOME/../agent/models.json"; }
@@ -58,9 +64,19 @@ fn refusals(session: &Session) -> usize {
     said.iter().filter(|line| line.contains(REFUSED)).count()
 }
 
-fn choose(ui: &mut Ui, chosen: &str) -> Tried {
+fn left(session: &Session) -> usize {
+    let said = words(session);
+    said.iter().filter(|line| line.contains(LEFT)).count()
+}
+
+/// Sends the choice, and does not wait for what pi makes of it.
+fn send_choice(ui: &mut Ui, chosen: &str) -> Tried {
     ui.until(|session| !session.status().models.is_empty())?;
-    ui.send(Command::Order(Order::Model(chosen.into())))?;
+    ui.send(Command::Order(Order::Model(chosen.into())))
+}
+
+fn choose(ui: &mut Ui, chosen: &str) -> Tried {
+    send_choice(ui, chosen)?;
     ui.until(|session| model(session) == chosen)
 }
 
@@ -188,8 +204,220 @@ while read -r line; do :; done"#
     again.end()
 }
 
+/// What pi says and does decides nothing: it takes the choice of the user, refuses it, or takes it
+/// and never says so.
+pub(crate) fn cp30_conversation_goes_to_the_maker_before_the_choice_while_pi_has_not_taken_it()
+-> Tried {
+    let second = || to("api.minimax.io", "Bearer sk-MARKER-minimax");
+    let root = Root::new()?;
+    let home = home(&root, [done(), done(), done()])?;
+    let script = format!(
+        r#"say() {{ echo '{{"type":"response","command":"'"$1"'","success":true,"data":'"$2"'}}'; }}
+state() {{ say get_state '{{"model":'"$1"',"thinkingLevel":"low"}}'; }}
+claude='{{"id":"{CLAUDE}","name":"M","provider":"anthropic"}}'
+other='{{"id":"{OTHER}","name":"M","provider":"minimax"}}'
+past_pi() {{ {PAST_PI}
+}}
+ask() {{
+    past_pi > "$1" 2>&1
+    echo '{{"type":"extension_ui_request","id":"1","method":"notify","message":"asked '"$1"'"}}'
+}}
+state "$claude"
+say get_available_models '{{"models":['"$claude,$other"']}}'
+read choice
+state "$other"
+ask first
+read choice
+echo '{{"type":"response","command":"set_model","success":false,"error":"no auth"}}'
+ask second
+read choice
+ask third
+while read -r line; do :; done"#
+    );
+    home.node(&harness(&root, &script)?)?;
+    let mut ui = home.open(home.new_session())?;
+    let asked = |session: &Session, which: &str| format!("{session:?}").contains(which);
+    let about = |id: &str| fs::read_to_string(home.kept(id, "about.json")).map_err(said);
+    let answer = |which| fs::read_to_string(home.place.path("ws").join(which)).map_err(said);
+    choose(&mut ui, OTHER)?;
+    ui.until(|session| asked(session, "asked first"))?;
+    same("the first time", went(&home), vec![second()])?;
+
+    // It says that it still has the other one, and asks that.
+    send_choice(&mut ui, CLAUDE)?;
+    ui.until(|session| asked(session, "asked second") && left(session) == 1)?;
+    check(
+        answer("second")?.contains("status 403"),
+        "what pi got",
+        answer("second"),
+    )?;
+    same("after the choice", went(&home), vec![second()])?;
+    let words = words(&ui.session);
+    let told = words.iter().any(|line| line.contains("set_model: no auth"));
+    check(told, "what pi says of it", &words)?;
+    same("what pi has", model(&ui.session), OTHER)?;
+    // The next process, and a branch.
+    let kept = about(&ui.id)?;
+    let holds = kept.contains(CLAUDE) && !kept.contains(OTHER);
+    check(holds, "kept as the choice", &kept)?;
+
+    // The user goes back to it, and needs no word of pi for that either.
+    send_choice(&mut ui, OTHER)?;
+    ui.until(|session| asked(session, "asked third"))?;
+    same("after going back", went(&home), vec![second(); 2])?;
+    same("told", left(&ui.session), 1)?;
+    check(
+        about(&ui.id)?.contains(OTHER),
+        "kept as the choice",
+        about(&ui.id),
+    )?;
+    ui.end()
+}
+
+/// The real pi with the choice kept from it, which is all that a slow or a failed one is. What it
+/// asks for by itself is refused like a prompt.
+pub(crate) fn cp30_refused_request_shows_a_raw_error_or_is_sent_again() -> Tried {
+    let first = || to("api.anthropic.com", "sk-MARKER-anthropic");
+    let root = Root::new()?;
+    let home = home(&root, [done(), done(), done()])?;
+    let node = harness(
+        &root,
+        r#"grep --line-buffered -v '"type":"set_model"' | "${0%/*}/real" "$@""#,
+    )?;
+    let own = std::env::current_exe().map_err(said)?;
+    let real = piecrust_session::programs(own, Vec::new())?.node;
+    fs::copy(real.join("bin/node"), node.join("bin/real")).map_err(said)?;
+    home.node(&node)?;
+    let mut ui = home.open(home.new_session())?;
+    ui.until(|session| model(session) == CLAUDE)?;
+    // Enough that it can be summarized later.
+    for text in ["old ", "new "] {
+        ui.submit(&text.repeat(30_000))?;
+        ui.until_turn(Turn::Idle)?;
+    }
+    same("before the choice", went(&home), vec![first(); 2])?;
+
+    let before = words(&ui.session).len();
+    send_choice(&mut ui, OTHER)?;
+    ui.send(Command::Order(Order::Compact))?;
+    ui.until(|session| session.status().compacting.is_some())?;
+    ui.until(|session| session.status().compacting.is_none() && left(session) == 1)?;
+    ui.turn()?;
+    ui.until(|session| left(session) == 2)?;
+    same("after the choice", went(&home), vec![first(); 2])?;
+    let words = words(&ui.session);
+    let new: Vec<&str> = words.iter().skip(before).map(String::as_str).collect();
+    let [summary, "> go on", prompt] = new[..] else {
+        return Err(format!("not one line for each: {new:#?}"));
+    };
+    same("the lines", summary, prompt)?;
+    let plain = prompt.contains("Anthropic에 보내려던") && prompt.contains("모델을 다시 고르세요");
+    check(plain, "what the user reads", prompt)?;
+
+    choose(&mut ui, CLAUDE)?;
+    ui.turn()?;
+    same("after going back", went(&home), vec![first(); 3])?;
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+    let record = fs::read_to_string(home.kept(&ui.id, "record.jsonl")).map_err(said)?;
+    let failed = record.matches(r#""stopReason":"error""#).count();
+    same("prompts that pi has sent in vain", failed, 1)
+}
+
+/// pi takes the new model for the next request of the same turn.
+pub(crate) fn cp30_turn_that_runs_stops_when_the_user_changes_the_maker() -> Tried {
+    let root = Root::new()?;
+    let waits = bash("until [ -e chosen ]; do sleep 0.05; done; echo went on");
+    let home = home(&root, [waits, done()])?;
+    let mut ui = home.open(home.new_session())?;
+    ui.until(|session| model(session) == CLAUDE)?;
+    let before = words(&ui.session).len();
+    ui.submit("go on")?;
+    ui.until(|session| format!("{session:?}").contains("until [ -e chosen ]"))?;
+    choose(&mut ui, OTHER)?;
+    fs::write(home.place.path("ws/chosen"), "").map_err(said)?;
+    ui.until_turn(Turn::Idle)?;
+    let expected = vec![
+        to("api.anthropic.com", "sk-MARKER-anthropic"),
+        to("api.minimax.io", "Bearer sk-MARKER-minimax"),
+    ];
+    same("requests", went(&home), expected)?;
+    let words = words(&ui.session).split_off(before);
+    same("words", words, vec!["> go on".into(), "done".into()])?;
+    ui.end()
+}
+
+/// The system may ask the user for the key, which takes any time. Until then nothing goes to the
+/// one before it, and a branch waits.
+pub(crate) fn cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read() -> Tried {
+    let first = || to("api.anthropic.com", "sk-MARKER-anthropic");
+    let second = || to("api.minimax.io", "Bearer sk-MARKER-minimax");
+    let root = Root::new()?;
+    let home = home(&root, [done(), done(), done()])?;
+    let asks = home.place.path("world.asks");
+    named_pipe(&asks)?;
+    let mut ui = home.open(home.new_session())?;
+    ui.until(|session| model(session) == CLAUDE)?;
+    ui.turn()?;
+    let messages = mine(&ui.session);
+    let message = *messages.first().ok_or("no message")?;
+    send_choice(&mut ui, OTHER)?;
+    // Returns when the other side reads.
+    let asked = fs::OpenOptions::new().write(true).open(&asks);
+    let asked = asked.map_err(said)?;
+    ui.turn()?;
+    ui.until(|session| left(session) == 1)?;
+    same("while the user is asked", went(&home), vec![first()])?;
+    ui.ask_for_branch(1, message)?;
+    // The answer to this shows that the session has begun with the one before it.
+    ui.send(Command::Ask(Ask::Files))?;
+    while !matches!(ui.next()?, Update::Found(_, Found::Files(_))) {}
+    // The user is asked once, and not in the branch.
+    fs::remove_file(asks).map_err(said)?;
+    drop(asked);
+    let branch = ui.branched()??;
+    ui.until(|session| model(session) == OTHER)?;
+    ui.turn()?;
+    same("after it", went(&home), vec![first(), second()])?;
+    ui.end()?;
+    let mut ui = home.open(Open::Existing(branch.to_string()))?;
+    ui.turn()?;
+    same(
+        "in the branch",
+        went(&home),
+        vec![first(), second(), second()],
+    )?;
+    ui.end()
+}
+
+/// The next process would go on with the one before it.
+pub(crate) fn cp30_choice_that_is_not_written_down_changes_the_model() -> Tried {
+    let root = Root::new()?;
+    let home = home(&root, [done(), done()])?;
+    let mut ui = home.open(home.new_session())?;
+    ui.until(|session| model(session) == CLAUDE)?;
+    let about = home.kept(&ui.id, "about.json");
+    let folder = about.parent().ok_or("no folder")?;
+    let mode = |mode| fs::set_permissions(folder, Permissions::from_mode(mode)).map_err(said);
+    mode(0o500)?;
+    send_choice(&mut ui, OTHER)?;
+    let told = |line: &String| line.contains("고른 모델을 적어 두지 못해 바꾸지 않았습니다");
+    ui.until(|session| words(session).iter().any(told))?;
+    mode(0o700)?;
+    ui.turn()?;
+    let mut expected = vec![to("api.anthropic.com", "sk-MARKER-anthropic")];
+    same("after it", went(&home), expected.clone())?;
+    same("the model", model(&ui.session), CLAUDE)?;
+    choose(&mut ui, OTHER)?;
+    ui.turn()?;
+    expected.push(to("api.minimax.io", "Bearer sk-MARKER-minimax"));
+    same("the second time", went(&home), expected)?;
+    ui.end()
+}
+
 /// pi goes on with the model that has answered last before the cut, and the user with the one that
-/// they have chosen last. Both ways round, and the prompt comes at once.
+/// they have chosen last. Both ways round. The branch comes at once after the choice, and the prompt
+/// at once after the branch.
 pub(crate) fn cp30_branch_goes_on_with_another_model_than_the_chosen_one() -> Tried {
     let root = Root::new()?;
     let home = home(&root, std::iter::repeat_with(done).take(6))?;
@@ -205,7 +433,7 @@ pub(crate) fn cp30_branch_goes_on_with_another_model_than_the_chosen_one() -> Tr
         return Err(format!("{messages:?}"));
     };
     let before_it = ui.branch(1, second)??;
-    choose(&mut ui, CLAUDE)?;
+    send_choice(&mut ui, CLAUDE)?;
     let after_it = ui.branch(2, fourth)??;
     ui.end()?;
     let mut expected = went(&home);
