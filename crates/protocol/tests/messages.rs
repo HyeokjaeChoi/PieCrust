@@ -97,17 +97,17 @@ fn events() -> Vec<Event> {
             }),
             Event::Ordered(Order::Fallback { .. }) => Event::Ordered(Order::Limit(Some(1))),
             Event::Ordered(Order::Limit(Some(_))) => Event::Ordered(Order::Limit(None)),
-            Event::Ordered(Order::Limit(None)) => Event::PromptAnswered(PromptAnswer::Started),
-            Event::PromptAnswered(PromptAnswer::Started) => {
-                Event::PromptAnswered(PromptAnswer::Queued)
+            Event::Ordered(Order::Limit(None)) => Event::PromptAnswered(1, PromptAnswer::Started),
+            Event::PromptAnswered(_, PromptAnswer::Started) => {
+                Event::PromptAnswered(1, PromptAnswer::Queued)
             }
-            Event::PromptAnswered(PromptAnswer::Queued) => {
-                Event::PromptAnswered(PromptAnswer::Handled)
+            Event::PromptAnswered(_, PromptAnswer::Queued) => {
+                Event::PromptAnswered(1, PromptAnswer::Handled)
             }
-            Event::PromptAnswered(PromptAnswer::Handled) => {
-                Event::PromptAnswered(PromptAnswer::Refused("no".into()))
+            Event::PromptAnswered(_, PromptAnswer::Handled) => {
+                Event::PromptAnswered(1, PromptAnswer::Refused("no".into()))
             }
-            Event::PromptAnswered(PromptAnswer::Refused(_)) => Event::RunStarted,
+            Event::PromptAnswered(_, PromptAnswer::Refused(_)) => Event::RunStarted,
             Event::RunStarted => Event::UserMessage("go".into()),
             Event::UserMessage(_) => Event::Notice("n".into()),
             Event::Notice(_) => Event::Problem("\u{1b}[31m가\r\n\"\\".into()),
@@ -382,7 +382,10 @@ fn session() -> Session {
         },
     });
     events.extend(reports().into_iter().map(Event::Reported));
-    after(&events)
+    events.push(Event::Steer("waits".into()));
+    let session = after(&events);
+    assert_ne!(session.queue().waiting().count(), 0);
+    session
 }
 
 /// Every place of a server, and every state of a remote one and of its token.
@@ -1225,8 +1228,14 @@ fn any_event() -> impl Strategy<Value = Event> {
         Just(Event::RunStarted),
         Just(Event::RunSettled),
         Just(Event::MessageStarted),
-        Just(Event::PromptAnswered(PromptAnswer::Started)),
-        Just(Event::PromptAnswered(PromptAnswer::Queued)),
+        (0..4_u64, any::<bool>()).prop_map(|(number, queued)| {
+            let answer = if queued {
+                PromptAnswer::Queued
+            } else {
+                PromptAnswer::Started
+            };
+            Event::PromptAnswered(number, answer)
+        }),
         hostile_text().prop_map(Event::Notice),
         Just(Event::Ordered(Order::Compact)),
         any::<bool>().prop_map(|plans| Event::Ordered(Order::Plan(plans))),

@@ -37,7 +37,7 @@ fn call(id: &str, input: &str) -> Block {
 fn running() -> Vec<Event> {
     vec![
         Event::Submit("go".into()),
-        Event::PromptAnswered(PromptAnswer::Started),
+        Event::PromptAnswered(0, PromptAnswer::Started),
         Event::RunStarted,
     ]
 }
@@ -75,7 +75,7 @@ fn cp08_prompt_sent_before_an_abort_still_runs() {
     // The harness confirms the abort first and starts the prompt afterwards.
     assert_eq!(step(&mut session, Event::AbortConfirmed), []);
     assert_eq!(session.turn(), Turn::Stopping);
-    let late = Event::PromptAnswered(PromptAnswer::Started);
+    let late = Event::PromptAnswered(0, PromptAnswer::Started);
     assert_eq!(step(&mut session, late), [Effect::SendAbort]);
     step(&mut session, Event::RunStarted);
     step(&mut session, Event::RunSettled);
@@ -89,7 +89,7 @@ fn cp08_queued_prompt_runs_after_an_abort() {
     let mut session = after(running());
     step(&mut session, Event::Submit("next".into()));
     assert_eq!(step(&mut session, Event::Abort), [Effect::SendAbort]);
-    let late = Event::PromptAnswered(PromptAnswer::Queued);
+    let late = Event::PromptAnswered(1, PromptAnswer::Queued);
     assert_eq!(step(&mut session, late), [Effect::SendAbort]);
     step(&mut session, Event::RunSettled);
     step(&mut session, Event::AbortConfirmed);
@@ -125,10 +125,13 @@ fn cp08_prompt_leaves_while_stopping_or_ended() {
 #[test]
 fn cp09_session_looks_busy_when_nothing_runs_or_idle_when_something_does() {
     let mut session = after([Event::Submit("a".into()), Event::Submit("b".into())]);
-    step(&mut session, Event::PromptAnswered(PromptAnswer::Handled));
+    step(
+        &mut session,
+        Event::PromptAnswered(0, PromptAnswer::Handled),
+    );
     assert_eq!(session.turn(), Turn::Waiting);
     let refused = PromptAnswer::Refused("no model".into());
-    step(&mut session, Event::PromptAnswered(refused));
+    step(&mut session, Event::PromptAnswered(1, refused));
     assert_eq!(session.turn(), Turn::Idle);
     assert_eq!(lines(&session), ["problem no model"]);
 
@@ -137,7 +140,10 @@ fn cp09_session_looks_busy_when_nothing_runs_or_idle_when_something_does() {
     step(&mut session, Event::Submit("b".into()));
     step(&mut session, Event::RunSettled);
     assert_eq!(session.turn(), Turn::Waiting);
-    step(&mut session, Event::PromptAnswered(PromptAnswer::Started));
+    step(
+        &mut session,
+        Event::PromptAnswered(1, PromptAnswer::Started),
+    );
     assert_eq!(session.turn(), Turn::Running);
     step(&mut session, Event::RunSettled);
     assert_eq!(session.turn(), Turn::Idle);
@@ -301,9 +307,12 @@ fn cp09_session_that_continues_waits_for_the_harness_before_it() {
     assert_eq!(lines(&session), before);
 
     // Neither the prompt nor the abort from before counts, and nothing reopens the items.
-    let prompt = Effect::SendPrompt("next".into());
+    let prompt = Effect::SendPrompt(0, "next".into());
     assert_eq!(step(&mut session, Event::Submit("next".into())), [prompt]);
-    step(&mut session, Event::PromptAnswered(PromptAnswer::Handled));
+    step(
+        &mut session,
+        Event::PromptAnswered(0, PromptAnswer::Handled),
+    );
     assert_eq!(session.turn(), Turn::Idle);
     assert_eq!(lines(&session), before);
 }
@@ -540,7 +549,8 @@ fn cp10_raw_text_gets_into_the_session() {
             id: "d".into(),
             title: raw.into(),
         },
-        Event::PromptAnswered(PromptAnswer::Refused(raw.into())),
+        Event::Submit("go".into()),
+        Event::PromptAnswered(0, PromptAnswer::Refused(raw.into())),
         Event::BlockStarted {
             block: 0,
             content: Block::Thinking(raw.into()),
@@ -952,13 +962,16 @@ fn any_event() -> impl Strategy<Value = Event> {
         Just(Event::RunStarted),
         Just(Event::RunSettled),
         Just(Event::MessageStarted),
-        prop_oneof![
-            Just(PromptAnswer::Started),
-            Just(PromptAnswer::Queued),
-            Just(PromptAnswer::Handled),
-            Just(PromptAnswer::Refused("no".into())),
-        ]
-        .prop_map(Event::PromptAnswered),
+        (
+            0..8_u64,
+            prop_oneof![
+                Just(PromptAnswer::Started),
+                Just(PromptAnswer::Queued),
+                Just(PromptAnswer::Handled),
+                Just(PromptAnswer::Refused("no".into())),
+            ]
+        )
+            .prop_map(|(number, answer)| Event::PromptAnswered(number, answer)),
         (block.clone(), any_block())
             .prop_map(|(block, content)| Event::BlockStarted { block, content }),
         (block.clone(), "[a-c]{0,3}").prop_map(|(block, text)| Event::BlockGrew { block, text }),
@@ -1015,7 +1028,7 @@ proptest! {
         for event in events {
             let before = (session.takes_prompts(), session.turn());
             let effects = step(&mut session, event.clone());
-            let sent = effects.iter().any(|effect| matches!(effect, Effect::SendPrompt(_)));
+            let sent = effects.iter().any(|effect| matches!(effect, Effect::SendPrompt(..)));
             prop_assert_eq!(sent, event == Event::Submit("p".into()) && before.0);
             prop_assert!(!(sent && before.1 == Turn::Stopping));
         }

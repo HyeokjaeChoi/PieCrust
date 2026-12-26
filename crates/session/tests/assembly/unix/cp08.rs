@@ -9,7 +9,7 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use piecrust_boundary::Ended;
 use piecrust_client::Open;
@@ -17,8 +17,8 @@ use piecrust_core::{Item, Session, Turn};
 use piecrust_protocol::SessionId;
 
 use super::fixture::{
-    NO_GIT, Place, REACH, Root, Tried, ask, bash, check, done, entries, hear, listen, named_pipe,
-    on_runtime, output, outside, patiently, said, same,
+    NO_GIT, PATIENCE, Place, REACH, Root, Tried, ask, bash, check, done, entries, hear, listen,
+    named_pipe, on_runtime, output, outside, patiently, said, same, until_free,
 };
 use super::ui::{Home, UI_PROCESS, words};
 
@@ -329,7 +329,10 @@ pub(crate) fn cp08_survivor_reaches_files_or_the_next_session() -> Tried {
         if cfg!(target_os = "linux") {
             // The watcher is out of reach there, and the kernel ends all when it ends.
             same("ended", open.over().await?, Ended::Exited(137))?;
-            same("alive", held(place.path("ws/alive"))?, false)?;
+            let end = Instant::now() + PATIENCE;
+            until_free(end, "a process still holds the pipe", || {
+                held(place.path("ws/alive")).map(|held| !held)
+            })?;
             same("ports", &*place.ports()?, "")?;
             return same("session directories", place.session_directories()?, vec![]);
         }
@@ -401,7 +404,7 @@ const LEFT: &str = r#"left() {
         perl -MPOSIX -e 'POSIX::setsid(); open(my $held, "+<", shift) or die; exit if fork; sleep 1000' "$1"
     }
     begin() {
-        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        started
         echo '{"type":"agent_start"}'
     }
     stopped() {
@@ -594,6 +597,11 @@ const READ: &str = r#"read() {
         case $line in *'"type":"get_'*) ;; *) for name; do :; done; eval "$name=\$line"; return ;; esac
     done
     return 1
+}
+# The answer to the prompt that was read last into `prompt`, with its number.
+started() {
+    id=${prompt#*'"id":"'}
+    echo '{"id":"'"${id%%'"'*}"'","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
 }"#;
 
 /// A harness of the test's own in place of node, as hostile as the test needs.
@@ -620,7 +628,7 @@ pub(crate) fn cp08_flood_from_the_harness_holds_off_the_deadline() -> Tried {
         &root,
         r#"exec 9<> alive
         read -r prompt
-        echo '{"type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}'
+        started
         exec yes '{"type":"extension_ui_request","id":"1","method":"notify","message":"\u001b\u001b\u001b\u001b"}'"#,
     )?;
     let place = Place::new(&root, "a", [])?;

@@ -24,8 +24,8 @@ mod voice;
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use piecrust_client::{Command, Open, Update};
 use piecrust_core::{Event, Session};
-use piecrust_testkit::CountingAllocator;
 use piecrust_testkit::replay::{Links, attached, desk, id};
+use piecrust_testkit::{CountingAllocator, fixtures};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::Position;
@@ -42,6 +42,8 @@ struct Ui {
     app: App,
     terminal: Terminal<TestBackend>,
     links: Links,
+    /// Prompts that were answered.
+    answers: u64,
 }
 
 impl Ui {
@@ -52,6 +54,7 @@ impl Ui {
             app: App::new(desk, true),
             terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
             links,
+            answers: 0,
         };
         ui.draw();
         ui
@@ -81,6 +84,7 @@ impl Ui {
 
     fn events(&mut self, events: impl IntoIterator<Item = Event>) {
         for event in events {
+            let event = fixtures::numbered(&mut self.answers, event);
             self.app.update(Update::Event(event));
         }
         self.draw();

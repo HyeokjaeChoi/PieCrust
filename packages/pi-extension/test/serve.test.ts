@@ -458,7 +458,14 @@ test("cp25_node_program_gets_another_server_than_its_own", options, async (t) =>
     listening: false,
   });
 
-  const one = run(t, proxy.url, asks, [0]);
+  // Its picks for a port 0, the first one twice: chance repeats one, and that is no fault.
+  const again = port - 100;
+  const picks = join(folder, "picks.cjs");
+  writeFileSync(
+    picks,
+    `const ports = [${again}, ${again}]; let next = ${again - 1}; require("node:crypto").randomInt = (from) => (from === 49152 ? ports.shift() ?? next-- : 1);`,
+  );
+  const one = run(t, proxy.url, asks, [0], { NODE_OPTIONS: `--require=${picks} --import=${SERVE}` });
   one.send(port);
   assert.deepEqual(await one.next(), { port });
   await proxy.waiting(port, 4);
@@ -530,10 +537,11 @@ test("cp25_node_program_gets_another_server_than_its_own", options, async (t) =>
   // Port 0 takes another one, ten times at most.
   const moved = await ask(0, 403, 409);
   assert.ok(moved.port > 0);
-  const tried = proxy.log.map((line) => Number(line.split(" ")[1]));
-  assert.equal(new Set(tried).size, 3, "a new port each time");
+  // Each refusal leads to another try. Three lines of those, then one for each connection that waits.
+  assert.equal(proxy.log.length, 6, proxy.log.join(", "));
+  assert.deepEqual(proxy.log.slice(0, 3), [`403 ${again}`, `409 ${again}`, `101 ${moved.port}`]);
   // What it gave up is not its own any more.
-  assert.deepEqual(await ask(tried[0]!), { port: tried[0] });
+  assert.deepEqual(await ask(again), { port: again });
   const tenth = await ask(0, ...times(10, 403));
   assert.ok(tenth.port > 0);
   // Listening, neither moves, though no port was asked for: what takes a connection's place is refused.
