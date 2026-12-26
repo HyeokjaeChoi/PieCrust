@@ -257,10 +257,9 @@ impl Handle {
             Err(_) => Ok(()),
         };
         #[cfg(unix)]
-        if let (Some(recorder), true, Err(_)) = (&self.recorder, going.is_some(), &sent) {
-            drop(going);
+        if let (Some(recorder), Some(going), Err(_)) = (&self.recorder, going, &sent) {
             // No run follows.
-            recorder.end(u64::MAX).await;
+            recorder.end_held(going);
         }
         sent
     }
