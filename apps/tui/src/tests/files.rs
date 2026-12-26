@@ -59,7 +59,7 @@ fn cp12_file_cannot_be_found_read_or_named_in_a_message() {
     assert_eq!(ui.picked(), "▸ .github");
     let screen = ui.screen();
     assert!(screen.contains("안의 내용"), "{screen}");
-    for line in ["▸ src  변경 있음", ".env  git 무시", "latest  link"] {
+    for line in ["▸ src  변경 있음", ".env  git 무시", "latest  링크"] {
         assert!(screen.contains(line), "{line}:\n{screen}");
     }
     // Down to `src/parser/expression.rs`, a folder at a time.

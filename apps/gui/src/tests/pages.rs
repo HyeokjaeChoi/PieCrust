@@ -2436,7 +2436,12 @@ fn cp12_gui_tooltip_of_a_button_above_the_code_covers_it() {
     let mut ui = Ui::new(USUAL);
     ui.click("button", "바뀐 내용");
     ui.changes(&four_hunks());
-    for name in ["봤음으로 표시", "이 묶음 버리기", "의 바뀐 것 모두 버리기"] {
+    // The buttons of a hunk have theirs beside them, which ends where the button does.
+    for (name, beside) in [
+        ("봤음으로 표시", true),
+        ("이 묶음 버리기", true),
+        ("의 바뀐 것 모두 버리기", false),
+    ] {
         ui.window.pointer_move(0.0, 0.0);
         ui.seconds(2);
         let before = ui.window.drawn_above("바뀐 내용");
@@ -2448,7 +2453,8 @@ fn cp12_gui_tooltip_of_a_button_above_the_code_covers_it() {
         assert!(!tips.is_empty(), "{name}: no tooltip");
         for tip in tips {
             let [_, top, _, tall] = tip.rect;
-            assert!(top + tall <= y + 0.5, "{name}: {top}+{tall} over {y}");
+            let end = if beside { y + height } else { y };
+            assert!(top + tall <= end + 0.5, "{name}: {top}+{tall} over {end}");
         }
     }
 }
@@ -2493,5 +2499,29 @@ fn cp12_gui_place_that_is_read_is_lost_when_tab_comes_to_the_conversation() {
         }
         assert!(there(&ui), "{size:?}");
         assert_eq!(conversation(&ui), before, "{size:?} {up}");
+    }
+}
+
+#[test]
+fn cp12_gui_tooltip_of_a_hunk_button_covers_the_counted_lines() {
+    let mut ui = Ui::new(WIDE);
+    ui.click("button", "바뀐 내용");
+    ui.changes(&fixtures::large_diff(2, 30));
+    for name in ["봤음으로 표시", "이 묶음 버리기"] {
+        ui.window.pointer_move(0.0, 0.0);
+        ui.seconds(2);
+        let [x, y, width, height] = named(&ui, "button", name).rect;
+        ui.window.pointer_move(x + width / 2.0, y + height / 2.0);
+        ui.seconds(2);
+        let [left, top, wide, tall] = ui.window.help_tooltip().expect(name).1;
+        // What the head of the first file counts.
+        for count in ["+32", "−32"] {
+            let elements = ui.window.elements();
+            let it = elements.iter().find(|it| it.text.as_deref() == Some(count));
+            let [x, y, width, height] = it.expect(count).rect;
+            let apart =
+                x + width <= left || left + wide <= x || y + height <= top || top + tall <= y;
+            assert!(apart, "{name}: {count} under {:?}", [left, top, wide, tall]);
+        }
     }
 }

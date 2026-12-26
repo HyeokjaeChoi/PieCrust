@@ -452,7 +452,7 @@ fn cp12_gui_tool_line_does_not_say_what_the_tool_does() {
     let steps = r#"{"steps":[{"text":"줄 나누기 고치기","state":"done"}]}"#;
     let events = fixtures::message(&[fixtures::call("1", "todo", steps)]);
     let mut ui = Ui::after(USUAL, events);
-    ui.click("button", "할 일 1개 중 1개 끝남, todo, 준비 중");
+    ui.click("button", "할 일 1개 중 1개 완료, todo, 준비 중");
     assert!(ui.shows("완료, 줄 나누기 고치기"), "{:#?}", ui.texts());
     assert!(ui.texts().contains(&"todo".into()), "{:#?}", ui.texts());
     assert!(!ui.shows("steps"), "{:#?}", ui.texts());

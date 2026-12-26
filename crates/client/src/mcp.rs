@@ -87,7 +87,7 @@ impl Report {
 }
 
 const INSIDE: &str = "샌드박스 안의 보고";
-const OUTSIDE: &str = "밖에서 확인";
+const OUTSIDE: &str = "샌드박스 밖에서 확인";
 
 /// Each server that the session process knows. A report of another name is not shown.
 pub fn mcp_servers(mcp: &Mcp, status: &Status) -> Vec<McpServer> {
@@ -113,7 +113,7 @@ fn inside(name: &str, command: &[Text], note: Option<&str>) -> McpServer {
     let parts: Vec<&str> = command.iter().map(Text::as_str).collect();
     let mut shown = McpServer {
         name: name.to_owned(),
-        place: "샌드박스 안",
+        place: "로컬",
         state: "아직 알 수 없음".to_owned(),
         tone: Tone::Plain,
         source: INSIDE,

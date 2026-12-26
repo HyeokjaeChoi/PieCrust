@@ -4,10 +4,10 @@ use std::rc::Rc;
 
 use piecrust_client::{Check, Health, Settings, StatusPart, Theme};
 
-use crate::shared::kit::theme::{self, S1, S2, S3, S4};
+use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    El, Kit, SegmentedControl, Steps, Switch, Tx, WARNING, button, col, commanded, failed, glyphs,
-    keycaps, label, mark, meanwhile, paragraph, quiet, row, still, tag, unfolding,
+    El, Kit, SegmentedControl, Steps, Switch, Tx, WARNING, button, col, commanded, copyable,
+    failed, glyphs, keycaps, label, mark, meanwhile, paragraph, quiet, row, still, tag, unfolding,
     waits_for_another,
 };
 use crate::shared::{Change, Request};
@@ -231,15 +231,18 @@ pub(crate) fn diagnosis<S: 'static>(
             if let Some(key) = commanded(k, words, steps, of) {
                 return key;
             }
-            if !command(words) {
-                return paragraph(words, theme::NOTE, k.fg.neutral);
+            if command(words) {
+                return copyable(k, words, steps, of);
             }
-            paragraph(words, theme::CODE, k.fg.neutral)
-                .w_full()
-                .px(S3)
-                .py(S2)
-                .radius(k.radius.md)
-                .fill(k.bg.neutral_weak.rest)
+            // The command may end the sentence, after a colon.
+            match words.split_once(": ").filter(|(_, last)| command(last)) {
+                Some((sentence, last)) => col()
+                    .w_full()
+                    .gap(S2)
+                    .child(paragraph(format!("{sentence}:"), theme::NOTE, k.fg.neutral))
+                    .child(copyable(k, last, steps, of)),
+                None => paragraph(words, theme::NOTE, k.fg.neutral),
+            }
         });
         // The sentence of the remedy may say it, and once is enough.
         let said = check.said.as_str();

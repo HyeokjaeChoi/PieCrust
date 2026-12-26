@@ -47,7 +47,7 @@ impl RowEntry {
     /// What a sign says of it, in words.
     pub fn about(&self) -> Option<&'static str> {
         let kind = match self.kind {
-            Kind::Link => Some("link"),
+            Kind::Link => Some("링크"),
             Kind::Other => Some("파이프나 장치"),
             Kind::Folder | Kind::File => None,
         };
@@ -105,10 +105,11 @@ impl Opened {
             Some(Ok(File::Text { cut: Some(cut), .. })) => Some(cut.as_str().into()),
             Some(Ok(File::Text { .. })) => (self.count() == 0).then(|| "빈 파일입니다".into()),
             Some(Ok(File::Binary(bytes))) => Some(format!(
-                "그림이나 실행 파일처럼 글이 아닌 파일이라 보이지 않습니다 ({bytes}바이트)"
+                "그림이나 실행 파일처럼 글이 아닌 파일이라 보이지 않습니다. 크기 {}",
+                crate::kept::size(*bytes)
             )),
             Some(Ok(File::Link(target))) => Some(format!(
-                "다른 곳을 가리키는 link입니다. 따라가지 않습니다: {}",
+                "다른 곳을 가리키는 링크입니다. 따라가지 않습니다: {}",
                 target.as_str()
             )),
             Some(Ok(File::Other)) => Some("파이프나 장치라 열지 않습니다".into()),
@@ -368,7 +369,7 @@ mod tests {
             "  빈 폴더입니다",
             " p [파이프나 장치]",
             "a",
-            "l [link]",
+            "l [링크]",
         ];
         assert_eq!(lines(&tree)[..6], seen);
         let all = Ask::Folders(vec![path(""), path("d"), path("d/e")]);
@@ -381,7 +382,7 @@ mod tests {
         // The agent has put a link in place of the folder.
         let root = [("d", Kind::Link)];
         tree.arrived(Found::Folders(vec![(path(""), folder(&root, 0))]));
-        assert_eq!(lines(&tree), ["d [link]"]);
+        assert_eq!(lines(&tree), ["d [링크]"]);
         assert_eq!(tree.asks()[1], Ask::Folders(vec![path("")]));
     }
 
