@@ -20,8 +20,8 @@ use piecrust_client::jobs::{self, Inside};
 use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
-    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Notice, Open, Servers,
-    SessionEntry, SessionId, SettingsFile, State, Update, Watch, export_name,
+    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, NOT_LISTED, Notice, Open,
+    Servers, SessionEntry, SessionId, SettingsFile, State, Update, Watch, export_name,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Text, Turn};
@@ -439,6 +439,9 @@ impl App {
             }
             Update::Problem(problem) => {
                 self.sessions.failed();
+                if problem.as_str().starts_with(NOT_LISTED) {
+                    self.sessions.not_read();
+                }
                 self.chat.tell(problem);
             }
             Update::Diagnosis(checks) => {

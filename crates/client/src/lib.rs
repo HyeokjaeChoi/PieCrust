@@ -289,6 +289,9 @@ pub struct Link {
     pub commands: Commands,
 }
 
+/// How the [`Update::Problem`] begins that says that the list of the sessions was not read.
+pub const NOT_LISTED: &str = "세션 목록을 읽지 못했습니다";
+
 /// Opens a session on threads of its own. It returns at once; the first update says how it went,
 /// and if it did not go well the link ends. Without a session to open, the link waits for the
 /// first [`Command::ListSessions`] or [`Command::Open`].

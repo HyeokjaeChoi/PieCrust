@@ -337,6 +337,7 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
         .child(sessions::view(
             &app.sessions,
             app.waited,
+            app.desk.is_opening(),
             width,
             k,
             App::sessions_port(),

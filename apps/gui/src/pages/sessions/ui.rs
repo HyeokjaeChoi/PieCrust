@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use piecrust_client::{Command, Kept, Open, SessionEntry, SessionId};
+use piecrust_client::{Command, Kept, NOT_LISTED, Open, SessionEntry, SessionId};
 use piecrust_core::Text;
 use piecrust_core::find::Words;
 
@@ -143,6 +143,8 @@ pub(crate) fn menu<S: 'static>(
 pub(crate) fn view<S: 'static>(
     sessions: &Sessions,
     waited: bool,
+    // A session is being opened, and the list comes after it.
+    opening: bool,
     // That of a row of the list.
     width: f32,
     k: &Rc<Kit>,
@@ -160,13 +162,14 @@ pub(crate) fn view<S: 'static>(
                 .filter(|entries| !entries.is_empty())
                 .map(|_| search(sessions, k, port)),
         )
-        .child(list(sessions, waited, width, k, port))
+        .child(list(sessions, waited, opening, width, k, port))
 }
 
 /// `waited` is whether the start already took longer than anyone overlooks.
 fn list<S: 'static>(
     sessions: &Sessions,
     waited: bool,
+    opening: bool,
     width: f32,
     k: &Rc<Kit>,
     port: Port<S, Sessions>,
@@ -180,15 +183,11 @@ fn list<S: 'static>(
         .min_h(0.0);
     let note = |words: &str, color| paragraph(words, theme::NOTE, color);
     let note = match &sessions.entries {
-        None if waited && sessions.waits => Some(note("세션 목록을 불러오는 중입니다", k.fg.muted)),
-        None if waited => Some(
+        None if sessions.unread => Some(
             col()
                 .gap(S3)
                 .items_start()
-                .child(note(
-                    "세션 목록이 아직 없습니다. 다시 읽기를 눌러 보세요.",
-                    k.fg.muted,
-                ))
+                .child(note(NOT_LISTED, k.fg.muted))
                 .child(
                     raised("다시 읽기", k)
                         .on_press(move |state: &mut S, tx: &mut Tx| {
@@ -197,6 +196,8 @@ fn list<S: 'static>(
                         .build(k),
                 ),
         ),
+        // While it is on its way, a moment shows nothing.
+        None if waited && (sessions.waits || opening) => Some(note("불러오는 중", k.fg.muted)),
         None => return page,
         Some(entries) if entries.is_empty() => Some(
             col()

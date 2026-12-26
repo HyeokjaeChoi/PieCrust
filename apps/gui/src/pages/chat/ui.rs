@@ -1429,6 +1429,8 @@ fn status<S: 'static>(
         seconds => format!("{words} {}분 {}초", seconds / 60, seconds % 60),
     };
     let turn = match (chat.seat.state, chat.session.turn()) {
+        // An empty page says it itself.
+        _ if chat.seat.opening && chat.items.is_empty() => String::new(),
         _ if chat.seat.opening => "세션을 여는 중".into(),
         (State::Lost, _) if chat.seat.known => "연결 끊김".into(),
         (State::Lost, _) => "연결 안 됨".into(),
