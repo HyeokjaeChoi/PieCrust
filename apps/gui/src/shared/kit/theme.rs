@@ -88,6 +88,8 @@ pub(crate) const BUTTON: f32 = 32.0;
 pub(crate) const SETTING_ROW: f32 = 32.0;
 /// The highest that the reason of a notice gets before it scrolls.
 pub(crate) const NOTICE: f32 = 120.0;
+/// The same for one whose explanation the user opened: what fits the smallest window.
+pub(crate) const NOTICE_OPENED: f32 = 260.0;
 /// The highest that the question of the model and its choices get before they scroll.
 pub(crate) const ASKED: f32 = 220.0;
 pub(crate) const STATUS_ROW: f32 = 32.0;

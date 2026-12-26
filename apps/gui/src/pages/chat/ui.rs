@@ -1345,7 +1345,12 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
         })
         .unwrap_or_else(|| paragraph(words, theme::NOTE, k.fg.muted))
     };
-    let notice = |k: &Kit, title, words: &str, button| notice(k, title, said(words), button);
+    let most = if chat.steps.open {
+        theme::NOTICE_OPENED
+    } else {
+        theme::NOTICE
+    };
+    let notice = |k: &Kit, title, words: &str, button| notice(k, title, said(words), most, button);
     match (chat.seat.state, chat.session.turn()) {
         _ if chat.seat.opening => {}
         (State::Lost, _) if chat.seat.known => {
@@ -1442,7 +1447,7 @@ fn queued<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
 }
 
 /// Said by PieCrust, and what to do about it.
-fn notice(k: &Kit, title: &'static str, said: El, button: Option<El>) -> El {
+fn notice(k: &Kit, title: &'static str, said: El, most: f32, button: Option<El>) -> El {
     let words = col()
         .grow(1.0)
         .min_w(0.0)
@@ -1453,7 +1458,7 @@ fn notice(k: &Kit, title: &'static str, said: El, button: Option<El>) -> El {
             col()
                 .key("reason")
                 .w_full()
-                .max_h(theme::NOTICE)
+                .max_h(most)
                 .scroll(ScrollSpec::default())
                 .child(said),
         );

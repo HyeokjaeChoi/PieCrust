@@ -848,7 +848,7 @@ pub(crate) fn step_line(k: &Kit, step: Step, words: &str) -> El {
 /// Under a message that asks for a command: whether the rest of it is open, and what was copied.
 #[derive(Default)]
 pub(crate) struct Steps {
-    open: bool,
+    pub(crate) open: bool,
     pub(crate) copied: Copied,
 }
 
