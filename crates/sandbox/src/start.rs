@@ -587,16 +587,26 @@ fn watched(mut command: Command) -> io::Result<Running> {
     })
 }
 
+/// What the program of [`only_reading`] may do beside reading.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum May {
+    Read,
+    /// Change files of the workspace.
+    Write,
+    /// Write its git directory.
+    Record,
+}
+
 /// The watcher in a sandbox that holds this git directory, if there is one, the objects of these
-/// stores, the files of `work` and nothing else: what it runs writes no file and reaches no
-/// network. Returns the developer tools as the disk spells them, and the helper.
+/// stores, the files of `work` and nothing else: what it runs writes no file but as it [`May`],
+/// and reaches no network. Returns the developer tools as the disk spells them, and the helper.
 fn only_reading(
     git_dir: Option<&str>,
     work: Option<&Work<'_>>,
     stores: &[PathBuf],
     developer_dir: &Path,
     helper: &Path,
-    writes: bool,
+    may: May,
 ) -> io::Result<(Command, String, String)> {
     let on_disk = |path: &Path| {
         existing(path).map_err(|_| {
@@ -620,8 +630,10 @@ fn only_reading(
     let workspace = workspace.as_ref().map(|(root, seen)| (&**root, *seen));
     let work = workspace.map(|(root, repositories)| (root, &*denied, repositories));
     let mut profile = profile::for_reading(git_dir, work, &resolved, &developer_dir, &helper);
-    if writes {
-        profile::also_writes(&mut profile, denied.len());
+    match may {
+        May::Read => {}
+        May::Write => profile::also_writes(&mut profile, denied.len()),
+        May::Record => profile::also_records(&mut profile),
     }
     let mut command = sandbox_exec(&profile, workspace.map_or("/", |(root, _)| root));
     command.args([&*helper, "watch"]);
@@ -634,18 +646,29 @@ fn only_reading(
 /// when it takes more than [`READER_MEMORY`], but not a program that it starts in turn. Read its pipes to their ends, then
 /// [`Running::wait`]; if they do not end, [`Running::end`] it.
 pub fn read_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<Running> {
+    git(reading, arguments, false)
+}
+
+/// The same for a git that takes files of the workspace into this git directory, which is
+/// `PieCrust`'s own: nothing else can be written, and git can start no other program.
+pub fn record_repository(reading: &Reading<'_>, arguments: &[&str]) -> io::Result<Running> {
+    git(reading, arguments, true)
+}
+
+fn git(reading: &Reading<'_>, arguments: &[&str], records: bool) -> io::Result<Running> {
     // Not resolved: code inside may have put a link there, and the rules are for this path.
     let git_dir = reading
         .git_dir
         .to_str()
         .ok_or_else(|| io::Error::other("the git directory is not UTF-8"))?;
+    let may = if records { May::Record } else { May::Read };
     let (mut command, developer_dir, _) = only_reading(
         Some(git_dir),
         reading.work.as_ref(),
         reading.stores,
         reading.developer_dir,
         reading.helper,
-        false,
+        may,
     )?;
     // A limit of `setrlimit` cannot be this low: macOS counts all that is mapped.
     command
@@ -676,7 +699,7 @@ pub fn read_files(
     arguments: &[&str],
 ) -> io::Result<Running> {
     let (mut command, _, helper) =
-        only_reading(None, Some(work), &[], developer_dir, helper, false)?;
+        only_reading(None, Some(work), &[], developer_dir, helper, May::Read)?;
     command.arg(helper).arg("read").args(arguments);
     watched(command)
 }
@@ -687,7 +710,7 @@ pub fn read_files(
 /// as [`read_repository`].
 pub fn write_files(work: &Work<'_>, developer_dir: &Path, helper: &Path) -> io::Result<Running> {
     let (mut command, _, helper) =
-        only_reading(None, Some(work), &[], developer_dir, helper, true)?;
+        only_reading(None, Some(work), &[], developer_dir, helper, May::Write)?;
     command.arg(helper).arg("put");
     watched(command)
 }

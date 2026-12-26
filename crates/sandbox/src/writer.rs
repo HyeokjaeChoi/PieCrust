@@ -28,11 +28,7 @@ use crate::linux::unguessable;
 use crate::reader::{Why, enter, here};
 #[cfg(target_os = "macos")]
 use crate::start::unguessable;
-use crate::{State, decode_state};
-
-/// How a file of this program begins, should it be killed between two steps. It holds either what
-/// was to be written or what was there before.
-const TEMPORARY: &str = ".piecrust-tmp-";
+use crate::{State, TEMPORARY, decode_state};
 
 /// `None` if it cannot say what happened. The sandbox of macOS refuses the `denied` paths by
 /// itself. A mount covers only what is there, so on Linux they are arguments.
@@ -56,6 +52,9 @@ pub(crate) fn write(denied: &[String]) -> Option<ExitCode> {
         } else {
             put(&root, path, &expected, &new, &|_| ())
         };
+        if done.is_ok() && expected.is_some() && new.is_none() {
+            remove_emptied(&root, path);
+        }
         let answer = match done {
             Ok(()) => "+\0".to_owned(),
             Err(why) => format!("!{}\0", why.said()),
@@ -135,6 +134,17 @@ fn make_way(root: &Path, folder: &Path) -> Result<(), Why> {
     }
 }
 
+/// Removes the folders that held this file and nothing else, from the nearest one up.
+fn remove_emptied(root: &Path, file: &Path) {
+    let folders = file.ancestors().skip(1);
+    for (above, name) in folders.filter_map(|folder| folder.parent().zip(folder.file_name())) {
+        // It fails for a link and where something is left.
+        if enter(root, above).is_err() || fs::remove_dir(name).is_err() {
+            return;
+        }
+    }
+}
+
 /// Whether no session may make or change a file of this name: git's own, `.env` files, and what is
 /// denied.
 fn closed_name(path: &Path, denied: &[String]) -> bool {
@@ -147,10 +157,12 @@ fn closed_name(path: &Path, denied: &[String]) -> bool {
     git || commit_touches_closed(path, denied)
 }
 
-/// The step before which the test writes the file, as the agent might.
+/// The step before which the test writes the file, as the agent might, or ends this program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     Exchange,
+    /// What was there is aside, and nothing has looked at it yet.
+    Compare,
     PutBack,
 }
 
@@ -189,6 +201,7 @@ fn put(
             let other = Temporary::holding(*mode, bytes)?;
             before(Step::Exchange);
             rename(&other.name, name, RenameFlags::EXCHANGE)?;
+            before(Step::Compare);
             // `other` is what was at `name` now.
             if is_expected(&other.name) {
                 return Ok(());
@@ -207,6 +220,7 @@ fn put(
             let gone = Temporary::new();
             before(Step::Exchange);
             rename(name, &gone.name, RenameFlags::NOREPLACE)?;
+            before(Step::Compare);
             if is_expected(&gone.name) {
                 return Ok(());
             }
@@ -223,6 +237,7 @@ fn put(
 mod tests {
     use std::cell::Cell;
     use std::os::unix::fs::{MetadataExt, symlink};
+    use std::os::unix::process::ExitStatusExt;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -396,6 +411,7 @@ mod tests {
                 let calls = Cell::new(0);
                 let agent = |step: Step| match step {
                     Step::Exchange => place.write("a/b/file", "theirs"),
+                    Step::Compare => {}
                     Step::PutBack => {
                         calls.set(calls.get() + 1);
                         if twice {
@@ -418,6 +434,116 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The name of the test that runs again as the program that is killed, and where.
+    const KILLED: &str = "PIECRUST_TEST_KILLED";
+
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "this test itself, to be killed")]
+    fn cp21_killed_restore_loses_a_file() {
+        let _alone = WORKING_DIRECTORY.lock();
+        let states = [file("old"), file("new"), None];
+        if let Ok(asked) = std::env::var(KILLED) {
+            let mut asked = asked.splitn(4, ' ');
+            let mut state = || states[asked.next().unwrap().parse::<usize>().unwrap()].clone();
+            let (expected, new) = (state(), state());
+            let (at, root) = (asked.next().unwrap(), asked.next().unwrap());
+            let kill = |step: Step| {
+                if format!("{step:?}") == at {
+                    let me = i32::try_from(std::process::id()).unwrap();
+                    crate::os::signal(me, libc::SIGKILL).unwrap();
+                    // The signal ends the whole program, but this thread may still get a step further.
+                    loop {
+                        std::thread::park();
+                    }
+                }
+            };
+            put(root.as_ref(), "a/b/file".as_ref(), &expected, &new, &kill).unwrap();
+            return;
+        }
+        for (expected, new, steps) in [
+            (0, 1, &[Step::Exchange, Step::Compare][..]),
+            (0, 2, &[Step::Exchange, Step::Compare]),
+            (2, 1, &[Step::Exchange]),
+        ] {
+            for step in steps {
+                let place = Place::new();
+                if states[expected].is_some() {
+                    place.write("a/b/file", "old");
+                }
+                let asked = format!("{expected} {new} {step:?} {}", place.ws().display());
+                let ran = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "writer::tests::cp21_killed_restore_loses_a_file"])
+                    .env(KILLED, asked)
+                    .output()
+                    .unwrap();
+                assert_eq!(ran.status.signal(), Some(libc::SIGKILL), "{ran:?}");
+                // Its own name holds one of the two whole, or what was there lies beside it.
+                let (named, left) = (place.read("a/b/file"), place.left());
+                let case = format!("{expected} {new} {step:?}: {named:?} {left:?}");
+                match (*step, new) {
+                    (Step::Exchange, 2) => assert!(named.unwrap() == "old" && left.is_empty()),
+                    (Step::Exchange, _) => {
+                        assert_eq!(named.as_deref(), (expected == 0).then_some("old"), "{case}");
+                        assert_eq!(left, ["new"], "{case}");
+                    }
+                    (_, 1) => assert!(named.unwrap() == "new" && left == ["old"], "{case}"),
+                    _ => assert!(named.is_none() && left == ["old"], "{case}"),
+                }
+            }
+        }
+    }
+
+    /// On Linux only root makes a small disk.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cp21_full_disk_loses_a_file() {
+        let _alone = WORKING_DIRECTORY.lock();
+        let place = Place::new();
+        let run = |arguments: &[&str]| {
+            #[expect(clippy::disallowed_methods, reason = "a small disk for this test")]
+            let ran = std::process::Command::new("/usr/bin/hdiutil")
+                .args(arguments)
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{ran:?}");
+        };
+        let (disk, at) = (place.0.join("disk.dmg"), place.0.join("small"));
+        let (disk, at) = (disk.to_str().unwrap(), at.to_str().unwrap());
+        run(&[
+            "create", "-size", "12m", "-fs", "APFS", "-volname", "small", disk,
+        ]);
+        run(&["attach", "-nobrowse", "-mountpoint", at, disk]);
+        let on_disk = Place(at.into());
+        let detach = || run(&["detach", "-force", at]);
+        let tried = std::panic::catch_unwind(|| {
+            fs::create_dir_all(on_disk.ws().join("a/b")).unwrap();
+            on_disk.write("a/b/file", "old");
+            on_disk.write("a/b/gone", "old");
+            let mut full = File::create(on_disk.0.join("full")).unwrap();
+            for size in [1 << 20, 1 << 12] {
+                while full.write_all(&vec![1; size]).is_ok() {}
+            }
+            drop(full.sync_all());
+            let large = Some((0o644, vec![b'n'; 1 << 20]));
+            for (path, expected) in [("a/b/file", file("old")), ("a/b/new", None)] {
+                let refused = said(change(&on_disk, path, &expected, &large));
+                assert!(refused.contains("28"), "{path}: {refused}");
+                assert!(on_disk.left().is_empty(), "{path}");
+            }
+            assert_eq!(on_disk.read("a/b/file").as_deref(), Some("old"));
+            assert_eq!(on_disk.read("a/b/new"), None);
+            // Without room for more, a file can still go.
+            assert_eq!(
+                said(change(&on_disk, "a/b/gone", &file("old"), &None)),
+                "done"
+            );
+        });
+        std::env::set_current_dir("/").unwrap();
+        detach();
+        std::mem::forget(on_disk);
+        tried.unwrap();
     }
 
     /// The agent saves as editors do, as fast as it can.

@@ -2,10 +2,11 @@
 
 use std::collections::BTreeSet;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use piecrust_core::cost::Cost;
 use piecrust_policy::cost::{Choices, Kept, Ledger};
 use piecrust_proxy::Spending;
 use serde::{Deserialize, Serialize};
@@ -77,6 +78,16 @@ fn ledger(file: Option<&PathBuf>) -> Ledger {
     }
 }
 
+fn write(file: &Path, kept: &Kept) -> io::Result<()> {
+    let record = serde_json::to_vec(&Record::of(kept))?;
+    // No request leaves before this is done, so under a limit nothing that was sent is forgotten
+    // when the power fails. On a Mac it takes 6 ms, and 16 at the 99th percentile.
+    match kept.limit {
+        Some(_) => replace_on_disk(file, &mut &*record),
+        None => replace(file, &mut &*record),
+    }
+}
+
 /// For the session whose record is in this file. Without a file nothing outlives this process.
 pub(crate) fn costs(file: Option<PathBuf>) -> (Spending, Costs) {
     let ledger = ledger(file.as_ref());
@@ -84,13 +95,7 @@ pub(crate) fn costs(file: Option<PathBuf>) -> (Spending, Costs) {
         let Some(file) = &file else {
             return Ok(());
         };
-        let record = serde_json::to_vec(&Record::of(kept))?;
-        // No request leaves before this is done, so under a limit nothing that was sent is forgotten
-        // when the power fails. On a Mac it takes 6 ms, and 16 at the 99th percentile.
-        match kept.limit {
-            Some(_) => replace_on_disk(file, &mut &*record),
-            None => replace(file, &mut &*record),
-        }
+        write(file, kept)
     });
     let (spending, news) = Spending::new(ledger, keep);
     let costs = Costs {
@@ -101,14 +106,30 @@ pub(crate) fn costs(file: Option<PathBuf>) -> (Spending, Costs) {
     (spending, costs)
 }
 
+/// Begins the record of a session that is branched from another, with the limit and the choices of
+/// the other and nothing spent. The answers that were cut off go with it, or a branch would allow
+/// some more. Returns what the new one begins with.
+pub(crate) fn hand_on(from: &PathBuf, to: PathBuf) -> io::Result<Cost> {
+    let ledger = ledger(Some(from));
+    if ledger.is_damaged() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let begins = Kept {
+        spent: 0,
+        uncounted: 0,
+        guessed: 0,
+        ..ledger.kept()
+    };
+    write(&to, &begins)?;
+    Ok(costs(Some(to)).1.now())
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::Path;
 
     use piecrust_core::Text;
-    use piecrust_core::cost::Cost;
     use piecrust_core::status::Order;
 
     use super::*;
@@ -165,6 +186,23 @@ mod tests {
         // One that was written before this was kept.
         let read: Record = serde_json::from_str(WHOLE).unwrap();
         assert!(read.kept().cuts.is_empty());
+    }
+
+    #[test]
+    fn cp26_branched_session_allows_more_answers_that_were_cut_off() {
+        let text = WHOLE.replace('}', r#","cuts":[1798000000]}"#);
+        let from = record("branch", Some(&text));
+        let to = from.with_file_name("branch.json");
+        hand_on(&from, to.clone()).unwrap();
+        let kept = |file| ledger(Some(file)).kept();
+        let wanted = Kept {
+            spent: 0,
+            uncounted: 0,
+            guessed: 0,
+            ..kept(&from)
+        };
+        assert_eq!(wanted.cuts, [Duration::from_secs(1_798_000_000)]);
+        assert_eq!(kept(&to), wanted);
     }
 
     /// Prices and models of another version of PieCrust are not those of this one.
