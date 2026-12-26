@@ -192,7 +192,10 @@ pub fn delete(
 ) -> Result<KeptAnswer, String> {
     let directory = places.sessions().join(id.as_str());
     if !is_directory(&directory) {
-        return Err(UNKNOWN.to_owned());
+        // It may be one whose deletion was cut short.
+        let mut lines = vec![UNKNOWN.to_owned()];
+        lines.extend(finish_deletions(places, &programs));
+        return Err(lines.join("\n"));
     }
     let lock = take_lock(&directory)?;
     let about = index::about(places, id).ok_or(UNKNOWN)?;
