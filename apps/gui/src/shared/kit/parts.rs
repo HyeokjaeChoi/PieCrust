@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use piecrust_core::status::Step;
 use rune::{
-    Anim, Color, Cursor, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase, ScrollSpec,
+    Anim, Color, Cursor, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase, ScrollSpec, Span,
     Spring, TextHighlight, TextStyle, Transition, Tx, col, el, icon, row, text,
 };
 use rune_kit::{
@@ -52,6 +52,18 @@ pub(crate) fn paragraph(words: impl Into<String>, font: TextStyle, color: rune::
         .selectable(true)
         .shrink()
         .min_w(0.0)
+}
+
+/// Prose that ends in names from code. The names are in the code font, and the prose is not.
+pub(crate) fn named(words: &str, names: &[String], font: TextStyle, color: rune::Color) -> El {
+    let mut all = words.to_owned();
+    let mut spans = Vec::new();
+    for (nth, name) in names.iter().enumerate() {
+        all.push_str(if nth == 0 { " " } else { ", " });
+        spans.push(Span::new(all.len(), all.len() + name.len()).mono());
+        all.push_str(name);
+    }
+    paragraph(all, font, color).spans(spans)
 }
 
 /// Where the Korean words are that a line should not break, as it does not break Latin ones. rune

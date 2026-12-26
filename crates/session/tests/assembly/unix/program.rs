@@ -69,6 +69,7 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
             }),
             git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
             mcp_token: std::sync::Arc::new(|_| Ok(None)),
+            sign_ins: std::sync::Arc::new(piecrust_proxy::Shelf::default()),
             outside: outside.into(),
             unattended,
             silence,

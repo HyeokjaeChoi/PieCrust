@@ -328,6 +328,7 @@ tests! {
         cp18_session_starts_with_an_unreadable_configuration;
     mcp_remote:
         cp06_mcp_token_is_seen_inside
+        cp06_oauth_secret_is_shown_or_seen_inside
         cp07_mcp_server_at_a_denied_host_is_reached
         cp08_mcp_call_waits_on_after_an_abort;
 }
