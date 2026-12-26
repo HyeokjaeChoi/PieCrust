@@ -18,8 +18,8 @@ use crate::shared::kit::{
     Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed,
     button, card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
     faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark, paragraph, path,
-    popping, pressable, prose, raised, row, step_line, swapping, tag, thumbnail, unfolding,
-    waits_for_another,
+    popping, pressable, prose, raised, row, scrolling, step_line, swapping, tag, thumbnail,
+    unfolding, waits_for_another,
 };
 use crate::shared::panel::details;
 use crate::shared::{Port, Request};
@@ -1464,13 +1464,10 @@ fn notice(k: &Kit, title: &'static str, said: El, most: f32, button: Option<El>)
         .child(
             // A reason can be long. The ground of a line that opens reaches out on both sides of
             // the words, and what scrolls would cut it.
-            col()
-                .key("reason")
-                .mx(-S2)
-                .px(S2)
-                .max_h(most)
-                .scroll(ScrollSpec::default())
-                .child(said),
+            scrolling(
+                k,
+                col().key("reason").mx(-S2).px(S2).max_h(most).child(said),
+            ),
         );
     let notice = row()
         .key("notice")
