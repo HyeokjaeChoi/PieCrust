@@ -1469,6 +1469,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_model_is_told_another_name_than_that_of_its_commits` | macos |
 | CP-12 | `cp12_model_is_told_another_name_than_that_of_its_commits` | linux |
 | CP-12 | `cp12_changed_instructions_are_not_announced` | all |
+| CP-12 | `cp12_size_of_a_file_is_said_in_another_form_than_elsewhere` | all |
 | CP-12 | `cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing` | all |
 | CP-12 | `cp12_instructions_are_not_shown_as_the_model_got_them` | all |
 | CP-12 | `cp12_gui_plan_or_list_of_steps_is_not_shown_or_its_buttons_do_another_thing` | all |
