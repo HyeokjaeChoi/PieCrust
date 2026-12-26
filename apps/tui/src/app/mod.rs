@@ -66,7 +66,7 @@ struct Pending {
 impl Pending {
     fn unanswered(&self) -> &'static str {
         match self.prompt {
-            Some(_) => "갈라내기의 답을 받지 못했습니다. 만들어졌다면 세션 목록에 있습니다",
+            Some(_) => "새 세션 요청의 답을 받지 못했습니다. 만들어졌다면 세션 목록에 있습니다",
             None => {
                 "되돌리기 취소의 답을 받지 못했습니다. 접수됐다면 다음에 시작할 때 이루어집니다"
             }
@@ -109,7 +109,7 @@ pub(crate) struct App {
     looks_for: Option<(String, String)>,
     pending: Option<Pending>,
     /// The session that was made of it, and the message, until that session is there.
-    brings: Option<(String, Prompt)>,
+    brings: Option<(String, Prompt, bool)>,
     /// The list was asked for to see whether another session runs in this folder.
     looks_around: bool,
     /// Said in place of the hints until the next key.
@@ -378,7 +378,7 @@ impl App {
             Err(_) => {}
             Ok(id) if here => self.go_to(id.to_string(), pending),
             Ok(_) => self.tell(Told::Hint(match pending.prompt {
-                Some(_) => "갈라낸 세션은 세션 목록에 있습니다",
+                Some(_) => "새 세션은 세션 목록에 있습니다",
                 None => "되돌리기 취소는 그 세션을 다음에 시작할 때 이루어집니다",
             })),
         }
@@ -398,7 +398,7 @@ impl App {
             // If it cannot be said, the user still gets the other session.
             self.send(Command::End);
         }
-        self.brings = pending.prompt.map(|prompt| (id, prompt));
+        self.brings = pending.prompt.map(|prompt| (id, prompt, pending.files));
         let sent = self.desk.open(open);
         self.sent(sent);
     }
@@ -729,7 +729,7 @@ impl App {
         self.approval.forget();
         self.chat.attached();
         self.chat.reset_reading(&self.session);
-        if let Some((id, prompt)) = self.brings.take()
+        if let Some((id, prompt, files)) = self.brings.take()
             && self.desk.id() == Some(&id)
         {
             if self.chat.has_draft() {
@@ -742,6 +742,9 @@ impl App {
                     self.tell(Told::Hint(
                         "그때 첨부한 파일은 함께 오지 않습니다. 필요하면 다시 첨부하세요",
                     ));
+                } else if !files {
+                    // Else the session says what became of the files.
+                    self.tell(Told::Hint("앞의 대화로 새 세션을 열었습니다"));
                 }
             }
         }
@@ -823,7 +826,7 @@ impl App {
             && self.desk.has_neighbour(&entries, &self.workspace)
         {
             self.tell(Told::Hint(
-                "이 폴더에서 다른 세션도 돌고 있습니다. 서로의 변경을 덮어쓸 수 있습니다. /세션으로 볼 수 있습니다",
+                "이 폴더에서 다른 세션도 실행 중입니다. 서로의 변경을 덮어쓸 수 있습니다. /세션으로 볼 수 있습니다",
             ));
         }
         if let Some(over) = self.over() {
@@ -1484,7 +1487,7 @@ impl App {
                 "/세션으로 고르거나 /새로로 새 세션을 시작하세요.",
                 Some("먼저 세션을 고르세요"),
             ),
-            State::Attached => ("새 대화입니다", new, None),
+            State::Attached => ("새 세션입니다", new, None),
             State::OtherBuild => (
                 "다른 빌드의 PieCrust가 돌리는 세션입니다",
                 "여기에는 보여 줄 수 없습니다.",

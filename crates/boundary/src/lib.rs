@@ -258,7 +258,12 @@ pub struct Programs {
 pub enum Refusal {
     /// The process could not protect itself, or this system has no sandbox yet.
     Process(String),
-    /// The credential store gave no key for this maker.
+    /// The user has put no key of this maker anywhere.
+    NoKey {
+        maker: &'static Maker,
+        problem: String,
+    },
+    /// It is there, or may be, and cannot be read. The reason holds nothing of the key.
     Key {
         maker: &'static Maker,
         problem: String,
@@ -318,32 +323,20 @@ impl fmt::Display for Refusal {
             Self::Process(problem) => {
                 write!(f, "여기서는 PieCrust를 실행할 수 없습니다: {problem}")
             }
-            #[cfg(not(target_os = "linux"))]
-            Self::Key { maker, problem } => write!(
+            Self::NoKey { maker, problem } => write!(
                 f,
-                "{name}의 LLM key가 없습니다: {problem}. 이 명령으로 넣으세요: security \
-                 add-generic-password -s {KEY_SERVICE} -a {account} -T \"\" -w\n-T를 비워 두면 \
-                 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다. 전에 넣은 \
-                 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security \
-                 delete-generic-password -s {KEY_SERVICE} -a {account}",
-                name = maker.name,
-                account = maker.account()
+                "{}의 API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n{}\n까닭: {problem}.\n{}",
+                maker.name,
+                put_key(maker),
+                about_key(maker)
             ),
-            #[cfg(target_os = "linux")]
             Self::Key { maker, problem } => write!(
                 f,
-                "{name}의 LLM key가 없습니다: {problem}. 이 명령으로 넣으세요: secret-tool store \
-                 --label={KEY_SERVICE} service {KEY_SERVICE} account {account}\nkey를 물어본 \
-                 뒤 이 시스템의 Secret Service에 넣습니다. 둘 가운데 없는 것이 있으면 \
-                 Ubuntu에서는: sudo apt install libsecret-tools gnome-keyring\n\
-                 Secret Service를 둘 수 없는 시스템이면 파일에 넣으세요. 이 명령은 입력을 \
-                 기다리고, 입력한 것을 화면에 보이지 않습니다:\n\
-                 (umask 077; mkdir -p ~/.local/share/piecrust; read -rs key; \
-                 echo \"$key\" > ~/.local/share/piecrust/{account})\n\
-                 그러면 key가 평문으로 남습니다. 세션 밖에서 실행하는 모든 프로그램이 읽을 수 \
-                 있고 백업에도 들어갑니다. 이 파일은 답하는 Secret Service가 없을 때만 씁니다",
-                name = maker.name,
-                account = maker.account()
+                "{}의 API key를 읽지 못했습니다: {problem}. 허용하지 않았다면 다시 시도할 때 \
+                 허용하세요. 다시 넣으려면 터미널에서 이 명령을 실행하세요.\n{}\n{}",
+                maker.name,
+                put_key(maker),
+                about_key(maker)
             ),
             Self::Policy { file, error } => write!(
                 f,
@@ -439,22 +432,101 @@ impl From<Refusal> for NotStarted {
 
 /// Where the LLM keys and the git token lie in the credential store.
 const KEY_SERVICE: &str = "PieCrust";
+
+/// How the user puts the key of this maker there, in a line of its own.
+#[cfg(not(target_os = "linux"))]
+fn put_key(maker: &Maker) -> String {
+    let account = maker.account();
+    format!("security add-generic-password -s {KEY_SERVICE} -a {account} -T \"\" -w")
+}
+
+/// What to know about it.
+#[cfg(not(target_os = "linux"))]
+fn about_key(maker: &Maker) -> String {
+    format!(
+        "명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n-T를 \
+         비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.\n전에 넣은 \
+         항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security delete-generic-password -s \
+         {KEY_SERVICE} -a {}",
+        maker.account()
+    )
+}
+
+/// How the user puts the key of this maker there, in a line of its own.
+#[cfg(target_os = "linux")]
+fn put_key(maker: &Maker) -> String {
+    let account = maker.account();
+    format!("secret-tool store --label={KEY_SERVICE} service {KEY_SERVICE} account {account}")
+}
+
+/// What to know about it.
+#[cfg(target_os = "linux")]
+fn about_key(maker: &Maker) -> String {
+    format!(
+        "명령이 key를 물으면 붙여 넣으세요. 이 시스템의 Secret Service에 들어갑니다.\nsecret-tool이나 \
+         Secret Service가 없으면 Ubuntu에서는: sudo apt install libsecret-tools gnome-keyring\nSecret \
+         Service를 둘 수 없는 시스템이면 파일에 넣으세요. 이 명령은 입력을 기다리고, 입력한 것을 \
+         화면에 보이지 않습니다:\n(umask 077; mkdir -p ~/.local/share/piecrust; read -rs key; echo \
+         \"$key\" > ~/.local/share/piecrust/{})\n그러면 key가 평문으로 남습니다. 세션 밖에서 실행하는 \
+         모든 프로그램이 읽을 수 있고 백업에도 들어갑니다. 이 파일은 답하는 Secret Service가 없을 \
+         때만 씁니다",
+        maker.account()
+    )
+}
+
 #[cfg(unix)]
 const GIT_ACCOUNT: &str = "github-token";
 
-#[cfg(all(test, not(target_os = "linux")))]
+#[cfg(test)]
 mod tests {
+    use piecrust_policy::makers::MAKERS;
+
     use super::Refusal;
 
     /// Without `-T`, `security` is trusted, and with it every program that runs it. With `-U`, an
     /// entry that was made so keeps its list.
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn cp06_advice_for_the_key_lets_every_program_read_it() {
-        let maker = &piecrust_policy::makers::ANTHROPIC;
-        let problem = "항목이 없습니다".to_owned();
-        let advice = Refusal::Key { maker, problem }.to_string();
-        let command = "security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n";
-        assert!(advice.contains(command), "{advice}");
-        assert!(!advice.contains("-U"), "{advice}");
+        for maker in MAKERS {
+            let problem = "항목이 없습니다".to_owned();
+            let advice = Refusal::NoKey { maker, problem }.to_string();
+            let account = maker.account();
+            let command =
+                format!("security add-generic-password -s PieCrust -a {account} -T \"\" -w\n");
+            assert!(advice.contains(&command), "{advice}");
+            assert!(!advice.contains("-U"), "{advice}");
+        }
+    }
+
+    /// The user would put the key of one where that of another is looked for, or put one again
+    /// that is there.
+    #[test]
+    fn cp06_advice_for_the_key_of_a_maker_is_for_another_or_for_no_key() {
+        for maker in MAKERS {
+            let account = maker.account();
+            let command = if cfg!(target_os = "linux") {
+                format!("\nsecret-tool store --label=PieCrust service PieCrust account {account}\n")
+            } else {
+                format!("\nsecurity add-generic-password -s PieCrust -a {account} -T \"\" -w\n")
+            };
+            let problem = "a reason".to_owned();
+            let missing = Refusal::NoKey {
+                maker,
+                problem: problem.clone(),
+            };
+            let missing = missing.to_string();
+            let unread = Refusal::Key { maker, problem }.to_string();
+            assert!(missing.starts_with(&format!("{}의 API key가 없습니다", maker.name)));
+            assert!(unread.starts_with(&format!("{}의 API key를 읽지 못했습니다", maker.name)));
+            for advice in [missing, unread] {
+                assert!(advice.contains(&command), "{advice}");
+                assert!(advice.contains("a reason"), "{advice}");
+                for other in MAKERS.into_iter().filter(|other| *other != maker) {
+                    assert!(!advice.contains(other.name), "{advice}");
+                    assert!(!advice.contains(&other.account()), "{advice}");
+                }
+            }
+        }
     }
 }

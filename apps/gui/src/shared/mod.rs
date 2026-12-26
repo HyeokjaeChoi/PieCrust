@@ -75,6 +75,8 @@ pub(crate) enum Request {
     New,
     /// Ask whether a new session begins before this message of the user.
     Branch(ItemId),
+    /// Open the place where putting files back is undone.
+    Undo,
     /// The session of the window again, after its link or itself has ended.
     Again,
     /// Ask whether to end the process of another build.

@@ -154,7 +154,7 @@ impl Job<'_> {
              rm {units}/{name}.service {units}/{name}.timer\n  systemctl --user daemon-reload\n\
              출력: journalctl --user -u {name}\n\
              로그인하지 않아도 돌리려면 loginctl enable-linger. WSL2는 systemd를 켜야 하고 WSL이 \
-             도는 동안만 돕니다"
+             켜져 있는 동안만 실행됩니다"
         );
         Ok(Written { files, how })
     }

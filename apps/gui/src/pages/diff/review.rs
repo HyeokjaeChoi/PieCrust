@@ -49,7 +49,7 @@ impl Diff {
         }
     }
 
-    /// Puts below their lines: the comments, the field for one, and what a hunk offers.
+    /// Puts below their lines: the comments and the field for one.
     fn annotate(&mut self) {
         let mut below = Vec::new();
         for (number, comment) in self.review.comments.0.iter().enumerate() {
@@ -68,19 +68,6 @@ impl Diff {
         if let Some(writing) = &self.review.writing {
             let (view, at) = writing.under;
             below.push(Annotation::new(view, at, "w"));
-        }
-        for (at, file) in self.review.files.iter().enumerate() {
-            for (hunk, part) in file.hunks.iter().enumerate() {
-                let Some(last) = part.lines.last() else {
-                    continue;
-                };
-                let under = if last.new > 0 {
-                    LineRef::new(Side::New, last.new)
-                } else {
-                    LineRef::new(Side::Old, last.old)
-                };
-                below.push(Annotation::new(at, under, format!("h {at} {hunk}")));
-            }
         }
         self.state.set_annotations(below);
     }

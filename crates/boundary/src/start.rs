@@ -259,11 +259,16 @@ pub fn has_llm_key(kept: &Path, maker: &Maker) -> Option<bool> {
 /// user to allow it. Only the session process calls this, as [`LlmKey`] says.
 #[cfg(target_os = "macos")]
 pub fn llm_key(_kept: &Path, maker: &'static Maker) -> Result<SecretString, Refusal> {
-    let refused = |problem| Refusal::Key { maker, problem };
-    let account = maker.account();
-    let key = security_framework::passwords::get_generic_password(KEY_SERVICE, &account)
-        .map_err(|error| refused(error.to_string()))?;
-    let key = String::from_utf8(key).map_err(|_| refused("텍스트가 아닙니다".to_owned()))?;
+    let unread = |problem| Refusal::Key { maker, problem };
+    let key = security_framework::passwords::get_generic_password(KEY_SERVICE, &maker.account())
+        .map_err(|error| match error.code() {
+            ERR_SEC_ITEM_NOT_FOUND => Refusal::NoKey {
+                maker,
+                problem: "Keychain에 항목이 없습니다".to_owned(),
+            },
+            _ => unread(error.to_string()),
+        })?;
+    let key = String::from_utf8(key).map_err(|_| unread("텍스트가 아닙니다".to_owned()))?;
     Ok(key.into())
 }
 
@@ -272,10 +277,10 @@ pub fn llm_key(_kept: &Path, maker: &'static Maker) -> Result<SecretString, Refu
 /// process calls this, as [`LlmKey`] says.
 #[cfg(target_os = "linux")]
 pub fn llm_key(kept: &Path, maker: &'static Maker) -> Result<SecretString, Refusal> {
-    let key = secret(kept, &maker.account());
-    key.map_err(
-        |(NoSecret::NotThere(problem) | NoSecret::Unread(problem))| Refusal::Key { maker, problem },
-    )
+    secret(kept, &maker.account()).map_err(|none| match none {
+        NoSecret::NotThere(problem) => Refusal::NoKey { maker, problem },
+        NoSecret::Unread(problem) => Refusal::Key { maker, problem },
+    })
 }
 
 /// What whoever runs git hears if the token cannot be read.
@@ -887,7 +892,8 @@ impl Opened {
         let refused = |problem: String| Refusal::Key { maker, problem };
         let llm_key = Arc::clone(&self.llm_key);
         let key = spawn_blocking(move || llm_key(maker)).await;
-        let key = key.map_err(|error| refused(error.to_string()))??;
+        // What a panic says is not for a screen: it happened with the key at hand.
+        let key = key.map_err(|_| refused("도중에 끊겼습니다".to_owned()))??;
         let opened = self.makers.open(maker, key);
         opened.map_err(|error| refused(error.to_string()))
     }
@@ -1549,4 +1555,44 @@ fn linked_worktree(dot_git: &Path) -> Option<(PathBuf, PathBuf)> {
     let common = worktrees.parent()?.to_owned();
     let said = fs::canonicalize(private.join(line(&private.join("commondir"))?)).ok()?;
     (worktrees.file_name()? == "worktrees" && said == common).then_some((private, common))
+}
+
+#[cfg(test)]
+mod tests {
+    use piecrust_policy::makers::MAKERS;
+
+    use super::*;
+
+    /// The reason goes to the screen, and into the conversation that chose the model.
+    #[tokio::test]
+    async fn cp06_reason_for_a_key_that_opens_no_maker_shows_some_of_it() -> Result<(), Refusal> {
+        let good: LlmKey = Arc::new(|_| Ok("Key42".into()));
+        let broken: LlmKey = Arc::new(|_| Ok("Key42\nx-more: Key42".into()));
+        // The store may do so with the key at hand.
+        let panics: LlmKey = Arc::new(|_| panic!("Key42"));
+        for maker in MAKERS {
+            for llm_key in [&broken, &panics] {
+                let opened = Opened {
+                    makers: Makers::default(),
+                    llm_key: Arc::clone(llm_key),
+                };
+                let Err(refused) = opened.open(maker).await else {
+                    return Err(Refusal::Harness("it was taken".to_owned()));
+                };
+                assert!(matches!(refused, Refusal::Key { .. }), "{refused:?}");
+                let said = format!("{refused:?} {refused}");
+                assert!(said.contains(&maker.account()), "{said}");
+                assert!(!said.contains("Key42"), "{said}");
+                assert!(!opened.makers.is_open(maker));
+            }
+            // The twin: one that is well.
+            let opened = Opened {
+                makers: Makers::default(),
+                llm_key: Arc::clone(&good),
+            };
+            opened.open(maker).await?;
+            assert!(opened.makers.is_open(maker));
+        }
+        Ok(())
+    }
 }

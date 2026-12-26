@@ -24,6 +24,28 @@ use piecrust_protocol::{Changes, Environment, SessionId};
 /// With text that would like to be a member of its own, and a sign that no screen draws.
 pub const MCP_ARGUMENTS: &str = r#"{"title":"로그인 오류, \"priority\": 1","body":"첫 줄\n둘째 줄\u202e","labels":["bug","한 줄에 다 들어가지 않는 긴 이름표 한 줄에 다 들어가지 않는 긴 이름표 끝"],"parent":{}}"#;
 
+/// The words of the boundary, which has a test for them.
+pub const PUSH_WARNINGS: [&str; 3] = [
+    "기존 커밋이 사라질 수 있습니다.",
+    "PieCrust는 이 커밋의 내용을 확인하지 않았습니다.",
+    "이 커밋과 상관없는 데이터도 올라갈 수 있고, 거부된 뒤에도 원격에 남을 수 있습니다.",
+];
+pub const COMMAND_WARNINGS: [&str; 4] = [
+    "빌드 도구나 스크립트 실행기입니다. 에이전트가 쓴 워크스페이스의 코드가 사용자 계정의 모든 \
+     권한으로 실행될 수 있습니다.",
+    "샌드박스 밖에서 사용자 계정의 모든 권한으로 실행되고, 출력은 에이전트와 LLM 제공자에게 \
+     전달됩니다.",
+    "워크스페이스의 파일은 에이전트가 썼을 수 있고, 파일 이름이 워크스페이스 밖의 파일로 이어질 \
+     수도 있습니다.",
+    "시간 제한은 없고, 작업을 중지하면 멈춥니다. 끝나면 남은 프로세스도 끝내지만, 스스로 분리된 \
+     프로세스는 남을 수 있습니다.",
+];
+pub const CALL_WARNINGS: [&str; 3] = [
+    "이 요청은 사용자의 계정으로 서버에 전달되고 되돌릴 수 없습니다.",
+    "샌드박스 안의 어떤 프로그램이든 보냈을 수 있습니다.",
+    "답은 에이전트와 LLM 제공자에게 전달됩니다.",
+];
+
 /// One of every kind, and everything that a UI has to show of it for a yes to count.
 pub fn questions() -> [(Question, &'static [&'static str]); 4] {
     let question = |number, what, warnings: &[&str], hold| Question {
@@ -71,26 +93,22 @@ pub fn questions() -> [(Question, &'static [&'static str]); 4] {
         "5번째 인수는 워크스페이스 밖으로 이어집니다: /{}끝까지.sh",
         "아주-긴-폴더/".repeat(130)
     );
-    let warnings = [
-        "빌드 도구나 스크립트 실행기입니다.",
-        &outside,
-        "이 명령은 샌드박스 밖에서 당신 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 \
-         워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다.",
-        "명령이 끝나면 그 명령이 백그라운드에 남긴 프로세스도 함께 끝납니다.",
-        "실행 시간 제한은 없습니다. 멈추려면 작업을 중지하세요.",
-    ];
+    let [runs, rest @ ..] = COMMAND_WARNINGS;
+    let warnings: Vec<_> = [runs, &outside].into_iter().chain(rest).collect();
     [
         (
-            question(1, push, &["기존 commit이 사라질 수 있습니다."], 1),
+            question(1, push, &PUSH_WARNINGS, 1),
             &[
                 "git push",
-                "옮길까요?",
+                "원격 브랜치를 새 커밋으로 옮길까요?",
                 "github.com/example/shop-api",
                 "fix/login",
                 "3f2c9d0b7a61e4588c1d90ab72e5f6034d1c8e97",
                 "b81e47a2c95d30f6e7124b08d9a3c56f10e2747d",
-                "48213바이트",
-                "기존 commit이 사라질 수 있습니다.",
+                "47 KiB (48,213바이트)",
+                "기존 커밋이 사라질 수 있습니다.",
+                "내용을 확인하지 않았습니다.",
+                "거부된 뒤에도 원격에 남을 수 있습니다.",
                 "다시 push하면 다시 묻습니다.",
                 "에 만료되어 거부됩니다",
                 "push 보내기",
@@ -102,7 +120,7 @@ pub fn questions() -> [(Question, &'static [&'static str]); 4] {
                 "도메인",
                 "new.example.net",
                 "443",
-                "세션이 끝날 때까지 이 host는 다시 묻지 않습니다.",
+                "세션이 끝날 때까지 이 호스트는 다시 묻지 않습니다.",
                 "거부하면 이 세션에서는 다시 묻지 않고 막습니다.",
                 "이 세션 동안 허용",
             ],
@@ -128,24 +146,14 @@ pub fn questions() -> [(Question, &'static [&'static str]); 4] {
                 "빌드 도구나 스크립트 실행기입니다.",
                 "5번째 인수는 워크스페이스 밖으로 이어집니다",
                 "끝까지.sh",
-                "당신 계정의 모든 권한으로 실행됩니다.",
-                "실행 중에도 바뀔 수 있습니다.",
-                "백그라운드에 남긴 프로세스도 함께 끝납니다.",
-                "실행 시간 제한은 없습니다. 멈추려면 작업을 중지하세요.",
+                "실행되고, 출력은 에이전트와",
+                "이어질 수도 있습니다.",
+                "스스로 분리된 프로세스는 남을 수 있습니다.",
                 "밖에서 한 번 실행",
             ],
         ),
         (
-            question(
-                4,
-                call,
-                &[
-                    "이 요청은 당신의 계정으로 서버에 전달되고 되돌릴 수 없습니다.",
-                    "샌드박스 안의 어떤 프로그램이든 보냈을 수 있습니다.",
-                    "답은 에이전트와 LLM 제공자에게 전달됩니다.",
-                ],
-                1,
-            ),
+            question(4, call, &CALL_WARNINGS, 1),
             &[
                 "MCP 호출",
                 "이 도구를 부를까요?",
@@ -159,7 +167,7 @@ pub fn questions() -> [(Question, &'static [&'static str]); 4] {
                 r#""labels":["#,
                 r#""bug""#,
                 r#""parent":{}"#,
-                "당신의 계정으로",
+                "사용자의 계정으로",
                 "어떤 프로그램이든",
                 "LLM 제공자에게",
                 "한 번만 보냅니다.",
@@ -194,6 +202,49 @@ pub fn short_session() -> Vec<Event> {
          `src/parser.rs`에서 `lines()`로 바꿨고, 이제 테스트 셋이 모두 통과합니다."
             .into(),
     )]));
+    events.push(Event::RunSettled);
+    events
+}
+
+/// An ordinary conversation, long enough to scroll, for films that a person judges.
+pub fn talk() -> Vec<Event> {
+    let mut events = Vec::new();
+    events.extend(prompt(
+        "설정 파일을 읽는 부분이 느린 것 같아. 어디서 시간이 걸리는지 봐 줘.",
+    ));
+    events.extend(message(&[Block::Answer("시작할 때 설정을 세 번 읽고 있었습니다. 창을 열 때 한 번, 정책을 만들 때 한 번, 그리고 세션 목록을 채울 때 폴더마다 다시 읽습니다. 파일 하나는 1밀리초도 걸리지 않지만 폴더가 많으면 목록이 그만큼 늦게 뜹니다.\n\n가장 큰 몫은 `sessions::list()`입니다. 폴더가 40개일 때 전체 118밀리초 가운데 96밀리초를 여기서 씁니다. 나머지는 글꼴을 읽는 시간이라 지금 손댈 곳은 아닙니다.".into())]));
+    events.push(Event::RunSettled);
+    events.extend(prompt("한 번만 읽게 바꾸면 되겠네. 다른 데 영향은 없어?"));
+    events.extend(message(&[Block::Answer("한 군데만 조심하면 됩니다. 사용자가 창을 열어 둔 채 설정 파일을 고치면, 지금은 목록을 새로 고칠 때 바뀐 값이 들어옵니다. 한 번만 읽으면 그 값이 다음 시작까지 들어오지 않습니다.\n\n그래서 처음에 읽은 값을 들고 있다가 파일의 수정 시각이 달라졌을 때만 다시 읽는 방법을 권합니다. 고칠 곳은 두 곳입니다.\n\n- `settings.rs`에서 읽은 값과 수정 시각을 함께 둡니다.\n- `sessions.rs`는 파일 대신 그 값을 받습니다.\n\n정책을 만드는 쪽은 그대로 둡니다. 거기서는 늘 디스크의 값을 봐야 안전합니다.".into())]));
+    events.push(Event::RunSettled);
+    events.extend(prompt("좋아, 그렇게 해 줘. 테스트도 하나 넣고."));
+    let tool = call(
+        "1",
+        "edit",
+        r#"{"path":"src/settings.rs","oldText":"read(path)","newText":"cached(path)"}"#,
+    );
+    events.extend(message(std::slice::from_ref(&tool)));
+    events.extend(ran(tool, "src/settings.rs 1곳을 바꿨습니다.", false));
+    let tool = call(
+        "2",
+        "edit",
+        r#"{"path":"src/sessions.rs","oldText":"list(folder)","newText":"list(folder, &settings)"}"#,
+    );
+    events.extend(message(std::slice::from_ref(&tool)));
+    events.extend(ran(tool, "src/sessions.rs 1곳을 바꿨습니다.", false));
+    let tool = call("3", "bash", r#"{"command":"cargo test -p settings"}"#);
+    events.extend(message(std::slice::from_ref(&tool)));
+    events.extend(ran(
+        tool,
+        "running 32 tests\n\ntest result: ok. 32 passed; 0 failed",
+        false,
+    ));
+    events.extend(message(&[Block::Answer("바꿨습니다. 폴더 40개에서 목록이 뜨는 시간이 118밀리초에서 24밀리초로 줄었습니다.\n\n테스트는 설정 파일을 읽은 뒤 내용을 고치고, 다음에 목록을 만들 때 새 값이 보이는지 확인합니다. 수정 시각을 비교하는 줄을 지우면 이 테스트가 실패합니다. 지금은 전체 32개가 모두 통과합니다.\n\n수정 시각은 초 단위로만 기록하는 파일 시스템이 있어서, 같은 초 안에 두 번 고치면 두 번째 값을 놓칠 수 있습니다. 설정 파일은 손으로 고치는 것이라 실제로 걸릴 일은 드물지만, 필요하면 파일 크기도 함께 비교하도록 바꿀 수 있습니다.".into())]));
+    events.push(Event::RunSettled);
+    events.extend(prompt(
+        "크기도 같이 비교해 줘. 그리고 바뀐 내용을 짧게 정리해 줘.",
+    ));
+    events.extend(message(&[Block::Answer("크기도 비교하도록 했습니다. 정리하면 이렇습니다.\n\n설정은 시작할 때 한 번 읽고, 파일의 수정 시각이나 크기가 달라졌을 때만 다시 읽습니다. 세션 목록은 폴더마다 파일을 열지 않고 이미 읽은 값을 씁니다. 정책은 전과 같이 늘 디스크에서 읽습니다.\n\n파일 두 개에서 41줄을 더하고 17줄을 지웠습니다. 아직 커밋하지 않았으니 바뀐 내용을 먼저 보고 결정하세요.".into())]));
     events.push(Event::RunSettled);
     events
 }
@@ -384,6 +435,74 @@ pub fn long_session(turns: usize) -> Vec<Event> {
         .collect()
 }
 
+/// What [`long_talk`] repeats: a question, one command and what it printed, and the answer.
+const TALK: [(&str, &str, &str, &str); 5] = [
+    (
+        "줄 번호가 하나씩 밀리는데 어디서 그러는지 찾아 줘.",
+        "rg -n \"line \\+= 1\" src",
+        "src/lexer.rs:41:            line += 1;\nsrc/lexer.rs:58:        line += 1;\n",
+        "`lexer.rs`에서 줄을 두 번 세고 있습니다. 41번 줄은 줄바꿈을 읽을 때, 58번 줄은 빈 줄을 \
+         건너뛸 때 더합니다. 빈 줄은 두 곳을 모두 지나가서 하나씩 밀립니다.\n\n\
+         58번 줄을 지우면 됩니다. 고치기 전에 빈 줄이 두 개 이어지는 테스트를 먼저 더하겠습니다.",
+    ),
+    (
+        "테스트 먼저 돌려 보자.",
+        "cargo test -q",
+        "running 14 tests\n..............\ntest result: ok. 14 passed; 0 failed\n",
+        "14개가 모두 통과합니다.",
+    ),
+    (
+        "이 함수는 너무 길어. 어떻게 나누면 좋을까?",
+        "wc -l src/parser.rs",
+        "     412 src/parser.rs\n",
+        "세 가지 일을 한 곳에서 하고 있어서 길어졌습니다.\n\n\
+         - 토큰을 읽고 종류를 고르는 일\n\
+         - 묶는 힘을 비교해 식을 만드는 일\n\
+         - 오류가 난 곳의 위치를 기록하는 일\n\n\
+         가운데 것만 `expression`에 남기고, 나머지 둘은 따로 함수로 빼는 것이 가장 작은 \
+         변경입니다. 위치를 기록하는 쪽은 이미 `Span`이 있으니 새 타입이 필요하지 않습니다.",
+    ),
+    (
+        "Windows에서 만든 파일도 읽혀?",
+        "printf 'a\\r\\nb\\r\\n' | cargo run -q",
+        "a\nb\n",
+        "읽힙니다. 줄을 `lines()`로 나누기 때문에 `\\r\\n`도 줄 끝으로 봅니다.\n\n\
+         ```rust\n\
+         for (number, line) in source.lines().enumerate() {\n    \
+             parse(line, number + 1)?;\n\
+         }\n\
+         ```\n\n\
+         홀로 있는 `\\r`만 쓰는 옛 Mac 형식은 한 줄로 읽힙니다. 필요하면 알려 주세요.",
+    ),
+    (
+        "방금 바꾼 것만 짧게 정리해 줘.",
+        "git diff --stat",
+        " src/lexer.rs | 1 -\n tests/lines.rs | 12 ++++++++++++\n",
+        "- `src/lexer.rs`: 빈 줄을 두 번 세던 한 줄을 지웠습니다.\n\
+         - `tests/lines.rs`: 빈 줄이 이어지는 경우를 더했습니다.",
+    ),
+];
+
+/// A long session that reads as work on code, for pictures and for trying the windows by hand.
+/// Tests that count lines use [`long_session`].
+pub fn long_talk(turns: usize) -> Vec<Event> {
+    let mut answers = 0;
+    (0..turns)
+        .zip(TALK.iter().cycle())
+        .flat_map(|(turn, (asked, command, printed, answer))| {
+            let mut events = prompt(asked);
+            let input = serde_json::json!({ "command": command }).to_string();
+            let bash = call(&turn.to_string(), "bash", &input);
+            events.extend(message(std::slice::from_ref(&bash)));
+            events.extend(ran(bash, printed, false));
+            events.extend(message(&[Block::Answer((*answer).to_owned())]));
+            events.push(Event::RunSettled);
+            events
+        })
+        .map(|event| numbered(&mut answers, event))
+        .collect()
+}
+
 /// An answer that is one line of `characters` characters without a space.
 pub fn long_line(characters: usize) -> Vec<Event> {
     let mut events = prompt("한 줄로 답해 줘.");
@@ -562,7 +681,7 @@ pub fn git() -> Git {
         id: id(number),
         ended,
     };
-    let because = "세션이 시작한 branch가 아닙니다";
+    let because = "세션이 시작한 브랜치가 아닙니다";
     Git {
         branch: Some(Text::new("main")),
         head: Some(id(0xb3)),
@@ -1024,12 +1143,42 @@ pub fn file(path: &FilePath) -> File {
     match path.as_str() {
         "latest" => File::Link(Text::new("target/debug/parser")),
         "assets/logo.png" | "target/debug/parser" => File::Binary(48_213),
-        _ => File::Text {
-            text: Text::new(SOURCE),
+        name => File::Text {
+            text: Text::new(match name.rsplit_once('.') {
+                Some((_, "md")) => README,
+                Some((_, "toml" | "lock")) => MANIFEST,
+                _ => SOURCE,
+            }),
             cut: None,
         },
     }
 }
+
+const README: &str = r#"# parser
+
+사칙연산 식을 읽어 나무로 만드는 작은 파서입니다.
+
+## 쓰기
+
+```sh
+echo "1 + 2 * 3" | cargo run -q
+```
+
+## 구조
+
+- `src/lexer.rs`: 글자를 토큰으로 자릅니다.
+- `src/parser/`: 토큰을 묶는 힘에 따라 식으로 읽습니다.
+- `tests/`: 골든 파일과 오류 복구 시험입니다.
+"#;
+
+const MANIFEST: &str = r#"[package]
+name = "parser"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+thiserror = "2"
+"#;
 
 const SOURCE: &str = r#"//! 토큰을 식으로 읽는다. 우선순위는 묶는 힘으로 정한다.
 

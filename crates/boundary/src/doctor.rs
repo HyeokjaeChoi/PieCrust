@@ -92,18 +92,18 @@ fn keys(has_llm_key: &HasLlmKey) -> Check {
         .collect();
     if !there.is_empty() {
         let said = format!("{}: 있습니다. 값은 읽지 않았습니다", there.join(", "));
-        return check("LLM key", Health::Ok, &said, None);
+        return check("API key", Health::Ok, &said, None);
     }
     if has.iter().any(|(_, has)| has.is_none()) {
-        return check("LLM key", Health::Warn, "있는지 확인하지 못했습니다", None);
+        return check("API key", Health::Warn, "있는지 확인하지 못했습니다", None);
     }
     // The words of a session that does not start for it, which name the command.
-    let refusal = Refusal::Key {
+    let refusal = Refusal::NoKey {
         maker: &ANTHROPIC,
-        problem: "항목이 없습니다".to_owned(),
+        problem: "넣어 둔 항목이 없습니다".to_owned(),
     };
     let fix = refusal.to_string();
-    check("LLM key", Health::Fail, "없습니다", Some(&fix))
+    check("API key", Health::Fail, "없습니다", Some(&fix))
 }
 
 fn check(name: &str, health: Health, said: &str, fix: Option<&str>) -> Check {

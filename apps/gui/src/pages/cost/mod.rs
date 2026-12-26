@@ -7,15 +7,14 @@ use piecrust_core::status::Order;
 
 use crate::shared::kit::theme::{self, S1, S2, S4, S5};
 use crate::shared::kit::{
-    El, Kit, LiveRegion, ScrollSpec, TextEdit, TextInput, Tx, button, check, col, field, paragraph,
-    row, tag,
+    El, Kit, LiveRegion, TextEdit, TextInput, Tx, button, check, col, field, paragraph, row, tag,
 };
-use crate::shared::panel::{Top, panel};
+use crate::shared::panel::{self, Top, panel};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "비용";
-const BODY: &str = "cost body";
 const LIMIT: &str = "한도(달러)";
+const LIMIT_SECTION: &str = "한도";
 
 #[derive(Default)]
 pub(crate) struct Page {
@@ -25,8 +24,9 @@ pub(crate) struct Page {
     wrong: bool,
 }
 
+/// To the field of the limit.
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, true);
+    panel::focus(Some(LIMIT_SECTION), tx);
 }
 
 pub(crate) fn view<S: 'static>(
@@ -38,36 +38,30 @@ pub(crate) fn view<S: 'static>(
 ) -> El {
     let top = Top {
         name: NAME,
-        summary: String::new(),
+        summary: None,
         source: Some(Cost::SOURCE),
         covers,
     };
     let problem = cost
         .problem()
-        .map(|words| paragraph(words, theme::UI, k.c.warning.fg));
-    let lines = cost.lines().into_iter();
+        .map(|words| paragraph(words, theme::NOTE, k.fg.warning));
+    let mut lines = cost.lines().into_iter();
+    // The first line is what was spent.
+    let spent = lines.next();
     let so_far = section("지금까지", k)
-        .children(lines.map(|line| paragraph(line, theme::UI, k.c.text_base)));
+        .children(spent.map(|line| paragraph(line, theme::DIALOG_TITLE, k.fg.neutral)))
+        .children(lines.map(|line| paragraph(line, theme::NOTE, k.fg.muted)));
     let groups = cost.groups().map(|part| group(part, k, port.ask));
-    let body = col()
-        .key(BODY)
-        .role("group")
-        .label("비용의 내용")
-        .focusable(true)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
+    let content = col()
         .px(S4)
         .py(S4)
         .gap(S5)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(theme::FADE)
         .children(problem)
         .child(so_far)
         .child(limit(page, cost, k, port))
         .children(groups)
-        .child(paragraph(Cost::note(), theme::SMALL, k.c.text_muted));
-    panel(top, k, port.ask, None).child(body)
+        .child(paragraph(Cost::note(), theme::NOTE, k.fg.muted));
+    panel(top, k, port.ask, None).child(panel::body(k, "비용의 내용", content))
 }
 
 fn section(title: &'static str, k: &Kit) -> El {
@@ -78,7 +72,7 @@ fn section(title: &'static str, k: &Kit) -> El {
         .w_full()
         .gap(S2)
         .child(
-            tag(title, theme::UI_STRONG, k.c.text_base)
+            tag(title, theme::UI_STRONG, k.fg.neutral)
                 .role("heading")
                 .level(2),
         )
@@ -116,15 +110,11 @@ fn limit<S: 'static>(page: &Page, cost: &Cost, k: &Kit, port: Port<S, Page>) -> 
         );
     let wrong = page
         .wrong
-        .then(|| paragraph("5나 0.5처럼 달러로 적으세요", theme::SMALL, k.c.danger.fg).pt(S1));
+        .then(|| paragraph("5나 0.5처럼 달러로 적으세요", theme::NOTE, k.fg.critical).pt(S1));
     let written = col()
         .w_full()
         // The field has it as its name.
-        .child(
-            tag(LIMIT, theme::SMALL, k.c.text_muted)
-                .pb(S1)
-                .a11y_hidden(),
-        )
+        .child(tag(LIMIT, theme::SMALL, k.fg.muted).pb(S1).a11y_hidden())
         .child(entry)
         .child(
             col()
@@ -140,7 +130,7 @@ fn limit<S: 'static>(page: &Page, cost: &Cost, k: &Kit, port: Port<S, Page>) -> 
         });
         row().child(none.build(k))
     });
-    section("한도", k).child(written).children(without)
+    section(LIMIT_SECTION, k).child(written).children(without)
 }
 
 fn group<S: 'static>(part: Group, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) -> El {
@@ -152,6 +142,6 @@ fn group<S: 'static>(part: Group, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) ->
         check(k, &switch.name, &switch.about, switch.on, toggle).key(switch.name)
     };
     section(part.title, k)
-        .child(paragraph(part.note, theme::SMALL, k.c.text_muted))
+        .child(paragraph(part.note, theme::NOTE, k.fg.muted))
         .children(part.switches.into_iter().map(one))
 }

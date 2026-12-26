@@ -8,6 +8,7 @@ use piecrust_core::step;
 use piecrust_testkit::fixtures::{call, message, prompt};
 
 use super::*;
+use crate::shared::kit::theme;
 use crate::shared::kit::{
     DialogAnswer, ElementInfo, FileDialogKind, FileDialogOptions, SaveFileChoice,
 };
@@ -134,9 +135,9 @@ fn cp04_gui_question_whether_to_delete_comes_over_something_else() {
 fn cp04_gui_refused_deletion_goes_unnoticed() {
     let mut ui = listed(SMALL);
     delete(&mut ui, 1);
-    let why = KeptAnswer::Refused(Text::new("도는 세션은 지울 수 없습니다"));
+    let why = KeptAnswer::Refused(Text::new("실행 중인 세션은 지울 수 없습니다"));
     ui.update(Update::Kept(Kept::Weigh(of(1)), why));
-    assert!(ui.shows("도는 세션은 지울 수 없습니다"));
+    assert!(ui.shows("실행 중인 세션은 지울 수 없습니다"));
     assert!(ui.names("alertdialog").is_empty());
 }
 
@@ -225,6 +226,23 @@ fn here(ui: &Ui) -> Option<String> {
 
 #[test]
 fn cp12_gui_search_opens_another_session_or_another_place() {
+    // A line that is the title is not said a second time.
+    let mut ui = listed(USUAL);
+    ui.click("textbox", "모든 세션에서 찾기");
+    ui.write("질문");
+    ui.press(Key::Enter);
+    let hit = Hit {
+        id: of(1),
+        line: Some(Text::new("질문 1")),
+    };
+    let found = KeptAnswer::Hits {
+        hits: vec![hit],
+        unread: 0,
+    };
+    ui.update(Update::Kept(Kept::Search("질문".into()), found));
+    let said = ui.texts().into_iter().filter(|text| text == "질문 1");
+    assert_eq!(said.count(), 1, "{:#?}", ui.texts());
+
     let mut ui = listed(USUAL);
     ui.click("textbox", "모든 세션에서 찾기");
     ui.write("바늘");
@@ -318,6 +336,15 @@ fn cp12_gui_search_without_a_hit_has_no_way_back() {
     ui.press(Key::Escape);
     assert!(!ui.shows("맞는 세션이 없습니다") && ui.shows("질문 4"));
     assert_eq!(ui.sent(), []);
+
+    // Nothing in those that were read through, and not all were.
+    ui.click("textbox", "모든 세션에서 찾기");
+    ui.write("없는 말");
+    ui.press(Key::Enter);
+    let search = Kept::Search("없는 말".into());
+    let hits = Vec::new();
+    ui.update(Update::Kept(search, KeptAnswer::Hits { hits, unread: 2 }));
+    assert!(ui.shows("맞는 세션이 없습니다. 세션 2개는 끝까지 찾아보지 못했습니다"));
 }
 
 /// Plays the dialog of the system: says what it was asked for, and chooses this path or closes it.
@@ -386,8 +413,59 @@ fn cp12_gui_conversation_of_another_tool_is_imported_and_opened() {
     }
 }
 
-const ON_MESSAGE: &str = "여기서 갈라내기";
-const WAITS: &str = "갈라내는 중";
+/// The form of the sign and the words of the name tell it too.
+#[test]
+fn cp12_gui_state_of_a_session_is_told_by_colour_only() {
+    let mut ui = Ui::new(WIDE);
+    ui.update(attached(1, "~/work", Session::default()));
+    let mut all = list();
+    all[1].running = true;
+    all[1].approvals = 2;
+    ui.update(Update::Sessions(all));
+    // The signs of one row: its size and its words.
+    let signs = |ui: &Ui, state: &str| {
+        let elements = ui.window.elements();
+        let row = elements.iter().find(|element| {
+            let name = element.accessible_name.as_deref();
+            element.role == "button" && name.is_some_and(|name| name.contains(state))
+        });
+        let under = format!("{}/", row.expect(state).path);
+        let inside = elements
+            .into_iter()
+            .filter(|element| element.path.starts_with(&under));
+        inside
+            .map(|element| (element.rect[2], element.rect[3], element.text))
+            .collect::<Vec<_>>()
+    };
+    let dot = |(width, height, text): &(f32, f32, Option<String>)| {
+        (*width, *height) == (theme::LIVE, theme::LIVE) && text.is_none()
+    };
+    let pill = |(width, height, text): &(f32, f32, Option<String>)| {
+        *width >= theme::PILL && *height == theme::PILL && text.is_none()
+    };
+    let count = |(_, _, text): &(f32, f32, Option<String>)| text.as_deref() == Some("2");
+
+    let running = signs(&ui, "질문 1, 지금 열린 세션, 실행 중");
+    let waiting = signs(&ui, "질문 2, 승인 대기 2");
+    let ended = signs(&ui, "질문 3, 끝남");
+    assert!(
+        running.iter().any(dot) && !running.iter().any(pill),
+        "{running:?}"
+    );
+    assert!(
+        waiting.iter().any(pill) && waiting.iter().any(count),
+        "{waiting:?}"
+    );
+    assert!(!waiting.iter().any(dot), "{waiting:?}");
+    assert!(
+        !ended.iter().any(dot) && !ended.iter().any(pill),
+        "{ended:?}"
+    );
+}
+
+const ON_MESSAGE: &str = "여기서 새 세션";
+const WAITS: &str = "여는 중";
+const TITLE: &str = "이전 대화에서 새 세션";
 const FILES_STAY: &str = "그때 첨부한 파일은 함께 오지 않습니다";
 
 /// Three messages of the user, the second of them with a file.
@@ -454,12 +532,12 @@ fn cp21_gui_branch_is_before_another_message_than_the_one_pressed() {
         let prompts = prompts(&session);
         let mut ui = Ui::with(size, false, session);
         press_on_message(&mut ui, 1);
-        assert_eq!(ui.names("alertdialog"), ["갈라내기"]);
+        assert_eq!(ui.names("alertdialog"), [TITLE]);
         for said in ["새 세션", "이 세션은 그대로", "파일은 바뀌지 않습니다"] {
             assert!(ui.shows(said), "{said}: {:?}", ui.texts());
         }
         assert_eq!(ui.sent(), []);
-        ui.click("button", "대화만");
+        ui.click("button", "대화만으로 새 세션");
         let asked = requested(&ui);
         assert_eq!((asked.before, asked.files), (prompts[1].before, None));
     }
@@ -477,13 +555,13 @@ fn cp21_gui_branch_from_menu_or_command_takes_another_message_than_the_newest() 
     for menu in [true, false] {
         let mut ui = Ui::with(USUAL, false, session.clone());
         if menu {
-            ui.choose("갈라내기…");
+            ui.choose("이전 대화에서 새 세션…");
         } else {
             ui.write("/갈라내기");
             ui.press(Key::Enter);
         }
         assert_eq!(ui.sent(), [Command::Ask(Ask::WaysBack)]);
-        ui.click("button", "대화만");
+        ui.click("button", "대화만으로 새 세션");
         assert_eq!(requested(&ui).before, newest);
     }
 }
@@ -493,7 +571,7 @@ fn cp21_gui_branch_opens_no_session_or_loses_the_message() {
     for size in [USUAL, SMALL] {
         let mut ui = Ui::with(size, false, three_prompts());
         press_on_message(&mut ui, 1);
-        ui.click("button", "대화만");
+        ui.click("button", "대화만으로 새 세션");
         let branch = requested(&ui);
         ui.update(answered(&branch, Ok("")));
         assert_eq!(ui.sent(), opens(&branch));
@@ -508,11 +586,33 @@ fn cp21_gui_branch_opens_no_session_or_loses_the_message() {
 }
 
 #[test]
+fn cp21_gui_new_session_does_not_say_that_it_opened() {
+    const OPENED: &str = "앞의 대화로 새 세션을 열었습니다";
+    // The newest message came with no file, the one before it with one.
+    for (nth, draft, said) in [
+        (2, "", OPENED),
+        (2, "쓰던 글", "입력란에 넣지"),
+        (1, "", FILES_STAY),
+    ] {
+        let mut ui = Ui::with(USUAL, false, three_prompts());
+        ui.write(draft);
+        press_on_message(&mut ui, nth);
+        ui.click("button", "대화만으로 새 세션");
+        let branch = requested(&ui);
+        ui.update(answered(&branch, Ok("")));
+        drop(ui.sent());
+        new_session_arrives(&mut ui, &branch);
+        assert!(ui.shows(said), "{said}: {:?}", ui.texts());
+        assert_eq!(ui.shows(OPENED), said == OPENED, "{:?}", ui.texts());
+    }
+}
+
+#[test]
 fn cp21_gui_branch_overwrites_what_is_in_the_input() {
     let mut ui = Ui::with(USUAL, false, three_prompts());
     ui.write("쓰던 글");
     press_on_message(&mut ui, 1);
-    ui.click("button", "대화만");
+    ui.click("button", "대화만으로 새 세션");
     let branch = requested(&ui);
     ui.update(answered(&branch, Ok("")));
     drop(ui.sent());
@@ -525,15 +625,15 @@ fn cp21_gui_branch_overwrites_what_is_in_the_input() {
 fn cp21_gui_refused_branch_is_not_seen_or_opens_something() {
     let mut ui = Ui::with(SMALL, false, three_prompts());
     press_on_message(&mut ui, 1);
-    ui.click("button", "대화만");
+    ui.click("button", "대화만으로 새 세션");
     let branch = requested(&ui);
     let why = "작업 중에는 갈라낼 수 없습니다. 멈춘 뒤에 다시 하세요";
     ui.update(answered(&branch, Err(why)));
-    assert_eq!(ui.names("alertdialog"), ["갈라내기"]);
+    assert_eq!(ui.names("alertdialog"), [TITLE]);
     assert!(ui.shows(why), "{:?}", ui.texts());
     assert_eq!(ui.sent(), []);
     // It can be asked once more.
-    ui.click("button", "대화만");
+    ui.click("button", "대화만으로 새 세션");
     requested(&ui);
     assert!(!ui.shows(why));
 }
@@ -542,10 +642,10 @@ fn cp21_gui_refused_branch_is_not_seen_or_opens_something() {
 fn cp21_gui_second_press_branches_twice() {
     let mut ui = Ui::with(USUAL, false, three_prompts());
     press_on_message(&mut ui, 0);
-    ui.click("button", "대화만");
+    ui.click("button", "대화만으로 새 세션");
     let branch = requested(&ui);
     ui.click("button", WAITS);
-    ui.click("button", "취소");
+    ui.click("button", "닫기");
     press_on_message(&mut ui, 0);
     ui.click("button", WAITS);
     assert_eq!(ui.sent(), []);
@@ -559,13 +659,13 @@ fn cp21_gui_branch_opens_over_what_the_user_went_on_to() {
     const LISTED: &str = "세션 목록";
     let ask = |ui: &mut Ui| {
         press_on_message(ui, 0);
-        ui.click("button", "대화만");
+        ui.click("button", "대화만으로 새 세션");
         requested(ui)
     };
     // Cancelled.
     let mut ui = Ui::with(USUAL, false, three_prompts());
     let branch = ask(&mut ui);
-    ui.click("button", "취소");
+    ui.click("button", "닫기");
     ui.update(answered(&branch, Ok("")));
     assert_eq!(ui.sent(), [Command::ListSessions]);
     assert!(ui.shows(LISTED), "{:?}", ui.texts());
@@ -575,14 +675,14 @@ fn cp21_gui_branch_opens_over_what_the_user_went_on_to() {
     let branch = ask(&mut ui);
     let (question, _) = &fixtures::questions()[0];
     ui.asks(question);
-    assert!(!ui.names("alertdialog").contains(&"갈라내기".into()));
+    assert!(!ui.names("alertdialog").contains(&TITLE.into()));
     ui.update(answered(&branch, Ok("")));
     assert_eq!(ui.sent(), [Command::ListSessions]);
 
     // In another session by now, which may drop the answer.
     let mut ui = Ui::with(USUAL, false, three_prompts());
     ask(&mut ui);
-    ui.click("button", "취소");
+    ui.click("button", "닫기");
     ui.chord(Key::Command('n'), COMMAND);
     drop(ui.sent());
     ui.update(attached(4, "~/work", three_prompts()));
@@ -602,7 +702,7 @@ fn cp21_gui_branch_cannot_be_done_with_the_keyboard() {
             let mut focused = elements.filter(|element| element.focused);
             if focused.any(|element| element.accessible_name.as_deref() == Some(ON_MESSAGE)) {
                 ui.press(Key::Enter);
-                assert_eq!(ui.names("alertdialog"), ["갈라내기"]);
+                assert_eq!(ui.names("alertdialog"), [TITLE]);
                 assert_eq!(ui.sent(), [Command::Ask(Ask::WaysBack)]);
                 return;
             }
@@ -623,4 +723,65 @@ fn cp21_gui_branch_cannot_be_done_with_the_keyboard() {
     ui.press(Key::Tab);
     ui.press(Key::Enter);
     requested(&ui);
+}
+
+#[test]
+fn cp12_gui_menu_of_a_row_stands_alone() {
+    for size in [USUAL, SMALL] {
+        let mut ui = listed(size);
+        // What stands where the button of the menu shows: the age, the dot or the count.
+        let under = |ui: &mut Ui, n: u64| {
+            let elements = ui.window.elements();
+            let menu = format!("질문 {n} 메뉴");
+            let button = elements
+                .iter()
+                .find(|element| element.accessible_name.as_deref() == Some(&menu))
+                .unwrap();
+            let [x, y, width, height] = button.rect;
+            let inside = |rect: [f32; 4]| {
+                let (cx, cy) = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+                cx > x && cx < x + width && cy > y && cy < y + height
+            };
+            let seen = elements.iter().filter(|element| {
+                element.path != button.path
+                    && !element.path.starts_with(&format!("{}/", button.path))
+                    && element.rect[2] < width
+                    && inside(element.rect)
+                    && element.opacity > 0.0
+            });
+            let seen: Vec<_> = seen.map(|element| element.path.clone()).collect();
+            ((x + width / 2.0, y + height / 2.0), seen)
+        };
+        for n in 0..4 {
+            let n = n + 1;
+            let ((x, y), _) = under(&mut ui, n);
+            ui.window.pointer_move(x, y);
+            ui.settle();
+            assert_eq!(under(&mut ui, n).1, Vec::<String>::new(), "pointer {n}");
+        }
+        ui.window.pointer_move(1.0, 1.0);
+        // Tab goes to the list, the arrows go through it.
+        let focused = |ui: &mut Ui| {
+            let elements = ui.window.elements();
+            let row = elements.into_iter().find(|element| element.focused)?;
+            let name = row.accessible_name?;
+            (1..=8).find(|n| name.starts_with(&format!("질문 {n}, ")))
+        };
+        for _ in 0..40 {
+            if focused(&mut ui).is_some() {
+                break;
+            }
+            ui.press(Key::Tab);
+        }
+        let mut reached = Vec::new();
+        for _ in 0..4 {
+            ui.press(Key::Down);
+            ui.settle();
+            let n = focused(&mut ui).unwrap();
+            assert_eq!(under(&mut ui, n).1, Vec::<String>::new(), "keyboard {n}");
+            reached.push(n);
+        }
+        reached.dedup();
+        assert_eq!(reached.len(), 4, "{reached:?}");
+    }
 }
