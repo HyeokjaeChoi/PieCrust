@@ -36,6 +36,9 @@ use super::tab::Page;
 const OLDEST: u32 = 159;
 /// How long Chrome may take for an answer, and a page to load.
 pub(super) const PATIENCE: Duration = Duration::from_secs(10);
+/// The same while it starts. A machine that has not read Chrome from its disk yet, or starts a lot
+/// at once, took more than 10 seconds for the first answer.
+const START: Duration = Duration::from_secs(30);
 /// The first page of a development server can take a minute.
 pub(super) const SLOW: &str = "the server has not answered yet";
 /// Until WebRTC has to say that it has found no way out. It says so at once.
@@ -112,7 +115,7 @@ impl fmt::Display for Unfit {
                 "the browser is too old: {product}. It has to be {OLDEST} or newer"
             ),
             Self::GoesAround => f.write_str("this Chrome does not keep to PieCrust's limits"),
-            Self::Ended => f.write_str("the browser ended as soon as it had started"),
+            Self::Ended => f.write_str("the browser stopped while it was starting"),
             Self::Other(why) => write!(f, "the browser did not start: {why}"),
         }
     }
@@ -130,7 +133,7 @@ impl Unfit {
             Self::GoesAround => {
                 "이 Chrome은 PieCrust의 제한을 따르지 않아서 쓰지 않습니다".to_owned()
             }
-            Self::Ended => "브라우저가 시작하자마자 끝났습니다".to_owned(),
+            Self::Ended => "브라우저가 시작하다가 멈췄습니다".to_owned(),
             Self::Other(why) => format!("브라우저를 띄우지 못했습니다: {why}"),
         }
     }
@@ -206,6 +209,8 @@ impl Drop for Running {
 pub(super) struct State {
     /// `None` once Chrome is let go.
     orders: Option<Orders>,
+    /// It has shown that it keeps to its limits.
+    started: bool,
     /// Chrome's names for what its tabs belong to. Each has cookies and a proxy of its own.
     contexts: Both<String>,
     waiting: HashMap<u64, (Option<u32>, What)>,
@@ -371,6 +376,7 @@ impl Chrome {
         for way in [Way::Project, Way::Web] {
             running.chrome.check(way).await?;
         }
+        running.chrome.with(|state| state.started = true);
         Ok(running)
     }
 
@@ -444,7 +450,7 @@ impl Chrome {
             Some(tab) => tab.ready.then_some(true),
             None => Some(false),
         };
-        match self.wait(Instant::now() + PATIENCE, ready).await {
+        match self.wait(Instant::now() + self.patience(), ready).await {
             Some(true) => Ok(Page {
                 chrome: self,
                 number,
@@ -539,6 +545,13 @@ impl Chrome {
         self.changed.send_replace(());
     }
 
+    pub(super) fn patience(&self) -> Duration {
+        match self.with(|state| state.started) {
+            true => PATIENCE,
+            false => START,
+        }
+    }
+
     pub(super) fn is_gone(&self) -> bool {
         self.with(|state| state.orders.is_none())
     }
@@ -574,7 +587,7 @@ impl Chrome {
     ) -> Result<Value, Problem> {
         let (tell, answer) = oneshot::channel();
         self.change(|state| state.order(tab, method, params, What::Answer(tell)))?;
-        match timeout(PATIENCE, answer).await {
+        match timeout(self.patience(), answer).await {
             Ok(Ok(Ok(answer))) => Ok(answer),
             Ok(Ok(Err(error))) => {
                 let error = cut(&error, SHORT);

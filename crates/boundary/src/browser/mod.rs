@@ -477,6 +477,9 @@ impl Desk {
         };
         let text = chrome.selected().await;
         if !text.is_empty() {
+            if text.len() > MAX_TYPED {
+                self.notice("길어서 앞의 32 KiB만 복사했습니다".to_owned());
+            }
             let copied = |state: &mut chrome::State| {
                 state.view.copied = Some(Copied(cut_bytes(text)));
                 Ok(())
