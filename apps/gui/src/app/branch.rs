@@ -351,13 +351,13 @@ fn least(rows: usize) -> f32 {
     rows.min(3) as f32 * ROW
 }
 
-/// The keyboard is on what changes nothing, as in every question here.
 /// The most height of a list of files in a window of this height: some rows, and half of one.
 fn most(window: f32) -> f32 {
     let rows = ((window - AROUND - ROW / 2.0) / PITCH).floor();
     rows.clamp(2.0, 11.0) * PITCH + ROW / 2.0
 }
 
+/// The keyboard is on what changes nothing, as in every question here.
 pub(super) fn view(
     place: &Place,
     waits: Option<&Branching>,

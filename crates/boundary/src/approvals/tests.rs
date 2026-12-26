@@ -20,7 +20,7 @@ use std::{fs, thread};
 
 use piecrust_policy::cost::Ledger;
 use piecrust_policy::path::PathFlavor;
-use piecrust_proxy::{Config, Fake, Proxy, Search, Spending};
+use piecrust_proxy::{Config, Fake, Makers, Proxy, Search, Spending};
 use piecrust_testkit::{FakeGitHub, Fate, GitRequest, Place, SERVER};
 use secrecy::ExposeSecret;
 use tokio::task::JoinHandle;
@@ -209,7 +209,7 @@ async fn start(
         ..Fake::default()
     };
     let config = Config {
-        llm_key: "sk-ant-MARKER-OF-THE-REAL-KEY".into(),
+        makers: Makers::default(),
         git_token: Arc::new(|| Ok(Some(TOKEN.into()))),
         mcp: Vec::new(),
         mcp_token: Arc::new(|_| Ok(None)),

@@ -68,7 +68,11 @@ OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 �
 | `api.xiaomimimo.com` | [xiaomi-think] | 저장소 `XiaomiMiMo/MiMo-Code`의 `docs/compose/spec/xiaomi-auth-provider-split.md` |
 | `api.subq.ai` | [subq-chat] | 회사의 첫 화면 `subq.ai` |
 | `openrouter.ai` | [or-routing] | SDK `OpenRouterTeam/typescript-sdk`의 `config.ts` |
-| `api.meta.ai`, `api.deepseek.com`, `api.moonshot.ai`, `api.upstage.ai`, `dashscope-intl.aliyuncs.com` | 있음 | **아직 찾지 못했다.** 그 줄을 더하는 PR이 먼저 찾는다 |
+| `api.meta.ai` | [meta-resp] | 저장소 `facebookresearch/best-n-selection-video-reasoning`의 `code/methods/muse_backend.py` |
+| `api.deepseek.com` | [deepseek-chat] | 저장소 `deepseek-ai/deepseek-harness`의 `packages/web/web-deepseek-api/README.md` |
+| `api.moonshot.ai` | [kimi-chat] | 저장소 `MoonshotAI/kimi-cli`의 `src/kimi_cli/auth/platforms.py` |
+| `api.upstage.ai` | [upstage-chat] | 저장소 `UpstageAI/cookbook`의 `recipes/how_to_count_token.ipynb` |
+| `dashscope-intl.aliyuncs.com` | [qwen-base] | 저장소 `QwenLM/qwen-code`의 `docs/users/configuration/model-providers.md` |
 
 ## 2. 값과 세는 법
 
@@ -82,7 +86,7 @@ OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 �
 | Meta | `muse-spark-1.3` 1.25/0.15/4.25 | | 예 [meta-resp] |
 | DeepSeek | `deepseek-flash` 0.30/0.006/1.20, `deepseek-v4-pro` 1.32/0.044/3.96 [deepseek-pricing] | 붐비는 시간의 값이다. 그 밖에는 절반 | 찾지 못함 |
 | Moonshot | `kimi-k3.1-pro` 2/0.20/10†, `kimi-k3` 3/0.30/15† | cache 쓰기를 5분과 1시간으로 따로 받는다 [kimi-pricing] | 찾지 못함 |
-| MiniMax | `MiniMax-M4` 0.80/0.05/3.10 [minimax-price] | 미국 host는 1.5배 | 예 [minimax-anthropic] |
+| MiniMax | `MiniMax-M4` 0.80/0.05/3.10, `MiniMax-M3.1-Flash` 0.15/0.015/0.60 [minimax-price] | 미국 host는 1.5배. pi에 든 `MiniMax-M3`와 `M2.7`은 문서가 옛 모델로 적어 넣지 않는다 | 예 [minimax-anthropic] |
 | Z.ai | `glm-5.4` 1.40/0.26/4.40, `glm-5.3-flash` 0.15/0.03/0.50 [zai-price] | | 찾지 못함 |
 | Alibaba | `qwen4-max` 1.50/?/4.50, `qwen3.8-flash` 0.15/?/0.47 [qwen-price] | 옛 모델은 입력의 길이. cache 값은 읽지 못했다 | `max_completion_tokens`는 예. `max_tokens`는 모델마다 다르다 [qwen-chat] |
 | Mistral | `mistral-large-4` 0.70/0.07/2.10 [mistral-price] | 지역을 정한 host는 10% 더† | 찾지 못함 |
@@ -92,6 +96,7 @@ OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 �
 | Subquadratic | `subq-savant-1.4` 0.05/0.005/0.25 [subq-models] | 이미지 입력은 두 배 | 예 [subq-chat] |
 | OpenRouter | 위 표. 값에 이윤을 붙이지 않고 크레딧을 살 때 카드 5.5%(최소 $0.80)를 받는다 [or-faq] | 돌리는 곳마다 다르다 | 돌리는 곳마다 다르다 |
 
+- MiniMax는 `usage`의 네 수(`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`)를 답의 끝에 모두 적는다. 첫 event의 `input_tokens`는 문서의 예에서 0이라 셈에 쓰지 않는다. Anthropic은 첫 event에 입력을 적고, 끝에는 바뀐 것만 적을 수 있다 [minimax-messages].
 - `usage`는 흐르는 답의 끝에 온다. Chat은 `stream_options.include_usage`를 넣어야 한다. cache는 `prompt_tokens_details.cached_tokens`가 보통이고 DeepSeek은 `prompt_cache_hit_tokens`, StepFun은 `usage.cached_tokens`다.
 - **pi의 가격표는 쓸 수 없다.** `gpt-5.6-sol`이 pi에는 4/0.40/20이고 문서에는 5/0.50/30이다. NVIDIA는 모두 0이다.
 
@@ -150,7 +155,7 @@ pi 1.10.0은 답에 든 `server_tool_use`와 `web_search_tool_result`를 읽지 
 
 - **API의 행동 전부.** 도구를 섞은 흐르는 답, 거부한 필드 없이도 도는지, `usage`의 모양은 키로 한 번씩 불러 봐야 안다.
 - 생각 token이 최대 출력에 드는지: xAI, DeepSeek, Moonshot, Z.ai, Mistral, StepFun, Upstage.
-- 이미지 한 장이 가장 많을 때 몇 token인지. Anthropic 말고는 모으지 않았다.
+- 이미지 한 장이 가장 많을 때 몇 token인지. Anthropic은 4,784다. MiniMax는 "rough"라고 하며 약 5,000까지라고 적는다 [minimax-anthropic]. 어림이라 가장 큰 수로 쓰지 않는다. 다른 제공사는 모으지 않았다.
 - 끊긴 답을 얼마로 받는지. 어느 제공사에서도 찾지 않았다.
 - Tencent의 자기 API, Amazon Nova의 자기 API, Moonshot과 MiniMax의 데이터 규칙, Alibaba와 Moonshot의 값 일부(†).
 - Ling, Baidu, Cohere, Reflection의 약관이 OpenRouter를 거칠 때 어떻게 되는지.
@@ -167,7 +172,7 @@ pi 1.10.0은 답에 든 `server_tool_use`와 `web_search_tool_result`를 읽지 
 - Meta: [meta-resp](https://dev.meta.ai/docs/protocols/responses.md), [meta-models](https://dev.meta.ai/docs/models.md), [meta-pricing](https://dev.meta.ai/docs/pricing-rate-limits.md), [meta-tos](https://dev.meta.ai/legal/terms-of-service), [meta-geo](https://dev.meta.ai/legal/geographic-use-policy)
 - DeepSeek: [deepseek-pricing](https://api-docs.deepseek.com/quick_start/pricing/), [deepseek-thinking](https://api-docs.deepseek.com/guides/thinking_mode/), [deepseek-chat](https://api-docs.deepseek.com/api/create-chat-completion), [deepseek-privacy](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html)
 - Moonshot: [kimi-overview](https://platform.kimi.ai/docs/api/overview.md), [kimi-chat](https://platform.kimi.ai/docs/api/chat.md), [kimi-pricing](https://platform.kimi.ai/docs/pricing/chat.md)
-- MiniMax: [minimax-anthropic](https://platform.minimax.io/docs/api-reference/text-anthropic-api.md), [minimax-price](https://platform.minimax.io/docs/pricing/overview.md)
+- MiniMax: [minimax-anthropic](https://platform.minimax.io/docs/api-reference/text-anthropic-api.md), [minimax-price](https://platform.minimax.io/docs/pricing/overview.md), [minimax-messages](https://platform.minimax.io/docs/api-reference/text-chat-anthropic.md), 읽을 수 있는 길이 1M은 [minimax-models](https://platform.minimax.io/docs/guides/models-intro.md)
 - Z.ai: [zai-chat](https://docs.z.ai/api-reference/llm/chat-completion.md), [zai-price](https://docs.z.ai/guides/overview/pricing.md), [zai-privacy](https://docs.z.ai/legal-agreement/privacy-policy.md), [zai-devpack](https://docs.z.ai/devpack/usage-policy.md)
 - Alibaba: [qwen-base](https://www.alibabacloud.com/help/en/model-studio/base-url), [qwen-chat](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions), [qwen-price](https://www.alibabacloud.com/help/en/model-studio/model-pricing), [qwen-privacy](https://www.alibabacloud.com/help/en/model-studio/privacy-notice)
 - Mistral: [mistral-chat](https://docs.mistral.ai/api/endpoint/chat), [mistral-price](https://docs.mistral.ai/inference/pricing), [mistral-terms](https://legal.mistral.ai/terms/commercial-terms-of-service)

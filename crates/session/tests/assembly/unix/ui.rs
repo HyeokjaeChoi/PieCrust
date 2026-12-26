@@ -4,7 +4,7 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Program, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -96,6 +96,11 @@ impl Home {
             .stdin(Stdio::null())
             .spawn()
             .map_err(said)
+    }
+
+    /// A file that is kept of the session, outside.
+    pub(crate) fn kept(&self, id: &str, name: &str) -> PathBuf {
+        self.places.sessions().join(id).join(name)
     }
 
     /// Returns when no process runs the session any more.

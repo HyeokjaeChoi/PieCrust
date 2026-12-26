@@ -3,6 +3,7 @@
 
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::{Check, Health, Notice, Settings};
+use piecrust_core::makers::MAKERS;
 use piecrust_core::status::{Effort, Model, Report};
 use piecrust_testkit::replay::{Home, checks};
 
@@ -290,7 +291,7 @@ fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
         })
     };
     assert!(copied_from("xcode-select --install"));
-    assert!(!copied_from("API key가 없습니다"));
+    assert!(!copied_from("Anthropic의 API key가 없습니다"));
     assert!(ui.shows("security add-generic-password"));
     ui.click("button", "다시 확인");
     assert_eq!(ui.sent(), asks);
@@ -452,50 +453,55 @@ fn cp12_gui_keys_of_the_help_are_drawn_past_its_card() {
 
 #[test]
 fn cp12_gui_command_of_a_missing_key_cannot_be_copied_or_is_lost_among_prose() {
-    let command = "security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w";
-    let why = format!(
-        "API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n{command}\n까닭: 항목이 없습니다."
-    );
-    let mut ui = Ui::begin(USUAL, false, Some(Open::New("/work".into())));
-    let clipboard = clipboard::memory();
-    ui.window.use_clipboard(&clipboard);
-    ui.update(Update::Problem(Text::new(&why)));
-    ui.lose_link();
-    assert!(ui.shows("API key가 없습니다"), "{:#?}", ui.texts());
-    // The command on its own, and what explains it only when asked for.
-    assert!(ui.texts().contains(&command.into()), "{:#?}", ui.texts());
-    assert!(!ui.shows("까닭"), "{:#?}", ui.texts());
-    ui.click("button", "명령 복사");
-    assert_eq!(clipboard.text().unwrap().as_str(), command);
-    ui.click("button", "자세히");
-    assert!(ui.shows("까닭"), "{:#?}", ui.texts());
+    for maker in MAKERS {
+        let account = maker.account();
+        let command = format!("security add-generic-password -s PieCrust -a {account} -T \"\" -w");
+        let command = command.as_str();
+        let sentence = format!("{}의 API key가 없습니다", maker.name);
+        let why = format!(
+            "{sentence}. 터미널에서 이 명령을 실행하세요.\n{command}\n까닭: 항목이 없습니다."
+        );
+        let mut ui = Ui::begin(USUAL, false, Some(Open::New("/work".into())));
+        let clipboard = clipboard::memory();
+        ui.window.use_clipboard(&clipboard);
+        ui.update(Update::Problem(Text::new(&why)));
+        ui.lose_link();
+        assert!(ui.shows(&sentence), "{:#?}", ui.texts());
+        // The command on its own, and what explains it only when asked for.
+        assert!(ui.texts().contains(&command.into()), "{:#?}", ui.texts());
+        assert!(!ui.shows("까닭"), "{:#?}", ui.texts());
+        ui.click("button", "명령 복사");
+        assert_eq!(clipboard.text().unwrap().as_str(), command);
+        ui.click("button", "자세히");
+        assert!(ui.shows("까닭"), "{:#?}", ui.texts());
 
-    // The diagnosis draws it so, and says once that it is not there.
-    let mut ui = Ui::new(USUAL);
-    ui.choose("진단");
-    ui.update(Update::Diagnosis(vec![Check {
-        name: Text::new("API key"),
-        health: Health::Fail,
-        said: Text::new("없습니다"),
-        fix: Some(Text::new(&why)),
-    }]));
-    let missing = ui
-        .texts()
-        .iter()
-        .filter(|text| text.contains("없습니다."))
-        .count();
-    assert!(
-        !ui.texts().contains(&"없습니다".into()),
-        "{:#?}",
-        ui.texts()
-    );
-    assert_eq!(missing, 1, "{:#?}", ui.texts());
-    assert!(ui.texts().contains(&command.into()), "{:#?}", ui.texts());
+        // The diagnosis draws it so, and says once that it is not there.
+        let mut ui = Ui::new(USUAL);
+        ui.choose("진단");
+        ui.update(Update::Diagnosis(vec![Check {
+            name: Text::new("API key"),
+            health: Health::Fail,
+            said: Text::new("없습니다"),
+            fix: Some(Text::new(&why)),
+        }]));
+        let missing = ui
+            .texts()
+            .iter()
+            .filter(|text| text.contains("없습니다."))
+            .count();
+        assert!(
+            !ui.texts().contains(&"없습니다".into()),
+            "{:#?}",
+            ui.texts()
+        );
+        assert_eq!(missing, 1, "{:#?}", ui.texts());
+        assert!(ui.texts().contains(&command.into()), "{:#?}", ui.texts());
+    }
 }
 
 #[test]
 fn cp12_gui_what_explains_a_missing_key_is_cut_off() {
-    let why = "API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n\
+    let why = "Anthropic의 API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n\
         security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
         까닭: Keychain에 항목이 없습니다.\n\
         명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\
