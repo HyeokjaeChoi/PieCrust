@@ -33,6 +33,7 @@
 | CP-21 **(새로 더함, 소유자 승인 전)** | 갈라내기와 되돌리기는 사용자의 파일, commit, 대화를 잃지 않는다. 앞 세션은 그대로 남고, 새 세션의 모델은 고른 메시지부터를 모른다. 파일은 사용자가 본 목록에서 고른 것만, 본 그대로일 때만 바뀐다. 에이전트의 편집 도구가 고치지 않은 파일은 처음에 골라 두지 않는다. 바꾸기 전에 돌아가는 길이 디스크에 있고, 30일 동안 남는다. 도중에 멈추면(kill, 가득 찬 디스크) 다음 시작이 무엇이 되돌아갔고 무엇이 아닌지 말하고, 그 상태에서도 취소할 수 있다 | 사용자의 일이 사라진다. 되돌렸다고 믿는다 | 진짜 세션을 단계마다 `kill -9`, 작은 디스크, 그 사이 바뀐 파일, 이상한 이름, 옆 세션 | 고르는 규칙의 property, mutant 0(`policy::points`) | M7 |
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
+| CP-29 **(새로 더함, 소유자 승인 전)** | 훅과 플러그인은 pi와 같은 샌드박스 안에서만 돌고, 사용자가 자기 폴더에 두었거나 이름, 온 곳, 명령을 보고 켠 바로 그 내용만 돈다. 저장소의 훅은 돌지 않는다. 훅은 승인에 답하지 못하고, 정책을 넓히지 못하고, 밖의 경고를 지우지 못한다. 훅의 말은 PieCrust의 말이나 사용자의 말로 그려지지 않는다. 훅은 안전장치가 아니고 화면이 그렇게 말한다([ADR 0018](adr/0018-hooks-and-plugins.md)) | 저장소를 여는 것만으로 남의 명령이 돈다. 에이전트가 다음 세션에 남는다. 훅의 허락으로 묻지 않은 일이 나간다 | 진짜 pi와 가짜 모델로 저장소의 설정, 안에서의 쓰기, 읽기, 네트워크, `allow`를 준 뒤의 승인을 본다. parser 단위와 property | parser의 놓친 mutant 0 | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -2085,3 +2086,28 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-21 | `cp21_file_that_was_closed_comes_back_older_than_it_was` | linux |
 | CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | macos |
 | CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | linux |
+| CP-29 | `cp29_field_of_a_hook_is_read_as_another` | all |
+| CP-29 | `cp29_unused_part_of_a_hook_is_not_named` | all |
+| CP-29 | `cp29_hooks_beyond_the_limit_are_used_or_not_named` | all |
+| CP-29 | `cp29_file_that_is_no_list_of_hooks_is_guessed_at` | all |
+| CP-29 | `cp29_shown_command_is_not_the_one_that_runs` | all |
+| CP-29 | `cp29_hook_of_the_repository_runs` | macos |
+| CP-29 | `cp29_hook_of_the_repository_runs` | linux |
+| CP-29 | `cp29_hook_runs_outside_the_sandbox` | macos |
+| CP-29 | `cp29_hook_runs_outside_the_sandbox` | linux |
+| CP-29 | `cp29_hook_answers_an_approval` | macos |
+| CP-29 | `cp29_hook_answers_an_approval` | linux |
+| CP-29 | `cp29_agent_writes_a_hook_for_later` | macos |
+| CP-29 | `cp29_agent_writes_a_hook_for_later` | linux |
+| CP-29 | `cp29_turned_off_hook_runs_again` | macos |
+| CP-29 | `cp29_turned_off_hook_runs_again` | linux |
+| CP-29 | `cp29_field_of_a_hook_is_lost_on_its_way` | macos |
+| CP-29 | `cp29_field_of_a_hook_is_lost_on_its_way` | linux |
+| CP-29 | `cp29_panel_shows_another_state_than_the_hooks_have` | macos |
+| CP-29 | `cp29_panel_shows_another_state_than_the_hooks_have` | linux |
+| CP-12 | `cp12_words_of_a_hook_look_like_words_of_the_user` | macos |
+| CP-12 | `cp12_words_of_a_hook_look_like_words_of_the_user` | linux |
+| CP-08 | `cp08_hook_outlives_a_stopped_run` | macos |
+| CP-08 | `cp08_hook_outlives_a_stopped_run` | linux |
+| CP-12 | `cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it` | macos |
+| CP-12 | `cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it` | linux |

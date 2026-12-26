@@ -76,13 +76,13 @@ use std::time::Duration;
 
 use piecrust_boundary::approvals::{Approvals, Unasked};
 use piecrust_boundary::{
-    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, Left, LlmKey, McpToken,
+    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, Hooks, Left, LlmKey, McpToken,
     NotBrought, Notes, Outside, Programs, Servers, Settle, Started, Surroundings, UserEnvironment,
     WithoutGit, not_chosen,
 };
 use piecrust_core::status::{Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
-use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with};
+use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with, to_extension};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
 #[cfg(unix)]
@@ -197,6 +197,7 @@ pub struct Handle {
     notes: Notes,
     attachments: Attachments,
     servers: Servers,
+    hooks: Hooks,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -364,6 +365,8 @@ struct Loop {
     commands: mpsc::Receiver<Command>,
     records: mpsc::Receiver<Records>,
     to_harness: mpsc::Sender<Vec<u8>>,
+    /// What makes a word of ours one for the extension, if hooks run in this session.
+    hooks: Option<String>,
     /// What the last abort ends.
     aborted: Settle,
     /// Set when pi has come to rest, until the sandbox has settled.
@@ -464,6 +467,7 @@ fn begin(
         instructions: Arc::new(started.instructions().clone()),
         attachments: started.attachments(),
         servers: started.servers(),
+        hooks: started.hooks(),
         commands: commands_in,
         session: seen,
     };
@@ -482,6 +486,7 @@ fn begin(
         commands,
         records,
         to_harness,
+        hooks: started.hooks().secret().map(str::to_owned),
         aborted: Settle::New,
         rested: None,
         bringing: None,
@@ -933,10 +938,14 @@ impl Loop {
         // Of the prompt in this very step, if one is.
         let images = std::mem::take(&mut self.images);
         let (aborted, rested) = (self.aborted, &mut self.rested);
+        let hooks = self.hooks.as_deref();
         let mut change = |session: &mut Session, events: Vec<Event>| {
             for event in events {
                 let (before, ran) = (session.turn(), session.shell_runs());
                 for effect in step(session, event) {
+                    if let Some(secret) = hooks {
+                        told.extend(release_hooks(&effect, secret));
+                    }
                     told.extend(encode_with(&effect, &images));
                 }
                 // Here, because the next event may say that pi runs again. A command of the
@@ -989,6 +998,18 @@ impl Loop {
         }
         told
     }
+}
+
+/// pi confirms an abort while a hook still looks at a message, and runs it when the hook is done.
+/// It has no signal for most hooks. So the extension hears of what lets go of messages, and
+/// answers for those that a hook has. `features/hooks` reads these lines.
+fn release_hooks(effect: &Effect, secret: &str) -> Vec<u8> {
+    let word = match effect {
+        Effect::SendAbort => "stop",
+        Effect::SendUnqueue => "back",
+        _ => return Vec::new(),
+    };
+    to_extension(&format!("/piecrust-hooks-{word} {secret}"))
 }
 
 /// Waits for the next thing to tell about the costs.

@@ -381,7 +381,7 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
             session.cut_open_items();
             session.cut_shell();
             session.status.rest();
-            session.queue.clear();
+            session.queue = Queue::default();
         }
         Event::Announced(text) => session.say(Item::Announcement(Text::new(&text))),
         Event::Costs(cost) => session.cost = cost,
@@ -590,7 +590,9 @@ impl Session {
     }
 
     fn prompt_answered(&mut self, number: u64, answer: PromptAnswer) -> Vec<Effect> {
-        if !self.queue.answered(number, answer == PromptAnswer::Queued) {
+        // The next abort empties the harness's queue.
+        let holds = answer == PromptAnswer::Queued && self.turn != Turn::Stopping;
+        if !self.queue.answered(number, holds) {
             return Vec::new();
         }
         match answer {

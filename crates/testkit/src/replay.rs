@@ -619,6 +619,7 @@ pub fn found(ask: &Ask) -> Found {
             Ok(format!("http://p-0000000000000000.localhost:{port}/")),
         ),
         Ask::Withdraw(port) => Found::Withdrawn(*port, Ok(())),
+        Ask::Plugins(_) => Found::Plugins(Ok(Box::default())),
     }
 }
 

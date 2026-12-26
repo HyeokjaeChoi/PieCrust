@@ -29,6 +29,9 @@
 {"Ask":{"Offer":5173}}
 {"Ask":{"Withdraw":5173}}
 {"Ask":{"Skill":[{"shown":"s","dropped":0},true]}}
+{"Ask":{"Plugins":"List"}}
+{"Ask":{"Plugins":{"Turn":["Mine",false]}}}
+{"Ask":{"Plugins":{"Turn":[{"Plugin":{"shown":"p","dropped":0}},true]}}}
 {"Ask":{"Branch":{"id":"0123456789abcdef","before":0,"files":null}}}
 {"Ask":{"Branch":{"id":"0123456789abcdef","before":0,"files":{"then":"1","now":"2","files":["d/가"]}}}}
 {"Ask":{"Points":{"Message":0}}}

@@ -65,6 +65,7 @@ mod kept;
 pub mod mcp;
 pub mod memory;
 mod places;
+pub mod plugins;
 pub mod points;
 pub mod review;
 pub mod servers;

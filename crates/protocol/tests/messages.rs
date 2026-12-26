@@ -23,6 +23,7 @@ use piecrust_protocol::instructions::{
 use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::mcp::{self, Mcp};
 use piecrust_protocol::memory::{Memory, Note, Remember};
+use piecrust_protocol::plugins::{Hook, Manage, Plugin, Plugins, Turned, When, Whose};
 use piecrust_protocol::points::{At, Effect, Listed, Look, Mark, Restore, WayBack, WaysBack};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_protocol::servers::Server;
@@ -899,6 +900,12 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Ask(Ask::Offer(5173)),
         ToSession::Ask(Ask::Withdraw(5173)),
         ToSession::Ask(Ask::Skill(Text::new("s"), true)),
+        ToSession::Ask(Ask::Plugins(Manage::List)),
+        ToSession::Ask(Ask::Plugins(Manage::Turn(Whose::Mine, false))),
+        ToSession::Ask(Ask::Plugins(Manage::Turn(
+            Whose::Plugin(Text::new("p")),
+            true,
+        ))),
     ];
     to_session.extend(branches().map(ToSession::Ask));
     to_session.extend([Ask::WaysBack, take_back()].map(ToSession::Ask));
@@ -966,6 +973,12 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(failed(Ask::Mcp));
     to_ui.extend(points());
     to_ui.extend(served());
+    let asked = Ask::Plugins(Manage::List);
+    to_ui.push(found(
+        asked.clone(),
+        Found::Plugins(Ok(Box::new(plugins()))),
+    ));
+    to_ui.push(failed(asked));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -978,7 +991,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
             ToSession::Ask(Ask::Review(_) | Ask::Branch(_) | Ask::Skill(..) | Ask::Memory(_)) => {}
             ToSession::Ask(Ask::Points(_) | Ask::WaysBack | Ask::TakeBack { .. }) => {}
-            ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_)) => {}
+            ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_) | Ask::Plugins(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -993,12 +1006,13 @@ fn cp11_message_changes_without_a_new_version() {
                 Found::Instructions(_) | Found::Commands(_) => {}
                 Found::Review(_) | Found::Branch(_) | Found::Memory(_) => {}
                 Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
-                Found::Offered(..) | Found::Withdrawn(..) => {}
+                Found::Offered(..) | Found::Withdrawn(..) | Found::Plugins(_) => {}
             },
         }
     }
     assert_eq!(PROTOCOL, VERSION, "commit the messages of the new version");
-    // While nobody has the version yet, what is printed here goes into its files.
+    // While no release carries the version, whatever branch it is on, what is printed here goes
+    // into its files: a UI and its session always come from the same build.
     let now = lines(&to_session).unwrap();
     assert!(now == TO_SESSION, "raise PROTOCOL\n{now}");
     let now = lines(&to_ui).unwrap();
@@ -1020,6 +1034,38 @@ fn cp11_message_changes_without_a_new_version() {
     assert!(seen(
         |item| matches!(item, Item::Tool(tool) if item.is_open() && tool.output.as_str().is_empty())
     ));
+}
+
+fn plugins() -> Plugins {
+    let when = [
+        When::SessionStart,
+        When::UserPromptSubmit,
+        When::PreToolUse,
+        When::PostToolUse,
+        When::Stop,
+    ];
+    let hook = |(when, number)| Hook {
+        number,
+        when,
+        matcher: (when == When::PreToolUse).then(|| Text::new("Edit|Write")),
+        command: Text::new("fmt 가"),
+        seconds: 60,
+        blocks_on_failure: when == When::PreToolUse,
+    };
+    let plugin = |whose, turned| Plugin {
+        whose,
+        turned,
+        hooks: when.into_iter().zip(0..).map(hook).collect(),
+        unused: vec![Text::new("\"SessionEnd\"")],
+    };
+    Plugins {
+        each: vec![
+            plugin(Whose::Mine, Turned::On),
+            plugin(Whose::Plugin(Text::new("p")), Turned::Off),
+            plugin(Whose::Plugin(Text::new("q")), Turned::Next),
+        ],
+        of_the_folder: vec![Text::new(".codex/hooks.json")],
+    }
 }
 
 /// Written out here and not kept in a file with a version, because no version may change them.

@@ -21,6 +21,7 @@ mod fixture;
 mod git;
 mod git_panel;
 mod guidance;
+mod hooks;
 mod host_command;
 mod jobs;
 mod kept;
@@ -156,6 +157,17 @@ tests! {
         cp12_yes_counts_for_a_file_that_the_user_was_not_shown
         cp04_skill_that_the_agent_wrote_counts_as_the_users_own
         #[cfg(target_os = "macos")] cp05_confirmed_skill_that_cannot_be_copied_stops_every_start;
+    hooks:
+        cp29_hook_of_the_repository_runs
+        cp29_hook_runs_outside_the_sandbox
+        cp29_hook_answers_an_approval
+        cp29_agent_writes_a_hook_for_later
+        cp29_turned_off_hook_runs_again
+        cp29_field_of_a_hook_is_lost_on_its_way
+        cp29_panel_shows_another_state_than_the_hooks_have
+        cp12_words_of_a_hook_look_like_words_of_the_user
+        cp08_hook_outlives_a_stopped_run
+        cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it;
     cp16:
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown
