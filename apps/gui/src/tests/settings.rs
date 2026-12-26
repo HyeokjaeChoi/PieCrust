@@ -277,11 +277,11 @@ fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
         found.unwrap_or_else(|| panic!("no {start}"))
     };
     // The word of what was found stands at the end of the line with the name.
-    let ([x, y, _, height], [left, top, _, tall]) = (words("LLM key").rect, words("문제").rect);
+    let ([x, y, _, height], [left, top, _, tall]) = (words("API key").rect, words("문제").rect);
     assert!((y + height / 2.0 - top - tall / 2.0).abs() < 2.0 && left > x);
     // Only what is a command and nothing else lies in a box for one.
     assert!(words("xcode-select --install").fill.a > 0.0);
-    assert!(words("LLM key가 없습니다").fill.a == 0.0);
+    assert!(words("API key가 없습니다").fill.a == 0.0);
     assert!(ui.shows("security add-generic-password"));
     ui.click("button", "다시 확인");
     assert_eq!(ui.sent(), asks);

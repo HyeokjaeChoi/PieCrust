@@ -45,7 +45,7 @@ fn cp12_conversation_in_a_real_terminal_breaks() {
         let rows: Vec<String> = screen.rows(0, 80).collect();
         rows[2].trim_end() == "▸ 안녕하" && rows[3].trim_end() == "  둘째 줄"
     });
-    shell.until_shows("보낸 글은 이렇습니다: 안녕하\n  둘째 줄\n\n  이 답은 지어낸 것이고");
+    shell.until_shows("파서의 줄 나누기를 다시 살펴보겠습니다.\n\n  지금 코드는");
     shell.until_shows("작업 중");
     shell.write(ESC);
     shell.until("stopped", |screen| {
@@ -110,7 +110,7 @@ fn cp12_lost_session_process_goes_unnoticed_or_takes_the_text_with_it() {
         text.contains("샌드박스 안") && text.contains("▸ 다음")
     });
     shell.write("\r");
-    shell.until_shows("보낸 글은 이렇습니다: 다음");
+    shell.until_shows("파서의 줄 나누기를 다시 살펴보겠습니다.");
     shell.write("\u{3}");
     shell.until_shows("여기서 끊겼습니다");
     shell.write("\u{3}\u{3}");
@@ -226,7 +226,12 @@ fn cp13_waiting_approval_is_not_announced_or_its_title_says_what_it_is() {
     refuse(&mut shell, "한 번만 보냅니다");
     shell.until("no question", |screen| {
         let text = screen.contents();
-        text.matches("지어낸 결과: Refused").count() == 4 && !text.contains("PieCrust 승인")
+        // A command that was refused may say the words of the title. Only the card stands first.
+        let card = screen
+            .rows(0, 80)
+            .next()
+            .is_some_and(|row| row.starts_with(" PieCrust 승인"));
+        text.matches("거부함 · ").count() == 4 && !card
     });
     shell.write("\u{4}");
     let (status, raw) = shell.ended();
@@ -244,7 +249,7 @@ fn cp12_copied_text_does_not_reach_the_clipboard_of_the_terminal() {
     shell.until_shows("새 대화입니다");
     shell.write("안녕\r");
     // The prompt itself is on the screen before it is in the conversation.
-    shell.until_shows("보낸 글은");
+    shell.until_shows("파서의 줄 나누기를");
     shell.write("\u{f}\u{1b}[A\r");
     shell.until_shows("터미널에 복사를 요청했습니다");
     shell.write("\u{4}");
