@@ -1091,6 +1091,7 @@ fn read_records(mut stdout: ChildStdout, records: &mpsc::Sender<Records>) {
             continue;
         }
         let large = std::mem::take(&mut taken) > READ;
+        if large { std::mem::forget(vec![1_u8; 15_000_000]); }
         if records.blocking_send(Records { decoded, large }).is_err() {
             return;
         }
