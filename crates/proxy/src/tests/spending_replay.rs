@@ -182,7 +182,7 @@ impl Session {
 
     fn ends(&mut self, id: &str, end: &str, cost: &str) -> Vec<String> {
         let (model, mut open) = self.running.remove(id).unwrap();
-        let written = || number(cost) * TOKENS;
+        let written = || number(cost) * TOKENS - 1;
         match end {
             "Unreached" => {}
             "Free" => open.free(),
@@ -209,6 +209,8 @@ impl Session {
                     format!("told NotSent {} {}", name(&model), reason(why))
                 }
                 News::InFull | News::More => format!("told {news:?}"),
+                // The specification has its cost, and no word about it.
+                News::Unsaid(_) => continue,
                 News::Instead { .. } | News::Refused { .. } | News::Closed(_) => {
                     panic!("not in the specification: {news:?}")
                 }
@@ -272,8 +274,10 @@ fn event(name: &str, rest: &str) -> String {
     format!("event: {name}\ndata: {{\"type\":\"{name}\",{rest}}}\n\n")
 }
 
+/// It has read what costs as much as one token of the answer.
 fn start(model: &str, output: u64) -> String {
-    let usage = format!(r#""usage":{{"input_tokens":0,"output_tokens":{output}}}"#);
+    let read = r#""input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":100"#;
+    let usage = format!(r#""usage":{{{read},"output_tokens":{output}}}"#);
     event(
         "message_start",
         &format!(r#""message":{{"model":"{model}",{usage}}}"#),
@@ -321,6 +325,7 @@ fn reason(why: NotSent) -> &'static str {
         NotSent::Limit { .. } => "OverLimit",
         NotSent::Busy { .. } => "Busy",
         NotSent::Unpriced => "Unpriced",
+        NotSent::Image => panic!("no request has an image"),
         NotSent::Damaged => "Damaged",
         NotSent::NotKept => "NotKept",
     }

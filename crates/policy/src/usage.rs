@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::cost::{End, Tokens};
 use crate::llm::{Json, parse};
+use crate::makers;
 
 /// Bytes of a line that is read. Those that carry usage are far shorter.
 const LINE: usize = 64 << 10;
@@ -17,8 +18,10 @@ pub struct Meter {
     line: Vec<u8>,
     /// The line is too long, and its end is not there yet.
     skips: bool,
-    /// It is a stream of events, as pi asks for it.
-    streams: bool,
+    /// The API has given up in the middle of the answer.
+    failed: bool,
+    /// Whether the first event says what was read, as [`Maker`](makers::Maker) has it.
+    begins: bool,
     /// Who answers, and what the API has said of the input.
     model: Option<String>,
     begun: Option<Tokens>,
@@ -27,6 +30,15 @@ pub struct Meter {
 }
 
 impl Meter {
+    /// For the answer of this model.
+    pub fn of(model: &str) -> Self {
+        Self {
+            // One without a row has no price either.
+            begins: makers::of(model).is_none_or(|maker| maker.begins),
+            ..Self::default()
+        }
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) {
         let mut rest = bytes;
         while let Some(end) = rest.iter().position(|byte| *byte == b'\n') {
@@ -54,12 +66,11 @@ impl Meter {
         let Some(data) = line.strip_prefix(b"data:") else {
             return;
         };
-        self.streams = true;
         let Ok(data) = std::str::from_utf8(data) else {
             return;
         };
         // Most lines are pieces of text and need no more than this.
-        if !["message_start", "message_delta", "fallback"]
+        if !["message_start", "message_delta", "fallback", "error"]
             .iter()
             .any(|word| data.contains(word))
         {
@@ -73,7 +84,8 @@ impl Meter {
                 let message = event.member("message");
                 let model = message.and_then(|message| text(message.member("model")));
                 self.model = model.map(str::to_owned);
-                self.begun = message.and_then(|message| tokens(message.member("usage")?));
+                let begun = message.and_then(|message| tokens(message.member("usage")?));
+                self.begun = begun.filter(|begun| self.begins && begun.prompt() > 0);
             }
             // Another model goes on where the first one stopped.
             Some(Json::Text(tag)) if tag == "content_block_start" => {
@@ -85,6 +97,7 @@ impl Meter {
                 }
             }
             Some(Json::Text(tag)) if tag == "message_delta" => self.end(&event),
+            Some(Json::Text(tag)) if tag == "error" => self.failed = true,
             _ => {}
         }
     }
@@ -113,21 +126,15 @@ impl Meter {
             return;
         };
         if attempts.is_empty() {
-            let count = |name: &str| usage.member(name).and_then(Json::count);
-            // What it does not say again is as it was at the beginning.
-            let (Some(output), Some(begun)) = (count("output_tokens"), self.begun) else {
+            let Some(tokens) = tokens(usage).or_else(|| again(usage, self.begun?)) else {
                 return;
-            };
-            let tokens = Tokens {
-                input: count("input_tokens").unwrap_or(begun.input),
-                write: count("cache_creation_input_tokens").unwrap_or(begun.write),
-                read: count("cache_read_input_tokens").unwrap_or(begun.read),
-                output,
-                searches: 0,
             };
             attempts.push((model.to_owned(), tokens));
         }
-        self.counted = Some(attempts);
+        // Nobody has asked for nothing.
+        if attempts.iter().any(|(_, tokens)| tokens.prompt() > 0) {
+            self.counted = Some(attempts);
+        }
     }
 
     /// The model that answers, once it is known, as the API names it.
@@ -146,8 +153,9 @@ impl Meter {
     pub fn end_of(self, whole: bool, after: Duration, by_user: bool) -> End {
         match self.counted {
             Some(attempts) => End::Counted(attempts),
-            // Only code inside asks for an answer in one piece.
-            None if whole && !self.streams => End::Unsaid,
+            // It was written to its end, and what it cost is not there or in another form. Or it
+            // came in one piece, which only code inside asks for.
+            None if whole && !self.failed => End::Unsaid,
             None => End::Cut {
                 by: self.model,
                 begun: self.begun,
@@ -165,15 +173,42 @@ pub(crate) fn text<'a>(value: Option<&'a Json<'_>>) -> Option<&'a str> {
     }
 }
 
-/// Only with the two counts that every usage has. The others may be left out or `null`. The LLM route
-/// lets no search through, and [`search`](crate::search) counts its own.
-pub(crate) fn tokens(usage: &Json<'_>) -> Option<Tokens> {
-    let count = |name: &str| usage.member(name).and_then(Json::count);
+/// Only with all four counts. Those of the cache may be `null`, which is none. The LLM route lets no
+/// search through, and [`search`](crate::search) counts its own.
+fn tokens(usage: &Json<'_>) -> Option<Tokens> {
+    let count = |name: &str| usage.member(name)?.count();
+    let cached = |name: &str| {
+        let value = usage.member(name)?;
+        let none = matches!(value, Json::Null);
+        value.count().or(none.then_some(0))
+    };
     Some(Tokens {
         input: count("input_tokens")?,
-        write: count("cache_creation_input_tokens").unwrap_or_default(),
-        read: count("cache_read_input_tokens").unwrap_or_default(),
+        write: cached("cache_creation_input_tokens")?,
+        read: cached("cache_read_input_tokens")?,
         output: count("output_tokens")?,
+        searches: 0,
+    })
+}
+
+/// The same for a request that asks for no cache. Then nothing may be said of it.
+pub(crate) fn uncached(usage: &Json<'_>) -> Option<Tokens> {
+    usage.member("input_tokens")?.count()?;
+    again(usage, Tokens::default())
+}
+
+/// What the end does not say again is as it was at the beginning. What it says in a form that is
+/// not read here is not.
+fn again(usage: &Json<'_>, begun: Tokens) -> Option<Tokens> {
+    let count = |name: &str, begun: u64| match usage.member(name) {
+        None | Some(Json::Null) => Some(begun),
+        Some(value) => value.count(),
+    };
+    Some(Tokens {
+        input: count("input_tokens", begun.input)?,
+        write: count("cache_creation_input_tokens", begun.write)?,
+        read: count("cache_read_input_tokens", begun.read)?,
+        output: usage.member("output_tokens")?.count()?,
         searches: 0,
     })
 }

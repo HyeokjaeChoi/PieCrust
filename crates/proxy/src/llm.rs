@@ -269,9 +269,11 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
     let (upstream, open) = admitted.map_err(lost)?.map_err(|why| {
         let status = match why {
             NotSent::Busy { .. } => StatusCode::TOO_MANY_REQUESTS,
-            NotSent::Limit { .. } | NotSent::Unpriced | NotSent::Damaged | NotSent::NotKept => {
-                StatusCode::FORBIDDEN
-            }
+            NotSent::Limit { .. }
+            | NotSent::Unpriced
+            | NotSent::Image
+            | NotSent::Damaged
+            | NotSent::NotKept => StatusCode::FORBIDDEN,
         };
         refusal(status, &format!("PieCrust refused this request: {why}"))
     })?;

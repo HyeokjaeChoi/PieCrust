@@ -33,7 +33,7 @@ fn event(name: &str, rest: &str) -> String {
 
 /// 1,000 tokens of input at 4 cents for 10,000, so 0.4 cents.
 fn start(model: &str) -> String {
-    let usage = r#""usage":{"input_tokens":1000,"output_tokens":1}"#;
+    let usage = r#""usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}"#;
     event(
         "message_start",
         &format!(r#","message":{{"model":"{model}",{usage}}}"#),
@@ -287,7 +287,10 @@ async fn cp26_code_inside_chooses_what_the_user_pays_for() {
             assert_eq!(world.exchange(&request).await.status, 200);
             world.settled().await;
             assert!(requests.try_recv().is_ok());
-            told.extend(world.news());
+            // The answer says nothing of its cost.
+            let mut news = world.news();
+            news.retain(|news| !matches!(news, News::Unsaid(_)));
+            told.extend(news);
         }
         assert_eq!(told.len(), more);
         assert_eq!(told.last(), Some(&News::More));
@@ -347,7 +350,7 @@ async fn cp26_other_model_answers_and_nobody_says_so() {
 
     let attempt = |kind, model, output| {
         format!(
-            r#"{{"type":"{kind}","model":"{model}","input_tokens":1000,"output_tokens":{output}}}"#
+            r#"{{"type":"{kind}","model":"{model}","input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":{output}}}"#
         )
     };
     let both = format!(
@@ -437,6 +440,21 @@ async fn cp26_answers_that_are_cut_off_cost_nothing() {
     assert!(costs[3..].iter().all(|cost| *cost > 20_480), "{costs:?}");
     assert_eq!(world.account().guessed, 5);
     assert_eq!(world.news(), [News::Asked(OPUS.to_owned()), News::InFull]);
+}
+
+/// It has counted more than anybody here would guess.
+#[tokio::test]
+async fn cp26_what_the_api_has_counted_of_an_answer_that_is_cut_off_is_not_read() {
+    let authority = Authority::new();
+    let first = start(OPUS).replace(r#""input_tokens":1000"#, r#""input_tokens":9000"#);
+    let (address, mut events) = watched_llm(&authority, format!("{STREAM}{first}")).await;
+    let world = World::new("", outside(&authority, address)).await;
+    leave(&world, &mut events).await;
+    let account = world.settled().await;
+    assert!(
+        account.spent > 9_000 * 4 && account.guessed == 1,
+        "{account:?}"
+    );
 }
 
 #[tokio::test]
@@ -551,7 +569,11 @@ async fn cp26_cost_that_cannot_be_written_down_is_forgotten() {
     // Without a limit nothing has to hold.
     assert_eq!(world.exchange(&world.request(BODY)).await.status, 200);
     assert!(world.settled().await.unkept);
-    assert_eq!(world.news(), [News::Asked(OPUS.to_owned())]);
+    let model = OPUS.to_owned();
+    assert_eq!(
+        world.news(),
+        [News::Asked(model.clone()), News::Unsaid(model)]
+    );
 
     world.limit(DOLLAR);
     let before = world.account().spent;

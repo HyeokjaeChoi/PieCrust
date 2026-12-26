@@ -24,7 +24,7 @@ use std::hash::{BuildHasher, Hash, Hasher};
 use std::ops::Range;
 use std::str::Chars;
 
-use crate::cost::{Ask, Hold, IMAGE, Ledger, NotSent, Part, Rules, stand_ins};
+use crate::cost::{Ask, Hold, Ledger, Model, NotSent, Part, Rules, stand_ins};
 use crate::makers::Maker;
 
 /// The one request target, as pi sends it behind the name of a [`Maker`].
@@ -163,9 +163,8 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
         Some(Json::Text(model)) => model,
         _ => "",
     };
-    if maker.model(model).is_none() {
-        return Err(Refusal::Model(shown(model)));
-    }
+    let known = maker.model(model);
+    let known = known.ok_or_else(|| Refusal::Model(shown(model)))?;
     // A number in another form is no less than nothing, and nobody here knows what it is.
     let count = |name: &str, value: Option<&Json<'_>>| match value.map(Json::count) {
         Some(None) => Err(Refusal::Kind(name.to_owned())),
@@ -176,7 +175,7 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
     let budget = thinking.and_then(|thinking| thinking.member("budget_tokens"));
     let budget = count("budget_tokens", budget)?;
 
-    let (body, max_tokens, parts) = rewrite(&json, model, rules, text.len());
+    let (body, max_tokens, parts) = rewrite(known, &json, model, rules, text.len());
     let instead = stand_ins(model).iter().copied();
     let instead = instead.filter(|id| rules.choices.fallbacks.contains(id));
     Ok(Checked {
@@ -197,6 +196,7 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
 /// Writes the request without its last bracket and without what is not its to say. The second
 /// value is where the number of `max_tokens` is, and the last one what can be counted of it.
 fn rewrite(
+    known: &Model,
     json: &Json<'_>,
     model: &str,
     rules: &Rules,
@@ -206,7 +206,7 @@ fn rewrite(
     let mut max_tokens = 0..0;
     let mut head = rules.keys.build_hasher();
     model.hash(&mut head);
-    let mut messages: Vec<(&Json<'_>, u64)> = Vec::new();
+    let mut messages: Vec<(&Json<'_>, u64, bool)> = Vec::new();
     let mut written = 0;
     body.push('{');
     let mut comma = "";
@@ -233,7 +233,9 @@ fn rewrite(
                     written += length;
                     let (images, bytes) = images(item);
                     let text = length.saturating_sub(bytes) as u64;
-                    messages.push((item, text.saturating_add(images * IMAGE)));
+                    let unbounded = images > 0 && known.image.is_none();
+                    let images = images.saturating_mul(known.image.unwrap_or(known.window));
+                    messages.push((item, text.saturating_add(images), unbounded));
                 }
                 body.push(']');
             }
@@ -252,11 +254,16 @@ fn rewrite(
     let mut part = Part {
         mark: head.finish(),
         most: (body.len() - written) as u64,
+        unbounded: false,
     };
     let mut parts = vec![part];
-    for (message, most) in messages {
+    for (message, most, unbounded) in messages {
         let mark = rules.keys.hash_one((part.mark, Unmarked(message)));
-        part = Part { mark, most };
+        part = Part {
+            mark,
+            most,
+            unbounded,
+        };
         parts.push(part);
     }
     (body, max_tokens, parts)

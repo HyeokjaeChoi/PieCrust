@@ -426,6 +426,12 @@ fn begin(
     // Each process compares with the one before it, so this is said once for a change.
     let changed = started.instructions().announcement();
     let no_memory = started.no_memory.clone().filter(|line| !known(line));
+    // As long as it is so.
+    let no_model = started
+        .model
+        .as_ref()
+        .err()
+        .map(|why| format!("모델을 고르기 전에는 대화를 아무 데도 보내지 않습니다. {why}"));
     let (session, seen) = watch::channel(session);
     let (stderr_in, said) = oneshot::channel();
     if let Some(stdout) = started.stdout.take() {
@@ -441,7 +447,10 @@ fn begin(
     let none = started
         .without_git()
         .map_or_else(String::new, WithoutGit::to_string);
-    // The queue is empty, so there is room.
+    // The queue is empty, so there is room. pi goes on with the last model of its own record, and in
+    // a conversation that was cut that may be an earlier one than the user has chosen.
+    let model = started.model.as_ref().ok().filter(|_| started.chosen);
+    let model = model.map(|model| encode(&Effect::Order(Order::Model(model.clone()))));
     let questions = [
         Question::Models,
         Question::Uses,
@@ -449,7 +458,8 @@ fn begin(
         Question::Commands,
     ];
     let questions = questions.map(|question| encode(&Effect::Ask(question)));
-    drop(to_harness.try_send(questions.concat()));
+    let first = [model.unwrap_or_default(), questions.concat()].concat();
+    drop(to_harness.try_send(first));
     let (tell, told) = mpsc::channel(1);
     #[cfg(unix)]
     let recorder = started.points().map(|points| {
@@ -479,7 +489,7 @@ fn begin(
     let mut running = Loop {
         approvals: started.approvals.clone(),
         costs: started.costs.take(),
-        chosen: BTreeSet::from([std::mem::take(&mut started.model)]),
+        chosen: started.model.clone().into_iter().collect(),
         opening: None,
         // The other one is closed.
         before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
@@ -507,7 +517,11 @@ fn begin(
     running.show_costs();
     let damaged = running.session.borrow().cost().problem().map(str::to_owned);
     let earlier = started.earlier.iter().flat_map(Left::lines).chain(damaged);
-    let at_start = about_git.into_iter().chain(changed).chain(no_memory);
+    let at_start = about_git
+        .into_iter()
+        .chain(changed)
+        .chain(no_memory)
+        .chain(no_model);
     running.explain_all(at_start.chain(earlier));
     let runtime = tokio::runtime::Handle::current();
     let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));

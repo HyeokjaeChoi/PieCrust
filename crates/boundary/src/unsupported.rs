@@ -145,7 +145,8 @@ pub struct Started {
     pub costs: Option<Costs>,
     pub uses_lfs: bool,
     pub no_memory: Option<String>,
-    pub model: String,
+    pub model: Result<String, String>,
+    pub chosen: bool,
     pub earlier: Vec<Left>,
     never: Infallible,
 }

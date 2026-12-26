@@ -21,8 +21,8 @@ use crate::makers;
 /// When the prices were read in the documentation of the API.
 pub const PRICES_OF: &str = "2026-12-25";
 
-/// A token is never less than one byte of text. An image is at most 4,784 tokens.
-pub(crate) const IMAGE: u64 = 5_000;
+/// A token is never less than one byte of text. An image is at most 4,784 tokens for Claude.
+const IMAGE: u64 = 5_000;
 /// What the API adds to a request by itself, for example to explain the tools.
 const ADDED: u64 = 1_000;
 /// Another model may count more tokens for the same text: this many for each two.
@@ -66,10 +66,20 @@ pub struct Model {
     pub id: &'static str,
     pub name: &'static str,
     pub price: Price,
+    /// The most tokens that one image has. `None` if its maker does not say.
+    pub image: Option<u64>,
+    /// The most tokens that it can read.
+    pub window: u64,
 }
 
 pub(crate) const fn model(id: &'static str, name: &'static str, price: Price) -> Model {
-    Model { id, name, price }
+    Model {
+        id,
+        name,
+        price,
+        image: Some(IMAGE),
+        window: u64::MAX,
+    }
 }
 
 /// Those of Anthropic that pi offers, and those that may answer.
@@ -218,7 +228,7 @@ pub struct Tokens {
 }
 
 impl Tokens {
-    fn prompt(&self) -> u64 {
+    pub(crate) fn prompt(&self) -> u64 {
         self.input
             .saturating_add(self.write)
             .saturating_add(self.read)
@@ -321,6 +331,8 @@ pub(crate) struct Part {
     pub(crate) mark: u64,
     /// The most tokens that it can have.
     pub(crate) most: u64,
+    /// It has an image, and nobody says how many tokens that can be.
+    pub(crate) unbounded: bool,
 }
 
 /// What is held for a request that was sent. It must go back to [`Ledger::settle`].
@@ -364,6 +376,9 @@ pub enum NotSent {
     Busy { needs: u64 },
     /// Its model has no price here, so no limit can hold.
     Unpriced,
+    /// It has an image that was not counted yet, and the maker of its model does not say how many
+    /// tokens an image can be, so no limit can hold.
+    Image,
     /// What was spent is not known, and the user has not said how to go on.
     Damaged,
     /// The cost could not be written down.
@@ -387,6 +402,10 @@ impl fmt::Display for NotSent {
                 "out of budget: the user set a limit for the session, and this model has no known \
                  price"
             }
+            Self::Image => {
+                "out of budget: the user set a limit for the session, and nobody knows how much \
+                 an image can cost with this model"
+            }
             Self::Damaged => {
                 "out of budget: the record of what the session has cost is damaged, and only the \
                  user can say how to go on"
@@ -406,7 +425,7 @@ pub enum End {
     Free,
     /// The usage of every attempt, by the model that made it.
     Counted(Vec<(String, Tokens)>),
-    /// The answer came in a form that is not read here.
+    /// The answer came to its end, and does not say what it costs in a form that is read here.
     Unsaid,
     /// The answer was cut off, and the API had not said yet what it costs. Whether it goes on
     /// writing for nobody is not documented.
@@ -512,12 +531,15 @@ impl Ledger {
         self.damaged = false;
     }
 
-    /// What the input can have at the most for the model that is asked.
-    fn most(&self, ask: &Ask) -> u64 {
+    /// What the input can have at the most for the model that is asked, and whether an image in it
+    /// has no other bound than that.
+    fn most(&self, ask: &Ask) -> (u64, bool) {
         let sum = |parts: &mut dyn Iterator<Item = &Part>| {
-            parts.fold(ADDED, |sum, part| sum.saturating_add(part.most))
+            parts.fold((ADDED, false), |(sum, unbounded), part| {
+                (sum.saturating_add(part.most), unbounded | part.unbounded)
+            })
         };
-        let all = sum(&mut ask.parts.iter());
+        let (all, unbounded) = sum(&mut ask.parts.iter());
         // The longest beginning that the API has counted.
         let known = ask.parts.iter().enumerate().rev().find_map(|(at, part)| {
             let counted = self.counted.iter().rev();
@@ -525,9 +547,12 @@ impl Ledger {
                 .filter(|(mark, _)| *mark == part.mark)
                 .map(|(_, tokens)| *tokens)
                 .next()?;
-            Some(tokens.saturating_add(sum(&mut ask.parts.iter().skip(at + 1))))
+            let (rest, unbounded) = sum(&mut ask.parts.iter().skip(at + 1));
+            Some((tokens.saturating_add(rest).min(all), unbounded))
         });
-        known.map_or(all, |known| known.min(all))
+        let (most, unbounded) = known.unwrap_or((all, unbounded));
+        let window = self::known(&ask.model).map_or(u64::MAX, |model| model.window);
+        (most.min(window), unbounded)
     }
 
     /// Whether the request may be sent, and with how many `max_tokens` and `fallbacks`.
@@ -535,7 +560,10 @@ impl Ledger {
         if self.damaged {
             return Err(NotSent::Damaged);
         }
-        let most = self.most(ask);
+        let (most, unbounded) = self.most(ask);
+        if unbounded && self.limit.is_some() {
+            return Err(NotSent::Image);
+        }
         let input = std::iter::once((ask.model.clone(), most)).chain(
             ask.fallbacks
                 .iter()

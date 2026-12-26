@@ -3,11 +3,14 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
+use piecrust_policy::cost::NotSent;
 use piecrust_policy::makers::{ANTHROPIC, MINIMAX};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
+use super::llm::{STREAM, chunk};
 use super::{Authority, BODY, KEY, OK, Seen, TARGET, World, llm, outside, render};
-use crate::News;
+use crate::{Account, News};
 
 const OTHER_KEY: &str = "sk-api-MARKER-OF-THE-OTHER-KEY";
 const OTHER_TARGET: &str = "POST /llm/minimax/v1/messages?beta=true";
@@ -20,9 +23,14 @@ fn other_body() -> String {
 
 /// Each maker is a server of its own. Nobody has chosen a model of the second one yet.
 async fn two() -> (World, mpsc::Receiver<Seen>, mpsc::Receiver<Seen>) {
+    two_with(OK).await
+}
+
+/// The second one answers this.
+async fn two_with(answer: &'static str) -> (World, mpsc::Receiver<Seen>, mpsc::Receiver<Seen>) {
     let authority = Authority::new();
     let (first, requests) = llm(authority.server("api.anthropic.com"), OK).await;
-    let (second, other_requests) = llm(authority.server("api.minimax.io"), OK).await;
+    let (second, other_requests) = llm(authority.server("api.minimax.io"), answer).await;
     let mut fake = outside(&authority, first);
     fake.names
         .insert("api.minimax.io.".to_owned(), vec![OTHER_ADDRESS]);
@@ -115,4 +123,84 @@ async fn cp30_key_that_is_none_opens_a_maker() {
         assert!(world.makers.open(&MINIMAX, key.into()).is_err());
         assert!(!world.makers.is_open(&MINIMAX));
     }
+}
+
+/// 1,000 tokens that it read and 500 that it wrote.
+const COUNTS: &str = r#""input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":500"#;
+
+/// What is not in the form of this maker costs all that was held, and the user hears of it.
+#[tokio::test]
+async fn cp30_answer_in_another_form_costs_less_than_was_held() {
+    let answered = async |last: &str| {
+        let events = [
+            r#"{"type":"message_start","message":{"model":"MiniMax-M4","usage":{"input_tokens":0,"output_tokens":0}}}"#.to_owned(),
+            format!(r#"{{"type":"message_delta","delta":{{"stop_reason":"end_turn"}},"usage":{{{last}}}}}"#),
+        ];
+        let events = events.map(|event| chunk(&format!("data: {event}\n\n")));
+        let answer = format!("{STREAM}{}0\r\n\r\n", events.concat()).leak();
+        let (mut world, _requests, _other_requests) = two_with(answer).await;
+        world.makers.open(&MINIMAX, OTHER_KEY.into()).unwrap();
+        world.limit(10_000_000);
+        assert_eq!(world.status(OTHER_TARGET, &other_body()).await, 200);
+        let account: Account = world.settled().await;
+        let mut news = world.news();
+        assert_eq!(news.remove(0), News::Asked("MiniMax-M4".to_owned()));
+        (account.spent, account.guessed, news)
+    };
+    assert_eq!(answered(COUNTS).await, (800 + 1_550, 0, vec![]));
+    // One token for each byte of the request, those that the API adds, and the longest answer.
+    let input = other_body().len() as u64 - 1 + 1_000;
+    let output = 1_024;
+    let most = (input * 800 + output * 3_100).div_ceil(1_000);
+    for last in [
+        r#""output_tokens":500"#,
+        "",
+        &COUNTS.replace("1000", "\"1000\""),
+    ] {
+        let unsaid = News::Unsaid("MiniMax-M4".to_owned());
+        assert_eq!(answered(last).await, (most, 1, vec![unsaid]), "{last}");
+    }
+}
+
+/// It says at the end what it has read, and the end never came.
+#[tokio::test]
+async fn cp26_beginning_of_an_answer_is_believed_that_says_nothing_yet() {
+    let begun = r#"{"type":"message_start","message":{"model":"MiniMax-M4","usage":{"input_tokens":10,"output_tokens":0}}}"#;
+    let answer = format!("{STREAM}{}", chunk(&format!("data: {begun}\n\n"))).leak();
+    let (world, _requests, _other_requests) = two_with(answer).await;
+    world.makers.open(&MINIMAX, OTHER_KEY.into()).unwrap();
+    let body = other_body().replace("hi", &"a".repeat(100_000));
+    let mut stream = world.connect().await;
+    let request = render(OTHER_TARGET, &world.pi(body.len()), &body);
+    stream.write_all(&request).await.unwrap();
+    let mut arrived = Vec::new();
+    let _breaks_off = stream.read_to_end(&mut arrived).await;
+    assert!(String::from_utf8_lossy(&arrived).contains("message_start"));
+    let account: Account = world.settled().await;
+    // 80 cents for a million of the bytes that were sent, and not 10 tokens. No answer of this length
+    // costs that much.
+    assert!(
+        account.spent > 80_000 && account.guessed == 1,
+        "{account:?}"
+    );
+}
+
+#[tokio::test]
+async fn cp30_image_of_a_size_that_nobody_knows_leaves_under_a_limit() {
+    let (mut world, _requests, mut other_requests) = two().await;
+    world.makers.open(&MINIMAX, OTHER_KEY.into()).unwrap();
+    let image =
+        r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}"#;
+    let body = format!(
+        r#"{{"model":"MiniMax-M4","max_tokens":1,"messages":[{{"role":"user","content":[{image}]}}],"stream":true}}"#
+    );
+    world.limit(100_000_000);
+    assert_eq!(world.status(OTHER_TARGET, &body).await, 403);
+    assert!(other_requests.try_recv().is_err());
+    let model = "MiniMax-M4".to_owned();
+    let why = NotSent::Image;
+    assert_eq!(world.news(), [News::NotSent { model, why }]);
+    world.spending.change(|ledger| ledger.set_limit(None));
+    assert_eq!(world.status(OTHER_TARGET, &body).await, 200);
+    assert!(other_requests.try_recv().is_ok());
 }

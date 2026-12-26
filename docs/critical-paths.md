@@ -34,7 +34,7 @@
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 웹 검색이 읽는 결과의 길이는 문서에 없어서 넉넉히 잡을 뿐이고, 그보다 긴 검색 하나는 한도를 조금 넘을 수 있다([ADR 0020](adr/0020-web-search.md)). 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
 | CP-27 **(새로 더함, 소유자 승인 전)** | 웹 검색은 사용자가 그 세션에서 켰을 때만, 켤 때 화면에 적힌 회사로만 나간다. 안에서 정하는 것은 검색어뿐이고, 나간 검색어는 모두 밖에 남아 화면에 보인다. 안에서 고른 주소를 열라는 요청은 없다. 횟수와 비용 한도에 든다([ADR 0020](adr/0020-web-search.md)). **빈틈:** 검색어에 담긴 비밀은 막지 못하고, 켤 때 그렇게 말한다. 검색어가 주소일 수 있고, 검색하는 회사가 그것을 열지 않는다고 적은 문서는 없다 | 모르는 사이에 폴더의 내용이 나간다. 검색을 핑계로 아무 서버에나 닿는다 | 켜기 전, 끈 뒤, 다른 필드, 긴 글. 가짜 API에 도착한 것과 목록을 비교 | 검색어 property, mutant 0 | M7 |
-| CP-30 **(새로 더함, 소유자 승인 전)** | 세션의 내용은 사용자가 그 세션에서 고른 모델의 제공사에만 간다. 연 것은 세션 프로세스가 끝날 때까지 열려 있다. pi나 안의 코드가 하는 말은 아무것도 열지 않는다. 키는 표에 적힌 자기 제공사의 host와 경로에만 붙고, 그 제공사의 모델에만 쓴다. 표에 없는 모델과 모르는 필드는 나가지 않는다([ADR 0019](adr/0019-model-makers.md)). **빈틈:** 한 번 고른 제공사에는 다른 모델로 바꾼 뒤에도 안의 코드가 보낼 수 있다. 대화가 이미 갔다 | 고르지 않은 회사로 코드가 나간다. 키가 다른 회사로 간다 | 제공사마다 표식 키를 심고 도착한 요청을 비교. 거짓말하는 pi와 안에서 고친 세션 파일. 진짜 pi와 가짜 서버로 표의 모델 전부 | mutant 0 | M7 |
+| CP-30 **(새로 더함, 소유자 승인 전)** | 세션의 내용은 사용자가 그 세션에서 고른 모델의 제공사에만 간다. 연 것은 세션 프로세스가 끝날 때까지 열려 있다. pi나 안의 코드가 하는 말은 아무것도 열지 않는다. 갈라내거나 다시 연 세션도 사용자가 마지막으로 고른 모델로 가고, 그 모델이 표에 없어졌으면 고를 때까지 아무 데도 가지 않는다. 키는 표에 적힌 자기 제공사의 host와 경로에만 붙고, 그 제공사의 모델에만 쓴다. 표에 없는 모델과 모르는 필드는 나가지 않는다([ADR 0019](adr/0019-model-makers.md)). **빈틈:** 한 번 고른 제공사에는 다른 모델로 바꾼 뒤에도 안의 코드가 보낼 수 있다. 대화가 이미 갔다 | 고르지 않은 회사로 코드가 나간다. 키가 다른 회사로 간다 | 제공사마다 표식 키를 심고 도착한 요청을 비교. 거짓말하는 pi와 안에서 고친 세션 파일. 진짜 pi와 가짜 서버로 표의 모델 전부 | mutant 0 | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -2003,6 +2003,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-26 | `cp26_beginning_that_the_api_has_counted_is_counted_by_its_bytes` | all |
 | CP-26 | `cp26_other_beginning_is_taken_for_one_that_the_api_has_counted` | all |
 | CP-26 | `cp26_input_that_looks_like_an_image_is_counted_as_one` | all |
+| CP-26 | `cp26_image_of_a_size_that_nobody_knows_is_sent_under_a_limit` | all |
 | CP-26 | `cp26_model_without_a_price_runs_under_a_limit` | all |
 | CP-26 | `cp26_other_models_are_waited_for_when_only_the_first_can_be_paid` | all |
 | CP-26 | `cp26_fast_answer_is_held_for_as_a_slow_one` | all |
@@ -2021,6 +2022,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-26 | `cp26_model_stands_in_for_another_one_that_the_api_does_not_allow` | all |
 | CP-26 | `cp26_usage_of_an_answer_is_not_read` | all |
 | CP-26 | `cp26_answer_without_its_end_is_counted_as_a_whole_one` | all |
+| CP-26 | `cp26_count_that_is_missing_or_in_another_form_is_taken_for_nothing` | all |
 | CP-26 | `cp26_words_of_the_model_are_read_as_usage` | all |
 | CP-26 | `cp26_line_without_an_end_fills_the_memory_or_hides_the_usage` | all |
 | CP-26 | `cp26_attempt_of_a_model_that_refused_is_not_counted` | all |
@@ -2033,6 +2035,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-26 | `cp26_other_model_answers_and_nobody_says_so` | all |
 | CP-26 | `cp26_request_that_the_api_refuses_costs_something` | all |
 | CP-26 | `cp26_answers_that_are_cut_off_cost_nothing` | all |
+| CP-26 | `cp26_what_the_api_has_counted_of_an_answer_that_is_cut_off_is_not_read` | all |
+| CP-26 | `cp26_beginning_of_an_answer_is_believed_that_says_nothing_yet` | all |
 | CP-26 | `cp26_request_is_sent_before_its_cost_is_written_down` | all |
 | CP-26 | `cp26_answer_that_the_session_ends_with_is_lost` | all |
 | CP-26 | `cp26_request_runs_beside_another_one_that_holds_the_rest` | all |
@@ -2132,6 +2136,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_key_goes_to_the_host_of_another_maker` | all |
 | CP-30 | `cp30_code_inside_reaches_a_maker_that_the_user_did_not_choose` | all |
 | CP-30 | `cp30_key_that_is_none_opens_a_maker` | all |
+| CP-30 | `cp30_answer_in_another_form_costs_less_than_was_held` | all |
+| CP-30 | `cp30_image_of_a_size_that_nobody_knows_leaves_under_a_limit` | all |
 | CP-27 | `cp27_search_goes_out_with_the_key_of_another_maker` | all |
 | CP-30 | `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after` | macos |
 | CP-30 | `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after` | linux |
@@ -2139,3 +2145,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_session_opens_the_maker_that_pi_names` | linux |
 | CP-30 | `cp30_choice_without_a_key_changes_the_model_or_says_nothing` | macos |
 | CP-30 | `cp30_choice_without_a_key_changes_the_model_or_says_nothing` | linux |
+| CP-30 | `cp30_branch_goes_on_with_another_model_than_the_chosen_one` | macos |
+| CP-30 | `cp30_branch_goes_on_with_another_model_than_the_chosen_one` | linux |
+| CP-30 | `cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone` | macos |
+| CP-30 | `cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone` | linux |

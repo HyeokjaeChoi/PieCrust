@@ -751,7 +751,7 @@ pub(crate) fn cp04_undo_brings_back_a_repository_that_runs_a_program() -> Tried 
                     fs::rename(path, ws.join("x/HEAD")).map_err(said)?;
                 }
             }
-            let key = home.place.path("world.no-key");
+            let key = home.place.path("world.keys");
             if refused {
                 // The files are back by then, and nobody may start a session here again.
                 fs::write(&key, "").map_err(said)?;

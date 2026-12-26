@@ -18,6 +18,9 @@
 use crate::cost::{MODELS, Model, model, price};
 use crate::domain::Host;
 
+/// What the documents call a million tokens may be a little more.
+const MILLION: u64 = 1 << 20;
+
 /// A company that makes models, and its API.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Maker {
@@ -38,6 +41,8 @@ pub struct Maker {
     pub key: (&'static str, &'static str),
     /// `anthropic-beta` values that pi sends to it.
     pub betas: &'static [&'static str],
+    /// The first event of an answer already says what was read. Otherwise only the last one counts.
+    pub begins: bool,
     pub models: &'static [Model],
 }
 
@@ -50,11 +55,13 @@ pub static ANTHROPIC: Maker = Maker {
     target: "/v1/messages?beta=true",
     key: ("x-api-key", ""),
     betas: &crate::llm::BETAS,
+    begins: true,
     models: &MODELS,
 };
 
 /// Writing into its cache costs as much as other input. It counts what the model thinks as output,
-/// within `max_tokens`.
+/// within `max_tokens`. Its first event counts no input. How many tokens an image has it only says
+/// roughly.
 pub static MINIMAX: Maker = Maker {
     id: "minimax",
     name: "MiniMax",
@@ -64,13 +71,22 @@ pub static MINIMAX: Maker = Maker {
     target: "/anthropic/v1/messages?beta=true",
     key: ("authorization", "Bearer "),
     betas: &[],
+    begins: false,
     models: &[
-        model("MiniMax-M4", "MiniMax M4", price(800, 800, 50, 3_100)),
-        model(
-            "MiniMax-M3.1-Flash",
-            "MiniMax M3.1 Flash",
-            price(150, 150, 15, 600),
-        ),
+        Model {
+            image: None,
+            window: MILLION,
+            ..model("MiniMax-M4", "MiniMax M4", price(800, 800, 50, 3_100))
+        },
+        Model {
+            image: None,
+            window: MILLION,
+            ..model(
+                "MiniMax-M3.1-Flash",
+                "MiniMax M3.1 Flash",
+                price(150, 150, 15, 600),
+            )
+        },
     ],
 };
 

@@ -538,6 +538,9 @@ impl Model {
             let asked = asked.clone();
             self.tell(News::Instead { asked, by });
         }
+        if matches!(how, How::Unsaid) && request.arrives {
+            self.tell(News::Unsaid(asked.clone()));
+        }
         // Whoever could answer instead was not asked.
         if refuses && request.chain.len() == 1 && [OPUS, FABLE].contains(&&*asked) {
             let chosen = !self.instead().is_empty();
@@ -567,6 +570,7 @@ fn kind(news: &News) -> &'static str {
         News::Closed(_) => "closed",
         News::NotSent { why, .. } => reason(*why),
         News::InFull => "in full",
+        News::Unsaid(_) => "unsaid",
         News::More => "more",
     }
 }
@@ -576,6 +580,7 @@ fn reason(why: NotSent) -> &'static str {
         NotSent::Limit { .. } => "limit",
         NotSent::Busy { .. } => "busy",
         NotSent::Unpriced => "no price",
+        NotSent::Image => "image",
         NotSent::Damaged => "damaged",
         NotSent::NotKept => "not kept",
     }
@@ -828,7 +833,9 @@ impl<'a> Both<'a> {
         }
         let before = self.account();
         let usage = |(input, output): (u64, u64)| {
-            format!(r#"{{"input_tokens":{input},"output_tokens":{output}}}"#)
+            format!(
+                r#"{{"input_tokens":{input},"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":{output}}}"#
+            )
         };
         if request.arrives {
             match &how {
@@ -953,6 +960,6 @@ fn cp26_some_order_of_events_makes_the_costs_or_the_news_wrong() {
     TestRunner::new(config).run(&acts(), run).unwrap();
     let reached = reached.0.into_inner();
     // Every kind of news, but not that of the damaged record, and what is counted beside.
-    assert_eq!(reached.len(), 9 + 6, "{reached:?}");
+    assert_eq!(reached.len(), 10 + 6, "{reached:?}");
     assert!(reached.values().all(|times| *times > 0), "{reached:?}");
 }

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
 use piecrust_policy::domain::HostDenial;
+use piecrust_policy::llm::shown;
 use piecrust_policy::makers::{self, Maker};
 use piecrust_policy::mcp::{self, Address};
 use piecrust_policy::path::PathFlavor;
@@ -158,8 +159,12 @@ pub struct Started {
     pub uses_lfs: bool,
     /// Why the model was not given the notes that the user keeps. Tell the user when it starts.
     pub no_memory: Option<String>,
-    /// The model that the session begins with, as this side knows it and not as pi says it.
-    pub model: String,
+    /// The model that the session begins with, as this side knows it and not as pi says it. An error
+    /// is why the user has to choose one before anything is sent. Tell them.
+    pub model: Result<String, String>,
+    /// The user has chosen it, in this session or in the one that it was cut from. Tell pi: its own
+    /// record may end with another one.
+    pub chosen: bool,
     /// What became of sessions whose processes were killed. Tell the user.
     pub earlier: Vec<Left>,
     surroundings: Surroundings,
@@ -566,19 +571,29 @@ async fn begin(
     })
     .await?;
 
-    // What was chosen before an update may be no longer in the table.
-    let model = choice.model.filter(|model| makers::of(model).is_some());
-    let model = model.unwrap_or_else(|| MODEL.to_owned());
-    let maker = makers::of(&model).unwrap_or(&makers::ANTHROPIC);
+    let chosen = choice.model.is_some();
+    let model = choice.model.unwrap_or_else(|| MODEL.to_owned());
+    let maker = makers::of(&model);
     let opened = Opened {
         makers: Makers::default(),
         llm_key,
     };
     // Without a limit here: a person may have to answer.
-    opened.open(maker).await?;
+    if let Some(maker) = maker {
+        opened.open(maker).await?;
+    }
+    // One that was chosen before an update may be no longer in the table. No other takes its place:
+    // that would send the conversation to a maker that the user has not chosen.
+    let model = match maker {
+        Some(_) => Ok(model),
+        None => Err(format!(
+            "이 세션에서 고른 모델이 이 버전의 모델 목록에 없습니다: {}",
+            shown(&model)
+        )),
+    };
     let offered = part(move || {
         let offered =
-            |&other: &&'static Maker| *other == *maker || has_llm_key(other) != Some(false);
+            |&other: &&'static Maker| Some(other) == maker || has_llm_key(other) != Some(false);
         let offered = makers::MAKERS.into_iter().filter(offered);
         Ok(offered.collect::<Vec<&Maker>>())
     });
@@ -658,10 +673,10 @@ async fn begin(
         settings_file("agent/mcp.json", &servers).map_err(settings)?;
     }
     // Defaults and not arguments, so that pi goes on with what the conversation has.
-    let mut defaults = json!({
-        "defaultProvider": maker.id,
-        "defaultModel": model,
-    });
+    let mut defaults = match (maker, &model) {
+        (Some(maker), Ok(model)) => json!({ "defaultProvider": maker.id, "defaultModel": model }),
+        _ => json!({}),
+    };
     if let (Some(effort), Some(defaults)) = (choice.effort, defaults.as_object_mut()) {
         defaults.insert("defaultThinkingLevel".to_owned(), json!(effort));
     }
@@ -817,6 +832,7 @@ async fn begin(
         uses_lfs,
         no_memory,
         model,
+        chosen,
         notes,
         earlier: Vec::new(),
     })
