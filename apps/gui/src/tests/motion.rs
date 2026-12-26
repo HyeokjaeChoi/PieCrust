@@ -804,8 +804,8 @@ fn cp12_gui_wish_for_less_motion_is_answered_with_a_fade() {
     let cases: [Case; 10] = [
         ("panel opens", |ui| press(ui, "button", "작업")),
         ("row comes", |ui| arrives(ui, jobs(&[2, 1]))),
-        ("panel changes", |ui| press(ui, "button", "할 일")),
-        ("panel closes", |ui| press(ui, "button", "할 일")),
+        ("panel changes", |ui| press(ui, "button", "파일")),
+        ("panel closes", |ui| press(ui, "button", "파일")),
         ("sidebar goes", |ui| press(ui, "button", "세션")),
         ("sidebar comes", |ui| press(ui, "button", "세션")),
         ("menu opens", |ui| press(ui, "button", "더 보기")),
