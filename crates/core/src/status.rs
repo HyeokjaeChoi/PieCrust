@@ -6,9 +6,9 @@
 
 use piecrust_policy::cost::{FAST, all_stand_ins};
 use piecrust_policy::makers::{self, MAKERS, Maker};
-use piecrust_policy::search;
 use serde::{Deserialize, Serialize};
 
+use crate::search;
 use crate::source::{Source, Sourced};
 use crate::transcript::Text;
 
@@ -336,6 +336,11 @@ impl Status {
         ))
     }
 
+    /// Who gets the conversation, as the harness says.
+    pub(crate) fn maker(&self) -> Option<&'static Maker> {
+        makers::of(self.model.as_ref()?.id.as_str())
+    }
+
     /// What can be chosen, by the company that gets the conversation then. The harness is told only
     /// of makers whose key is there, so one without models has none. If code inside says something
     /// else, a choice still opens nothing without the key.
@@ -358,7 +363,11 @@ impl Status {
             Order::Fast { model, .. } => FAST.contains(&model.as_str()),
             Order::Fallback { model, .. } => all_stand_ins().contains(model.as_str()),
             Order::Limit(_) => true,
-            Order::Search(by) => by.as_ref().is_none_or(|by| by == search::BY.id),
+            // The company that the user has read. It may be another one by now.
+            Order::Search(by) => by.as_deref().is_none_or(|by| {
+                let now = search::by(self, self.maker());
+                now.is_some_and(|now| now.maker.id == by)
+            }),
         }
     }
 

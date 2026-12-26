@@ -21,7 +21,7 @@ use piecrust_policy::llm::shown;
 use piecrust_policy::makers::{self, Maker};
 use piecrust_policy::mcp::{self, Address};
 use piecrust_policy::path::PathFlavor;
-use piecrust_policy::search::BY;
+use piecrust_policy::search::By;
 use piecrust_protocol::instructions::Instructions;
 use piecrust_proxy::{Config, Makers, Proxy, Search, Spending};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
@@ -1401,20 +1401,21 @@ impl Started {
     /// system may ask the user. That opens the maker to no conversation.
     pub fn opening_search(
         &self,
+        by: &'static By,
     ) -> Option<impl Future<Output = Result<(), Refusal>> + Send + use<>> {
         let (search, opened) = (self.search.clone(), self.opened.clone());
-        (!search.keys().is_open(BY)).then_some(async move {
+        (!search.keys().is_open(by.maker)).then_some(async move {
             if search.is_lost() {
                 return Err(Refusal::Searches);
             }
-            opened.open_in(search.keys(), BY).await
+            opened.open_in(search.keys(), by.maker).await
         })
     }
 
-    /// Whether the agent may search the web from now on. Only the user says so. One that has left
-    /// already is answered.
-    pub fn search(&self, on: bool) {
-        self.search.switch(on);
+    /// Who searches the web for the agent from now on. Only the user says so. With `None` nobody
+    /// does, and a search that has left already is answered.
+    pub fn search(&self, by: Option<&'static By>) {
+        self.search.switch(by);
     }
 
     /// The servers that run in the sandbox.

@@ -9,6 +9,7 @@ use std::time::Duration;
 #[cfg(not(unix))]
 use piecrust_core::{FilePath, Text};
 use piecrust_policy::makers::Maker;
+use piecrust_policy::search::By;
 #[cfg(not(unix))]
 use piecrust_protocol::files;
 #[cfg(not(unix))]
@@ -242,11 +243,14 @@ impl Started {
         match self.never {}
     }
 
-    pub fn opening_search(&self) -> Option<std::future::Ready<Result<(), Refusal>>> {
+    pub fn opening_search(
+        &self,
+        _by: &'static By,
+    ) -> Option<std::future::Ready<Result<(), Refusal>>> {
         match self.never {}
     }
 
-    pub fn search(&self, _on: bool) {
+    pub fn search(&self, _by: Option<&'static By>) {
         match self.never {}
     }
 

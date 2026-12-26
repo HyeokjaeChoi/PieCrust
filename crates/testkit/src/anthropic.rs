@@ -261,6 +261,36 @@ impl Shared {
             Some(Reply::Instead(model, blocks)) => {
                 Stream::open(&mut client, number, model, form)?.message(&blocks)
             }
+            Some(Reply::Searched(words)) if form == Form::Responses => {
+                let action = json!({"type": "search", "query": words, "queries": [words]});
+                let cited = json!({
+                    "type": "url_citation",
+                    "start_index": 0,
+                    "end_index": 11,
+                    "url": "https://example.com/release",
+                    "title": "Release notes",
+                });
+                let text = json!({
+                    "type": "output_text",
+                    "text": "Version 2.0 is out.",
+                    "annotations": [cited],
+                });
+                let body = json!({
+                    "model": model,
+                    "status": "completed",
+                    "output": [
+                        {"type": "web_search_call", "id": "ws", "status": "completed", "action": action},
+                        {"type": "message", "role": "assistant", "content": [text]},
+                    ],
+                    "usage": {
+                        "input_tokens": 1000,
+                        "input_tokens_details": {"cached_tokens": 0},
+                        "output_tokens": 100,
+                        "total_tokens": 1100,
+                    },
+                });
+                send(&mut client, "200 OK", &body)
+            }
             Some(Reply::Searched(words)) => {
                 let result = json!({
                     "type": "web_search_result",

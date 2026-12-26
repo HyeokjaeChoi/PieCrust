@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use piecrust_policy::cost::{Choices, End, Hold, Kept, Ledger, NotSent, same, stand_ins};
 use piecrust_policy::llm::{Checked, Upstream, shown};
 use piecrust_policy::makers::Maker;
-use piecrust_policy::search;
+use piecrust_policy::search::{self, By};
 use piecrust_policy::usage::Meter;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -256,9 +256,9 @@ impl Spending {
 
     /// The same for a web search. The agent hears why one does not leave. What the user is told of
     /// the limit is about the requests of the conversation, and stays as it is. It blocks.
-    pub(crate) fn admit_search(&self) -> Result<Open, NotSent> {
+    pub(crate) fn admit_search(&self, by: &By) -> Result<Open, NotSent> {
         let mut now = self.now();
-        let hold = search::hold(&mut now.ledger)?;
+        let hold = search::hold(by, &mut now.ledger)?;
         self.open(now, hold, Some(End::Unsaid))
     }
 

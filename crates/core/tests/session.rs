@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use piecrust_core::makers::MAKERS;
 use piecrust_core::status::{
     Command, CommandOrigin, Compacted, Compacting, Context, Effort, Model, Order, Question, Report,
     Retry, Step, Usage, tokens,
@@ -926,12 +927,21 @@ fn cp19_session_plans_or_stops_planning_without_the_user() {
 #[test]
 fn cp27_state_searches_without_the_user_or_in_the_next_process() {
     let order = |by: Option<&str>| Order::Search(by.map(str::to_owned));
-    let off = search::switch(false);
+    let mut session = Session::default();
+    // Until the harness has listed models, nobody is known to search, and no key to be missing.
+    assert_eq!(
+        (search::switch(&session), search::missing(&session)),
+        (None, None)
+    );
+    assert!(!session.takes(&order(Some("anthropic"))));
+    report(
+        &mut session,
+        Report::Models(vec![model("claude-sonnet-5-5")]),
+    );
+    let off = search::switch(&session).unwrap();
     // Who gets the words is what the user reads, and no other maker does.
     assert!(!off.on && off.about.contains("Anthropic") && off.about.contains("Brave Search"));
     assert_eq!(off.order, order(Some("anthropic")));
-    assert_eq!(search::switch(true).order, order(None));
-    let mut session = Session::default();
     assert!(session.takes(&off.order) && session.takes(&order(None)));
     assert!(!session.takes(&order(Some("minimax"))) && !session.takes(&order(Some(""))));
 
@@ -943,6 +953,8 @@ fn cp27_state_searches_without_the_user_or_in_the_next_process() {
         []
     );
     assert_eq!(session.searches().map(Text::as_str), Some("Anthropic"));
+    let on = search::switch(&session).unwrap();
+    assert_eq!((on.on, on.order), (true, order(None)));
     note(&mut session, "todo", "- a");
     let line = "웹 검색 켜짐 (Anthropic) · 에이전트의 할 일 0/1";
     assert_eq!(session.aim().as_deref(), Some(line));
@@ -966,6 +978,75 @@ fn cp27_state_searches_without_the_user_or_in_the_next_process() {
     }
     step(&mut waits, Event::Searches(Some("Anthropic".into())));
     assert!(!waits.search_waits() && waits.searches().is_some());
+}
+
+/// The user has read one name. By now the words would go to another company.
+#[test]
+fn cp27_order_for_another_company_than_the_one_that_would_search_is_taken() {
+    let order = |by: &str| Order::Search(Some(by.to_owned()));
+    let uses = |id: &str| Report::Uses {
+        model: Some(model(id)),
+        effort: Effort::Off,
+    };
+    let listed = |ids: &[&str]| Report::Models(ids.iter().map(|id| model(id)).collect());
+    let mut session = Session::default();
+    report(
+        &mut session,
+        listed(&["claude-sonnet-5-5", "gpt-6-luna", "MiniMax-M4"]),
+    );
+    // (the model in use, who searches beside it, by id and name, and who does not)
+    for (used, id, name, other, others_name) in [
+        (
+            "claude-sonnet-5-5",
+            "anthropic",
+            "Anthropic",
+            "openai",
+            "OpenAI",
+        ),
+        ("gpt-6-luna", "openai", "OpenAI", "anthropic", "Anthropic"),
+        ("MiniMax-M4", "anthropic", "Anthropic", "openai", "OpenAI"),
+    ] {
+        report(&mut session, uses(used));
+        let taken = (session.takes(&order(id)), session.takes(&order(other)));
+        assert_eq!(taken, (true, false), "{used}");
+        let switch = search::switch(&session).unwrap();
+        assert_eq!(switch.order, order(id), "{used}");
+        let about = &switch.about;
+        assert!(
+            about.contains(name) && !about.contains(others_name),
+            "{about}"
+        );
+        assert_eq!(search::missing(&session), None);
+    }
+    // Without a key of the one of the conversation, the other one does it.
+    report(&mut session, listed(&["gpt-6-luna", "MiniMax-M4"]));
+    assert!(session.takes(&order("openai")) && !session.takes(&order("anthropic")));
+
+    report(&mut session, listed(&["MiniMax-M4"]));
+    assert!(!session.takes(&order("openai")) && !session.takes(&order("anthropic")));
+    assert_eq!(search::switch(&session), None);
+    let why = "웹 검색에는 Anthropic이나 OpenAI의 API key가 있어야 합니다.";
+    assert_eq!(search::missing(&session).as_deref(), Some(why));
+    // A search that is on can be turned off all the same.
+    step(&mut session, Event::Searches(Some("OpenAI".into())));
+    let on = search::switch(&session).unwrap();
+    assert_eq!((on.on, on.order), (true, Order::Search(None)));
+    assert_eq!(search::missing(&session), None);
+}
+
+/// The harness lists them all to a user who has every key, and the menu takes only so many.
+#[test]
+fn cp30_model_of_the_table_is_missing_in_the_list() {
+    let table = MAKERS.into_iter().flat_map(|maker| maker.models);
+    let table: Vec<Model> = table
+        .map(|known| Model {
+            id: Text::new(known.id),
+            name: Text::new(known.name),
+        })
+        .collect();
+    let mut session = Session::default();
+    report(&mut session, Report::Models(table.clone()));
+    assert_eq!(session.status().models, table);
 }
 
 #[test]

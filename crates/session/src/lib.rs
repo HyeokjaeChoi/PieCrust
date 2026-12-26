@@ -82,8 +82,9 @@ use piecrust_boundary::{
     Surroundings, Terminal, UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::makers::{self, Maker};
+use piecrust_core::search::{self, By};
 use piecrust_core::status::{Compacted, Order, Question, Report};
-use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, search, step};
+use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, step};
 use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with, to_extension};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
@@ -837,7 +838,7 @@ impl Loop {
                     continue;
                 }
                 Next::NotSearching(why) => {
-                    self.search(started, false);
+                    self.search(started, None);
                     self.explain(format!("웹 검색을 켜지 못했습니다. {why}"));
                     continue;
                 }
@@ -965,21 +966,23 @@ impl Loop {
                         let before = self.model.replace(model.clone());
                         self.decide(started);
                         let before = before.as_deref().and_then(makers::of);
-                        let maker = makers::of(model).filter(|maker| before != Some(*maker));
-                        if let Some(maker) = maker {
+                        let maker = makers::of(model);
+                        if let Some(maker) = maker.filter(|_| maker != before) {
                             self.explain(goes_to(maker));
                         }
+                        self.ask_again(started, maker);
                     }
                     if let Order::Search(by) = &order {
-                        let opens = by.as_ref().and_then(|_| started.opening_search());
+                        let by = by.as_deref().and_then(search::named);
+                        let opens = by.and_then(|by| started.opening_search(by));
                         let opens = opens.map(|opens| then(opens, &order, Next::NotSearching));
                         self.opening_search = opens;
-                        if self.opening_search.is_some() {
+                        if let Some(by) = by.filter(|_| self.opening_search.is_some()) {
                             // Nothing leaves before the key is there. The user sees that it
                             // waits, and can turn it off again.
-                            drop(self.step(Event::SearchAwaits(search::BY.name.to_owned())));
+                            drop(self.step(Event::SearchAwaits(by.maker.name.to_owned())));
                         } else {
-                            self.search(started, by.is_some());
+                            self.search(started, by);
                         }
                         continue;
                     }
@@ -1069,14 +1072,37 @@ impl Loop {
     }
 
     /// The screen says that it searches for as long as a search can leave.
-    fn search(&mut self, started: &Started, on: bool) {
-        if !on {
-            started.search(false);
+    fn search(&mut self, started: &Started, by: Option<&'static By>) {
+        if by.is_none() {
+            started.search(None);
         }
-        drop(self.step(Event::Searches(on.then(|| search::BY.name.to_owned()))));
-        if on {
-            started.search(true);
+        drop(self.step(Event::Searches(by.map(|by| by.maker.name.to_owned()))));
+        if by.is_some() {
+            started.search(by);
         }
+    }
+
+    /// Turns the web search off if another company does it beside a conversation with this one. The
+    /// user has not read that the words go there.
+    fn ask_again(&mut self, started: &Started, maker: Option<&Maker>) {
+        let next = {
+            let session = self.session.borrow();
+            let Some(on) = session.searches() else {
+                return;
+            };
+            let next = search::by(session.status(), maker);
+            if next.is_some_and(|next| next.maker.name == on.as_str()) {
+                return;
+            }
+            next
+        };
+        // Nor does one that still waits for its key.
+        self.opening_search = None;
+        self.search(started, None);
+        let next = next.map_or_else(String::new, |next| {
+            format!(" 다시 켜면 {}에서 검색합니다.", next.maker.name)
+        });
+        self.explain(format!("모델의 제공사가 바뀌어 웹 검색을 껐습니다.{next}"));
     }
 
     /// Says it if the limit may stop each request to the model that is used from now on.

@@ -39,6 +39,8 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         let keys = fs::read_to_string(&keys).unwrap_or_else(|_| ANTHROPIC.id.to_owned());
         (keys != "locked").then(|| keys.split(' ').any(|id| id == maker.id))
     };
+    // Keys that are there and that the system does not give, as when the user says no to it.
+    let locked = read("world.locked").unwrap_or_default();
     let unattended = time("world.unattended", piecrust_session::UNATTENDED)?;
     let silence = time("world.silence", piecrust_session::SILENCE)?;
     // The usual one is for a user who waits, and too short for a machine that is busy with tests.
@@ -78,12 +80,14 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
                     drop(fs::read(&asks));
                 }
                 match has_key(maker) {
-                    Some(true) => Ok(format!("sk-MARKER-{}", maker.id).into()),
+                    Some(true) if !locked.split(' ').any(|id| id == maker.id) => {
+                        Ok(format!("sk-MARKER-{}", maker.id).into())
+                    }
                     Some(false) => Err(Refusal::NoKey {
                         maker,
                         problem: "항목이 없습니다".to_owned(),
                     }),
-                    None => Err(Refusal::Key {
+                    Some(true) | None => Err(Refusal::Key {
                         maker,
                         problem: "잠겨 있습니다".to_owned(),
                     }),

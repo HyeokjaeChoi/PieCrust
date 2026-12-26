@@ -64,6 +64,8 @@ impl Page {
                 None => "웹 검색이 꺼져 있습니다".to_owned(),
             };
             lines.extend([(state, theme::STRONG), (String::new(), theme::PLAIN)]);
+        } else if let Some(missing) = search::missing(session) {
+            lines.extend([(missing, theme::QUIET), (String::new(), theme::PLAIN)]);
         }
         let chosen = session.status().model.as_ref().map(|model| &model.id);
         for section in environment.sections(chosen, self.now) {
@@ -159,8 +161,8 @@ impl Overlay for Page {
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
-        let switch = search::switch(session.searches().is_some());
-        self.switch = Some(switch).filter(|switch| session.takes(&switch.order));
+        let switch = search::switch(session);
+        self.switch = switch.filter(|switch| session.takes(&switch.order));
         // Somebody else has turned it on, or the session is over.
         let asks = |switch: &&Switch| !switch.on;
         let Some(asked) = self.switch.as_ref().filter(asks) else {
