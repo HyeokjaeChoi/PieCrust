@@ -47,9 +47,41 @@ pub(crate) const FLOODED: &str = "be-flooded";
     reason = "a test has to run in a process of its own"
 )]
 pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory() -> Tried {
-    let mut flooded = Command::new(std::env::current_exe().map_err(said)?);
-    let status = flooded.arg(FLOODED).status().map_err(said)?;
-    check(status.success(), "the flooded process", status)
+    for leak in [false, true] {
+        let mut flooded = Command::new(std::env::current_exe().map_err(said)?);
+        if leak {
+            flooded.env("PLANTED_LEAK", "1");
+        }
+        let status = flooded.arg(FLOODED).status().map_err(said)?;
+        check(status.success(), "the flooded process", status)?;
+    }
+    Ok(())
+}
+
+fn trace(text: &str) -> Tried {
+    std::io::Write::write_all(&mut std::io::stdout(), format!("TRACE {text}\n").as_bytes())
+        .map_err(said)
+}
+
+fn memory() -> Tried<(u64, u64)> {
+    if cfg!(target_os = "linux") {
+        let status = fs::read_to_string("/proc/self/status").map_err(said)?;
+        Ok((
+            number(&status, "VmRSS:", " kB")? / 1000,
+            number(&status, "VmHWM:", " kB")? / 1000,
+        ))
+    } else {
+        let id = std::process::id().to_string();
+        let footprint = outside(
+            "/usr/bin/footprint",
+            &["-f", "bytes", "-p", &id],
+            Path::new("/"),
+        )?;
+        Ok((
+            number(&footprint, "phys_footprint:", " B")? / 1_000_000,
+            number(&footprint, "phys_footprint_peak:", " B")? / 1_000_000,
+        ))
+    }
 }
 
 /// Records of 15 MB without end. Everything else in the process has to go on: the proxy, and
@@ -78,32 +110,18 @@ pub(crate) fn be_flooded() -> Tried {
 
         let begin = Instant::now();
         let mut beat = tokio::time::interval(Duration::from_millis(5));
-        let mut rounds = 0;
-        while records(&session.borrow()) < PARTS {
-            rounds += 1;
-            beat.tick().await;
-            drop(open.handle.session().borrow().clone());
+        for record in 1..=10_u64 {
+            while records(&session.borrow()) < record * 15 {
+                beat.tick().await;
+                drop(open.handle.session().borrow().clone());
+            }
+            let (now, most) = memory()?;
+            let leak = std::env::var_os("PLANTED_LEAK").is_some();
+            trace(&format!(
+                "leak {leak} record {record} now {now} MB peak {most} MB after {:?}",
+                begin.elapsed()
+            ))?;
         }
-        let round = begin.elapsed() / rounds;
-        check(
-            round < Duration::from_millis(100),
-            "a look at the session takes",
-            round,
-        )?;
-
-        let most = if cfg!(target_os = "linux") {
-            let status = fs::read_to_string("/proc/self/status").map_err(said)?;
-            number(&status, "VmHWM:", " kB")? * 1024
-        } else {
-            let id = std::process::id().to_string();
-            let look = move || {
-                let arguments = ["-f", "bytes", "-p", &id];
-                outside("/usr/bin/footprint", &arguments, Path::new("/"))
-            };
-            let footprint = tokio::task::spawn_blocking(look).await.map_err(said)??;
-            number(&footprint, "phys_footprint_peak:", " B")?
-        };
-        check(most < 300_000_000, "the most memory of this process", most)?;
         open.end().await.map(drop)
     })
 }

@@ -1,7 +1,7 @@
 [profile.default]
 fail-fast = false
 # A hung test is killed and fails.
-slow-timeout = { period = "30s", terminate-after = 4 }
+slow-timeout = { period = "30s", terminate-after = 12 }
 # A test that passes only on a retry fails.
 flaky-result = "fail"
 

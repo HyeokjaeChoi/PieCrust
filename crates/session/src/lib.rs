@@ -1091,6 +1091,10 @@ fn read_records(mut stdout: ChildStdout, records: &mpsc::Sender<Records>) {
             continue;
         }
         let large = std::mem::take(&mut taken) > READ;
+        #[expect(clippy::disallowed_methods, reason = "throwaway")]
+        if large && std::env::var("PLANTED_LEAK").is_ok() {
+            std::mem::forget(vec![1_u8; 15_000_000]);
+        }
         if records.blocking_send(Records { decoded, large }).is_err() {
             return;
         }
