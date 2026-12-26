@@ -108,6 +108,18 @@ pub(crate) static NEW_FROM: Icon = Icon {
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h8"/><path d="M12 8v8"/></g>"#,
 };
 
+pub(crate) static SQUARE_PLAY: Icon = Icon {
+    name: "square-play",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="m9 8 6 4-6 4Z"/></g>"#,
+};
+
+pub(crate) static SQUARES: Icon = Icon {
+    name: "layout-grid",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></g>"#,
+};
+
 pub(crate) static COMMIT: Icon = Icon {
     name: "git-commit-horizontal",
     view: 24.0,
@@ -150,6 +162,7 @@ pub(crate) static COINS: Icon = Icon {
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></g>"#,
 };
 
+#[expect(dead_code, reason = "the panel of the terminal takes it")]
 pub(crate) static TERMINAL: Icon = Icon {
     name: "square-terminal",
     view: 24.0,

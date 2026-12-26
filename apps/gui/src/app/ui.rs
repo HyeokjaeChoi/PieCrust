@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::rc::Rc;
 
 use piecrust_client::{MAX_NAME, OFFER_WARNING, SignInCard, what_goes};
@@ -9,10 +10,10 @@ use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, ScrollSpec,
-    TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, col, danger, dialog_pops, dot,
-    el, field, grip, icon_button, keycaps, kit, label, mark, panel, paragraph, primary, row,
-    scrolling, scrolls, side_row, signed, waits_for_another,
+    Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, SQUARES,
+    ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, col, danger,
+    dialog_pops, dot, el, field, grip, icon_button, keycaps, kit, label, mark, panel, paragraph,
+    primary, row, scrolling, scrolls, side_row, signed, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -83,7 +84,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         }
     }
     if icons {
-        columns.push(rail(app, k));
+        columns.push(rail(app, k, &mut layers));
     }
     match &app.dialog {
         Some(Dialog::Link(address)) => ask_about(address, k, &mut layers),
@@ -269,8 +270,14 @@ fn openers(app: &App, k: &Kit, behind: Color) -> impl Iterator<Item = El> {
     panels.map(move |panel| opener(app, k, panel, behind))
 }
 
-/// The icons of the right side. They stay where they are, whatever opens and closes beside them.
-fn rail(app: &App, k: &Kit) -> El {
+/// The icons of the right side: those that are needed often, the menu of the others, and below
+/// it the icon of the other that is open. So nothing moves under the pointer when it comes or goes.
+fn rail(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
+    let icon = |panel| opener(app, k, panel, k.bg.basement.rest);
+    let panels = || app.layout.on(Side::Right);
+    let often = panels().filter(|panel| panel.often).map(icon);
+    let menu = more_panels(app, k, layers);
+    let open = panels().filter(|panel| !panel.often && app.layout.shows(panel));
     col()
         .key("rail")
         .role("toolbar")
@@ -294,12 +301,59 @@ fn rail(app: &App, k: &Kit) -> El {
                 .gap(S1)
                 .scroll(ScrollSpec::default())
                 .scroll_edge_fade(theme::FADE)
-                .children(
-                    app.layout
-                        .on(Side::Right)
-                        .map(|panel| opener(app, k, panel, k.bg.basement.rest)),
-                ),
+                .children(often)
+                .children(menu)
+                .children(open.map(icon)),
         )
+}
+
+/// The panels that are needed now and then. None if there is no such panel.
+fn more_panels(app: &App, k: &Kit, layers: &mut Vec<El>) -> Option<El> {
+    const NAME: &str = "패널 더 보기";
+    let mut items = Vec::new();
+    // What the icons that are not in sight would show.
+    let mut name = NAME.to_owned();
+    let mut urgent = None;
+    for panel in app.layout.on(Side::Right).filter(|panel| !panel.often) {
+        let open = app.layout.shows(panel);
+        let sign = panel.sign.and_then(|sign| sign(app));
+        let mut item = MenuItem::new(panel.name)
+            .icon(panel.icon)
+            .radio(open)
+            .on_select_tx(move |app: &mut App, tx: &mut Tx| app.toggle(panel, tx));
+        if let Some(chord) = app.choices.shortcut(panel.id) {
+            item = item.shortcut(words(chord));
+        }
+        if let Some(sign) = sign {
+            if !open {
+                let _in_memory = write!(name, ", {}: {}", panel.name, sign.words);
+                urgent = Some(urgent.unwrap_or(false) || sign.urgent);
+            }
+            item = item.badge(sign.words);
+        }
+        items.push(item);
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let button = icon_button(k, &SQUARES, &name)
+        .press_on_return(true)
+        .build(k)
+        .help_side(HelpSide::Left);
+    // A dot and never a number: they count different things.
+    let sign = urgent.map(|urgent| Sign {
+        count: None,
+        urgent,
+        words: String::new(),
+    });
+    let button = signed(k, "panels", button, sign.as_ref(), k.bg.basement.rest);
+    let menu = Menu::new("panels")
+        .label(NAME)
+        .trigger(button)
+        .placement(Placement::LeftEnd)
+        .min_width(theme::MENU)
+        .open_state(&app.more_panels, |app: &mut App| &mut app.more_panels);
+    Some(items.into_iter().fold(menu, Menu::item).build(k, layers))
 }
 
 fn new_session(app: &mut App, tx: &mut Tx) {

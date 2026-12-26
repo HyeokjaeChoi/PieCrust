@@ -681,7 +681,7 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
 fn cp15_gui_environment_is_not_there_or_out_of_date() {
     let found = |found| Update::Found(Ask::Environment, Found::Environment(found));
     let mut ui = Ui::new(WIDE);
-    ui.click("button", "실행 환경");
+    ui.open_panel("실행 환경");
     assert_eq!(ui.sent(), [Command::Ask(Ask::Environment)]);
     assert!(ui.shows("읽는 중"));
     ui.update(found(Err(Text::new("정책을 잃었습니다"))));
@@ -926,7 +926,7 @@ fn cp12_gui_wish_for_less_motion_is_ignored() {
                 sheets.map(|(left, _)| left).collect::<Vec<_>>()
             };
             let before = lefts(&ui);
-            ui.window.click_by_role("button", name);
+            ui.press_panel(name);
             let mut places = Vec::new();
             for _ in 0..40 {
                 ui.window.frame(FRAME);
@@ -961,12 +961,12 @@ fn cp12_gui_sheet_jumps_when_it_is_turned_around() {
             let case = format!("{name}, from open: {open}");
             let at = |ui: &Ui| sheets(ui).first().map(|(left, _)| *left);
             let (before, start) = (conversation(&ui), at(&ui));
-            ui.window.click_by_role("button", name);
+            ui.press_panel(name);
             for _ in 0..4 {
                 ui.window.frame(FRAME);
             }
             let turned = at(&ui).unwrap();
-            ui.window.click_by_role("button", name);
+            ui.press_panel(name);
             ui.window.frame(FRAME);
             let page = conversation(&ui);
             assert_eq!(page, before, "{case}");
@@ -1705,7 +1705,7 @@ fn panel_opens(reading: &str, sizes: &[(f32, f32)]) {
         for (what, name) in cases {
             let case = format!("{what}, {reading}, {}", size.0);
             let before = conversation(&ui);
-            ui.window.click_by_role("button", name);
+            ui.press_panel(name);
             // Below the input nothing waits for a second frame.
             let under = below(&ui);
             ui.window.frame(FRAME);
@@ -1790,7 +1790,7 @@ fn panel_opens(reading: &str, sizes: &[(f32, f32)]) {
 #[test]
 fn cp12_gui_mcp_panel_leaves_out_a_server_or_what_became_of_it() {
     let mut ui = Ui::new(USUAL);
-    ui.click("button", "MCP 서버");
+    ui.open_panel("MCP 서버");
     assert_eq!(ui.sent(), [Command::Ask(Ask::Mcp)]);
     assert!(ui.shows("읽는 중"));
     let mcp = |mcp: Mcp| Update::Found(Ask::Mcp, Found::Mcp(Ok(Box::new(mcp))));
@@ -2383,6 +2383,12 @@ fn cp12_gui_icon_of_the_rail_is_out_of_reach() {
     // A window manager may make a window lower than the smallest one that it asks for.
     let low = (theme::TWO_COLUMNS, 360.0);
     let mut ui = Ui::new(low);
+    // With one of the menu open the column is at its longest.
+    let mods = Mods {
+        shift: true,
+        ..COMMAND
+    };
+    ui.chord(Key::Command('l'), mods);
     let icons = |ui: &Ui| {
         let elements = ui.window.elements().into_iter();
         elements.filter(|element| element.role == "button" && element.path.contains("/rail/"))
@@ -2397,7 +2403,7 @@ fn cp12_gui_icon_of_the_rail_is_out_of_reach() {
             reached.insert(icon.accessible_name);
         }
     }
-    assert!(all > 8 && reached.len() == all, "{all}: {reached:#?}");
+    assert!(all == 7 && reached.len() == all, "{all}: {reached:#?}");
 
     // Below the icons the column still moves the window.
     let mut ui = Ui::new(USUAL);

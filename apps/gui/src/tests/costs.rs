@@ -149,7 +149,7 @@ fn cp26_gui_damaged_record_shows_no_way_on_or_sends_another_order() {
     };
     let mut ui = Ui::after(HIGH, [Event::Costs(damaged.clone())]);
     // The icon says so while the panel is closed.
-    ui.click("button", WAITS);
+    ui.open_panel(PANEL);
     assert!(ui.shows(damaged.problem().unwrap()) && ui.shows("모릅니다"));
     ui.click("button", WITHOUT);
     assert_eq!(ui.sent(), limit(None));
@@ -181,7 +181,7 @@ fn cp26_gui_trouble_with_the_costs_is_unseen_or_cannot_be_read() {
         for cost in [&unkept, &over, &busy] {
             let mut ui = Ui::with(HIGH, dark, Session::default());
             ui.events([Event::Costs(cost.clone())]);
-            ui.click("button", WAITS);
+            ui.open_panel(PANEL);
             assert!(ui.shows(cost.problem().unwrap()));
             // With what is said below the field.
             ui.click("button", SET);

@@ -8,6 +8,7 @@ use crate::shared::kit::{LIST_CHECKS, col};
 pub(super) const PANEL: Panel = Panel {
     id: "todo",
     side: Side::Right,
+    often: false,
     name: todo::NAME,
     icon: &LIST_CHECKS,
     key: ("L", true),

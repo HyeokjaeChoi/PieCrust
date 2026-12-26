@@ -43,6 +43,9 @@ pub(super) struct Panel {
     /// Its name in the file of the layout. It never changes.
     pub id: &'static str,
     pub side: Side,
+    /// At the right: its icon is always in the rail. Otherwise the menu below those reaches it,
+    /// and its icon is there only while it is open.
+    pub often: bool,
     pub name: &'static str,
     pub icon: &'static Icon,
     /// What is pressed with the command key, and whether Shift is too.
@@ -77,10 +80,10 @@ pub(super) static PANELS: &[Panel] = &[
     files::PANEL,
     git::PANEL,
     jobs::PANEL,
+    browser::PANEL,
     todo::PANEL,
     guidance::PANEL,
     mcp::PANEL,
-    browser::PANEL,
     cost::PANEL,
     environment::PANEL,
 ];
@@ -392,6 +395,7 @@ pub(super) mod planned {
             sign: Some(|_| Some(sign(Some(2), "실행 중 2"))),
             ..jobs::PANEL
         },
+        browser::PANEL,
         todo::PANEL,
         guidance::PANEL,
         Panel {
@@ -404,7 +408,6 @@ pub(super) mod planned {
             }),
             ..mcp::PANEL
         },
-        browser::PANEL,
         cost::PANEL,
         environment::PANEL,
     ];

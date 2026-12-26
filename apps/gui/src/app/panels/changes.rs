@@ -10,6 +10,7 @@ use crate::shared::kit::{FILE_DIFF, Sign, col};
 pub(super) const PANEL: Panel = Panel {
     id: "changes",
     side: Side::Right,
+    often: true,
     name: diff::NAME,
     icon: &FILE_DIFF,
     key: ("D", true),

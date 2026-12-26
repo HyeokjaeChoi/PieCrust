@@ -103,7 +103,7 @@ fn glides(way: &[f32], from: f32) -> bool {
 #[test]
 fn cp12_gui_step_says_where_it_is_only_by_how_it_looks() {
     let mut ui = Ui::after(USUAL, fixtures::planning_session());
-    ui.click("button", "할 일");
+    ui.open_panel("할 일");
     let mut items = ui.names("listitem");
     // Those of the plan's text have no name of their own.
     items.retain(|name| !name.is_empty());
@@ -193,7 +193,7 @@ fn cp12_gui_wish_for_less_motion_leaves_rows_and_messages_moving() {
         let way = frames(&mut ui, 40, of_job);
         assert_eq!((way[0] - way[39]).abs() < 0.5, reduced, "row: {way:?}");
 
-        ui.click("button", "할 일");
+        ui.open_panel("할 일");
         // The least of the signs that stay.
         let sign = |ui: &Ui| {
             let all = ui.window.elements().into_iter();
@@ -690,7 +690,7 @@ fn cp12_gui_plan_that_goes_fades_under_the_steps() {
     };
     events.push(plan(Some("버릴 계획입니다.\n\n둘째 문단입니다.")));
     let mut ui = Ui::after(USUAL, events);
-    ui.click("button", "할 일");
+    ui.open_panel("할 일");
     let step = |ui: &Ui| keyed(ui, "step 0").unwrap().rect[1];
     let before = step(&ui);
     arrives(&ui, Update::Event(plan(None)));
