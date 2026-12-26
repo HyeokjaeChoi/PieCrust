@@ -222,7 +222,7 @@ impl fmt::Display for McpError {
             ),
             Self::Tilde(part) => write!(
                 f,
-                "'{part}': '~'는 당신의 홈이 아닙니다. 절대 경로를 적으세요"
+                "'{part}': '~'는 홈 폴더로 읽지 않습니다. 절대 경로를 적으세요"
             ),
             Self::Address(name) => write!(
                 f,
