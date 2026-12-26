@@ -13,8 +13,9 @@
 ///    파일이 모두 있고, 말한 것은 참이다.
 /// 5. 갈라낸 세션은 할 일, 비용 한도, 고른 모델이 모두 적힌 뒤에만 목록에 있다.
 /// 6. 되돌리기가 가져온 저장소는 사용자의 것으로 세지 않는다. 파일을 바꾸기 전에 어떤 저장소가
-///    있었는지 적고, 거기 없는 것은 세션의 끝이나 다음 시작이 이름을 바꿔 무장을 푼다. 그러지
-///    않으면 에이전트가 만든 설정이 사용자의 git에서 돈다.
+///    있었는지 적고, 거기 없는 것은 세션의 끝이나 다음 시작이 이름을 바꿔 무장을 푼다. 파일을
+///    되돌린 뒤에 거절된 시작도 스스로 그렇게 한다. 그러지 않으면 에이전트가 만든 설정이
+///    사용자의 git에서 돈다.
 ///
 /// 멈추는 것은 둘이다. 프로세스만 죽으면 쓴 것은 모두 남는다. 전원이 나가면 마지막 `fsync` 뒤의
 /// 것은 뒤에서부터 없어질 수 있다. 작업 폴더는 다른 디스크에 있을 수 있어서, 기록이 없어져도
@@ -27,8 +28,9 @@
 ///
 /// Rust counterparts: `session::serve::branch::make` for `Making`, and `Points::restore` with
 /// `put_back` and `tell` for the start, with `repositories::remember` before it and `disarm` in the
-/// `sweep` of the next one. There it is the order of the lines in these functions and
-/// no pure step, so nothing replays this. The tests of CP-21 kill real processes.
+/// `sweep` of the next one, or of this one if it is refused after that. There it is the order of the
+/// lines in these functions and no pure step, so nothing replays this. The tests of CP-21 kill real
+/// processes.
 module undo {
   const FILES: Set[int]
   /// How often the user confirms, the user saves a file, and the process stops.
