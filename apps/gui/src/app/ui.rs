@@ -762,6 +762,8 @@ fn diagnosis_card(app: &App, k: &Rc<Kit>, layers: &mut Vec<El>) {
         .on_close_tx(close)
         .child(settings::diagnosis(
             app.choices.checks.as_deref(),
+            &app.choices.steps,
+            |app: &mut App| &mut app.choices.steps,
             k,
             App::ask,
         ))

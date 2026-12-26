@@ -16,9 +16,10 @@ use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
     FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Picture, Placement, PopupItem,
     PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
-    card as kit_card, col, copies_words, disclosure, dot, el, failed, faint_button, floating,
-    gives, glyphs, icon_button, label, lines, live, mark, paragraph, path, popping, pressable,
-    prose, raised, row, step_line, swapping, tag, thumbnail, unfolding, waits_for_another,
+    card as kit_card, col, commanded, copies_words, disclosure, dot, el, failed, faint_button,
+    floating, gives, glyphs, icon_button, label, lines, live, mark, paragraph, path, popping,
+    pressable, prose, raised, row, step_line, swapping, tag, thumbnail, unfolding,
+    waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -1316,6 +1317,14 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .build(k)
     };
     let again = |words| Some(ask(words, || Request::Again));
+    // The missing key brings the command that puts it there.
+    let said = |words: &str| {
+        commanded(k, words, &chat.steps, move |state: &mut S| {
+            &mut (port.get_mut)(state).steps
+        })
+        .unwrap_or_else(|| paragraph(words, theme::NOTE, k.fg.muted))
+    };
+    let notice = |k: &Kit, title, words: &str, button| notice(k, title, said(words), button);
     match (chat.seat.state, chat.session.turn()) {
         _ if chat.seat.opening => {}
         (State::Lost, _) if chat.seat.known => {
@@ -1326,11 +1335,7 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
         }
         (State::Lost, _) => {
             let next = told.unwrap_or("다시 시도하거나 목록에서 다른 세션을 고르세요.");
-            // The missing key says itself in a few words. The commands that put it there stay.
-            let (title, next) = match next.strip_prefix("LLM key가 없습니다: ") {
-                Some(how) => ("LLM key가 없습니다", how),
-                None => ("세션을 열지 못했습니다", next),
-            };
+            let title = "세션을 열지 못했습니다";
             return Some(notice(k, title, next, again("다시 시도")));
         }
         (State::OtherBuild, _) => {
@@ -1416,7 +1421,7 @@ fn queued<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
 }
 
 /// Said by PieCrust, and what to do about it.
-fn notice(k: &Kit, title: &'static str, text: &str, button: Option<El>) -> El {
+fn notice(k: &Kit, title: &'static str, said: El, button: Option<El>) -> El {
     let words = col()
         .grow(1.0)
         .min_w(0.0)
@@ -1429,7 +1434,7 @@ fn notice(k: &Kit, title: &'static str, text: &str, button: Option<El>) -> El {
                 .w_full()
                 .max_h(theme::NOTICE)
                 .scroll(ScrollSpec::default())
-                .child(paragraph(text, theme::NOTE, k.fg.muted)),
+                .child(said),
         );
     let notice = row()
         .key("notice")

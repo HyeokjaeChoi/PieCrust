@@ -33,7 +33,7 @@ use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
     AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Key, KeyEvent, MenuState,
-    Spring, TextEdit, Tx, Window, on_click, speak_korean,
+    Spring, Steps, TextEdit, Tx, Window, on_click, speak_korean,
 };
 use crate::shared::{Change, Port, Request, Seat};
 
@@ -275,6 +275,7 @@ impl App {
             changed |= self.chat.cover_dictation();
         }
         changed |= panels::tick(self, now, tx);
+        changed |= self.choices.steps.copied.tick(now);
         if let Some(ask) = self.chat.asks() {
             changed = true;
             self.look(ask);
@@ -1009,7 +1010,7 @@ impl App {
     fn diagnose(&mut self) {
         self.close_menus();
         self.dialog = Some(Dialog::Doctor);
-        self.choices.checks = None;
+        (self.choices.checks, self.choices.steps) = (None, Steps::default());
         let folder = self.desk.folder();
         let folder = folder.as_ref().map_or(self.chat.workspace(), Text::as_str);
         let sent = self.desk.diagnose(folder);

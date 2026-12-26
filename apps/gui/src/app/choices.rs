@@ -8,7 +8,7 @@ use piecrust_client::{Action, Check, Notice, Settings, SettingsFile, Theme, Watc
 use super::panels::Panel;
 use crate::pages::settings::{Shortcut, Shown};
 use crate::shared::Change;
-use crate::shared::kit::{ColorScheme, Notification, bring_to_front, post};
+use crate::shared::kit::{ColorScheme, Notification, Steps, bring_to_front, post};
 
 /// What goes out of the window.
 pub(crate) enum Outside<'a> {
@@ -99,6 +99,8 @@ pub(super) fn words(chord: &str) -> String {
 
 pub(super) struct Choices {
     pub(super) settings: Settings,
+    /// Of the command that the diagnosis asks for.
+    pub(super) steps: Steps,
     file: Option<SettingsFile>,
     actions: Vec<Named>,
     /// The shortcut that each action has now.
@@ -142,6 +144,7 @@ impl Choices {
             problem: None,
             takes_key: None,
             checks: None,
+            steps: Steps::default(),
         };
         choices.bind();
         choices

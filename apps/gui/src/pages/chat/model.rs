@@ -13,7 +13,7 @@ use super::call::{Part, parts};
 use super::find::Find;
 use super::harness::Menus;
 use crate::shared::kit::theme::FEW_STEPS;
-use crate::shared::kit::{ClipboardContent, Picture, Pictures, TextEdit, Tx, Waker, starts};
+use crate::shared::kit::{ClipboardContent, Picture, Pictures, Steps, TextEdit, Tx, Waker, starts};
 use crate::shared::{Own, Request, Seat};
 
 /// A prompt longer than this many bytes starts folded.
@@ -67,6 +67,8 @@ pub(crate) struct Chat {
     pub(super) note: Option<&'static str>,
     /// The problem whose button to try again was pressed. It does not press twice.
     retried: Option<ItemId>,
+    /// Of the command that a problem of the start asks for.
+    pub(super) steps: Steps,
     /// When the turn began, on the clock of the window, and the whole seconds since.
     since: Option<f64>,
     pub(super) seconds: u64,
@@ -606,7 +608,8 @@ impl Chat {
             #[expect(clippy::cast_precision_loss, reason = "seconds of one turn")]
             tx.wake_at(since + (seconds + 1) as f64);
         }
-        before != self.seconds || heard
+        let copied = self.steps.copied.tick(now);
+        before != self.seconds || heard || copied
     }
 
     /// As it is on the screen, with the syllable that is being composed.

@@ -1707,6 +1707,7 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-13 | `cp13_gui_code_font_is_not_ours_or_breaks_its_columns` | linux |
 | CP-12 | `cp12_gui_theme_or_status_line_is_not_what_was_chosen` | all |
 | CP-12 | `cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy` | all |
+| CP-12 | `cp12_gui_command_of_a_missing_key_cannot_be_copied_or_is_lost_among_prose` | all |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | macos |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | linux |
 | CP-12 | `cp12_gui_off_switch_or_words_of_a_card_cannot_be_told_from_their_ground` | all |

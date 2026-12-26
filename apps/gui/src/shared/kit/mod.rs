@@ -21,9 +21,9 @@ pub(crate) use icons::{
 };
 pub(crate) use icons::{CORNER_DOWN_RIGHT, MIC, PAPERCLIP};
 pub(crate) use parts::{
-    Copied, Sign, answer, arrives, boxed, button, card, check, chevron, choosing_button,
-    copy_button, danger, dialog_pops, disclosure, dot, edged, failed, faint_button, field,
-    floating, gives, grip, icon_button, interface_words, keycaps, label, lines, lines_field,
+    Copied, Sign, Steps, answer, arrives, boxed, button, card, check, chevron, choosing_button,
+    commanded, copy_button, danger, dialog_pops, disclosure, dot, edged, failed, faint_button,
+    field, floating, gives, grip, icon_button, interface_words, keycaps, label, lines, lines_field,
     listed, live, mark, meanwhile, panel, paragraph, path, popping, pressable, primary, quiet,
     raised, search_field, side_row, signed, starts, step_line, still, swapping, tag, turning,
     unfolding, waits, waits_for_another,

@@ -845,6 +845,79 @@ pub(crate) fn step_line(k: &Kit, step: Step, words: &str) -> El {
     listed(line)
 }
 
+/// Under a message that asks for a command: whether the rest of it is open, and what was copied.
+#[derive(Default)]
+pub(crate) struct Steps {
+    open: bool,
+    pub(crate) copied: Copied,
+}
+
+/// Words with a command in them: a line breaks at their spaces only, so that no `-` is left alone
+/// at the end of one.
+fn unbroken(words: &str, font: TextStyle, color: Color) -> El {
+    let mut next = 0;
+    let whole = words
+        .split_inclusive(char::is_whitespace)
+        .filter_map(|word| {
+            let start = next;
+            next += word.len();
+            let word = word.trim_end();
+            // A longer one is broken rather than run over the edge.
+            (word.chars().count() <= 2 * theme::WHOLE_WORD).then(|| start..start + word.len())
+        });
+    let whole: Vec<_> = whole.collect();
+    paragraph(words, font, color).no_wrap_ranges(whole)
+}
+
+/// The message of the missing key: a sentence, the command on a line of its own, and then what
+/// explains it, which stays closed. Nothing for any other words.
+pub(crate) fn commanded<S: 'static>(
+    k: &Kit,
+    message: &str,
+    steps: &Steps,
+    of: impl Fn(&mut S) -> &mut Steps + Clone + 'static,
+) -> Option<El> {
+    let mut lines = message
+        .starts_with("API key")
+        .then(|| message.splitn(3, '\n'))?;
+    let (sentence, command) = (lines.next()?, lines.next()?.to_owned());
+    let words = unbroken(&command, theme::CODE, k.fg.neutral).grow(1.0);
+    let copy = {
+        let (of, copied) = (of.clone(), steps.copied.what() == Some(&*command));
+        copy_button(k, "명령 복사", copied)
+            .press_on_return(true)
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                of(state).copied.copy(command.clone(), tx);
+            })
+            .build(k)
+    };
+    let rest = lines.next().map(|rest| {
+        let line = label("자세히", theme::NOTE, k.fg.muted);
+        let head = disclosure(k, "자세히", steps.open, line)
+            .on_press(move |state: &mut S| of(state).open ^= true);
+        let rest = steps.open.then(|| unbroken(rest, theme::NOTE, k.fg.muted));
+        col()
+            .w_full()
+            .items_start()
+            .child(head)
+            .child(unfolding(rest))
+    });
+    Some(
+        col()
+            .w_full()
+            .gap(theme::S2)
+            .child(paragraph(sentence, theme::NOTE, k.fg.neutral))
+            .child(
+                boxed(
+                    k,
+                    row().gap(theme::S2).items_start().child(words).child(copy),
+                )
+                .pr(theme::S1),
+            )
+            .children(rest),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

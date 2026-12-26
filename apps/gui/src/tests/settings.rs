@@ -2,7 +2,7 @@
 //! diagnosis.
 
 use piecrust_client::approval::Event as Decision;
-use piecrust_client::{Notice, Settings};
+use piecrust_client::{Check, Health, Notice, Settings};
 use piecrust_core::status::{Effort, Model, Report};
 use piecrust_testkit::replay::{Home, checks};
 
@@ -405,4 +405,47 @@ fn cp12_gui_keys_of_the_help_are_drawn_past_its_card() {
                 .any(|element| element.scroll_axes[1] && element.path.contains("shortcuts"))
         );
     }
+}
+
+#[test]
+fn cp12_gui_command_of_a_missing_key_cannot_be_copied_or_is_lost_among_prose() {
+    let command = "security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w";
+    let why = format!(
+        "API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n{command}\n까닭: 항목이 없습니다."
+    );
+    let mut ui = Ui::begin(USUAL, false, Some(Open::New("/work".into())));
+    let clipboard = clipboard::memory();
+    ui.window.use_clipboard(&clipboard);
+    ui.update(Update::Problem(Text::new(&why)));
+    ui.lose_link();
+    assert!(ui.shows("API key가 없습니다"), "{:#?}", ui.texts());
+    // The command on its own, and what explains it only when asked for.
+    assert!(ui.texts().contains(&command.into()), "{:#?}", ui.texts());
+    assert!(!ui.shows("까닭"), "{:#?}", ui.texts());
+    ui.click("button", "명령 복사");
+    assert_eq!(clipboard.text().unwrap().as_str(), command);
+    ui.click("button", "자세히");
+    assert!(ui.shows("까닭"), "{:#?}", ui.texts());
+
+    // The diagnosis draws it so, and says once that it is not there.
+    let mut ui = Ui::new(USUAL);
+    ui.choose("진단");
+    ui.update(Update::Diagnosis(vec![Check {
+        name: Text::new("API key"),
+        health: Health::Fail,
+        said: Text::new("없습니다"),
+        fix: Some(Text::new(&why)),
+    }]));
+    let missing = ui
+        .texts()
+        .iter()
+        .filter(|text| text.contains("없습니다."))
+        .count();
+    assert!(
+        !ui.texts().contains(&"없습니다".into()),
+        "{:#?}",
+        ui.texts()
+    );
+    assert_eq!(missing, 1, "{:#?}", ui.texts());
+    assert!(ui.texts().contains(&command.into()), "{:#?}", ui.texts());
 }
