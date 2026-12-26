@@ -114,15 +114,23 @@ fn part<S: 'static>(
         Part::Standing => {
             let mut lines = git.standing().into_iter();
             let first = lines.next().unwrap_or_default();
-            let source = |of: Source| tag(of.label(), theme::SMALL, k.fg.subtle);
+            // A few words, and the whole sentence for who asks.
+            let source = |words: String, of: Source| {
+                row()
+                    .role("note")
+                    .label(of.words())
+                    .help(of.words())
+                    .child(tag(words, theme::SMALL, k.fg.subtle))
+            };
             // What the line before some of them means, with the same line before its words.
             let wrote = format!("선이 있는 글은 {}", Wrote::SOURCE.label());
             let sources = col()
                 .w_full()
+                .items_start()
                 .gap(S1)
                 .mt(S1)
-                .child(source(Git::SOURCE))
-                .child(quoted(k, tag(wrote, theme::SMALL, k.fg.subtle)));
+                .child(source(Git::SOURCE.label().to_owned(), Git::SOURCE))
+                .child(quoted(k, source(wrote, Wrote::SOURCE)));
             col()
                 .w_full()
                 .gap(S1)

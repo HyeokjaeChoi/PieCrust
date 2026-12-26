@@ -120,7 +120,6 @@ fn one(server: &McpServer, mark: Option<El>, k: &Kit) -> El {
         .child(tag(server.place, theme::SMALL, k.fg.muted))
         .child(row().grow(1.0))
         .children(mark);
-    let state = format!("{} ({})", server.state, server.source);
     let code = |words: &String| paragraph(words.as_str(), theme::CODE, k.fg.neutral);
     let trouble = (!server.trouble.is_empty())
         .then(|| boxed(k, col().children(server.trouble.iter().map(code))));
@@ -140,7 +139,10 @@ fn one(server: &McpServer, mark: Option<El>, k: &Kit) -> El {
         .gap(S1)
         .child(head)
         // Another state is new words, as that of a job is.
-        .child(waits_for_another(paragraph(state.as_str(), theme::NOTE, color)).key(state))
+        .child(
+            waits_for_another(paragraph(server.state.as_str(), theme::NOTE, color))
+                .key(server.state.as_str()),
+        )
         .child(paragraph(server.how.as_str(), theme::CODE, k.fg.muted))
         .children(trouble)
         .children(advice)

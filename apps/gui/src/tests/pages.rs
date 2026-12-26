@@ -762,6 +762,12 @@ fn cp03_gui_git_panel_hides_a_result_or_shows_an_old_one() {
     for line in lines {
         assert!(seen.contains(&line), "{line}: {seen:#?}");
     }
+    // The few words about who says what carry the whole sentence.
+    use piecrust_core::Sourced;
+    let notes = ui.names("note");
+    for source in [Git::SOURCE, piecrust_client::git::Wrote::SOURCE] {
+        assert!(notes.contains(&source.words().to_owned()), "{notes:?}");
+    }
     // What taking it would replace stands before the command that takes it.
     let warning = known.kept[0].warning.as_ref().unwrap().as_str();
     let at = |words: &str| seen.iter().position(|line| line == words);

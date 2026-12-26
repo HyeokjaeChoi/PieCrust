@@ -15,7 +15,7 @@ use piecrust_core::{Session, Sourced, Text};
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     El, Kit, LiveRegion, SegmentedControl, TRASH, Tx, boxed, button, col, icon_button, label,
-    meanwhile, paragraph, quiet, remover, row, still, tag,
+    meanwhile, paragraph, quiet, raised, row, still, tag,
 };
 use crate::shared::panel::{details, source_mark};
 use crate::shared::{Port, Request, panel};
@@ -284,7 +284,7 @@ fn kept<S: 'static>(entry: &Note, title: Option<String>, k: &Kit, port: Port<S, 
         .child(forget);
     let name = format!("{ALL}: {}", first_line(&entry.text));
     let from = Remember::ForgetFrom(entry.session.clone());
-    let from = remover(ALL, k)
+    let from = raised(ALL, k)
         .on_press(press(from, port))
         .build(k)
         .label(name);

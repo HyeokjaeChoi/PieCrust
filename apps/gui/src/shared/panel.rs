@@ -100,8 +100,12 @@ pub(crate) fn panel<S: 'static>(
         .center_y()
         .window_drag()
         .children(back)
-        // Clear of the ring around the way back.
-        .child(title.ml(if covers.is_some() { S1 } else { 0.0 }))
+        // Clear of the ring around the way back, and what follows is clear of its own.
+        .child(
+            title
+                .ml(if covers.is_some() { S1 } else { 0.0 })
+                .mr(S1 + theme::RING),
+        )
         .child(row().grow(1.0).min_w(0.0).children(summary))
         .children(buttons);
     col()

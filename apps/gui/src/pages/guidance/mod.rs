@@ -75,8 +75,14 @@ pub(crate) fn view<S: 'static>(
                 "세션을 시작할 때 읽은 것입니다. 에이전트가 받은 그대로 보입니다.\n상위 폴더와 하위 \
                  폴더의 지침 파일은 주지 않습니다.",
             );
+            let files = (!shown.skills.is_empty()).then(|| {
+                note(
+                    "여기 보이는 파일은 세션을 시작할 때 읽은 것이고, 켜면 이 내용만 켜집니다. \
+                     파일 패널은 지금의 파일을 보이므로 다를 수 있습니다.",
+                )
+            });
             let mut sections = sections(shown, k, ask);
-            sections.push(details(page.details, k, flip, [why]));
+            sections.push(details(page.details, k, flip, [why].into_iter().chain(files)));
             sections
         }
     });
@@ -108,7 +114,10 @@ fn sections<S: 'static>(
     let why = shown.left_out.iter();
     sections.extend(why.map(|why| paragraph(why.as_str(), theme::NOTE, k.fg.critical)));
     if !shown.skills.is_empty() {
-        sections.push(small(Skill::ABOUT));
+        sections.push(small(
+            "이 폴더의 스킬은 내용을 읽고 켜야 에이전트에게 갑니다. 켜고 끈 것은 다음 세션부터 \
+             따릅니다.",
+        ));
     }
     let skills = shown.skills.iter();
     sections.extend(skills.map(|skill| self::skill(skill, mark.take(), k, ask)));
