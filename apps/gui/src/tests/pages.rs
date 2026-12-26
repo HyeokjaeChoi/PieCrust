@@ -1,4 +1,6 @@
 use piecrust_client::approval::{Ending, Event as Decision};
+use std::borrow::Cow;
+
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
 use piecrust_client::{Mcp, mcp_servers};
 use piecrust_core::status::{Effort, Model, Order, Report, Retry};
@@ -1511,9 +1513,27 @@ pub(super) fn contrast(a: Color, b: Color) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
+/// A window, or what was read of it once: reading it costs more than a frame does, so what looks
+/// at many things of one frame reads it once.
+trait Read {
+    fn read(&self) -> Cow<'_, [ElementInfo]>;
+}
+
+impl Read for Ui {
+    fn read(&self) -> Cow<'_, [ElementInfo]> {
+        Cow::Owned(self.window.elements())
+    }
+}
+
+impl Read for Vec<ElementInfo> {
+    fn read(&self) -> Cow<'_, [ElementInfo]> {
+        Cow::Borrowed(self)
+    }
+}
+
 /// What is seen of the conversation and of the composer: each text and where it is.
-fn conversation(ui: &Ui) -> Vec<(String, [i32; 4])> {
-    let elements = ui.window.elements();
+fn conversation(ui: &impl Read) -> Vec<(String, [i32; 4])> {
+    let elements = ui.read();
     let by_key = |key: &str| {
         let found = elements
             .iter()
@@ -1539,8 +1559,8 @@ fn conversation(ui: &Ui) -> Vec<(String, [i32; 4])> {
 }
 
 /// What is in the bar above the conversation, where each thing is and how strong.
-fn above(ui: &Ui) -> Vec<(String, [i32; 4], i32)> {
-    let elements = ui.window.elements();
+fn above(ui: &impl Read) -> Vec<(String, [i32; 4], i32)> {
+    let elements = ui.read();
     let by_key = |key: &str| {
         let found = elements
             .iter()
@@ -1567,8 +1587,8 @@ fn above(ui: &Ui) -> Vec<(String, [i32; 4], i32)> {
 
 /// What is below the top of the input, where each thing is, how strong, and whether it is on its
 /// way out.
-fn below(ui: &Ui) -> Vec<(String, [i32; 4], i32, bool)> {
-    let elements = ui.window.elements();
+fn below(ui: &impl Read) -> Vec<(String, [i32; 4], i32, bool)> {
+    let elements = ui.read();
     let by_key = |key: &str| {
         let found = elements
             .iter()
@@ -1592,8 +1612,9 @@ fn below(ui: &Ui) -> Vec<(String, [i32; 4], i32, bool)> {
 
 /// The left edges of the sheets of both sides, also of one that is leaving, and how opaque each
 /// is in hundredths.
-fn sheets(ui: &Ui) -> Vec<(i32, i32)> {
-    let elements = ui.window.elements().into_iter();
+fn sheets(ui: &impl Read) -> Vec<(i32, i32)> {
+    let elements = ui.read();
+    let elements = elements.iter();
     let sheets = elements.filter(|element| element.key.as_deref() == Some("sheet"));
     sheets
         .map(|sheet| {
@@ -1604,137 +1625,162 @@ fn sheets(ui: &Ui) -> Vec<(i32, i32)> {
 }
 
 /// A ring is for the keyboard. The input shows where writing goes and has none.
-fn ringed(ui: &Ui) -> Vec<String> {
-    let elements = ui.window.elements().into_iter();
+fn ringed(ui: &impl Read) -> Vec<String> {
+    let elements = ui.read();
+    let elements = elements.iter();
     let ringed = elements.filter(|element| element.focus_visible && element.role != "textbox");
     ringed
-        .map(|element| element.accessible_name.unwrap_or(element.path))
+        .map(|element| {
+            element
+                .accessible_name
+                .as_ref()
+                .unwrap_or(&element.path)
+                .clone()
+        })
         .collect()
 }
 
-// One test for each way of reading, so that each ends in its time on a busy machine.
+// One test for each way of reading and each kind of window, so that each ends in its time on a
+// busy machine. In the narrow ones a panel leaves the row below the input no room for all of its
+// buttons, and in them one panel takes the place of another with the row narrow before and after.
+const NARROW: &[(f32, f32)] = &[(1000.0, 760.0), USUAL];
+const WIDER: &[(f32, f32)] = &[WIDE];
+
 #[test]
 fn cp12_gui_conversation_moves_while_a_panel_opens() {
-    panel_opens("at the end");
+    panel_opens("at the end", NARROW);
+}
+
+#[test]
+fn cp12_gui_conversation_moves_while_a_panel_opens_in_a_wide_window() {
+    panel_opens("at the end", WIDER);
 }
 
 #[test]
 fn cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens() {
-    panel_opens("scrolled up");
+    panel_opens("scrolled up", NARROW);
+}
+
+#[test]
+fn cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens_in_a_wide_window() {
+    panel_opens("scrolled up", WIDER);
 }
 
 #[test]
 fn cp12_gui_place_found_is_lost_while_a_panel_opens() {
-    panel_opens("searching");
+    panel_opens("searching", NARROW);
+}
+
+#[test]
+fn cp12_gui_place_found_is_lost_while_a_panel_opens_in_a_wide_window() {
+    panel_opens("searching", WIDER);
 }
 
 /// Only the sheet of a panel moves. The conversation is laid out once, in the frame of the press.
-fn panel_opens(reading: &str) {
+fn panel_opens(reading: &str, sizes: &[(f32, f32)]) {
     let mut wrong = Vec::new();
-    // In the first two a panel leaves the row below the input no room for all of its buttons, and
-    // in them one panel takes the place of another with the row narrow before and after.
-    for size in [(1000.0, 760.0), USUAL, WIDE] {
-        {
-            let scrolled = reading != "at the end";
-            let mut ui = Ui::after(size, fixtures::long_session(12));
-            ui.events(fixtures::status());
-            if reading == "scrolled up" {
-                ui.press(Key::PageUp);
+    for &size in sizes {
+        let scrolled = reading != "at the end";
+        let mut ui = Ui::after(size, fixtures::long_session(12));
+        ui.events(fixtures::status());
+        if reading == "scrolled up" {
+            ui.press(Key::PageUp);
+        }
+        if reading == "searching" {
+            ui.chord(Key::Command('f'), COMMAND);
+            ui.write("질문");
+            for _ in 0..3 {
+                ui.press(Key::Enter);
             }
-            if reading == "searching" {
-                ui.chord(Key::Command('f'), COMMAND);
-                ui.write("질문");
-                for _ in 0..3 {
-                    ui.press(Key::Enter);
-                }
-                let in_sight = conversation(&ui);
-                assert!(!in_sight.iter().any(|(words, _)| words.starts_with("답 11")));
+            let in_sight = conversation(&ui);
+            assert!(!in_sight.iter().any(|(words, _)| words.starts_with("답 11")));
+        }
+        let cases = [
+            ("open", "작업"),
+            ("change", "할 일"),
+            ("close", "할 일"),
+            ("sidebar out", "세션"),
+            ("sidebar in", "세션"),
+        ];
+        for (what, name) in cases {
+            let case = format!("{what}, {reading}, {}", size.0);
+            let before = conversation(&ui);
+            ui.window.click_by_role("button", name);
+            // Below the input nothing waits for a second frame.
+            let under = below(&ui);
+            ui.window.frame(FRAME);
+            let seen = ui.window.elements();
+            let first = conversation(&seen);
+            let bar = above(&seen);
+            // The placeholder is not among the elements: rune does not tell it.
+            for part in ["추론", "샌드박스 안"] {
+                let there = under.iter().any(|(name, ..)| name.contains(part));
+                // A narrow row has the effort in the menu of the model.
+                assert!(there || part == "추론", "{case}: no {part} in {under:?}");
             }
-            let cases = [
-                ("open", "작업"),
-                ("change", "할 일"),
-                ("close", "할 일"),
-                ("sidebar out", "세션"),
-                ("sidebar in", "세션"),
-            ];
-            for (what, name) in cases {
-                let case = format!("{what}, {reading}, {}", size.0);
-                let before = conversation(&ui);
-                ui.window.click_by_role("button", name);
-                // Below the input nothing waits for a second frame.
-                let under = below(&ui);
+            if !ringed(&seen).is_empty() {
+                wrong.push(format!("{case}: ring on {:?}", ringed(&seen)));
+            }
+            let mut way = vec![sheets(&seen)];
+            for frame in 0..40 {
                 ui.window.frame(FRAME);
-                let first = conversation(&ui);
-                let bar = above(&ui);
-                // The placeholder is not among the elements: rune does not tell it.
-                for part in ["추론", "샌드박스 안"] {
-                    let there = under.iter().any(|(name, ..)| name.contains(part));
-                    // A narrow row has the effort in the menu of the model.
-                    assert!(there || part == "추론", "{case}: no {part} in {under:?}");
+                let seen = ui.window.elements();
+                way.push(sheets(&seen));
+                if conversation(&seen) != first {
+                    wrong.push(format!("{case}: moves in frame {}", frame + 2));
+                    break;
                 }
-                if !ringed(&ui).is_empty() {
-                    wrong.push(format!("{case}: ring on {:?}", ringed(&ui)));
-                }
-                let mut way = vec![sheets(&ui)];
-                for frame in 0..40 {
-                    ui.window.frame(FRAME);
-                    way.push(sheets(&ui));
-                    if conversation(&ui) != first {
-                        wrong.push(format!("{case}: moves in frame {}", frame + 2));
-                        break;
-                    }
-                    if above(&ui) != bar {
-                        let now = above(&ui);
-                        wrong.push(format!(
-                            "{case}: the bar changes in frame {}: {bar:?} then {now:?}",
-                            frame + 2
-                        ));
-                        break;
-                    }
-                    if below(&ui) != under {
-                        let now = below(&ui);
-                        wrong.push(format!(
-                            "{case}: below the input changes in frame {}: {under:?} then {now:?}",
-                            frame + 2
-                        ));
-                        break;
-                    }
-                }
-                ui.settle();
-                way.push(sheets(&ui));
-                way.dedup();
-                if way.iter().flatten().any(|(_, opacity)| *opacity != 100) {
-                    wrong.push(format!("{case}: the sheet lets through, {way:?}"));
-                }
-                // The sheet is on its way, or this test shows nothing. A change moves no sheet.
-                if what != "change" && way.len() < 3 {
-                    wrong.push(format!("{case}: no sheet moves, {way:?}"));
-                }
-                // Scrolled up, what is at the top of the view keeps its place there, and at the
-                // end it stays at the end.
-                // Also where the column gets another width and its words wrap anew. The first two
-                // of what is seen are the list and the input, and the third its first row.
-                let kept = if scrolled {
-                    let (words, rect) = &before[2];
-                    let (now, is) = &first[2];
-                    now == words && (is[1] - rect[1]).abs() <= 1
-                } else {
-                    let end = |seen: &[(String, [i32; 4])]| {
-                        let [_, y, _, height] = seen.last().unwrap().1;
-                        seen[0].1[1] + seen[0].1[3] - (y + height)
-                    };
-                    (end(&before) - end(&first)).abs() <= 1
-                };
-                if !kept {
-                    let top = |seen: &[(String, [i32; 4])]| {
-                        seen.iter().skip(2).take(3).cloned().collect::<Vec<_>>()
-                    };
+                if above(&seen) != bar {
+                    let now = above(&seen);
                     wrong.push(format!(
-                        "{case}: not where it was: {:?} then {:?}",
-                        top(&before),
-                        top(&first)
+                        "{case}: the bar changes in frame {}: {bar:?} then {now:?}",
+                        frame + 2
                     ));
+                    break;
                 }
+                if below(&seen) != under {
+                    let now = below(&seen);
+                    wrong.push(format!(
+                        "{case}: below the input changes in frame {}: {under:?} then {now:?}",
+                        frame + 2
+                    ));
+                    break;
+                }
+            }
+            ui.settle();
+            way.push(sheets(&ui));
+            way.dedup();
+            if way.iter().flatten().any(|(_, opacity)| *opacity != 100) {
+                wrong.push(format!("{case}: the sheet lets through, {way:?}"));
+            }
+            // The sheet is on its way, or this test shows nothing. A change moves no sheet.
+            if what != "change" && way.len() < 3 {
+                wrong.push(format!("{case}: no sheet moves, {way:?}"));
+            }
+            // Scrolled up, what is at the top of the view keeps its place there, and at the
+            // end it stays at the end.
+            // Also where the column gets another width and its words wrap anew. The first two
+            // of what is seen are the list and the input, and the third its first row.
+            let kept = if scrolled {
+                let (words, rect) = &before[2];
+                let (now, is) = &first[2];
+                now == words && (is[1] - rect[1]).abs() <= 1
+            } else {
+                let end = |seen: &[(String, [i32; 4])]| {
+                    let [_, y, _, height] = seen.last().unwrap().1;
+                    seen[0].1[1] + seen[0].1[3] - (y + height)
+                };
+                (end(&before) - end(&first)).abs() <= 1
+            };
+            if !kept {
+                let top = |seen: &[(String, [i32; 4])]| {
+                    seen.iter().skip(2).take(3).cloned().collect::<Vec<_>>()
+                };
+                wrong.push(format!(
+                    "{case}: not where it was: {:?} then {:?}",
+                    top(&before),
+                    top(&first)
+                ));
             }
         }
     }

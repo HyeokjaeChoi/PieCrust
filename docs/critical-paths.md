@@ -603,6 +603,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse` | linux |
 | CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens` | macos |
 | CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens` | linux |
+| CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens_in_a_wide_window` | macos |
+| CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens_in_a_wide_window` | linux |
 | CP-12 | `cp12_gui_copies_something_else_than_what_is_shown` | macos |
 | CP-12 | `cp12_gui_copies_something_else_than_what_is_shown` | linux |
 | CP-12 | `cp12_gui_diff_shows_other_lines_than_git` | macos |
@@ -635,8 +637,12 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | linux |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | macos |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | linux |
+| CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens_in_a_wide_window` | macos |
+| CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens_in_a_wide_window` | linux |
 | CP-12 | `cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens` | macos |
 | CP-12 | `cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens` | linux |
+| CP-12 | `cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens_in_a_wide_window` | macos |
+| CP-12 | `cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens_in_a_wide_window` | linux |
 | CP-12 | `cp12_gui_press_moves_the_ground_of_a_row_or_too_far` | macos |
 | CP-12 | `cp12_gui_press_moves_the_ground_of_a_row_or_too_far` | linux |
 | CP-12 | `cp12_gui_prompt_is_lost_when_it_cannot_be_sent` | macos |
@@ -1941,8 +1947,14 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_reason_of_a_failure_is_out_of_sight` | all |
 | CP-12 | `cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse` | all |
 | CP-12 | `cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard` | all |
+| CP-12 | `cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard_in_a_middle_window` | all |
+| CP-12 | `cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard_in_a_usual_window` | all |
+| CP-12 | `cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard_in_a_wide_window` | all |
 | CP-12 | `cp12_gui_panel_that_overflows_cannot_be_scrolled_by_the_keys` | all |
 | CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard` | all |
+| CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_the_later_panels` | all |
+| CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_a_wide_window` | all |
+| CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_the_later_panels_of_a_wide_window` | all |
 | CP-12 | `cp12_gui_panel_opened_by_its_key_takes_the_keyboard_to_what_is_not_chosen` | all |
 | CP-12 | `cp12_gui_card_cuts_its_buttons_or_cannot_be_read_to_its_end_by_keys` | all |
 | CP-12 | `cp12_gui_tooltip_of_a_button_above_the_code_covers_it` | all |
@@ -2001,6 +2013,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_stream_shakes_while_a_panel_opens` | linux |
 | CP-12 | `cp12_gui_notice_makes_the_conversation_jump` | macos |
 | CP-12 | `cp12_gui_notice_makes_the_conversation_jump` | linux |
+| CP-12 | `cp12_gui_notice_makes_the_conversation_jump_where_it_was_scrolled_to` | macos |
+| CP-12 | `cp12_gui_notice_makes_the_conversation_jump_where_it_was_scrolled_to` | linux |
 | CP-12 | `cp12_gui_wish_for_less_motion_leaves_rows_and_messages_moving` | macos |
 | CP-12 | `cp12_gui_wish_for_less_motion_leaves_rows_and_messages_moving` | linux |
 | CP-12 | `cp12_gui_panel_from_the_keyboard_is_waited_for` | macos |
