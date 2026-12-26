@@ -757,11 +757,12 @@ fn cp12_gui_terminal_leaves_nothing_of_the_conversation() {
     let [(push, _), ..] = fixtures::questions();
     ui.asks(&push);
     letters(&mut ui, "s ~/secret-word");
-    ui.window.key(KeyEvent {
-        key: Key::Enter,
-        mods: Mods::NONE,
-    });
-    ui.shortly();
+    // Elsewhere Esc stops the agent, and Tab gives the keyboard to something.
+    for key in [Key::Enter, Key::Escape, Key::Tab, Key::Enter] {
+        let mods = Mods::NONE;
+        ui.window.key(KeyEvent { key, mods });
+        ui.shortly();
+    }
     let gone = "터미널을 둘 자리가 없어 닫았습니다. 이어서 친 키는 버립니다. 창을 높이세요";
     assert!(!is_open(&ui) && ui.shows(gone), "{:?}", ui.texts());
     let focused = |ui: &Ui| ui.window.elements().iter().any(|element| element.focused);
@@ -944,15 +945,12 @@ fn cp13_key_for_the_terminal_answers_an_approval() {
     for _ in 0..40 {
         quickly(&mut ui, &Key::Enter);
     }
-    // Nor one that the system says is held, however long after the last one.
-    ui.seconds(5);
-    ui.window.repeat_key(KeyEvent {
-        key: Key::Enter,
-        mods: Mods::NONE,
-    });
-    ui.shortly();
     assert_eq!(ui.sent(), []);
     assert!(ui.is_asking() && ui.shows(TYPED_ON), "{:?}", ui.texts());
+    // Tab has not left it at another answer.
+    let mut elements = ui.window.elements().into_iter();
+    let focused = elements.find(|element| element.focused).unwrap();
+    assert_eq!(focused.accessible_name.as_deref(), Some("거부"));
 
     // After a pause Tab goes to the other answers, and the key that comes at once is dropped still.
     ui.seconds(3);

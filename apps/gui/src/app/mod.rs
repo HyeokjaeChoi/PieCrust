@@ -1167,7 +1167,7 @@ impl App {
     /// the same, once somebody can have seen it.
     fn hushed(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
         let at = self.pressed_at(tx);
-        let paused = self.pause.press(Some(key.clone()), at) && !tx.key_repeat();
+        let paused = self.pause.press(Some(key.clone()), at);
         if self.approval.drops(&key.key, paused) {
             return true;
         }

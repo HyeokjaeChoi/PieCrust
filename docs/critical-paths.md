@@ -2142,6 +2142,8 @@ M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `
 | CP-04 | `cp04_agent_reads_the_terminal_of_the_user` | linux |
 | CP-04 | `cp04_commit_of_the_terminal_is_lost_when_it_closes` | macos |
 | CP-04 | `cp04_commit_of_the_terminal_is_lost_when_it_closes` | linux |
+| CP-04 | `cp04_next_shell_waits_for_commits_or_the_end_of_the_session_does_not` | macos |
+| CP-04 | `cp04_next_shell_waits_for_commits_or_the_end_of_the_session_does_not` | linux |
 | CP-08 | `cp08_terminal_outlives_its_session` | macos |
 | CP-08 | `cp08_terminal_outlives_its_session` | linux |
 | CP-12 | `cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked` | macos |

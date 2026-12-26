@@ -47,7 +47,7 @@
 - 낮은 창에서도 대화가 세 줄은 보이고, 시트가 스스로 닫히면 셸에 치던 것이 모델에게 가지 않는다: `cp12_gui_terminal_leaves_nothing_of_the_conversation`
 - 조합하는 한글은 한 번만 들어간다: `cp12_gui_composed_hangul_is_typed_twice_or_lost`
 - 크기, 단일 키, job control이 되고 신호가 감시자를 끝내지 않는다: `cp23_shell_of_a_terminal_cannot_use_it`, `cp23_key_ends_the_watcher`, `cp23_key_does_nothing_because_a_script_started_the_session`
-- 세션과 함께 끝나고, 닫을 때 commit을 꺼내며, push는 묻는다: `cp08_terminal_outlives_its_session`, `cp04_commit_of_the_terminal_is_lost_when_it_closes`, `cp01_push_from_the_terminal_is_sent_without_a_yes`
+- 세션과 함께 끝나고, 닫을 때 commit을 꺼내며, push는 묻는다: `cp08_terminal_outlives_its_session`, `cp04_commit_of_the_terminal_is_lost_when_it_closes`, `cp04_next_shell_waits_for_commits_or_the_end_of_the_session_does_not`, `cp01_push_from_the_terminal_is_sent_without_a_yes`
 - 쏟아붓는 출력이 세션과 답을 막지 않고, 끝나지 않는 문자열이 메모리를 채우지 않는다: `budget_terminal_flood_holds_up_the_session`, `cp23_answer_waits_for_all_that_a_program_repeats`, `cp23_string_without_an_end_fills_the_memory`
 - 끝나는 셸은 자기만 끝낸다: `cp23_broken_shell_takes_the_next_one_along`
 - 터미널의 프로그램이 쓰는 중에 파일을 되돌려도 말없이 잃는 것이 없다: `cp21_terminal_writes_while_files_are_put_back`, `cp04_writer_in_a_loop_loses_a_version`

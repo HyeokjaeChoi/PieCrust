@@ -355,12 +355,16 @@ impl Shared {
         let mut gate = lock(&self.gate);
         let this = self.shown.blocking_lock().as_ref().is_some_and(this);
         if this && self.end_shell(&mut gate) {
-            // This can take minutes. The next shell does not wait for it, and the end of the session
-            // does: the directory goes then, and all that is in it is brought out before.
-            let _closing = lock(&self.closing);
-            drop(gate);
-            (self.closed)();
+            self.tell(gate);
         }
+    }
+
+    /// Runs `closed`, which can take minutes. The next shell does not wait for it, and the end of the
+    /// session does: the directory in which it works goes then.
+    fn tell(&self, gate: MutexGuard<'_, Gate>) {
+        let _closing = lock(&self.closing);
+        drop(gate);
+        (self.closed)();
     }
 
     /// Whether one was running. Whoever holds the gate waits here until it is gone.
@@ -578,6 +582,7 @@ mod tests {
     use std::future::poll_fn;
     use std::io::{Read, Write};
     use std::pin::pin;
+    use std::sync::mpsc::{RecvTimeoutError, channel};
     use std::task::Poll;
 
     use proptest::collection::vec;
@@ -879,7 +884,7 @@ mod tests {
                 }
                 tokio::task::yield_now().await;
             }
-            assert!(asked.elapsed() < Duration::from_secs(5));
+            assert!(asked.elapsed() < Duration::from_millis(1500));
         }
         assert!(worst < Duration::from_millis(100), "{worst:?}");
         // The reader goes, and then the terminal, so the program cannot write any more.
@@ -887,6 +892,35 @@ mod tests {
         reader.join().unwrap();
         drop(terminal);
         writer.join().unwrap();
+    }
+
+    /// `closed` brings out what was committed in the shell.
+    #[test]
+    fn cp04_next_shell_waits_for_commits_or_the_end_of_the_session_does_not() {
+        let (began, begins) = channel();
+        let (goes_on, waits) = channel::<()>();
+        let waits = Mutex::new(waits);
+        let terminal = Terminal::new(Box::new(|_, _| Err("no shell".to_owned())), move || {
+            began.send(()).unwrap();
+            drop(lock(&waits).recv());
+        });
+        thread::scope(|scope| {
+            scope.spawn(|| terminal.0.tell(lock(&terminal.0.gate)));
+            begins.recv().unwrap();
+            // Whoever opens the next one has got as far as to start it.
+            let opened = terminal.0.open(size(24, 80));
+            assert_eq!(opened, Err("no shell".to_owned()));
+            let (ended, ends) = channel();
+            let ending = terminal.clone();
+            scope.spawn(move || {
+                ending.end();
+                ended.send(()).unwrap();
+            });
+            let early = ends.recv_timeout(Duration::from_millis(200));
+            drop(goes_on);
+            assert_eq!(early, Err(RecvTimeoutError::Timeout));
+            ends.recv().unwrap();
+        });
     }
 
     #[test]
