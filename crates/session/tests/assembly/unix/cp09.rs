@@ -56,6 +56,8 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
     on_runtime(async {
         let mut inputs = place.inputs()?;
         inputs.programs.node = node;
+        let start = fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let start = number(&start, "VmRSS:", " kB").map(|start| start * 1024);
         let open = place.open_with(inputs).await?;
         open.submit("go on").await?;
         let mut session = open.handle.session();
@@ -89,6 +91,16 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
             let footprint = tokio::task::spawn_blocking(look).await.map_err(said)??;
             most = number(&footprint, "phys_footprint_peak:", " B")?;
         }
+        std::io::Write::write_all(
+            &mut std::io::stdout(),
+            format!(
+                "TRACE flood start {start:?} most {most} peak {:?}\n",
+                fs::read_to_string("/proc/self/status")
+                    .map(|all| number(&all, "VmHWM:", " kB").map(|peak| peak * 1024))
+            )
+            .as_bytes(),
+        )
+        .map_err(said)?;
         check(most < 300_000_000, "the most memory of this process", most)?;
         open.end().await.map(drop)
     })

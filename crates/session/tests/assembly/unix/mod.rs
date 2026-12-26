@@ -394,8 +394,18 @@ fn run(arguments: &[&str]) -> Tried {
         return Ok(());
     }
     let mut failed = Vec::new();
-    for (name, test) in TESTS.iter().filter(|(name, _)| asked(name)) {
+    let flood = "cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory";
+    let first = TESTS
+        .iter()
+        .filter(|(name, _)| *name == flood && asked(name));
+    for (name, test) in first.chain(TESTS.iter().filter(|(name, _)| asked(name))) {
         let done = test();
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let rss = status
+            .lines()
+            .find(|line| line.starts_with("VmRSS"))
+            .unwrap_or_default();
+        writeln!(io::stdout(), "TRACE after {name} {rss}").map_err(fixture::said)?;
         // A log that names no test is no evidence that one has run.
         let word = if done.is_ok() { "ok" } else { "FAILED" };
         writeln!(io::stdout(), "test {name} ... {word}").map_err(fixture::said)?;
