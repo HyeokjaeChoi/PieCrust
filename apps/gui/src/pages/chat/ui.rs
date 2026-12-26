@@ -828,23 +828,26 @@ fn composer<S: 'static>(
     let attach = icon_button(k, &PAPERCLIP, "파일 첨부")
         .on_press(move |_: &mut S, tx: &mut Tx| choose(port, tx))
         .build(k);
+    let empty = match (chat.seat.state, chat.session.turn()) {
+        _ if chat.seat.opening => "세션이 열리면 보낼 수 있습니다",
+        (State::Lost, _) => "Enter를 누르면 다시 연결합니다",
+        (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
+        (State::Opening | State::Choosing, _) => "세션을 연 뒤에 보낼 수 있습니다",
+        _ if chat.answers().is_some() => "답을 직접 적고 Enter로 보낼 수도 있습니다",
+        // With less room than the longer words need, the button to send has them.
+        (_, Turn::Waiting | Turn::Running) if narrow => "메시지를 입력하세요",
+        (_, Turn::Waiting | Turn::Running) => WHILE_IT_WORKS,
+        (_, Turn::Stopping) => "멈추는 중입니다",
+        (_, Turn::Ended) => "끝난 세션입니다",
+        (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
+        (_, Turn::Idle) if narrow => "메시지를 입력하세요",
+        (_, Turn::Idle) => "메시지를 입력하고 Enter로 보내세요",
+    };
     let input = TextArea::new(&chat.draft)
         .label("메시지")
-        .placeholder(match (chat.seat.state, chat.session.turn()) {
-            _ if chat.seat.opening => "세션이 열리면 보낼 수 있습니다",
-            (State::Lost, _) => "Enter를 누르면 다시 연결합니다",
-            (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
-            (State::Opening | State::Choosing, _) => "세션을 연 뒤에 보낼 수 있습니다",
-            _ if chat.answers().is_some() => "답을 직접 적고 Enter로 보낼 수도 있습니다",
-            // With less room than the longer words need, the button to send has them.
-            (_, Turn::Waiting | Turn::Running) if narrow => "메시지를 입력하세요",
-            (_, Turn::Waiting | Turn::Running) => WHILE_IT_WORKS,
-            (_, Turn::Stopping) => "멈추는 중입니다",
-            (_, Turn::Ended) => "끝난 세션입니다",
-            (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
-            (_, Turn::Idle) if narrow => "메시지를 입력하세요",
-            (_, Turn::Idle) => "메시지를 입력하고 Enter로 보내세요",
-        })
+        // The caret of an empty input stands where the first letter begins. The toolkit has no
+        // room for these words alone, so a thin space is part of them.
+        .placeholder(format!("\u{2009}{empty}"))
         .width(None)
         .auto_grow(theme::INPUT_ROWS.0, theme::INPUT_ROWS.1)
         .on_edit(move |state: &mut S| &mut get_mut(state).draft)
