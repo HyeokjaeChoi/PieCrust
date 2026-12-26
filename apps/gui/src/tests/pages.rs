@@ -607,7 +607,7 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             "실행 환경",
             'g',
             Some(Ask::Environment),
-            ("샌드박스", "요청에 쓴 모델", 9),
+            ("샌드박스", "요청에 쓴 모델", 10),
         ),
         (
             "브랜치",
