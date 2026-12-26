@@ -131,22 +131,26 @@ impl Environment {
                 shown(&self.approved),
                 "세션이 끝나면 다시 묻습니다.",
             ),
-            section(
-                "웹 검색",
-                match &self.searches {
-                    Some(searches) => {
-                        let newest_first = searches.iter().rev();
-                        newest_first.map(|search| search.line(now)).collect()
-                    }
-                    None => vec!["이 세션에서 검색한 목록을 읽지 못했습니다".to_owned()],
-                },
-                match &self.searches {
-                    Some(_) => {
-                        "이 세션에서 나간 검색어는 모두 여기 있습니다. 나가기 전에 적습니다."
-                    }
-                    None => "그래서 더는 검색하지 않습니다. 새 세션에서는 할 수 있습니다.",
-                },
-            ),
+            Section {
+                stays: true,
+                ..section(
+                    "웹 검색",
+                    match &self.searches {
+                        Some(searches) => {
+                            let newest_first = searches.iter().rev();
+                            newest_first.map(|search| search.line(now)).collect()
+                        }
+                        None => vec!["이 세션에서 검색한 목록을 읽지 못했습니다".to_owned()],
+                    },
+                    match &self.searches {
+                        Some(_) => {
+                            "나간 검색어는 나가기 전에 모두 여기 적습니다. 작업이 도는 동안 나간 것은 이 \
+                             화면을 다시 열면 보입니다."
+                        }
+                        None => "그래서 더는 검색하지 않습니다. 새 세션에서는 할 수 있습니다.",
+                    },
+                )
+            },
             section(
                 "GitHub 저장소",
                 shown(&self.repositories),

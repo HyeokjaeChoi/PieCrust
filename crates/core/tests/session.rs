@@ -942,6 +942,19 @@ fn cp27_state_searches_without_the_user_or_in_the_next_process() {
     assert!(ended.searches().is_none() && !ended.takes(&order(None)));
     step(&mut session, Event::Searches(None));
     assert_eq!(session.searches(), None);
+
+    // While the key is read it is not on yet, and the user can take it back.
+    let mut waits = Session::default();
+    step(&mut waits, Event::SearchAwaits("Anthropic".into()));
+    assert!(waits.search_waits() && waits.searches().is_some());
+    assert_eq!(waits.aim().as_deref(), Some("웹 검색 켜는 중 (Anthropic)"));
+    for ends in [Event::Searches(None), Event::HarnessExited] {
+        let mut waits = waits.clone();
+        step(&mut waits, ends);
+        assert!(!waits.search_waits() && waits.searches().is_none());
+    }
+    step(&mut waits, Event::Searches(Some("Anthropic".into())));
+    assert!(!waits.search_waits() && waits.searches().is_some());
 }
 
 #[test]

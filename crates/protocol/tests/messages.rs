@@ -190,7 +190,8 @@ fn events() -> Vec<Event> {
             Event::AbortConfirmed => Event::Costs(cost()),
             Event::Costs(_) => Event::Searches(None),
             Event::Searches(None) => Event::Searches(Some("Anthropic".into())),
-            Event::Searches(Some(_)) => Event::HarnessExited,
+            Event::Searches(Some(_)) => Event::SearchAwaits("Anthropic".into()),
+            Event::SearchAwaits(_) => Event::HarnessExited,
             // They have a line each, below.
             Event::Reported(_) => return events,
             Event::HarnessExited => {

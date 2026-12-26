@@ -481,8 +481,8 @@ impl Run {
         // The option is the user's yes.
         if self.args.web_search && ready {
             let switch = search::switch(self.session.searches().is_some());
-            ready = switch.on;
-            if !ready && !search_ordered {
+            ready = switch.on && !self.session.search_waits();
+            if !switch.on && !search_ordered {
                 self.say("notice", &switch.about);
                 order = Some(switch.order);
                 search_ordered = true;
@@ -741,6 +741,31 @@ mod tests {
     fn events(said: &[String]) -> Vec<Value> {
         let lines = said.iter().map(|line| serde_json::from_str(line).unwrap());
         lines.collect()
+    }
+
+    #[test]
+    fn cp27_headless_run_begins_before_its_search_is_on() {
+        let mut run = running(false);
+        run.args.web_search = true;
+        run.phase = Phase::Choosing {
+            since: Instant::now(),
+            model: false,
+            effort: false,
+            limit: false,
+            search: false,
+        };
+        run.choose();
+        let by = || "Anthropic".to_owned();
+        for (event, begins) in [
+            (Event::Searches(None), false),
+            (Event::SearchAwaits(by()), false),
+            (Event::Searches(Some(by())), true),
+        ] {
+            drop(step(&mut run.session, event.clone()));
+            run.choose();
+            let began = matches!(run.phase, Phase::Running { .. });
+            assert_eq!(began, begins, "{event:?}");
+        }
     }
 
     #[test]

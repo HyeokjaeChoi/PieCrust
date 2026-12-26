@@ -63,6 +63,8 @@ pub enum Event {
     Costs(Cost),
     /// Who searches the web for the agent from now on, by its name for the user, or nobody.
     Searches(Option<String>),
+    /// The same, but its key is still being read. No search leaves before that.
+    SearchAwaits(String),
     /// The end of what the harness wrote on its stderr.
     HarnessStderr(String),
 
@@ -215,6 +217,8 @@ pub struct Session {
     plans: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     searches: Option<Text>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    search_waits: bool,
     #[serde(default)]
     queue: Queue,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -263,6 +267,11 @@ impl Session {
         self.searches.as_ref()
     }
 
+    /// Whether the key of who searches is still being read. The user can turn it off already.
+    pub fn search_waits(&self) -> bool {
+        self.search_waits
+    }
+
     /// The plan that waits for the user. It comes from inside.
     pub fn proposal(&self) -> Option<&Text> {
         self.status.note(PLAN).filter(|_| self.plans)
@@ -276,7 +285,12 @@ impl Session {
             None => self.plans.then_some("계획 모드"),
         };
         let searches = self.searches.as_ref();
-        let searches = searches.map(|by| format!("웹 검색 켜짐 ({})", by.as_str()));
+        let state = if self.search_waits {
+            "켜는 중"
+        } else {
+            "켜짐"
+        };
+        let searches = searches.map(|by| format!("웹 검색 {state} ({})", by.as_str()));
         let parts = plans.map(str::to_owned).into_iter().chain(searches);
         let parts: Vec<String> = parts.chain(self.status.todo_line()).collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
@@ -392,7 +406,7 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
         Event::Ordered(order) => return session.order(order),
         Event::HarnessExited => {
             session.turn = Turn::Ended;
-            session.searches = None;
+            (session.searches, session.search_waits) = (None, false);
             session.cut_open_items();
             session.cut_shell();
             session.status.rest();
@@ -400,7 +414,12 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
         }
         Event::Announced(text) => session.say(Item::Announcement(Text::new(&text))),
         Event::Costs(cost) => session.cost = cost,
-        Event::Searches(by) => session.searches = by.as_deref().map(Text::new),
+        Event::Searches(by) => {
+            (session.searches, session.search_waits) = (by.as_deref().map(Text::new), false);
+        }
+        Event::SearchAwaits(by) => {
+            (session.searches, session.search_waits) = (Some(Text::new(&by)), true);
+        }
         Event::HarnessStderr(text) => session.say(Item::HarnessStderr(Text::new(&text))),
         Event::PromptAnswered(number, answer) => {
             return session.prompt_answered(number, answer);

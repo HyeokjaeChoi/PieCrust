@@ -70,8 +70,18 @@ fn cp27_search_is_on_without_the_users_word_or_all_that_it_means() {
     let (line, _) = ui.find("웹 검색 켜짐 (Anthropic)").unwrap();
     assert!(line < ui.cursor().0 && ui.find("/실행 환경").is_some());
 
-    // Off needs no question.
+    // Off needs no question, also before it is on.
+    ui.events([Event::SearchAwaits("Anthropic".into())]);
     ui.open_environment();
+    let shown = ui.screen();
+    assert!(
+        shown.contains("Anthropic의 API key를 읽고 있습니다")
+            && shown.contains("Enter 웹 검색 끄기"),
+        "{shown}"
+    );
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Order(switch(true).order)]);
+    ui.events([on()]);
     let shown = ui.screen();
     assert!(
         shown.contains("켜져 있습니다 (Anthropic)") && shown.contains("Enter 웹 검색 끄기"),

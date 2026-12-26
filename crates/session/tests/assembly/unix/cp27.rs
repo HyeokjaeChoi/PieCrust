@@ -2,6 +2,8 @@
 //! and reads every word that has left. pi and the tool of the agent are the real ones.
 
 use std::fs;
+use std::sync::{Arc, Mutex, mpsc::sync_channel};
+use std::time::Duration;
 
 use piecrust_client::{Command, Open};
 use piecrust_core::makers::{ANTHROPIC, MINIMAX};
@@ -9,12 +11,16 @@ use piecrust_core::search::{BY, switch};
 use piecrust_core::status::Order;
 use piecrust_core::{Session, Text};
 use piecrust_testkit::{Block, Reply};
+use tokio::time::timeout;
 
 use super::cp08::{announced, harness};
 use super::cp15::environment;
 use super::cp30::{choose, model, went};
-use super::fixture::{PASSING, Root, Tried, bash, check, done, outputs, said, same};
+use super::fixture::{
+    PASSING, Place, Root, Tried, bash, check, done, on_runtime, outputs, said, same,
+};
 use super::ui::{Home, Ui};
+use super::unread;
 
 const OFF: &str = "Only the user can turn it on";
 /// Where the proxy is and what opens it, which all code inside knows.
@@ -187,6 +193,52 @@ pub(crate) fn cp27_next_session_searches_by_itself() -> Tried {
     same("searches", arrived(&home), vec!["tokio 2.0".to_owned()])
 }
 
+pub(crate) fn cp27_search_stays_on_while_pi_does_not_read() -> Tried {
+    let root = Root::new()?;
+    on_runtime(async {
+        let (_place, open) = unread::open(&root, "").await?;
+        open.handle.order(switch(false).order).await;
+        unread::until(&open, "on", |session| searches(session) == Some(BY.name)).await?;
+        unread::fill(&open).await?;
+        open.handle.order(switch(true).order).await;
+        unread::until(&open, "off", |session| searches(session).is_none()).await?;
+        open.end().await.map(drop)
+    })
+}
+
+/// The user turns it on, and off again before its key is read.
+pub(crate) fn cp27_key_that_comes_late_turns_the_search_on_again() -> Tried {
+    let root = Root::new()?;
+    let node = harness(&root, "exec sleep 600")?;
+    let place = Place::new(&root, "a", [])?;
+    let (go_on, gate) = sync_channel::<()>(1);
+    let gate = Mutex::new(gate);
+    let mut inputs = place.inputs()?;
+    inputs.programs.node = node;
+    inputs.choice.model = Some("MiniMax-M4".to_owned());
+    inputs.has_llm_key = Box::new(|_| Some(true));
+    // The system asks the user for the one that searches, and they take their time.
+    inputs.llm_key = Arc::new(move |maker| {
+        if *maker == ANTHROPIC {
+            drop(gate.lock().map(|gate| gate.recv()));
+        }
+        Ok("sk-MARKER".to_owned().into())
+    });
+    on_runtime(async {
+        let open = place.open_with(inputs).await?;
+        open.handle.order(switch(false).order).await;
+        unread::until(&open, "the wait", Session::search_waits).await?;
+        open.handle.order(switch(true).order).await;
+        unread::until(&open, "off", |session| searches(session).is_none()).await?;
+        go_on.send(()).map_err(said)?;
+        let mut session = open.handle.session();
+        let on = session.wait_for(|session| searches(session).is_some());
+        let on = timeout(Duration::from_secs(1), on).await.map(drop);
+        check(on.is_err(), "on again", open.handle.session())?;
+        open.end().await.map(drop)
+    })
+}
+
 pub(crate) fn cp27_switch_names_another_company_than_the_one_that_gets_the_words() -> Tried {
     let root = Root::new()?;
     let request = bash(&format!(
@@ -210,7 +262,7 @@ pub(crate) fn cp27_switch_names_another_company_than_the_one_that_gets_the_words
     let mut ui = home.open(Open::Existing(ui.id))?;
     ui.until(|session| model(session) == "MiniMax-M4")?;
     ui.send(Command::Order(switch(false).order))?;
-    let why = "웹 검색을 켜지 못했습니다. Anthropic의 LLM key가 없습니다";
+    let why = "웹 검색을 켜지 못했습니다. Anthropic의 API key가 없습니다";
     ui.until(|session| announced(session).iter().any(|line| line.starts_with(why)))?;
     same("the switch", searches(&ui.session), None)?;
     ui.end()?;

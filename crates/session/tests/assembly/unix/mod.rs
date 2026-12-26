@@ -182,6 +182,8 @@ tests! {
         cp27_code_inside_turns_the_search_on
         cp27_search_is_missing_in_the_list_of_the_user
         cp27_next_session_searches_by_itself
+        cp27_search_stays_on_while_pi_does_not_read
+        cp27_key_that_comes_late_turns_the_search_on_again
         cp27_switch_names_another_company_than_the_one_that_gets_the_words;
     cp30:
         cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after

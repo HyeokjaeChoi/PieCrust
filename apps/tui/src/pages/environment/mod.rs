@@ -54,6 +54,12 @@ impl Page {
         let mut lines = Vec::new();
         if self.switch.is_some() {
             let state = match session.searches() {
+                Some(by) if session.search_waits() => {
+                    format!(
+                        "웹 검색을 켜는 중: {}의 API key를 읽고 있습니다",
+                        by.as_str()
+                    )
+                }
                 Some(by) => format!("웹 검색이 켜져 있습니다 ({})", by.as_str()),
                 None => "웹 검색이 꺼져 있습니다".to_owned(),
             };

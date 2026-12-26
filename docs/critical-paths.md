@@ -2340,12 +2340,17 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-27 | `cp27_search_is_missing_in_the_list_of_the_user` | linux |
 | CP-27 | `cp27_next_session_searches_by_itself` | macos |
 | CP-27 | `cp27_next_session_searches_by_itself` | linux |
+| CP-27 | `cp27_search_stays_on_while_pi_does_not_read` | macos |
+| CP-27 | `cp27_search_stays_on_while_pi_does_not_read` | linux |
+| CP-27 | `cp27_key_that_comes_late_turns_the_search_on_again` | macos |
+| CP-27 | `cp27_key_that_comes_late_turns_the_search_on_again` | linux |
 | CP-27 | `cp27_switch_names_another_company_than_the_one_that_gets_the_words` | macos |
 | CP-27 | `cp27_switch_names_another_company_than_the_one_that_gets_the_words` | linux |
 | CP-27 | `cp27_state_searches_without_the_user_or_in_the_next_process` | all |
 | CP-27 | `cp27_search_is_on_without_the_users_word_or_all_that_it_means` | all |
 | CP-27 | `cp27_question_about_the_search_stays_when_it_means_nothing` | all |
 | CP-27 | `cp27_headless_run_searches_unasked_or_does_not_say_who_gets_the_words` | all |
+| CP-27 | `cp27_headless_run_begins_before_its_search_is_on` | all |
 | CP-30 | `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after` | macos |
 | CP-30 | `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after` | linux |
 | CP-30 | `cp30_session_opens_the_maker_that_pi_names` | macos |

@@ -26,9 +26,10 @@
 //!
 //! **Nothing here is authority.** Code inside the sandbox can forge every event except
 //! [`Event::Submit`], [`Event::Abort`], [`Event::Ordered`], [`Event::HarnessExited`],
-//! [`Event::Announced`], [`Event::Costs`] and [`Event::Searches`]. A
-//! `Session` says what to draw, never what is allowed or whether something outside may still run.
-//! What PieCrust itself says is an [`Item::Announcement`], and every other item may be a forgery.
+//! [`Event::Announced`], [`Event::Costs`], [`Event::Searches`] and
+//! [`Event::SearchAwaits`]. A `Session` says what to draw, never what is allowed or whether
+//! something outside may still run. What PieCrust itself says is an [`Item::Announcement`], and
+//! every other item may be a forgery.
 //!
 //! A `String` in an [`Event`] is untrusted and raw. Text in a [`Session`] is
 //! [`DisplayText`](piecrust_policy::display::DisplayText). Draw from the session.

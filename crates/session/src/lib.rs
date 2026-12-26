@@ -367,8 +367,10 @@ enum Next {
     Costs(CostNews),
     News(Option<Vec<String>>),
     Records(Option<Records>),
-    /// Why the user cannot have what they ordered.
+    /// Why the user cannot have the model that they chose.
     NotOpened(String),
+    /// The same for the web search.
+    NotSearching(String),
 }
 
 /// Reads the key that an order of the user needs, and then gives the order again.
@@ -798,9 +800,14 @@ impl Loop {
                     self.explain_all(lines.unwrap_or_else(|| vec![OVER.to_owned()]));
                     continue;
                 }
-                // The model stays, and the search off.
+                // The conversation stays with the model that it had.
                 Next::NotOpened(why) => {
                     self.explain(why);
+                    continue;
+                }
+                Next::NotSearching(why) => {
+                    self.search(started, false);
+                    self.explain(format!("웹 검색을 켜지 못했습니다. {why}"));
                     continue;
                 }
                 Next::Command(Some(Command::Abort(run))) => {
@@ -904,7 +911,7 @@ impl Loop {
                     // user's comes this way, and nothing that pi says does.
                     if let Order::Model(model) = &order {
                         let opens = started.opening(model);
-                        self.opening = opens.map(|opens| then(opens, &order, ""));
+                        self.opening = opens.map(|opens| then(opens, &order, Next::NotOpened));
                         if self.opening.is_some() {
                             continue;
                         }
@@ -926,9 +933,13 @@ impl Loop {
                     }
                     if let Order::Search(by) = &order {
                         let opens = by.as_ref().and_then(|_| started.opening_search());
-                        let failed = "웹 검색을 켜지 못했습니다. ";
-                        self.opening_search = opens.map(|opens| then(opens, &order, failed));
-                        if self.opening_search.is_none() {
+                        let opens = opens.map(|opens| then(opens, &order, Next::NotSearching));
+                        self.opening_search = opens;
+                        if self.opening_search.is_some() {
+                            // Nothing leaves before the key is there. The user sees that it
+                            // waits, and can turn it off again.
+                            drop(self.step(Event::SearchAwaits(search::BY.name.to_owned())));
+                        } else {
                             self.search(started, by.is_some());
                         }
                         continue;
@@ -1142,13 +1153,13 @@ async fn finished(bringing: &mut Option<JoinHandle<Commits>>) -> Commits {
 fn then(
     needs: impl Future<Output = Result<(), Refusal>> + Send + 'static,
     order: &Order,
-    failed: &'static str,
+    failed: fn(String) -> Next,
 ) -> Opening {
     let order = order.clone();
     Box::pin(async move {
         match needs.await {
             Ok(()) => Next::Command(Some(Command::Order(order))),
-            Err(refusal) => Next::NotOpened(format!("{failed}{refusal}")),
+            Err(refusal) => failed(refusal.to_string()),
         }
     })
 }
