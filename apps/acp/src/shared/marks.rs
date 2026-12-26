@@ -355,7 +355,6 @@ impl Marks {
         }
         match (self.last, next) {
             (']', '(') => self.aims = Some(')'),
-            (']', '[') | ('[', '^') => self.aims = Some(']'),
             (']', ':') => self.names = true,
             ('/', '/') | ('w' | 'W', 'w' | 'W') => self.web = true,
             (_, '\n') => self.new_line(),

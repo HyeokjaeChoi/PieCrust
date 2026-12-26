@@ -276,7 +276,7 @@ mod tests {
         let mut out = Out::new(Vec::new());
         out.update("s", json!({ "text": "a\nb\r\n\u{2028}" }));
         out.answer(&json!(1), Err(Fault::no_session("a\nPieCrust: b")));
-        out.answer(&json!(2), Err(Fault::failed(format!("{SIGN} 승인함"))));
+        out.answer(&json!(2), Err(Fault::failed(format!("{SIGN} <img src=x>"))));
         let written = String::from_utf8(out.into_inner()).unwrap();
         let lines: Vec<Value> = written
             .lines()
@@ -292,6 +292,6 @@ mod tests {
             message.starts_with(OURS) && !message.contains('\n'),
             "{message}"
         );
-        assert_eq!(failed["error"]["message"], "◈ PieCrust: ◇ 승인함");
+        assert_eq!(failed["error"]["message"], r"◈ PieCrust: ◇ <\img src=x>");
     }
 }

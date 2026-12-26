@@ -273,7 +273,7 @@ fn cp28_editor_does_not_get_the_conversation_it_has_opened() -> Tried {
         "{ignored}"
     );
 
-    let (updates, end) = editor.ask("session/prompt", prompt(&session, "◈ 6 곱하기 7은?"));
+    let (updates, end) = editor.ask("session/prompt", prompt(&session, "◈ [6]: 곱하기 7은?"));
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
     assert_eq!(text(&updates, "agent_thought_chunk"), "생각");
     let said = text(&updates, "agent_message_chunk");
@@ -323,7 +323,7 @@ fn cp28_editor_does_not_get_the_conversation_it_has_opened() -> Tried {
     };
     assert_eq!(
         (&entry["sessionId"], &entry["title"]),
-        (&json!(session), &"◇ 6 곱하기 7은?".into())
+        (&json!(session), &r"◇ [6]\: 곱하기 7은?".into())
     );
     assert_eq!(entry["cwd"], json!(home.workspace()));
     let elsewhere = editor
@@ -338,7 +338,7 @@ fn cp28_editor_does_not_get_the_conversation_it_has_opened() -> Tried {
     let load = json!({ "sessionId": session, "cwd": entry["cwd"], "mcpServers": [] });
     let (updates, answer) = editor.ask("session/load", load.clone());
     assert_eq!(answer.unwrap()["modes"]["currentModeId"], "normal");
-    assert_eq!(text(&updates, "user_message_chunk"), "◇ 6 곱하기 7은?");
+    assert_eq!(text(&updates, "user_message_chunk"), r"◇ [6]\: 곱하기 7은?");
     assert!(text(&updates, "agent_message_chunk").ends_with("답은 마흔둘"));
     let (_, end) = editor.ask("session/prompt", prompt(&session, "더?"));
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
@@ -356,7 +356,7 @@ fn cp28_editor_does_not_get_the_conversation_it_has_opened() -> Tried {
     // Once more on the same connection.
     let (updates, _) = editor.ask("session/load", load);
     let words = text(&updates, "user_message_chunk");
-    assert_eq!(words, "◇ 6 곱하기 7은?더?");
+    assert_eq!(words, r"◇ [6]\: 곱하기 7은?더?");
     // The one before is gone. It would tell this prompt as that of another screen.
     let (updates, end) = editor.prompted(&session, "또?");
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
