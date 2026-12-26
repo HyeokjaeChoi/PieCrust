@@ -194,14 +194,13 @@ fn cp12_gui_menu_of_the_rail_leaves_the_smallest_window() {
         let mut ui = Ui::new(size);
         ui.chord(Key::Command('d'), SHIFTED);
         ui.click("button", MORE_PANELS);
-        let elements = ui.window.elements();
-        let menu = elements.iter().find(|element| element.role == "menu");
-        let [x, y, width, height] = menu.unwrap().rect;
-        assert!(
-            x >= 0.0 && y >= 0.0 && x + width <= size.0 && y + height <= size.1,
-            "{size:?}: {:?}",
-            menu.unwrap().rect
-        );
+        // The menu itself is kept inside by rune, which would scroll it: each line is to be seen.
+        for element in ui.window.elements() {
+            let [x, y, width, height] = element.rect;
+            let inside = x >= 0.0 && y >= 0.0 && x + width <= size.0 && y + height <= size.1;
+            let of_the_menu = matches!(element.role, "menu" | "menuitemradio");
+            assert!(inside || !of_the_menu, "{size:?}: {:?}", element.rect);
+        }
         assert_eq!(ui.names("menuitemradio").len(), OTHERS.len());
     }
 }
