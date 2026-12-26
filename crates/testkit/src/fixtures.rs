@@ -948,11 +948,11 @@ pub fn environment() -> Environment {
         models: texts(&["claude-sonnet-5-5"]),
         instead: Vec::new(),
         searches: Some(vec![WebSearch {
-            // Longer ago than any test, whenever it runs.
-            at: 0,
+            // Later than any test, so it reads the same whenever that runs.
+            at: u64::MAX,
             words: Text::new("winnow 1.0 migration"),
             left: Some(true),
-            instead: texts(&["winnow 1.0 migration guide"]),
+            instead: texts(&["winnow 1.0 guide"]),
         }]),
     }
 }

@@ -378,7 +378,7 @@ fn approvals() -> Vec<approval::Event> {
 /// A session with every kind of item, and with a block and a tool call that are still open.
 fn session() -> Session {
     let mut events = events();
-    events.truncate(events.len() - 5);
+    events.truncate(events.len() - 7);
     events.push(Event::BlockStarted {
         block: 7,
         content: Block::Tool {
