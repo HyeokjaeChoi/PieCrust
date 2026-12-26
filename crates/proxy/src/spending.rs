@@ -11,6 +11,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_policy::cost::{Choices, End, Hold, Kept, Ledger, NotSent, same, stand_ins};
 use piecrust_policy::llm::{Checked, Upstream, shown};
+use piecrust_policy::makers::Maker;
+use piecrust_policy::search;
 use piecrust_policy::usage::Meter;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -41,8 +43,13 @@ pub enum News {
     Refused { model: String, chosen: bool },
     /// The request was not sent.
     NotSent { model: String, why: NotSent },
+    /// Something inside wanted to send the conversation to this maker, and the user has chosen no
+    /// model of it in this session.
+    Closed(&'static str),
     /// Too many answers were cut off. From now on each of them counts as if it had gone on.
     InFull,
+    /// An answer of this model does not say what it costs. It counts as the most that it can.
+    Unsaid(String),
     /// There is more of one kind than is told.
     More,
 }
@@ -60,7 +67,9 @@ impl News {
     fn covers(&self, news: &Self) -> bool {
         match news {
             // They are about the limit and not the model, and the amounts change each time.
-            Self::NotSent { why, .. } if *why != NotSent::Unpriced => self.kind() == news.kind(),
+            Self::NotSent { why, .. } if !matches!(why, NotSent::Unpriced | NotSent::Image) => {
+                self.kind() == news.kind()
+            }
             _ => self == news,
         }
     }
@@ -202,6 +211,11 @@ impl Spending {
         self.save();
     }
 
+    /// A request to this maker was refused.
+    pub(crate) fn closed(&self, maker: &'static Maker) {
+        self.tell(&mut self.now(), News::Closed(maker.name));
+    }
+
     pub(crate) fn rules(&self) -> piecrust_policy::cost::Rules {
         self.now().ledger.rules().clone()
     }
@@ -226,29 +240,51 @@ impl Spending {
             let model = model.clone();
             self.tell(&mut now, News::NotSent { model, why });
         })?;
+        match self.open(now, hold, None) {
+            Ok(open) => Ok((upstream, open)),
+            Err(why) => {
+                let mut now = self.now();
+                // Nothing was sent.
+                now.busy = now.busy.max(waited);
+                self.tell(&mut now, News::NotSent { model, why });
+                self.show(&now);
+                Err(why)
+            }
+        }
+    }
+
+    /// The same for a web search. The agent hears why one does not leave. What the user is told of
+    /// the limit is about the requests of the conversation, and stays as it is. It blocks.
+    pub(crate) fn admit_search(&self) -> Result<Open, NotSent> {
+        let mut now = self.now();
+        let hold = search::hold(&mut now.ledger)?;
+        self.open(now, hold, Some(End::Unsaid))
+    }
+
+    /// Writes down what is held. The only error is that this failed under a limit.
+    fn open(
+        &self,
+        mut now: MutexGuard<'_, Now>,
+        hold: Hold,
+        said: Option<End>,
+    ) -> Result<Open, NotSent> {
         now.open += 1;
         self.show(&now);
         let limited = now.ledger.kept().limit.is_some();
         drop(now);
         let open = Open {
             spending: self.clone(),
+            meter: Meter::of(hold.asked()),
             hold: Some(hold),
-            meter: Meter::default(),
+            said,
             sent: None,
             free: false,
             whole: false,
         };
-        if !self.save() && limited {
-            let why = NotSent::NotKept;
-            let mut now = self.now();
-            // Nothing was sent.
-            now.busy = now.busy.max(waited);
-            self.tell(&mut now, News::NotSent { model, why });
-            self.show(&now);
-            drop(now);
-            return Err(why);
+        match self.save() || !limited {
+            true => Ok(open),
+            false => Err(NotSent::NotKept),
         }
-        Ok((upstream, open))
     }
 
     fn now(&self) -> MutexGuard<'_, Now> {
@@ -344,6 +380,9 @@ pub(crate) struct Open {
     /// `None` once it is settled.
     hold: Option<Hold>,
     meter: Meter,
+    /// What a web search costs, which the meter does not read. Everything it can until its answer
+    /// is there.
+    said: Option<End>,
     /// `None` if the API has not got it.
     sent: Option<Instant>,
     /// The API has refused it.
@@ -370,6 +409,11 @@ impl Open {
         self.meter.feed(bytes);
     }
 
+    /// What the answer to a web search says.
+    pub(crate) fn costs(&mut self, end: End) {
+        self.said = Some(end);
+    }
+
     /// The answer has come to its end.
     pub(crate) fn whole(&mut self) {
         self.whole = true;
@@ -386,7 +430,8 @@ impl Drop for Open {
         let asked = hold.asked().to_owned();
         let instead = hold.instead().count();
         let mut end = End::Free;
-        if self.sent.is_some() {
+        // The model of a web search is PieCrust's own choice, and no news.
+        if self.sent.is_some() && self.said.is_none() {
             spending.tell(&mut now, News::Asked(shown(&asked)));
         }
         if let Some(sent) = self.sent.filter(|_| !self.free) {
@@ -408,7 +453,13 @@ impl Drop for Open {
                 let model = shown(&asked);
                 spending.tell(&mut now, News::Refused { model, chosen });
             }
-            end = take(&mut self.meter).end_of(self.whole, sent.elapsed(), by_user);
+            end = self.said.take().unwrap_or_else(|| {
+                let end = take(&mut self.meter).end_of(self.whole, sent.elapsed(), by_user);
+                if end == End::Unsaid {
+                    spending.tell(&mut now, News::Unsaid(shown(&asked)));
+                }
+                end
+            });
         }
         // If it goes back, the last cuts count for longer.
         let clock = SystemTime::now().duration_since(UNIX_EPOCH);

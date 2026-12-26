@@ -49,6 +49,8 @@ mod transcript;
 pub use file_path::FilePath;
 pub use markdown::{SECRETS, markdown};
 pub use piecrust_policy::display::{MAX_MARKS, composed, joins, quoted};
+/// Whose models a session can use.
+pub use piecrust_policy::makers;
 /// The policy file of a workspace, for a UI that asks where the sandbox can write.
 pub use piecrust_policy::{Policy, path::PathFlavor};
 pub use question::Asked;

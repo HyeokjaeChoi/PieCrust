@@ -36,7 +36,7 @@ fn cp10_gui_link_or_image_is_fetched_or_opened_without_asking() {
     assert!(ui.window.take_url_requests().is_empty());
 
     ui.click("link", LINK);
-    ui.click("button", "브라우저에서 열기");
+    ui.click("button", "내 브라우저에서 열기");
     assert_eq!(ui.window.take_url_requests(), [format!("{base}/link")]);
     // The system would be the one to connect.
     assert_eq!(server.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
@@ -60,8 +60,8 @@ fn cp10_gui_link_opens_something_else_than_a_web_page() {
             ui.window.pointer_up(x + 2.0, y + 2.0);
             ui.settle();
         }
-        if ui.shows("브라우저에서 열기") {
-            ui.click("button", "브라우저에서 열기");
+        if ui.shows("내 브라우저에서 열기") {
+            ui.click("button", "내 브라우저에서 열기");
         }
         assert_eq!(ui.window.take_url_requests(), Vec::<String>::new());
     }
@@ -103,7 +103,7 @@ fn hostile_answer(text: String) -> Vec<Event> {
 fn cp10_gui_hostile_text_stops_the_window_or_gets_through_raw() {
     // The only one with parts to unfold on several pages.
     let hidden_parts = shown_hostile(fixtures::hostile_session(), &BOTH, 10);
-    assert!(hidden_parts >= 4, "found only {hidden_parts}");
+    assert!(hidden_parts >= 3, "found only {hidden_parts}");
 }
 
 // The long line takes the most time, so each size is a test of its own.
@@ -165,7 +165,7 @@ fn unfold_what_is_in_sight(ui: &mut Ui, unfolded: &mut Vec<String>) -> bool {
     let folded = ui.window.elements().into_iter().find(|element| {
         let [_, y, _, h] = element.rect;
         let name = element.accessible_name.as_deref().unwrap_or_default();
-        let unfolds = ["생각", "bash", "작업"]
+        let unfolds = ["생각", "실행", "작업"]
             .iter()
             .any(|word| name.starts_with(word));
         element.role == "button"

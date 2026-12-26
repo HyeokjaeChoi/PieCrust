@@ -34,6 +34,11 @@ impl Page {
         new
     }
 
+    /// Whether a file stands beside the tree.
+    pub(crate) fn has_file(&self) -> bool {
+        self.tree.file().is_some()
+    }
+
     /// What a press on a line does. Returns what to ask the session.
     pub(super) fn press(&mut self, entry: &RowEntry) -> Option<Ask> {
         self.version += 1;

@@ -62,7 +62,7 @@ fn cp26_estimate_looks_like_a_bill_or_leaves_something_out() {
             "약 $1.23 (추정)",
             "진행 중인 요청에 최대 $4.00",
             "한도 $5.00, 남은 금액 $0.00",
-            "끝까지 오지 않아 어림한 답 3개",
+            "비용을 알 수 없어 어림한 답 3개",
             "가격을 몰라 빠진 요청 2개",
             "마지막 답: Opus 5 (Fable 5.2 대신)",
         ]
@@ -89,7 +89,7 @@ fn cp26_trouble_with_the_costs_is_not_told() {
     let mut cost = cost();
     assert_eq!(cost.problem(), None);
     cost.busy = true;
-    assert!(cost.problem().unwrap().contains("지금 도는 요청"));
+    assert!(cost.problem().unwrap().contains("지금 실행 중인 요청"));
     cost.over = true;
     assert!(cost.problem().unwrap().contains("한도를 올리거나"));
     cost.unkept = true;

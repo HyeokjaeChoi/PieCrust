@@ -12,12 +12,13 @@ use piecrust_client::memory::{self, Memory, Note, Proposal, Proposals, Remember,
 use piecrust_client::{Ask, SessionId, Yes};
 use piecrust_core::{Session, Sourced, Text};
 
-use crate::shared::kit::theme::{self, S1, S2, S3, S4};
+use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     El, Kit, LiveRegion, SegmentedControl, TRASH, Tx, boxed, button, col, icon_button, label,
-    paragraph, quiet, row, tag,
+    meanwhile, paragraph, quiet, raised, row, still, tag,
 };
-use crate::shared::{Port, Request};
+use crate::shared::panel::{details, source_mark};
+use crate::shared::{Port, Request, panel};
 
 /// The names of the two tabs of the panel.
 const TABS: [&str; 2] = ["지침", "기억"];
@@ -37,6 +38,8 @@ pub(crate) struct Page {
     forgets: bool,
     forgot: bool,
     steady: Steady,
+    /// The explanation is open.
+    details: bool,
     /// The proposals that the user has put away.
     put_away: BTreeSet<String>,
     /// Where the body of the panel and the text of each proposal are, as last laid out.
@@ -156,8 +159,8 @@ pub(crate) fn tabs<S: 'static>(shown: bool, k: &Kit, port: Port<S, Page>) -> El 
                 (port.ask)(state, Request::List, tx);
             }
         })
-        .build(k);
-    row().w_full().px(S4).py(S2).child(tabs)
+        .build(&still(k));
+    row().key(panel::TABS).w_full().px(S4).py(S2).child(tabs)
 }
 
 /// What stands in the body of the panel. `title` names the session of a kept note, once the list
@@ -169,21 +172,22 @@ pub(crate) fn view<S: 'static>(
     k: &Kit,
     port: Port<S, Page>,
 ) -> Vec<El> {
-    let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
+    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
     let mut content = Vec::new();
     if let Some(why) = &page.problem {
-        let why = paragraph(why.as_str(), theme::UI, k.c.danger.fg);
+        let why = paragraph(why.as_str(), theme::NOTE, k.fg.critical);
         content.push(why.live_region(LiveRegion::Polite));
     }
     if page.forgot {
-        content.push(paragraph(memory::FORGOTTEN, theme::UI, k.c.text_base));
+        content.push(paragraph(memory::FORGOTTEN, theme::NOTE, k.fg.neutral));
     }
 
-    let mut saved = section("저장한 기억", memory::KEPT_ARE, k);
+    // What is kept or proposed was written inside, which the first heading says for both.
+    let mut saved = section("저장한 기억", Some(source_mark(Proposals::SOURCE, k)), k);
     match &page.found {
-        None => saved = saved.child(note("기억을 읽는 중입니다")),
+        None => saved = saved.child(meanwhile(note("기억을 읽는 중입니다"))),
         Some(Err(why)) => {
-            saved = saved.child(paragraph(why.as_str(), theme::UI, k.c.warning.fg));
+            saved = saved.child(paragraph(why.as_str(), theme::NOTE, k.fg.warning));
         }
         Some(Ok(memory)) => {
             if memory.entries.is_empty() {
@@ -191,11 +195,7 @@ pub(crate) fn view<S: 'static>(
             }
             let each = memory.entries.iter();
             saved = saved.children(each.map(|entry| kept(entry, title(&entry.session), k, port)));
-            saved = saved.child(paragraph(
-                memory::room(memory),
-                theme::SMALL,
-                k.c.text_muted,
-            ));
+            saved = saved.child(paragraph(memory::room(memory), theme::SMALL, k.fg.muted));
         }
     }
     content.push(saved);
@@ -203,11 +203,10 @@ pub(crate) fn view<S: 'static>(
     let nothing = Memory::default();
     let notes = page.memory().unwrap_or(&nothing);
     let proposals = memory::proposals(session, notes, &page.put_away);
-    let from = Proposals::SOURCE.words();
-    let mut proposed = section("이번 세션의 제안", from, k).child(paragraph(
+    let mut proposed = section("이번 세션의 제안", None, k).child(paragraph(
         memory::WARNING,
-        theme::UI,
-        k.c.warning.fg,
+        theme::NOTE,
+        k.fg.warning,
     ));
     if proposals.shown.is_empty() {
         proposed = proposed.child(note("에이전트가 제안한 것이 없습니다"));
@@ -220,27 +219,31 @@ pub(crate) fn view<S: 'static>(
     }));
     if proposals.more > 0 {
         let more = memory::waiting(proposals.more);
-        proposed = proposed.child(paragraph(more, theme::SMALL, k.c.text_muted));
+        proposed = proposed.child(paragraph(more, theme::NOTE, k.fg.muted));
     }
     content.push(proposed);
+    let why = note(memory::KEPT_ARE);
+    let flip = move |state: &mut S| {
+        let page = (port.get_mut)(state);
+        page.details = !page.details;
+    };
+    content.push(details(page.details, k, flip, [why]));
     content
 }
 
-fn section(title: &'static str, from: &'static str, k: &Kit) -> El {
-    let title_line = tag(title, theme::UI_STRONG, k.c.text_base)
+fn section(title: &'static str, mark: Option<El>, k: &Kit) -> El {
+    let heading = tag(title, theme::UI_STRONG, k.fg.neutral)
         .role("heading")
         .level(2);
+    let head = row().w_full().gap(S2).center_y();
     col()
         .key(title)
         .role("group")
         .label(title)
         .w_full()
-        .gap(S3)
-        .child(col().w_full().gap(S1).child(title_line).child(paragraph(
-            from,
-            theme::SMALL,
-            k.c.text_muted,
-        )))
+        // What is kept or proposed is a thing of several lines.
+        .gap(S4)
+        .child(head.child(heading).child(row().grow(1.0)).children(mark))
 }
 
 fn first_line(text: &Text) -> &str {
@@ -249,7 +252,7 @@ fn first_line(text: &Text) -> &str {
 
 /// The note as the characters that are kept, on a ground of their own.
 fn exact(text: &Text, k: &Kit) -> El {
-    boxed(k, paragraph(text.as_str(), theme::UI, k.c.text_base))
+    boxed(k, paragraph(text.as_str(), theme::NOTE, k.fg.neutral))
 }
 
 fn press<S: 'static>(asked: Remember, port: Port<S, Page>) -> impl Fn(&mut S, &mut Tx) + 'static {
@@ -277,11 +280,14 @@ fn kept<S: 'static>(entry: &Note, title: Option<String>, k: &Kit, port: Port<S, 
         .w_full()
         .gap(S2)
         .center_y()
-        .child(label(below, theme::SMALL, k.c.text_muted).grow(1.0))
+        .child(label(below, theme::SMALL, k.fg.muted).grow(1.0))
         .child(forget);
     let name = format!("{ALL}: {}", first_line(&entry.text));
     let from = Remember::ForgetFrom(entry.session.clone());
-    let from = quiet(k, name, ALL.to_owned()).on_press(press(from, port));
+    let from = raised(ALL, k)
+        .on_press(press(from, port))
+        .build(k)
+        .label(name);
     col()
         .key(format!("kept {}", entry.text.as_str()))
         .w_full()
@@ -299,7 +305,7 @@ fn offered<S: 'static>(
     port: Port<S, Page>,
 ) -> El {
     let below = if proposal.kept {
-        tag("저장됨", theme::UI, k.c.success.fg)
+        tag("저장됨", theme::SMALL, k.fg.positive)
     } else {
         let name = format!("저장: {}", first_line(&proposal.text));
         let keep = Remember::Keep(proposal.text.as_str().to_owned());
@@ -309,12 +315,12 @@ fn offered<S: 'static>(
             .build(k)
             .label(name)
     };
-    let name = format!("치우기: {}", first_line(&proposal.text));
+    let name = format!("숨기기: {}", first_line(&proposal.text));
     let text = proposal.text.as_str().to_owned();
-    let away = quiet(k, name, "치우기".to_owned())
+    let away = quiet(k, k.bg.default, name, "숨기기".to_owned())
         .on_press(move |state: &mut S, _: &mut Tx| (port.get_mut)(state).put_away(&text));
     let unread =
-        (!proposal.kept && !read).then(|| paragraph(memory::UNREAD, theme::SMALL, k.c.text_muted));
+        (!proposal.kept && !read).then(|| paragraph(memory::UNREAD, theme::NOTE, k.fg.muted));
     let text = proposal.text.as_str().to_owned();
     let placed = move |state: &mut S, rect| {
         (port.get_mut)(state).boxes.insert(text.clone(), rect);
