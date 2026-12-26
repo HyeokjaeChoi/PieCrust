@@ -14,29 +14,30 @@ mod words;
 
 pub(crate) use fonts::{FAMILIES, FILES as FONTS};
 pub(crate) use icons::{
-    ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COINS, COLUMNS, COMMIT, COPY,
-    FILE_DIFF, FOLDERS, GLOBE, LIST_CHECKS, MORE, PLUG, PULL_REQUEST, SHIELD, SIDEBAR, STOP,
-    TERMINAL, TO_INPUT, TRASH, UNDO, WARNING, WRITE,
+    ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOT, BOX, BRANCH, COINS, COLUMNS, COMMIT,
+    COPY, EXTERNAL, FILE_DIFF, FOLDERS, GLOBE, LIST_CHECKS, MORE, PLUG, PULL_REQUEST, RELOAD,
+    SHIELD, SIDEBAR, STOP, TERMINAL, TO_INPUT, TRASH, UNDO, WARNING, WRITE,
 };
 pub(crate) use icons::{CORNER_DOWN_RIGHT, MIC, PAPERCLIP};
 pub(crate) use parts::{
     Sign, answer, arrives, boxed, button, check, chevron, disclosure, field, floating, grip,
     icon_button, keycaps, label, lines, mark, panel, paragraph, path, quiet, side_row, signed,
-    starts, swapping, tag, unfolding, waits_for_another,
+    starts, swapping, tag, told, unfolding, waits_for_another,
 };
-pub(crate) use pictures::{Picture, Pictures, thumbnail};
+pub(crate) use pictures::{Picture, Pictures, Raw, page_picture, thumbnail};
 pub(crate) use prose::{copies_words, prose};
 pub(crate) use rune::ColorScheme;
-pub(crate) use rune_kit::Switch;
+pub(crate) use rune_kit::{Spinner, Switch};
 pub(crate) use rune_notify::{Notification, bring_to_front, on_click, post};
 pub(crate) use theme::kit;
 pub(crate) use words::speak_korean;
 
 pub(crate) use rune::{
-    Align, App as Window, AppSpec, AutoComplete, ClipboardContent, Color, Cx, El,
-    FileDialogOptions, FileDialogResult, FocusGroupAxis, GrowthSpec, Icon, InputMode, Key,
-    KeyEvent, LiveRegion, PointerPress, PresentedOutcome, ScrollSpec, Side as HelpSide, TextEdit,
-    TextHighlight, Tx, Waker, col, el, row,
+    Align, App as Window, AppSpec, AutoComplete, ClipboardContent, Color, Cursor, Cx, Drag, El,
+    FileDialogOptions, FileDialogResult, FocusGroupAxis, GrowthSpec, Icon, Ime, InputMode, Key,
+    KeyEvent, LiveRegion, Mods, Phase, Pixels, PointerButton, PointerEvent, PointerPress,
+    PresentedOutcome, ScrollSpec, Side as HelpSide, SurfaceFit, TextEdit, TextHighlight, Tx, Waker,
+    WheelEvent, col, dom_code, dom_key, el, row,
 };
 pub(crate) use rune_kit::diff::{
     Annotation, DiffLabel, DiffLook, DiffMode, DiffRowMeta, DiffState, DiffView, FileDiff,
@@ -51,7 +52,8 @@ pub(crate) use rune_kit::{
 pub(crate) use rune::file_dialog::choice::{DialogAnswer, SaveFileChoice};
 #[cfg(test)]
 pub(crate) use rune::{
-    ClipboardImage, ElementInfo, Env, FileDialogKind, Ime, Mods, Runtime, clipboard,
+    ClipboardImage, ElementInfo, Env, FileDialogKind, PhysicalInput, PhysicalKeyCode, Runtime,
+    clipboard,
 };
 #[cfg(test)]
 pub(crate) use rune_kit::over;

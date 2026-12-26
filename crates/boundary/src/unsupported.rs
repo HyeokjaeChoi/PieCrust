@@ -23,7 +23,7 @@ use crate::{
     Brought, Costs, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit,
 };
 #[cfg(unix)]
-use crate::{Commits, Files, Notes, Servers};
+use crate::{Commits, Files, Notes, Panel, Servers};
 
 /// Never made on this system.
 #[derive(Debug, Clone)]
@@ -133,6 +133,11 @@ impl Servers {
 }
 
 /// Never made on this system.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
+pub struct Panel(Infallible);
+
+/// Never made on this system.
 #[derive(Debug)]
 pub struct Started {
     pub stdin: Option<ChildStdin>,
@@ -219,6 +224,10 @@ impl Started {
     }
 
     pub fn servers(&self) -> Servers {
+        match self.never {}
+    }
+
+    pub fn panel(&self) -> Panel {
         match self.never {}
     }
 

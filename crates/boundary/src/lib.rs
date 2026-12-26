@@ -128,6 +128,8 @@ use approvals::{RequestId, What};
 pub use attach::Attachments;
 #[cfg(unix)]
 pub use bring_out::Commits;
+#[cfg(unix)]
+pub use browser::Panel;
 pub use commits::{
     Brought, Disarmed, Kept, Landed, Left, NotBrought, NotRemoved, Renamed, Stays, WithoutGit,
 };
@@ -155,8 +157,8 @@ pub use versions::node_version;
 pub use start::{Started, git_token, harden, has_llm_key, llm_key, mcp_token, start};
 #[cfg(not(unix))]
 pub use unsupported::{
-    Attachments, Commits, Files, Notes, Servers, Started, git_token, harden, llm_key, mcp_token,
-    start,
+    Attachments, Commits, Files, Notes, Panel, Servers, Started, git_token, harden, llm_key,
+    mcp_token, start,
 };
 
 /// The name of the policy file in [`Start::state_dir`].

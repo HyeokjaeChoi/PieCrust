@@ -3,6 +3,7 @@
 
 mod approval;
 mod browser;
+mod browser_page;
 mod budget;
 mod chat;
 mod connection;

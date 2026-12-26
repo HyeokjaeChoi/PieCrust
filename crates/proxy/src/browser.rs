@@ -13,7 +13,6 @@
 //! Chrome that names the host in it, not the page, and Chrome hides the name with what looks like
 //! an Encrypted ClientHello.
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -24,7 +23,6 @@ use hyper::header::{CONTENT_TYPE, HeaderValue, PROXY_AUTHORIZATION};
 use hyper::{Method, Request, Response, StatusCode};
 use piecrust_policy::browser::{self, SIZE_LIMIT, answer};
 use piecrust_policy::domain::Host;
-use piecrust_policy::tunnel::Denial;
 use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
@@ -37,8 +35,6 @@ use crate::{
 
 /// The one request target.
 pub(crate) const TARGET: &str = "/browser";
-/// A page can make up as many as it likes.
-const MOST_UNDECIDED: usize = 20;
 /// Whom the pages come from, for the proxy authentication.
 const USER: &str = "page";
 const NOBODY: &str = "There is no browser in this session.";
@@ -116,8 +112,6 @@ pub(crate) struct Pass {
     /// The path of a page that this listener answers itself, and what the page says.
     probe: String,
     word: String,
-    /// Hosts that pages wanted and nobody has decided about, until somebody asks.
-    undecided: Mutex<BTreeSet<String>>,
     pub(crate) places: Arc<Semaphore>,
 }
 
@@ -135,7 +129,6 @@ impl Pages {
             password: password.into(),
             probe: random::<16>()?,
             word: random::<16>()?,
-            undecided: Mutex::default(),
             places: Arc::new(Semaphore::new(shared.limits.pages)),
         });
         let mut accepting = JoinSet::new();
@@ -168,15 +161,6 @@ impl Pages {
             format!("http://localhost:{port}/{}", pass.probe),
             &pass.word,
         )
-    }
-
-    /// The hosts that pages wanted since the last call and that nobody has decided about.
-    pub fn undecided(&self) -> BTreeSet<String> {
-        self.pass
-            .undecided
-            .lock()
-            .map(|mut hosts| std::mem::take(&mut *hosts))
-            .unwrap_or_default()
     }
 
     /// Asks the user about a host, as a connection from the sandbox to it does, and waits for as
@@ -215,12 +199,6 @@ pub(crate) async fn from_page(
     let authority = request.uri().authority().map(ToString::to_string);
     match authority {
         Some(authority) if request.method() == Method::CONNECT => {
-            if let Err(Denial::NotListed(host)) = tunnel::decide(shared, &authority)
-                && let Ok(mut hosts) = pass.undecided.lock()
-                && hosts.len() < MOST_UNDECIDED
-            {
-                hosts.insert(host.to_string());
-            }
             let opened = tunnel::decided(shared, &authority).await?;
             connection.lock().map_err(|_| busy())?.next = Some(Next::Relay(opened));
             Ok(Response::new(Either::Left(Full::default())))

@@ -30,7 +30,7 @@ use tokio::time::timeout;
 use crate::KEY_SERVICE;
 use crate::approvals::{self, Approvals, BringOut, Driver, Unasked};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
-use crate::browser::{Browser, Maker, Seat};
+use crate::browser::{Browser, Maker, Panel, Seat};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::costs::{Costs, costs};
 use crate::host_command::Commands;
@@ -1155,6 +1155,11 @@ impl Started {
     /// The servers that run in the sandbox.
     pub fn servers(&self) -> Servers {
         self.servers.clone()
+    }
+
+    /// The browser, for the panel of a UI.
+    pub fn panel(&self) -> Panel {
+        self.browser.panel()
     }
 
     /// The commits of the session, if it has git. They are in the user's repository only after

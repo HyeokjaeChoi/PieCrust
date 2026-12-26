@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use crossterm::event::KeyEvent;
+use piecrust_client::browser::Browser;
 use piecrust_client::{Ask, Check, Command, Found, Servers, SessionEntry, Settings, slash};
 use piecrust_core::{Session, Source};
 use ratatui::Frame;
@@ -102,6 +103,9 @@ pub(crate) trait Overlay {
 
     /// The servers of the session: when it opens, and whenever they may have changed.
     fn servers(&mut self, _servers: &Servers) {}
+
+    /// The browser of the panel: when it opens, and whenever it has changed.
+    fn browser(&mut self, _browser: &Browser) {}
 
     /// Where all of what is on the screen comes from. `None` while it shows nothing of the
     /// session, and if its sections say it themselves.

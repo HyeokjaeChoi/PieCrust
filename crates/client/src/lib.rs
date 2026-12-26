@@ -23,6 +23,9 @@
 //!         Update::Returned(prompt) => { /* back into the input box */ }
 //!         Update::Found(ask, found) => { /* draw the diff, or what else was asked for */ }
 //!         Update::Servers(servers) => { /* `piecrust_client::Servers` keeps them */ }
+//!         Update::Browser(browser) => { /* draw it, while its panel is open */ }
+//!         Update::Picture(picture) => { /* draw it, then say `ToBrowser::Drawn` */ }
+//!         Update::Copied(words) => { /* into the clipboard */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
 //!         Update::Kept(asked, answer) => { /* ask for the list again, or show the answer */ }
 //!         Update::Diagnosis(checks) => { /* show them */ }
@@ -90,6 +93,7 @@ pub use naming::{Named, Naming};
 pub use notice::{Before, Notice, Watch};
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
+pub use piecrust_protocol::browser;
 pub use piecrust_protocol::diff::{
     Changed, Kind as DiffKind, REST, Row as DiffRow, read as read_diff, rows as diff_rows,
 };
@@ -204,6 +208,14 @@ pub enum Update {
     /// All servers in the sandbox, whenever something about them has changed. After each
     /// [`Attached`](Self::Attached) there is none until this comes. [`Servers`] keeps them.
     Servers(Vec<Server>),
+    /// The browser of the panel, whenever something about it has changed. Forget it with every
+    /// [`Attached`](Self::Attached), and say again that you watch.
+    Browser(Box<browser::Browser>),
+    /// What the page looks like, while this UI watches. Say [`Drawn`](browser::ToBrowser::Drawn)
+    /// to each, or no more come.
+    Picture(browser::Picture),
+    /// The answer to [`Copy`](browser::ToBrowser::Copy).
+    Copied(browser::Copied),
     /// The answer to [`Command::ListSessions`], the last used first.
     Sessions(Vec<SessionEntry>),
     /// The answer to [`Command::Kept`]. Ask for the list again after a name or a deletion.
@@ -240,6 +252,8 @@ pub enum Command {
         steers: bool,
         files: Vec<attach::Upload>,
     },
+    /// To the browser of the panel. It does nothing while the link is down.
+    Browser(browser::ToBrowser),
     /// Stops the run, everything queued and every request that waits for an approval. While the
     /// session is idle it stops what earlier runs left running, a server for example, so do not
     /// send it by accident then. It names the run that the UI shows, by [`Session::run`], and does

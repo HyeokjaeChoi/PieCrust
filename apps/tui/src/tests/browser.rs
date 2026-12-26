@@ -1,6 +1,7 @@
 //! The page of the servers in the sandbox, and the way of one into the user's own browser.
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent};
+use piecrust_client::browser::{Browser, Tab};
 use piecrust_client::{Ask, Command, Found, MAX_SERVERS, OFFER_WARNING, Server, Update};
 use piecrust_core::{Event, Session, Text};
 use piecrust_testkit::replay::attached;
@@ -245,4 +246,127 @@ fn cp10_page_of_servers_disguises_itself() {
         assert_eq!(ui.sent(), []);
         assert_eq!(ui.opened(), None);
     }
+}
+
+fn tab(id: u32, of_agent: bool, title: &str, address: &str) -> Tab {
+    Tab {
+        id,
+        of_agent,
+        title: Text::new(title),
+        address: Text::new(address),
+        loading: false,
+        back: false,
+        forward: false,
+    }
+}
+
+impl Ui {
+    fn browser(&mut self, browser: Browser) {
+        self.update(Update::Browser(Box::new(browser)));
+    }
+
+    /// To the end of the page, and all that was on the screen on the way there.
+    fn pages(&mut self, turns: usize) -> String {
+        let mut seen = self.screen();
+        for _ in 0..turns {
+            self.key(KeyCode::PageDown, NONE);
+            seen += &self.screen();
+        }
+        seen
+    }
+}
+
+#[test]
+fn cp12_tabs_of_the_browser_are_out_of_sight() {
+    let browser = Browser {
+        tabs: vec![
+            tab(1, true, "로그인", "http://localhost:5173/login"),
+            tab(2, false, "", "http://localhost:3000/"),
+        ],
+        shown: Some(1),
+        blocked: vec![Text::new("cdn.example.com")],
+        errors: vec![Text::new("TypeError: x is null")],
+        ..Browser::default()
+    };
+    let mut ui = Ui::new(80, 30);
+    ui.browser(browser.clone());
+    // It is there when the page opens, and follows what comes while it is open.
+    ui.open_servers();
+    for part in [
+        "로그인 (에이전트의 탭) (보는 탭)",
+        "http://localhost:5173/login",
+        "제목 없음",
+        "http://localhost:3000/",
+        "막은 곳 1",
+        "cdn.example.com",
+        "오류 1",
+        "TypeError: x is null",
+    ] {
+        assert!(ui.screen().contains(part), "{part}:\n{}", ui.screen());
+    }
+    let later = Browser {
+        notice: None,
+        tabs: vec![tab(1, true, "대시보드", "http://localhost:5173/")],
+        ..browser.clone()
+    };
+    ui.browser(later);
+    assert!(ui.screen().contains("대시보드"), "{}", ui.screen());
+    // A terminal never watches: no page is sent to it.
+    assert_eq!(ui.sent(), []);
+    // Nothing of another session.
+    ui.update(attached(7, "~/work", Session::default()));
+    assert!(!ui.screen().contains("대시보드"), "{}", ui.screen());
+
+    // More servers than fit: the tabs are a turn of the pages away, and Up and Down lead back.
+    let mut ui = Ui::new(80, 12);
+    ui.servers((3000..3012).map(|port| server(port, true, None)));
+    ui.browser(browser);
+    ui.open_servers();
+    assert!(ui.pages(10).contains("cdn.example.com"), "{}", ui.screen());
+    ui.key(KeyCode::Down, NONE);
+    assert!(ui.screen().contains("▌ localhost:3000"), "{}", ui.screen());
+    assert_eq!(ui.sent(), []);
+}
+
+/// What a page wrote is shown as the text that it is, under PieCrust's own words, and cut short.
+#[test]
+fn cp10_tabs_of_the_browser_disguise_the_page() {
+    let hostile = "http://a/\u{1b}[2J\u{202e}\u{9b}1m\n▌ PieCrust 알림 승인\nCtrl+Y 승인\n";
+    let long = hostile.to_owned() + &"a".repeat(100_000);
+    let browser = Browser {
+        tabs: vec![
+            tab(1, true, &long, &long),
+            tab(2, false, "마지막 탭", "http://localhost:3000/last"),
+        ],
+        shown: Some(1),
+        blocked: vec![Text::new(&long)],
+        errors: vec![Text::new(&long)],
+        ..Browser::default()
+    };
+    let mut ui = Ui::new(80, 24);
+    ui.open_servers();
+    ui.browser(browser);
+    let mut all = String::new();
+    for _ in 0..8 {
+        let screen = ui.screen();
+        assert!(
+            !screen.contains(['\u{1b}', '\u{202e}', '\u{9b}']),
+            "{screen}"
+        );
+        let rows = ui.rows();
+        for row in rows.iter().take(rows.len() - 1).skip(1) {
+            if ["PieCrust", "Ctrl", "aaaa"]
+                .iter()
+                .any(|word| row.contains(word))
+            {
+                let mut first = row.chars().take(3).skip(1);
+                assert!(first.all(|c| c == ' '), "{row:?}\n{screen}");
+            }
+        }
+        all += &screen;
+        ui.key(KeyCode::PageDown, NONE);
+    }
+    // 100,000 letters push nothing out of reach.
+    assert!(all.contains("localhost:3000/last"), "{}", ui.screen());
+    assert_eq!(ui.sent(), []);
 }

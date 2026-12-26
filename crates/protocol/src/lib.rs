@@ -53,6 +53,7 @@ pub mod approval;
 mod ask;
 pub mod attach;
 pub mod branch;
+pub mod browser;
 pub mod diff;
 pub mod doctor;
 mod environment;
@@ -152,6 +153,8 @@ pub enum ToSession {
     Reply { id: String, answer: Option<String> },
     /// A command that the user runs inside the sandbox with `!`.
     Shell(String),
+    /// To the browser of the panel. What comes of it is in the next [`ToUi::Browser`].
+    Browser(browser::ToBrowser),
 }
 
 /// From the session process to a UI.
@@ -177,6 +180,13 @@ pub enum ToUi {
     /// All servers of the sandbox, whenever something about them has changed. There is none before
     /// the first of these.
     Servers(Vec<servers::Server>),
+    /// The browser of the panel, whenever something about it has changed. Before the first of
+    /// these there was none.
+    Browser(Box<browser::Browser>),
+    /// Only for the UI that watches.
+    Picture(browser::Picture),
+    /// What was selected in the page when the UI asked for it. Empty if nothing was.
+    Copied(browser::Copied),
     /// Why there is no session. The connection ends with it.
     Refused(Text),
     /// To be answered with [`ToSession::Pong`], by the code that reads the connection and not by

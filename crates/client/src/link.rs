@@ -10,6 +10,7 @@ use std::thread;
 use piecrust_core::{Event, Text};
 use piecrust_protocol::approval::{self, RequestId};
 use piecrust_protocol::attach::written;
+use piecrust_protocol::browser::{Input, Mouse, ToBrowser};
 use piecrust_protocol::doctor::{Check, Health};
 use piecrust_protocol::{
     Ask, Attached, Found, Kept, KeptAnswer, MAX_PROMPT, SessionEntry, SessionId, ToSession, ToUi,
@@ -207,6 +208,22 @@ impl Link {
                     return self.problem(&format!("한 번에 {limit}KiB까지만 보낼 수 있습니다"));
                 }
                 self.ask(ToSession::Shell(command));
+                Ok(())
+            }
+            Command::Browser(order) => {
+                // Where the pointer was is of no use to a session process that is behind.
+                let moves = matches!(
+                    order,
+                    ToBrowser::Input(Input::Mouse {
+                        does: Mouse::Moves,
+                        ..
+                    })
+                );
+                if let Some(seat) = &mut self.seat
+                    && !(moves && seat.connection.is_behind())
+                {
+                    seat.connection.send(&ToSession::Browser(order));
+                }
                 Ok(())
             }
             Command::Unqueue => {
@@ -421,6 +438,18 @@ impl Link {
             }
             ToUi::Servers(servers) => {
                 self.tell(Update::Servers(servers))?;
+                Ok(true)
+            }
+            ToUi::Browser(browser) => {
+                self.tell(Update::Browser(browser))?;
+                Ok(true)
+            }
+            ToUi::Picture(picture) => {
+                self.tell(Update::Picture(picture))?;
+                Ok(true)
+            }
+            ToUi::Copied(text) => {
+                self.tell(Update::Copied(text))?;
                 Ok(true)
             }
             // Without the UI: whether its user does anything makes no difference.

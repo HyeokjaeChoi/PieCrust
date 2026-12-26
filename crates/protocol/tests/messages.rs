@@ -15,6 +15,9 @@ use piecrust_core::{
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::branch::Branch;
+use piecrust_protocol::browser::{
+    self as panel, Browser, Copied, Engine, Go, Held, Input, Picture, ToBrowser, Watched,
+};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::instructions::{
@@ -664,6 +667,138 @@ fn served() -> Vec<ToUi> {
     ]
 }
 
+const PASSWORD: &str = "MARKER-OF-A-PASSWORD";
+
+/// Everything that a UI can want of the browser. What is typed is always the same.
+fn browse() -> impl Iterator<Item = ToBrowser> {
+    let typed = || PASSWORD.to_owned();
+    let held = Held {
+        shift: true,
+        ..Held::default()
+    };
+    let mouse = |does, button| Input::Mouse {
+        does,
+        x: 1,
+        y: 2,
+        button,
+        clicks: 1,
+        held,
+    };
+    let inputs = [
+        mouse(panel::Mouse::Moves, panel::Button::Left),
+        mouse(panel::Mouse::Presses, panel::Button::Middle),
+        mouse(panel::Mouse::LetsGo, panel::Button::Right),
+        Input::Wheel {
+            x: 1,
+            y: 2,
+            right: -3,
+            down: 4,
+            held,
+        },
+        Input::Key {
+            down: true,
+            key: typed(),
+            code: typed(),
+            text: typed(),
+            held,
+        },
+        Input::Preedit(typed()),
+        Input::Commit(typed()),
+        Input::LetGo,
+    ];
+    let go = [Go::Back, Go::Forward, Go::Reload, Go::Stop];
+    let orders = [
+        ToBrowser::Watch {
+            width: 400,
+            height: 600,
+        },
+        ToBrowser::Leave,
+        ToBrowser::Open {
+            address: typed(),
+            new_tab: true,
+        },
+        ToBrowser::Show(1),
+        ToBrowser::Close(1),
+        ToBrowser::Reply(Some(typed())),
+        ToBrowser::Reply(None),
+        ToBrowser::Drawn(7),
+        ToBrowser::Copy,
+        ToBrowser::AskHost(typed()),
+    ];
+    let orders = orders.into_iter().chain(go.map(ToBrowser::Go));
+    orders.chain(inputs.map(ToBrowser::Input))
+}
+
+/// Every state of the browser. The matches have no wildcard, as above.
+fn browsed() -> Vec<ToUi> {
+    let text = Text::new;
+    let mut all = vec![Browser::default()];
+    let mut engine = Engine::Starting;
+    loop {
+        let (watched, cursor, next) = match &engine {
+            Engine::Starting => (Watched::ByNobody, panel::Cursor::Arrow, Engine::Running),
+            Engine::Running => (
+                Watched::Here,
+                panel::Cursor::Hand,
+                Engine::Failed(text("no")),
+            ),
+            Engine::Failed(_) => (Watched::Elsewhere, panel::Cursor::Text, Engine::Off),
+            Engine::Off => break,
+        };
+        all.push(Browser {
+            engine: std::mem::replace(&mut engine, next),
+            tabs: vec![panel::Tab {
+                id: 1,
+                of_agent: true,
+                title: text("가"),
+                address: text("http://localhost:5173/"),
+                loading: true,
+                back: true,
+                forward: false,
+            }],
+            shown: Some(1),
+            watched,
+            blocked: vec![text("example.com")],
+            errors: vec![text("e")],
+            asks: Some(panel::Asks {
+                choice: true,
+                field: Some(text("f")),
+                text: text("Sure?"),
+            }),
+            notice: Some(text("n")),
+            caret: Some(panel::Caret {
+                x: 1,
+                y: 2,
+                height: 3,
+            }),
+            cursor,
+        });
+    }
+    let mut all: Vec<_> = all
+        .into_iter()
+        .map(|one| ToUi::Browser(one.into()))
+        .collect();
+    all.push(ToUi::Picture(Picture {
+        number: 7,
+        tab: 1,
+        width: 400,
+        height: 600,
+        jpeg: PASSWORD.into(),
+    }));
+    all.push(ToUi::Copied(Copied(PASSWORD.into())));
+    all
+}
+
+/// What the user types into a page may be a password, and so may what they copy from it.
+#[test]
+fn cp06_text_typed_into_a_page_is_in_a_log() {
+    let to_session = browse().map(|order| format!("{:?}", ToSession::Browser(order)));
+    let to_ui = browsed().into_iter().map(|message| format!("{message:?}"));
+    for line in to_session.chain(to_ui) {
+        assert!(!line.contains(PASSWORD), "{line}");
+    }
+}
+
 fn found(ask: Ask, found: Found) -> ToUi {
     ToUi::Found { ask, found }
 }
@@ -902,6 +1037,7 @@ fn cp11_message_changes_without_a_new_version() {
     ];
     to_session.extend(branches().map(ToSession::Ask));
     to_session.extend([Ask::WaysBack, take_back()].map(ToSession::Ask));
+    to_session.extend(browse().map(ToSession::Browser));
     let changes = |cut, hidden| {
         let changes = Changes {
             diff: Text::new("+가\n"),
@@ -966,6 +1102,7 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(failed(Ask::Mcp));
     to_ui.extend(points());
     to_ui.extend(served());
+    to_ui.extend(browsed());
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -973,6 +1110,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
             ToSession::Steer(_) | ToSession::Unqueue | ToSession::Attach { .. } => {}
             ToSession::Reply { .. } | ToSession::Shell(_) => {}
+            ToSession::Browser(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
@@ -987,6 +1125,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Hello(_) => {}
             ToUi::Attached(_) | ToUi::Events { .. } | ToUi::Returned(_) | ToUi::Refused(_) => {}
             ToUi::Approval(_) | ToUi::Servers(_) | ToUi::Ping => {}
+            ToUi::Browser(_) | ToUi::Picture(_) | ToUi::Copied(_) => {}
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
                 Found::Changes(_) | Found::Environment(_) | Found::Git(_) | Found::Mcp(_) => {}

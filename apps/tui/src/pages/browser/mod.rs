@@ -1,10 +1,12 @@
-//! The servers that run in the sandbox, and the way of one of them into the user's own browser.
-//! That a server runs is the word of code in the sandbox.
+//! The servers that run in the sandbox, the way of one of them into the user's own browser, and
+//! the tabs of the browser of the panel, without pictures. That a server runs is the word of code
+//! in the sandbox, and what a page says is the word of its writer.
 //!
 //! Code in there wrote the page that opens, and reaches it once it is open. So a warning comes
 //! first, and only a key that Enter does not give agrees to it.
 
 use crossterm::event::KeyEvent;
+use piecrust_client::browser::Browser;
 use piecrust_client::{Ask, Command, Found, MAX_SERVERS, OFFER_WARNING, Server, Servers};
 use piecrust_core::{Session, Source, Text};
 use ratatui::Frame;
@@ -25,6 +27,18 @@ pub(crate) const ENTRY: Entry = Entry {
     does: Does::Open(|| Box::<Page>::default()),
 };
 
+/// Characters of a title, and of an address or of an error.
+const TITLE: usize = 200;
+const LINE: usize = 500;
+/// Entries of a list of the shown tab.
+const ENTRIES: usize = 20;
+
+/// What a page wrote, on one line and cut short.
+fn one_line(text: &Text, most: usize) -> String {
+    let words = text.as_str().chars().take(most);
+    words.map(|c| if c == '\n' { ' ' } else { c }).collect()
+}
+
 /// The warning, for the server on this port.
 struct Confirm {
     port: u16,
@@ -42,7 +56,10 @@ struct Page {
     confirm: Option<Confirm>,
     /// Why the last try failed.
     why: Option<Text>,
+    browser: Browser,
     scroll: Scroll,
+    /// The user turned the pages away from the picked server.
+    away: bool,
 }
 
 /// One row of the list.
@@ -62,6 +79,14 @@ impl Page {
     }
 
     fn press_on_list(&mut self, key: &KeyEvent) -> Reply {
+        if keys::PAGE_UP.is(key) || keys::PAGE_DOWN.is(key) {
+            self.away = true;
+            return self.scroll.key(key);
+        }
+        // The first press goes back to the picked one.
+        if (keys::UP.is(key) || keys::DOWN.is(key)) && std::mem::take(&mut self.away) {
+            return Reply::Redraw;
+        }
         if keys::UP.is(key) {
             return self.pick(self.at.saturating_sub(1));
         }
@@ -131,7 +156,47 @@ impl Page {
             add(None, "", 0, theme::PLAIN);
             add(None, note, 0, theme::QUIET);
         }
+        self.add_tabs(&mut add);
         lines
+    }
+
+    /// The tabs, and of the shown one what was blocked and what went wrong.
+    fn add_tabs(&self, add: &mut impl FnMut(Option<usize>, &str, u16, Style)) {
+        if self.browser.tabs.is_empty() {
+            return;
+        }
+        add(None, "", 0, theme::PLAIN);
+        add(None, "브라우저의 탭", 0, theme::STRONG);
+        for tab in &self.browser.tabs {
+            let mut name = one_line(&tab.title, TITLE);
+            // A row of its own, or the marks would stand under the address before it.
+            if name.is_empty() {
+                name.push_str("제목 없음");
+            }
+            if tab.of_agent {
+                name.push_str(" (에이전트의 탭)");
+            }
+            if self.browser.shown == Some(tab.id) {
+                name.push_str(" (보는 탭)");
+            }
+            add(None, &name, theme::INDENT, theme::PLAIN);
+            let address = one_line(&tab.address, LINE);
+            add(None, &address, theme::INDENT * 2, theme::QUIET);
+        }
+        let lists = [
+            ("막은 곳", &self.browser.blocked),
+            ("오류", &self.browser.errors),
+        ];
+        for (name, entries) in lists {
+            if entries.is_empty() {
+                continue;
+            }
+            add(None, "", 0, theme::PLAIN);
+            add(None, &format!("{name} {}", entries.len()), 0, theme::STRONG);
+            for entry in entries.iter().take(ENTRIES) {
+                add(None, &one_line(entry, LINE), theme::INDENT, theme::PLAIN);
+            }
+        }
     }
 
     fn draw_list(&mut self, buffer: &mut Buffer, area: Rect) {
@@ -147,14 +212,18 @@ impl Page {
         let is_picked = |line: &Line| line.of == Some(self.at);
         // The picked one is in sight, from its first row on if it does not fit, and with the last
         // one what follows the list.
-        if self.at + 1 >= self.list.len() {
-            self.scroll.show(lines.len().saturating_sub(1));
-        }
-        if let Some(last) = lines.iter().rposition(is_picked) {
-            self.scroll.show(last);
-        }
-        if let Some(first) = lines.iter().position(is_picked) {
-            self.scroll.show(first);
+        if !self.away {
+            let tabs = !self.browser.tabs.is_empty();
+            // With tabs below, the end of the page is for who turns to it.
+            if self.at + 1 >= self.list.len() && !tabs {
+                self.scroll.show(lines.len().saturating_sub(1));
+            }
+            if let Some(last) = lines.iter().rposition(is_picked) {
+                self.scroll.show(last);
+            }
+            if let Some(first) = lines.iter().position(is_picked) {
+                self.scroll.show(first);
+            }
         }
         for (at, line) in self.scroll.shown(&lines) {
             let place = row(area, top + at);
@@ -212,16 +281,25 @@ impl Overlay for Page {
         self.confirm.take_if(|confirm| !runs(confirm.port));
     }
 
+    fn browser(&mut self, browser: &Browser) {
+        self.browser = browser.clone();
+    }
+
     fn source(&self) -> Option<Source> {
-        (!self.list.is_empty()).then_some(Source::Inside)
+        let shows = !self.list.is_empty() || !self.browser.tabs.is_empty();
+        shows.then_some(Source::Inside)
     }
 
     fn hints(&self) -> Vec<Key> {
         if self.confirm.is_some() {
             return vec![keys::YES, keys::ESCAPE.to("취소")];
         }
+        let mut pages = Vec::new();
+        if !self.browser.tabs.is_empty() {
+            pages.extend([keys::PAGE_UP, keys::PAGE_DOWN]);
+        }
         let Some(server) = self.list.get(self.at) else {
-            return Vec::new();
+            return pages;
         };
         let mut hints = Vec::new();
         let offered = server.address.is_some();
@@ -239,6 +317,7 @@ impl Overlay for Page {
         if self.list.len() > 1 {
             hints.extend([keys::UP, keys::DOWN]);
         }
+        hints.extend(pages);
         hints
     }
 

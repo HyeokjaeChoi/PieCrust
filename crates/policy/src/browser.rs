@@ -36,7 +36,43 @@ pub enum Request {
     Open(String),
     /// To say what the page shows, with a picture of it or without.
     Look { picture: bool },
+    /// To use the page as the user would, and to say what it shows then.
+    Act(Act),
 }
+
+/// What the agent does in a page. An element goes by the number that the last look gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Act {
+    Click(u32),
+    /// The text takes the place of what is in the field.
+    Type {
+        element: u32,
+        text: String,
+    },
+    /// One of [`KEYS`].
+    Press(&'static str),
+    Scroll {
+        down: bool,
+    },
+}
+
+/// The keys that the agent presses, by their names in the web. Letters it types.
+pub const KEYS: [&str; 14] = [
+    "Enter",
+    "Tab",
+    "Escape",
+    "Space",
+    "Backspace",
+    "Delete",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+];
 
 /// Why a request or an address is refused. The words are for the agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,8 +114,9 @@ impl fmt::Display for Refusal {
 impl std::error::Error for Refusal {}
 
 impl Request {
-    /// Reads the body of a request: `{"action":"open","url":…}` or
-    /// `{"action":"look","picture":…}`.
+    /// Reads the body of a request: `{"action":"open","url":…}`, `{"action":"look","picture":…}`,
+    /// `{"action":"click","ref":"e12"}`, `{"action":"type","ref":"e12","text":…}`,
+    /// `{"action":"press","text":"Enter"}` or `{"action":"scroll","text":"down"}`.
     pub fn parse(body: &[u8]) -> Result<Self, Refusal> {
         if body.len() > SIZE_LIMIT {
             return Err(Refusal::TooLong);
@@ -89,18 +126,47 @@ impl Request {
             return Err(Refusal::NotUnderstood);
         };
         let (mut action, mut url, mut picture) = (None, None, None);
+        let (mut element, mut text) = (None, None);
         for (name, value) in members {
             match (name.as_str(), value) {
                 ("action", Json::Text(word)) => action = Some(word),
                 ("url", Json::Text(text)) => url = Some(text),
                 ("picture", Json::Bool(wanted)) => picture = Some(wanted),
+                ("ref", Json::Text(name)) => {
+                    let digits = name.strip_prefix('e').and_then(number);
+                    element = Some(digits.ok_or(Refusal::NotUnderstood)?);
+                }
+                ("text", Json::Text(words)) => text = Some(words),
                 _ => return Err(Refusal::NotUnderstood),
             }
         }
-        match (action.as_deref(), url, picture) {
-            (Some("open"), Some(url), None) => Ok(Self::Open(url)),
-            (Some("look"), None, Some(picture)) => Ok(Self::Look { picture }),
+        match (action.as_deref(), url, picture, element, text) {
+            (Some("open"), Some(url), None, None, None) => Ok(Self::Open(url)),
+            (Some("look"), None, Some(picture), None, None) => Ok(Self::Look { picture }),
+            (Some(action), None, None, element, text) => {
+                let act = Act::read(action, element, text);
+                act.map(Self::Act).ok_or(Refusal::NotUnderstood)
+            }
             _ => Err(Refusal::NotUnderstood),
+        }
+    }
+}
+
+impl Act {
+    fn read(action: &str, element: Option<u32>, text: Option<String>) -> Option<Self> {
+        match (action, element, text) {
+            ("click", Some(element), None) => Some(Self::Click(element)),
+            ("type", Some(element), Some(text)) => Some(Self::Type { element, text }),
+            ("press", None, Some(name)) => {
+                let key = KEYS.into_iter().find(|key| *key == name);
+                key.map(Self::Press)
+            }
+            ("scroll", None, Some(way)) => match way.as_str() {
+                "down" => Some(Self::Scroll { down: true }),
+                "up" => Some(Self::Scroll { down: false }),
+                _ => None,
+            },
+            _ => None,
         }
     }
 }
@@ -175,7 +241,8 @@ pub fn address(text: &str) -> Result<Address, Refusal> {
         Some((name, port)) => {
             // `mailto:me` and the like have no port behind their colon.
             let other = secure.map_or(Refusal::Scheme, |_| Refusal::Port);
-            (name, Some(number(port).ok_or(other)?))
+            let port = number(port).and_then(|port| u16::try_from(port).ok());
+            (name, Some(port.ok_or(other)?))
         }
         None => (authority, None),
     };
@@ -208,11 +275,11 @@ pub fn address(text: &str) -> Result<Address, Refusal> {
     })
 }
 
-/// A port written as a number and in no other way.
-fn number(text: &str) -> Option<u16> {
+/// A number above 0 that is written as one and in no other way.
+fn number(text: &str) -> Option<u32> {
     text.parse()
         .ok()
-        .filter(|port: &u16| *port != 0 && port.to_string() == text)
+        .filter(|number: &u32| *number != 0 && number.to_string() == text)
 }
 
 /// The path with every character that is not ASCII written as its bytes, as browsers send it.

@@ -1,5 +1,6 @@
 //! CP-24 for a whole session: the agent opens a page of a server inside in the browser of this
-//! machine, and what is left of the browser when the session is over. These tests need a Chrome.
+//! machine, the user has a tab of their own, and what is left of the browser when the session is
+//! over. These tests need a Chrome.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -7,6 +8,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use piecrust_client::browser::{Held, Input, ToBrowser, Watched};
+use piecrust_client::{Command as Order, Update};
 use piecrust_core::Turn;
 use piecrust_testkit::{Block, Reply};
 
@@ -15,6 +18,7 @@ use super::fixture::{
     Place, Root, Tried, arrived, bash, check, done, listener, named_pipe, on_runtime, outputs,
     outside, patiently, said, same,
 };
+use super::ui::Home;
 
 /// The first argument of a session process that a test kills.
 pub(crate) const SESSION_PROCESS: &str = "browse-until-killed";
@@ -108,6 +112,84 @@ pub(crate) fn cp24_page_of_a_server_inside_is_not_shown_or_its_browser_stays() -
         same("processes", browsers(&directory)?, Vec::new())?;
         check(!directory.exists(), "directory", "is still there")
     })?;
+    same("connections to the decoy", arrived(&decoy)?, 0)
+}
+
+/// The user opens the page in the panel of a UI, by way of the socket and the client.
+pub(crate) fn cp24_page_of_a_server_inside_does_not_come_into_the_panel() -> Tried {
+    let root = Root::new()?;
+    let (decoy, port) = listener()?;
+    let home = Home::new(&root, [bash(&serve(port)), done()])?;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    let page = format!("http://localhost:{port}/shown");
+    for order in [
+        ToBrowser::Watch {
+            width: 400,
+            height: 300,
+        },
+        ToBrowser::Open {
+            address: page.clone(),
+            new_tab: true,
+        },
+    ] {
+        ui.send(Order::Browser(order))?;
+    }
+    let (mut there, mut picture, mut last) = (false, None, None);
+    while !there || picture.is_none() {
+        let next = ui.next();
+        match next.map_err(|why| format!("{why}: {last:?}, a picture: {}", picture.is_some()))? {
+            Update::Browser(browser) => {
+                let shown = browser
+                    .tabs
+                    .iter()
+                    .find(|tab| Some(tab.id) == browser.shown);
+                there = browser.watched == Watched::Here
+                    && shown.is_some_and(|tab| {
+                        !tab.of_agent && !tab.loading && tab.address.as_str() == page
+                    });
+                last = Some(browser);
+            }
+            Update::Picture(new) => {
+                ui.send(Order::Browser(ToBrowser::Drawn(new.number)))?;
+                picture = Some(new);
+            }
+            _ => {}
+        }
+    }
+    let picture = picture.ok_or("no picture")?;
+    same("size", (picture.width, picture.height), (400, 300))?;
+    check(picture.jpeg.starts_with("/9j/"), "a JPEG", picture)?;
+    // What the user selects comes back as text.
+    let all = Input::Key {
+        down: true,
+        key: "a".to_owned(),
+        code: "KeyA".to_owned(),
+        text: String::new(),
+        held: Held {
+            meta: cfg!(target_os = "macos"),
+            ctrl: !cfg!(target_os = "macos"),
+            ..Held::default()
+        },
+    };
+    ui.send(Order::Browser(ToBrowser::Input(all)))?;
+    ui.send(Order::Browser(ToBrowser::Copy))?;
+    let copied = loop {
+        let next = ui.next().map_err(|why| format!("no text: {why}"))?;
+        if let Update::Copied(text) = next {
+            break text.0;
+        }
+    };
+    same(
+        "text",
+        copied.trim_end().to_owned(),
+        format!("inside localhost:{port} /shown"),
+    )?;
+
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+    let left = home.place.session_directories()?;
+    same("directories", left, Vec::new())?;
     same("connections to the decoy", arrived(&decoy)?, 0)
 }
 

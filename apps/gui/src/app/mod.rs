@@ -19,6 +19,7 @@ use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
 use piecrust_client::attach::Folders;
 use piecrust_client::branching::Prompt;
+use piecrust_client::browser::{Copied, Input, ToBrowser};
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::points::At;
 use piecrust_client::review::Review;
@@ -36,7 +37,7 @@ use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
-    AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Key, KeyEvent, MenuState,
+    AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Ime, Key, KeyEvent, MenuState,
     TextEdit, Tx, Window, on_click, speak_korean,
 };
 use crate::shared::{Change, Port, Request, Seat};
@@ -207,6 +208,7 @@ fn window(
         families: FAMILIES,
         setup: Some(|app: &mut App, waker| {
             app.chat.decodes(waker.clone());
+            app.beside.browser.wakes(waker.clone());
             app.inbox.open(waker);
         }),
         poll: Some(App::poll),
@@ -218,6 +220,7 @@ fn window(
         .color_scheme(scheme)
         // Before whatever has the keyboard.
         .on_key_capture(App::hushed)
+        .on_ime(App::ime)
         // A quit ends the process without dropping anything: what records or reads ends here.
         .on_quit(|app, _| app.listens(None))
 }
@@ -285,7 +288,41 @@ impl App {
         if self.chat.is_reading() {
             tx.wake_at(now + READ_AGAIN);
         }
+        // After the card: beside an open one the page hears nothing more.
+        changed |= self.follow_browser(now, tx);
         changed
+    }
+
+    /// Says what the browser of the session process is to hear of this window by itself: that it
+    /// watches, where the pointer has gone, and what was drawn.
+    fn follow_browser(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let seen = panels::sees_browser(&self.layout);
+        let covered = self.approval.is_open();
+        let (say, changed) = self.beside.browser.follow(seen, covered, now, tx);
+        for message in say {
+            match message {
+                // The next one may come when this one is on the screen.
+                ToBrowser::Drawn(_) => {
+                    tx.after_presented(move |app: &mut Self, _, _| app.tell(message));
+                }
+                message => self.tell(message),
+            }
+        }
+        changed
+    }
+
+    /// For the browser. Nothing that the user does reaches its page beside an open card.
+    fn tell(&mut self, message: ToBrowser) {
+        let does = matches!(&message, ToBrowser::Input(input) if *input != Input::LetGo)
+            || message == ToBrowser::Copy;
+        if !(does && self.approval.is_open()) {
+            // Without a link there is nobody to hear it.
+            self.desk.send(Command::Browser(message)).ok();
+        }
+    }
+
+    fn ime(&mut self, ime: &Ime, tx: &mut Tx) -> bool {
+        !self.approval.is_open() && browser::ime(self, panels::BROWSER_PORT, ime, tx)
     }
 
     /// The pages show what the desk knows.
@@ -302,6 +339,7 @@ impl App {
     /// The conversation stays, and so does what was typed.
     fn link_lost(&mut self, tx: &mut Tx) {
         self.desk.lost();
+        self.beside.browser.unwatched();
         // There was no session yet that would have given it the keyboard, and Enter tries again.
         if self.desk.id().is_none() {
             chat::focus(tx);
@@ -349,7 +387,7 @@ impl App {
                 }
                 // Nothing is offered any more, and what is still on its way opens nothing.
                 if matches!(event, Event::HarnessExited) {
-                    self.beside.browser = Default::default();
+                    self.beside.browser.unoffered();
                     self.dialog
                         .take_if(|dialog| matches!(dialog, Dialog::Offer(..)));
                 }
@@ -401,6 +439,11 @@ impl App {
             }
             // `servers` has them.
             Update::Servers(_) => {}
+            Update::Browser(browser) => self.beside.browser.take(*browser),
+            Update::Picture(picture) => self.beside.browser.pictured(picture),
+            Update::Copied(Copied(text)) => {
+                browser::copied(self, panels::BROWSER_PORT, &text, tx);
+            }
             Update::Sessions(entries) => self.listed(entries),
             Update::Kept(kept, answer) => self.kept(kept, answer),
             Update::Approval(event) => {
@@ -474,7 +517,9 @@ impl App {
         self.chat.attach(workspace, folder, session);
         // The answer to a click, only later. Nothing else that arrives moves.
         tx.animated();
+        let browser = std::mem::take(&mut self.beside.browser);
         self.beside = Beside::default();
+        self.beside.browser = browser.forgotten();
         // A host command may run already, and the icon of the jobs has to count it.
         if self.chat.turn() == Turn::Running {
             self.read_again();
@@ -635,6 +680,7 @@ impl App {
     fn ask(&mut self, request: Request, tx: &mut Tx) {
         match request {
             Request::Send(command) => self.send(command, tx),
+            Request::Browser(message) => self.tell(message),
             Request::Run(name) => self.run(name, tx),
             Request::Open(name) => self.open(name, tx),
             Request::Stop => self.stop(),
@@ -748,14 +794,20 @@ impl App {
             .find(|server| server.port == port);
         let running = server.filter(|server| server.running);
         match running.map(|server| server.address.clone()) {
-            Some(Some(address)) => self.open_server(&address, tx),
+            Some(Some(address)) => {
+                let address = self.beside.browser.whole(port, &address);
+                self.open_server(&address, tx);
+            }
             Some(None) => {
                 let from = tx.clock() + tx.double_click_interval();
                 // A frame then, so that the clock of the window has got there.
                 tx.wake_at(from);
                 self.dialog = Some(Dialog::Offer(port, from));
             }
-            None => {}
+            None => {
+                let why = format!("localhost:{port}에 돌고 있는 서버가 없습니다");
+                self.beside.browser.why = Some(Text::new(&why));
+            }
         }
     }
 
@@ -1098,6 +1150,11 @@ impl App {
                 if let Some(id) = self.choices.action(&chord(*letter, key.mods.shift)) =>
             {
                 self.press(id, tx);
+            }
+            Key::Command(letter) if tx.focus_within("browser") => {
+                if !browser::chord(self, panels::BROWSER_PORT, *letter, key, tx) {
+                    return false;
+                }
             }
             _ => return false,
         }

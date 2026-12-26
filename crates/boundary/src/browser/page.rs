@@ -24,6 +24,25 @@ const STATES: [&str; 6] = [
     "checked", "disabled", "expanded", "pressed", "selected", "invalid",
 ];
 
+/// What can be clicked or typed into, also when nothing can be focused in it.
+const USABLE: [&str; 15] = [
+    "button",
+    "checkbox",
+    "combobox",
+    "link",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "option",
+    "radio",
+    "searchbox",
+    "slider",
+    "spinbutton",
+    "switch",
+    "tab",
+    "textbox",
+];
+
 /// Things that happened since the last look. A page can make them up without end.
 #[derive(Debug, Default)]
 pub(super) struct Lines {
@@ -45,6 +64,10 @@ impl Lines {
             self.kept.pop_front();
             self.left_out += 1;
         }
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &str> {
+        self.kept.iter().map(String::as_str)
     }
 
     /// Writes them below a heading and forgets them.
@@ -95,7 +118,11 @@ pub(super) fn frames_of(tree: &Value) -> Vec<(String, String)> {
 /// The elements of a page in the order in which a screen reader meets them, one in each line:
 /// what it is, its name, its value and its states. `tree` is what Chrome says of its
 /// accessibility. The value of a field for passwords is dots in there.
-pub(super) fn elements(tree: &Value, text: &mut String) {
+///
+/// What can be used has a number behind it, which is Chrome's own: it means the same element for as
+/// long as the page is there. The numbers are returned.
+pub(super) fn elements(tree: &Value, text: &mut String) -> Vec<u32> {
+    let mut numbers = Vec::new();
     let nodes = tree.get("nodes").and_then(Value::as_array);
     let named = |node: &'_ Value| node.get("nodeId")?.as_str().map(str::to_owned);
     // Chrome gives them level by level.
@@ -112,7 +139,16 @@ pub(super) fn elements(tree: &Value, text: &mut String) {
         let Some(node) = all.remove(&id) else {
             continue;
         };
-        let (line, own) = element(node, &around);
+        let (mut line, own, usable) = element(node, &around);
+        let number = node.get("backendDOMNodeId").and_then(Value::as_u64);
+        let number = number.and_then(|number| u32::try_from(number).ok());
+        if let (true, Some(number)) = (usable, number) {
+            let _written = write!(line, " (e{number})");
+            numbers.push(number);
+        }
+        if !line.is_empty() {
+            line.push('\n');
+        }
         let around = own.map_or(around, Rc::new);
         let below = node.get("childIds").and_then(Value::as_array);
         let below = below.into_iter().flatten().rev().filter_map(Value::as_str);
@@ -123,15 +159,16 @@ pub(super) fn elements(tree: &Value, text: &mut String) {
         }
         text.push_str(&line);
     }
+    numbers
 }
 
 /// The name and the value of an element.
 type Said = (String, String);
 
-/// The line of an element, which is empty if there is nothing to say, and what it has said. The
-/// text in a button or in a field is its name or its value too, and once is enough: `around` is
-/// what the closest element around it has said.
-fn element(node: &Value, around: &Said) -> (String, Option<Said>) {
+/// The line of an element, which is empty if there is nothing to say, what it has said, and whether
+/// it can be used. The text in a button or in a field is its name or its value too, and once is
+/// enough: `around` is what the closest element around it has said.
+fn element(node: &Value, around: &Said) -> (String, Option<Said>, bool) {
     let of = |name: &str| node.get(name).and_then(|value| value.get("value"));
     let role = of("role").and_then(Value::as_str).unwrap_or_default();
     let name = of("name").and_then(Value::as_str).unwrap_or_default();
@@ -144,8 +181,9 @@ fn element(node: &Value, around: &Said) -> (String, Option<Said>) {
     let said = role == "StaticText" && (name == around.0 || name == around.1);
     let ignored = node.get("ignored").and_then(Value::as_bool) == Some(true);
     if said || ignored || SILENT.contains(&role) {
-        return (String::new(), None);
+        return (String::new(), None, false);
     }
+    let mut usable = USABLE.contains(&role);
     let mut line = match role {
         "StaticText" => "text".to_owned(),
         role => cut(role, NAME),
@@ -156,7 +194,6 @@ fn element(node: &Value, around: &Said) -> (String, Option<Said>) {
     if !value.is_empty() {
         let _written = write!(line, " value {:?}", cut(&value, NAME));
     }
-    let mut speaks = !name.is_empty() || !value.is_empty();
     let states = node.get("properties").and_then(Value::as_array);
     for state in states.into_iter().flatten() {
         let name = state.get("name").and_then(Value::as_str);
@@ -166,8 +203,7 @@ fn element(node: &Value, around: &Said) -> (String, Option<Said>) {
             Some(Value::String(word)) => cut(word, NAME),
             _ => continue,
         };
-        // What can be used is worth a line without a name too.
-        speaks |= name == "focusable" && word == "true";
+        usable |= name == "focusable" && word == "true";
         if !STATES.contains(&name) || (word == "false" && name != "checked") {
             continue;
         }
@@ -176,11 +212,11 @@ fn element(node: &Value, around: &Said) -> (String, Option<Said>) {
             _ => write!(line, " {name}={word}"),
         };
     }
-    if !speaks {
-        return (String::new(), None);
+    // What can be used is worth a line without a name too.
+    if !usable && name.is_empty() && value.is_empty() {
+        return (String::new(), None, false);
     }
-    line.push('\n');
-    (line, Some((name.to_owned(), value)))
+    (line, Some((name.to_owned(), value)), usable)
 }
 
 #[cfg(test)]
@@ -203,7 +239,12 @@ mod tests {
 
     fn read(nodes: &[Value]) -> String {
         let mut text = String::new();
-        elements(&json!({ "nodes": nodes }), &mut text);
+        let numbers = elements(&json!({ "nodes": nodes }), &mut text);
+        let written = text.lines().filter_map(|line| {
+            let (_, number) = line.strip_suffix(')')?.rsplit_once(" (e")?;
+            number.parse().ok()
+        });
+        assert_eq!(numbers, written.collect::<Vec<u32>>());
         text
     }
 
@@ -217,13 +258,18 @@ mod tests {
         ]);
         let field = json!({ "value": { "value": "kim" }, "properties": states });
         let field = with(node("4", "textbox", "Name", &["9"]), field);
+        let field = with(field, json!({ "backendDOMNodeId": 40 }));
         let hidden = node("5", "generic", "hidden", &["10", "11"]);
         let hidden = with(hidden, json!({ "ignored": true }));
         let icon = json!([{ "name": "focusable", "value": { "value": true } }]);
-        let icon = with(node("6", "button", "", &[]), json!({ "properties": icon }));
+        let icon = json!({ "properties": icon, "backendDOMNodeId": 60 });
+        let icon = with(node("6", "generic", "", &[]), icon);
         let page = [
             node("1", "RootWebArea", "title", &["2", "3", "4", "5", "6", "7"]),
-            node("2", "heading", "one", &["8"]),
+            with(
+                node("2", "heading", "one", &["8"]),
+                json!({ "backendDOMNodeId": 20 }),
+            ),
             node("3", "paragraph", "", &["12"]),
             field,
             hidden,
@@ -235,8 +281,9 @@ mod tests {
             node("11", "StaticText", "one", &[]),
             node("12", "StaticText", "one", &[]),
         ];
-        let expected = "heading \"one\"\ntext \"one\"\ntextbox \"Name\" value \"kim\" invalid\n\
-                        text \"one\"\ntext \"one\"\nbutton\n";
+        let expected = "heading \"one\"\ntext \"one\"\n\
+                        textbox \"Name\" value \"kim\" invalid (e40)\n\
+                        text \"one\"\ntext \"one\"\ngeneric (e60)\n";
         assert_eq!(read(&page), expected);
         assert_eq!(read(&[]), "");
     }

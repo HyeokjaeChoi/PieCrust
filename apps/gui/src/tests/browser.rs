@@ -18,7 +18,7 @@ fn server(port: u16, running: bool, address: Option<&str>) -> Server {
 }
 
 impl Ui {
-    fn open_servers(&mut self) {
+    pub(super) fn open_servers(&mut self) {
         let mods = Mods {
             shift: true,
             ..COMMAND
@@ -35,7 +35,14 @@ impl Ui {
         self.update(Update::Found(Ask::Offer(port), found));
     }
 
-    fn opened(&mut self) -> Vec<String> {
+    /// What was asked of the session process, without what the browser hears.
+    fn asked_of_session(&mut self) -> Vec<Command> {
+        let mut sent = self.sent();
+        sent.retain(|command| !matches!(command, Command::Browser(_)));
+        sent
+    }
+
+    pub(super) fn opened(&mut self) -> Vec<String> {
         self.window.take_url_requests()
     }
 
@@ -61,7 +68,7 @@ fn cp25_gui_server_is_offered_without_the_users_word() {
     assert!(!ui.shows("localhost:5173"));
     ui.open_servers();
     assert!(ui.shows("localhost:5173"));
-    assert_eq!(ui.sent(), []);
+    assert_eq!(ui.asked_of_session(), []);
 
     // The warning comes first, and neither Enter, typed twice, nor Esc agrees to it.
     for key in [Key::Enter, Key::Escape] {
@@ -73,7 +80,7 @@ fn cp25_gui_server_is_offered_without_the_users_word() {
         ui.press(key);
         assert!(!ui.asks_to_open());
         ui.press(Key::Enter);
-        assert_eq!(ui.sent(), []);
+        assert_eq!(ui.asked_of_session(), []);
     }
     // The second click of a double click, right where the question came up.
     ui.window.click_by_role("button", OPEN_IT);
@@ -81,13 +88,13 @@ fn cp25_gui_server_is_offered_without_the_users_word() {
     ui.settle();
     assert!(ui.asks_to_open());
     ui.press(Key::Escape);
-    assert_eq!(ui.sent(), []);
+    assert_eq!(ui.asked_of_session(), []);
     // An answer that nobody asked for.
     ui.offered(5173, ADDRESS);
     assert_eq!(ui.opened(), Vec::<String>::new());
 
     ui.say_yes();
-    assert_eq!(ui.sent(), [Command::Ask(Ask::Offer(5173))]);
+    assert_eq!(ui.asked_of_session(), [Command::Ask(Ask::Offer(5173))]);
     assert_eq!(ui.opened(), Vec::<String>::new());
     ui.offered(3000, ADDRESS);
     assert_eq!(ui.opened(), Vec::<String>::new());
@@ -139,13 +146,13 @@ fn cp12_gui_offered_server_cannot_be_found_or_withdrawn() {
         ui.click("button", OPEN_IT);
         assert!(!ui.asks_to_open());
         assert_eq!(ui.opened(), [ADDRESS]);
-        assert_eq!(ui.sent(), []);
+        assert_eq!(ui.asked_of_session(), []);
         // One that stopped is still offered.
         ui.servers([server(5173, false, Some(ADDRESS))]);
         assert!(ui.shows("멈췄습니다") && ui.shows(ADDRESS));
         assert!(!ui.names("button").contains(&OPEN_IT.into()));
         ui.click("button", "그만 내주기");
-        assert_eq!(ui.sent(), [Command::Ask(Ask::Withdraw(5173))]);
+        assert_eq!(ui.asked_of_session(), [Command::Ask(Ask::Withdraw(5173))]);
     }
 
     let mut ui = Ui::new(WIDE);
@@ -254,6 +261,6 @@ fn cp10_gui_page_of_servers_disguises_itself() {
         assert!(ui.names("alertdialog").is_empty() && ui.names("alert").is_empty());
         assert!(ui.names("button").iter().all(|name| name != "열기"));
         assert_eq!(ui.opened(), Vec::<String>::new());
-        assert_eq!(ui.sent(), []);
+        assert_eq!(ui.asked_of_session(), []);
     }
 }

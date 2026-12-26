@@ -18,6 +18,8 @@ mod mcp;
 mod sessions;
 mod todo;
 
+pub(super) use browser::{PORT as BROWSER_PORT, seen as sees_browser};
+
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -75,10 +77,10 @@ pub(super) static PANELS: &[Panel] = &[
     files::PANEL,
     git::PANEL,
     jobs::PANEL,
+    browser::PANEL,
     todo::PANEL,
     guidance::PANEL,
     mcp::PANEL,
-    browser::PANEL,
     cost::PANEL,
     environment::PANEL,
 ];

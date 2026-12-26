@@ -21,43 +21,46 @@ pub(super) struct Gone;
 
 /// Dropping it closes the pipes, and Chrome ends.
 #[derive(Debug)]
-pub(super) struct Pipe {
-    orders: SyncSender<String>,
-    messages: mpsc::Receiver<Value>,
+pub(super) struct Orders {
+    to: SyncSender<String>,
     last: u64,
 }
 
-impl Pipe {
-    /// Both directions block, so each has a thread of its own.
-    pub(super) fn new(mut to: ChildStdin, from: ChildStdout) -> io::Result<Self> {
-        let (orders, written) = sync_channel::<String>(ORDERS);
-        thread::Builder::new()
-            .name("piecrust-to-browser".to_owned())
-            .spawn(move || {
-                for order in written {
-                    if to.write_all(order.as_bytes()).is_err() {
-                        break;
-                    }
-                }
-            })?;
-        let (heard, messages) = mpsc::channel(MESSAGES);
-        thread::Builder::new()
-            .name("piecrust-browser".to_owned())
-            .spawn(move || {
-                let mut from = BufReader::new(from);
-                while let Some(message) = read(&mut from) {
-                    if heard.blocking_send(message).is_err() {
-                        break;
-                    }
-                }
-            })?;
-        Ok(Self {
-            orders,
-            messages,
-            last: 0,
-        })
-    }
+/// What Chrome says. Dropping it closes the pipes too.
+#[derive(Debug)]
+pub(super) struct Messages(mpsc::Receiver<Value>);
 
+/// Both directions block, so each has a thread of its own.
+pub(super) fn open(mut to: ChildStdin, from: ChildStdout) -> io::Result<(Orders, Messages)> {
+    let (orders, written) = sync_channel::<String>(ORDERS);
+    thread::Builder::new()
+        .name("piecrust-to-browser".to_owned())
+        .spawn(move || {
+            for order in written {
+                if to.write_all(order.as_bytes()).is_err() {
+                    break;
+                }
+            }
+        })?;
+    let (heard, messages) = mpsc::channel(MESSAGES);
+    thread::Builder::new()
+        .name("piecrust-browser".to_owned())
+        .spawn(move || {
+            let mut from = BufReader::new(from);
+            while let Some(message) = read(&mut from) {
+                if heard.blocking_send(message).is_err() {
+                    break;
+                }
+            }
+        })?;
+    let orders = Orders {
+        to: orders,
+        last: 0,
+    };
+    Ok((orders, Messages(messages)))
+}
+
+impl Orders {
     /// Tells Chrome to do something, in this tab or as a whole. The number comes back with its
     /// answer.
     pub(super) fn order(
@@ -72,13 +75,15 @@ impl Pipe {
             order.insert("sessionId".to_owned(), json!(session));
         }
         // JSON has no NUL in it.
-        let sent = self.orders.try_send(format!("{order}\0"));
+        let sent = self.to.try_send(format!("{order}\0"));
         sent.map(|()| self.last).map_err(|_| Gone)
     }
+}
 
+impl Messages {
     /// The next message. May be dropped anywhere.
     pub(super) async fn next(&mut self) -> Result<Value, Gone> {
-        self.messages.recv().await.ok_or(Gone)
+        self.0.recv().await.ok_or(Gone)
     }
 }
 
