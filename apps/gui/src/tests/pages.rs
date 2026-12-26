@@ -2470,3 +2470,28 @@ fn cp12_gui_place_is_lost_when_the_sidebar_comes_back_by_its_key() {
         assert!(focused.focus_visible, "{focused:#?}");
     }
 }
+
+#[test]
+fn cp12_gui_place_that_is_read_is_lost_when_tab_comes_to_the_conversation() {
+    // At the newest of it, and scrolled far up.
+    for (size, up) in [(USUAL, 0), (USUAL, 3), (SMALL, 0)] {
+        let mut ui = Ui::after(size, fixtures::long_session(12));
+        for _ in 0..up {
+            ui.press(Key::PageUp);
+        }
+        let before = conversation(&ui);
+        let there = |ui: &Ui| {
+            let elements = ui.window.elements();
+            elements.iter().any(|element| {
+                element.focused && element.accessible_name.as_deref() == Some("대화 기록")
+            })
+        };
+        for _ in 0..40 {
+            if !there(&ui) {
+                ui.press(Key::Tab);
+            }
+        }
+        assert!(there(&ui), "{size:?}");
+        assert_eq!(conversation(&ui), before, "{size:?} {up}");
+    }
+}
