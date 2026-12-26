@@ -197,9 +197,8 @@ impl Served {
         Some(self.alone_since + patience)
     }
 
-    /// Lets `change` put the events into the state, and then sends them to every UI. In this order,
-    /// because a UI may ask for something as soon as it hears that the agent rests. A UI attached
-    /// from now on finds them in the state.
+    /// Lets `change` put the events into the state and sends them to every UI. A UI attached from
+    /// now on finds them in the state.
     pub(crate) fn send(&mut self, events: Vec<Event>, change: impl FnOnce(Vec<Event>)) {
         for event in &events {
             match event {
@@ -216,25 +215,8 @@ impl Served {
         }
         let first = self.next;
         self.next += events.len() as u64;
-        if self.uis.is_empty() || events.is_empty() {
-            change(events);
-            return;
-        }
-        let message = ToUi::Events { first, events };
-        let bytes: Option<Arc<[u8]>> = encode(&message).ok().map(Arc::from);
-        if let ToUi::Events { events, .. } = message {
-            change(events);
-        }
         let reserved = if self.ending { 0 } else { FOR_THE_END };
-        self.uis.retain(|ui| {
-            let room = ui.queue.capacity() > reserved;
-            let takes = room && bytes.as_ref().is_some_and(|bytes| ui.takes(bytes));
-            if !takes {
-                ui.task.abort();
-                self.cut = true;
-            }
-            takes
-        });
+        self.cut |= tell(&mut self.uis, first, events, reserved, change);
     }
 
     /// Keeps the view whenever the session comes to rest, so that a killed process loses only
@@ -304,6 +286,37 @@ impl Served {
         let read = async { while self.tasks.join_next().await.is_some() {} };
         drop(timeout(LAST_WORDS, read).await);
     }
+}
+
+/// Lets `change` put the events into the state, and then sends them to these UIs. In this order,
+/// because a UI may ask for something as soon as it hears that the agent rests. Returns whether one
+/// was cut.
+fn tell(
+    uis: &mut Vec<Ui>,
+    first: u64,
+    events: Vec<Event>,
+    reserved: usize,
+    change: impl FnOnce(Vec<Event>),
+) -> bool {
+    if uis.is_empty() || events.is_empty() {
+        change(events);
+        return false;
+    }
+    let message = ToUi::Events { first, events };
+    let bytes: Option<Arc<[u8]>> = encode(&message).ok().map(Arc::from);
+    if let ToUi::Events { events, .. } = message {
+        change(events);
+    }
+    let before = uis.len();
+    uis.retain(|ui| {
+        let room = ui.queue.capacity() > reserved;
+        let takes = room && bytes.as_ref().is_some_and(|bytes| ui.takes(bytes));
+        if !takes {
+            ui.task.abort();
+        }
+        takes
+    });
+    uis.len() < before
 }
 
 /// What the list shows of a prompt: the beginning of what the user wrote, not of the list of the
@@ -590,5 +603,28 @@ async fn refuse(mut stream: UnixStream, reason: &str) {
     if let Ok(message) = encode(&ToUi::Refused(Text::new(reason))) {
         // It may be gone already.
         drop(timeout(LAST_WORDS, stream.write_all(&message)).await);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cp21_ui_hears_of_the_end_before_its_question_is_taken() {
+        let (queue, mut queued) = mpsc::channel(2);
+        let task = tokio::spawn(pending::<()>()).abort_handle();
+        let ui = Ui {
+            queue,
+            waiting: Arc::default(),
+            task,
+        };
+        let mut changed = 0;
+        let cut = tell(&mut vec![ui], 0, vec![Event::Abort], 0, |events| {
+            changed = events.len();
+            assert!(queued.try_recv().is_err(), "told before the state changed");
+        });
+        assert_eq!((changed, cut), (1, false));
+        assert!(queued.try_recv().is_ok(), "not told");
     }
 }
