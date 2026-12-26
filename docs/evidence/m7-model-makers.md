@@ -133,7 +133,9 @@ pi 1.10.0이 스스로 보내는 것 가운데 위에 드는 것은 없다. `sto
 | Upstage | `solar-pro-4`는 저장도 학습도 하지 않는다. `solar-pro-4-contributor`는 1년 두고 학습에 쓴다 [upstage-model] |
 | Subquadratic | 60일 안에 지운다. `store`의 기본값이 저장이다 [subq-data] |
 | OpenRouter | 켜지 않으면 내용을 기록하지 않는다. 돌리는 회사의 규칙은 따로이고 `data_collection: "deny"`로 모으는 곳을 뺄 수 있다 [or-faq, or-routing] |
-| Moonshot, MiniMax | 이번에 읽지 않았다 |
+| Anthropic | 보관은 미국(고를 수 있는 곳이 그것뿐이다), 처리는 기본값이 여러 나라이고 요청이나 Console에서 미국으로 묶을 수 있다 [ant-geo]. 30일 안에 지우고, 사용 정책에 걸린 것은 2년까지 둔다 [ant-keep]. 고객의 내용으로 학습하지 않는다. 경쟁하는 제품과 모델에 쓸 수 없다 [ant-terms] |
+| MiniMax | 회사는 싱가포르이고 데이터 센터는 미국이다. 두는 기간은 적혀 있지 않다(필요한 동안) [minimax-privacy]. 넣은 것과 답을 서비스를 만들고 고치는 데 쓸 수 있다. 답을 다른 AI 모델을 고치는 데 쓸 수 없다 [minimax-terms] |
+| Moonshot | 이번에 읽지 않았다 |
 
 쓰는 법에 대한 것: Z.ai의 Coding Plan은 정해진 도구에서만 허용되고 어기면 계정이 막힐 수 있다 [zai-devpack]. 그래서 쓴 만큼 내는 주소만 쓴다. Kimi, Qwen, MiniMax의 구독 상품도 같은 까닭으로 넣지 않는다.
 
@@ -165,14 +167,14 @@ pi 1.10.0은 답에 든 `server_tool_use`와 `web_search_tool_result`를 읽지 
 
 모두 2026-12-26에 열었고 200을 받았다.
 
-- Anthropic: [ant-websearch](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool), [ant-pricing](https://platform.claude.com/docs/en/about-claude/pricing), [ant-subproc](https://trust.anthropic.com/subprocessors)
+- Anthropic: [ant-geo](https://platform.claude.com/docs/en/manage-claude/data-residency), [ant-keep](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data), [ant-terms](https://www.anthropic.com/legal/commercial-terms), [ant-websearch](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool), [ant-pricing](https://platform.claude.com/docs/en/about-claude/pricing), [ant-subproc](https://trust.anthropic.com/subprocessors)
 - OpenAI: [openai-pricing](https://developers.openai.com/api/docs/pricing.md), [openai-create](https://developers.openai.com/api/reference/resources/responses/methods/create.md), [openai-reasoning](https://developers.openai.com/api/docs/guides/reasoning.md), [openai-websearch](https://developers.openai.com/api/docs/guides/tools-web-search.md), [openai-yourdata](https://developers.openai.com/api/docs/guides/your-data.md)
 - Google: [google-generate](https://aistudio.google.com/api-reference/generate-content/generate-content.md), [google-signatures](https://aistudio.google.com/docs/thought-signatures.md?generate-content=true), [google-openai](https://aistudio.google.com/docs/openai.md), [google-thinking](https://ai.google.dev/gemini-api/docs/thinking.md.txt), [google-interactions](https://ai.google.dev/gemini-api/docs/interactions.md.txt), [google-pricing](https://aistudio.google.com/docs/pricing.md), [google-terms](https://aistudio.google.com/docs/terms.md)
 - xAI: [xai-quick](https://docs.grok.com/developers/quickstart.md), [xai-regions](https://docs.grok.com/developers/advanced-api-usage/regions.md), [xai-pricing](https://docs.grok.com/developers/pricing.md), [xai-security](https://docs.grok.com/developers/faq/security.md), [xai-sdk](https://github.com/xai-org/xai-sdk-ts/blob/main/CHANGELOG.md)
 - Meta: [meta-resp](https://dev.meta.ai/docs/protocols/responses.md), [meta-models](https://dev.meta.ai/docs/models.md), [meta-pricing](https://dev.meta.ai/docs/pricing-rate-limits.md), [meta-tos](https://dev.meta.ai/legal/terms-of-service), [meta-geo](https://dev.meta.ai/legal/geographic-use-policy)
 - DeepSeek: [deepseek-pricing](https://api-docs.deepseek.com/quick_start/pricing/), [deepseek-thinking](https://api-docs.deepseek.com/guides/thinking_mode/), [deepseek-chat](https://api-docs.deepseek.com/api/create-chat-completion), [deepseek-privacy](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html)
 - Moonshot: [kimi-overview](https://platform.kimi.ai/docs/api/overview.md), [kimi-chat](https://platform.kimi.ai/docs/api/chat.md), [kimi-pricing](https://platform.kimi.ai/docs/pricing/chat.md)
-- MiniMax: [minimax-anthropic](https://platform.minimax.io/docs/api-reference/text-anthropic-api.md), [minimax-price](https://platform.minimax.io/docs/pricing/overview.md), [minimax-messages](https://platform.minimax.io/docs/api-reference/text-chat-anthropic.md), 읽을 수 있는 길이 1M은 [minimax-models](https://platform.minimax.io/docs/guides/models-intro.md)
+- MiniMax: [minimax-privacy](https://platform.minimax.io/protocol/privacy-policy) (2026-12-02부터), [minimax-terms](https://platform.minimax.io/protocol/terms-of-service) (2026-12-20부터), [minimax-anthropic](https://platform.minimax.io/docs/api-reference/text-anthropic-api.md), [minimax-price](https://platform.minimax.io/docs/pricing/overview.md), [minimax-messages](https://platform.minimax.io/docs/api-reference/text-chat-anthropic.md), 읽을 수 있는 길이 1M은 [minimax-models](https://platform.minimax.io/docs/guides/models-intro.md)
 - Z.ai: [zai-chat](https://docs.z.ai/api-reference/llm/chat-completion.md), [zai-price](https://docs.z.ai/guides/overview/pricing.md), [zai-privacy](https://docs.z.ai/legal-agreement/privacy-policy.md), [zai-devpack](https://docs.z.ai/devpack/usage-policy.md)
 - Alibaba: [qwen-base](https://www.alibabacloud.com/help/en/model-studio/base-url), [qwen-chat](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions), [qwen-price](https://www.alibabacloud.com/help/en/model-studio/model-pricing), [qwen-privacy](https://www.alibabacloud.com/help/en/model-studio/privacy-notice)
 - Mistral: [mistral-chat](https://docs.mistral.ai/api/endpoint/chat), [mistral-price](https://docs.mistral.ai/inference/pricing), [mistral-terms](https://legal.mistral.ai/terms/commercial-terms-of-service)

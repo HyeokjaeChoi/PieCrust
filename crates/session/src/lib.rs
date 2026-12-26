@@ -81,6 +81,7 @@ use piecrust_boundary::{
     McpToken, NotBrought, Notes, Outside, Programs, Refusal, Servers, Settle, SignIns, Started,
     Surroundings, UserEnvironment, WithoutGit, not_chosen,
 };
+use piecrust_core::makers::{self, Maker};
 use piecrust_core::status::{Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, search, step};
 use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with};
@@ -940,8 +941,13 @@ impl Loop {
                             continue;
                         }
                         self.chosen.insert(model.clone());
-                        self.model = Some(model.clone());
+                        let before = self.model.replace(model.clone());
                         self.decide(started);
+                        let before = before.as_deref().and_then(makers::of);
+                        let maker = makers::of(model).filter(|maker| before != Some(*maker));
+                        if let Some(maker) = maker {
+                            self.explain(goes_to(maker));
+                        }
                     }
                     if let Order::Search(by) = &order {
                         let opens = by.as_ref().and_then(|_| started.opening_search());
@@ -1174,6 +1180,13 @@ fn then(
             Err(refusal) => failed(refusal.to_string()),
         }
     })
+}
+
+fn goes_to(maker: &Maker) -> String {
+    format!(
+        "여기부터 {}의 모델입니다. 다음 요청부터 지금까지의 대화도 함께 그 회사로 갑니다.",
+        maker.name
+    )
 }
 
 /// Waits until the key of a maker is read, and for ever if none is asked for.

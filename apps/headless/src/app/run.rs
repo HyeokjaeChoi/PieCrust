@@ -12,6 +12,7 @@ use piecrust_client::approval::{self, Answer, Question, RequestId, What};
 use piecrust_client::{
     Command, Commands, Config, Open, SessionEntry, Update, connect, here, last_in,
 };
+use piecrust_core::keys::how;
 use piecrust_core::status::Order;
 use piecrust_core::{
     Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, quoted, search, step,
@@ -80,6 +81,8 @@ struct Run {
     /// Why the last message is no answer.
     unfinished: Option<String>,
     refused: Vec<(RequestId, String)>,
+    /// The session has taken the order of `--model`.
+    model_taken: bool,
     /// What the session had cost before this run, in millionths of a dollar.
     before: u64,
     /// Set once the session is told to end.
@@ -130,6 +133,7 @@ pub(super) fn run(args: Args, prompt: String) -> ExitCode {
         answer: String::new(),
         unfinished: None,
         refused: Vec::new(),
+        model_taken: false,
         before: 0,
         ending: None,
         lock: None,
@@ -427,11 +431,13 @@ impl Run {
         let status = self.session.status();
         let mut order = None;
         let mut ready = true;
+        // Also if the session says that it has it: only an order opens the way to its maker.
         if let Some(wanted) = &self.args.model
-            && status
-                .model
-                .as_ref()
-                .is_none_or(|model| model.id.as_str() != wanted)
+            && !(self.model_taken
+                && status
+                    .model
+                    .as_ref()
+                    .is_some_and(|model| model.id.as_str() == wanted))
         {
             ready = false;
             let offered = status
@@ -447,7 +453,16 @@ impl Run {
                     .iter()
                     .map(|model| quoted(model.id.as_str()))
                     .collect();
-                let why = format!("{wanted}: 없는 모델입니다. 있는 것: {}", ids.join(", "));
+                let mut why = format!("{wanted}: 없는 모델입니다. 있는 것: {}", ids.join(", "));
+                let without = status.by_maker().into_iter();
+                let mut without = without.filter(|(_, models)| models.is_empty());
+                if let Some((maker, _)) = without.find(|(maker, _)| maker.model(wanted).is_some()) {
+                    why = format!(
+                        "{wanted}: {}의 API key가 없습니다. {}",
+                        maker.name,
+                        how(maker)
+                    );
+                }
                 return self.stop(Outcome::Failed(why));
             }
         } else if let Some(wanted) = self.args.effort
@@ -513,6 +528,7 @@ impl Run {
         // What went wrong is said whenever it comes.
         match event {
             Event::Announced(text) => return self.say("notice", text),
+            Event::Ordered(Order::Model(_)) => self.model_taken = true,
             Event::Problem(text) => return self.inside("error", text),
             Event::HarnessStderr(text) => return self.inside("stderr", text),
             Event::DialogOpened { title, .. } => {
@@ -730,6 +746,7 @@ mod tests {
             answer: String::new(),
             unfinished: None,
             refused: Vec::new(),
+            model_taken: false,
             before: 0,
             ending: None,
             lock: None,
