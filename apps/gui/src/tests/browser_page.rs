@@ -5,8 +5,8 @@ use std::time::Instant;
 use piecrust_client::Server;
 use piecrust_client::attach::Upload;
 use piecrust_client::browser::{
-    Asks, Browser, Button, Caret, Copied, Engine, Go, Held, Input, Mouse, Picture, Tab, Taken,
-    ToBrowser, Watched,
+    Asks, Browser, Button, Caret, Copied, Engine, Go, Held, Input, Mark, Mouse, Picture, Tab,
+    Taken, ToBrowser, Watched,
 };
 use piecrust_core::Source;
 use piecrust_testkit::fixtures::PAGE_JPEG;
@@ -1584,4 +1584,65 @@ fn cp24_gui_picking_does_not_end_or_types_into_the_page() {
     assert_eq!(ui.page(), page, "the line moves the page");
     ui.press_at(x + w / 2.0, y + h / 2.0);
     assert_eq!(ui.page(), page, "a list came out from under the line");
+}
+
+/// The box is where the element is in the picture as it is drawn, and a press is for the page.
+#[test]
+fn cp24_gui_box_is_drawn_around_another_element() {
+    let marked = Browser {
+        picks: true,
+        mark: Some(Mark {
+            x: 200,
+            y: 100,
+            width: 400,
+            height: 160,
+        }),
+        ..running()
+    };
+    let boxed = |ui: &Ui| ui.rect_of("img", "고를 요소");
+    for size in [WIDE, SMALL] {
+        let mut ui = Ui::browsing(size, &running());
+        ui.picture(2, 1, (1280, 800), PAGE_JPEG);
+        ui.state(&marked);
+        ui.settle();
+        let [x, y, w, h] = ui.page();
+        let scale = (w / 1280.0).min(h / 800.0).min(1.0);
+        assert!(scale < 1.0, "the picture is not drawn smaller");
+        let [left, top, wide, high] = boxed(&ui).expect("no box");
+        let expected = [200.0, 100.0, 400.0, 160.0].map(|at: f32| at * scale);
+        let drawn = [left - x, top - y, wide, high];
+        let off = drawn.iter().zip(expected).map(|(a, b)| (a - b).abs());
+        assert!(off.fold(0.0, f32::max) < 1.0, "{drawn:?} for {expected:?}");
+        // A press on the box is a press on the page, where the box is.
+        ui.said();
+        ui.press_at(left + wide / 2.0, top + high / 2.0);
+        let presses: Vec<(u16, u16)> = mice(&ui.said())
+            .into_iter()
+            .filter(|(does, ..)| *does == Mouse::Presses)
+            .map(|(_, x, y, ..)| (x, y))
+            .collect();
+        let [(px, py)] = presses[..] else {
+            panic!("{presses:?}");
+        };
+        assert!(px.abs_diff(400) <= 2 && py.abs_diff(180) <= 2, "{px} {py}");
+
+        // Not without picking, and not without an element.
+        let off = Browser {
+            picks: false,
+            ..marked.clone()
+        };
+        ui.state(&off);
+        ui.settle();
+        assert_eq!(boxed(&ui), None, "a box without picking");
+        ui.state(&marked);
+        ui.settle();
+        assert!(boxed(&ui).is_some());
+        let nothing = Browser {
+            mark: None,
+            ..marked.clone()
+        };
+        ui.state(&nothing);
+        ui.settle();
+        assert_eq!(boxed(&ui), None, "a box around nothing");
+    }
 }

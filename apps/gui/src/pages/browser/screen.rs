@@ -13,13 +13,15 @@ use piecrust_core::Text;
 
 use super::{BODY, Page};
 use crate::shared::kit::{
-    Cursor, Drag, El, Ime, Key, KeyEvent, Mods, Phase, Pixels, PointerButton, PointerEvent, Raw,
-    SurfaceFit, Tx, Waker, WheelEvent, col, dom_code, dom_key, el, page_picture,
+    Cursor, Drag, El, Ime, Key, KeyEvent, Kit, Mods, Phase, Pixels, PointerButton, PointerEvent,
+    Raw, SurfaceFit, Tx, Waker, WheelEvent, col, dom_code, dom_key, el, page_picture,
 };
 use crate::shared::{Port, Request};
 
 /// A size is said once it has lasted this long.
 const SETTLES: f64 = 0.2;
+/// Points of the outline around the element that is picked.
+const MARK: f32 = 2.0;
 const CUT: &str = "길어서 앞의 32 KiB만 넣었습니다";
 
 #[derive(Default)]
@@ -388,7 +390,7 @@ fn commits<S: 'static>(state: &mut S, port: Port<S, Page>, text: &str, tx: &mut 
 }
 
 /// The picture, which takes the pointer and the keyboard.
-pub(super) fn view<S: 'static>(page: &Page, port: Port<S, Page>) -> El {
+pub(super) fn view<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
     let shown = page.browser.shown;
     let cursor = match page.browser.cursor {
         _ if page.browser.picks => Cursor::Crosshair,
@@ -487,6 +489,24 @@ pub(super) fn view<S: 'static>(page: &Page, port: Port<S, Page>) -> El {
             .size(f32::from(wide) * scale, f32::from(high) * scale)
             .pixels_fit(&picture.pixels, SurfaceFit::Fill),
     );
+    // What the next press takes. It takes none itself: the press is for the page.
+    if let Some(mark) = page.browser.mark.filter(|_| page.browser.picks) {
+        let at = |points: u16| f32::from(points) * scale;
+        let frame = el()
+            .absolute(at(mark.x), at(mark.y))
+            .size(at(mark.width), at(mark.height))
+            .border(MARK, k.c.bg_accent)
+            .fill(k.alpha(k.c.bg_accent, 0.2))
+            .role("img")
+            .label("고를 요소")
+            .key("browser mark");
+        screen = screen.child(
+            el().absolute(0.0, 0.0)
+                .size(at(wide), at(high))
+                .clip_rounded(0.0)
+                .child(frame),
+        );
+    }
     if page.screen.focused {
         // Where the input method puts its list of words.
         let caret = page.browser.caret;

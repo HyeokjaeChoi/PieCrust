@@ -1809,6 +1809,7 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-24 | `cp24_gui_picture_in_the_draft_is_another_than_the_one_on_the_screen` | all |
 | CP-24 | `cp24_gui_picking_does_not_end_or_types_into_the_page` | all |
 | CP-24 | `cp24_tui_errors_of_a_page_are_sent_or_lost` | all |
+| CP-24 | `cp24_gui_box_is_drawn_around_another_element` | all |
 | CP-25 | `cp25_server_of_a_job_is_not_found` | macos |
 | CP-25 | `cp25_server_of_a_job_is_not_found` | linux |
 | CP-04 | `cp04_skill_of_the_user_brings_what_is_not_theirs` | macos |

@@ -290,7 +290,7 @@ fn place<S: 'static>(
     } else if page.shown_tab().is_none() {
         servers_list(servers, k, port)
     } else {
-        screen::view(page, port)
+        screen::view(page, k, port)
     };
     col()
         .key("browser place")

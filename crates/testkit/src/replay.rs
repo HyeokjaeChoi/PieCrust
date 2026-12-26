@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use piecrust_client::approval::{self, Answer, Ending};
 use piecrust_client::attach::ATTACHED_MARK;
 use piecrust_client::browser::{
-    Asks, Browser, Engine, Input, Mouse, Picture, Tab, Taken, ToBrowser, Watched,
+    Asks, Browser, Engine, Input, Mark, Mouse, Picture, Tab, Taken, ToBrowser, Watched,
 };
 use piecrust_client::{
     Ask, Changes, Check, Command, Config, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
@@ -495,7 +495,15 @@ impl Process {
                 browser.errors = errors.map(Text::new).to_vec();
                 browser.notice = Some(Text::new("파일 받기는 막았습니다: report.csv"));
             }
-            "picks" => browser.picks = true,
+            "picks" => {
+                browser.picks = true;
+                browser.mark = Some(Mark {
+                    x: 40,
+                    y: 40,
+                    width: 200,
+                    height: 40,
+                });
+            }
             "asks" => {
                 browser.asks = Some(Asks {
                     choice: true,
@@ -535,6 +543,7 @@ impl Process {
             return Ok(());
         };
         page.picks = on;
+        page.mark = page.mark.filter(|_| on);
         let page = page.clone();
         self.tell(Update::Browser(Box::new(page)))
     }
