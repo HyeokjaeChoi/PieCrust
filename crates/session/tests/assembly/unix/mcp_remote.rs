@@ -300,7 +300,7 @@ pub(crate) fn cp06_oauth_secret_is_shown_or_seen_inside() -> Tried {
         )?;
         let mcp = panel(&open, Ask::Mcp).await?;
         let status = format!("{:?}", mcp_servers(&mcp, session.status()));
-        check(status.contains("됨 · "), "it works", &status)?;
+        check(status.contains("응답함 · "), "it works", &status)?;
         seen.push(("the second panel", format!("{mcp:?}{status}")));
         seen.push(("the second sandbox", found.concat()));
         seen.push(("what the model hears", said(place.model.requests())));
