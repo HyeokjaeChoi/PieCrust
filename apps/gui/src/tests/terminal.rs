@@ -767,9 +767,20 @@ fn cp12_gui_terminal_leaves_nothing_of_the_conversation() {
     assert!(!is_open(&ui) && ui.shows(gone), "{:?}", ui.texts());
     let focused = |ui: &Ui| ui.window.elements().iter().any(|element| element.focused);
     assert!(!focused(&ui));
-    // Nor after a pause: nothing has the keyboard until the user gives it to something.
-    ui.seconds(3);
-    letters(&mut ui, "word");
+    // Nor after a pause. Whoever goes on as at the shell, with Tab for a name, opens no session.
+    for first in [Key::Text("w".into()), Key::Tab] {
+        ui.seconds(3);
+        let word = "ord".chars().map(|letter| Key::Text(letter.into()));
+        let keys = [first, Key::Tab].into_iter().chain(word);
+        for key in keys.chain([Key::Enter, Key::Tab, Key::Tab, Key::Enter]) {
+            let mods = Mods::NONE;
+            ui.window.key(KeyEvent { key, mods });
+            ui.shortly();
+        }
+        ui.settle();
+        assert_eq!(ui.sent(), []);
+        assert!(!ui.is_asking() && ui.shows("승인 보기"), "{:?}", ui.texts());
+    }
     ui.window.click_by_role("textbox", "메시지");
     letters(&mut ui, "글");
     assert_eq!(ui.sent(), []);

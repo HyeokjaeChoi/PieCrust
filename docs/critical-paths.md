@@ -2185,6 +2185,8 @@ M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `
 | CP-23 | `cp23_answer_waits_for_all_that_a_program_repeats` | linux |
 | CP-23 | `cp23_broken_shell_takes_the_next_one_along` | macos |
 | CP-23 | `cp23_broken_shell_takes_the_next_one_along` | linux |
+| CP-23 | `cp23_sign_in_a_cell_ends_the_line` | macos |
+| CP-23 | `cp23_sign_in_a_cell_ends_the_line` | linux |
 | CP-23 | `cp23_string_without_an_end_fills_the_memory` | macos |
 | CP-23 | `cp23_string_without_an_end_fills_the_memory` | linux |
 | CP-23 | `cp23_key_is_lost_while_older_lines_are_looked_at` | all |

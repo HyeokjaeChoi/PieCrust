@@ -69,8 +69,8 @@ pub(crate) struct App {
     pause: Pause<Option<KeyEvent>>,
     /// The clock of the keys counts from this one on.
     first_key: Option<Instant>,
-    /// The terminal went from under the fingers, and nothing has the keyboard. What was meant for
-    /// the shell goes nowhere.
+    /// The terminal went from under the fingers. What was meant for the shell goes nowhere, until
+    /// the pointer is pressed, or the keys have paused and something has the keyboard.
     strays: bool,
     inbox: Inbox,
     desk: Desk,
@@ -849,8 +849,8 @@ impl App {
         match self.approval.is_over_shell() {
             true => {
                 terminal::focus(tx);
-                // It may have gone meanwhile.
-                self.strays = true;
+                // Its sheet may have gone meanwhile.
+                self.strays = self.layout.width_of(Side::Bottom) <= 0.0;
             }
             false => chat::focus(tx),
         }
@@ -1171,10 +1171,13 @@ impl App {
         if self.approval.drops(&key.key, paused) {
             return true;
         }
-        // Whatever has the keyboard now got it from the user.
-        self.strays &= !paused && tx.focused().is_none();
         if self.strays {
-            return true;
+            // A key after a pause is meant for the window. If something has the keyboard by then,
+            // so are those that follow.
+            self.strays = !(paused && tx.focused().is_some());
+            if !paused {
+                return true;
+            }
         }
         let stops = key.key == Key::Escape && !self.beside.terminal.takes_input();
         stops && self.chat.hush() && !self.approval.is_open()

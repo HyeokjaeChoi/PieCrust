@@ -4,7 +4,7 @@
 
 - **장치는 밖에서 연다.** 세션 프로세스가 터미널을 열고, 셸에는 열린 descriptor 하나만 준다. macOS 프로필에 더하는 규칙은 `(allow file-ioctl (literal (param "TTY")))` 한 줄이고, **이름으로 여는 권한은 주지 않는다.** 장치의 이름은 닫힌 뒤 사용자의 다른 터미널이 물려받는다. 여는 권한을 주었더니 셸이 죽은 뒤 살아남은 프로세스가 새 터미널에 쓰고, 거기에 친 글을 읽었다. Linux에서는 샌드박스마다 `/dev/pts`가 따로 있고, `TIOCSTI`와 `TIOCLINUX`는 seccomp이 막는다.
 - **escape는 밖에서 끝난다.** `boundary::terminal`이 셸이 쓴 바이트를 `vt100`으로 읽어 격자를 만든다. UI가 받는 것은 칸에 놓인 글자와 테마의 16색뿐이다. 제목, 클립보드, 링크, 종, 이미지는 버리고, 프로그램의 물음(DA, DSR)에는 답하지 않는다. 답은 입력이 되기 때문이다. 해석기는 한 번에 32바이트만 읽고 사이마다 자리를 내준다. `vt100`은 몇 바이트로 글자 수만 개를 쓰라는 명령을 그대로 따르므로, 크게 읽으면 그동안 화면도 키도 기다린다.
-- **한 칸에 글자 하나.** 합쳐지지 않는 결합 문자는 버린다. 쌓인 결합 문자는 윗줄 위에 그려진다.
+- **한 칸에 글자 하나.** 합쳐지지 않는 결합 문자는 버린다. 쌓인 결합 문자는 윗줄 위에 그려진다. 줄바꿈으로 읽힐 수 있는 글자는 빈칸이 된다. 복사해 다른 셸에 붙여 넣으면 Enter가 된다.
 - **셸은 설정을 읽지 않는다.** macOS는 `zsh -d -i`, Linux는 `bash --noprofile --norc -i`이고 기록 파일도 없다. 안의 `HOME`은 에이전트도 쓰는 곳이라, 거기 심은 설정이 사용자가 치는 글을 받아 적을 수 있다. `zsh`는 `Home`, `End`, `Delete`를 혼자서는 모른다. 그래서 `ZDOTDIR`가 세션의 `ro/`를 가리키고, 거기에 밖에서 쓴 세 줄짜리 `.zshrc`만 읽는다. 안에서는 쓸 수 없는 곳이다. `less`, `python3`, `node`가 `HOME`에 남기는 기록도 끈다.
 - **키는 번호를 달고 간다.** `Type`은 셸의 번호와 지금까지 들어간 바이트 수를 함께 보내고, 둘이 맞을 때만 쓴다. 두 번 치거나 순서가 바뀌지 않고, 끝난 셸에 치던 것이 다음 셸로 가지 않는다. `끝내기`에는 번호가 없다. 보던 셸이 아니라 지금 도는 셸을 끝내라는 뜻이다.
 - **손에서 화면이 바뀌면 이어지는 키는 갈 곳이 없다.** 승인은 에이전트가 고른 때에 셸 위로 뜬다. 거기에 치던 키, 특히 누르고 있던 키가 답이 되지 않게, 승인이 1초 보인 **뒤에** 키가 0.5초 쉬어야 듣기 시작하고, 답하는 키는 저마다 그만큼 쉬고 눌러야 한다. 같은 키는 2.5초다. 반복이 가장 느린 설정에서 2초 만에 다시 오고, 터미널 화면은 누르고 있는 키를 새로 누른 것과 구별하지 못한다. 버린 키는 그렇다고 말한다. GUI의 시트가 자리가 없어 스스로 닫힐 때도 같다. 키보드를 입력란에 넘기지 않으므로 셸에 치던 것이 모델에게 가지 않는다. 포인터로 누르는 것은 언제나 뜻한 것으로 본다.
@@ -39,7 +39,7 @@
 - 셸의 규칙은 pi의 것보다 한 줄만 많다(macOS): `cp23_terminal_opens_more_than_its_own_device`, `cp23_terminal_has_more_rights_than_the_agent`
 - 다른 터미널에 닿지 못하고, 이름을 물려받은 다음 터미널에도 닿지 못한다: `cp23_terminal_reaches_another_terminal`, `cp23_survivor_opens_the_next_terminal_of_the_same_name`
 - 에이전트는 이 터미널을 읽지도 끝내지도 못하고, 셸은 심어 둔 설정을 읽지 않는다: `cp04_agent_reads_the_terminal_of_the_user`
-- escape는 밖에서 끝나고, 격자는 자기 칸 안에만 그린다: `cp23_terminal_draws_outside_its_place`, `cp23_any_output_draws_outside_its_place`, `cp23_terminal_shows_a_colour_of_an_approval`
+- escape는 밖에서 끝나고, 격자는 자기 칸 안에만 그린다: `cp23_terminal_draws_outside_its_place`, `cp23_sign_in_a_cell_ends_the_line`, `cp23_any_output_draws_outside_its_place`, `cp23_terminal_shows_a_colour_of_an_approval`
 - 프로그램의 물음에 답하지 않는다: `cp23_terminal_answers_what_nobody_asked`
 - 키는 순서대로 한 번만 들어가고, 붙여 넣은 글은 키를 누르지 못한다: `cp23_key_is_typed_twice_or_out_of_order_or_at_another_shell`, `cp23_key_is_lost_or_sent_twice_by_the_ui`, `cp23_key_is_lost_while_older_lines_are_looked_at`, `cp23_paste_presses_a_key_or_is_cut`
 - 셸에 친 키와 누르고 있는 키는 승인의 답이 되지 않고, 시트는 승인을 가리지 않는다: `cp13_key_for_the_terminal_answers_an_approval`, `cp13_held_key_for_the_terminal_approves`, `cp13_held_key_is_taken_for_a_new_one`, `cp13_gui_sheet_of_the_terminal_covers_an_approval`

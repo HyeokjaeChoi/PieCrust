@@ -571,7 +571,10 @@ fn sign(contents: &str) -> char {
         [one @ b' '..=b'~'] => char::from(*one),
         _ => {
             let shown = DisplayText::new(&composed(contents));
-            shown.as_str().chars().next().unwrap_or(' ')
+            // Some signs come out of it as a new line. What is copied from here and pasted into
+            // another shell must not press Enter there.
+            let sign = shown.as_str().chars().next();
+            sign.filter(|sign| !sign.is_control()).unwrap_or(' ')
         }
     }
 }
@@ -634,6 +637,23 @@ mod tests {
         assert_eq!(parser.screen().scrollback(), 0);
     }
 
+    /// What a reader or the clipboard may take for the end of a line.
+    fn ends_a_line(sign: char) -> bool {
+        matches!(
+            sign,
+            '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}'
+                ..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+        )
+    }
+
+    #[test]
+    fn cp23_sign_in_a_cell_ends_the_line() {
+        for one in '\0'..=char::MAX {
+            let shown = [sign(&one.to_string()), sign(&format!("a{one}"))];
+            assert!(!shown.into_iter().any(ends_a_line), "{one:?}: {shown:?}");
+        }
+    }
+
     #[test]
     fn cp23_terminal_draws_outside_its_place() {
         for (output, shown) in [
@@ -656,6 +676,7 @@ mod tests {
             ("\u{1112}\u{1161}\u{11ab}글", "한글"),
             ("👩\u{200d}💻❤\u{fe0f}|", "👩💻❤|"),
             ("a\u{85}b\u{9b}31mc", "ab31mc"),
+            ("a\u{2028}b\u{2029}c", "a b c"),
         ] {
             let mut parser = parsed(output.as_bytes());
             check(&mut parser, 0);

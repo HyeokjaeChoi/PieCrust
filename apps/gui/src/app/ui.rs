@@ -135,6 +135,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         .fill(window.rest)
         .on_window_focus(|app: &mut App, active, _: &mut Tx| app.window_is_in_front(active))
         .on_paste(|app: &mut App, pasted, _: &mut Tx| panels::paste(app, pasted))
+        .on_any_press(|app: &mut App, _, _, _| app.strays = false)
         .child(
             col()
                 .w_full()
