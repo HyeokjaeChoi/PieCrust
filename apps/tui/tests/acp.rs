@@ -344,7 +344,7 @@ fn cp28_editor_does_not_get_the_conversation_it_has_opened() -> Tried {
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
     let asked = home.model.requests().pop().unwrap().body.to_string();
     assert!(
-        asked.contains("6 곱하기 7은?") && asked.contains("더?"),
+        asked.contains("[6]: 곱하기 7은?") && asked.contains("더?"),
         "{asked}"
     );
     // One that is refused changes nothing.
