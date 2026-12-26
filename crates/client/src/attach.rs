@@ -51,12 +51,7 @@ impl Attachment {
 
     /// The name and the size, on one line. Draw it through [`Text`](piecrust_core::Text).
     pub fn label(&self) -> String {
-        let length = self.bytes.len();
-        let size = match length {
-            0..1024 => format!("{length} B"),
-            1024..0x10_0000 => format!("{} KiB", length >> 10),
-            _ => format!("{:.1} MiB", length as f64 / f64::from(1 << 20)),
-        };
+        let size = crate::kept::size(self.bytes.len() as u64);
         format!("{} · {size}", self.name)
     }
 }
@@ -781,7 +776,7 @@ mod tests {
         let picked = pick(&at.join("out/.ssh/config"), &work);
         assert!(matches!(picked, Ok(Picked::File(f)) if f.secret));
         for (length, label) in [
-            (1023, "a · 1023 B"),
+            (1023, "a · 1023바이트"),
             (2048, "a · 2 KiB"),
             (3 << 20, "a · 3.0 MiB"),
         ] {

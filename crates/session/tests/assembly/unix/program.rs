@@ -78,7 +78,7 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
                 }
                 let key = has_key(maker).then(|| format!("sk-MARKER-{}", maker.id).into());
                 let problem = "항목이 없습니다".to_owned();
-                key.ok_or(Refusal::Key { maker, problem })
+                key.ok_or(Refusal::NoKey { maker, problem })
             }),
             git_token: Arc::new(move || Ok(token.clone().map(Into::into))),
             mcp_token: Arc::new(|_| Ok(None)),

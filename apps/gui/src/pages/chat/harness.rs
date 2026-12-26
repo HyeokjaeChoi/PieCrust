@@ -8,7 +8,7 @@ use piecrust_core::status::{Effort, Order, Status};
 
 use super::model::Chat;
 use super::ui::focus;
-use crate::shared::kit::theme::{self, S1, S3};
+use crate::shared::kit::theme::{self, S1, S2, S3};
 use crate::shared::kit::{El, Kit, Menu, MenuItem, MenuState, Placement, Tx, col, quiet, row, tag};
 use crate::shared::{Port, Request};
 
@@ -18,6 +18,8 @@ pub(crate) struct Menus {
     pub(super) model: MenuState,
     effort: MenuState,
     usage: MenuState,
+    /// How tall the input was drawn. The menus of the row below it open above it.
+    pub(super) input: f32,
 }
 
 impl Menus {
@@ -45,8 +47,15 @@ pub(super) fn buttons<S: 'static>(
     let menu = |name: &'static str, words: String, of: fn(&mut Menus) -> &mut MenuState, open| {
         Menu::new(name)
             .label(name)
-            .trigger(quiet(k, format!("{name}, {words}"), words))
+            // Both this and what holds it give way, so that a long name is cut inside them.
+            .trigger(
+                quiet(k, k.bg.basement, format!("{name}, {words}"), words)
+                    .shrink()
+                    .min_w(0.0),
+            )
             .placement(Placement::TopEnd)
+            // Over the input, and the gap between it and the button.
+            .gutter(chat.menus.input + S2)
             .min_width(theme::MENU)
             .open_state(open, move |state: &mut S| {
                 of(&mut (port.get_mut)(state).menus)
@@ -108,7 +117,7 @@ pub(super) fn buttons<S: 'static>(
         let words = words.unwrap_or_else(|| "컨텍스트".into());
         let source = Status::SOURCE.label().to_owned();
         let lines = usage.lines().into_iter().chain([source]);
-        let lines = lines.map(|line| tag(line, theme::SMALL, k.c.text_muted));
+        let lines = lines.map(|line| tag(line, theme::SMALL, k.fg.muted));
         let compact = MenuItem::new("대화 압축")
             .description("앞의 대화를 요약해 컨텍스트를 줄입니다")
             .aria_disabled(!chat.session.takes(&Order::Compact));
@@ -121,9 +130,11 @@ pub(super) fn buttons<S: 'static>(
     // Its panel has the rest.
     let cost = StatusPart::Cost.of(&chat.session);
     let cost = cost.filter(|_| shows(StatusPart::Cost)).map(|words| {
-        quiet(k, format!("비용, {words}"), words).on_press(move |state: &mut S, tx: &mut Tx| {
-            (port.ask)(state, Request::Open("cost"), tx);
-        })
+        quiet(k, k.bg.basement, format!("비용, {words}"), words).on_press(
+            move |state: &mut S, tx: &mut Tx| {
+                (port.ask)(state, Request::Open("cost"), tx);
+            },
+        )
     });
     row()
         .shrink()
