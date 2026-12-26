@@ -2073,6 +2073,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_a_usual_window` | all |
 | CP-12 | `cp12_gui_icon_moves_under_the_pointer_when_another_panel_opens` | all |
 | CP-12 | `cp12_gui_sign_of_a_panel_in_the_menu_is_not_seen` | all |
+| CP-12 | `cp12_gui_state_of_a_row_in_the_menu_of_the_rail_moves_its_shortcut` | all |
 | CP-12 | `cp12_gui_menu_of_the_rail_leaves_the_smallest_window` | all |
 | CP-26 | `cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch` | all |
 | CP-26 | `cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation` | all |

@@ -13,7 +13,7 @@ use crate::shared::kit::{
     Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, SQUARES,
     ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, col, danger,
     dialog_pops, dot, el, field, grip, icon_button, keycaps, kit, label, mark, panel, paragraph,
-    primary, row, scrolling, scrolls, side_row, signed, waits_for_another,
+    primary, row, scrolling, scrolls, side_row, signed, waiting_item, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -317,19 +317,24 @@ fn more_panels(app: &App, k: &Kit, layers: &mut Vec<El>) -> Option<El> {
     for panel in app.layout.on(Side::Right).filter(|panel| !panel.often) {
         let open = app.layout.shows(panel);
         let sign = panel.sign.and_then(|sign| sign(app));
-        let mut item = MenuItem::new(panel.name)
-            .icon(panel.icon)
+        let item = match &sign {
+            None => MenuItem::new(panel.name).icon(panel.icon),
+            Some(sign) => MenuItem::new("")
+                .a11y_label(panel.name)
+                .a11y_description(sign.words.clone())
+                .lead(waiting_item(k, panel.icon, panel.name, sign)),
+        };
+        let mut item = item
             .radio(open)
             .on_select_tx(move |app: &mut App, tx: &mut Tx| app.toggle(panel, tx));
         if let Some(chord) = app.choices.shortcut(panel.id) {
             item = item.shortcut(words(chord));
         }
-        if let Some(sign) = sign {
-            if !open {
-                let _in_memory = write!(name, ", {}: {}", panel.name, sign.words);
-                urgent = Some(urgent.unwrap_or(false) || sign.urgent);
-            }
-            item = item.badge(sign.words);
+        if let Some(sign) = sign
+            && !open
+        {
+            let _in_memory = write!(name, ", {}: {}", panel.name, sign.words);
+            urgent = Some(urgent.unwrap_or(false) || sign.urgent);
         }
         items.push(item);
     }
