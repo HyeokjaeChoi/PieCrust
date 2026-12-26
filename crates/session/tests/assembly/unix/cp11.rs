@@ -1,9 +1,9 @@
 //! CP-11 for real processes: one session process, any number of UIs, one state.
 
-use std::fs;
+use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -44,7 +44,9 @@ pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried
     // Some thousand events, with text that is changed for display and cut anywhere.
     let long = "가\u{1b}[31m e\u{301}\u{301}\r\n \"quoted\" \\ 👩\u{200d}🚀 ".repeat(150);
     let long = || Block::Text(Box::leak(long.clone().into_boxed_str()));
-    let command = "for i in $(seq 300); do echo \"line $i\"; done";
+    // The turn lasts until the others have attached, however long that takes.
+    let lines = "for i in $(seq 150); do echo \"line $i\"; done";
+    let command = format!("{lines}; read -r line < go; {lines}");
     let home = Home::new(
         &root,
         [
@@ -57,37 +59,41 @@ pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried
             Reply::Message(vec![long()]),
         ],
     )?;
+    let go = home.place.path("ws/go");
+    named_pipe(&go)?;
+    // Both ends, so that nobody waits for the other.
+    let go = File::options().read(true).write(true).open(go);
+    let mut go = go.map_err(said)?;
     let mut first = home.open(home.new_session())?;
     let id = Open::Existing(first.id.clone());
     first.submit("go on")?;
-    // Two UIs come and go for as long as the turn lasts, whenever the other one lets them.
-    let come_and_go = || -> Tried<usize> {
-        let mut during = 0;
-        loop {
-            let mut ui = home.open(id.clone())?;
-            if ui.session.turn() == Turn::Idle {
-                return Ok(during);
-            }
-            during += 1;
-            // Every other one stays to the end.
-            if during % 2 == 0 {
-                ui.until_turn(Turn::Idle)?;
-                let after = home.open(id.clone())?;
-                ui.until_like(&after)?;
-                return Ok(during);
-            }
-        }
+    // Two UIs come and go during the turn, whenever the other one lets them.
+    let come_and_go = |attached: Sender<()>| -> Tried {
+        let attach = || {
+            let ui = home.open(id.clone())?;
+            let turn = ui.session.turn();
+            check(turn != Turn::Idle, "attached during the turn", turn)?;
+            Ok::<_, String>(ui)
+        };
+        drop(attach()?);
+        // This one stays to the end.
+        let mut ui = attach()?;
+        attached.send(()).map_err(said)?;
+        ui.until_turn(Turn::Idle)?;
+        ui.until_like(&home.open(id.clone())?)
     };
-    let during = thread::scope(|scope| {
-        let others = [(), ()].map(|()| scope.spawn(come_and_go));
+    thread::scope(|scope| {
+        let (attached, both) = channel();
+        let others =
+            [attached.clone(), attached].map(|attached| scope.spawn(|| come_and_go(attached)));
+        // One that fails lets go of its end.
+        both.iter().take(2).for_each(drop);
+        go.write_all(b"\n").map_err(said)?;
         first.until_turn(Turn::Idle)?;
-        let mut during = 0;
-        for other in others {
-            during += other.join().map_err(said)??;
-        }
-        Ok::<_, String>(during)
+        others
+            .into_iter()
+            .try_for_each(|other| other.join().map_err(said)?)
     })?;
-    check(during > 0, "UIs that attached during the turn", during)?;
 
     let mut last = home.open(id)?;
     first.until_like(&last)?;
