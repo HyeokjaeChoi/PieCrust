@@ -43,7 +43,7 @@ pub(crate) use rune_kit::diff::{
     FileStatus, LineKind, LineRange, LineRef, PreparedDiff, Side, parse,
 };
 pub(crate) use rune_kit::{
-    ButtonVariant, Dialog, FindBar, Kit, Menu, MenuItem, MenuState, Placement, PopupItem,
+    ButtonVariant, Checkbox, Dialog, FindBar, Kit, Menu, MenuItem, MenuState, Placement, PopupItem,
     PopupList, SegmentedControl, StateColors, TextArea, TextInput, context_menu, glyphs,
 };
 
