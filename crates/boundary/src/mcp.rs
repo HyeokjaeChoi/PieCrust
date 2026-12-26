@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use piecrust_core::Text;
 use piecrust_policy::mcp::{Address, Place, Remote, Servers, Tool};
 use piecrust_protocol::mcp;
-use piecrust_proxy::{McpKnown, McpServers, McpState, McpTokenState};
+use piecrust_proxy::{McpKnown, McpServers, McpState, McpTokenState, SignInStep};
 
 /// The name of the file of the servers in [`Start::state_dir`](crate::Start::state_dir).
 pub const MCP_FILE: &str = "mcp.toml";
@@ -71,6 +71,8 @@ impl Mcp {
 
     /// For the panel.
     pub(crate) fn shown(&self, workspace: &Path) -> mcp::Mcp {
+        // Before the rest, so that whoever follows it misses no step.
+        let version = self.remote.version();
         let servers = self.servers.iter().map(|(name, place)| {
             let place = match place {
                 Place::Inside { command } => mcp::Place::Inside {
@@ -90,6 +92,7 @@ impl Mcp {
             Err(_) => self.file.display().to_string(),
         };
         mcp::Mcp {
+            version,
             file: Text::new(&file),
             servers: servers.collect(),
             not_read: OF_THE_REPOSITORY
@@ -108,11 +111,23 @@ fn shown(remote: &Remote, known: Option<McpKnown>) -> mcp::Remote {
         known
             .as_ref()
             .map_or((mcp::Token::NotRead, mcp::State::NotCalled), |known| {
-                let token = match known.token {
+                let token = match &known.token {
                     McpTokenState::NotUsed => mcp::Token::NotUsed,
                     McpTokenState::NotRead => mcp::Token::NotRead,
                     McpTokenState::Missing => mcp::Token::Missing { account: account() },
                     McpTokenState::Stored => mcp::Token::Stored,
+                    McpTokenState::SignedOut => mcp::Token::SignedOut,
+                    McpTokenState::SignedIn {
+                        at,
+                        scope,
+                        kept,
+                        missing,
+                    } => mcp::Token::SignedIn {
+                        at: Text::new(at),
+                        scope: Text::new(scope),
+                        kept: *kept,
+                        missing: missing.as_deref().map(Text::new),
+                    },
                 };
                 let state = match &known.state {
                     McpState::NotCalled => mcp::State::NotCalled,
@@ -134,6 +149,7 @@ fn shown(remote: &Remote, known: Option<McpKnown>) -> mcp::Remote {
     mcp::Remote {
         address: Text::new(&remote.address.to_string()),
         token,
+        sign_in: (remote.oauth.is_some()).then(|| known.as_ref().map(sign_in).unwrap_or_default()),
         state,
         tools: known
             .iter()
@@ -144,6 +160,25 @@ fn shown(remote: &Remote, known: Option<McpKnown>) -> mcp::Remote {
             .flat_map(|known| missing(known, remote))
             .collect(),
         left_out: known.map_or(0, |known| known.tools.left_out() as u64),
+    }
+}
+
+fn sign_in(known: &McpKnown) -> mcp::SignIn {
+    let step = known.step.as_ref().map(|step| match step {
+        SignInStep::FindingOut => mcp::Step::FindingOut,
+        SignInStep::Ready(ready) => mcp::Step::Ready(Box::new(mcp::Ready {
+            at: Text::new(&ready.at),
+            result_to: ready.result_to.as_deref().map(Text::new),
+            scope: Text::new(&ready.scope),
+            whole_host: ready.whole_host.as_deref().map(Text::new),
+            lasts: ready.lasts,
+            page: ready.page.clone(),
+        })),
+    });
+    mcp::SignIn {
+        step,
+        said: known.said.as_deref().map(Text::new),
+        tools_come_later: known.tools_come_later,
     }
 }
 

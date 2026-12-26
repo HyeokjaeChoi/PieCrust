@@ -7,11 +7,12 @@
 //! the other.
 
 pub(crate) mod held;
+pub(crate) mod oauth;
 pub(crate) mod upstream;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use http_body_util::{BodyExt, Either, Full, Limited};
@@ -26,6 +27,7 @@ use tokio::time::timeout;
 
 use crate::{Answer, Question, Shared, refusal};
 use held::HeldCall;
+use oauth::{Account, Step};
 use upstream::Speech;
 
 /// The request target of a server is this and its name.
@@ -43,7 +45,9 @@ pub(crate) struct Server {
     name: Name,
     remote: Remote,
     /// What the server listed, once somebody has asked for it.
-    opened: OnceLock<watch::Receiver<Option<Opened>>>,
+    opened: Mutex<Option<watch::Receiver<Option<Opened>>>>,
+    /// If the user signs in at it.
+    account: Option<Account>,
     /// The value of the header, or that there is none, once it was looked for.
     authorization: OnceLock<Option<HeaderValue>>,
     speech: Mutex<Speech>,
@@ -75,6 +79,12 @@ pub struct Known {
     pub tools: Arc<Tools>,
     /// How many calls of each tool went out without a question.
     pub unasked: BTreeMap<ToolName, u64>,
+    /// The sign-in that the user has started.
+    pub step: Option<Step>,
+    /// What came of the last sign-in or sign-out, if it is not what the user wanted. Safe to draw.
+    pub said: Option<String>,
+    /// The user has signed in after pi had asked for the tools in vain. It does not ask again.
+    pub tools_come_later: bool,
 }
 
 /// How the last contact went.
@@ -87,55 +97,123 @@ pub enum State {
     Failed(String, SystemTime),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Token {
     NotUsed,
     NotRead,
     Missing,
     Stored,
+    SignedOut,
+    SignedIn {
+        /// The login server, as it calls itself.
+        at: String,
+        scope: String,
+        /// Whether the credential store has it. If not, it ends with the session.
+        kept: bool,
+        /// What the server has asked for beyond it.
+        missing: Option<String>,
+    },
 }
 
-/// The remote servers of the session. It goes on as the proxy does.
+/// The remote servers of the session.
+pub(crate) type Remotes = Arc<BTreeMap<Name, Arc<Server>>>;
+
+/// The remote servers of the session, for its owner. What is known of them goes on as the proxy
+/// does.
 #[derive(Clone)]
-pub struct Servers(Arc<BTreeMap<Name, Arc<Server>>>);
+pub struct Servers {
+    all: Remotes,
+    shared: Weak<Shared>,
+}
 
 impl fmt::Debug for Servers {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.0.keys()).finish()
+        f.debug_list().entries(self.all.keys()).finish()
     }
 }
 
-impl Servers {
-    pub(crate) fn new(remote: Vec<(Name, Remote)>, allowed_at_once: usize) -> Self {
-        let server = |(name, remote): (Name, Remote)| {
-            let token = if remote.token {
-                Token::NotRead
-            } else {
-                Token::NotUsed
-            };
-            let server = Server {
-                name: name.clone(),
-                remote,
-                opened: OnceLock::new(),
-                authorization: OnceLock::new(),
-                speech: Mutex::default(),
-                known: Mutex::new(Known {
-                    state: State::NotCalled,
-                    token,
-                    tools: Arc::default(),
-                    unasked: BTreeMap::new(),
-                }),
-                waiting: Mutex::default(),
-                allowed: Arc::new(Semaphore::new(allowed_at_once)),
-            };
-            (name, Arc::new(server))
+pub(crate) fn remotes(remote: Vec<(Name, Remote)>, allowed_at_once: usize) -> Remotes {
+    let server = |(name, remote): (Name, Remote)| {
+        let token = if remote.token || remote.oauth.is_some() {
+            Token::NotRead
+        } else {
+            Token::NotUsed
         };
-        Self(Arc::new(remote.into_iter().map(server).collect()))
+        let server = Server {
+            name: name.clone(),
+            account: remote.oauth.clone().map(Account::new),
+            remote,
+            opened: Mutex::default(),
+            authorization: OnceLock::new(),
+            speech: Mutex::default(),
+            known: Mutex::new(Known {
+                state: State::NotCalled,
+                token,
+                tools: Arc::default(),
+                unasked: BTreeMap::new(),
+                step: None,
+                said: None,
+                tools_come_later: false,
+            }),
+            waiting: Mutex::default(),
+            allowed: Arc::new(Semaphore::new(allowed_at_once)),
+        };
+        (name, Arc::new(server))
+    };
+    Arc::new(remote.into_iter().map(server).collect())
+}
+
+impl Servers {
+    pub(crate) fn new(shared: &Arc<Shared>) -> Self {
+        Self {
+            all: Arc::clone(&shared.mcp),
+            shared: Arc::downgrade(shared),
+        }
     }
 
     /// What is known of the server with this name.
     pub fn known(&self, name: &Name) -> Option<Known> {
-        self.0.get(name).map(|server| server.known().clone())
+        self.all.get(name).map(|server| server.known().clone())
+    }
+
+    /// One that the user signs in at, as long as the session goes on.
+    fn with_account(&self, name: &str) -> Option<(Arc<Shared>, Arc<Server>)> {
+        let server = self.all.get(name)?;
+        server.account.as_ref()?;
+        Some((self.shared.upgrade()?, Arc::clone(server)))
+    }
+
+    /// Begins to sign in at the server with this name, and returns at once. **Only the user may
+    /// cause this.** A second time it changes nothing as long as the first goes on.
+    pub fn sign_in(&self, name: &str) {
+        if let Some((shared, server)) = self.with_account(name) {
+            shared.desk.sign_in(&shared, &server);
+        }
+    }
+
+    /// Forgets the sign-in at the server with this name. **Only the user may cause this.** It
+    /// returns when that is done, and a second time does nothing.
+    pub async fn sign_out(&self, name: &str) {
+        if let Some((shared, server)) = self.with_account(name) {
+            oauth::sign_out(&shared, &server).await;
+        }
+    }
+
+    /// Another number whenever a sign-in has gone on.
+    pub fn version(&self) -> u64 {
+        let shared = self.shared.upgrade();
+        shared.map_or(0, |shared| shared.desk.version())
+    }
+
+    /// Waits until a sign-in that is under way has gone on since `version`.
+    pub async fn follow(&self, version: u64) {
+        if let Some(shared) = self.shared.upgrade() {
+            let mut proxy = shared.proxy.clone();
+            tokio::select! {
+                () = shared.desk.follow(&shared, version) => {}
+                _ = proxy.changed() => {}
+            }
+        }
     }
 }
 
@@ -165,29 +243,48 @@ impl Server {
     /// everybody gets that one answer for the whole session, whatever it is. If each asked, code in
     /// the sandbox could send the server a request with the user's token as often as it likes.
     async fn open(self: &Arc<Self>, shared: &Arc<Shared>) -> Opened {
-        let opened = self.opened.get_or_init(|| {
-            let (tell, told) = watch::channel(None);
-            let (server, shared) = (Arc::clone(self), Arc::clone(shared));
-            // A client that leaves meanwhile does not take the answer along.
-            tokio::spawn(async move {
-                let mut proxy = shared.proxy.clone();
-                let tools = tokio::select! {
-                    tools = upstream::list(&shared, &server) => tools.map(Arc::new),
-                    // The proxy is gone, and the token goes nowhere any more.
-                    _ = proxy.changed() => return,
-                };
-                if let Ok(tools) = &tools {
-                    server.known().tools = Arc::clone(tools);
-                }
-                tell.send_replace(Some(tools));
-            });
-            told
-        });
-        let mut opened = opened.clone();
+        let mut opened = lock(&self.opened)
+            .get_or_insert_with(|| {
+                let (tell, told) = watch::channel(None);
+                let (server, shared) = (Arc::clone(self), Arc::clone(shared));
+                // A client that leaves meanwhile does not take the answer along.
+                tokio::spawn(async move {
+                    let mut proxy = shared.proxy.clone();
+                    let tools = tokio::select! {
+                        tools = upstream::list(&shared, &server) => tools.map(Arc::new),
+                        // The proxy is gone, and the token goes nowhere any more.
+                        _ = proxy.changed() => return,
+                    };
+                    if let Ok(tools) = &tools {
+                        server.known().tools = Arc::clone(tools);
+                    }
+                    tell.send_replace(Some(tools));
+                });
+                told
+            })
+            .clone();
         match opened.wait_for(Option::is_some).await.as_deref() {
             Ok(Some(opened)) => opened.clone(),
             Ok(None) | Err(_) => Err("the server could not be asked".to_owned()),
         }
+    }
+
+    /// The user has just signed in. If the tools were asked for in vain, they may be asked for
+    /// again: that is once for each press of the user, and not as often as the sandbox likes.
+    fn signed_in(&self, token: Token) {
+        let mut opened = lock(&self.opened);
+        let in_vain = opened
+            .as_ref()
+            .is_some_and(|opened| matches!(&*opened.borrow(), Some(Err(_))));
+        if in_vain {
+            *opened = None;
+        }
+        drop(opened);
+        lock(&self.speech).forget_session();
+        let mut known = self.known();
+        known.token = token;
+        known.state = State::NotCalled;
+        known.tools_come_later |= in_vain;
     }
 
     /// Ends the waiting for every call with this ID, as if its client had left. A call that is on
@@ -231,7 +328,7 @@ pub(crate) async fn serve(
 ) -> Result<Answer, Answer> {
     let target = request.uri().path_and_query();
     let name = target.and_then(|target| target.as_str().strip_prefix(PREFIX));
-    let server = name.and_then(|name| shared.mcp.0.get(name)).cloned();
+    let server = name.and_then(|name| shared.mcp.get(name)).cloned();
     let server = server.ok_or_else(|| {
         let message = "PieCrust knows no MCP server with this name";
         refusal(StatusCode::NOT_FOUND, message)
