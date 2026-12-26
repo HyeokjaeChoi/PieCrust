@@ -2441,3 +2441,21 @@ fn cp12_gui_tooltip_of_a_button_above_the_code_covers_it() {
         }
     }
 }
+
+#[test]
+fn cp12_gui_place_is_lost_when_the_sidebar_comes_back_by_its_key() {
+    // The column is as wide with the sidebar as without it, so no line wraps anew.
+    for size in [USUAL, WIDE] {
+        let mut ui = Ui::after(size, fixtures::long_session(12));
+        ui.press(Key::PageUp);
+        let before = conversation(&ui);
+        ui.chord(Key::Command('b'), COMMAND);
+        ui.chord(Key::Command('b'), COMMAND);
+        assert_eq!(conversation(&ui), before, "{size:?}");
+        // The keyboard goes with what came.
+        let elements = ui.window.elements();
+        let focused = elements.iter().find(|element| element.focused).unwrap();
+        assert_eq!(focused.accessible_name.as_deref(), Some("세션"), "{size:?}");
+        assert!(focused.focus_visible, "{focused:#?}");
+    }
+}

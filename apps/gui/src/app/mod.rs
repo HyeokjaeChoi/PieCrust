@@ -253,9 +253,12 @@ impl App {
             }
         }
         // Nothing moves for what only arrived. A sign that changes does, and a list that gets other
-        // rows than it had.
+        // rows than it had. With the first answer about the host commands all of their panel is at
+        // its place at once: it had nothing there to make way for them.
         if signs.is_some_and(|(before, rows)| {
-            before != self.signs() || (rows.is_some() && rows != self.beside.job_rows())
+            let now = self.beside.job_rows();
+            let first = rows.is_none() && now.is_some();
+            !first && (before != self.signs() || rows != now)
         }) {
             tx.animated();
         }

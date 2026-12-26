@@ -2015,6 +2015,10 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_notice_makes_the_conversation_jump` | linux |
 | CP-12 | `cp12_gui_notice_makes_the_conversation_jump_where_it_was_scrolled_to` | macos |
 | CP-12 | `cp12_gui_notice_makes_the_conversation_jump_where_it_was_scrolled_to` | linux |
+| CP-12 | `cp12_gui_words_below_a_panel_glide_over_what_arrives_first` | macos |
+| CP-12 | `cp12_gui_words_below_a_panel_glide_over_what_arrives_first` | linux |
+| CP-12 | `cp12_gui_place_is_lost_when_the_sidebar_comes_back_by_its_key` | macos |
+| CP-12 | `cp12_gui_place_is_lost_when_the_sidebar_comes_back_by_its_key` | linux |
 | CP-12 | `cp12_gui_wish_for_less_motion_leaves_rows_and_messages_moving` | macos |
 | CP-12 | `cp12_gui_wish_for_less_motion_leaves_rows_and_messages_moving` | linux |
 | CP-12 | `cp12_gui_panel_from_the_keyboard_is_waited_for` | macos |

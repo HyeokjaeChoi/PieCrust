@@ -19,6 +19,15 @@ pub(super) const PANEL: Panel = Panel {
         })
     }),
     read: App::list,
-    focus: |_, tx| sessions::focus(tx),
+    focus: |app, tx| {
+        // A page of its own takes the place of the conversation.
+        if app.layout.narrow() {
+            sessions::focus(tx);
+        } else {
+            // Its first stop, named: a step to it would leave the conversation elsewhere than
+            // where it was read, as the column beside it changes in the same change.
+            tx.focus("icon of sessions", tx.by_keys());
+        }
+    },
     view: ui::list,
 };
