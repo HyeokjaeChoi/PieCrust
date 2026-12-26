@@ -107,7 +107,7 @@ fn files(count: u32) -> Option<LostFolder> {
 
 /// A commit is on the branch of the user's repository a little after the turn.
 fn comes_out(ui: &mut Ui, branch: &str) -> Tried {
-    let moved = format!("branch \"{branch}\"를 세션의 commit");
+    let moved = format!("브랜치 \"{branch}\"를 세션의 커밋");
     ui.until(|session| announced(session).concat().contains(&moved))
 }
 
@@ -568,7 +568,7 @@ pub(crate) fn cp21_commit_on_no_branch_goes_with_the_folder() -> Tried {
     let (folder, _) = of(&home, &ui.id)?;
     let id = home.end(&mut ui)?;
     home.host_in(&folder, &commit)?;
-    deleted_without(&home, &id, &folder, "어느 branch에도 없는 commit")?;
+    deleted_without(&home, &id, &folder, "어느 브랜치에도 없는 커밋")?;
 
     // Here nobody is asked, because the session was never given a prompt.
     let mut ui = home.open(home.apart())?;
@@ -576,7 +576,7 @@ pub(crate) fn cp21_commit_on_no_branch_goes_with_the_folder() -> Tried {
     home.end(&mut ui)?;
     home.host_in(&folder, &commit)?;
     let mut ui = home.open(home.new_session())?;
-    kept_and_said(&ui, &folder, "어느 branch에도 없는 commit")?;
+    kept_and_said(&ui, &folder, "어느 브랜치에도 없는 커밋")?;
     ui.end()
 }
 
@@ -611,6 +611,10 @@ pub(crate) fn cp21_file_that_the_sandbox_closes_goes_uncounted() -> Tried {
     let folder = unused(&home, "")?;
     let mut ui = home.open(home.new_session())?;
     check(!folder.exists(), "stays", words(&ui.session))?;
+    ui.end()?;
+    // The user's own file of that name is none of ours, and the next session starts as before.
+    same("the user's", &*home.host("cat none")?, "x")?;
+    let mut ui = home.open(home.new_session())?;
     ui.end()
 }
 
@@ -934,7 +938,7 @@ pub(crate) fn cp05_folder_of_its_own_is_made_of_what_is_no_whole_repository() ->
     };
     refused("git 저장소의 맨 위 폴더")?;
     home.host("git init -q -b main .")?;
-    refused("아직 commit이 없습니다")?;
+    refused("아직 커밋이 없습니다")?;
     home.host(&format!("echo 1 > plain; git add .; {GIT} commit -qm zero"))?;
     home.host("git config core.sparseCheckout true")?;
     refused("sparse checkout")?;

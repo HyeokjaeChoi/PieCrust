@@ -1204,7 +1204,7 @@ impl App {
         };
         let own = |id: &str| id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
         if !branch.strip_prefix("piecrust/").is_some_and(own) {
-            return self.say("PieCrust가 만든 branch 이름이 아니어서 복사하지 않았습니다");
+            return self.say("PieCrust가 만든 브랜치 이름이 아니어서 복사하지 않았습니다");
         }
         let command = format!("git merge {branch}");
         self.obey(Reply::Copy(command));

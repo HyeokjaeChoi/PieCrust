@@ -191,7 +191,7 @@ pub fn plan(
     let host = host_of(&origin, programs)?;
     let host = host.ok_or("git 저장소의 맨 위 폴더에서만 만들 수 있습니다")?;
     let start = host.start.clone();
-    let start = start.ok_or("저장소에 아직 commit이 없습니다. 첫 commit을 한 뒤에 하세요")?;
+    let start = start.ok_or("저장소에 아직 커밋이 없습니다. 첫 커밋을 한 뒤에 하세요")?;
 
     let listed = host.run(&["ls-tree", "-r", "-l", "-z", "--full-tree", &start])?;
     if listed.code != Some(0) {
@@ -240,7 +240,7 @@ pub fn plan(
     };
     let taken = host.commit(&apart.reference())?.is_some() || folder.symlink_metadata().is_ok();
     match taken {
-        true => Err("같은 이름의 폴더나 branch가 있습니다. 다시 하세요".to_owned()),
+        true => Err("같은 이름의 폴더나 브랜치가 있습니다. 다시 하세요".to_owned()),
         false => Ok((folder, apart)),
     }
 }
@@ -413,7 +413,7 @@ pub(crate) fn why_it_stays(
         .partition(|one| is_at(&one.path, name));
     let branch = Some(apart.reference());
     if others.iter().any(|one| one.branch == branch) {
-        let why = format!("branch {}를 다른 폴더에서도 쓰고 있습니다", apart.branch);
+        let why = format!("브랜치 {}를 다른 폴더에서도 쓰고 있습니다", apart.branch);
         return Ok(Some(why));
     }
     let Some(own) = own.first() else {
@@ -427,13 +427,13 @@ pub(crate) fn why_it_stays(
         let only_here = ["for-each-ref", "--count=1", "refs/worktree"];
         if !inside.run(&only_here)?.line().map_err(problem)?.is_empty() {
             return Ok(Some(
-                "refs/worktree에 이 폴더만의 commit이 있습니다".to_owned(),
+                "refs/worktree에 이 폴더만의 커밋이 있습니다".to_owned(),
             ));
         }
     }
     let refs = ["for-each-ref", "--count=1", "--contains", &own.commit];
     let is_lost = own.branch.is_none() && host.run(&refs)?.line().map_err(problem)?.is_empty();
-    Ok(is_lost.then(|| "어느 branch에도 없는 commit이 있습니다".to_owned()))
+    Ok(is_lost.then(|| "어느 브랜치에도 없는 커밋이 있습니다".to_owned()))
 }
 
 /// What goes with the folder. `is_cut_off` says that [`why_it_stays`] could not be answered.
@@ -575,9 +575,9 @@ impl Inside {
             Some("끝나지 않은 rebase나 merge가 있습니다".to_owned())
         } else if changes != Some(0) {
             let count = changes.unwrap_or_default();
-            Some(format!("commit하지 않은 파일이 {count}개 있습니다"))
+            Some(format!("커밋하지 않은 파일이 {count}개 있습니다"))
         } else {
-            (!self.is_at_start).then(|| "만든 뒤에 한 commit이 있습니다".to_owned())
+            (!self.is_at_start).then(|| "만든 뒤에 한 커밋이 있습니다".to_owned())
         }
     }
 }

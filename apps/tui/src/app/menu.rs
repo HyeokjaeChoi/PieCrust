@@ -77,7 +77,7 @@ pub(crate) const MENU: &[Entry] = &[
     Entry {
         names: ["합치기 명령", "merge"],
         key: None,
-        about: "전용 폴더의 branch를 합치는 git 명령 복사",
+        about: "전용 폴더의 브랜치를 합치는 git 명령 복사",
         does: Does::Go(Place::Merge),
     },
     Entry {

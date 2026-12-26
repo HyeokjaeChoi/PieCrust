@@ -15,23 +15,21 @@ pub fn what_goes(weighed: &Weighed) -> String {
     let folder = weighed.folder.map_or_else(String::new, |folder| {
         let files = match folder.changes {
             Some(0) => {
-                "commit하지 않은 파일은 없고, git이 무시하는 파일은 함께 사라집니다.".to_owned()
+                "커밋하지 않은 파일은 없고, git이 무시하는 파일은 함께 사라집니다.".to_owned()
             }
             Some(count) => format!(
-                "commit하지 않은 파일 {count}개와 git이 무시하는 파일이 함께 사라집니다. 남기려면 \
-                 세션을 다시 열어 commit하세요."
+                "커밋하지 않은 파일 {count}개와 git이 무시하는 파일이 함께 사라집니다. 남기려면 \
+                 세션을 다시 열어 커밋하세요."
             ),
-            None => {
-                "commit하지 않은 파일은 세지 못했습니다. 있을 수 있고, git이 무시하는 파일이나 \
+            None => "커밋하지 않은 파일은 세지 못했습니다. 있을 수 있고, git이 무시하는 파일이나 \
                      안에 있는 다른 git 저장소와 함께 사라집니다."
-                    .to_owned()
-            }
+                .to_owned(),
         };
         let repositories = match folder.repositories {
             0 => String::new(),
             count => format!(
                 " 안에 있는 다른 git 저장소 {count}개(submodule 포함)도 사라집니다. 거기에 남은 \
-                 변경이나 commit이 있는지는 확인하지 않았습니다."
+                 변경이나 커밋이 있는지는 확인하지 않았습니다."
             ),
         };
         let unfinished = if folder.is_unfinished {
@@ -40,9 +38,9 @@ pub fn what_goes(weighed: &Weighed) -> String {
             ""
         };
         let branch = if folder.is_cut_off {
-            "원래 저장소를 열 수 없어, 어느 branch에도 없는 commit이 있는지 확인하지 못했습니다."
+            "원래 저장소를 열 수 없어, 어느 브랜치에도 없는 커밋이 있는지 확인하지 못했습니다."
         } else {
-            "commit이 있는 branch는 남습니다."
+            "커밋이 있는 브랜치는 남습니다."
         };
         format!("전용 폴더도 지웁니다. {files}{repositories}{unfinished} {branch}\n")
     });
@@ -136,8 +134,8 @@ mod tests {
     #[test]
     fn cp21_folder_of_its_own_is_deleted_without_saying_what_goes_with_it() {
         for (changes, said) in [
-            (Some(0), "commit하지 않은 파일은 없고"),
-            (Some(3), "commit하지 않은 파일 3개"),
+            (Some(0), "커밋하지 않은 파일은 없고"),
+            (Some(3), "커밋하지 않은 파일 3개"),
             (None, "세지 못했습니다"),
         ] {
             let mut weighed = Weighed::from(Some(0));
@@ -150,7 +148,7 @@ mod tests {
             for said in [
                 said,
                 "무시하는 파일",
-                "branch는 남습니다",
+                "브랜치는 남습니다",
                 "원래 폴더의 파일",
             ] {
                 assert!(text.contains(said), "{said}: {text}");
@@ -173,7 +171,7 @@ mod tests {
         ] {
             assert!(text.contains(said), "{said}: {text}");
         }
-        assert!(!text.contains("branch는 남습니다"), "{text}");
+        assert!(!text.contains("브랜치는 남습니다"), "{text}");
         let text = what_goes(&Some(0).into());
         assert!(
             !text.contains("전용 폴더") && text.contains("작업 폴더의 파일"),

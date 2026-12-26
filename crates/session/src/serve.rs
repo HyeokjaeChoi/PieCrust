@@ -338,7 +338,7 @@ async fn start_in(
     if let Some(apart) = &mut unfinished {
         apart.made = true;
         earlier.push(format!(
-            "전용 폴더에서 일합니다. commit은 branch {}에 쌓입니다. 원래 폴더에서 commit하지 않은 \
+            "전용 폴더에서 일합니다. 커밋은 브랜치 {}에 쌓입니다. 원래 폴더에서 커밋하지 않은 \
              변경과 git이 무시하는 파일은 여기에 없습니다.",
             apart.branch
         ));
