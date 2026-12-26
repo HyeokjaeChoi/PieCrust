@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use piecrust_client::{Command, Kept, Open, SessionEntry, SessionId};
+use piecrust_client::{Command, Kept, NOT_LISTED, Open, SessionEntry, SessionId};
 use piecrust_core::Text;
 use piecrust_core::find::Words;
 
@@ -8,8 +8,8 @@ use super::model::{Line, Sessions};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     El, FocusGroupAxis, GrowthSpec, InputMode, Key, Kit, LiveRegion, MORE, MenuItem, PointerPress,
-    ScrollSpec, TextInput, Tx, button, col, context_menu, el, field, icon_button, label, paragraph,
-    path, row, side_row, tag,
+    ScrollSpec, TextInput, Tx, col, context_menu, edged, el, icon_button, label, live, paragraph,
+    path, raised, row, search_field, side_row, tag, waits,
 };
 use crate::shared::{Port, Request};
 
@@ -19,7 +19,7 @@ const FIELD: &str = "words for all sessions";
 const BEFORE: usize = 10;
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus_next_in(LIST, true);
+    tx.focus_next_in(LIST, tx.by_keys());
 }
 
 /// Back to the session that something was asked about.
@@ -65,7 +65,10 @@ fn search<S: 'static>(sessions: &Sessions, k: &Kit, port: Port<S, Sessions>) -> 
             }
             match key.key {
                 Key::Escape if !sessions.field.text.is_empty() => clear(state),
-                Key::Escape => (port.ask)(state, Request::Leave, tx),
+                Key::Escape => {
+                    (port.ask)(state, Request::Leave, tx);
+                    tx.instant();
+                }
                 Key::Down => focus(tx),
                 _ => return false,
             }
@@ -82,7 +85,7 @@ fn search<S: 'static>(sessions: &Sessions, k: &Kit, port: Port<S, Sessions>) -> 
     }
     let note = sessions.note.as_ref().map(Text::as_str);
     let note = note.map(|note| {
-        paragraph(note, theme::SMALL, k.c.text_muted)
+        paragraph(note, theme::NOTE, k.fg.muted)
             .key("note")
             .px(S2)
             .pt(S2)
@@ -91,7 +94,7 @@ fn search<S: 'static>(sessions: &Sessions, k: &Kit, port: Port<S, Sessions>) -> 
         .w_full()
         .px(S2)
         .pt(S1)
-        .child(field(input, k).key(FIELD))
+        .child(search_field(input, k, FIELD))
         .child(
             col()
                 .role("status")
@@ -140,6 +143,10 @@ pub(crate) fn menu<S: 'static>(
 pub(crate) fn view<S: 'static>(
     sessions: &Sessions,
     waited: bool,
+    // A session is being opened, and the list comes after it.
+    opening: bool,
+    // That of a row of the list.
+    width: f32,
     k: &Rc<Kit>,
     port: Port<S, Sessions>,
 ) -> El {
@@ -155,11 +162,18 @@ pub(crate) fn view<S: 'static>(
                 .filter(|entries| !entries.is_empty())
                 .map(|_| search(sessions, k, port)),
         )
-        .child(list(sessions, waited, k, port))
+        .child(list(sessions, waited, opening, width, k, port))
 }
 
 /// `waited` is whether the start already took longer than anyone overlooks.
-fn list<S: 'static>(sessions: &Sessions, waited: bool, k: &Rc<Kit>, port: Port<S, Sessions>) -> El {
+fn list<S: 'static>(
+    sessions: &Sessions,
+    waited: bool,
+    opening: bool,
+    width: f32,
+    k: &Rc<Kit>,
+    port: Port<S, Sessions>,
+) -> El {
     let page = col()
         .key(LIST)
         .role("navigation")
@@ -167,35 +181,31 @@ fn list<S: 'static>(sessions: &Sessions, waited: bool, k: &Rc<Kit>, port: Port<S
         .w_full()
         .grow(1.0)
         .min_h(0.0);
-    let note = |words: &str, color| paragraph(words, theme::SMALL, color);
+    let note = |words: &str, color| paragraph(words, theme::NOTE, color);
     let note = match &sessions.entries {
-        None if waited && sessions.waits => {
-            Some(note("세션 목록을 불러오는 중입니다", k.c.text_muted))
-        }
-        None if waited => Some(
+        None if sessions.unread => Some(
             col()
                 .gap(S3)
                 .items_start()
-                .child(note(
-                    "세션 목록이 아직 없습니다. 다시 읽기를 눌러 보세요.",
-                    k.c.text_muted,
-                ))
+                .child(note(NOT_LISTED, k.fg.muted))
                 .child(
-                    button("다시 읽기", k)
+                    raised("다시 읽기", k)
                         .on_press(move |state: &mut S, tx: &mut Tx| {
                             (port.ask)(state, Request::List, tx);
                         })
                         .build(k),
                 ),
         ),
+        // While it is on its way, a moment shows nothing.
+        None if waited && (sessions.waits || opening) => Some(note("불러오는 중", k.fg.muted)),
         None => return page,
         Some(entries) if entries.is_empty() => Some(
             col()
                 .gap(S1)
-                .child(note("저장된 세션이 없습니다", k.c.text_base))
+                .child(note("저장된 세션이 없습니다", k.fg.neutral))
                 .child(note(
                     "메시지를 보내면 그 대화가 여기에 남습니다.",
-                    k.c.text_muted,
+                    k.fg.muted,
                 )),
         ),
         Some(_) => None,
@@ -228,7 +238,7 @@ fn list<S: 'static>(sessions: &Sessions, waited: bool, k: &Rc<Kit>, port: Port<S
                     Some(Line::Workspace(first)) => sessions
                         .entry(*first)
                         .map_or_else(el, |entry| workspace(k, sessions, entry)),
-                    Some(Line::Entry(at)) => entry(k, sessions, *at, port),
+                    Some(Line::Entry(at)) => entry(k, sessions, *at, width, port),
                     None => el(),
                 }
             },
@@ -241,7 +251,11 @@ fn list<S: 'static>(sessions: &Sessions, waited: bool, k: &Rc<Kit>, port: Port<S
 
 fn workspace(k: &Kit, sessions: &Sessions, entry: &SessionEntry) -> El {
     let whole = entry.workspace.as_str();
-    let name = path(sessions.workspace_name(whole), theme::SMALL, k.c.text_faint);
+    let name = path(
+        sessions.workspace_name(whole),
+        theme::SMALL_LABEL,
+        k.fg.neutral,
+    );
     row()
         .w_full()
         .px(S2)
@@ -250,7 +264,13 @@ fn workspace(k: &Kit, sessions: &Sessions, entry: &SessionEntry) -> El {
         .child(name.help(whole).label(whole).role("heading").level(2))
 }
 
-fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sessions>) -> El {
+fn entry<S: 'static>(
+    k: &Kit,
+    sessions: &Sessions,
+    at: usize,
+    width: f32,
+    port: Port<S, Sessions>,
+) -> El {
     let Some(entry) = sessions.entry(at) else {
         return el();
     };
@@ -258,9 +278,11 @@ fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sess
     let title = title.unwrap_or("(빈 대화)");
     let hit = sessions.hit(&entry.id);
     let words = hit.map(|(words, _)| words);
-    let line = hit.map(|(words, line)| match line {
-        Some(line) => near(words, line.as_str()),
-        None => "이름에 있습니다".to_owned(),
+    let line = hit.and_then(|(words, line)| match line {
+        // The title says it already.
+        Some(line) if line.as_str().trim() == title => None,
+        Some(line) => Some(near(words, line.as_str())),
+        None => Some("이름에 있습니다".to_owned()),
     });
     let age = sessions.age(entry);
     let open = sessions.open.as_deref() == Some(entry.id.as_str());
@@ -281,11 +303,17 @@ fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sess
     {
         name = format!("{name}, {part}");
     }
-    // What goes on matters more than when. Below a list of past times "ago" says nothing.
-    let (aside, color) = match (entry.running, entry.approvals) {
-        (false, _) => (age.trim_end_matches(" 전"), k.c.text_faint),
-        (true, 0) => (&*state, k.c.info.fg),
-        (true, _) => (&*state, k.c.warning.fg),
+    // What goes on matters more than when.
+    let aside = match (entry.running, entry.approvals) {
+        // "1일" alone reads as a date.
+        (false, _) => tag(age, theme::SMALL, k.fg.subtle),
+        (true, 0) => live(k).help(state.clone()),
+        (true, waiting) => waits(k, waiting as usize).help(state.clone()),
+    };
+    let ink = if open || entry.running {
+        k.fg.neutral
+    } else {
+        k.fg.muted
     };
     let found = |text: El| match words {
         Some(words) => text.highlight_texts(|text| {
@@ -306,19 +334,23 @@ fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sess
         .w_full()
         .gap(S2)
         .center_y()
-        .child(found(label(title, theme::UI, k.c.text_base)).grow(1.0))
-        .child(tag(aside, theme::SMALL, color).group_opacity(rest, hovered));
-    let second = line.map(|line| found(label(line, theme::SMALL, k.c.text_muted)));
+        .child(found(label(title, theme::UI, ink)).grow(1.0))
+        .child(aside.group_opacity(rest, hovered));
+    let second = line.map(|line| found(label(line, theme::SMALL, k.fg.muted)));
     let height = if second.is_some() {
         theme::FOUND_ROW
     } else {
         theme::SIDE_ROW
     };
     let (id, of_menu, of_key) = (entry.id.clone(), entry.id.clone(), entry.id.clone());
-    let line = side_row(k, name)
+    // The chosen one lets the page through.
+    let ground = if open { k.bg.default } else { k.bg.basement };
+    let words = row().child(col().grow(1.0).min_w(0.0).child(first).children(second));
+    let line = side_row(k, ground, name, width, words);
+    let line = if open { edged(k, line) } else { line };
+    let line = line
         .key(row_key(&entry.id))
         .h(height)
-        .child(col().grow(1.0).min_w(0.0).child(first).children(second))
         .on_press(move |state: &mut S, tx: &mut Tx| {
             let open = Open::Existing(id.as_str().to_owned());
             (port.ask)(state, Request::Send(Command::Open(open)), tx);
@@ -335,8 +367,8 @@ fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sess
             opens
         });
     let line = match (open, has_menu) {
-        (true, _) => line.fill(k.alpha(k.c.text_base, theme::OPEN)),
-        (false, true) => line.fill(k.c.hover),
+        (true, _) => line.fill(ground.rest),
+        (false, true) => line.fill(ground.hover),
         (false, false) => line,
     };
     let id = entry.id.clone();
@@ -349,7 +381,15 @@ fn entry<S: 'static>(k: &Kit, sessions: &Sessions, at: usize, port: Port<S, Sess
         .focusable(false)
         .pin(None, Some(0.0), Some(0.0), None)
         .group_opacity(rest, hovered);
-    row().w_full().hover_group().child(line).child(more)
+    // The line paints its own hover, which would make it the group of what stands in it: one
+    // group with the row, so that the button and what makes room for it change together.
+    let group = row_key(&entry.id);
+    let line = line.hover_group_shared(group.clone());
+    row()
+        .w_full()
+        .hover_group_shared(group)
+        .child(line)
+        .child(more)
 }
 
 /// Below its button.

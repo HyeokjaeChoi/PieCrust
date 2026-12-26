@@ -342,7 +342,7 @@ impl Run {
         }
         let existing = self.args.session != Which::New;
         if existing && self.session.turn() != Turn::Idle {
-            return self.leave("이 세션은 지금 다른 곳에서 돌고 있습니다".to_owned());
+            return self.leave("이 세션은 지금 다른 곳에서 실행 중입니다".to_owned());
         }
         self.id = id;
         let start = json!({

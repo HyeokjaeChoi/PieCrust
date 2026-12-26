@@ -39,6 +39,22 @@ pub(crate) static COLUMNS: Icon = Icon {
     view: 16.0,
     body: r#"<rect x="2.5" y="3" width="11" height="10" rx="2" stroke="currentColor"/><path d="M8 3V13" stroke="currentColor"/>"#,
 };
+/// Where a step of work is: shapes that differ, so that colour is not all that tells them.
+pub(crate) static STEP_OPEN: Icon = Icon {
+    name: "step-open",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.5"/>"#,
+};
+pub(crate) static STEP_NOW: Icon = Icon {
+    name: "step-now",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="2.5" fill="currentColor"/>"#,
+};
+pub(crate) static STEP_DONE: Icon = Icon {
+    name: "step-done",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 8.25L7.25 10L10.5 6.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
 pub(crate) static STOP: Icon = Icon {
     name: "stop",
     view: 16.0,
@@ -83,6 +99,13 @@ pub(crate) static BRANCH: Icon = Icon {
     name: "git-branch",
     view: 24.0,
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></g>"#,
+};
+
+/// A new session from an earlier message.
+pub(crate) static NEW_FROM: Icon = Icon {
+    name: "message-circle-plus",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h8"/><path d="M12 8v8"/></g>"#,
 };
 
 pub(crate) static COMMIT: Icon = Icon {
@@ -141,18 +164,18 @@ pub(crate) static PLUG: Icon = Icon {
 
 pub(crate) static TRASH: Icon = Icon {
     name: "trash-2",
-    view: 24.0,
-    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></g>"#,
+    view: 16.0,
+    body: r#"<path d="M3 4.5H13M6 4.5V3.5A1 1 0 0 1 7 2.5H9A1 1 0 0 1 10 3.5V4.5M4.5 4.5L5 12.5A1 1 0 0 0 6 13.5H10A1 1 0 0 0 11 12.5L11.5 4.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 pub(crate) static UNDO: Icon = Icon {
     name: "undo-2",
-    view: 24.0,
-    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></g>"#,
+    view: 16.0,
+    body: r#"<path d="M6 9.5L3 6.5L6 3.5M3 6.5H9.5A3.5 3.5 0 0 1 9.5 13.5H7.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 pub(crate) static TO_INPUT: Icon = Icon {
     name: "message-square-plus",
-    view: 24.0,
-    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></g>"#,
+    view: 16.0,
+    body: r#"<path d="M2.5 3.5A1 1 0 0 1 3.5 2.5H12.5A1 1 0 0 1 13.5 3.5V10A1 1 0 0 1 12.5 11H5.5L2.5 13.5V3.5ZM8 4.5V9M5.75 6.75H10.25" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 pub(crate) static CORNER_DOWN_RIGHT: Icon = Icon {
     name: "corner-down-right",
@@ -172,4 +195,11 @@ pub(crate) static MIC: Icon = Icon {
     name: "mic",
     view: 24.0,
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></g>"#,
+};
+
+/// A hunk that the user has seen.
+pub(crate) static SEEN: Icon = Icon {
+    name: "seen",
+    view: 16.0,
+    body: r#"<path d="M3.5 8.5L6.5 11.5L12.5 5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };

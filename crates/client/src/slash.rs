@@ -7,7 +7,7 @@ use piecrust_core::status::Command;
 
 /// What `/review` of both UIs says to the model. The changes are those of the session, in the
 /// sandbox.
-pub const REVIEW: &str = "이 세션에서 바뀐 것을 검토해 주세요. 세션을 시작한 commit과 견주어 git diff와 \
+pub const REVIEW: &str = "이 세션에서 바뀐 것을 검토해 주세요. 세션을 시작한 커밋과 견주어 git diff와 \
 git status로 바뀐 곳을 모두 보고, 버그, 빠진 경우, 깨질 테스트를 파일과 줄을 들어 알려 주세요. 파일은 \
 고치지 마세요.";
 /// What `/init` says. The file that comes of it is a change like any other.

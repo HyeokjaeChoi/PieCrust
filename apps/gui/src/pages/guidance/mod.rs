@@ -6,20 +6,41 @@ use piecrust_client::instructions::{Change, Instruction, Instructions, Skill};
 use piecrust_core::{Sourced, Text, quoted};
 
 use crate::shared::Request;
-use crate::shared::kit::theme::{self, S1, S4, S5};
-use crate::shared::kit::{El, Kit, ScrollSpec, Tx, boxed, button, col, paragraph, row, tag};
-use crate::shared::panel::{Top, panel};
+use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::{El, Kit, Tx, boxed, button, col, meanwhile, paragraph, row, tag};
+use crate::shared::panel::{self, Top, details, panel, source_mark};
 
 pub(crate) const NAME: &str = "지침과 기억";
-/// Not the key of the panel around it, so that paging finds the part that scrolls.
-pub(crate) const BODY: &str = "instructions body";
 
-/// `None` until the first answer.
 #[derive(Default)]
-pub(crate) struct Page(pub(crate) Option<Result<Box<Instructions>, Text>>);
+pub(crate) struct Page {
+    /// `None` until the first answer.
+    pub(crate) found: Option<Result<Box<Instructions>, Text>>,
+    /// The explanation is open.
+    details: bool,
+}
 
+impl Page {
+    pub(crate) fn flip(&mut self) {
+        self.details = !self.details;
+    }
+}
+
+/// To the tab that is chosen, which is the one stop of the two.
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, true);
+    if tx.by_keys() {
+        tx.focus_next_in(panel::TABS, true);
+    } else {
+        panel::focus(None, tx);
+    }
+}
+
+/// What the panel tells back about its instructions.
+pub(crate) struct Calls<S> {
+    pub(crate) ask: fn(&mut S, Request, &mut Tx),
+    pub(crate) flip: fn(&mut S),
+    /// Where the body is, for the notes.
+    pub(crate) laid: fn(&mut S, [f32; 4]),
 }
 
 /// The panel has `tabs` below its bar. With `other`, that stands in the body in place of the
@@ -27,55 +48,53 @@ pub(crate) fn focus(tx: &mut Tx) {
 pub(crate) fn view<S: 'static>(
     page: &Page,
     k: &Kit,
-    ask: fn(&mut S, Request, &mut Tx),
     covers: Option<f32>,
     tabs: El,
     other: Option<Vec<El>>,
-    laid: fn(&mut S, [f32; 4]),
+    calls: Calls<S>,
 ) -> El {
-    let known = matches!(page.0, Some(Ok(_))) && other.is_none();
+    let Calls { ask, flip, laid } = calls;
     let top = Top {
         name: NAME,
-        summary: String::new(),
+        summary: None,
         // Below the tabs, so that they stay where they are when one is picked.
         source: None,
         covers,
     };
-    let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
+    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
     let name = if other.is_some() {
         "기억의 내용"
     } else {
         "지침의 내용"
     };
-    let content = other.unwrap_or_else(|| match &page.0 {
-        None => vec![note("지침을 읽는 중입니다")],
+    let content = other.unwrap_or_else(|| match &page.found {
+        None => vec![meanwhile(note("지침을 읽는 중입니다"))],
         Some(Err(why)) => vec![note(why.as_str())],
-        Some(Ok(shown)) => sections(shown, k, ask),
+        Some(Ok(shown)) => {
+            let why = note(
+                "세션을 시작할 때 읽은 것입니다. 에이전트가 받은 그대로 보입니다.\n상위 폴더와 하위 \
+                 폴더의 지침 파일은 주지 않습니다.",
+            );
+            let files = (!shown.skills.is_empty()).then(|| {
+                note(
+                    "여기 보이는 파일은 세션을 시작할 때 읽은 것이고, 켜면 이 내용만 켜집니다. \
+                     파일 패널은 지금의 파일을 보이므로 다를 수 있습니다.",
+                )
+            });
+            let mut sections = sections(shown, k, ask);
+            sections.push(details(page.details, k, flip, [why].into_iter().chain(files)));
+            sections
+        }
     });
-    let body = col()
-        .key(BODY)
-        .role("group")
-        .label(name)
-        .focusable(true)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
+    let content = col()
         .px(S4)
         .py(S4)
-        .gap(S5)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(theme::FADE)
+        .gap(theme::SECTION)
         .on_layout(laid)
         .children(content);
-    let from = known.then(|| {
-        let words = Instructions::SOURCE.words();
-        let words = paragraph(words, theme::SMALL, k.c.text_muted);
-        col().w_full().px(S4).child(words)
-    });
     panel(top, k, ask, None)
         .child(tabs)
-        .children(from)
-        .child(body)
+        .child(panel::body(k, name, content))
 }
 
 fn sections<S: 'static>(
@@ -83,38 +102,48 @@ fn sections<S: 'static>(
     k: &Kit,
     ask: fn(&mut S, Request, &mut Tx),
 ) -> Vec<El> {
-    let small = |words: &str| paragraph(words, theme::SMALL, k.c.text_muted);
-    let mut sections = vec![small(
-        "세션을 시작할 때 읽은 것입니다. 에이전트가 받은 그대로 보입니다.\n상위 폴더와 하위 \
-         폴더의 지침 파일은 주지 않습니다.",
-    )];
+    let small = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
+    let mut sections = Vec::new();
+    // All of it comes from one place, which the first heading says.
+    let mut mark = Some(source_mark(Instructions::SOURCE, k));
     if shown.files.is_empty() && shown.left_out.is_empty() {
-        sections.push(paragraph("지침 파일이 없습니다", theme::UI, k.c.text_base));
+        sections.push(paragraph("지침 파일이 없습니다", theme::NOTE, k.fg.neutral));
     }
     let files = shown.files.iter().enumerate();
-    sections.extend(files.map(|(at, file)| instruction(at, file, k)));
+    sections.extend(files.map(|(at, file)| instruction(at, file, mark.take(), k)));
     let why = shown.left_out.iter();
-    sections.extend(why.map(|why| paragraph(why.as_str(), theme::UI, k.c.danger.fg)));
+    sections.extend(why.map(|why| paragraph(why.as_str(), theme::NOTE, k.fg.critical)));
     if !shown.skills.is_empty() {
-        sections.push(small(Skill::ABOUT));
+        sections.push(small(
+            "이 폴더의 스킬은 내용을 읽고 켜야 에이전트에게 갑니다. 켜고 끈 것은 다음 세션부터 \
+             따릅니다.",
+        ));
     }
-    sections.extend(shown.skills.iter().map(|skill| self::skill(skill, k, ask)));
+    let skills = shown.skills.iter();
+    sections.extend(skills.map(|skill| self::skill(skill, mark.take(), k, ask)));
     let title = "PieCrust가 덧붙인 설명";
-    sections.push(section("own".into(), title.into(), k).child(paragraph(
-        shown.own.as_str(),
-        theme::UI,
-        k.c.text_base,
-    )));
+    sections.push(
+        section("own".into(), title.into(), mark, k).child(paragraph(
+            shown.own.as_str(),
+            theme::NOTE,
+            k.fg.neutral,
+        )),
+    );
     sections
 }
 
-fn skill<S: 'static>(skill: &Skill, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) -> El {
-    let muted = |words: String| paragraph(words, theme::SMALL, k.c.text_muted);
+fn skill<S: 'static>(
+    skill: &Skill,
+    mark: Option<El>,
+    k: &Kit,
+    ask: fn(&mut S, Request, &mut Tx),
+) -> El {
+    let muted = |words: String| paragraph(words, theme::NOTE, k.fg.muted);
     let key = format!("skill {:?} {}", skill.origin, skill.name.as_str());
-    let mut body = section(key, skill.title(), k).child(muted(skill.state().to_owned()));
+    let mut body = section(key, skill.title(), mark, k).child(muted(skill.state().to_owned()));
     body = body.children(held(&skill.text, k));
     for part in &skill.others {
-        let title = paragraph(part.title(), theme::SMALL_STRONG, k.c.text_base)
+        let title = paragraph(part.title(), theme::SMALL_STRONG, k.fg.neutral)
             .role("heading")
             .level(3);
         let text = part.text.as_ref().and_then(|text| held(text, k));
@@ -130,7 +159,7 @@ fn skill<S: 'static>(skill: &Skill, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) 
             .build(k)
             .label(label);
         let unseen = skill.unseen();
-        let unseen = unseen.map(|words| paragraph(words, theme::UI, k.c.warning.fg));
+        let unseen = unseen.map(|words| paragraph(words, theme::NOTE, k.fg.warning));
         body = body.children(unseen).child(row().child(press));
     }
     body
@@ -141,49 +170,58 @@ fn held(text: &Text, k: &Kit) -> Option<El> {
     let text = text.as_str();
     (!text.is_empty()).then(|| {
         let text = text.strip_suffix('\n').unwrap_or(text);
-        let words = paragraph(text, theme::CODE, k.c.text_base);
+        let words = paragraph(text, theme::CODE, k.fg.neutral);
         boxed(k, col().child(words))
     })
 }
 
-fn section(key: String, title: String, k: &Kit) -> El {
+fn section(key: String, title: String, mark: Option<El>, k: &Kit) -> El {
     col()
         .key(key)
         .role("group")
         .label(title.clone())
         .w_full()
-        .gap(S1)
+        .gap(S2)
         .child(
-            paragraph(title, theme::UI_STRONG, k.c.text_base)
-                .role("heading")
-                .level(2),
+            row()
+                .w_full()
+                .gap(S2)
+                .items_start()
+                .child(
+                    paragraph(title, theme::UI_STRONG, k.fg.neutral)
+                        .role("heading")
+                        .level(2)
+                        .grow(1.0),
+                )
+                .children(mark),
         )
 }
 
-fn instruction(at: usize, file: &Instruction, k: &Kit) -> El {
+fn instruction(at: usize, file: &Instruction, mark: Option<El>, k: &Kit) -> El {
     let badge = file.badge().map(|badge| format!(" · {badge}"));
     let title = format!("{}{}", file.title(), badge.unwrap_or_default());
     let cut = file.cut.as_ref();
-    let cut = cut.map(|cut| paragraph(cut.as_str(), theme::SMALL, k.c.text_muted));
-    let mut body = section(format!("file {at}"), title, k).children(cut);
+    let cut = cut.map(|cut| paragraph(cut.as_str(), theme::NOTE, k.fg.muted));
+    let mut body = section(format!("file {at}"), title, mark, k).children(cut);
     if let Change::Changed(changed) = &file.change {
         let line = |line: &str| {
             let color = match line.get(..2) {
-                Some("+ ") => k.c.success.fg,
-                Some("- ") => k.c.danger.fg,
-                _ => k.c.text_muted,
+                Some("+ ") => k.fg.positive,
+                Some("- ") => k.fg.critical,
+                _ => k.fg.muted,
             };
             paragraph(line, theme::CODE, color)
         };
+        // The lines of a difference stay together.
+        let lines = col()
+            .w_full()
+            .gap(S1)
+            .children(changed.as_str().lines().map(line));
         body = body
-            .child(tag(
-                "지난 세션과 다른 줄",
-                theme::SMALL_STRONG,
-                k.c.text_muted,
-            ))
-            .children(changed.as_str().lines().map(line))
-            .child(tag("지금의 내용", theme::SMALL_STRONG, k.c.text_muted));
+            .child(tag("지난 세션과 다른 줄", theme::SMALL_STRONG, k.fg.muted))
+            .child(lines)
+            .child(tag("지금의 내용", theme::SMALL_STRONG, k.fg.muted));
     }
     let text = file.text.as_str().trim_end();
-    body.children((!text.is_empty()).then(|| paragraph(text, theme::UI, k.c.text_base)))
+    body.children((!text.is_empty()).then(|| paragraph(text, theme::NOTE, k.fg.neutral)))
 }

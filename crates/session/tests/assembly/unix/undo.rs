@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use piecrust_client::{Command, Kept, KeptAnswer, Open, Update};
 use piecrust_core::{FilePath, ItemId};
 use piecrust_protocol::branch::Branch;
-use piecrust_protocol::points::{At, Effect, Look, Mark, Restore, WaysBack};
+use piecrust_protocol::points::{At, Effect, Look, Mark, Restore, WAY_BACK, WaysBack};
 use piecrust_protocol::{Ask, Found, SessionId, Weighed};
 use piecrust_testkit::{Block, Reply};
 use serde_json::{Value, json};
@@ -236,8 +236,8 @@ pub(crate) fn cp21_undo_takes_a_change_of_the_user_along() -> Tried {
     check(!home.place.path("ws/deep").exists(), "empty folder", "deep")?;
     let mode = fs::metadata(home.place.path("ws/edited")).map_err(said)?;
     same("mode", mode.permissions().mode() & 0o777, 0o750)?;
-    tells(&ui, "파일 4개를 되돌렸습니다")?;
-    tells(&ui, "30일")?;
+    // In one announcement, which is how a UI knows where to offer the way back.
+    tells(&ui, &format!("파일 4개를 되돌렸습니다\n{WAY_BACK}"))?;
 
     // The user works on, and then wants the way back.
     home.put("gone", "user since")?;

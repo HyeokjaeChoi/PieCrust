@@ -149,8 +149,8 @@ fn not_sent(model: &str, why: NotSent) -> String {
             dollars(needs),
             dollars(left)
         ),
-        NotSent::Busy { .. } => "모델에 요청을 보내지 않았습니다. 한도까지 남은 금액을 지금 도는 \
-             요청이 잡아 두고 있습니다. 그 요청이 끝난 뒤 다시 시도하거나 비용 패널에서 한도를 \
+        NotSent::Busy { .. } => "모델에 요청을 보내지 않았습니다. 한도까지 남은 금액을 지금 처리 \
+             중인 요청이 잡아 두고 있습니다. 그 요청이 끝난 뒤 다시 시도하거나 비용 패널에서 한도를 \
              올리세요."
             .to_owned(),
         NotSent::Unpriced => format!(
@@ -189,7 +189,7 @@ mod tests {
             ),
             (
                 NotSent::Busy { needs: 1 },
-                &["지금 도는 요청", "끝난 뒤", "한도를 올리세요"],
+                &["지금 처리 중인 요청", "끝난 뒤", "한도를 올리세요"],
             ),
             (NotSent::Damaged, &["손상", "새로 정하거나", "한도 없이"]),
             (NotSent::NotKept, &["디스크", "한도를 없애"]),

@@ -4,8 +4,8 @@ use piecrust_client::{Field, Line, Part, Yes};
 use super::Approval;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    Dialog, El, Kit, LiveRegion, SHIELD, ScrollSpec, StateColors, Tx, WARNING, answer, boxed,
-    button, col, el, mark, paragraph, row, tag,
+    ARROW_DOWN, Color, Dialog, El, Kit, LiveRegion, SHIELD, ScrollSpec, Tx, WARNING, answer, boxed,
+    button, col, icon_button, mark, paragraph, row, tag,
 };
 use crate::shared::{Port, Request};
 
@@ -27,12 +27,12 @@ impl Approval {
     }
 }
 
-/// How far an action reaches. The words say it too.
-fn colors<'k>(what: &What, k: &'k Kit) -> &'k StateColors {
+/// How far an action reaches, as the ground and the ink of its card. The words say it too.
+fn colors(what: &What, k: &Kit) -> (Color, Color) {
     match what {
-        What::Push { .. } | What::McpCall { .. } => &k.c.warning,
-        What::Host { .. } => &k.c.info,
-        What::Command { .. } => &k.c.danger,
+        What::Push { .. } | What::McpCall { .. } => (k.bg.warning_weak, k.fg.warning),
+        What::Host { .. } => (k.bg.informative_weak, k.fg.informative),
+        What::Command { .. } => (k.bg.critical_weak, k.fg.critical),
     }
 }
 
@@ -43,7 +43,7 @@ pub(crate) fn band<S: 'static>(
     port: Port<S, Approval>,
 ) -> Option<El> {
     let card = approval.asking.card("").filter(|_| !approval.open)?;
-    let state = colors(&approval.asking.question()?.what, k);
+    let (ground, ink) = colors(&approval.asking.question()?.what, k);
     let words = format!("PieCrust 승인 대기 · {} · {}", card.kind, card.until);
     Some(
         row()
@@ -53,10 +53,10 @@ pub(crate) fn band<S: 'static>(
             .py(S2)
             .gap(S3)
             .center_y()
-            .fill(state.bg)
-            .child(mark(&SHIELD, state.fg))
+            .fill(ground)
+            .child(mark(&SHIELD, ink))
             .child(
-                paragraph(words, theme::UI_STRONG, k.c.text_base)
+                paragraph(words, theme::UI_STRONG, k.fg.neutral)
                     .live_region(LiveRegion::Assertive)
                     .grow(1.0),
             )
@@ -84,12 +84,12 @@ pub(crate) fn view<S: 'static>(
     if !approval.open {
         return;
     }
-    let state = colors(&asked.what, k);
+    let (ground, ink) = colors(&asked.what, k);
     let title = format!("PieCrust 승인 · {}", card.kind);
     let ask = |request: fn() -> Request| {
         move |state: &mut S, tx: &mut Tx| (port.ask)(state, request(), tx)
     };
-    let words = |words: &str| paragraph(words, theme::BODY, k.c.text_base).w_full();
+    let words = |words: &str| paragraph(words, theme::BODY, k.fg.neutral).w_full();
     let list = |lines: &[String]| {
         col()
             .w_full()
@@ -101,11 +101,11 @@ pub(crate) fn view<S: 'static>(
             row()
                 .w_full()
                 .gap(S2)
-                .child(mark(&WARNING, state.fg).mt(S1))
+                .child(mark(&WARNING, ink).mt(S1))
                 .child(words(line))
         };
         (!lines.is_empty())
-            .then(|| boxed(k, col().gap(S2).children(lines.iter().map(line))).fill(state.bg))
+            .then(|| boxed(k, col().gap(S2).children(lines.iter().map(line))).fill(ground))
     };
     let narrow = width < theme::APPROVAL + 2.0 * theme::APPROVAL_MARGIN;
     let fields = col()
@@ -119,12 +119,12 @@ pub(crate) fn view<S: 'static>(
         .py(S2)
         .gap(S2)
         .center_y()
-        .fill(state.bg)
+        .fill(ground)
         .corners([k.radius.xl, k.radius.xl, 0.0, 0.0])
-        .child(mark(&SHIELD, state.fg))
-        .child(paragraph(&title, theme::UI_STRONG, k.c.text_base).grow(1.0))
+        .child(mark(&SHIELD, ink))
+        .child(paragraph(&title, theme::UI_STRONG, k.fg.neutral).grow(1.0))
         .child(
-            button("내리기", k)
+            button("나중에", k)
                 .help("답하지 않고 내려 둡니다. Esc")
                 .on_press(ask(|| Request::PutDown))
                 .build(k),
@@ -152,18 +152,18 @@ pub(crate) fn view<S: 'static>(
                         .w_full()
                         .gap(S1)
                         .child(
-                            paragraph(&card.asks, theme::APPROVAL_TITLE, k.c.text_base)
+                            paragraph(&card.asks, theme::APPROVAL_TITLE, k.fg.neutral)
                                 .w_full()
                                 .role("heading"),
                         )
                         .child(paragraph(
                             format!("{}.", card.until),
-                            theme::UI,
-                            k.c.text_muted,
+                            theme::NOTE,
+                            k.fg.muted,
                         )),
                 )
                 .children(stands_out(&card.first))
-                .child(boxed(k, fields).fill(k.alpha(k.c.text_base, theme::BUTTON_INK)))
+                .child(boxed(k, fields))
                 .children(stands_out(&card.warnings))
                 .child(list(&card.last)),
         );
@@ -172,10 +172,19 @@ pub(crate) fn view<S: 'static>(
     let small = height < theme::APPROVAL_LEAST;
     let note = approval.note.unwrap_or(match yes {
         _ if small => "창을 키우면 승인할 수 있습니다",
-        Yes::Unread => "끝까지 읽으면 승인할 수 있습니다",
+        _ if approval.has_more() => "아래에 내용이 더 있습니다. 끝까지 읽으면 승인할 수 있습니다",
         Yes::Blocked => "지금은 거부만 할 수 있습니다",
         Yes::Answered => "답을 보냈습니다",
-        Yes::TooEarly | Yes::Counts => "Enter로는 승인되지 않습니다",
+        Yes::Unread | Yes::TooEarly | Yes::Counts => "Enter로는 승인되지 않습니다",
+    });
+    let way_down = approval.has_more().then(|| {
+        icon_button(k, &ARROW_DOWN, "아래 내용 보기")
+            // The line beside it says so. A tooltip would lie over the answers.
+            .help("")
+            .on_press(move |state: &mut S, tx: &mut Tx| scroll((port.get)(state), 1, tx))
+            .build(k)
+            // The keyboard has Page Down, and stays on "거부".
+            .focusable(false)
     });
     let stop = answer("거부하고 작업 중단", k).on_press(ask(|| Request::RefuseAndStop));
     let refuse = answer("거부", k).on_press(ask(|| Request::Answer(Answer::Deny)));
@@ -189,15 +198,32 @@ pub(crate) fn view<S: 'static>(
         .pt(S3)
         .pb(S5)
         .gap(S3)
-        .border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.c.border_weak)
-        .child(paragraph(note, theme::UI, k.c.text_muted))
+        .border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.stroke.muted)
         .child(
+            // As high with the way down as without it: the answers do not move.
             row()
                 .w_full()
+                .min_h(theme::BUTTON)
+                .gap(S2)
+                .center_y()
+                .child(paragraph(note, theme::NOTE, k.fg.muted).grow(1.0))
+                .children(way_down),
+        )
+        .child(
+            // Without room beside each other, the two answers go below what also ends the work.
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(S2)
                 .child(stop.build(k))
-                .child(el().grow(1.0))
-                .child(refuse.build(k).min_w(theme::ANSWER).autofocus())
-                .child(approve.build(k).min_w(theme::ANSWER).ml(S2)),
+                .child(
+                    row()
+                        .grow(1.0)
+                        .justify_end()
+                        .gap(S2)
+                        .child(refuse.build(k).min_w(theme::ANSWER).autofocus())
+                        .child(approve.build(k).min_w(theme::ANSWER)),
+                ),
         );
     Dialog::alert("approval", title)
         .open(true)
@@ -212,6 +238,11 @@ pub(crate) fn view<S: 'static>(
         .child(question)
         .child(answers)
         .build(k, layers);
+    // The next question may come together with something that moves. Its card would grow out of
+    // the old one, with both questions over one another and answers that pass under the pointer.
+    if let Some(card) = layers.pop() {
+        layers.push(card.instant_changes());
+    }
 }
 
 /// In a narrow window the name stands above, so that a value has the same room for its columns.
@@ -220,11 +251,7 @@ fn field(field: &Field, narrow: bool, k: &Kit) -> El {
         .role("group")
         .label(field.name.clone())
         .w_full()
-        .child(
-            paragraph(field.name.clone(), theme::UI, k.c.text_muted)
-                .w(theme::FIELD)
-                .pt(theme::HAIR),
-        )
+        .child(paragraph(field.name.clone(), theme::NOTE, k.fg.muted).w(theme::FIELD))
         .child(
             col()
                 .grow(1.0)
@@ -237,17 +264,17 @@ fn field(field: &Field, narrow: bool, k: &Kit) -> El {
 /// Nothing of a value is cut. What is not of the value stands on another ground.
 fn line(line: &Line, k: &Kit) -> El {
     let parts = line.parts.iter().map(|part| match part {
-        Part::Value(text) => paragraph(text.as_str(), theme::APPROVAL_VALUE, k.c.text_base),
+        Part::Value(text) => paragraph(text.as_str(), theme::APPROVAL_VALUE, k.fg.neutral),
         // The space in front of a line needs no ground.
         Part::Ours(text) if text.trim().is_empty() => {
-            tag(text.as_str(), theme::APPROVAL_VALUE, k.c.text_muted)
+            tag(text.as_str(), theme::APPROVAL_VALUE, k.fg.muted)
         }
-        Part::Ours(text) => tag(text.as_str(), theme::APPROVAL_VALUE, k.c.text_muted)
+        Part::Ours(text) => tag(text.as_str(), theme::APPROVAL_VALUE, k.fg.muted)
             .radius(k.radius.xs)
-            .fill(k.c.pressed),
+            .fill(k.bg.neutral_weak.pressed),
     });
     let note = (!line.note.is_empty())
-        .then(|| paragraph(format!("({})", line.note), theme::SMALL, k.c.text_muted));
+        .then(|| paragraph(format!("({})", line.note), theme::NOTE, k.fg.muted));
     col()
         .w_full()
         .child(row().w_full().children(parts))

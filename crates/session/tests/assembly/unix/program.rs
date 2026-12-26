@@ -65,7 +65,7 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
             environment: piecrust_session::environment()?,
             llm_key: Box::new(move || {
                 let key = has_key.then(|| "sk-ant-MARKER".to_owned().into());
-                key.ok_or_else(|| Refusal::Key("항목이 없습니다".to_owned()))
+                key.ok_or_else(|| Refusal::NoKey("항목이 없습니다".to_owned()))
             }),
             git_token: std::sync::Arc::new(move || Ok(token.clone().map(Into::into))),
             mcp_token: std::sync::Arc::new(|_| Ok(None)),

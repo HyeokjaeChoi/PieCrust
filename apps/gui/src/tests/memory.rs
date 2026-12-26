@@ -182,7 +182,8 @@ fn cp17_gui_proposal_is_kept_before_all_of_it_was_on_the_screen() {
             let mut ui = Ui::noting(size, &[&tall]);
             // Beside the conversation the keyboard stays there until it is moved.
             if !wheel {
-                tab_to(&mut ui, "기억의 내용");
+                // Its button brings the end into sight, and Home goes back to the top.
+                tab_to(&mut ui, save);
                 ui.press(Key::Home);
             }
             for _ in 0..90 {
@@ -208,16 +209,16 @@ fn cp17_gui_proposals_put_away_block_the_later_ones() {
     let many: Vec<String> = (0..22).map(|at| format!("제안 {at}번")).collect();
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
     let mut ui = Ui::noting(WIDE, &many);
-    assert!(ui.shows("2개가 더 있습니다. 앞의 것을 저장하거나 치우면 보입니다"));
-    ui.click("button", "치우기: 제안 0번");
+    assert!(ui.shows("2개가 더 있습니다. 앞의 것을 저장하거나 숨기면 보입니다"));
+    ui.click("button", "숨기기: 제안 0번");
     assert_eq!(ui.asked(), []);
     // The conversation still shows the calls, so the buttons tell what the panel holds.
     let save = |ui: &Ui, at: usize| ui.names("button").contains(&format!("저장: 제안 {at}번"));
     assert!(!save(&ui, 0), "{:#?}", ui.names("button"));
     assert!(save(&ui, 20) && !save(&ui, 21) && ui.shows("1개가 더"));
     // Nothing is taken just after the list has moved.
-    ui.click_quickly("치우기: 제안 1번");
-    ui.click_quickly("치우기: 제안 2번");
+    ui.click_quickly("숨기기: 제안 1번");
+    ui.click_quickly("숨기기: 제안 2번");
     assert!(!save(&ui, 1) && save(&ui, 2));
 }
 
@@ -231,7 +232,6 @@ fn cp17_gui_note_is_forgotten_without_a_press() {
         "저장됨",
         "비밀은 넣지 마세요",
         "남은 공간 15.0 KiB",
-        "글은 에이전트가 쓴 것",
     ] {
         assert!(ui.shows(text), "{text}");
     }
@@ -255,6 +255,11 @@ fn cp17_gui_note_is_forgotten_without_a_press() {
     let why = Found::failed(&LIST, Text::new("기억이 가득 차 저장하지 않았습니다"));
     ui.update(Update::Found(LIST, why));
     assert!(ui.shows("가득 차") && ui.shows(first));
+    // Who wrote the words waits below.
+    ui.wheel(2000.0);
+    assert!(!ui.shows("글은 에이전트가 쓴 것"));
+    ui.click("button", "자세히");
+    assert!(ui.shows("글은 에이전트가 쓴 것"));
 }
 
 #[test]

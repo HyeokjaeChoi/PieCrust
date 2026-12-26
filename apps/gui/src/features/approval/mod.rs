@@ -118,6 +118,11 @@ impl Approval {
         self.frame = Frame::None(0.0);
     }
 
+    /// Something of the question lies below. The first frame cannot know it.
+    fn has_more(&self) -> bool {
+        self.yes() == Yes::Unread && self.frame == Frame::OnScreen && !self.end
+    }
+
     /// Whoever comes back to the window has not looked at the question until now.
     pub(crate) fn window_is_active(&mut self, active: bool) {
         self.active = active;

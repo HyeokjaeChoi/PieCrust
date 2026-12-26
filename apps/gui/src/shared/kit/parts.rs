@@ -4,16 +4,19 @@ use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
 use std::rc::Rc;
 
+use piecrust_core::status::Step;
 use rune::{
-    Cursor, El, GrowthSpec, Icon, Key, Phase, ScrollSpec, Spring, TextHighlight, TextStyle,
-    Transition, Tx, col, el, icon, row, text,
+    Anim, Color, Cursor, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase, ScrollSpec, Span,
+    Spring, TextHighlight, TextStyle, Transition, Tx, col, el, icon, row, text,
 };
 use rune_kit::{
-    Button, ButtonVariant, Checkbox, ControlSize, IconButton, IconButtonVariant, Keybind, Kit,
-    TextInput,
+    ButtonSkin, ButtonVariant, Checkbox, ControlSize, IconButtonMetrics, IconButtonVariant,
+    Keybind, RollingText, ScrollBar, ScrollBarStyle, TextArea, TextAreaMetrics, TextInput,
 };
 
-use super::theme;
+use super::icons::{COPY, STEP_DONE, STEP_NOW, STEP_OPEN};
+use super::pressed::{Button, IconButton};
+use super::theme::{self, Ground, Kit};
 
 /// One line that ends in `…` when it does not fit. Then the pointer brings up all of it.
 pub(crate) fn label(words: impl Into<String>, font: TextStyle, color: rune::Color) -> El {
@@ -51,6 +54,18 @@ pub(crate) fn paragraph(words: impl Into<String>, font: TextStyle, color: rune::
         .min_w(0.0)
 }
 
+/// Prose that ends in names from code. The names are in the code font, and the prose is not.
+pub(crate) fn named(words: &str, names: &[String], font: TextStyle, color: rune::Color) -> El {
+    let mut all = words.to_owned();
+    let mut spans = Vec::new();
+    for (nth, name) in names.iter().enumerate() {
+        all.push_str(if nth == 0 { " " } else { ", " });
+        spans.push(Span::new(all.len(), all.len() + name.len()).mono());
+        all.push_str(name);
+    }
+    paragraph(all, font, color).spans(spans)
+}
+
 /// Where the Korean words are that a line should not break, as it does not break Latin ones. rune
 /// would let them run over the edge, so the long ones are not here.
 fn korean_words(text: &str) -> Vec<Range<usize>> {
@@ -74,36 +89,134 @@ pub(crate) fn mark(sign: &'static Icon, color: rune::Color) -> El {
     icon(sign, theme::ICON).color(color).a11y_hidden()
 }
 
+/// A button on a card whose ground is that of a button.
+pub(crate) fn raised(name: &str, k: &Kit) -> Button {
+    let Ground { hover, pressed, .. } = k.bg.neutral_weak;
+    let ground = Ground {
+        rest: hover,
+        hover: pressed,
+        pressed,
+    };
+    filled(name, k, ground, k.fg.neutral)
+}
+
 /// A button with words. It has a ground, so that nobody takes it for a title, and an edge for
 /// whoever asks the system for more contrast.
 pub(crate) fn button(name: &str, k: &Kit) -> Button {
-    let ground = k.alpha(k.c.text_base, theme::BUTTON_INK);
+    filled(name, k, k.bg.neutral_weak, k.fg.neutral)
+}
+
+/// The one button that a dialog is for.
+pub(crate) fn primary(name: &str, k: &Kit) -> Button {
+    filled(name, k, k.bg.accent_solid, k.fg.on_accent)
+}
+
+/// A button that ends or removes something.
+pub(crate) fn danger(name: &str, k: &Kit) -> Button {
+    filled(name, k, k.bg.critical_solid, Color::WHITE)
+}
+
+fn filled(name: &str, k: &Kit, ground: Ground, ink: Color) -> Button {
     let edge = k
         .is_increased_contrast()
-        .then_some((1.0, k.c.border_strong));
-    Button::new(name)
+        .then_some((1.0, k.stroke.contrast));
+    Button::of(rune_kit::Button::new(name))
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Large)
-        .skin_with(move |skin| skin.fill(ground).ring(edge).shadows(Vec::new()))
+        .skin_with(move |skin| {
+            skin.fill(ground.rest)
+                .hover(ground.hover)
+                .pressed(ground.pressed)
+                .ink(ink)
+                .icon(ink)
+                .ring(edge)
+                .shadows(Vec::new())
+        })
         .press_on_return(true)
 }
 
-/// A field for one line. Like a button it lies flat on a ground of its own.
-pub(crate) fn field(input: TextInput, k: &Kit) -> El {
-    let edge = if k.is_increased_contrast() {
-        theme::HAIR
+/// With increased contrast, what its ground alone sets apart has an edge too. It is drawn
+/// inside, so that nothing moves.
+pub(crate) fn edged(k: &Kit, content: El) -> El {
+    if k.is_increased_contrast() {
+        content.outline(theme::HAIR, -theme::HAIR, k.stroke.contrast)
     } else {
-        0.0
+        content
+    }
+}
+
+/// What lies on the frame of the window: the ground of what floats, with a light edge, which is
+/// a strong one with increased contrast.
+pub(crate) fn card(k: &Kit, content: El) -> El {
+    let edge = if k.is_increased_contrast() {
+        k.stroke.contrast
+    } else {
+        k.stroke.weak
     };
+    content.fill(k.bg.floating.rest).border(theme::HAIR, edge)
+}
+
+/// rune writes its own words in a diff, such as the note on a binary file, in the face of the
+/// code, where Korean is wide. The code itself has its face by the look of the diff.
+pub(crate) fn interface_words(k: &Kit) -> rune_kit::Kit {
+    let mut words = rune_kit::Kit::clone(k);
+    words.ty.mono = words.ty.small;
+    words
+}
+
+/// A field for one line: the ground of the page, with an edge that it is found by. Its ring is
+/// inside, where no scrolling body cuts it.
+pub(crate) fn field(input: TextInput, k: &Kit) -> El {
     input
         .plain()
         .width(None)
         .height(theme::BUTTON)
         .build(k)
-        .fill(k.alpha(k.c.text_base, theme::BUTTON_INK))
-        .border(edge, k.c.border_strong)
+        .fill(k.bg.default.rest)
+        .border(theme::HAIR, k.stroke.contrast)
         .radius(k.radius.md)
-        .focus_within_ring(theme::RING, 0.0, k.c.border_focus)
+        .focus_within_ring(theme::RING, -theme::RING, k.fg.accent)
+}
+
+/// A field that looks like the rows around it until the keyboard is in it.
+pub(crate) fn search_field(input: TextInput, k: &Kit, key: &'static str) -> El {
+    const BOX: &str = "search box";
+    // Comes with the keyboard.
+    let under = el()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .radius(k.radius.md)
+        .fill(k.bg.default.rest)
+        .group_opacity(0.0, 1.0)
+        .group_focus_within(BOX);
+    // It has an edge only with increased contrast: the rows around it have none.
+    let edge = if k.is_increased_contrast() {
+        theme::HAIR
+    } else {
+        0.0
+    };
+    let input = field(input, k)
+        .border(edge, k.stroke.contrast)
+        .focus_within_ring(theme::RING, 0.0, k.fg.accent)
+        .fill(Color::TRANSPARENT)
+        .hover_fill(k.bg.basement.hover)
+        .key(key);
+    col().key(BOX).w_full().child(under).child(input)
+}
+
+/// A field for some lines inside a page. It looks like the input, with less room around the words.
+pub(crate) fn lines_field(input: TextArea, k: &Kit) -> El {
+    let mut tight = rune_kit::Kit::clone(k);
+    tight.metrics.text_area = Some(TextAreaMetrics {
+        style: theme::BODY,
+        padding: theme::S2,
+    });
+    input
+        .width(None)
+        .plain()
+        .build(&tight)
+        .border(theme::HAIR, k.stroke.contrast)
+        .fill(k.bg.default.rest)
+        .radius(k.radius.md)
 }
 
 /// A choice that is on or off, with what it means below its name. All of it can be pressed.
@@ -119,8 +232,8 @@ pub(crate) fn check<S: 'static>(
     let text = col()
         .w_full()
         .mt((theme::CHECK - theme::UI.line_height) / 2.0)
-        .child(words(name, theme::UI, k.c.text_base))
-        .child(words(about, theme::SMALL, k.c.text_muted));
+        .child(words(name, theme::UI, k.fg.neutral))
+        .child(words(about, theme::NOTE, k.fg.muted));
     Checkbox::new(on)
         .label(name)
         .description(about)
@@ -134,7 +247,9 @@ pub(crate) fn check<S: 'static>(
 
 /// A button that answers an approval: higher, and as wide as the others beside it.
 pub(crate) fn answer(name: &str, k: &Kit) -> Button {
-    button(name, k).control_size(ControlSize::ExtraLarge)
+    button(name, k)
+        .control_size(ControlSize::ExtraLarge)
+        .answers()
 }
 
 /// The keys of a shortcut, each on a cap of its own.
@@ -151,31 +266,169 @@ pub(crate) fn unfolding(content: Option<El>) -> El {
         .children(content.map(|content| content.key("unfolded")))
 }
 
-/// A column that comes and goes at one side of the window. What is in it does not wrap again on
-/// the way.
-pub(crate) fn panel(key: &'static str, width: f32, content: Option<El>) -> El {
+/// A column that comes and goes at one side of the window. It takes its width at once, so that
+/// the page beside it is laid out once, and only the sheet in it moves: it slides in over the free
+/// room, and out over the page.
+///
+/// `content` is the panel there by its id. Another one takes its place at once, and comes the
+/// last `from` points from that side.
+pub(crate) fn panel(
+    key: &'static str,
+    width: f32,
+    from: f32,
+    ground: rune::Color,
+    content: Option<(&'static str, El)>,
+) -> El {
     let shown = content.is_some();
+    let leading = from < 0.0;
+    let sheet = content.map(|(id, content)| {
+        let comes = Transition::offset(from, 0.0).combined(Transition::opacity());
+        let content = content
+            .w(width)
+            .key(id)
+            .transition(comes)
+            .transition_motion(theme::SWAP.enter, Spring::NONE);
+        let sheet = if leading {
+            col().pin(Some(0.0), Some(0.0), None, Some(0.0))
+        } else {
+            col().pin(None, Some(0.0), Some(0.0), Some(0.0))
+        };
+        let way = if leading { -width } else { width };
+        sheet
+            .key("sheet")
+            .w(width)
+            .fill(ground)
+            // rune fades what leaves. This one is to stay opaque until it is out.
+            .transition(Transition::offset(way, 0.0).fade_last(0.001))
+            .transition_motion(theme::PANEL_IN, theme::PANEL_OUT)
+            .child(
+                col()
+                    .key("content")
+                    .h_full()
+                    .min_h(0.0)
+                    .mount_whole()
+                    .child(content),
+            )
+    });
+    // It stays at the outer edge of the window while the column has no width.
+    let edge = if leading {
+        el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+    } else {
+        el().pin(None, Some(0.0), Some(0.0), Some(0.0))
+    };
     col()
         .key(key)
         .h_full()
         .min_h(0.0)
-        .animated_width(
-            if shown { width } else { 0.0 },
-            theme::spring(theme::PANEL, shown),
-        )
-        .clip_x()
-        .children(content.map(|content| content.w(width).key("content")))
+        .w(if shown { width } else { 0.0 })
+        .frame_motion(Anim::INSTANT)
+        // The page comes after the left one in the window and would paint over its sheet.
+        .paint_order(i16::from(leading))
+        .child(edge.key("edge").w(0.0).children(sheet))
 }
 
 /// An icon by itself is as strong as the words beside others, not as a title.
 pub(crate) fn icon_button(k: &Kit, sign: &'static Icon, name: &str) -> IconButton {
-    let ink = k.c.icon_base;
-    IconButton::new(sign)
+    let (ink, ground) = (k.fg.muted, k.bg.neutral_weak);
+    ghost(rune_kit::IconButton::new(sign), name).skin_with(move |skin| inked(skin, ink, ground))
+}
+
+/// An icon that is one of many beside what is read. It gets as strong as the words under the
+/// pointer.
+pub(crate) fn faint_button(k: &Kit, sign: &'static Icon, name: &str) -> IconButton {
+    let (rest, over, ground) = (k.fg.subtle, k.fg.neutral, k.bg.neutral_weak);
+    icon_button(k, sign, name).skin_with(move |skin| inked(skin, rest, ground).icon_hover(over))
+}
+
+/// The ground under the pointer is one that shows on the page and on the column at its side.
+fn inked(skin: ButtonSkin, ink: Color, ground: Ground) -> ButtonSkin {
+    skin.icon(ink).hover(ground.hover).pressed(ground.pressed)
+}
+
+/// A dot that says that something goes on. It stands still.
+pub(crate) fn dot(color: rune::Color) -> El {
+    disc(theme::DOT, color)
+}
+
+fn disc(size: f32, color: Color) -> El {
+    el().size(size, size)
+        .radius(size / 2.0)
+        .fill(color)
+        .a11y_hidden()
+}
+
+/// A run goes on. The words for it are in the name of what holds the mark.
+pub(crate) fn live(k: &Kit) -> El {
+    disc(theme::LIVE, k.fg.accent)
+}
+
+/// So many wait for the user.
+pub(crate) fn waits(k: &Kit, count: usize) -> El {
+    row()
+        .h(theme::PILL)
+        .min_w(theme::PILL)
+        .px(6.0)
+        .center()
+        .radius(theme::PILL / 2.0)
+        .fill(k.bg.warning_solid)
+        .child(tag(count.to_string(), theme::SMALL_STRONG, k.fg.on_warning))
+        .a11y_hidden()
+}
+
+/// Something went wrong.
+pub(crate) fn failed(k: &Kit) -> El {
+    mark(&rune_kit::glyphs::CIRCLE_X, k.fg.critical)
+}
+
+fn ghost(button: rune_kit::IconButton, name: &str) -> IconButton {
+    IconButton::of(button)
         .variant(IconButtonVariant::Ghost)
-        .skin_with(move |skin| skin.icon(ink))
         .control_size(ControlSize::Large)
         .label(name)
         .help(name)
+}
+
+/// An icon button of which one in its `group` is chosen. The ground of the chosen one is an
+/// element of its own under the icon, so that it can slide from one icon to another.
+pub(crate) fn choosing_button(
+    k: &Kit,
+    sign: &'static Icon,
+    name: &str,
+    group: &'static str,
+    chosen: bool,
+) -> IconButton {
+    let ink = if chosen { k.fg.accent } else { k.fg.muted };
+    let (fill, ground) = (k.bg.default.rest, k.bg.neutral_weak);
+    let radius = IconButtonMetrics::kit(k).large.radius;
+    // As `edged` draws it, on the ground that slides to the chosen one.
+    let outline = if k.is_increased_contrast() {
+        theme::HAIR
+    } else {
+        0.0
+    };
+    let edge = k.stroke.contrast;
+    let glyph = move |ink| {
+        // As large as the button around the icon.
+        let out = Some(-(theme::BUTTON - theme::ICON) / 2.0);
+        let ground = chosen.then(|| {
+            el().key("chosen")
+                .pin(out, out, out, out)
+                .radius(radius)
+                .fill(fill)
+                .outline(outline, -outline, edge)
+                .matched(group)
+                .matched_in_place()
+                .matched_motion(theme::SLIDE)
+                .transition(Transition::opacity())
+        });
+        el().size(theme::ICON, theme::ICON)
+            .children(ground)
+            .child(icon(sign, theme::ICON).color(ink))
+    };
+    ghost(rune_kit::IconButton::from_el_with(glyph), name)
+        // rune would give a pressed toggle a ground too.
+        .skin_with(move |skin| inked(skin, ink, ground).fill(rune::Color::TRANSPARENT))
+        .pressed(chosen)
 }
 
 /// What an icon says about what is behind it.
@@ -189,12 +442,20 @@ pub(crate) struct Sign {
 }
 
 /// An icon button with its sign in the corner, on a ground that keeps it apart from the icon.
-pub(crate) fn signed(k: &Kit, button: El, sign: Option<&Sign>) -> El {
+/// `name` is the button's alone, and stays while the count changes.
+pub(crate) fn signed(
+    k: &Kit,
+    name: &str,
+    button: El,
+    sign: Option<&Sign>,
+    // A count lies on a chip of the ground behind it, which keeps it apart from the icon.
+    ground: rune::Color,
+) -> El {
     let Some(sign) = sign else { return button };
     let color = if sign.urgent {
-        k.c.warning.fg
+        k.fg.warning
     } else {
-        k.c.text_muted
+        k.fg.muted
     };
     let mark = match sign.count {
         Some(count) => {
@@ -210,8 +471,13 @@ pub(crate) fn signed(k: &Kit, button: El, sign: Option<&Sign>) -> El {
                 .px(3.0)
                 .center()
                 .radius(theme::COUNT.line_height / 2.0)
-                .fill(k.c.bg_base)
-                .child(tag(words, theme::COUNT, color))
+                .fill(ground)
+                .child(
+                    RollingText::new(format!("count of {name}"), words)
+                        .font(theme::COUNT)
+                        .color(color)
+                        .build(k),
+                )
         }
         None => el()
             .pin(None, Some(theme::S1), Some(theme::S1), None)
@@ -219,7 +485,11 @@ pub(crate) fn signed(k: &Kit, button: El, sign: Option<&Sign>) -> El {
             .radius(theme::DOT / 2.0)
             .fill(color),
     };
-    button.child(mark.key("sign").a11y_hidden())
+    let motion = Transition::scale(theme::SWAP_SCALE)
+        .allow_small_scale()
+        .combined(Transition::opacity())
+        .springs(theme::SWAP);
+    button.child(mark.key("sign").transition(motion).a11y_hidden())
 }
 
 /// The edge of a panel, which the pointer moves, and the arrow keys once it has the keyboard. Two
@@ -249,7 +519,7 @@ pub(crate) fn grip<S: 'static>(
         .w(theme::GRIP)
         .cursor(Cursor::ResizeColumn)
         .focusable(true)
-        .focus_ring(theme::RING, -theme::RING, k.c.border_focus)
+        .focus_ring(theme::RING, -theme::RING, k.fg.accent)
         .on_drag(move |state: &mut S, drag, tx| match drag.phase {
             Phase::Down => {
                 drag.data = width;
@@ -278,34 +548,102 @@ pub(crate) fn grip<S: 'static>(
         })
 }
 
-/// The one button of the input. Its sign changes with what it does, and it steps back while it
-/// can do nothing.
-pub(crate) fn swapping(sign: &'static Icon, name: &str, idle: bool, k: &Kit) -> IconButton {
-    let resting = (k.c.pressed, k.c.icon_muted);
+/// A sign in the colour `ink`. Another one in its place crosses over with it.
+pub(crate) fn turning(sign: &'static Icon, ink: Color) -> El {
     let motion = Transition::scale(theme::SWAP_SCALE)
         .allow_small_scale()
         .springs(theme::SWAP);
-    IconButton::from_el_with(move |ink| {
-        icon(sign, theme::ICON)
-            .color(ink)
-            .key(sign.name)
-            .transition(motion)
-    })
+    icon(sign, theme::ICON)
+        .color(ink)
+        .key(sign.name)
+        .transition(motion)
+}
+
+/// The one button of the input. Its sign changes with what it does, and it steps back while it
+/// can do nothing.
+pub(crate) fn swapping(sign: &'static Icon, name: &str, idle: bool, k: &Kit) -> IconButton {
+    let (resting, ink) = (k.bg.neutral_weak.rest, k.fg.subtle);
+    let (ground, on) = (k.bg.accent_solid, k.fg.on_accent);
+    IconButton::of(rune_kit::IconButton::from_el_with(move |ink| {
+        turning(sign, ink)
+    }))
     .variant(IconButtonVariant::Contrast)
     .control_size(ControlSize::ExtraLarge)
     // A flat ground, as everything else has.
     .skin_with(move |skin| {
-        let skin = skin.sheen(None).disabled_opacity(1.0);
-        if !idle {
-            return skin;
+        let skin = skin.sheen(None).disabled_opacity(1.0).shadows(Vec::new());
+        if idle {
+            return skin.fill(resting).hover(resting).pressed(resting).icon(ink);
         }
-        let (fill, ink) = resting;
-        skin.fill(fill).icon(ink).shadows(Vec::new())
+        skin.fill(ground.rest)
+            .hover(ground.hover)
+            .pressed(ground.pressed)
+            .icon(on)
     })
     .aria_disabled(idle)
     .press_on_return(true)
     .label(name)
     .help(name)
+}
+
+/// What a button just copied, for as long as it says so. One serves all buttons of a page.
+#[derive(Default)]
+pub(crate) struct Copied(Option<(String, f64)>);
+
+const COPIED_WORDS: &str = "복사했습니다";
+
+impl Copied {
+    pub(crate) fn copy(&mut self, what: String, tx: &mut Tx) {
+        let until = tx.clock() + theme::COPIED;
+        tx.copy(&*what);
+        // One wake, and no frames until then.
+        tx.wake_at(until);
+        tx.announce(COPIED_WORDS, LiveRegion::Polite);
+        self.0 = Some((what, until));
+    }
+
+    pub(crate) fn what(&self) -> Option<&str> {
+        self.0.as_ref().map(|(what, _)| what.as_str())
+    }
+
+    /// Returns whether a button stops saying so now.
+    pub(crate) fn tick(&mut self, now: f64) -> bool {
+        self.0.take_if(|(_, until)| now >= *until).is_some()
+    }
+}
+
+/// An icon button that copies. While `copied` it shows a check and says so.
+pub(crate) fn copy_button(k: &Kit, name: &str, copied: bool) -> IconButton {
+    let (sign, name) = if copied {
+        (k.glyph.check, COPIED_WORDS)
+    } else {
+        (&COPY, name)
+    };
+    let (ink, ground) = (k.fg.muted, k.bg.neutral_weak);
+    let glyph = rune_kit::IconButton::from_el_with(move |ink| turning(sign, ink));
+    ghost(glyph, name).skin_with(move |skin| inked(skin, ink, ground))
+}
+
+/// A row of a short list. It fades in, and those beside it move to their new places. One that goes
+/// is gone at once, or its words would lie under theirs.
+pub(crate) fn listed(row: El) -> El {
+    waits_for_another(row).frame_motion(theme::UNFOLD.enter)
+}
+
+/// What comes and goes over the page is a little smaller while it does.
+pub(crate) fn popping(content: El) -> El {
+    let motion = Transition::scale(theme::POP_SCALE).combined(Transition::opacity());
+    content.transition(motion.springs(theme::SWAP))
+}
+
+/// The dialog that was just put into `layers` comes a little closer as it appears, and only fades
+/// as it goes.
+pub(crate) fn dialog_pops(layers: &mut Vec<El>) {
+    if let Some(dialog) = layers.pop() {
+        let comes = Transition::scale(theme::DIALOG_SCALE).combined(Transition::opacity());
+        let motion = Transition::asymmetric(comes, Transition::opacity());
+        layers.push(dialog.transition(motion.springs(theme::DIALOG_MOTION)));
+    }
 }
 
 /// What takes the place of something else as a whole, such as another session or page. The old
@@ -316,30 +654,54 @@ pub(crate) fn waits_for_another(content: El) -> El {
         .transition_motion(theme::SWAP.enter, Spring::NONE)
 }
 
-/// What is new in the conversation. It comes up a little into its place, and leaves at once.
-pub(crate) fn arrives(content: El) -> El {
+/// What is new in the conversation. It comes up into its place from `from` below it, and leaves at
+/// once.
+pub(crate) fn arrives(content: El, from: f32) -> El {
     content
-        .transition(Transition::offset(0.0, theme::ARRIVE_FROM).combined(Transition::opacity()))
+        .transition(Transition::offset(0.0, from).combined(Transition::opacity()))
         .transition_motion(theme::ARRIVE, Spring::NONE)
+}
+
+/// What stands there until the real thing has come, such as words about reading it. It goes at
+/// once, so that nothing of it is read under what takes its place.
+pub(crate) fn meanwhile(content: El) -> El {
+    content.transition(Transition::none())
 }
 
 /// What floats over the page.
 pub(crate) fn floating(k: &Kit, content: El) -> El {
-    let (y, blur, ink) = theme::FLOATS;
-    content.shadow(y, blur, k.c.black.alpha(ink))
+    k.elevate(content, &k.elevation.raised)
 }
 
 /// Points down when what belongs to it is shown.
 pub(crate) fn chevron(k: &Kit, open: bool) -> El {
-    mark(&rune_kit::glyphs::CHEVRON_RIGHT, k.c.icon_muted)
+    mark(&rune_kit::glyphs::CHEVRON_RIGHT, k.fg.subtle)
         .rotate(if open { FRAC_PI_2 } else { 0.0 })
         .rotate_motion(theme::spring(theme::UNFOLD, open))
+}
+
+/// The grounds under the pointer of a row, which is too wide to shrink while pressed.
+pub(crate) fn pressable(k: &Kit, ground: Ground, row: El) -> El {
+    k.interactive_with(row, ground.hover, ground.pressed)
+}
+
+/// What is in a wide row, which gets a little smaller while the row is pressed. Its ground stays.
+/// `width` and `height` are those of the row.
+pub(crate) fn gives(content: El, width: f32, height: f32) -> El {
+    content.group_press_scale(theme::pressed_scale(width, height))
 }
 
 /// The line that shows and hides what belongs to it. Its words start where all text starts, and
 /// the ground under the pointer reaches out from there.
 pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: El) -> El {
-    row()
+    let inner = row()
+        .shrink()
+        .min_w(0.0)
+        .gap(theme::S1)
+        .center_y()
+        .child(content.shrink().min_w(0.0))
+        .child(chevron(k, open));
+    let line = row()
         .role("button")
         .label(name)
         .expanded(open)
@@ -349,17 +711,17 @@ pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: 
         .max_w_full()
         .mx(-theme::S2)
         .px(theme::S2)
-        .gap(theme::S1)
         .center_y()
         .radius(k.radius.md)
-        .hover(k.c.hover)
-        .child(content.shrink().min_w(0.0))
-        .child(chevron(k, open))
+        .press_group()
+        .child(gives(inner, theme::MEASURE, theme::TOOL_ROW));
+    pressable(k, k.bg.default, line)
 }
 
-/// A button among small words, which it looks like until the pointer is on it.
-pub(crate) fn quiet(k: &Kit, name: String, words: String) -> El {
-    row()
+/// A button among small words, which it looks like until the pointer is on it. `ground` is that
+/// of the layer it lies on.
+pub(crate) fn quiet(k: &Kit, ground: Ground, name: String, words: String) -> El {
+    let button = row()
         .role("button")
         .label(name)
         .focusable(true)
@@ -368,13 +730,20 @@ pub(crate) fn quiet(k: &Kit, name: String, words: String) -> El {
         .px(theme::S2)
         .center_y()
         .radius(k.radius.sm)
-        .hover(k.c.hover)
-        .child(label(words, theme::SMALL, k.c.text_muted))
+        .child(label(words, theme::SMALL, k.fg.subtle));
+    pressable(k, ground, button)
 }
 
-/// A line of the column at the side: what it opens, in one line.
-pub(crate) fn side_row(k: &Kit, name: impl Into<String>) -> El {
-    row()
+/// A line of a list at the side: what it opens, in one line.
+pub(crate) fn side_row(
+    k: &Kit,
+    ground: Ground,
+    name: impl Into<String>,
+    width: f32,
+    content: El,
+) -> El {
+    let content = content.w_full().gap(theme::S2).center_y();
+    let line = row()
         .role("button")
         .label(name)
         .focusable(true)
@@ -382,10 +751,45 @@ pub(crate) fn side_row(k: &Kit, name: impl Into<String>) -> El {
         .w_full()
         .h(theme::SIDE_ROW)
         .px(theme::S2)
-        .gap(theme::S2)
         .center_y()
         .radius(k.radius.md)
-        .hover(k.c.hover)
+        .press_group()
+        .child(gives(content, width, theme::SIDE_ROW));
+    pressable(k, ground, line)
+}
+
+/// `viewport` scrolls, fades at the edge that has more, and shows its scroll bar for as long as
+/// there is more. It takes no keyboard: [`scrolls`] reaches it from whatever has it.
+pub(crate) fn scrolling(k: &Kit, viewport: El) -> El {
+    let bar = ScrollBarStyle::native(k.stroke.contrast, k.fg.muted)
+        .inside()
+        .always_visible();
+    viewport
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(theme::FADE)
+        .scroll_bar_styled(bar)
+}
+
+/// What a key that nothing else took does to the viewport keyed `target`. Returns whether it is
+/// one that scrolls.
+pub(crate) fn scrolls(key: &KeyEvent, target: &str, tx: &mut Tx) -> bool {
+    if key.mods.cmd || key.mods.ctrl || key.mods.alt {
+        return false;
+    }
+    let line = f64::from(theme::LINE_STEP);
+    match &key.key {
+        Key::PageUp => tx.scroll_page(target, -1),
+        Key::PageDown => tx.scroll_page(target, 1),
+        Key::Up => tx.scroll_by_f64(target, None, Some(-line)),
+        Key::Down => tx.scroll_by_f64(target, None, Some(line)),
+        Key::Home => tx.scroll_to_y(target, 0.0),
+        Key::End => tx.scroll_to_bottom_instant(target),
+        Key::Text(text) if text == " " => {
+            tx.scroll_page(target, if key.mods.shift { -1 } else { 1 });
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// The ground of code and output.
@@ -395,7 +799,16 @@ pub(crate) fn boxed(k: &Kit, content: El) -> El {
         .px(theme::S3)
         .py(theme::S2)
         .radius(k.radius.md)
-        .fill(k.c.layer_01)
+        .fill(k.bg.neutral_weak.rest)
+}
+
+/// rune darkens a pressed segment of a segmented control. Here a press says nothing until the
+/// segment is chosen. The keyboard is always on the chosen one, whose ground the ring must show on.
+pub(crate) fn still(k: &Kit) -> rune_kit::Kit {
+    let mut still = rune_kit::Kit::clone(k);
+    still.c.pressed = still.c.hover;
+    still.c.border_focus = k.fg.on_accent;
+    still
 }
 
 /// Where each line of `output` starts, and its end. A last line break starts no line.
@@ -418,7 +831,7 @@ pub(crate) fn lines<S: 'static>(
     whole: impl Fn(&S) -> &str + 'static,
     marks: impl Fn(&S, usize, &str) -> Vec<TextHighlight> + 'static,
 ) -> El {
-    let color = k.c.text_muted;
+    let color = k.fg.muted;
     let height = theme::CODE.line_height;
     let count = starts.len().saturating_sub(1);
     let rows = col()
@@ -443,16 +856,116 @@ pub(crate) fn lines<S: 'static>(
         )
         .virtual_rows_version(count);
     let shown = (count as f32 * height + 2.0 * theme::S2).min(theme::OUTPUT);
-    boxed(k, col())
-        .key(key.into())
+    let key = key.into();
+    // The keyboard alone can scroll it, so it is a stop.
+    let view = boxed(k, col())
+        .key(key.clone())
         .role("group")
         .label(name)
         .focusable(true)
+        .no_focus_ring()
         .min_h(shown)
         .max_h(theme::OUTPUT)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
-        .child(rows)
+        .child(rows);
+    // Around the box itself, its fade would cut the ring.
+    col()
+        .w_full()
+        .radius(k.radius.md)
+        .focus_ring_for(key, theme::RING, -theme::RING, k.fg.accent)
+        .child(view)
+}
+
+/// A step of the list of what is to do, with the sign of its state.
+pub(crate) fn step_line(k: &Kit, step: Step, words: &str) -> El {
+    let (state, color, sign, ink) = match step {
+        Step::Done => ("완료", k.fg.muted, &STEP_DONE, k.fg.subtle),
+        Step::Doing => ("지금", k.fg.neutral, &STEP_NOW, k.fg.accent),
+        Step::Open => ("남음", k.fg.neutral, &STEP_OPEN, k.fg.subtle),
+    };
+    // At the first line of the words.
+    let sign = el()
+        .size(theme::ICON, theme::ICON)
+        .mt((theme::NOTE.line_height - theme::ICON) / 2.0)
+        .a11y_hidden()
+        .child(turning(sign, ink));
+    let line = row()
+        .role("listitem")
+        .label(format!("{state}, {words}"))
+        .w_full()
+        .gap(theme::S2)
+        .items_start()
+        .child(sign)
+        .child(paragraph(words, theme::NOTE, color).grow(1.0));
+    listed(line)
+}
+
+/// Under a message that asks for a command: whether the rest of it is open, and what was copied.
+#[derive(Default)]
+pub(crate) struct Steps {
+    pub(crate) open: bool,
+    pub(crate) copied: Copied,
+}
+
+/// Words with a command in them: a line breaks at their spaces only, so that no `-` is left alone
+/// at the end of one.
+fn unbroken(words: &str, font: TextStyle, color: Color) -> El {
+    let mut next = 0;
+    let whole = words
+        .split_inclusive(char::is_whitespace)
+        .filter_map(|word| {
+            let start = next;
+            next += word.len();
+            let word = word.trim_end();
+            // A longer one is broken rather than run over the edge.
+            (word.chars().count() <= 2 * theme::WHOLE_WORD).then(|| start..start + word.len())
+        });
+    let whole: Vec<_> = whole.collect();
+    paragraph(words, font, color).no_wrap_ranges(whole)
+}
+
+/// The message of the missing key: a sentence, the command on a line of its own, and then what
+/// explains it, which stays closed. Nothing for any other words.
+pub(crate) fn commanded<S: 'static>(
+    k: &Kit,
+    message: &str,
+    steps: &Steps,
+    of: impl Fn(&mut S) -> &mut Steps + Clone + 'static,
+) -> Option<El> {
+    let mut lines = message
+        .starts_with("API key")
+        .then(|| message.splitn(3, '\n'))?;
+    let (sentence, command) = (lines.next()?, lines.next()?.to_owned());
+    let words = unbroken(&command, theme::CODE, k.fg.neutral).grow(1.0);
+    let copy = {
+        let (of, copied) = (of.clone(), steps.copied.what() == Some(&*command));
+        copy_button(k, "명령 복사", copied)
+            .press_on_return(true)
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                of(state).copied.copy(command.clone(), tx);
+            })
+            .build(k)
+    };
+    let rest = lines.next().map(|rest| {
+        let line = label("자세히", theme::NOTE, k.fg.muted);
+        let head = disclosure(k, "자세히", steps.open, line)
+            .on_press(move |state: &mut S| of(state).open ^= true);
+        let rest = steps.open.then(|| unbroken(rest, theme::NOTE, k.fg.muted));
+        col()
+            .w_full()
+            .items_start()
+            .child(head)
+            .child(unfolding(rest))
+    });
+    Some(
+        col()
+            .w_full()
+            .gap(theme::S2)
+            .child(paragraph(sentence, theme::NOTE, k.fg.neutral))
+            .child(boxed(k, row().gap(theme::S2).center_y().child(words).child(copy)).pr(theme::S1))
+            .children(rest),
+    )
 }
 
 #[cfg(test)]

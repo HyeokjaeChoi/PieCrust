@@ -21,7 +21,7 @@ use crate::shared::{Reply, keys, theme};
 pub(crate) const ENTRY: Entry = Entry {
     names: ["브라우저", "browser"],
     key: None,
-    about: "안에서 도는 서버를 보고 내 브라우저에서 열기",
+    about: "샌드박스 안에서 실행 중인 서버를 보고 내 브라우저에서 열기",
     does: Does::Open(|| Box::<Page>::default()),
 };
 
@@ -102,15 +102,15 @@ impl Page {
             });
         };
         if self.list.is_empty() {
-            let none = "샌드박스 안에서 도는 서버가 없습니다. 에이전트에게 개발 서버를 켜 달라고 \
+            let none = "샌드박스 안에서 실행 중인 서버가 없습니다. 에이전트에게 개발 서버를 켜 달라고 \
                         하세요.";
             add(None, none, 0, theme::QUIET);
         }
         for (at, server) in self.list.iter().enumerate() {
             let state = if server.running {
-                "돌고 있습니다"
+                "실행 중"
             } else {
-                "멈췄습니다"
+                "멈춤"
             };
             let style = if at == self.at {
                 theme::STRONG

@@ -3,6 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use piecrust_client::git::Git;
 use piecrust_core::Text;
 
+use crate::shared::kit::Copied;
+
 /// One part of the page, from top to bottom. The numbers count in the lists of [`Git`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Part {
@@ -27,6 +29,7 @@ pub(crate) struct Page {
     pub(super) now: u64,
     /// Another one with every answer.
     pub(super) version: u64,
+    pub(crate) copied: Copied,
 }
 
 impl Page {

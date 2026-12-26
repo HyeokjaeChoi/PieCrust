@@ -16,7 +16,7 @@ fn cp12_gui_part_of_the_conversation_is_missing() {
     let (work, answer) = events.split_at(answer.unwrap());
     // While it works each step has a line.
     let mut ui = Ui::after(USUAL, work.to_vec());
-    let failed = "bash cargo test -p parser, 실패";
+    let failed = "실행 cargo test -p parser, bash, 실패";
     assert!(ui.names("button").contains(&failed.into()));
     // What somebody reads stays open when the answer comes.
     let mut reads = Ui::after(USUAL, work.to_vec());
@@ -34,9 +34,9 @@ fn cp12_gui_part_of_the_conversation_is_missing() {
     for expected in [
         "파서 테스트가 실패해. 원인을 찾아서 고쳐 줘.",
         "먼저 실패하는 테스트를 본다.",
-        "bash",
+        "실행",
         "실패",
-        "edit",
+        "고치기",
         "완료",
         "남긴 것입니다.",
         "이제 테스트 셋이 모두 통과합니다.",
@@ -66,13 +66,28 @@ fn cp12_gui_earlier_part_of_a_long_conversation_cannot_be_read() {
     let mut ui = Ui::after(USUAL, fixtures::long_session(40));
     assert!(ui.shows("답 39.11"));
     assert!(!ui.shows("답 0.0 "), "rows out of sight are not built");
-    let mut seen: Vec<String> = ui.texts();
+    // What the conversation itself shows: the bar above it names the session by its first prompt.
+    let read = |ui: &Ui| -> Vec<String> {
+        let elements = ui.window.elements();
+        let log = elements
+            .iter()
+            .find(|element| element.accessible_name.as_deref() == Some("대화 기록"));
+        let under = format!("{}/", log.unwrap().path);
+        let inside = elements
+            .iter()
+            .filter(|element| element.path.starts_with(&under));
+        inside
+            .filter_map(|element| element.text.as_ref().or(element.accessible_name.as_ref()))
+            .map(|text| text.replace(['\u{2060}', '\u{2066}', '\u{2069}'], ""))
+            .collect()
+    };
+    let mut seen = read(&ui);
     for _ in 0..200 {
-        if ui.shows("질문 0") {
+        if seen.iter().any(|text| text.contains("질문 0")) {
             break;
         }
         ui.press(Key::PageUp);
-        seen.extend(ui.texts());
+        seen.extend(read(&ui));
     }
     let seen = seen.join("\n");
     for turn in 0..40 {
@@ -420,18 +435,27 @@ fn cp12_gui_tool_line_does_not_say_what_the_tool_does() {
     let mut ui = Ui::after(USUAL, events);
     let lines = ui.names("button");
     for expected in [
-        "bash cargo test …, 준비 중",
-        "read src/parser.rs, 준비 중",
+        "실행 cargo test …, bash, 준비 중",
+        "읽기 src/parser.rs 40행부터, read, 준비 중",
+        // A tool that is not one of ours keeps its name.
         r#"tracker {"issue":42}, 실행 중"#,
-        "bash, 준비 중",
+        "실행, bash, 준비 중",
     ] {
         assert!(lines.contains(&expected.into()), "{expected}: {lines:#?}");
     }
     // Nothing of the call is left out below its line.
-    ui.click("button", "bash cargo test …, 준비 중");
+    ui.click("button", "실행 cargo test …, bash, 준비 중");
     for expected in ["cargo clippy", "timeout", "120"] {
         assert!(ui.shows(expected), "{expected}");
     }
+    // What is only words of the model is not shown as JSON, under the real name of the tool.
+    let steps = r#"{"steps":[{"text":"줄 나누기 고치기","state":"done"}]}"#;
+    let events = fixtures::message(&[fixtures::call("1", "todo", steps)]);
+    let mut ui = Ui::after(USUAL, events);
+    ui.click("button", "할 일 1개 중 1개 끝남, todo, 준비 중");
+    assert!(ui.shows("완료, 줄 나누기 고치기"), "{:#?}", ui.texts());
+    assert!(ui.texts().contains(&"todo".into()), "{:#?}", ui.texts());
+    assert!(!ui.shows("steps"), "{:#?}", ui.texts());
 }
 
 #[test]
@@ -514,6 +538,34 @@ fn cp12_gui_error_does_not_say_what_to_do_next() {
     let mut ui = Ui::after(USUAL, fixtures::prompt("시작"));
     ui.events([Event::Problem("429".into()), Event::RunSettled]);
     assert!(ui.shows("메시지를 보내면 여기서 이어집니다."));
+    // A failed request says what it means, above what came, and the message goes again.
+    let came = r#"429 {"type":"error","error":{"type":"rate_limit_error"}}"#;
+    ui.events([Event::Problem(came.into()), Event::RunSettled]);
+    assert!(
+        ui.shows("모델 제공자의 요청 한도에 걸렸습니다"),
+        "{:#?}",
+        ui.texts()
+    );
+    // What came is kept for who asks for it.
+    assert!(!ui.shows("rate_limit_error"), "{:#?}", ui.texts());
+    ui.click("button", "자세히");
+    assert!(ui.shows("rate_limit_error"), "{:#?}", ui.texts());
+    // Only at the last problem.
+    let buttons = ui.names("button");
+    assert_eq!(
+        buttons.iter().filter(|name| *name == "다시 시도").count(),
+        1
+    );
+    ui.sent();
+    ui.click("button", "다시 시도");
+    assert_eq!(ui.sent(), [Command::Submit("시작".into())]);
+    assert!(!ui.names("button").contains(&"다시 시도".into()));
+    // PieCrust's own refusal has the same form and keeps its words.
+    let ours = "429 PieCrust refused this request: busy";
+    ui.events([Event::Problem(ours.into()), Event::RunSettled]);
+    assert!(ui.texts().contains(&ours.into()), "{:#?}", ui.texts());
+    ui.events(fixtures::prompt("다음"));
+    assert!(!ui.names("button").contains(&"다시 시도".into()));
     ui.lose_link();
     assert!(ui.shows("대화와 쓰던 글은 그대로 있습니다. 다시 연결하면 이어집니다."));
 }
@@ -534,7 +586,7 @@ fn cp10_gui_question_of_the_model_passes_for_an_approval() {
     let mut ui = running();
     ui.click("textbox", "메시지");
     ui.events([asked()]);
-    assert!(ui.shows("에이전트의 질문 · 샌드박스 안에서 온 내용"));
+    assert!(ui.shows("에이전트의 질문 · 샌드박스 안의 내용"));
     assert!(ui.names("alertdialog").is_empty());
     let buttons = ui.names("button");
     // No button has a name that a button of an approval has.
@@ -607,7 +659,7 @@ fn cp12_gui_command_for_the_sandbox_is_sent_as_words_or_its_output_is_not_shown(
 }
 
 /// One black pixel.
-const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\
+pub(super) const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\
         \x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\
         \xb4\x00\x00\x00\x00IEND\xae\x42\x60\x82";
 
@@ -658,7 +710,7 @@ fn cp12_gui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     assert!(ui.window.file_dialog().is_some());
     drops(&mut ui, &[folder.join("shot.png"), folder.join("note.txt")]);
     assert!(
-        ui.shows("shot.png · 67 B") && ui.shows("note.txt · 6 B"),
+        ui.shows("shot.png · 67바이트") && ui.shows("note.txt · 6바이트"),
         "{:?}",
         ui.texts()
     );
@@ -671,7 +723,7 @@ fn cp12_gui_attached_file_is_not_sent_or_cannot_be_taken_off() {
         matches!(&sent[..], [Command::Attach { text, steers: false, .. }] if text == "이거 봐")
     );
     assert_eq!(attached_names(&sent[0]), ["shot.png"]);
-    assert!(!ui.shows("shot.png · 67 B"));
+    assert!(!ui.shows("shot.png · 67바이트"));
 
     // The message names the file without the way to it.
     let prompt = format!("이거 봐{ATTACHED_MARK}\n- /s/ro/attached/0/shot.png");
@@ -686,9 +738,9 @@ fn cp12_gui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     drops(&mut ui, &[folder.join("note.txt")]);
     ui.press(Key::Enter);
     drop(ui.sent());
-    assert!(!ui.shows("note.txt · 6 B"));
+    assert!(!ui.shows("note.txt · 6바이트"));
     ui.update(Update::Returned(String::new()));
-    assert!(ui.shows("note.txt · 6 B"), "{:?}", ui.texts());
+    assert!(ui.shows("note.txt · 6바이트"), "{:?}", ui.texts());
     remove(folder);
 }
 
@@ -715,11 +767,11 @@ fn cp12_gui_pasted_image_or_file_is_lost() {
     let mut ui = Ui::new(USUAL);
     let clipboard = clipboard::memory();
     ui.window.use_clipboard(&clipboard);
-    let paste = |ui: &mut Ui| ui.chord(Key::Text("v".into()), COMMAND);
+    let paste = |ui: &mut Ui| ui.chord(Key::Command('v'), COMMAND);
     let image = ClipboardImage::from_png(png).unwrap();
     clipboard.set_content(ClipboardContent::default().with_image(image));
     paste(&mut ui);
-    assert!(ui.shows("붙여넣은 그림.png · 67 B"), "{:?}", ui.texts());
+    assert!(ui.shows("붙여넣은 그림.png · 67바이트"), "{:?}", ui.texts());
     clipboard.set_text("붙인 글");
     paste(&mut ui);
     ui.press(Key::Enter);
@@ -797,13 +849,13 @@ fn cp07_gui_attached_file_goes_to_another_workspace() {
     ui.update(Update::OtherBuild);
     ui.update(attached(9, &work, Session::default()));
     assert!(
-        ui.shows("note.txt · 6 B") && !ui.shows(hint),
+        ui.shows("note.txt · 6바이트") && !ui.shows(hint),
         "{:?}",
         ui.texts()
     );
     ui.update(attached(8, &other, Session::default()));
     assert!(
-        !ui.shows("note.txt · 6 B") && ui.shows(hint),
+        !ui.shows("note.txt · 6바이트") && ui.shows(hint),
         "{:?}",
         ui.texts()
     );
@@ -814,10 +866,10 @@ fn cp07_gui_attached_file_goes_to_another_workspace() {
     // Nothing was there to judge by what was picked before the first session.
     let mut ui = Ui::begin(USUAL, false, Some(Open::Existing(id(9))));
     drops(&mut ui, &[folder.join("note.txt")]);
-    assert!(ui.shows("note.txt · 6 B"), "{:?}", ui.texts());
+    assert!(ui.shows("note.txt · 6바이트"), "{:?}", ui.texts());
     ui.update(attached(9, &work, Session::default()));
     assert!(
-        !ui.shows("note.txt · 6 B") && ui.shows(hint),
+        !ui.shows("note.txt · 6바이트") && ui.shows(hint),
         "{:?}",
         ui.texts()
     );

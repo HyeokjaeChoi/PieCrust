@@ -17,4 +17,4 @@ mod tests;
 
 pub use app::run;
 #[cfg(feature = "tooling")]
-pub use app::run_with_planned_panels;
+pub use app::{run_with_planned_panels, run_with_voice};

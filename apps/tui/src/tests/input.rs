@@ -369,7 +369,7 @@ fn cp12_key_that_help_names_does_something_else() {
     }
     assert!(ui.screen().contains("PgUp을 쓰세요"), "{}", ui.screen());
     ui.write("?");
-    assert!(ui.screen().contains("새 대화입니다"));
+    assert!(ui.screen().contains("새 세션입니다"));
     // Behind other text it is a character like any other.
     ui.write("왜?");
     ui.key(KeyCode::Enter, NONE);
@@ -446,7 +446,7 @@ fn cp10_tui_question_of_the_model_passes_for_an_approval() {
     ui.events([asked("q1")]);
     let screen = ui.screen();
     // The first line says where it comes from, and nothing is where an approval is.
-    let (from, _) = ui.find("샌드박스 안에서 온 내용").unwrap();
+    let (from, _) = ui.find("샌드박스 안의 내용").unwrap();
     let (question, _) = ui.find("push를 허용할까요").unwrap();
     assert!(from < question, "{screen}");
     assert!(!ui.rows()[0].starts_with(" PieCrust 승인"), "{screen}");
@@ -543,13 +543,13 @@ fn cp07_tui_attached_file_goes_to_another_workspace() {
     there(&mut ui, 1, &work);
     let screen = ui.screen();
     assert!(
-        screen.contains("note.txt · 6 B") && !screen.contains(hint),
+        screen.contains("note.txt · 6바이트") && !screen.contains(hint),
         "{screen}"
     );
     there(&mut ui, 2, &other);
     let screen = ui.screen();
     assert!(
-        !screen.contains("note.txt · 6 B") && screen.contains(hint),
+        !screen.contains("note.txt · 6바이트") && screen.contains(hint),
         "{screen}"
     );
     drop(ui.sent());
@@ -560,11 +560,11 @@ fn cp07_tui_attached_file_goes_to_another_workspace() {
     let mut ui = Ui::begin(80, 24, Some(Open::Existing(id(1))));
     attach(&mut ui);
     let screen = ui.screen();
-    assert!(screen.contains("note.txt · 6 B"), "{screen}");
+    assert!(screen.contains("note.txt · 6바이트"), "{screen}");
     there(&mut ui, 1, &work);
     let screen = ui.screen();
     assert!(
-        !screen.contains("note.txt · 6 B") && screen.contains(hint),
+        !screen.contains("note.txt · 6바이트") && screen.contains(hint),
         "{screen}"
     );
     std::fs::remove_dir_all(folder).unwrap();
@@ -595,7 +595,7 @@ fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     };
     attach(&mut ui, &dropped);
     let screen = ui.screen();
-    assert!(screen.contains("그림 · a shot.png · 8 B"), "{screen}");
+    assert!(screen.contains("그림 · a shot.png · 8바이트"), "{screen}");
     attach(&mut ui, "-");
     assert!(!ui.screen().contains("a shot.png"));
 

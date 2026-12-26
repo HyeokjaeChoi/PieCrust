@@ -11,7 +11,9 @@ mod files;
 mod guidance;
 mod jobs;
 mod memory;
+mod motion;
 mod pages;
+mod panels;
 #[cfg(unix)]
 mod real;
 mod review;
@@ -230,6 +232,17 @@ impl Ui {
             // keeps a Korean word whole, and copying takes it out.
             .map(|text| text.replace(['\u{2060}', '\u{2066}', '\u{2069}'], ""))
             .collect()
+    }
+
+    /// Where the panel with this name is.
+    fn region(&self, name: &str) -> [f32; 4] {
+        let mut elements = self.window.elements().into_iter();
+        let found = elements.find(|element| {
+            element.role == "region"
+                && !element.exiting
+                && element.accessible_name.as_deref() == Some(name)
+        });
+        found.unwrap().rect
     }
 
     fn shows(&self, text: &str) -> bool {

@@ -15,10 +15,10 @@ pub fn what_goes(weighed: &Weighed) -> String {
     let lost = match weighed.commits {
         Some(0) => String::new(),
         Some(count) => format!(
-            "사용자 저장소로 나오지 않은 commit과 stash가 {count}개 있고, 함께 사라집니다. \
-             샌드박스가 쓴 git 기록에서 센 수입니다. commit을 남기려면 세션을 다시 여세요.\n"
+            "사용자 저장소로 나오지 않은 커밋과 stash가 {count}개 있고, 함께 사라집니다. \
+             샌드박스가 쓴 git 기록에서 센 수입니다. 커밋을 남기려면 세션을 다시 여세요.\n"
         ),
-        None => "사용자 저장소로 나오지 않은 commit이 있는지 확인하지 못했습니다. 있다면 함께 \
+        None => "사용자 저장소로 나오지 않은 커밋이 있는지 확인하지 못했습니다. 있다면 함께 \
                  사라집니다.\n"
             .to_owned(),
     };
@@ -48,12 +48,15 @@ pub fn days_until(until: u64, now: SystemTime) -> String {
     }
 }
 
-/// Bytes on the disk, for the user.
+/// A number of bytes, for the user.
 pub fn size(bytes: u64) -> String {
-    match bytes.div_ceil(1 << 20) {
-        0 | 1 => "1MB".to_owned(),
-        size if size < 1024 => format!("{size}MB"),
-        size => format!("{}GB", size.div_ceil(1024)),
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+    match bytes {
+        0..1024 => format!("{bytes}바이트"),
+        1024..MIB => format!("{} KiB", bytes >> 10),
+        MIB..GIB => format!("{:.1} MiB", bytes as f64 / MIB as f64),
+        _ => format!("{:.1} GiB", bytes as f64 / GIB as f64),
     }
 }
 

@@ -35,7 +35,9 @@ use std::{ffi::OsStr, thread};
 use piecrust_core::{FilePath, ItemId, Text};
 use piecrust_policy::path::commit_touches_closed;
 use piecrust_policy::points::{self, Changed, Known, May, Stays, Unsure};
-use piecrust_protocol::points::{At, Effect, Listed, Look, Lost, Mark, Restore, WayBack, WaysBack};
+use piecrust_protocol::points::{
+    At, Effect, Listed, Look, Lost, Mark, Restore, WAY_BACK, WayBack, WaysBack,
+};
 use piecrust_protocol::{Places, SessionEntry, SessionId};
 use piecrust_sandbox::{
     MAX_CHANGED, Reading, State, TEMPORARY, encode_change, free_space, read_repository,
@@ -545,7 +547,7 @@ impl Points {
         }
         let held = index::hold(&self.places, &back.earlier).map_err(|error| error.to_string())?;
         let held =
-            held.ok_or("앞 세션이 다른 창에서 돌고 있습니다. 그 세션을 끝내고 다시 하세요")?;
+            held.ok_or("앞 세션이 다른 창에서 실행 중입니다. 그 세션을 끝내고 다시 하세요")?;
         self.order(&held, restore)?;
         Ok(back.earlier)
     }
@@ -792,7 +794,7 @@ pub(crate) fn restored(directory: &Path) -> Option<Restored> {
 }
 
 fn gone() -> String {
-    "그때의 파일을 담은 것이 없습니다. 도는 중에 보낸 메시지이거나, 앞의 저장이 끝나기 전에 \
+    "그때의 파일을 담은 것이 없습니다. 작업 중에 보낸 메시지이거나, 앞의 저장이 끝나기 전에 \
      보냈거나, 30일이 지났습니다"
         .to_owned()
 }
@@ -1490,23 +1492,24 @@ impl Taking<'_> {
                 .map(|(path, why)| (path.clone(), said(why)))
                 .collect(),
         };
-        match (&states, stopped) {
-            (Err(why), true) => lines.push(format!(
-                "파일을 되돌리다 멈췄고, 어디까지 되돌렸는지 확인하지 못했습니다: {why}"
-            )),
-            (_, true) => lines.push(format!(
+        let done = match (&states, stopped) {
+            (Err(why), true) => {
+                format!("파일을 되돌리다 멈췄고, 어디까지 되돌렸는지 확인하지 못했습니다: {why}")
+            }
+            (_, true) => format!(
                 "파일을 되돌리다 멈췄습니다. {count}개 가운데 {}개를 되돌렸습니다",
                 count - not.len()
-            )),
+            ),
             (_, false) => {
                 let some = if not.is_empty() {
                     String::new()
                 } else {
                     format!("{count}개 가운데 ")
                 };
-                lines.push(format!("{some}파일 {}개를 되돌렸습니다", count - not.len()));
+                format!("{some}파일 {}개를 되돌렸습니다", count - not.len())
             }
-        }
+        };
+        lines.push(format!("{done}\n{WAY_BACK}"));
         if !not.is_empty() {
             let mut line = format!("되돌리지 못한 파일 {}개:", not.len());
             for (path, why) in not.iter().take(20) {
@@ -1517,10 +1520,6 @@ impl Taking<'_> {
             }
             lines.push(line);
         }
-        lines.push(
-            "되돌리기 전의 파일은 30일 동안 둡니다. 갈라내기에서 되돌리기를 취소할 수 있습니다"
-                .to_owned(),
-        );
         let left = match stopped {
             // Also where git does not look.
             true => self.all_left(),

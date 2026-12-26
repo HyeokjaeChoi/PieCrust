@@ -22,6 +22,8 @@ pub(crate) struct Sessions {
     pub(super) lines: Vec<Line>,
     /// The list was asked for and is not here yet.
     pub(super) waits: bool,
+    /// The last try to read the list failed.
+    pub(super) unread: bool,
     /// The id of the session that the window shows.
     pub(super) open: Option<String>,
     /// Counts the lists, so that rows know when they changed.
@@ -48,7 +50,7 @@ struct Found {
 
 impl Sessions {
     pub(crate) fn arrived(&mut self, entries: Vec<SessionEntry>, now: SystemTime) {
-        self.waits = false;
+        (self.waits, self.unread) = (false, false);
         self.entries = Some(entries);
         self.arrived = Some(now);
         self.arrange();
@@ -65,7 +67,12 @@ impl Sessions {
     }
 
     pub(crate) fn requested(&mut self) {
-        self.waits = true;
+        (self.waits, self.unread) = (true, false);
+    }
+
+    /// The list itself could not be read.
+    pub(crate) fn not_read(&mut self) {
+        self.unread = true;
     }
 
     /// Something went wrong, perhaps the list.
@@ -124,6 +131,10 @@ impl Sessions {
         self.note = match (unread, hits.len()) {
             (0, 0) => Some(Text::new("맞는 세션이 없습니다")),
             (0, _) => None,
+            // What the search found comes first, which is nothing.
+            (_, 0) => Some(Text::new(&format!(
+                "맞는 세션이 없습니다. 세션 {unread}개는 끝까지 찾아보지 못했습니다"
+            ))),
             _ => Some(Text::new(&format!(
                 "세션 {unread}개는 끝까지 찾아보지 못했습니다"
             ))),

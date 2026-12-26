@@ -96,7 +96,9 @@ impl Scratch {
             .create(under)
             // Not recursive: a folder that is already there is somebody else's.
             .and_then(|()| builder.recursive(false).create(&folder))
-            .map_err(|error| failed(format!("{}: {error}", folder.display())))?;
+            .map_err(|_| {
+                failed("녹음을 담을 폴더를 만들지 못했습니다. 디스크의 빈 공간을 확인하세요")
+            })?;
         // Before anything is in it. Where the disk has no locks, nothing is removed either.
         let lock = File::open(&folder).ok();
         if let Some(lock) = &lock {
@@ -162,12 +164,18 @@ impl Drop for Running {
     }
 }
 
-/// Starts a program of the user's, and reads up to `most` bytes of what it writes.
+/// Starts a program of the user's, and reads up to `most` bytes of what it writes. `why` is what
+/// the user reads if it does not start: the error of the system would say nothing to them.
 #[expect(
     clippy::disallowed_methods,
     reason = "this crate starts the recorder and whisper, and reads what PulseAudio needs"
 )]
-fn start(program: &Path, args: &[&str], most: u64) -> Result<(Running, Receiver<Vec<u8>>), End> {
+fn start(
+    program: &Path,
+    args: &[&str],
+    most: u64,
+    why: &str,
+) -> Result<(Running, Receiver<Vec<u8>>), End> {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -182,9 +190,7 @@ fn start(program: &Path, args: &[&str], most: u64) -> Result<(Running, Receiver<
             command.env(name, value);
         }
     }
-    let mut child = command
-        .spawn()
-        .map_err(|error| failed(format!("{}: {error}", program.display())))?;
+    let mut child = command.spawn().map_err(|_| failed(why))?;
     let stdout = child.stdout.take();
     let (send, read) = sync_channel(1);
     thread::spawn(move || {
@@ -210,7 +216,8 @@ fn write_down(
 ) -> Result<(), End> {
     let tell = |heard| says.send(heard).map_err(|_| End::Cancelled);
     let raw = ["--format=s16le", "--rate=16000", "--channels=1"];
-    let (mut running, sound) = start(recorder, &raw, MAX_SOUND)?;
+    let why = "녹음 프로그램을 시작하지 못했습니다. 설치되어 있는지 확인하세요";
+    let (mut running, sound) = start(recorder, &raw, MAX_SOUND, why)?;
     tell(Heard::Listening)?;
     let since = Instant::now();
     while since.elapsed() < limit {
@@ -233,12 +240,14 @@ fn write_down(
     }
     let scratch = Scratch::new(folder)?;
     let wav = scratch.folder.join("said.wav");
-    write_wav(&wav, &sound).map_err(|error| failed(error.to_string()))?;
+    write_wav(&wav, &sound)
+        .map_err(|_| failed("녹음을 저장하지 못했습니다. 디스크의 빈 공간을 확인하세요"))?;
     let (Some(model), Some(file)) = (model.to_str(), wav.to_str()) else {
         return Err(failed("모델이나 폴더의 경로가 글이 아닙니다"));
     };
     let args = ["-m", model, "-l", "ko", "-nt", "-np", "-f", file];
-    let (mut running, words) = start(whisper, &args, MAX_SAID)?;
+    let why = "whisper를 시작하지 못했습니다. 설치되어 있는지 확인하세요";
+    let (mut running, words) = start(whisper, &args, MAX_SAID, why)?;
     let since = Instant::now();
     let status = loop {
         match stops.recv_timeout(TICK) {
@@ -336,7 +345,7 @@ pub(super) mod helper {
         stops: &Receiver<()>,
         says: &SyncSender<Heard>,
     ) -> Result<(), End> {
-        let broken = |error: io::Error| failed(format!("음성 입력을 시작하지 못했습니다: {error}"));
+        let broken = |_: io::Error| failed("음성 입력을 시작하지 못했습니다. 다시 눌러 보세요");
         let scratch = Scratch::new(folder)?;
         let socket = scratch.folder.join("s");
         let listener = UnixListener::bind(&socket).map_err(broken)?;

@@ -70,7 +70,7 @@ fn cp25_server_is_offered_without_the_users_word() {
     ui.events([Event::RunSettled]);
     assert!(ui.words().contains(OFFER_WARNING), "{}", ui.screen());
     ui.key(KeyCode::Esc, NONE);
-    assert!(ui.screen().contains("돌고 있습니다"), "{}", ui.screen());
+    assert!(ui.screen().contains("실행 중"), "{}", ui.screen());
     ui.write("y");
     // A yes that was typed before the warning was on the screen.
     for code in [KeyCode::Enter, KeyCode::Char('y')] {
@@ -145,12 +145,12 @@ fn cp12_offered_server_cannot_be_found_or_withdrawn() {
     let mut ui = Ui::new(80, 24);
     ui.open_servers();
     assert!(
-        ui.screen().contains("도는 서버가 없습니다"),
+        ui.screen().contains("실행 중인 서버가 없습니다"),
         "{}",
         ui.screen()
     );
     ui.servers([server(5173, true, Some(ADDRESS))]);
-    for part in [ADDRESS, "돌고 있습니다", "d 그만 내주기", "돌아가기"] {
+    for part in [ADDRESS, "실행 중", "d 공유 중지", "돌아가기"] {
         assert!(ui.screen().contains(part), "{part}:\n{}", ui.screen());
     }
     // The user has agreed to it before.
@@ -163,7 +163,7 @@ fn cp12_offered_server_cannot_be_found_or_withdrawn() {
     // One that stopped is still offered, wherever it is in the list now.
     let other = server(3000, true, None);
     ui.servers([other.clone(), server(5173, false, Some(ADDRESS))]);
-    assert!(ui.screen().contains("멈췄습니다"), "{}", ui.screen());
+    assert!(ui.screen().contains("멈춤"), "{}", ui.screen());
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.opened(), None);
     assert!(!ui.words().contains(OFFER_WARNING), "{}", ui.screen());
@@ -202,7 +202,7 @@ fn cp12_offered_server_cannot_be_found_or_withdrawn() {
     }
     ui.events([Event::HarnessExited]);
     assert!(
-        ui.screen().contains("도는 서버가 없습니다"),
+        ui.screen().contains("실행 중인 서버가 없습니다"),
         "{}",
         ui.screen()
     );

@@ -1,13 +1,15 @@
 //! CP-11 and CP-13 on the approval card.
 
 use piecrust_client::approval::{Answer, Ending, Event as Approval, Question, RequestId, What};
+use piecrust_core::status::Report;
 use piecrust_testkit::fixtures;
 
 use super::*;
-use crate::shared::kit::theme::S5;
+use crate::shared::kit::theme::{S2, S5};
 
 const REFUSE: &str = "거부";
-const WHOLE: &str = "내리기";
+const WHOLE: &str = "나중에";
+const DOWN: &str = "아래 내용 보기";
 
 fn questions() -> [Question; 4] {
     fixtures::questions().map(|(question, _)| question)
@@ -196,7 +198,8 @@ fn cp11_gui_wraps_a_line_of_an_mcp_argument() {
         assert_eq!(first, "{");
         let mut value = first;
         for (text, of_this) in rows {
-            if of_this > height {
+            // A sign of another font makes its row a point higher. A second row is as high again.
+            if of_this > 1.5 * height {
                 wrapped.push(format!("{size:?}: {text}"));
             }
             if !["", "↳"].contains(&text.trim()) {
@@ -272,6 +275,63 @@ fn cp13_gui_approval_counts_before_its_end_was_on_the_screen() {
     }
     ui.quickly("밖에서 한 번 실행");
     assert_eq!(ui.sent(), [answer(&command, Answer::Approve)]);
+}
+
+#[test]
+fn cp13_gui_way_down_approves_or_moves_the_answers() {
+    for (question, _) in fixtures::questions() {
+        for size in [USUAL, SMALL, (480.0, 360.0)] {
+            let mut ui = Ui::new(size);
+            ui.asks(&question);
+            ui.seconds(3);
+            let yes = question_yes(&question);
+            let before = [REFUSE, yes].map(|name| ui.rect(name));
+            // The keyboard goes round the answers, and back to the one that it began with.
+            let held = |ui: &Ui| {
+                let mut elements = ui.window.elements().into_iter();
+                let focused = elements.find(|element| element.focused);
+                focused.and_then(|element| element.accessible_name)
+            };
+            loop {
+                ui.press(Key::Tab);
+                let name = held(&ui);
+                assert_ne!(name.as_deref(), Some(DOWN));
+                if name.as_deref() == Some(REFUSE) {
+                    break;
+                }
+            }
+            let mut pages = 0;
+            while ui.names("button").iter().any(|name| name == DOWN) {
+                assert!(!ui.may_approve(yes), "before its end");
+                assert_eq!([REFUSE, yes].map(|name| ui.rect(name)), before);
+                let way = ui.rect(DOWN);
+                pages::press_at(&mut ui, way);
+                pages += 1;
+                assert!(pages < 60, "it does not scroll");
+            }
+            assert_eq!([REFUSE, yes].map(|name| ui.rect(name)), before);
+            assert_eq!(ui.sent(), []);
+            ui.press(Key::Enter);
+            assert_eq!(ui.sent(), [answer(&question, Answer::Deny)]);
+        }
+    }
+}
+
+#[test]
+fn cp13_gui_answers_are_covered_while_the_pointer_is_on_the_way_down() {
+    for question in questions() {
+        let mut ui = Ui::new((480.0, 360.0));
+        ui.asks(&question);
+        ui.seconds(3);
+        let answers = format!("answers {} {}", question.id.process, question.id.number);
+        let keys = ui.window.elements().into_iter().filter_map(|one| one.key);
+        assert_eq!(keys.filter(|key| **key == *answers).count(), 1);
+        let before = ui.window.drawn_above(&answers);
+        let [x, y, width, height] = ui.rect(DOWN);
+        ui.window.pointer_move(x + width / 2.0, y + height / 2.0);
+        ui.seconds(2);
+        assert_eq!(ui.window.drawn_above(&answers), before);
+    }
 }
 
 #[test]
@@ -478,4 +538,208 @@ fn cp11_gui_question_stays_when_it_is_settled_or_its_session_is_gone() {
         ..host
     });
     assert!(ui.shows("이것은 다른 요청입니다") && ui.shows("결과를 모르는 동작이 2건"));
+}
+
+/// A press that moves its button can end beside it, and a yes must not be taken by chance.
+#[test]
+fn cp13_gui_answer_moves_under_the_pointer() {
+    let [push, ..] = questions();
+    let mut ui = Ui::new(USUAL);
+    ui.asks(&push);
+    ui.seconds(3);
+    let held = |ui: &mut Ui, name: &str| {
+        let button = |ui: &Ui| {
+            let found = ui.window.find_all_by_role("button", name);
+            found.into_iter().next().unwrap()
+        };
+        let [x, y, width, height] = button(ui).rect;
+        ui.window.pointer_move(x + width / 2.0, y + height / 2.0);
+        ui.shortly();
+        let at_rest = button(ui);
+        ui.window.pointer_down(x + width / 2.0, y + height / 2.0);
+        // Long enough for a shrinking button to arrive.
+        ui.seconds(1);
+        let pressed = button(ui);
+        // Off the button, so that nothing is answered.
+        ui.window.pointer_move(0.0, 0.0);
+        ui.window.pointer_up(0.0, 0.0);
+        ui.shortly();
+        (at_rest, pressed)
+    };
+    for name in ["거부하고 작업 중단", REFUSE, question_yes(&push)] {
+        let (at_rest, pressed) = held(&mut ui, name);
+        assert!(pressed.press > 0.0, "{name} is not pressed");
+        assert_eq!(pressed.rect, at_rest.rect, "{name}");
+        assert_eq!(pressed.scale, at_rest.scale, "{name}");
+    }
+    // Another button shrinks, or this test shows nothing.
+    let (at_rest, pressed) = held(&mut ui, WHOLE);
+    assert!(pressed.scale < at_rest.scale);
+    assert_eq!(ui.sent(), []);
+}
+
+/// The card is in its place from its first frame on, and so is the next question. Nothing of the
+/// old one is left under it: a hand on its way to an answer must not find another one there, and
+/// two questions over one another are none.
+#[test]
+fn cp12_gui_approval_moves_under_the_pointer() {
+    let [push, host, command, _] = questions();
+    let asked = |question: &Question| Update::Approval(Approval::Asked(question.clone()));
+    let mut wrong = Vec::new();
+    for size in [USUAL, SMALL] {
+        let mut ui = Ui::new(size);
+        let mut follow = |ui: &mut Ui, updates: Vec<Update>, case: &str, yes: &str| {
+            for update in updates {
+                ui.updates.try_send(Some(update)).unwrap();
+            }
+            // Something new in the conversation makes what comes with it move.
+            let said = Update::Event(Event::Reported(Report::Note {
+                key: "todo".into(),
+                text: Some(case.into()),
+            }));
+            ui.updates.try_send(Some(said)).unwrap();
+            let seen = |ui: &Ui| {
+                let elements = ui.window.elements();
+                let card = elements.iter().find(|one| one.role == "alertdialog");
+                let card = card.map(|card| (card.path.clone(), card.rect));
+                let inside = elements.into_iter().filter(|one| {
+                    // The hint over the answers says something else once the end was on screen,
+                    // and has its way down only then.
+                    let hint = |text: &String| text.contains("승인할 수") || text.contains("Enter");
+                    let texts = one.text.as_ref().is_some_and(|text| !hint(text));
+                    let way_down = one.accessible_name.as_deref() == Some(DOWN);
+                    let texts = texts || one.role == "button" && !way_down;
+                    texts && card.iter().any(|(path, _)| one.path.starts_with(path))
+                });
+                let inside = inside
+                    .map(|one| (one.text.or(one.accessible_name), one.rect, one.scale))
+                    .collect::<Vec<_>>();
+                (card.map(|(_, rect)| rect), inside)
+            };
+            let mut frames = Vec::new();
+            for _ in 0..30 {
+                ui.frame(PresentedOutcome::Presented(None));
+                frames.push(seen(ui));
+            }
+            ui.seconds(1);
+            let rest = seen(ui);
+            let button = |name: &str| {
+                rest.1
+                    .iter()
+                    .any(|(text, ..)| text.as_deref() == Some(name))
+            };
+            assert!(button(REFUSE) && button(yes), "{case}: {rest:#?}");
+            for (frame, now) in frames.iter().enumerate().filter(|(_, now)| **now != rest) {
+                let (card, inside) = now;
+                let other = inside.iter().filter(|one| !rest.1.contains(one)).count();
+                wrong.push(format!(
+                    "{size:?} {case}, frame {}: {card:?} for {:?}, {other} of {} are not as they stay",
+                    frame + 1,
+                    rest.0,
+                    inside.len()
+                ));
+            }
+        };
+        follow(&mut ui, vec![asked(&push)], "comes", question_yes(&push));
+        ui.window.click_by_role("button", REFUSE);
+        let ended = Update::Approval(Approval::Ended {
+            id: push.id.clone(),
+            ending: Ending::Refused,
+        });
+        let next = vec![ended, asked(&host)];
+        follow(&mut ui, next, "next", question_yes(&host));
+        let next = vec![asked(&command)];
+        follow(&mut ui, next, "in its place", question_yes(&command));
+        ui.quickly(WHOLE);
+        assert!(!ui.is_asking());
+        ui.window.click_by_role("button", "승인 보기");
+        follow(&mut ui, Vec::new(), "shown again", question_yes(&command));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A press that slips off one answer must not land on another one, and none may lie on another.
+#[test]
+fn cp13_gui_answers_lie_on_or_close_to_one_another() {
+    for question in questions() {
+        for size in [USUAL, SMALL] {
+            let mut ui = Ui::new(size);
+            ui.asks(&question);
+            let names = ["거부하고 작업 중단", REFUSE, question_yes(&question)];
+            let [stop, refuse, yes] = names.map(|name| ui.rect(name));
+            for (one, other) in [(stop, refuse), (refuse, yes), (stop, yes)] {
+                let apart = |at: usize| {
+                    (other[at] - one[at] - one[at + 2]).max(one[at] - other[at] - other[at + 2])
+                };
+                let apart = apart(0).max(apart(1));
+                assert!(
+                    apart >= S2 - 0.01,
+                    "{size:?} {}: {one:?} {other:?}",
+                    names[2]
+                );
+            }
+            // None is narrower than its words.
+            let small = [stop, refuse, yes].iter().any(|rect| rect[2] < 80.0);
+            assert!(!small, "{size:?}: {stop:?} {refuse:?} {yes:?}");
+        }
+    }
+}
+
+/// The panel was there and nothing of it was seen: its column stayed at the width it had.
+#[test]
+fn cp12_gui_panel_has_no_width_while_an_approval_waits() {
+    let [push, ..] = questions();
+    for by_key in [false, true] {
+        // Wide enough for the panel to lie beside the conversation.
+        let mut ui = Ui::new(WIDE);
+        // With rows in it, the panel got no width.
+        ui.changes(&piecrust_testkit::fixtures::large_diff(2, 3));
+        ui.asks(&push);
+        ui.quickly(WHOLE);
+        if by_key {
+            let shift = Mods {
+                shift: true,
+                ..COMMAND
+            };
+            ui.chord(Key::Command('d'), shift);
+        } else {
+            ui.click("button", "바뀐 내용, 파일 2개");
+        }
+        // The column has its width, and the panel in it its own and what it shows.
+        let mut elements = ui.window.elements().into_iter();
+        let column = elements.find(|element| element.key.as_deref() == Some("right"));
+        let width = column.unwrap().rect[2];
+        let [left, _, panel, _] = ui.region("바뀐 내용");
+        // The panel is a sheet, and its column has the frame before it too.
+        let frame = width - panel;
+        assert!(
+            width > 0.0 && (frame - S2).abs() < 2.0,
+            "by key: {by_key}: {frame}"
+        );
+        assert!(left + panel <= WIDE.0, "by key: {by_key}: {left}");
+        assert!(ui.shows("src/file0.rs"), "by key: {by_key}");
+    }
+}
+
+/// A fallback would look like code too, so the widths are what tells.
+#[test]
+fn cp13_gui_code_font_is_not_ours_or_breaks_its_columns() {
+    let [mut push, ..] = questions();
+    if let What::Push { branch, .. } = &mut push.what {
+        *branch = r"a\|b한글".into();
+    }
+    let mut ui = Ui::new(USUAL);
+    ui.asks(&push);
+    let elements = ui.window.elements();
+    let width = |text: &str| {
+        let value = elements
+            .iter()
+            .find(|element| element.text.as_deref() == Some(text));
+        value.unwrap().text_size.unwrap()[0]
+    };
+    // 528 of 1000 units for a Latin character, and twice that for a Hangul one.
+    let column = 0.528 * 14.0;
+    for (text, columns) in [(r"a\|b한글", 8.0), ("47 KiB (48,213바이트)", 21.0)] {
+        assert!((width(text) - columns * column).abs() < 1.0, "{text}");
+    }
 }

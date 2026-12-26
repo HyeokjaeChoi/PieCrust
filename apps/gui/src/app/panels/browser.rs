@@ -16,12 +16,12 @@ pub(super) const PANEL: Panel = Panel {
         app.servers.any_runs().then(|| Sign {
             count: None,
             urgent: false,
-            words: "도는 서버 있음".into(),
+            words: "실행 중인 서버 있음".into(),
         })
     }),
     // The list comes by itself.
     read: |_| {},
-    focus: browser::focus,
+    focus: |app, tx| browser::focus(&app.servers, tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
         let page = browser::view(&app.servers, &app.beside.browser, k, PORT, covers);

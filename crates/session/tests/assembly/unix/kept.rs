@@ -399,7 +399,7 @@ pub(crate) fn cp11_two_uis_delete_open_or_name_one_session_at_once() -> Tried {
     };
     let runs = |answer: KeptAnswer| {
         let said =
-            matches!(&answer, KeptAnswer::Refused(why) if why.as_str().contains("도는 세션"));
+            matches!(&answer, KeptAnswer::Refused(why) if why.as_str().contains("실행 중인 세션"));
         check(said, "it runs", &answer)
     };
     // While it runs. It still answers after that.

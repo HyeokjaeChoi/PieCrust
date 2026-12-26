@@ -33,14 +33,20 @@ fn cp12_gui_plan_or_list_of_steps_is_not_shown_or_its_buttons_do_another_thing()
         shortcut(&mut ui, 'l');
         drop(ui.sent());
         for text in [
-            "켜짐. 에이전트는 읽고 계획만 합니다.",
-            "보장이 아닙니다",
+            "켜짐. 에이전트에게 읽고 계획만 하게 합니다.",
             "CRLF 테스트를 더합니다",
             "줄 나누기 고치기",
             "완료",
         ] {
             assert!(ui.shows(text), "{text}");
         }
+        // What the mode does not guarantee waits below, for whoever asks for it.
+        assert!(!ui.shows("보장이 아닙니다"));
+        let core = ui.window.core_mut();
+        core.wheel(size.0 - 100.0, size.1 / 2.0, -2000.0);
+        ui.settle();
+        ui.click("button", "자세히");
+        assert!(ui.shows("보장이 아닙니다"));
 
         ui.click("button", "계획 버리기");
         assert_eq!(ui.sent(), [Command::Order(Order::RefusePlan)]);
@@ -58,6 +64,48 @@ fn cp12_gui_plan_or_list_of_steps_is_not_shown_or_its_buttons_do_another_thing()
         assert_eq!(ui.sent(), [Command::Order(Order::Plan(false))]);
         assert!(ui.window.state.draft().contains("CRLF 테스트를 더합니다"));
     }
+}
+
+#[test]
+fn cp12_gui_plan_is_shown_as_its_source_or_opens_a_link_by_itself() {
+    let mut events = fixtures::planning_session();
+    events.push(Event::Reported(Report::Note {
+        key: "plan".into(),
+        text: Some(
+            "## 할 것\n\n**`src/parser.rs`** 파일을 고칩니다. [문서](https://a.example/x)".into(),
+        ),
+    }));
+    let mut ui = Ui::after(USUAL, events);
+    shortcut(&mut ui, 'l');
+    let plan = ui.texts();
+    let marks = |text: &String| text.contains(['`', '*', '#', '[']);
+    assert!(!plan.iter().any(marks), "{plan:#?}");
+
+    let clipboard = clipboard::memory();
+    ui.window.use_clipboard(&clipboard);
+    let [left, ..] = ui.region("할 일");
+    let drawn = ui.window.elements().into_iter().find(|element| {
+        let text = element.text.as_deref();
+        element.rect[0] >= left && text.is_some_and(|text| text.contains("src/parser.rs"))
+    });
+    let [x, y, _, _] = drawn.expect("the line of the plan").rect;
+    ui.window.pointer_move(x + 4.0, y + 8.0);
+    ui.window.pointer_down(x + 4.0, y + 8.0);
+    ui.window.pointer_up(x + 4.0, y + 8.0);
+    ui.settle();
+    ui.chord(Key::Command('a'), COMMAND);
+    ui.chord(Key::Command('c'), COMMAND);
+    let copied = clipboard.text().unwrap();
+    assert!(
+        copied.contains("고칩니다") && !copied.contains('\u{2060}'),
+        "{:?}",
+        copied.as_str()
+    );
+
+    // The link asks first, as one in an answer does.
+    ui.click("link", "문\u{2060}서");
+    assert_eq!(ui.names("alertdialog"), ["이 주소를 열까요?"]);
+    assert!(ui.window.take_url_requests().is_empty());
 }
 
 #[test]

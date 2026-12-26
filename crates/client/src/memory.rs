@@ -57,7 +57,7 @@ impl Sourced for Proposals {
 
 /// What stands below the proposals if there are more.
 pub fn waiting(more: usize) -> String {
-    format!("{more}개가 더 있습니다. 앞의 것을 저장하거나 치우면 보입니다")
+    format!("{more}개가 더 있습니다. 앞의 것을 저장하거나 숨기면 보입니다")
 }
 
 /// What this session proposes, each text once, without what the user has put away.

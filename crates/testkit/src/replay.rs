@@ -10,11 +10,12 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use piecrust_client::approval::{self, Answer, Ending};
+use piecrust_client::approval::{self, Answer, Ending, What};
 use piecrust_client::attach::ATTACHED_MARK;
+use piecrust_client::review::{Discarded, Review};
 use piecrust_client::{
     Ask, Changes, Check, Command, Config, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
-    SessionEntry, SettingsFile, Update,
+    Server, SessionEntry, SettingsFile, Update,
 };
 use piecrust_core::cost::Cost;
 use piecrust_core::find::Words;
@@ -24,10 +25,13 @@ use piecrust_core::{
 };
 use piecrust_protocol::SessionId;
 use piecrust_protocol::memory::{Memory, Note, Remember};
+use piecrust_protocol::points::{Look, WAY_BACK};
 
 use crate::fixtures;
 
 const PIECE_EVERY: Duration = Duration::from_millis(40);
+/// 0.6 s of them.
+const TICK_AFTER: u32 = 15;
 
 /// What a session process would hold of a link.
 pub struct FarEnd {
@@ -63,6 +67,48 @@ const ANNOUNCED: &str = "에이전트의 커밋 2개를 저장소로 꺼냈습�
     abc1234 파서가 Windows 줄바꿈을 남기지 않게 한다\n\
     def5678 줄 나누기 테스트를 더한다\n\
     커밋 1개는 꺼내지 않았습니다: 0badcafe는 .git 밖을 가리키는 심볼릭 링크를 더합니다.";
+
+/// What every prompt is answered with. Long, so that a picture finds it half said.
+const ANSWER: &str = "파서의 줄 나누기를 다시 살펴보겠습니다.\n\n\
+    지금 코드는 `split('\\n')`으로 줄을 나눕니다. 이렇게 하면 Windows에서 만든 파일은 줄마다 `\\r`이 \
+    하나씩 남고, 빈 줄을 비교하는 곳에서 어긋납니다. `lines()`는 `\\r\\n`과 `\\n`을 모두 줄 끝으로 \
+    보기 때문에 따로 지울 필요가 없습니다.\n\n\
+    다만 두 가지는 확인해야 합니다. 첫째, 파일 끝의 줄바꿈 뒤에 생기던 빈 줄이 이제는 생기지 \
+    않습니다. 줄 수를 세는 곳이 이 빈 줄에 기대고 있는지 찾아보겠습니다. 둘째, 홀로 있는 `\\r`은 \
+    그대로 남습니다. 오래된 Mac 형식까지 읽어야 한다면 따로 처리해야 합니다.\n\n\
+    테스트를 먼저 하나 더하겠습니다. 끝에 줄바꿈이 있는 파일과 없는 파일을 나란히 두고, 두 \
+    경우의 줄 수가 같은지 봅니다. 통과하면 나머지 테스트를 다시 돌려 다른 곳이 달라지지 않았는지 \
+    확인하겠습니다.";
+
+/// A prompt that comes back, for a picture of that.
+const REFUSED: &str = "줄 끝 테스트를 Windows에서도 돌려 줘";
+
+/// The lines of `boundary` for a key that is not there, on macOS.
+const NO_KEY: &str = "API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n\
+    security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
+    까닭: Keychain에 항목이 없습니다.\n\
+    명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\
+    -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.\n\
+    전에 넣은 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security delete-generic-password \
+    -s PieCrust -a anthropic-api-key";
+
+/// The line of the session about the `number`th of [`fixtures::questions`], as it words it.
+fn settled(number: usize, ending: &Ending) -> Option<String> {
+    let (question, _) = fixtures::questions()
+        .into_iter()
+        .nth(number.checked_sub(1)?)?;
+    let what = question.what;
+    let (did, did_not) = match what {
+        What::Push { .. } | What::McpCall { .. } => ("보냈습니다", "보내지 않았습니다"),
+        What::Host(_) => ("이 세션이 끝날 때까지 열어 둡니다", "열지 않았습니다"),
+        What::Command { .. } => ("실행했습니다", "실행하지 않았습니다"),
+    };
+    let what = what.in_short();
+    Some(match ending {
+        Ending::Refused => format!("거부함 · {what}. {did_not}."),
+        _ => format!("승인함 · {what}. {did}."),
+    })
+}
 
 /// The links that a [`desk`] has made, and what each began with. The last one is in use.
 pub type Links = Rc<RefCell<Vec<(Option<Open>, FarEnd)>>>;
@@ -126,11 +172,15 @@ pub struct Replay {
 }
 
 impl Replay {
-    /// `short`, `plan`, `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
-    /// `jobs`, `explore` (jobs and explorers), `costs`, `damaged` (the record of the costs), `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
-    /// `refused` (none starts)
-    /// `build` (it runs in a process of another build) or `approval` (it asks one question after
-    /// the other).
+    /// `ticking` (a `plan` with jobs, that moves on while it answers the first prompt), `short`,
+    /// `talk`, `review` (a `talk` with a short diff), `waits` (its diagnosis never comes), `plan`,
+    /// `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
+    /// `jobs`, `explore` (jobs and explorers), `costs`, `damaged` (the record of the costs),
+    /// `empty`, `first` (no session was ever saved), `connecting` (none ever comes), `refused`
+    /// (none starts), `nokey` (none starts for want of a key), `question` (the model asks),
+    /// `build` (it runs in a process of another build), `approval` (it asks one question after
+    /// the other) or `servers` (a `short` with three servers: 5173 runs without an address, 3000
+    /// runs and is offered, 8080 stopped; an offer of 5173 fails, so that no browser opens).
     pub fn new(name: &str) -> io::Result<Self> {
         let (name, address) = name.split_once(' ').unwrap_or((name, ""));
         let replay = Self {
@@ -146,10 +196,31 @@ impl Replay {
 
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
-            "short" => fixtures::short_session(),
+            "short" | "servers" | "untouched" | "account" => fixtures::short_session(),
+            "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
+            "question" => {
+                let mut events = fixtures::talk();
+                // A question comes out of a run.
+                events.extend(fixtures::prompt("줄 끝 처리를 고쳐 줘"));
+                events.push(Event::Asked {
+                    id: "q1".into(),
+                    question: "줄 나누기를 어느 쪽에서 고칠까요?".into(),
+                    choices: vec![
+                        "파서에서 \\r을 지웁니다".into(),
+                        "읽는 곳에서 줄바꿈을 통일합니다".into(),
+                    ],
+                });
+                events
+            }
+            "ticking" => {
+                let mut events = fixtures::planning_session();
+                events.push(fixtures::jobs());
+                events
+            }
             "long" => fixtures::long_session(500),
+            "chatter" => fixtures::long_talk(500),
             "line" => fixtures::long_line(20_000),
             "stream" => fixtures::stream_without_breaks(20_000),
             "links" => fixtures::images_and_links(&self.address),
@@ -157,7 +228,11 @@ impl Replay {
             "tools" => fixtures::tools(),
             "problem" => {
                 let mut events = fixtures::tools();
-                events.push(Event::Problem("모델이 요청을 받지 않았습니다 (429)".into()));
+                // As pi gives a request that failed: the status, a space and the body.
+                events.push(Event::Problem(
+                    r#"429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"},"request_id":"req_011CZw5qkT3mVbN8"}"#
+                        .into(),
+                ));
                 events.push(Event::RunSettled);
                 events
             }
@@ -181,7 +256,7 @@ impl Replay {
                 events
             }
             "approval" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
-            "empty" | "first" | "connecting" | "refused" | "build" => Vec::new(),
+            "empty" | "first" | "connecting" | "refused" | "nokey" | "build" => Vec::new(),
             _ => return None,
         })
     }
@@ -210,7 +285,18 @@ impl Replay {
                 sessions()
             },
             on_list: self.on_list,
+            tick_in: if self.name == "ticking" {
+                TICK_AFTER
+            } else {
+                0
+            },
             memory: fixtures::memory(),
+            short_diff: self.name == "review",
+            waits: self.name == "waits",
+            refuses_offers: self.name == "servers",
+            no_files: self.name == "untouched",
+            signs_in: self.name == "account",
+            branched: None,
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -233,7 +319,20 @@ struct Process {
     queued: VecDeque<(String, bool)>,
     sessions: Vec<SessionEntry>,
     on_list: Option<fn()>,
+    /// Pieces of an answer until a step is done and a job has ended. 0 for never.
+    tick_in: u32,
     memory: Memory,
+    /// Two hunks that are both in sight.
+    short_diff: bool,
+    waits: bool,
+    /// An address would open the user's real browser.
+    refuses_offers: bool,
+    /// Going back to a message would change no file.
+    no_files: bool,
+    /// The one MCP server is one where the user signs in.
+    signs_in: bool,
+    /// The session that was branched off last, and how many files were put back for it.
+    branched: Option<(String, Option<usize>)>,
 }
 
 /// The UI has gone.
@@ -253,11 +352,19 @@ impl Process {
                 let why = "node가 PATH에 없습니다. pi 1.10.0에는 Node 22.19 이상이 필요합니다";
                 return self.tell(Update::Problem(Text::new(why)));
             }
+            ("nokey", _) => {
+                let why = NO_KEY;
+                return self.tell(Update::Problem(Text::new(why)));
+            }
             ("build", _) => self.tell(Update::OtherBuild)?,
             (_, Some(_)) => {
                 let events = replay.events().unwrap_or_default();
                 self.attach(1, "~/work/parser", events)?;
             }
+        }
+        // After the session: a new one has no servers.
+        if replay.name == "servers" {
+            self.tell(Update::Servers(servers()))?;
         }
         if replay.name == "approval" {
             self.ask(0)?;
@@ -312,7 +419,7 @@ impl Process {
                 Ok(Command::Submit(text)) => match text.as_str() {
                     "quit" => return Ok(()),
                     "panic" => panic!("asked to panic"),
-                    "refuse" => self.tell(Update::Returned(text))?,
+                    "refuse" | REFUSED => self.tell(Update::Returned(text))?,
                     "say" => {
                         self.event(Event::Announced(ANNOUNCED.into()))?;
                     }
@@ -354,8 +461,10 @@ impl Process {
                         Answer::Approve => Ending::Done,
                         Answer::Deny => Ending::Refused,
                     };
-                    self.event(Event::Announced(format!("지어낸 결과: {ending:?}")))?;
                     let next = usize::try_from(id.number).unwrap_or_default();
+                    if let Some(said) = settled(next, &ending) {
+                        self.event(Event::Announced(said))?;
+                    }
                     self.tell(Update::Approval(approval::Event::Ended { id, ending }))?;
                     self.ask(next)?;
                 }
@@ -364,6 +473,41 @@ impl Process {
                     self.remember(&asked);
                     let found = Found::Memory(Ok(self.memory.clone()));
                     self.tell(Update::Found(Ask::Memory(asked), found))?;
+                }
+                Ok(Command::Ask(Ask::Changes)) if self.short_diff => {
+                    let found = Found::Changes(Ok(fixtures::changes(SHORT_DIFF)));
+                    self.tell(Update::Found(Ask::Changes, found))?;
+                }
+                Ok(Command::Ask(ask @ Ask::Offer(port))) if self.refuses_offers => {
+                    let found = Found::Offered(port, Err(Text::new("그 서버가 답하지 않습니다")));
+                    self.tell(Update::Found(ask, found))?;
+                }
+                // Nothing follows: the page of the replay is not a real one.
+                Ok(Command::Ask(Ask::McpFollow(_))) if self.signs_in => {}
+                Ok(Command::Ask(ask @ (Ask::Mcp | Ask::McpSignIn(_) | Ask::McpSignOut(_))))
+                    if self.signs_in =>
+                {
+                    let mcp = match ask {
+                        Ask::McpSignOut(_) => fixtures::mcp_signed_out(),
+                        _ => fixtures::mcp_sign_in(),
+                    };
+                    self.tell(Update::Found(ask, Found::Mcp(Ok(Box::new(mcp)))))?;
+                }
+                Ok(Command::Ask(Ask::Points(at))) if self.no_files => {
+                    let empty = Look {
+                        files: Vec::new(),
+                        nameless: 0,
+                        ..fixtures::look()
+                    };
+                    let found = Found::Points(at, Ok(empty));
+                    self.tell(Update::Found(Ask::Points(at), found))?;
+                }
+                Ok(Command::Ask(Ask::Branch(asked))) => {
+                    let files = asked.files.as_ref().map(|restore| restore.files.len());
+                    self.branched = Some((asked.id.to_string(), files));
+                    let ask = Ask::Branch(asked);
+                    let found = found(&ask);
+                    self.tell(Update::Found(ask, found))?;
                 }
                 Ok(Command::Ask(ask)) => {
                     let found = found(&ask);
@@ -388,6 +532,7 @@ impl Process {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
                 }
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
+                Ok(Command::Diagnose(_)) if self.waits => {}
                 Ok(Command::Diagnose(_)) => self.tell(Update::Diagnosis(checks()))?,
                 Ok(Command::Open(Open::Last(_))) => self.open(&id(1))?,
                 Err(RecvTimeoutError::Timeout) => self.answer_on()?,
@@ -444,6 +589,23 @@ impl Process {
             .zip(1..)
             .find(|(entry, _)| entry.id.as_str() == id);
         let Some((entry, number)) = found else {
+            // The session that was just branched off has nothing before its first message.
+            if let Some((_, files)) = self.branched.as_ref().filter(|(new, _)| new == id) {
+                let said = files.map(|count| {
+                    Event::Announced(format!("파일 {count}개를 되돌렸습니다\n{WAY_BACK}"))
+                });
+                let mut session = Session::default();
+                if let Some(event) = said {
+                    drop(step(&mut session, event));
+                }
+                self.session = session;
+                return self.tell(Update::Attached {
+                    id: id.to_owned(),
+                    workspace: Text::new("~/work/parser"),
+                    folder: "~/work/parser".into(),
+                    session: Box::new(self.session.clone()),
+                });
+            }
             let why = format!("{id}: 그런 세션이 없습니다");
             return self.tell(Update::Problem(Text::new(&why)));
         };
@@ -503,11 +665,7 @@ impl Process {
             block: 0,
             content: Block::Answer(String::new()),
         })?;
-        let answer = format!(
-            "보낸 글은 이렇습니다: {text}\n\n이 답은 지어낸 것이고 Esc로 멈출 수 있습니다. "
-        )
-        .repeat(4);
-        let words = answer.split_inclusive(' ').rev().map(str::to_owned);
+        let words = ANSWER.split_inclusive(' ').rev().map(str::to_owned);
         self.answer = words.collect();
         Ok(())
     }
@@ -516,6 +674,12 @@ impl Process {
         if let Some(text) = self.answer.pop() {
             self.said += &text;
             self.event(Event::BlockGrew { block: 0, text })?;
+        }
+        if self.tick_in > 0 {
+            self.tick_in -= 1;
+            if self.tick_in == 0 {
+                self.tick()?;
+            }
         }
         if self.answer.is_empty() {
             let said = std::mem::take(&mut self.said);
@@ -529,6 +693,23 @@ impl Process {
             }
             self.event(Event::RunSettled)?;
         }
+        Ok(())
+    }
+
+    fn tick(&mut self) -> Sent {
+        let steps = "x 실패하는 테스트 확인\nx 줄 나누기 고치기\n> 테스트 다시 돌리기";
+        self.event(Event::Reported(Report::Note {
+            key: "todo".into(),
+            text: Some(steps.into()),
+        }))?;
+        let mut jobs = fixtures::jobs();
+        if let Event::Reported(Report::Note {
+            text: Some(text), ..
+        }) = &mut jobs
+        {
+            *text = text.replace(r#""Running""#, r#"{"Exited":0}"#);
+        }
+        self.event(jobs)?;
         Ok(())
     }
 
@@ -588,12 +769,68 @@ impl Process {
     }
 }
 
+const SHORT_DIFF: &str = "diff --git a/src/parser.rs b/src/parser.rs\n\
+    index 1111111..2222222 100644\n--- a/src/parser.rs\n+++ b/src/parser.rs\n\
+    @@ -1,3 +1,3 @@\n fn lines(text: &str) {\n-    text.split('\\n')\n+    text.lines()\n }\n\
+    @@ -9,2 +9,3 @@\n #[test]\n fn windows() {\n+    assert_eq!(count(\"a\\r\\n\"), 1);\n";
+
+/// What the panel of the changes shows.
+const SAMPLE_DIFF: &str = concat!(
+    "diff --git a/src/parser.rs b/src/parser.rs\n",
+    "index 1111111..2222222 100644\n",
+    "--- a/src/parser.rs\n",
+    "+++ b/src/parser.rs\n",
+    "@@ -3,9 +3,10 @@ use crate::{Error, Record};\n",
+    " /// 입력을 줄 단위로 나눠 읽는다.\n",
+    " pub fn parse(text: &str) -> Result<Vec<Record>, Error> {\n",
+    "     let mut records = Vec::new();\n",
+    "-    for (number, line) in text.split('\\n').enumerate() {\n",
+    "+    // lines()는 \"\\r\\n\"도 한 줄의 끝으로 본다.\n",
+    "+    for (number, line) in text.lines().enumerate() {\n",
+    "         if line.is_empty() {\n",
+    "             continue;\n",
+    "         }\n",
+    "         records.push(record(number + 1, line)?);\n",
+    "     }\n",
+    "@@ -18,10 +19,9 @@ pub fn parse(text: &str) -> Result<Vec<Record>, Error> {\n",
+    " fn record(number: usize, line: &str) -> Result<Record, Error> {\n",
+    "     let Some((key, value)) = line.split_once('=') else {\n",
+    "         return Err(Error::NoValue { number });\n",
+    "     };\n",
+    "-    let value = value.trim_end_matches('\\r');\n",
+    "     Ok(Record {\n",
+    "         key: key.trim().to_owned(),\n",
+    "         value: value.trim().to_owned(),\n",
+    "     })\n",
+    " }\n",
+    "diff --git a/tests/parser.rs b/tests/parser.rs\n",
+    "index 3333333..4444444 100644\n",
+    "--- a/tests/parser.rs\n",
+    "+++ b/tests/parser.rs\n",
+    "@@ -1,6 +1,15 @@\n",
+    " use parser::parse;\n",
+    " \n",
+    " #[test]\n",
+    " fn reads_each_line() {\n",
+    "     assert_eq!(parse(\"a=1\\nb=2\").unwrap().len(), 2);\n",
+    " }\n",
+    "+\n",
+    "+#[test]\n",
+    "+fn reads_windows_line_ends() {\n",
+    "+    // Windows에서 만든 파일은 \"\\r\\n\"으로 줄이 끝난다.\n",
+    "+    let records = parse(\"a=1\\r\\nb=2\\r\\n\").unwrap();\n",
+    "+    assert_eq!(records.len(), 2);\n",
+    "+    assert_eq!(records[0].value, \"1\");\n",
+    "+    assert_eq!(records[1].value, \"2\");\n",
+    "+}\n",
+);
+
 /// An answer to each question that a UI can ask.
 pub fn found(ask: &Ask) -> Found {
     match ask {
         Ask::Changes => Found::Changes(Ok(Changes {
             hidden: Some(2),
-            ..fixtures::changes(&fixtures::large_diff(2, 3))
+            ..fixtures::changes(SAMPLE_DIFF)
         })),
         Ask::Environment => Found::Environment(Ok(Box::new(fixtures::environment()))),
         Ask::Mcp | Ask::McpFollow(_) | Ask::McpSignIn(_) | Ask::McpSignOut(_) => {
@@ -610,6 +847,12 @@ pub fn found(ask: &Ask) -> Found {
             Found::Instructions(Ok(Box::new(fixtures::instructions())))
         }
         Ask::Commands => Found::Commands(Ok(fixtures::commands())),
+        // What was thrown away is offered back.
+        Ask::Review(Review::Discard(discard)) => Found::Review(Ok(vec![Discarded {
+            id: 1,
+            path: discard.path.clone(),
+            hunk: discard.hunk,
+        }])),
         Ask::Review(_) => Found::Review(Ok(Vec::new())),
         Ask::Branch(asked) => Found::Branch(Ok(asked.id.clone())),
         Ask::Points(at) => Found::Points(*at, Ok(fixtures::look())),
@@ -622,6 +865,20 @@ pub fn found(ask: &Ask) -> Found {
         ),
         Ask::Withdraw(port) => Found::Withdrawn(*port, Ok(())),
     }
+}
+
+/// The servers of the fixture `servers`.
+fn servers() -> Vec<Server> {
+    let server = |port, running, address: Option<&str>| Server {
+        port,
+        running,
+        address: address.map(str::to_owned),
+    };
+    vec![
+        server(5173, true, None),
+        server(3000, true, Some("http://127.0.0.1:49152/")),
+        server(8080, false, None),
+    ]
 }
 
 /// The last used first. The first two have more to show than the others.
@@ -647,13 +904,11 @@ fn sessions() -> Vec<SessionEntry> {
         ("tools", "의존성의 라이선스를 모아 줘", 30 * DAY),
     ];
     let entry = |(number, (folder, prompt, minutes))| {
-        entry(
-            number,
-            &format!("~/work/{folder}"),
-            prompt,
-            minutes,
-            number < 3,
-        )
+        let folder = format!("~/work/{folder}");
+        let mut entry = entry(number, &folder, prompt, minutes, number < 3);
+        // The second one waits for the user, so that a picture shows that too.
+        entry.approvals = (number == 2).into();
+        entry
     };
     (1..).zip(entries).map(entry).collect()
 }
@@ -675,19 +930,7 @@ pub fn checks() -> Vec<Check> {
             Some("xcode-select --install"),
         ),
         check("샌드박스", Health::Ok, "시험에 통과했습니다", None),
-        check(
-            "LLM key",
-            Health::Fail,
-            "없습니다",
-            // As long as the real words for macOS.
-            Some(
-                "LLM key가 없습니다: 항목이 없습니다. 이 명령으로 넣으세요: security \
-                 add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n-T를 비워 두면 \
-                 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다. 전에 넣은 \
-                 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security \
-                 delete-generic-password -s PieCrust -a anthropic-api-key",
-            ),
-        ),
+        check("API key", Health::Fail, "없습니다", Some(NO_KEY)),
     ]
 }
 

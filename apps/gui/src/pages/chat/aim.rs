@@ -2,7 +2,7 @@
 
 use piecrust_core::Session;
 
-use crate::shared::kit::theme::{self, S2};
+use crate::shared::kit::theme::{self, S1, S4};
 use crate::shared::kit::{El, Kit, label, row};
 
 pub(super) fn line(session: &Session, k: &Kit) -> Option<El> {
@@ -11,7 +11,8 @@ pub(super) fn line(session: &Session, k: &Kit) -> Option<El> {
         row()
             .key("aim")
             .w_full()
-            .px(S2)
-            .child(label(aim, theme::SMALL, k.c.text_muted)),
+            .px(S4)
+            .pb(S1)
+            .child(label(aim, theme::NOTE, k.fg.muted)),
     )
 }

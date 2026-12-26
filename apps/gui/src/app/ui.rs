@@ -9,16 +9,18 @@ use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    ButtonVariant, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement,
-    TextEdit, TextInput, Tx, WRITE, button, col, el, field, grip, icon_button, keycaps, kit, label,
-    mark, panel, paragraph, row, side_row, signed, waits_for_another,
+    Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, ScrollSpec,
+    TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, col, danger, dialog_pops, dot,
+    el, field, grip, icon_button, keycaps, kit, label, mark, panel, paragraph, primary, row,
+    scrolling, scrolls, side_row, signed, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
 pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     let k = &kit(cx, app.choices.dark());
-    cx.foreground(k.c.text_base);
-    cx.focus_ring(theme::RING, theme::RING, k.c.border_focus);
+    cx.foreground(k.fg.neutral);
+    cx.focus_ring(theme::RING, theme::RING, k.fg.accent);
+    cx.help_look(theme::help_look(k));
     let (width, _) = cx.window_size();
     let layout = &app.layout;
     layout.window.set(width);
@@ -38,8 +40,6 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
             .grow(1.0)
             .min_w(0.0)
             .min_h(0.0)
-            // It wraps once, not on every frame of a panel beside it.
-            .hold_landing_width()
             .child(waits_for_another(content).grow(1.0))
     };
 
@@ -54,11 +54,11 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
             covers: true,
         };
         let list = (list.view)(app, k, place).w_full();
-        columns.push(waits_for_another(list).fill(k.c.bg_deep));
+        columns.push(waits_for_another(list).fill(k.bg.basement.rest));
     } else {
         let side = layout.width_of(Side::Left);
         if !narrow {
-            columns.push(docked(app, k, Side::Left, inset).fill(k.c.bg_deep));
+            columns.push(docked(app, k, Side::Left, inset));
         }
         if let Some(over) = layout.right().filter(|_| layout.covers()) {
             icons |= layout.on(Side::Right).count() > 1;
@@ -67,7 +67,15 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
                 inset: first,
                 covers: true,
             };
-            columns.push(page((over.view)(app, k, place)));
+            columns.push(page(if narrow {
+                (over.view)(app, k, place)
+            } else {
+                let place = Place {
+                    width: place.width - S2,
+                    ..place
+                };
+                sheet(k, (over.view)(app, k, place))
+            }));
         } else {
             let alone = beside.is_none();
             columns.push(page(conversation(app, k, first, alone, &mut layers)));
@@ -91,6 +99,9 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         Some(Dialog::Doctor) => diagnosis_card(app, k, &mut layers),
         None => {}
     }
+    if app.dialog.is_some() {
+        dialog_pops(&mut layers);
+    }
     sessions::menu(&app.sessions, k, App::sessions_port(), &mut layers);
     approval::view(
         &app.approval,
@@ -105,7 +116,8 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     let talk = app.chat.is_conversing().then(|| talking(app, k));
     el().w_full()
         .h_full()
-        .fill(k.c.bg_base)
+        // A frame around the work.
+        .fill(k.bg.basement.rest)
         .on_window_focus(|app: &mut App, active, _: &mut Tx| app.window_is_in_front(active))
         .child(
             col()
@@ -121,23 +133,30 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
 /// Says that the conversation by voice is on, and turns it off.
 fn talking(app: &App, k: &Kit) -> El {
     let words = if app.chat.is_reading() {
-        "● 음성 대화 · 읽는 중, Esc로 멈춥니다"
+        "음성 대화 · 읽는 중, Esc로 멈춥니다"
     } else {
-        "● 음성 대화"
+        "음성 대화"
     };
     let off = button("음성 대화 끄기", k).on_press(|app: &mut App, tx: &mut Tx| {
         app.chat.converse();
         chat::focus(tx);
     });
-    row()
-        .key("talk")
+    let line = row()
         .w_full()
         .px(S4)
         .py(S1)
         .gap(S2)
         .center_y()
-        .child(label(words, theme::SMALL, k.c.info.fg).grow(1.0))
-        .child(off.build(k))
+        .radius(k.radius.xl)
+        .child(dot(k.fg.critical))
+        .child(label(words, theme::SMALL, k.fg.neutral).grow(1.0))
+        .child(off.build(k));
+    col()
+        .key("talk")
+        .w_full()
+        .px(S2)
+        .pb(S2)
+        .child(card(k, line))
 }
 
 fn bar(inset: f32) -> El {
@@ -150,6 +169,18 @@ fn bar(inset: f32) -> El {
         .window_drag()
 }
 
+/// What lies on the ground of the window: a sheet with the frame around it, which takes [`S2`] of
+/// the width of its column.
+fn sheet(k: &Kit, content: El) -> El {
+    // The content is the sheet itself: a column in between would leave it no definite height.
+    let sheet = content
+        .grow(1.0)
+        .min_h(0.0)
+        .radius(k.radius.lg)
+        .clip_rounded(k.radius.lg);
+    col().h_full().pl(S2).py(S2).child(sheet)
+}
+
 /// A side of the conversation with the panel that is open there, and the edge that resizes it.
 fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32) -> El {
     let layout = &app.layout;
@@ -159,63 +190,57 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32) -> El {
     };
     let width = layout.width_of(side);
     let content = shown.map(|shown| {
-        // The page and the column of the sessions have grounds of their own. Two pages need a line.
-        let line = if side == Side::Right {
-            theme::HAIR
-        } else {
-            0.0
-        };
+        let around = if side == Side::Right { S2 } else { 0.0 };
         let place = Place {
-            width: width - line,
+            width: width - around,
             inset,
             covers: false,
         };
+        let view = (shown.view)(app, k, place).w(place.width);
+        let view = if side == Side::Right {
+            sheet(k, view)
+        } else {
+            view
+        };
         let name = format!("{} 너비", shown.name);
         let range = layout.range(shown);
-        row()
-            .h_full()
-            .child(el().w(line).h_full().fill(k.c.border_weak))
-            .child((shown.view)(app, k, place).w(place.width))
-            .child(grip(
-                k,
-                name,
-                width,
-                range,
-                side == Side::Left,
-                move |app: &mut App, width, done| {
-                    app.layout.resize(shown, width);
-                    if done {
-                        app.layout.save();
-                    }
-                },
-            ))
+        let content = row().h_full().child(view).child(grip(
+            k,
+            name,
+            width,
+            range,
+            side == Side::Left,
+            move |app: &mut App, width, done| {
+                app.layout.resize(shown, width);
+                if done {
+                    app.layout.save();
+                }
+            },
+        ));
+        (shown.id, content)
     });
-    let key = match side {
-        Side::Left => "left",
-        Side::Right => "right",
+    let (key, from) = match side {
+        Side::Left => ("left", -theme::PANEL_FROM),
+        Side::Right => ("right", theme::PANEL_FROM),
     };
-    panel(key, width, content)
+    panel(key, width, from, k.bg.basement.rest, content)
 }
 
 /// The icon of a panel: the only way to it beside its shortcut, and the way back.
-fn opener(app: &App, k: &Kit, shown: &'static Panel) -> El {
+fn opener(app: &App, k: &Kit, shown: &'static Panel, behind: Color) -> El {
     let sign = shown.sign.and_then(|sign| sign(app));
     let name = match &sign {
         Some(sign) => format!("{}, {}", shown.name, sign.words),
         None => shown.name.to_owned(),
     };
     let open = app.layout.shows(shown);
-    let button = icon_button(k, shown.icon, &name)
-        .press_on_return(true)
-        .pressed(open)
-        .on_press(move |app: &mut App, tx: &mut Tx| app.toggle(shown, tx));
-    // The same ground as under the open session, and a full line against the paler ones.
-    let ground = k.alpha(k.c.text_base, theme::OPEN);
-    let button = if open {
-        button.skin_with(move |skin| skin.fill(ground))
-    } else {
-        button
+    let group = match shown.side {
+        Side::Left => "chosen at the left",
+        Side::Right => "chosen at the right",
     };
+    let button = choosing_button(k, shown.icon, &name, group, open)
+        .press_on_return(true)
+        .on_press(move |app: &mut App, tx: &mut Tx| app.toggle(shown, tx));
     let button = match app.choices.shortcut(shown.id) {
         Some(chord) => button.shortcut(words(chord)),
         None => button,
@@ -226,14 +251,16 @@ fn opener(app: &App, k: &Kit, shown: &'static Panel) -> El {
         Side::Left => button,
         Side::Right => button.help_side(HelpSide::Left),
     };
-    signed(k, button, sign.as_ref()).key(format!("icon of {}", shown.id))
+    // Its count lies on the tile of the chosen one, or else on what is behind the icon.
+    let ground = if open { k.bg.default.rest } else { behind };
+    signed(k, shown.id, button, sign.as_ref(), ground).key(format!("icon of {}", shown.id))
 }
 
 /// The icons of the left side lie beside the buttons of the window, where a column of them would
 /// have to begin.
-fn openers(app: &App, k: &Kit) -> impl Iterator<Item = El> {
+fn openers(app: &App, k: &Kit, behind: Color) -> impl Iterator<Item = El> {
     let panels = app.layout.on(Side::Left);
-    panels.map(|panel| opener(app, k, panel))
+    panels.map(move |panel| opener(app, k, panel, behind))
 }
 
 /// The icons of the right side. They stay where they are, whatever opens and closes beside them.
@@ -244,14 +271,28 @@ fn rail(app: &App, k: &Kit) -> El {
         .label("오른쪽 패널")
         .h_full()
         .w(theme::RAIL)
-        .px((theme::RAIL - theme::BUTTON) / 2.0)
-        .pt((theme::BAR - theme::BUTTON) / 2.0)
-        .gap(S1)
+        // The sheet of a panel passes under it.
+        .fill(k.bg.basement.rest)
+        .paint_order(2)
         .window_drag()
-        .children(
-            app.layout
-                .on(Side::Right)
-                .map(|panel| opener(app, k, panel)),
+        // What stays at its foot, whatever the window has no height for, goes after this column.
+        .child(
+            col()
+                .key("panels")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .px((theme::RAIL - theme::BUTTON) / 2.0)
+                // Room for the ring of the first and of the last, which the edges would cut.
+                .py((theme::BAR - theme::BUTTON) / 2.0)
+                .gap(S1)
+                .scroll(ScrollSpec::default())
+                .scroll_edge_fade(theme::FADE)
+                .children(
+                    app.layout
+                        .on(Side::Right)
+                        .map(|panel| opener(app, k, panel, k.bg.basement.rest)),
+                ),
         )
 }
 
@@ -262,36 +303,42 @@ fn new_session(app: &mut App, tx: &mut Tx) {
 pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
     let shortcut = app.choices.shortcut("new").map(words);
     let help = shortcut.map_or("새 세션".into(), |keys| format!("새 세션 {keys}"));
-    let new = side_row(k, "새 세션")
+    // That of a row of the column.
+    let width = place.width - 2.0 * S2;
+    let content =
+        row()
+            .child(mark(&WRITE, k.fg.muted))
+            .child(label("새 세션", theme::LABEL, k.fg.neutral));
+    let new = side_row(k, k.bg.basement, "새 세션", width, content)
         .help(help)
-        .child(mark(&WRITE, k.c.icon_base))
-        .child(label("새 세션", theme::UI, k.c.text_base))
         .on_press(new_session);
     col()
         .key("sidebar")
         .h_full()
         .min_h(0.0)
-        .child(bar(place.inset).children(openers(app, k)))
+        .child(bar(place.inset).children(openers(app, k, k.bg.basement.rest)))
         .child(row().w_full().px(S2).child(new))
         .child(sessions::view(
             &app.sessions,
             app.waited,
+            app.desk.is_opening(),
+            width,
             k,
             App::sessions_port(),
         ))
 }
 
 fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Vec<El>) -> El {
-    // The list beside it says which session this is.
-    let title = alone.then(|| {
-        label(
-            title(app).unwrap_or("새 대화"),
-            theme::UI_STRONG,
-            k.c.text_base,
-        )
-        .role("heading")
-        .level(1)
-        .key("title")
+    // The bar says which session this is also beside the list, and where it works.
+    let narrow_row = app.layout.row() < theme::ROOMY;
+    let folder = chat::headed(&app.chat, narrow_row, k);
+    // Or else the list beside it says which session this is.
+    let title = (alone || folder.is_some()).then(|| {
+        let name = title(app).unwrap_or("새 세션").to_owned();
+        label(name, theme::PANEL_TITLE, k.fg.neutral)
+            .role("heading")
+            .level(1)
+            .key("title")
     });
     let new = icon_button(k, &WRITE, "새 세션")
         .press_on_return(true)
@@ -302,22 +349,56 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
     };
     // Elsewhere the icons have a column of their own.
     let last = app.layout.narrow().then(|| app.layout.last());
+    // What the icons of the bar lie on.
+    let lies = if chat::sheet(&app.chat) && !app.layout.narrow() {
+        k.bg.default.rest
+    } else {
+        k.bg.basement.rest
+    };
+    let placed = folder.is_some();
+    let head = bar(inset)
+        .children(alone.then(|| openers(app, k, lies)).into_iter().flatten())
+        .children(alone.then(|| new.build(k)));
+    let head = match folder {
+        Some(folder) => {
+            // Where nothing stands before it, it starts where the words of an answer do.
+            let column = theme::MEASURE + 2.0 * S4;
+            let edge = S2 + S4 + ((app.layout.page() - 2.0 * S2 - column) / 2.0).max(0.0);
+            let before = if alone { S1 } else { edge - inset };
+            // The title has its room first, and the folder what is left.
+            head.child(
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(S2)
+                    .center_y()
+                    .children(title.map(|title| title.shrink().min_w(0.0).pl(before)))
+                    .child(folder.w(0.0).grow(1.0)),
+            )
+        }
+        None => head
+            .children(title.map(|title| title.pl(S1)))
+            .child(el().grow(1.0)),
+    };
+    let head = head
+        // A title or an icon that comes with the sidebar is there at once, as the page is.
+        .instant_changes()
+        // A column of icons beside it has its own space.
+        .pr(if app.layout.narrow() { S2 } else { 0.0 })
+        .child(more(app, k, layers))
+        .children(last.map(|last| opener(app, k, last, lies)));
+    let around = chat::Around {
+        head,
+        narrow: app.layout.narrow(),
+        row: app.layout.row(),
+        placed,
+    };
+    let view = chat::view(&app.chat, app.waited, around, k, App::chat_port(), layers);
     col()
         .key("conversation")
         .w_full()
         .min_h(0.0)
-        .child(
-            bar(inset)
-                .children(alone.then(|| openers(app, k)).into_iter().flatten())
-                .children(alone.then(|| new.build(k)))
-                .children(title.map(|title| title.pl(S1)))
-                .child(el().grow(1.0))
-                // A column of icons beside it has its own space.
-                .pr(if app.layout.narrow() { S2 } else { 0.0 })
-                .child(more(app, k, layers))
-                .children(last.map(|last| opener(app, k, last))),
-        )
-        .child(chat::view(&app.chat, app.waited, k, App::chat_port(), layers).grow(1.0))
+        .child(view.grow(1.0))
 }
 
 /// The name that the list has for it, or what was asked first.
@@ -353,7 +434,10 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
         .item(MenuItem::new("대화 내보내기…").on_select_tx(App::export_open))
         .item(MenuItem::new("대화 가져오기…").on_select_tx(App::import))
         // Also without a message: putting files back may be undone there.
-        .item(MenuItem::new("갈라내기…").on_select(|app: &mut App| app.ask_to_branch(None)))
+        .item(
+            MenuItem::new("이전 대화에서 새 세션…")
+                .on_select(|app: &mut App| app.ask_to_branch(None)),
+        )
         .item(item("설정", "settings").on_select(App::open_settings))
         .item(item("진단", "doctor").on_select(App::diagnose));
     if app.lives() {
@@ -370,93 +454,110 @@ pub(super) fn close(app: &mut App, tx: &mut Tx) {
     app.close_dialog(tx);
 }
 
+const DIALOG_BODY: &str = "dialog body";
+
+/// Every dialog: its title, then what is read, which scrolls with a fade and a bar where it is
+/// too long, and then its buttons, which are always in sight.
+pub(super) fn framed(card: Card, k: &Kit, content: El, buttons: Vec<El>, layers: &mut Vec<El>) {
+    let content = col()
+        .key(DIALOG_BODY)
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        // As far from the edges as the title above it.
+        // A list in it that keeps its own height gives way before all of it scrolls.
+        .child(col().w_full().shrink().px(S4).pb(S4).child(content));
+    let card = card
+        .open(true)
+        .fit()
+        .body_padded(false)
+        .child(scrolling(k, content))
+        // Where no control wants them. A key that is being chosen as a shortcut is left alone.
+        .on_key(|app: &mut App, key, tx| {
+            app.choices.takes_key.is_none() && scrolls(key, DIALOG_BODY, tx)
+        });
+    match buttons.is_empty() {
+        true => card.build(k, layers),
+        false => {
+            // They wrap in a narrow window.
+            let buttons = row()
+                .w_full()
+                .gap(S2)
+                .flex_wrap()
+                .justify_end()
+                .center_y()
+                .children(buttons);
+            card.footer(buttons).build(k, layers);
+        }
+    }
+}
+
 /// The model chose the address and its words, so the whole address is shown before it is opened.
 #[expect(clippy::disallowed_methods, reason = "this is the dialog that asks")]
 fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
     let target = address.to_owned();
-    let buttons = row()
-        .w_full()
-        .gap(S2)
-        .child(el().grow(1.0))
-        .child(button("취소", k).on_press(close).build(k).autofocus())
-        .child(
-            button("브라우저에서 열기", k)
-                .on_press(move |app: &mut App, tx: &mut Tx| {
-                    close(app, tx);
-                    if tx.open_url(&target).is_err() {
-                        app.chat.say("이 주소는 열 수 없습니다");
-                    }
-                })
-                .build(k),
-        );
-    let whole = paragraph(address, theme::CODE, k.c.text_base)
+    let buttons = vec![
+        button("취소", k).on_press(close).build(k).autofocus(),
+        primary("내 브라우저에서 열기", k)
+            .on_press(move |app: &mut App, tx: &mut Tx| {
+                close(app, tx);
+                if tx.open_url(&target).is_err() {
+                    app.chat.say("이 주소는 열 수 없습니다");
+                }
+            })
+            .build(k),
+    ];
+    let whole = paragraph(address, theme::CODE, k.fg.neutral)
         .key("address")
         .w_full()
         .px(S3)
         .py(S2)
         .radius(k.radius.md)
-        .fill(k.alpha(k.c.text_base, theme::BUTTON_INK));
-    Card::alert("link", "이 주소를 열까요?")
-        .open(true)
-        .fit()
-        .body_padded(true)
+        .fill(k.bg.neutral_weak.rest);
+    let card = Card::alert("link", "이 주소를 열까요?")
         .width(theme::DIALOG)
         .close_button(false)
-        .on_close_tx(close)
-        .child(
-            col()
-                .w_full()
-                .gap(S4)
-                .child(paragraph(
-                    "모델이 쓴 링크입니다. 주소를 확인하세요.",
-                    theme::BODY,
-                    k.c.text_base,
-                ))
-                .child(whole)
-                .child(buttons),
-        )
-        .build(k, layers);
+        .on_close_tx(close);
+    let content = col()
+        .w_full()
+        .gap(S4)
+        .child(paragraph(
+            "모델이 쓴 링크입니다. 주소를 확인하세요.",
+            theme::BODY,
+            k.fg.neutral,
+        ))
+        .child(whole);
+    framed(card, k, content, buttons, layers);
 }
 
 /// Code in the sandbox wrote the page, and reaches it once it is open. So the user is told first,
 /// and Enter agrees to nothing.
 fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
-    let buttons = row()
-        .w_full()
-        .gap(S2)
-        .child(el().grow(1.0))
-        .child(button("취소", k).on_press(close).build(k).autofocus())
-        .child(button("열기", k).on_press(App::offer).build(k));
+    let buttons = vec![
+        button("취소", k).on_press(close).build(k).autofocus(),
+        button("열기", k).on_press(App::offer).build(k),
+    ];
     let server = format!("샌드박스 안의 서버 localhost:{port}");
-    Card::alert("offer", "내 브라우저에서 열까요?")
-        .open(true)
-        .fit()
-        .body_padded(true)
+    let card = Card::alert("offer", "내 브라우저에서 열까요?")
         .width(theme::DIALOG)
         .close_button(false)
-        .on_close_tx(close)
-        .child(
-            col()
-                .w_full()
-                .gap(S4)
-                .child(
-                    col()
-                        .w_full()
-                        .gap(S1)
-                        .child(paragraph(server, theme::BODY_STRONG, k.c.text_base))
-                        .child(paragraph(OFFER_WARNING, theme::BODY, k.c.text_base)),
-                )
-                .child(buttons),
-        )
-        .build(k, layers);
+        .on_close_tx(close);
+    let content = col()
+        .w_full()
+        .gap(S1)
+        .child(paragraph(server, theme::BODY_STRONG, k.fg.neutral))
+        .child(paragraph(OFFER_WARNING, theme::BODY, k.fg.neutral));
+    framed(card, k, content, buttons, layers);
 }
 
 /// Where the user signs in at an MCP server, and who gets what of it.
 fn sign_in(card: &SignInCard, k: &Kit, layers: &mut Vec<El>) {
+    // Below all that is read, not in the footer: where the card is higher than the window, the yes
+    // comes after what speaks against it.
     let buttons = row()
         .w_full()
         .gap(S2)
-        .child(el().grow(1.0))
+        .justify_end()
         .child(button("취소", k).on_press(close).build(k).autofocus())
         .child(
             button("브라우저에서 열기", k)
@@ -466,29 +567,24 @@ fn sign_in(card: &SignInCard, k: &Kit, layers: &mut Vec<El>) {
     let lines = card.lines.iter().map(|(what, says)| {
         col()
             .w_full()
-            .child(paragraph(*what, theme::SMALL, k.c.text_muted))
-            .child(paragraph(says.as_str(), theme::CODE, k.c.text_base))
+            .child(paragraph(*what, theme::SMALL, k.fg.muted))
+            .child(paragraph(says.as_str(), theme::CODE, k.fg.neutral))
     });
     let notes = card.notes.iter();
-    let notes = notes.map(|note| paragraph(note.as_str(), theme::BODY, k.c.text_base));
+    let notes = notes.map(|note| paragraph(note.as_str(), theme::BODY, k.fg.neutral));
     let server = format!("MCP 서버 {}", card.server);
-    Card::alert("sign-in", SignInCard::QUESTION)
-        .open(true)
-        .fit()
-        .body_padded(true)
+    let content = col()
+        .w_full()
+        .gap(S4)
+        .child(paragraph(server, theme::BODY_STRONG, k.fg.neutral))
+        .child(col().w_full().gap(S2).children(lines))
+        .child(col().w_full().gap(S2).children(notes))
+        .child(buttons);
+    let card = Card::alert("sign-in", SignInCard::QUESTION)
         .width(theme::DIALOG)
         .close_button(false)
-        .on_close_tx(close)
-        .child(
-            col()
-                .w_full()
-                .gap(S4)
-                .child(paragraph(server, theme::BODY_STRONG, k.c.text_base))
-                .child(col().w_full().gap(S2).children(lines))
-                .child(col().w_full().gap(S2).children(notes))
-                .child(buttons),
-        )
-        .build(k, layers);
+        .on_close_tx(close);
+    framed(card, k, content, Vec::new(), layers);
 }
 
 /// A question about the session. The answer that changes nothing has the keyboard, so that Enter
@@ -503,7 +599,7 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
         ),
         Question::End => (
             "이 세션을 끝낼까요?",
-            "도는 작업과 에이전트가 띄운 서버가 바로 끝납니다. 대화는 남아서 목록에서 이어서 할 수 \
+            "실행 중인 작업과 에이전트가 띄운 서버가 바로 끝납니다. 대화는 남아서 목록에서 이어서 할 수 \
              있습니다.",
             "계속 두기",
             "끝내기",
@@ -511,7 +607,7 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
         Question::Restart => (
             "세션을 다시 시작할까요?",
             "다른 빌드의 PieCrust가 이 세션을 돌리고 있어서 이 창에는 보여 줄 수 없습니다. 다시 \
-             시작하면 도는 작업과 에이전트가 띄운 서버가 끝나고, 대화는 이어집니다.",
+             시작하면 실행 중인 작업과 에이전트가 띄운 서버가 끝나고, 대화는 이어집니다.",
             "그대로 두기",
             "끝내고 다시 시작",
         ),
@@ -521,38 +617,31 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
         Question::Delete(id, _) => app.sessions.title(id.as_str()),
         Question::End | Question::Restart => None,
     };
-    let which = which.map(|title| label(title, theme::BODY_STRONG, k.c.text_base));
+    let which = which.map(|title| label(title, theme::BODY_STRONG, k.fg.neutral));
     let answered = question.clone();
-    let buttons = row()
-        .w_full()
-        .gap(S2)
-        .child(el().grow(1.0))
-        .child(button(no, k).on_press(close).build(k).autofocus())
-        .child(
-            button(yes, k)
-                .variant(ButtonVariant::Danger)
-                .on_press(move |app: &mut App, tx: &mut Tx| app.answer(answered.clone(), tx))
-                .build(k),
-        );
-    Card::alert("ask", title)
-        .open(true)
-        .fit()
-        .body_padded(true)
+    let buttons = vec![
+        button(no, k).on_press(close).build(k).autofocus(),
+        danger(yes, k)
+            .on_press(move |app: &mut App, tx: &mut Tx| app.answer(answered.clone(), tx))
+            .build(k),
+    ];
+    let card = Card::alert("ask", title)
         .width(theme::DIALOG)
         .close_button(false)
-        .on_close_tx(close)
+        .on_close_tx(close);
+    let content = col()
+        .w_full()
+        .gap(S1)
+        .children(which)
+        // A paragraph for each line of the words.
         .child(
-            col()
-                .w_full()
-                .gap(S4)
-                .child(col().w_full().gap(S1).children(which).child(paragraph(
-                    about,
-                    theme::BODY,
-                    k.c.text_base,
-                )))
-                .child(buttons),
-        )
-        .build(k, layers);
+            col().w_full().gap(S2).children(
+                about
+                    .split('\n')
+                    .map(|line| paragraph(line, theme::BODY, k.fg.neutral)),
+            ),
+        );
+    framed(card, k, content, buttons, layers);
 }
 
 /// Asks for the name of a session.
@@ -567,37 +656,24 @@ fn name_it(name: &TextEdit, k: &Kit, layers: &mut Vec<El>) {
         })
         .on_submit(App::rename)
         .autofocus();
-    let buttons = row()
-        .w_full()
-        .gap(S2)
-        .child(el().grow(1.0))
-        .child(button("그대로 두기", k).on_press(close).build(k))
-        .child(button("이름 저장", k).on_press(App::rename).build(k));
-    Card::new("name", "세션 이름 바꾸기")
-        .open(true)
-        .fit()
-        .body_padded(true)
+    let buttons = vec![
+        button("그대로 두기", k).on_press(close).build(k),
+        primary("이름 저장", k).on_press(App::rename).build(k),
+    ];
+    let card = Card::new("name", "세션 이름 바꾸기")
         .width(theme::DIALOG)
         .close_button(false)
-        .on_close_tx(close)
-        .child(
-            col()
-                .w_full()
-                .gap(S4)
-                .child(
-                    col()
-                        .w_full()
-                        .gap(S2)
-                        .child(field(input, k))
-                        .child(paragraph(
-                            "비워 두면 첫 메시지가 이름이 됩니다.",
-                            theme::UI,
-                            k.c.text_muted,
-                        )),
-                )
-                .child(buttons),
-        )
-        .build(k, layers);
+        .on_close_tx(close);
+    let content = col()
+        .w_full()
+        .gap(S2)
+        .child(field(input, k))
+        .child(paragraph(
+            "비워 두면 첫 메시지가 이름이 됩니다.",
+            theme::NOTE,
+            k.fg.muted,
+        ));
+    framed(card, k, content, buttons, layers);
 }
 
 fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
@@ -641,61 +717,51 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
             .gap(S3)
             .center_y()
             .child(row().w(theme::KEYS).child(keycaps(&caps, k)))
-            .child(paragraph(does, theme::UI, k.c.text_base))
+            .child(paragraph(does, theme::UI, k.fg.neutral))
     });
-    Card::new("shortcuts", "도움말과 단축키")
-        .open(true)
-        .fit()
-        .body_scrollable(true)
-        .body_padded(true)
+    let card = Card::new("shortcuts", "도움말과 단축키")
         .width(theme::DIALOG)
         .close_label("닫기")
-        .on_close_tx(close)
-        .child(
-            col().w_full().gap(S2).children(rows).child(
-                paragraph(
-                    "작업 중에 창을 닫으면 작업은 끝까지 돕니다. 쉴 때 닫으면 에이전트가 띄운 \
-                     서버도 끝납니다.",
-                    theme::UI,
-                    k.c.text_muted,
-                )
-                .pt(S2),
-            ),
+        .on_close_tx(close);
+    let content = col().w_full().gap(S2).children(rows).child(
+        paragraph(
+            "작업 중에 창을 닫으면 작업은 끝까지 돕니다. 쉴 때 닫으면 에이전트가 띄운 서버도 \
+             끝납니다.",
+            theme::NOTE,
+            k.fg.muted,
         )
-        .build(k, layers);
+        .pt(S2),
+    );
+    framed(card, k, content, Vec::new(), layers);
 }
 
 fn settings_card(app: &App, k: &Rc<Kit>, layers: &mut Vec<El>) {
     let shown = app.choices.shown();
-    Card::new("settings", "설정")
-        .open(true)
-        .fit()
-        .body_scrollable(true)
-        .body_padded(true)
-        .width(theme::DIALOG)
+    let wide = app.layout.window.get() >= theme::SETTINGS + 2.0 * theme::S5;
+    let card = Card::new("settings", "설정")
+        .width(theme::SETTINGS)
         .close_label("닫기")
         // Esc ends the wait for a key before it closes the card.
         .on_close_tx(|app: &mut App, tx: &mut Tx| match app.choices.takes_key {
             Some(_) => app.change(Change::Capture(None), tx),
             None => app.close_dialog(tx),
-        })
-        .child(settings::view(&shown, k, App::ask))
-        .build(k, layers);
+        });
+    let content = settings::view(&shown, wide, k, App::ask);
+    framed(card, k, content, Vec::new(), layers);
 }
 
 fn diagnosis_card(app: &App, k: &Rc<Kit>, layers: &mut Vec<El>) {
-    Card::new("doctor", "진단")
-        .open(true)
-        .fit()
-        .body_scrollable(true)
-        .body_padded(true)
+    let card = Card::new("doctor", "진단")
         .width(theme::DIALOG)
         .close_label("닫기")
-        .on_close_tx(close)
-        .child(settings::diagnosis(
-            app.choices.checks.as_deref(),
-            k,
-            App::ask,
-        ))
-        .build(k, layers);
+        .on_close_tx(close);
+    let checks = app.choices.checks.as_deref();
+    let content = settings::diagnosis(
+        checks,
+        &app.choices.steps,
+        |app: &mut App| &mut app.choices.steps,
+        k,
+    );
+    let again = checks.map(|_| settings::diagnose_again(k, App::ask));
+    framed(card, k, content, again.into_iter().collect(), layers);
 }

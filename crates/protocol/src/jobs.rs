@@ -22,12 +22,12 @@ pub const EXPLORERS_ARE: &str =
 pub const NOT_ALL: &str =
     "여기에 없는 프로세스도 안에서 돌 수 있습니다. 세션을 끝내면 안의 것은 모두 끝납니다.";
 /// Where a user looks for a server.
-pub const ONLY_NODE_SERVERS: &str = "macOS의 샌드박스 안에서는 Node로 도는 개발 서버만 뜹니다. \
+pub const ONLY_NODE_SERVERS: &str = "macOS의 샌드박스 안에서는 Node로 실행하는 개발 서버만 뜹니다. \
     뜬 서버는 브라우저 목록에서 열 수 있습니다.";
 /// How a host command that runs is stopped.
 pub const STOPS_WITH_THE_RUN: &str = "호스트 명령은 지금 작업을 중단하면 함께 끝납니다.";
 /// The line in the app when [`Inside::ended_since`] says so. Nothing from inside is in it.
-pub const ENDED: &str = "안에서 돌던 작업이 끝났다고 합니다. 작업 패널에서 볼 수 있습니다";
+pub const ENDED: &str = "안에서 실행 중이던 작업이 끝났다고 합니다. 작업 패널에서 볼 수 있습니다";
 /// A [`stop`] that did not reach the session.
 pub const NOT_STOPPED: &str = "작업을 멈추라는 요청이 닿지 않았습니다. 다시 눌러 주세요";
 

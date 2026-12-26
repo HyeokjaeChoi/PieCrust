@@ -309,8 +309,9 @@ fn cp26_headless_run_that_waited_in_vain_does_not_name_the_limit() -> Tried {
     let all = events(&out);
     let end = all.last().unwrap();
     assert_eq!(end["status"], "limit");
-    let said =
-        |event: &&Value| event["type"] == "notice" && event.to_string().contains("지금 도는 요청");
+    let said = |event: &&Value| {
+        event["type"] == "notice" && event.to_string().contains("지금 처리 중인 요청")
+    };
     assert_eq!(all.iter().filter(said).count(), 1, "{out}");
     assert_eq!(home.model.requests().len(), 2);
     Ok(())

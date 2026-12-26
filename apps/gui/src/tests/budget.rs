@@ -1,14 +1,36 @@
+use piecrust_core::status::Report;
+
 use super::*;
 
 #[test]
 fn budget_gui_idle_window_draws_frames() {
-    let mut ui = Ui::after(USUAL, fixtures::short_session());
+    let rests = |ui: &mut Ui, after: &str| {
+        for _ in 0..600 {
+            ui.window.frame(FRAME);
+        }
+        assert!(!ui.window.animating(), "{after}");
+        assert_eq!(ui.window.next_wake(), None, "{after}");
+    };
+    let mut ui = Ui::after(USUAL, fixtures::planning_session());
     ui.open_all();
-    for _ in 0..600 {
-        ui.window.frame(FRAME);
-    }
-    assert!(!ui.window.animating());
-    assert_eq!(ui.window.next_wake(), None);
+    rests(&mut ui, "the pages are open");
+
+    ui.click("button", "할 일");
+    rests(&mut ui, "a panel opened by the pointer");
+    ui.events([Event::Reported(Report::Note {
+        key: "todo".into(),
+        text: Some("x 실패하는 테스트 확인\nx 줄 나누기 고치기\n> 테스트 다시 돌리기".into()),
+    })]);
+    rests(&mut ui, "a step is done");
+    ui.events([fixtures::jobs()]);
+    rests(&mut ui, "the sign of the jobs changed");
+
+    ui.click("button", "브랜치");
+    ui.update(motion::one_kept());
+    ui.click("button", "살펴보는 명령 복사");
+    assert!(ui.window.next_wake().is_some());
+    ui.window.frame(2.0);
+    rests(&mut ui, "what was copied is said no more");
 }
 
 #[test]

@@ -84,7 +84,7 @@ impl Servers {
         self.proxy
             .offer(port, taken)
             .map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => "이 서버는 지금 돌고 있지 않습니다".to_owned(),
+                io::ErrorKind::NotFound => "이 서버는 지금 실행 중이 아닙니다".to_owned(),
                 io::ErrorKind::QuotaExceeded => {
                     format!("한꺼번에 {MAX_SERVERS}개까지만 내줄 수 있습니다")
                 }

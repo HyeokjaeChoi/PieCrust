@@ -28,8 +28,9 @@ use piecrust_client::{Found, LayoutFile};
 use super::App;
 use crate::pages::diff::Diff;
 use crate::pages::memory;
-use crate::shared::kit::theme::{PAGE, RAIL, TWO_COLUMNS, WINDOW};
-use crate::shared::kit::{El, Icon, Kit, Sign, Tx};
+use crate::shared::kit::theme::{MEASURE, PAGE, RAIL, S5, TWO_COLUMNS, WINDOW};
+use crate::shared::kit::{El, Icon, KeyEvent, Kit, Sign, Tx, scrolls};
+use crate::shared::panel;
 
 /// Left says which conversation, right what belongs to it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -54,7 +55,8 @@ pub(super) struct Panel {
     /// Asks for what the panel shows. It runs when the panel opens. On the right it also
     /// runs when a run has settled, if the panel is open or has a sign.
     pub read: fn(&mut App),
-    pub focus: fn(&mut Tx),
+    /// Moves the keyboard into the panel, when it opens.
+    pub focus: fn(&App, &mut Tx),
     pub view: fn(&App, &Rc<Kit>, Place) -> El,
 }
 
@@ -83,11 +85,25 @@ pub(super) static PANELS: &[Panel] = &[
     environment::PANEL,
 ];
 
-/// Runs with every turn of the window. Returns whether a run time on a panel moved.
+impl App {
+    /// The keys that scroll, for the panel at the right. Returns whether `key` is one.
+    pub(super) fn scrolls_panel(&self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        let what = match self.layout.right().map(|panel| panel.id) {
+            Some("changes") => "diff/scroll",
+            // Without a file only the tree is there.
+            Some("files") if !self.beside.files.has_file() => "tree/rows",
+            _ => panel::BODY,
+        };
+        scrolls(key, what, tx)
+    }
+}
+
+/// Runs with every turn of the window. Returns whether a panel shows something else by now.
 pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
     let runs = jobs::counts(app);
+    let copied = app.beside.git.copied.tick(now);
     let moved = app.tick_memory(now, tx);
-    app.beside.jobs.tick(now, runs, tx) || moved
+    app.beside.jobs.tick(now, runs, tx) || copied || moved
 }
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
@@ -103,6 +119,7 @@ pub(super) struct Beside {
     jobs: jobs::Page,
     memory: memory::Page,
     pub(super) mcp: mcp::Page,
+    todo: todo::Page,
 }
 
 impl Beside {
@@ -111,16 +128,20 @@ impl Beside {
         self.files.search()
     }
 
+    pub(super) fn job_rows(&self) -> Option<(usize, usize)> {
+        self.jobs.rows()
+    }
+
     /// Returns an address that the user asked to see in their own browser.
-    pub(super) fn arrived(&mut self, found: Found) -> Option<String> {
+    pub(super) fn arrived(&mut self, found: Found) -> Option<(u16, String)> {
         match found {
             Found::Changes(found) => self.changes.arrived(found),
-            Found::Environment(found) => self.environment.0 = Some(found),
+            Found::Environment(found) => self.environment.found = Some(found),
             found @ (Found::Files(_) | Found::Folders(_) | Found::File(..)) => {
                 self.files.arrived(found);
             }
             Found::Git(found) => self.git.arrived(found),
-            Found::Instructions(found) => self.guidance.0 = Some(found),
+            Found::Instructions(found) => self.guidance.found = Some(found),
             Found::Commands(found) => self.jobs.arrived(found),
             Found::Review(found) => self.changes.reviewed(found),
             Found::Memory(found) => self.memory.arrived(found),
@@ -328,6 +349,19 @@ impl Layout {
         })
     }
 
+    /// How wide the row below the input is, where the conversation is shown. It is known before
+    /// the layout, so that nothing of the row waits for a second frame.
+    pub(super) fn row(&self) -> f32 {
+        (self.page() - 2.0 * S5).min(MEASURE)
+    }
+
+    /// How wide what lies between the two sides and the rail is.
+    pub(super) fn page(&self) -> f32 {
+        let rail = if self.narrow() { 0.0 } else { RAIL };
+        let sides = self.width_of(Side::Left) + self.width_of(Side::Right);
+        self.window.get() - rail - sides
+    }
+
     /// `None` is the width it had at first.
     pub(super) fn resize(&mut self, panel: &'static Panel, width: Option<f32>) {
         let (least, _, most) = panel.width;
@@ -342,10 +376,11 @@ impl Layout {
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
     use super::{
-        Panel, Sign, changes, cost, environment, files, git, guidance, jobs, mcp, sessions, todo,
+        Panel, Sign, browser, changes, cost, environment, files, git, guidance, jobs, mcp,
+        sessions, todo,
     };
 
-    pub(crate) static PLANNED: [Panel; 10] = [
+    pub(crate) static PLANNED: [Panel; 11] = [
         sessions::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
@@ -369,6 +404,7 @@ pub(super) mod planned {
             }),
             ..mcp::PANEL
         },
+        browser::PANEL,
         cost::PANEL,
         environment::PANEL,
     ];

@@ -24,9 +24,9 @@ use piecrust_client::points::At;
 use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
-    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, Notice, Open, Servers,
-    SessionEntry, SessionId, SettingsFile, SignInCard, State, Update, Watch, Weighed, export_name,
-    mcp_follow,
+    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, NOT_LISTED, Notice, Open,
+    Servers, SessionEntry, SessionId, SettingsFile, SignInCard, State, Update, Watch, Weighed,
+    export_name, mcp_follow,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Text, Turn};
@@ -34,13 +34,12 @@ use piecrust_core::{Event, SECRETS, Session, Text, Turn};
 use crate::features::approval::{self, Approval};
 use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
-use crate::pages::{browser, mcp};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
     AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Key, KeyEvent, MenuState,
-    TextEdit, Tx, Window, on_click, speak_korean,
+    Spring, Steps, TextEdit, Tx, Window, on_click, speak_korean,
 };
-use crate::shared::{Change, Port, Request, Seat};
+use crate::shared::{Change, Port, Request, Seat, panel};
 
 /// Updates that one frame takes in. The rest waits for the next.
 const AT_ONCE: usize = 4096;
@@ -72,8 +71,9 @@ pub(crate) struct App {
     looks_for: Option<(String, String)>,
     /// The request for a new session that is on its way.
     branching: Option<Branching>,
-    /// The message that goes into the input of this session once it is there.
-    brings: Option<(SessionId, Prompt)>,
+    /// The message that goes into the input of this session once it is there, and whether files
+    /// were put back for it.
+    brings: Option<(SessionId, Prompt, bool)>,
     /// The place opens if files can be put back, though there is no message to branch before.
     looks_back: bool,
 }
@@ -115,7 +115,23 @@ pub fn run(
     layout: Option<LayoutFile>,
     settings: Option<SettingsFile>,
 ) {
-    show_window(connect, open, Layout::new(PANELS, layout), settings);
+    let layout = Layout::new(PANELS, layout);
+    show_window(connect, open, layout, settings, system_voice());
+}
+
+fn system_voice() -> Option<Dictation> {
+    std::env::home_dir().map(|home| Dictation::new(&home))
+}
+
+/// With this voice input in the place of the one of the system.
+#[cfg(feature = "tooling")]
+pub fn run_with_voice(
+    connect: impl Fn(Option<Open>) -> Link + 'static,
+    open: Option<Open>,
+    voice: Dictation,
+) {
+    let layout = Layout::new(PANELS, None);
+    show_window(connect, open, layout, None, Some(voice));
 }
 
 /// With an icon for every panel that is planned. They lead nowhere.
@@ -125,7 +141,7 @@ pub fn run_with_planned_panels(
     open: Option<Open>,
 ) {
     let layout = Layout::new(&panels::planned::PLANNED, None);
-    show_window(connect, open, layout, None);
+    show_window(connect, open, layout, None, system_voice());
 }
 
 fn show_window(
@@ -133,10 +149,10 @@ fn show_window(
     open: Option<Open>,
     layout: Layout,
     settings: Option<SettingsFile>,
+    voice: Option<Dictation>,
 ) {
     let (inbox, forward) = Inbox::new();
     let (desk, ended) = real_desk(forward, connect, open);
-    let voice = std::env::home_dir().map(|home| Dictation::new(&home));
     let choices = Choices::new(layout.panels, settings);
     // Before the window runs, so that a click that starts it is heard too.
     let clicked = inbox.clicks();
@@ -228,15 +244,27 @@ fn window(
 impl App {
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
+        let mut signs = None;
         for _ in 0..AT_ONCE {
             let Ok(update) = self.inbox.updates.try_recv() else {
                 break;
             };
+            signs.get_or_insert_with(|| (self.signs(), self.beside.job_rows()));
             changed = true;
             match update {
                 Some(update) => self.update(update, tx),
                 None => self.link_lost(tx),
             }
+        }
+        // Nothing moves for what only arrived. A sign that changes does, and a list that gets other
+        // rows than it had. With the first answer about the host commands all of their panel is at
+        // its place at once: it had nothing there to make way for them.
+        if signs.is_some_and(|(before, rows)| {
+            let now = self.beside.job_rows();
+            let first = rows.is_none() && now.is_some();
+            !first && (before != self.signs() || rows != now)
+        }) {
+            tx.animated();
         }
         self.follow_desk();
         if let Some(session) = self.inbox.take_click() {
@@ -268,6 +296,7 @@ impl App {
             changed |= self.chat.cover_dictation();
         }
         changed |= panels::tick(self, now, tx);
+        changed |= self.choices.steps.copied.tick(now);
         if let Some(ask) = self.chat.asks() {
             changed = true;
             self.look(ask);
@@ -289,6 +318,15 @@ impl App {
             tx.wake_at(now + READ_AGAIN);
         }
         changed
+    }
+
+    /// What the icons of the panels show.
+    fn signs(&self) -> Vec<Option<(Option<usize>, bool)>> {
+        let shown = |panel: &Panel| panel.sign.and_then(|sign| sign(self));
+        let panels = self.layout.panels.iter();
+        panels
+            .map(|panel| shown(panel).map(|sign| (sign.count, sign.urgent)))
+            .collect()
     }
 
     /// The pages show what the desk knows.
@@ -397,8 +435,8 @@ impl App {
             Update::Found(_, Found::WaysBack(ways)) => self.ways_arrived(ways),
             Update::Found(ask, found) => {
                 let next = mcp_follow(&found);
-                if let Some(address) = self.found(found) {
-                    self.open_server(&address, tx);
+                if let Some((port, address)) = self.found(found) {
+                    self.open_server(port, &address, tx);
                 }
                 // The question does not outlive what it was about.
                 if matches!(&self.dialog, Some(Dialog::SignIn(card, _)) if !self.beside.mcp.has(card))
@@ -449,9 +487,16 @@ impl App {
             }
             Update::Problem(problem) => {
                 self.sessions.failed();
+                if problem.as_str().starts_with(NOT_LISTED) {
+                    self.sessions.not_read();
+                }
                 self.chat.tell(problem);
             }
-            Update::Diagnosis(checks) => self.choices.checks = Some(checks),
+            Update::Diagnosis(checks) => {
+                self.choices.checks = Some(checks);
+                // It was waited for, so it fades in where it was asked for.
+                tx.animated();
+            }
         }
     }
 
@@ -511,7 +556,7 @@ impl App {
             self.chat.tell(asked.unanswered());
         }
         self.looks_back = false;
-        if let Some((id, prompt)) = self.brings.take()
+        if let Some((id, prompt, files)) = self.brings.take()
             && self.desk.id() == Some(id.as_str())
         {
             if self.chat.has_draft() {
@@ -525,6 +570,8 @@ impl App {
                 self.chat.tell(Text::new(
                     "그때 첨부한 파일은 함께 오지 않습니다. 필요하면 다시 첨부하세요",
                 ));
+            } else if !files {
+                self.chat.say(branch::OPENED);
             }
         }
     }
@@ -587,7 +634,7 @@ impl App {
         let workspace = Text::new(self.chat.workspace());
         if std::mem::take(&mut self.looks_around) && self.desk.has_neighbour(&entries, &workspace) {
             self.chat.tell(Text::new(
-                "이 폴더에서 다른 세션도 돌고 있습니다. 서로의 변경을 덮어쓸 수 있습니다.",
+                "이 폴더에서 다른 세션도 실행 중입니다. 서로의 변경을 덮어쓸 수 있습니다.",
             ));
         }
         self.sessions.arrived(entries, SystemTime::now());
@@ -665,6 +712,7 @@ impl App {
             }
             Request::Restart => self.dialog = Some(Dialog::Ask(Question::Restart)),
             Request::Branch(before) => self.ask_to_branch(Some(before)),
+            Request::Undo => self.ask_to_undo(),
             Request::List => self.list(),
             Request::Name(id) => {
                 let title = self.sessions.title(id.as_str()).unwrap_or_default();
@@ -766,7 +814,7 @@ impl App {
             .find(|server| server.port == port);
         let running = server.filter(|server| server.running);
         match running.map(|server| server.address.clone()) {
-            Some(Some(address)) => self.open_server(&address, tx),
+            Some(Some(address)) => self.open_server(port, &address, tx),
             Some(None) => {
                 let from = Self::after_a_double_click(tx);
                 self.dialog = Some(Dialog::Offer(port, from));
@@ -821,9 +869,9 @@ impl App {
         clippy::disallowed_methods,
         reason = "only for the user's own press, and only what was offered after the warning"
     )]
-    fn open_server(&mut self, address: &str, tx: &mut Tx) {
+    fn open_server(&mut self, port: u16, address: &str, tx: &mut Tx) {
         let failed = tx.open_url(address).is_err();
-        self.beside.browser.why = failed.then(|| Text::new("브라우저를 열지 못했습니다"));
+        self.beside.browser.why = failed.then(|| (port, Text::new("브라우저를 열지 못했습니다")));
     }
 
     /// Returns whether the answer is on its way.
@@ -946,8 +994,7 @@ impl App {
                 sessions::focus_on(&id, tx);
             }
             // Its panel may cover the conversation, and a second Enter shall not land in the input.
-            Some(Dialog::Offer(..)) => browser::focus(tx),
-            Some(Dialog::SignIn(..)) => mcp::focus(tx),
+            Some(Dialog::Offer(..) | Dialog::SignIn(..)) => panel::focus(None, tx),
             _ => chat::focus(tx),
         }
     }
@@ -977,7 +1024,7 @@ impl App {
         sent.is_ok()
     }
 
-    fn found(&mut self, found: Found) -> Option<String> {
+    fn found(&mut self, found: Found) -> Option<(u16, String)> {
         if let Found::Files(files) = &found
             && self.chat.waits_for_files()
         {
@@ -998,6 +1045,8 @@ impl App {
     /// What the icon of a panel does, and its shortcut.
     fn toggle(&mut self, panel: &'static Panel, tx: &mut Tx) {
         let open = !self.layout.shows(panel);
+        // Only the sheet of the panel moves. The page is laid out once.
+        tx.motion(Spring::NONE);
         self.layout.show(panel, open);
         self.layout.save();
         if open {
@@ -1005,7 +1054,7 @@ impl App {
         }
         // Beside the conversation, what belongs to it leaves it the keyboard.
         if open && (panel.side == Side::Left || self.layout.covers()) {
-            (panel.focus)(tx);
+            (panel.focus)(self, tx);
         } else {
             chat::focus(tx);
         }
@@ -1036,6 +1085,10 @@ impl App {
     }
 
     fn change(&mut self, change: Change, tx: &mut Tx) {
+        // A theme that fades over is grey on grey half of the way.
+        if matches!(change, Change::Theme(_)) {
+            tx.instant();
+        }
         self.choices.change(change);
         self.chat.status = self.choices.settings.status.clone();
         self.chat
@@ -1049,7 +1102,7 @@ impl App {
     }
 
     fn open_settings(&mut self) {
-        (self.choices.problem, self.choices.takes_key) = (None, None);
+        self.choices.forget();
         self.close_menus();
         self.dialog = Some(Dialog::Settings);
     }
@@ -1058,7 +1111,7 @@ impl App {
     fn diagnose(&mut self) {
         self.close_menus();
         self.dialog = Some(Dialog::Doctor);
-        self.choices.checks = None;
+        (self.choices.checks, self.choices.steps) = (None, Steps::default());
         let folder = self.desk.folder();
         let folder = folder.as_ref().map_or(self.chat.workspace(), Text::as_str);
         let sent = self.desk.diagnose(folder);
@@ -1081,7 +1134,7 @@ impl App {
                 self.change(Change::Key(id, Some(chord)), tx);
             }
             Key::Text(_) => {
-                self.choices.problem = Some("명령 키와 글자를 함께 누르세요".to_owned());
+                self.choices.refuse(id, "명령 키와 글자를 함께 누르세요");
             }
             _ => return false,
         }
@@ -1095,12 +1148,21 @@ impl App {
 
     /// What a shortcut does. Unlike the same after a `/`, it leaves what is written alone.
     fn press(&mut self, id: &str, tx: &mut Tx) {
+        // What a key opens or closes beside the page or over it is there at once.
         if let Some(panel) = self.layout.of_id(id) {
             self.toggle(panel, tx);
+            tx.instant();
         } else if id == "memory" {
             // The second tab of a panel: its key closes it again, as the key of a panel does.
             self.memory(true, tx);
+            tx.instant();
         } else {
+            // A card that a key opens is there at once too.
+            if matches!(id, "settings" | "help")
+                || (id == "find" && (self.layout.covers() || self.layout.page))
+            {
+                tx.instant();
+            }
             self.does(id, tx);
         }
     }
@@ -1128,13 +1190,32 @@ impl App {
             return false;
         }
         match &key.key {
-            // What is on top goes first.
+            // What is on top goes first. What a key does to a panel is done at once.
             Key::Escape if self.chat.drop_dictation() => {}
-            Key::Escape if self.go_back(tx) => {}
+            Key::Escape if self.go_back(tx) => tx.instant(),
             Key::Escape if self.chat.close_find() => chat::focus(tx),
             Key::Escape => self.stop(),
-            Key::PageUp if self.page_notes(-1, tx) => {}
-            Key::PageDown if self.page_notes(1, tx) => {}
+            // The panel at the right scrolls from all that is in it. Where it lies over the
+            // conversation it is the page.
+            Key::PageUp
+            | Key::PageDown
+            | Key::Up
+            | Key::Down
+            | Key::Home
+            | Key::End
+            | Key::Text(_)
+                if tx.focus_within(if self.layout.covers() {
+                    "page"
+                } else {
+                    "right"
+                }) =>
+            {
+                // A list with a scroll of its own keeps them: rune pages what has the keyboard.
+                let own = tx.focus_within("tree") || tx.focus_within("changed files");
+                if own || !self.scrolls_panel(key, tx) {
+                    return false;
+                }
+            }
             Key::PageUp => chat::scroll(-1, tx),
             Key::PageDown => chat::scroll(1, tx),
             Key::Command(letter)

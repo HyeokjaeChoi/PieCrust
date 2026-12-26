@@ -2,7 +2,9 @@
 
 use std::rc::Rc;
 
+use piecrust_client::{one_line, tool_row};
 use piecrust_core::Text;
+use piecrust_core::status::Step;
 use serde_json::{Map, Value};
 
 use crate::shared::kit::starts;
@@ -23,11 +25,23 @@ const KNOWN: [(&str, &str); 6] = [
 ];
 const NAMING: usize = 3;
 
+/// How an argument of an unfolded call is drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Drawn {
+    /// In the box for code, under its name.
+    Code,
+    /// A sentence or a few, which need no name.
+    Words,
+    /// One step of the list of what is to do.
+    Step(Step),
+}
+
 /// One argument of an unfolded call.
 pub(super) struct Part {
     /// In Korean if the argument is known. Otherwise the model chose it.
     pub(super) name: Text,
     pub(super) known: bool,
+    pub(super) drawn: Drawn,
     pub(super) text: Text,
     /// The lines of `text`.
     pub(super) starts: Rc<[usize]>,
@@ -43,24 +57,56 @@ pub(super) fn about(input: &Text) -> Option<Text> {
     let text = named
         .into_iter()
         .find_map(|(name, _)| arguments.get(*name)?.as_str())?;
-    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
-    let first = lines.next()?.trim();
-    // Reading JSON brings back what an escape like `\u001b` stands for, so convert it again.
-    Some(if lines.next().is_some() {
-        Text::new(&format!("{first} …"))
-    } else {
-        Text::new(first)
-    })
+    Some(one_line(text)).filter(|line| !line.as_str().is_empty())
 }
 
-/// Every argument, or all of them as they came if they are not understood.
-pub(super) fn parts(input: &Text) -> Rc<[Part]> {
+/// Every argument, or all of them as they came if they are not understood. Of a tool whose
+/// arguments are what the model says, only what it says.
+pub(super) fn parts(name: &Text, input: &Text) -> Rc<[Part]> {
     let parts = read(input).and_then(|arguments| {
+        if let Some(said) = said(name.as_str(), input, &arguments) {
+            return Some(said);
+        }
         let mut parts = Vec::new();
         collect(&arguments, &mut parts).then_some(parts)
     });
     let whole = || vec![part("", input.as_str())];
     parts.unwrap_or_else(whole).into()
+}
+
+fn said(name: &str, input: &Text, arguments: &Map<String, Value>) -> Option<Vec<Part>> {
+    // Only where they have the shape of the tool.
+    tool_row(name, input, false)?;
+    let words = |drawn: Drawn, text: &str| Part {
+        drawn,
+        ..part("", text)
+    };
+    let text = |name: &str| arguments.get(name).and_then(Value::as_str);
+    Some(match name {
+        "remember" => vec![words(Drawn::Words, text("text")?)],
+        "propose_plan" => vec![words(Drawn::Words, text("plan")?)],
+        "ask_user" => {
+            let choices = arguments.get("choices").and_then(Value::as_array);
+            let choices = choices.into_iter().flatten().filter_map(Value::as_str);
+            let choices: Vec<_> = choices.map(|choice| format!("· {choice}")).collect();
+            let question = words(Drawn::Words, text("question")?);
+            let choices = (!choices.is_empty()).then(|| words(Drawn::Words, &choices.join("\n")));
+            std::iter::once(question).chain(choices).collect()
+        }
+        "todo" => {
+            let steps = arguments.get("steps").and_then(Value::as_array)?.iter();
+            let steps = steps.filter_map(|step| {
+                let state = match step.get("state")?.as_str()? {
+                    "done" => Step::Done,
+                    "in_progress" => Step::Doing,
+                    _ => Step::Open,
+                };
+                Some(words(Drawn::Step(state), step.get("text")?.as_str()?))
+            });
+            steps.collect()
+        }
+        _ => return None,
+    })
 }
 
 fn read(input: &Text) -> Option<Map<String, Value>> {
@@ -97,6 +143,7 @@ fn part(name: &str, text: &str) -> Part {
     Part {
         name: Text::new(korean.map_or(name, |(_, korean)| korean)),
         known: korean.is_some(),
+        drawn: Drawn::Code,
         starts: starts(text.as_str()),
         text,
     }

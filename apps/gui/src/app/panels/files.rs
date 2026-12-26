@@ -18,7 +18,7 @@ pub(super) const PANEL: Panel = Panel {
             app.look(ask);
         }
     },
-    focus: files::focus,
+    focus: |_, tx| files::focus(tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
         let page = files::view(app, k, PORT, place.width, covers);

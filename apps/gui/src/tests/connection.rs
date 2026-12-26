@@ -119,7 +119,7 @@ fn cp12_gui_new_session_cannot_be_started_or_starts_elsewhere() {
             entry(1, "/work/a", "", 0, true),
             entry(2, "/work/a", "옆 작업", 1, true),
         ]));
-        assert!(ui.shows("이 폴더에서 다른 세션도 돌고 있습니다"));
+        assert!(ui.shows("이 폴더에서 다른 세션도 실행 중입니다"));
         ui.click("button", "닫기");
         assert!(!ui.shows("이 폴더에서 다른 세션도"));
         ui.chord(Key::Command('n'), COMMAND);
@@ -176,8 +176,15 @@ fn cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation() {
 
     let mut ui = Ui::after(SMALL, fixtures::short_session());
     ui.click("button", "세션");
+    // Said at once, and only of the list: another problem leaves the list as it is.
+    ui.update(problem("다른 문제"));
+    assert!(!ui.shows("다시 읽기"), "{:#?}", ui.texts());
     ui.update(problem("세션 목록을 읽지 못했습니다: 권한 없음"));
-    assert!(ui.shows("아직 없습니다. 다시 읽기를"));
+    assert!(
+        ui.texts().contains(&"세션 목록을 읽지 못했습니다".into()),
+        "{:#?}",
+        ui.texts()
+    );
     ui.sent();
     ui.click("button", "다시 읽기");
     assert_eq!(ui.sent(), [Command::ListSessions]);

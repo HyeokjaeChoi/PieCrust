@@ -2,7 +2,7 @@
 
 use crossterm::event::KeyEvent;
 use piecrust_client::branching::Prompt;
-use piecrust_client::points::{At, Listed, Look, Mark, Restore};
+use piecrust_client::points::{At, Effect, Listed, Look, Mark, Restore, warning};
 use piecrust_core::Text;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -16,9 +16,9 @@ use crate::shared::{Reply, keys, theme};
 
 /// What the user agrees to. They stay on the screen with the button.
 const SENTENCES: [&str; 4] = [
-    "에이전트가 도는 동안 당신이 고친 파일도 이 목록에 있을 수 있습니다.",
-    "이 세션은 끝나고, 돌고 있는 작업도 함께 끝납니다.",
-    "commit과 이미 밖으로 나간 것은 되돌리지 않습니다.",
+    "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
+    "이 세션은 끝나고, 실행 중인 작업도 함께 끝납니다.",
+    "커밋과 이미 밖으로 나간 것은 되돌리지 않습니다.",
     "지금 파일은 30일 동안 남아, 되돌리기를 취소할 수 있습니다.",
 ];
 const SMALL: &str = "창이 작아 되돌리기를 확인할 수 없습니다. 창을 키우세요";
@@ -67,24 +67,30 @@ fn why(listed: &Listed) -> Option<&str> {
     }
 }
 
-/// The mark and the effect, before the path.
-fn before(listed: &Listed, chosen: bool) -> String {
-    let mark = match listed.mark {
+/// The box to choose a file with.
+fn choice(listed: &Listed, chosen: bool) -> &'static str {
+    match listed.mark {
         Mark::Stays(_) => " - ",
         _ if chosen => "[x]",
         _ => "[ ]",
-    };
-    let effect = listed.effect.words();
-    let apart = 7_usize.saturating_sub(width(effect));
-    format!("{mark} {effect}{:apart$}", "")
+    }
+}
+
+/// How wide the column of the effects is in a list: its widest words and a space.
+fn column(at: At) -> usize {
+    let effects = [Effect::Changes, Effect::Returns, Effect::Goes];
+    let widths = effects.map(|effect| width(effect.words(at)));
+    // Those of a file that stays are no wider than the widest of these.
+    widths.into_iter().max().unwrap_or_default() + 1
 }
 
 /// Whether the reason stands behind the path.
-fn fits(listed: &Listed, columns: usize) -> bool {
+fn fits(listed: &Listed, at: At, columns: usize) -> bool {
     why(listed).is_none_or(|why| {
         let path = width(listed.path.shown().as_str());
-        // The mark and the effect take as much for all of them.
-        width(&before(listed, false)) + path + usize::from(theme::HINT_GAP) + width(why) <= columns
+        // The box and the effect take as much for all of them.
+        let before = width(choice(listed, false)) + 1 + column(at);
+        before + path + usize::from(theme::HINT_GAP) + width(why) <= columns
     })
 }
 
@@ -233,7 +239,7 @@ impl Files {
     ) {
         let height = usize::from(area.height);
         let alone = match self.of {
-            Of::Message(_) => Some((Offer::Conversation, "대화만 갈라내기".to_owned())),
+            Of::Message(_) => Some((Offer::Conversation, "대화만으로 새 세션".to_owned())),
             Of::Way(_) => None,
         };
         let count = self.count();
@@ -259,7 +265,7 @@ impl Files {
             }
             Some(Ok(_)) => {
                 let label = match self.of {
-                    Of::Message(_) => format!("파일 {count}개 되돌리고 갈라내기"),
+                    Of::Message(_) => format!("파일 {count}개 되돌리고 새 세션"),
                     Of::Way(_) => format!("파일 {count}개를 되돌리기 전으로"),
                 };
                 (
@@ -277,6 +283,13 @@ impl Files {
             button = Some((Offer::Nothing, "요청을 보냈습니다".to_owned()));
         }
 
+        // By the button, where files go with it.
+        let offers_files =
+            |button: &Option<(Offer, String)>| matches!(button, Some((Offer::Files, _)));
+        let goes = self.listed().iter().zip(&self.chosen);
+        let goes = goes.filter(|(listed, chosen)| **chosen && listed.effect == Effect::Goes);
+        let mut goes = warning(goes.count()).filter(|_| offers_files(&button));
+
         // Each sentence on its own line where that leaves the list room, else all run on.
         let all = self.listed().len();
         let used = usize::from(button.is_some());
@@ -287,22 +300,20 @@ impl Files {
             left = 0;
             below = rows(&[&words.join(" ")], area.width);
         }
-        let offers = button
-            .as_ref()
-            .is_some_and(|(offer, _)| *offer == Offer::Files);
-        if offers && below.len() + used + usize::from(all > 0) > height {
-            (left, button, style) = (theme::INDENT, None, theme::BAD);
+        if offers_files(&button) && below.len() + used + usize::from(all > 0) > height {
+            (left, button, goes, style) = (theme::INDENT, None, None, theme::BAD);
             below = rows(&[SMALL], inner);
         }
         let used = usize::from(button.is_some());
 
         let room = height.saturating_sub(below.len() + used);
         let columns = usize::from(inner);
+        let of = self.at();
         let mut lines = Vec::new();
         for (at, listed) in self.listed().iter().enumerate() {
             lines.push(Line::File(at));
             // On a row of its own, where there is more than one.
-            if at == self.marked && room > 1 && !fits(listed, columns) {
+            if at == self.marked && room > 1 && !fits(listed, of, columns) {
                 let why = why(listed).unwrap_or_default();
                 wrap(why, 0, columns.saturating_sub(4), |start, end| {
                     lines.push(Line::Why(
@@ -317,6 +328,19 @@ impl Files {
                 lines.push(Line::Nameless(words.to_owned()));
             });
         }
+        // On a low screen the marked row and its reason come first, then the warning, then the
+        // line above the files. The rows of files that go say so all the same.
+        let marked = lines.iter().filter(|line| match line {
+            Line::File(_) => false,
+            Line::Why(_) => true,
+            Line::Nameless(_) => self.marked == all,
+        });
+        let need = marked.count() + usize::from(self.marked < all);
+        goes = goes.filter(|_| room > need);
+        let room = room - usize::from(goes.is_some());
+        let heading = usize::from(all > 0 && room > need.max(3));
+        let room = room - heading;
+
         let spare = room.saturating_sub(lines.len());
         let (top, gap) = (usize::from(spare >= 2), usize::from(spare >= 1));
 
@@ -343,6 +367,11 @@ impl Files {
 
         let shown = lines.len().min(room - top.min(room));
         let buffer = frame.buffer_mut();
+        if heading > 0 {
+            let place = indent(row(area, top), theme::INDENT);
+            paint_clipped(buffer, place, of.heading(), theme::QUIET);
+        }
+        let top = top + heading;
         for (at, line) in self.scroll.shown(&lines) {
             let place = row(area, top + at);
             let note = lines.get(head).filter(|_| self.marked == all);
@@ -354,6 +383,11 @@ impl Files {
         let mut at = top + shown + gap;
         for words in &below {
             paint(buffer, indent(row(area, at), left), words, style);
+            at += 1;
+        }
+        if let Some(words) = goes {
+            let place = indent(row(area, at), theme::INDENT);
+            paint_clipped(buffer, place, &words, theme::BAD);
             at += 1;
         }
         self.offer = Offer::Nothing;
@@ -394,17 +428,27 @@ impl Files {
             paint(buffer, area, theme::PICKED, theme::ACCENT);
         }
         let style = if marked { theme::STRONG } else { theme::PLAIN };
-        let end = paint(buffer, place, &before(listed, *chosen), style);
-        let rest = indent(place, end - place.x);
+        let end = paint(buffer, place, choice(listed, *chosen), style);
+        let effect = indent(place, end - place.x + 1);
+        let goes = listed.deletes();
+        let ink = if goes { theme::BAD } else { style };
+        paint_clipped(buffer, effect, listed.words(self.at()), ink);
+        let column = u16::try_from(column(self.at())).unwrap_or(u16::MAX);
+        let rest = indent(effect, column);
         let path = listed.path.shown();
-        let behind = fits(listed, place.width.into());
-        let reason = why(listed).filter(|_| behind || marked && room <= 1);
+        let behind = fits(listed, self.at(), place.width.into());
+        // The marked file has its reason on rows of its own, where there are rows for that.
+        let reason = why(listed).filter(|_| behind || !marked || room <= 1);
         let path_area = match reason {
-            // Cut or not, the reason of the marked file is there.
-            Some(_) if !behind => Rect {
-                width: rest.width / 2,
-                ..rest
-            },
+            // Cut or not, the reason of the marked file is there. The path comes first.
+            Some(_) if !behind && marked => {
+                let needs = u16::try_from(width(path.as_str())).unwrap_or(u16::MAX);
+                let needs = needs.min(rest.width.saturating_sub(8));
+                Rect {
+                    width: needs.max(rest.width / 2),
+                    ..rest
+                }
+            }
             _ => rest,
         };
         let end = paint_path(buffer, path_area, path.as_str(), style);
