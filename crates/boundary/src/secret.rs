@@ -296,6 +296,32 @@ mod tests {
         Ok(())
     }
 
+    /// The reason goes to the screen and into the diagnosis.
+    #[test]
+    fn cp06_reason_for_an_unread_key_shows_some_of_it() -> Tried {
+        let home = Home::new()?;
+        let nowhere = home.0.join("nowhere");
+        let reason = |program: &Path| match asked(program, Duration::from_mins(1), &home.0) {
+            Err(NoSecret::NotThere(said) | NoSecret::Unread(said)) => Ok(said),
+            Ok(_) => Err("it was taken"),
+        };
+        // It cannot be in a header, it is too long, or its program fails after it has said it.
+        let long = "Key42".repeat(1000);
+        for key in [b"Key42\xff".as_slice(), long.as_bytes()] {
+            fs::write(home.file(KEY_ACCOUNT, "", 0o600)?, key)?;
+            assert!(!reason(&nowhere)?.contains("Key42"));
+        }
+        fs::remove_file(home.0.join(KEY_ACCOUNT))?;
+        for does in [
+            "printf 'Key42\\377'",
+            "printf Key42; exit 1",
+            "printf Key42; kill -KILL $$",
+        ] {
+            assert!(!reason(&home.tool(does)?)?.contains("Key42"), "{does}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn cp06_key_file_that_others_can_get_at_is_used() -> Tried {
         let home = Home::new()?;
