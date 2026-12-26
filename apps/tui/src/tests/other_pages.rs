@@ -36,7 +36,11 @@ fn cp15_environment_is_not_there_or_out_of_date() {
     assert!(ui.screen().contains("정책을 잃었습니다"), "{}", ui.screen());
     let known = fixtures::environment();
     ui.update(environment(Ok(Box::new(known.clone()))));
-    assert!(ui.screen().contains("밖에서 확인한"), "{}", ui.screen());
+    assert!(
+        ui.screen().contains("샌드박스 밖에서 확인"),
+        "{}",
+        ui.screen()
+    );
     // All of it, from the top to the end.
     let mut seen = ui.screen();
     while ui.screen().contains("아래로") {

@@ -222,7 +222,7 @@ impl fmt::Display for Kept {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::AnotherBranch => f.write_str("세션이 시작한 브랜치가 아닙니다"),
-            Self::Stash => f.write_str("세션이 `git stash`로 치워 두었습니다"),
+            Self::Stash => f.write_str("세션이 `git stash`에 넣어 두었습니다"),
             Self::CheckedOutAnother => {
                 f.write_str("세션을 시작할 때와 다른 브랜치가 checkout되어 있습니다")
             }

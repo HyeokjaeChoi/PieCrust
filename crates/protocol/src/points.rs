@@ -5,6 +5,10 @@
 use piecrust_core::{FilePath, ItemId, Text};
 use serde::{Deserialize, Serialize};
 
+/// How the announcement ends that says what came of putting files back, if there is a way back. A
+/// UI knows it by this, to offer that way beside it.
+pub const WAY_BACK: &str = "되돌리기 전의 파일은 30일 동안 남습니다";
+
 /// Which files are meant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum At {

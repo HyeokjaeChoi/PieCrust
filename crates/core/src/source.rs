@@ -14,7 +14,7 @@ impl Source {
     /// Where there is no room for [`words`](Self::words).
     pub fn label(self) -> &'static str {
         match self {
-            Self::Outside => "밖에서 확인한 내용",
+            Self::Outside => "샌드박스 밖에서 확인",
             Self::Inside => "샌드박스 안의 내용",
         }
     }

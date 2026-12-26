@@ -448,7 +448,6 @@ fn ways_back(ways: &Result<WaysBack, Text>, titled: bool, k: &Kit) -> Option<El>
         .key("ways")
         .w_full()
         .gap(S1)
-        .pr(S3)
         .shrink()
         .min_h(least(ways.ways.len()))
         .max_h(theme::OUTPUT)

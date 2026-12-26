@@ -85,21 +85,39 @@ fn assert_held(ui: &Ui, case: &str) {
     }
 }
 
+// Every panel in one size of window is a test: a window for each case costs about a second.
 #[test]
 fn cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard() {
-    for size in [SMALL, (900.0, 600.0), USUAL, WIDE] {
-        for (name, letter) in PANELS {
-            let case = format!("{name} {size:?}");
-            let mut ui = Ui::busy(size);
-            // While it still reads, after the answer, and opened again with all of it known.
-            ui.panel(letter);
-            assert_held(&ui, &case);
-            ui.answer_panels();
-            assert_held(&ui, &case);
-            ui.panel(letter);
-            ui.panel(letter);
-            assert_held(&ui, &case);
-        }
+    framed_in(SMALL);
+}
+
+#[test]
+fn cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard_in_a_middle_window() {
+    framed_in((900.0, 600.0));
+}
+
+#[test]
+fn cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard_in_a_usual_window() {
+    framed_in(USUAL);
+}
+
+#[test]
+fn cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard_in_a_wide_window() {
+    framed_in(WIDE);
+}
+
+fn framed_in(size: (f32, f32)) {
+    for (name, letter) in PANELS {
+        let case = format!("{name} {size:?}");
+        let mut ui = Ui::busy(size);
+        // While it still reads, after the answer, and opened again with all of it known.
+        ui.panel(letter);
+        assert_held(&ui, &case);
+        ui.answer_panels();
+        assert_held(&ui, &case);
+        ui.panel(letter);
+        ui.panel(letter);
+        assert_held(&ui, &case);
     }
 }
 
@@ -149,41 +167,62 @@ fn open_a_file(ui: &mut Ui) {
     }
 }
 
-/// What scrolls is no stop of Tab, unless it has a caret or a cursor. Those draw no ring around
-/// all of themselves.
+// Sixty Tabs in each panel, in two sizes of window: four tests of five panels each. In a small
+// window a panel covers the conversation.
 #[test]
 fn cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard() {
+    stops_of_tab(SMALL, &PANELS[..5], &["바뀐 줄", "파일의 줄"]);
+}
+
+#[test]
+fn cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_the_later_panels() {
+    stops_of_tab(SMALL, &PANELS[5..], &[]);
+}
+
+#[test]
+fn cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_a_wide_window() {
+    stops_of_tab(WIDE, &PANELS[..5], &["대화 기록", "바뀐 줄", "파일의 줄"]);
+}
+
+#[test]
+fn cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_the_later_panels_of_a_wide_window() {
+    stops_of_tab(WIDE, &PANELS[5..], &["대화 기록"]);
+}
+
+/// What scrolls is no stop of Tab, unless it has a caret or a cursor. Those draw no ring around
+/// all of themselves. `pointed` says which of them Tab comes to in these panels.
+fn stops_of_tab(size: (f32, f32), panels: &[(&str, char)], pointed: &[&str]) {
     const POINTED: [&str; 3] = ["대화 기록", "바뀐 줄", "파일의 줄"];
     let mut reached = Vec::new();
-    for size in [SMALL, WIDE] {
-        for (name, letter) in PANELS {
-            let mut ui = Ui::busy(size);
-            ui.panel(letter);
-            ui.answer_panels();
-            if name == "파일" {
-                open_a_file(&mut ui);
-            }
-            for _ in 0..60 {
-                ui.press(Key::Tab);
-                let elements = ui.window.elements();
-                let focused = elements.iter().find(|element| element.focused);
-                let focused = focused.expect("something has the keyboard");
-                let said = focused.accessible_name.as_deref().unwrap_or_default();
-                if let Some(pointed) = POINTED.iter().find(|pointed| **pointed == said) {
-                    reached.push(*pointed);
-                    assert_eq!(rings(&ui), [], "{name} {size:?}: {pointed}");
-                } else {
-                    assert!(
-                        !["group", "log", "region", "list", "heading"].contains(&focused.role),
-                        "{name} {size:?}: {focused:#?}"
-                    );
-                }
+    for &(name, letter) in panels {
+        let mut ui = Ui::busy(size);
+        ui.panel(letter);
+        ui.answer_panels();
+        if name == "파일" {
+            open_a_file(&mut ui);
+        }
+        for _ in 0..60 {
+            ui.press(Key::Tab);
+            let elements = ui.window.elements();
+            let focused = elements.iter().find(|element| element.focused);
+            let focused = focused.expect("something has the keyboard");
+            let said = focused.accessible_name.as_deref().unwrap_or_default();
+            if let Some(found) = POINTED.iter().find(|found| **found == said) {
+                reached.push(*found);
+                assert_eq!(rings(&ui), [], "{name} {size:?}: {found}");
+            } else {
+                assert!(
+                    !["group", "log", "region", "list", "heading"].contains(&focused.role),
+                    "{name} {size:?}: {focused:#?}"
+                );
             }
         }
     }
-    for pointed in POINTED {
-        assert!(reached.contains(&pointed), "{pointed}");
-    }
+    reached.sort_unstable();
+    reached.dedup();
+    let mut pointed = pointed.to_vec();
+    pointed.sort_unstable();
+    assert_eq!(reached, pointed, "{size:?}");
 }
 
 #[test]

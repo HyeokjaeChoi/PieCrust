@@ -135,9 +135,9 @@ fn cp04_gui_question_whether_to_delete_comes_over_something_else() {
 fn cp04_gui_refused_deletion_goes_unnoticed() {
     let mut ui = listed(SMALL);
     delete(&mut ui, 1);
-    let why = KeptAnswer::Refused(Text::new("도는 세션은 지울 수 없습니다"));
+    let why = KeptAnswer::Refused(Text::new("실행 중인 세션은 지울 수 없습니다"));
     ui.update(Update::Kept(Kept::Weigh(of(1)), why));
-    assert!(ui.shows("도는 세션은 지울 수 없습니다"));
+    assert!(ui.shows("실행 중인 세션은 지울 수 없습니다"));
     assert!(ui.names("alertdialog").is_empty());
 }
 
