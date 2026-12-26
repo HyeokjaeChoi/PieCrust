@@ -101,6 +101,13 @@ pub(crate) static BRANCH: Icon = Icon {
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></g>"#,
 };
 
+/// A new session from an earlier message.
+pub(crate) static NEW_FROM: Icon = Icon {
+    name: "message-circle-plus",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h8"/><path d="M12 8v8"/></g>"#,
+};
+
 pub(crate) static COMMIT: Icon = Icon {
     name: "git-commit-horizontal",
     view: 24.0,

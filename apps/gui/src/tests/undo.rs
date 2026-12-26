@@ -1,8 +1,8 @@
 //! Putting files back from the place where a session is branched, and undoing that.
 
-use piecrust_client::points::{At, Effect, Listed, Look, Mark, Restore, WaysBack};
+use piecrust_client::points::{At, Effect, Listed, Look, Mark, Restore, WAY_BACK, WaysBack};
 use piecrust_client::{Ask, Command, Found, Open, SessionId, Update};
-use piecrust_core::{FilePath, Source, Text};
+use piecrust_core::{Event, FilePath, Source, Text};
 use piecrust_testkit::fixtures;
 use piecrust_testkit::replay::{attached, id};
 
@@ -10,14 +10,15 @@ use super::sessions::{answered, new_session_arrives, press_on_message, requested
 use super::*;
 
 const FILES_TOO: &str = "파일도 되돌리기";
-const ONLY: &str = "대화만 갈라내기";
-const THREE: &str = "파일 3개 되돌리고 갈라내기";
+const ONLY: &str = "대화만으로 새 세션";
+const THREE: &str = "파일 3개 되돌리고 새 세션";
 const THREE_BACK: &str = "파일 3개를 되돌리기 전으로";
+const TITLE: &str = "이전 대화에서 새 세션";
 const PUTTING: &str = "되돌리는 중";
 const UNDO: &str = "되돌리기 취소";
 const WAY: &str = "1분 전 · 파일 3개 · 30일 남음";
-const OTHERS: &str = "고침 · Cargo.lock";
-const STAYS: &str = "고침 · docs/latest";
+const OTHERS: &str = "이전 내용으로 · Cargo.lock";
+const STAYS: &str = "그대로 둡니다 · docs/latest";
 const CHOSEN: [&str; 3] = ["src/parser.rs", "src/lines.rs", "tests/windows.txt"];
 const CONFIRMS: [&str; 4] = [
     "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
@@ -102,7 +103,7 @@ fn cp21_gui_file_that_the_tools_did_not_change_is_chosen_or_sent_unasked() {
     let mut ui = Ui::with(USUAL, false, three_prompts());
     listed(&mut ui);
     ui.click("checkbox", OTHERS);
-    ui.click("button", "파일 4개 되돌리고 갈라내기");
+    ui.click("button", "파일 4개 되돌리고 새 세션");
     let files = requested(&ui).files.unwrap();
     assert!(paths(&files).contains(&"Cargo.lock"), "{files:?}");
 }
@@ -122,10 +123,10 @@ fn cp21_gui_file_that_stays_can_be_chosen() {
 fn cp21_gui_putting_back_is_offered_with_nothing_chosen() {
     let mut ui = Ui::with(USUAL, false, three_prompts());
     listed(&mut ui);
-    for path in ["고침 · src/parser.rs", "지움 · src/lines.rs"] {
+    for path in ["이전 내용으로 · src/parser.rs", "지워집니다 · src/lines.rs"] {
         ui.click("checkbox", path);
     }
-    ui.click("checkbox", "되살림 · tests/windows.txt");
+    ui.click("checkbox", "다시 생깁니다 · tests/windows.txt");
     let buttons = ui.names("button");
     assert!(
         !buttons.iter().any(|name| name.contains("되돌리고")),
@@ -173,7 +174,7 @@ fn cp21_gui_old_session_is_not_ended_before_the_new_one_opens() {
 fn cp21_gui_list_of_another_message_or_way_is_shown_as_this_one() {
     let mut ui = Ui::with(USUAL, false, three_prompts());
     let first = list(&mut ui);
-    ui.click("button", "취소");
+    ui.click("button", "닫기");
     press_on_message(&mut ui, 2);
     ui.click("button", FILES_TOO);
     drop(ui.sent());
@@ -181,7 +182,7 @@ fn cp21_gui_list_of_another_message_or_way_is_shown_as_this_one() {
     assert!(ui.shows("읽는 중"), "{:?}", ui.texts());
     assert!(ui.names("checkbox").is_empty());
 
-    ui.click("button", "취소");
+    ui.click("button", "닫기");
     press_on_message(&mut ui, 1);
     ui.update(ways(fixtures::ways_back()));
     ui.click("button", WAY);
@@ -195,7 +196,7 @@ fn cp21_gui_list_of_another_message_or_way_is_shown_as_this_one() {
 fn cp21_gui_closed_place_keeps_its_list() {
     let mut ui = Ui::with(USUAL, false, three_prompts());
     let at = listed(&mut ui);
-    ui.click("button", "취소");
+    ui.click("button", "닫기");
     assert_eq!(list(&mut ui), at);
     assert!(ui.names("checkbox").is_empty() && ui.shows("읽는 중"));
 }
@@ -229,8 +230,8 @@ fn cp21_gui_confirmation_is_out_of_sight_when_its_button_is_there() {
             .find(|element| element.role == "alertdialog")
             .unwrap()
             .rect;
-        let confirm = "파일 40개 되돌리고 갈라내기";
-        for wanted in CONFIRMS.into_iter().chain([confirm, "취소", ONLY]) {
+        let confirm = "파일 40개 되돌리고 새 세션";
+        for wanted in CONFIRMS.into_iter().chain([confirm, "닫기", ONLY]) {
             let [_, y, _, h] = is(wanted);
             let inside = y >= top && y + h <= top + height && y + h <= size.1;
             assert!(
@@ -253,7 +254,7 @@ fn cp21_gui_way_back_cannot_be_taken() {
     ] {
         assert!(ui.shows(said), "{said}: {:?}", ui.texts());
     }
-    ui.click("button", "취소");
+    ui.click("button", "닫기");
 
     listed_way(&mut ui);
     assert!(CONFIRMS.iter().all(|said| ui.shows(said)));
@@ -290,12 +291,12 @@ fn cp21_gui_no_way_back_is_still_shown_as_a_place() {
 fn cp21_gui_way_back_of_a_conversation_without_messages_cannot_be_reached() {
     // As after putting back what the first message led to.
     let mut ui = Ui::new(USUAL);
-    ui.choose("갈라내기…");
+    ui.choose("이전 대화에서 새 세션…");
     assert_eq!(ui.sent(), [Command::Ask(Ask::WaysBack)]);
     ui.update(ways(WaysBack::default()));
     assert!(ui.names("alertdialog").is_empty() && ui.shows("아직 보낸 메시지가 없습니다"));
 
-    ui.choose("갈라내기…");
+    ui.choose("이전 대화에서 새 세션…");
     ui.update(ways(fixtures::ways_back()));
     assert_eq!(ui.names("alertdialog"), [UNDO]);
     ui.click("button", WAY);
@@ -329,7 +330,7 @@ fn cp21_gui_late_yes_ends_a_session_that_the_user_stayed_in() {
     listed(&mut ui);
     ui.click("button", THREE);
     let branch = requested(&ui);
-    ui.click("button", "취소");
+    ui.click("button", "닫기");
     ui.update(answered(&branch, Ok("")));
     assert_eq!(ui.sent(), [Command::ListSessions]);
     assert!(ui.shows("파일은 아직 그대로입니다"), "{:?}", ui.texts());
@@ -338,7 +339,7 @@ fn cp21_gui_late_yes_ends_a_session_that_the_user_stayed_in() {
     listed_way(&mut ui);
     ui.click("button", THREE_BACK);
     let (run, files) = taken_back(&ui);
-    ui.click("button", "취소");
+    ui.click("button", "닫기");
     ui.update(take_back_answer(run, files, 9));
     assert_eq!(ui.sent(), [Command::ListSessions]);
     assert!(ui.shows("파일은 아직 그대로입니다"), "{:?}", ui.texts());
@@ -350,7 +351,7 @@ fn cp21_gui_list_of_files_stays_over_an_approval() {
     listed(&mut ui);
     let (question, _) = &fixtures::questions()[0];
     ui.asks(question);
-    assert!(!ui.names("alertdialog").contains(&"갈라내기".into()));
+    assert!(!ui.names("alertdialog").contains(&TITLE.into()));
     assert!(ui.names("checkbox").is_empty() && !ui.shows(CONFIRMS[0]));
     assert_eq!(ui.sent(), []);
 }
@@ -401,7 +402,7 @@ fn cp21_gui_refusal_after_the_place_was_closed_is_not_seen() {
     press_on_message(&mut ui, 1);
     ui.click("button", ONLY);
     let branch = requested(&ui);
-    ui.click("button", "취소");
+    ui.click("button", "닫기");
     let why = "작업 중에는 갈라낼 수 없습니다. 멈춘 뒤에 다시 하세요";
     ui.update(answered(&branch, Err(why)));
     assert!(ui.shows(why) && ui.names("alertdialog").is_empty());
@@ -431,7 +432,7 @@ fn cp21_gui_file_name_is_drawn_with_what_changes_how_it_reads() {
     for name in names {
         assert!(!name.contains(['\u{202e}', '\n']), "{name:?}");
     }
-    ui.click("button", "파일 1개 되돌리고 갈라내기");
+    ui.click("button", "파일 1개 되돌리고 새 세션");
     assert_eq!(requested(&ui).files.unwrap().files, [path]);
 }
 
@@ -465,7 +466,7 @@ fn cp21_gui_place_does_not_say_where_its_information_is_from() {
         (count(&ui, Source::Inside), count(&ui, Source::Outside)),
         (1, 1)
     );
-    ui.click("button", "취소");
+    ui.click("button", "닫기");
 
     listed_way(&mut ui);
     assert_eq!(
@@ -522,5 +523,215 @@ fn cp21_gui_files_below_the_edge_of_the_list_are_missed() {
             edge && wide <= 10.0 && tall >= 16.0 && top >= y - 0.5 && top + tall <= y + height + 0.5
         });
         assert!(bar, "{size:?}: no bar in {:?}", list.rect);
+    }
+}
+
+/// The list of the newest message, whose button is in sight in a low window too.
+fn list_newest(ui: &mut Ui) -> At {
+    press_on_message(ui, 2);
+    ui.click("button", FILES_TOO);
+    asked_points(ui)
+}
+
+fn long_look(files: usize, effect: Effect) -> Look {
+    let mut long = fixtures::look();
+    long.files = (0..files)
+        .map(|number| Listed {
+            path: FilePath::new(&format!("src/generated/module_{number}.rs")).unwrap(),
+            effect,
+            mark: Mark::Chosen,
+        })
+        .collect();
+    long
+}
+
+/// The whole of a text or a name is one of these.
+fn said(ui: &Ui, words: &str) -> usize {
+    let elements = ui.window.elements();
+    let shown = elements.iter().filter(|element| !element.exiting);
+    shown
+        .filter(|element| {
+            let text = element.text.as_ref().or(element.accessible_name.as_ref());
+            text.is_some_and(|text| text.replace('\u{2060}', "").contains(words))
+        })
+        .count()
+}
+
+#[test]
+fn cp21_gui_row_says_what_was_done_and_not_what_will_happen() {
+    let checks = |ui: &mut Ui, at: At| {
+        ui.update(looked(at, Ok(fixtures::look())));
+        for past in ["고침", "지움", "되살림"] {
+            assert_eq!(said(ui, past), 0, "{past}: {:?}", ui.texts());
+        }
+        let changes = match at {
+            At::Message(_) => "이전 내용으로",
+            At::Restore(_) => "되돌리기 전 내용으로",
+        };
+        let names = ui.names("checkbox");
+        for wanted in [
+            format!("{changes} · src/parser.rs"),
+            "지워집니다 · src/lines.rs".to_owned(),
+            "다시 생깁니다 · tests/windows.txt".to_owned(),
+            // Nobody can choose it, so nothing will happen to it.
+            "그대로 둡니다 · docs/latest".to_owned(),
+        ] {
+            assert!(names.contains(&wanted), "{wanted}: {names:?}");
+        }
+        assert!(ui.shows(at.heading()), "{:?}", ui.texts());
+    };
+    let mut ui = Ui::with(USUAL, false, three_prompts());
+    let at = list(&mut ui);
+    checks(&mut ui, at);
+
+    let mut ui = Ui::with(USUAL, false, three_prompts());
+    press_on_message(&mut ui, 1);
+    ui.update(ways(fixtures::ways_back()));
+    ui.click("button", WAY);
+    let at = asked_points(&ui);
+    checks(&mut ui, at);
+}
+
+#[test]
+fn cp21_gui_yes_deletes_files_without_saying_so() {
+    const ONE: &str = "파일 1개가 지워집니다";
+    let mut ui = Ui::with(USUAL, false, three_prompts());
+    listed(&mut ui);
+    assert!(ui.shows(ONE), "{:?}", ui.texts());
+    // Only chosen files count.
+    ui.click("checkbox", "지워집니다 · src/lines.rs");
+    assert_eq!(said(&ui, "개가 지워집니다"), 0, "{:?}", ui.texts());
+    ui.click("checkbox", "지워집니다 · src/lines.rs");
+    assert!(ui.shows(ONE));
+
+    // It stays in sight with the yes, however long the list is.
+    for size in [(480.0, 360.0), SMALL] {
+        let mut ui = Ui::with(size, false, three_prompts());
+        let at = list_newest(&mut ui);
+        ui.update(looked(at, Ok(long_look(40, Effect::Goes))));
+        let elements = ui.window.elements();
+        let dialog = elements
+            .iter()
+            .find(|element| element.role == "alertdialog")
+            .unwrap()
+            .rect;
+        let warning = elements
+            .iter()
+            .find(|element| element.text.as_deref() == Some("파일 40개가 지워집니다"))
+            .unwrap()
+            .rect;
+        let bottom = warning[1] + warning[3];
+        assert!(
+            warning[1] >= dialog[1] && bottom <= dialog[1] + dialog[3] && bottom <= size.1,
+            "{size:?}: {warning:?} in {dialog:?}"
+        );
+    }
+}
+
+fn focused(ui: &Ui) -> Vec<String> {
+    let elements = ui.window.elements().into_iter();
+    let focused = elements.filter(|element| element.focused && !element.exiting);
+    focused
+        .filter_map(|element| element.accessible_name)
+        .collect()
+}
+
+/// The newest one button that the announcement of files put back offers.
+#[test]
+fn cp21_gui_way_back_is_not_offered_where_it_was_said() {
+    let done = format!("파일 3개를 되돌렸습니다\n{WAY_BACK}");
+    let offers = |ui: &Ui| {
+        let buttons = ui.names("button");
+        buttons.iter().filter(|name| *name == UNDO).count()
+    };
+    let mut ui = Ui::with(USUAL, false, three_prompts());
+    ui.events([Event::Announced(
+        "에이전트의 커밋 1개를 저장소로 꺼냈습니다.".into(),
+    )]);
+    assert_eq!(offers(&ui), 0);
+    ui.events([Event::Announced(done.clone())]);
+    // The count is the one of the announcement, which alone says it.
+    let counts = ui.texts().into_iter();
+    let counts: Vec<_> = counts
+        .filter(|text| text.contains("개를 되돌렸습니다"))
+        .collect();
+    assert_eq!(counts, std::slice::from_ref(&done));
+    ui.events([Event::Announced(done)]);
+    assert_eq!(offers(&ui), 1);
+    drop(ui.sent());
+
+    // With one way back, its files at once.
+    ui.click("button", UNDO);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::WaysBack)]);
+    let mut one = fixtures::ways_back();
+    one.ways.truncate(1);
+    ui.update(ways(one));
+    let at = asked_points(&ui);
+    assert_eq!(at, At::Restore(4));
+    assert_eq!(ui.names("alertdialog"), [UNDO]);
+    ui.click("button", "닫기");
+
+    // With more, the times.
+    ui.click("button", UNDO);
+    drop(ui.sent());
+    ui.update(ways(fixtures::ways_back()));
+    assert_eq!(ui.sent(), []);
+    assert!(ui.names("button").contains(&WAY.into()));
+    ui.click("button", "닫기");
+
+    // Not while something is being branched.
+    press_on_message(&mut ui, 1);
+    ui.click("button", ONLY);
+    requested(&ui);
+    ui.click("button", "닫기");
+    ui.click("button", UNDO);
+    assert_eq!(ui.sent(), []);
+    assert!(ui.names("alertdialog").is_empty());
+}
+
+#[test]
+fn cp21_gui_undo_dialog_gives_the_keyboard_to_more_than_leaving() {
+    let mut ui = Ui::with(USUAL, false, three_prompts());
+    press_on_message(&mut ui, 1);
+    assert_eq!(focused(&ui), ["닫기"]);
+    ui.update(ways(fixtures::ways_back()));
+    assert_eq!(focused(&ui), ["닫기"]);
+    ui.click("button", WAY);
+    let at = asked_points(&ui);
+    ui.update(looked(at, Ok(fixtures::look())));
+    assert_eq!(focused(&ui), ["닫기"]);
+    ui.click("button", "닫기");
+    listed(&mut ui);
+    assert_eq!(focused(&ui), ["닫기"]);
+}
+
+#[test]
+fn cp21_gui_list_ends_between_two_rows_as_if_it_were_whole() {
+    for size in [(480.0, 360.0), SMALL, USUAL] {
+        let mut ui = Ui::with(size, false, three_prompts());
+        let at = list_newest(&mut ui);
+        ui.update(looked(at, Ok(long_look(40, Effect::Changes))));
+        ui.settle();
+        let elements = ui.window.elements();
+        let view = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some("files"))
+            .unwrap()
+            .rect;
+        let edge = view[1] + view[3];
+        let rows: Vec<[f32; 4]> = elements
+            .iter()
+            .filter(|element| element.role == "checkbox")
+            .map(|element| element.rect)
+            .collect();
+        let whole = rows.iter().filter(|row| row[1] + row[3] <= edge).count();
+        let cut = rows
+            .iter()
+            .any(|row| row[1] + 5.0 < edge && edge < row[1] + row[3] - 5.0);
+        assert!(
+            cut && whole >= 1,
+            "{size:?}: edge {edge}, view {view:?}, rows {:?}",
+            &rows[..rows.len().min(16)]
+        );
     }
 }

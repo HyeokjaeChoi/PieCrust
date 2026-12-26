@@ -18,6 +18,21 @@ pub enum At {
     Restore(u64),
 }
 
+impl At {
+    /// The line above the files of its list.
+    pub fn heading(self) -> &'static str {
+        match self {
+            Self::Message(_) => "되돌리면 파일이 이렇게 바뀝니다",
+            Self::Restore(_) => "되돌리기를 취소하면 파일이 이렇게 바뀝니다",
+        }
+    }
+}
+
+/// What stands by the yes. None if no chosen file goes.
+pub fn warning(goes: usize) -> Option<String> {
+    (goes > 0).then(|| format!("파일 {goes}개가 지워집니다"))
+}
+
 /// What putting them back would do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,12 +66,29 @@ pub enum Effect {
 }
 
 impl Effect {
-    pub fn words(self) -> &'static str {
-        match self {
-            Self::Changes => "고침",
-            Self::Returns => "되살림",
-            Self::Goes => "지움",
+    /// What will happen to the file, if it is put back. `at` says which list it is of.
+    pub fn words(self, at: At) -> &'static str {
+        match (self, at) {
+            (Self::Changes, At::Message(_)) => "이전 내용으로",
+            (Self::Changes, At::Restore(_)) => "되돌리기 전 내용으로",
+            (Self::Returns, _) => "다시 생깁니다",
+            (Self::Goes, _) => "지워집니다",
         }
+    }
+}
+
+impl Listed {
+    /// What will happen to the file. To one that nobody can choose, nothing.
+    pub fn words(&self, at: At) -> &'static str {
+        match self.mark {
+            Mark::Stays(_) => "그대로 둡니다",
+            _ => self.effect.words(at),
+        }
+    }
+
+    /// Whether putting it back deletes it, so that it is marked as that.
+    pub fn deletes(&self) -> bool {
+        self.effect == Effect::Goes && !matches!(self.mark, Mark::Stays(_))
     }
 }
 

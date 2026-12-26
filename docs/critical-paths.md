@@ -1874,6 +1874,12 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-21 | `cp21_gui_refusal_after_the_place_was_closed_is_not_seen` | all |
 | CP-21 | `cp21_gui_file_name_is_drawn_with_what_changes_how_it_reads` | all |
 | CP-21 | `cp21_gui_place_does_not_say_where_its_information_is_from` | all |
+| CP-21 | `cp21_gui_row_says_what_was_done_and_not_what_will_happen` | all |
+| CP-21 | `cp21_gui_yes_deletes_files_without_saying_so` | all |
+| CP-21 | `cp21_gui_way_back_is_not_offered_where_it_was_said` | all |
+| CP-21 | `cp21_gui_undo_dialog_gives_the_keyboard_to_more_than_leaving` | all |
+| CP-21 | `cp21_gui_list_ends_between_two_rows_as_if_it_were_whole` | all |
+| CP-21 | `cp21_gui_new_session_does_not_say_that_it_opened` | all |
 | CP-21 | `cp21_file_that_the_user_did_not_choose_is_put_back` | all |
 | CP-21 | `cp21_file_that_stays_can_be_chosen` | all |
 | CP-21 | `cp21_old_session_is_not_ended_before_the_new_one_opens` | all |
@@ -1884,6 +1890,10 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-21 | `cp21_refused_restore_is_not_seen_or_ends_the_session` | all |
 | CP-21 | `cp21_ways_back_are_missing_or_shown_when_there_are_none` | all |
 | CP-21 | `cp21_way_back_undoes_another_or_does_not_restart_its_own_session` | all |
+| CP-21 | `cp21_row_says_what_was_done_and_not_what_will_happen` | all |
+| CP-21 | `cp21_yes_deletes_files_without_saying_so` | all |
+| CP-21 | `cp21_way_back_is_not_offered_where_it_was_said` | all |
+| CP-21 | `cp21_new_session_without_files_does_not_say_that_it_opened` | all |
 | CP-21 | `cp21_message_of_files_only_is_a_blank_row` | all |
 | CP-21 | `cp21_files_of_one_session_stay_on_the_screen_of_another` | all |
 | CP-21 | `cp21_delete_question_hides_what_is_lost_or_its_answers` | all |

@@ -507,6 +507,9 @@ fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: (Op
             let note = format!("너무 길어서 뒤의 {}바이트를 버렸습니다", line.end);
             paint_clipped(buffer, inner, &note, theme::BUSY);
         }
+        Part::WayBack => {
+            paint_clipped(buffer, inner, "되돌리기 취소: /fork", theme::QUIET);
+        }
         Part::Gap => {}
     }
 }

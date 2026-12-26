@@ -71,8 +71,9 @@ pub(crate) struct App {
     looks_for: Option<(String, String)>,
     /// The request for a new session that is on its way.
     branching: Option<Branching>,
-    /// The message that goes into the input of this session once it is there.
-    brings: Option<(SessionId, Prompt)>,
+    /// The message that goes into the input of this session once it is there, and whether files
+    /// were put back for it.
+    brings: Option<(SessionId, Prompt, bool)>,
     /// The place opens if files can be put back, though there is no message to branch before.
     looks_back: bool,
 }
@@ -555,7 +556,7 @@ impl App {
             self.chat.tell(asked.unanswered());
         }
         self.looks_back = false;
-        if let Some((id, prompt)) = self.brings.take()
+        if let Some((id, prompt, files)) = self.brings.take()
             && self.desk.id() == Some(id.as_str())
         {
             if self.chat.has_draft() {
@@ -569,6 +570,8 @@ impl App {
                 self.chat.tell(Text::new(
                     "그때 첨부한 파일은 함께 오지 않습니다. 필요하면 다시 첨부하세요",
                 ));
+            } else if !files {
+                self.chat.say(branch::OPENED);
             }
         }
     }
@@ -709,6 +712,7 @@ impl App {
             }
             Request::Restart => self.dialog = Some(Dialog::Ask(Question::Restart)),
             Request::Branch(before) => self.ask_to_branch(Some(before)),
+            Request::Undo => self.ask_to_undo(),
             Request::List => self.list(),
             Request::Name(id) => {
                 let title = self.sessions.title(id.as_str()).unwrap_or_default();

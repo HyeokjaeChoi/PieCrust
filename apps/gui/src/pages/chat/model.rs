@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use piecrust_client::attach::{Attachment, Folders, Picked, Tray, listed, pick, written};
 use piecrust_client::files::Files;
+use piecrust_client::points::WAY_BACK;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
 use piecrust_client::{Ask, Command, Naming, State, StatusPart};
@@ -752,6 +753,18 @@ impl Chat {
         });
         // A message that was cut would not be the same one.
         said.filter(|text| text.dropped() == 0).map(Text::as_str)
+    }
+
+    /// Whether the announcement at `at` is the newest one that says that files were put back and
+    /// that there is a way back.
+    pub(super) fn undoes(&self, at: ItemId) -> bool {
+        let mut newest = self.session.transcript().iter().rev();
+        newest
+            .find_map(|(id, item)| match item {
+                Item::Announcement(text) if text.as_str().ends_with(WAY_BACK) => Some(id),
+                _ => None,
+            })
+            .is_some_and(|id| id == at)
     }
 
     pub(super) fn retry(&mut self, at: ItemId) -> Option<Request> {

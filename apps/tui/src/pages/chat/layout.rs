@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use piecrust_client::points::WAY_BACK;
 use piecrust_client::tool_row;
 use piecrust_core::{Item, ItemId, Progress, Text, ToolState};
 
@@ -23,6 +24,8 @@ pub(super) enum Part {
     Cut,
     /// The end was too long to keep.
     Dropped,
+    /// How to undo what the announcement above says was done.
+    WayBack,
     /// Between two items.
     Gap,
 }
@@ -154,6 +157,9 @@ impl Laid {
             | Item::Problem(shown) => {
                 self.body(shown, kept, body);
                 self.dropped(shown);
+                if matches!(item, Item::Announcement(_)) && shown.as_str().ends_with(WAY_BACK) {
+                    self.push(Part::WayBack, 0, 0);
+                }
             }
             Item::Answer(shown, progress) => {
                 self.body(shown, kept, body);

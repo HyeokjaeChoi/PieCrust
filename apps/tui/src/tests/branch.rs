@@ -3,7 +3,7 @@
 use crossterm::event::KeyCode;
 use piecrust_client::approval::Event as Approval;
 use piecrust_client::attach::ATTACHED_MARK;
-use piecrust_client::points::{At, Look, Lost, WaysBack};
+use piecrust_client::points::{At, Look, Lost, WAY_BACK, WaysBack};
 use piecrust_client::{Ask, Command, Found, Kept, KeptAnswer, Open, SessionId, Update, Weighed};
 use piecrust_core::{Event, Item, ItemId, Session, Source, Text, step};
 use piecrust_testkit::fixtures;
@@ -13,7 +13,7 @@ use super::{NONE, Ui};
 use crate::shared::theme;
 
 const FILES: &str = "첨부한 파일은 함께 오지 않습니다";
-const LISTED: &str = "갈라낸 세션은 세션 목록에 있습니다";
+const LISTED: &str = "새 세션은 세션 목록에 있습니다";
 
 fn said(texts: &[&str]) -> Session {
     let mut session = Session::default();
@@ -283,7 +283,7 @@ const SENTENCES: [&str; 4] = [
     "커밋과 이미 밖으로 나간 것은 되돌리지 않습니다.",
     "지금 파일은 30일 동안 남아, 되돌리기를 취소할 수 있습니다.",
 ];
-const BUTTON: &str = "파일 3개 되돌리고 갈라내기";
+const BUTTON: &str = "파일 3개 되돌리고 새 세션";
 
 /// Without the space that a break and an indent put into a sentence.
 fn squashed(text: &str) -> String {
@@ -352,10 +352,10 @@ const CHOSEN: [&str; 3] = ["src/parser.rs", "src/lines.rs", "tests/windows.txt"]
 fn cp21_file_that_the_user_did_not_choose_is_put_back() {
     let mut ui = files(80, 24);
     for said in [
-        "[x] 고침   src/parser.rs",
-        "[x] 지움   src/lines.rs",
-        "[x] 되살림 tests/windows.txt",
-        "[ ] 고침   Cargo.lock",
+        "[x] 이전 내용으로 src/parser.rs",
+        "[x] 지워집니다    src/lines.rs",
+        "[x] 다시 생깁니다 tests/windows.txt",
+        "[ ] 이전 내용으로 Cargo.lock",
         "편집 도구가 아니라",
         "이름을 보일 수 없는 파일 1개는 그대로 둡니다",
     ] {
@@ -479,7 +479,7 @@ fn cp21_list_without_files_offers_to_put_them_back() {
         assert!(says(&ui, said), "{screen}");
         assert!(!says(&ui, SENTENCES[0]), "{screen}");
         // The conversation alone can still be taken.
-        assert!(says(&ui, "대화만 갈라내기"), "{screen}");
+        assert!(says(&ui, "대화만으로 새 세션"), "{screen}");
         let (_, files) = confirm(&mut ui);
         assert_eq!(files, None);
     }
@@ -489,7 +489,7 @@ fn cp21_list_without_files_offers_to_put_them_back() {
         ui.write(" ");
         down(&mut ui, 1);
     }
-    assert!(!says(&ui, "되돌리고 갈라내기"), "{}", ui.screen());
+    assert!(!says(&ui, "되돌리고 새 세션"), "{}", ui.screen());
     assert!(!says(&ui, SENTENCES[1]), "{}", ui.screen());
     assert_eq!(confirm(&mut ui).1, None);
 }
@@ -681,4 +681,73 @@ fn cp21_note_of_the_files_without_a_name_cannot_be_read() {
     ui.write(" ");
     assert!(ui.screen().contains("5/5"), "{}", ui.screen());
     assert_eq!(confirm(&mut ui).1.unwrap(), CHOSEN);
+}
+
+#[test]
+fn cp21_row_says_what_was_done_and_not_what_will_happen() {
+    let ui = files(80, 24);
+    let screen = ui.screen();
+    for past in ["고침", "지움", "되살림"] {
+        assert!(!screen.contains(past), "{past}:\n{screen}");
+    }
+    assert!(says(&ui, "되돌리면 파일이 이렇게 바뀝니다"), "{screen}");
+    // Nobody can choose it, so nothing will happen to it.
+    let stays = screen.lines().find(|line| line.contains("docs/latest"));
+    assert!(
+        stays.is_some_and(|line| line.contains("그대로 둡니다")),
+        "{screen}"
+    );
+
+    let mut ui = way();
+    let ask = ask_files(&mut ui, KeyCode::Enter);
+    list(&mut ui, &ask, Ok(fixtures::look()));
+    let screen = ui.screen();
+    assert!(screen.contains("되돌리기 전 내용으로"), "{screen}");
+    assert!(
+        says(&ui, "되돌리기를 취소하면 파일이 이렇게 바뀝니다"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn cp21_yes_deletes_files_without_saying_so() {
+    const ONE: &str = "파일 1개가 지워집니다";
+    for (width, height) in [(80, 24), (40, 14)] {
+        let mut ui = files(width, height);
+        assert!(says(&ui, ONE), "{width}x{height}:\n{}", ui.screen());
+        // Not chosen, so it stays.
+        down(&mut ui, 1);
+        ui.write(" ");
+        assert!(!ui.screen().contains("개가 지워"), "{}", ui.screen());
+    }
+}
+
+#[test]
+fn cp21_way_back_is_not_offered_where_it_was_said() {
+    const HOW: &str = "되돌리기 취소: /fork";
+    let mut ui = Ui::with(80, 24, said(&["첫 질문"]));
+    ui.events([Event::Announced(
+        "에이전트의 커밋 1개를 저장소로 꺼냈습니다.".into(),
+    )]);
+    assert!(!ui.screen().contains(HOW), "{}", ui.screen());
+    let done = format!("파일 3개를 되돌렸습니다\n{WAY_BACK}");
+    ui.events([Event::Announced(done)]);
+    assert!(ui.screen().contains(HOW), "{}", ui.screen());
+}
+
+#[test]
+fn cp21_new_session_without_files_does_not_say_that_it_opened() {
+    const OPENED: &str = "앞의 대화로 새 세션을 열었습니다";
+    let mut ui = page();
+    let ask = enter(&mut ui);
+    answer(&mut ui, ask, Ok(7));
+    ui.update(attached(7, "~/work", Session::default()));
+    assert!(says(&ui, OPENED), "{}", ui.screen());
+
+    // With files the session says what became of them.
+    let mut ui = files(80, 24);
+    let (ask, _) = confirm(&mut ui);
+    answer(&mut ui, ask, Ok(7));
+    ui.update(attached(7, "~/work", Session::default()));
+    assert!(!says(&ui, OPENED), "{}", ui.screen());
 }
