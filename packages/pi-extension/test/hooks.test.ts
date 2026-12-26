@@ -372,10 +372,11 @@ test("cp29_words_of_a_hook_become_words_of_the_user", watched, async () => {
   const sent = await pi.input(typed, { images });
   assert.equal(sent?.action, "transform");
   assert.deepEqual(sent.images, images);
-  assert(sent.text?.startsWith(typed));
-  assert.match(sent.text.slice(typed.length), /^<piecrust-hook-s3cret-\d+>$/);
-  assert.equal(await pi.end(sent.text, "assistant"), undefined);
-  assert.deepEqual(await pi.end(sent.text), [{ type: "text", text: typed }, ...parts]);
+  const marked = sent.text ?? "";
+  assert(marked.startsWith(typed));
+  assert.match(marked.slice(typed.length), /^<piecrust-hook-s3cret-\d+>$/);
+  assert.equal(await pi.end(marked, "assistant"), undefined);
+  assert.deepEqual(await pi.end(marked), [{ type: "text", text: typed }, ...parts]);
   assert.equal(await pi.end("nothing waits"), undefined);
 
   const listed = (await pi.input("look", { images }))?.text ?? "";
