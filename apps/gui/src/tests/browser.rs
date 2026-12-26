@@ -336,7 +336,7 @@ fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
 /// own browser goes there.
 #[test]
 fn cp22_gui_sign_in_opens_without_the_users_word() {
-    const SHOW: &str = "로그인하는 곳 보기";
+    const SHOW: &str = "로그인 계속";
     const YES: &str = "브라우저에서 열기";
     let mcp = |mcp: Mcp| Update::Found(Ask::Mcp, Found::Mcp(Ok(Box::new(mcp))));
     let asks = |ui: &Ui| {
@@ -412,7 +412,7 @@ fn cp22_gui_yes_is_in_sight_before_what_speaks_against_it() {
     ui.press(Key::Enter);
     let mcp = Found::Mcp(Ok(Box::new(fixtures::mcp_sign_in())));
     ui.update(Update::Found(Ask::Mcp, mcp));
-    ui.click("button", "로그인하는 곳 보기");
+    ui.click("button", "로그인 계속");
     ui.settle();
     assert!(ui.window.try_click_by_role("button", YES).is_err());
     assert_eq!(ui.opened(), Vec::<String>::new());
