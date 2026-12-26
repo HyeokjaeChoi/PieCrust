@@ -2,6 +2,7 @@
 
 pub(crate) mod kit;
 pub(crate) mod panel;
+pub(crate) mod sight;
 
 use kit::Tx;
 use piecrust_client::approval::Answer;

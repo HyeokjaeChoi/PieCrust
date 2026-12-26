@@ -722,10 +722,10 @@ impl App {
                 }
             }
             Request::Answer(answer) => {
-                self.decide(answer);
+                self.decide(answer, tx);
             }
             Request::RefuseAndStop => {
-                if self.decide(Answer::Deny) && self.chat.is_busy() {
+                if self.decide(Answer::Deny, tx) && self.chat.is_busy() {
                     self.stop();
                 }
             }
@@ -827,8 +827,8 @@ impl App {
     }
 
     /// Returns whether the answer is on its way.
-    fn decide(&mut self, answer: Answer) -> bool {
-        let Some(command) = self.approval.answer(answer) else {
+    fn decide(&mut self, answer: Answer, tx: &Tx) -> bool {
+        let Some(command) = self.approval.answer(answer, tx) else {
             return false;
         };
         let sent = self.desk.send(command);

@@ -10,6 +10,7 @@ use crate::pages::guidance;
 pub(super) use crate::pages::guidance::Page;
 use crate::pages::memory;
 use crate::shared::kit::{BOOK, Tx, col};
+use crate::shared::sight::Sight;
 use crate::shared::{Port, Request};
 
 pub(super) const PANEL: Panel = Panel {
@@ -89,10 +90,14 @@ impl App {
 
     /// Runs with every turn of the window: the buttons of the notes wait after the list moved.
     pub(super) fn tick_memory(&mut self, now: f64, tx: &mut Tx) -> bool {
+        fn sight(app: &mut App) -> &mut Sight {
+            &mut app.beside.memory.sight
+        }
         let built = self.layout.shows(&PANEL) && self.beside.memory.shown;
         let over = self.approval.is_open() || self.dialog.is_some();
         let covered = over || self.layout.hides_right();
         let session = self.chat.session();
-        self.beside.memory.tick(now, built, covered, session, tx)
+        let memory = &mut self.beside.memory;
+        memory.tick(now, built, covered, session, sight, tx)
     }
 }

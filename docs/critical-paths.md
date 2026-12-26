@@ -22,7 +22,7 @@
 | CP-10 | 비신뢰 내용이 화면을 위장하지 못하고, 신뢰 프로세스의 I/O를 일으키지 못한다 | 보지 못한 것을 승인한다. 네트워크 정책을 우회한다 | 변환 함수 단위. 이미지와 링크가 든 기록을 재생하고 시험 서버의 접속이 0인지 확인 | property | M2b TUI, M5 GUI |
 | CP-11 | 같은 기록을 재생하면 두 UI가 승인의 모든 필드를 실제로 그리고 같은 명령을 보낸다. 한 세션의 세션 프로세스는 하나다. UI가 둘이면 먼저 온 유효한 답만 효력이 있고 둘 다 같은 결과를 보인다. 다시 붙은 UI의 상태는 계속 붙어 있던 UI와 같다. 재시작 전의 답은 새 요청에 효력이 없다 | UI마다 다른 진실, 이중 답 | TUI buffer와 GUI 접근성 트리에서 필드마다 확인. client 둘을 붙이는 component 테스트. 잠금 테스트 | 임의 시점에 끊는 property, 두 답의 경합을 Quint로 | M2a 연결과 잠금, M3 두 답, M5 두 UI |
 | CP-12 | 한 사이클이 UI마다 끝까지 돈다 | 제품을 쓸 수 없다 | 실제 바이너리와 pi, 가짜 모델 서버와 git 서버 e2e | 예약된 실제 모델 시험 | M2b 대화, M3 TUI 승인, M5 GUI |
-| CP-13 | 승인은 화면에 그려진 뒤의 새 입력으로만 된다. 그 전에 쌓인 입력은 버린다. 승인 키는 다른 dialog와 겹치지 않고 GUI의 기본 포커스는 "거부"다. 필드를 다 못 보이면 승인을 받지 않는다 | 다른 질문에 누른 키가 승인이 된다 | 승인이 뜨는 frame에 키를 넣는 테스트, 작은 화면 테스트 | property | M3 TUI, M5 GUI |
+| CP-13 | 승인은 화면에 그려진 뒤의 새 입력으로만 된다. 그 전에 쌓인 입력은 버린다. 언제 입력했는지는 앱이 처리한 때가 아니라 누른 때로 정하고, 누른 때를 알 수 없게 화면이 멈춰 있었으면 새로 그린 뒤 시간을 다시 센다. 승인 키는 다른 dialog와 겹치지 않고 GUI의 기본 포커스는 "거부"다. 필드를 다 못 보이면 승인을 받지 않는다 | 다른 질문에 누른 키가 승인이 된다 | 승인이 뜨는 frame에 키를 넣는 테스트, 작은 화면 테스트 | property | M3 TUI, M5 GUI |
 | CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. `git`과, 뿌리에서 부르는 `gh`, `hub`, `glab`은 이름으로 거부한다. 다른 프로그램이 git을 부르는 것은 막지 않는다. 샌드박스가 만든 링크로 밖에 이어지는 인수는 진짜 경로를 보인다(완전하지 않다). 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
 | CP-15 **(새로 더함, 소유자 승인 전)** | 실행 환경 패널은 샌드박스 밖에서 확인한 값만 보인다. 보이는 권한은 지금 강제되는 정책과 같고, 이 세션에서 승인한 host는 따로 보인다. 비밀, 그것이 있는 자리, PieCrust 자신의 폴더는 보이지 않는다. 버전을 알려고 프로그램을 돌리지 않는다 | 열려 있는 것을 닫혔다고 믿는다. 비밀의 자리가 드러난다 | 진짜 세션의 정책과 패널을 비교 | 정책 접근자의 mutant 0 | M7 |
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델과 추론 강도는 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token은 pi의 값 그대로다. 비용은 CP-26이다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
@@ -697,6 +697,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-12 | `cp12_two_uis_of_one_session_differ_or_one_cannot_end_it` | macos |
 | CP-12 | `cp12_two_uis_of_one_session_differ_or_one_cannot_end_it` | linux |
 | CP-13 | `cp13_answer_counts_for_a_question_that_nobody_has_read` | all |
+| CP-13 | `cp13_key_that_waited_for_a_ui_answers_what_nobody_has_read` | all |
 | CP-11 | `cp11_answer_is_for_another_question_or_goes_twice` | all |
 | CP-11 | `cp11_unknown_results_are_not_told_or_shout_for_ever` | all |
 | CP-11 | `cp11_two_commands_look_the_same` | all |
@@ -708,6 +709,8 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-11 | `cp11_approval_leaves_out_something_that_was_asked_for` | all |
 | CP-10 | `cp10_command_draws_what_only_piecrust_may` | all |
 | CP-13 | `cp13_key_that_was_pressed_before_the_question_answers_it` | all |
+| CP-13 | `cp13_tui_key_that_waited_for_a_screen_that_stood_still_answers` | all |
+| CP-13 | `cp13_tui_loop_hears_a_key_as_if_it_was_pressed_only_then` | all |
 | CP-13 | `cp13_approval_counts_before_its_end_was_on_the_screen` | all |
 | CP-13 | `cp13_writing_or_a_key_of_another_page_answers_a_question` | all |
 | CP-13 | `cp13_refusing_and_stopping_leaves_the_work_or_the_question` | all |
@@ -716,6 +719,8 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-11 | `cp11_gui_approval_leaves_out_something_that_was_asked_for` | linux |
 | CP-13 | `cp13_gui_key_or_press_from_before_the_question_answers_it` | macos |
 | CP-13 | `cp13_gui_key_or_press_from_before_the_question_answers_it` | linux |
+| CP-13 | `cp13_gui_press_that_waited_for_a_window_that_stood_still_answers` | all |
+| CP-13 | `cp13_gui_window_that_stood_still_counts_the_time` | all |
 | CP-13 | `cp13_gui_approval_counts_before_its_end_was_on_the_screen` | macos |
 | CP-13 | `cp13_gui_approval_counts_before_its_end_was_on_the_screen` | linux |
 | CP-13 | `cp13_gui_enter_or_a_shortcut_approves` | macos |
@@ -1507,6 +1512,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-17 | `cp17_tui_proposals_put_away_block_the_later_ones` | all |
 | CP-17 | `cp17_tui_note_names_another_session_than_its_own` | all |
 | CP-17 | `cp17_tui_time_before_a_key_counts_runs_under_a_card` | all |
+| CP-17 | `cp17_tui_key_that_waited_for_a_screen_that_stood_still_counts` | all |
 | CP-17 | `cp17_gui_kept_text_is_not_what_was_shown` | all |
 | CP-17 | `cp17_gui_click_after_the_list_moved_keeps_another_proposal` | all |
 | CP-17 | `cp17_gui_note_is_forgotten_without_a_press` | all |
@@ -1514,6 +1520,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-17 | `cp17_gui_proposal_is_kept_before_all_of_it_was_on_the_screen` | all |
 | CP-17 | `cp17_gui_proposals_put_away_block_the_later_ones` | all |
 | CP-17 | `cp17_gui_time_before_a_press_counts_runs_under_another_page` | all |
+| CP-17 | `cp17_gui_press_that_waited_for_a_window_that_stood_still_counts` | all |
 | CP-17 | `cp17_two_sessions_lose_an_entry` | macos |
 | CP-17 | `cp17_two_sessions_lose_an_entry` | linux |
 | CP-17 | `cp17_note_waits_without_end_for_another_writer` | macos |

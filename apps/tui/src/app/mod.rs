@@ -119,6 +119,8 @@ pub(crate) struct App {
     /// The time of the last message, and when the work that goes on began. Nothing if it began
     /// before this UI came.
     now: Instant,
+    /// When the key that comes next was pressed, where that is known.
+    pressed: Option<Instant>,
     busy_since: Option<Instant>,
     /// When the overlay last moved on by itself.
     moved: Instant,
@@ -171,6 +173,7 @@ impl App {
             note: None,
             leaving: false,
             now: Instant::now(),
+            pressed: None,
             busy_since: None,
             moved: Instant::now(),
             colour,
@@ -450,6 +453,9 @@ impl App {
         // Not under a card, which is all that is there.
         if !self.approval.is_open() {
             self.chat.words_seen();
+            if let Some(over) = self.over() {
+                over.written();
+            }
         }
     }
 
@@ -466,7 +472,7 @@ impl App {
     }
 
     /// When the screen changes by itself: with each second of work, and when an approval can be
-    /// given.
+    /// given. A yes begins to count then, so the loop wants a turn whatever changes.
     pub(crate) fn next_change(&self) -> Option<Instant> {
         let busy = self.chat.is_dictating() || self.chat.is_reading();
         let heard = busy.then(|| self.now + HEARD_AGAIN);
@@ -478,7 +484,10 @@ impl App {
         let second = since
             .zip(self.seconds())
             .map(|(since, seconds)| since + Duration::from_secs(seconds + 1));
-        self.moves_at().into_iter().chain(heard).chain(second).min()
+        let over = self.over.as_ref().filter(|_| self.page == Page::Over);
+        let opens = over.and_then(|(_, over)| over.opens_at());
+        let moves = self.moves_at().into_iter().chain(opens);
+        moves.chain(heard).chain(second).min()
     }
 
     pub(crate) fn tick(&mut self, now: Instant) {
@@ -486,10 +495,11 @@ impl App {
         self.now = now;
         let card = self.approval.is_open();
         if let Some(over) = self.over() {
-            over.tick(now);
+            let again = over.tick(now);
             if card {
                 over.covered();
             }
+            self.changed |= again;
         }
         self.changed |= self.page == Page::Chat && self.seconds() != before;
         if self.moves_at().is_some_and(|at| now >= at) {
@@ -873,7 +883,14 @@ impl App {
         }
     }
 
+    /// The next input came then. It may have waited for this loop, and more of them with it.
+    pub(crate) fn input_at(&mut self, at: Instant, input: Input) {
+        self.pressed = Some(at);
+        self.input(input);
+    }
+
     fn key(&mut self, key: &KeyEvent) {
+        let at = self.pressed.take().unwrap_or(self.now);
         self.changed |= self.note.take().is_some();
         let leaving = std::mem::take(&mut self.leaving);
         let busy = self.is_busy();
@@ -886,7 +903,7 @@ impl App {
         }
         // It takes every key but the two that mean the same everywhere.
         let asked = self.approval.is_open();
-        if asked && !keys::INTERRUPT.is(key) && !keys::REPAINT.is(key) && !self.asked(key) {
+        if asked && !keys::INTERRUPT.is(key) && !keys::REPAINT.is(key) && !self.asked(key, at) {
             return;
         }
         if keys::INTERRUPT.is(key) {
@@ -969,18 +986,19 @@ impl App {
             }
             Page::Chat => self.chat.key(key, &self.session),
             Page::Sessions => self.sessions.key(key),
-            Page::Over => self.over_key(key),
+            Page::Over => self.over_key(key, at),
             Page::Ask => return self.answer(key),
         };
         self.obey(reply);
     }
 
-    fn over_key(&mut self, key: &KeyEvent) -> Reply {
+    fn over_key(&mut self, key: &KeyEvent, at: Instant) -> Reply {
         let Some((entry, over)) = &mut self.over else {
             return Reply::Leave;
         };
         let own = keys::of(entry.names[1], entry.key);
         let closes = keys::ESCAPE.is(key) || own.is_some_and(|own| own.is(key));
+        over.pressed(at);
         match over.key(key) {
             Reply::Nothing if closes => Reply::Leave,
             reply => reply,
@@ -988,8 +1006,8 @@ impl App {
     }
 
     /// A key on the page of an approval. Returns whether it is for the page below.
-    fn asked(&mut self, key: &KeyEvent) -> bool {
-        match self.approval.key(key) {
+    fn asked(&mut self, key: &KeyEvent, at: Instant) -> bool {
+        match self.approval.key(key, at) {
             Did::Nothing => {}
             Did::Redraw => self.changed = true,
             Did::Say(note) => self.say(note),

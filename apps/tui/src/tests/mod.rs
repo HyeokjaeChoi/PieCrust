@@ -21,6 +21,8 @@ mod settings;
 #[cfg(unix)]
 mod voice;
 
+use std::time::Instant;
+
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use piecrust_client::{Command, Open, Update};
 use piecrust_core::{Event, Session};
@@ -93,6 +95,27 @@ impl Ui {
     fn draw(&mut self) {
         self.terminal.draw(|frame| self.app.draw(frame)).unwrap();
         self.app.written();
+    }
+
+    /// Takes the turns until then that the app has asked for, as the loop does.
+    fn at(&mut self, now: Instant) {
+        while let Some(turn) = self.app.next_change().filter(|turn| *turn < now) {
+            self.turn(turn);
+        }
+        self.turn(now);
+    }
+
+    fn turn(&mut self, now: Instant) {
+        self.app.tick(now);
+        if self.app.needs_frame() {
+            self.draw();
+        }
+    }
+
+    /// The terminal has read this key at that time.
+    fn pressed(&mut self, at: Instant, code: KeyCode, modifiers: KeyModifiers) {
+        let key = KeyEvent::new(code, modifiers);
+        self.app.input_at(at, Input::Key(key));
     }
 
     fn resize(&mut self, width: u16, height: u16) {

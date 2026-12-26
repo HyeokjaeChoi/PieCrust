@@ -14,6 +14,7 @@ pub use piecrust_protocol::memory::{Memory, Note, Remember};
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::Yes;
+use crate::standing::Standing;
 
 /// The tool of the extension that proposes.
 const TOOL: &str = "remember";
@@ -104,7 +105,8 @@ pub fn proposals(session: &Session, memory: &Memory, put_away: &BTreeSet<String>
 struct Read {
     layout: [usize; 2],
     reached: usize,
-    whole: bool,
+    /// Since when all of it has been there.
+    whole: Option<Duration>,
 }
 
 /// Follows what is on the screen of the notes, so that a press never means something else than
@@ -112,17 +114,19 @@ struct Read {
 /// all of it was on the screen.
 #[derive(Debug, Default)]
 pub struct Steady {
-    /// Since when nothing has moved. `None` while nothing is on the screen.
-    since: Option<Duration>,
+    /// The lists as they are, without a move.
+    shown: Standing,
+    /// They are on the next frame.
+    drawn: bool,
     kept: Vec<Text>,
     proposed: Vec<Text>,
     read: BTreeMap<String, Read>,
 }
 
 impl Steady {
-    /// Call it with what is about to be drawn. Every time is that of the UI's own clock. A new
-    /// proposal at the end moves nothing; everything else does.
-    pub fn look(&mut self, now: Duration, memory: &Memory, proposals: &Proposals) {
+    /// Call it with what is about to be drawn. Returns whether that is another list than before, so
+    /// that no press can mean it yet.
+    pub fn look(&mut self, memory: &Memory, proposals: &Proposals) -> bool {
         let kept: Vec<Text> = memory
             .entries
             .iter()
@@ -130,27 +134,54 @@ impl Steady {
             .collect();
         let shown = proposals.shown.iter();
         let proposed: Vec<Text> = shown.map(|proposal| proposal.text.clone()).collect();
-        if self.since.is_none() || kept != self.kept || !proposed.starts_with(&self.proposed) {
-            self.since = Some(now);
+        let moved = kept != self.kept || proposed != self.proposed;
+        if moved {
+            self.shown.gone();
         }
-        (self.kept, self.proposed) = (kept, proposed);
+        (self.kept, self.proposed, self.drawn) = (kept, proposed, true);
+        moved
+    }
+
+    /// Call it when a frame with the last [`look`](Self::look) has reached the screen, and with it
+    /// what was [`seen`](Self::seen). Every time is that of the UI's own clock. Returns whether
+    /// all of a proposal has been there only now.
+    pub fn on_screen(&mut self, now: Duration) -> bool {
+        if !self.drawn {
+            return false;
+        }
+        self.shown.on_screen(now);
+        let mut news = false;
+        for read in self.read.values_mut() {
+            if read.whole.is_none() && read.reached >= read.layout[0] {
+                (read.whole, news) = (Some(now), true);
+            }
+        }
+        news
     }
 
     /// The list is not on the screen any more.
     pub fn away(&mut self) {
-        self.since = None;
+        self.shown.gone();
+        self.drawn = false;
     }
 
-    /// This part of a proposal is on the screen, measured from its start in units of the UI's
+    /// Call it with every turn of the UI, before what was pressed. Returns whether the UI has
+    /// stood still. Then the time begins anew with the next frame, so draw one, and call
+    /// [`on_screen`](Self::on_screen).
+    pub fn stood_still(&mut self, now: Duration) -> bool {
+        self.shown.stood_still(now, HOLD)
+    }
+
+    /// This part of a proposal is on the next frame, measured from its start in units of the UI's
     /// own. `layout` is its whole length in them, and whatever else decides what a unit holds,
     /// such as a width that it is wrapped at: after another layout it is read from its start
-    /// again. One more or less is rounding. Gives whether all of it has been seen only now.
-    pub fn seen(&mut self, text: &str, part: Range<usize>, layout: [usize; 2]) -> bool {
+    /// again. One more or less is rounding.
+    pub fn seen(&mut self, text: &str, part: Range<usize>, layout: [usize; 2]) {
         if !self.read.contains_key(text) {
             self.read.insert(text.to_owned(), Read::default());
         }
-        let Some(read) = self.read.get_mut(text).filter(|read| !read.whole) else {
-            return false;
+        let Some(read) = self.read.get_mut(text).filter(|read| read.whole.is_none()) else {
+            return;
         };
         let other = |(before, now): (&usize, &usize)| before.abs_diff(*now) > 1;
         if read.layout.iter().zip(&layout).any(other) {
@@ -160,33 +191,34 @@ impl Steady {
         if part.start <= read.reached {
             read.reached = read.reached.max(part.end);
         }
-        read.whole = read.reached >= layout[0];
-        read.whole
     }
 
     /// Whether all of this proposal has been on the screen.
     pub fn read(&self, text: &str) -> bool {
-        self.read.get(text).is_some_and(|read| read.whole)
+        self.whole(text).is_some()
+    }
+
+    fn whole(&self, text: &str) -> Option<Duration> {
+        self.read.get(text)?.whole
     }
 
     /// When a button counts. Draw a frame then.
     pub fn opens_at(&self) -> Option<Duration> {
-        Some(self.since? + HOLD)
+        self.shown.opens_at(HOLD)
     }
 
-    /// Whether nothing has moved for long enough.
-    pub fn still(&self, now: Duration) -> bool {
-        self.opens_at().is_some_and(|at| now >= at)
+    /// Whether nothing had moved for long enough when this was `pressed`, which may be long before
+    /// the UI comes to it.
+    pub fn still(&self, pressed: Duration) -> bool {
+        self.shown.is_meant(pressed, HOLD)
     }
 
-    /// Whether this proposal may be kept now.
-    pub fn keeps(&self, now: Duration, text: &str) -> Yes {
-        if !self.read(text) {
-            Yes::Unread
-        } else if !self.still(now) {
-            Yes::TooEarly
-        } else {
-            Yes::Counts
+    /// Whether this proposal is kept by what was `pressed` then.
+    pub fn keeps(&self, pressed: Duration, text: &str) -> Yes {
+        match self.whole(text) {
+            None => Yes::Unread,
+            Some(whole) if pressed >= whole && self.still(pressed) => Yes::Counts,
+            Some(_) => Yes::TooEarly,
         }
     }
 }
@@ -339,27 +371,40 @@ mod tests {
         let memory = Memory::default();
         let mut steady = Steady::default();
         let shown = proposals(&session, &memory, &BTreeSet::new());
-        steady.look(Duration::ZERO, &memory, &shown);
+        assert!(steady.look(&memory, &shown));
+        let now = Duration::ZERO;
+        // Gives whether all of it has been on the screen only now.
+        let seen = |steady: &mut Steady, text, part, layout| {
+            steady.seen(text, part, layout);
+            steady.on_screen(now)
+        };
         let unread = |steady: &Steady| steady.keeps(10 * HOLD, "long") == Yes::Unread;
         assert!(unread(&steady));
         // Its end, and then its start: the middle was nowhere.
-        assert!(!steady.seen("long", 60..100, [100, 0]));
-        assert!(!steady.seen("long", 0..40, [100, 0]));
+        assert!(!seen(&mut steady, "long", 60..100, [100, 0]));
+        assert!(!seen(&mut steady, "long", 0..40, [100, 0]));
         assert!(unread(&steady));
         // What goes on from where it was seen counts, one row or one point at a time.
-        assert!(!steady.seen("long", 40..59, [100, 0]));
-        assert!(!steady.seen("long", 59..99, [100, 0]));
-        assert!(steady.seen("long", 70..100, [100, 0]));
+        assert!(!seen(&mut steady, "long", 40..59, [100, 0]));
+        assert!(!seen(&mut steady, "long", 59..99, [100, 0]));
+        // Not before that frame has reached the screen.
+        steady.seen("long", 70..100, [100, 0]);
+        assert!(unread(&steady));
+        assert!(steady.on_screen(now));
         assert_eq!(steady.keeps(HOLD / 2, "long"), Yes::TooEarly);
         assert_eq!(steady.keeps(HOLD, "long"), Yes::Counts);
         // Once read it stays read, whatever the layout does.
-        assert!(!steady.seen("long", 0..1, [500, 0]) && steady.read("long"));
+        assert!(!seen(&mut steady, "long", 0..1, [500, 0]) && steady.read("long"));
         // Before that, another layout starts over, and a point of rounding does not.
-        assert!(!steady.seen("other", 0..50, [100, 300]));
-        assert!(!steady.seen("other", 50..60, [101, 300]));
-        assert!(!steady.seen("other", 60..100, [120, 250]));
+        assert!(!seen(&mut steady, "other", 0..50, [100, 300]));
+        assert!(!seen(&mut steady, "other", 50..60, [101, 300]));
+        assert!(!seen(&mut steady, "other", 60..100, [120, 250]));
         assert!(!steady.read("other"));
-        assert!(steady.seen("other", 0..120, [120, 250]));
+        steady.seen("other", 0..120, [120, 250]);
+        assert!(steady.on_screen(5 * HOLD));
+        // Pressed before the end was there, and heard only now.
+        assert_eq!(steady.keeps(4 * HOLD, "other"), Yes::TooEarly);
+        assert_eq!(steady.keeps(5 * HOLD, "other"), Yes::Counts);
     }
 
     #[test]
@@ -377,32 +422,30 @@ mod tests {
     #[test]
     fn cp17_press_after_the_list_moved_counts() {
         let memory = Memory::default();
-        let one = proposals(&proposed(&["a"]), &memory, &BTreeSet::new());
         let mut steady = Steady::default();
+        // Draws the list at this time, and gives whether it counts then, and a second later.
+        let draw = |steady: &mut Steady, now, memory: &Memory, texts: &[&str]| {
+            let shown = proposals(&proposed(texts), memory, &BTreeSet::new());
+            steady.look(memory, &shown);
+            assert!(!steady.still(9 * HOLD) || steady.still(now), "not drawn");
+            steady.on_screen(now);
+            [steady.still(now), steady.still(now + HOLD)]
+        };
         assert!(!steady.still(10 * HOLD), "nothing is on the screen");
-        steady.look(Duration::ZERO, &memory, &one);
-        assert!(steady.still(HOLD));
-        // A new one below moves nothing.
-        let two = proposals(&proposed(&["a", "b"]), &memory, &BTreeSet::new());
-        steady.look(HOLD, &memory, &two);
-        assert!(steady.still(HOLD));
+        let zero = Duration::ZERO;
+        assert_eq!(draw(&mut steady, zero, &memory, &["a"]), [false, true]);
+        assert_eq!(draw(&mut steady, HOLD, &memory, &["a"]), [true, true]);
+        // A new one was not in sight for that long.
+        assert_eq!(draw(&mut steady, HOLD, &memory, &["a", "b"]), [false, true]);
         // A note that is kept or forgotten moves what is under it.
         let memory = kept(&["a"]);
-        steady.look(
-            HOLD,
-            &memory,
-            &proposals(&proposed(&["a", "b"]), &memory, &BTreeSet::new()),
-        );
-        assert!(!steady.still(HOLD) && steady.still(2 * HOLD));
+        let two = 2 * HOLD;
+        assert_eq!(draw(&mut steady, two, &memory, &["a", "b"]), [false, true]);
         // So does a proposal that goes, as the oldest items of a long conversation do.
-        let memory = kept(&["a"]);
-        steady.look(
-            3 * HOLD,
-            &memory,
-            &proposals(&proposed(&["b"]), &memory, &BTreeSet::new()),
-        );
-        assert!(!steady.still(3 * HOLD));
+        assert_eq!(draw(&mut steady, 3 * HOLD, &memory, &["b"]), [false, true]);
         steady.away();
+        // The frame before that was still on its way.
+        steady.on_screen(3 * HOLD);
         assert!(!steady.still(9 * HOLD));
     }
 }

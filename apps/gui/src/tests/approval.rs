@@ -49,6 +49,16 @@ impl Ui {
         }
     }
 
+    fn reads_to_the_end(&mut self) {
+        for _ in 0..4 {
+            self.window.key(KeyEvent {
+                key: Key::PageDown,
+                mods: Mods::NONE,
+            });
+            self.window.frame(FRAME);
+        }
+    }
+
     pub(super) fn seconds(&mut self, seconds: u32) {
         for _ in 0..seconds * 60 {
             self.frame(PresentedOutcome::Presented(None));
@@ -243,19 +253,66 @@ fn cp13_gui_key_or_press_from_before_the_question_answers_it() {
     assert_eq!(ui.sent(), [answer(&host, Answer::Deny)]);
 
     ui.asks(&command);
-    for _ in 0..4 {
-        ui.window.key(KeyEvent {
-            key: Key::PageDown,
-            mods: Mods::NONE,
-        });
-        ui.window.frame(FRAME);
-    }
+    ui.reads_to_the_end();
     ui.seconds(1);
     ui.quickly("밖에서 한 번 실행");
     assert_eq!(ui.sent(), [], "a command waits for longer");
     ui.seconds(1);
     ui.quickly("밖에서 한 번 실행");
     assert_eq!(ui.sent(), [answer(&command, Answer::Approve)]);
+}
+
+#[test]
+fn cp13_gui_press_that_waited_for_a_window_that_stood_still_answers() {
+    for question in questions() {
+        let yes = question_yes(&question);
+        for click in [true, false] {
+            let mut ui = Ui::new((USUAL.0, 1400.0));
+            ui.asks(&question);
+            ui.reads_to_the_end();
+            let press = |ui: &mut Ui, name: &str| {
+                if click {
+                    ui.click_waits(name);
+                } else {
+                    ui.window.focus_by_role("button", name);
+                    ui.window.key(KeyEvent {
+                        key: Key::Enter,
+                        mods: Mods::NONE,
+                    });
+                }
+            };
+            press(&mut ui, yes);
+            ui.stood(3 * question.hold);
+            assert_eq!(ui.sent(), [], "{question:?}");
+            // Nor a no that was pressed before the card was there.
+            press(&mut ui, REFUSE);
+            ui.pressed(9 * question.hold);
+            ui.shortly();
+            assert_eq!(ui.sent(), [], "{question:?}");
+            // What is pressed late enough counts, however late it is heard.
+            press(&mut ui, yes);
+            ui.stood(question.hold);
+            assert_eq!(ui.sent(), [answer(&question, Answer::Approve)]);
+        }
+    }
+}
+
+/// Where the system does not say when something was pressed, the late turn of the window does.
+#[test]
+fn cp13_gui_window_that_stood_still_counts_the_time() {
+    let [push, ..] = questions();
+    let mut ui = Ui::new(USUAL);
+    ui.asks(&push);
+    let late = ui.window.clock() + 9.0;
+    let turn = ui.window.poll.unwrap();
+    ui.window
+        .update(|app, tx| assert!(turn(app, late, tx), "drawn again"));
+    ui.quickly("push 보내기");
+    ui.seconds(1);
+    ui.shortly();
+    assert_eq!(ui.sent(), []);
+    ui.quickly("push 보내기");
+    assert_eq!(ui.sent(), [answer(&push, Answer::Approve)]);
 }
 
 #[test]

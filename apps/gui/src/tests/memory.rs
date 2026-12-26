@@ -109,6 +109,25 @@ fn cp17_gui_click_after_the_list_moved_keeps_another_proposal() {
     assert_eq!(ui.asked(), [Remember::Keep(fixtures::PROPOSALS[1].into())]);
 }
 
+#[test]
+fn cp17_gui_press_that_waited_for_a_window_that_stood_still_counts() {
+    let proposal = "짧은 제안";
+    let mut ui = Ui::noting(WIDE, &[proposal]);
+    for (name, notes) in [("저장", Memory::default()), ("치우기", fixtures::memory())] {
+        // The list moves.
+        ui.notes_now(Ok(notes));
+        let name = format!("{name}: {proposal}");
+        ui.click_waits(&name);
+        ui.stood(Duration::from_secs(3));
+    }
+    assert_eq!(ui.asked(), []);
+    let save = format!("저장: {proposal}");
+    assert!(ui.names("button").contains(&save));
+    ui.click_waits(&save);
+    ui.stood(Duration::from_secs(1));
+    assert_eq!(ui.asked(), [Remember::Keep(proposal.into())]);
+}
+
 /// In a narrow window the page of the sessions lies over the notes.
 #[test]
 fn cp17_gui_time_before_a_press_counts_runs_under_another_page() {

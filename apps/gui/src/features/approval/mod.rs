@@ -8,24 +8,13 @@ mod ui;
 
 use std::time::Duration;
 
-use piecrust_client::approval::{Answer, Event, RequestId};
+use piecrust_client::approval::{Answer, Event};
 use piecrust_client::{Asking, Command, Yes};
 pub(crate) use ui::{band, scroll, view};
 
 use crate::shared::Port;
-use crate::shared::kit::{LiveRegion, PresentedOutcome, Tx};
-
-/// Seconds until a window that could not show a frame is asked again.
-const AGAIN: f64 = 1.0;
-
-/// The way of the first frame that has the question on it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Frame {
-    /// None is on its way. The next is asked for from this time on.
-    None(f64),
-    Drawn,
-    OnScreen,
-}
+use crate::shared::kit::{LiveRegion, Tx};
+use crate::shared::sight::{Sight, pressed_at};
 
 pub(crate) struct Approval {
     asking: Asking,
@@ -33,7 +22,7 @@ pub(crate) struct Approval {
     open: bool,
     /// The window has the keyboard of the system.
     active: bool,
-    frame: Frame,
+    sight: Sight,
     /// The last line of the question is in sight.
     end: bool,
     now: f64,
@@ -50,7 +39,7 @@ impl Default for Approval {
             open: false,
             // A window hears only of changes, and it begins in front.
             active: true,
-            frame: Frame::None(0.0),
+            sight: Sight::default(),
             end: false,
             now: 0.0,
             note: None,
@@ -77,7 +66,7 @@ impl Approval {
             self.news = Some(self.waits());
         }
         if self.asking.opens_at().is_none() {
-            self.frame = Frame::None(0.0);
+            self.sight.lose();
         }
         other
     }
@@ -98,7 +87,7 @@ impl Approval {
     pub(crate) fn leave(&mut self, away: bool) {
         if self.asking.leave(away) {
             self.open = false;
-            self.frame = Frame::None(0.0);
+            self.sight.lose();
             self.news = Some(self.waits());
         }
     }
@@ -115,7 +104,7 @@ impl Approval {
 
     fn starts_anew(&mut self) {
         self.asking.put_down();
-        self.frame = Frame::None(0.0);
+        self.sight.lose();
     }
 
     /// Whoever comes back to the window has not looked at the question until now.
@@ -132,20 +121,16 @@ impl Approval {
     pub(crate) fn tick<S: 'static>(&mut self, now: f64, port: Port<S, Self>, tx: &mut Tx) -> bool {
         let before = self.yes();
         self.now = now;
-        let id = self.asking.question().map(|question| question.id.clone());
-        let Some(id) = id.filter(|_| self.open && self.active) else {
+        if !(self.waits() && self.open && self.active) {
             return false;
-        };
-        match self.frame {
-            Frame::None(from) if now < from => tx.wake_at(from),
-            Frame::None(_) => {
-                self.frame = Frame::Drawn;
-                tx.after_presented(move |state: &mut S, outcome, _| {
-                    (port.get_mut)(state).presented(&id, outcome);
-                });
-            }
-            Frame::Drawn => {}
-            Frame::OnScreen => self.asking.on_screen(self.clock(), self.end),
+        }
+        let stood = self.asking.stood_still(self.clock());
+        if stood {
+            self.sight.lose();
+        }
+        let of = port.get_mut;
+        if self.sight.turn(now, tx, move |state| &mut of(state).sight) {
+            self.asking.on_screen(self.clock(), self.end);
         }
         if let Some(at) = self.asking.opens_at().map(|at| at.as_secs_f64())
             && at > now
@@ -156,18 +141,7 @@ impl Approval {
         if yes == Yes::Counts && before != yes {
             tx.announce("이제 승인할 수 있습니다", LiveRegion::Polite);
         }
-        yes != before
-    }
-
-    /// The time counts from the next turn, so it can only be longer than it has to be.
-    fn presented(&mut self, id: &RequestId, outcome: PresentedOutcome) {
-        let asked = self.asking.question().map(|question| &question.id);
-        if self.frame == Frame::Drawn && asked == Some(id) {
-            self.frame = match outcome {
-                PresentedOutcome::Presented(_) => Frame::OnScreen,
-                _ => Frame::None(self.now + AGAIN),
-            };
-        }
+        stood || yes != before
     }
 
     fn clock(&self) -> Duration {
@@ -178,9 +152,9 @@ impl Approval {
         self.asking.yes(self.clock())
     }
 
-    /// The command for this answer, if it counts now.
-    pub(crate) fn answer(&self, answer: Answer) -> Option<Command> {
-        self.asking.answer(answer, self.clock())
+    /// The command for this answer, if it counted when it was pressed.
+    pub(crate) fn answer(&self, answer: Answer, tx: &Tx) -> Option<Command> {
+        self.asking.answer(answer, pressed_at(tx))
     }
 
     pub(crate) fn sent(&mut self, sent: Result<(), &'static str>) {

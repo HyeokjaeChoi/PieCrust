@@ -70,6 +70,7 @@ mod settings;
 mod shell;
 mod shortcuts;
 pub mod slash;
+mod standing;
 mod tree;
 pub mod voice;
 

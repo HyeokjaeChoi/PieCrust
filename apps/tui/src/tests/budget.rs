@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind};
+use piecrust_client::approval::{Answer, Event as Approval};
 use piecrust_client::{Command, Desk, Open, Update};
 use piecrust_core::{Block, Event, Session};
 use piecrust_testkit::replay::{FarEnd, attached, id, link};
@@ -14,7 +15,7 @@ use piecrust_testkit::{CountingAllocator, fixtures};
 use ratatui::Viewport;
 use ratatui::layout::Rect;
 
-use super::{NONE, Ui};
+use super::{CTRL, NONE, Ui};
 use crate::app::{App, Message, drive};
 
 /// Allocations of one more piece of an open answer after `turns` turns, with the frame.
@@ -177,7 +178,10 @@ impl Running {
     }
 
     fn key(&self, code: KeyCode) {
-        self.send(Message::Input(Input::Key(KeyEvent::new(code, NONE))));
+        self.send(Message::Input(
+            Instant::now(),
+            Input::Key(KeyEvent::new(code, NONE)),
+        ));
     }
 
     /// Waits for a frame that holds `text`, and returns how many came until then.
@@ -205,15 +209,46 @@ fn budget_still_screen_draws_frames() {
         running.key(KeyCode::Down);
         running.key(KeyCode::PageUp);
         running.send(Message::Update(Box::new(Update::Sessions(Vec::new()))));
-        running.send(Message::Input(Input::FocusGained));
-        running.send(Message::Input(Input::Key(KeyEvent::new_with_kind(
-            KeyCode::Char('x'),
-            NONE,
-            KeyEventKind::Release,
-        ))));
+        running.send(Message::Input(Instant::now(), Input::FocusGained));
+        running.send(Message::Input(
+            Instant::now(),
+            Input::Key(KeyEvent::new_with_kind(
+                KeyCode::Char('x'),
+                NONE,
+                KeyEventKind::Release,
+            )),
+        ));
     }
     running.key(KeyCode::Char('2'));
     assert_eq!(running.frames_until("2"), 1);
+    running.send(Message::Stop(0));
+    assert_eq!(running.ui.join().unwrap(), 0);
+}
+
+/// The loop itself, with keys that say when they came.
+#[test]
+fn cp13_tui_loop_hears_a_key_as_if_it_was_pressed_only_then() {
+    let mut running = Running::start();
+    (0..500).for_each(|_| running.may_write.send(()).unwrap());
+    let [(push, _), ..] = fixtures::questions();
+    running.send(Message::Update(Box::new(Update::Approval(
+        Approval::Asked(push.clone()),
+    ))));
+    // The title of the terminal, in the frame that has the card.
+    running.frames_until("승인 대기");
+    let shown = Instant::now();
+    while shown.elapsed() < push.hold + Duration::from_millis(200) {
+        thread::park_timeout(Duration::from_millis(50));
+    }
+    let key = |c| Input::Key(KeyEvent::new(KeyCode::Char(c), CTRL));
+    running.send(Message::Input(shown, key('y')));
+    running.send(Message::Input(Instant::now(), key('n')));
+    let refusal = Command::Answer {
+        id: push.id,
+        unknown: push.unknown,
+        answer: Answer::Deny,
+    };
+    assert_eq!(running.far.wait(), Some(refusal));
     running.send(Message::Stop(0));
     assert_eq!(running.ui.join().unwrap(), 0);
 }

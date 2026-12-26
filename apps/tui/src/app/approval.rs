@@ -159,31 +159,34 @@ impl Approval {
 
     /// Returns whether the page changed.
     pub(super) fn tick(&mut self, now: Instant) -> bool {
-        let before = self.yes();
+        let before = self.yes(self.clock());
         self.now = now;
-        self.open && self.yes() != before
+        let stood = self.asking.stood_still(self.clock());
+        self.open && (stood || self.yes(self.clock()) != before)
     }
 
-    fn yes(&self) -> Yes {
-        self.asking.yes(self.clock())
+    /// For a key that was pressed then.
+    fn yes(&self, pressed: Duration) -> Yes {
+        self.asking.yes(pressed)
     }
 
     pub(super) fn sent(&mut self) {
         self.asking.sent();
     }
 
-    pub(super) fn key(&mut self, key: &KeyEvent) -> Did {
-        let now = self.clock();
+    /// `at`: when it was pressed.
+    pub(super) fn key(&mut self, key: &KeyEvent, at: Instant) -> Did {
+        let pressed = at.saturating_duration_since(self.start);
         if keys::APPROVE.is(key) {
             if self.small {
                 return Did::Say("창이 좁아 질문을 다 보일 수 없어서 승인할 수 없습니다");
             }
-            return match self.yes() {
+            return match self.yes(pressed) {
                 Yes::Unread => Did::Say("끝까지 읽어야 승인할 수 있습니다. PgDn으로 넘기세요"),
                 Yes::Blocked => Did::Say("승인을 기록할 수 없어서 지금은 거부만 할 수 있습니다"),
                 Yes::Counts | Yes::TooEarly | Yes::Answered => self
                     .asking
-                    .answer(Answer::Approve, now)
+                    .answer(Answer::Approve, pressed)
                     .map_or(Did::Nothing, Did::Answer),
             };
         }
@@ -193,7 +196,7 @@ impl Approval {
             } else {
                 Did::RefuseAndStop
             };
-            let refusal = self.asking.answer(Answer::Deny, now);
+            let refusal = self.asking.answer(Answer::Deny, pressed);
             return refusal.map_or(Did::Nothing, does);
         }
         if keys::ESCAPE.is(key) {
@@ -304,7 +307,7 @@ impl Approval {
 
         // Of a short question the keys come right below it.
         let end = 1 + self.rows.min(self.height);
-        let yes = self.yes();
+        let yes = self.yes(self.clock());
         let state = match yes {
             _ if below > 0 => format!(" 아래에 {below}줄이 더 있습니다. PgDn으로 끝까지 읽으세요 "),
             Yes::Answered => " 답을 보냈습니다 ".to_owned(),

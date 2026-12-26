@@ -7,6 +7,7 @@ use piecrust_protocol::approval::{Answer, Directory, Ending, Event, Question, Re
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::Command;
+use crate::standing::Standing;
 use piecrust_core::{MAX_MARKS, joins};
 
 /// Follows [`Update::Approval`](crate::Update::Approval). Start anew with every
@@ -18,10 +19,9 @@ pub struct Asking {
     question: Option<Question>,
     /// The session that asks is being left for another one.
     away: bool,
-    /// Since when it is on the screen.
-    shown: Option<Duration>,
-    /// Its last line has been on the screen.
-    read: bool,
+    shown: Standing,
+    /// Since when its last line has been on the screen.
+    read: Option<Duration>,
     /// An answer is on its way.
     answered: bool,
     /// The last approval did not count.
@@ -67,7 +67,7 @@ impl Asking {
             Event::NotCounted(id) if current(&id) => {
                 (self.answered, self.not_counted) = (false, true);
                 // The answer was for a screen that did not say so.
-                self.shown = None;
+                self.shown.gone();
                 return false;
             }
             Event::CannotRecord(why) => {
@@ -111,43 +111,56 @@ impl Asking {
     /// is on that frame.
     pub fn on_screen(&mut self, now: Duration, end: bool) {
         if self.question().is_some() {
-            self.shown = self.shown.or(Some(now));
-            self.read |= end;
+            self.shown.on_screen(now);
+            self.read = self.read.or(end.then_some(now));
         }
     }
 
     /// The question is not on the screen any more, and still waits. Its time begins anew when it
     /// comes back.
     pub fn put_down(&mut self) {
-        self.shown = None;
+        self.shown.gone();
+    }
+
+    /// Call it with every turn of the UI, before what was pressed. Returns whether the UI has
+    /// stood still while the question was read. Then its time begins anew with the next frame, so
+    /// draw one, and call [`on_screen`](Self::on_screen).
+    pub fn stood_still(&mut self, now: Duration) -> bool {
+        let hold = self.question.as_ref().map(|question| question.hold);
+        hold.is_some_and(|hold| self.shown.stood_still(now, hold))
     }
 
     /// When the first approval counts, if nothing else is in the way. Draw a frame then.
     pub fn opens_at(&self) -> Option<Duration> {
-        Some(self.shown? + self.question.as_ref()?.hold)
+        self.shown.opens_at(self.question.as_ref()?.hold)
     }
 
-    pub fn yes(&self, now: Duration) -> Yes {
+    /// For what was `pressed` then, which may be long before the UI comes to it.
+    pub fn yes(&self, pressed: Duration) -> Yes {
+        let hold = self.question.as_ref().map(|question| question.hold);
         if self.answered {
             Yes::Answered
         } else if self.blocked.is_some() {
             Yes::Blocked
-        } else if !self.read {
-            Yes::Unread
-        } else if self.opens_at().is_none_or(|at| now < at) {
-            Yes::TooEarly
+        } else if let Some(read) = self.read {
+            let meant = hold.is_some_and(|hold| self.shown.is_meant(pressed, hold));
+            if meant && pressed >= read {
+                Yes::Counts
+            } else {
+                Yes::TooEarly
+            }
         } else {
-            Yes::Counts
+            Yes::Unread
         }
     }
 
-    /// The command for this answer, if it counts now. A no counts as soon as the question is on
-    /// the screen. Call [`sent`](Self::sent) when the command is on its way.
-    pub fn answer(&self, answer: Answer, now: Duration) -> Option<Command> {
+    /// The command for this answer, if it counted when it was `pressed`. A no counts as soon as the
+    /// question is on the screen. Call [`sent`](Self::sent) when the command is on its way.
+    pub fn answer(&self, answer: Answer, pressed: Duration) -> Option<Command> {
         let question = self.question()?;
         let counts = match answer {
-            Answer::Approve => self.yes(now) == Yes::Counts,
-            Answer::Deny => self.shown.is_some() && !self.answered,
+            Answer::Approve => self.yes(pressed) == Yes::Counts,
+            Answer::Deny => self.shown.is_meant(pressed, Duration::ZERO) && !self.answered,
         };
         counts.then_some(Command::Answer {
             id: question.id.clone(),
@@ -613,7 +626,9 @@ mod tests {
         asking.on_screen(20 * SECOND, true);
         // Counted from the first frame, not from the last.
         assert_eq!(asking.yes(10 * SECOND), Yes::TooEarly);
-        assert_eq!(answers(&asking, 11 * SECOND), [true, true]);
+        assert_eq!(answers(&asking, 20 * SECOND), [true, true]);
+        // Pressed before the end was there, and heard only now.
+        assert_eq!(answers(&asking, 19 * SECOND), [false, true]);
 
         asking.put_down();
         assert_eq!(answers(&asking, 30 * SECOND), [false, false]);
@@ -625,6 +640,35 @@ mod tests {
         assert_eq!(answers(&asking, 32 * SECOND), [false, false]);
         asking.on_screen(32 * SECOND, true);
         assert_eq!(answers(&asking, 32 * SECOND), [false, true]);
+    }
+
+    /// A UI that stands still hears of a key long after it was pressed. If not even the time of the
+    /// key is to be had, the late turn says it.
+    #[test]
+    fn cp13_key_that_waited_for_a_ui_answers_what_nobody_has_read() {
+        let mut asking = Asking::default();
+        asking.take(asked(1, 0));
+        assert!(!asking.stood_still(5 * SECOND), "it was not on the screen");
+        asking.on_screen(5 * SECOND, true);
+        // Heard at 9 seconds, and the key has its own time.
+        assert_eq!(answers(&asking, 4 * SECOND), [false, false]);
+        assert_eq!(answers(&asking, 5 * SECOND + SECOND / 2), [false, true]);
+
+        // A turn on time, and after that no pause is too long.
+        assert!(!asking.stood_still(6 * SECOND + SECOND / 10));
+        assert!(!asking.stood_still(90 * SECOND));
+        assert_eq!(answers(&asking, 90 * SECOND), [true, true]);
+
+        // No turn between the first frame and the late one, so it begins anew with a frame.
+        asking.put_down();
+        asking.on_screen(100 * SECOND, true);
+        assert!(!asking.stood_still(100 * SECOND + SECOND / 2));
+        assert!(asking.stood_still(102 * SECOND));
+        assert_eq!(answers(&asking, 109 * SECOND), [false, false]);
+        assert_eq!(asking.opens_at(), None);
+        asking.on_screen(110 * SECOND, true);
+        assert_eq!(asking.opens_at(), Some(111 * SECOND));
+        assert_eq!(answers(&asking, 111 * SECOND), [true, true]);
     }
 
     #[test]

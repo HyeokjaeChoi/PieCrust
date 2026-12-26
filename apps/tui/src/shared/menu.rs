@@ -94,8 +94,22 @@ pub(crate) trait Overlay {
     /// The list that was asked for.
     fn listed(&mut self, _sessions: &[SessionEntry]) {}
 
-    /// The time, before each key and frame. For a page where a key counts only after a while.
-    fn tick(&mut self, _now: Instant) {}
+    /// The time, before each key and frame. For a page where a key counts only after a while, as
+    /// the next ones are. Returns whether it has to be drawn again.
+    fn tick(&mut self, _now: Instant) -> bool {
+        false
+    }
+
+    /// When a key begins to count. It wants a turn then.
+    fn opens_at(&self) -> Option<Instant> {
+        None
+    }
+
+    /// Its last frame has reached the terminal.
+    fn written(&mut self) {}
+
+    /// When the key that comes next was pressed.
+    fn pressed(&mut self, _at: Instant) {}
 
     /// The card of an approval lies over it.
     fn covered(&mut self) {}
