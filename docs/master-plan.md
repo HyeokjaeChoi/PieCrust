@@ -572,6 +572,19 @@ debug = "line-tables-only"
 debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
+# GUI 테스트의 시간 대부분을 쓰는 창 도구의 crate. debug assertion과 overflow 검사는 켜진다.
+[profile.dev.package.rune-el]
+opt-level = 2
+[profile.dev.package.rune-font]
+opt-level = 2
+[profile.dev.package.rune-motion]
+opt-level = 2
+[profile.dev.package.rune-runtime]
+opt-level = 2
+[profile.dev.package.rune-runtime-paint]
+opt-level = 2
+[profile.dev.package.rune-unicode]
+opt-level = 2
 ```
 
 `panic = "abort"`는 켜지 않는다. release 빌드 시간이 부담이 되면 `codegen-units`부터 올린다. `default-members`에서 `apps/gui`를 빼고, 게이트는 늘 `--workspace`를 쓴다.
