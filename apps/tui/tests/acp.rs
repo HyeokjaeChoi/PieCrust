@@ -27,6 +27,9 @@ type Tried = Result<(), Box<dyn Error>>;
 /// where it was.
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// One pixel, in base64.
+const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
 fn bash(command: &str) -> Reply {
     Reply::Message(vec![Block::tool(
         "bash",
@@ -148,6 +151,18 @@ impl Editor {
         (error["code"].as_i64().unwrap(), words.to_owned())
     }
 
+    /// The answer to this prompt, once the session has come to rest.
+    fn prompted(&mut self, session: &str, text: &str) -> (Vec<Value>, Result<Value, Value>) {
+        loop {
+            match self.ask("session/prompt", prompt(session, text)) {
+                (_, Err(error)) if error["message"].as_str().unwrap().contains("다른 화면") => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                answer => return answer,
+            }
+        }
+    }
+
     /// A new session in the workspace.
     fn session(&mut self, home: &RealHome) -> String {
         let new = json!({ "cwd": home.workspace(), "mcpServers": [] });
@@ -257,7 +272,7 @@ fn cp28_editor_does_not_get_the_conversation_it_has_opened() -> Tried {
         "{ignored}"
     );
 
-    let (updates, end) = editor.ask("session/prompt", prompt(&session, "6 곱하기 7은?"));
+    let (updates, end) = editor.ask("session/prompt", prompt(&session, "◈ 6 곱하기 7은?"));
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
     assert_eq!(text(&updates, "agent_thought_chunk"), "생각");
     let said = text(&updates, "agent_message_chunk");
@@ -282,7 +297,7 @@ fn cp28_editor_does_not_get_the_conversation_it_has_opened() -> Tried {
         (last("status"), last("kind")),
         ("completed".into(), "execute".into())
     );
-    assert_eq!(last("title"), "bash: echo $((40+2))");
+    assert_eq!(last("title"), "`bash: echo $((40+2))`");
     let output = last("content")[0]["content"]["text"].to_string();
     assert!(output.contains("42"), "{output}");
     let plan = updates
@@ -307,7 +322,7 @@ fn cp28_editor_does_not_get_the_conversation_it_has_opened() -> Tried {
     };
     assert_eq!(
         (&entry["sessionId"], &entry["title"]),
-        (&json!(session), &"6 곱하기 7은?".into())
+        (&json!(session), &"◇ 6 곱하기 7은?".into())
     );
     assert_eq!(entry["cwd"], json!(home.workspace()));
     let elsewhere = editor
@@ -322,7 +337,7 @@ fn cp28_editor_does_not_get_the_conversation_it_has_opened() -> Tried {
     let load = json!({ "sessionId": session, "cwd": entry["cwd"], "mcpServers": [] });
     let (updates, answer) = editor.ask("session/load", load.clone());
     assert_eq!(answer.unwrap()["modes"]["currentModeId"], "normal");
-    assert_eq!(text(&updates, "user_message_chunk"), "6 곱하기 7은?");
+    assert_eq!(text(&updates, "user_message_chunk"), "◇ 6 곱하기 7은?");
     assert!(text(&updates, "agent_message_chunk").ends_with("답은 마흔둘"));
     let (_, end) = editor.ask("session/prompt", prompt(&session, "더?"));
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
@@ -331,9 +346,16 @@ fn cp28_editor_does_not_get_the_conversation_it_has_opened() -> Tried {
         asked.contains("6 곱하기 7은?") && asked.contains("더?"),
         "{asked}"
     );
+    // One that is refused changes nothing.
+    let mut elsewhere = load.clone();
+    elsewhere["cwd"] = json!("/usr");
+    assert_eq!(editor.refused("session/load", elsewhere).0, -32602);
+    let mode = json!({ "sessionId": session, "modeId": "normal" });
+    assert_eq!(editor.ask("session/set_mode", mode).1, Ok(json!({})));
     // Once more on the same connection.
     let (updates, _) = editor.ask("session/load", load);
-    assert_eq!(text(&updates, "user_message_chunk"), "6 곱하기 7은?더?");
+    let words = text(&updates, "user_message_chunk");
+    assert_eq!(words, "◇ 6 곱하기 7은?더?");
     editor.leaves();
     Ok(())
 }
@@ -401,7 +423,7 @@ fn cp28_editor_approves_something() -> Tried {
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
     let [server, new] = home.main()?;
     assert_eq!(server, new);
-    assert!(text(&updates, "agent_message_chunk").contains("◈ PieCrust: 승인함 · git push"));
+    assert!(text(&updates, "agent_message_chunk").contains("◈ PieCrust: `승인함 · git push"));
 
     // Whoever stops the work in the editor refuses what waits.
     let id = editor.request("session/prompt", prompt(&session, "다시"));
@@ -410,7 +432,7 @@ fn cp28_editor_approves_something() -> Tried {
     let (updates, end) = editor.answer(id);
     assert_eq!(end.unwrap()["stopReason"], "cancelled");
     let said = text(&updates, "agent_message_chunk");
-    assert!(said.contains("◈ PieCrust: 중단됨 · git push"), "{said}");
+    assert!(said.contains("◈ PieCrust: `중단됨 · git push"), "{said}");
     assert_eq!(home.main()?[0], server, "nothing was pushed");
     editor.leaves();
     Ok(())
@@ -420,7 +442,7 @@ fn cp28_editor_approves_something() -> Tried {
 fn cp28_broken_or_hostile_editor_gets_more_than_an_error() -> Tried {
     let home = RealHome::new([says("답")])?;
     let Some(home) = home else { return Ok(()) };
-    let denied = home.path().join("closed");
+    let denied = home.path().join("my closed");
     fs::create_dir(&denied)?;
     fs::write(denied.join("a.txt"), "geheim")?;
     home.policy(&format!("denied_paths = ['{}']", denied.display()))?;
@@ -490,10 +512,17 @@ fn cp28_broken_or_hostile_editor_gets_more_than_an_error() -> Tried {
     fs::write(home.workspace().join(".env"), "KEY=geheim")?;
     let env = home.workspace().join(".env").display().to_string();
     let env = json!({ "uri": format!("file://{env}"), "text": "KEY=geheim" });
-    let closed = format!("zed://file{}/a.txt", denied.display());
+    let file = denied.join("a.txt").display().to_string();
+    let plus = file.replace('/', "%2F").replace(' ', "+");
+    let twice = file.replace('/', "%252F").replace(' ', "%2520");
+    let text_of =
+        |uri: &str| json!({ "type": "resource", "resource": { "uri": uri, "text": "geheim" } });
     for block in [
         json!({ "type": "resource", "resource": env }),
-        json!({ "type": "resource", "resource": { "uri": closed, "text": "geheim" } }),
+        text_of(&format!("zed://file{file}")),
+        text_of(&format!("zed:///agent/merge-conflict?path={plus}")),
+        text_of(&format!("zed:///agent/merge-conflict?path={twice}")),
+        json!({ "type": "image", "data": PNG, "mimeType": "image/png", "uri": format!("file://{file}") }),
         json!({ "type": "audio", "data": "", "mimeType": "audio/wav" }),
         json!({ "type": "image", "data": "aGk=", "mimeType": "image/png" }),
     ] {
@@ -511,7 +540,15 @@ fn cp28_broken_or_hostile_editor_gets_more_than_an_error() -> Tried {
     );
     // The connection has survived all of it, and the model has seen nothing.
     assert_eq!(home.model.requests().len(), 0);
-    let (updates, end) = editor.ask("session/prompt", prompt(&session, "안녕"));
+    let blocks = json!([
+        { "type": "text", "text": "안녕 " },
+        text_of("zed:///agent/diagnostics?include_warnings=true"),
+        text_of("https://a.example/home/x"),
+    ]);
+    let (updates, end) = editor.ask(
+        "session/prompt",
+        json!({ "sessionId": session, "prompt": blocks }),
+    );
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
     assert_eq!(text(&updates, "agent_message_chunk"), "답");
     editor.leaves();
@@ -533,11 +570,20 @@ fn cp28_work_stops_or_is_lost_with_the_editor() -> Tried {
     for (run, answer) in [(1, "첫 답"), (2, "끝까지 한 답")] {
         let mut editor = Editor::greeted(&home)?;
         let session = editor.session(&home);
-        editor.request("session/prompt", prompt(&session, "오래 걸리는 일"));
-        until("the command runs", || file("running", run).exists());
         if run == 1 {
+            // At once, with much still on its way.
+            let large = json!({ "uri": "zed:///large", "text": "x".repeat(2 << 20) });
+            let blocks = json!([
+                { "type": "text", "text": "오래 걸리는 일" },
+                { "type": "resource", "resource": large },
+            ]);
+            let params = json!({ "sessionId": session, "prompt": blocks });
+            editor.request("session/prompt", params);
             editor.leaves();
+            until("the command runs", || file("running", run).exists());
         } else {
+            editor.request("session/prompt", prompt(&session, "오래 걸리는 일"));
+            until("the command runs", || file("running", run).exists());
             editor.child.kill()?;
             editor.child.wait()?;
         }
@@ -572,27 +618,23 @@ fn cp28_two_editors_in_one_session_show_different_conversations() -> Tried {
     until("the command runs", || {
         home.workspace().join("running").exists()
     });
-    let (updates, answer) = two.ask("session/load", load);
+    let (updates, answer) = two.ask("session/load", load.clone());
     answer.unwrap();
     assert_eq!(text(&updates, "user_message_chunk"), "하나");
     let (code, said) = two.refused("session/prompt", prompt(&session, "둘"));
     assert!(code == -32603 && said.contains("다른 화면"), "{said}");
     // What it did not start it does not stop, not even by closing.
     two.tell("session/cancel", json!({ "sessionId": session }));
+    let close = json!({ "sessionId": session });
+    assert_eq!(two.ask("session/close", close).1, Ok(json!({})));
+    two.ask("session/load", load).1.unwrap();
     fs::write(home.workspace().join("go"), "")?;
     let (updates, end) = one.answer(id);
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
     assert!(text(&updates, "agent_message_chunk").ends_with("같은 답"));
     two.until_said(String::new(), "같은 답");
     // Now it may, once it has heard of the end too, and the first one sees whose words these are.
-    let (updates, end) = loop {
-        match two.ask("session/prompt", prompt(&session, "둘")) {
-            (_, Err(error)) if error["message"].as_str().unwrap().contains("다른 화면") => {
-                thread::sleep(Duration::from_millis(50));
-            }
-            answer => break answer,
-        }
-    };
+    let (updates, end) = two.prompted(&session, "둘");
     assert_eq!(end.unwrap()["stopReason"], "end_turn");
     assert_eq!(text(&updates, "user_message_chunk"), "");
     one.until("the prompt of the other", |update| {
@@ -601,6 +643,33 @@ fn cp28_two_editors_in_one_session_show_different_conversations() -> Tried {
     one.until_said(String::new(), "둘째 답");
     one.leaves();
     two.leaves();
+    Ok(())
+}
+
+#[test]
+fn cp28_work_of_a_session_that_the_editor_has_closed_goes_on() -> Tried {
+    let home = RealHome::new([
+        bash("touch running; while [ ! -e go ]; do sleep 0.1; done; touch done"),
+        says("둘째 답"),
+    ])?;
+    let Some(home) = home else { return Ok(()) };
+    let mut editor = Editor::greeted(&home)?;
+    let session = editor.session(&home);
+    let id = editor.request("session/prompt", prompt(&session, "하나"));
+    let file = |name: &str| home.workspace().join(name);
+    until("the command runs", || file("running").exists());
+    let close = editor.request("session/close", json!({ "sessionId": session }));
+    assert_eq!(editor.answer(id).1.unwrap()["stopReason"], "cancelled");
+    assert_eq!(editor.answer(close).1, Ok(json!({})));
+    let load = json!({ "sessionId": session, "cwd": home.workspace(), "mcpServers": [] });
+    editor.ask("session/load", load).1.unwrap();
+    let (updates, _) = editor.prompted(&session, "둘");
+    assert!(text(&updates, "agent_message_chunk").ends_with("둘째 답"));
+    // Nobody is there who waits for it.
+    fs::write(file("go"), "")?;
+    thread::sleep(Duration::from_secs(1));
+    assert!(!file("done").exists());
+    editor.leaves();
     Ok(())
 }
 
@@ -650,13 +719,12 @@ fn cp28_choice_or_file_of_the_editor_does_not_reach_the_model() -> Tried {
         less
     );
 
-    // The start of a PNG, in base64, and the lines that the user has selected.
-    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    // A picture, and the lines that the user has selected.
     let uri = format!("file://{}/src/a.rs#L1:2", home.workspace().display());
     let blocks = json!([
         { "type": "text", "text": "봐 " },
         { "type": "resource", "resource": { "uri": uri, "text": "fn chosen() {}" } },
-        { "type": "image", "data": png, "mimeType": "image/png" },
+        { "type": "image", "data": PNG, "mimeType": "image/png" },
     ]);
     let (_, end) = editor.ask(
         "session/prompt",
@@ -673,7 +741,7 @@ fn cp28_choice_or_file_of_the_editor_does_not_reach_the_model() -> Tried {
     );
     let asked = asked.to_string();
     assert!(
-        asked.contains("src/a.rs#L1:2") && asked.contains(png),
+        asked.contains("src/a.rs#L1:2") && asked.contains(PNG),
         "{asked}"
     );
     assert!(

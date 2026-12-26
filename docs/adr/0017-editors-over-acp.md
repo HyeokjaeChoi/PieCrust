@@ -8,11 +8,17 @@
 
 **편집기가 주는 MCP 서버도 쓰지 않는다.** 서버는 사용자가 `mcp.toml`에 적은 것만 쓴다([ADR 0011](0011-mcp-servers.md)). 편집기의 목록은 저장소의 설정에서 왔을 수 있다. 몇 개를 쓰지 않았는지 대화에 적는다. 이름과 환경 변수는 적지 않는다.
 
-**프롬프트에 붙인 내용은 첨부 파일의 규칙을 따른다.** 편집기가 bytes를 보내므로 경로를 열어 읽지 않는다. 그림과 붙인 글(`image`, `resource`)은 다른 화면에서 붙인 파일처럼 내용으로 종류를 가리고, 개수와 크기를 재고, 읽기 전용 사본으로 두며, 이름은 자료로만 모델에게 간다. 이름이나 내용이 비밀로 보이거나 경로가 `.env*`나 `denied_paths`이면 그 프롬프트를 보내지 않고 어느 파일 때문인지 답한다. 편집기마다 주소를 쓰는 법이 달라서, `file:`이 아닌 주소는 그 안에서 경로일 수 있는 것을 모두 본다. 알 수 없는 경로나 제때 열리지 않는 곳이면 보내지 않는다. 다른 화면은 이때 한 번 더 묻지만 여기에는 물을 자리가 없다. 링크(`resource_link`)는 경로만 전하고 샌드박스가 안에서 읽는다. 소리는 받지 않는다.
+**프롬프트에 붙인 내용은 첨부 파일의 규칙을 따른다.** 편집기가 bytes를 보내므로 경로를 열어 읽지 않는다. 그림과 붙인 글(`image`, `resource`)은 다른 화면에서 붙인 파일처럼 내용으로 종류를 가리고, 개수와 크기를 재고, 읽기 전용 사본으로 두며, 이름은 자료로만 모델에게 간다. 이름이나 내용이 비밀로 보이거나 경로가 `.env*`나 `denied_paths`이면 그 프롬프트를 보내지 않고 어느 파일 때문인지 답한다. `file:` 주소는 어느 파일인지 알 수 없어도 보내지 않는다. 다른 화면은 이때 한 번 더 묻지만 여기에는 물을 자리가 없다. 링크(`resource_link`)는 경로만 전하고 샌드박스가 안에서 읽는다. 소리는 받지 않는다.
+
+`file:`이 아닌 주소에서 경로를 찾는 것은 **실수를 막는 도움이고 경계가 아니다.** 편집기는 사용자의 권한으로 돌고, 같은 글을 주소 없이 보낼 수도 있다. 편집기마다 제 주소가 있고 대부분은 파일이 아니므로(대화, 진단, diff) 모르는 것은 보낸다. 웹 주소는 보지 않는다. 나머지는 경로와 query의 값마다 `%XX`와 `+`를 두 번까지 풀어 보고, 닫힌 경로나 비밀의 이름이 나오면 보내지 않는다.
 
 **모드, 모델, 추론 강도는 편집기에서 고른다.** 1판의 session config options로 내주고, 세션이 내놓은 이름만 받아 다른 화면과 같은 명령으로 보낸다. 한도와 알림이 그대로다. 비용 한도는 PieCrust의 화면에서만 바꾼다.
 
-**편집기에 닿는 글은 온 곳이 보인다.** PieCrust의 줄은 언제나 `◈ PieCrust: `로 시작한다. 다른 글에 있는 `◈`는 모두 `◇`로 바꾸므로 모델도 도구의 출력도 그 표시를 달지 못한다. 안에서 온 알림과 오류는 그 표시 뒤에 온 곳과 함께 따옴표 안에 한 줄로 든다. 모델의 답은 답으로, 도구의 출력은 도구 호출 안에 간다. stdout에는 프로토콜만 나간다. 한 줄은 16MiB, 연 세션은 16개, 기다리는 요청은 종류마다 정한 수까지다.
+**편집기에 닿는 글은 온 곳이 보인다.** PieCrust의 줄은 언제나 `◈ PieCrust: `로 시작하고, 다른 글에 있는 `◈`는 `◇`로 바꾼다. 줄을 가려 보는 도움일 뿐 증명이 아니다. 닮은 글자는 많다. **승인은 PieCrust의 화면에서 한 것만 승인이다.** 안에서 온 알림과 오류는 그 표시 뒤에 온 곳과 함께 따옴표와 코드 안에 한 줄로 든다. 모델의 답은 답으로, 도구의 출력은 도구 호출 안에 간다.
+
+**안에서 온 글은 그림도 태그도 되지 않는다.** ACP의 글은 Markdown이다. 편집기가 `![…](https://…)`를 그리면서 그 주소를 가져가면 도메인 승인을 거치지 않고 데이터가 나간다. 그래서 코드 밖에서는 그림, HTML 태그, `&#9672;` 같은 문자 참조를 쓴 그대로 보이게 한다. 링크는 누를 때만 열리므로 둔다. 코드인지는 Markdown을 읽는 누구나 그렇게 볼 때만 코드로 치고, 모르면 막는다. 그래서 인용 안의 코드나 표 안에서 `|`가 든 코드에는 `\`나 `&#91;`이 더 보일 수 있다. 도구의 출력과 도구 호출의 제목은 통째로 코드 안에 둔다. 글이 조각으로 와도 판단은 이어지고, 표시의 중간에서 끊긴 조각은 다음 조각이나 끝까지 붙들어 둔다.
+
+stdout에는 프로토콜만 나간다. 한 줄은 16MiB, 연 세션은 16개, 기다리는 요청은 종류마다 정한 수까지다.
 
 ## Considered Options
 
@@ -37,16 +43,21 @@
 - 편집기가 죽거나 닫혀도 도는 일은 끝까지 돈다. 화면을 닫을 때와 같다. `session/close`는 편집기가 시킨 일만 멈춘다.
 - 다른 화면이 시킨 일이 도는 동안 온 프롬프트는 줄을 세우지 않고 오류로 답한다.
 - 명세는 모든 agent가 stdio MCP 서버를 받아야 한다고 한다(MUST). 여기서는 따르지 않는다.
+- 코드 안은 고치지 않는다. 코드를 그림으로 그리는 편집기(mermaid 따위)가 그 안의 주소를 가져가는지는 편집기에 달렸다. 명세가 Markdown이라고 하지 않은 칸(모델과 명령의 이름과 설명, 목록의 제목, `rawInput`, diff)은 글자 그대로 간다.
+- 잘게 채운 16MiB짜리 한 줄은 읽는 동안 메모리를 2GiB 가까이 쓴다. 줄을 통째로 JSON 값으로 만들기 때문이다. 고장 난 편집기만 그런 줄을 보내므로 그대로 둔다.
 - 1판만 말한다. 2판만 아는 편집기는 연결을 끝낸다.
 
 ## 검사
 
 - 편집기에서는 승인할 수 없고, 기다린다는 말이 도구 호출에 남는다: `cp28_editor_approves_something`, `cp28_call_that_waits_for_an_approval_looks_like_one_that_runs`
-- 거절된 까닭을 편집기가 듣는다: `cp28_editor_does_not_hear_that_nobody_answered`
+- 거절된 까닭과 끝난 까닭을 편집기가 듣는다: `cp28_editor_does_not_hear_that_nobody_answered`, `cp28_prompt_ends_in_another_way_than_its_run`, `cp28_run_that_failed_without_a_connection_looks_whole`
+- 모델의 질문은 모델에게 돌아가고, 다른 화면의 질문은 그 화면이 답한다: `cp28_question_of_the_model_waits_or_is_answered_for_another_screen`
 - 편집기가 준 MCP 서버를 쓰지 않는다고 적고, 대화가 빠짐없이 간다: `cp28_editor_does_not_get_the_conversation_it_has_opened`
-- 붙인 내용은 첨부의 규칙을 따른다: `cp28_content_from_the_editor_goes_around_the_rules_for_attached_files`, `cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name`, `cp28_denied_file_comes_in_under_another_scheme`
+- 붙인 내용은 첨부의 규칙을 따른다: `cp28_content_from_the_editor_goes_around_the_rules_for_attached_files`, `cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name`, `cp28_denied_file_comes_in_under_another_scheme`, `cp28_harmless_address_is_refused_as_a_closed_file`
 - 모델, 추론 강도, 모드, 붙인 것이 모델에 닿는다: `cp28_choice_or_file_of_the_editor_does_not_reach_the_model`
 - 온 곳이 보인다: `cp28_words_from_inside_stand_as_a_line_of_piecrust`, `cp28_text_from_inside_has_the_sign_of_piecrust`
-- 한도와 오류: `cp28_broken_or_hostile_editor_gets_more_than_an_error`, `cp28_line_without_an_end_fills_the_memory_or_hides_the_next_one`, `cp28_editor_opens_or_asks_without_a_limit`, `cp28_place_that_does_not_answer_holds_the_editor`
-- 편집기가 죽어도 일이 끝까지 돌고, 남의 일은 멈추지 않는다: `cp28_work_stops_or_is_lost_with_the_editor`, `cp28_two_editors_in_one_session_show_different_conversations`
+- 안에서 온 글이 그림이나 태그가 되지 않는다: `cp28_text_from_inside_is_drawn_as_an_image_or_a_tag`, `cp28_editor_draws_an_image_a_tag_or_a_character_from_inside`, `cp28_message_stands_in_the_code_of_the_one_before`, `cp28_fence_that_was_left_open_turns_the_next_message_round`, `cp28_words_from_inside_leave_the_code_that_they_stand_in`, `cp28_code_from_inside_gets_marks_that_nobody_wrote`
+- 모델이 부른 경로가 워크스페이스 밖이면 편집기에 이름을 주지 않는다: `cp28_model_names_a_file_outside_the_workspace_to_the_editor`, `cp28_link_of_the_workspace_leads_the_editor_out`
+- 한도와 오류: `cp28_broken_or_hostile_editor_gets_more_than_an_error`, `cp28_line_without_an_end_fills_the_memory_or_hides_the_next_one`, `cp28_editor_opens_or_asks_without_a_limit`, `cp28_place_that_does_not_answer_holds_the_editor`, `cp28_folder_that_does_not_answer_holds_the_editor`
+- 편집기가 죽어도 일이 끝까지 돌고, 남의 일은 멈추지 않는다: `cp28_work_stops_or_is_lost_with_the_editor`, `cp28_two_editors_in_one_session_show_different_conversations`, `cp28_work_of_a_session_that_the_editor_has_closed_goes_on`
 - 검사 없음: 편집기의 파일과 터미널 기능을 쓰지 않는다. 그것을 부르는 코드가 없다는 결정이고, 시험의 편집기는 `session/update` 말고 어떤 요청이 와도 실패한다.

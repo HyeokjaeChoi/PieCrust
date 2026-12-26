@@ -5,16 +5,20 @@ use std::io::{self, BufRead, Read, Write};
 use piecrust_core::quoted;
 use serde_json::{Map, Value, json};
 
+use crate::shared::marks::code;
+
 /// Before each line of PieCrust's own, wherever the editor shows it. What comes from inside the
-/// sandbox stands behind it in quotes, on one line.
+/// sandbox stands behind it in quotes and in code, on one line.
 pub(crate) const OURS: &str = "◈ PieCrust: ";
-/// Its sign, which no other text that the editor gets has: see [`theirs`].
+/// Its sign, which text from inside does not get: see [`theirs`]. That helps to tell the lines apart
+/// and proves nothing: other characters look much like it.
 pub(crate) const SIGN: &str = "◈";
 
-/// Text that is not PieCrust's own, so that no line of it begins as one of those.
+/// Text that is not PieCrust's own.
 pub(crate) fn theirs(text: &str) -> String {
     text.replace(SIGN, "◇")
 }
+
 /// Bytes of one message. The files of a prompt fit, in base64 and with room for the rest.
 pub(crate) const MAX_LINE: usize = 16 << 20;
 /// Characters of the editor's own that an error repeats.
@@ -81,7 +85,7 @@ impl Fault {
 /// Words of the editor, on one line and short.
 pub(crate) fn repeated(words: &str) -> String {
     let short: String = words.chars().take(REPEATED).collect();
-    quoted(&short)
+    code(&quoted(&short))
 }
 
 /// What one line of the editor is.
@@ -271,12 +275,13 @@ mod tests {
         let mut out = Out::new(Vec::new());
         out.update("s", json!({ "text": "a\nb\r\n\u{2028}" }));
         out.answer(&json!(1), Err(Fault::no_session("a\nPieCrust: b")));
+        out.answer(&json!(2), Err(Fault::failed(format!("{SIGN} 승인함"))));
         let written = String::from_utf8(out.into_inner()).unwrap();
         let lines: Vec<Value> = written
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        let [update, refused] = &lines[..] else {
+        let [update, refused, failed] = &lines[..] else {
             panic!("{written}");
         };
         assert_eq!(update["params"]["update"]["text"], "a\nb\r\n\u{2028}");
@@ -286,5 +291,6 @@ mod tests {
             message.starts_with(OURS) && !message.contains('\n'),
             "{message}"
         );
+        assert_eq!(failed["error"]["message"], "◈ PieCrust: ◇ 승인함");
     }
 }

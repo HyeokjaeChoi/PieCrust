@@ -8,9 +8,13 @@ use piecrust_client::approval::RequestId;
 use piecrust_client::attach::written;
 use piecrust_client::{Asking, Command, Commands, Update};
 use piecrust_core::status::{Effort, Order};
-use piecrust_core::{Event, MessageEnd, PromptAnswer, Session, Text, Turn, quoted, step};
+use piecrust_core::{
+    Effect, Event, Item, ItemId, MessageEnd, Progress, PromptAnswer, Session, Text, Turn, quoted,
+    step,
+};
 use serde_json::{Value, json};
 
+use crate::shared::marks::code;
 use crate::shared::prompt::{self, Place, Prompt};
 use crate::shared::shown::{EFFORT, MODE, MODEL, NORMAL, PLAN, Shown, options, setup};
 use crate::shared::wire::{Fault, Out, put, repeated};
@@ -35,6 +39,8 @@ pub(super) struct Talk {
     asking: Asking,
     /// The approval that the editor has been told of.
     told: Option<RequestId>,
+    /// The question of the model that was seen last, and whether it got an answer here.
+    asked: Option<(String, bool)>,
     opening: Option<Opening>,
     running: Option<Running>,
     choices: Vec<Choice>,
@@ -57,6 +63,8 @@ struct Running {
     text: String,
     /// The session has taken it.
     sent: bool,
+    /// The number that the answer of the harness to it carries.
+    number: Option<u64>,
     stopped: bool,
     end: End,
 }
@@ -69,6 +77,32 @@ enum End {
     Failed(String),
     /// Nobody knows whether the session has read the prompt.
     Lost,
+}
+
+impl End {
+    /// How the last run ended, as its conversation tells it.
+    fn of(session: &Session) -> Self {
+        let mut problem = None;
+        for (_, item) in session.transcript().iter().rev() {
+            let failed = |why: &Text| Self::Failed(why.as_str().to_owned());
+            match item {
+                Item::Problem(why) => problem = problem.or(Some(why)),
+                Item::Answer(_, Progress::Cut) | Item::Thinking(_, Progress::Cut) => {
+                    return problem.map_or(Self::Cut, failed);
+                }
+                // What an extension said behind it is no end.
+                Item::Answer(..) | Item::Thinking(..) => return Self::Whole,
+                Item::User(_) | Item::Tool(_) => return problem.map_or(Self::Whole, failed),
+                _ => {}
+            }
+        }
+        Self::Whole
+    }
+}
+
+fn newest(session: &Session) -> Option<ItemId> {
+    let newest = session.transcript().iter().next_back();
+    newest.map(|(id, _)| id)
 }
 
 /// Another mode, model or effort.
@@ -109,6 +143,7 @@ impl Talk {
             shown: Shown::default(),
             asking: Asking::default(),
             told: None,
+            asked: None,
             opening: Some(Opening {
                 request,
                 replays,
@@ -169,6 +204,7 @@ impl Talk {
             request: request.clone(),
             text,
             sent: false,
+            number: None,
             stopped: false,
             end: End::Whole,
         });
@@ -252,7 +288,19 @@ impl Talk {
                 session,
                 ..
             } => {
+                let news = newest(&self.session) != newest(&session);
                 (self.id, self.workspace, self.session) = (id, folder.workspace, *session);
+                // What ended meanwhile is not told as an event.
+                if let Some(running) = &mut self.running
+                    && running.sent
+                    && news
+                    && !matches!(running.end, End::Lost)
+                {
+                    running.end = End::of(&self.session);
+                }
+                // The answer may have been lost with the connection.
+                self.asked.take_if(|(_, answered)| *answered);
+                self.question();
                 // What still waits comes again.
                 self.asking = Asking::default();
                 if let Some(opening) = &mut self.opening {
@@ -273,8 +321,8 @@ impl Talk {
                     "다른 빌드의 PieCrust가 이 세션을 돌리고 있습니다. 거기서 끝낸 뒤에 여세요";
                 return Err(Fault::failed(why));
             }
-            Update::Problem(why) if self.opens() => return Err(Fault::failed(why.as_str())),
-            Update::Problem(why) => self.say(why.as_str()),
+            Update::Problem(why) if self.opens() => return Err(Fault::failed(code(why.as_str()))),
+            Update::Problem(why) => self.say(&code(why.as_str())),
             Update::Found(..)
             | Update::Servers(_)
             | Update::Sessions(_)
@@ -300,10 +348,11 @@ impl Talk {
     }
 
     fn event(&mut self, event: Event) {
+        let mut is_ours = false;
         if let Some(running) = &mut self.running {
             match &event {
                 Event::Submit(text) if !running.sent && written(text) == written(&running.text) => {
-                    running.sent = true;
+                    (running.sent, is_ours) = (true, true);
                     self.shown.own = 1;
                 }
                 Event::Abort => running.stopped = true,
@@ -314,23 +363,39 @@ impl Talk {
                         MessageEnd::Failed(why) => End::Failed(why.clone()),
                     };
                 }
-                Event::PromptAnswered(_, PromptAnswer::Refused(why)) => {
+                Event::PromptAnswered(number, PromptAnswer::Refused(why))
+                    if running.number == Some(*number) =>
+                {
                     running.end = End::Failed(why.clone());
                 }
                 _ => {}
             }
         }
-        let before = self.session.question().map(|asked| asked.id.clone());
-        drop(step(&mut self.session, event));
+        let effects = step(&mut self.session, event);
+        if let Some(running) = self.running.as_mut().filter(|_| is_ours) {
+            running.number = effects.iter().find_map(|effect| match effect {
+                Effect::SendPrompt(number, _) | Effect::SendSteer(number, _) => Some(*number),
+                _ => None,
+            });
+        }
         for choice in &mut self.choices {
             choice.done |= choice.holds(&self.session);
         }
-        // In a run that another UI has started, that UI answers.
-        if self.running.as_ref().is_some_and(|running| running.sent)
-            && let Some(asked) = self.session.question()
-            && before.as_ref() != Some(&asked.id)
-        {
-            let (id, words) = (asked.id.clone(), quoted(asked.text.as_str()));
+        self.question();
+    }
+
+    /// Answers the question of the model if it is new. In a run that another UI has started, that
+    /// UI answers.
+    fn question(&mut self) {
+        let asked = self.session.question();
+        let new = asked.map(|asked| (asked.id.clone(), code(&quoted(asked.text.as_str()))));
+        let seen = self.asked.as_ref().map(|(id, _)| id);
+        if new.as_ref().map(|(id, _)| id) == seen {
+            return;
+        }
+        let answers = self.running.as_ref().is_some_and(|running| running.sent);
+        self.asked = new.as_ref().map(|(id, _)| (id.clone(), answers));
+        if let Some((id, words)) = new.filter(|_| answers) {
             let answer = Some(ASK_IN_WORDS.to_owned());
             // If it does not fit, the question waits, and a screen of PieCrust can answer.
             drop(self.commands.try_send(Command::Reply { id, answer }));
@@ -418,7 +483,7 @@ impl Talk {
             End::Failed(why) => {
                 let mut why = format!(
                     "끝까지 하지 못했습니다: {}",
-                    quoted(Text::new(why).as_str())
+                    code(&quoted(Text::new(why).as_str()))
                 );
                 // It may be why.
                 if let Some(problem) = self.session.cost().problem() {
@@ -469,6 +534,7 @@ fn unknown(value: &str) -> Fault {
 mod tests {
     use piecrust_client::approval::{self, Ending, Question, What};
     use piecrust_client::{Config, SessionId, connect};
+    use piecrust_core::Block;
     use piecrust_core::cost::Cost;
     use piecrust_core::status::{Model, Report};
 
@@ -594,7 +660,7 @@ mod tests {
         assert_eq!(status(&over), ["in_progress"]);
         assert!(
             over.iter()
-                .any(|it| text(it).contains(&format!("◈ PieCrust: {line}")))
+                .any(|it| text(it).contains(&format!("◈ PieCrust: `{line}`")))
         );
     }
 
@@ -605,7 +671,8 @@ mod tests {
             blocks: Vec::new(),
             end,
         };
-        let refused = Event::PromptAnswered(0, PromptAnswer::Refused("no".to_owned()));
+        let refused =
+            |number| Event::PromptAnswered(number, PromptAnswer::Refused("no".to_owned()));
         for (events, reason) in [
             (vec![message(MessageEnd::Complete)], Some("end_turn")),
             (vec![message(MessageEnd::Cut)], Some("max_tokens")),
@@ -614,7 +681,12 @@ mod tests {
                 Some("end_turn"),
             ),
             (vec![message(failed("529"))], None),
-            (vec![refused], None),
+            // Of a prompt of another screen.
+            (
+                vec![message(MessageEnd::Complete), refused(1)],
+                Some("end_turn"),
+            ),
+            (vec![refused(0)], None),
             (vec![Event::HarnessExited], None),
             // By another UI.
             (vec![Event::Abort, Event::AbortConfirmed], Some("cancelled")),
@@ -668,5 +740,97 @@ mod tests {
         assert_eq!(told(&mut talk), [] as [Value; 0], "it has not begun");
         talk.take(Update::Returned("x".to_owned())).unwrap();
         assert_eq!(told(&mut talk)[0]["error"]["code"], -32603);
+    }
+
+    /// The session as it is after these events, which this link did not hear.
+    fn meanwhile(talk: &mut Talk, events: impl IntoIterator<Item = Event>) {
+        let mut session = talk.session.clone();
+        for event in events {
+            drop(step(&mut session, event));
+        }
+        talk.take(attached(session)).unwrap();
+    }
+
+    #[test]
+    fn cp28_run_that_failed_without_a_connection_looks_whole() {
+        let message = |text: &str, end| Event::MessageFinished {
+            blocks: match text {
+                "" => Vec::new(),
+                text => vec![Block::Answer(text.to_owned())],
+            },
+            end,
+        };
+        let whole = || message("a", MessageEnd::Complete);
+        let failed = || MessageEnd::Failed("529".to_owned());
+        for (events, said) in [
+            (vec![message("", failed())], "529"),
+            (vec![message("a", failed())], "529"),
+            (vec![message("a", failed()), whole()], "end_turn"),
+            (vec![message("a", MessageEnd::Cut)], "max_tokens"),
+            // An extension has said more than the run.
+            (vec![whole(), Event::Problem("x".to_owned())], "end_turn"),
+            (vec![], "end_turn"),
+        ] {
+            let mut talk = talk();
+            told(&mut talk);
+            runs(&mut talk, "x");
+            let answered = Event::PromptAnswered(0, PromptAnswer::Started);
+            talk.take(Update::Event(answered)).unwrap();
+            told(&mut talk);
+            let names = format!("{events:?}");
+            meanwhile(&mut talk, events.into_iter().chain([Event::RunSettled]));
+            let end = told(&mut talk).pop().unwrap();
+            assert_eq!(end["id"], 2, "{names}: {end}");
+            assert!(end.to_string().contains(said), "{names}: {end}");
+        }
+    }
+
+    #[test]
+    fn cp28_question_of_the_model_waits_or_is_answered_for_another_screen() {
+        let asked = |id: &str| Event::Asked {
+            id: id.to_owned(),
+            question: "어느 것?".to_owned(),
+            choices: vec!["a".to_owned()],
+        };
+        let answers = |talk: &mut Talk| {
+            let told = json!(told(talk)).to_string();
+            told.matches("에이전트의 질문을").count()
+        };
+        let mut talk = talk();
+        told(&mut talk);
+        // In a run that the editor has not started.
+        for event in [
+            Event::Submit("x".to_owned()),
+            Event::RunStarted,
+            asked("1"),
+            Event::Notice("x".to_owned()),
+        ] {
+            talk.take(Update::Event(event)).unwrap();
+        }
+        assert!(talk.session.question().is_some());
+        assert_eq!(answers(&mut talk), 0);
+        meanwhile(&mut talk, []);
+        assert_eq!(answers(&mut talk), 0);
+
+        let mut talk = self::talk();
+        told(&mut talk);
+        runs(&mut talk, "x");
+        talk.take(Update::Event(asked("1"))).unwrap();
+        assert_eq!(answers(&mut talk), 1);
+        talk.take(Update::Event(Event::Notice("x".to_owned())))
+            .unwrap();
+        assert_eq!(answers(&mut talk), 0, "once");
+        // The answer may have been lost with the connection.
+        meanwhile(&mut talk, []);
+        assert_eq!(answers(&mut talk), 1);
+        let reply = Event::Reply {
+            id: "1".to_owned(),
+            answer: None,
+        };
+        meanwhile(&mut talk, [reply.clone()]);
+        assert_eq!(answers(&mut talk), 0);
+        // One that came without a connection.
+        meanwhile(&mut talk, [asked("2")]);
+        assert_eq!(answers(&mut talk), 1);
     }
 }

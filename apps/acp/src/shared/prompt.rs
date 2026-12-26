@@ -3,7 +3,6 @@
 //! A path is only named: the harness reads the file itself, inside the sandbox, if it may. Content
 //! goes by the rules for attached files.
 
-use std::iter::successors;
 use std::path::{Path, PathBuf};
 
 use piecrust_client::MAX_PROMPT;
@@ -14,8 +13,9 @@ use serde_json::{Map, Value};
 use crate::shared::wire::{Fault, repeated};
 use crate::shared::within::within;
 
-/// Places on the disk that the name of one attached content may stand for. A longer one is refused.
-const MOST_PLACES: usize = 256;
+/// Bytes of an address with a scheme that editors make up. A path of the system is shorter, with
+/// each of its bytes as `%XX` too.
+const LONGEST: usize = 16 << 10;
 
 /// Where the session is.
 pub(crate) struct Place<'a> {
@@ -34,7 +34,7 @@ pub(crate) fn read(blocks: Option<&Value>, place: &Place) -> Result<Prompt, Faul
     let blocks = blocks.ok_or_else(|| Fault::wrong("prompt가 배열이 아닙니다"))?;
     let mut text = String::new();
     let mut tray = Tray::default();
-    // Of each attached content, where it may be from.
+    // Of each attached content, what it may be from.
     let mut from = Vec::new();
     for block in blocks {
         let string = |name| block.get(name).and_then(Value::as_str);
@@ -47,6 +47,7 @@ pub(crate) fn read(blocks: Option<&Value>, place: &Place) -> Result<Prompt, Faul
                 let bytes = decoded(needs("data")?)?;
                 let number = tray.files().len() + 1;
                 let places = source.as_ref().map(|source| source.places(place.workspace));
+                let places = places.transpose()?;
                 let attached = attach(source, format!("image-{number}"), bytes)?;
                 if !attached.is_image() {
                     let why = "그림은 PNG, JPEG, GIF, WebP만 받습니다";
@@ -60,7 +61,7 @@ pub(crate) fn read(blocks: Option<&Value>, place: &Place) -> Result<Prompt, Faul
                 let resource = resource.ok_or_else(|| missing("resource"))?;
                 let (source, bytes) = embedded(resource)?;
                 let named = source.named(place);
-                let places = source.places(place.workspace);
+                let places = source.places(place.workspace)?;
                 let attached = attach(Some(source), "resource".to_owned(), bytes)?;
                 from.push((attached.name.clone(), places));
                 text.push_str(&named);
@@ -117,11 +118,14 @@ fn embedded(resource: &Map<String, Value>) -> Result<(Source, Vec<u8>), Fault> {
 /// can be asked.
 fn attach(source: Option<Source>, unnamed: String, bytes: Vec<u8>) -> Result<Attachment, Fault> {
     let name = source.as_ref().and_then(Source::name).unwrap_or(unnamed);
-    let attached = Attachment::new(name, bytes);
+    // The last word of an address in the web is no name of a file.
+    let is_page = source.is_some_and(|source| source.is_page());
+    let file = if is_page { "" } else { &*name };
+    let attached = Attachment::new(file.to_owned(), bytes);
     if attached.secret {
-        return Err(closed(&attached.name));
+        return Err(closed(&name));
     }
-    Ok(attached)
+    Ok(Attachment { name, ..attached })
 }
 
 fn closed(name: &str) -> Fault {
@@ -133,12 +137,16 @@ fn closed(name: &str) -> Fault {
 }
 
 /// Refuses all of them if one may be from a file that the sandbox may not read.
-fn look(from: Vec<(String, Option<Vec<PathBuf>>)>, place: &Place) -> Result<(), Fault> {
+fn look(from: Vec<(String, Places)>, place: &Place) -> Result<(), Fault> {
     let (home, workspace) = (place.home.to_owned(), place.workspace.to_owned());
     let looked = within(move || {
         for (name, places) in from {
-            let is_closed = places.map(|places| is_closed(&places, &home, &workspace));
-            if is_closed.unwrap_or(Ok(true)).map_err(Fault::failed)? {
+            let is_closed = match places {
+                Places::File(None) => Ok(true),
+                Places::File(Some(file)) => is_closed(&[file], &home, &workspace, true),
+                Places::Perhaps(files) => is_closed(&files, &home, &workspace, false),
+            };
+            if is_closed.map_err(Fault::failed)? {
                 return Err(closed(&name));
             }
         }
@@ -146,6 +154,16 @@ fn look(from: Vec<(String, Option<Vec<PathBuf>>)>, place: &Place) -> Result<(), 
     });
     let late = "붙인 파일의 자리가 제때 열리지 않아 프롬프트를 보내지 않았습니다";
     looked.unwrap_or_else(|| Err(Fault::failed(late)))
+}
+
+/// Where on the disk something may be from.
+#[derive(Debug, PartialEq)]
+enum Places {
+    /// The editor says that it is this file. `None` if nobody can tell which.
+    File(Option<PathBuf>),
+    /// It may be one of these. The editor could send the same words without any address, so this
+    /// helps against slips and is no boundary: what nobody can tell goes.
+    Perhaps(Vec<PathBuf>),
 }
 
 /// What the editor says that something is, as data.
@@ -161,7 +179,8 @@ impl Source {
     fn read(uri: &str) -> Self {
         let end = uri.find(['?', '#']).unwrap_or(uri.len());
         let (whole, part) = uri.split_at(end);
-        let path = after_scheme(whole).map(|path| match path.strip_prefix("//") {
+        let path = scheme(whole).filter(|(scheme, _)| scheme.eq_ignore_ascii_case("file"));
+        let path = path.map(|(_, path)| match path.strip_prefix("//") {
             Some(path) => path.strip_prefix("localhost").unwrap_or(path),
             None => path,
         });
@@ -175,31 +194,41 @@ impl Source {
         }
     }
 
-    /// The files that it may be. `None` if nobody can tell, or there are too many. Editors have
-    /// schemes of their own, with a path somewhere in them, so there each part that may be one
-    /// counts, from the top and from the workspace.
-    fn places(&self, workspace: &Path) -> Option<Vec<PathBuf>> {
-        if let Some(file) = &self.file {
-            return Some(vec![file.clone()]);
+    /// A page in the web, and no file.
+    fn is_page(&self) -> bool {
+        let scheme = scheme(&self.whole);
+        scheme.is_some_and(|(scheme, _)| {
+            ["http", "https"]
+                .iter()
+                .any(|web| scheme.eq_ignore_ascii_case(web))
+        })
+    }
+
+    /// Editors have schemes of their own, with the path or in the query a file of the disk, or
+    /// something else that looks like one.
+    fn places(&self, workspace: &Path) -> Result<Places, Fault> {
+        let scheme = scheme(&self.whole);
+        if scheme.is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("file")) {
+            return Ok(Places::File(self.file.clone()));
         }
-        if after_scheme(&self.whole).is_some() {
-            return None;
+        if self.is_page() {
+            return Ok(Places::Perhaps(Vec::new()));
         }
-        let uri = decode(&format!("{}{}", self.whole, self.part))?;
+        if self.whole.len() + self.part.len() > LONGEST {
+            let most = LONGEST >> 10;
+            let why = format!("붙인 것의 주소는 {most}KiB까지입니다");
+            return Err(Fault::wrong(why));
+        }
+        let query = self.part.split('#').next().unwrap_or_default();
+        let values = query.strip_prefix('?').unwrap_or_default().split('&');
+        let values = values.map(|value| value.split_once('=').map_or(value, |(_, value)| value));
         let mut places = Vec::new();
-        for piece in uri.split([':', '?', '#', '&', '=']).chain([&*uri]) {
-            // From each of its folders on.
-            for path in successors(Some(piece), |path| Some(path.split_once('/')?.1)) {
-                let path = path.trim_start_matches('/');
-                if !path.is_empty() {
-                    places.extend([Path::new("/").join(path), workspace.join(path)]);
-                }
-            }
-            if places.len() > MOST_PLACES {
-                return None;
+        for words in [&*self.whole].into_iter().chain(values) {
+            for path in readings(words).iter().flat_map(|words| paths(words)) {
+                places.extend([Path::new("/"), workspace].map(|from| below(from, path)));
             }
         }
-        Some(places)
+        Ok(Places::Perhaps(places))
     }
 
     /// The last name on its way.
@@ -227,10 +256,79 @@ impl Source {
     }
 }
 
-/// What follows `file:`, in whatever case.
-fn after_scheme(uri: &str) -> Option<&str> {
+/// The scheme of an address, and what follows it.
+fn scheme(uri: &str) -> Option<(&str, &str)> {
     let (scheme, path) = uri.split_once(':')?;
-    scheme.eq_ignore_ascii_case("file").then_some(path)
+    let named = |c: char| c.is_ascii_alphanumeric() || "+-.".contains(c);
+    (scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(named))
+        .then_some((scheme, path))
+}
+
+/// These words, and what they stand for once or twice encoded. A `+` is a blank for some and a `+`
+/// for others.
+fn readings(words: &str) -> Vec<String> {
+    let mut all = vec![words.to_owned()];
+    let mut from = 0;
+    for _ in 0..2 {
+        let last = all.len();
+        for at in from..last {
+            let Some(words) = all.get(at).cloned() else {
+                break;
+            };
+            for one in [loose(&words), loose(&words.replace('+', " "))] {
+                if !all.contains(&one) {
+                    all.push(one);
+                }
+            }
+        }
+        from = last;
+    }
+    all
+}
+
+/// What in these words may be a path: all of them, and what follows a scheme and a host.
+fn paths(words: &str) -> Vec<&str> {
+    let mut all = vec![words];
+    let mut rest = words;
+    while let Some((_, path)) = scheme(rest) {
+        all.push(path);
+        rest = path;
+        if let Some((_, path)) = path
+            .strip_prefix("//")
+            .and_then(|path| path.split_once('/'))
+        {
+            all.push(path);
+        }
+    }
+    all.retain(|path| !path.is_empty());
+    all
+}
+
+/// This path from there, by its names only.
+fn below(from: &Path, path: &str) -> PathBuf {
+    let mut place = from.to_owned();
+    for name in path.split('/') {
+        match name {
+            "" | "." => {}
+            ".." => drop(place.pop()),
+            name => place.push(name),
+        }
+    }
+    place
+}
+
+/// `%20` and the like. What is no such code stays.
+fn loose(words: &str) -> String {
+    let mut parts = words.split('%');
+    let mut bytes = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        let code = part.split_at_checked(2);
+        let byte = code.and_then(|(code, rest)| Some((u8::from_str_radix(code, 16).ok()?, rest)));
+        let (byte, rest) = byte.unwrap_or((b'%', part));
+        bytes.push(byte);
+        bytes.extend_from_slice(rest.as_bytes());
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// `%20` and the like. `None` if it is not UTF-8 then.
@@ -296,23 +394,74 @@ mod tests {
     #[test]
     fn cp28_denied_file_comes_in_under_another_scheme() {
         let workspace = Path::new("/no/home/ws");
-        let places = |uri: &str| Source::read(uri).places(workspace);
+        let places = |uri: &str| match Source::read(uri).places(workspace).unwrap() {
+            Places::File(file) => file.into_iter().collect(),
+            Places::Perhaps(files) => files,
+        };
         for (uri, path) in [
             ("file:///x/a.rs", "/x/a.rs"),
             ("closed/a.txt", "/no/home/ws/closed/a.txt"),
-            ("./closed/a.txt", "/no/home/ws/./closed/a.txt"),
+            ("./x/..//closed/a.txt", "/no/home/ws/closed/a.txt"),
             ("zed://ws/closed/a.txt", "/no/home/ws/closed/a.txt"),
             ("zed://closed/a.txt", "/no/home/ws/closed/a.txt"),
             ("zed:closed/a.txt#L1", "/closed/a.txt"),
             ("zed:///x/closed/a.txt", "/x/closed/a.txt"),
+            ("zed://ssh+h/x/a%20b", "/x/a b"),
             ("zed:///file?path=%2Fx%2Fa.txt&line=1", "/x/a.txt"),
-            ("zed://agent/x/a=b/c", "/x/a=b/c"),
+            ("zed:///file?/x/./a.txt", "/x/a.txt"),
+            ("jar:file:///x/a.txt", "/x/a.txt"),
+            // Zed writes the values as a form does, and what is encoded twice is found too.
+            ("zed:///diff?path=%2Fx%2Fmy+secret%2Fa", "/x/my secret/a"),
+            ("zed:///diff?path=%2Fx%2Fmy+secret%2Fa", "/x/my+secret/a"),
+            ("zed:///diff?path=/x/a%2Bb+c", "/x/a+b c"),
+            ("zed:///d?u=file%253A%252F%252F%252Fx%252Fa%2520b", "/x/a b"),
+            // No code, and so what it says.
+            ("zed:///x/100%", "/x/100%"),
         ] {
-            let places = places(uri).unwrap();
+            let places = places(uri);
             assert!(places.contains(&path.into()), "{uri}: {places:?}");
         }
-        for unknown in ["file://host/x", "zed:///%ff", &"zed:/".repeat(200)] {
-            assert_eq!(places(unknown), None, "{unknown}");
+        let of = |uri: &str| Source::read(uri).places(workspace);
+        assert_eq!(of("file://host/x").ok(), Some(Places::File(None)));
+        for page in ["https://a.example/x/a.txt?path=/x", "HTTP://a.example"] {
+            assert_eq!(places(page), [] as [PathBuf; 0]);
+        }
+        // Long ones are not taken apart, whatever is in them.
+        let long = "a/".repeat(LONGEST / 2 - 2);
+        assert!(places(&format!("zed:{long}")).len() < 16);
+        let longer = of(&format!("zed:{long}?{long}")).unwrap_err();
+        assert!(longer.message.contains("16KiB"), "{longer:?}");
+    }
+
+    #[test]
+    fn cp28_harmless_address_is_refused_as_a_closed_file() {
+        for uri in [
+            "https://example.com/api/endpoint",
+            "http://example.com/path?query=value#fragment",
+            "https://example.com/home/x/../.env",
+            "https://example.com/credentials",
+            "zed:///agent/untitled-buffer#L1:10",
+            "zed:///agent/pasted-image?name=x",
+            "zed:///agent/thread/session123?name=Thread+name",
+            "zed:///agent/rule/d8694ff2-90d5-4b6f-be33-33c1763acd52?name=Some+rule",
+            "zed:///agent/diagnostics?include_warnings=true",
+            "zed:///agent/terminal-selection?lines=42",
+            "zed:///agent/git-diff?base=main",
+            "zed:///agent/merge-conflict?path=%2Fno%2Fhome%2Fws%2Fsrc%2Fmain.rs",
+            "zed:///agent/symbol/Main?path=/home/me/ws/a+b.rs#L1:2",
+            "vscode-remote://ssh-remote+h/home/me/a.rs",
+            "untitled:Untitled-1",
+            "file:///no/home/ws/src/main.rs?symbol=x#L1:2",
+            "/home/me/a.rs",
+            "./src/main.rs",
+            "100%",
+            "zed:///%ff//x",
+        ] {
+            let text = json!([{ "type": "resource", "resource": { "uri": uri, "text": "x" } }]);
+            let image = json!([{ "type": "image", "data": PNG, "uri": uri }]);
+            for block in [text, image] {
+                assert_eq!(sent(block).map(|_| ()), Ok(()), "{uri}");
+            }
         }
     }
 
@@ -347,12 +496,15 @@ mod tests {
             json!([text("file:///no/home/ws/.%65nv?x#L1", "KEY=1")]),
             json!([text("file:///no/home/.ssh/config", "Host")]),
             json!([text("other://x/.env?a/b", "KEY=1")]),
+            json!([text("other:x?name=a&path=%2Fx%2F.ssh%2Fa+b", "KEY=1")]),
+            json!([text("https://a.example/x", "-----BEGIN PRIVATE KEY-----")]),
             json!([key, key]),
             json!([{ "type": "resource", "resource": { "uri": "file:///x/id_rsa", "blob": PNG } }]),
             json!([{ "type": "image", "data": PNG, "uri": "file:///no/home/ws/.env" }]),
             // A file that no rule can be looked up for.
             json!([text("file://host/a.rs", "x")]),
             json!([text("file:///x/%ff", "x")]),
+            json!([text("file:///no/new/../a.rs", "x")]),
         ] {
             let why = sent(closed.clone()).unwrap_err();
             assert!(why.contains("닫혀 있거나"), "{closed}: {why}");

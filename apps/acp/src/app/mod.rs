@@ -18,6 +18,7 @@ use piecrust_core::Text;
 use serde_json::{Map, Value, json};
 
 use crate::app::talk::Talk;
+use crate::shared::marks::code;
 use crate::shared::wire::{self, Fault, Out, Said, theirs};
 use crate::shared::within::within;
 
@@ -226,7 +227,7 @@ impl<W: Write> Agent<W> {
             "session/new" => {
                 let folder = real(folder(params)?)?;
                 let servers = extras(params)?;
-                self.has_room()?;
+                self.has_room(self.talks.len())?;
                 let (link, commands) = self.link(Some(Open::New(folder)));
                 let talk = Talk::new(String::new(), commands, id.clone(), false, servers);
                 self.talks.insert(link, talk);
@@ -253,7 +254,9 @@ impl<W: Write> Agent<W> {
                 // One that is not open is closed.
                 let session = text(params, "sessionId")?;
                 let mut talks = self.talks.iter_mut();
-                if let Some((link, talk)) = talks.find(|(_, talk)| talk.id == session) {
+                // A new one has no name yet that the editor could mean.
+                let named = |talk: &Talk| !session.is_empty() && talk.id == session;
+                if let Some((link, talk)) = talks.find(|(_, talk)| named(talk)) {
                     talk.close(&mut self.out);
                     let link = *link;
                     self.talks.remove(&link);
@@ -312,8 +315,9 @@ impl<W: Write> Agent<W> {
         found.ok_or_else(|| Fault::no_session(id))
     }
 
-    fn has_room(&self) -> Result<(), Fault> {
-        if self.talks.len() >= MOST_SESSIONS {
+    /// With so many sessions open. A link that was closed ends a little later, and counts too.
+    fn has_room(&self, talks: usize) -> Result<(), Fault> {
+        if talks >= MOST_SESSIONS || self.open > 2 * MOST_SESSIONS {
             let why = format!("세션은 {MOST_SESSIONS}개까지 엽니다. 쓰지 않는 것을 닫으세요");
             return Err(Fault::failed(why));
         }
@@ -324,20 +328,21 @@ impl<W: Write> Agent<W> {
         let session = text(params, "sessionId")?;
         let folder = folder(params)?.to_owned();
         let servers = extras(params)?;
-        let mut talks = self.talks.iter_mut();
-        if let Some((link, talk)) = talks.find(|(_, talk)| talk.id == session) {
-            if talk.is_busy() {
-                return Err(Fault::failed(
-                    "이 세션은 이 편집기에서 열려 있고 일하는 중입니다",
-                ));
-            }
-            // Opened anew, so that all of it is told again.
-            let link = *link;
-            self.talks.remove(&link);
-        }
+        self.idle(session)?;
         // Looked up first: only the list tells one that is not there from one that does not start.
         self.wait_for_list(id, Wanted::Load(session.to_owned(), folder, servers))?;
         Ok(None)
+    }
+
+    /// The link of this session if it is open here, and nothing waits for it.
+    fn idle(&self, session: &str) -> Result<Option<u64>, Fault> {
+        let mut talks = self.talks.iter();
+        let open = talks.find(|(_, talk)| talk.id == session);
+        if open.is_some_and(|(_, talk)| talk.is_busy()) {
+            let why = "이 세션은 이 편집기에서 열려 있고 일하는 중입니다";
+            return Err(Fault::failed(why));
+        }
+        Ok(open.map(|(link, _)| *link))
     }
 
     fn wait_for_list(&mut self, id: &Value, wanted: Wanted) -> Result<(), Fault> {
@@ -360,7 +365,7 @@ impl<W: Write> Agent<W> {
         if self.list.as_ref().is_some_and(|(list, _)| *list == link) {
             let entries = match update {
                 Update::Sessions(entries) => Ok(entries),
-                Update::Problem(why) => Err(Fault::failed(why.as_str())),
+                Update::Problem(why) => Err(Fault::failed(code(why.as_str()))),
                 _ => return,
             };
             // One answer for each request, in their order.
@@ -411,10 +416,10 @@ impl<W: Write> Agent<W> {
                     let why = "cwd가 이 세션의 폴더가 아닙니다. 목록에 있는 폴더로 여세요";
                     return Err(Fault::wrong(why));
                 }
-                if self.talks.values().any(|talk| talk.id == session) {
-                    return Err(Fault::failed("이 세션을 이미 여는 중입니다"));
-                }
-                self.has_room()?;
+                // Opened anew, so that all of it is told again.
+                let before = self.idle(&session)?;
+                self.has_room(self.talks.len() - usize::from(before.is_some()))?;
+                before.and_then(|link| self.talks.remove(&link));
                 let (link, commands) = self.link(Some(Open::Existing(session.clone())));
                 let talk = Talk::new(session, commands, id.clone(), true, servers);
                 self.talks.insert(link, talk);
@@ -475,16 +480,16 @@ fn extras(params: &Params) -> Result<usize, Fault> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::shared::within::while_stuck;
 
-    #[test]
-    fn cp28_editor_opens_or_asks_without_a_limit() {
-        // The updates of the links stay where they are, so nothing is ever answered.
-        let (inbox, _heard) = sync_channel(WAITING);
+    /// The updates of its links stay where they are, so nothing is ever answered.
+    fn agent() -> (Agent<Vec<u8>>, Receiver<Heard>) {
+        let (inbox, heard) = sync_channel(WAITING);
         let config = Config {
             program: "/none".into(),
             home: "/none".into(),
         };
-        let mut agent = Agent {
+        let agent = Agent {
             config,
             inbox,
             out: Out::new(Vec::new()),
@@ -495,6 +500,12 @@ mod tests {
             list: None,
             lists: VecDeque::new(),
         };
+        (agent, heard)
+    }
+
+    #[test]
+    fn cp28_editor_opens_or_asks_without_a_limit() {
+        let (mut agent, _heard) = agent();
         let mut most = |method: &str, params: Value| {
             let Value::Object(params) = params else {
                 panic!("{params}");
@@ -504,9 +515,34 @@ mod tests {
         };
         let here = std::env::current_dir().unwrap();
         let new = json!({ "cwd": here, "mcpServers": [] });
-        assert_eq!(most("session/new", new), MOST_SESSIONS);
+        assert_eq!(most("session/new", new.clone()), MOST_SESSIONS);
         assert_eq!(most("session/list", json!({})), MOST_LISTS);
         // One link for all of them.
         assert_eq!(agent.open, MOST_SESSIONS + 1);
+        // One that is not open yet cannot be closed by the name that it does not have.
+        let mut close = |session: &str| {
+            let params = Params::from_iter([("sessionId".to_owned(), session.into())]);
+            agent.asked(&json!(1), "session/close", &params).unwrap();
+            agent.talks.len()
+        };
+        assert_eq!(close(""), MOST_SESSIONS);
+        // Those that were closed count until their links have ended.
+        let new = new.as_object().unwrap();
+        let again = |agent: &mut Agent<Vec<u8>>| {
+            agent.talks.clear();
+            agent.asked(&json!(1), "session/new", new).is_ok()
+        };
+        let more = (0..99).filter(|_| again(&mut agent)).count();
+        assert_eq!(more, MOST_SESSIONS);
+    }
+
+    #[test]
+    fn cp28_folder_that_does_not_answer_holds_the_editor() {
+        let here = std::env::current_dir().unwrap();
+        assert!(real(&here).is_ok());
+        while_stuck(|| {
+            let why = real(&here).unwrap_err().message;
+            assert!(why.contains("제때"), "{why}");
+        });
     }
 }

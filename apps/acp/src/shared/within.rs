@@ -1,4 +1,4 @@
-//! Looking at the disk where the editor says.
+//! Looking at the disk where the editor or the model says.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::sync_channel;
@@ -25,6 +25,22 @@ pub(crate) fn within<T: Send + 'static>(look: impl FnOnce() -> T + Send + 'stati
         drop(tell.send(seen));
     });
     told.recv_timeout(LIMIT).ok()
+}
+
+/// Runs this while no other look at the disk gets an answer.
+#[cfg(test)]
+pub(crate) fn while_stuck(then: impl FnOnce()) {
+    let ends: Vec<_> = (0..MOST_STUCK)
+        .map(|_| {
+            let (end, ends) = sync_channel::<()>(1);
+            let (begin, begun) = sync_channel(1);
+            thread::spawn(move || within(move || begin.send(()).is_ok() && ends.recv().is_ok()));
+            assert!(begun.recv().is_ok(), "there was no room for it");
+            end
+        })
+        .collect();
+    then();
+    drop(ends);
 }
 
 #[cfg(test)]
