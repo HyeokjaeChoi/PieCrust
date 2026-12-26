@@ -707,7 +707,13 @@ fn cp21_gui_undo_dialog_gives_the_keyboard_to_more_than_leaving() {
 
 #[test]
 fn cp21_gui_list_ends_between_two_rows_as_if_it_were_whole() {
-    for size in [(480.0, 360.0), SMALL, USUAL] {
+    // Heights a quarter of a row apart, so that no height is right by chance.
+    let heights = |(width, height): (f32, f32)| {
+        let apart = [0.0, 7.0, 14.0, 21.0];
+        apart.map(|more| (width, height + more))
+    };
+    let sizes = heights(SMALL).into_iter().chain(heights(USUAL));
+    for size in sizes.chain([(480.0, 360.0)]) {
         let mut ui = Ui::with(size, false, three_prompts());
         let at = list_newest(&mut ui);
         ui.update(looked(at, Ok(long_look(40, Effect::Changes))));

@@ -22,7 +22,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     cx.foreground(k.fg.neutral);
     cx.focus_ring(theme::RING, theme::RING, k.fg.accent);
     cx.help_look(theme::help_look(k));
-    let (width, _) = cx.window_size();
+    let (width, height) = cx.window_size();
     let layout = &app.layout;
     layout.window.set(width);
     let narrow = layout.narrow();
@@ -94,7 +94,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
         Some(Dialog::Branch(place)) => {
-            branch::view(place, app.branching.as_ref(), k, &mut layers);
+            branch::view(place, app.branching.as_ref(), height, k, &mut layers);
         }
         Some(Dialog::Settings) => settings_card(app, k, &mut layers),
         Some(Dialog::Doctor) => diagnosis_card(app, k, &mut layers),
