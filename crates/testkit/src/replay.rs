@@ -12,7 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{self, Answer, Ending};
 use piecrust_client::attach::ATTACHED_MARK;
-use piecrust_client::browser::{Asks, Browser, Engine, Picture, Tab, ToBrowser, Watched};
+use piecrust_client::browser::{
+    Asks, Browser, Engine, Input, Mouse, Picture, Tab, Taken, ToBrowser, Watched,
+};
 use piecrust_client::{
     Ask, Changes, Check, Command, Config, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
     Server, SessionEntry, SettingsFile, Update,
@@ -216,6 +218,7 @@ impl Replay {
             on_list: self.on_list,
             memory: fixtures::memory(),
             browser: (self.name == "browser").then(|| self.address.clone()),
+            page: None,
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -241,6 +244,8 @@ struct Process {
     memory: Memory,
     /// What the browser shows once a UI watches it.
     browser: Option<String>,
+    /// As it was last told.
+    page: Option<Browser>,
 }
 
 /// The UI has gone.
@@ -377,6 +382,11 @@ impl Process {
                     self.tell(Update::Found(ask, found))?;
                 }
                 Ok(Command::Browser(ToBrowser::Watch { .. })) => self.watched()?,
+                Ok(Command::Browser(ToBrowser::Pick(on))) => self.picks(on)?,
+                Ok(Command::Browser(ToBrowser::Input(Input::Mouse {
+                    does: Mouse::Presses,
+                    ..
+                }))) => self.take_element()?,
                 Ok(Command::Browser(_)) => {}
                 Ok(Command::End) => {
                     self.answer.clear();
@@ -485,6 +495,7 @@ impl Process {
                 browser.errors = errors.map(Text::new).to_vec();
                 browser.notice = Some(Text::new("파일 받기는 막았습니다: report.csv"));
             }
+            "picks" => browser.picks = true,
             "asks" => {
                 browser.asks = Some(Asks {
                     choice: true,
@@ -498,6 +509,7 @@ impl Process {
             (browser.tabs, browser.shown) = (Vec::new(), None);
         }
         let shown = browser.shown.filter(|_| browser.watched == Watched::Here);
+        self.page = Some(browser.clone());
         self.tell(Update::Browser(Box::new(browser)))?;
         if let Some(tab) = shown {
             // The page of the agent's tab has a size of its own.
@@ -515,6 +527,32 @@ impl Process {
             self.ask(0)?;
         }
         Ok(())
+    }
+
+    /// Picking goes on or off, as the user said.
+    fn picks(&mut self, on: bool) -> Sent {
+        let Some(page) = &mut self.page else {
+            return Ok(());
+        };
+        page.picks = on;
+        let page = page.clone();
+        self.tell(Update::Browser(Box::new(page)))
+    }
+
+    /// A press on the page while the user picks takes an element of it.
+    fn take_element(&mut self) -> Sent {
+        if !self.page.as_ref().is_some_and(|page| page.picks) {
+            return Ok(());
+        }
+        self.picks(false)?;
+        self.tell(Update::Taken(Taken {
+            address: Text::new("http://localhost:5173/"),
+            element: Text::new(
+                "html > body > form#login > button.primary\n<button class=\"primary\" \
+                 type=\"submit\">로그인</button>",
+            ),
+            jpeg: fixtures::PAGE_JPEG.to_owned(),
+        }))
     }
 
     /// The third session has commits that are nowhere else, and the fourth has them uncounted.

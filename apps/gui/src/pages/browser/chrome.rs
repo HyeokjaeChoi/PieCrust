@@ -8,14 +8,15 @@ use piecrust_core::Text;
 use super::{Page, own_name, server_of};
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    ARROW_LEFT, BOT, EXTERNAL, El, InputMode, Key, Kit, RELOAD, STOP, ScrollSpec, Spinner,
-    TextEdit, TextInput, Tx, boxed, button, col, disclosure, field, glyphs, icon_button, label,
-    mark, paragraph, quiet, row, tag, told,
+    ARROW_LEFT, BOT, CAMERA, CROSSHAIR, EXTERNAL, El, InputMode, Key, Kit, LiveRegion, RELOAD,
+    STOP, ScrollSpec, Spinner, TextEdit, TextInput, Tx, boxed, button, col, disclosure, field,
+    glyphs, icon_button, label, mark, paragraph, quiet, row, tag, told,
 };
 use crate::shared::{Port, Request};
 
 const ADDRESS: &str = "browser address";
 const ANSWER: &str = "browser answer";
+const PICKS: &str = "넣을 요소를 누르세요 · Esc로 그만두기";
 
 /// Characters of a title or an address in a place of one line.
 const LINE: usize = 200;
@@ -268,6 +269,7 @@ pub(super) fn bar<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
                 .build(k)
                 .key("browser outside")
         });
+    let [shot, pick] = take_from(page, k, port);
     row()
         .w_full()
         .px(S2)
@@ -277,7 +279,48 @@ pub(super) fn bar<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
         .child(forward)
         .child(again)
         .child(address_field(page, k, port).grow(1.0).min_w(0.0))
+        .children(shot)
+        .children(pick)
         .children(outside)
+}
+
+/// The buttons that take something of the page into the message, only while a page is there.
+fn take_from<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> [Option<El>; 2] {
+    if page.on_screen().is_none() {
+        return [None, None];
+    }
+    let shot = icon_button(k, &CAMERA, "화면을 대화에 넣기")
+        .press_on_return(true)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            // What is on the screen at the press: nothing is asked for.
+            let jpeg = (port.get)(state).on_screen().map(<[u8]>::to_vec);
+            if let Some(jpeg) = jpeg {
+                let picture = Some(("화면.jpg", jpeg));
+                let words = None;
+                (port.ask)(state, Request::TakeIn { words, picture }, tx);
+            }
+        })
+        .build(k)
+        .key("browser shot");
+    let picks = page.browser.picks;
+    let pick = icon_button(k, &CROSSHAIR, "요소 고르기")
+        .press_on_return(true)
+        .pressed(picks)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            let on = !(port.get)(state).browser.picks;
+            (port.ask)(state, Request::Browser(ToBrowser::Pick(on)), tx);
+            // Where the press takes an element, and where Esc ends it.
+            if on {
+                super::focus(tx);
+            }
+        });
+    let pick = if picks {
+        let ground = k.alpha(k.c.text_base, theme::OPEN);
+        pick.skin_with(move |skin| skin.fill(ground))
+    } else {
+        pick
+    };
+    [Some(shot), Some(pick.build(k).key("browser pick"))]
 }
 
 fn address_field<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
@@ -348,7 +391,7 @@ pub(super) fn status<S: 'static>(page: &Page, tab: &Tab, k: &Kit, port: Port<S, 
     let blocked = (blocked > 0).then(|| toggle(List::Blocked, format!("막은 곳 {blocked}")));
     let errors = page.browser.errors.len();
     let errors = (errors > 0).then(|| toggle(List::Errors, format!("오류 {errors}")));
-    row()
+    let line = row()
         .w_full()
         .px(S4)
         .gap(S4)
@@ -357,28 +400,61 @@ pub(super) fn status<S: 'static>(page: &Page, tab: &Tab, k: &Kit, port: Port<S, 
         .flex_wrap()
         .child(tag(words, theme::SMALL, k.c.text_muted))
         .children(blocked)
-        .children(errors)
+        .children(errors);
+    if !page.browser.picks || page.on_screen().is_none() {
+        return line;
+    }
+    // In its place and of its size: the page does not move under the pointer.
+    let picks = row()
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .px(S4)
+        .center_y()
+        .fill(k.c.bg_base)
+        .role("status")
+        .live_region(LiveRegion::Polite)
+        .child(tag(PICKS, theme::SMALL, k.c.text_base));
+    col().w_full().child(line.inert()).child(picks)
 }
 
 /// The list that is unfolded below the line.
 pub(super) fn list<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> Option<El> {
-    let (name, rows) = match page.chrome.unfolded? {
+    match page.chrome.unfolded? {
         List::Blocked if !page.browser.blocked.is_empty() => {
             let hosts = page.browser.blocked.iter().take(ENTRIES);
-            let rows = hosts.map(|host| blocked(host, k, port)).collect();
-            ("막은 곳", rows)
+            let rows = hosts.map(|host| blocked(host, k, port));
+            Some(scrolls("막은 곳", theme::PAGE_LIST, rows))
         }
-        List::Errors if !page.browser.errors.is_empty() => {
-            let errors = page.browser.errors.iter().take(ENTRIES);
-            let errors = errors.map(|error| cut(error.as_str(), WORDS));
-            let words = errors.collect::<Vec<_>>().join("\n");
-            let words = paragraph(words, theme::CODE, k.c.text_base);
-            ("오류", vec![boxed(k, col().child(words))])
-        }
-        _ => return None,
-    };
-    let rows: Vec<El> = rows;
-    Some(scrolls(name, theme::PAGE_LIST, rows))
+        List::Errors if !page.browser.errors.is_empty() => Some(errors(page, k, port)),
+        _ => None,
+    }
+}
+
+/// What went wrong in the page, and the way of it into the message.
+fn errors<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
+    let errors = page.browser.errors.iter().take(ENTRIES);
+    let errors = errors.map(|error| cut(error.as_str(), WORDS));
+    let words = errors.collect::<Vec<_>>().join("\n");
+    let words = paragraph(words, theme::CODE, k.c.text_base);
+    let words = scrolls("오류", theme::PAGE_LIST, [boxed(k, col().child(words))]);
+    let into = button("대화에 넣기", k)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            if let Some(words) = (port.get)(state).browser.quoted_errors() {
+                let words = Some(words);
+                let picture = None;
+                (port.ask)(state, Request::TakeIn { words, picture }, tx);
+            }
+        })
+        .build(k);
+    col()
+        .key("browser errors")
+        .w_full()
+        .min_h(0.0)
+        .shrink()
+        .gap(S1)
+        .child(words)
+        .child(row().w_full().px(S4).child(into))
 }
 
 fn blocked<S: 'static>(host: &Text, k: &Kit, port: Port<S, Page>) -> El {
@@ -415,10 +491,13 @@ fn scrolls(name: &'static str, most: f32, content: impl IntoIterator<Item = El>)
 }
 
 pub(super) fn notice(page: &Page, k: &Kit) -> Option<El> {
-    let notice = page.browser.notice.as_ref()?;
-    let words = cut(notice.as_str(), WORDS);
-    let words = paragraph(words, theme::SMALL, k.c.warning.fg);
-    Some(scrolls("브라우저의 알림", theme::PAGE_SAYS, [words]))
+    let said = [page.said.as_ref(), page.browser.notice.as_ref()];
+    let lines = said.into_iter().flatten().map(|notice| {
+        let words = cut(notice.as_str(), WORDS);
+        paragraph(words, theme::SMALL, k.c.warning.fg)
+    });
+    let lines: Vec<El> = lines.collect();
+    (!lines.is_empty()).then(|| scrolls("브라우저의 알림", theme::PAGE_SAYS, lines))
 }
 
 /// Where the page or the user wanted to go and a tab of this kind does not. The agent's page may

@@ -15,8 +15,8 @@ use choices::{Choices, chord};
 pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
-use piecrust_client::attach::Folders;
-use piecrust_client::browser::{Copied, Input, ToBrowser};
+use piecrust_client::attach::{Attachment, Folders, Upload};
+use piecrust_client::browser::{Copied, Input, Mouse, ToBrowser};
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
@@ -38,6 +38,9 @@ use crate::shared::kit::{
 };
 use crate::shared::{Change, Port, Request, Seat};
 
+/// What the panel of the browser says when something of a page is in the message and the message
+/// is out of its sight.
+const TAKEN_IN: &str = "대화에 넣었습니다";
 /// Updates that one frame takes in. The rest waits for the next.
 const AT_ONCE: usize = 4096;
 /// How long a closed window waits until the last commands are written.
@@ -307,6 +310,17 @@ impl App {
                 | ToBrowser::Input(Input::LetGo)
         );
         if looks || !self.approval.is_open() {
+            // What the panel itself said is over with the next thing that the user does.
+            let moves = matches!(
+                message,
+                ToBrowser::Input(Input::Mouse {
+                    does: Mouse::Moves,
+                    ..
+                })
+            );
+            if !looks && !moves {
+                self.beside.browser.said = None;
+            }
             // Without a link there is nobody to hear it.
             self.desk.send(Command::Browser(message)).ok();
         }
@@ -420,6 +434,17 @@ impl App {
             Update::Copied(Copied(text)) => {
                 browser::copied(self, panels::BROWSER_PORT, &text, tx);
             }
+            // Of a session that is being left, and the input stays for the next one.
+            Update::Taken(_) if self.desk.is_opening() => {}
+            Update::Taken(taken) => {
+                let words = taken.quoted();
+                let picture = Upload {
+                    name: String::new(),
+                    data: taken.jpeg,
+                };
+                let picture = picture.bytes().filter(|jpeg| !jpeg.is_empty());
+                self.take_in(Some(&words), picture.map(|jpeg| ("요소.jpg", jpeg)));
+            }
             Update::Sessions(entries) => self.listed(entries),
             Update::Kept(kept, answer) => self.kept(kept, answer),
             Update::Approval(event) => {
@@ -474,6 +499,33 @@ impl App {
         {
             self.chat.say(jobs::ENDED);
         }
+    }
+
+    /// Something of a page into the message that is being written. The user reads it there and
+    /// sends it, or not. Where the panel lies over the message, the panel says what became of it.
+    fn take_in(&mut self, words: Option<&str>, picture: Option<(&str, Vec<u8>)>) {
+        let (mut went, mut whys) = (false, Vec::new());
+        if let Some(words) = words {
+            match self.chat.quote(words) {
+                Ok(()) => went = true,
+                Err(why) => {
+                    self.chat.say(why);
+                    whys.push(why.to_owned());
+                }
+            }
+        }
+        if let Some((name, bytes)) = picture {
+            match self
+                .chat
+                .attach_file(Attachment::new(name.to_owned(), bytes))
+            {
+                None => went = true,
+                Some(why) => whys.push(why),
+            }
+        }
+        let said = went.then(|| TAKEN_IN.to_owned()).into_iter().chain(whys);
+        let said = said.collect::<Vec<_>>().join("\n");
+        self.beside.browser.said = self.layout.covers().then(|| Text::new(&said));
     }
 
     /// The extension takes the prompt, so it is no message of the conversation, and what is in the
@@ -635,6 +687,9 @@ impl App {
         match request {
             Request::Send(command) => self.send(command, tx),
             Request::Browser(message) => self.tell(message),
+            // Beside an open card nothing goes into the message either.
+            Request::TakeIn { .. } if self.approval.is_open() => {}
+            Request::TakeIn { words, picture } => self.take_in(words.as_deref(), picture),
             Request::Run(name) => self.run(name, tx),
             Request::Open(name) => self.open(name, tx),
             Request::Stop => self.stop(),

@@ -15,6 +15,10 @@ use crate::shared::menu::Entry;
 use crate::shared::scroll::Scroll;
 use crate::shared::{Reply, keys, theme};
 
+/// What the session takes in one message: `MAX_PROMPT` of the protocol, which the client does not
+/// hand on.
+const MAX_DRAFT: usize = 256 << 10;
+
 /// A row of an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Place {
@@ -380,6 +384,16 @@ impl Chat {
         } else {
             self.draft.append(prompt);
         }
+    }
+
+    /// Words of a page behind what is in the input, as [`returned`](Self::returned) puts them. If
+    /// that would be more than can be sent, nothing changes.
+    pub(crate) fn quote(&mut self, words: &str) -> Result<(), &'static str> {
+        if self.draft.text().len() + words.len() >= MAX_DRAFT {
+            return Err("넣으면 256KiB가 넘어 넣지 않았습니다. 쓰던 글은 그대로입니다");
+        }
+        self.returned(words);
+        Ok(())
     }
 
     /// The session did not take a prompt. It and its files are in the composer again.

@@ -88,6 +88,12 @@ pub(crate) enum Request {
     /// For the browser of the session process. What goes to its page is dropped while an approval
     /// card is open.
     Browser(ToBrowser),
+    /// Something of a page into the message that is being written: words behind what is there, a
+    /// picture under this name into its tray. The keyboard stays, and the user sends it or not.
+    TakeIn {
+        words: Option<String>,
+        picture: Option<(&'static str, Vec<u8>)>,
+    },
     /// The user wants the server on this port of the sandbox in their own browser.
     Browse(u16),
     /// Something for the panel that asks. If nobody can be asked, the panel hears why.

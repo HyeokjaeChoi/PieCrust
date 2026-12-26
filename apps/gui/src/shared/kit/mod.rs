@@ -18,7 +18,7 @@ pub(crate) use icons::{
     COPY, EXTERNAL, FILE_DIFF, FOLDERS, GLOBE, LIST_CHECKS, MORE, PLUG, PULL_REQUEST, RELOAD,
     SHIELD, SIDEBAR, STOP, TERMINAL, TO_INPUT, TRASH, UNDO, WARNING, WRITE,
 };
-pub(crate) use icons::{CORNER_DOWN_RIGHT, MIC, PAPERCLIP};
+pub(crate) use icons::{CAMERA, CORNER_DOWN_RIGHT, CROSSHAIR, MIC, PAPERCLIP};
 pub(crate) use parts::{
     Sign, answer, arrives, boxed, button, check, chevron, disclosure, field, floating, grip,
     icon_button, keycaps, label, lines, mark, panel, paragraph, path, quiet, side_row, signed,

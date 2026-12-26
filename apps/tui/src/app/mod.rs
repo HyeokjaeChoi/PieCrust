@@ -530,7 +530,8 @@ impl App {
                 self.browser = *browser;
                 self.show_servers();
             }
-            Update::Picture(_) | Update::Copied(_) => {}
+            // A terminal watches no page, so nothing is picked in one.
+            Update::Picture(_) | Update::Copied(_) | Update::Taken(_) => {}
             Update::Event(event) => {
                 // The run may have changed what is on the page, and so may what PieCrust did
                 // after it and tells of.
@@ -1224,6 +1225,10 @@ impl App {
                 self.page = Page::Chat;
                 self.changed = true;
             }
+            Reply::Quote(words) => match self.chat.quote(&words) {
+                Ok(()) => self.say("대화에 넣었습니다"),
+                Err(why) => self.say(why),
+            },
             Reply::Leave => {
                 self.page = Page::Chat;
                 self.changed = true;

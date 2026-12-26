@@ -16,6 +16,10 @@ use crate::shared::kit::theme::FEW_STEPS;
 use crate::shared::kit::{ClipboardContent, Picture, Pictures, TextEdit, Tx, Waker, starts};
 use crate::shared::{Own, Request, Seat};
 
+/// What the session takes in one message: `MAX_PROMPT` of the protocol, which the client does not
+/// hand on.
+const MAX_DRAFT: usize = 256 << 10;
+const NO_ROOM: &str = "넣으면 256KiB가 넘어 넣지 않았습니다. 쓰던 글은 그대로입니다";
 /// A prompt longer than this many bytes starts folded.
 pub(super) const LONG_PROMPT: usize = 8 * 1024;
 /// Seconds after which voice input is asked again.
@@ -162,17 +166,20 @@ impl Chat {
         for path in paths {
             match pick(path, &self.folder) {
                 Ok(Picked::Mention(file)) => self.mention(&file),
-                Ok(Picked::File(file)) => self.attach_file(file),
+                Ok(Picked::File(file)) => drop(self.attach_file(file)),
                 Err(why) => self.tell(Text::new(&why)),
             }
         }
     }
 
-    pub(crate) fn attach_file(&mut self, file: Attachment) {
-        if let Err(why) = self.tray.add(file) {
-            self.tell(Text::new(&why));
+    /// Returns why it is not in the tray, which the input says as well.
+    pub(crate) fn attach_file(&mut self, file: Attachment) -> Option<String> {
+        let why = self.tray.add(file).err();
+        if let Some(why) = &why {
+            self.tell(Text::new(why));
         }
         self.look_at_tray();
+        why
     }
 
     /// An image or files are attached, and words go into the input.
@@ -253,6 +260,17 @@ impl Chat {
             self.draft.insert("\n");
         }
         self.draft.insert(prompt);
+    }
+
+    /// Words of a page behind what is in the input, on a line of their own, and before a `!`
+    /// command. If that would be more than can be sent, nothing changes.
+    pub(crate) fn quote(&mut self, words: &str) -> Result<(), &'static str> {
+        self.draft.finish_composition();
+        if self.draft.text.len() + words.len() >= MAX_DRAFT {
+            return Err(NO_ROOM);
+        }
+        self.returned(words);
+        Ok(())
     }
 
     pub(crate) fn listens(&mut self, voice: Option<Dictation>) {
