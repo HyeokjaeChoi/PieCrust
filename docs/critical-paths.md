@@ -2036,6 +2036,9 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-24 | `cp24_page_of_a_server_inside_is_not_shown_or_its_browser_stays` | linux |
 | CP-24 | `cp24_page_that_hangs_holds_the_browser` | macos |
 | CP-24 | `cp24_page_that_hangs_holds_the_browser` | linux |
+| CP-24 | `cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it` | macos |
+| CP-24 | `cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it` | linux |
+| CP-24 | `cp24_words_of_a_page_get_out_of_their_fence_in_a_draft` | all |
 | CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | macos |
 | CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | linux |
 | CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | macos |

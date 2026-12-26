@@ -48,4 +48,5 @@ GUI에 브라우저 패널을 두고, 에이전트에게도 같은 브라우저�
 - 새 host는 사용자가 허용해야 열리고, 도구의 부탁은 세션의 token이 있어야 듣는다: `cp24_host_is_opened_without_the_users_word`, `cp24_request_for_the_browser_is_obeyed_without_the_token`
 - 바깥 페이지에는 사용자의 글쇠가 가지 않고, 에이전트는 사용자의 탭을 모른다: `cp24_user_types_a_login_into_an_outside_page_of_a_project_tab`, `cp24_agent_hears_of_a_tab_of_the_user`
 - 승인 카드가 떠 있는 동안 페이지는 보이지 않고 눌리지 않는다: `cp10_gui_page_draws_beside_an_open_approval`, `cp13_gui_key_or_click_reaches_the_page_under_an_approval`
+- 페이지의 것은 사용자가 고를 때만, 끝낼 수 없는 울타리 안에서 초안에 들어간다: `cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it`, `cp24_words_of_a_page_get_out_of_their_fence_in_a_draft`
 - 웹 탭은 쿠키와 저장소를 프로젝트 탭과 나누지 않고, 공인 주소에만 닿고 샌드박스 안에는 닿지 않는다: `cp24_tabs_of_two_kinds_share_a_cookie`, `cp24_page_of_the_web_reaches_this_computer_or_the_sandbox`, `cp24_chrome_goes_around_the_listener`

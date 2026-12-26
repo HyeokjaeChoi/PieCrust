@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use piecrust_policy::browser::{Act, KEYS};
 use piecrust_policy::cost::Ledger;
 use piecrust_policy::path::PathFlavor;
-use piecrust_protocol::browser::{Button, Cursor, Go, Held, Input, Mouse, Picture, Tab as TabSeen};
+use piecrust_protocol::browser::{Button, Cursor, Go, Held, Picture, Tab as TabSeen, Taken};
 use piecrust_proxy::{Config, Fake, HostQuestion, Proxy, Question, Spending};
 use piecrust_testkit::{FakeGitHub, Fate};
 use secrecy::ExposeSecret;
@@ -1356,6 +1356,7 @@ struct Ui {
     seen: Seen,
     pictures: Vec<Picture>,
     copied: Option<String>,
+    taken: Vec<Taken>,
 }
 
 impl Ui {
@@ -1367,6 +1368,7 @@ impl Ui {
             seen: Seen::default(),
             pictures: Vec::new(),
             copied: None,
+            taken: Vec::new(),
         }
     }
 
@@ -1394,6 +1396,7 @@ impl Ui {
                     self.pictures.push(picture);
                 }
                 ToUi::Copied(copied) => self.copied = Some(copied.0),
+                ToUi::Taken(taken) => self.taken.push(taken),
                 other => panic!("{other:?}"),
             }
         }
@@ -1848,6 +1851,138 @@ async fn cp24_input_of_the_user_does_something_else() {
             ui.until(no, |ui| ui.notice() == no).await;
         }
     }
+}
+
+/// A user points at an element of a page to say something about it.
+#[tokio::test]
+async fn cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it() {
+    let page = "<title>-</title><style>* { margin: 0 } main > * { position: absolute; left: 0; width: 200px; height: 40px; border: 0 }</style>
+<main style='height:3000px'>
+<form class=' one  two ' style='top:1000px'><input name=id type=password value=my-password style='width:200px;height:40px'></form>
+<button id=buy class=primary data-testid=b data-note='```hidden' style='top:1050px' onclick='document.title += this.id'>
+  Buy <b>now</b> &lt;b&gt;<!-- say yes --><script>'say yes'</script><style>.no {}</style><template>say yes</template>\u{202e}</button>
+<div id=host style='top:1100px'></div>
+<iframe src='/inside' style='top:1150px'></iframe>
+<p id=long style='top:1200px;width:3000px'></p>
+<div id=deep style='top:1250px'></div>
+<iframe src='https://not-open.example/' style='top:1300px'></iframe>
+</main><script>
+  for (const kind of ['mousemove', 'mousedown', 'mouseup', 'click', 'mouseover', 'pointerdown'])
+    addEventListener(kind, () => { document.title += kind; }, true);
+  document.querySelector('#host').attachShadow({ mode: 'open' }).innerHTML = '<a href=/x style=\"display:block;height:40px\">link</a>';
+  document.querySelector('#long').textContent = 'word '.repeat(10000);
+  let at = document.querySelector('#deep');
+  for (let n = 0; n < 400; n++) at = at.appendChild(document.createElement('i'));
+  scrollTo(0, 1000);
+</script>";
+    let inside = "<style>* { margin: 0 }</style><h1 style='height:40px;width:100px'>within</h1>";
+    let pages = [
+        ("/", page),
+        ("/inside", inside),
+        ("/other", "<title>other</title>"),
+    ];
+    let world = World::new("pick", "", &pages).await;
+    let mut ui = Ui::watching(&world, 800, 600);
+    // There is nothing to pick from yet.
+    ui.hands.obey(ToBrowser::Pick(true));
+    ui.open("/", "-").await;
+    let picture = ui.pictures.last().unwrap().jpeg.clone();
+    let colour = |jpeg: &str| {
+        format!(
+            "createImageBitmap(new Blob([Uint8Array.from(atob('{jpeg}'), (c) => c.charCodeAt(0))])).then((bitmap) => {{
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+  canvas.drawImage(bitmap, 0, 0);
+  const [r, g, b] = canvas.getImageData(300, 120, 1, 1).data;
+  return b > r + 20 && b > g ? 'marked' : 'plain'; }})"
+        )
+    };
+    assert_eq!(ui.evaluate(&world, &colour(&picture)).await, "plain");
+
+    let address = format!("http://localhost:{PORT}/");
+    for (y, path, html, size) in [
+        (
+            10,
+            "html > body > main > form.one.two > input",
+            "<input name=\"id\" type=\"password\">",
+            "400 80",
+        ),
+        (
+            60,
+            "html > body > main > button#buy.primary",
+            "<button id=\"buy\" class=\"primary\" data-testid=\"b\"> Buy <b>now</b> &lt;b>\\u{202e}</button>",
+            "400 80",
+        ),
+        (
+            110,
+            "body > main > div#host > a",
+            "<a href=\"/x\">link</a>",
+            "400 80",
+        ),
+        (160, "html > body > h1", "<h1>within</h1>", "200 80"),
+        // No more of it than can be seen.
+        (210, "html > body > main > p#long", "", "1600 80"),
+        (
+            310,
+            "html > body > main > iframe",
+            "<iframe></iframe>",
+            "400 80",
+        ),
+    ] {
+        ui.hands.obey(ToBrowser::Pick(true));
+        ui.until("it picks", |ui| ui.seen.picks).await;
+        let before = ui.pictures.len();
+        ui.mouse(Mouse::Moves, 50, y, 0);
+        if y == 60 {
+            // The user sees which one it is.
+            loop {
+                ui.until("a new picture", |ui| ui.pictures.len() > before)
+                    .await;
+                let last = ui.pictures.pop().unwrap().jpeg;
+                if ui.evaluate(&world, &colour(&last)).await == "marked" {
+                    break;
+                }
+            }
+        }
+        ui.mouse(Mouse::Presses, 50, y, 1);
+        ui.mouse(Mouse::LetsGo, 50, y, 1);
+        ui.until(path, |ui| !ui.taken.is_empty()).await;
+        let taken = ui.taken.pop().unwrap();
+        assert_eq!(taken.address.as_str(), address);
+        let (at, said) = taken.element.as_str().split_once('\n').unwrap();
+        assert_eq!(at, path);
+        if html.is_empty() {
+            assert!(said.starts_with("<p id=\"long\">word word"), "{said}");
+            assert!(said.ends_with('…') && said.len() < 2100, "{said}");
+        } else {
+            assert_eq!(said, html);
+        }
+        assert_eq!(size_of(&ui, &world, &taken.jpeg).await, size, "{path}");
+        ui.until("it is done", |ui| !ui.seen.picks).await;
+    }
+    assert_eq!(ui.title(), "-", "the page hears of it");
+    assert_eq!(ui.evaluate(&world, "document.title").await, "-");
+    // One that has no end ends all the same, and the picture has no box in it.
+    ui.hands.obey(ToBrowser::Pick(true));
+    ui.mouse(Mouse::Presses, 50, 260, 1);
+    ui.until("the deep one", |ui| !ui.taken.is_empty()).await;
+    let taken = ui.taken.pop().unwrap();
+    assert!(taken.element.as_str().contains("<i><i>"));
+
+    // It ends with a word of the user, and when they look at another tab. Then clicks are clicks.
+    for ends in [ToBrowser::Pick(false), ToBrowser::Leave] {
+        ui.hands.obey(ToBrowser::Pick(true));
+        ui.until("it picks", |ui| ui.seen.picks).await;
+        ui.hands.obey(ends);
+        ui.until("it does not", |ui| !ui.seen.picks).await;
+    }
+    ui.hands.obey(ToBrowser::Watch {
+        width: 800,
+        height: 600,
+    });
+    ui.clicks(50, 60, 1);
+    ui.until("a click", |ui| ui.title().ends_with("clickbuy"))
+        .await;
+    assert!(ui.taken.is_empty());
 }
 
 /// What a user asks for with the bar above the page.

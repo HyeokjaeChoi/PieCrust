@@ -212,6 +212,8 @@ pub enum Update {
     Picture(browser::Picture),
     /// The answer to [`Copy`](browser::ToBrowser::Copy).
     Copied(browser::Copied),
+    /// What [`Pick`](browser::ToBrowser::Pick) was for.
+    Taken(browser::Taken),
     /// The answer to [`Command::ListSessions`], the last used first.
     Sessions(Vec<SessionEntry>),
     /// The answer to [`Command::Kept`]. Ask for the list again after a name or a deletion.
