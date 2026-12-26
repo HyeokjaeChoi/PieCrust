@@ -334,6 +334,20 @@ impl Session {
             ..Self::default()
         }
     }
+
+    /// The session as [`resumed`](Self::resumed) gives it, with only what came before this
+    /// message of the user. A plan that waits came after it, so none does. `None` if the item is
+    /// no message of the user.
+    pub fn before(&self, message: ItemId) -> Option<Self> {
+        let Some(Item::User(_)) = self.transcript.get(message) else {
+            return None;
+        };
+        let mut before = self.clone();
+        before.transcript.cut_from(message);
+        let mut before = before.resumed();
+        before.status = Status::default();
+        Some(before)
+    }
 }
 
 /// The name of the item of a command that the user ran. No tool of the model has it.

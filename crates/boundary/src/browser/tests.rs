@@ -1219,15 +1219,20 @@ async fn cp24_page_starts_a_program_of_the_user() {
 /// business here.
 #[cfg(target_os = "macos")]
 fn copies() -> u64 {
-    let script = "ObjC.import('AppKit'); $.NSPasteboard.generalPasteboard.changeCount";
+    let said = script_of_the_system("$.NSPasteboard.generalPasteboard.changeCount");
+    said.trim().parse().unwrap()
+}
+
+#[cfg(target_os = "macos")]
+fn script_of_the_system(script: &str) -> String {
+    let script = format!("ObjC.import('AppKit'); {script}");
     #[expect(
         clippy::disallowed_methods,
         reason = "looks at what a page may not change"
     )]
     let mut ask = Command::new("/usr/bin/osascript");
-    let said = ask.args(["-l", "JavaScript", "-e", script]).output();
-    let said = String::from_utf8(said.unwrap().stdout).unwrap();
-    said.trim().parse().unwrap()
+    let said = ask.args(["-l", "JavaScript", "-e", &script]).output();
+    String::from_utf8(said.unwrap().stdout).unwrap()
 }
 
 /// On Linux Chrome is not told where the user's screen is, and without it there is no clipboard.
@@ -1254,6 +1259,12 @@ async fn cp24_page_writes_into_the_clipboard_of_the_user() {
         changed += usize::from(copies() != before);
     }
     assert!(changed < 3, "a page writes into the clipboard");
+    // It would be seen. Tried only where the clipboard is nobody's.
+    if option_env!("CI").is_some() {
+        let before = copies();
+        script_of_the_system("$.NSPasteboard.generalPasteboard.clearContents");
+        assert_ne!(copies(), before);
+    }
 }
 
 #[tokio::test]
@@ -1423,13 +1434,9 @@ impl Ui {
     async fn until(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
         let until = tokio::time::Instant::now() + PATIENCE;
         while !so(self) {
-            assert!(
-                tokio::time::Instant::now() < until,
-                "{what}: {:?}",
-                self.seen
-            );
             let next = tokio::time::timeout_at(until, self.viewer.next()).await;
-            match next.unwrap_or_else(|_| panic!("{what}: {:?}", self.seen)) {
+            let next = next.ok().filter(|_| tokio::time::Instant::now() < until);
+            match next.unwrap_or_else(|| panic!("{what}: {}", self.all())) {
                 ToUi::Browser(seen) => self.seen = *seen,
                 ToUi::Picture(picture) => {
                     self.hands.obey(ToBrowser::Drawn(picture.number));
@@ -1440,6 +1447,16 @@ impl Ui {
                 other => panic!("{other:?}"),
             }
         }
+    }
+
+    /// Where it stands, for when it does not go on.
+    fn all(&self) -> String {
+        let pictures: Vec<u32> = self.pictures.iter().map(|picture| picture.tab).collect();
+        let down = self.hands.desk.running().map(|chrome| {
+            let of = |tab: &chrome::Tab| (tab.number, format!("{:?}", tab.down));
+            chrome.with(|state| state.tabs.iter().map(of).collect::<Vec<_>>())
+        });
+        format!("{:?}, pictures of {pictures:?}, {down:?}", self.seen)
     }
 
     fn shown(&self) -> Option<&TabSeen> {
@@ -1482,6 +1499,14 @@ impl Ui {
         self.titled(title).await;
         // Nobody clicks what they do not see.
         let drawn = |ui: &Self| ui.pictures.iter().any(|it| Some(it.tab) == ui.seen.shown);
+        self.until("a picture", drawn).await;
+    }
+
+    /// The same for a tab that is there.
+    async fn back_to(&mut self, tab: u32) {
+        self.pictures.clear();
+        self.hands.obey(ToBrowser::Show(tab));
+        let drawn = |ui: &Self| ui.pictures.iter().any(|it| it.tab == tab);
         self.until("a picture", drawn).await;
     }
 
@@ -1842,7 +1867,7 @@ async fn cp24_input_of_the_user_does_something_else() {
     ui.titled("down(Shift,16)").await;
     let first = ui.seen.shown.unwrap();
     ui.open("/other", "other").await;
-    ui.hands.obey(ToBrowser::Show(first));
+    ui.back_to(first).await;
     ui.titled("down(Shift,16)up(Shift,16)").await;
 
     // All of it, as the keys of this system say it.
@@ -1875,7 +1900,7 @@ async fn cp24_input_of_the_user_does_something_else() {
     ui.titled("other").await;
     ui.until("one more", |ui| ui.seen.tabs.len() == tabs + 1)
         .await;
-    ui.hands.obey(ToBrowser::Show(first));
+    ui.back_to(first).await;
     ui.clicks(20, 270, 1);
     ui.until("the host", |ui| {
         let closed = |host: &Text| host.as_str() == "not-open.example";

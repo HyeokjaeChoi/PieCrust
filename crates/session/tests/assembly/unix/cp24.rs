@@ -135,9 +135,10 @@ pub(crate) fn cp24_page_of_a_server_inside_does_not_come_into_the_panel() -> Tri
     ] {
         ui.send(Order::Browser(order))?;
     }
-    let (mut there, mut picture) = (false, None);
+    let (mut there, mut picture, mut last) = (false, None, None);
     while !there || picture.is_none() {
-        match ui.next()? {
+        let next = ui.next();
+        match next.map_err(|why| format!("{why}: {last:?}, a picture: {}", picture.is_some()))? {
             Update::Browser(browser) => {
                 let shown = browser
                     .tabs
@@ -147,6 +148,7 @@ pub(crate) fn cp24_page_of_a_server_inside_does_not_come_into_the_panel() -> Tri
                     && shown.is_some_and(|tab| {
                         !tab.of_agent && !tab.loading && tab.address.as_str() == page
                     });
+                last = Some(browser);
             }
             Update::Picture(new) => {
                 ui.send(Order::Browser(ToBrowser::Drawn(new.number)))?;
@@ -173,7 +175,8 @@ pub(crate) fn cp24_page_of_a_server_inside_does_not_come_into_the_panel() -> Tri
     ui.send(Order::Browser(ToBrowser::Input(all)))?;
     ui.send(Order::Browser(ToBrowser::Copy))?;
     let copied = loop {
-        if let Update::Copied(text) = ui.next()? {
+        let next = ui.next().map_err(|why| format!("no text: {why}"))?;
+        if let Update::Copied(text) = next {
             break text.0;
         }
     };

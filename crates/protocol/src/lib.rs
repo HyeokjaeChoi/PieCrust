@@ -52,6 +52,7 @@
 pub mod approval;
 mod ask;
 pub mod attach;
+pub mod branch;
 pub mod browser;
 pub mod diff;
 pub mod doctor;
@@ -65,6 +66,7 @@ mod kept;
 pub mod mcp;
 pub mod memory;
 mod places;
+pub mod points;
 pub mod review;
 pub mod servers;
 
@@ -78,7 +80,7 @@ use serde::{Deserialize, Serialize};
 pub use ask::{Ask, Changes, Found};
 pub use environment::{Environment, Section};
 pub use frame::{Broken, Incoming, MAX_FRAME, encode};
-pub use kept::{Hit, Kept, KeptAnswer, MAX_KEPT, MAX_NAME};
+pub use kept::{Hit, Kept, KeptAnswer, MAX_KEPT, MAX_NAME, Weighed};
 pub use places::{MAX_SOCKET_PATH, NotAnId, POLICY_FILE, Places, SessionId};
 
 /// Raise it with every change to a message.

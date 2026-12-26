@@ -527,9 +527,9 @@ impl Process {
                 }
                 KeptAnswer::Renamed
             }
-            Kept::Weigh(of) if of.as_str() == id(3) => KeptAnswer::Weighed(Some(2)),
-            Kept::Weigh(of) if of.as_str() == id(4) => KeptAnswer::Weighed(None),
-            Kept::Weigh(_) => KeptAnswer::Weighed(Some(0)),
+            Kept::Weigh(of) if of.as_str() == id(3) => KeptAnswer::Weighed(Some(2).into()),
+            Kept::Weigh(of) if of.as_str() == id(4) => KeptAnswer::Weighed(None.into()),
+            Kept::Weigh(_) => KeptAnswer::Weighed(Some(0).into()),
             Kept::Delete { id: of, .. } => {
                 self.sessions.retain(|entry| entry.id != *of);
                 KeptAnswer::Deleted(Vec::new())
@@ -730,6 +730,10 @@ pub fn found(ask: &Ask) -> Found {
         }
         Ask::Commands => Found::Commands(Ok(fixtures::commands())),
         Ask::Review(_) => Found::Review(Ok(Vec::new())),
+        Ask::Branch(asked) => Found::Branch(Ok(asked.id.clone())),
+        Ask::Points(at) => Found::Points(*at, Ok(fixtures::look())),
+        Ask::WaysBack => Found::WaysBack(Ok(fixtures::ways_back())),
+        Ask::TakeBack { .. } => Found::TakeBack(Ok(SessionId::new(1))),
         Ask::Memory(_) => Found::Memory(Ok(fixtures::memory())),
         Ask::Offer(port) => Found::Offered(
             *port,

@@ -30,6 +30,7 @@
 | CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
 | CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
+| CP-21 **(새로 더함, 소유자 승인 전)** | 갈라내기와 되돌리기는 사용자의 파일, commit, 대화를 잃지 않는다. 앞 세션은 그대로 남고, 새 세션의 모델은 고른 메시지부터를 모른다. 파일은 사용자가 본 목록에서 고른 것만, 본 그대로일 때만 바뀐다. 에이전트의 편집 도구가 고치지 않은 파일은 처음에 골라 두지 않는다. 바꾸기 전에 돌아가는 길이 디스크에 있고, 30일 동안 남는다. 도중에 멈추면(kill, 가득 찬 디스크) 다음 시작이 무엇이 되돌아갔고 무엇이 아닌지 말하고, 그 상태에서도 취소할 수 있다 | 사용자의 일이 사라진다. 되돌렸다고 믿는다 | 진짜 세션을 단계마다 `kill -9`, 작은 디스크, 그 사이 바뀐 파일, 이상한 이름, 옆 세션 | 고르는 규칙의 property, mutant 0(`policy::points`) | M7 |
 | CP-24 **(새로 더함, 소유자 승인 전)** | 에이전트가 브라우저로 연 페이지는 이 세션의 샌드박스 안에서 도는 서버와 정책이 연 host에만 닿고, 승인을 일으키지 못한다. 새 host는 에이전트가 주소를 열 때만 묻는다. 페이지는 사용자의 loopback, 로컬 네트워크, 파일, 로그인에 닿지 못하고, 메일 같은 사용자의 다른 프로그램을 띄우지 못한다. 이 제한을 따르지 않는 Chrome은 쓰지 않는다. 모델이 받는 페이지의 글은 언제나 자료라고 적힌 울타리 안에 있다. 프로젝트 탭에서 사용자가 친 글은 바깥 페이지에 가지 않고, 에이전트는 사용자의 탭을 모른다. 사용자가 따로 여는 웹 탭은 공인 주소에만 닿고 샌드박스 안의 서버에는 닿지 않으며, 쿠키와 저장소를 프로젝트 탭과 나누지 않는다. Chrome은 사용자의 프로필을 쓰지 않고, 샌드박스가 바꿀 수 있는 프로그램이 아니며, 세션이 끝나면 프로세스와 프로필이 없다 | 에이전트가 쓴 페이지가 사용자의 다른 서비스나 로그인에 닿는다. 안의 코드가 페이지를 거쳐 정책 밖으로 데이터를 보낸다 | 진짜 Chrome과 진짜 proxy로, 설 수 있는 덫을 모두 놓고 나가려는 페이지를 연다. 진짜 pi와 샌드박스로 한 바퀴를 돌고, 도중에 세션 프로세스를 죽인다 | 주소와 울타리는 property. `policy::browser`의 놓친 mutant 0 | M7 |
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
@@ -69,6 +70,7 @@ M3의 호스트 명령이 더한 것은 CP-14 전부와 다른 CP의 명령 부�
 M7의 공통 틀이 더한 것은 CP-16의 상태 전이와 pi의 말을 읽는 부분(CP-09), 패널의 키가 승인의 키와 겹치지 않는 것(CP-13), 슬래시 메뉴가 한글을 조합하는 동안에도 맞는 명령을 보이고 고른 것만 실행하는 것(CP-12)이다. CP-15와 CP-16은 소유자가 아직 승인하지 않은 새 불변식이다.
 M7의 지침과 계획이 더한 것은 CP-19와, 모델이 받은 지침이 화면에 보이는 것과 같고 워크스페이스 밖이나 닫힌 파일이 섞이지 않는 것(CP-12, CP-04)이다. CP-19는 소유자가 아직 승인하지 않은 새 불변식이다.
 M7의 세션 관리가 더한 것은 남은 세션의 이름, 삭제, 검색이다. 새 불변식은 없다. 삭제는 사용자가 들은 것만 지우고, 심어 둔 링크를 따라 세션 밖으로 나가지 않으며(CP-04), 도중에 죽어도 반쪽 세션을 남기지 않고, 두 UI가 함께 해도 도는 세션을 지우지 않는다(CP-11). 검색과 이름은 CP-12다. 세션 쪽의 줄은 진짜 세션 프로세스와 pi로 돈다.
+M7의 갈라내기와 되돌리기가 더한 것은 CP-21과, 파일을 담는 git이 워크스페이스가 적은 프로그램을 돌리지 않고 자기 저장소 밖에 쓰지 않는 것(CP-04), 가져오기와 내보내기에서 사용자가 적은 경로를 이름이 아니라 폴더 자체로 비교하는 것(CP-07, CP-08)이다. 작은 디스크를 만드는 시험은 macOS에만 있다. Linux에서는 root만 만들 수 있다. CP-21은 소유자가 아직 승인하지 않은 새 불변식이다.
 M7의 기억이 더한 것은 CP-17이다([ADR 0010](adr/0010-memory-only-by-the-user.md)). 소유자가 아직 승인하지 않은 새 불변식이다. 무엇을 저장할 수 있는지는 `policy`와 `boundary`가, 무엇이 제안이고 언제 누름이 듣는지는 `client`와 두 화면이, 제안이 다음 세션의 LLM 요청에 실리는지는 진짜 세션 프로세스와 pi가 본다.
 M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 WSL2 안에서도 돌린다. 파일 패널이 읽는 프로그램은 세션마다가 아니라 읽을 때마다 자기 샌드박스를 띄운다. Linux에서는 닫힌 것이 덮여 있으므로, 덮개를 빈 파일이나 장치로 보이지 않고 닫혔다고 말하는지를 `crates/sandbox/tests/linux/files.rs`가 본다. 같은 까닭으로 git 패널은 사용자의 object를 샌드박스 안의 이름으로 찾는다.
 M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분이다. `policy::mcp`의 테스트는 순수 함수를 본다. 안에서 온 요청, 화면에 보일 인수, 서버의 목록과 답이다. `proxy`의 테스트는 답마다 어긋나는 서버로 결과의 뜻과 두 번 보내지 않는 것을 두 판에서 본다. `boundary::approvals`의 테스트는 순서와 묻지 않는 호출의 줄과 수를 본다. 조립한 세션에서는 진짜 pi가 부르고 표식 token을 찾는다. 진짜 서버와 진짜 token은 쓰지 않는다.
@@ -1722,6 +1724,115 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-04 | `cp04_closed_path_reaches_the_program_that_writes` | linux |
 | CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | macos |
 | CP-12 | `cp12_file_in_the_way_is_looked_for_by_the_name_that_shows` | linux |
+| CP-21 | `cp21_model_hears_what_was_cut_off` | macos |
+| CP-21 | `cp21_model_hears_what_was_cut_off` | linux |
+| CP-21 | `cp21_branch_changes_the_earlier_session` | macos |
+| CP-21 | `cp21_branch_changes_the_earlier_session` | linux |
+| CP-21 | `cp21_branch_is_made_twice_or_half` | macos |
+| CP-21 | `cp21_branch_is_made_twice_or_half` | linux |
+| CP-21 | `cp21_branch_cuts_the_record_at_another_message` | macos |
+| CP-21 | `cp21_branch_cuts_the_record_at_another_message` | linux |
+| CP-21 | `cp21_branch_keeps_what_came_after_the_message` | all |
+| CP-21 | `cp21_branch_keeps_the_ids_after_a_forgotten_beginning` | all |
+| CP-21 | `cp21_branch_reads_the_record_otherwise_than_it_is` | all |
+| CP-21 | `cp21_branch_does_not_know_what_import_wrote` | all |
+| CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | macos |
+| CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | linux |
+| CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | macos |
+| CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | linux |
+| CP-08 | `cp08_picked_pipe_holds_up_the_import` | macos |
+| CP-08 | `cp08_picked_pipe_holds_up_the_import` | linux |
+| CP-04 | `cp04_git_that_takes_files_runs_a_program_or_writes_elsewhere` | macos |
+| CP-04 | `cp04_git_that_takes_files_runs_a_program_or_writes_elsewhere` | linux |
+| CP-04 | `cp04_recording_of_files_runs_a_program` | macos |
+| CP-04 | `cp04_recording_of_files_runs_a_program` | linux |
+| CP-21 | `cp21_file_that_the_user_changed_is_restored` | all |
+| CP-21 | `cp21_ignored_file_is_taken_for_a_new_one` | all |
+| CP-21 | `cp21_file_that_must_stay_is_offered` | all |
+| CP-21 | `cp21_difference_is_read_wrongly` | all |
+| CP-21 | `cp21_file_comes_back_before_its_folder_is_gone` | all |
+| CP-21 | `cp21_message_comes_back_with_the_list_of_its_files` | all |
+| CP-21 | `cp21_killed_restore_loses_a_file` | macos |
+| CP-21 | `cp21_killed_restore_loses_a_file` | linux |
+| CP-21 | `cp21_first_prompt_is_taken_for_one_of_an_earlier_process` | macos |
+| CP-21 | `cp21_first_prompt_is_taken_for_one_of_an_earlier_process` | linux |
+| CP-21 | `cp21_message_shows_the_files_of_another_run` | macos |
+| CP-21 | `cp21_message_shows_the_files_of_another_run` | linux |
+| CP-21 | `cp21_way_back_goes_with_one_of_its_sessions` | macos |
+| CP-21 | `cp21_way_back_goes_with_one_of_its_sessions` | linux |
+| CP-21 | `cp21_file_of_a_long_edit_is_not_known` | macos |
+| CP-21 | `cp21_file_of_a_long_edit_is_not_known` | linux |
+| CP-21 | `cp21_undo_takes_a_change_of_the_user_along` | macos |
+| CP-21 | `cp21_undo_takes_a_change_of_the_user_along` | linux |
+| CP-21 | `cp21_killed_undo_loses_a_file_or_its_way_back` | macos |
+| CP-21 | `cp21_killed_undo_loses_a_file_or_its_way_back` | linux |
+| CP-21 | `cp21_half_an_undo_is_told_as_a_whole_one` | macos |
+| CP-21 | `cp21_half_an_undo_is_told_as_a_whole_one` | linux |
+| CP-21 | `cp21_undo_overwrites_what_changed_since_it_was_shown` | macos |
+| CP-21 | `cp21_undo_overwrites_what_changed_since_it_was_shown` | linux |
+| CP-21 | `cp21_undo_beside_another_session_changes_its_files` | macos |
+| CP-21 | `cp21_undo_beside_another_session_changes_its_files` | linux |
+| CP-21 | `cp21_file_with_an_odd_name_is_lost_or_not_put_back` | macos |
+| CP-21 | `cp21_file_with_an_odd_name_is_lost_or_not_put_back` | linux |
+| CP-21 | `cp21_slow_recording_holds_up_the_run_or_is_not_said` | macos |
+| CP-21 | `cp21_slow_recording_holds_up_the_run_or_is_not_said` | linux |
+| CP-21 | `cp21_way_back_goes_early_or_unsaid` | macos |
+| CP-21 | `cp21_way_back_goes_early_or_unsaid` | linux |
+| CP-21 | `cp21_full_disk_loses_a_file` | macos |
+| CP-21 | `cp21_undo_without_room_begins_all_the_same` | macos |
+| CP-21 | `cp21_gui_branch_is_before_another_message_than_the_one_pressed` | all |
+| CP-21 | `cp21_gui_branch_from_menu_or_command_takes_another_message_than_the_newest` | all |
+| CP-21 | `cp21_gui_branch_opens_no_session_or_loses_the_message` | all |
+| CP-21 | `cp21_gui_branch_overwrites_what_is_in_the_input` | all |
+| CP-21 | `cp21_gui_refused_branch_is_not_seen_or_opens_something` | all |
+| CP-21 | `cp21_gui_second_press_branches_twice` | all |
+| CP-21 | `cp21_gui_branch_opens_over_what_the_user_went_on_to` | all |
+| CP-21 | `cp21_gui_branch_cannot_be_done_with_the_keyboard` | all |
+| CP-21 | `cp21_branch_is_taken_before_another_message_than_the_selected_one` | all |
+| CP-21 | `cp21_branched_session_does_not_open_with_the_message_in_the_input` | all |
+| CP-21 | `cp21_branched_message_is_put_over_or_behind_what_was_written` | all |
+| CP-21 | `cp21_branched_message_goes_into_the_input_of_another_session` | all |
+| CP-21 | `cp21_refused_branch_is_not_seen_or_opens_something` | all |
+| CP-21 | `cp21_branch_is_asked_for_twice` | all |
+| CP-21 | `cp21_branch_opens_over_what_the_user_went_on_to` | all |
+| CP-21 | `cp21_branch_cannot_be_asked_again_after_the_link_was_lost` | all |
+| CP-21 | `cp21_approval_does_not_cover_the_branch_page` | all |
+| CP-21 | `cp21_branch_page_breaks_on_a_small_screen` | all |
+| CP-21 | `cp21_gui_file_that_the_tools_did_not_change_is_chosen_or_sent_unasked` | all |
+| CP-21 | `cp21_gui_file_that_stays_can_be_chosen` | all |
+| CP-21 | `cp21_gui_putting_back_is_offered_with_nothing_chosen` | all |
+| CP-21 | `cp21_gui_list_that_is_read_refused_or_empty_is_not_said` | all |
+| CP-21 | `cp21_gui_old_session_is_not_ended_before_the_new_one_opens` | all |
+| CP-21 | `cp21_gui_list_of_another_message_or_way_is_shown_as_this_one` | all |
+| CP-21 | `cp21_gui_closed_place_keeps_its_list` | all |
+| CP-21 | `cp21_gui_confirmation_is_out_of_sight_when_its_button_is_there` | all |
+| CP-21 | `cp21_gui_way_back_cannot_be_taken` | all |
+| CP-21 | `cp21_gui_take_back_to_the_own_session_opens_instead_of_restarting` | all |
+| CP-21 | `cp21_gui_no_way_back_is_still_shown_as_a_place` | all |
+| CP-21 | `cp21_gui_way_back_of_a_conversation_without_messages_cannot_be_reached` | all |
+| CP-21 | `cp21_gui_second_confirm_puts_the_files_back_twice` | all |
+| CP-21 | `cp21_gui_late_yes_ends_a_session_that_the_user_stayed_in` | all |
+| CP-21 | `cp21_gui_list_of_files_stays_over_an_approval` | all |
+| CP-21 | `cp21_gui_list_of_files_agrees_to_something_with_enter_alone` | all |
+| CP-21 | `cp21_gui_lost_link_leaves_a_request_that_blocks_the_next` | all |
+| CP-21 | `cp21_gui_refusal_after_the_place_was_closed_is_not_seen` | all |
+| CP-21 | `cp21_gui_file_name_is_drawn_with_what_changes_how_it_reads` | all |
+| CP-21 | `cp21_gui_place_does_not_say_where_its_information_is_from` | all |
+| CP-21 | `cp21_file_that_the_user_did_not_choose_is_put_back` | all |
+| CP-21 | `cp21_file_that_stays_can_be_chosen` | all |
+| CP-21 | `cp21_old_session_is_not_ended_before_the_new_one_opens` | all |
+| CP-21 | `cp21_list_of_another_message_is_shown_as_this_ones` | all |
+| CP-21 | `cp21_files_are_put_back_without_the_four_sentences_on_the_screen` | all |
+| CP-21 | `cp21_reason_of_the_marked_file_is_cut_off` | all |
+| CP-21 | `cp21_list_without_files_offers_to_put_them_back` | all |
+| CP-21 | `cp21_refused_restore_is_not_seen_or_ends_the_session` | all |
+| CP-21 | `cp21_ways_back_are_missing_or_shown_when_there_are_none` | all |
+| CP-21 | `cp21_way_back_undoes_another_or_does_not_restart_its_own_session` | all |
+| CP-21 | `cp21_message_of_files_only_is_a_blank_row` | all |
+| CP-21 | `cp21_files_of_one_session_stay_on_the_screen_of_another` | all |
+| CP-21 | `cp21_delete_question_hides_what_is_lost_or_its_answers` | all |
+| CP-21 | `cp21_where_the_ways_back_come_from_is_cut_off` | all |
+| CP-21 | `cp21_note_of_the_files_without_a_name_cannot_be_read` | all |
 | CP-04 | `cp04_name_above_the_workspace_tells_whether_it_is_there` | macos |
 | CP-04 | `cp04_name_above_the_workspace_tells_whether_it_is_there` | linux |
 | CP-04 | `cp04_file_above_the_workspace_stops_or_steers_node` | macos |
@@ -1957,6 +2068,8 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-26 | `cp26_refusal_does_not_say_where_to_choose_another_model` | linux |
 | CP-26 | `cp26_damaged_record_leaves_no_way_on` | macos |
 | CP-26 | `cp26_damaged_record_leaves_no_way_on` | linux |
+| CP-26 | `cp26_branched_session_runs_without_the_limit_of_the_user` | macos |
+| CP-26 | `cp26_branched_session_runs_without_the_limit_of_the_user` | linux |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | macos |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | linux |
 | CP-24 | `cp24_directory_of_a_browser_without_a_session_stays` | macos |
@@ -2047,12 +2160,12 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-24 | `cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it` | macos |
 | CP-24 | `cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it` | linux |
 | CP-24 | `cp24_words_of_a_page_get_out_of_their_fence_in_a_draft` | all |
-| CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | macos |
-| CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | linux |
-| CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | macos |
-| CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | linux |
-| CP-08 | `cp08_picked_pipe_holds_up_the_import` | macos |
-| CP-08 | `cp08_picked_pipe_holds_up_the_import` | linux |
+| CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | macos |
+| CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | linux |
+| CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | macos |
+| CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | linux |
+| CP-04 | `cp04_undo_brings_back_a_repository_that_runs_a_program` | macos |
+| CP-04 | `cp04_undo_brings_back_a_repository_that_runs_a_program` | linux |
 | CP-04 | `cp04_name_leads_out_of_an_open_folder` | macos |
 | CP-04 | `cp04_name_leads_out_of_an_open_folder` | linux |
 | CP-04 | `cp04_repository_is_disarmed_where_a_link_leads_that_came_meanwhile` | macos |
@@ -2072,3 +2185,9 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-07 | `cp07_name_that_a_file_system_takes_for_another_is_told_apart` | linux |
 | CP-26 | `cp26_request_that_waits_for_code_inside_fails_without_a_reason` | macos |
 | CP-26 | `cp26_request_that_waits_for_code_inside_fails_without_a_reason` | linux |
+| CP-26 | `cp26_branched_session_allows_more_answers_that_were_cut_off` | macos |
+| CP-26 | `cp26_branched_session_allows_more_answers_that_were_cut_off` | linux |
+| CP-21 | `cp21_large_folder_is_recorded_or_not_said` | macos |
+| CP-21 | `cp21_large_folder_is_recorded_or_not_said` | linux |
+| CP-21 | `cp21_file_that_was_closed_comes_back_older_than_it_was` | macos |
+| CP-21 | `cp21_file_that_was_closed_comes_back_older_than_it_was` | linux |
