@@ -387,7 +387,7 @@ pub(super) fn view(place: &Place, waits: Option<&Branching>, k: &Kit, layers: &m
         .key("buttons")
         .w_full()
         .gap(S2)
-        .wrap()
+        .flex_wrap()
         .justify_end()
         .center_y()
         .children(buttons);
