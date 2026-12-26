@@ -603,3 +603,60 @@ fn cp12_gui_command_of_a_remedy_has_nothing_that_copies_it() {
     let names = ui.names("button");
     assert!(!names.iter().any(|name| name.contains("복사")), "{names:?}");
 }
+
+#[test]
+fn cp12_gui_help_ends_between_two_rows_as_if_it_were_whole() {
+    // Heights a quarter of a row apart, so that no height is right by chance.
+    let apart = |height: f32| [0.0, 7.0, 14.0, 21.0].map(|more| height + more);
+    let small = apart(SMALL.1).map(|height| (SMALL.0, height));
+    let usual = apart(USUAL.1).map(|height| (USUAL.0, height));
+    // The last: every row fits and the lines under them do not.
+    let tall = apart(790.0).map(|height| (USUAL.0, height));
+    let sizes = small.into_iter().chain(usual).chain(tall);
+    // The first height at which all of it fits.
+    for size in sizes.chain([(480.0, 360.0), (USUAL.0, 850.0)]) {
+        let mut ui = Ui::after(size, []);
+        ui.choose("도움말과 단축키");
+        let elements = ui.window.elements();
+        let view = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some("dialog body"))
+            .unwrap()
+            .rect;
+        let edge = view[1] + view[3];
+        let at = |words: &str| {
+            let found = elements
+                .iter()
+                .find(|element| element.text.as_deref() == Some(words));
+            found.unwrap().rect
+        };
+        let column = at("보내기")[0];
+        let rows: Vec<[f32; 4]> = elements
+            .iter()
+            .filter(|element| element.text.is_some() && element.rect[0] == column)
+            .map(|element| element.rect)
+            .collect();
+        let under = elements
+            .iter()
+            .find(|element| {
+                let text = element.text.as_deref();
+                text.is_some_and(|text| text.starts_with("작업 중에 창을 닫으면"))
+            })
+            .unwrap()
+            .rect;
+        if size.1 == 850.0 {
+            // Where all of it fits, nothing is cut.
+            assert!(under[1] + under[3] <= edge, "{under:?}, edge {edge}");
+            continue;
+        }
+        let whole = rows.iter().filter(|row| row[1] + row[3] <= edge).count();
+        let cut = rows
+            .iter()
+            .any(|row| row[1] + 5.0 < edge && edge < row[1] + row[3] - 5.0);
+        assert!(
+            cut && whole >= 1,
+            "{size:?}: edge {edge}, view {view:?}, rows {:?}",
+            &rows[rows.len().saturating_sub(16)..]
+        );
+    }
+}

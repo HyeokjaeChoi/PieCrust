@@ -1983,6 +1983,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_the_later_panels_of_a_wide_window` | all |
 | CP-12 | `cp12_gui_panel_opened_by_its_key_takes_the_keyboard_to_what_is_not_chosen` | all |
 | CP-12 | `cp12_gui_card_cuts_its_buttons_or_cannot_be_read_to_its_end_by_keys` | all |
+| CP-12 | `cp12_gui_help_ends_between_two_rows_as_if_it_were_whole` | all |
 | CP-12 | `cp12_gui_tooltip_of_a_button_above_the_code_covers_it` | all |
 | CP-12 | `cp12_gui_tooltip_of_a_hunk_button_covers_the_counted_lines` | all |
 | CP-12 | `cp12_hint_for_a_server_is_missing_or_stays` | all |
