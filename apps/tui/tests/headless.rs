@@ -533,6 +533,7 @@ fn cp29_headless_run_does_not_say_that_no_hook_runs() -> Tried {
     let home = RealHome::new([says("하나"), says("둘"), says("셋")])?;
     let Some(home) = home else { return Ok(()) };
     fs::create_dir_all(home.kept().join("hooks"))?;
+    fs::set_permissions(home.kept(), fs::Permissions::from_mode(0o700))?;
     let list = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}"#;
     fs::write(home.kept().join("hooks/hooks.json"), list)?;
     let record = home.kept().join("plugins.json");
