@@ -165,7 +165,7 @@ async fn cp30_answer_in_another_form_costs_less_than_was_held() {
 /// It says at the end what it has read, and the end never came.
 #[tokio::test]
 async fn cp26_beginning_of_an_answer_is_believed_that_says_nothing_yet() {
-    let begun = r#"{"type":"message_start","message":{"model":"MiniMax-M4","usage":{"input_tokens":10,"output_tokens":0}}}"#;
+    let begun = r#"{"type":"message_start","message":{"model":"MiniMax-M4","usage":{"input_tokens":10,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}"#;
     let answer = format!("{STREAM}{}", chunk(&format!("data: {begun}\n\n"))).leak();
     let (world, _requests, _other_requests) = two_with(answer).await;
     world.makers.open(&MINIMAX, OTHER_KEY.into()).unwrap();
