@@ -19,7 +19,7 @@ use piecrust_policy::path::PathFlavor;
 use piecrust_protocol::browser::{
     Button, Cursor, Go, Held, Input, MAX_TYPED, Mouse, Picture, Tab as TabSeen,
 };
-use piecrust_proxy::{Config, Fake, HostQuestion, Proxy, Question, Spending};
+use piecrust_proxy::{Config, Fake, HostQuestion, Proxy, Question, Search, Spending};
 use piecrust_testkit::{FakeGitHub, Fate};
 use secrecy::ExposeSecret;
 use serde_json::{Value, json};
@@ -119,11 +119,13 @@ impl World {
             git_token: Arc::new(|| Ok(None)),
             mcp: Vec::new(),
             mcp_token: Arc::new(|_| Ok(None)),
+            sign_ins: Arc::new(piecrust_proxy::Shelf::default()),
             policy: Arc::clone(&policy),
             packs: directory.join("packs"),
             questions: ask,
             browser,
             spending: Spending::new(Ledger::default(), Arc::new(|_| Ok(()))).0,
+            search: Search::new(None, Arc::new(|_| Ok(()))),
             outside: fake.into(),
         };
         let proxy = Proxy::start(config).await.unwrap();

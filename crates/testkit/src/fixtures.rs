@@ -14,7 +14,8 @@ use piecrust_protocol::instructions::{
     Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
 };
 use piecrust_protocol::mcp::{
-    Mcp, Place as ServerPlace, Remote, Server, State as ServerState, Token, Tool,
+    Mcp, Place as ServerPlace, Ready, Remote, Server, SignIn, State as ServerState, Step, Token,
+    Tool,
 };
 use piecrust_protocol::memory::{Memory, Note};
 use piecrust_protocol::points::{Effect, Listed, Look, Mark, WayBack, WaysBack};
@@ -854,6 +855,7 @@ pub fn mcp() -> Mcp {
                 ServerPlace::Remote(Box::new(Remote {
                     address: Text::new("https://mcp.example.com/mcp"),
                     token: Token::Stored,
+                    sign_in: None,
                     state: ServerState::Works { at: 1_797_000_000 },
                     tools: vec![
                         tool("create_issue", "이슈를 만듭니다.", true, 0),
@@ -866,7 +868,70 @@ pub fn mcp() -> Mcp {
             server("search-index", inside(&["/usr/local/bin/search-mcp"])),
         ],
         not_read: vec![Text::new(".mcp.json"), Text::new(".cursor/mcp.json")],
+        version: 0,
     }
+}
+
+/// A server where the user signs in, and how that stands.
+fn account(token: Token, sign_in: SignIn) -> Mcp {
+    let server = Remote {
+        address: Text::new("https://mcp.example.com/notes/mcp"),
+        token,
+        sign_in: Some(sign_in),
+        state: ServerState::NotCalled,
+        tools: Vec::new(),
+        missing: Vec::new(),
+        left_out: 0,
+    };
+    Mcp {
+        servers: vec![Server {
+            name: Text::new("notes"),
+            place: ServerPlace::Remote(Box::new(server)),
+        }],
+        not_read: Vec::new(),
+        ..mcp()
+    }
+}
+
+/// After the user's press, with everything that a card can say.
+pub fn mcp_sign_in() -> Mcp {
+    let ready = Ready {
+        at: Text::new("https://login.example.com"),
+        result_to: Some(Text::new("https://auth.example.net")),
+        scope: Text::new("notes.read notes.write offline_access"),
+        whole_host: Some(Text::new("https://mcp.example.com")),
+        lasts: false,
+        page: "https://login.example.com/authorize?state=0123456789abcdef".to_owned(),
+    };
+    let step = Some(Step::Ready(Box::new(ready)));
+    account(
+        Token::SignedOut,
+        SignIn {
+            step,
+            ..SignIn::default()
+        },
+    )
+}
+
+pub fn mcp_signed_out() -> Mcp {
+    account(Token::SignedOut, SignIn::default())
+}
+
+/// In the middle of a session that had no tools of the server.
+pub fn mcp_signed_in() -> Mcp {
+    let token = Token::SignedIn {
+        at: Text::new("https://login.example.com"),
+        scope: Text::new("notes.read notes.write offline_access"),
+        kept: true,
+        missing: None,
+    };
+    account(
+        token,
+        SignIn {
+            tools_come_later: true,
+            ..SignIn::default()
+        },
+    )
 }
 
 /// What the extension reports of the local servers of [`mcp`].

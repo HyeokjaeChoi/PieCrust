@@ -104,7 +104,7 @@ pub(super) struct Beside {
     guidance: guidance::Page,
     jobs: jobs::Page,
     memory: memory::Page,
-    mcp: mcp::Page,
+    pub(super) mcp: mcp::Page,
 }
 
 impl Beside {
@@ -126,7 +126,7 @@ impl Beside {
             Found::Commands(found) => self.jobs.arrived(found),
             Found::Review(found) => self.changes.reviewed(found),
             Found::Memory(found) => self.memory.arrived(found),
-            Found::Mcp(found) => self.mcp.0 = Some(found),
+            Found::Mcp(found) => self.mcp.found = Some(found),
             Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
                 return self.browser.arrived(found);
