@@ -381,7 +381,15 @@ fn entry<S: 'static>(
         .focusable(false)
         .pin(None, Some(0.0), Some(0.0), None)
         .group_opacity(rest, hovered);
-    row().w_full().hover_group().child(line).child(more)
+    // The line paints its own hover, which would make it the group of what stands in it: one
+    // group with the row, so that the button and what makes room for it change together.
+    let group = row_key(&entry.id);
+    let line = line.hover_group_shared(group.clone());
+    row()
+        .w_full()
+        .hover_group_shared(group)
+        .child(line)
+        .child(more)
 }
 
 /// Below its button.

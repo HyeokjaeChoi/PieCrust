@@ -701,3 +701,64 @@ fn cp21_gui_branch_cannot_be_done_with_the_keyboard() {
     ui.press(Key::Enter);
     requested(&ui);
 }
+
+#[test]
+fn cp12_gui_menu_of_a_row_stands_alone() {
+    for size in [USUAL, SMALL] {
+        let mut ui = listed(size);
+        // What stands where the button of the menu shows: the age, the dot or the count.
+        let under = |ui: &mut Ui, n: u64| {
+            let elements = ui.window.elements();
+            let menu = format!("질문 {n} 메뉴");
+            let button = elements
+                .iter()
+                .find(|element| element.accessible_name.as_deref() == Some(&menu))
+                .unwrap();
+            let [x, y, width, height] = button.rect;
+            let inside = |rect: [f32; 4]| {
+                let (cx, cy) = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+                cx > x && cx < x + width && cy > y && cy < y + height
+            };
+            let seen = elements.iter().filter(|element| {
+                element.path != button.path
+                    && !element.path.starts_with(&format!("{}/", button.path))
+                    && element.rect[2] < width
+                    && inside(element.rect)
+                    && element.opacity > 0.0
+            });
+            let seen: Vec<_> = seen.map(|element| element.path.clone()).collect();
+            ((x + width / 2.0, y + height / 2.0), seen)
+        };
+        for n in 0..4 {
+            let n = n + 1;
+            let ((x, y), _) = under(&mut ui, n);
+            ui.window.pointer_move(x, y);
+            ui.settle();
+            assert_eq!(under(&mut ui, n).1, Vec::<String>::new(), "pointer {n}");
+        }
+        ui.window.pointer_move(1.0, 1.0);
+        // Tab goes to the list, the arrows go through it.
+        let focused = |ui: &mut Ui| {
+            let elements = ui.window.elements();
+            let row = elements.into_iter().find(|element| element.focused)?;
+            let name = row.accessible_name?;
+            (1..=8).find(|n| name.starts_with(&format!("질문 {n}, ")))
+        };
+        for _ in 0..40 {
+            if focused(&mut ui).is_some() {
+                break;
+            }
+            ui.press(Key::Tab);
+        }
+        let mut reached = Vec::new();
+        for _ in 0..4 {
+            ui.press(Key::Down);
+            ui.settle();
+            let n = focused(&mut ui).unwrap();
+            assert_eq!(under(&mut ui, n).1, Vec::<String>::new(), "keyboard {n}");
+            reached.push(n);
+        }
+        reached.dedup();
+        assert_eq!(reached.len(), 4, "{reached:?}");
+    }
+}
