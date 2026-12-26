@@ -15,9 +15,12 @@ use piecrust_protocol::browser::{
 };
 use piecrust_proxy::Way;
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use super::cdp::Gone;
-use super::chrome::{ADDRESS, Chrome, SHORT, State, Tab, What, is_outside, metrics, text};
+use super::chrome::{
+    ADDRESS, Chrome, PATIENCE, SHORT, State, Tab, What, is_outside, metrics, text,
+};
 use super::page::cut;
 use super::tab::Page;
 
@@ -156,6 +159,19 @@ impl Chrome {
             chrome: self,
             number,
         };
+        // The keys before it may be what selects, and Chrome answers a question before it has come
+        // to them.
+        let answered = |state: &State| match state.tab(number) {
+            Some(tab) if tab.down.unanswered > 0 => None,
+            _ => Some(()),
+        };
+        if self
+            .wait(Instant::now() + PATIENCE, answered)
+            .await
+            .is_none()
+        {
+            return String::new();
+        }
         // One more than what is copied, and not all of a page that has no end.
         let look = format!("String(getSelection()).slice(0, {})", MAX_TYPED + 1);
         page.evaluate(&look).await.unwrap_or_default()
