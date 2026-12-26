@@ -101,9 +101,9 @@ impl Environment {
                 "여기 있는 저장소만 fetch하고 push합니다. push는 할 때마다 묻습니다.",
             ),
             section(
-                "이 컴퓨터의 port",
+                "이 컴퓨터의 포트",
                 ports.collect(),
-                "정책 파일에 적은 port만 열립니다.",
+                "정책 파일에 적은 포트만 열립니다.",
             ),
             section(
                 "프로그램",

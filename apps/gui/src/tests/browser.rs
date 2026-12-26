@@ -269,7 +269,7 @@ fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
         ("브라우저", 'u', "내 브라우저에서 열기", "localhost:3000"),
         ("비용", 'e', "한도(달러)", "지금까지"),
         // It still reads when it opens, so its title has the keyboard.
-        ("브랜치", 'b', "브랜치", "이 세션의 commit"),
+        ("브랜치", 'b', "브랜치", "이 세션의 커밋"),
     ];
     let filled = || {
         let mut ui = Ui::after(COVERS, [Event::Costs(fixtures::costs())]);

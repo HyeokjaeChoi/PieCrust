@@ -143,7 +143,7 @@ pub(crate) fn cp04_commits_of_a_turn_are_out_only_at_the_end_or_not_told() -> Tr
         check(
             first
                 .iter()
-                .all(|line| line.starts_with("branch \"main\"를 세션의 commit ")),
+                .all(|line| line.starts_with("브랜치 \"main\"를 세션의 커밋 ")),
             "first",
             &first,
         )?;

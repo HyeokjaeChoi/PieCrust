@@ -243,7 +243,7 @@ pub fn talk() -> Vec<Event> {
     events.extend(prompt(
         "크기도 같이 비교해 줘. 그리고 바뀐 내용을 짧게 정리해 줘.",
     ));
-    events.extend(message(&[Block::Answer("크기도 비교하도록 했습니다. 정리하면 이렇습니다.\n\n설정은 시작할 때 한 번 읽고, 파일의 수정 시각이나 크기가 달라졌을 때만 다시 읽습니다. 세션 목록은 폴더마다 파일을 열지 않고 이미 읽은 값을 씁니다. 정책은 전과 같이 늘 디스크에서 읽습니다.\n\n파일 두 개에서 41줄을 더하고 17줄을 지웠습니다. 아직 commit하지 않았으니 바뀐 내용을 먼저 보고 결정하세요.".into())]));
+    events.extend(message(&[Block::Answer("크기도 비교하도록 했습니다. 정리하면 이렇습니다.\n\n설정은 시작할 때 한 번 읽고, 파일의 수정 시각이나 크기가 달라졌을 때만 다시 읽습니다. 세션 목록은 폴더마다 파일을 열지 않고 이미 읽은 값을 씁니다. 정책은 전과 같이 늘 디스크에서 읽습니다.\n\n파일 두 개에서 41줄을 더하고 17줄을 지웠습니다. 아직 커밋하지 않았으니 바뀐 내용을 먼저 보고 결정하세요.".into())]));
     events.push(Event::RunSettled);
     events
 }
@@ -612,7 +612,7 @@ pub fn git() -> Git {
         id: id(number),
         ended,
     };
-    let because = "세션이 시작한 branch가 아닙니다";
+    let because = "세션이 시작한 브랜치가 아닙니다";
     Git {
         branch: Some(Text::new("main")),
         head: Some(id(0xb3)),

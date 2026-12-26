@@ -25,7 +25,7 @@ const CODE: [&str; 6] = [
     "허용한 도메인",
     "이 세션에서 승인한 도메인",
     "GitHub 저장소",
-    "이 컴퓨터의 port",
+    "이 컴퓨터의 포트",
 ];
 
 pub(crate) fn focus(tx: &mut Tx) {

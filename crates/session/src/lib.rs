@@ -102,7 +102,7 @@ use uis::Served;
 /// Git in a session runs no filter of the user's: a filter is a program. So it takes a large file
 /// for what is on the disk, and a pointer for the file.
 const LARGE_FILES: &str = "이 저장소는 git LFS를 쓰는데, 세션 안의 git은 LFS를 쓰지 않습니다. \
-    에이전트가 고치거나 더한 큰 파일은 보통 파일로 commit됩니다. 안에서 git switch나 git \
+    에이전트가 고치거나 더한 큰 파일은 보통 파일로 커밋됩니다. 안에서 git switch나 git \
     stash로 꺼낸 큰 파일은 폴더에서 짧은 포인터로 바뀝니다. 세션 밖에서 `git lfs pull`을 하면 \
     돌아옵니다. LFS로 올리는 요청은 거부합니다.";
 /// One read of a pipe.
@@ -622,7 +622,7 @@ impl Loop {
             }
             Err(why) if self.not_brought.as_ref() != Some(&why) => {
                 self.explain(format!(
-                    "이 세션의 새 commit을 아직 저장소로 옮기지 못했습니다: {why}. turn이 끝날 \
+                    "이 세션의 새 커밋을 아직 저장소로 옮기지 못했습니다: {why}. turn이 끝날 \
                      때마다, 그리고 세션이 끝날 때 다시 옮깁니다."
                 ));
                 self.not_brought = Some(why);
@@ -890,7 +890,7 @@ impl Loop {
     async fn plan(&mut self, started: &Started, plans: bool) {
         if let Err(error) = started.plan(plans).await {
             self.explain(format!(
-                "에이전트에게 계획 모드를 알리지 못했습니다: {error}. push, 새 host, 호스트 명령에는 \
+                "에이전트에게 계획 모드를 알리지 못했습니다: {error}. push, 새 호스트, 호스트 명령에는 \
                  그대로 적용됩니다."
             ));
         }

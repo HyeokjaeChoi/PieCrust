@@ -15,10 +15,10 @@ pub fn what_goes(weighed: &Weighed) -> String {
     let lost = match weighed.commits {
         Some(0) => String::new(),
         Some(count) => format!(
-            "사용자 저장소로 나오지 않은 commit과 stash가 {count}개 있고, 함께 사라집니다. \
-             샌드박스가 쓴 git 기록에서 센 수입니다. commit을 남기려면 세션을 다시 여세요.\n"
+            "사용자 저장소로 나오지 않은 커밋과 stash가 {count}개 있고, 함께 사라집니다. \
+             샌드박스가 쓴 git 기록에서 센 수입니다. 커밋을 남기려면 세션을 다시 여세요.\n"
         ),
-        None => "사용자 저장소로 나오지 않은 commit이 있는지 확인하지 못했습니다. 있다면 함께 \
+        None => "사용자 저장소로 나오지 않은 커밋이 있는지 확인하지 못했습니다. 있다면 함께 \
                  사라집니다.\n"
             .to_owned(),
     };

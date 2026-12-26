@@ -141,13 +141,13 @@ fn part<S: 'static>(
         }
         Part::Stuck => {
             let why = git.stuck.as_ref()?.as_str();
-            let words = format!("새 commit을 아직 저장소로 옮기지 못했습니다: {why}");
+            let words = format!("새 커밋을 아직 저장소로 옮기지 못했습니다: {why}");
             apart(paragraph(words, theme::NOTE, k.fg.warning))
         }
         Part::Commits => {
             let none = git.commits.is_empty();
-            let words = none.then_some("이 세션이 만든 commit이 없습니다");
-            title("이 세션의 commit", words, none)
+            let words = none.then_some("이 세션이 만든 커밋이 없습니다");
+            title("이 세션의 커밋", words, none)
         }
         Part::Commit(at) => commit(git.commits.get(at)?, now, k),
         Part::Cut => apart(muted(git.cut.as_ref()?.as_str())),
@@ -157,7 +157,7 @@ fn part<S: 'static>(
             title("이 세션의 push", words, none)
         }
         Part::Push(at) => apart(push(git.pushes.get(at)?, k)),
-        Part::KeptOnes => title("따로 보관한 commit", Some(git::KEPT), false),
+        Part::KeptOnes => title("따로 보관한 커밋", Some(git::KEPT), false),
         Part::Kept(at) => kept(git.kept.get(at)?, page, k, port),
         Part::Rest => apart(muted(&git.rest()?)),
     })

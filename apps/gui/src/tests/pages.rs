@@ -611,7 +611,7 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             "브랜치",
             'b',
             Some(Ask::Git),
-            ("이 세션의 commit", "따로 보관한 commit", 3),
+            ("이 세션의 커밋", "따로 보관한 커밋", 3),
         ),
         (
             "지침과 기억",
@@ -741,11 +741,11 @@ fn cp03_gui_git_panel_hides_a_result_or_shows_an_old_one() {
     assert!(ui.shows("git 저장소가 아닙니다"));
     assert!(!ui.names("button").contains(&"커밋 요청".into()));
     ui.update(git(Ok(Box::default())));
-    assert!(ui.shows("만든 commit이 없습니다") && ui.shows("승인한 push가 없습니다"));
+    assert!(ui.shows("만든 커밋이 없습니다") && ui.shows("승인한 push가 없습니다"));
 
     let mut known = fixtures::git();
     known.stuck = Some(Text::new("submodule link"));
-    known.cut = Some(Text::new("commit이 더 있습니다"));
+    known.cut = Some(Text::new("커밋이 더 있습니다"));
     known.more_kept = 251;
     ui.update(git(Ok(Box::new(known.clone()))));
     let mut lines = known.standing();
@@ -772,7 +772,7 @@ fn cp03_gui_git_panel_hides_a_result_or_shows_an_old_one() {
     let warning = known.kept[0].warning.as_ref().unwrap().as_str();
     let at = |words: &str| seen.iter().position(|line| line == words);
     assert!(at(warning).unwrap() < at(&known.kept[0].take()).unwrap());
-    for part in ["submodule link", "commit이 더 있습니다", "보관한 까닭"] {
+    for part in ["submodule link", "커밋이 더 있습니다", "보관한 까닭"] {
         assert!(seen.iter().any(|line| line.contains(part)), "{part}");
     }
     assert_eq!(ui.sent(), []);

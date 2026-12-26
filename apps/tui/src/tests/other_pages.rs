@@ -84,11 +84,11 @@ fn cp03_git_page_hides_a_result_or_shows_an_old_one() {
     assert!(ui.screen().contains("아닙니다"), "{}", ui.screen());
     ui.update(git(Ok(Box::default())));
     let none = ui.screen();
-    assert!(none.contains("만든 commit이 없습니다") && none.contains("승인한 push가 없습니다"));
+    assert!(none.contains("만든 커밋이 없습니다") && none.contains("승인한 push가 없습니다"));
 
     let mut known = fixtures::git();
     known.stuck = Some(Text::new("submodule link"));
-    known.cut = Some(Text::new("commit이 더 있습니다"));
+    known.cut = Some(Text::new("커밋이 더 있습니다"));
     known.more_kept = 251;
     // It says of itself what only we may say.
     let fake = known.commits[1].to_string();
@@ -121,7 +121,7 @@ fn cp03_git_page_hides_a_result_or_shows_an_old_one() {
     );
     for part in [
         "submodule link",
-        "commit이 더 있습니다",
+        "커밋이 더 있습니다",
         "보관한 까닭",
         &format!("  │ {fake}"),
     ] {

@@ -55,7 +55,7 @@ pub(crate) fn view<S: 'static>(
         page.details = !page.details;
     };
     let why = paragraph(
-        "push, 새 host, 호스트 명령은 PieCrust가 막습니다. 파일을 바꾸지 않는 것은 에이전트 안의 \
+        "push, 새 호스트, 호스트 명령은 PieCrust가 막습니다. 파일을 바꾸지 않는 것은 에이전트 안의 \
          확장이 지키는 것이라 보장이 아닙니다.",
         theme::NOTE,
         k.fg.muted,

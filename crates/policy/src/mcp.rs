@@ -226,7 +226,7 @@ impl fmt::Display for McpError {
             ),
             Self::Address(name) => write!(
                 f,
-                "서버 {name}: url은 https://이름/경로 꼴로 적으세요. 사용자 이름, port, '?', '#'은 \
+                "서버 {name}: url은 https://이름/경로 꼴로 적으세요. 사용자 이름, 포트, '?', '#'은 \
                  쓸 수 없습니다"
             ),
             Self::Tool(tool) => write!(

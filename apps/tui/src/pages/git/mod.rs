@@ -22,7 +22,7 @@ use crate::shared::{Reply, keys, theme};
 pub(crate) const ENTRY: Entry = Entry {
     names: ["브랜치", "git"],
     key: Some(keys::GIT),
-    about: "branch와 이 세션의 commit, push",
+    about: "브랜치와 이 세션의 커밋, push",
     does: Does::Open(|| Box::<Page>::default()),
 };
 
@@ -78,7 +78,7 @@ impl Page {
         lines.push(quoted(Wrote::SOURCE.label()));
         if let Some(why) = &git.stuck {
             let words = format!(
-                "새 commit을 아직 저장소로 옮기지 못했습니다: {}",
+                "새 커밋을 아직 저장소로 옮기지 못했습니다: {}",
                 why.as_str()
             );
             lines.push(line(words, theme::BAD));
@@ -90,8 +90,8 @@ impl Page {
             lines.extend(none.map(|none| line(none, theme::QUIET)));
         };
         let none = git.commits.is_empty();
-        let none = none.then_some("이 세션이 만든 commit이 없습니다");
-        title(&mut lines, "이 세션의 commit", none);
+        let none = none.then_some("이 세션이 만든 커밋이 없습니다");
+        title(&mut lines, "이 세션의 커밋", none);
         for (at, commit) in git.commits.iter().enumerate() {
             self.wrote(at, &commit.wrote, &mut lines);
             lines.push(line(commit.to_string(), theme::QUIET));
@@ -112,7 +112,7 @@ impl Page {
         if git.kept.is_empty() {
             return lines;
         }
-        title(&mut lines, "따로 보관한 commit", Some(git::KEPT));
+        title(&mut lines, "따로 보관한 커밋", Some(git::KEPT));
         for (at, kept) in git.kept.iter().enumerate() {
             self.wrote(at, &kept.wrote, &mut lines);
             lines.push(line(kept.to_string(), theme::QUIET));
