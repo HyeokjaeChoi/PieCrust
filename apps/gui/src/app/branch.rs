@@ -33,6 +33,8 @@ const ROW: f32 = 20.0;
 /// From the top of a row of files to that of the next. A list that is higher than its rows of
 /// this kind by half a row ends inside one, which shows that there is more.
 const PITCH: f32 = ROW + S2;
+/// What a window with the list of files needs for all that is not the list.
+const AROUND: f32 = 464.0;
 const ABOUT: [&str; 2] = [
     "앞의 대화로 새 세션을 만들고, 메시지는 입력란에 넣습니다.",
     "대화만이면 이 세션은 그대로 남고, 파일은 바뀌지 않습니다.",
@@ -349,8 +351,20 @@ fn least(rows: usize) -> f32 {
     rows.min(3) as f32 * ROW
 }
 
+/// The most height of a list of files in a window of this height: some rows, and half of one.
+fn most(window: f32) -> f32 {
+    let rows = ((window - AROUND - ROW / 2.0) / PITCH).floor();
+    rows.clamp(2.0, 11.0) * PITCH + ROW / 2.0
+}
+
 /// The keyboard is on what changes nothing, as in every question here.
-pub(super) fn view(place: &Place, waits: Option<&Branching>, k: &Kit, layers: &mut Vec<El>) {
+pub(super) fn view(
+    place: &Place,
+    waits: Option<&Branching>,
+    window: f32,
+    k: &Kit,
+    layers: &mut Vec<El>,
+) {
     let listing = place.list.as_ref();
     let restores = listing.and_then(|list| match list.at {
         At::Restore(run) => Some(run),
@@ -390,7 +404,7 @@ pub(super) fn view(place: &Place, waits: Option<&Branching>, k: &Kit, layers: &m
                 .and_then(|ways| ways_back(ways, undoes, k));
             body = body.children(ways.map(|ways| ways.key("ways-back")));
         }
-        Some(list) => body = files(body, list, k),
+        Some(list) => body = files(body, list, window, k),
     }
     let refused = place.refused.as_ref();
     body = body.children(refused.map(|why| refusal(why, k).key("refused")));
@@ -535,7 +549,7 @@ fn ways_back(ways: &Result<WaysBack, Text>, titled: bool, k: &Kit) -> Option<El>
 }
 
 /// The list, what it leaves out, and what the user agrees to with the button under it.
-fn files(mut body: El, list: &List, k: &Kit) -> El {
+fn files(mut body: El, list: &List, window: f32, k: &Kit) -> El {
     let said = |words: &str| paragraph(words, theme::UI, k.fg.neutral);
     let look = match &list.look {
         None => {
@@ -603,7 +617,7 @@ fn files(mut body: El, list: &List, k: &Kit) -> El {
             few @ 0..=2 => least(few),
             _ => 2.0 * PITCH + ROW / 2.0,
         })
-        .max_h(11.0 * PITCH + ROW / 2.0)
+        .max_h(most(window))
         .children(rows)
         .children(nameless);
     body = body.child(scrolling(k, rows));

@@ -4,6 +4,7 @@ use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
 use std::rc::Rc;
 
+use piecrust_core::makers::MAKERS;
 use piecrust_core::status::Step;
 use rune::{
     Anim, Color, Cursor, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase, ScrollSpec, Span,
@@ -973,7 +974,7 @@ pub(crate) fn copyable<S: 'static>(
     boxed(k, row().gap(theme::S2).center_y().child(words).child(copy)).pr(theme::S1)
 }
 
-/// The message of the missing key: a sentence, the command on a line of its own, and then what
+/// The message of the missing key of a maker: a sentence, the command on a line of its own, and then what
 /// explains it, which stays closed. Nothing for any other words.
 pub(crate) fn commanded<S: 'static>(
     k: &Kit,
@@ -981,9 +982,11 @@ pub(crate) fn commanded<S: 'static>(
     steps: &Steps,
     of: impl Fn(&mut S) -> &mut Steps + Clone + 'static,
 ) -> Option<El> {
-    let mut lines = message
-        .starts_with("API key")
-        .then(|| message.splitn(3, '\n'))?;
+    let of_a_key = MAKERS.iter().any(|maker| {
+        let rest = message.strip_prefix(maker.name);
+        rest.is_some_and(|rest| rest.starts_with("의 API key"))
+    });
+    let mut lines = of_a_key.then(|| message.splitn(3, '\n'))?;
     let (sentence, command) = (lines.next()?, lines.next()?);
     let command = copyable(k, command, steps, of.clone());
     let rest = lines.next().map(|rest| {

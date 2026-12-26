@@ -131,10 +131,13 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::thread;
 
+    use piecrust_policy::makers::MAKERS;
     use piecrust_policy::mcp::Address;
     use secrecy::{ExposeSecret, SecretString};
 
-    use super::{LOCK, Vault, of};
+    use super::{LOCK, Vault, account, of};
+    use crate::GIT_ACCOUNT;
+    use crate::mcp::mcp_account;
 
     type Tried<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -212,6 +215,45 @@ mod tests {
         assert_eq!(fs::read_to_string(&file)?.trim_matches('.'), "");
         assert_eq!(fs::metadata(&file)?.mode() & 0o777, 0o600);
         assert_eq!(fs::read_dir(&home.0)?.count(), 1);
+        Ok(())
+    }
+
+    /// The store has one place for all secrets of the user, and only the name keeps them apart.
+    #[test]
+    fn cp06_two_secrets_have_one_name_in_the_store() -> Tried {
+        let (home, vault) = (Home::new(), Memory::default());
+        let mut names: Vec<String> = MAKERS.iter().map(|maker| maker.account()).collect();
+        names.push(GIT_ACCOUNT.to_owned());
+        assert!(names.iter().all(|name| !name.contains(' ')), "{names:?}");
+        // Servers of the user that look most like them.
+        let mut addresses = vec!["https://a.example/mcp".to_owned()];
+        for maker in MAKERS {
+            addresses.push(format!("https://{}/{}", maker.host, maker.account()));
+        }
+        let parsed = addresses.iter().map(|address| Address::parse(address));
+        let addresses: Vec<_> = parsed.collect::<Option<_>>().ok_or("address")?;
+        for address in &addresses {
+            assert_eq!(account(address), format!("mcp-oauth {address}"));
+            assert_eq!(mcp_account(address), format!("mcp {address}"));
+            names.push(mcp_account(address));
+        }
+        for name in &names {
+            vault.write(name, &format!("MARKER of {name}").into())?;
+        }
+        assert_eq!(vault.0.lock().unwrap().len(), names.len());
+
+        // A sign-in finds, changes and deletes nothing but its own.
+        let sign_ins = of(vault.clone(), &home.0);
+        for address in &addresses {
+            assert!(sign_ins.read(address)?.is_none());
+            sign_ins.write(address, &"REFRESH-MARKER".into())?;
+            sign_ins.forget(address)?;
+        }
+        for name in &names {
+            let kept = vault.read(name)?.ok_or("it is gone")?;
+            assert_eq!(kept.expose_secret(), format!("MARKER of {name}"));
+        }
+        assert_eq!(vault.0.lock().unwrap().len(), names.len());
         Ok(())
     }
 

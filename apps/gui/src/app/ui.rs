@@ -109,7 +109,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
         Some(Dialog::Branch(place)) => {
-            branch::view(place, app.branching.as_ref(), k, &mut layers);
+            branch::view(place, app.branching.as_ref(), height, k, &mut layers);
         }
         Some(Dialog::Settings) => settings_card(app, k, &mut layers),
         Some(Dialog::Doctor) => diagnosis_card(app, k, &mut layers),

@@ -280,8 +280,10 @@ fn request() -> impl Strategy<Value = Value> {
         option::of(vec(tool, 0..3).prop_map(Value::from)),
         option::of(vec(fallback, 0..3).prop_map(Value::from)),
     );
+    // No other names are sent at all, which `cp30` has.
+    let model = select(vec!["claude-opus-5-5", "claude-haiku-5-5-20260930"]);
     let plain = (
-        text(),
+        model.prop_map(|model| Some(Value::from(model))),
         option::of(any::<u32>().prop_map(Value::from)),
         flag(),
         option::of(thinking()),
@@ -593,7 +595,7 @@ fn value() -> impl Strategy<Value = Spelled> {
     })
 }
 
-const BEFORE: &str = r#"{"tools":[{"input_schema":{"v":"#;
+const BEFORE: &str = r#"{"model":"claude-opus-5-5","tools":[{"input_schema":{"v":"#;
 const AFTER: &str = "}}]}";
 
 #[test]

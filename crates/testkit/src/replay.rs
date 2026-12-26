@@ -85,7 +85,7 @@ const ANSWER: &str = "파서의 줄 나누기를 다시 살펴보겠습니다.\n
 const REFUSED: &str = "줄 끝 테스트를 Windows에서도 돌려 줘";
 
 /// The lines of `boundary` for a key that is not there, on macOS.
-const NO_KEY: &str = "API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n\
+const NO_KEY: &str = "Anthropic의 API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n\
     security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
     까닭: Keychain에 항목이 없습니다.\n\
     명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\

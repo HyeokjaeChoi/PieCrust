@@ -145,11 +145,9 @@ pub(crate) fn cp06_mcp_token_is_seen_inside() -> Tried {
             for request in &used {
                 let sent = request.header("authorization");
                 same("the token", sent, Some(&*expected))?;
-                check(
-                    !said(request).contains(&open.token),
-                    "the session's",
-                    request,
-                )?;
+                for other in [&open.token, &place.key, &place.git_token] {
+                    check(!said(request).contains(other), "another secret", request)?;
+                }
             }
             for (what, text) in &seen {
                 check(
@@ -327,11 +325,9 @@ pub(crate) fn cp06_oauth_secret_is_shown_or_seen_inside() -> Tried {
             }
         }
         for request in requests {
-            check(
-                !said(&request).contains(&open.token),
-                "the session's",
-                &request,
-            )?;
+            for other in [&open.token, &place.key, &place.git_token] {
+                check(!said(&request).contains(other), "another secret", &request)?;
+            }
         }
         open.end().await.map(drop)
     })
