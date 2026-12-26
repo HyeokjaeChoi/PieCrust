@@ -85,6 +85,7 @@ fn cp29_field_of_a_hook_is_read_as_another() {
 fn cp29_unused_part_of_a_hook_is_not_named() {
     let field = |name: &str| Why::Field(name.to_owned());
     let long = "x".repeat((4 << 10) + 1);
+    let half = "x".repeat(2 << 10);
     for (event, group, fields, why) in [
         ("SessionEnd", json!({}), json!({}), Why::Event),
         ("PreToolUse", json!({"if": "x"}), json!({}), field("if")),
@@ -175,6 +176,19 @@ fn cp29_unused_part_of_a_hook_is_not_named() {
             Why::TooLong,
         ),
         ("Stop", json!({}), json!({"args": [long]}), Why::TooLong),
+        // Each fits, but not the line that shows them all.
+        (
+            "Stop",
+            json!({}),
+            json!({"args": [half, half]}),
+            Why::TooLong,
+        ),
+        (
+            "Stop",
+            json!({}),
+            json!({"args": ["x".repeat((4 << 10) - 7)]}),
+            Why::TooLong,
+        ),
         ("Stop", json!({}), json!({"command": long}), Why::TooLong),
         (
             "Stop",
@@ -198,12 +212,15 @@ fn cp29_unused_part_of_a_hook_is_not_named() {
     }
     // Just within the limits.
     let most = "x".repeat(4 << 10);
-    used(&one(
-        "Stop",
-        json!({}),
-        json!({"command": most, "args": vec!["x"; 63]}),
-    ))
-    .unwrap();
+    // Drawn as `"run" "x"`.
+    let one_line = "x".repeat((4 << 10) - 8);
+    for fields in [
+        json!({"command": most}),
+        json!({"args": [one_line]}),
+        json!({"args": vec!["x"; 63]}),
+    ] {
+        used(&one("Stop", json!({}), fields)).unwrap();
+    }
 
     // One that is not used takes none of its neighbours with it.
     let two = json!({"hooks": {

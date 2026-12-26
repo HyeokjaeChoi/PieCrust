@@ -143,6 +143,8 @@ tests! {
         cp29_hook_answers_an_approval
         cp29_agent_writes_a_hook_for_later
         cp29_turned_off_hook_runs_again
+        cp29_field_of_a_hook_is_lost_on_its_way
+        cp29_panel_shows_another_state_than_the_hooks_have
         cp12_words_of_a_hook_look_like_words_of_the_user
         cp08_hook_outlives_a_stopped_run
         cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it;

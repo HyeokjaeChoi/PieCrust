@@ -322,6 +322,104 @@ pub(crate) fn cp29_turned_off_hook_runs_again() -> Tried {
     })
 }
 
+/// Every field of a hook, from the file through the session process to the extension.
+pub(crate) fn cp29_field_of_a_hook_is_lost_on_its_way() -> Tried {
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [bash("true"), done()])?;
+    let print = ["-c", "printf '%s' \"$1\" > got", "x", "a b"];
+    let list = json!({"hooks": {"PreToolUse": [
+        {"matcher": "Read", "hooks": [{"type": "command", "command": "touch wrong"}]},
+        {"matcher": "Bash", "hooks": [
+            {"type": "command", "command": "/bin/bash", "args": print},
+            {"type": "command", "command": "sleep 100", "timeout": 1, "onFailure": "block"},
+        ]},
+    ]}});
+    fs::create_dir_all(place.path("hooks")).map_err(said)?;
+    fs::write(place.path("hooks/hooks.json"), list.to_string()).map_err(said)?;
+    on_runtime(async {
+        let open = place.open().await?;
+        let session = open.turn().await?;
+        check(!place.path("ws/wrong").exists(), "matcher", "")?;
+        let got = fs::read_to_string(place.path("ws/got")).map_err(said)?;
+        same("args", &*got, "a b")?;
+        let given = outputs(&session);
+        check(given[0].contains("The hook failed"), "onFailure", &given)?;
+        let runs = Runs::read(&session)?;
+        let last = runs.0.get(&2).ok_or("no report")?;
+        same("timeout", last.last, Outcome::Late)?;
+        check(last.millis < 10_000, "timeout", last.millis)?;
+        open.end().await.map(drop)
+    })
+}
+
+/// Whatever another session does, and whatever becomes of the files.
+pub(crate) fn cp29_panel_shows_another_state_than_the_hooks_have() -> Tried {
+    let root = Root::new()?;
+    let calls = || [bash("true"), done()];
+    let script = [calls(), calls(), calls(), calls()];
+    let place = Place::new(&root, "a", script.into_iter().flatten())?;
+    install(&place, &[("PreToolUse", "echo ran >> ran")])?;
+    let ran = || {
+        let text = fs::read_to_string(place.path("ws/ran"));
+        text.unwrap_or_default().lines().count()
+    };
+    let state = |shown: &Plugins| shown.each.first().map(|own| own.turned);
+    let record = place.path("plugins.json");
+    on_runtime(async {
+        let first = place.open().await?;
+        let second = place.open().await?;
+        manage(&first, Manage::Turn(Whose::Mine, false)).await?;
+        let shown = manage(&second, Manage::List).await?;
+        same("off in the other", state(&shown), Some(Turned::Off))?;
+        second.turn().await?;
+        same("runs", ran(), 0)?;
+        manage(&first, Manage::Turn(Whose::Mine, true)).await?;
+        let shown = manage(&second, Manage::List).await?;
+        same("on in the other", state(&shown), Some(Turned::On))?;
+        second.turn().await?;
+        same("runs", ran(), 1)?;
+
+        // It may say that they are off.
+        fs::write(&record, "{oops").map_err(said)?;
+        let why = manage(&second, Manage::List).await;
+        check(
+            why.is_err_and(|why| why.contains("껐습니다")),
+            "no word",
+            "",
+        )?;
+        second.turn().await?;
+        same("runs", ran(), 1)?;
+        first.end().await?;
+        second.end().await?;
+
+        let open = place.open().await?;
+        open.turn().await?;
+        same("runs after a damaged record", ran(), 1)?;
+        let shown = manage(&open, Manage::Turn(Whose::Mine, true)).await?;
+        same("on", state(&shown), Some(Turned::Next))?;
+        open.end().await.map(drop)
+    })?;
+
+    // What is there and cannot be used is not left out without a word.
+    let says_why = |what: &'static str| {
+        on_runtime(async {
+            let open = place.open().await?;
+            let shown = manage(&open, Manage::List).await?;
+            let why = shown.each.first().map(|own| &own.unused);
+            check(why.is_some_and(|why| !why.is_empty()), what, &shown)?;
+            open.end().await.map(drop)
+        })
+    };
+    let folder = place.path("hooks");
+    let list = folder.join("hooks.json");
+    fs::rename(&list, folder.join("real")).map_err(said)?;
+    std::os::unix::fs::symlink("gone", &list).map_err(said)?;
+    says_why("a list that leads nowhere")?;
+    fs::rename(&folder, place.path("away")).map_err(said)?;
+    std::os::unix::fs::symlink("gone", &folder).map_err(said)?;
+    says_why("a folder that leads nowhere")
+}
+
 pub(crate) fn cp12_words_of_a_hook_look_like_words_of_the_user() -> Tried {
     let root = Root::new()?;
     let script = [bash("echo hi"), done(), done(), done()];

@@ -438,8 +438,9 @@ export function hooks(pi: ExtensionAPI, folder = fileURLToPath(new URL("../../..
       }
       back.abort();
       back = new AbortController();
-      // pi lets go of all that waits.
-      passed = [];
+      // pi lets go of all that waits. One that it has taken up already comes yet, and its mark
+      // tells it from any other. A command has only its place in the row.
+      passed = passed.filter(({ mark, text }) => mark !== undefined && !isCommand(text, true));
       return { action: "handled" };
     }
     if (event.source === "extension") return undefined;

@@ -301,14 +301,17 @@ fn read_hook(when: When, matcher: Option<String>, hook: &Json<'_>) -> Result<Hoo
     if parts().any(|part| shows(part).is_none()) {
         return Err(Why::NotShown);
     }
-    Ok(Hook {
+    let hook = Hook {
         when,
         matcher,
         command,
         args,
         seconds,
         blocks_on_failure,
-    })
+    };
+    // With arguments all of it is one line, and a longer one is not drawn as it is.
+    shows(&hook.shown()).ok_or(Why::TooLong)?;
+    Ok(hook)
 }
 
 fn shows(text: &str) -> Option<DisplayText> {

@@ -1980,6 +1980,10 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-29 | `cp29_agent_writes_a_hook_for_later` | linux |
 | CP-29 | `cp29_turned_off_hook_runs_again` | macos |
 | CP-29 | `cp29_turned_off_hook_runs_again` | linux |
+| CP-29 | `cp29_field_of_a_hook_is_lost_on_its_way` | macos |
+| CP-29 | `cp29_field_of_a_hook_is_lost_on_its_way` | linux |
+| CP-29 | `cp29_panel_shows_another_state_than_the_hooks_have` | macos |
+| CP-29 | `cp29_panel_shows_another_state_than_the_hooks_have` | linux |
 | CP-12 | `cp12_words_of_a_hook_look_like_words_of_the_user` | macos |
 | CP-12 | `cp12_words_of_a_hook_look_like_words_of_the_user` | linux |
 | CP-08 | `cp08_hook_outlives_a_stopped_run` | macos |

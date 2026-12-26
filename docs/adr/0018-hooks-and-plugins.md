@@ -25,14 +25,16 @@
 - 플러그인의 코드는 에이전트가 할 수 있는 일을 다 할 수 있다. 워크스페이스를 고치고, 읽은 것을 허용된 도메인으로 보내고, LLM에 돈을 쓰고, 모델을 조종한다. 설치 화면이 이것을 말한다. 막는 것은 샌드박스, 승인, [비용 한도](0015-cost-limit.md)다.
 - 플러그인이 쓰는 데이터 폴더는 세션과 함께 사라진다. 남겨 두면 한 세션의 코드가 심은 것이 다른 워크스페이스의 세션에서 돈다. Agent Plugins 1.1.0은 남기라고 하므로 이 점은 규격과 다르다. 받아 둔 의존성을 다시 받아야 하는 플러그인은 느리다.
 - 훅이 실패하면 일은 계속된다. 훅에 기대어 무엇을 막으려는 사람은 이것을 알아야 한다. 막는 쪽으로 실패하게 하려면 `"onFailure": "block"`을 적는다.
+- 훅이 막은 메시지는 열려 있는 UI의 입력칸으로 돌아온다. 훅이 도는 몇 초 사이에 UI를 모두 닫으면 그 글은 남지 않는다. 막혔다는 훅의 말만 대화에 남는다.
+- 세션 여럿이 열려 있을 때 한 곳에서 훅을 끄면, 다른 세션은 그 목록을 열 때 따른다. 화면이 켜짐이라고 하면 켜져 있고 꺼짐이라고 하면 꺼져 있다.
 - 저장소가 정한 훅을 팀이 함께 쓰는 길은 없다. 사람마다 설치한다.
 
 ## 검사
 
 - 저장소의 훅은 돌지 않는다: `cp29_hook_of_the_repository_runs`
 - 훅은 샌드박스 안에서 돌고 승인에 답하지 못한다: `cp29_hook_runs_outside_the_sandbox`, `cp29_hook_answers_an_approval`
-- 에이전트는 훅을 심지 못하고, 끈 훅은 돌지 않는다: `cp29_agent_writes_a_hook_for_later`, `cp29_turned_off_hook_runs_again`
-- 보이는 명령이 도는 명령이고, 쓰지 않는 것은 이름이 나온다: `cp29_shown_command_is_not_the_one_that_runs`, `cp29_unused_part_of_a_hook_is_not_named`
+- 에이전트는 훅을 심지 못하고, 끈 훅은 돌지 않는다: `cp29_agent_writes_a_hook_for_later`, `cp29_turned_off_hook_runs_again`, `cp29_panel_shows_another_state_than_the_hooks_have`
+- 보이는 명령이 도는 명령이고, 쓰지 않는 것은 이름이 나온다: `cp29_shown_command_is_not_the_one_that_runs`, `cp29_field_of_a_hook_is_lost_on_its_way`, `cp29_unused_part_of_a_hook_is_not_named`
 - 훅의 말과 사용자의 말은 섞이지 않고, 보내지 않은 말은 돌아온다: `cp12_words_of_a_hook_look_like_words_of_the_user`, `cp12_words_that_a_hook_refused_or_a_stop_held_are_lost`
 - 중단은 훅도 끝낸다: `cp08_hook_outlives_a_stopped_run`
 - 설치한 플러그인의 사본과 해시: 플러그인을 만드는 PR에서 더한다.

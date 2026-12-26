@@ -25,8 +25,8 @@ pub const FROM_THE_NEXT: &str = "다음 세션부터 켜집니다";
 #[serde(deny_unknown_fields)]
 pub enum Manage {
     List,
-    /// On from the next session, or off at once. In other sessions that run it is off from
-    /// their next start.
+    /// On from the next session, or off at once. Other sessions that run follow when they are
+    /// next asked for the list, or at their next start.
     Turn(Whose, bool),
 }
 

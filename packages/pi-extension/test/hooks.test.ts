@@ -607,6 +607,14 @@ test("cp29_slow_hook_rests_too_early_or_a_blocking_one_rests", watched, async ()
   assert.equal(pi.report(2).times, 4);
 });
 
+test("cp12_words_for_a_message_that_goes_on_are_lost_when_others_are_taken_back", watched, async () => {
+  const pi = new Pi([{ when: "UserPromptSubmit", command: "echo context" }]);
+  const sent = await pi.input("one");
+  // pi has taken it up, but it is not in the conversation yet. The user takes back what waits.
+  await pi.input(BACK);
+  assert.equal((await pi.end(sent?.text ?? ""))?.[1]?.text, "[Hook mine] context");
+});
+
 test("cp29_handlers_are_there_without_hooks", () => {
   const names: string[] = [];
   const api = { on: (name: string) => names.push(name) };

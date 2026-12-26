@@ -81,7 +81,8 @@ pub(crate) fn gather(files: &Files, kept: &Path, writable: &[PathBuf]) -> io::Re
         secret: None,
     };
     let folder = kept.join(OWN);
-    if !folder.join(LIST).exists() {
+    // A link that leads nowhere, or a folder that cannot be read, is there and gets a word.
+    if nothing(&folder.join(LIST)) && (folder.exists() || nothing(&folder)) {
         return Ok(hooks);
     }
     let mut unused = Vec::new();
@@ -105,7 +106,10 @@ pub(crate) fn gather(files: &Files, kept: &Path, writable: &[PathBuf]) -> io::Re
                     }
                 }
                 Ok(_) => hooks.was_off = true,
-                Err(why) => unused.push(Text::new(&why)),
+                Err(why) => {
+                    hooks.was_off = true;
+                    unused.push(Text::new(&why));
+                }
             }
         }
     }
@@ -130,6 +134,11 @@ pub(crate) fn gather(files: &Files, kept: &Path, writable: &[PathBuf]) -> io::Re
         unused,
     });
     Ok(hooks)
+}
+
+fn nothing(path: &Path) -> bool {
+    let there = fs::symlink_metadata(path);
+    there.is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
 }
 
 fn understood(parts: &[Part]) -> Result<hooks::Hooks, String> {
@@ -227,11 +236,13 @@ impl Hooks {
             if *whose != Whose::Mine {
                 return Err("그런 플러그인이 없습니다".to_owned());
             }
-            self.turn(!on)
-                .map_err(|error| format!("저장하지 못했습니다: {error}"))?;
+            self.turn(!on).map_err(unsaved)?;
         }
         let mut shown = self.shown.clone();
-        let off = record(&self.kept)?.mine_off;
+        let read = record(&self.kept).map(|record| record.mine_off);
+        // Another session may have turned them. What is shown is what goes on here.
+        self.tell(read.clone().unwrap_or(true)).map_err(unsaved)?;
+        let off = read?;
         for plugin in &mut shown.each {
             if off {
                 plugin.turned = Turned::Off;
@@ -242,17 +253,25 @@ impl Hooks {
         Ok(shown)
     }
 
+    /// Tells the extension.
+    fn tell(&self, off: bool) -> io::Result<()> {
+        if self.secret.is_none() {
+            return Ok(());
+        }
+        let list: &[u8] = if off { b"[\"\"]" } else { b"[]" };
+        replace(&self.session_dir.join(OFF), list)
+    }
+
     fn turn(&self, off: bool) -> io::Result<()> {
         // First here: hooks that go on although they are off are worse than the other way round.
-        if self.secret.is_some() {
-            replace(
-                &self.session_dir.join(OFF),
-                if off { b"[\"\"]" } else { b"[]" },
-            )?;
-        }
+        self.tell(off)?;
         let record = serde_json::to_vec(&Record { mine_off: off })?;
         replace(&self.kept.join(RECORD), &record)
     }
+}
+
+fn unsaved(error: io::Error) -> String {
+    format!("저장하지 못했습니다: {error}")
 }
 
 /// The whole file at once.

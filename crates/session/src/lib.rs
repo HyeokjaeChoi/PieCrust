@@ -937,7 +937,7 @@ impl Loop {
 }
 
 /// pi confirms an abort while a hook still looks at a message, and runs it when the hook is done.
-/// It has no signal for most hooks. So the extension hears first of what lets go of messages, and
+/// It has no signal for most hooks. So the extension hears of what lets go of messages, and
 /// answers for those that a hook has. `features/hooks` reads these lines.
 fn release_hooks(effect: &Effect, secret: &str) -> Vec<u8> {
     let word = match effect {
