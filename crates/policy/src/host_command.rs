@@ -663,7 +663,7 @@ fn is_name(name: &str) -> bool {
 }
 
 /// One line that is drawn exactly as it is.
-fn is_line(text: &str) -> bool {
+pub(crate) fn is_line(text: &str) -> bool {
     !text.contains('\n') && DisplayText::verbatim(text).is_some()
 }
 

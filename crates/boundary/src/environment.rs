@@ -66,6 +66,11 @@ impl Surroundings {
             .collect())
     }
 
+    /// Where the user signs in at MCP servers and out.
+    pub fn sign_ins(&self) -> &piecrust_proxy::McpServers {
+        &self.mcp.remote
+    }
+
     /// The MCP servers. Call it off the runtime: it looks into the workspace.
     pub fn mcp(&self) -> piecrust_protocol::mcp::Mcp {
         self.mcp.shown(&self.workspace)

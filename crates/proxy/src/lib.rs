@@ -18,6 +18,10 @@
 //! - **Host commands**: `POST /host-command` with the session token as its API key. One that
 //!   `piecrust_policy::host_command` understands is a [`Question`]. Nothing runs here: the owner
 //!   finds the program, asks, runs it and tells the [`Requester`].
+//! - **Web search**: `POST /search`, with the session token as its API key too. It is refused until
+//!   the user has turned the search on for this session ([`Search`]). The sandbox gives the words
+//!   alone. `piecrust_policy::search` writes a new request to the LLM API for them, and what comes
+//!   back are titles, addresses and text.
 //! - **MCP**: `POST /mcp/<server>`, with the session token as its API key too. PieCrust speaks
 //!   MCP here itself. A call of a tool is a [`Question`]. It goes to the server as a new request
 //!   with the user's token once it is approved, or once the owner of the proxy lets one go whose
@@ -75,12 +79,15 @@
 //! tells the owner.
 //!
 //! ```no_run
-//! # async fn example(policy: piecrust_policy::Policy, private: std::path::PathBuf)
-//! # -> std::io::Result<()> {
+//! # async fn example(
+//! #     policy: piecrust_policy::Policy,
+//! #     private: std::path::PathBuf,
+//! #     sign_ins: std::sync::Arc<dyn piecrust_proxy::SignIns>,
+//! # ) -> std::io::Result<()> {
 //! use std::sync::{Arc, Mutex};
 //!
 //! use piecrust_policy::cost::Ledger;
-//! use piecrust_proxy::{Config, Outside, Proxy, Spending};
+//! use piecrust_proxy::{Config, Outside, Proxy, Search, Spending};
 //! use secrecy::ExposeSecret;
 //!
 //! let (questions, mut asked) = tokio::sync::mpsc::channel(4);
@@ -88,16 +95,20 @@
 //! let (browser, _) = tokio::sync::mpsc::channel(1);
 //! // Every change of what the session has cost is written down before a request is sent.
 //! let (spending, news) = Spending::new(Ledger::default(), Arc::new(|kept| Ok(())));
+//! // And every web search before it leaves. The user turns it on.
+//! let search = Search::new(Some(Vec::new()), Arc::new(|listed| Ok(())));
 //! let proxy = Proxy::start(Config {
 //!     llm_key: "the user's key".into(),
 //!     git_token: Arc::new(|| Ok(Some("the user's token".into()))),
 //!     mcp: Vec::new(),
 //!     mcp_token: Arc::new(|_address| Ok(None)),
+//!     sign_ins,
 //!     policy: Arc::new(Mutex::new(policy)),
 //!     packs: private,
 //!     questions,
 //!     browser,
 //!     spending,
+//!     search: search.clone(),
 //!     outside: Outside::real(),
 //! })
 //! .await?;
@@ -146,7 +157,10 @@ mod host_command;
 mod llm;
 mod mcp;
 mod outside;
+mod search;
 mod serve;
+#[cfg(any(test, feature = "fake-outside"))]
+mod shelf;
 mod spending;
 #[cfg(test)]
 #[expect(clippy::indexing_slicing, reason = "a test may panic")]
@@ -189,6 +203,7 @@ pub use crate::git::{Client, HeldPush};
 pub use crate::host_command::{CommandQuestion, Requester};
 pub use crate::llm::Models;
 pub use crate::mcp::held::{Caller, HeldCall};
+pub use crate::mcp::oauth::{Ready as SignInReady, SignIns, Step as SignInStep};
 pub use crate::mcp::upstream::CallEnd;
 pub use crate::mcp::{
     Known as McpKnown, McpToken, PREFIX as MCP_PREFIX, Servers as McpServers, State as McpState,
@@ -197,7 +212,10 @@ pub use crate::mcp::{
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
+pub use crate::search::{KeepSearches, Search};
 pub use crate::serve::{Server, Servers};
+#[cfg(any(test, feature = "fake-outside"))]
+pub use crate::shelf::Shelf;
 pub use crate::spending::{Account, Keep, News, Spending};
 pub use crate::tunnel::HostQuestion;
 use crate::tunnel::Tunnel;
@@ -218,6 +236,8 @@ pub struct Config {
     /// its name.
     pub mcp: Vec<(Name, Remote)>,
     pub mcp_token: McpToken,
+    /// Where the user's sign-ins at MCP servers are kept.
+    pub sign_ins: Arc<dyn SignIns>,
     /// The session's policy. The proxy reads it for every tunnel, so a host that the
     /// session approves or refuses later counts from then on.
     pub policy: Arc<Mutex<Policy>>,
@@ -231,6 +251,8 @@ pub struct Config {
     pub browser: mpsc::Sender<PageRequest>,
     /// What the user pays for, and what that has cost.
     pub spending: Spending,
+    /// Whether the agent may search the web, and what it has searched for.
+    pub search: Search,
     pub outside: Outside,
 }
 
@@ -307,6 +329,13 @@ struct Limits {
     /// For a server to answer a call, and the bytes of the answer.
     mcp_call_time: Duration,
     mcp_answer: usize,
+    /// For a request about a sign-in, its connection included.
+    sign_in_request: Duration,
+    /// After a login server was asked for a token, before a call can have it asked again. It grows
+    /// while asking is in vain.
+    refresh_pause: Duration,
+    /// For a whole sign-in, from the user's press on.
+    sign_in: Duration,
     /// For how long a cancellation is kept that came ahead of its call.
     mcp_early: Duration,
     /// Ports of servers in the sandbox, connections that wait for a client of one port, and
@@ -325,6 +354,9 @@ struct Limits {
     breath: Duration,
     /// How long GitHub may take nothing or say nothing during a request.
     git_idle: Duration,
+    /// For the LLM API to answer a web search, and the bytes of the answer.
+    search_time: Duration,
+    search_answer: usize,
     /// Request bodies held at once, in KiB, read or about to be read.
     bodies_kib: usize,
     /// Resolving a name and connecting, and again for the TLS handshake.
@@ -346,8 +378,8 @@ impl Limits {
     /// program: 8 * 4 more. A request of MCP has its connection and one to the server: 32 * 2
     /// more. Servers in the sandbox wait with 32 * 8, their clients have two each, 2 * 128, and an
     /// offered one has three for its listener: 32 * 3, and 32 strangers. Pages of the project and
-    /// of the web have two for each connection and three for their listener: 2 * (2 * 64 + 3).
-    /// That is 1,482 in all.
+    /// of the web have two for each connection and three for their listener: 2 * (2 * 64 + 3). A
+    /// sign-in has a listener, 16 visitors and one request: 18 more. That is 1,500 in all.
     /// macOS gives a process 256 for everything, so its
     /// owner has to raise that first, as `piecrust_sandbox::harden_process` does. With too few
     /// of them the proxy goes on as [`Proxy::stalled`] says.
@@ -370,6 +402,9 @@ impl Limits {
         mcp_list_time: Duration::from_secs(60),
         mcp_call_time: Duration::from_secs(600),
         mcp_answer: 8 << 20,
+        sign_in_request: Duration::from_secs(10),
+        refresh_pause: Duration::from_secs(60),
+        sign_in: Duration::from_secs(600),
         mcp_early: Duration::from_secs(10),
         served: 32,
         waiting: 8,
@@ -379,6 +414,8 @@ impl Limits {
         pages: 64,
         breath: Duration::from_secs(60),
         git_idle: Duration::from_secs(300),
+        search_time: Duration::from_secs(120),
+        search_answer: 4 << 20,
         bodies_kib: 64 << 10,
         dial_time: Duration::from_secs(10),
         tunnel_grace: Duration::from_secs(10),
@@ -388,9 +425,11 @@ impl Limits {
 
     /// How long an honest call of an MCP tool can take apart from the time in which the user
     /// thinks: until its turn to be asked about has come behind every other question, to start a
-    /// session with the server again, and to be answered. Each contact also connects.
+    /// session with the server again, and to be answered. Each contact also connects. For a new
+    /// token another session may have to be done with its own first.
     const fn mcp_time(&self) -> Duration {
         let mut time = self.mcp_list_time.as_secs() + self.mcp_call_time.as_secs();
+        time += 3 * self.sign_in_request.as_secs();
         time += 2 * 3 * self.dial_time.as_secs();
         let mut others = self.mcp_asked + self.commands + self.pushes;
         while others > 0 {
@@ -425,8 +464,10 @@ struct Shared {
     git: Arc<Semaphore>,
     pushes: Arc<Semaphore>,
     commands: Arc<Semaphore>,
-    mcp: mcp::Servers,
+    mcp: mcp::Remotes,
     mcp_token: McpToken,
+    sign_ins: Arc<dyn SignIns>,
+    desk: mcp::oauth::Desk,
     mcp_places: Arc<Semaphore>,
     mcp_asked: Arc<Semaphore>,
     table: Arc<serve::Table>,
@@ -443,6 +484,7 @@ struct Shared {
     /// Closed once the [`Proxy`] is dropped, for what no connection's task owns.
     proxy: watch::Receiver<()>,
     spending: Spending,
+    search: Search,
 }
 
 /// What a connection holds while its one request is answered.
@@ -502,7 +544,6 @@ impl Proxy {
 
         let models = llm::Models::default();
         let (here, proxy) = watch::channel(());
-        let mcp = mcp::Servers::new(config.mcp, limits.mcp_allowed);
         let shared = Arc::new(Shared {
             port,
             proxy_authorization: format!(
@@ -525,8 +566,10 @@ impl Proxy {
             git: Arc::new(Semaphore::new(limits.git)),
             pushes: Arc::new(Semaphore::new(limits.pushes)),
             commands: Arc::new(Semaphore::new(limits.commands)),
-            mcp: mcp.clone(),
+            mcp: mcp::remotes(config.mcp, limits.mcp_allowed),
             mcp_token: config.mcp_token,
+            sign_ins: config.sign_ins,
+            desk: mcp::oauth::Desk::new(),
             mcp_places: Arc::new(Semaphore::new(limits.mcp)),
             mcp_asked: Arc::new(Semaphore::new(limits.mcp_asked)),
             table: Arc::new(serve::Table::new(limits)),
@@ -540,7 +583,9 @@ impl Proxy {
             browser: config.browser,
             proxy,
             spending: config.spending,
+            search: config.search,
         });
+        let mcp = mcp::Servers::new(&shared);
         let git_config = git::config(port, shared.proxy_authorization.expose_secret());
         let (tell, stalled) = watch::channel(false);
         let mut accepting = JoinSet::new();
@@ -878,6 +923,10 @@ async fn route(
         return serve::wait(shared, connection, &request).await;
     }
     admit(shared, connection, &shared.requests).await?;
+    // It is a request to the LLM API too.
+    if request.uri() == search::TARGET {
+        return search::ask(shared, request).await;
+    }
     llm::forward(shared, request).await
 }
 

@@ -141,7 +141,7 @@ listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 p
 - `Fetch.authRequired`: 출처가 `Proxy`이고 주소가 그 context의 listener일 때만 비밀번호를 준다. 서버가 요구하는 인증(`Server`)은 취소한다.
 - 우리가 부르는 `Page.navigate`는 `policy::browser::address`가 만든 주소만 받는다. Chrome은 우리가 시키면 `file:`과 `chrome:`도 연다. `address`는 이름과 비밀번호가 든 주소(`user:pass@`), 443이 아닌 바깥 port, 바깥의 IP 주소를 거절한다. listener도 뒤의 둘을 거절하므로 까닭을 먼저 말하는 것뿐이다.
 - `http`, `https`, `about`, `blob`, `data`가 아닌 곳으로 가려 하면 보던 페이지를 그대로 두고 한 줄로 말한다. 페이지가 손댈 수 없는 world의 스크립트가 `navigate` 사건에서 막는다. 막는 것은 위의 목록이고, 스크립트는 오류 화면이 페이지를 대신하지 않게 할 뿐이다.
-- 새 창: 멈춘 채 붙은 target에 `Target.closeTarget`, 바로 이어 `Runtime.runIfWaitingForDebugger`. 주소는 부모의 `Page.windowOpen`에서 온다. 사용자가 보는 탭에서 누른 것(`userGesture`)이면 위 표로 새 탭을 열고, 아니면 버리고 센다.
+- 새 창: 멈춘 채 붙은 target에 `Target.closeTarget`, 바로 이어 `Runtime.runIfWaitingForDebugger`. 그 창이 없어질 때까지 Chrome은 창을 연 페이지에 입력을 주지 않으면서 주었다고 답한다. 그래서 그동안 그 탭에 온 입력은 들고 있다가, 창이 없어졌다는 말(`Target.detachedFromTarget`)이 오면 같은 검사를 다시 거쳐 보낸다. 주소는 부모의 `Page.windowOpen`에서 온다. 사용자가 보는 탭에서 누른 것(`userGesture`)이면 위 표로 새 탭을 열고, 아니면 버리고 센다.
 
 ### 한계
 
