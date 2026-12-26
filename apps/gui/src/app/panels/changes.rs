@@ -10,6 +10,7 @@ use crate::shared::kit::{FILE_DIFF, Sign, col};
 pub(super) const PANEL: Panel = Panel {
     id: "changes",
     side: Side::Right,
+    often: true,
     name: diff::NAME,
     icon: &FILE_DIFF,
     key: ("D", true),
@@ -32,7 +33,7 @@ pub(super) const PANEL: Panel = Panel {
             }
         }
     },
-    focus: diff::focus,
+    focus: |app, tx| diff::focus(&app.beside.changes, tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
         let page = diff::view(app, k, PORT, place.width, covers);

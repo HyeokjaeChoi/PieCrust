@@ -36,7 +36,11 @@ fn cp15_environment_is_not_there_or_out_of_date() {
     assert!(ui.screen().contains("정책을 잃었습니다"), "{}", ui.screen());
     let known = fixtures::environment();
     ui.update(environment(Ok(Box::new(known.clone()))));
-    assert!(ui.screen().contains("밖에서 확인한"), "{}", ui.screen());
+    assert!(
+        ui.screen().contains("샌드박스 밖에서 확인"),
+        "{}",
+        ui.screen()
+    );
     // All of it, from the top to the end.
     let mut seen = ui.screen();
     while ui.screen().contains("아래로") {
@@ -84,11 +88,11 @@ fn cp03_git_page_hides_a_result_or_shows_an_old_one() {
     assert!(ui.screen().contains("아닙니다"), "{}", ui.screen());
     ui.update(git(Ok(Box::default())));
     let none = ui.screen();
-    assert!(none.contains("만든 commit이 없습니다") && none.contains("승인한 push가 없습니다"));
+    assert!(none.contains("만든 커밋이 없습니다") && none.contains("승인한 push가 없습니다"));
 
     let mut known = fixtures::git();
     known.stuck = Some(Text::new("submodule link"));
-    known.cut = Some(Text::new("commit이 더 있습니다"));
+    known.cut = Some(Text::new("커밋이 더 있습니다"));
     known.more_kept = 251;
     // It says of itself what only we may say.
     let fake = known.commits[1].to_string();
@@ -121,7 +125,7 @@ fn cp03_git_page_hides_a_result_or_shows_an_old_one() {
     );
     for part in [
         "submodule link",
-        "commit이 더 있습니다",
+        "커밋이 더 있습니다",
         "보관한 까닭",
         &format!("  │ {fake}"),
     ] {
@@ -182,11 +186,7 @@ fn cp16_model_or_cost_cannot_be_seen_or_chosen() {
     for shown in used.lines() {
         assert!(screen.contains(&shown), "{shown}:\n{screen}");
     }
-    for shown in [
-        "안에서 온 내용",
-        "Claude Sonnet 4.6  쓰는 중",
-        "중간  쓰는 중",
-    ] {
+    for shown in ["안의 내용", "Claude Sonnet 4.6  쓰는 중", "중간  쓰는 중"] {
         assert!(screen.contains(shown), "{shown}:\n{screen}");
     }
     assert_eq!(screen.matches("쓰는 중").count(), 2, "{screen}");

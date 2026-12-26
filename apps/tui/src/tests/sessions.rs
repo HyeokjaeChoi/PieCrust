@@ -122,9 +122,9 @@ fn cp04_question_whether_to_delete_comes_over_something_else() {
     assert_eq!(ui.sent(), [Command::Submit("쓰던 글".into())]);
 
     let mut ui = delete(1);
-    let why = KeptAnswer::Refused(Text::new("도는 세션은 지울 수 없습니다"));
+    let why = KeptAnswer::Refused(Text::new("실행 중인 세션은 지울 수 없습니다"));
     ui.update(Update::Kept(Kept::Weigh(of(1)), why));
-    assert!(ui.screen().contains("도는 세션은"), "{}", ui.screen());
+    assert!(ui.screen().contains("실행 중인 세션은"), "{}", ui.screen());
 }
 
 #[test]
@@ -279,6 +279,17 @@ fn cp12_search_without_a_hit_starts_a_session() {
     assert_eq!(ui.sent(), []);
     ui.key(KeyCode::Esc, NONE);
     assert!(ui.screen().contains("질문 4"), "{}", ui.screen());
+
+    // With sessions that were not read to their end, the result still comes first, and both
+    // sentences fit in 80 columns, however many there are.
+    ui.write("다른 말");
+    ui.key(KeyCode::Enter, NONE);
+    let search = Kept::Search("다른 말".into());
+    assert_eq!(ui.sent(), [Command::Kept(search.clone())]);
+    let (hits, unread) = (Vec::new(), u32::MAX);
+    ui.update(Update::Kept(search, KeptAnswer::Hits { hits, unread }));
+    let both = "맞는 세션이 없습니다. 세션 4294967295개는 끝까지 찾아보지 못했습니다";
+    assert!(ui.screen().contains(both), "{}", ui.screen());
 }
 
 /// Writes a path into the field that is open, over what stands there.

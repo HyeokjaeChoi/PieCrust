@@ -339,7 +339,7 @@ pub(crate) fn cp08_survivor_reaches_files_or_the_next_session() -> Tried {
         same("ended", open.over().await?, Ended::SurvivorsPossible)?;
         let told = announced(&session.borrow()).join("\n");
         check(
-            told.contains("아직 도는 것이 있을 수 있습니다"),
+            told.contains("아직 실행 중인 것이 있을 수 있습니다"),
             "what the user is told",
             &told,
         )?;

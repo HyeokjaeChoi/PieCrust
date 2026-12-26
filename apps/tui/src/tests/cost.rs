@@ -224,7 +224,11 @@ fn cp26_picked_line_or_text_beyond_it_cannot_be_seen_on_a_small_screen() {
         for _ in 0..30 {
             ui.key(KeyCode::Up, NONE);
         }
-        assert!(said(&ui).contains("지금 도는 요청이"), "{}", ui.screen());
+        assert!(
+            said(&ui).contains("지금 실행 중인 요청이"),
+            "{}",
+            ui.screen()
+        );
         // Enter does nothing to a line that was scrolled away, and brings it back.
         if height == 8 {
             assert!(!ui.screen().contains('▌'), "{}", ui.screen());

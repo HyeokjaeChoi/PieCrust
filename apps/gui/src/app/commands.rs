@@ -133,7 +133,7 @@ impl App {
     pub(super) fn open(&mut self, name: &str, tx: &mut Tx) {
         if let Some(panel) = self.layout.of_id(name) {
             if self.layout.shows(panel) {
-                (panel.focus)(tx);
+                (panel.focus)(self, tx);
             } else {
                 self.toggle(panel, tx);
             }

@@ -5,8 +5,8 @@
 
 use crossterm::event::KeyEvent;
 use piecrust_client::{
-    Ask, COMMAND_NOTE, Command, Found, Mcp, McpServer, NO_SERVERS, NOT_READ, SCHEMA_NOTE, SIGN_OUT,
-    SignIn, SignInCard, Tone, mcp_servers,
+    Ask, COMMAND_NOTE, Command, Found, MISSING_TOOLS, Mcp, McpServer, NO_SERVERS, NOT_READ,
+    SCHEMA_NOTE, SIGN_OUT, SignIn, SignInCard, Tone, mcp_servers,
 };
 use piecrust_core::status::Status;
 use piecrust_core::{Session, Source, Text};
@@ -82,7 +82,9 @@ fn server(shown: McpServer, picked: bool, opened: Option<&str>, lines: &mut Vec<
     lines.push((name, theme::STRONG, 0));
     lines.push((format!("{} ({})", shown.state, shown.source), style, 2));
     lines.push((shown.how, theme::QUIET, 2));
-    let trouble = shown.trouble.into_iter();
+    let missing = (!shown.missing.is_empty())
+        .then(|| format!("{MISSING_TOOLS} {}", shown.missing.join(", ")));
+    let trouble = shown.trouble.into_iter().chain(missing);
     lines.extend(trouble.map(|line| (format!("{} {line}", theme::QUOTE), theme::PLAIN, 2)));
     lines.extend(shown.advice.map(|advice| (advice, theme::PLAIN, 2)));
     if let Some(sign_in) = shown.sign_in {
