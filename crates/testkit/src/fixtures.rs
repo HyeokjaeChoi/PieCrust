@@ -17,6 +17,7 @@ use piecrust_protocol::mcp::{
     Mcp, Place as ServerPlace, Remote, Server, State as ServerState, Token, Tool,
 };
 use piecrust_protocol::memory::{Memory, Note};
+use piecrust_protocol::terminal::{BOLD, Run, Screen};
 use piecrust_protocol::{Changes, Environment, SessionId};
 
 /// With text that would like to be a member of its own, and a sign that no screen draws.
@@ -822,6 +823,80 @@ pub fn environment() -> Environment {
             .to_vec(),
         models: texts(&["claude-sonnet-5-5"]),
         instead: Vec::new(),
+    }
+}
+
+/// A shell with colours and a line of Korean, as the session shows one, with the caret after the
+/// last prompt.
+pub fn terminal() -> Screen {
+    // The words of a line, each with its ink, paper and style.
+    let line = |words: &[(&str, u8, u8, u8)]| {
+        let mut runs: Vec<(String, bool, u8, u8, u8)> = Vec::new();
+        for &(words, ink, paper, style) in words {
+            for sign in words.chars() {
+                // Hangul takes two columns.
+                let wide = sign >= '\u{1100}';
+                match runs.last_mut() {
+                    Some(run) if (run.1, run.2, run.3, run.4) == (wide, ink, paper, style) => {
+                        run.0.push(sign);
+                    }
+                    _ => runs.push((sign.into(), wide, ink, paper, style)),
+                }
+            }
+        }
+        let run = |(text, wide, ink, paper, style): (String, bool, u8, u8, u8)| Run {
+            text: Text::new(&text),
+            wide,
+            ink,
+            paper,
+            style,
+        };
+        runs.into_iter().map(run).collect::<Vec<_>>()
+    };
+    let plain = |words: &str| line(&[(words, 0, 0, 0)]);
+    let typed = |command: &str| {
+        line(&[
+            ("~/work/parser", 7, 0, BOLD),
+            (" $ ", 0, 0, 0),
+            (command, 0, 0, 0),
+        ])
+    };
+    let changed = |words: &str| line(&[("        ", 0, 0, 0), (words, 2, 0, 0)]);
+    let rows = vec![
+        typed("git status"),
+        plain("On branch fix/crlf"),
+        plain("Changes not staged for commit:"),
+        plain("  (use \"git add <file>...\" to stage)"),
+        changed("modified:   src/lines.rs"),
+        changed("modified:   tests/lines.rs"),
+        plain("Untracked files:"),
+        changed("tests/crlf.txt"),
+        plain(""),
+        typed("echo 줄바꿈 테스트를 고쳤습니다"),
+        plain("줄바꿈 테스트를 고쳤습니다"),
+        typed("npx vitest run"),
+        line(&[
+            (" PASS ", 1, 3, BOLD),
+            ("  test/lines.test.ts (3 tests)", 0, 0, 0),
+        ]),
+        typed("ls"),
+        line(&[
+            ("Cargo.toml  README.md  ", 0, 0, 0),
+            ("src", 5, 0, BOLD),
+            ("  ", 0, 0, 0),
+            ("target", 5, 0, BOLD),
+            ("  ", 0, 0, 0),
+            ("tests", 5, 0, BOLD),
+        ]),
+        typed(""),
+    ];
+    let last = u16::try_from(rows.len() - 1).unwrap_or_default();
+    Screen {
+        version: 1,
+        columns: 80,
+        cursor: Some((last, 16)),
+        rows,
+        ..Screen::default()
     }
 }
 

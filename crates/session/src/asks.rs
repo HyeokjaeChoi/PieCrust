@@ -73,6 +73,10 @@ impl Handle {
                 let (notes, asked) = (self.notes.clone(), asked.clone());
                 Found::Memory(beside(move || notes.answer(&asked)).await)
             }
+            Ask::Terminal(asked) => {
+                let shown = self.terminal.answer(asked).await;
+                Found::Terminal(shown.map(Box::new).map_err(|why| Text::new(&why)))
+            }
             Ask::File(path) => {
                 let (files, wanted) = (self.files.clone(), path.clone());
                 let read = beside(move || files.file(&wanted, READ_TIME)).await;

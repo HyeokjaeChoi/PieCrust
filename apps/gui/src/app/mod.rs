@@ -30,9 +30,10 @@ use crate::features::approval::{self, Approval};
 use crate::pages::browser;
 use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
+use crate::pages::terminal;
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
-    AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Key, KeyEvent, MenuState,
+    AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Ime, Key, KeyEvent, MenuState,
     Spring, TextEdit, Tx, Window, on_click, speak_korean,
 };
 use crate::shared::{Change, Port, Request, Seat};
@@ -51,6 +52,8 @@ pub(crate) struct App {
     /// Of the open session.
     servers: Servers,
     layout: Layout,
+    /// How high what lies below the page and the panels is.
+    foot: f32,
     /// Whether the start takes so long that the window says what it waits for.
     waited: bool,
     dialog: Option<Dialog>,
@@ -184,6 +187,7 @@ fn window(
         beside: Beside::default(),
         servers: Servers::default(),
         layout,
+        foot: 0.0,
         waited: false,
         dialog: None,
         menu: MenuState::default(),
@@ -219,6 +223,8 @@ fn window(
         .color_scheme(scheme)
         // Before whatever has the keyboard.
         .on_key_capture(App::hushed)
+        // For the one place that draws its own caret: the terminal.
+        .on_ime(App::ime)
         // A quit ends the process without dropping anything: what records or reads ends here.
         .on_quit(|app, _| app.listens(None))
 }
@@ -342,11 +348,12 @@ impl App {
         self.servers.take(&update);
         match update {
             Update::Attached {
+                id,
                 workspace,
                 folder,
                 session,
-                ..
             } => {
+                self.layout.attached(&id);
                 self.show(workspace, folder, *session, tx);
                 self.list();
                 self.looks_around = self.desk.is_new();
@@ -395,7 +402,7 @@ impl App {
                 ));
             }
             Update::Found(ask, found) => {
-                if let Some(address) = self.found(found) {
+                if let Some(address) = self.found(&ask, found) {
                     self.open_server(&address, tx);
                 }
                 // The workspace is another one now.
@@ -417,6 +424,8 @@ impl App {
                     self.look(Ask::Commands);
                 }
                 let was_open = self.approval.is_open();
+                let at_a_shell = self.beside.terminal.takes_input()
+                    || (was_open && self.approval.is_over_shell());
                 // It says yes also when a question is gone.
                 let other = self.approval.take(event);
                 if other && self.approval.waits() {
@@ -424,13 +433,13 @@ impl App {
                 }
                 // Whoever writes goes on writing, and opens it from the row below.
                 if other && !self.chat.has_draft() {
-                    self.approval.show();
+                    self.approval.show_over(at_a_shell);
                 }
                 if self.approval.is_open() {
                     self.dialog = None;
                     self.close_menus();
                 } else if was_open {
-                    chat::focus(tx);
+                    self.leave_card(tx);
                 }
             }
             Update::OtherBuild => {
@@ -482,7 +491,7 @@ impl App {
         self.chat.attach(workspace, folder, session);
         // The answer to a click, only later. Nothing else that arrives moves.
         tx.animated();
-        self.beside = Beside::default();
+        self.beside = self.beside.anew();
         // A host command may run already, and the icon of the jobs has to count it.
         if self.chat.turn() == Turn::Running {
             self.read_again();
@@ -698,7 +707,7 @@ impl App {
             }
             Request::PutDown => {
                 self.approval.put_down();
-                chat::focus(tx);
+                self.leave_card(tx);
             }
             Request::Change(change) => self.change(change, tx),
             Request::Diagnose => self.diagnose(),
@@ -767,6 +776,14 @@ impl App {
     fn open_server(&mut self, address: &str, tx: &mut Tx) {
         let failed = tx.open_url(address).is_err();
         self.beside.browser.why = failed.then(|| Text::new("브라우저를 열지 못했습니다"));
+    }
+
+    /// The keyboard goes back to where the card took it.
+    fn leave_card(&self, tx: &mut Tx) {
+        match self.approval.is_over_shell() {
+            true => terminal::focus(tx),
+            false => chat::focus(tx),
+        }
     }
 
     /// Returns whether the answer is on its way.
@@ -914,18 +931,18 @@ impl App {
     fn look(&mut self, ask: Ask) -> bool {
         let sent = self.desk.send(Command::Ask(ask.clone()));
         if let Err(why) = sent {
-            self.found(Found::failed(&ask, Text::new(why)));
+            self.found(&ask, Found::failed(&ask, Text::new(why)));
         }
         sent.is_ok()
     }
 
-    fn found(&mut self, found: Found) -> Option<String> {
+    fn found(&mut self, ask: &Ask, found: Found) -> Option<String> {
         if let Found::Files(files) = &found
             && self.chat.waits_for_files()
         {
             self.chat.files_arrived(files.clone());
         }
-        self.beside.arrived(found)
+        self.beside.arrived(ask, found)
     }
 
     /// What the open panel on the right shows, and what the icons there say.
@@ -940,19 +957,33 @@ impl App {
     /// What the icon of a panel does, and its shortcut.
     fn toggle(&mut self, panel: &'static Panel, tx: &mut Tx) {
         let open = !self.layout.shows(panel);
-        // Only the sheet of the panel moves. The page is laid out once.
-        tx.motion(Spring::NONE);
-        self.layout.show(panel, open);
+        self.slide(panel, open, tx);
         self.layout.save();
         if open {
             (panel.read)(self);
         }
-        // Beside the conversation, what belongs to it leaves it the keyboard.
-        if open && (panel.side == Side::Left || self.layout.covers()) {
+        // Beside the conversation, what belongs to it leaves it the keyboard. The shell at the
+        // bottom is typed into.
+        if open && (panel.side != Side::Right || self.layout.covers()) {
             (panel.focus)(tx);
         } else {
             chat::focus(tx);
         }
+    }
+
+    fn slide(&mut self, panel: &'static Panel, open: bool, tx: &mut Tx) {
+        // Only the sheet of the panel moves. The page is laid out once.
+        tx.motion(Spring::NONE);
+        // For less motion rune fades what would move. The shell is not to be seen through.
+        if panel.side == Side::Bottom && self.layout.still.get() {
+            tx.instant();
+        }
+        self.layout.show(panel, open);
+    }
+
+    /// How much of the height of the window is neither for the conversation nor for a sheet.
+    fn taken(&self) -> f32 {
+        self.chat.around() + self.foot
     }
 
     /// Leaves the page that hides the conversation, if one does.
@@ -1062,9 +1093,18 @@ impl App {
         }
     }
 
-    /// Esc stops the reading first, wherever the keyboard is. A card gets it all the same.
+    /// Esc stops the reading first, wherever the keyboard is but at a shell. A card gets it all
+    /// the same, once somebody can have seen it.
     fn hushed(&mut self, key: &KeyEvent, _: &mut Tx) -> bool {
-        key.key == Key::Escape && self.chat.hush() && !self.approval.is_open()
+        if self.approval.drops_keys() {
+            return true;
+        }
+        let stops = key.key == Key::Escape && !self.beside.terminal.takes_input();
+        stops && self.chat.hush() && !self.approval.is_open()
+    }
+
+    fn ime(&mut self, event: &Ime, _: &mut Tx) -> bool {
+        panels::ime(self, event)
     }
 
     /// Keys that the focused control does not take.

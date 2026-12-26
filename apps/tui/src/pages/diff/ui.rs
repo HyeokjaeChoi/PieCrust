@@ -38,10 +38,11 @@ impl Overlay for Diff {
         true
     }
 
-    fn paste(&mut self, pasted: &str) {
+    fn paste(&mut self, pasted: &str) -> Reply {
         if let Some(writing) = &mut self.review.writing {
             writing.field.insert_line(pasted);
         }
+        Reply::redraw_if(self.review.writing.is_some())
     }
 
     fn source(&self) -> Option<Source> {

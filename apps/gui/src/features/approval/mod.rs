@@ -31,6 +31,8 @@ pub(crate) struct Approval {
     asking: Asking,
     /// The card is there, and not only the row that says so.
     open: bool,
+    /// The keyboard was in the terminal when the card came.
+    over_shell: bool,
     /// The window has the keyboard of the system.
     active: bool,
     frame: Frame,
@@ -48,6 +50,7 @@ impl Default for Approval {
         Self {
             asking: Asking::default(),
             open: false,
+            over_shell: false,
             // A window hears only of changes, and it begins in front.
             active: true,
             frame: Frame::None(0.0),
@@ -103,9 +106,29 @@ impl Approval {
         }
     }
 
+    /// The user asked for the card.
     pub(crate) fn show(&mut self) {
         self.open = self.waits();
+        self.over_shell = false;
         (self.end, self.note) = (false, None);
+    }
+
+    /// The card comes by itself. `shell`: the user types in the terminal, or did when the card
+    /// before this one came.
+    pub(crate) fn show_over(&mut self, shell: bool) {
+        self.show();
+        self.over_shell = shell;
+    }
+
+    pub(crate) fn is_over_shell(&self) -> bool {
+        self.over_shell
+    }
+
+    /// Whether a key is dropped: whoever types at a shell has not read the card yet, and a no
+    /// counts at once.
+    pub(crate) fn drops_keys(&self) -> bool {
+        let fresh = || self.asking.opens_at().is_none_or(|at| self.clock() < at);
+        self.open && self.over_shell && fresh()
     }
 
     pub(crate) fn put_down(&mut self) {

@@ -14,6 +14,7 @@ use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::attach::{Folders, Picked, pick};
 use piecrust_client::jobs::{self, Inside};
+use piecrust_client::terminal::TerminalAsk;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Servers,
@@ -317,20 +318,36 @@ impl App {
 
     fn look_for(&mut self, ask: Asked) {
         if let Err(why) = self.desk.send(Command::Ask(ask.clone())) {
-            self.found(Found::failed(&ask, Text::new(why)));
+            self.found(&ask, Found::failed(&ask, Text::new(why)));
         }
     }
 
-    pub(crate) fn found(&mut self, found: Found) {
+    /// Sends what the overlay on the screen has to ask.
+    fn send_wanted(&mut self) {
+        let asks = self.over().map(|over| over.wants());
+        for ask in asks.unwrap_or_default() {
+            self.look_for(ask);
+        }
+    }
+
+    pub(crate) fn found(&mut self, ask: &Asked, found: Found) {
         if let Found::Files(files) = &found
             && self.chat.waits_for_files()
         {
             self.chat.files_arrived(files.clone());
             self.changed = true;
         }
+        if let Found::Terminal(closed) = &found
+            && *ask == Asked::Terminal(TerminalAsk::Close)
+        {
+            match closed {
+                Ok(_) => self.say("터미널을 끝냈습니다"),
+                Err(why) => self.tell(Told::Problem(why.clone())),
+            }
+        }
         if let Some(over) = self.over() {
-            over.arrived(found);
-            self.changed = true;
+            let news = over.answered(ask, found);
+            self.changed |= news;
         }
     }
 
@@ -463,6 +480,9 @@ impl App {
         self.sessions.failed();
         self.busy_since = None;
         self.looks_around = false;
+        if let Some((_, over)) = &mut self.over {
+            over.anew();
+        }
         if self.page == Page::Ask {
             self.page = Page::Chat;
         }
@@ -513,7 +533,7 @@ impl App {
                 {
                     self.to_open = Some(address.clone());
                 }
-                self.found(found);
+                self.found(&ask, found);
                 // The workspace is another one now.
                 if matches!(ask, Asked::Review(Review::Discard(_) | Review::Undo(_))) {
                     self.look_for(Asked::Changes);
@@ -617,6 +637,7 @@ impl App {
         if servers {
             self.show_servers();
         }
+        self.send_wanted();
         self.read_aloud();
     }
 
@@ -638,6 +659,9 @@ impl App {
         self.told.take_if(|told| !matches!(told, Told::Left(_)));
         self.approval.forget();
         self.chat.attached();
+        if let Some((_, over)) = &mut self.over {
+            over.anew();
+        }
         self.chat.reset_reading(&self.session);
         if let Some((id, words)) = self.looks_for.take()
             && self.desk.id() == Some(&id)
@@ -752,9 +776,11 @@ impl App {
                 self.obey(reply);
             }
             Input::Paste(pasted) if self.page == Page::Over => {
-                if let Some((_, over)) = &mut self.over {
-                    over.paste(&pasted);
-                    self.changed = true;
+                // Not into a shell that a card covers.
+                let asked = self.approval.is_open();
+                if let Some(over) = self.over().filter(|over| !(asked && over.takes_all())) {
+                    let reply = over.paste(&pasted);
+                    self.obey(reply);
                 }
             }
             Input::Resize(..) => self.changed = true,
@@ -765,21 +791,34 @@ impl App {
         if let Some(ask) = self.chat.asks() {
             self.look_for(ask);
         }
+        self.send_wanted();
     }
 
     fn key(&mut self, key: &KeyEvent) {
         self.changed |= self.note.take().is_some();
         let leaving = std::mem::take(&mut self.leaving);
         let busy = self.is_busy();
+        // It takes every key but the two that mean the same everywhere.
+        let asked = self.approval.is_open();
+        let mut at_a_shell = false;
+        if let Some(over) = self.over().filter(|over| over.takes_all()) {
+            if !asked {
+                let reply = over.key(key);
+                return self.obey(reply);
+            }
+            at_a_shell = true;
+        }
         // Reading stops first, and the run goes on. A card gets its key all the same.
         if (keys::ESCAPE.is(key) || keys::INTERRUPT.is(key)) && self.chat.hush() {
             self.changed = true;
-            if !self.approval.is_open() {
+            if !asked {
                 return;
             }
         }
-        // It takes every key but the two that mean the same everywhere.
-        let asked = self.approval.is_open();
+        // Whoever types at a shell has not read the card yet, and a no or a stop counts at once.
+        if at_a_shell && self.approval.is_fresh() {
+            return;
+        }
         if asked && !keys::INTERRUPT.is(key) && !keys::REPAINT.is(key) && !self.asked(key) {
             return;
         }
@@ -1329,6 +1368,8 @@ impl App {
             self.draw_footer(buffer, row(area, usize::from(below - area.y)));
         }
         self.paint_theme(buffer);
+        // A page may have learned its size.
+        self.send_wanted();
     }
 
     /// The last thing on a frame. `NO_COLOR` counts for more than a theme.
@@ -1473,8 +1514,9 @@ impl App {
             Page::Over => {
                 let over = self.over.as_ref();
                 let mut hints = over.map_or_else(Vec::new, |(_, over)| over.hints());
-                // A page may use it for something else first.
-                if !hints.iter().any(|hint| hint.codes == keys::ESCAPE.codes) {
+                // Unless the page has a use for Esc just now.
+                let takes_all = over.is_some_and(|(_, over)| over.takes_all());
+                if !takes_all && !hints.iter().any(|hint| hint.codes == keys::ESCAPE.codes) {
                     hints.push(keys::ESCAPE.to("돌아가기"));
                 }
                 // The way back always shows: where not all fit, others go, from the end.

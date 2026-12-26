@@ -29,6 +29,8 @@ tokio = { version = "1.54.2", default-features = false, features = ["rt", "sync"
 # confirmed.
 ring = "0.17.14"
 serde_json = "1.0.157"
+# What the escape sequences of the terminal's programs draw. The tests of the TUI use it too.
+vt100 = "0.18.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # std cannot read the Keychain, where ADR 0007 keeps the LLM key. This is the safe wrapper
@@ -36,6 +38,7 @@ serde_json = "1.0.157"
 security-framework = { version = "3.7.0", default-features = false }
 
 [dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # Pushes from a real git through the real proxy to a server on this machine.
 piecrust-proxy = { version = "0.0.0", path = "../proxy", features = ["fake-outside"] }
 piecrust-testkit = { version = "0.0.0", path = "../testkit" }

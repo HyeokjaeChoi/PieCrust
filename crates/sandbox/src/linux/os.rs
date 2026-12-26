@@ -12,14 +12,14 @@ use std::os::unix::net::UnixListener;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Command, ExitStatus};
-use std::ptr;
 use std::sync::OnceLock;
 
 use libc::{c_int, c_long};
 
 #[path = "../os/unix.rs"]
 mod unix;
-pub(crate) use unix::{lead_session, readable};
+use unix::signals_as_usual;
+pub(crate) use unix::{block_signals, lead_session, readable};
 
 fn done(result: c_int) -> io::Result<()> {
     if result == -1 {
@@ -182,18 +182,24 @@ pub(crate) fn hand_over(command: &mut Command, descriptors: Vec<RawFd>) {
     unsafe { command.pre_exec(enter) };
 }
 
-/// Takes the descriptor that `hand_over` left under this number, as a copy that no child
-/// inherits. Only a socket tells when its other end is gone and takes an answer.
+/// The lifeline among what [`hand_over`] left. Only a socket tells when its other end is gone and
+/// takes an answer.
 pub(crate) fn inherited(descriptor: RawFd) -> io::Result<File> {
-    // SAFETY: F_GETFD takes no argument and touches no memory.
-    done(unsafe { libc::fcntl(descriptor, libc::F_GETFD) })?;
-    // SAFETY: the descriptor is open, and the watcher does this first, once, with the number
-    // that its launcher left for it, so nothing else in the process owns it.
-    let inherited = unsafe { File::from_raw_fd(descriptor) };
+    let inherited = handed_over(descriptor)?;
     if !inherited.metadata()?.file_type().is_socket() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    inherited.try_clone()
+    Ok(inherited)
+}
+
+/// Takes the descriptor that `hand_over` left under this number, as a copy that no child
+/// inherits.
+pub(crate) fn handed_over(descriptor: RawFd) -> io::Result<File> {
+    // SAFETY: F_GETFD takes no argument and touches no memory.
+    done(unsafe { libc::fcntl(descriptor, libc::F_GETFD) })?;
+    // SAFETY: the descriptor is open, and the watcher does this first, once, with each number
+    // that its launcher left for it, so nothing else in the process owns it.
+    unsafe { File::from_raw_fd(descriptor) }.try_clone()
 }
 
 /// A file that exists only in memory, holding `content` and ready to be read from the start.
@@ -235,23 +241,6 @@ pub(crate) fn die_with_parent() -> io::Result<()> {
     done(unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) })
 }
 
-fn signal_mask(fill: unsafe extern "C" fn(*mut libc::sigset_t) -> c_int) -> io::Result<()> {
-    let mut signals = MaybeUninit::uninit();
-    // SAFETY: `fill` is `sigfillset` or `sigemptyset`, and each writes a whole set.
-    done(unsafe { fill(signals.as_mut_ptr()) })?;
-    // SAFETY: the set is written above, and nobody asks for the earlier one.
-    done(unsafe { libc::sigprocmask(libc::SIG_SETMASK, signals.as_ptr(), ptr::null_mut()) })
-}
-
-/// Blocks every signal for this thread and all that it starts from now on.
-///
-/// The kernel drops what code inside sends to the first process, but not while the main thread
-/// has the signal blocked and another thread has not. libc blocks all for a moment whenever it
-/// starts a thread or a program, and a signal in that moment ends the process.
-pub(crate) fn block_signals() -> io::Result<()> {
-    signal_mask(libc::sigfillset)
-}
-
 /// Lets the program that `command` starts get signals as usual, and gives it a limit on the
 /// processes and threads that this user has in this user namespace.
 pub(crate) fn enter_program(command: &mut Command, processes: Option<libc::rlim_t>) {
@@ -268,7 +257,7 @@ pub(crate) fn enter_program(command: &mut Command, processes: Option<libc::rlim_
             // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
             done(unsafe { libc::setrlimit(libc::RLIMIT_NPROC, &raw const limit) })?;
         }
-        signal_mask(libc::sigemptyset)
+        signals_as_usual()
     };
     // SAFETY: the closure runs in the forked child before exec, and makes calls that take no
     // lock and allocate nothing.

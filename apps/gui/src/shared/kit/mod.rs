@@ -15,13 +15,13 @@ mod words;
 
 pub(crate) use fonts::{FAMILIES, FILES as FONTS};
 pub(crate) use icons::{
-    ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COINS, COLUMNS, COMMIT,
+    ACTIVITY, ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COINS, COLUMNS, COMMIT,
     FILE_DIFF, FOLDERS, GLOBE, LIST_CHECKS, MORE, PLUG, PULL_REQUEST, SEEN, SHIELD, SIDEBAR,
     STEP_DONE, STEP_NOW, STEP_OPEN, STOP, TERMINAL, TO_INPUT, TRASH, UNDO, WARNING, WRITE,
 };
 pub(crate) use icons::{CORNER_DOWN_RIGHT, MIC, PAPERCLIP};
 pub(crate) use parts::{
-    Copied, Sign, answer, arrives, boxed, button, card, check, chevron, choosing_button,
+    Copied, Edge, Sign, answer, arrives, boxed, button, card, check, chevron, choosing_button,
     copy_button, danger, dialog_pops, disclosure, dot, edged, failed, faint_button, field,
     floating, gives, grip, icon_button, interface_words, keycaps, label, lines, lines_field,
     listed, live, mark, meanwhile, panel, paragraph, path, popping, pressable, primary, quiet,
@@ -38,9 +38,10 @@ pub(crate) use words::speak_korean;
 
 pub(crate) use rune::{
     Align, App as Window, AppSpec, AutoComplete, ClipboardContent, Color, Cx, El,
-    FileDialogOptions, FileDialogResult, FocusGroupAxis, GrowthSpec, Icon, InputMode, Key,
-    KeyEvent, LiveRegion, PointerPress, PresentedOutcome, ScrollSpec, Side as HelpSide, Spring,
-    TextEdit, TextHighlight, TextStyle, Tx, Waker, col, el, row,
+    FileDialogOptions, FileDialogResult, FocusGroupAxis, GrowthSpec, Icon, Ime, ImePurpose,
+    InputMode, Key, KeyEvent, LiveRegion, PointerPress, PresentedOutcome, ScrollSpec,
+    Side as HelpSide, Span, Spring, TextEdit, TextHighlight, TextSelection, TextStyle, Tx, Waker,
+    WheelEvent, col, el, rich, row,
 };
 pub(crate) use rune_kit::diff::{
     Annotation, DiffLabel, DiffLook, DiffMode, DiffRowKind, DiffRowMeta, DiffState, DiffView,
@@ -54,8 +55,6 @@ pub(crate) use rune_kit::{
 #[cfg(test)]
 pub(crate) use rune::file_dialog::choice::{DialogAnswer, SaveFileChoice};
 #[cfg(test)]
-pub(crate) use rune::{
-    ClipboardImage, ElementInfo, Env, FileDialogKind, Ime, Mods, Runtime, clipboard,
-};
+pub(crate) use rune::{ClipboardImage, ElementInfo, Env, FileDialogKind, Mods, Runtime, clipboard};
 #[cfg(test)]
 pub(crate) use rune_kit::{KitEnv, over};

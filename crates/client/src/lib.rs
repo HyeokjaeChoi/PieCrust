@@ -69,6 +69,7 @@ mod settings;
 mod shell;
 mod shortcuts;
 pub mod slash;
+pub mod terminal;
 mod tree;
 pub mod voice;
 

@@ -10,7 +10,7 @@
 
 use std::ffi::{CString, OsString};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::ExitStatusExt;
@@ -217,11 +217,23 @@ fn watch(program: &OsString, arguments: &[OsString]) -> ExitCode {
     let Ok(mut lifeline) = os::lifeline() else {
         return complain("watch found no lifeline");
     };
+    if io::stdin().is_terminal() {
+        // Only who leads the session can take the terminal, and only then can a shell give it to
+        // the programs that it starts.
+        let taken =
+            os::block_signals().and_then(|()| Ok(rustix::process::ioctl_tiocsctty(io::stdin())?));
+        if let Err(error) = taken {
+            return complain(&format!("watch cannot take the terminal: {error}"));
+        }
+    }
     #[expect(
         clippy::disallowed_methods,
         reason = "the watcher starts the program it watches"
     )]
-    let mut program = match Command::new(program).args(arguments).spawn() {
+    let mut command = Command::new(program);
+    command.args(arguments);
+    os::usual_signals(&mut command);
+    let mut program = match command.spawn() {
         Ok(program) => program,
         Err(error) => {
             drop(writeln!(

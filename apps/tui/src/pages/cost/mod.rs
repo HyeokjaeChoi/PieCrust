@@ -151,10 +151,11 @@ impl Overlay for Page {
         ]
     }
 
-    fn paste(&mut self, pasted: &str) {
+    fn paste(&mut self, pasted: &str) -> Reply {
         if let Some(field) = &mut self.field {
             field.insert_line(pasted);
         }
+        Reply::redraw_if(self.field.is_some())
     }
 
     fn key(&mut self, key: &KeyEvent) -> Reply {

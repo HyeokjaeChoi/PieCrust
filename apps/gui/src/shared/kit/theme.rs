@@ -25,6 +25,14 @@ pub(crate) const PAGE: f32 = 400.0;
 pub(crate) const BAR: f32 = 48.0;
 /// The column of icons at the right edge.
 pub(crate) const RAIL: f32 = 48.0;
+/// The least that the sheet at the bottom leaves of the conversation: three lines, and the room
+/// under the last one.
+pub(crate) const TALK: f32 = 3.0 * 26.0 + S5;
+/// The row at the top of the terminal, lower than a bar: the shell gets the rest.
+pub(crate) const SHEET_BAR: f32 = 36.0;
+/// The sentence in that row wraps rather than get narrower than this, and then what is beside it
+/// goes below.
+pub(crate) const SENTENCE: f32 = 200.0;
 /// The edge of a panel that the pointer can take, and how far one press of an arrow moves it.
 pub(crate) const GRIP: f32 = 8.0;
 pub(crate) const GRIP_STEP: f32 = 16.0;
@@ -110,6 +118,10 @@ pub(crate) const OUTPUT_LINES: usize = 17;
 pub(crate) const JOB_LINES: usize = 8;
 /// How soft the edge is under which a list goes on.
 pub(crate) const FADE: f32 = 16.0;
+/// How strong the ink of the shell is where it asks for dim, and the ground of its caret, which
+/// lets the letter under it be read.
+pub(crate) const DIM_INK: f32 = 0.65;
+pub(crate) const CARET: f32 = 0.5;
 /// The least and the most of a line that the name of a tool takes. The short names are the common
 /// ones, and what they work on starts at one edge.
 pub(crate) const TOOL_NAME: (f32, f32) = (40.0, 200.0);
@@ -229,6 +241,11 @@ pub(crate) const SMALL_LABEL: TextStyle = TextStyle::new(12.0, MEDIUM).lh(18.0);
 pub(crate) const COUNT: TextStyle = TextStyle::new(10.0, STRONG).lh(14.0);
 pub(crate) const DOT: f32 = 6.0;
 pub(crate) const CODE: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0).mono();
+/// The shell. Its lines stand close, as those of a terminal do.
+pub(crate) const TERMINAL: TextStyle = TextStyle::new(13.0, REGULAR).lh(18.0).mono();
+/// The width of a Latin letter in it and the height of a line. A Hangul syllable is two cells.
+/// The width is that of the code font: 528 of the 1000 units of its size.
+pub(crate) const CELL: (f32, f32) = (13.0 * 0.528, 18.0);
 
 /// The colours of a ground, at rest and under the pointer. All are opaque.
 #[derive(Clone, Copy)]
@@ -284,6 +301,9 @@ pub(crate) struct Kit {
     pub fg: Fg,
     pub bg: Bg,
     pub stroke: Stroke,
+    /// The inks and grounds of the shell, by their numbers from 1. None of them is a colour of
+    /// the card of an approval.
+    pub term: [Color; 16],
     /// The ground of the window is a frame around the work.
     pub crust: bool,
     /// The message of the user is as wide as its words, the bar names the session and its
@@ -354,6 +374,22 @@ bg_accent_solid_hover 661343 B2587F
 bg_accent_solid_pressed 540836 9B466C
 fg_accent 762351 D282A0
 fg_on_accent FFFFFF FFFFFF
+term_1 1D1B19 8F8C89
+term_2 B3261E F07A70
+term_3 1E6B33 5FC98A
+term_4 6F5B00 D9C25A
+term_5 1D4FB8 79AEF5
+term_6 8E2C8A D58FD6
+term_7 00697A 55C3D0
+term_8 5F5C5A C9C7C5
+term_9 6B6865 A5A29F
+term_10 C62F22 FF9C90
+term_11 237D3C 7FDDA4
+term_12 8A6500 EBD67A
+term_13 2563D6 9CC4FA
+term_14 A83AA3 E6AAE6
+term_15 007A8C 7FD9E4
+term_16 3F3C3A F4F3F2
 ";
 
 /// The two values of a role, in the look of the file that `LOOK` names if it has the role.
@@ -447,6 +483,7 @@ impl Kit {
             fg,
             bg,
             stroke,
+            term: std::array::from_fn(|at| one(&format!("term_{}", at + 1))),
         }
     }
 }

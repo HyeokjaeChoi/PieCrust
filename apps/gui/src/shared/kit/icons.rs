@@ -149,6 +149,13 @@ pub(crate) static TERMINAL: Icon = Icon {
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></g>"#,
 };
 
+/// What runs beside the conversation.
+pub(crate) static ACTIVITY: Icon = Icon {
+    name: "activity",
+    view: 24.0,
+    body: r#"<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 pub(crate) static PLUG: Icon = Icon {
     name: "plug",
     view: 24.0,

@@ -141,6 +141,12 @@ impl Approval {
         self.now.saturating_duration_since(self.start)
     }
 
+    /// Not on the screen for as long as a yes takes: what is pressed now may have been meant for
+    /// what it covers.
+    pub(super) fn is_fresh(&self) -> bool {
+        self.asking.opens_at().is_none_or(|at| self.clock() < at)
+    }
+
     /// The last frame has reached the terminal. What was typed until now was not for it.
     pub(super) fn written(&mut self) {
         let asked = self.asking.question().map(|question| &question.id);

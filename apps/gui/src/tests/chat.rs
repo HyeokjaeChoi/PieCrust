@@ -175,6 +175,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "브라우저",
         "비용",
         "실행 환경",
+        "터미널",
         "모델",
         "대화 압축",
         "검토",

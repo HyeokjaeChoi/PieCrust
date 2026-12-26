@@ -156,6 +156,8 @@ mod reader;
 mod remove;
 #[cfg(target_os = "macos")]
 mod start;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod terminal;
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod unsupported;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -168,16 +170,18 @@ pub use inside::inside;
 pub use libc::{O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
 #[cfg(target_os = "linux")]
 pub use linux::{
-    Cleared, HOST_OBJECTS, RuleGroup, Running, check, clear, harden_process, inside, read_files,
-    read_repository, refusal_without, remove, user_id, write_files,
+    Cleared, HOST_OBJECTS, RuleGroup, Running, check, clear, clear_for_terminal, harden_process,
+    inside, read_files, read_repository, refusal_without, remove, user_id, write_files,
 };
 #[cfg(target_os = "macos")]
 pub use remove::remove;
 #[cfg(target_os = "macos")]
 pub use start::{
-    Cleared, Running, check, clear, harden_process, read_files, read_repository, refusal_without,
-    write_files,
+    Cleared, Running, check, clear, clear_for_terminal, harden_process, read_files,
+    read_repository, refusal_without, write_files,
 };
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use terminal::Terminal;
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub use unsupported::{
     Cleared, Running, check, clear, harden_process, inside, read_files, read_repository,

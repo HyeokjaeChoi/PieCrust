@@ -17,6 +17,7 @@ mod redraw;
 mod review;
 mod sessions;
 mod settings;
+mod terminal;
 #[cfg(unix)]
 mod voice;
 

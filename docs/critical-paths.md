@@ -30,6 +30,7 @@
 | CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
 | CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
+| CP-23 **(새로 더함, 소유자 승인 전)** | 사용자의 터미널은 에이전트와 같은 규칙의 둘째 샌드박스에서 돈다. 규칙은 자기 장치의 `file-ioctl` 하나만 더 있고, 어떤 터미널도 이름으로 열지 못한다. 셸이 쓴 바이트는 샌드박스 밖에서 격자로 바뀌어, 자기 칸 밖의 화면을 바꾸지 못하고 사용자의 진짜 터미널에 닿지 않는다. 친 키는 순서대로 한 번만 들어간다. **빈틈:** 안의 프로그램은 비밀번호를 묻는 척할 수 있다. 늘 보이는 줄로 말한다([ADR 0016](adr/0016-terminal.md)) | 안의 프로그램이 사용자의 다른 터미널에 명령을 밀어 넣는다. 가짜 승인 화면을 그린다 | 진짜 셸로 다른 터미널을 열고 글자를 밀어 넣는다. 아무 바이트나 넣는 property. 진짜 pi 옆의 셸 | 에이전트가 할 수 있는 일과의 짝 시험 | M7 |
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
 
@@ -73,6 +74,8 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분이다. `policy::mcp`의 테스트는 순수 함수를 본다. 안에서 온 요청, 화면에 보일 인수, 서버의 목록과 답이다. `proxy`의 테스트는 답마다 어긋나는 서버로 결과의 뜻과 두 번 보내지 않는 것을 두 판에서 본다. `boundary::approvals`의 테스트는 순서와 묻지 않는 호출의 줄과 수를 본다. 조립한 세션에서는 진짜 pi가 부르고 표식 token을 찾는다. 진짜 서버와 진짜 token은 쓰지 않는다.
 
 M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`의 시험은 약속대로 전화하는 가짜 서버를 쓴다. `session`의 시험은 진짜 샌드박스에서 Node 서버를 띄우고, 같은 port에 밖의 덫을 놓는다. macOS에서는 Node에 끼운 파일이, Linux와 WSL2에서는 `piecrust-inside`가 전화하므로 두 OS에서 저마다 돈다. 끼운 파일의 나머지 경우는 `packages/pi-extension/test/serve.test.ts`가 본다. 화면의 시험은 경고 없이, 또는 늦게 온 답으로 브라우저가 열리는지 본다(CP-25). 안에서 온 글이 목록을 꾸미지 못하고(CP-10), 내준 서버를 찾아 닫을 수 있다(CP-12).
+
+M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `sandbox`의 시험은 진짜 셸을 진짜 장치에 띄워 다른 터미널을 노리고, 같은 일을 에이전트의 샌드박스와 샌드박스 밖에서도 해 본다. `boundary::terminal`의 시험은 격자와 키의 번호를 본다. 조립한 세션에서는 진짜 pi 옆에서 셸을 돌린다. 끝난 것은 이름 있는 pipe로 안다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -2003,6 +2006,47 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-26 | `cp26_damaged_record_leaves_no_way_on` | linux |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | macos |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | linux |
+| CP-01 | `cp01_push_from_the_terminal_is_sent_without_a_yes` | macos |
+| CP-01 | `cp01_push_from_the_terminal_is_sent_without_a_yes` | linux |
+| CP-04 | `cp04_agent_reads_the_terminal_of_the_user` | macos |
+| CP-04 | `cp04_agent_reads_the_terminal_of_the_user` | linux |
+| CP-04 | `cp04_commit_of_the_terminal_is_lost_when_it_closes` | macos |
+| CP-04 | `cp04_commit_of_the_terminal_is_lost_when_it_closes` | linux |
+| CP-08 | `cp08_terminal_outlives_its_session` | macos |
+| CP-08 | `cp08_terminal_outlives_its_session` | linux |
+| CP-12 | `cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked` | macos |
+| CP-12 | `cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked` | linux |
+| CP-13 | `cp13_key_for_the_terminal_answers_an_approval` | all |
+| CP-23 | `cp23_any_output_draws_outside_its_place` | macos |
+| CP-23 | `cp23_any_output_draws_outside_its_place` | linux |
+| CP-23 | `cp23_key_does_nothing_because_a_script_started_the_session` | macos |
+| CP-23 | `cp23_key_does_nothing_because_a_script_started_the_session` | linux |
+| CP-23 | `cp23_key_ends_the_watcher` | macos |
+| CP-23 | `cp23_key_ends_the_watcher` | linux |
+| CP-23 | `cp23_key_has_other_bytes_than_in_a_terminal` | all |
+| CP-23 | `cp23_key_is_lost_or_sent_twice_by_the_ui` | all |
+| CP-23 | `cp23_key_is_typed_twice_or_out_of_order` | macos |
+| CP-23 | `cp23_key_is_typed_twice_or_out_of_order` | linux |
+| CP-23 | `cp23_key_of_the_terminal_does_something_in_the_ui` | all |
+| CP-23 | `cp23_paste_presses_a_key_or_is_cut` | all |
+| CP-23 | `cp23_shell_of_a_terminal_cannot_use_it` | macos |
+| CP-23 | `cp23_shell_of_a_terminal_cannot_use_it` | linux |
+| CP-23 | `cp23_state_of_the_terminal_is_not_told` | all |
+| CP-23 | `cp23_survivor_opens_the_next_terminal_of_the_same_name` | macos |
+| CP-23 | `cp23_survivor_opens_the_next_terminal_of_the_same_name` | linux |
+| CP-23 | `cp23_terminal_answers_what_nobody_asked` | macos |
+| CP-23 | `cp23_terminal_answers_what_nobody_asked` | linux |
+| CP-23 | `cp23_terminal_draws_outside_its_place` | all |
+| CP-23 | `cp23_terminal_goes_back_further_than_it_has` | macos |
+| CP-23 | `cp23_terminal_goes_back_further_than_it_has` | linux |
+| CP-23 | `cp23_terminal_has_more_rights_than_the_agent` | macos |
+| CP-23 | `cp23_terminal_has_more_rights_than_the_agent` | linux |
+| CP-23 | `cp23_terminal_reaches_another_terminal` | macos |
+| CP-23 | `cp23_terminal_reaches_another_terminal` | linux |
+| CP-23 | `cp23_terminal_shows_a_colour_of_an_approval` | macos |
+| CP-23 | `cp23_terminal_shows_a_colour_of_an_approval` | linux |
+| CP-23 | `cp23_terminal_shows_an_older_screen_or_stands_still` | all |
+| CP-23 | `cp23_terminal_opens_more_than_its_own_device` | macos |
 | CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | macos |
 | CP-07 | `cp07_picked_link_out_is_named_by_another_spelling` | linux |
 | CP-07 | `cp07_picked_folder_is_swapped_for_a_link_before_the_file_is_opened` | macos |
@@ -2028,3 +2072,16 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-07 | `cp07_name_that_a_file_system_takes_for_another_is_told_apart` | linux |
 | CP-26 | `cp26_request_that_waits_for_code_inside_fails_without_a_reason` | macos |
 | CP-26 | `cp26_request_that_waits_for_code_inside_fails_without_a_reason` | linux |
+| CP-12 | `cp12_gui_composed_hangul_is_typed_twice_or_lost` | all |
+| CP-12 | `cp12_gui_conversation_jumps_when_the_sheet_of_the_terminal_moves` | all |
+| CP-12 | `cp12_gui_copied_rows_of_the_terminal_are_not_what_is_shown` | all |
+| CP-12 | `cp12_gui_sentence_of_the_terminal_is_cut_or_takes_the_room_of_the_shell` | all |
+| CP-12 | `cp12_gui_terminal_ends_a_shell_unasked` | all |
+| CP-12 | `cp12_gui_terminal_leaves_nothing_of_the_conversation` | all |
+| CP-12 | `cp12_gui_terminal_opens_a_shell_unasked` | all |
+| CP-13 | `cp13_gui_sheet_of_the_terminal_covers_an_approval` | all |
+| CP-23 | `cp23_gui_colour_of_the_terminal_is_hard_to_read_or_one_of_an_approval` | all |
+| CP-23 | `cp23_gui_inverse_run_of_the_terminal_cannot_be_read` | all |
+| CP-23 | `cp23_gui_key_of_the_terminal_does_something_in_the_ui` | all |
+| CP-23 | `cp23_gui_sign_of_the_terminal_is_wider_than_its_cells` | all |
+| CP-23 | `cp23_gui_state_of_the_terminal_is_not_told` | all |

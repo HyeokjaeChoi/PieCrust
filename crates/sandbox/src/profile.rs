@@ -25,6 +25,8 @@ pub(crate) struct Places<'a> {
     pub(crate) developer_dir: &'a str,
     pub(crate) helper: &'a str,
     pub(crate) proxy_port: NonZeroU16,
+    /// The device of the terminal that the program gets, if it gets one.
+    pub(crate) terminal: Option<&'a str>,
 }
 
 /// The arguments for `sandbox-exec`, up to the program to run.
@@ -44,6 +46,10 @@ pub(crate) fn arguments(
         format!("-DHELPER={}", places.helper),
         format!("-DPROXY=localhost:{}", places.proxy_port),
     ];
+    if let Some(device) = places.terminal {
+        parameters.push(format!("-DTTY={device}"));
+        text.push_str(TERMINAL);
+    }
     for group in RuleGroup::ALL {
         if without == Some(group) {
             continue;
@@ -218,6 +224,11 @@ const HEAD: &str = "(version 3)\n(deny default)\n";
 /// and has to fail when the sandbox closes one.
 const UNSEEN: &str = "(deny file-read* file-test-existence (with errno ENOENT))\n";
 
+/// The one rule that the shell of a terminal has beside those of pi: without it neither the size
+/// nor single keys work. The shell gets the device as a descriptor that is open already. It must
+/// not open one by name: the next terminal that the user opens anywhere can have the same name.
+const TERMINAL: &str = "(allow file-ioctl (literal (param \"TTY\")))\n";
+
 /// S3, plus the silent refusal of signals that leave the sandbox.
 const PROCESS: &str = r###"; --- processes: anything may run, only inside this sandbox instance ---
 (allow process-exec)
@@ -381,3 +392,44 @@ const FILE_EVENTS: &str = r###"; File watchers: without it they fall back to pol
 const POLICY_DENIED: &str = r###"(deny file-read* file-write* file-link file-clone file-map-executable file-test-existence file-ioctl process-exec* (subpath (param "@")))
 (deny file-write-unlink file-write-create file-link file-clone (path-ancestors (param "@")))
 "###;
+
+#[cfg(test)]
+mod tests {
+    use piecrust_policy::path::PathFlavor;
+
+    use super::*;
+
+    #[test]
+    fn cp23_terminal_opens_more_than_its_own_device() -> Result<(), String> {
+        let policy = Policy::parse("", PathFlavor::MacOs, crate::on_disk)
+            .map_err(|error| format!("{error:?}"))?;
+        let rules = |terminal| {
+            let places = Places {
+                workspace: "/w",
+                git_dir: "/w/.git",
+                has_git: true,
+                submodules: &[],
+                session_dir: "/s",
+                pi: "/pi",
+                node: "/node",
+                developer_dir: "/dev-tools",
+                helper: "/helper",
+                proxy_port: NonZeroU16::MIN,
+                terminal,
+            };
+            let arguments = arguments(&places, &policy, None);
+            let lines = arguments.iter().flat_map(|argument| argument.lines());
+            lines.map(str::to_owned).collect::<Vec<_>>()
+        };
+        let mut shell = rules(Some("/dev/ttys999"));
+        for own in [
+            "(allow file-ioctl (literal (param \"TTY\")))",
+            "-DTTY=/dev/ttys999",
+        ] {
+            let at = shell.iter().position(|line| line == own).ok_or(own)?;
+            shell.remove(at);
+        }
+        assert_eq!(shell, rules(None));
+        Ok(())
+    }
+}

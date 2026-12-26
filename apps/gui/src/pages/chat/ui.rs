@@ -84,13 +84,34 @@ pub(crate) fn view<S: 'static>(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(work(chat, around, session, k, port))
-        .child(composer(chat, narrow, (bare, placed), k, port, layers))
+        .child(work(chat, around, kept(session, 0, port), k, port))
+        .child(kept(
+            composer(chat, narrow, (bare, placed), k, port, layers),
+            1,
+            port,
+        ))
         // The input is in the middle as long as there is nothing above it.
         .child(
             el().key("below")
                 .grow(if nothing { theme::EMPTY_BELOW } else { 0.0 }),
         )
+}
+
+/// Keeps where a part lies: the sheet below the page gives way to what the input takes.
+fn kept<S: 'static>(part: El, at: usize, port: Port<S, Chat>) -> El {
+    part.on_layout_tx(move |state: &mut S, rect, tx| {
+        let chat = (port.get_mut)(state);
+        let before = chat.around();
+        if let Some(kept) = chat.laid.get_mut(at) {
+            *kept = rect;
+        }
+        if (chat.around() - before).abs() < 0.5 {
+            tx.live_only();
+        } else {
+            // Layout runs no turn of the window by itself.
+            tx.request_poll();
+        }
+    })
 }
 
 /// Whether the conversation and its bar are a sheet on the frame.
