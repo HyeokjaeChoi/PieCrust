@@ -924,6 +924,7 @@ impl Loop {
                         }
                         self.chosen.insert(model.clone());
                         self.model = Some(model.clone());
+                        self.decide(started);
                     }
                     // Before any screen says that it plans, and after all say that it does not.
                     if let Order::Plan(true) = order {
