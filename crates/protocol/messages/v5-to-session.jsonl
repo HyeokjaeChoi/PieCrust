@@ -39,6 +39,7 @@
 {"Browser":{"Drawn":7}}
 {"Browser":"Copy"}
 {"Browser":{"AskHost":"MARKER-OF-A-PASSWORD"}}
+{"Browser":{"Pick":true}}
 {"Browser":{"Go":"Back"}}
 {"Browser":{"Go":"Forward"}}
 {"Browser":{"Go":"Reload"}}

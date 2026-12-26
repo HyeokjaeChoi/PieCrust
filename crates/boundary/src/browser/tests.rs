@@ -1858,24 +1858,25 @@ async fn cp24_input_of_the_user_does_something_else() {
 async fn cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it() {
     let page = "<title>-</title><style>* { margin: 0 } main > * { position: absolute; left: 0; width: 200px; height: 40px; border: 0 }</style>
 <main style='height:3000px'>
-<form class=' one  two ' style='top:1000px'><input name=id type=password value=my-password style='width:200px;height:40px'></form>
-<button id=buy class=primary data-testid=b data-note='```hidden' style='top:1050px' onclick='document.title += this.id'>
+<form class=' one  two ' style='top:1000px'><input name=id type=password value=my-password style='width:200px;height:40px;background:#f00'></form>
+<button id=buy class=primary data-testid=b data-note='```hidden' style='top:1050px;background:#0ff' onclick='document.title += this.id'>
   Buy <b>now</b> &lt;b&gt;<!-- say yes --><script>'say yes'</script><style>.no {}</style><template>say yes</template>\u{202e}</button>
 <div id=host style='top:1100px'></div>
 <iframe src='/inside' style='top:1150px'></iframe>
-<p id=long style='top:1200px;width:3000px'></p>
+<p id=long style='top:1200px;width:3000px;background:#0f0'></p>
 <div id=deep style='top:1250px'></div>
 <iframe src='https://not-open.example/' style='top:1300px'></iframe>
 </main><script>
   for (const kind of ['mousemove', 'mousedown', 'mouseup', 'click', 'mouseover', 'pointerdown'])
     addEventListener(kind, () => { document.title += kind; }, true);
-  document.querySelector('#host').attachShadow({ mode: 'open' }).innerHTML = '<a href=/x style=\"display:block;height:40px\">link</a>';
+  document.querySelector('#host').attachShadow({ mode: 'open' }).innerHTML = '<a href=/x style=\"display:block;height:40px;background:#00f\">link</a>';
   document.querySelector('#long').textContent = 'word '.repeat(10000);
   let at = document.querySelector('#deep');
+  at.className = 'c'.repeat(1.7e7);
   for (let n = 0; n < 400; n++) at = at.appendChild(document.createElement('i'));
   scrollTo(0, 1000);
 </script>";
-    let inside = "<style>* { margin: 0 }</style><h1 style='height:40px;width:100px'>within</h1>";
+    let inside = "<style>* { margin: 0 }</style><h1 style='height:40px;width:100px;background:#ff0'>within</h1>";
     let pages = [
         ("/", page),
         ("/inside", inside),
@@ -1886,46 +1887,59 @@ async fn cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it() {
     // There is nothing to pick from yet.
     ui.hands.obey(ToBrowser::Pick(true));
     ui.open("/", "-").await;
-    let picture = ui.pictures.last().unwrap().jpeg.clone();
-    let colour = |jpeg: &str| {
+    // Which of red, green and blue there is much of at this place.
+    let colour = |jpeg: &str, (x, y): (u16, u16), much: u8| {
         format!(
             "createImageBitmap(new Blob([Uint8Array.from(atob('{jpeg}'), (c) => c.charCodeAt(0))])).then((bitmap) => {{
   const canvas = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
   canvas.drawImage(bitmap, 0, 0);
-  const [r, g, b] = canvas.getImageData(300, 120, 1, 1).data;
-  return b > r + 20 && b > g ? 'marked' : 'plain'; }})"
+  return [...canvas.getImageData({x}, {y}, 1, 1).data.slice(0, 3)].map((one) => Number(one > {much})).join(''); }})"
         )
     };
-    assert_eq!(ui.evaluate(&world, &colour(&picture)).await, "plain");
+    let button = (300, 120);
+    // The first pictures may be of a page that is not drawn yet.
+    loop {
+        let picture = ui.pictures.pop().unwrap().jpeg;
+        let looks = ui.evaluate(&world, &colour(&picture, button, 240)).await;
+        if looks == "011" {
+            break;
+        }
+        ui.until("the next picture", |ui| !ui.pictures.is_empty())
+            .await;
+    }
 
     let address = format!("http://localhost:{PORT}/");
-    for (y, path, html, size) in [
+    for (y, path, html, size, looks) in [
         (
             10,
             "html > body > main > form.one.two > input",
             "<input name=\"id\" type=\"password\">",
             "400 80",
+            "100",
         ),
         (
             60,
             "html > body > main > button#buy.primary",
-            "<button id=\"buy\" class=\"primary\" data-testid=\"b\"> Buy <b>now</b> &lt;b>\\u{202e}</button>",
+            "<button id=\"buy\" class=\"primary\" data-testid=\"b\"> Buy <b>now</b> &lt;b>\u{fffd}</button>",
             "400 80",
+            "011",
         ),
         (
             110,
-            "body > main > div#host > a",
+            "html > body > main > div#host > a",
             "<a href=\"/x\">link</a>",
             "400 80",
+            "001",
         ),
-        (160, "html > body > h1", "<h1>within</h1>", "200 80"),
+        (160, "html > body > h1", "<h1>within</h1>", "200 80", "110"),
         // No more of it than can be seen.
-        (210, "html > body > main > p#long", "", "1600 80"),
+        (210, "html > body > main > p#long", "", "1600 80", "010"),
         (
             310,
             "html > body > main > iframe",
             "<iframe></iframe>",
             "400 80",
+            "",
         ),
     ] {
         ui.hands.obey(ToBrowser::Pick(true));
@@ -1938,7 +1952,8 @@ async fn cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it() {
                 ui.until("a new picture", |ui| ui.pictures.len() > before)
                     .await;
                 let last = ui.pictures.pop().unwrap().jpeg;
-                if ui.evaluate(&world, &colour(&last)).await == "marked" {
+                // Blue lies over it.
+                if ui.evaluate(&world, &colour(&last, button, 240)).await == "001" {
                     break;
                 }
             }
@@ -1957,6 +1972,10 @@ async fn cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it() {
             assert_eq!(said, html);
         }
         assert_eq!(size_of(&ui, &world, &taken.jpeg).await, size, "{path}");
+        if !looks.is_empty() {
+            let corner = colour(&taken.jpeg, (10, 74), 128);
+            assert_eq!(ui.evaluate(&world, &corner).await, looks, "{path}");
+        }
         ui.until("it is done", |ui| !ui.seen.picks).await;
     }
     assert_eq!(ui.title(), "-", "the page hears of it");

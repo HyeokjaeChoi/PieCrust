@@ -84,7 +84,8 @@ const TAKE: &str = "((x, y) => {
   };
   write(at);
   const box = at.getBoundingClientRect();
-  return [box.left + left, box.top + top, box.width, box.height, path.join(' > '), html];
+  const [where, what] = [path.join(' > '), html].map((text) => text.slice(0, 2 * LIMIT));
+  return [box.left + left, box.top + top, box.width, box.height, where, what, scrollX, scrollY];
 })";
 
 /// Why a key did not go anywhere.
@@ -163,15 +164,17 @@ impl Chrome {
     pub(super) async fn element(&self, x: u16, y: u16) -> Option<Taken> {
         let shown = |state: &mut State| {
             let tab = state.tab(state.view.shown?)?;
-            Some((tab.number, tab.size, tab.address.clone(), take(tab, x, y)))
+            let page = (tab.number, tab.pages);
+            Some((page, tab.size, tab.address.clone(), take(tab, x, y)))
         };
-        let (number, size, address, look) = self.with(shown)?;
+        let ((number, nth), size, address, look) = self.with(shown)?;
         let page = Page {
             chrome: self,
             number,
         };
         let told = page.call("Runtime.evaluate", look).await.ok()?;
         let [left, top, width, height] = place_of(&told)?;
+        let scrolled = |nth: usize| number_of(&told, nth).unwrap_or_default();
         let of = |nth: &str| cut(&text(&told, &format!("/result/value/{nth}")), HTML);
         let element = Text::new(&format!("{}\n{}", of("4"), of("5")));
         let seen = |from: i32, long: i32, most: u16| {
@@ -180,13 +183,18 @@ impl Chrome {
         };
         let (left, width) = seen(left, width, size.0);
         let (top, height) = seen(top, height, size.1);
-        let clip = json!({ "x": left, "y": top, "width": width, "height": height, "scale": 1 });
+        // Counted from where the page begins, and not from what of it is seen.
+        let (x, y) = (left + scrolled(6), top + scrolled(7));
+        let clip = json!({ "x": x, "y": y, "width": width, "height": height, "scale": 1 });
         let how = json!({ "format": "jpeg", "quality": 80, "clip": clip });
         let jpeg = match width > 0 && height > 0 {
             true => page.call("Page.captureScreenshot", how).await.ok(),
             false => None,
         };
         let jpeg = jpeg.map(|jpeg| text(&jpeg, "/data"));
+        // Otherwise it may be a picture of the next page.
+        let still = |state: &mut State| Some(state.tab(number)?.pages == nth);
+        self.with(still).filter(|still| *still)?;
         Some(Taken {
             address: Text::new(&cut(&address, ADDRESS)),
             element,
@@ -618,12 +626,15 @@ fn take(tab: &Tab, x: u16, y: u16) -> Value {
 
 /// The box that [`TAKE`] has found: its left side, its top, its width and its height.
 fn place_of(told: &Value) -> Option<[i32; 4]> {
-    let of = |nth: usize| {
-        let side = told.pointer(&format!("/result/value/{nth}"))?.as_f64()?;
-        #[expect(clippy::cast_possible_truncation, reason = "it is in the bounds")]
-        Some(side.round().clamp(-1e6, 1e6) as i32)
-    };
+    let of = |nth| number_of(told, nth);
     Some([of(0)?, of(1)?, of(2)?, of(3)?])
+}
+
+/// One of the numbers that a script of ours answers, in whole points.
+fn number_of(told: &Value, nth: usize) -> Option<i32> {
+    let number = told.pointer(&format!("/result/value/{nth}"))?.as_f64()?;
+    #[expect(clippy::cast_possible_truncation, reason = "it is in the bounds")]
+    Some(number.round().clamp(-1e8, 1e8) as i32)
 }
 
 impl Down {
