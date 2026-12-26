@@ -59,32 +59,23 @@ pub struct Changed<'a> {
 
 /// Reads what `git diff-tree --stdin -r -z --raw --no-renames --no-abbrev` writes, one list for
 /// each pair of trees that it was asked about. `None` if it is anything else.
-pub fn read_diffs(mut said: &[u8]) -> Option<Vec<Vec<Changed<'_>>>> {
+pub fn read_diffs(said: &[u8]) -> Option<Vec<Vec<Changed<'_>>>> {
+    // Each pair of trees is a line of its own, and nothing ends it but the next zero.
+    let mut parts = said.split(|byte| *byte == 0);
+    let last = std::str::from_utf8(parts.next_back()?).ok()?;
     let mut diffs: Vec<Vec<Changed<'_>>> = Vec::new();
-    while let Some(first) = said.first() {
-        if *first != b':' {
-            // The two trees.
-            until(&mut said, b'\n')?;
-            diffs.push(Vec::new());
-            continue;
-        }
-        let words = std::str::from_utf8(until(&mut said, 0)?.get(1..)?).ok()?;
+    while let Some(part) = parts.next() {
+        let (pairs, words) = std::str::from_utf8(part).ok()?.split_once(':')?;
+        diffs.extend(pairs.lines().map(|_| Vec::new()));
         let [then, now, was, is, _] = words.split(' ').collect::<Vec<_>>().try_into().ok()?;
         diffs.last_mut()?.push(Changed {
-            path: until(&mut said, 0)?,
+            path: parts.next()?,
             then: blob(then, was),
             now: blob(now, is),
         });
     }
-    Some(diffs)
-}
-
-/// Takes what is before this byte off the front, and the byte.
-fn until<'a>(bytes: &mut &'a [u8], end: u8) -> Option<&'a [u8]> {
-    let at = bytes.iter().position(|byte| *byte == end)?;
-    let (word, rest) = bytes.split_at_checked(at)?;
-    *bytes = rest.get(1..)?;
-    Some(word)
+    diffs.extend(last.lines().map(|_| Vec::new()));
+    (last.is_empty() || last.ends_with('\n')).then_some(diffs)
 }
 
 fn blob<'a>(mode: &'a str, name: &'a str) -> Option<Blob<'a>> {
@@ -180,16 +171,10 @@ pub fn plan(changes: &[Changed<'_>], known: Known<'_>) -> Vec<May> {
     changes.iter().map(may).collect()
 }
 
-/// Puts what goes away first, the deepest first, so that a file can come back where a folder is
-/// now, and a folder where a file is.
+/// Puts what goes away first, and what is in a folder before the folder, so that a file can come
+/// back where a folder is now, and a folder where a file is.
 pub fn in_order(changes: &mut [Changed<'_>]) {
-    changes.sort_by_key(|change| {
-        let depth = change.path.iter().filter(|byte| **byte == b'/').count();
-        match change.then {
-            None => (false, Reverse(depth), change.path),
-            Some(_) => (true, Reverse(0), change.path),
-        }
-    });
+    changes.sort_by_key(|change| (change.then.is_some(), Reverse(change.path)));
 }
 
 #[cfg(test)]
@@ -446,6 +431,9 @@ mod tests {
             let known = [odd, new, gone];
             assert!(read.iter().flatten().all(|change| known.contains(change)));
         }
+        // Neither the names of two trees nor a file are whole.
+        assert_eq!(read_diffs(&said.as_bytes()[..50]), None);
+        assert_eq!(read_diffs(&said.as_bytes()[..said.len() - 1]), None);
     }
 
     #[test]
@@ -459,6 +447,6 @@ mod tests {
         ];
         in_order(&mut changes);
         let order = changes.map(|change| std::str::from_utf8(change.path).unwrap());
-        assert_eq!(order, ["a/b2/c", "a/b", "x", "a", "x/y"]);
+        assert_eq!(order, ["x", "a/b2/c", "a/b", "x/y", "a"]);
     }
 }
