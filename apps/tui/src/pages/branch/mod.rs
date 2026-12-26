@@ -23,7 +23,7 @@ use crate::shared::{Reply, keys, theme};
 pub(crate) const ENTRY: Entry = Entry {
     names: ["갈라내기", "fork"],
     key: None,
-    about: "앞 메시지에서 새 세션 시작하기, 파일 되돌리기",
+    about: "이전 대화에서 새 세션, 파일 되돌리기",
     does: Does::Open(|| Box::<Page>::default()),
 };
 
@@ -160,7 +160,7 @@ impl Overlay for Page {
     fn title(&self) -> &'static str {
         match &self.files {
             Some(Files { of: Of::Way(_), .. }) => "되돌리기 취소",
-            _ => "갈라내기",
+            _ => "이전 대화에서 새 세션",
         }
     }
 

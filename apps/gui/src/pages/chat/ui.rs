@@ -13,10 +13,10 @@ use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, ARROW_UP, Align, AutoComplete, BRANCH, CORNER_DOWN_RIGHT, Color, El,
-    FileDialogOptions, FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Picture,
-    Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed,
-    button, card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
+    ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
+    FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, NEW_FROM, PAPERCLIP, Picture, Placement,
+    PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
+    card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
     faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark, paragraph, path,
     popping, pressable, prose, raised, row, scrolling, step_line, swapping, tag, thumbnail,
     unfolding, waits_for_another,
@@ -354,7 +354,14 @@ impl<S: 'static> Row<S> {
                 self.event(chat, id, None, "샌드박스 안 pi의 오류 출력", text)
             }
             Item::Announcement(text) => {
-                announcement(k, self.event(chat, id, None, "PieCrust 알림", text))
+                let ask = self.port.ask;
+                let undo = chat.undoes(id).then(|| {
+                    let undo = raised("되돌리기 취소", k)
+                        .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Undo, tx));
+                    row().pt(S1).child(undo.build(k))
+                });
+                let event = self.event(chat, id, None, "PieCrust 알림", text);
+                announcement(k, event.children(undo))
             }
             Item::Problem(text) => {
                 let sign = (&glyphs::CIRCLE_X, k.fg.critical);
@@ -486,7 +493,7 @@ impl<S: 'static> Row<S> {
                 .build(k)
         });
         let ask = self.port.ask;
-        let branch = icon_button(k, &BRANCH, "여기서 갈라내기")
+        let branch = icon_button(k, &NEW_FROM, "여기서 새 세션")
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Branch(id), tx))
             .build(k)
