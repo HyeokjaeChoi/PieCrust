@@ -186,12 +186,13 @@ impl Fetch {
 /// Where a browser is behind this, from each place where it may have been.
 fn after(places: u8, next: char) -> u8 {
     let blank = next.is_whitespace();
-    let all = [OUT, TAG, EQUALS, BARE, DOUBLE, SINGLE, ANYWHERE];
+    let all = [OUT, TAG, EQUALS, BARE, DOUBLE, SINGLE];
     let from = all.into_iter().filter(|place| places & place != 0);
     from.fold(0, |to, place| {
         to | match (place, next) {
             (TAG | EQUALS | BARE, '>') => OUT,
-            (TAG, '=') => EQUALS,
+            // Or it belongs to a name, as in `<a= b` and `<a ==`.
+            (TAG, '=') => TAG | EQUALS,
             (EQUALS, '"') => DOUBLE,
             (EQUALS, '\'') => SINGLE,
             (EQUALS, _) if !blank => BARE,
@@ -265,6 +266,8 @@ mod tests {
             ("<a b='>' src=x>", r"<a b='>' src\=x>"),
             ("<a b=c\" src=x>", "<a b=c\" src\\=x>"),
             ("a=b<div/c='>'src=x>", r"a=b<div/c='>'src\=x>"),
+            ("<a= b='<c>' src=x>", r"<a= b='<c>' src\=x>"),
+            ("<a =='<c>' src=x>", r"<a =='<c>' src\=x>"),
             // Quotes that stay open would reach into the next lines, where `\=` is `=` again.
             ("<div a='\n\n' src&#61;x>", "<div a=\\'\n\n' src&#61;x>"),
             ("<div a = \"b", "<div a = \\\"b"),
