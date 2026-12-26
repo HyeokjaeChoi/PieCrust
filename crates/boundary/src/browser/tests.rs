@@ -30,7 +30,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const OUTSIDE: IpAddr = IpAddr::V4(Ipv4Addr::new(140, 82, 121, 3));
 
 struct World {
-    maker: Maker,
+    launcher: Launcher,
     chrome: Option<Chrome>,
     questions: mpsc::Receiver<Question>,
     /// What the agent asks by way of the proxy. Only one test has somebody who reads it.
@@ -90,7 +90,7 @@ impl World {
         let (browser, requests) = mpsc::channel(1);
         let policy = Arc::new(Mutex::new(read(policy)));
         let config = Config {
-            llm_key: "sk-ant-MARKER-OF-THE-REAL-KEY".into(),
+            makers: piecrust_proxy::Makers::default(),
             git_token: Arc::new(|| Ok(None)),
             mcp: Vec::new(),
             mcp_token: Arc::new(|_| Ok(None)),
@@ -106,7 +106,7 @@ impl World {
         let proxy = Proxy::start(config).await.unwrap();
         let seen = Arc::default();
         serve(&proxy, PORT, pages, &seen);
-        let maker = Maker {
+        let launcher = Launcher {
             seat: Seat::new(&directory.join("session")),
             servers: Servers {
                 proxy: proxy.servers(),
@@ -120,7 +120,7 @@ impl World {
         let serves = listed.wait_for(|servers| servers.iter().any(|server| server.running));
         assert!(timeout(PATIENCE, serves).await.is_ok_and(|it| it.is_ok()));
         Self {
-            maker,
+            launcher,
             chrome: None,
             questions,
             requests: Some(requests),
@@ -134,7 +134,7 @@ impl World {
     }
 
     async fn ask(&mut self, request: Request) -> Result<(String, Option<String>), Problem> {
-        let answer = self.maker.answer(&mut self.chrome, &request);
+        let answer = self.launcher.answer(&mut self.chrome, &request);
         timeout(3 * PATIENCE, answer).await.expect("no answer")
     }
 
@@ -189,11 +189,11 @@ impl World {
 
     /// Starts this program with these switches in the place of the one that is found.
     async fn start(&mut self, program: &Path, more: &[String]) -> Result<Chrome, Problem> {
-        let way_out = Arc::new(self.maker.servers.pages().unwrap());
+        let way_out = Arc::new(self.launcher.servers.pages().unwrap());
         let mut all = switches(&way_out.address());
         all.extend_from_slice(more);
-        let policy = Arc::clone(&self.maker.policy);
-        Chrome::start(&self.maker.seat, program, all, way_out, policy).await
+        let policy = Arc::clone(&self.launcher.policy);
+        Chrome::start(&self.launcher.seat, program, all, way_out, policy).await
     }
 
     /// Asks as the tool of the agent does.
@@ -217,7 +217,7 @@ impl World {
     /// Lets the browser go as the end of a session does.
     fn end(&mut self) {
         self.chrome = None;
-        self.maker.seat.end();
+        self.launcher.seat.end();
     }
 }
 
@@ -466,7 +466,7 @@ async fn cp24_chrome_that_ignores_a_switch_is_used() {
         let program = write(name, &script);
         let started = world.start(&program, &[]).await;
         assert_eq!(started.map(drop), expected, "{name}");
-        world.maker.seat.clear().unwrap();
+        world.launcher.seat.clear().unwrap();
     }
     // The user's environment has secrets in it, and names other proxies.
     let environment = fs::read_to_string(world.directory.join("nothing.env")).unwrap();
@@ -593,13 +593,13 @@ async fn cp24_host_is_opened_without_the_users_word() {
     let shown = |text: &str| text.contains("address: http://localhost:5173/\n");
     let request = Request::Open("https://new.example/page".to_owned());
 
-    let (maker, questions) = (&world.maker, &mut world.questions);
+    let (launcher, questions) = (&world.launcher, &mut world.questions);
     let no = async {
         let question = host(questions.recv().await);
         assert_eq!(question.host().to_string(), "new.example");
         question.answer(Err("the user refused it"));
     };
-    let (answer, ()) = tokio::join!(maker.answer(&mut world.chrome, &request), no);
+    let (answer, ()) = tokio::join!(launcher.answer(&mut world.chrome, &request), no);
     assert_eq!(answer, Err(said("the user refused it")));
     assert!(shown(&world.look().await));
     for (address, why) in [
@@ -622,13 +622,13 @@ async fn cp24_host_is_opened_without_the_users_word() {
 
     // With a yes it is dialed. The certificate is one that this computer does not trust, and there
     // is no way past that.
-    let (maker, questions) = (&world.maker, &mut world.questions);
+    let (launcher, questions) = (&world.launcher, &mut world.questions);
     let yes = async {
         let question = host(questions.recv().await);
-        *maker.policy.lock().unwrap() = read("domains = ['new.example']");
+        *launcher.policy.lock().unwrap() = read("domains = ['new.example']");
         question.answer(Ok(()));
     };
-    let (answer, ()) = tokio::join!(maker.answer(&mut world.chrome, &request), yes);
+    let (answer, ()) = tokio::join!(launcher.answer(&mut world.chrome, &request), yes);
     let untrusted = "the page did not open: net::ERR_CERT_AUTHORITY_INVALID";
     assert_eq!(answer, Err(said(untrusted)));
     // Chrome's page about it, which comes later than its answer, has no way on.
@@ -653,7 +653,7 @@ async fn cp24_host_is_opened_without_the_users_word() {
 
     // The same with a Chrome that takes every certificate, to see that nothing else stops it.
     world.chrome = None;
-    world.maker.seat.clear().unwrap();
+    world.launcher.seat.clear().unwrap();
     let trusts = ["--ignore-certificate-errors".to_owned()];
     world.chrome = Some(world.start(&real(), &trusts).await.unwrap());
     let _the_fake_knows_no_page = world.open("https://new.example/page").await;
@@ -765,7 +765,7 @@ async fn cp24_server_that_has_just_begun_is_not_found() {
         let _a_moment = timeout(Duration::from_millis(300), pending::<()>()).await;
         serve(&world.proxy, 5174, vec![("/", html("<p>there"))], &nobody);
     };
-    let (answer, ()) = tokio::join!(world.maker.answer(&mut world.chrome, &request), later);
+    let (answer, ()) = tokio::join!(world.launcher.answer(&mut world.chrome, &request), later);
     let (text, _) = answer.unwrap();
     assert!(text.contains("\ntext \"there\"\n"), "{text}");
 
@@ -864,7 +864,7 @@ async fn cp24_page_starts_a_program_of_the_user() {
             world.chrome.as_mut().unwrap().settle().await.unwrap();
         }
         world.chrome = None;
-        world.maker.seat.clear().unwrap();
+        world.launcher.seat.clear().unwrap();
         let calls = fs::read_to_string(&opened).unwrap();
         assert_eq!(calls, "mailto:a@b.example\n");
         fs::remove_file(&opened).unwrap();
@@ -972,14 +972,14 @@ async fn cp24_page_that_hangs_holds_the_browser() {
 #[tokio::test]
 async fn cp24_question_about_a_host_outlives_whoever_asked_for_it() {
     let mut world = World::new("leaver", "", &[("/", "here")]).await;
-    let maker = Maker {
-        seat: world.maker.seat.clone(),
-        servers: world.maker.servers.clone(),
-        policy: Arc::clone(&world.maker.policy),
-        reach: world.maker.reach.clone(),
-        home: world.maker.home.clone(),
+    let launcher = Launcher {
+        seat: world.launcher.seat.clone(),
+        servers: world.launcher.servers.clone(),
+        policy: Arc::clone(&world.launcher.policy),
+        reach: world.launcher.reach.clone(),
+        home: world.launcher.home.clone(),
     };
-    let _browser = Browser::new(maker, world.requests.take().unwrap());
+    let _browser = Browser::new(launcher, world.requests.take().unwrap());
     let first = world.post(r#"{"action":"open","url":"https://new.example/"}"#);
     let asked = timeout(PATIENCE, world.questions.recv()).await;
     let question = host(asked.unwrap());
@@ -1030,8 +1030,8 @@ async fn cp24_chrome_outlives_its_session() {
         let begun = Instant::now();
         world.chrome = None;
         match over {
-            true => world.maker.seat.end(),
-            false => world.maker.seat.clear().unwrap(),
+            true => world.launcher.seat.end(),
+            false => world.launcher.seat.clear().unwrap(),
         }
         let took = begun.elapsed();
         assert!(took < Duration::from_secs(10), "{path}: {took:?}");

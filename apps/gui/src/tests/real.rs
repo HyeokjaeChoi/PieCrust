@@ -223,7 +223,7 @@ fn cp13_gui_push_or_host_command_does_not_wait_for_the_answer() -> Tried {
     let [old, _] = home.main()?;
     let mut ui = Real::new(&home);
     ui.say("push하고 나서 밖에서도 해 줘");
-    ui.until_shows("이 branch를 새 commit으로 옮길까요?");
+    ui.until_shows("원격 브랜치를 새 커밋으로 옮길까요?");
     let [server, new] = home.main()?;
     assert_eq!(server, old, "before the yes");
     assert!(ui.shows(old.trim()) && ui.shows(new.trim()));
@@ -279,7 +279,7 @@ fn cp13_gui_command_of_the_user_pushes_without_a_yes() -> Tried {
     let mut ui = Real::new(&home);
     // The quotes keep the last word apart from the one in the command on the screen.
     ui.say("!git commit -q --allow-empty -m typed && git push origin main && echo pu''shed");
-    ui.until_shows("이 branch를 새 commit으로 옮길까요?");
+    ui.until_shows("원격 브랜치를 새 커밋으로 옮길까요?");
     let [server, new] = home.main()?;
     assert_eq!(server, old, "before the yes");
     for _ in 0..4 {
@@ -331,7 +331,7 @@ fn cp12_two_uis_of_one_session_differ_or_one_cannot_end_it() -> Tried {
         Shell::run(&program, &arguments, &home.workspace(), &environment)
     };
     let mut shell = terminal();
-    shell.until_shows("새 대화입니다");
+    shell.until_shows("새 세션입니다");
     ui.say("창에서 묻습니다");
     for shown in ["▸ 창에서 묻습니다", "out-of-the-tool", "창에서 물은 답"] {
         shell.until_shows(shown);

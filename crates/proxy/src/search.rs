@@ -13,6 +13,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper::header::{CONTENT_TYPE, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use piecrust_policy::host_command::answer;
+use piecrust_policy::makers::ANTHROPIC;
 use piecrust_policy::search::{self, Query, Refusal, Searched, Searches};
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
@@ -147,7 +148,7 @@ async fn run(shared: &Shared, query: Query) -> Result<String, String> {
     let held = spawn_blocking(move || spending.admit_search()).await;
     let held = held.map_err(|_| not_sent("PieCrust could not count its cost"))?;
     let mut open = held.map_err(not_sent)?;
-    let request = llm::ready(shared, &[].into(), query.request()).await;
+    let request = llm::ready(shared, &ANTHROPIC, &[].into(), query.request()).await;
     let request = request.map_err(|_| not_sent("PieCrust could not reach the LLM API"))?;
 
     list.now().list(&query, clock());

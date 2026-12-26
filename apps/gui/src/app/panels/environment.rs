@@ -10,6 +10,7 @@ use crate::shared::kit::{BOX, col};
 pub(super) const PANEL: Panel = Panel {
     id: "environment",
     side: Side::Right,
+    often: false,
     name: environment::NAME,
     icon: &BOX,
     key: ("G", true),
@@ -18,7 +19,7 @@ pub(super) const PANEL: Panel = Panel {
     read: |app| {
         app.look(Ask::Environment);
     },
-    focus: environment::focus,
+    focus: |_, tx| environment::focus(tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
         let chosen = app.chat.session().status().model.as_ref();

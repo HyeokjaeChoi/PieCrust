@@ -58,7 +58,7 @@ const PROGRAMS: [&str; 6] = [
 
 /// What the browser is made of. It starts when it is first needed.
 #[derive(Debug)]
-pub(crate) struct Maker {
+pub(crate) struct Launcher {
     pub(crate) seat: Seat,
     pub(crate) servers: Servers,
     pub(crate) policy: Arc<Mutex<Policy>>,
@@ -75,16 +75,16 @@ pub(crate) struct Browser {
 
 impl Browser {
     /// Must be called inside the runtime of the proxy.
-    pub(crate) fn new(maker: Maker, requests: mpsc::Receiver<PageRequest>) -> Self {
+    pub(crate) fn new(launcher: Launcher, requests: mpsc::Receiver<PageRequest>) -> Self {
         let mut task = JoinSet::new();
-        task.spawn(run(maker, requests));
+        task.spawn(run(launcher, requests));
         Self { _task: task }
     }
 }
 
 /// Does one request after the other. There is one tab, and what the agent sees of it has to be
 /// what its last request made of it.
-async fn run(maker: Maker, mut requests: mpsc::Receiver<PageRequest>) {
+async fn run(launcher: Launcher, mut requests: mpsc::Receiver<PageRequest>) {
     let mut chrome = None;
     loop {
         let request = tokio::select! {
@@ -101,7 +101,7 @@ async fn run(maker: Maker, mut requests: mpsc::Receiver<PageRequest>) {
         // Whoever stops the work waits no longer. The page stays as it is by then.
         let done = tokio::select! {
             () = request.gone() => continue,
-            done = maker.answer(&mut chrome, request.request()) => done,
+            done = launcher.answer(&mut chrome, request.request()) => done,
         };
         match done {
             Ok((text, picture)) => request.tell(false, &text, picture.as_deref()),
@@ -123,7 +123,7 @@ async fn listen(chrome: &mut Option<Chrome>) {
     }
 }
 
-impl Maker {
+impl Launcher {
     /// What the page shows, for the model, and a picture in base64. Lets go of a Chrome that is
     /// of no more use.
     async fn answer(

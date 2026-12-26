@@ -35,7 +35,11 @@ fn delta(reason: &str, usage: &Value) -> Value {
 }
 
 fn read(events: &[Value]) -> Meter {
-    let mut meter = Meter::default();
+    read_for(OPUS, events)
+}
+
+fn read_for(model: &str, events: &[Value]) -> Meter {
+    let mut meter = Meter::of(model);
     events
         .iter()
         .for_each(|data| meter.feed(event(data).as_bytes()));
@@ -87,7 +91,7 @@ fn cp26_usage_of_an_answer_is_not_read() {
     ] {
         // In two pieces, broken at every place.
         for at in 0..=text.len() {
-            let mut meter = Meter::default();
+            let mut meter = Meter::of(OPUS);
             let (first, second) = text.as_bytes().split_at(at);
             meter.feed(first);
             meter.feed(second);
@@ -151,14 +155,89 @@ fn cp26_answer_without_its_end_is_counted_as_a_whole_one() {
             cut(Some(OPUS), None),
         ),
     ] {
-        assert_eq!(
-            read(&events).end_of(true, AFTER, false),
-            expected,
-            "{events:?}"
-        );
+        let read = |whole| read(&events).end_of(whole, AFTER, false);
+        assert_eq!(read(false), expected, "{events:?}");
+        // One that has come to its end was written, and what it cost is not known.
+        assert_eq!(read(true), End::Unsaid, "{events:?}");
     }
     let by_user = read(&[]).end_of(false, AFTER, true);
     assert!(matches!(by_user, End::Cut { by_user: true, .. }));
+}
+
+/// What a maker writes in another form than the one that is known costs the most that it can. The
+/// first event of MiniMax counts no input, and its last one has all of it.
+#[test]
+fn cp26_count_that_is_missing_or_in_another_form_is_taken_for_nothing() {
+    const NAMES: [&str; 4] = [
+        "input_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+        "output_tokens",
+    ];
+    let usage = |counts: [u64; 4]| {
+        let named = NAMES.iter().zip(counts);
+        let named = named.map(|(name, count)| ((*name).to_owned(), json!(count)));
+        Value::Object(named.collect())
+    };
+    let answered = |model: &str, first: &Value, last: &Value| {
+        let mut start = start(model);
+        start["message"]["usage"] = first.clone();
+        let events = [start, delta("end_turn", last)];
+        let whole = read_for(model, &events).end_of(true, AFTER, false);
+        (
+            whole,
+            read_for(model, &events[..1]).end_of(false, AFTER, false),
+        )
+    };
+    let begins = usage([1_000, 5, 7, 1]);
+    let all = usage([1_200, 0, 9, 500]);
+    let nothing = usage([0; 4]);
+    for model in [OPUS, "MiniMax-M4"] {
+        let counted = of(model, tokens(1_200, 0, 9, 500));
+        for first in [&json!({}), &json!(null), &nothing, &begins] {
+            assert_eq!(answered(model, first, &all).0, counted, "{first}");
+        }
+        for first in [&json!({}), &json!(null), &nothing] {
+            // Nobody has read nothing.
+            assert_eq!(answered(model, first, &all).1, cut(Some(model), None));
+            for last in [
+                json!({"output_tokens": 500}),
+                json!(null),
+                usage([0, 0, 0, 5]),
+            ] {
+                assert_eq!(answered(model, first, &last).0, End::Unsaid, "{last}");
+            }
+        }
+        for name in NAMES {
+            for value in [json!("9"), json!(-1), json!(1.5), json!(true), json!([9])] {
+                let mut last = all.clone();
+                last[name] = value;
+                assert_eq!(answered(model, &begins, &last).0, End::Unsaid, "{last}");
+            }
+            // Either the beginning has said it or nobody.
+            let mut last = all.clone();
+            last.as_object_mut().expect("an object").remove(name);
+            let said = answered(model, &begins, &last).0;
+            let missing = matches!(said, End::Unsaid);
+            assert_eq!(missing, model != OPUS || name == "output_tokens", "{last}");
+            assert_eq!(answered(model, &json!({}), &last).0, End::Unsaid, "{last}");
+        }
+        let mut last = all.clone();
+        last["cache_creation_input_tokens"] = json!(null);
+        assert_eq!(answered(model, &json!({}), &last).0, counted);
+    }
+    // The first event of one maker is an answer to what it has read, that of the other is not.
+    assert_eq!(
+        answered(OPUS, &begins, &json!({"output_tokens": 500})),
+        (
+            of(OPUS, tokens(1_000, 5, 7, 500)),
+            cut(Some(OPUS), Some(tokens(1_000, 5, 7, 1)))
+        )
+    );
+    assert_eq!(
+        answered("MiniMax-M4", &begins, &json!({"output_tokens": 500})),
+        (End::Unsaid, cut(Some("MiniMax-M4"), None))
+    );
 }
 
 #[test]
@@ -173,7 +252,7 @@ fn cp26_words_of_the_model_are_read_as_usage() {
         let meter = read(&[start(OPUS), words(text)]);
         let begun = Some(tokens(10, 20, 30, 1));
         assert_eq!(
-            meter.end_of(true, AFTER, false),
+            meter.end_of(false, AFTER, false),
             cut(Some(OPUS), begun),
             "{text}"
         );
@@ -182,7 +261,7 @@ fn cp26_words_of_the_model_are_read_as_usage() {
 
 #[test]
 fn cp26_line_without_an_end_fills_the_memory_or_hides_the_usage() {
-    let mut meter = Meter::default();
+    let mut meter = Meter::of(OPUS);
     meter.feed(event(&start(OPUS)).as_bytes());
     let end = delta("end_turn", &json!({"output_tokens": 15}));
     // The end of the usage of an answer, at the end of a line that is too long to be read.
@@ -197,7 +276,7 @@ fn cp26_line_without_an_end_fills_the_memory_or_hides_the_usage() {
             .unwrap()
             .as_bytes(),
     );
-    assert!(matches!(meter.end_of(true, AFTER, false), End::Cut { .. }));
+    assert_eq!(meter.end_of(true, AFTER, false), End::Unsaid);
 
     // Whether it comes in one piece or two.
     let data = format!("data: {end}");
@@ -228,9 +307,10 @@ fn cp26_attempt_of_a_model_that_refused_is_not_counted() {
         {"type": "message", "model": FABLE, "input_tokens": 1, "output_tokens": 2,
             "cache_read_input_tokens": null, "cache_creation_input_tokens": 3},
         {"type": "fallback_message", "model": "claude-opus-5", "input_tokens": 5,
-            "output_tokens": 6, "cache_read_input_tokens": 7},
+            "output_tokens": 6, "cache_read_input_tokens": 7, "cache_creation_input_tokens": 0},
         // One that does not name its model is of the one that answers.
-        {"type": "other", "input_tokens": 8, "output_tokens": 9},
+        {"type": "other", "input_tokens": 8, "output_tokens": 9, "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 0},
     ]});
     // It refused before its first word, so the answer begins with the name of the other one.
     let before = read(&[start("claude-opus-5"), delta("end_turn", &usage)]);
@@ -256,7 +336,7 @@ fn cp26_attempt_of_a_model_that_refused_is_not_counted() {
     let meter = read(&[start(FABLE), to]);
     assert_eq!(meter.answered(), Some("claude-opus-5"));
     assert_eq!(
-        meter.end_of(true, AFTER, false),
+        meter.end_of(false, AFTER, false),
         cut(Some("claude-opus-5"), None)
     );
 }
@@ -276,7 +356,7 @@ fn cp26_refusal_of_the_last_model_is_not_seen() {
 fn cp26_name_of_a_model_is_shown_as_the_api_wrote_it() {
     let meter = read(&[start("a\u{202e}\u{1b}[31m b")]);
     assert_eq!(meter.answered().map(shown).as_deref(), Some("a???31m?b"));
-    assert_eq!(Meter::default().answered(), None);
+    assert_eq!(Meter::of(OPUS).answered(), None);
 }
 
 #[test]
@@ -286,7 +366,7 @@ fn cp26_answer_in_one_piece_costs_as_much_as_one_that_was_cut_off() {
         "usage": {"input_tokens": 10, "output_tokens": 20}});
     for text in [whole.to_string(), format!("{whole:#}"), String::new()] {
         let read = || {
-            let mut meter = Meter::default();
+            let mut meter = Meter::of(OPUS);
             meter.feed(text.as_bytes());
             meter
         };
