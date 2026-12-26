@@ -580,10 +580,10 @@ fn admit(spending: &Spending) -> Result<Open, NotSent> {
     ask(spending, BODY)
 }
 
-const UNPRICED: &str = "claude-opus-9";
+pub(super) const UNPRICED: &str = "claude-opus-9";
 
 /// Has a model that no table has a price for.
-static OTHER: Maker = Maker {
+pub(super) static OTHER: Maker = Maker {
     models: &[Model {
         id: UNPRICED,
         ..MODELS[0]
