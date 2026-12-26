@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::files::Files;
+use crate::mcp::from_home;
 use crate::skills::{Part, copy, mine, own_files};
 use crate::start::{private_file, small_text};
 
@@ -68,12 +69,18 @@ pub struct Hooks {
 }
 
 /// Reads them and writes what the extension runs. `kept` is the folder of what stays, `writable`
-/// what the sandbox may write: no hook comes from there.
-pub(crate) fn gather(files: &Files, kept: &Path, writable: &[PathBuf]) -> io::Result<Hooks> {
+/// what the sandbox may write: no hook comes from there. `home` is the user's.
+pub(crate) fn gather(
+    files: &Files,
+    kept: &Path,
+    writable: &[PathBuf],
+    home: &Path,
+) -> io::Result<Hooks> {
     let mut hooks = Hooks {
         kept: kept.to_owned(),
         session_dir: files.session_dir.clone(),
         shown: Plugins {
+            file: from_home(&kept.join(OWN).join(LIST), home),
             each: Vec::new(),
             of_the_folder: of_the_folder(files),
         },
