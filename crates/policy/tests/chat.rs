@@ -706,6 +706,9 @@ fn cp26_count_of_chat_that_is_missing_or_in_another_form_is_taken_for_nothing() 
             assert_eq!(ends(&other), End::Unsaid, "{name}: {other}");
         }
     }
+    // Nobody has asked for nothing.
+    let nothing = json!({"prompt_tokens": 0, "completion_tokens": 20, "total_tokens": 20});
+    assert_eq!(ends(&nothing), End::Unsaid);
     for (name, value) in [
         ("prompt_tokens", json!(0)),
         // Less in all than was read, and more from the cache than there was.
