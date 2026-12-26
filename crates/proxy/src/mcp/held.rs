@@ -71,7 +71,7 @@ type Told = mpsc::Receiver<String>;
 impl<T> HeldCall<T> {
     /// Whether the server gets the user's token with it.
     pub fn uses_token(&self) -> bool {
-        self.server.remote.token
+        self.server.remote.token || self.server.account.is_some()
     }
 
     /// `None` if there are too many already.

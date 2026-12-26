@@ -213,6 +213,7 @@ async fn start(
         git_token: Arc::new(|| Ok(Some(TOKEN.into()))),
         mcp: Vec::new(),
         mcp_token: Arc::new(|_| Ok(None)),
+        sign_ins: Arc::new(piecrust_proxy::Shelf::default()),
         policy: Arc::clone(&policy),
         packs: directory.join("packs"),
         questions,

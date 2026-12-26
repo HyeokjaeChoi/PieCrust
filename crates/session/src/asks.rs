@@ -44,9 +44,18 @@ impl Handle {
                 let (files, asked) = (self.files.clone(), asked.clone());
                 Found::Review(beside(move || files.review(&asked, LOOK_TIME)).await)
             }
-            Ask::Mcp => {
-                let surroundings = self.surroundings.clone();
-                Found::Mcp(beside(move || Ok(Box::new(surroundings.mcp()))).await)
+            Ask::Mcp => self.mcp().await,
+            Ask::McpFollow(version) => {
+                self.surroundings.sign_ins().follow(*version).await;
+                self.mcp().await
+            }
+            Ask::McpSignIn(server) => {
+                self.surroundings.sign_ins().sign_in(server.as_str());
+                self.mcp().await
+            }
+            Ask::McpSignOut(server) => {
+                self.surroundings.sign_ins().sign_out(server.as_str()).await;
+                self.mcp().await
             }
             Ask::Files => {
                 let files = self.files.clone();
@@ -110,6 +119,13 @@ impl Handle {
                 Found::Withdrawn(*port, Ok(()))
             }
         }
+    }
+}
+
+impl Handle {
+    async fn mcp(&self) -> Found {
+        let surroundings = self.surroundings.clone();
+        Found::Mcp(beside(move || Ok(Box::new(surroundings.mcp()))).await)
     }
 }
 

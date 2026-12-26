@@ -96,6 +96,8 @@ mod mcp;
 #[cfg(unix)]
 mod memory;
 #[cfg(unix)]
+mod oauth;
+#[cfg(unix)]
 pub mod points;
 #[cfg(unix)]
 pub mod repositories;
@@ -122,6 +124,7 @@ mod versions;
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use approvals::{RequestId, What};
 #[cfg(unix)]
@@ -139,10 +142,12 @@ pub use host_command::UserEnvironment;
 pub use mcp::MCP_FILE;
 #[cfg(unix)]
 pub use memory::Notes;
+#[cfg(unix)]
+pub use oauth::sign_ins;
 use piecrust_core::status::Effort;
 use piecrust_policy::PolicyError;
 pub use piecrust_protocol::SessionId;
-pub use piecrust_proxy::{GitToken, McpToken, Outside};
+pub use piecrust_proxy::{GitToken, McpToken, Outside, SignIns};
 pub use piecrust_sandbox::{Ended, Settle};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
@@ -208,6 +213,8 @@ pub struct Start {
     /// Reads the user's token for the MCP server at an address, like [`mcp_token`]. Only the proxy
     /// calls it, once for each server.
     pub mcp_token: McpToken,
+    /// Where the user's sign-ins at MCP servers are kept: [`sign_ins`]. Only the proxy uses it.
+    pub sign_ins: Arc<dyn SignIns>,
     /// `Outside::real()`, or the fake of a test.
     pub outside: Outside,
 }

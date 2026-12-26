@@ -1,22 +1,37 @@
 //! The MCP servers of the session: what each is, where it runs and what it offers.
 
 use piecrust_client::{
-    COMMAND_NOTE, Mcp, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, Tone, mcp_servers,
+    Ask, COMMAND_NOTE, Mcp, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, SIGN_OUT,
+    SignIn, SignInCard, Tone, mcp_servers,
 };
 use piecrust_core::Text;
 use piecrust_core::status::Status;
 
-use crate::shared::Port;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
-use crate::shared::kit::{El, Kit, ScrollSpec, Tx, boxed, col, paragraph, row, tag};
+use crate::shared::kit::{El, Kit, ScrollSpec, Tx, boxed, button, col, paragraph, row, tag};
 use crate::shared::panel::{Top, panel};
+use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "MCP 서버";
 const BODY: &str = "mcp";
 
-/// `None` until the first answer.
 #[derive(Default)]
-pub(crate) struct Page(pub(crate) Option<Result<Box<Mcp>, Text>>);
+pub(crate) struct Page {
+    /// `None` until the first answer.
+    pub(crate) found: Option<Result<Box<Mcp>, Text>>,
+    /// A page that did not open in the user's browser.
+    pub(crate) unopened: Option<String>,
+}
+
+impl Page {
+    /// Whether a sign-in still waits for what this card says.
+    pub(crate) fn has(&self, card: &SignInCard) -> bool {
+        let found = self.found.iter().flatten();
+        let servers = found.flat_map(|mcp| mcp_servers(mcp, &Status::default()));
+        let mut cards = servers.filter_map(|server| server.sign_in?.card);
+        cards.any(|other| other == *card)
+    }
+}
 
 pub(crate) fn focus(tx: &mut Tx) {
     tx.focus(BODY, true);
@@ -37,10 +52,10 @@ pub(crate) fn view<S: 'static>(
         covers,
     };
     let note = |words: &str| paragraph(words, theme::UI, k.c.text_muted);
-    let content = match &page.0 {
+    let content = match &page.found {
         None => vec![note("MCP 서버를 읽는 중입니다")],
         Some(Err(why)) => vec![note(why.as_str())],
-        Some(Ok(mcp)) => listed(mcp, status, k),
+        Some(Ok(mcp)) => listed(mcp, page.unopened.as_deref(), status, k, port),
     };
     let body = col()
         .key(BODY)
@@ -59,7 +74,13 @@ pub(crate) fn view<S: 'static>(
     panel(top, k, port.ask, None).child(body)
 }
 
-fn listed(mcp: &Mcp, status: &Status, k: &Kit) -> Vec<El> {
+fn listed<S: 'static>(
+    mcp: &Mcp,
+    unopened: Option<&str>,
+    status: &Status,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> Vec<El> {
     let quiet = |words: String| paragraph(words, theme::SMALL, k.c.text_muted);
     let mut file = col()
         .w_full()
@@ -78,12 +99,12 @@ fn listed(mcp: &Mcp, status: &Status, k: &Kit) -> Vec<El> {
     if servers.is_empty() {
         content.push(paragraph(NO_SERVERS, theme::UI, k.c.text_muted));
     }
-    content.extend(servers.iter().map(|server| one(server, k)));
+    content.extend(servers.iter().map(|server| one(server, unopened, k, port)));
     content.push(quiet(SCHEMA_NOTE.to_owned()));
     content
 }
 
-fn one(server: &McpServer, k: &Kit) -> El {
+fn one<S: 'static>(server: &McpServer, unopened: Option<&str>, k: &Kit, port: Port<S, Page>) -> El {
     let color = match server.tone {
         Tone::Plain => k.c.text_muted,
         Tone::Good => k.c.success.fg,
@@ -122,8 +143,65 @@ fn one(server: &McpServer, k: &Kit) -> El {
         .child(paragraph(server.how.as_str(), theme::CODE, k.c.text_muted))
         .children(trouble)
         .children(advice)
+        .children(
+            server
+                .sign_in
+                .as_ref()
+                .map(|now| account(&server.name, now, unopened, k, port)),
+        )
         .children(tools)
         .children(more)
+}
+
+fn account<S: 'static>(
+    server: &str,
+    now: &SignIn,
+    unopened: Option<&str>,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> El {
+    let note = |words: &str| paragraph(words, theme::UI, k.c.text_base);
+    let press = |name: &str, request: Box<dyn Fn() -> Request>| {
+        button(name, k)
+            .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, request(), tx))
+            .build(k)
+    };
+    let name = Text::new(server);
+    let begins = now.begins.map(|words| {
+        let name = name.clone();
+        press(
+            words,
+            Box::new(move || Request::Look(Ask::McpSignIn(name.clone()))),
+        )
+    });
+    let shows = now.card.clone().map(|card| {
+        press(
+            "로그인하는 곳 보기",
+            Box::new(move || Request::SignIn(Box::new(card.clone()))),
+        )
+    });
+    let ends = now.ends.then(|| {
+        press(
+            SIGN_OUT,
+            Box::new(move || Request::Look(Ask::McpSignOut(name.clone()))),
+        )
+    });
+    let page = now.card.as_ref().map(|card| &*card.page);
+    let unopened = page.filter(|page| Some(*page) == unopened).map(|page| {
+        let words = "브라우저를 열지 못했습니다. 이 주소를 직접 여세요:";
+        let page = Text::new(page);
+        let page = paragraph(page.as_str(), theme::CODE, k.c.text_base);
+        boxed(k, col().gap(S1).child(note(words)).child(page))
+    });
+    let buttons = [begins, shows, ends].into_iter().flatten();
+    let buttons = row().w_full().flex_wrap().gap(S2).children(buttons);
+    col()
+        .key("account")
+        .w_full()
+        .gap(S1)
+        .children(now.notes.iter().map(|words| note(words)))
+        .children(unopened)
+        .child(buttons.key("buttons").mt(S1))
 }
 
 fn tool(part: &McpTool, k: &Kit) -> El {

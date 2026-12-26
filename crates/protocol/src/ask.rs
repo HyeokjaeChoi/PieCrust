@@ -43,6 +43,15 @@ pub enum Ask {
     /// Shows the notes that the user keeps, or changes them.
     Memory(Remember),
     Mcp,
+    /// The same, once a sign-in at a server has gone on since the answer with this
+    /// [`version`](Mcp::version), or at once if none is under way.
+    McpFollow(u64),
+    /// Begins to sign in at the server with this name. The answer comes at once. Before
+    /// [`Ready::page`](crate::mcp::Ready::page) opens, the user has seen all of
+    /// [`Ready`](crate::mcp::Ready).
+    McpSignIn(Text),
+    /// Forgets the sign-in at the server with this name.
+    McpSignOut(Text),
     /// Makes a new kept session, which opening continues.
     Branch(Branch),
     /// What would change if the files were as they were then.
@@ -80,6 +89,7 @@ pub enum Found {
     Review(Result<Vec<Discarded>, Text>),
     /// All of them after what was asked, or why it did not happen.
     Memory(Result<Memory, Text>),
+    /// The answer to every question about MCP servers.
     Mcp(Result<Box<Mcp>, Text>),
     /// The new session. End this one before you open it if it puts files back.
     Branch(Result<SessionId, Text>),
@@ -108,7 +118,9 @@ impl Found {
             Ask::Commands => Self::Commands(Err(why)),
             Ask::Review(_) => Self::Review(Err(why)),
             Ask::Memory(_) => Self::Memory(Err(why)),
-            Ask::Mcp => Self::Mcp(Err(why)),
+            Ask::Mcp | Ask::McpFollow(_) | Ask::McpSignIn(_) | Ask::McpSignOut(_) => {
+                Self::Mcp(Err(why))
+            }
             Ask::Branch(_) => Self::Branch(Err(why)),
             Ask::Points(at) => Self::Points(*at, Err(why)),
             Ask::WaysBack => Self::WaysBack(Err(why)),
