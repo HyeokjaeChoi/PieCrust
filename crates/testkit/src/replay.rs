@@ -25,6 +25,7 @@ use piecrust_core::{
 };
 use piecrust_protocol::SessionId;
 use piecrust_protocol::memory::{Memory, Note, Remember};
+use piecrust_protocol::points::Look;
 
 use crate::fixtures;
 
@@ -192,7 +193,7 @@ impl Replay {
 
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
-            "short" | "servers" => fixtures::short_session(),
+            "short" | "servers" | "untouched" => fixtures::short_session(),
             "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
@@ -289,6 +290,8 @@ impl Replay {
             short_diff: self.name == "review",
             waits: self.name == "waits",
             refuses_offers: self.name == "servers",
+            no_files: self.name == "untouched",
+            branched: None,
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -319,6 +322,9 @@ struct Process {
     waits: bool,
     /// An address would open the user's real browser.
     refuses_offers: bool,
+    /// Going back to a message would change no file.
+    no_files: bool,
+    branched: Option<String>,
 }
 
 /// The UI has gone.
@@ -468,6 +474,21 @@ impl Process {
                     let found = Found::Offered(port, Err(Text::new("그 서버가 답하지 않습니다")));
                     self.tell(Update::Found(ask, found))?;
                 }
+                Ok(Command::Ask(Ask::Points(at))) if self.no_files => {
+                    let empty = Look {
+                        files: Vec::new(),
+                        nameless: 0,
+                        ..fixtures::look()
+                    };
+                    let found = Found::Points(at, Ok(empty));
+                    self.tell(Update::Found(Ask::Points(at), found))?;
+                }
+                Ok(Command::Ask(Ask::Branch(asked))) => {
+                    self.branched = Some(asked.id.to_string());
+                    let ask = Ask::Branch(asked);
+                    let found = found(&ask);
+                    self.tell(Update::Found(ask, found))?;
+                }
                 Ok(Command::Ask(ask)) => {
                     let found = found(&ask);
                     self.tell(Update::Found(ask, found))?;
@@ -548,6 +569,16 @@ impl Process {
             .zip(1..)
             .find(|(entry, _)| entry.id.as_str() == id);
         let Some((entry, number)) = found else {
+            // The session that was just branched off has nothing before its first message.
+            if self.branched.as_deref() == Some(id) {
+                self.session = Session::default();
+                return self.tell(Update::Attached {
+                    id: id.to_owned(),
+                    workspace: Text::new("~/work/parser"),
+                    folder: "~/work/parser".into(),
+                    session: Box::default(),
+                });
+            }
             let why = format!("{id}: 그런 세션이 없습니다");
             return self.tell(Update::Problem(Text::new(&why)));
         };
