@@ -575,7 +575,7 @@ fn files(mut body: El, list: &List, k: &Kit) -> El {
         let effect = effect.child(tag(words, theme::UI, ink));
         let path = paragraph(path.as_str(), theme::CODE, k.fg.neutral).selectable(false);
         let line = row().w_full().gap(S3).items_start();
-        let line = line.child(path.grow(1.0).shrink().min_w(0.0)).child(effect);
+        let line = line.child(path.shrink().min_w(0.0)).child(effect);
         let mut drawn = col().w_full().gap(S1).child(line);
         if let Mark::Offered(why) | Mark::Stays(why) = &file.mark {
             choice = choice.description(why.as_str());
