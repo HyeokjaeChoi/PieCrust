@@ -381,6 +381,9 @@ fn run(arguments: &[&str]) -> Tried {
     if *arguments == [cp09::FEW_DESCRIPTORS] {
         return cp09::be_without_descriptors();
     }
+    if *arguments == [cp09::FLOODED] {
+        return cp09::be_flooded();
+    }
     // Before anything is skipped: a name that is not here must not pass.
     if !TESTS.iter().any(|(name, _)| asked(name)) {
         return Err("no such test".to_owned());

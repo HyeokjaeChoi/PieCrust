@@ -38,10 +38,25 @@ fn flooded(session: &Session) -> bool {
     items.any(|(_, item)| matches!(item, Item::Answer(..)))
 }
 
+/// The first argument of the process that the records below flood.
+pub(crate) const FLOODED: &str = "be-flooded";
+
+/// A process of its own: what the tests before this one left with the allocator is not its memory.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test has to run in a process of its own"
+)]
+pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory() -> Tried {
+    let mut flooded = Command::new(std::env::current_exe().map_err(said)?);
+    let status = flooded.arg(FLOODED).status().map_err(said)?;
+    check(status.success(), "the flooded process", status)
+}
+
 /// Records of 15 MB without end. Everything else in the process has to go on: the proxy, and
 /// whoever draws the session.
-pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory() -> Tried {
-    const ROUNDS: u32 = 100;
+pub(crate) fn be_flooded() -> Tried {
+    // Ten of them, each with 15 parts. If the process kept them all, it would be over the limit.
+    const PARTS: u64 = 150;
     let root = Root::new()?;
     let node = harness(
         &root,
@@ -63,32 +78,31 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
 
         let begin = Instant::now();
         let mut beat = tokio::time::interval(Duration::from_millis(5));
-        let mut most = 0;
-        for _ in 0..ROUNDS {
+        let mut rounds = 0;
+        while records(&session.borrow()) < PARTS {
+            rounds += 1;
             beat.tick().await;
             drop(open.handle.session().borrow().clone());
-            if cfg!(target_os = "linux") {
-                // The system's own peak would count the tests before this one as well.
-                let status = fs::read_to_string("/proc/self/status").map_err(said)?;
-                most = most.max(number(&status, "VmRSS:", " kB")? * 1024);
-            }
         }
-        let round = begin.elapsed() / ROUNDS;
+        let round = begin.elapsed() / rounds;
         check(
             round < Duration::from_millis(100),
             "a look at the session takes",
             round,
         )?;
 
-        if cfg!(target_os = "macos") {
+        let most = if cfg!(target_os = "linux") {
+            let status = fs::read_to_string("/proc/self/status").map_err(said)?;
+            number(&status, "VmHWM:", " kB")? * 1024
+        } else {
             let id = std::process::id().to_string();
             let look = move || {
                 let arguments = ["-f", "bytes", "-p", &id];
                 outside("/usr/bin/footprint", &arguments, Path::new("/"))
             };
             let footprint = tokio::task::spawn_blocking(look).await.map_err(said)??;
-            most = number(&footprint, "phys_footprint_peak:", " B")?;
-        }
+            number(&footprint, "phys_footprint_peak:", " B")?
+        };
         check(most < 300_000_000, "the most memory of this process", most)?;
         open.end().await.map(drop)
     })
