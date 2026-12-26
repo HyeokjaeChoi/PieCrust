@@ -953,7 +953,7 @@ fn asked<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
         }
     };
     let pass = icon_button(k, &glyphs::CLOSE, "질문 넘기기").on_press(reply(None));
-    let title = "에이전트의 질문 · 샌드박스 안에서 온 내용";
+    let title = "에이전트의 질문 · 샌드박스 안의 내용";
     let head = row()
         .w_full()
         .gap(S2)

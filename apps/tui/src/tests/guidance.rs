@@ -48,7 +48,7 @@ fn cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing() {
         "완료  실패하는 테스트 확인",
         "지금  줄 나누기 고치기",
         "남음  테스트 다시 돌리기",
-        "안에서 온 내용",
+        "안의 내용",
     ] {
         assert!(screen.contains(line), "{line}:\n{screen}");
     }
@@ -93,7 +93,7 @@ fn cp12_instructions_are_not_shown_as_the_model_got_them() {
         "+ - unwrap을 쓰지 않는다.",
         "PieCrust가 덧붙인 설명",
         "You run in a sandbox",
-        "안에서 온 내용",
+        "안의 내용",
     ] {
         assert!(screen.contains(line), "{line}:\n{screen}");
     }

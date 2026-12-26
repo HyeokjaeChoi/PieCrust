@@ -4,8 +4,8 @@ use piecrust_client::{Field, Line, Part, Yes};
 use super::Approval;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    Color, Dialog, El, Kit, LiveRegion, SHIELD, ScrollSpec, Tx, WARNING, answer, boxed, button,
-    col, mark, paragraph, row, tag,
+    ARROW_DOWN, Color, Dialog, El, Kit, LiveRegion, SHIELD, ScrollSpec, Tx, WARNING, answer, boxed,
+    button, col, icon_button, mark, paragraph, row, tag,
 };
 use crate::shared::{Port, Request};
 
@@ -124,7 +124,7 @@ pub(crate) fn view<S: 'static>(
         .child(mark(&SHIELD, ink))
         .child(paragraph(&title, theme::UI_STRONG, k.fg.neutral).grow(1.0))
         .child(
-            button("내리기", k)
+            button("나중에", k)
                 .help("답하지 않고 내려 둡니다. Esc")
                 .on_press(ask(|| Request::PutDown))
                 .build(k),
@@ -172,10 +172,17 @@ pub(crate) fn view<S: 'static>(
     let small = height < theme::APPROVAL_LEAST;
     let note = approval.note.unwrap_or(match yes {
         _ if small => "창을 키우면 승인할 수 있습니다",
-        Yes::Unread => "끝까지 읽으면 승인할 수 있습니다",
+        _ if approval.has_more() => "아래에 내용이 더 있습니다. 끝까지 읽으면 승인할 수 있습니다",
         Yes::Blocked => "지금은 거부만 할 수 있습니다",
         Yes::Answered => "답을 보냈습니다",
-        Yes::TooEarly | Yes::Counts => "Enter로는 승인되지 않습니다",
+        Yes::Unread | Yes::TooEarly | Yes::Counts => "Enter로는 승인되지 않습니다",
+    });
+    let way_down = approval.has_more().then(|| {
+        icon_button(k, &ARROW_DOWN, "아래 내용 보기")
+            .on_press(move |state: &mut S, tx: &mut Tx| scroll((port.get)(state), 1, tx))
+            .build(k)
+            // The keyboard has Page Down, and stays on "거부".
+            .focusable(false)
     });
     let stop = answer("거부하고 작업 중단", k).on_press(ask(|| Request::RefuseAndStop));
     let refuse = answer("거부", k).on_press(ask(|| Request::Answer(Answer::Deny)));
@@ -190,7 +197,16 @@ pub(crate) fn view<S: 'static>(
         .pb(S5)
         .gap(S3)
         .border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.stroke.muted)
-        .child(paragraph(note, theme::NOTE, k.fg.muted))
+        .child(
+            // As high with the way down as without it: the answers do not move.
+            row()
+                .w_full()
+                .min_h(theme::BUTTON)
+                .gap(S2)
+                .center_y()
+                .child(paragraph(note, theme::NOTE, k.fg.muted).grow(1.0))
+                .children(way_down),
+        )
         .child(
             // Without room beside each other, the two answers go below what also ends the work.
             row()

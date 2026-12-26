@@ -214,7 +214,7 @@ fn cp13_waiting_approval_is_not_announced_or_its_title_says_what_it_is() {
         });
         shell.write("\u{e}");
     };
-    for text in ["48213", "new.example.net"] {
+    for text in ["48,213", "new.example.net"] {
         refuse(&mut shell, text);
     }
     // The longest one goes on below the screen.

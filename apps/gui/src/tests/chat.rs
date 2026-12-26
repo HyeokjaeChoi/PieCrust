@@ -548,7 +548,7 @@ fn cp10_gui_question_of_the_model_passes_for_an_approval() {
     let mut ui = running();
     ui.click("textbox", "메시지");
     ui.events([asked()]);
-    assert!(ui.shows("에이전트의 질문 · 샌드박스 안에서 온 내용"));
+    assert!(ui.shows("에이전트의 질문 · 샌드박스 안의 내용"));
     assert!(ui.names("alertdialog").is_empty());
     let buttons = ui.names("button");
     // No button has a name that a button of an approval has.

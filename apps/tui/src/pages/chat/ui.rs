@@ -402,7 +402,7 @@ fn asked(question: Option<&Asked>, answers: bool, width: usize) -> Vec<String> {
     let Some(asked) = question else {
         return Vec::new();
     };
-    let mut lines = vec!["에이전트의 질문 · 샌드박스 안에서 온 내용".to_owned()];
+    let mut lines = vec!["에이전트의 질문 · 샌드박스 안의 내용".to_owned()];
     let text = asked.text.as_str();
     let mut rows = 0;
     wrap(text, 0, width.saturating_sub(8).max(8), |start, end| {

@@ -143,7 +143,7 @@ fn cp12_gui_diff_shows_other_lines_than_git() {
     assert!(ui.shows("바뀐 내용을 읽는 중입니다"));
     ui.changes(&fixtures::large_diff(2, 3));
     assert!(ui.shows("파일 2개 · 추가 10줄 · 삭제 10줄"));
-    assert!(ui.shows("샌드박스 안에서 온 내용입니다. 승인의 근거가 아닙니다."));
+    assert!(ui.shows("샌드박스 안에서 온 내용입니다. 승인할 때는 믿지 마세요."));
     let lines = ui.names("listitem");
     for expected in [
         "1번째 줄, 그대로: 그대로 0",
@@ -834,7 +834,7 @@ fn cp16_gui_model_or_cost_cannot_be_seen_or_chosen() {
     assert!(!ui.shows("Claude"));
     ui.events(fixtures::status());
     ui.click("button", USAGE);
-    assert!(ui.shows("안에서 온 내용") && ui.shows("입력 1.2k, 출력 9.8k"));
+    assert!(ui.shows("안의 내용") && ui.shows("입력 1.2k, 출력 9.8k"));
     ui.press(Key::Escape);
     assert!(!ui.shows("입력 1.2k"));
     ui.click("button", "모델, Claude Sonnet 4.6");

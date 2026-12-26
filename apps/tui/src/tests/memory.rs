@@ -85,7 +85,7 @@ fn cp17_key_from_before_the_page_keeps_a_proposal() {
         "저장됨",
         "저장 전",
         "비밀은",
-        "안에서 온 내용",
+        "안의 내용",
         // The list was read outside, the words of the notes are the agent's.
         "글은 에이전트가 쓴 것",
         "남은 공간 15.0 KiB",

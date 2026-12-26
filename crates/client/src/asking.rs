@@ -277,6 +277,9 @@ impl Field {
     }
 }
 
+const KIB: u64 = 1 << 10;
+const MIB: u64 = 1 << 20;
+
 /// Columns of one level of JSON, and the deepest one that is shown as such.
 const LEVEL: usize = 2;
 const DEEPEST: usize = 8;
@@ -450,35 +453,35 @@ impl Card {
                 bytes,
             } => {
                 let asks = if old.is_some() {
-                    "이 branch를 새 commit으로 옮길까요?"
+                    "원격 브랜치를 새 커밋으로 옮길까요?"
                 } else {
-                    "원격에 새 branch를 만들까요?"
+                    "원격에 새 브랜치를 만들까요?"
                 };
                 let old = old.as_ref().map_or_else(
-                    || Field::ours("이전 SHA", "없음 (새 branch)"),
+                    || Field::ours("이전 SHA", "없음 (새 브랜치)"),
                     |old| Field::value("이전 SHA", old),
                 );
                 let fields = vec![
                     Field::value("저장소", repository),
-                    Field::value("branch", branch),
+                    Field::value("브랜치", branch),
                     old,
                     Field::value("새 SHA", new),
-                    Field::value("올리는 크기", &format!("{bytes}바이트")),
+                    Field::value("올리는 크기", &size(*bytes)),
                 ];
                 let last = lines(&["한 번만 보냅니다. 다시 push하면 다시 묻습니다."]);
                 ("git push", asks.to_owned(), "push 보내기", fields, last)
             }
             What::Host(host) => {
                 let last = lines(&[
-                    "세션이 끝날 때까지 이 host는 다시 묻지 않습니다.",
-                    "이 host를 거쳐 다른 곳으로 나가는 것은 막지 못합니다.",
+                    "세션이 끝날 때까지 이 호스트는 다시 묻지 않습니다.",
+                    "이 호스트를 거쳐 다른 곳으로 나가는 것은 막지 못합니다.",
                     "거부하면 이 세션에서는 다시 묻지 않고 막습니다.",
                 ]);
                 (
                     "도메인",
-                    "이 세션 동안 이 host에 접속하게 할까요?".to_owned(),
+                    "이 세션 동안 이 호스트에 접속하게 할까요?".to_owned(),
                     "이 세션 동안 허용",
-                    vec![Field::value("host", host), Field::value("port", "443")],
+                    vec![Field::value("호스트", host), Field::value("포트", "443")],
                     last,
                 )
             }
@@ -492,7 +495,7 @@ impl Card {
                     Field::value("서버", server),
                     Field::value("주소", address),
                     Field::value("도구", tool),
-                    Field::value("인수의 크기", &format!("{}바이트", arguments.len())),
+                    Field::value("인수의 크기", &size(arguments.len() as u64)),
                     Field {
                         name: "인수".to_owned(),
                         lines: json_lines(arguments),
@@ -554,6 +557,23 @@ impl Card {
             last,
             yes,
         }
+    }
+}
+
+/// The exact number, and above a thousand also one that can be taken in.
+fn size(bytes: u64) -> String {
+    let digits = bytes.to_string();
+    let mut exact = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at) % 3 == 0 {
+            exact.push(',');
+        }
+        exact.push(digit);
+    }
+    match bytes {
+        0..KIB => format!("{exact}바이트"),
+        KIB..MIB => format!("{} KiB ({exact}바이트)", bytes / KIB),
+        _ => format!("{} MiB ({exact}바이트)", bytes / MIB),
     }
 }
 
@@ -673,6 +693,21 @@ mod tests {
         assert_eq!(card(2, 1), [true, false]);
         assert_eq!(card(3, 1), [false, true]);
         assert_eq!(card(4, 2), [true, false]);
+    }
+
+    #[test]
+    fn cp11_size_on_an_approval_is_another_than_the_real_one() {
+        let sizes = [0, 999, 1_023, 1_024, 48_213, 1 << 20, u64::MAX].map(size);
+        let expected = [
+            "0바이트",
+            "999바이트",
+            "1,023바이트",
+            "1 KiB (1,024바이트)",
+            "47 KiB (48,213바이트)",
+            "1 MiB (1,048,576바이트)",
+            "17592186044415 MiB (18,446,744,073,709,551,615바이트)",
+        ];
+        assert_eq!(sizes, expected);
     }
 
     #[test]

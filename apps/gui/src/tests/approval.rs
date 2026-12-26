@@ -8,7 +8,8 @@ use super::*;
 use crate::shared::kit::theme::{S2, S5};
 
 const REFUSE: &str = "거부";
-const WHOLE: &str = "내리기";
+const WHOLE: &str = "나중에";
+const DOWN: &str = "아래 내용 보기";
 
 fn questions() -> [Question; 4] {
     fixtures::questions().map(|(question, _)| question)
@@ -274,6 +275,46 @@ fn cp13_gui_approval_counts_before_its_end_was_on_the_screen() {
     }
     ui.quickly("밖에서 한 번 실행");
     assert_eq!(ui.sent(), [answer(&command, Answer::Approve)]);
+}
+
+#[test]
+fn cp13_gui_way_down_approves_or_moves_the_answers() {
+    for (question, _) in fixtures::questions() {
+        for size in [USUAL, SMALL, (480.0, 360.0)] {
+            let mut ui = Ui::new(size);
+            ui.asks(&question);
+            ui.seconds(3);
+            let yes = question_yes(&question);
+            let before = [REFUSE, yes].map(|name| ui.rect(name));
+            // The keyboard goes round the answers, and back to the one that it began with.
+            let held = |ui: &Ui| {
+                let mut elements = ui.window.elements().into_iter();
+                let focused = elements.find(|element| element.focused);
+                focused.and_then(|element| element.accessible_name)
+            };
+            loop {
+                ui.press(Key::Tab);
+                let name = held(&ui);
+                assert_ne!(name.as_deref(), Some(DOWN));
+                if name.as_deref() == Some(REFUSE) {
+                    break;
+                }
+            }
+            let mut pages = 0;
+            while ui.names("button").iter().any(|name| name == DOWN) {
+                assert!(!ui.may_approve(yes), "before its end");
+                assert_eq!([REFUSE, yes].map(|name| ui.rect(name)), before);
+                let way = ui.rect(DOWN);
+                pages::press_at(&mut ui, way);
+                pages += 1;
+                assert!(pages < 60, "it does not scroll");
+            }
+            assert_eq!([REFUSE, yes].map(|name| ui.rect(name)), before);
+            assert_eq!(ui.sent(), []);
+            ui.press(Key::Enter);
+            assert_eq!(ui.sent(), [answer(&question, Answer::Deny)]);
+        }
+    }
 }
 
 #[test]
@@ -545,10 +586,12 @@ fn cp12_gui_approval_moves_under_the_pointer() {
                 let card = elements.iter().find(|one| one.role == "alertdialog");
                 let card = card.map(|card| (card.path.clone(), card.rect));
                 let inside = elements.into_iter().filter(|one| {
-                    // The hint over the answers says something else once the end was on screen.
+                    // The hint over the answers says something else once the end was on screen,
+                    // and has its way down only then.
                     let hint = |text: &String| text.contains("승인할 수") || text.contains("Enter");
                     let texts = one.text.as_ref().is_some_and(|text| !hint(text));
-                    let texts = texts || one.role == "button";
+                    let way_down = one.accessible_name.as_deref() == Some(DOWN);
+                    let texts = texts || one.role == "button" && !way_down;
                     texts && card.iter().any(|(path, _)| one.path.starts_with(path))
                 });
                 let inside = inside
@@ -679,7 +722,7 @@ fn cp13_gui_code_font_is_not_ours_or_breaks_its_columns() {
     };
     // 528 of 1000 units for a Latin character, and twice that for a Hangul one.
     let column = 0.528 * 14.0;
-    for (text, columns) in [(r"a\|b한글", 8.0), ("48213바이트", 11.0)] {
+    for (text, columns) in [(r"a\|b한글", 8.0), ("47 KiB (48,213바이트)", 21.0)] {
         assert!((width(text) - columns * column).abs() < 1.0, "{text}");
     }
 }

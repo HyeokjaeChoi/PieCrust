@@ -406,7 +406,7 @@ fn cp10_tui_question_of_the_model_passes_for_an_approval() {
     ui.events([asked("q1")]);
     let screen = ui.screen();
     // The first line says where it comes from, and nothing is where an approval is.
-    let (from, _) = ui.find("샌드박스 안에서 온 내용").unwrap();
+    let (from, _) = ui.find("샌드박스 안의 내용").unwrap();
     let (question, _) = ui.find("push를 허용할까요").unwrap();
     assert!(from < question, "{screen}");
     assert!(!ui.rows()[0].starts_with(" PieCrust 승인"), "{screen}");

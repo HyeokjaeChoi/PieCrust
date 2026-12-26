@@ -182,11 +182,7 @@ fn cp16_model_or_cost_cannot_be_seen_or_chosen() {
     for shown in used.lines() {
         assert!(screen.contains(&shown), "{shown}:\n{screen}");
     }
-    for shown in [
-        "안에서 온 내용",
-        "Claude Sonnet 4.6  쓰는 중",
-        "중간  쓰는 중",
-    ] {
+    for shown in ["안의 내용", "Claude Sonnet 4.6  쓰는 중", "중간  쓰는 중"] {
         assert!(screen.contains(shown), "{shown}:\n{screen}");
     }
     assert_eq!(screen.matches("쓰는 중").count(), 2, "{screen}");

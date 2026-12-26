@@ -14,15 +14,15 @@ impl Source {
     /// Where there is no room for [`words`](Self::words).
     pub fn label(self) -> &'static str {
         match self {
-            Self::Outside => "샌드박스 밖에서 확인한 내용",
-            Self::Inside => "샌드박스 안에서 온 내용",
+            Self::Outside => "밖에서 확인한 내용",
+            Self::Inside => "샌드박스 안의 내용",
         }
     }
 
     pub fn words(self) -> &'static str {
         match self {
-            Self::Outside => "샌드박스 밖에서 확인한 내용입니다.",
-            Self::Inside => "샌드박스 안에서 온 내용입니다. 승인의 근거가 아닙니다.",
+            Self::Outside => "PieCrust가 샌드박스 밖에서 확인한 내용입니다.",
+            Self::Inside => "샌드박스 안에서 온 내용입니다. 승인할 때는 믿지 마세요.",
         }
     }
 }

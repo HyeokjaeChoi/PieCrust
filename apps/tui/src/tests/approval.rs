@@ -185,7 +185,7 @@ fn cp13_approval_counts_before_its_end_was_on_the_screen() {
     while ui.screen().contains("줄이 더 있습니다") {
         ui.key(KeyCode::Down, NONE);
     }
-    ui.shows("시간 제한은 없습니다");
+    ui.shows("시간 제한은 없고");
 
     // Too small for a question.
     for (width, height) in [(39, 24), (80, 9)] {

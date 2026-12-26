@@ -154,7 +154,7 @@ fn cp13_push_or_host_command_does_not_wait_for_the_answer_in_the_terminal() -> T
     let mut shell = start(&home, &[])?;
     shell.until_shows("새 대화입니다");
     shell.write("push하고 나서 밖에서도 해 줘\r");
-    shell.until_shows("이 branch를 새 commit으로 옮길까요?");
+    shell.until_shows("원격 브랜치를 새 커밋으로 옮길까요?");
     let [server, new] = home.main()?;
     assert_eq!(server, old, "before the yes");
     for text in ["PieCrust 승인 · git push", old.trim(), new.trim()] {

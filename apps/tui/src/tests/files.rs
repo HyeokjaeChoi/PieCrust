@@ -53,12 +53,12 @@ fn cp12_file_cannot_be_found_read_or_named_in_a_message() {
         "{}",
         ui.screen()
     );
-    assert!(!ui.screen().contains("안에서 온 내용"), "{}", ui.screen());
+    assert!(!ui.screen().contains("안의 내용"), "{}", ui.screen());
     let all = [Ask::Files, Ask::Folders(vec![path("")])];
     assert_eq!(ui.answer(), all);
     assert_eq!(ui.picked(), "▸ .github");
     let screen = ui.screen();
-    assert!(screen.contains("안에서 온 내용"), "{screen}");
+    assert!(screen.contains("안의 내용"), "{screen}");
     for line in ["▸ src  변경 있음", ".env  git 무시", "latest  link"] {
         assert!(screen.contains(line), "{line}:\n{screen}");
     }
@@ -153,7 +153,7 @@ fn cp12_file_behind_an_at_sign_is_not_offered_or_takes_words_along() {
         format!("docs/설계 노트.md{}새 파일", " ".repeat(54))
     );
     assert!(
-        ui.screen().contains("샌드박스 안에서 온 내용"),
+        ui.screen().contains("샌드박스 안의 내용"),
         "{}",
         ui.screen()
     );
