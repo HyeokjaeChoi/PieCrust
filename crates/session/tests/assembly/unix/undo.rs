@@ -15,7 +15,7 @@ use piecrust_testkit::{Block, Reply};
 use serde_json::{Value, json};
 
 use super::branch::mine;
-use super::fixture::{PATIENCE, Root, Tried, bash, check, done, outside, said, same, until_free};
+use super::fixture::{PATIENCE, Root, Tried, bash, check, done, outside, said, same};
 use super::ui::{Home, Ui, told as refusals, words};
 
 /// The model asks for this content in a file, with the tool for that.
@@ -533,6 +533,8 @@ pub(crate) fn cp21_undo_overwrites_what_changed_since_it_was_shown() -> Tried {
 /// middle of a file is tested where the writer is. On Linux only root makes a small disk.
 #[cfg(target_os = "macos")]
 pub(crate) fn cp21_undo_without_room_begins_all_the_same() -> Tried {
+    use super::fixture::until_free;
+
     let root = Root::new()?;
     let home = Home::new(&root, [writes("a", "agent"), done()])?;
     let (disk, ws) = (home.place.path("disk.dmg"), home.place.path("ws"));

@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -68,7 +68,7 @@ pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried
     let id = Open::Existing(first.id.clone());
     first.submit("go on")?;
     // Two UIs come and go during the turn, whenever the other one lets them.
-    let come_and_go = |attached: Sender<()>| -> Tried {
+    let come_and_go = |attached: SyncSender<()>| -> Tried {
         let attach = || {
             let ui = home.open(id.clone())?;
             let turn = ui.session.turn();
@@ -83,7 +83,7 @@ pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried
         ui.until_like(&home.open(id.clone())?)
     };
     thread::scope(|scope| {
-        let (attached, both) = channel();
+        let (attached, both) = sync_channel(2);
         let others =
             [attached.clone(), attached].map(|attached| scope.spawn(|| come_and_go(attached)));
         // One that fails lets go of its end.
