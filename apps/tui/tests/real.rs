@@ -83,7 +83,7 @@ fn cp12_user_cannot_work_with_the_agent_in_the_terminal() -> Tried {
     ])?;
     let Some(home) = home else { return Ok(()) };
     let mut shell = start(&home, &[])?;
-    shell.until_shows("새 대화입니다");
+    shell.until_shows("새 세션입니다");
     shell.until_shows("샌드박스 안");
     shell.write("파일을 만들어 줘\r");
     shell.until_shows("파일을 만들었습니다");
@@ -152,7 +152,7 @@ fn cp13_push_or_host_command_does_not_wait_for_the_answer_in_the_terminal() -> T
     let _github = home.on_github()?;
     let [old, _] = home.main()?;
     let mut shell = start(&home, &[])?;
-    shell.until_shows("새 대화입니다");
+    shell.until_shows("새 세션입니다");
     shell.write("push하고 나서 밖에서도 해 줘\r");
     shell.until_shows("원격 브랜치를 새 커밋으로 옮길까요?");
     let [server, new] = home.main()?;
@@ -201,7 +201,7 @@ fn cp13_command_of_the_user_pushes_without_a_yes_in_the_terminal() -> Tried {
     let _github = home.on_github()?;
     let [old, _] = home.main()?;
     let mut shell = start(&home, &[])?;
-    shell.until_shows("새 대화입니다");
+    shell.until_shows("새 세션입니다");
     // The quotes keep the last word apart from the one in the command on the screen.
     shell.write("!git commit -q --allow-empty -m typed && git push origin main && echo pu''shed\r");
     shell.until_shows("PieCrust 승인 · git push");
@@ -222,7 +222,7 @@ fn cp12_killed_ui_takes_the_run_with_it_or_cannot_be_reopened() -> Tried {
     ])?;
     let Some(home) = home else { return Ok(()) };
     let mut shell = start(&home, &[])?;
-    shell.until_shows("새 대화입니다");
+    shell.until_shows("새 세션입니다");
     shell.write("기다렸다가 끝내 줘\r");
     shell.until_shows("waits");
     shell.kill(Signal::KILL);
@@ -247,7 +247,7 @@ fn cp12_crash_of_the_session_process_loses_the_conversation() -> Tried {
     let home = RealHome::new([says("첫 답입니다"), says("둘째 답입니다")])?;
     let Some(home) = home else { return Ok(()) };
     let mut shell = start(&home, &[])?;
-    shell.until_shows("새 대화입니다");
+    shell.until_shows("새 세션입니다");
     shell.write("첫 질문\r");
     shell.until_shows("첫 답입니다");
     shell.write("쓰던 글");
@@ -271,7 +271,7 @@ fn cp11_new_build_cannot_open_the_session_of_the_old_one() -> Tried {
     let home = RealHome::new([bash("echo old-build; sleep 600"), says("새 빌드의 답")])?;
     let Some(home) = home else { return Ok(()) };
     let mut shell = start(&home, &[])?;
-    shell.until_shows("새 대화입니다");
+    shell.until_shows("새 세션입니다");
     shell.write("질문\r");
     shell.until_shows("old-build");
     // The run goes on without a UI, in the old build.

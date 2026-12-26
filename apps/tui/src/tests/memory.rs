@@ -206,7 +206,7 @@ fn cp17_tui_proposals_put_away_block_the_later_ones() {
     let mut page = Page::open(80, &many);
     let screen = page.ui.screen();
     assert!(
-        screen.contains("2개가 더 있습니다. 앞의 것을 저장하거나 치우면 보입니다"),
+        screen.contains("2개가 더 있습니다. 앞의 것을 저장하거나 숨기면 보입니다"),
         "{screen}"
     );
     page.down(3);

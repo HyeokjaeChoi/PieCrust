@@ -98,7 +98,7 @@ fn cp12_prompt_that_comes_back_is_lost_or_replaces_what_was_written() {
 fn cp11_session_of_another_build_is_restarted_without_a_yes() {
     let mut ui = Ui::begin(80, 24, Some(Open::Existing(id(1))));
     ui.update(Update::OtherBuild);
-    ui.shows("다시 시작하면 도는 작업과 에이전트가 띄운");
+    ui.shows("다시 시작하면 실행 중인 작업과 에이전트가 띄운");
     // A key that is held down agrees to nothing.
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::ListSessions]);
@@ -157,7 +157,7 @@ fn cp12_list_marks_another_session_or_cannot_be_read_again() {
     // It is picked, and opening it again only goes back.
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::ListSessions]);
-    ui.shows("새 대화입니다");
+    ui.shows("새 세션입니다");
 
     ui.ctrl('s');
     ui.sent();
@@ -196,7 +196,7 @@ fn cp12_new_session_cannot_be_started_or_starts_elsewhere() {
         entry(2, "/work/a", "옆 작업", 1, true),
     ];
     ui.update(Update::Sessions(entries));
-    ui.shows("이 폴더에서 다른 세션도 돌고 있습니다");
+    ui.shows("이 폴더에서 다른 세션도 실행 중입니다");
     ui.key(KeyCode::Esc, NONE);
     assert!(!ui.screen().contains("다른 세션도"));
 

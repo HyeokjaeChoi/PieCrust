@@ -819,7 +819,7 @@ impl App {
             && self.desk.has_neighbour(&entries, &self.workspace)
         {
             self.tell(Told::Hint(
-                "이 폴더에서 다른 세션도 돌고 있습니다. 서로의 변경을 덮어쓸 수 있습니다. /세션으로 볼 수 있습니다",
+                "이 폴더에서 다른 세션도 실행 중입니다. 서로의 변경을 덮어쓸 수 있습니다. /세션으로 볼 수 있습니다",
             ));
         }
         if let Some(over) = self.over() {
@@ -1480,7 +1480,7 @@ impl App {
                 "/세션으로 고르거나 /새로로 새 세션을 시작하세요.",
                 Some("먼저 세션을 고르세요"),
             ),
-            State::Attached => ("새 대화입니다", new, None),
+            State::Attached => ("새 세션입니다", new, None),
             State::OtherBuild => (
                 "다른 빌드의 PieCrust가 돌리는 세션입니다",
                 "여기에는 보여 줄 수 없습니다.",

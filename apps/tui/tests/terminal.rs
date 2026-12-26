@@ -32,7 +32,7 @@ fn with_colour(arguments: &[&str], colour: bool) -> Shell {
 fn cp12_conversation_in_a_real_terminal_breaks() {
     let mut shell = replay(&["empty"]);
     shell.until("the input", |screen| {
-        screen.alternate_screen() && screen.contents().contains("새 대화입니다")
+        screen.alternate_screen() && screen.contents().contains("새 세션입니다")
     });
     shell.write("안녕하세요");
     shell.until_shows("▸ 안녕하세요");
@@ -246,7 +246,7 @@ fn cp13_waiting_approval_is_not_announced_or_its_title_says_what_it_is() {
 #[test]
 fn cp12_copied_text_does_not_reach_the_clipboard_of_the_terminal() {
     let mut shell = replay(&["empty"]);
-    shell.until_shows("새 대화입니다");
+    shell.until_shows("새 세션입니다");
     shell.write("안녕\r");
     // The prompt itself is on the screen before it is in the conversation.
     shell.until_shows("파서의 줄 나누기를");

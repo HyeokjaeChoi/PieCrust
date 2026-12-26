@@ -20,7 +20,7 @@ const OTHERS: &str = "고침 · Cargo.lock";
 const STAYS: &str = "고침 · docs/latest";
 const CHOSEN: [&str; 3] = ["src/parser.rs", "src/lines.rs", "tests/windows.txt"];
 const CONFIRMS: [&str; 4] = [
-    "에이전트가 도는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
+    "에이전트가 실행 중인 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
     "이 세션은 끝나고, 실행 중인 작업도 함께 끝납니다.",
     "커밋과 이미 밖으로 나간 것은 되돌리지 않습니다.",
     "지금 파일은 30일 동안 남아, 되돌리기를 취소할 수 있습니다.",

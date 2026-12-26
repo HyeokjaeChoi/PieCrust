@@ -369,7 +369,7 @@ fn cp12_key_that_help_names_does_something_else() {
     }
     assert!(ui.screen().contains("PgUp을 쓰세요"), "{}", ui.screen());
     ui.write("?");
-    assert!(ui.screen().contains("새 대화입니다"));
+    assert!(ui.screen().contains("새 세션입니다"));
     // Behind other text it is a character like any other.
     ui.write("왜?");
     ui.key(KeyCode::Enter, NONE);

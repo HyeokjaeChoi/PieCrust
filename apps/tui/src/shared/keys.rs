@@ -349,7 +349,7 @@ pub(crate) const YES: Key = key(
 );
 pub(crate) const WITHDRAW: Key = key(
     "d",
-    "그만 내주기",
+    "공유 중지",
     &[(KeyCode::Char('d'), NONE), (KeyCode::Char('ㅇ'), NONE)],
 );
 

@@ -614,7 +614,7 @@ impl App {
         let workspace = Text::new(self.chat.workspace());
         if std::mem::take(&mut self.looks_around) && self.desk.has_neighbour(&entries, &workspace) {
             self.chat.tell(Text::new(
-                "이 폴더에서 다른 세션도 돌고 있습니다. 서로의 변경을 덮어쓸 수 있습니다.",
+                "이 폴더에서 다른 세션도 실행 중입니다. 서로의 변경을 덮어쓸 수 있습니다.",
             ));
         }
         self.sessions.arrived(entries, SystemTime::now());

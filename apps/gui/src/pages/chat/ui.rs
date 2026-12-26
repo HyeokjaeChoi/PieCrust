@@ -1368,7 +1368,7 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             return Some(notice(k, title, next, again("다시 시도")));
         }
         (State::OtherBuild, _) => {
-            let next = "다시 시작해야 이 창에 보입니다. 그러면 도는 작업이 끝납니다.";
+            let next = "다시 시작해야 이 창에 보입니다. 그러면 실행 중인 작업이 끝납니다.";
             let title = "다른 빌드의 PieCrust가 이 세션을 돌리고 있습니다";
             let button = ask("다시 시작…", || Request::Restart);
             return Some(notice(k, title, told.unwrap_or(next), Some(button)));

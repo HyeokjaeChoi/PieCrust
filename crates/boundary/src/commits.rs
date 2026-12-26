@@ -207,10 +207,7 @@ impl fmt::Display for Brought {
                  `git stash apply`를 하세요.",
                 reference = quoted(reference)
             ),
-            Landed::Moved => write!(
-                f,
-                "브랜치 {branch}를 세션의 커밋 {commit}으로 옮겼습니다."
-            ),
+            Landed::Moved => write!(f, "브랜치 {branch}를 세션의 커밋 {commit}으로 옮겼습니다."),
             Landed::Kept { reference, because } => write!(
                 f,
                 "세션이 {branch}에 만든 커밋은 {reference}에 있습니다. 사용자의 브랜치는 그대로 \

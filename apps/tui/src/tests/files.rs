@@ -132,7 +132,7 @@ fn cp12_escape_loses_the_search_or_the_tree() {
     ui.key(KeyCode::Esc, NONE);
     assert_eq!(ui.picked(), "▸ .github");
     ui.key(KeyCode::Esc, NONE);
-    assert!(ui.screen().contains("새 대화입니다"), "{}", ui.screen());
+    assert!(ui.screen().contains("새 세션입니다"), "{}", ui.screen());
     // Nobody can be asked.
     ui.app.link_lost();
     ui.ctrl('f');

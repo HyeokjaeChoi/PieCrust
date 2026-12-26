@@ -89,7 +89,7 @@ fn cp26_trouble_with_the_costs_is_not_told() {
     let mut cost = cost();
     assert_eq!(cost.problem(), None);
     cost.busy = true;
-    assert!(cost.problem().unwrap().contains("지금 도는 요청"));
+    assert!(cost.problem().unwrap().contains("지금 실행 중인 요청"));
     cost.over = true;
     assert!(cost.problem().unwrap().contains("한도를 올리거나"));
     cost.unkept = true;

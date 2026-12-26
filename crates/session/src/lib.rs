@@ -572,7 +572,7 @@ impl Loop {
         }
         if ended == Ended::SurvivorsPossible {
             self.explain(
-                "샌드박스 안에 아직 도는 것이 있을 수 있습니다. 워크스페이스와 정책의 loopback \
+                "샌드박스 안에 아직 실행 중인 것이 있을 수 있습니다. 워크스페이스와 정책의 loopback \
                  포트에는 닿지만, 밖으로 나가는 길은 끊겼습니다."
                     .to_owned(),
             );
@@ -651,7 +651,7 @@ impl Loop {
                     Turn::Stopping => return Reason::IgnoredAbort,
                     Turn::Idle | Turn::Ended => return Reason::Asked,
                     Turn::Waiting | Turn::Running => {
-                        self.explain("화면 없이 너무 오래 돌아 작업을 멈췄습니다.".to_owned());
+                        self.explain("화면 없이 너무 오래 실행되어 작업을 멈췄습니다.".to_owned());
                         let told = self.abort().await;
                         if self.to_harness.try_send(told).is_err() {
                             return Reason::DoesNotRead;

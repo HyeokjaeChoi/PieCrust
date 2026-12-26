@@ -209,7 +209,7 @@ fn cp17_gui_proposals_put_away_block_the_later_ones() {
     let many: Vec<String> = (0..22).map(|at| format!("제안 {at}번")).collect();
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
     let mut ui = Ui::noting(WIDE, &many);
-    assert!(ui.shows("2개가 더 있습니다. 앞의 것을 저장하거나 치우면 보입니다"));
+    assert!(ui.shows("2개가 더 있습니다. 앞의 것을 저장하거나 숨기면 보입니다"));
     ui.click("button", "숨기기: 제안 0번");
     assert_eq!(ui.asked(), []);
     // The conversation still shows the calls, so the buttons tell what the panel holds.

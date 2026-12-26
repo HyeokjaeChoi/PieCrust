@@ -331,7 +331,7 @@ fn cp12_two_uis_of_one_session_differ_or_one_cannot_end_it() -> Tried {
         Shell::run(&program, &arguments, &home.workspace(), &environment)
     };
     let mut shell = terminal();
-    shell.until_shows("새 대화입니다");
+    shell.until_shows("새 세션입니다");
     ui.say("창에서 묻습니다");
     for shown in ["▸ 창에서 묻습니다", "out-of-the-tool", "창에서 물은 답"] {
         shell.until_shows(shown);

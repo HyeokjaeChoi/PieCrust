@@ -119,7 +119,7 @@ fn cp12_gui_new_session_cannot_be_started_or_starts_elsewhere() {
             entry(1, "/work/a", "", 0, true),
             entry(2, "/work/a", "옆 작업", 1, true),
         ]));
-        assert!(ui.shows("이 폴더에서 다른 세션도 돌고 있습니다"));
+        assert!(ui.shows("이 폴더에서 다른 세션도 실행 중입니다"));
         ui.click("button", "닫기");
         assert!(!ui.shows("이 폴더에서 다른 세션도"));
         ui.chord(Key::Command('n'), COMMAND);
