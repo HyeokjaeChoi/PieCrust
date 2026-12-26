@@ -26,6 +26,7 @@
 //!         Update::Browser(browser) => { /* draw it, while its panel is open */ }
 //!         Update::Picture(picture) => { /* draw it, then say `ToBrowser::Drawn` */ }
 //!         Update::Copied(words) => { /* into the clipboard */ }
+//!         Update::Taken(taken) => { /* `taken.quoted()` into the draft */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
 //!         Update::Kept(asked, answer) => { /* ask for the list again, or show the answer */ }
 //!         Update::Diagnosis(checks) => { /* show them */ }
