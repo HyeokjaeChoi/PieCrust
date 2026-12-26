@@ -516,6 +516,10 @@ impl Process {
         if without_tabs {
             (browser.tabs, browser.shown) = (Vec::new(), None);
         }
+        // A new size is another `Watch`, which leaves the picking as the user left it.
+        if let Some(was) = &self.page {
+            (browser.picks, browser.mark) = (was.picks, was.mark);
+        }
         let shown = browser.shown.filter(|_| browser.watched == Watched::Here);
         self.page = Some(browser.clone());
         self.tell(Update::Browser(Box::new(browser)))?;
