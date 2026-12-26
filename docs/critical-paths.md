@@ -2011,11 +2011,13 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-24 | `cp24_server_that_has_just_begun_is_not_found` | macos |
 | CP-24 | `cp24_server_that_is_slow_ends_the_browser` | macos |
 | CP-24 | `cp24_page_that_chrome_refuses_for_a_moment_is_not_read` | macos |
+| CP-24 | `cp24_chrome_that_starts_slowly_is_given_up` | macos |
 | CP-24 | `cp24_click_opens_a_window_that_nobody_sees` | macos |
 | CP-24 | `cp24_page_takes_the_tab_where_it_cannot_get` | linux |
 | CP-24 | `cp24_server_that_has_just_begun_is_not_found` | linux |
 | CP-24 | `cp24_server_that_is_slow_ends_the_browser` | linux |
 | CP-24 | `cp24_page_that_chrome_refuses_for_a_moment_is_not_read` | linux |
+| CP-24 | `cp24_chrome_that_starts_slowly_is_given_up` | linux |
 | CP-24 | `cp24_click_opens_a_window_that_nobody_sees` | linux |
 | CP-24 | `cp24_address_leads_elsewhere_than_it_was_read` | all |
 | CP-24 | `cp24_address_opens_a_file_or_a_page_of_chrome` | all |

@@ -30,7 +30,7 @@ use super::*;
 /// The server of the pages. Nobody listens there on the real loopback.
 const PORT: u16 = 5173;
 /// Longer than anything here takes.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(40);
 const OUTSIDE: IpAddr = IpAddr::V4(Ipv4Addr::new(140, 82, 121, 3));
 
 struct World {
@@ -156,7 +156,7 @@ impl World {
 
     async fn ask(&mut self, request: Request) -> Result<(String, Option<String>), Problem> {
         let answer = self.browser.desk.answer(&request);
-        timeout(3 * PATIENCE, answer).await.expect("no answer")
+        timeout(2 * PATIENCE, answer).await.expect("no answer")
     }
 
     fn chrome(&self) -> Arc<Chrome> {
@@ -895,6 +895,18 @@ async fn cp24_page_that_chrome_refuses_for_a_moment_is_not_read() {
     let look = Request::Look { picture: true };
     let (text, picture) = world.ask(look).await.unwrap();
     assert!(text.contains("once more") && picture.is_some(), "{text}");
+}
+
+/// The first answer takes long where Chrome has not been read from the disk yet, or a lot starts.
+#[tokio::test]
+async fn cp24_chrome_that_starts_slowly_is_given_up() {
+    let mut world = World::new("late", "", &[("/", "<p>there")]).await;
+    let late = chrome::PATIENCE.as_secs() + 1;
+    let late = format!("/bin/sleep {late}\nexec '{}' \"$@\"", real().display());
+    let program = script(world.directory.join("late"), &late);
+    world.use_with(&program, &[]).await;
+    let text = world.show("/").await;
+    assert!(text.contains("\"there\""), "{text}");
 }
 
 #[tokio::test]

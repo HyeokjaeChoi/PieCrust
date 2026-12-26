@@ -70,7 +70,7 @@ impl Page<'_> {
     }
 
     pub(super) async fn go(&self, address: &str) -> Result<(), Problem> {
-        let until = Instant::now() + PATIENCE;
+        let until = Instant::now() + self.chrome.patience();
         self.chrome.with(|state| {
             if let Some(tab) = state.tab_mut(self.number) {
                 tab.loaded = false;
