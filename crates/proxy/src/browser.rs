@@ -1,13 +1,14 @@
-//! The browser that shows pages of the project: what the agent asks of it, and the one listener
-//! that its pages get out by.
+//! The browser that shows pages: what the agent asks of it, and the listeners that its pages get
+//! out by.
 //!
 //! `POST /browser` with the session token brings a [`PageRequest`]. Nothing is opened here: the
 //! owner runs the browser and [`tells`](Requester::tell) what became of it.
 //!
 //! [`Pages`] is a listener of its own, with a password of its own, that the sandbox does not
-//! reach. A page gets as far as code in the sandbox does, but it **asks nobody**: a host that is
-//! neither in the policy nor approved in this session is refused. It never gets to the real
-//! loopback, also not on the policy's `loopback_ports`.
+//! reach. A page of the [`Project`](Way::Project) gets as far as code in the sandbox does, but it
+//! **asks nobody**: a host that is neither in the policy nor approved in this session is refused.
+//! A page of the [`Web`](Way::Web) gets to every host with a public address, and to nothing in
+//! the sandbox. Neither gets to the real loopback, also not on the policy's `loopback_ports`.
 //!
 //! The first message of a TLS connection is not read here, as it is for the sandbox. It is
 //! Chrome that names the host in it, not the page, and Chrome hides the name with what looks like
@@ -87,6 +88,17 @@ pub(crate) async fn ask(
     Ok(last_word(shared, told, || answer(true, LOST, None)))
 }
 
+/// What the pages behind a listener reach.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// The servers in the sandbox, and the hosts that the policy opens.
+    #[default]
+    Project,
+    /// Every host outside with a public address. Only pages that the user opened may have it, and
+    /// nothing of the agent's: it has no limit that would keep the project's data here.
+    Web,
+}
+
 /// The way out of the pages. Dropping it closes the listener and every connection.
 pub struct Pages {
     shared: Arc<Shared>,
@@ -107,6 +119,7 @@ impl fmt::Debug for Pages {
 
 /// What a connection has to show, and how the browser's owner sees that it came here.
 pub(crate) struct Pass {
+    way: Way,
     password: SecretString,
     authorization: SecretString,
     /// The path of a page that this listener answers itself, and what the page says.
@@ -119,11 +132,13 @@ impl Pages {
     pub(crate) fn listen(
         shared: Arc<Shared>,
         stalled: watch::Sender<bool>,
+        way: Way,
         taken: impl Fn(u16) -> io::Result<bool>,
     ) -> io::Result<Self> {
         let (listeners, port) = serve::listen_apart(&shared, taken)?;
         let password = random::<32>()?;
         let pass = Arc::new(Pass {
+            way,
             authorization: format!("Basic {}", base64(format!("{USER}:{password}").as_bytes()))
                 .into(),
             password: password.into(),
@@ -192,20 +207,30 @@ pub(crate) async fn from_page(
         page.headers_mut().insert(CONTENT_TYPE, kind);
         return Ok(page);
     }
-    if let Some(port) = serve::target(shared, &request) {
+    if pass.way == Way::Project
+        && let Some(port) = serve::target(shared, &request)
+    {
         let inside = shared.table.take(port).await;
         return serve::hand(connection, request, inside).await;
     }
     let authority = request.uri().authority().map(ToString::to_string);
     match authority {
         Some(authority) if request.method() == Method::CONNECT => {
-            let opened = tunnel::decided(shared, &authority).await?;
+            let opened = match pass.way {
+                Way::Project => tunnel::decided(shared, &authority).await?,
+                Way::Web => tunnel::anywhere(shared, &authority).await?,
+            };
             connection.lock().map_err(|_| busy())?.next = Some(Next::Relay(opened));
             Ok(Response::new(Either::Left(Full::default())))
         }
         _ => {
-            let message = "PieCrust refused this address: a page reaches servers in the sandbox \
-                           and port 443 of the hosts that the sandbox reaches";
+            let message = match pass.way {
+                Way::Project => {
+                    "PieCrust refused this address: a page reaches servers in the sandbox \
+                     and port 443 of the hosts that the sandbox reaches"
+                }
+                Way::Web => tunnel::NOT_OUTSIDE,
+            };
             Err(refusal(StatusCode::FORBIDDEN, message))
         }
     }

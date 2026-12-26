@@ -1,8 +1,9 @@
 //! What the user sees of the browser and does in it.
 //!
 //! One UI watches at a time. It gets pictures of the tab that is shown, and its keys and clicks
-//! go into that tab. **Keys never go to a page outside**, because all tabs share their cookies
-//! with the tab of the agent: whoever logged in there would lend the agent the account.
+//! go into that tab. In a tab of the project **keys never go to a page outside**, because all of
+//! those share their cookies with the tab of the agent: whoever logged in there would lend the
+//! agent the account. The tabs of the web have cookies of their own.
 
 use std::sync::Mutex;
 
@@ -12,6 +13,7 @@ use piecrust_protocol::browser::{
     Browser, Button, Caret, Copied, Cursor, Go, Held, Input, MAX_PICTURE, MAX_TYPED, Mouse,
     Picture, Tab as Shown, ToBrowser,
 };
+use piecrust_proxy::Way;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
@@ -47,7 +49,7 @@ const PROBE: &str = "((x, y) => {
 
 /// Why a key did not go anywhere.
 pub(super) const SHARED: &str = "이 탭은 에이전트와 함께 써서 바깥 페이지에는 글을 넣지 않습니다. \
-                      로그인은 내 브라우저에서 하세요";
+                      로그인은 웹 탭에서 하세요";
 pub(super) const HANGS: &str = "페이지가 답하지 않습니다";
 
 /// The UI that watches, and the points of its place for a page.
@@ -70,10 +72,11 @@ pub(super) struct View {
     /// For the UI that watches, and none but the newest.
     pub(super) picture: Option<Picture>,
     pub(super) copied: Option<Copied>,
-    /// Why something did not happen, until the user does something else.
-    pub(super) notice: Option<String>,
-    /// A window that the user opened in a page of theirs.
-    pub(super) window: Option<String>,
+    /// Why something did not happen, until the user does something else, and the address if a tab
+    /// of the web opens it.
+    pub(super) notice: Option<(String, Option<String>)>,
+    /// A window that the user opened in a page of theirs, and the kind of tab for it.
+    pub(super) window: Option<(String, Way)>,
 }
 
 /// The keys and buttons of the user in one tab.
@@ -303,11 +306,14 @@ impl State {
         self.order(Some(number), method, answer, What::Nothing)
     }
 
-    /// Whether any part of what a tab shows is of somebody outside.
+    /// Whether any part of what a tab shows is of somebody outside, and the agent has its cookies.
     pub(super) fn is_foreign(&self, number: u32, policy: &Mutex<Policy>) -> bool {
         let Some(tab) = self.tab(number) else {
             return true;
         };
+        if tab.way == Way::Web {
+            return false;
+        }
         // One whose tab is not known may be in this one.
         let mut apart = self.frames.iter();
         let foreign_apart = apart.any(|(frame, (_, at))| {
@@ -321,7 +327,9 @@ impl State {
     pub(super) fn withholds(&mut self, number: u32, policy: &Mutex<Policy>) -> bool {
         let foreign = self.is_foreign(number, policy);
         if foreign {
-            self.view.notice = Some(SHARED.to_owned());
+            let at = self.tab(number).map(|tab| tab.address.clone());
+            let elsewhere = at.filter(|at| is_outside(at, policy) && at.starts_with("https:"));
+            self.view.notice = Some((SHARED.to_owned(), elsewhere));
         }
         foreign
     }
@@ -347,7 +355,7 @@ impl State {
         if down.unanswered >= MOST_UNANSWERED && input != Input::LetGo {
             // The mouse may come by a page that is only busy.
             if !does_nothing(&input) {
-                self.view.notice = Some(HANGS.to_owned());
+                self.view.notice = Some((HANGS.to_owned(), None));
             }
             return Ok(());
         }
@@ -420,6 +428,7 @@ impl State {
         let tabs = tabs.map(|tab| Shown {
             id: tab.number,
             of_agent: tab.of_agent,
+            web: tab.way == Way::Web,
             title: of(&tab.title, SHORT),
             // Until the first page is there, where it is to come from.
             address: match tab.address.as_str() {
@@ -430,10 +439,14 @@ impl State {
             back: tab.back.is_some(),
             forward: tab.forward.is_some(),
         });
+        let (notice, elsewhere) = self.view.notice.clone().unzip();
+        // One that is cut off would lead elsewhere.
+        let elsewhere = elsewhere.flatten().filter(|to| to.len() <= ADDRESS);
         let mut view = Browser {
             tabs: tabs.collect(),
             shown: self.view.shown,
-            notice: self.view.notice.as_deref().map(|why| of(why, ADDRESS)),
+            notice: notice.map(|why| of(&why, ADDRESS)),
+            elsewhere: elsewhere.map(|to| Text::new(&to)),
             ..Browser::default()
         };
         if let Some(tab) = self.view.shown.and_then(|number| self.tab(number)) {

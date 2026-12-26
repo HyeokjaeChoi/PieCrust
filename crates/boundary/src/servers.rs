@@ -94,10 +94,10 @@ impl Servers {
             })
     }
 
-    /// The way out of the pages of a browser. Reads a file, like [`offer`](Self::offer).
-    pub(crate) fn pages(&self) -> io::Result<proxy::Pages> {
+    /// A way out for the pages of a browser. Reads a file, like [`offer`](Self::offer).
+    pub(crate) fn pages(&self, way: proxy::Way) -> io::Result<proxy::Pages> {
         self.proxy
-            .pages(|port| Ok(ports(&self.run_dir)?.contains(&port)))
+            .pages(way, |port| Ok(ports(&self.run_dir)?.contains(&port)))
     }
 
     /// The ports on which something runs now.

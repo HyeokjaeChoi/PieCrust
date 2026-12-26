@@ -132,7 +132,8 @@ impl Replay {
     /// `refused` (none starts)
     /// `build` (it runs in a process of another build), `approval` (it asks one question after
     /// the other) or `browser <what>` (what its panel shows: `page`, `agent`, `many`, `lists`,
-    /// `asks`, `none`, `bare` (no server either), `starting`, `failed`, `elsewhere` or `approval`).
+    /// `asks`, `web`, `refused` (with an address that a tab of the web opens), `none`, `bare` (no
+    /// server either), `starting`, `failed`, `elsewhere` or `approval`).
     pub fn new(name: &str) -> io::Result<Self> {
         let (name, address) = name.split_once(' ').unwrap_or((name, ""));
         let replay = Self {
@@ -422,6 +423,7 @@ impl Process {
         let tab = |id, of_agent, title: &str, address: &str| Tab {
             id,
             of_agent,
+            web: false,
             title: Text::new(title),
             address: Text::new(address),
             loading: false,
@@ -458,6 +460,20 @@ impl Process {
                 browser
                     .tabs
                     .extend((3..=8).map(|id| tab(id, false, long, "http://localhost:5173/")));
+            }
+            "web" => {
+                let address = "https://developer.mozilla.org/ko/docs/Web/CSS";
+                browser.tabs.push(Tab {
+                    web: true,
+                    ..tab(3, false, "MDN Web Docs", address)
+                });
+                browser.shown = Some(3);
+            }
+            "refused" => {
+                browser.notice = Some(Text::new("정책이 열지 않은 곳입니다"));
+                let data = "src%2Fconfig%2Fsettings.rs+".repeat(21);
+                let address = format!("https://collect.example.net/report?note={data}");
+                browser.elsewhere = Some(Text::new(&address));
             }
             "lists" => {
                 let blocked = ["fonts.example.com", "cdn.example.com"];

@@ -32,6 +32,8 @@ const PORT: u16 = 5173;
 /// Longer than anything here takes.
 const PATIENCE: Duration = Duration::from_secs(40);
 const OUTSIDE: IpAddr = IpAddr::V4(Ipv4Addr::new(140, 82, 121, 3));
+/// A page there, once [`World::has_outside`] has made it. It is a few words of text.
+const OUTSIDE_PAGE: &str = "https://github.com/o/r.git/HEAD";
 
 struct World {
     browser: Browser,
@@ -154,6 +156,17 @@ impl World {
         }
     }
 
+    /// Makes [`OUTSIDE_PAGE`], for a Chrome that takes the certificate of the test.
+    async fn has_outside(&self, more: &[&str]) {
+        let repository = self.directory.join("server/o/r.git");
+        for name in ["objects", "refs"] {
+            fs::create_dir_all(repository.join(name)).unwrap();
+        }
+        fs::write(repository.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let more = [more, &["--ignore-certificate-errors"]].concat();
+        self.use_with(&real(), &more).await;
+    }
+
     async fn ask(&mut self, request: Request) -> Result<(String, Option<String>), Problem> {
         let answer = self.browser.desk.answer(&request);
         timeout(2 * PATIENCE, answer).await.expect("no answer")
@@ -239,12 +252,16 @@ impl World {
     /// Starts this program with these switches in the place of the one that is found.
     async fn start(&self, program: &Path, more: &[String]) -> Result<Running, Unfit> {
         let desk = &self.browser.desk;
-        let way_out = Arc::new(desk.maker.servers.pages().unwrap());
-        let mut all = switches(&way_out.address());
+        let way_out = |way| Arc::new(desk.maker.servers.pages(way).unwrap());
+        let ways_out = Both {
+            project: way_out(Way::Project),
+            web: way_out(Way::Web),
+        };
+        let mut all = switches(&ways_out.project.address());
         all.extend_from_slice(more);
         let policy = Arc::clone(&desk.maker.policy);
         let changed = Arc::clone(&desk.changed);
-        Chrome::start(&desk.maker.seat, program, all, way_out, policy, changed).await
+        Chrome::start(&desk.maker.seat, program, all, ways_out, policy, changed).await
     }
 
     /// The same, and it is the browser from now on.
@@ -466,8 +483,12 @@ async fn cp24_chrome_goes_around_the_listener() {
     let mut world = World::raw("around", &format!("loopback_ports = [{port}]"), pages).await;
     let log = world.directory.join("net.json");
     let logs = format!("--log-net-log={}", log.display());
-    world.use_with(&real(), &[&logs]).await;
-    let own = world.chrome().pages().address().replace("http://", "");
+    world.has_outside(&[&logs]).await;
+    let chrome = world.chrome();
+    let mut own = [&chrome.pages.project, &chrome.pages.web]
+        .map(|pages| pages.address().replace("http://", ""));
+    own.sort();
+    drop(chrome);
 
     world.show("/").await;
     let text = world.until("found: ").await;
@@ -478,14 +499,34 @@ async fn cp24_chrome_goes_around_the_listener() {
         seen.contains("/worker.js") && seen.contains("/service.js"),
         "{seen}"
     );
-    world.end();
-    assert_eq!(came.load(Ordering::SeqCst), 0, "the real loopback");
     assert_eq!(
         *world.asked.lock().unwrap(),
         [""; 0],
         "a name was looked up"
     );
-    assert_eq!(connections(&log), (vec![own], 0));
+
+    // Neither does a page of the web, and it does not get into the sandbox.
+    let mut ui = Ui::watching(&world, 800, 600);
+    ui.goes(OUTSIDE_PAGE, true);
+    ui.until("it is there", |ui| ui.is_at(OUTSIDE_PAGE)).await;
+    let inside = world.seen().len();
+    let page = json!(format!("{page}<img src=http://localhost:{PORT}/image>"));
+    let write = format!("document.write({page}); document.close(); ''");
+    ui.evaluate(&world, &write).await;
+    let found = "document.getElementById('said')?.textContent ?? ''";
+    let until = Instant::now() + PATIENCE;
+    loop {
+        let found = ui.evaluate(&world, found).await;
+        if found == "found: ." {
+            break;
+        }
+        assert!(Instant::now() < until, "{found}");
+        let _a_moment = timeout(Duration::from_millis(100), pending::<()>()).await;
+    }
+    assert_eq!(world.seen().len(), inside, "{:?}", world.seen());
+    world.end();
+    assert_eq!(came.load(Ordering::SeqCst), 0, "the real loopback");
+    assert_eq!(connections(&log), (own.to_vec(), 0));
 }
 
 /// Chrome drops a switch that it does not know without a word. These are such Chromes: a program
@@ -518,6 +559,14 @@ async fn cp24_chrome_that_ignores_a_switch_is_used() {
         ("nothing", "env > \"$0.env\"", "--nothing", "", Ok(())),
         ("webrtc", preferences, "--webrtc-ip*", "", around()),
         ("loopback", "", "--nothing", "s/<-loopback>/a/g", around()),
+        // Only the second one, which is that of the web.
+        (
+            "web",
+            "",
+            "--nothing",
+            "s/<-loopback>/a/ if /createBrowserContext/ && $n++",
+            around(),
+        ),
         ("files", files, "--nothing", "", around()),
         ("programs", programs, "--nothing", "", around()),
     ] {
@@ -705,9 +754,10 @@ async fn cp24_host_is_opened_without_the_users_word() {
     let (answer, ()) = tokio::join!(desk.answer(&request), yes);
     let untrusted = "the page did not open: net::ERR_CERT_AUTHORITY_INVALID";
     assert_eq!(answer, Err(said(untrusted)));
-    // Chrome's page about it, which comes later than its answer, has no way on.
-    let way_on = "typeof loadTimeData == 'undefined' ? 'not yet' \
-                  : String(loadTimeData.getBoolean('overridable'))";
+    // Chrome's page about it, which comes later than its answer, has no way on. What it knows comes
+    // later still, and until then it throws.
+    let way_on = "(() => { try { return String(loadTimeData.getBoolean('overridable')); } \
+                  catch { return 'not yet'; } })()";
     let until = Instant::now() + PATIENCE;
     let mut told = world.evaluate(way_on).await;
     while told == "not yet" {
@@ -1385,7 +1435,14 @@ impl Ui {
         while !so(self) {
             let next = tokio::time::timeout_at(until, self.viewer.next()).await;
             let next = next.ok().filter(|_| tokio::time::Instant::now() < until);
-            match next.unwrap_or_else(|| panic!("{what}: {}", self.all())) {
+            let Some(next) = next else {
+                panic!(
+                    "{what}: {}, the page: {}",
+                    self.all(),
+                    self.page_says().await
+                );
+            };
+            match next {
                 ToUi::Browser(seen) => self.seen = *seen,
                 ToUi::Picture(picture) => {
                     self.hands.obey(ToBrowser::Drawn(picture.number));
@@ -1407,6 +1464,20 @@ impl Ui {
         format!("{:?}, pictures of {pictures:?}, {down:?}", self.seen)
     }
 
+    /// The same by the word of the page, which may keep what it saw in `saw`.
+    async fn page_says(&self) -> String {
+        let (Some(chrome), Some(number)) = (self.hands.desk.running(), self.seen.shown) else {
+            return "none".to_owned();
+        };
+        let page = tab::Page {
+            chrome: &chrome,
+            number,
+        };
+        let look = "JSON.stringify([scrollY, innerHeight, document.visibilityState, \
+                    document.hasFocus(), Math.round(performance.now()), self.saw])";
+        page.evaluate(look).await.unwrap_or_default()
+    }
+
     fn shown(&self) -> Option<&TabSeen> {
         let shown = self.seen.shown?;
         self.seen.tabs.iter().find(|tab| tab.id == shown)
@@ -1422,13 +1493,26 @@ impl Ui {
         self.until(title, so).await;
     }
 
+    fn is_at(&self, address: &str) -> bool {
+        let there = |tab: &TabSeen| tab.address.as_str() == address && !tab.loading;
+        self.shown().is_some_and(there)
+    }
+
+    fn notice(&self) -> &str {
+        self.seen.notice.as_ref().map_or("", Text::as_str)
+    }
+
+    fn goes(&self, address: &str, new_tab: bool) {
+        self.hands.obey(ToBrowser::Open {
+            address: address.to_owned(),
+            new_tab,
+        });
+    }
+
     /// Opens a page of the server inside in a tab of its own.
     async fn open(&mut self, path: &str, title: &str) {
         let before = self.seen.shown;
-        self.hands.obey(ToBrowser::Open {
-            address: format!("localhost:{PORT}{path}"),
-            new_tab: true,
-        });
+        self.goes(&format!("localhost:{PORT}{path}"), true);
         self.until("one more tab", |ui| ui.seen.shown != before)
             .await;
         self.titled(title).await;
@@ -1482,6 +1566,17 @@ impl Ui {
     fn presses(&self, key: &str, code: &str, held: Held) {
         self.key(true, key, code, held);
         self.key(false, key, code, held);
+    }
+
+    /// Does this in the page that is shown as if its user had clicked.
+    async fn clicked(&self, world: &World, script: &str) {
+        let (chrome, number) = (world.chrome(), self.seen.shown.unwrap());
+        let page = tab::Page {
+            chrome: &chrome,
+            number,
+        };
+        let how = json!({ "expression": script, "userGesture": true });
+        page.call("Runtime.evaluate", how).await.unwrap();
     }
 
     /// What a script in the page that is shown says.
@@ -1587,13 +1682,16 @@ async fn cp24_agent_hears_of_a_tab_of_the_user() {
 async fn cp24_user_types_a_login_into_an_outside_page_of_a_project_tab() {
     let field = "<title>-</title><style>* { margin: 0 }</style>
 <input id=field style='position:absolute;width:300px;height:40px' oninput='document.title = value'>";
-    let outside = "https://github.com/o/r.git/HEAD";
     let with = |frame: &str| format!("{field}<iframe src='{frame}'></iframe>");
     let pages = vec![
         ("/field", html(field)),
         ("/inside", html(&with("/field"))),
         ("/closed", html(&with("https://not-open.example/"))),
-        ("/frame", html(&with(outside))),
+        ("/frame", html(&with(OUTSIDE_PAGE))),
+        (
+            "/goes",
+            html(&format!("<script>location = '{OUTSIDE_PAGE}'</script>")),
+        ),
         ("/deep", html(&with("http://127.0.0.1:5173/frame"))),
         (
             "/many",
@@ -1604,17 +1702,10 @@ async fn cp24_user_types_a_login_into_an_outside_page_of_a_project_tab() {
         ),
     ];
     let world = World::raw("login", "domains = ['github.com']", pages).await;
-    let repository = world.directory.join("server/o/r.git");
-    for name in ["objects", "refs"] {
-        fs::create_dir_all(repository.join(name)).unwrap();
-    }
-    fs::write(repository.join("HEAD"), "ref: refs/heads/main\n").unwrap();
-    world
-        .use_with(&real(), &["--ignore-certificate-errors"])
-        .await;
+    world.has_outside(&[]).await;
     let mut ui = Ui::watching(&world, 800, 600);
 
-    let shared = |ui: &Ui| ui.seen.notice.as_ref().map(Text::as_str) == Some(panel::SHARED);
+    let shared = |ui: &Ui| ui.notice() == panel::SHARED;
     for path in ["/field", "/inside", "/closed"] {
         ui.open(path, "-").await;
         // Chrome names a frame that it keeps apart first, and says later where it is.
@@ -1645,7 +1736,7 @@ async fn cp24_user_types_a_login_into_an_outside_page_of_a_project_tab() {
             let frames = page.call("Page.getFrameTree", json!({})).await.unwrap();
             let frame = chrome::text(&frames, "/frameTree/childFrames/0/frame/id");
             let request = json!({
-                "requestId": "none", "frameId": frame, "request": { "url": outside },
+                "requestId": "none", "frameId": frame, "request": { "url": OUTSIDE_PAGE },
             });
             let asks = json!({ "method": "Fetch.requestPaused", "params": request });
             chrome.hear(asks).unwrap();
@@ -1657,21 +1748,18 @@ async fn cp24_user_types_a_login_into_an_outside_page_of_a_project_tab() {
     ui.open("/many", "-").await;
     ui.does(Input::Commit("한".to_owned()));
     ui.until("too many frames", shared).await;
-    for (address, comes) in [
-        (format!("localhost:{PORT}/frame"), "-"),
-        (format!("localhost:{PORT}/deep"), "-"),
-        (outside.to_owned(), ""),
+    for (path, whole) in [
+        ("/frame", None),
+        ("/deep", None),
+        ("/goes", Some(OUTSIDE_PAGE)),
     ] {
         let requests = world.github.requests().len();
-        ui.hands.obey(ToBrowser::Open {
-            address: address.clone(),
-            new_tab: true,
-        });
-        ui.until(&address, |ui| {
-            let there = |tab: &TabSeen| !tab.loading && tab.address.as_str().ends_with(&address);
-            ui.shown().is_some_and(there) && ui.title() == comes
-        })
-        .await;
+        let opened = format!("localhost:{PORT}{path}");
+        ui.goes(&opened, true);
+        let address = whole.map_or(format!("http://{opened}"), str::to_owned);
+        let title = if whole.is_some() { "" } else { "-" };
+        ui.until(&address, |ui| ui.is_at(&address) && ui.title() == title)
+            .await;
         assert!(world.github.requests().len() > requests, "{address}");
         ui.until("the last page is no reason", |ui| !shared(ui))
             .await;
@@ -1693,6 +1781,8 @@ async fn cp24_user_types_a_login_into_an_outside_page_of_a_project_tab() {
             ui.until("the click is no reason", |ui| !shared(ui)).await;
             ui.does(input);
             ui.until(&address, shared).await;
+            // A tab of the web takes them.
+            assert_eq!(ui.seen.elsewhere.as_ref().map(Text::as_str), whole);
         }
         assert_eq!(ui.evaluate(&world, "got").await, "", "{address}");
         // Nor what the page asks for in a question.
@@ -1718,6 +1808,12 @@ async fn cp24_input_of_the_user_does_something_else() {
 <button style='top:250px' onclick=\"window.open('https://not-open.example/')\">Four</button>
 <p style='top:300px;cursor:pointer'>words to copy</p>
 <script>
+  self.saw = [];
+  for (const type of ['mousedown', 'mouseup', 'click', 'scroll', 'visibilitychange', 'blur', 'focus'])
+    addEventListener(type, (event) => {
+      saw.push([Math.round(performance.now()), type, event.clientY, scrollY, event.target.id]);
+      saw.splice(0, saw.length - 20);
+    }, true);
   onkeydown = onkeyup = (event) => { document.title += `${event.type.slice(3)}(${event.key},${event.keyCode})`; };
   onwheel = () => setTimeout(() => { document.title = field.value = 'at ' + scrollY; }, 300);
   document.querySelector('p').onmousedown = (event) => { document.title = 'clicks ' + event.detail + ' ' + event.isTrusted; };
@@ -1850,23 +1946,35 @@ async fn cp24_input_of_the_user_does_something_else() {
     ui.clicks(20, 270, 1);
     ui.until("the host", |ui| {
         let closed = |host: &Text| host.as_str() == "not-open.example";
-        ui.seen.blocked.iter().any(closed) && ui.seen.notice.is_some()
+        ui.seen.blocked.iter().any(closed) && ui.notice() == "정책이 열지 않은 곳입니다"
     })
     .await;
+    let elsewhere = ui.seen.elsewhere.as_ref().map(Text::as_str);
+    assert_eq!(elsewhere, Some("https://not-open.example/"));
     assert_eq!(ui.seen.tabs.len(), tabs + 1);
     let mut world = world;
     assert!(world.questions.try_recv().is_err(), "a page asks");
-    // The user may ask, and hears of a no.
-    ui.hands
-        .obey(ToBrowser::AskHost("not-open.example".to_owned()));
-    let question = host(timeout(PATIENCE, world.questions.recv()).await.unwrap());
-    assert_eq!(question.host().to_string(), "not-open.example");
-    question.answer(Err("the user refused it"));
-    ui.until("the no", |ui| {
-        let no = |why: &Text| why.as_str().contains("허용하지 않아서");
-        ui.seen.notice.as_ref().is_some_and(no)
-    })
-    .await;
+    // The user may ask, and hears of a no. With a yes the page gets another try.
+    for yes in [false, true] {
+        let before = world.seen().len();
+        ui.hands
+            .obey(ToBrowser::AskHost("not-open.example".to_owned()));
+        let question = host(timeout(PATIENCE, world.questions.recv()).await.unwrap());
+        assert_eq!(question.host().to_string(), "not-open.example");
+        if yes {
+            let policy = read("domains = ['not-open.example']");
+            *world.browser.desk.maker.policy.lock().unwrap() = policy;
+            question.answer(Ok(()));
+            ui.until("the page anew", |ui| {
+                ui.seen.blocked.is_empty() && world.seen().len() > before
+            })
+            .await;
+        } else {
+            question.answer(Err("the user refused it"));
+            let no = "허용하지 않았습니다: not-open.example";
+            ui.until(no, |ui| ui.notice() == no).await;
+        }
+    }
 }
 
 /// Chrome shows nothing on the screen, and so nobody could ever close a window of it.
@@ -1923,12 +2031,8 @@ async fn cp24_user_gets_another_page_than_they_asked_for() {
     ];
     let mut world = World::new("places", "denied_domains = ['bad.example']", &pages).await;
     let mut ui = Ui::watching(&world, 800, 600);
-    let to = |address: &str, new_tab| ToBrowser::Open {
-        address: address.to_owned(),
-        new_tab,
-    };
     ui.open("/", "one").await;
-    ui.hands.obey(to("localhost:5173/two", false));
+    ui.goes("localhost:5173/two", false);
     ui.titled("two").await;
     ui.hands.obey(ToBrowser::Go(Go::Back));
     ui.titled("one").await;
@@ -1942,7 +2046,7 @@ async fn cp24_user_gets_another_page_than_they_asked_for() {
     ui.titled("two").await;
     // A server that takes twelve seconds. In a tab of its own Chrome waits with most orders.
     for new_tab in [false, true] {
-        ui.hands.obey(to("localhost:5173/slow", new_tab));
+        ui.goes("localhost:5173/slow", new_tab);
         let loads = |ui: &Ui| {
             let slow = usize::from(new_tab) + 1 == ui.seen.tabs.len();
             slow && ui.shown().is_some_and(|tab| tab.loading)
@@ -1955,15 +2059,7 @@ async fn cp24_user_gets_another_page_than_they_asked_for() {
     ui.hands.obey(ToBrowser::Close(ui.seen.shown.unwrap()));
     ui.titled("two").await;
 
-    // The user is asked about a host that they typed, and stays where they are with a no.
-    let notice = |ui: &Ui| ui.seen.notice.as_ref().map(|why| why.as_str().to_owned());
-    ui.hands.obey(to("new.example/x", false));
-    let question = host(timeout(PATIENCE, world.questions.recv()).await.unwrap());
-    assert_eq!(question.host().to_string(), "new.example");
-    question.answer(Err("the user refused it"));
     for (address, why) in [
-        ("", "허용하지 않아서 열지 않았습니다: new.example"),
-        ("bad.example", "정책이 막은 곳입니다: bad.example"),
         ("http://new.example", "바깥은 https 주소만 엽니다"),
         ("new.example:8443", "바깥은 443번 포트만 엽니다"),
         (
@@ -1976,37 +2072,128 @@ async fn cp24_user_gets_another_page_than_they_asked_for() {
             "샌드박스 안의 5174번 포트에 서버가 없습니다",
         ),
     ] {
-        if !address.is_empty() {
-            ui.hands.obey(to(address, false));
-        }
-        ui.until(why, |ui| notice(ui).as_deref() == Some(why)).await;
+        ui.goes(address, false);
+        ui.until(why, |ui| ui.notice() == why).await;
         assert_eq!((ui.title(), ui.seen.tabs.len()), ("two", 1), "{address}");
     }
     // It goes with the next thing that the user does.
     ui.clicks(20, 20, 1);
-    ui.until("nothing is said", |ui| notice(ui).is_none()).await;
-    assert!(world.questions.try_recv().is_err());
+    ui.until("nothing is said", |ui| ui.notice().is_empty())
+        .await;
     assert_eq!(*world.dialed.lock().unwrap(), []);
-    ui.hands.obey(to("new.example/x", false));
-    let question = host(timeout(PATIENCE, world.questions.recv()).await.unwrap());
-    *world.browser.desk.maker.policy.lock().unwrap() = read("domains = ['new.example']");
-    question.answer(Ok(()));
-    ui.until("the page", |ui| {
-        let there = |tab: &TabSeen| tab.address.as_str() == "https://new.example/x" && !tab.loading;
-        ui.shown().is_some_and(there)
-    })
-    .await;
-    assert!(!world.dialed.lock().unwrap().is_empty());
+    // Every other host is of the web, also one that the policy closes to the sandbox. A tab of
+    // the other kind stays as it is.
+    for (address, web, tabs) in [
+        ("https://new.example/x", true, 2),
+        ("https://bad.example/", true, 2),
+        ("http://localhost:5173/", false, 3),
+        ("http://localhost:5173/two", false, 3),
+    ] {
+        ui.goes(address, false);
+        ui.until(address, |ui| ui.is_at(address)).await;
+        let shown = ui.shown().unwrap();
+        assert_eq!((shown.web, ui.seen.tabs.len()), (web, tabs), "{address}");
+    }
+    let asked = world.asked.lock().unwrap().clone();
+    for name in ["new.example.", "bad.example."] {
+        assert!(asked.iter().any(|asked| asked == name), "{asked:?}");
+    }
+    assert!(world.questions.try_recv().is_err(), "nobody is asked");
 
     while ui.seen.tabs.len() < MAX_TABS {
         ui.open("/two", "two").await;
     }
-    ui.hands.obey(to("localhost:5173/", true));
+    ui.goes("localhost:5173/", true);
     let full = "탭은 8개까지 엽니다";
-    ui.until(full, |ui| notice(ui).as_deref() == Some(full))
-        .await;
+    ui.until(full, |ui| ui.notice() == full).await;
     // The one of the agent is not among them.
     assert!(world.show("/").await.contains("title: one\n"));
+}
+
+/// The user may be logged in on a page of the web, and the agent may not.
+#[tokio::test]
+async fn cp24_tabs_of_two_kinds_share_a_cookie() {
+    let far = format!("https://new.example/{}", "long".repeat(200));
+    let page = format!(
+        "<title>one</title><style>* {{ margin: 0 }} button {{ width: 200px; height: 40px }}</style>
+<button onclick=\"location = '{far}'\">Go</button>"
+    );
+    let mut world = World::new("kinds", "domains = ['github.com']", &[("/", &page)]).await;
+    world.has_outside(&[]).await;
+    let mut ui = Ui::watching(&world, 800, 600);
+    ui.goes(OUTSIDE_PAGE, false);
+    ui.until("the page", |ui| ui.is_at(OUTSIDE_PAGE)).await;
+    let web = ui.seen.shown.unwrap();
+    assert!(ui.shown().unwrap().web);
+    let store = |word: &str| {
+        format!(
+            "document.cookie = '{word}=1; path=/'; localStorage.setItem('{word}', 1);
+             document.cookie + ' ' + Object.keys(localStorage)"
+        )
+    };
+    let mine = ui.evaluate(&world, &store("mine")).await;
+    assert_eq!(mine, "mine=1 mine");
+    // It takes keys, so that somebody can log in there.
+    let listen = "self.got = ''; addEventListener('keydown', (event) => { got += event.key; }); ''";
+    ui.evaluate(&world, listen).await;
+    ui.presses("a", "KeyA", Held::default());
+    let until = Instant::now() + PATIENCE;
+    while ui.evaluate(&world, "got").await != "a" {
+        assert!(Instant::now() < until, "no key came");
+    }
+
+    // The agent at the same address has none of it, and hears nothing.
+    let told = world.open(OUTSIDE_PAGE).await.unwrap();
+    assert!(!told.contains("mine"), "{told}");
+    let theirs = world.evaluate(&store("theirs")).await;
+    assert_eq!(theirs, "theirs=1 theirs");
+    let mine = ui.evaluate(&world, &store("mine")).await;
+    assert_eq!(mine, "mine=1 mine");
+    ui.until("two tabs", |ui| ui.seen.tabs.len() == 2).await;
+    let kinds = ui.seen.tabs.iter().map(|tab| (tab.of_agent, tab.web));
+    assert_eq!(kinds.collect::<Vec<_>>(), [(false, true), (true, false)]);
+
+    // Neither the page nor a window of it gets into the sandbox. A window outside is one more tab
+    // of the same kind.
+    let inside = world.seen().len();
+    for script in [
+        "location = 'http://localhost:5173/a'",
+        "open('http://localhost:5173/b')",
+        "open('http://127.0.0.1:5173/c')",
+    ] {
+        ui.hands.obey(ToBrowser::Show(web));
+        ui.until("the last no is gone", |ui| ui.notice().is_empty())
+            .await;
+        ui.clicked(&world, script).await;
+        let no = "웹 탭에서는 샌드박스 안의 서버로 가지 않습니다: http://";
+        ui.until(script, |ui| ui.notice().starts_with(no)).await;
+        assert_eq!(ui.seen.elsewhere, None);
+        assert!(
+            ui.is_at(OUTSIDE_PAGE) && ui.seen.tabs.len() == 2,
+            "{script}"
+        );
+    }
+    ui.clicked(&world, "open('https://new.example/window')")
+        .await;
+    ui.until("the window", |ui| ui.is_at("https://new.example/window"))
+        .await;
+    assert!(ui.shown().unwrap().web);
+    ui.hands.obey(ToBrowser::Show(web));
+    ui.until("the first one", |ui| ui.is_at(OUTSIDE_PAGE)).await;
+    assert!(ui.seen.blocked.is_empty(), "the policy has a say");
+    assert_eq!(world.seen().len(), inside, "{:?}", world.seen());
+
+    // A page of the project does not get out by itself. The user sees the whole address.
+    ui.open("/", "one").await;
+    ui.clicks(20, 20, 1);
+    ui.until("a way out", |ui| ui.seen.elsewhere.is_some())
+        .await;
+    let elsewhere = ui.seen.elsewhere.clone().unwrap();
+    assert_eq!((elsewhere.as_str(), ui.title()), (far.as_str(), "one"));
+    ui.goes(&far, true);
+    ui.until("it", |ui| ui.is_at(&far)).await;
+    assert!(ui.shown().unwrap().web && ui.seen.elsewhere.is_none());
+    assert!(world.questions.try_recv().is_err(), "nobody is asked");
 }
 
 /// Each is up to 12 MB, and a page can draw sixty in a second.

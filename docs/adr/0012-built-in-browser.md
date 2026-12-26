@@ -6,7 +6,7 @@ GUI에 브라우저 패널을 두고, 에이전트에게도 같은 브라우저�
 - **프로필**은 세션마다 새로 만들고 세션이 끝나면 지운다. 사용자의 브라우저, 쿠키, Keychain은 쓰지 않는다.
 - **탭은 두 종류**이고 쿠키, 저장소, 네트워크가 서로 다르다.
   - `프로젝트`: 안의 서버와 에이전트가 연 페이지. **샌드박스 안과 같은 권한**이다. 샌드박스 정책과 이 세션에서 승인한 도메인에만 닿는다. 에이전트와 함께 쓰는 자리라서, 여기에 뜬 바깥 페이지에는 사용자의 글쇠가 가지 않는다. 로그인은 웹 탭이나 사용자의 브라우저에서 한다.
-  - `웹`: 사용자가 직접 적어 연 페이지. 공인 주소의 443 port에 닿는다. **에이전트는 이 탭이 있는지도 모른다.**
+  - `웹`: 사용자가 직접 적어 연 바깥 페이지. 공인 주소의 443 port에 닿고 샌드박스 안의 서버에는 닿지 않는다. 샌드박스 정책의 도메인 규칙은 여기에 쓰지 않는다. **에이전트는 이 탭이 있는지도 모른다.** 프로젝트 페이지가 정책 밖으로 가려 하면 주소 전체를 보이고, 사용자가 누를 때만 웹 탭에서 연다.
 - **네트워크**는 종류마다 하나인 proxy listener로만 나간다. 어디에 닿는지는 Chrome의 설정이 아니라 listener가 정한다. listener를 비켜 가는 길(loopback으로 바로 가기, WebRTC의 UDP)은 Chrome을 띄울 때마다 덫을 놓아 확인하고, 하나라도 새면 그 Chrome을 쓰지 않는다. 새 승인은 없다. 에이전트가 새 도메인을 열려 하면 이미 있는 도메인 승인을 쓰고, 페이지는 승인을 일으키지 못한다.
 - **안의 서버는 듣지 않는다.** 서버 쪽이 이미 열려 있는 세션 proxy로 연결을 걸어 두고 기다리면, proxy가 브라우저의 `localhost:<port>` 요청을 그 연결에 잇는다. macOS에서는 Node에 끼운 작은 파일이, Linux에서는 `piecrust-inside`가 전화한다. **[ADR 0006](0006-default-sandbox-policy.md)의 "안에서는 아무도 듣지 못한다"와 Seatbelt profile은 그대로다.** 그 ADR의 "loopback에 서버를 띄우는 테스트가 실패한다"는 이제 스스로 듣는 프로그램에만 맞다. 같은 파일이 Node client의 `127.0.0.1:<port>`도 proxy로 돌리므로, 서버를 띄우고 바로 붙는 테스트(`supertest`)가 된다.
 - **표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다.** 정책의 `loopback_ports`에 있는 port를 안에서 `localhost`로 부르면 proxy가 진짜 port에 잇는다. 샌드박스가 이미 바로 닿는 곳이고, 이것이 없으면 `http_proxy` 때문에 `http://localhost:9200` 같은 컨테이너가 끊긴다. 브라우저 쪽 listener에는 이 예외가 없다.
@@ -35,7 +35,7 @@ GUI에 브라우저 패널을 두고, 에이전트에게도 같은 브라우저�
 - 자기 앱의 OAuth 로그인은 패널에서 되지 않는다. 사용자의 브라우저에서 한다.
 - 움직이는 페이지를 보는 동안 rune과 Chrome이 저마다 코어 하나의 60~80%를 쓴다. 가만히 있는 페이지는 쓰지 않는다. 메모리는 230~310 MB쯤이다.
 - 사용자의 브라우저로 연 페이지에는 이 제한이 하나도 없다. 인터넷과 사용자의 로컬 서비스에 닿는다. 패널이 나오기 전에는 이것이 서버를 보는 유일한 길이다.
-- 웹 탭의 로그인은 세션이 끝나면 사라진다. MCP 로그인은 여기가 아니라 사용자의 브라우저에서 한다.
+- 웹 탭의 로그인은 세션이 끝나면 사라진다. 마지막 탭을 닫고 1분이 지나 Chrome이 꺼질 때도 그렇다. MCP 로그인은 여기가 아니라 사용자의 브라우저에서 한다.
 
 ## 검사
 
@@ -48,4 +48,4 @@ GUI에 브라우저 패널을 두고, 에이전트에게도 같은 브라우저�
 - 새 host는 사용자가 허용해야 열리고, 도구의 부탁은 세션의 token이 있어야 듣는다: `cp24_host_is_opened_without_the_users_word`, `cp24_request_for_the_browser_is_obeyed_without_the_token`
 - 바깥 페이지에는 사용자의 글쇠가 가지 않고, 에이전트는 사용자의 탭을 모른다: `cp24_user_types_a_login_into_an_outside_page_of_a_project_tab`, `cp24_agent_hears_of_a_tab_of_the_user`
 - 승인 카드가 떠 있는 동안 페이지는 보이지 않고 눌리지 않는다: `cp10_gui_page_draws_beside_an_open_approval`, `cp13_gui_key_or_click_reaches_the_page_under_an_approval`
-- 검사 없음: 웹 탭. 아직 구현이 없다.
+- 웹 탭은 쿠키와 저장소를 프로젝트 탭과 나누지 않고, 공인 주소에만 닿고 샌드박스 안에는 닿지 않는다: `cp24_tabs_of_two_kinds_share_a_cookie`, `cp24_page_of_the_web_reaches_this_computer_or_the_sandbox`, `cp24_chrome_goes_around_the_listener`

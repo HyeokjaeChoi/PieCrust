@@ -311,11 +311,17 @@ impl App {
         changed
     }
 
-    /// For the browser. Nothing that the user does reaches its page beside an open card.
+    /// For the browser. Beside an open card it hears only that this window looks or looks no more:
+    /// nothing that the user does, not even a press on a button that had the keyboard before.
     fn tell(&mut self, message: ToBrowser) {
-        let does = matches!(&message, ToBrowser::Input(input) if *input != Input::LetGo)
-            || message == ToBrowser::Copy;
-        if !(does && self.approval.is_open()) {
+        let looks = matches!(
+            message,
+            ToBrowser::Watch { .. }
+                | ToBrowser::Leave
+                | ToBrowser::Drawn(_)
+                | ToBrowser::Input(Input::LetGo)
+        );
+        if looks || !self.approval.is_open() {
             // Without a link there is nobody to hear it.
             self.desk.send(Command::Browser(message)).ok();
         }

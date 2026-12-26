@@ -7,13 +7,33 @@ use tokio::time::timeout;
 use super::serve::{OWNER, PAGE, PORT, enter, joined, listed, server, trap, wait};
 use super::tunnel::{connect, credential, host, names, tool_base64};
 use super::*;
-use crate::Pages;
+use crate::{Pages, Way};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const A: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 215, 14));
 
 fn pages(world: &World) -> Pages {
-    world.proxy.servers().pages(|_| Ok(false)).unwrap()
+    listen(world, Way::Project)
+}
+
+fn listen(world: &World, way: Way) -> Pages {
+    world.proxy.servers().pages(way, |_| Ok(false)).unwrap()
+}
+
+/// Sends the first message of TLS to a host that answers "hello " and what it got behind it, and
+/// says what came back.
+async fn greeted(stream: &mut TcpStream) -> Vec<u8> {
+    let first = b"\x16\x03\x01\x00\x06hidden";
+    let sent = [&first[..], b"back"].concat();
+    stream.write_all(&sent).await.unwrap();
+    let mut told = Vec::new();
+    let answered = async {
+        while !told.ends_with(b"hello back") {
+            assert!(stream.read_buf(&mut told).await.unwrap() > 0, "{told:?}");
+        }
+    };
+    timeout(PATIENCE, answered).await.expect("no answer");
+    told
 }
 
 /// What a page may never see, as the browser sends it.
@@ -169,18 +189,7 @@ async fn cp24_project_page_reaches_a_host_outside_the_policy() {
     // What is open to the sandbox is open to a page, and is not read: Chrome hides the name of the
     // host in its first message.
     let mut stream = request(&pages, "CONNECT open.example:443", &[&right(&pages)]).await;
-    let first = b"\x16\x03\x01\x00\x06hidden";
-    stream
-        .write_all(&[&first[..], b"back"].concat())
-        .await
-        .unwrap();
-    let mut told = Vec::new();
-    let answered = async {
-        while !told.ends_with(b"hello back") {
-            assert!(stream.read_buf(&mut told).await.unwrap() > 0, "{told:?}");
-        }
-    };
-    timeout(PATIENCE, answered).await.expect("no answer");
+    let mut told = greeted(&mut stream).await;
     assert_eq!(world.dialed(), [SocketAddr::new(A, 443)]);
     // The user's no counts for what is open already.
     let refused = piecrust_policy::domain::Host::parse("open.example").unwrap();
@@ -189,6 +198,72 @@ async fn cp24_project_page_reaches_a_host_outside_the_policy() {
     let left = timeout(PATIENCE, stream.read_to_end(&mut told)).await;
     assert!(left.is_ok(), "a refused host stays open");
     assert!(!told.ends_with(b"more"));
+}
+
+/// Such a page is not of the project, and the policy of the sandbox does not count for it.
+#[tokio::test]
+async fn cp24_page_of_the_web_reaches_this_computer_or_the_sandbox() {
+    let (policy_port, came) = trap().await;
+    let fake = names(
+        &[
+            ("new.example.", &[A]),
+            ("home.example.", &[[192, 168, 0, 1].into()]),
+            ("both.example.", &[A, [127, 0, 0, 1].into()]),
+        ],
+        host("hello ").await,
+    );
+    let policy = format!("loopback_ports = [{policy_port}]");
+    let (world, mut questions) = World::asking(&policy, fake, Limits::PRODUCT).await;
+    let mut seen = server(&world, PORT, PAGE).await;
+    let pages = listen(&world, Way::Web);
+    for port in [policy_port, PORT, world.port] {
+        for name in ["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "a.localhost"] {
+            for first in [
+                format!("GET http://{name}:{port}/"),
+                format!("CONNECT {name}:{port}"),
+            ] {
+                assert_eq!(show(&pages, &first).await.status, 403, "{first}");
+            }
+        }
+    }
+    for first in [
+        "CONNECT localhost:443",
+        "CONNECT 127.0.0.1:443",
+        "CONNECT 192.168.0.1:443",
+        "CONNECT [::1]:443",
+        "CONNECT router:443",
+        "CONNECT home.example:443",
+        "CONNECT both.example:443",
+        "CONNECT new.example:80",
+        "CONNECT new.example:22",
+        "CONNECT you@new.example:443",
+        "GET http://new.example/",
+        "GET https://new.example/",
+        "GET /serve/5173",
+        "POST /v1/messages?beta=true",
+        "POST /host-command",
+        "POST /browser",
+    ] {
+        let status = show(&pages, first).await.status;
+        assert!(matches!(status, 400 | 403), "{first}: {status}");
+    }
+    assert_eq!((world.dialed(), &*came.lock().unwrap()), (vec![], &0));
+    assert!(seen.try_recv().is_err(), "it reached the sandbox");
+
+    let mut stream = request(&pages, "CONNECT new.example:443", &[&right(&pages)]).await;
+    let mut told = greeted(&mut stream).await;
+    assert_eq!(world.dialed(), [SocketAddr::new(A, 443)]);
+    assert!(questions.try_recv().is_err(), "a page asks for an approval");
+    // What the user keeps from the agent is not kept from them.
+    let refused = piecrust_policy::domain::Host::parse("new.example").unwrap();
+    world.policy.lock().unwrap().refuse_host(refused);
+    stream.write_all(b"more").await.unwrap();
+    let more = async {
+        while !told.ends_with(b"more") {
+            assert!(stream.read_buf(&mut told).await.unwrap() > 0, "{told:?}");
+        }
+    };
+    timeout(PATIENCE, more).await.expect("it was cut off");
 }
 
 #[tokio::test]

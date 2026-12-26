@@ -176,6 +176,9 @@ impl Page {
             if tab.of_agent {
                 name.push_str(" (에이전트의 탭)");
             }
+            if tab.web {
+                name.push_str(" (웹 탭)");
+            }
             if self.browser.shown == Some(tab.id) {
                 name.push_str(" (보는 탭)");
             }

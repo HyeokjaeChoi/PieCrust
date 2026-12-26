@@ -16,9 +16,12 @@ const DATA: &str = "data";
 /// same as a switch does: Chrome drops switches that it does not know without a word, and this
 /// one has changed its name before. The third keeps every tab from files, and from addresses that
 /// start a program of the user: a click on `mailto:` opened their letters.
+/// The fourth keeps Chrome from connecting to hosts that no page asked for: it looked for its
+/// search engine beside every tab of the web.
 const PREFERENCES: &str = r#"{"ssl":{"error_override_allowed":false},
 "webrtc":{"ip_handling_policy":"disable_non_proxied_udp"},
-"policy":{"url_blocklist":["*"],"url_allowlist":["http://*","https://*","data:*"]}}"#;
+"policy":{"url_blocklist":["*"],"url_allowlist":["http://*","https://*","data:*"]},
+"net":{"network_prediction_options":2}}"#;
 /// Chrome's other processes may write for a moment after it has ended.
 const PATIENCE: Duration = Duration::from_secs(10);
 

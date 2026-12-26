@@ -31,7 +31,7 @@
 | CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
 | CP-21 **(새로 더함, 소유자 승인 전)** | 갈라내기와 되돌리기는 사용자의 파일, commit, 대화를 잃지 않는다. 앞 세션은 그대로 남고, 새 세션의 모델은 고른 메시지부터를 모른다. 파일은 사용자가 본 목록에서 고른 것만, 본 그대로일 때만 바뀐다. 에이전트의 편집 도구가 고치지 않은 파일은 처음에 골라 두지 않는다. 바꾸기 전에 돌아가는 길이 디스크에 있고, 30일 동안 남는다. 도중에 멈추면(kill, 가득 찬 디스크) 다음 시작이 무엇이 되돌아갔고 무엇이 아닌지 말하고, 그 상태에서도 취소할 수 있다 | 사용자의 일이 사라진다. 되돌렸다고 믿는다 | 진짜 세션을 단계마다 `kill -9`, 작은 디스크, 그 사이 바뀐 파일, 이상한 이름, 옆 세션 | 고르는 규칙의 property, mutant 0(`policy::points`) | M7 |
-| CP-24 **(새로 더함, 소유자 승인 전)** | 에이전트가 브라우저로 연 페이지는 이 세션의 샌드박스 안에서 도는 서버와 정책이 연 host에만 닿고, 승인을 일으키지 못한다. 새 host는 에이전트가 주소를 열 때만 묻는다. 페이지는 사용자의 loopback, 로컬 네트워크, 파일, 로그인에 닿지 못하고, 메일 같은 사용자의 다른 프로그램을 띄우지 못한다. 이 제한을 따르지 않는 Chrome은 쓰지 않는다. 모델이 받는 페이지의 글은 언제나 자료라고 적힌 울타리 안에 있다. 사용자가 친 글은 바깥 페이지에 가지 않고, 에이전트는 사용자의 탭을 모른다. Chrome은 사용자의 프로필을 쓰지 않고, 샌드박스가 바꿀 수 있는 프로그램이 아니며, 세션이 끝나면 프로세스와 프로필이 없다 | 에이전트가 쓴 페이지가 사용자의 다른 서비스나 로그인에 닿는다. 안의 코드가 페이지를 거쳐 정책 밖으로 데이터를 보낸다 | 진짜 Chrome과 진짜 proxy로, 설 수 있는 덫을 모두 놓고 나가려는 페이지를 연다. 진짜 pi와 샌드박스로 한 바퀴를 돌고, 도중에 세션 프로세스를 죽인다 | 주소와 울타리는 property. `policy::browser`의 놓친 mutant 0 | M7 |
+| CP-24 **(새로 더함, 소유자 승인 전)** | 에이전트가 브라우저로 연 페이지는 이 세션의 샌드박스 안에서 도는 서버와 정책이 연 host에만 닿고, 승인을 일으키지 못한다. 새 host는 에이전트가 주소를 열 때만 묻는다. 페이지는 사용자의 loopback, 로컬 네트워크, 파일, 로그인에 닿지 못하고, 메일 같은 사용자의 다른 프로그램을 띄우지 못한다. 이 제한을 따르지 않는 Chrome은 쓰지 않는다. 모델이 받는 페이지의 글은 언제나 자료라고 적힌 울타리 안에 있다. 프로젝트 탭에서 사용자가 친 글은 바깥 페이지에 가지 않고, 에이전트는 사용자의 탭을 모른다. 사용자가 따로 여는 웹 탭은 공인 주소에만 닿고 샌드박스 안의 서버에는 닿지 않으며, 쿠키와 저장소를 프로젝트 탭과 나누지 않는다. Chrome은 사용자의 프로필을 쓰지 않고, 샌드박스가 바꿀 수 있는 프로그램이 아니며, 세션이 끝나면 프로세스와 프로필이 없다 | 에이전트가 쓴 페이지가 사용자의 다른 서비스나 로그인에 닿는다. 안의 코드가 페이지를 거쳐 정책 밖으로 데이터를 보낸다 | 진짜 Chrome과 진짜 proxy로, 설 수 있는 덫을 모두 놓고 나가려는 페이지를 연다. 진짜 pi와 샌드박스로 한 바퀴를 돌고, 도중에 세션 프로세스를 죽인다 | 주소와 울타리는 property. `policy::browser`의 놓친 mutant 0 | M7 |
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
 
@@ -1914,6 +1914,8 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-12 | `cp12_gui_way_to_the_users_own_browser_loses_the_path` | all |
 | CP-12 | `cp12_gui_tab_or_bar_does_something_else` | all |
 | CP-12 | `cp12_tabs_of_the_browser_are_out_of_sight` | all |
+| CP-24 | `cp24_gui_address_for_a_web_tab_is_shown_in_part_or_opens_another` | all |
+| CP-24 | `cp24_gui_tab_of_the_web_is_taken_for_one_of_the_project` | all |
 | CP-25 | `cp25_server_of_a_job_is_not_found` | macos |
 | CP-25 | `cp25_server_of_a_job_is_not_found` | linux |
 | CP-04 | `cp04_skill_of_the_user_brings_what_is_not_theirs` | macos |
@@ -2119,6 +2121,8 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-24 | `cp24_user_gets_another_page_than_they_asked_for` | linux |
 | CP-24 | `cp24_user_types_a_login_into_an_outside_page_of_a_project_tab` | macos |
 | CP-24 | `cp24_user_types_a_login_into_an_outside_page_of_a_project_tab` | linux |
+| CP-24 | `cp24_tabs_of_two_kinds_share_a_cookie` | macos |
+| CP-24 | `cp24_tabs_of_two_kinds_share_a_cookie` | linux |
 | CP-06 | `cp06_text_typed_into_a_page_is_in_a_log` | all |
 | CP-24 | `cp24_page_takes_the_tab_where_it_cannot_get` | macos |
 | CP-24 | `cp24_server_that_has_just_begun_is_not_found` | macos |
@@ -2139,6 +2143,7 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 | CP-24 | `cp24_tool_and_policy_speak_differently` | all |
 | CP-24 | `cp24_listener_answers_without_its_password` | all |
 | CP-24 | `cp24_page_reaches_loopback_or_the_lan` | all |
+| CP-24 | `cp24_page_of_the_web_reaches_this_computer_or_the_sandbox` | all |
 | CP-24 | `cp24_page_takes_every_place_of_the_sandbox` | all |
 | CP-24 | `cp24_project_page_reaches_a_host_outside_the_policy` | all |
 | CP-24 | `cp24_refusal_of_a_page_is_lost_in_a_reset` | all |

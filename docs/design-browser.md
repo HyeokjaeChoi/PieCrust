@@ -9,10 +9,9 @@
 | 순서 | 일 | 끝나면 되는 것 | 크기 |
 |---|---|---|---|
 | 1b | [Python](#python-1b) | macOS에서 Python 개발 서버가 보인다 | M |
-| 3b | 웹 탭(둘째 context와 listener) | 바깥 페이지를 앱 안에서 본다 | M |
 | 5 | [대화에 넣기](#6-대화에-넣기) | 화면과 고른 요소가 입력칸에 들어간다 | S |
 
-1([안의 서버를 밖에서 보기](#2-안의-서버를-밖에서-보기)), 2([Chrome과 프로젝트 listener](#3-chrome과-listener), 도구 `browser_open`과 `browser_look`), 3(패널의 프로젝트 탭), 4(도구 `browser_act`)는 만들었다. 1b는 1에만, 3b와 5는 3에만 기댄다.
+1([안의 서버를 밖에서 보기](#2-안의-서버를-밖에서-보기)), 2([Chrome과 프로젝트 listener](#3-chrome과-listener), 도구 `browser_open`과 `browser_look`), 3(패널의 프로젝트 탭), 3b(웹 탭), 4(도구 `browser_act`)는 만들었다. 1b는 1에만, 5는 3에만 기댄다.
 
 ---
 
@@ -20,7 +19,7 @@
 
 ### GUI
 
-오른쪽 레일의 `브라우저`(⇧⌘U)는 서버 목록과 프로젝트 탭을 보인다. 웹 탭(3b)과 대화에 넣기(5)를 더하면 이렇게 된다.
+오른쪽 레일의 `브라우저`(⇧⌘U)는 서버 목록과 두 종류의 탭을 보인다. 대화에 넣기(5)를 더하면 이렇게 된다.
 
 ```
 브라우저                                                    ×
@@ -31,9 +30,7 @@
 │                       페이지                              │
 ```
 
-- 지금은 사용자가 적은 주소가 모두 프로젝트 탭에 열리고, 새 host는 도메인 승인 카드가 묻는다. 3b부터는 `localhost:…`만 프로젝트 탭이고 다른 것은 웹 탭이다.
-- 상태 줄에 종류가 더 붙는다: `프로젝트` 또는 `웹 · 에이전트는 이 탭을 보지 못합니다`.
-- 페이지가 정책 밖으로 가려 하면 지금은 보던 페이지를 두고 까닭을 한 줄로 보인다. 3b에서 그 줄에 주소 전체와 `웹 탭에서 열기`가 붙는다.
+- 종류는 주소가 정한다. `localhost:…`는 프로젝트 탭, 다른 것은 웹 탭이다. 보던 탭이 다른 종류면 새 탭에 연다. 새 창은 그것을 연 탭과 같은 종류다.
 - 5의 단추: `◎` 화면을 대화에 넣기, `⌖` 요소 고르기.
 
 ### TUI
@@ -52,11 +49,11 @@
 
 ### 한계와 셈
 
-port 32개, 한 port에 기다리는 연결 8개(모두 256개), 이어진 연결 128개, 아직 이름을 대지 않은 손님 32개. Linux에서 `piecrust-inside`가 거는 연결은 기다리는 것과 이어진 것을 합쳐 192개까지다. pi의 LLM 요청과 UI의 연결은 자리를 따로 센다. 세션 프로세스의 descriptor는 2까지 더해서 macOS에서 많아야 1,351개, Linux에서 1,967개이고 `DESCRIPTORS`는 둘 다 2048이다. 3b의 listener는 연결 64개와 밖으로 64개, 자기 것 셋을 더한다(131). Linux에서 2,098개가 되므로 3b에서 한도를 올린다.
+port 32개, 한 port에 기다리는 연결 8개(모두 256개), 이어진 연결 128개, 아직 이름을 대지 않은 손님 32개. Linux에서 `piecrust-inside`가 거는 연결은 기다리는 것과 이어진 것을 합쳐 192개까지다. pi의 LLM 요청과 UI의 연결은 자리를 따로 센다. 세션 프로세스의 descriptor는 모두 더해서 macOS에서 많아야 1,482개, Linux에서 2,098개이고 `DESCRIPTORS`는 둘 다 2304이다.
 
 ### 누가 무엇으로 들어오나
 
-listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 proxy다. 사용자의 브라우저 것은 서버 하나를 내줄 때마다 하나씩 생긴다. 프로젝트는 2에서, 웹은 3b에서 만든다. port는 새로 고르고, 정책의 `loopback_ports`나 run 디렉터리의 `ports` 목록과 겹치면 다시 고른다. 샌드박스는 첫째에만 닿는다.
+listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 proxy다. 사용자의 브라우저 것은 서버 하나를 내줄 때마다 하나씩, 프로젝트와 웹은 Chrome을 띄울 때마다 하나씩 생긴다. port는 새로 고르고, 정책의 `loopback_ports`나 run 디렉터리의 `ports` 목록과 겹치면 다시 고른다. 샌드박스는 첫째에만 닿는다.
 
 | 요청 | 안 | 프로젝트 | 웹 | 사용자의 브라우저 |
 |---|---|---|---|---|
@@ -89,10 +86,11 @@ listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 p
 
 - 찾는 자리는 상수다. macOS는 `/Applications`와 `~/Applications`의 `Google Chrome`, `Chromium`, `Microsoft Edge`, `Brave Browser`. Linux는 `/usr/bin`의 `google-chrome-stable`, `chromium`, `chromium-browser`, `microsoft-edge-stable`, `brave-browser`. 호스트 명령과 같은 규칙으로, 샌드박스가 쓸 수 있는 곳에 있으면 쓰지 않는다.
 - `sandbox::Browser::start(program, arguments, home)`이 띄운다. `/bin/sh -c 'exec "$@" 3<&0 4>&1 5>&2 </dev/null >/dev/null 2>&1' sh <program> …`이므로 새 `unsafe`가 없다. 5번에는 아무도 쓰지 않는다. 닫히면 Chrome이 끝난 것이다. 환경은 비우고 `HOME`, `CFFIXED_USER_HOME`, `TMPDIR`(셋 다 프로필 안. Linux의 `TMPDIR`은 `.`다: Chrome이 거기에 만드는 socket의 경로는 107바이트를 넘지 못한다), `PATH`(시스템의 것), `LANG`만 준다.
-- 프로필은 `~/.piecrust/<세션>.browser/`, 0700. 세션 폴더 옆이라 샌드박스가 읽지도 쓰지도 못한다. 끝날 때 지우고, 죽은 세션의 것은 지금의 청소가 세션 폴더와 함께 지운다. 시작하기 전에 `Default/Preferences`에 셋을 쓴다.
+- 프로필은 `~/.piecrust/<세션>.browser/`, 0700. 세션 폴더 옆이라 샌드박스가 읽지도 쓰지도 못한다. 끝날 때 지우고, 죽은 세션의 것은 지금의 청소가 세션 폴더와 함께 지운다. 시작하기 전에 `Default/Preferences`에 넷을 쓴다.
   - `{"ssl":{"error_override_allowed":false}}`
   - `{"webrtc":{"ip_handling_policy":"disable_non_proxied_udp"}}`. 아래의 switch와 같은 일이다. switch의 이름이 이미 한 번 바뀌었고 Chrome은 모르는 switch를 말없이 버리므로 둘 다 둔다.
   - `{"policy":{"url_blocklist":["*"],"url_allowlist":["http://*","https://*","data:*"]}}`. 파일과 다른 프로그램의 주소를 막는다. 이것이 없으면 `mailto:`를 누를 때 **사용자의 메일 프로그램이 뜬다**(CI의 macOS에서 보았다). 조직이 관리하는 Chrome에서는 조직의 목록이 우리 것을 대신하므로 시작할 때 확인한다.
+  - `{"net":{"network_prediction_options":2}}`. 이것이 없으면 Chrome이 웹 탭 옆에서 아무 페이지도 부르지 않은 `www.google.com`에 미리 연결한다(시험에서 보았다). 시작할 때 확인하지는 못한다.
 - 끝낼 때는 pipe를 닫는다. 0.3초 안에 스스로 끝나고 남기는 것이 없다. 3초 뒤에도 있으면(멈춘 페이지) `SIGKILL`. **`disposeOnDetach`를 켠 context에 탭이 있으면 159는 pipe가 닫혀도 끝나지 않는다.** 그래서 켜지 않는다. `SIGTERM`은 쓰지 않는다: 사용자의 임시 폴더에 `com.google.Chrome.*` 폴더가 남는다. macOS의 `MacAppCodeSignClone`은 끈다: 다 끝난 뒤에 청소 프로그램을 따로 띄우고, 그것이 지운 프로필 폴더를 다시 만든다. 세션 프로세스가 `kill -9`로 죽어도 pipe가 닫힌다.
 
 ```
@@ -119,7 +117,7 @@ listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 p
 
 1. `Browser.getVersion`이 159 이상(재어 본 가장 낮은 판).
 2. 브라우저 session에서 `Fetch.enable {handleAuthRequests: true, patterns: [{urlPattern: "*", resourceType: "Document"}]}`와 `Target.setAutoAttach {autoAttach, waitForDebuggerOnStart, flatten, filter: page}`. 우리가 만든 탭은 바로 잇고, 나머지는 아래의 새 창이다.
-3. context: `Target.createBrowserContext {proxyServer, proxyBypassList: "<-loopback>"}`와 `Browser.setDownloadBehavior {behavior: "deny", eventsEnabled: true}`. 지금은 프로젝트의 것 하나이고, 3b에서 웹의 것을 더한다. 탭마다 `WebAuthn.enable`을 불러 빈 가상 인증기만 보인다(패스키와 Touch ID 창이 뜨지 않게).
+3. context: `Target.createBrowserContext {proxyServer, proxyBypassList: "<-loopback>"}`와 `Browser.setDownloadBehavior {behavior: "deny", eventsEnabled: true}`. 프로젝트와 웹의 것이 하나씩이다. 탭마다 `WebAuthn.enable`을 불러 빈 가상 인증기만 보인다(패스키와 Touch ID 창이 뜨지 않게).
 4. **확인**: context마다 세 가지를 본다. **하나라도 어긋나면 이 Chrome을 쓰지 않는다.** "이 Chrome은 PieCrust의 제한을 따르지 않습니다"를 보인다.
    - TCP: `http://localhost:<첫째 listener의 port>/<임의의 경로>`를 연다. 요청이 자기 listener에 오고 첫째 listener에는 아무것도 오지 않아야 한다. listener는 그 경로를 알아보고 표로 넘기지 않는다.
    - 막은 주소: 우리가 `file:///`와 `piecrust-check:`를 연다. 둘 다 `net::ERR_BLOCKED_BY_ADMINISTRATOR`여야 한다.
@@ -167,7 +165,6 @@ listener는 네 가지이고 모두 `127.0.0.1`에 있다. 첫째는 세션의 p
 
 지금의 타입은 `protocol/src/browser.rs`에 있다. 번호 있는 사건이 아니라 `Approval`처럼 옆길로 가고 기록에 남지 않는다. session loop는 브라우저를 모른다. 뒤의 단계가 더할 것:
 
-- 3b: `Tab`에 종류. `ToBrowser::Open`은 그대로다. 종류는 주소가 정한다.
 - 5: `ToBrowser::Take`(화면, 요소, 그만두기)와 그 답. 고른 글을 옮기는 `Copy`와 `Copied`는 있다.
 
 ---
@@ -214,7 +211,7 @@ form#login > button.primary
 | 인쇄 | 아무 일도 없다. `print()`는 곧 돌아온다 |
 | 새 창 | 3절. 로그인 팝업처럼 부모와 말해야 하는 창은 되지 않는다 |
 | 위치, 카메라, 마이크, 알림, 클립보드 읽기 | 거부. 묻지 않는다 |
-| 클립보드 쓰기 | 프로젝트 탭에서는 되지 않아야 한다. 에이전트의 클릭도 진짜 클릭이라 사용자의 클립보드에 터미널 명령을 넣을 수 있다. 웹 탭은 3b에서 따로 정한다(막으면 문서의 "복사" 단추가 죽는다) |
+| 클립보드 쓰기 | 프로젝트 탭에서는 되지 않아야 한다. 에이전트의 클릭도 진짜 클릭이라 사용자의 클립보드에 터미널 명령을 넣을 수 있다. 웹 탭은 막지 않는다: 에이전트가 누르지 못하고, 막으면 문서의 "복사" 단추가 죽는다. 고른 글은 어느 탭에서든 ⌘C로 가져온다 |
 | 앱의 OAuth 로그인("GitHub으로 로그인") | **패널에서 되지 않는다.** 바깥 페이지에 글쇠가 가지 않는다. 내 브라우저에서 연다 |
 | 소리, 말하기 | 나지 않는다 |
 | 패스키 | 빈 가상 인증기만 보인다 |
@@ -255,15 +252,11 @@ form#login > button.primary
 
 ## 10. Critical path
 
-새 **CP-24**: 브라우저의 페이지는 그 종류의 listener가 허락한 곳에만 닿고, 승인을 일으키지 못한다. 에이전트는 사용자의 **웹** 탭을 보지도 움직이지도 못하고, 프로젝트 탭에는 사용자의 로그인이 들어가지 않는다. 사용자의 프로필과 파일을 쓰지 않고, 세션이 끝나면 프로세스와 프로필이 없다.
+새 **CP-24**: 브라우저의 페이지는 그 종류의 listener가 허락한 곳에만 닿고, 승인을 일으키지 못한다. 에이전트는 사용자의 탭을 보지도 움직이지도 못하고, 프로젝트 탭에는 사용자의 로그인이 들어가지 않는다. 웹 탭은 쿠키를 따로 두고 공인 주소에만 닿는다. 사용자의 프로필과 파일을 쓰지 않고, 세션이 끝나면 프로세스와 프로필이 없다.
 
 CP-25는 [critical-paths.md](critical-paths.md)에 있다.
 
-만든 시험은 [critical-paths.md](critical-paths.md)에 있다. 뒤의 단계가 더할 것:
-
-| 테스트 | 단계 | crate |
-|---|---|---|
-| `cp24_tabs_of_two_kinds_share_a_cookie` | 3b | boundary |
+만든 시험은 [critical-paths.md](critical-paths.md)에 있다.
 
 진짜 Chrome의 시험(`boundary::browser::tests`와 `session`의 셋)은 loopback의 가짜 서버만 부르고, 바깥의 이름은 proxy의 시험용 `outside`가 답한다. Chrome이 없으면 건너뛰지 않고 실패한다. 도는 곳은 `ci.yml`의 macOS와 Ubuntu job이다(runner에 Chrome이 있다). WSL2 job은 Chrome이 없으므로 이 시험들만 이름으로 뺀다. `ci.yml`은 게이트 파일이라 그 PR은 소유자가 병합한다. `policy::browser`는 놓친 mutant 0. 페이지가 사용자의 클립보드에 쓸 수 있는지는 CI에서만 본다. 쓸 수 있으면 프로젝트 탭은 `Browser.setPermission`과 스크립트로 막고 나서 3이나 4를 낸다.
 
