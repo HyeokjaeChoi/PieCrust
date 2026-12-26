@@ -147,6 +147,18 @@ impl Commands {
         &self.reach
     }
 
+    /// The file with what the user keeps out of all repositories.
+    #[cfg(unix)]
+    pub(crate) fn excludes(&self, git: &Path, git_dir: Option<&Path>) -> Option<PathBuf> {
+        let asked = crate::author::Asked {
+            program: git,
+            git_dir,
+            user: &self.environment,
+            reach: &self.reach,
+        };
+        asked.excludes()
+    }
+
     /// Reads the disk.
     pub(crate) fn find(&self, request: &Request) -> Result<HostCommand, Refusal> {
         let from = match request.directory() {
