@@ -784,7 +784,7 @@ fn cp12_gui_terminal_leaves_nothing_of_the_conversation() {
     }
     // A press says where the next key goes, without a pause.
     letters(&mut ui, "x");
-    ui.window.click_by_role("textbox", "메시지");
+    ui.click_waits("textbox", "메시지");
     letters(&mut ui, "글");
     assert_eq!(ui.sent(), []);
     // It has put the caret somewhere in the lines.

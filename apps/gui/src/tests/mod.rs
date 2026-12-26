@@ -184,6 +184,15 @@ impl Ui {
         }
     }
 
+    /// A click that the window has not heard yet.
+    fn click_waits(&mut self, role: &str, name: &str) {
+        let place = (self.window.core()).find_click_point_by_role(None, role, name);
+        let (x, y) = place.unwrap();
+        self.window.pointer_move(x, y);
+        self.window.pointer_down(x, y);
+        self.window.pointer_up(x, y);
+    }
+
     fn press(&mut self, key: Key) {
         self.chord(key, Mods::NONE);
     }
