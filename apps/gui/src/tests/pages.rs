@@ -2288,7 +2288,7 @@ fn cp12_gui_question_touches_the_conversation() {
         let elements = ui.window.elements();
         let above = elements
             .iter()
-            .find(|element| element.path.ends_with("/chat/above-input"));
+            .find(|element| element.path.ends_with("/chat/#0"));
         let [_, y, _, height] = above.unwrap().rect;
         let apart = named(&ui, "group", "에이전트의 질문").rect[1] - y - height;
         assert!(apart >= theme::S2 - 0.5, "{size:?}: {apart}");
@@ -2336,4 +2336,22 @@ fn cp12_gui_icon_of_the_rail_is_out_of_reach() {
     // Some systems wait for the pointer to move before they call it a drag.
     ui.window.pointer_move(x + 2.0 * theme::RAIL, y);
     assert!(ui.window.core_mut().take_titlebar_action().is_some());
+}
+
+#[test]
+fn cp12_gui_menu_below_the_input_covers_it() {
+    for size in [SMALL, USUAL] {
+        let mut ui = Ui::new(size);
+        ui.events(fixtures::status());
+        ui.events([Event::UserMessage("고쳐 줘".into())]);
+        for button in ["모델, Claude Sonnet 4.6", "토큰, 컨텍스트 24%"] {
+            ui.click("button", button);
+            let elements = ui.window.elements();
+            let menu = elements.iter().find(|element| element.role == "menu");
+            let [_, y, _, height] = menu.unwrap().rect;
+            let input = named(&ui, "textbox", "메시지").rect[1];
+            assert!(y + height <= input, "{size:?} {button}: {} {input}", y + height);
+            ui.press(Key::Escape);
+        }
+    }
 }

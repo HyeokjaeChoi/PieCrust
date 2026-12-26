@@ -8,7 +8,7 @@ use piecrust_core::status::{Effort, Order, Status};
 
 use super::model::Chat;
 use super::ui::focus;
-use crate::shared::kit::theme::{self, S1, S3};
+use crate::shared::kit::theme::{self, S1, S2, S3};
 use crate::shared::kit::{El, Kit, Menu, MenuItem, MenuState, Placement, Tx, col, quiet, row, tag};
 use crate::shared::{Port, Request};
 
@@ -18,6 +18,8 @@ pub(crate) struct Menus {
     pub(super) model: MenuState,
     effort: MenuState,
     usage: MenuState,
+    /// How tall the input was drawn. The menus of the row below it open above it.
+    pub(super) input: f32,
 }
 
 impl Menus {
@@ -27,9 +29,6 @@ impl Menus {
         self.usage.close();
     }
 }
-
-/// The key of what is above the input.
-pub(super) const ABOVE_INPUT: &str = "above-input";
 
 /// Only what the harness has said so far and the user wants to see.
 pub(super) fn buttons<S: 'static>(
@@ -55,7 +54,8 @@ pub(super) fn buttons<S: 'static>(
                     .min_w(0.0),
             )
             .placement(Placement::TopEnd)
-            .boundary(ABOVE_INPUT)
+            // Over the input, and the gap between it and the button.
+            .gutter(chat.menus.input + S2)
             .min_width(theme::MENU)
             .open_state(open, move |state: &mut S| {
                 of(&mut (port.get_mut)(state).menus)

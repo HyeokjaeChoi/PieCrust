@@ -116,8 +116,6 @@ fn work<S: 'static>(chat: &Chat, around: Around, session: El, k: &Kit, port: Por
         middle
     };
     let work = col()
-        // The menus of the row below the input stay inside, and so cover neither it nor the input.
-        .key(harness::ABOVE_INPUT)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -891,7 +889,10 @@ fn composer<S: 'static>(
         // button in it has its own ring. (A ring for the key "input" would also light up for
         // every other field: the last part of the path of each is "input".)
         .focus_visible_within_ring(theme::HAIR, -theme::HAIR, k.stroke.contrast)
-        .focus_within_ring_except("actions");
+        .focus_within_ring_except("actions")
+        .on_layout(move |state: &mut S, rect: [f32; 4]| {
+            (port.get_mut)(state).menus.input = rect[3];
+        });
     // What comes above the input opens, so that the conversation does not jump. What a session
     // brings along is there: its place is new with it.
     let opens = |name: &str, content: Option<El>| {
