@@ -463,7 +463,7 @@ fn menu_area(buffer: &mut Buffer, space: Rect, rows: usize) -> Rect {
     area
 }
 
-fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: &str) {
+fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: (Option<&str>, &str)) {
     let inner = indent(area, theme::INDENT);
     let quote = |buffer: &mut Buffer, text, style| {
         paint(buffer, inner, theme::QUOTE, theme::QUIET);
@@ -555,7 +555,13 @@ fn part_text(item: &Item, part: Part) -> &str {
     }
 }
 
-fn draw_label(buffer: &mut Buffer, area: Rect, item: &Item, folded: usize, about: &str) {
+fn draw_label(
+    buffer: &mut Buffer,
+    area: Rect,
+    item: &Item,
+    folded: usize,
+    (verb, about): (Option<&str>, &str),
+) {
     let (label, style): (&str, Style) = match item {
         // `draw_row` marks it from the first column on.
         Item::User(_) | Item::Answer(..) | Item::Announcement(_) => return,
@@ -584,7 +590,12 @@ fn draw_label(buffer: &mut Buffer, area: Rect, item: &Item, folded: usize, about
                 width: area.width / 2,
                 ..area
             };
-            let x = paint_clipped(buffer, name, first_line(tool.name.as_str()), theme::STRONG);
+            let x = paint_clipped(
+                buffer,
+                name,
+                verb.unwrap_or_else(|| first_line(tool.name.as_str())),
+                theme::STRONG,
+            );
             let x = paint(buffer, indent(area, x + 1 - area.x), state, style);
             let place = indent(area, x + theme::INDENT - area.x);
             paint_clipped(buffer, place, about, theme::PLAIN);

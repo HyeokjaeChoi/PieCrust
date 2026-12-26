@@ -16,7 +16,7 @@ fn cp12_gui_part_of_the_conversation_is_missing() {
     let (work, answer) = events.split_at(answer.unwrap());
     // While it works each step has a line.
     let mut ui = Ui::after(USUAL, work.to_vec());
-    let failed = "bash cargo test -p parser, 실패";
+    let failed = "실행 cargo test -p parser, bash, 실패";
     assert!(ui.names("button").contains(&failed.into()));
     // What somebody reads stays open when the answer comes.
     let mut reads = Ui::after(USUAL, work.to_vec());
@@ -34,9 +34,9 @@ fn cp12_gui_part_of_the_conversation_is_missing() {
     for expected in [
         "파서 테스트가 실패해. 원인을 찾아서 고쳐 줘.",
         "먼저 실패하는 테스트를 본다.",
-        "bash",
+        "실행",
         "실패",
-        "edit",
+        "고치기",
         "완료",
         "남긴 것입니다.",
         "이제 테스트 셋이 모두 통과합니다.",
@@ -434,18 +434,27 @@ fn cp12_gui_tool_line_does_not_say_what_the_tool_does() {
     let mut ui = Ui::after(USUAL, events);
     let lines = ui.names("button");
     for expected in [
-        "bash cargo test …, 준비 중",
-        "read src/parser.rs, 준비 중",
+        "실행 cargo test …, bash, 준비 중",
+        "읽기 src/parser.rs 40행부터, read, 준비 중",
+        // A tool that is not one of ours keeps its name.
         r#"tracker {"issue":42}, 실행 중"#,
-        "bash, 준비 중",
+        "실행, bash, 준비 중",
     ] {
         assert!(lines.contains(&expected.into()), "{expected}: {lines:#?}");
     }
     // Nothing of the call is left out below its line.
-    ui.click("button", "bash cargo test …, 준비 중");
+    ui.click("button", "실행 cargo test …, bash, 준비 중");
     for expected in ["cargo clippy", "timeout", "120"] {
         assert!(ui.shows(expected), "{expected}");
     }
+    // What is only words of the model is not shown as JSON, under the real name of the tool.
+    let steps = r#"{"steps":[{"text":"줄 나누기 고치기","state":"done"}]}"#;
+    let events = fixtures::message(&[fixtures::call("1", "todo", steps)]);
+    let mut ui = Ui::after(USUAL, events);
+    ui.click("button", "할 일 1개 중 1개 끝남, todo, 준비 중");
+    assert!(ui.shows("완료, 줄 나누기 고치기"), "{:#?}", ui.texts());
+    assert!(ui.texts().contains(&"todo".into()), "{:#?}", ui.texts());
+    assert!(!ui.shows("steps"), "{:#?}", ui.texts());
 }
 
 #[test]

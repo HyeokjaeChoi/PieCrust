@@ -4,6 +4,7 @@ use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
 use std::rc::Rc;
 
+use piecrust_core::status::Step;
 use rune::{
     Anim, Color, Cursor, El, GrowthSpec, Icon, Key, LiveRegion, Phase, ScrollSpec, Spring,
     TextHighlight, TextStyle, Transition, Tx, col, el, icon, row, text,
@@ -13,7 +14,7 @@ use rune_kit::{
     Keybind, RollingText, TextArea, TextAreaMetrics, TextInput,
 };
 
-use super::icons::COPY;
+use super::icons::{COPY, STEP_DONE, STEP_NOW, STEP_OPEN};
 use super::pressed::{Button, IconButton};
 use super::theme::{self, Ground, Kit};
 
@@ -818,6 +819,30 @@ pub(crate) fn lines<S: 'static>(
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
         .child(rows)
+}
+
+/// A step of the list of what is to do, with the sign of its state.
+pub(crate) fn step_line(k: &Kit, step: Step, words: &str) -> El {
+    let (state, color, sign, ink) = match step {
+        Step::Done => ("완료", k.fg.muted, &STEP_DONE, k.fg.subtle),
+        Step::Doing => ("지금", k.fg.neutral, &STEP_NOW, k.fg.accent),
+        Step::Open => ("남음", k.fg.neutral, &STEP_OPEN, k.fg.subtle),
+    };
+    // At the first line of the words.
+    let sign = el()
+        .size(theme::ICON, theme::ICON)
+        .mt((theme::NOTE.line_height - theme::ICON) / 2.0)
+        .a11y_hidden()
+        .child(turning(sign, ink));
+    let line = row()
+        .role("listitem")
+        .label(format!("{state}, {words}"))
+        .w_full()
+        .gap(theme::S2)
+        .items_start()
+        .child(sign)
+        .child(paragraph(words, theme::NOTE, color).grow(1.0));
+    listed(line)
 }
 
 #[cfg(test)]

@@ -3,11 +3,11 @@ use std::rc::Rc;
 use piecrust_client::attach::{listed, written};
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
-use piecrust_client::{Command, OPENING, State};
+use piecrust_client::{Command, OPENING, State, tool_row};
 use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
 
 use super::aim;
-use super::call::about;
+use super::call::{Drawn, about};
 use super::find::{self, Part, To, marks};
 use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
@@ -18,7 +18,7 @@ use crate::shared::kit::{
     PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
     card as kit_card, col, copies_words, disclosure, dot, el, failed, faint_button, floating,
     gives, glyphs, icon_button, label, lines, live, mark, paragraph, path, popping, pressable,
-    prose, raised, row, swapping, tag, thumbnail, unfolding, waits_for_another,
+    prose, raised, row, step_line, swapping, tag, thumbnail, unfolding, waits_for_another,
 };
 use crate::shared::{Port, Request};
 
@@ -527,15 +527,29 @@ impl<S: 'static> Row<S> {
             ToolState::Cut => Some(tag(state, theme::SMALL, k.fg.warning)),
         };
         let name = first_line(&tool.name);
-        let about = match (about(&tool.input), tool.state) {
-            (Some(about), _) => about,
-            // Half of it says little, and it would move with each piece.
-            (None, ToolState::Requested) => Text::default(),
-            (None, _) => Text::new(first_line(&tool.input)),
+        let half = tool.state == ToolState::Requested;
+        let ours = tool_row(tool.name.as_str(), &tool.input, half);
+        // Our word for one of our tools, in the font of the app. Any other keeps the name that it
+        // came with, as code.
+        let (called, about, font, then) = match &ours {
+            Some(row) => {
+                let called = tag(row.verb, theme::UI, k.fg.muted).help(name);
+                let font = if row.code { theme::CODE } else { theme::UI };
+                (called, row.about.clone(), font, row.then.as_str())
+            }
+            None => {
+                let called = tag(name, theme::CODE, k.fg.muted).help_when_truncated(name);
+                let about = match (about(&tool.input), tool.state) {
+                    (Some(about), _) => about,
+                    // Half of it says little, and it would move with each piece.
+                    (None, ToolState::Requested) => Text::default(),
+                    (None, _) => Text::new(first_line(&tool.input)),
+                };
+                (called, about, theme::CODE, "")
+            }
         };
         let about = about.as_str();
-        let called = tag(name, theme::UI, k.fg.muted)
-            .help_when_truncated(name)
+        let called = called
             .truncate()
             // What it works on is cut, not its name.
             .shrink_by(0.0)
@@ -545,13 +559,18 @@ impl<S: 'static> Row<S> {
             .gap(S2)
             .center_y()
             .child(self.marked(chat, id, Part::Text, called))
-            .child(label(about, theme::CODE, k.fg.subtle))
+            .children((!about.is_empty()).then(|| label(about, font, k.fg.subtle)))
+            .children((!then.is_empty()).then(|| tag(then, theme::UI, k.fg.subtle)))
             // Another state is another element, which fades in.
             .children(sign.map(|sign| waits_for_another(sign).key(state)));
-        let spoken = if about.is_empty() {
-            format!("{name}, {state}")
-        } else {
-            format!("{name} {about}, {state}")
+        let spoken = match &ours {
+            Some(row) => {
+                let said = [row.verb, about, then].into_iter();
+                let said: Vec<_> = said.filter(|words| !words.is_empty()).collect();
+                format!("{}, {name}, {state}", said.join(" "))
+            }
+            None if about.is_empty() => format!("{name}, {state}"),
+            None => format!("{name} {about}, {state}"),
         };
         let head = disclosure(k, spoken, unfolded.is_some(), line).on_press(self.toggle(id));
         let detail = unfolded.map(|unfolded| self.call(chat, id, tool, unfolded));
@@ -598,6 +617,17 @@ impl<S: 'static> Row<S> {
         let named = |name: El, content: El| col().w_full().gap(S1).child(name).child(content);
         let title = |words: &str| label(words, theme::SMALL, k.fg.muted);
         let input = unfolded.parts.iter().enumerate().map(|(nth, part)| {
+            match part.drawn {
+                Drawn::Code => {}
+                Drawn::Words => {
+                    let text = paragraph(part.text.as_str(), theme::NOTE, k.fg.neutral);
+                    return self.marked(chat, id, Part::Input(nth), text);
+                }
+                Drawn::Step(step) => {
+                    let line = step_line(k, step, part.text.as_str());
+                    return self.marked(chat, id, Part::Input(nth), line);
+                }
+            }
             let name = part.name.as_str();
             let content = if part.starts.len() > theme::OUTPUT_LINES {
                 long(
@@ -626,9 +656,15 @@ impl<S: 'static> Row<S> {
             );
             named(title("출력"), content)
         });
+        // Which tool it was, where the row says our word for it.
+        let real = tool_row(tool.name.as_str(), &tool.input, false).map(|_| {
+            let real = label(first_line(&tool.name), theme::CODE, k.fg.muted);
+            self.marked(chat, id, Part::Text, real)
+        });
         inside(
             col()
                 .gap(S3)
+                .children(real)
                 .children(input)
                 .children(output)
                 .children(shortened(k, &tool.output)),

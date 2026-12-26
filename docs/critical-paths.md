@@ -647,6 +647,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_state_of_the_work_goes_unnoticed` | linux |
 | CP-12 | `cp12_gui_tool_line_does_not_say_what_the_tool_does` | macos |
 | CP-12 | `cp12_gui_tool_line_does_not_say_what_the_tool_does` | linux |
+| CP-12 | `cp12_row_of_a_tool_says_something_else_than_its_call` | all |
+| CP-11 | `cp11_foreign_tool_looks_like_one_of_ours` | all |
 | CP-12 | `cp12_gui_waiting_prompt_is_gone_from_the_window` | macos |
 | CP-12 | `cp12_gui_waiting_prompt_is_gone_from_the_window` | linux |
 | CP-12 | `cp12_gui_window_of_some_size_hides_the_way_back` | macos |

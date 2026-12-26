@@ -846,7 +846,7 @@ fn is_shell(item: &Item) -> bool {
 
 fn unfold(item: &Item) -> Unfolded {
     let (parts, starts) = match item {
-        Item::Tool(tool) => (parts(&tool.input), starts(tool.output.as_str())),
+        Item::Tool(tool) => (parts(&tool.name, &tool.input), starts(tool.output.as_str())),
         _ => (Rc::from([]), Rc::from([])),
     };
     Unfolded {

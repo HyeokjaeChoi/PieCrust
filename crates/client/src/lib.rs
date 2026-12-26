@@ -69,6 +69,7 @@ mod settings;
 mod shell;
 mod shortcuts;
 pub mod slash;
+mod tool_row;
 mod tree;
 pub mod voice;
 
@@ -104,6 +105,7 @@ pub use servers::{Servers, open_address};
 pub use settings::{Settings, SettingsFile, StatusPart, Theme};
 pub use shortcuts::{Action, bound, rebind};
 use tokio::sync::mpsc;
+pub use tool_row::{ToolRow, one_line, tool_row};
 pub use tree::{Opened, Row, RowEntry, Tree};
 
 /// What a UI says while a session opens: why that can take as long as the user does.

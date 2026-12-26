@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use piecrust_client::tool_row;
 use piecrust_core::find::Words;
 use piecrust_core::{Item, ItemId, Text};
 
@@ -72,7 +73,7 @@ impl Find {
                 .for_each(|text| look(id, Part::Text, text));
             let Item::Tool(tool) = item else { continue };
             if escaped || words.are_in(tool.input.as_str()) {
-                for (nth, part) in parts(&tool.input).iter().enumerate() {
+                for (nth, part) in parts(&tool.name, &tool.input).iter().enumerate() {
                     look(id, Part::Input(nth), &part.text);
                 }
             }
@@ -129,7 +130,10 @@ impl Chat {
     fn reveal(&mut self, at: Place, tx: &mut Tx) {
         let id = at.item;
         let folded = match self.session().transcript().get(id) {
-            Some(Item::Tool(_)) => at.part != Part::Text,
+            // A row with our word for the tool shows its name only when it is open.
+            Some(Item::Tool(tool)) => {
+                at.part != Part::Text || tool_row(tool.name.as_str(), &tool.input, false).is_some()
+            }
             Some(Item::Thinking(..)) => true,
             Some(Item::User(_)) => at.start >= LONG_PROMPT,
             _ => false,
