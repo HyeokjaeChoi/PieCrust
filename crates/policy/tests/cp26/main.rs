@@ -8,6 +8,7 @@
 mod choices;
 mod ledger;
 mod prices;
+mod search;
 mod usage;
 
 use std::time::Duration;
