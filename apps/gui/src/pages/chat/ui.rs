@@ -10,7 +10,7 @@ use super::aim;
 use super::call::{Drawn, about};
 use super::find::{self, Part, To, marks};
 use super::harness;
-use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
+use super::model::{Chat, Fold, LONG_PROMPT, Taken, Tone, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
@@ -1521,7 +1521,8 @@ fn status<S: 'static>(
     let attached = chat.seat.state == State::Attached;
     let inside = attached && chat.session.turn() != Turn::Ended;
     let (words, color): (String, _) = match chat.note {
-        Some(note) => (note.into(), k.fg.warning),
+        Some((note, Tone::Problem)) => (note.into(), k.fg.warning),
+        Some((note, Tone::News)) => (note.into(), k.fg.subtle),
         None if chat.seat.state == State::Lost => (turn, k.fg.critical),
         None if chat.goes_on() => (turn, k.fg.accent),
         None => (turn, k.fg.subtle),

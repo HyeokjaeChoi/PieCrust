@@ -515,7 +515,7 @@ impl App {
             && let Ok(after) = Inside::read(self.chat.session())
             && after.ended_since(&before)
         {
-            self.chat.say(jobs::ENDED);
+            self.chat.report(jobs::ENDED);
         }
     }
 
@@ -574,7 +574,7 @@ impl App {
                     "그때 첨부한 파일은 함께 오지 않습니다. 필요하면 다시 첨부하세요",
                 ));
             } else if !files {
-                self.chat.say(branch::OPENED);
+                self.chat.report(branch::OPENED);
             }
         }
     }
@@ -764,7 +764,7 @@ impl App {
                     self.go_back(tx);
                     chat::focus(tx);
                     self.chat
-                        .say("계획 모드를 껐습니다. 계획을 고친 뒤 Enter로 보내세요");
+                        .report("계획 모드를 껐습니다. 계획을 고친 뒤 Enter로 보내세요");
                 }
             }
             Request::Leave => {

@@ -65,7 +65,7 @@ pub(crate) struct Chat {
     pub(super) draft: TextEdit,
     pub(super) find: Option<Find>,
     /// Said under the input until the next key or answer.
-    pub(super) note: Option<&'static str>,
+    pub(super) note: Option<(&'static str, Tone)>,
     /// The problem whose button to try again was pressed. It does not press twice.
     retried: Option<ItemId>,
     /// Of the command that a problem of the start asks for.
@@ -443,7 +443,7 @@ impl Chat {
             self.returned(message);
         }
         if !back.is_empty() {
-            self.say("대기 중이던 메시지를 입력란에 돌려놓았습니다");
+            self.report("대기 중이던 메시지를 입력란에 돌려놓았습니다");
         }
         self.follow_question();
         self.follow();
@@ -778,19 +778,19 @@ impl Chat {
     pub(super) fn submit(&mut self, steers: bool) -> Option<Request> {
         if let Some(command) = self.draft.text.strip_prefix('!') {
             let command = command.trim().to_owned();
-            self.note = self.no_shell(&command);
+            self.note = self.no_shell(&command).map(problem);
             return (self.note.is_none()).then_some(Request::Send(Command::Shell(command)));
         }
         match meaning(&self.draft.text, &self.own, &self.session) {
             Meaning::Prompt => {}
             Meaning::Own(own) => return Some(Request::Run(own.names[1])),
             Meaning::Unknown => {
-                self.note = Some("없는 명령이라 보내지 않았습니다. /를 쓰면 명령이 보입니다");
+                self.say("없는 명령이라 보내지 않았습니다. /를 쓰면 명령이 보입니다");
                 return None;
             }
         }
         // Without a session the desk of the app knows better why it cannot be sent.
-        self.note = match self.session.turn() {
+        let why = match self.session.turn() {
             Turn::Stopping => Some("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
             Turn::Ended => Some("끝난 세션입니다. 이어서 하기를 누르면 보낼 수 있습니다"),
             Turn::Idle if !self.session.takes_prompts() => {
@@ -798,6 +798,7 @@ impl Chat {
             }
             Turn::Idle | Turn::Waiting | Turn::Running => None,
         };
+        self.note = why.map(problem);
         let prompt = self.draft.text.as_str();
         let goes = matches!(self.session.turn(), Turn::Waiting | Turn::Running);
         let files = !self.tray.files().is_empty();
@@ -864,9 +865,26 @@ impl Chat {
         self.note = None;
     }
 
-    pub(crate) fn say(&mut self, note: &'static str) {
-        self.note = Some(note);
+    /// Says what kept something from being done, or went wrong.
+    pub(crate) fn say(&mut self, why: &'static str) {
+        self.note = Some(problem(why));
     }
+
+    /// Says what went as it was meant, which is no warning.
+    pub(crate) fn report(&mut self, news: &'static str) {
+        self.note = Some((news, Tone::News));
+    }
+}
+
+/// How what the status line says for a moment is meant.
+#[derive(Clone, Copy)]
+pub(super) enum Tone {
+    Problem,
+    News,
+}
+
+fn problem(why: &'static str) -> (&'static str, Tone) {
+    (why, Tone::Problem)
 }
 
 /// What came of a choice in the menu of the commands.

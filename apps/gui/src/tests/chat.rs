@@ -4,8 +4,9 @@ use piecrust_client::attach::ATTACHED_MARK;
 use piecrust_core::Block;
 use piecrust_core::status::Order;
 
+use super::sessions::{answered, new_session_arrives, press_on_message, requested, three_prompts};
 use super::*;
-use crate::shared::kit::{ClipboardContent, ClipboardImage, Pictures};
+use crate::shared::kit::{ClipboardContent, ClipboardImage, KitEnv, Pictures, theme};
 
 #[test]
 fn cp12_gui_part_of_the_conversation_is_missing() {
@@ -874,4 +875,47 @@ fn cp07_gui_attached_file_goes_to_another_workspace() {
         ui.texts()
     );
     remove(folder);
+}
+
+#[test]
+fn cp12_gui_news_is_said_in_the_colour_of_a_warning() {
+    let k = theme::build(&KitEnv::new(false));
+    let colour = |ui: &Ui, words: &str| {
+        let elements = ui.window.elements();
+        let said = elements
+            .iter()
+            .find(|element| element.text.as_deref() == Some(words));
+        said.unwrap_or_else(|| panic!("no {words}: {:?}", ui.texts()))
+            .text_color
+    };
+    // A new session opened as was meant.
+    let mut ui = Ui::with(USUAL, false, three_prompts());
+    press_on_message(&mut ui, 2);
+    ui.click("button", "대화만으로 새 세션");
+    let branch = requested(&ui);
+    ui.update(answered(&branch, Ok("")));
+    drop(ui.sent());
+    new_session_arrives(&mut ui, &branch);
+    let opened = colour(&ui, "앞의 대화로 새 세션을 열었습니다");
+    assert_eq!(opened, Some(k.fg.subtle));
+
+    // Messages that waited are in the input again, as was asked.
+    let mut ui = Ui::after(USUAL, fixtures::stream_without_breaks(1));
+    let queued = Event::PromptAnswered(0, PromptAnswer::Queued);
+    ui.events([Event::Submit("파서부터".into()), queued]);
+    ui.click("button", "대기 중인 메시지를 입력란으로 되돌리기");
+    ui.events([Event::Unqueue]);
+    let back = colour(&ui, "대기 중이던 메시지를 입력란에 돌려놓았습니다");
+    assert_eq!(back, Some(k.fg.subtle));
+
+    // What was not sent is a problem.
+    let mut ui = Ui::new(USUAL);
+    ui.click("textbox", "메시지");
+    ui.write("/없는것");
+    ui.press(Key::Enter);
+    let unknown = colour(
+        &ui,
+        "없는 명령이라 보내지 않았습니다. /를 쓰면 명령이 보입니다",
+    );
+    assert_eq!(unknown, Some(k.fg.warning));
 }

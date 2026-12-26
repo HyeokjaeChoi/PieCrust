@@ -642,6 +642,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_open_session_looks_like_the_others` | linux |
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | macos |
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | linux |
+| CP-12 | `cp12_gui_news_is_said_in_the_colour_of_a_warning` | all |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | macos |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | linux |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens_in_a_wide_window` | macos |
