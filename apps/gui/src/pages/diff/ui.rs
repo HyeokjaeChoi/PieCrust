@@ -9,8 +9,8 @@ use crate::shared::kit::glyphs::CLOSE;
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     COLUMNS, Color, DiffLabel, DiffLook, DiffMode, DiffRowKind, DiffRowMeta, DiffView, El,
-    FileStatus, GrowthSpec, Key, KeyEvent, Kit, LineKind, ScrollSpec, Side, TextArea, TextStyle,
-    Tx, button, col, disclosure, el, faint_button, icon_button, interface_words, label,
+    FileStatus, GrowthSpec, HelpSide, Key, KeyEvent, Kit, LineKind, ScrollSpec, Side, TextArea,
+    TextStyle, Tx, button, col, disclosure, el, faint_button, icon_button, interface_words, label,
     lines_field, meanwhile, paragraph, path, row, side_row, tag, unfolding,
 };
 use crate::shared::kit::{SEEN, TO_INPUT, TRASH, UNDO};
@@ -418,7 +418,12 @@ fn discard_button<S: 'static>(
     hunk: Option<usize>,
     words: &str,
 ) -> El {
-    // Its tooltip and that of its neighbor stand above the row: below, they would lie on the code.
+    // Its tooltip stands above the row of a file: below, it would lie on the code. Above a hunk it
+    // would lie on the counts of the file, so there it stands beside the button.
+    let side = match hunk {
+        Some(_) => HelpSide::Left,
+        None => HelpSide::Top,
+    };
     faint_button(k, &TRASH, words)
         .press_on_return(true)
         .on_press(move |state: &mut S, tx: &mut Tx| {
@@ -427,7 +432,7 @@ fn discard_button<S: 'static>(
             }
         })
         .build(k)
-        .help_above()
+        .help_side(side)
 }
 
 /// What is below a line: a comment or the field for one.
@@ -503,7 +508,7 @@ fn hunk_head<S: 'static>(
     let bin = discard_button(k, port, file, Some(hunk), "이 묶음 버리기");
     // The ring lies against the button: with a gap it would leave the head and be cut.
     let ring = |button: El| button.focus_ring(theme::RING, 0.0, k.fg.accent);
-    let mark = ring(mark.build(k).help_above());
+    let mark = ring(mark.build(k).help_side(HelpSide::Left));
     let buttons = row().gap(S1).child(mark).child(ring(bin));
     let head = row()
         .key(format!("hunk {file} {hunk}"))

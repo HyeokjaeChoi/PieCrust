@@ -954,6 +954,25 @@ fn unbroken(words: &str, font: TextStyle, color: Color) -> El {
     paragraph(words, font, color).no_wrap_ranges(whole)
 }
 
+/// A command in a box of its own, with a button that copies it.
+pub(crate) fn copyable<S: 'static>(
+    k: &Kit,
+    command: &str,
+    steps: &Steps,
+    of: impl Fn(&mut S) -> &mut Steps + 'static,
+) -> El {
+    let command = command.to_owned();
+    let words = unbroken(&command, theme::CODE, k.fg.neutral).grow(1.0);
+    let copied = steps.copied.what() == Some(&*command);
+    let copy = copy_button(k, "명령 복사", copied)
+        .press_on_return(true)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            of(state).copied.copy(command.clone(), tx);
+        })
+        .build(k);
+    boxed(k, row().gap(theme::S2).center_y().child(words).child(copy)).pr(theme::S1)
+}
+
 /// The message of the missing key: a sentence, the command on a line of its own, and then what
 /// explains it, which stays closed. Nothing for any other words.
 pub(crate) fn commanded<S: 'static>(
@@ -965,17 +984,8 @@ pub(crate) fn commanded<S: 'static>(
     let mut lines = message
         .starts_with("API key")
         .then(|| message.splitn(3, '\n'))?;
-    let (sentence, command) = (lines.next()?, lines.next()?.to_owned());
-    let words = unbroken(&command, theme::CODE, k.fg.neutral).grow(1.0);
-    let copy = {
-        let (of, copied) = (of.clone(), steps.copied.what() == Some(&*command));
-        copy_button(k, "명령 복사", copied)
-            .press_on_return(true)
-            .on_press(move |state: &mut S, tx: &mut Tx| {
-                of(state).copied.copy(command.clone(), tx);
-            })
-            .build(k)
-    };
+    let (sentence, command) = (lines.next()?, lines.next()?);
+    let command = copyable(k, command, steps, of.clone());
     let rest = lines.next().map(|rest| {
         let line = label("자세히", theme::NOTE, k.fg.muted);
         let head = disclosure(k, "자세히", steps.open, line)
@@ -992,7 +1002,7 @@ pub(crate) fn commanded<S: 'static>(
             .w_full()
             .gap(theme::S2)
             .child(paragraph(sentence, theme::NOTE, k.fg.neutral))
-            .child(boxed(k, row().gap(theme::S2).center_y().child(words).child(copy)).pr(theme::S1))
+            .child(command)
             .children(rest),
     )
 }

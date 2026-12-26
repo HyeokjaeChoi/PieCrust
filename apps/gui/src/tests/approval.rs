@@ -678,6 +678,12 @@ fn cp13_gui_answers_lie_on_or_close_to_one_another() {
                     names[2]
                 );
             }
+            // On one line in the smallest window too: a second one takes the room of what is asked.
+            assert!(
+                refuse[1] == stop[1] && yes[1] == stop[1],
+                "{size:?} {}: {stop:?} {refuse:?} {yes:?}",
+                names[2]
+            );
             // None is narrower than its words.
             let small = [stop, refuse, yes].iter().any(|rect| rect[2] < 80.0);
             assert!(!small, "{size:?}: {stop:?} {refuse:?} {yes:?}");

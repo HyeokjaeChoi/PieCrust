@@ -982,7 +982,8 @@ pub fn checks() -> Vec<Check> {
             "git",
             Health::Warn,
             "git version 2.30.1",
-            Some("xcode-select --install"),
+            // The words of the real diagnosis on macOS.
+            Some("Command Line Tools를 설치하거나 업데이트하세요: xcode-select --install"),
         ),
         check("샌드박스", Health::Ok, "시험에 통과했습니다", None),
         check("API key", Health::Fail, "없습니다", Some(NO_KEY)),

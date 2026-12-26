@@ -231,7 +231,7 @@ fn cp17_gui_note_is_forgotten_without_a_press() {
         "지워진 세션",
         "저장됨",
         "비밀은 넣지 마세요",
-        "남은 공간 15.0 KiB",
+        "남은 공간 15 KiB",
     ] {
         assert!(ui.shows(text), "{text}");
     }

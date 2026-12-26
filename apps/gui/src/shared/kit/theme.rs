@@ -57,7 +57,7 @@ pub(crate) const SEGMENTED: f32 = 28.0;
 pub(crate) const APPROVAL: f32 = 600.0;
 /// The space around the card of an approval, and the least width of its buttons.
 pub(crate) const APPROVAL_MARGIN: f32 = 24.0;
-pub(crate) const ANSWER: f32 = 104.0;
+pub(crate) const ANSWER: f32 = 88.0;
 /// In a lower window hardly a line of an approval is in sight.
 pub(crate) const APPROVAL_LEAST: f32 = 320.0;
 /// The names of the fields of an approval.

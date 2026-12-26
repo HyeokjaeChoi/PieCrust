@@ -77,41 +77,59 @@ fn enter_on(ui: &mut Ui, name: &str) {
     panic!("the keyboard does not reach {name}");
 }
 
-#[test]
-fn cp12_gui_panel_of_the_rail_or_its_menu_cannot_be_reached_or_closed() {
-    for size in [(480.0, 360.0), SMALL, (800.0, 700.0), (1120.0, 760.0)] {
-        for (name, _) in OFTEN.into_iter().chain(OTHERS) {
-            let case = format!("{name} at {size:?}");
-            // A narrow window has the rail beside a panel, so that one is open.
-            let mut ui = Ui::after(size, fixtures::planning_session());
-            let first = if name == "바뀐 내용" { 'f' } else { 'd' };
-            ui.chord(Key::Command(first), SHIFTED);
-            ui.open_panel(name);
-            assert!(has_region(&ui, name), "{case}");
-            ui.click("button", name);
-            assert!(!has_region(&ui, name), "{case}");
+/// Every panel by the pointer, and by the keyboard alone.
+fn opens_and_closes_each(size: (f32, f32)) {
+    for (name, _) in OFTEN.into_iter().chain(OTHERS) {
+        // A narrow window has the rail beside a panel, so that one is open.
+        let mut ui = Ui::after(size, fixtures::planning_session());
+        let first = if name == "바뀐 내용" { 'f' } else { 'd' };
+        ui.chord(Key::Command(first), SHIFTED);
+        ui.open_panel(name);
+        assert!(has_region(&ui, name), "{name}");
+        ui.click("button", name);
+        assert!(!has_region(&ui, name), "{name}");
 
-            // By key alone.
-            let mut ui = Ui::after(size, fixtures::planning_session());
-            ui.chord(Key::Command(first), SHIFTED);
-            if OTHERS.iter().any(|(other, _)| *other == name) {
-                enter_on(&mut ui, MORE_PANELS);
-                for _ in 0..OTHERS.len() {
-                    if focused(&ui).as_deref() == Some(name) {
-                        break;
-                    }
-                    ui.press(Key::Down);
+        // By key alone.
+        let mut ui = Ui::after(size, fixtures::planning_session());
+        ui.chord(Key::Command(first), SHIFTED);
+        if OTHERS.iter().any(|(other, _)| *other == name) {
+            enter_on(&mut ui, MORE_PANELS);
+            for _ in 0..OTHERS.len() {
+                if focused(&ui).as_deref() == Some(name) {
+                    break;
                 }
-                assert_eq!(focused(&ui).as_deref(), Some(name), "{case}");
-                ui.press(Key::Enter);
-            } else {
-                enter_on(&mut ui, name);
+                ui.press(Key::Down);
             }
-            assert!(has_region(&ui, name), "{case}");
+            assert_eq!(focused(&ui).as_deref(), Some(name));
+            ui.press(Key::Enter);
+        } else {
             enter_on(&mut ui, name);
-            assert!(!has_region(&ui, name), "{case}");
         }
+        assert!(has_region(&ui, name), "{name}");
+        enter_on(&mut ui, name);
+        assert!(!has_region(&ui, name), "{name}");
     }
+}
+
+// One for each size: together they take too long on a slow machine.
+#[test]
+fn cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_the_smallest_window() {
+    opens_and_closes_each((480.0, 360.0));
+}
+
+#[test]
+fn cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_a_narrow_window() {
+    opens_and_closes_each(SMALL);
+}
+
+#[test]
+fn cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_a_middle_window() {
+    opens_and_closes_each((800.0, 700.0));
+}
+
+#[test]
+fn cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_a_usual_window() {
+    opens_and_closes_each(USUAL);
 }
 
 #[test]
@@ -194,14 +212,13 @@ fn cp12_gui_menu_of_the_rail_leaves_the_smallest_window() {
         let mut ui = Ui::new(size);
         ui.chord(Key::Command('d'), SHIFTED);
         ui.click("button", MORE_PANELS);
-        let elements = ui.window.elements();
-        let menu = elements.iter().find(|element| element.role == "menu");
-        let [x, y, width, height] = menu.unwrap().rect;
-        assert!(
-            x >= 0.0 && y >= 0.0 && x + width <= size.0 && y + height <= size.1,
-            "{size:?}: {:?}",
-            menu.unwrap().rect
-        );
+        // The menu itself is kept inside by rune, which would scroll it: each line is to be seen.
+        for element in ui.window.elements() {
+            let [x, y, width, height] = element.rect;
+            let inside = x >= 0.0 && y >= 0.0 && x + width <= size.0 && y + height <= size.1;
+            let of_the_menu = matches!(element.role, "menu" | "menuitemradio");
+            assert!(inside || !of_the_menu, "{size:?}: {:?}", element.rect);
+        }
         assert_eq!(ui.names("menuitemradio").len(), OTHERS.len());
     }
 }
