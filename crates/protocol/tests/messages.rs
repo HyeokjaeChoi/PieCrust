@@ -675,6 +675,7 @@ fn browsed() -> Vec<ToUi> {
             tabs: vec![panel::Tab {
                 id: 1,
                 of_agent: true,
+                web: false,
                 title: text("가"),
                 address: text("http://localhost:5173/"),
                 loading: true,
@@ -691,6 +692,7 @@ fn browsed() -> Vec<ToUi> {
                 text: text("Sure?"),
             }),
             notice: Some(text("n")),
+            elsewhere: Some(text("https://example.com/")),
             caret: Some(panel::Caret {
                 x: 1,
                 y: 2,

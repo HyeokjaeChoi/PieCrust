@@ -444,7 +444,7 @@ fn cp04_program_inside_gets_the_raised_descriptor_limit() -> Tried {
     };
     assert!(inside.starts_with("256 of 4096"), "{inside}");
     // The twin beside it: the session process did raise its own limit.
-    assert!(beside.starts_with("2048 of 4096"), "{beside}");
+    assert!(beside.starts_with("2304 of 4096"), "{beside}");
     Ok(())
 }
 
@@ -456,7 +456,7 @@ fn cp04_descriptor_without_a_mark_is_inherited() -> Tried {
         return Ok(());
     };
     assert_eq!(inside, "256 of 4096 [] [] []");
-    assert_eq!(beside, "2048 of 4096 [] [] []");
+    assert_eq!(beside, "2304 of 4096 [] [] []");
     // The twin: the session process has them.
     assert_eq!(itself, format!("{SECRET}{SECRET}{SECRET}"));
     Ok(())

@@ -7,7 +7,9 @@
 //! same question as for the sandbox.
 //!
 //! The user has tabs of their own in the same Chrome, and sees and uses all of them by way of a
-//! UI ([`Panel`]). The agent is told nothing of those tabs. All of them share one set of cookies.
+//! UI ([`Panel`]). The agent is told nothing of those tabs. Those of the project share one set of
+//! cookies with the tab of the agent. Those of the web have one of their own and reach every host
+//! outside, but nothing in the sandbox.
 //!
 //! # What still gets through
 //!
@@ -32,20 +34,20 @@ use std::time::Duration;
 
 use piecrust_core::Text;
 use piecrust_policy::Policy;
-use piecrust_policy::browser::{Place, Refusal, Request, address, wrap};
+use piecrust_policy::browser::{Place, Request, address, wrap};
 use piecrust_policy::host_command::Reach;
 use piecrust_policy::tunnel::Denial;
 use piecrust_protocol::ToUi;
 use piecrust_protocol::browser::{
     Browser as Seen, Copied, Engine, MAX_TABS, MAX_TYPED, SIDES, ToBrowser, Watched,
 };
-use piecrust_proxy::PageRequest;
+use piecrust_proxy::{PageRequest, Way};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
 use tokio::time::{Instant, sleep_until};
 
 use self::chrome::{
-    Chrome, HEIGHT, Problem, Running, Unfit, WIDTH, decide, denied, said, switches,
+    Both, Chrome, HEIGHT, Problem, Running, Unfit, WIDTH, decide, denied, for_user, said, switches,
 };
 use self::page::cut;
 use self::panel::Watcher;
@@ -154,8 +156,8 @@ enum Job {
     Open {
         wanted: String,
         new_tab: bool,
-        /// Whether the user is asked about a host that nobody has decided about.
-        asks: bool,
+        /// The kind of tab. Otherwise the address says it.
+        way: Option<Way>,
     },
     Ask(String),
     Copy,
@@ -208,13 +210,13 @@ async fn tend(desk: Arc<Desk>, mut jobs: mpsc::Receiver<Job>) {
                     .then(|| idle.unwrap_or_else(|| Instant::now() + IDLE));
                 // Otherwise it is looked for again when some of the work is done.
                 let window = (work.len() < JOBS).then(|| desk.window()).flatten();
-                let Some(wanted) = window else {
+                let Some((wanted, way)) = window else {
                     continue;
                 };
                 Job::Open {
                     wanted,
                     new_tab: true,
-                    asks: false,
+                    way: Some(way),
                 }
             }
             () = sleep_until(idle.unwrap_or_else(Instant::now)), if idle.is_some() => {
@@ -284,7 +286,7 @@ impl Desk {
         })
     }
 
-    fn window(&self) -> Option<String> {
+    fn window(&self) -> Option<(String, Way)> {
         self.running()?.with(|state| state.view.window.take())
     }
 
@@ -363,13 +365,13 @@ impl Desk {
         if let Place::Outside(host) = to.place() {
             let name = host.to_string();
             if let Err(Denial::NotListed(host)) = decide(&self.maker.policy, &name) {
-                chrome.pages().ask(host).await.map_err(said)?;
+                chrome.pages.project.ask(host).await.map_err(said)?;
             }
             decide(&self.maker.policy, &name).map_err(|denial| said(denied(&denial)))?;
         }
         let page = match chrome.of_agent() {
             Some(page) => page,
-            None => chrome.make(true, (WIDTH, HEIGHT)).await?,
+            None => chrome.make(true, Way::Project, (WIDTH, HEIGHT)).await?,
         };
         page.open(&to).await
     }
@@ -379,8 +381,8 @@ impl Desk {
             Job::Open {
                 wanted,
                 new_tab,
-                asks,
-            } => self.open_for_user(&wanted, new_tab, asks).await,
+                way,
+            } => self.open_for_user(&wanted, new_tab, way).await,
             Job::Ask(host) => self.ask(host).await,
             Job::Copy => self.copy().await,
         };
@@ -390,27 +392,32 @@ impl Desk {
     }
 
     /// The error is for the user.
-    async fn open_for_user(&self, wanted: &str, new_tab: bool, asks: bool) -> Result<(), String> {
-        let to = address(wanted).map_err(|refusal| match refusal {
-            Refusal::Plain => "바깥은 https 주소만 엽니다".to_owned(),
-            Refusal::Port => "바깥은 443번 포트만 엽니다".to_owned(),
-            Refusal::Host => "localhost나 도메인 이름이 있는 주소만 엽니다".to_owned(),
-            _ => "열 수 없는 주소입니다".to_owned(),
-        })?;
+    async fn open_for_user(
+        &self,
+        wanted: &str,
+        new_tab: bool,
+        way: Option<Way>,
+    ) -> Result<(), String> {
+        let to = address(wanted).map_err(|refusal| for_user(refusal).to_owned())?;
         if let Place::Inside(port) = to.place()
             && !self.maker.servers.runs(*port).await
         {
             return Err(format!("샌드박스 안의 {port}번 포트에 서버가 없습니다"));
         }
+        let way = way.unwrap_or(match to.place() {
+            Place::Inside(_) => Way::Project,
+            Place::Outside(_) => Way::Web,
+        });
         // Why there is none is told as the state of the browser.
         let Ok(chrome) = self.chrome().await else {
             return Ok(());
         };
-        if let Place::Outside(host) = to.place() {
-            self.allows(&chrome, &host.to_string(), asks).await?;
-        }
         let size = self.now().watcher.map(|watcher| watcher.size);
-        let page = match chrome.with(|state| state.view.shown) {
+        let shown = |state: &mut chrome::State| {
+            let tab = state.tab(state.view.shown?)?;
+            (tab.way == way).then_some(tab.number)
+        };
+        let page = match chrome.with(shown) {
             Some(number) if !new_tab => Page {
                 chrome: &chrome,
                 number,
@@ -420,7 +427,8 @@ impl Desk {
                 if chrome.with(|state| state.tabs.iter().filter(of_user).count()) >= MAX_TABS {
                     return Err(format!("탭은 {MAX_TABS}개까지 엽니다"));
                 }
-                let made = chrome.make(false, size.unwrap_or((WIDTH, HEIGHT))).await;
+                let size = size.unwrap_or((WIDTH, HEIGHT));
+                let made = chrome.make(false, way, size).await;
                 let page = made.map_err(|_| "탭을 열지 못했습니다".to_owned())?;
                 let _gone_too = chrome.change(|state| state.show(Some(page.number)));
                 page
@@ -429,27 +437,6 @@ impl Desk {
         // What goes wrong stands in the tab, as in every browser.
         drop(page.open(&to).await);
         Ok(())
-    }
-
-    /// Whether a page may be opened at a host outside.
-    async fn allows(&self, chrome: &Chrome, name: &str, asks: bool) -> Result<(), String> {
-        match decide(&self.maker.policy, name) {
-            Ok(()) => Ok(()),
-            Err(Denial::NotListed(host)) if asks => {
-                let answer = chrome.pages().ask(host).await;
-                answer.map_err(|_| format!("허용하지 않아서 열지 않았습니다: {name}"))
-            }
-            Err(Denial::NotListed(_)) => {
-                chrome.with(|state| {
-                    let shown = state.view.shown;
-                    if let Some(tab) = shown.and_then(|number| state.tab_mut(number)) {
-                        tab.block(name.to_owned());
-                    }
-                });
-                Err(format!("정책이 열지 않은 곳입니다: {name}"))
-            }
-            Err(_) => Err(format!("정책이 막은 곳입니다: {name}")),
-        }
     }
 
     /// Asks about a host that the page wanted, and shows the page anew if it may have it.
@@ -464,7 +451,14 @@ impl Desk {
         let Some(number) = chrome.with(wants) else {
             return Ok(());
         };
-        self.allows(&chrome, &host, true).await?;
+        match decide(&self.maker.policy, &host) {
+            Ok(()) => {}
+            Err(Denial::NotListed(asked)) => {
+                let answer = chrome.pages.project.ask(asked).await;
+                answer.map_err(|_| format!("허용하지 않았습니다: {host}"))?;
+            }
+            Err(_) => return Err(format!("정책이 막은 곳입니다: {host}")),
+        }
         let _gone_too = chrome.change(|state| {
             if let Some(tab) = state.tab_mut(number) {
                 tab.blocked.retain(|other| *other != host);
@@ -651,7 +645,7 @@ impl Hands {
             ToBrowser::Open { address, new_tab } => Job::Open {
                 wanted: address,
                 new_tab,
-                asks: true,
+                way: None,
             },
             ToBrowser::AskHost(host) => Job::Ask(host),
             ToBrowser::Copy => Job::Copy,
@@ -689,9 +683,15 @@ impl Maker {
             Err(_) => return Err(Unfit::Ended),
         };
         let program = found.ok_or(Unfit::NotThere)?;
-        let pages = self.servers.pages();
-        let pages = Arc::new(pages.map_err(|error| Unfit::Other(error.to_string()))?);
-        let switches = switches(&pages.address());
+        let pages = |way| match self.servers.pages(way) {
+            Ok(pages) => Ok(Arc::new(pages)),
+            Err(error) => Err(Unfit::Other(error.to_string())),
+        };
+        let pages = Both {
+            project: pages(Way::Project)?,
+            web: pages(Way::Web)?,
+        };
+        let switches = switches(&pages.project.address());
         let policy = Arc::clone(&self.policy);
         Chrome::start(&self.seat, &program, switches, pages, policy, changed).await
     }

@@ -16,10 +16,10 @@ use std::time::Duration;
 
 use piecrust_core::Text;
 use piecrust_policy::Policy;
-use piecrust_policy::browser::{Place, address};
+use piecrust_policy::browser::{Place, Refusal, address};
 use piecrust_policy::tunnel::{Denial, target};
 use piecrust_protocol::browser::{Asks, Caret, Cursor};
-use piecrust_proxy::Pages;
+use piecrust_proxy::{Pages, Way};
 use secrecy::ExposeSecret;
 use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
@@ -163,10 +163,26 @@ pub(super) fn said(words: impl Into<String>) -> Problem {
     Problem::Said(words.into())
 }
 
+/// One thing for the tabs of the project and one for those of the web.
+#[derive(Debug, Default)]
+pub(super) struct Both<T> {
+    pub(super) project: T,
+    pub(super) web: T,
+}
+
+impl<T> Both<T> {
+    fn of(&self, way: Way) -> &T {
+        match way {
+            Way::Project => &self.project,
+            Way::Web => &self.web,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Chrome {
-    /// The way out of its pages.
-    pages: Arc<Pages>,
+    /// The ways out of its pages.
+    pub(super) pages: Both<Arc<Pages>>,
     pub(super) policy: Arc<Mutex<Policy>>,
     /// Told whenever the state may have changed.
     changed: Arc<watch::Sender<()>>,
@@ -190,8 +206,8 @@ impl Drop for Running {
 pub(super) struct State {
     /// `None` once Chrome is let go.
     orders: Option<Orders>,
-    /// Chrome's name for what its tabs belong to.
-    context: String,
+    /// Chrome's names for what its tabs belong to. Each has cookies and a proxy of its own.
+    contexts: Both<String>,
     waiting: HashMap<u64, (Option<u32>, What)>,
     pub(super) tabs: Vec<Tab>,
     last: u32,
@@ -227,6 +243,7 @@ pub(super) enum What {
 pub(super) struct Tab {
     pub(super) number: u32,
     pub(super) of_agent: bool,
+    pub(super) way: Way,
     /// Its limits are in force. Before that nobody sees it.
     pub(super) ready: bool,
     /// Chrome's name for the tab and for its outermost frame.
@@ -320,7 +337,7 @@ impl Chrome {
         seat: &Seat,
         program: &Path,
         switches: Vec<String>,
-        pages: Arc<Pages>,
+        pages: Both<Arc<Pages>>,
         policy: Arc<Mutex<Policy>>,
         changed: Arc<watch::Sender<()>>,
     ) -> Result<Running, Unfit> {
@@ -351,7 +368,9 @@ impl Chrome {
             _hearing: hearing,
         };
         running.chrome.set_up().await?;
-        running.chrome.check().await?;
+        for way in [Way::Project, Way::Web] {
+            running.chrome.check(way).await?;
+        }
         Ok(running)
     }
 
@@ -373,36 +392,51 @@ impl Chrome {
         self.browser("Target.setAutoAttach", new_tabs).await?;
         let frames = json!({ "discover": true, "filter": [{ "type": "iframe" }] });
         self.browser("Target.setDiscoverTargets", frames).await?;
+        let contexts = Both {
+            project: self.context(Way::Project).await?,
+            web: self.context(Way::Web).await?,
+        };
+        self.change(|state| {
+            state.contexts = contexts;
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// What the tabs of one kind belong to, and that none of them downloads anything.
+    async fn context(&self, way: Way) -> Result<String, Problem> {
         // Without `disposeOnDetach`: with it, 159 runs on for ever when its pipes close.
-        let context = json!({
-            "proxyServer": self.pages.address(), "proxyBypassList": "<-loopback>",
+        let how = json!({
+            "proxyServer": self.pages.of(way).address(), "proxyBypassList": "<-loopback>",
         });
-        let made = self.browser("Target.createBrowserContext", context).await?;
+        let made = self.browser("Target.createBrowserContext", how).await?;
         let context = text(&made, "/browserContextId");
         let none =
             json!({ "behavior": "deny", "browserContextId": context, "eventsEnabled": true });
-        self.change(|state| {
-            state.context = context;
-            Ok(())
-        })?;
-        self.browser("Browser.setDownloadBehavior", none)
-            .await
-            .map(drop)
+        self.browser("Browser.setDownloadBehavior", none).await?;
+        Ok(context)
     }
 
     /// An empty tab, once everything that limits its pages is in force.
-    pub(super) async fn make(&self, of_agent: bool, size: (u16, u16)) -> Result<Page<'_>, Problem> {
+    pub(super) async fn make(
+        &self,
+        of_agent: bool,
+        way: Way,
+        size: (u16, u16),
+    ) -> Result<Page<'_>, Problem> {
         let number = self.change(|state| {
             state.last += 1;
             let number = state.last;
             state.tabs.push(Tab {
                 number,
                 of_agent,
+                way,
                 size,
                 loaded: true,
                 ..Tab::default()
             });
-            let blank = json!({ "url": "about:blank", "browserContextId": state.context });
+            let context = state.contexts.of(way);
+            let blank = json!({ "url": "about:blank", "browserContextId": context });
             state.order(None, "Target.createTarget", blank, What::Target(number))?;
             Ok(number)
         })?;
@@ -426,10 +460,10 @@ impl Chrome {
     /// Looks at the ways around the proxy that a version of Chrome may leave open: loopback, which
     /// it does not take for a proxy's business by itself, WebRTC, which has a way of its own, and
     /// what is no request at all. Chrome drops a switch that it does not know without a word.
-    async fn check(&self) -> Result<(), Problem> {
+    async fn check(&self, way: Way) -> Result<(), Problem> {
         // In a tab of its own, so that no page can go back to ours.
-        let page = self.make(false, (WIDTH, HEIGHT)).await?;
-        let (address, word) = self.pages.probe();
+        let page = self.make(false, way, (WIDTH, HEIGHT)).await?;
+        let (address, word) = self.pages.of(way).probe();
         let shown = match page.go(&address).await {
             Err(Problem::Said(_)) => String::new(),
             went => {
@@ -509,10 +543,6 @@ impl Chrome {
         self.with(|state| state.orders.is_none())
     }
 
-    pub(super) fn pages(&self) -> Arc<Pages> {
-        Arc::clone(&self.pages)
-    }
-
     /// Waits for something to be in the state. `None` when the time is over.
     pub(super) async fn wait<T>(
         &self,
@@ -590,10 +620,14 @@ impl Chrome {
             Some("Fetch.requestPaused") => self.pass(state, message)?,
             Some("Fetch.authRequired") => {
                 // Chrome asks for the proxy's password, or a server asks for the user's.
-                let ours = of("/authChallenge/source") == "Proxy"
-                    && of("/authChallenge/origin") == self.pages.address();
-                let answer = if ours {
-                    let (user, password) = self.pages.credentials();
+                let ours = [&self.pages.project, &self.pages.web]
+                    .into_iter()
+                    .find(|pages| {
+                        of("/authChallenge/source") == "Proxy"
+                            && of("/authChallenge/origin") == pages.address()
+                    });
+                let answer = if let Some(pages) = ours {
+                    let (user, password) = pages.credentials();
                     let password = password.expose_secret();
                     json!({ "response": "ProvideCredentials", "username": user, "password": password })
                 } else {
@@ -625,7 +659,7 @@ impl Chrome {
                 let (address, tab) = (of("/url"), state.tab_of(&of("/frameId")));
                 let agent = format!("a download, which was not made: {address}");
                 let user = "내려받기는 하지 않습니다. 내 브라우저에서 여세요";
-                state.miss(tab, &agent, user);
+                state.miss(tab, &agent, user, None);
             }
             _ => {}
         }
@@ -638,10 +672,11 @@ impl Chrome {
         let request = text(message, "/params/requestId");
         let to = text(message, "/params/request/url");
         let frame = text(message, "/params/frameId");
-        let (own, _) = self.pages.probe();
         let tab = state.tabs.iter_mut().find(|tab| tab.target == frame);
         let whole = tab.map(|tab| {
-            let refused = (to != own).then(|| self.refuses(&to)).flatten();
+            let (own, _) = self.pages.of(tab.way).probe();
+            let refused = (to != own).then(|| refuses(tab.way, &to, &self.policy));
+            let refused = refused.flatten();
             if refused.is_none() {
                 tab.wanted.clone_from(&to);
             }
@@ -657,33 +692,68 @@ impl Chrome {
                 tab.mixed |= whole.is_none() && is_outside(&to, &self.policy);
             }
         }
-        let Some((number, Some((agent, user)))) = whole else {
+        let Some((number, Some(refused))) = whole else {
             let go_on = json!({ "requestId": request });
             return state.order(None, "Fetch.continueRequest", go_on, What::Nothing);
         };
+        let agent = refused.agent;
         let agent = format!("another page, which was not opened: {to} ({agent})");
-        let user = format!("{user}: {}", cut(&to, SHORT));
-        state.miss(Some(number), &agent, &user);
+        state.miss(Some(number), &agent, &refused.user, refused.elsewhere);
         // This reason keeps the page. Others show an error in its place.
         let no = json!({ "requestId": request, "errorReason": "Aborted" });
         state.order(None, "Fetch.failRequest", no, What::Nothing)
     }
+}
 
-    /// Why a tab does not go there, for the agent and for the user.
-    fn refuses(&self, to: &str) -> Option<(String, &'static str)> {
-        match address(to) {
-            Err(refusal) => Some((refusal.to_string(), "열 수 없는 주소입니다")),
-            Ok(address) => match address.place() {
-                Place::Inside(_) => None,
-                Place::Outside(host) => {
-                    let denial = decide(&self.policy, &host.to_string()).err()?;
-                    let user = match denial {
-                        Denial::NotListed(_) => "정책이 열지 않은 곳입니다",
-                        _ => "정책이 막은 곳입니다",
-                    };
-                    Some((denied(&denial), user))
-                }
-            },
+/// Why a tab does not go somewhere.
+struct Refused {
+    agent: String,
+    user: String,
+    /// The whole address, if a tab of the web goes there.
+    elsewhere: Option<String>,
+}
+
+/// Why an address cannot be opened.
+pub(super) fn for_user(refusal: Refusal) -> &'static str {
+    match refusal {
+        Refusal::Plain => "바깥은 https 주소만 엽니다",
+        Refusal::Port => "바깥은 443번 포트만 엽니다",
+        Refusal::Host => "localhost나 도메인 이름이 있는 주소만 엽니다",
+        _ => "열 수 없는 주소입니다",
+    }
+}
+
+fn refuses(way: Way, to: &str, policy: &Mutex<Policy>) -> Option<Refused> {
+    let refused = |agent: String, user: &str, elsewhere: Option<String>| {
+        // With the whole address beside it.
+        let user = match elsewhere {
+            Some(_) => user.to_owned(),
+            None => format!("{user}: {}", cut(to, SHORT)),
+        };
+        Some(Refused {
+            agent,
+            user,
+            elsewhere,
+        })
+    };
+    let to = match address(to) {
+        Ok(to) => to,
+        Err(refusal) => return refused(refusal.to_string(), for_user(refusal), None),
+    };
+    match (way, to.place()) {
+        (Way::Project, Place::Inside(_)) | (Way::Web, Place::Outside(_)) => None,
+        // The agent has no such tab.
+        (Way::Web, Place::Inside(_)) => {
+            let user = "웹 탭에서는 샌드박스 안의 서버로 가지 않습니다";
+            refused(String::new(), user, None)
+        }
+        (Way::Project, Place::Outside(host)) => {
+            let denial = decide(policy, &host.to_string()).err()?;
+            let user = match denial {
+                Denial::NotListed(_) => "정책이 열지 않은 곳입니다",
+                _ => "정책이 막은 곳입니다",
+            };
+            refused(denied(&denial), user, Some(to.as_str().to_owned()))
         }
     }
 }
@@ -889,20 +959,27 @@ impl State {
         Ok(())
     }
 
-    /// Something that a page did not get. The agent hears of its own tab only.
-    pub(super) fn miss(&mut self, tab: Option<u32>, agent: &str, user: &str) {
+    /// Something that a page did not get, and the address if a tab of the web gets it. The agent
+    /// hears of its own tab only.
+    pub(super) fn miss(
+        &mut self,
+        tab: Option<u32>,
+        agent: &str,
+        user: &str,
+        elsewhere: Option<String>,
+    ) {
         if let Some(tab) = tab.and_then(|number| self.tab_mut(number))
             && tab.of_agent
         {
             tab.said.add(agent);
         }
         if tab.is_none() || tab == self.view.shown {
-            self.view.notice = Some(user.to_owned());
+            self.view.notice = Some((user.to_owned(), elsewhere));
         }
     }
 
     /// The page asks for something at this address. Its host is noted if a word of the user could
-    /// open it.
+    /// open it. The policy has no say in a tab of the web.
     fn wants(&mut self, number: u32, address: &str, policy: &Mutex<Policy>) {
         let secure = address.strip_prefix("https://");
         let Some(rest) = secure.or_else(|| address.strip_prefix("wss://")) else {
@@ -913,6 +990,7 @@ impl State {
         let host = authority.strip_suffix(":443").unwrap_or(authority);
         if let Err(Denial::NotListed(host)) = decide(policy, host)
             && let Some(tab) = self.tab_mut(number)
+            && tab.way == Way::Project
         {
             tab.block(host.to_string());
         }
@@ -934,7 +1012,7 @@ impl State {
             Some("Page.screencastFrame") => return self.filmed(number, message),
             Some("Inspector.targetCrashed") => {
                 let (agent, user) = ("", "페이지가 멈춰서 탭을 닫았습니다");
-                self.miss(Some(number), agent, user);
+                self.miss(Some(number), agent, user, None);
                 return self.close(number);
             }
             // Frames in it load and go on their own. Another place in the same page is an end of
@@ -979,28 +1057,31 @@ impl State {
             Some("Runtime.executionContextsCleared") => tab.world.clear(),
             Some("Page.fileChooserOpened") => {
                 let agent = "a file, which it does not get";
-                self.miss(
-                    Some(number),
-                    agent,
-                    "파일은 올릴 수 없습니다. 내 브라우저에서 여세요",
-                );
+                let user = "파일은 올릴 수 없습니다. 내 브라우저에서 여세요";
+                self.miss(Some(number), agent, user, None);
             }
             Some("Runtime.bindingCalled") => {
                 let to = of("/payload");
                 let agent = format!("another program, which was not started: {to}");
                 let user = format!("다른 프로그램은 열지 않습니다: {}", cut(&to, SHORT));
-                self.miss(Some(number), &agent, &user);
+                self.miss(Some(number), &agent, &user, None);
             }
             Some("Page.windowOpen") => {
                 let to = of("/url");
                 let clicked = message.pointer("/params/userGesture") == Some(&json!(true));
                 if clicked && !tab.of_agent && watched {
-                    self.view.window = Some(to);
+                    let way = tab.way;
+                    let Some(refused) = refuses(way, &to, policy) else {
+                        self.view.window = Some((to, way));
+                        return Ok(());
+                    };
+                    self.wants(number, &to, policy);
+                    self.miss(Some(number), "", &refused.user, refused.elsewhere);
                     return Ok(());
                 }
                 let agent = format!("a new window, which was not opened: {to}");
                 let user = format!("새 창을 열지 않았습니다: {}", cut(&to, SHORT));
-                self.miss(Some(number), &agent, &user);
+                self.miss(Some(number), &agent, &user, None);
             }
             Some("Page.javascriptDialogOpening") => {
                 let (kind, words) = (of("/type"), of("/message"));
@@ -1026,7 +1107,7 @@ impl State {
                 if !leaves && !withheld {
                     let agent = format!("{kind}, which was dismissed: {words}");
                     let user = format!("페이지의 말: {}", cut(&words, SHORT));
-                    self.miss(Some(number), &agent, &user);
+                    self.miss(Some(number), &agent, &user, None);
                 }
             }
             Some("Page.javascriptDialogClosed") => tab.dialog = None,

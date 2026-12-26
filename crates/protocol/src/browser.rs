@@ -37,7 +37,8 @@ pub enum ToBrowser {
     },
     /// It watches no more.
     Leave,
-    /// An address as the user wrote it, for a new tab or the one that is shown.
+    /// An address as the user wrote it, for a new tab or the one that is shown. At `localhost` it
+    /// is of the project, and otherwise of the web. A tab of the other kind stays as it is.
     Open {
         address: String,
         new_tab: bool,
@@ -151,6 +152,8 @@ pub struct Browser {
     pub asks: Option<Asks>,
     /// Why something that the user or the page wanted did not happen.
     pub notice: Option<Text>,
+    /// Where it wanted to go then, if a tab of the web opens that. [`ToBrowser::Open`] does it.
+    pub elsewhere: Option<Text>,
     /// Where the page would show what is typed.
     pub caret: Option<Caret>,
     pub cursor: Cursor,
@@ -182,6 +185,9 @@ pub struct Tab {
     pub id: u32,
     /// The agent sees this one and uses it. Its pages keep their size.
     pub of_agent: bool,
+    /// It shows pages outside, with logins of its own, and gets to nothing in the sandbox. The
+    /// agent does not hear of it.
+    pub web: bool,
     /// Written by the page.
     pub title: Text,
     /// Where the tab is, from Chrome. A page of the sandbox is at `localhost`, which is not the

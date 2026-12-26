@@ -422,6 +422,7 @@ impl Process {
         let tab = |id, of_agent, title: &str, address: &str| Tab {
             id,
             of_agent,
+            web: false,
             title: Text::new(title),
             address: Text::new(address),
             loading: false,

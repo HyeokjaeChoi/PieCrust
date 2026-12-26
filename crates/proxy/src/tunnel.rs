@@ -9,6 +9,7 @@ use hyper::StatusCode;
 use hyper::body::Body;
 use hyper::client::conn::http1::{self, SendRequest};
 use hyper_util::rt::TokioIo;
+use piecrust_policy::browser::{self, Address, Place};
 use piecrust_policy::domain::Host;
 use piecrust_policy::tls::{self, Refusal};
 use piecrust_policy::tunnel::{Denial, is_public, target};
@@ -86,7 +87,12 @@ where
 pub(crate) struct Tunnel {
     name: Host,
     host: TcpStream,
+    /// The policy opens it, and can close it again.
+    by_policy: bool,
 }
+
+pub(crate) const NOT_OUTSIDE: &str =
+    "PieCrust refused this address: a page of the web reaches port 443 of public hosts only";
 
 /// A host that nobody has decided about. It is asked about, and the connection that needs it
 /// waits meanwhile.
@@ -163,7 +169,26 @@ pub(crate) async fn decided(shared: &Shared, authority: &str) -> Result<Tunnel, 
         refusal(StatusCode::FORBIDDEN, message)
     })?;
     let host = open(shared, &name.to_string()).await?;
-    Ok(Tunnel { name, host })
+    Ok(Tunnel {
+        name,
+        host,
+        by_policy: true,
+    })
+}
+
+/// The same for a page of the user's own, in which the policy of the sandbox has no say.
+pub(crate) async fn anywhere(shared: &Shared, authority: &str) -> Result<Tunnel, Answer> {
+    let address = browser::address(&format!("https://{authority}/"));
+    let name = match address.as_ref().map(Address::place) {
+        Ok(Place::Outside(host)) => host.clone(),
+        _ => return Err(refusal(StatusCode::FORBIDDEN, NOT_OUTSIDE)),
+    };
+    let host = open(shared, &name.to_string()).await?;
+    Ok(Tunnel {
+        name,
+        host,
+        by_policy: false,
+    })
 }
 
 impl Tunnel {
@@ -205,6 +230,7 @@ impl Tunnel {
         let open = Arc::new(Open {
             shared: shared.clone(),
             name: self.name,
+            by_policy: self.by_policy,
             moved: watch::Sender::new(Instant::now()),
         });
         // Dropping the set stops what is left in it and closes both connections.
@@ -258,6 +284,7 @@ impl Tunnel {
 struct Open {
     shared: Arc<Shared>,
     name: Host,
+    by_policy: bool,
     /// When bytes last went through, in either direction.
     moved: watch::Sender<Instant>,
 }
@@ -283,7 +310,8 @@ impl Open {
             }
             // The user may have refused the host since the tunnel was opened.
             let policy = self.shared.policy.lock();
-            if !policy.is_ok_and(|policy| policy.check_host(&self.name).is_ok()) {
+            let opens = policy.is_ok_and(|policy| policy.check_host(&self.name).is_ok());
+            if self.by_policy && !opens {
                 return false;
             }
             match timeout(idle, to.write_all(bytes)).await {

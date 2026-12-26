@@ -184,7 +184,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::ClientConfig;
 use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 
-pub use crate::browser::{PageRequest, Pages};
+pub use crate::browser::{PageRequest, Pages, Way};
 pub use crate::git::{Client, HeldPush};
 pub use crate::host_command::{CommandQuestion, Requester};
 pub use crate::llm::Models;
@@ -319,7 +319,7 @@ struct Limits {
     kept: Duration,
     /// Connections to all offered servers together that have not named one yet.
     strangers: usize,
-    /// Connections of the browser that shows pages of the project.
+    /// Connections of the browser for the pages of one [`Way`].
     pages: usize,
     /// From one sign of life to the next while a host command or an MCP call waits or runs.
     breath: Duration,
@@ -345,8 +345,9 @@ impl Limits {
     /// may outlive its client: 2 * 2 more. A host command has its connection and three for the
     /// program: 8 * 4 more. A request of MCP has its connection and one to the server: 32 * 2
     /// more. Servers in the sandbox wait with 32 * 8, their clients have two each, 2 * 128, and an
-    /// offered one has three for its listener: 32 * 3, and 32 strangers. Pages have two for each
-    /// connection and three for their listener: 2 * 64 + 3. That is 1,351 in all.
+    /// offered one has three for its listener: 32 * 3, and 32 strangers. Pages of the project and
+    /// of the web have two for each connection and three for their listener: 2 * (2 * 64 + 3).
+    /// That is 1,482 in all.
     /// macOS gives a process 256 for everything, so its
     /// owner has to raise that first, as `piecrust_sandbox::harden_process` does. With too few
     /// of them the proxy goes on as [`Proxy::stalled`] says.
@@ -469,7 +470,7 @@ enum Door {
     Session,
     /// One for the user's own browser, with one server behind it.
     Offered(Arc<serve::Offered>),
-    /// The one for the browser that shows pages of the project.
+    /// One for the browser that shows pages.
     Pages(Arc<browser::Pass>),
 }
 

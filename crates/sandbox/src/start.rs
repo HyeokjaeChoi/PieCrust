@@ -70,16 +70,16 @@ pub fn refusal_without(inputs: &Inputs, policy: &Policy, group: RuleGroup) -> Op
     cleared(inputs, policy, Some(group)).err()
 }
 
-/// Open descriptors the session process may need at once. The proxy alone needs up to 1,351,
+/// Open descriptors the session process may need at once. The proxy alone needs up to 1,482,
 /// and macOS starts a process with a limit of 256 for everything.
-const DESCRIPTORS: libc::rlim_t = 2048;
+const DESCRIPTORS: libc::rlim_t = 2304;
 
 /// Protects the session process itself: no core dumps, no debugger, no `DYLD_*` or `LD_*`
 /// variable left for the programs it starts, and none of the descriptors above stderr that it
 /// was started with. Call it first in `main`: it refuses to change the environment once a second
 /// thread exists.
 ///
-/// It also raises the soft limit on open descriptors to 2048 where the hard limit allows. The
+/// It also raises the soft limit on open descriptors to 2304 where the hard limit allows. The
 /// program that [`Cleared::spawn`] starts gets the earlier limit back.
 pub fn harden_process() -> io::Result<()> {
     os::no_core_dumps()?;
