@@ -280,6 +280,13 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
         // shows: no ring around all of it.
         .caret_browsing(true)
         .no_focus_ring()
+        // All of the conversation would be brought into view from its top. Scrolling by nothing
+        // says that the place stays.
+        .on_focus_change(|_: &mut S, focused, tx| {
+            if focused {
+                tx.scroll_by_f64(TRANSCRIPT, None, Some(0.0));
+            }
+        })
         .role("log")
         .label("대화 기록")
         .growth(theme::CONVERSATION)
