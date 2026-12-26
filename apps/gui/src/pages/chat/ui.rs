@@ -96,14 +96,14 @@ pub(crate) fn view<S: 'static>(
 }
 
 /// Whether the conversation and its bar are a sheet on the frame.
-pub(crate) fn sheet(chat: &Chat, k: &Kit) -> bool {
-    k.crust && !chat.items.is_empty()
+pub(crate) fn sheet(chat: &Chat) -> bool {
+    !chat.items.is_empty()
 }
 
 /// The bar and the conversation. Where the ground of the window is a frame, they are a sheet on
 /// it while there is a conversation, and what the user writes lies on the frame.
 fn work<S: 'static>(chat: &Chat, around: Around, session: El, k: &Kit, port: Port<S, Chat>) -> El {
-    let sheet = sheet(chat, k);
+    let sheet = sheet(chat);
     let middle = col()
         .w_full()
         .grow(1.0)
@@ -493,19 +493,17 @@ impl<S: 'static> Row<S> {
             // On the middle of the last line.
             .mb(S1)
             .group_opacity(0.0, 1.0);
-        // What was asked starts a part of the conversation. Where the ground of the window is a
-        // frame, what the user says is not from inside, and lies on that ground.
-        let band = if k.crust {
-            k.bg.basement
-        } else {
-            k.bg.neutral_weak
-        };
+        // What was asked starts a part of the conversation. It is as wide as its words, which start
+        // where those of the answer do.
         let band = col()
             .items_start()
             .gap(S2)
             .px(S4)
             .py(S3)
-            .fill(band.rest)
+            .fill(k.bg.neutral_weak.rest)
+            .max_w(theme::PROMPT)
+            .shrink()
+            .radius(k.radius.lg)
             .children((!shown.is_empty()).then(|| {
                 let words = paragraph(shown, theme::BODY, k.fg.neutral);
                 self.marked(chat, id, Part::Text, words)
@@ -513,13 +511,6 @@ impl<S: 'static> Row<S> {
             .children(files)
             .children(button)
             .children(shortened(k, text));
-        // As wide as its words, or the whole column. Its words start where those of the answer
-        // do either way.
-        let band = if k.form {
-            band.max_w(theme::PROMPT).shrink().radius(k.radius.lg)
-        } else {
-            band.grow(1.0).radius(k.radius.xl)
-        };
         // The button shows while the pointer is on the message or the keyboard is in it. Its room
         // is there all the time, so that nothing moves when it shows.
         let said = row()
@@ -531,7 +522,6 @@ impl<S: 'static> Row<S> {
             .gap(S1)
             .child(band.min_w(0.0))
             .child(branch);
-        let said = if k.form { said } else { said.w_full() };
         col().w_full().items_start().pt(S5).pb(S2).child(said)
     }
 
@@ -815,16 +805,10 @@ fn composer<S: 'static>(
             .build(k)
     });
     // Without the dark outline, unless the system asks for more contrast.
-    let edge = if k.form && !k.is_increased_contrast() {
+    let edge = if !k.is_increased_contrast() {
         k.stroke.weak
     } else {
         k.stroke.contrast
-    };
-    // White on white would not be seen.
-    let ground = if k.form && !k.crust {
-        k.bg.neutral_weak.rest
-    } else {
-        k.bg.floating.rest
     };
     let attach = icon_button(k, &PAPERCLIP, "파일 첨부")
         .on_press(move |_: &mut S, tx: &mut Tx| choose(port, tx))
@@ -908,7 +892,7 @@ fn composer<S: 'static>(
         .plain()
         .build(k)
         .border(theme::HAIR, edge)
-        .fill(ground)
+        .fill(k.bg.floating.rest)
         .radius(k.radius.xl)
         .key(PROMPT)
         // Where the keyboard came to the field, the dark edge says so, over the weak one. A
