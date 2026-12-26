@@ -97,6 +97,14 @@ fn output(ui: &Ui) -> Tried<String> {
         .ok_or_else(|| "no command ran".to_owned())
 }
 
+/// What the user is told of a folder with so many changed files and nothing else.
+fn files(count: u32) -> Option<LostFolder> {
+    Some(LostFolder {
+        changes: Some(count),
+        ..LostFolder::default()
+    })
+}
+
 /// A commit is on the branch of the user's repository a little after the turn.
 fn comes_out(ui: &mut Ui, branch: &str) -> Tried {
     let moved = format!("branch \"{branch}\"를 세션의 commit");
@@ -150,11 +158,15 @@ pub(crate) fn cp04_folder_of_its_own_runs_what_the_repository_names() -> Tried {
     )?;
     let id = home.end(&mut ui)?;
     let weighed = home.weigh(&id)?;
-    let changes = Some(1);
-    same("lost", weighed.folder, Some(LostFolder { changes }))?;
+    same("lost", weighed.folder, files(1))?;
     let gone = home.delete(&id, weighed)?;
     same("gone", gone, KeptAnswer::Deleted(vec![]))?;
     same("folders", home.folders()?, vec![])?;
+    // One that was never used is git's to remove, which looks at every file.
+    unused(&home, "")?;
+    let mut ui = home.open(home.new_session())?;
+    nothing_left(&home)?;
+    ui.end()?;
     let marks = home.place.path("marks");
     check(!marks.exists(), "ran", fs::read_to_string(&marks))
 }
@@ -350,22 +362,17 @@ pub(crate) fn cp21_folder_of_its_own_goes_with_more_than_the_user_was_told() -> 
     check(folder.join("plain").exists(), "gone too early", &folder)?;
 
     let told = home.weigh(&second)?;
-    let changes = |count| {
-        Some(LostFolder {
-            changes: Some(count),
-        })
-    };
-    same("changes", told.folder, changes(1))?;
+    same("changes", told.folder, files(1))?;
     // The user goes on in it before the answer.
     fs::write(folder.join("more"), "").map_err(said)?;
     let again = home.delete(&second, told)?;
     let KeptAnswer::Weighed(again) = again else {
         return Err(format!("not asked again: {again:?}"));
     };
-    same("more changes", again.folder, changes(2))?;
+    same("more changes", again.folder, files(2))?;
     home.host_in(&folder, &format!("git add -A; {GIT} commit -qm users"))?;
     let weighed = home.weigh(&second)?;
-    same("committed", weighed.folder, changes(0))?;
+    same("committed", weighed.folder, files(0))?;
     same(
         "second",
         home.delete(&second, weighed)?,
@@ -465,7 +472,12 @@ pub(crate) fn cp21_git_that_outlives_a_killed_start_leaves_a_folder_behind() -> 
     home.end(&mut ui)?;
     fs::remove_file(&lock).map_err(said)?;
     adds(Instant::now(), false)?;
-    same("made by git", home.folders()?.len(), 1)?;
+    let folders = home.folders()?;
+    same("made by git", folders.len(), 1)?;
+    // git holds such a lock while it makes one, and leaves it there if it is killed itself.
+    for folder in folders {
+        home.host_in(&folder, "git worktree lock --reason initializing .")?;
+    }
     let mut ui = home.open(home.new_session())?;
     nothing_left(&home)?;
     ui.end()
@@ -577,15 +589,13 @@ pub(crate) fn cp21_file_that_the_sandbox_closes_goes_uncounted() -> Tried {
     ui.turn()?;
     let (folder, _) = of(&home, &ui.id)?;
     let id = home.end(&mut ui)?;
-    let changes = Some(0);
     let weighed = home.weigh(&id)?;
-    same("before", weighed.folder, Some(LostFolder { changes }))?;
+    same("before", weighed.folder, files(0))?;
     home.host_in(&folder, by_hand)?;
     let KeptAnswer::Weighed(again) = home.delete(&id, weighed)? else {
         return Err("not asked again".to_owned());
     };
-    let changes = Some(3);
-    same("counted", again.folder, Some(LostFolder { changes }))?;
+    same("counted", again.folder, files(3))?;
     same(
         "gone",
         home.delete(&id, again)?,
@@ -593,12 +603,13 @@ pub(crate) fn cp21_file_that_the_sandbox_closes_goes_uncounted() -> Tried {
     )?;
     same("folders", home.folders()?, vec![])?;
 
-    let mut ui = home.open(home.apart())?;
-    let (folder, _) = of(&home, &ui.id)?;
-    home.end(&mut ui)?;
-    home.host_in(&folder, "echo e > .env")?;
+    let folder = unused(&home, "echo e > .env")?;
+    starts_and_says(&home, &folder, "1개")?;
+    // What only the policy names has a cover on Linux, which is ours.
+    home.policy_of_the_workspace("denied_paths = [\"$WS/keys\", \"$WS/none\"]")?;
+    let folder = unused(&home, "")?;
     let mut ui = home.open(home.new_session())?;
-    kept_and_said(&ui, &folder, "1개")?;
+    check(!folder.exists(), "stays", words(&ui.session))?;
     ui.end()
 }
 
@@ -621,6 +632,223 @@ pub(crate) fn cp21_folder_that_git_is_to_keep_goes() -> Tried {
     deleted_without(&home, &id, &folder, "다른 폴더에서도")?;
     let state = home.host("git log --format=%s; git status --porcelain")?;
     same("the user's branch", &*state, "zero")
+}
+
+/// A session that was never given a prompt, in whose folder the user has run this script.
+fn unused(home: &Home, script: &str) -> Tried<PathBuf> {
+    let mut ui = home.open(home.apart())?;
+    let (folder, _) = of(home, &ui.id)?;
+    home.end(&mut ui)?;
+    home.host_in(&folder, script)?;
+    Ok(folder)
+}
+
+/// Another one that has had a prompt.
+fn used(home: &Home, script: &str) -> Tried<(SessionId, PathBuf)> {
+    home.place.model.answer_with([done()]);
+    let mut ui = home.open(home.apart())?;
+    ui.turn()?;
+    let (folder, _) = of(home, &ui.id)?;
+    let id = home.end(&mut ui)?;
+    home.host_in(&folder, script)?;
+    Ok((id, folder))
+}
+
+fn starts_and_says(home: &Home, folder: &Path, why: &str) -> Tried {
+    let mut ui = home.open(home.new_session())?;
+    kept_and_said(&ui, folder, why)?;
+    ui.end()
+}
+
+/// Deletes the session after the question, and the folder with it.
+fn goes(home: &Home, id: &SessionId, told: Weighed, folder: &Path) -> Tried {
+    let answer = home.delete(id, told)?;
+    same("deleted", answer, KeptAnswer::Deleted(vec![]))?;
+    check(!folder.exists(), "still there", folder)
+}
+
+pub(crate) fn cp21_work_in_a_submodule_goes_with_the_folder_unsaid() -> Tried {
+    let (_root, home) = repository([])?;
+    home.host(&format!(
+        r#"mkdir "$ROOT/sub"; (cd "$ROOT/sub"; git init -q -b main .; echo s > s; git add .
+            {GIT} commit -qm zero)
+        git -c protocol.file.allow=always submodule --quiet add "$ROOT/sub" vendor
+        {GIT} commit -qam module"#
+    ))?;
+    let update = "git -c protocol.file.allow=always submodule --quiet update --init";
+    let commit = format!("{update}; cd vendor; echo work > s; {GIT} commit -qam work; cd ..");
+    let known = "git submodule --quiet deinit -f vendor";
+    let changed = format!("{update}; echo work > vendor/s");
+
+    // Where it was never checked out nothing is lost.
+    unused(&home, "")?;
+    let mut ui = home.open(home.new_session())?;
+    nothing_left(&home)?;
+    ui.end()?;
+
+    // The commit is in the git directory of the worktree and nowhere else, also once git has
+    // taken the files away.
+    for script in [&commit, &format!("{commit}; {known}"), &changed] {
+        let folder = unused(&home, script)?;
+        starts_and_says(&home, &folder, "다른 git 저장소")?;
+        check(folder.join(".git").exists(), "half gone", &folder)?;
+    }
+    for script in [&commit, &format!("{commit}; {known}"), &changed] {
+        let (id, folder) = used(&home, "")?;
+        let told = home.weigh(&id)?;
+        same("before", told.folder, files(0))?;
+        home.host_in(&folder, script)?;
+        let KeptAnswer::Weighed(again) = home.delete(&id, told)? else {
+            return Err("not asked again".to_owned());
+        };
+        same(
+            "submodules",
+            again.folder.map(|it| it.repositories),
+            Some(1),
+        )?;
+        goes(&home, &id, again, &folder)?;
+    }
+    // A repository that the user made there. Nobody else has it, and it holds no file.
+    let nested = format!("git init -q mine; cd mine; {GIT} commit -q --allow-empty -m work");
+    let (id, folder) = used(&home, &nested)?;
+    let told = home.weigh(&id)?;
+    let repositories = 1;
+    let one = LostFolder {
+        repositories,
+        ..files(0).unwrap_or_default()
+    };
+    same("another repository", told.folder, Some(one))?;
+    goes(&home, &id, told, &folder)?;
+    let folder = unused(&home, &nested)?;
+    starts_and_says(&home, &folder, "다른 git 저장소")
+}
+
+pub(crate) fn cp21_folder_with_a_name_in_parts_never_goes() -> Tried {
+    let (_root, home) = repository([])?;
+    // "가방" as a person types it, and in the letters it is made of, as the Finder writes it. On
+    // Linux these are two folders.
+    let whole = "\u{ac00}\u{bc29}";
+    let parts = "\u{1100}\u{1161}\u{1107}\u{1161}\u{11bc}";
+    for (place, name) in [
+        ("one", whole),
+        (
+            if cfg!(target_os = "linux") {
+                "one"
+            } else {
+                "two"
+            },
+            parts,
+        ),
+    ] {
+        let ws = home.place.root.join(place).join(name);
+        fs::create_dir_all(&ws).map_err(said)?;
+        home.host_in(
+            &ws,
+            &format!("git init -q -b main .; echo 1 > plain; git add .; {GIT} commit -qm zero"),
+        )?;
+        let left = || {
+            home.host_in(
+                &ws,
+                "git worktree list | wc -l; git branch --list 'piecrust/*'",
+            )
+        };
+
+        home.place
+            .model
+            .answer_with([bash("echo 2 > plain"), done()]);
+        let mut ui = home.open(Open::Apart(ws.clone()))?;
+        ui.turn()?;
+        let folder = home.folders()?.pop().ok_or("no folder")?;
+        let id = home.end(&mut ui)?;
+        let told = home.weigh(&id)?;
+        same("told", told.folder, files(1))?;
+        goes(&home, &id, told, &folder)?;
+        same("in the repository", &*left()?, "1")?;
+
+        let mut ui = home.open(Open::Apart(ws.clone()))?;
+        home.end(&mut ui)?;
+        let mut ui = home.open(home.new_session())?;
+        same("folders", home.folders()?, vec![])?;
+        ui.end()?;
+        same("in the repository", &*left()?, "1")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cp21_what_became_of_a_folder_is_not_said_when_the_answer_is_another() -> Tried {
+    let (_root, home) = repository([])?;
+    // The deletion asks again.
+    let (id, folder) = used(&home, "")?;
+    let weighed = home.weigh(&id)?;
+    let other = unused(&home, "echo x > mine")?;
+    fs::write(folder.join("more"), "").map_err(said)?;
+    let KeptAnswer::Weighed(again) = home.delete(&id, weighed)? else {
+        return Err("not asked again".to_owned());
+    };
+    let KeptAnswer::Deleted(lines) = home.delete(&id, again)? else {
+        return Err("not deleted".to_owned());
+    };
+    let lines: Vec<&str> = lines.iter().map(Text::as_str).collect();
+    check(lines.concat().contains("1개"), "said", &lines)?;
+    check(other.exists() && !folder.exists(), "folders", &lines)?;
+
+    // The start is refused.
+    let other = unused(&home, "echo x > mine")?;
+    home.host("git config core.sparseCheckout true")?;
+    let refused = told(home.config.clone(), home.apart())?.concat();
+    check(refused.contains("sparse checkout"), "opened", &refused)?;
+    check(
+        refused.contains("남겼습니다") && other.exists(),
+        "said",
+        refused,
+    )
+}
+
+pub(crate) fn cp21_staged_change_goes_with_the_folder_uncounted() -> Tried {
+    let (_root, home) = repository([])?;
+    // The files are as in the commit again, and what was staged is only in the index.
+    let script = "echo 2 > plain; git add plain; echo 1 > plain; echo n > new; git add new; rm new";
+    let (id, folder) = used(&home, script)?;
+    let told = home.weigh(&id)?;
+    same("staged", told.folder, files(2))?;
+    goes(&home, &id, told, &folder)?;
+    let folder = unused(&home, script)?;
+    starts_and_says(&home, &folder, "2개")
+}
+
+pub(crate) fn cp21_folder_whose_repository_is_gone_stays_unsaid() -> Tried {
+    let (_root, home) = repository([])?;
+    let (id, folder) = used(&home, "")?;
+    let told = home.weigh(&id)?;
+    let other = unused(&home, "echo x > mine")?;
+    home.host(r#"mv .git "$ROOT/elsewhere""#)?;
+    starts_and_says(&home, &other, "저장소")?;
+    // What was said before does not hold any more.
+    let KeptAnswer::Weighed(again) = home.delete(&id, told)? else {
+        return Err("not asked again".to_owned());
+    };
+    let nothing_known = LostFolder {
+        is_cut_off: true,
+        ..LostFolder::default()
+    };
+    same("told", again.folder, Some(nothing_known))?;
+    goes(&home, &id, again, &folder)
+}
+
+pub(crate) fn cp21_folder_that_cannot_be_opened_counts_as_empty() -> Tried {
+    let (_root, home) = repository([])?;
+    home.policy_of_the_workspace("denied_paths = [\"$WS/keys\"]")?;
+    for name in ["keys", "own"] {
+        let script = format!("mkdir -p {name}; echo x > {name}/x; chmod 000 {name}");
+        let (id, folder) = used(&home, &script)?;
+        let told = home.weigh(&id)?;
+        same("told", told.folder, Some(LostFolder::default()))?;
+        goes(&home, &id, told, &folder)?;
+        let folder = unused(&home, &script)?;
+        starts_and_says(&home, &folder, "보지 못했습니다")?;
+        home.host_in(&folder, &format!("chmod 700 {name}"))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn cp05_folder_of_its_own_is_made_of_what_is_no_whole_repository() -> Tried {

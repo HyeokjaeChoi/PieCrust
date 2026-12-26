@@ -65,6 +65,12 @@ tests! {
         cp21_commit_on_no_branch_goes_with_the_folder
         cp21_file_that_the_sandbox_closes_goes_uncounted
         cp21_folder_that_git_is_to_keep_goes
+        cp21_work_in_a_submodule_goes_with_the_folder_unsaid
+        cp21_folder_with_a_name_in_parts_never_goes
+        cp21_what_became_of_a_folder_is_not_said_when_the_answer_is_another
+        cp21_staged_change_goes_with_the_folder_uncounted
+        cp21_folder_whose_repository_is_gone_stays_unsaid
+        cp21_folder_that_cannot_be_opened_counts_as_empty
         cp05_folder_of_its_own_is_made_of_what_is_no_whole_repository
         cp12_yes_to_a_skill_counts_for_another_content_in_a_folder_of_its_own;
     branch:

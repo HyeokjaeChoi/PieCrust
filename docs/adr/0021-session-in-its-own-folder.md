@@ -10,8 +10,11 @@
 - **닫힌 파일**: git에 들어 있는 `.env*`와 막힌 경로는 풀지 않는다. index에 skip-worktree로 적어, `git add -A`가 지운 것으로 commit하지 않게 한다. Linux는 있는 것만 가릴 수 있으므로, 만들 때 막힌 자리에 빈 파일이나 빈 폴더를 두고 가린다. 나중에 정책에 더한 것은 세션을 다시 열 때부터 닫힌다. 이미 풀린 파일은 디스크에 남고 세션만 닿지 못한다. Linux에서 그것이 폴더에 없으면 그 세션은 시작하지 않고 만들라고 말한다.
 - **따라오지 않는 것**: commit하지 않은 변경과 git이 무시하는 파일(`node_modules`, `.env`). 시작할 때 그렇다고 말한다.
 - **되돌리기**: 저장소와 "다른 세션이 도는가"는 폴더마다 따로다. 갈라낸 세션은 같은 전용 폴더를 쓴다.
-- **지우기**: 전용 폴더는 거기서 일한 세션들의 것이다. 마지막 세션을 지울 때 함께 지우고, 그 전에 commit하지 않은 파일 수를 말한다. `.env*`와 막힌 경로에 손으로 둔 파일도 센다. git이 무시하는 파일은 세지 않고 함께 사라진다고 말한다. branch는 남긴다. 만든 때의 commit 그대로이고 다른 폴더가 쓰지 않으면 branch도 지운다.
-- **말하지 않은 것은 지우지 않는다**: 세고, 정하고, 지우는 일은 전용 폴더 전체의 잠금 하나를 쥐고 한다. 지우기 바로 앞에서 다시 본다. 말한 것보다 바뀐 파일이 많거나, 어느 branch에도 없는 commit이 있거나, `git worktree lock`이 걸렸거나, 그 branch를 다른 폴더가 쓰고 있으면 **폴더를 남기고 그렇다고 말한다**. 그 뒤로 폴더는 사용자의 보통 worktree다. 프롬프트를 한 번도 받지 않은 세션은 다음 시작이 치우는데, 이때는 아무에게도 묻지 않으므로 폴더가 만든 그대로일 때만 함께 지운다.
+- **지우기**: 전용 폴더는 거기서 일한 세션들의 것이다. 마지막 세션을 지울 때 함께 지우고, 그 전에 무엇이 사라지는지 말한다. commit하지 않은 파일은 센다. index에만 올려 둔 것과, `.env*`와 막힌 경로에 손으로 둔 것도 센다. git이 무시하는 파일은 세지 않고 함께 사라진다고 말한다. 안에 있는 다른 git 저장소(받아 온 submodule, 사용자가 만든 저장소)는 개수를 말한다. 그 설정이 프로그램을 부를 수 있어 안은 들여다보지 않고, 확인하지 않았다고 말한다. branch는 남긴다. 만든 때의 commit 그대로이고 다른 폴더가 쓰지 않으면 branch도 지운다.
+- **말하지 않은 것은 지우지 않는다**: 세고, 정하고, 지우는 일은 전용 폴더 전체의 잠금 하나를 쥐고 한다. 지우기 바로 앞에서 다시 본다. 말한 것보다 많거나, 어느 branch에도 없는 commit이 있거나, `git worktree lock`이 걸렸거나, 그 branch를 다른 폴더가 쓰고 있으면 **폴더를 남기고 그렇다고 말한다**. 그 뒤로 폴더는 사용자의 보통 worktree다.
+- **보지 못한 것은 0으로 세지 않는다**: 열 수 없는 폴더가 있거나 시간 안에 다 보지 못하면 세지 못했다고 말한다. 원래 저장소가 없어졌거나 열 수 없으면 그것도 말한다. 그 말을 듣고 지우겠다고 하면 지운다.
+- **묻지 않은 정리는 git을 이기지 않는다**: 프롬프트를 한 번도 받지 않은 세션은 다음 시작이 치운다. 아무에게도 묻지 않으므로, 우리가 보기에 만든 그대로일 때만 `--force` 없는 `git worktree remove`로 git에게 지우게 한다. git이 거부하거나 우리가 볼 수 없으면 폴더를 남기고 한 번 말한다. git은 지우기 전에 파일을 다시 읽으므로, 저장소가 적은 filter는 이때도 끈다. `--force`는 다 만들기 전에 죽은 폴더에만 쓴다. git이 그런 폴더를 스스로 잠가 두기 때문이다.
+- **이름**: macOS의 Finder는 한글 이름을 낱자로 풀어 쓰고, git은 모아 쓴다. 전용 폴더의 이름은 모아 쓴다. 비교할 때 두 꼴을 같게 보는 것은 macOS뿐이다. Linux에서는 서로 다른 폴더다.
 - **멈췄을 때**: 만들기 전에 기록부터 디스크에 쓴다. 지울 때는 폴더의 이름부터 바꾸므로, 반쯤 지운 폴더를 사용자가 바꾼 것으로 여기지 않는다. 다 만들기 전에 죽은 것은 다음 시작이 치운다. 그때까지는 아무도 거기서 일하지 않았다. 세션이 죽어도 git은 하던 일을 마칠 수 있으므로, git이 세션의 잠금을 나눠 쥔다. 그 git이 끝날 때까지 다음 시작은 그 세션을 건드리지 않고, 그다음 시작이 치운다.
 - **거부**: git 저장소가 아니거나 뿌리가 아님, 첫 commit이 없음, sparse checkout, 이미 전용 폴더, 자리 부족. 까닭을 말하고, 말없이 원래 폴더에서 시작하지 않는다. 전용 폴더에서 보통 세션을 새로 시작하는 것도 거부한다. 원래 폴더의 정책이 거기에 걸리지 않기 때문이다. 화면의 "새 세션"은 원래 폴더에서 시작한다.
 
@@ -42,13 +45,15 @@
 ## Consequences
 
 - 전용 폴더에서는 의존성을 다시 설치해야 한다. port, 데이터베이스, 다른 폴더의 cache는 나뉘지 않는다.
-- 저장소의 filter를 돌리지 않으므로 Git LFS 파일은 pointer로 남는다. submodule은 비어 있다.
+- 저장소의 filter를 돌리지 않으므로 Git LFS 파일은 pointer로 남는다. submodule은 비어 있고, 사용자가 직접 받아 올 수 있다.
 - 사용자는 원래 폴더에서 `git merge piecrust/…`를 할 수 있지만, 전용 폴더가 있는 동안 그 branch를 거기서 checkout하지는 못한다. git이 한 branch를 한 worktree에만 걸기 때문이다.
 - 디스크를 폴더만큼 더 쓰고, 되돌리기의 저장소도 따로 하나 생긴다.
 - 정책이 원래 폴더를 **감싸는** 경로를 열어 두었으면 원래 폴더도 열린다. 사용자가 정한 것이라 따른다. 그때도 막힌 경로는 원래 자리에서 닫혀 있다.
 - 스킬을 확인한 기록은 이름마다 하나다. 전용 폴더에서 다른 내용을 확인하면 원래 폴더에서도 다시 묻는다. 묻는 쪽으로만 틀린다.
 - 사용자가 전용 폴더를 손으로 지우면 그 세션은 시작하지 않고 까닭을 말한다. 대화는 남는다.
-- 남긴 폴더에는 세션이 없다. 거기서 보통 세션을 시작할 수도 없다. 사용자가 `git worktree remove`로 지운다.
+- 남긴 폴더에는 세션이 없다. 거기서 보통 세션을 시작할 수도 없다. 사용자가 직접 지운다.
+- 묻지 않은 정리는 git이 그 자리에서 지운다. 그 도중에 컴퓨터가 꺼지면 반쯤 남은 폴더는 바뀐 폴더로 보이고, 다음 시작은 그것을 남긴다. 사라진 것은 commit에 있는 파일뿐이다.
+- 세지도 말하지도 않는 것이 둘 있다. 사용자가 전용 폴더의 `refs/worktree/`에만 둔 commit과, 끝나지 않은 `git rebase --autostash`가 치워 둔 변경이다.
 - commit하지 않은 일은 마지막 세션과 함께 사라진다. 지우기 전에 말하는 것이 유일한 보호다.
 
 ## 검사
@@ -60,9 +65,13 @@
 - 스킬을 확인한 것은 같은 내용에만 통한다: `cp12_yes_to_a_skill_counts_for_another_content_in_a_folder_of_its_own`
 - 만들다가 또는 지우다가 죽으면 다음 시작이 남김없이 치우고, 사용자가 파일을 둔 폴더는 두고 간다: `cp21_folder_of_its_own_is_left_half_made_or_goes_with_work_in_it`, `cp21_removal_of_a_folder_that_is_killed_leaves_half_of_it`
 - 죽은 세션보다 오래 산 git이 만든 폴더도 치운다: `cp21_git_that_outlives_a_killed_start_leaves_a_folder_behind`
-- 폴더는 마지막 세션과 함께 가고, 센 뒤에 파일이 늘었으면 다시 묻고, commit은 branch에 남는다: `cp21_folder_of_its_own_goes_with_more_than_the_user_was_told`
+- 폴더는 마지막 세션과 함께 가고, 센 뒤에 파일이 늘었으면 다시 묻고, commit은 branch에 남는다: `cp21_folder_of_its_own_goes_with_more_than_the_user_was_told`, `cp21_more_than_was_told_goes_with_the_folder`
 - 폴더를 함께 쓰는 두 세션을 두 프로세스가 동시에 지워도 폴더가 말없이 사라지지 않는다: `cp21_two_deletions_at_once_take_a_folder_along_unsaid`
 - 어느 branch에도 없는 commit, `git worktree lock`, 다른 폴더가 쓰는 branch는 폴더를 남긴다: `cp21_commit_on_no_branch_goes_with_the_folder`, `cp21_folder_that_git_is_to_keep_goes`
 - 샌드박스가 닫는 파일을 손으로 두었으면 센다: `cp21_file_that_the_sandbox_closes_goes_uncounted`
+- 안에 있는 다른 git 저장소는 말없이 사라지지 않는다. 프롬프트가 없던 세션이면 폴더가 남고, 사용자가 지울 때는 다시 묻는다: `cp21_work_in_a_submodule_goes_with_the_folder_unsaid`
+- index에만 있는 변경, 열 수 없는 폴더, 없어진 저장소를 말한다: `cp21_staged_change_goes_with_the_folder_uncounted`, `cp21_folder_that_cannot_be_opened_counts_as_empty`, `cp21_folder_whose_repository_is_gone_stays_unsaid`
+- 남긴 폴더의 이야기는 삭제가 다시 묻거나 시작이 거부되어도 사라지지 않는다: `cp21_what_became_of_a_folder_is_not_said_when_the_answer_is_another`
+- 풀어 쓴 이름의 폴더에서도 지워지고, Linux에서 두 꼴을 하나로 보지 않는다: `cp21_folder_with_a_name_in_parts_never_goes`, `cp21_two_folders_are_taken_for_one`
 - 온전한 저장소가 아니면 만들지 않고 까닭을 말한다: `cp05_folder_of_its_own_is_made_of_what_is_no_whole_repository`
-- 검사 없음: 자리 부족으로 거부하는 것, Git LFS와 submodule, 전원이 꺼질 때. 시험은 프로세스를 죽일 뿐이다.
+- 검사 없음: 자리 부족으로 거부하는 것, Git LFS, 전원이 꺼질 때. 시험은 프로세스를 죽일 뿐이다.

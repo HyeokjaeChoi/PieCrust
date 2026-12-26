@@ -11,6 +11,7 @@
 //! Both systems use this. What differs is the path under which the host's objects are seen
 //! inside, which [`alternates`] knows.
 
+use std::ffi::OsStr;
 use std::fmt::Display;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -389,6 +390,40 @@ impl Host {
         answer(command, input, self.until).map_err(problem)
     }
 
+    /// The same git without the programs that `other`, a worktree of this repository, names for the
+    /// content of files: also a look for changes runs them.
+    pub(crate) fn run_without_filters(
+        &self,
+        other: &Self,
+        arguments: &[&str],
+        input: Stdio,
+    ) -> Result<Answer, String> {
+        let filters = "^filter\\..*\\.(clean|smudge|process|required)$";
+        let ask = ["config", "--null", "--name-only", "--get-regexp", filters];
+        let named = other.run(&ask)?;
+        // Without any it answers nothing, with exit code 1.
+        if !matches!(named.code, Some(0 | 1)) {
+            return Err(problem(named.said));
+        }
+        self.stays()?;
+        let mut command = command(&self.program, Path::new("/"), &self.git_dir, arguments);
+        let names = named.stdout.split(|byte| *byte == 0);
+        let mut count = 0;
+        for name in names.filter(|name| !name.is_empty()) {
+            let value = if name.ends_with(b".required") {
+                "false"
+            } else {
+                ""
+            };
+            command
+                .env(format!("GIT_CONFIG_KEY_{count}"), OsStr::from_bytes(name))
+                .env(format!("GIT_CONFIG_VALUE_{count}"), value);
+            count += 1;
+        }
+        command.env("GIT_CONFIG_COUNT", count.to_string());
+        answer(command, input, self.until).map_err(problem)
+    }
+
     /// The same git, for an answer that may be long or come late and is not needed then.
     pub(crate) fn run_within(
         &self,
@@ -498,7 +533,7 @@ impl Host {
                 if line.is_empty() || line.starts_with(b"#") {
                     continue;
                 }
-                let named = store.join(std::ffi::OsStr::from_bytes(line));
+                let named = store.join(OsStr::from_bytes(line));
                 // git leaves out a store that is not there.
                 if let Ok(named) = fs::canonicalize(named)
                     && !stores.contains(&named)
@@ -525,7 +560,7 @@ impl Host {
             .split(|byte| *byte == 0)
             .filter(|entry| entry.starts_with(b"160000 "))
             .filter_map(|entry| entry.splitn(2, |byte| *byte == b'\t').nth(1))
-            .map(|path| workspace.join(std::ffi::OsStr::from_bytes(path)))
+            .map(|path| workspace.join(OsStr::from_bytes(path)))
             // A link on the way would lead to another place than the rules are for.
             .filter(|path| fs::canonicalize(path).is_ok_and(|resolved| resolved == *path))
             .map(|path| path.join(".git"))
@@ -787,7 +822,7 @@ impl Host {
         developer_dir: &Path,
         field: impl Fn(&str) -> Option<Vec<u8>>,
     ) -> Option<Self> {
-        let path = |name| Some(PathBuf::from(std::ffi::OsStr::from_bytes(&field(name)?)));
+        let path = |name| Some(PathBuf::from(OsStr::from_bytes(&field(name)?)));
         let text = |name| String::from_utf8(field(name)?).ok();
         Some(Self {
             program: git_of(developer_dir),

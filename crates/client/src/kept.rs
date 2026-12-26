@@ -21,11 +21,25 @@ pub fn what_goes(weighed: &Weighed) -> String {
                 "commit하지 않은 파일 {count}개와 git이 무시하는 파일이 함께 사라집니다. 남기려면 \
                  세션을 다시 열어 commit하세요."
             ),
-            None => "commit하지 않은 파일은 세지 못했습니다. 있을 수 있고, git이 무시하는 파일과 \
-                     함께 사라집니다."
-                .to_owned(),
+            None => {
+                "commit하지 않은 파일은 세지 못했습니다. 있을 수 있고, git이 무시하는 파일이나 \
+                     안에 있는 다른 git 저장소와 함께 사라집니다."
+                    .to_owned()
+            }
         };
-        format!("전용 폴더도 지웁니다. {files} commit이 있는 branch는 남습니다.\n")
+        let repositories = match folder.repositories {
+            0 => String::new(),
+            count => format!(
+                " 안에 있는 다른 git 저장소 {count}개(submodule 포함)도 사라집니다. 거기에 남은 \
+                 변경이나 commit이 있는지는 확인하지 않았습니다."
+            ),
+        };
+        let branch = if folder.is_cut_off {
+            "원래 저장소를 열 수 없어, 어느 branch에도 없는 commit이 있는지 확인하지 못했습니다."
+        } else {
+            "commit이 있는 branch는 남습니다."
+        };
+        format!("전용 폴더도 지웁니다. {files}{repositories} {branch}\n")
     });
     let lost = match weighed.commits {
         Some(0) => String::new(),
@@ -119,7 +133,10 @@ mod tests {
             (None, "세지 못했습니다"),
         ] {
             let mut weighed = Weighed::from(Some(0));
-            weighed.folder = Some(LostFolder { changes });
+            weighed.folder = Some(LostFolder {
+                changes,
+                ..LostFolder::default()
+            });
             let text = what_goes(&weighed);
             assert!(text.starts_with("전용 폴더도 지웁니다"), "{text}");
             for said in [
@@ -132,6 +149,17 @@ mod tests {
             }
             assert!(!text.contains("작업 폴더"), "{text}");
         }
+        let mut weighed = Weighed::from(Some(0));
+        weighed.folder = Some(LostFolder {
+            changes: Some(0),
+            repositories: 2,
+            is_cut_off: true,
+        });
+        let text = what_goes(&weighed);
+        for said in ["다른 git 저장소 2개", "원래 저장소를 열 수 없어"] {
+            assert!(text.contains(said), "{said}: {text}");
+        }
+        assert!(!text.contains("branch는 남습니다"), "{text}");
         let text = what_goes(&Some(0).into());
         assert!(
             !text.contains("전용 폴더") && text.contains("작업 폴더의 파일"),

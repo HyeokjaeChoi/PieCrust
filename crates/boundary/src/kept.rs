@@ -7,11 +7,13 @@
 //! `sessions/<id>.deleted`, which no list and no start takes for a session. Before it nothing has
 //! changed. After it the rest goes, what a killed process has left in the run directory first, and
 //! whoever is cut short there leaves it to [`finish_deletions`], which every start of a session
-//! and every deletion begins with.
+//! begins with and every deletion ends with: only a session that is deleted can say what became of
+//! the others.
 //!
 //! A folder that was made for sessions ([`apart`](crate::apart)) goes with the last one that has
 //! it. The session that was never given a prompt goes at the next start, because no list has it.
-//! Its folder goes along if it is as it was made.
+//! Its folder goes along if it is as it was made and git agrees. Otherwise the folder stays, and
+//! the user is told that once.
 //!
 //! One lock for all these folders is held from the count until the folder is gone, and the last
 //! thing before it goes is another look: only what the user was told of goes. Whatever else is
@@ -125,15 +127,23 @@ fn folder_of(
         return None;
     }
     let Ok(programs) = programs() else {
-        return Some(LostFolder { changes: None });
+        return Some(LostFolder {
+            is_cut_off: true,
+            ..LostFolder::default()
+        });
     };
-    if let Ok(Some(_)) = apart::why_it_stays(folder, apart, &programs) {
+    let seen = apart::why_it_stays(folder, apart, &programs);
+    if let Ok(Some(_)) = seen {
         return None;
     }
-    let changes = apart::changes(places, folder, apart, &programs, directory, false);
-    Some(LostFolder {
-        changes: changes.ok().map(|(changes, _)| changes),
-    })
+    let folder = (&**folder, apart);
+    Some(apart::lost(
+        places,
+        folder,
+        &programs,
+        directory,
+        seen.is_err(),
+    ))
 }
 
 /// The lock of all folders that were made for sessions, if this one has such a folder. Two sessions
@@ -180,14 +190,13 @@ pub fn delete(
     told: Weighed,
     programs: impl Fn() -> Result<Programs, String>,
 ) -> Result<KeptAnswer, String> {
-    let mut lines = finish_deletions(places, &programs);
     let directory = places.sessions().join(id.as_str());
     if !is_directory(&directory) {
         return Err(UNKNOWN.to_owned());
     }
     let lock = take_lock(&directory)?;
     let about = index::about(places, id).ok_or(UNKNOWN)?;
-    let _alone = hold_folders(places, Some(&about), true).map_err(|error| error.to_string())?;
+    let alone = hold_folders(places, Some(&about), true).map_err(|error| error.to_string())?;
     // Before the rename, because these paths have to be there to be resolved.
     let record = record_of(places, id)?;
     let left = left_by(places.running(), &record).map_err(|_| BUSY)?;
@@ -203,16 +212,17 @@ pub fn delete(
     let more = |told: Option<u32>, now: Option<u32>| {
         told.is_some_and(|told| now.is_none_or(|now| now > told))
     };
-    let of_folder = now.folder.is_some_and(|now| {
-        let told = told.folder;
-        told.is_none_or(|told| more(told.changes, now.changes))
-    });
+    let of_folder = now
+        .folder
+        .is_some_and(|now| told.folder.is_none_or(|told| apart::is_more(now, told)));
     if more(told.commits, now.commits) || now.ways_back.ways > told.ways_back.ways || of_folder {
         return Ok(KeptAnswer::Weighed(now));
     }
     let deleted = mark_deleted(&directory, told.folder)
         .map_err(|error| format!("세션을 지우지 못했습니다: {error}"))?;
-    lines.extend(remove(places, id, &deleted, left, &programs, &lock));
+    let mut lines = remove(places, id, &deleted, left, &programs, &lock);
+    drop(alone);
+    lines.extend(finish_deletions(places, &programs));
     Ok(KeptAnswer::Deleted(
         lines.iter().map(|line| Text::new(line)).collect(),
     ))
@@ -276,14 +286,9 @@ fn delete_unused(
     let apart = about.apart.as_ref()?;
     let _alone = hold_folders(places, Some(&about), false).ok()?;
     let left = left_by(places.running(), &record_of(places, id).ok()?).ok()?;
-    if apart.made {
-        // Commits that did not come out of it are a use too.
-        if count(&left, &programs) != Some(0) {
-            return None;
-        }
-        // If nobody can look into it now, the next start may.
-        let programs = programs().ok()?;
-        apart::changes(places, &about.workspace, apart, &programs, directory, true).ok()?;
+    // Commits that did not come out of it are a use too.
+    if apart.made && count(&left, &programs) != Some(0) {
+        return None;
     }
     let left = left.into_iter().map(Directory::unless_locked);
     let left = left.collect::<io::Result<_>>().ok()?;

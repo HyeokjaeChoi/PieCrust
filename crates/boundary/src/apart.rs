@@ -17,10 +17,13 @@
 //!
 //! # How it goes
 //!
-//! With the last session that works there: see [`kept`](crate::kept). [`unmake`] removes the folder,
-//! and then the user's repository forgets this one worktree. `git worktree prune` would forget the
-//! user's own as well, if their disk is not there right now. The branch stays, unless it still is
-//! where it began.
+//! With the last session that works there: see [`kept`](crate::kept). If the user has agreed,
+//! [`unmake`] removes the folder, and then the user's repository forgets this one worktree. `git
+//! worktree prune` would forget the user's own as well, if their disk is not there right now. The
+//! branch stays, unless it still is where it began.
+//!
+//! If nobody was asked, git removes it with a plain `git worktree remove`, after we have found
+//! nothing in it. What either of us has something against stays, and the user is told.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -32,6 +35,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
+use piecrust_policy::display::composed;
 use piecrust_protocol::{LostFolder, Places, SessionId};
 use piecrust_sandbox::{Inputs, Reading, Work, free_space, read_repository};
 use serde::{Deserialize, Serialize};
@@ -40,7 +44,9 @@ use crate::Programs;
 use crate::bring_out::{closed_one, collect, denied_in};
 use crate::commits::WithoutGit;
 use crate::repository::{Answer, Host, Unusable, make as make_folder, problem};
-use crate::start::{SWEEP_PATIENCE, git_dir, holds, no_proxy, own_directory, read_policy};
+use crate::start::{
+    SWEEP_PATIENCE, git_dir, holds, is_empty, no_proxy, own_directory, read_policy,
+};
 
 /// Stays free on the disk.
 const SPARE: u64 = 64 << 20;
@@ -212,7 +218,8 @@ pub fn plan(
     }
 
     let short: String = id.as_str().chars().take(8).collect();
-    let name = origin.file_name().unwrap_or_default().to_string_lossy();
+    // git on macOS writes the names that it is given in this form, and so does its list.
+    let name = composed(&origin.file_name().unwrap_or_default().to_string_lossy());
     let plain = |c: char| match c {
         c if c.is_alphanumeric() => c,
         '-' | '_' | '.' => c,
@@ -283,6 +290,12 @@ fn named(folder: &Path) -> Result<&str, String> {
     folder.to_str().ok_or_else(not_text)
 }
 
+/// Whether git means `folder` with this path. On macOS a name in parts and the same in whole
+/// letters are one file, and git makes one of the other. On Linux they are two.
+fn is_at(listed: &str, folder: &str) -> bool {
+    listed == folder || cfg!(target_os = "macos") && composed(listed) == composed(folder)
+}
+
 /// Removes the folder with all that is in it, and what the user's repository knows of it. Whoever
 /// is cut short does it again. Returns what there is to tell the user.
 pub fn unmake(
@@ -326,10 +339,16 @@ pub fn unmake(
     let name = named(folder)?;
     let (own, others): (Vec<_>, Vec<_>) = worktrees(&host)?
         .into_iter()
-        .partition(|one| one.path == name);
+        .partition(|one| is_at(&one.path, name));
     if !own.is_empty() {
-        // Twice: git locks one that it has not finished.
-        let remove = ["worktree", "remove", "--force", "--force", name];
+        // git locks one that it has not finished, and nobody has worked there. Of any other the
+        // files are gone, so there is nothing to force.
+        let force: &[&str] = if apart.made {
+            &[]
+        } else {
+            &["--force", "--force"]
+        };
+        let remove = [&["worktree", "remove"], force, &[name]].concat();
         let removed = run_locked(&host, &remove, lock)?.line();
         if let Err(said) = removed {
             return Ok(Some(format!(
@@ -388,7 +407,7 @@ pub(crate) fn why_it_stays(
     let name = named(folder)?;
     let (own, others): (Vec<_>, Vec<_>) = worktrees(&host)?
         .into_iter()
-        .partition(|one| one.path == name);
+        .partition(|one| is_at(&one.path, name));
     let branch = Some(apart.reference());
     if others.iter().any(|one| one.branch == branch) {
         let why = format!("branch {}를 다른 폴더에서도 쓰고 있습니다", apart.branch);
@@ -405,9 +424,34 @@ pub(crate) fn why_it_stays(
     Ok(is_lost.then(|| "어느 branch에도 없는 commit이 있습니다".to_owned()))
 }
 
+/// What goes with the folder. `is_cut_off` says that [`why_it_stays`] could not be answered.
+pub(crate) fn lost(
+    places: &Places,
+    (folder, apart): (&Path, &Apart),
+    programs: &Programs,
+    scratch: &Path,
+    is_cut_off: bool,
+) -> LostFolder {
+    let inside = look(places, (folder, apart), programs, scratch, false).ok();
+    LostFolder {
+        changes: inside.as_ref().map(|inside| inside.changes),
+        repositories: inside.map_or(0, |inside| inside.repositories),
+        is_cut_off,
+    }
+}
+
+/// Whether more goes with the folder `now` than the user was `told`. Who was told that not
+/// everything could be looked at has agreed to whatever is there.
+pub(crate) fn is_more(now: LostFolder, told: LostFolder) -> bool {
+    let of_files = told.changes.is_some_and(|told_of| {
+        now.changes.is_none_or(|now| now > told_of) || now.repositories > told.repositories
+    });
+    of_files || now.is_cut_off && !told.is_cut_off
+}
+
 /// Removes the folder if nothing is in it but what the user was `told` of, and says so if it stays.
-/// Without that nobody was asked, and it has to be as it was made. The caller holds the lock of all
-/// such folders, and `lock` is the one of the session.
+/// Without that nobody was asked: it has to be as it was made, and git has to agree. The caller
+/// holds the lock of all such folders, and `lock` is the one of the session.
 pub(crate) fn take_down(
     places: &Places,
     (folder, apart): (&Path, &Apart),
@@ -420,52 +464,123 @@ pub(crate) fn take_down(
     if !apart.made || folder.symlink_metadata().is_err() {
         return unmake(places, folder, apart, programs, lock);
     }
-    let unknown = |problem| format!("안에 무엇이 있는지 보지 못했습니다: {problem}");
-    let agreed_to_all = matches!(told, Some(LostFolder { changes: None }));
-    let look = || changes(places, folder, apart, programs, scratch, told.is_none());
-    let why = match why_it_stays(folder, apart, programs) {
-        Ok(Some(why)) => Some(why),
-        _ if agreed_to_all => None,
-        Err(problem) => Some(unknown(problem)),
-        Ok(None) => match (told.and_then(|told| told.changes), look()) {
-            (_, Err(problem)) => Some(unknown(problem)),
-            (Some(told), Ok((now, _))) if now > told => {
-                Some("말씀드린 뒤에 바뀐 파일이 있습니다".to_owned())
+    let why = match (why_it_stays(folder, apart, programs), told) {
+        (Ok(Some(why)), _) => Some(why),
+        (seen, Some(told)) => {
+            let now = lost(places, (folder, apart), programs, scratch, seen.is_err());
+            is_more(now, told).then(|| "말씀드린 뒤에 안에 더 생긴 것이 있습니다".to_owned())
+        }
+        (seen, None) => {
+            let looked = seen.and_then(|_| look(places, (folder, apart), programs, scratch, true));
+            let unknown = |problem| format!("안에 무엇이 있는지 보지 못했습니다: {problem}");
+            match looked {
+                Err(problem) => Some(unknown(problem)),
+                Ok(inside) => match inside.why_it_is_used() {
+                    None => let_git_remove(places, (folder, apart), programs, lock)?,
+                    used => used,
+                },
             }
-            (Some(_), _) | (None, Ok((0, true))) => None,
-            (None, Ok((0, false))) => Some("만든 뒤에 한 commit이 있습니다".to_owned()),
-            (None, Ok((count, _))) => Some(format!("commit하지 않은 파일이 {count}개 있습니다")),
-        },
+        }
     };
     match why {
         None => unmake(places, folder, apart, programs, lock),
         Some(why) => Ok(Some(format!(
-            "전용 폴더 {}를 남겼습니다. {why}. 필요 없으면 git worktree remove로 지우세요.",
+            "전용 폴더 {}를 남겼습니다. {why}. 필요 없으면 직접 지우세요.",
             folder.display()
         ))),
     }
 }
 
-/// How many files are not as the last commit of the branch has them, and whether that commit is
-/// still the one that the branch began at. git looks at them in a sandbox. Without `all` those that
-/// git ignores are left out. `scratch` is a directory of ours.
-pub(crate) fn changes(
+/// Lets git remove the folder if it has nothing against it. Returns what it has.
+fn let_git_remove(
+    places: &Places,
+    (folder, apart): (&Path, &Apart),
+    programs: &Programs,
+    lock: &File,
+) -> Result<Option<String>, String> {
+    let gone = || format!("{}: 저장소가 없습니다", apart.origin.display());
+    let mut host = host_of(&apart.origin, programs)?.ok_or_else(gone)?;
+    let inside = host_of(folder, programs)?.ok_or_else(gone)?;
+    #[cfg(target_os = "linux")]
+    uncover(folder, &closed_in(places, folder, apart)?.1)?;
+    #[cfg(not(target_os = "linux"))]
+    let _ = places;
+    // It reads every file, and then half a folder is no folder that git has made.
+    host.until = Instant::now() + FILLING;
+    let lock = lock.try_clone().map_err(|error| error.to_string())?;
+    let remove = ["worktree", "remove", named(folder)?];
+    let removed = host.run_without_filters(&inside, &remove, lock.into())?;
+    let refused = removed.line().err();
+    Ok(refused.map(|said| format!("git이 지우지 않았습니다: {said}")))
+}
+
+/// Takes away the empty files that [`Apart::cover`] has put there, which git takes for the user's.
+#[cfg(target_os = "linux")]
+fn uncover(folder: &Path, denied: &[String]) -> Result<(), String> {
+    for path in denied.iter().map(|below| folder.join(below)) {
+        let is_ours = |about: fs::Metadata| about.is_file() && about.len() == 0;
+        if path.symlink_metadata().is_ok_and(is_ours) {
+            fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The policy for the folder, and what that closes in it.
+fn closed_in(
     places: &Places,
     folder: &Path,
     apart: &Apart,
-    programs: &Programs,
-    scratch: &Path,
-    all: bool,
-) -> Result<(u32, bool), String> {
-    if folder.symlink_metadata().is_err() {
-        return Ok((0, false));
-    }
-    let host = host_of(folder, programs)?.ok_or("git 저장소가 아닙니다")?;
+) -> Result<(Policy, Vec<String>), String> {
     let policy = read_policy(&places.policy(&apart.origin));
     let mut policy = policy.map_err(|refusal| refusal.to_string())?;
     apart.policy_in(folder, &mut policy)?;
     let denied = denied_in(folder, &policy);
+    Ok((policy, denied))
+}
+
+/// What there is in a folder that was not there when it was made.
+struct Inside {
+    /// Files that are not as the last commit of the branch has them, also in the index alone.
+    changes: u32,
+    repositories: u32,
+    /// Whether the last commit is still the one that the branch began at.
+    is_at_start: bool,
+}
+
+impl Inside {
+    /// None if it is as it was made.
+    fn why_it_is_used(&self) -> Option<String> {
+        match self {
+            Self { repositories, .. } if *repositories > 0 => {
+                Some(format!("안에 다른 git 저장소가 {repositories}개 있습니다"))
+            }
+            Self { changes, .. } if *changes > 0 => {
+                Some(format!("commit하지 않은 파일이 {changes}개 있습니다"))
+            }
+            Self { is_at_start, .. } => {
+                (!is_at_start).then(|| "만든 뒤에 한 commit이 있습니다".to_owned())
+            }
+        }
+    }
+}
+
+/// Looks into the folder. git looks at the files in a sandbox. Without `all` those that git ignores
+/// are left out. `scratch` is a directory of ours. Fails if not everything can be looked at.
+fn look(
+    places: &Places,
+    (folder, apart): (&Path, &Apart),
+    programs: &Programs,
+    scratch: &Path,
+    all: bool,
+) -> Result<Inside, String> {
+    let host = host_of(folder, programs)?.ok_or("git 저장소가 아닙니다")?;
+    let (policy, denied) = closed_in(places, folder, apart)?;
     let stores = host.stores(&policy).map_err(unusable)?;
+    let until = Instant::now() + COUNTING;
+    // git goes on without a folder that it may not open, and its exit code does not tell. In the
+    // sandbox it cannot tell a repository in the folder from any other files either.
+    let repositories = repositories(folder, until)?.max(submodules(&host)?);
 
     let look = Look(scratch.join(LOOK));
     drop(fs::remove_dir_all(&look.0));
@@ -490,26 +605,31 @@ pub(crate) fn changes(
         helper: &programs.helper,
     };
     let running = read_repository(&reading, &ask).map_err(problem)?;
-    let until = Instant::now() + COUNTING;
     let (code, listed) = collect(running, Vec::new(), LISTING, until).map_err(problem)?;
     if code != 0 {
         return Err(problem(format!("ls-files: {code}")));
     }
-    // One that is gone is named twice.
+    // That was the index of the last commit. What is staged may be nowhere else.
+    let staged = host.run(&[
+        "diff-index",
+        "--cached",
+        "--name-only",
+        "--no-renames",
+        "--ignore-submodules=none",
+        "-z",
+        "HEAD",
+    ])?;
+    if staged.code != Some(0) {
+        return Err(problem(staged.said));
+    }
     let names = listed.split(|byte| *byte == 0);
-    let names: BTreeSet<&[u8]> = names.filter(|name| !name.is_empty()).collect();
+    let names = names.chain(staged.stdout.split(|byte| *byte == 0));
+    // One that ends like this is a repository, which is counted already.
+    let is_file = |name: &&[u8]| !name.is_empty() && !name.ends_with(b"/");
+    let mut files: BTreeSet<&[u8]> = names.filter(is_file).collect();
+
     // What the sandbox closes was not put there, so what is there is somebody's. Ours is at most an
     // empty cover.
-    let is_there = |path: &Path| {
-        let path = folder.join(path);
-        match path.symlink_metadata() {
-            Ok(about) if about.is_dir() => {
-                fs::read_dir(path).is_ok_and(|mut inside| inside.next().is_some())
-            }
-            Ok(about) => about.len() > 0,
-            Err(_) => false,
-        }
-    };
     let left_out: Vec<&Path> = left_out
         .split(|byte| *byte == 0)
         .filter(|name| !name.is_empty())
@@ -517,10 +637,75 @@ pub(crate) fn changes(
         .collect();
     let whole = denied.iter().map(Path::new);
     let whole = whole.filter(|path| !left_out.iter().any(|name| name.starts_with(path)));
-    let by_hand = left_out.iter().copied().chain(whole);
-    let count = names.len() + by_hand.filter(|path| is_there(path)).count();
-    let count = u32::try_from(count).unwrap_or(u32::MAX);
-    Ok((count, host.start.as_ref() == Some(&apart.start)))
+    for closed in left_out.iter().copied().chain(whole) {
+        let path = folder.join(closed);
+        let is_somebodys = match path.symlink_metadata() {
+            Ok(about) if about.is_dir() => {
+                let mut inside = fs::read_dir(&path).map_err(at(&path))?;
+                inside.next().is_some()
+            }
+            Ok(about) => about.len() > 0,
+            Err(error) if is_not_there(&error) => false,
+            Err(error) => return Err(at(&path)(error)),
+        };
+        if is_somebodys {
+            files.insert(closed.as_os_str().as_bytes());
+        }
+    }
+    let count = |many: usize| u32::try_from(many).unwrap_or(u32::MAX);
+    Ok(Inside {
+        changes: count(files.len()),
+        repositories: count(repositories),
+        is_at_start: host.start.as_ref() == Some(&apart.start),
+    })
+}
+
+/// How many submodules were ever checked out here. Their commits lie in the git directory of the
+/// worktree, and stay there when git takes their files away.
+fn submodules(host: &Host) -> Result<usize, String> {
+    let stores = host.git_dir.join("modules");
+    match fs::read_dir(&stores) {
+        Ok(stores) => Ok(stores.count()),
+        Err(error) if is_not_there(&error) => Ok(0),
+        Err(error) => Err(at(&stores)(error)),
+    }
+}
+
+/// How many repositories lie below this folder. Fails if any folder there cannot be opened. Follows
+/// no link.
+fn repositories(top: &Path, until: Instant) -> Result<usize, String> {
+    let mut count = 0;
+    let mut folders = vec![top.to_owned()];
+    while let Some(folder) = folders.pop() {
+        if Instant::now() > until {
+            return Err("파일이 많아 제때 다 보지 못했습니다".to_owned());
+        }
+        for found in fs::read_dir(&folder).map_err(at(&folder))? {
+            let found = found.map_err(at(&folder))?;
+            let is_folder = found.file_type().map_err(at(&folder))?.is_dir();
+            let path = found.path();
+            if found.file_name().eq_ignore_ascii_case(".git") {
+                // An empty one is a cover on Linux, and git does not see a repository there.
+                let is_one = !is_folder || !is_empty(&path);
+                count += usize::from(is_one && folder != top);
+            } else if is_folder {
+                folders.push(path);
+            }
+        }
+    }
+    Ok(count)
+}
+
+fn at(path: &Path) -> impl Fn(io::Error) -> String {
+    move |error| format!("{}: {error}", path.display())
+}
+
+/// Also if a file is where a folder on the way was.
+fn is_not_there(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
 }
 
 struct Look(PathBuf);
@@ -529,5 +714,43 @@ impl Drop for Look {
     fn drop(&mut self) {
         // What stays goes with the session.
         drop(fs::remove_dir_all(&self.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cp21_more_than_was_told_goes_with_the_folder() {
+        let lost = |changes, repositories, is_cut_off| LostFolder {
+            changes,
+            repositories,
+            is_cut_off,
+        };
+        let told = lost(Some(2), 1, false);
+        for (now, more) in [
+            (lost(Some(2), 1, false), false),
+            (lost(Some(1), 0, false), false),
+            (lost(Some(3), 1, false), true),
+            (lost(Some(2), 2, false), true),
+            (lost(Some(2), 1, true), true),
+            (lost(None, 0, false), true),
+        ] {
+            assert_eq!(is_more(now, told), more, "{now:?}");
+        }
+        // Who was told that it was not looked at has agreed to what is in it, and to no more.
+        let told = lost(None, 0, false);
+        assert!(!is_more(lost(Some(9), 9, false), told));
+        assert!(is_more(lost(None, 0, true), told));
+    }
+
+    #[test]
+    fn cp21_two_folders_are_taken_for_one() {
+        let (whole, parts) = ("/w/\u{ac00}-1", "/w/\u{1100}\u{1161}-1");
+        assert!(is_at(whole, whole) && is_at(parts, parts));
+        assert_eq!(is_at(whole, parts), cfg!(target_os = "macos"));
+        assert_eq!(is_at(parts, whole), cfg!(target_os = "macos"));
+        assert!(!is_at(whole, "/w/\u{ac00}-2"));
     }
 }

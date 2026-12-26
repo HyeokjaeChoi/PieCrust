@@ -237,6 +237,31 @@ async fn start(
     wants_folder: bool,
     world: impl FnOnce() -> Result<World, String> + Send + 'static,
 ) -> Result<Begun, String> {
+    let world = spawn_blocking(world)
+        .await
+        .map_err(|error| error.to_string())??;
+    let (of_places, known) = (places.clone(), world.programs.clone());
+    let finish = move || kept::finish_deletions(&of_places, || Ok(known.clone()));
+    let finished = spawn_blocking(finish).await;
+    let mut earlier = finished.map_err(|error| error.to_string())?;
+    let begun = start_in(places, id, held, about, wants_folder, world, &mut earlier).await;
+    begun.map_err(|refused| {
+        // Nobody else knows of the commits that are out by now, or of a folder that stays.
+        earlier.insert(0, refused);
+        earlier.join("\n")
+    })
+}
+
+/// `earlier` is what there is to tell the user, also if the session does not start.
+async fn start_in(
+    places: &Places,
+    id: &SessionId,
+    held: &Arc<Held>,
+    about: &mut About,
+    wants_folder: bool,
+    world: World,
+    earlier: &mut Vec<String>,
+) -> Result<Begun, String> {
     let World {
         programs,
         environment,
@@ -247,23 +272,18 @@ async fn start(
         unattended,
         silence,
         recording,
-    } = spawn_blocking(world)
-        .await
-        .map_err(|error| error.to_string())??;
-    let (of_places, known) = (places.clone(), programs.clone());
-    let finish = move || kept::finish_deletions(&of_places, || Ok(known.clone()));
-    let finished = spawn_blocking(finish).await;
-    let mut earlier = finished.map_err(|error| error.to_string())?;
+    } = world;
     if let Some(left) = about.directory.clone() {
         let (held, programs) = (Arc::clone(held), programs.clone());
         let run_dir = places.running().to_owned();
         let recovered = spawn_blocking(move || held.recover(&run_dir, &left, &programs)).await;
         let recovered = recovered.map_err(|error| error.to_string())?;
         let recovered = recovered.map_err(|refusal| refusal.to_string())?;
-        earlier.extend(recovered.iter().flat_map(Left::lines));
+        let lines: Vec<String> = recovered.iter().flat_map(Left::lines).collect();
         if recovered.iter().any(|left| left.not_removed.is_some()) {
-            return Err(earlier.join("\n"));
+            return Err(lines.join("\n"));
         }
+        earlier.extend(lines);
     }
     if about.apart.is_none() {
         let (places, workspace) = (places.clone(), about.workspace.clone());
@@ -311,12 +331,7 @@ async fn start(
         let unmake = move || folder.unmake(&workspace, &apart);
         drop(spawn_blocking(unmake).await);
     }
-    let started = started.map_err(|refused| {
-        // Nobody else knows of the commits that are out by now.
-        let mut lines = vec![refused.to_string()];
-        lines.extend(earlier.iter().cloned());
-        lines.join("\n")
-    })?;
+    let started = started.map_err(|refused| refused.to_string())?;
     if let Some(apart) = &mut unfinished {
         apart.made = true;
         earlier.push(format!(
@@ -333,7 +348,7 @@ async fn start(
         unattended,
         silence,
         recording,
-        earlier,
+        earlier: std::mem::take(earlier),
     })
 }
 

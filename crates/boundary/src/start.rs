@@ -1457,7 +1457,7 @@ pub(crate) fn git_dir(workspace: &Path) -> Result<Option<(PathBuf, PathBuf)>, Re
     found.map(Some).ok_or(Refusal::Git(dot_git))
 }
 
-fn is_empty(directory: &Path) -> bool {
+pub(crate) fn is_empty(directory: &Path) -> bool {
     fs::read_dir(directory).is_ok_and(|mut entries| entries.next().is_none())
 }
 

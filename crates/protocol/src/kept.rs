@@ -71,12 +71,19 @@ pub struct Weighed {
     pub folder: Option<LostFolder>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LostFolder {
-    /// Files in it that are not as the last commit of its branch has them, without those that git
-    /// ignores. `None` if they could not be counted.
+    /// Files that are not as the last commit of its branch has them, in it or staged, without
+    /// those that git ignores. `None` if not everything in it could be looked at: then nothing is
+    /// known of `repositories` either.
     pub changes: Option<u32>,
+    /// Repositories of their own in it, such as submodules that were checked out. Their settings
+    /// may name programs, so nobody has looked into them: there may be work in each.
+    pub repositories: u32,
+    /// The repository that it belongs to is gone or cannot be read, so nobody knows whether a
+    /// branch has its commits.
+    pub is_cut_off: bool,
 }
 
 /// Without a way back.
