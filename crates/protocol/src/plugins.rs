@@ -71,17 +71,23 @@ pub struct Plugin {
 }
 
 impl Plugin {
-    /// How it stands, what turning it over is called, and whether that turns it on.
-    pub fn offer(&self) -> (&'static str, &'static str, bool) {
+    /// How it stands.
+    pub fn standing(&self) -> &'static str {
         match self.turned {
-            Turned::On => ("켜짐", "끄기", false),
-            Turned::Off => ("꺼짐", "켜기", true),
-            Turned::Next => ("꺼짐 · 다음 세션부터 켜집니다", "끄기", false),
-            Turned::OnlyNow => (
-                "꺼짐 · 저장하지 못해 이 세션에서만 꺼져 있습니다",
-                "켜기",
-                true,
-            ),
+            Turned::On => "켜짐",
+            Turned::Off => "꺼짐",
+            Turned::Next => "꺼짐 · 다음 세션부터 켜집니다",
+            Turned::OnlyNow => "꺼짐 · 저장하지 못해 이 세션에서만 꺼져 있습니다",
+            Turned::Unusable => "쓸 수 없어 돌지 않습니다",
+        }
+    }
+
+    /// What turning it over is called, and whether that turns it on.
+    pub fn offer(&self) -> Option<(&'static str, bool)> {
+        match self.turned {
+            Turned::On | Turned::Next => Some(("끄기", false)),
+            Turned::Off | Turned::OnlyNow => Some(("켜기", true)),
+            Turned::Unusable => None,
         }
     }
 }
@@ -111,6 +117,8 @@ pub enum Turned {
     Next,
     /// The user turned it off, but that could not be saved.
     OnlyNow,
+    /// Off for a reason that turning it on does not change. [`Plugin::unused`] says which.
+    Unusable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,12 +346,17 @@ mod tests {
         let title = "일을 끝낼 때 · Bash · 5초까지 · 실패하면 막습니다";
         assert_eq!(hook.title(), title);
         let turned = [
-            (Turned::On, "켜짐", false),
-            (Turned::Off, "꺼짐", true),
-            (Turned::Next, "다음 세션", false),
-            (Turned::OnlyNow, "저장하지 못해 이 세션에서만", true),
+            (Turned::On, "켜짐", Some(("끄기", false))),
+            (Turned::Off, "꺼짐", Some(("켜기", true))),
+            (Turned::Next, "다음 세션", Some(("끄기", false))),
+            (
+                Turned::OnlyNow,
+                "저장하지 못해 이 세션에서만",
+                Some(("켜기", true)),
+            ),
+            (Turned::Unusable, "쓸 수 없어", None),
         ];
-        for (turned, word, on) in turned {
+        for (turned, word, offer) in turned {
             let whose = Whose::Mine;
             let (hooks, unused) = (Vec::new(), Vec::new());
             let plugin = Plugin {
@@ -352,9 +365,8 @@ mod tests {
                 hooks,
                 unused,
             };
-            let (state, does, turns_on) = plugin.offer();
-            assert!(state.contains(word), "{state}");
-            assert_eq!((does == "켜기", turns_on), (on, on), "{turned:?}");
+            assert!(plugin.standing().contains(word), "{turned:?}");
+            assert_eq!(plugin.offer(), offer, "{turned:?}");
         }
     }
 }

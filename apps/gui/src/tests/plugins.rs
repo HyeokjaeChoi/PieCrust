@@ -105,6 +105,11 @@ fn cp29_gui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way() {
         (Turned::On, "켜짐", false),
         (Turned::Off, "꺼짐", true),
         (Turned::Next, "꺼짐 · 다음 세션부터 켜집니다", false),
+        (
+            Turned::OnlyNow,
+            "꺼짐 · 저장하지 못해 이 세션에서만 꺼져 있습니다",
+            true,
+        ),
     ] {
         let mut found = fixtures::plugins();
         found.each[0].turned = turned;
@@ -116,10 +121,19 @@ fn cp29_gui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way() {
         let turn = Manage::Turn(Whose::Mine, on);
         assert_eq!(ui.sent(), [Command::Ask(Ask::Plugins(turn))]);
     }
+    // What cannot be used is not offered to be turned on.
+    let mut found = fixtures::plugins();
+    found.each[0].turned = Turned::Unusable;
+    ui.update(plugins(found));
+    assert!(ui.shows("쓸 수 없어 돌지 않습니다"));
+    assert_eq!(ui.turns(), Vec::<String>::new());
+    // How they stand after an error is not shown before it is read again.
     let failed = Found::Plugins(Err(Text::new("저장하지 못했습니다")));
     ui.update(Update::Found(LIST, failed));
     assert!(ui.shows("저장하지 못했습니다"));
     assert_eq!(ui.turns(), Vec::<String>::new());
+    ui.click("button", "다시 읽기");
+    assert_eq!(ui.sent(), [Command::Ask(LIST)]);
 }
 
 #[test]

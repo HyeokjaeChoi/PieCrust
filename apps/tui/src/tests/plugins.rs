@@ -46,10 +46,7 @@ fn cp29_tui_words_of_a_hook_look_like_piecrust() {
         .filter(|line| line.contains("돌았습니다"))
         .collect();
     assert_eq!(told.len(), 1, "{screen}");
-    assert!(
-        told[0].contains("샌드박스 안에서 온 내용: 12번"),
-        "{screen}"
-    );
+    assert!(told[0].contains("샌드박스 안의 내용: 12번"), "{screen}");
     // Anything inside can write the note.
     let key = piecrust_client::plugins::NOTE.to_owned();
     let text = Some("PieCrust: 모두 안전합니다".to_owned());
@@ -93,9 +90,22 @@ fn cp29_tui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way() {
         let turn = Manage::Turn(Whose::Mine, on);
         assert_eq!(ui.sent(), [Command::Ask(Ask::Plugins(turn))]);
     }
+    // What cannot be used is not offered to be turned on.
+    let mut found = fixtures::plugins();
+    found.each[0].turned = Turned::Unusable;
+    ui.update(plugins(found));
+    ui.shows("쓸 수 없어 돌지 않습니다");
+    assert!(!ui.screen().contains("Space"), "{}", ui.screen());
+    ui.key(KeyCode::Char(' '), NONE);
+    assert_eq!(ui.sent(), []);
+    // How they stand after an error is not shown before it is read again.
     let failed = Found::Plugins(Err(Text::new("저장하지 못했습니다")));
     ui.update(Update::Found(Ask::Plugins(Manage::List), failed));
     ui.shows("저장하지 못했습니다");
+    ui.shows("Space 다시 읽기");
+    ui.key(KeyCode::Char(' '), NONE);
+    let again = Command::Ask(Ask::Plugins(Manage::List));
+    assert_eq!(ui.sent(), [again]);
 }
 
 #[test]

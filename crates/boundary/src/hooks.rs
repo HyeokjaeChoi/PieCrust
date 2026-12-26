@@ -102,7 +102,7 @@ pub(crate) fn gather(
     let read = read.and_then(|parts| Ok((understood(&parts)?, parts)));
     let mut unused: Vec<Text> = unused.iter().map(|note| Text::new(note)).collect();
     let mut found = Vec::new();
-    let mut turned = Turned::Off;
+    let mut turned = Turned::Unusable;
     match read {
         Err(why) => unused.push(Text::new(&why)),
         Ok((list, parts)) => {
@@ -114,12 +114,16 @@ pub(crate) fn gather(
                     turned = Turned::On;
                     if let Some(why) = copy(&files.session_dir.join(COPY).join(OWN), &parts)? {
                         unused.push(Text::new(&why));
-                        turned = Turned::Off;
+                        turned = Turned::Unusable;
                     }
                 }
-                Ok(_) => hooks.was_off = true,
+                Ok(_) => {
+                    hooks.was_off = true;
+                    turned = Turned::Off;
+                }
                 Err(why) => {
                     hooks.was_off = true;
+                    turned = Turned::Off;
                     unused.push(Text::new(&why));
                 }
             }
@@ -265,6 +269,9 @@ impl Hooks {
         self.tell(off).map_err(unsaved)?;
         let off = read?;
         for plugin in &mut shown.each {
+            if plugin.turned == Turned::Unusable {
+                continue;
+            }
             if off {
                 plugin.turned = Turned::Off;
             } else if *only_now {

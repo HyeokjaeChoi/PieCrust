@@ -12,7 +12,7 @@ use piecrust_core::{Session, Sourced, Text};
 
 use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S2, S4};
-use crate::shared::kit::{El, Kit, Tx, boxed, button, col, meanwhile, paragraph, row, tag};
+use crate::shared::kit::{El, Kit, Tx, boxed, button, col, meanwhile, paragraph, raised, row, tag};
 use crate::shared::panel::source_mark;
 
 /// What stands in the body of the panel. `found` is `None` until the first answer.
@@ -30,7 +30,12 @@ pub(crate) fn view<S: 'static>(
             return content;
         }
         Some(Err(why)) => {
+            // How things stand after it is not known before they are read again.
+            let again = raised("다시 읽기", k).on_press(move |state: &mut S, tx: &mut Tx| {
+                ask(state, Request::Look(Ask::Plugins(Manage::List)), tx);
+            });
             content.push(note(why.as_str()));
+            content.push(row().child(again.build(k)));
             return content;
         }
         Some(Ok(shown)) => shown,
@@ -65,7 +70,6 @@ fn plugin<S: 'static>(
     ask: fn(&mut S, Request, &mut Tx),
 ) -> El {
     let name = plugin.whose.name();
-    let (state, does, turns_on) = plugin.offer();
     let head = row()
         .w_full()
         .gap(S2)
@@ -77,20 +81,22 @@ fn plugin<S: 'static>(
         )
         .child(row().grow(1.0))
         .children(mark);
-    let whose = plugin.whose.clone();
-    let press = button(does, k)
-        .on_press(move |state: &mut S, tx: &mut Tx| {
-            let turn = Manage::Turn(whose.clone(), turns_on);
-            ask(state, Request::Look(Ask::Plugins(turn)), tx);
-        })
-        .build(k)
-        .label(format!("{name} {does}"));
+    let press = plugin.offer().map(|(does, turns_on)| {
+        let whose = plugin.whose.clone();
+        button(does, k)
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                let turn = Manage::Turn(whose.clone(), turns_on);
+                ask(state, Request::Look(Ask::Plugins(turn)), tx);
+            })
+            .build(k)
+            .label(format!("{name} {does}"))
+    });
     let turn = row()
         .w_full()
         .gap(S2)
         .center_y()
-        .child(paragraph(state, theme::NOTE, k.fg.muted).grow(1.0))
-        .child(press);
+        .child(paragraph(plugin.standing(), theme::NOTE, k.fg.muted).grow(1.0))
+        .children(press);
     let hooks = plugin.hooks.iter().map(|hook| {
         let ran = runs.0.get(&hook.number).map(|run| {
             row()

@@ -34,9 +34,8 @@ type Line = (String, Style, u16);
 
 /// A command may have many lines, and each of them stays below the line that says when it runs.
 fn hooks(plugin: &Plugin, runs: &Result<Runs, &'static str>, lines: &mut Vec<Line>) {
-    let (state, ..) = plugin.offer();
     lines.push((plugin.whose.name().to_owned(), theme::STRONG, 0));
-    lines.push((state.to_owned(), theme::QUIET, 0));
+    lines.push((plugin.standing().to_owned(), theme::QUIET, 0));
     for hook in &plugin.hooks {
         lines.push((hook.title(), theme::PLAIN, 2));
         let command = hook.command.as_str().lines();
@@ -55,9 +54,14 @@ fn hooks(plugin: &Plugin, runs: &Result<Runs, &'static str>, lines: &mut Vec<Lin
 }
 
 impl Page {
-    /// The entry that Space turns on or off.
-    fn mine(&self) -> Option<&Plugin> {
-        self.found.as_ref()?.as_ref().ok()?.each.first()
+    /// What Space does. How things stand after an error is not known before they are read again.
+    fn space(&self) -> Option<(&'static str, Manage)> {
+        let Ok(shown) = self.found.as_ref()? else {
+            return Some(("다시 읽기", Manage::List));
+        };
+        let mine = shown.each.first()?;
+        let (does, on) = mine.offer()?;
+        Some((does, Manage::Turn(mine.whose.clone(), on)))
     }
 
     fn lines(&self, session: &Session) -> Vec<Line> {
@@ -116,16 +120,15 @@ impl Overlay for Page {
     }
 
     fn hints(&self) -> Vec<Key> {
-        let offer = self.mine().map(|mine| keys::TOGGLE.to(mine.offer().1));
+        let offer = self.space().map(|(does, _)| keys::TOGGLE.to(does));
         offer.into_iter().chain(self.scroll.hint()).collect()
     }
 
     fn key(&mut self, key: &KeyEvent) -> Reply {
-        if let Some(mine) = self.mine()
+        if let Some((_, asked)) = self.space()
             && keys::TOGGLE.is(key)
         {
-            let turn = Manage::Turn(mine.whose.clone(), mine.offer().2);
-            return Reply::Send(Command::Ask(Ask::Plugins(turn)));
+            return Reply::Send(Command::Ask(Ask::Plugins(asked)));
         }
         self.scroll.key(key)
     }

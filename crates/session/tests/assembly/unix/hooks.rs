@@ -271,7 +271,7 @@ pub(crate) fn cp29_agent_writes_a_hook_for_later() -> Tried {
         same(
             "state",
             (own.turned, own.hooks.len(), own.unused.len()),
-            (Turned::Off, 0, 1),
+            (Turned::Unusable, 0, 1),
         )?;
         open.end().await.map(drop)
     })
@@ -407,6 +407,10 @@ pub(crate) fn cp29_panel_shows_another_state_than_the_hooks_have() -> Tried {
             let shown = manage(&open, Manage::List).await?;
             let why = shown.each.first().map(|own| &own.unused);
             check(why.is_some_and(|why| !why.is_empty()), what, &shown)?;
+            same(what, state(&shown), Some(Turned::Unusable))?;
+            // Turning it on changes nothing, and does not look as if it did.
+            let shown = manage(&open, Manage::Turn(Whose::Mine, true)).await?;
+            same(what, state(&shown), Some(Turned::Unusable))?;
             open.end().await.map(drop)
         })
     };
