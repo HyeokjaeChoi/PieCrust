@@ -36,6 +36,8 @@ pub(crate) struct Page {
     screen: screen::Screen,
     /// The shown tab that was last brought into sight among the others.
     revealed: Option<u32>,
+    /// What the window says itself, where the session process says its notices.
+    pub(crate) said: Option<Text>,
 }
 
 impl Page {
@@ -122,6 +124,15 @@ impl Page {
             shown: self.browser.shown,
         };
         self.screen.follow(sight, now, tx)
+    }
+
+    /// The picture that the panel draws now, as it came. Without one there is no page to take
+    /// anything from.
+    fn on_screen(&self) -> Option<&[u8]> {
+        let tab = self.shown_tab()?;
+        let here = self.browser.watched != Watched::Elsewhere;
+        let runs = !matches!(self.browser.engine, Engine::Starting | Engine::Failed(_));
+        self.screen.drawn_jpeg(tab.id).filter(|_| here && runs)
     }
 
     /// The tab whose page the panel is about: none while the user asked for a new one.
@@ -279,7 +290,7 @@ fn place<S: 'static>(
     } else if page.shown_tab().is_none() {
         servers_list(servers, k, port)
     } else {
-        screen::view(page, port)
+        screen::view(page, k, port)
     };
     col()
         .key("browser place")

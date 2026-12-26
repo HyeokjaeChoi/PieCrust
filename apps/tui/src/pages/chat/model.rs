@@ -5,7 +5,7 @@ use piecrust_client::attach::Tray;
 use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
-use piecrust_client::{Ask, Command, Naming};
+use piecrust_client::{Ask, Command, MAX_PROMPT, Naming};
 use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn};
 
 use super::find::Find;
@@ -380,6 +380,16 @@ impl Chat {
         } else {
             self.draft.append(prompt);
         }
+    }
+
+    /// Words of a page behind what is in the input, as [`returned`](Self::returned) puts them. If
+    /// that would be more than can be sent, nothing changes.
+    pub(crate) fn quote(&mut self, words: &str) -> Result<(), &'static str> {
+        if self.draft.text().len() + words.len() >= MAX_PROMPT {
+            return Err("넣으면 256KiB가 넘어 넣지 않았습니다. 쓰던 글은 그대로입니다");
+        }
+        self.returned(words);
+        Ok(())
     }
 
     /// The session did not take a prompt. It and its files are in the composer again.

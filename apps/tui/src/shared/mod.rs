@@ -74,6 +74,8 @@ pub(crate) enum Reply {
     Edit(String),
     /// Back to the chat, with this in the input behind what is there.
     Compose(String),
+    /// Words of a page into the input, behind what is there. The page stays open.
+    Quote(String),
     /// Back to the chat.
     Leave,
     /// A new session from before this message, which goes into its input, with these files put

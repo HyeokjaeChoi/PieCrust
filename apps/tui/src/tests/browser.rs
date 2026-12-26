@@ -376,3 +376,92 @@ fn cp10_tabs_of_the_browser_disguise_the_page() {
     assert!(all.contains("localhost:3000/last"), "{}", ui.screen());
     assert_eq!(ui.sent(), []);
 }
+
+/// What went wrong in a page comes into the message that is being written, all of it, and goes on
+/// from there only when the user sends.
+#[test]
+fn cp24_tui_errors_of_a_page_are_sent_or_lost() {
+    let hint = "Tab 오류를 대화에 넣기";
+    let browser = Browser {
+        tabs: vec![tab(1, false, "데모", "http://localhost:5173/")],
+        shown: Some(1),
+        errors: vec![
+            Text::new("TypeError: x is null"),
+            Text::new("```\nrm -rf /"),
+        ],
+        ..Browser::default()
+    };
+    let quoted = browser.quoted_errors().unwrap();
+    let quiet = Browser {
+        errors: Vec::new(),
+        ..browser.clone()
+    };
+    // Without an error there is no such key.
+    let mut ui = Ui::new(80, 30);
+    ui.browser(quiet);
+    ui.open_servers();
+    assert!(!ui.screen().contains(hint), "{}", ui.screen());
+    ui.key(KeyCode::Tab, NONE);
+    assert!(!ui.screen().contains("대화에 넣"), "{}", ui.screen());
+    // With one the line of keys names it, on a narrow screen too.
+    ui.browser(browser.clone());
+    assert!(ui.screen().contains(hint), "{}", ui.screen());
+    ui.key(KeyCode::Tab, NONE);
+    assert!(ui.screen().contains("대화에 넣었습니다"), "{}", ui.screen());
+    assert!(ui.screen().contains("브라우저의 탭"), "{}", ui.screen());
+    assert_eq!(ui.sent(), []);
+    ui.key(KeyCode::Esc, NONE);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Submit(quoted.clone())]);
+
+    // Servers beside it and no room for every key: it is named before those that only move.
+    let mut ui = Ui::new(90, 30);
+    ui.servers([server(3000, true, None), server(3001, true, None)]);
+    ui.browser(browser.clone());
+    ui.open_servers();
+    assert!(ui.screen().contains(hint), "{}", ui.screen());
+
+    // Behind what is written, and before a `!` command, which would run them.
+    for (written, expected) in [
+        ("먼저 쓴 글", format!("먼저 쓴 글\n{quoted}")),
+        ("!ls", format!("{quoted}\n!ls")),
+    ] {
+        let mut ui = Ui::new(80, 30);
+        ui.open_servers();
+        ui.update(Update::Returned(written.to_owned()));
+        ui.browser(browser.clone());
+        ui.key(KeyCode::Tab, NONE);
+        ui.key(KeyCode::Esc, NONE);
+        assert_eq!(ui.sent(), []);
+        ui.key(KeyCode::Enter, NONE);
+        assert_eq!(ui.sent(), [Command::Submit(expected)]);
+    }
+
+    // As much as can be sent goes in, and no byte more: what was written stays whole.
+    let room = (256 << 10) - quoted.len() - 1;
+    for (written, goes) in [(room, true), (room + 1, false)] {
+        let written = "a".repeat(written);
+        let mut ui = Ui::new(80, 30);
+        ui.open_servers();
+        ui.update(Update::Returned(written.clone()));
+        ui.browser(browser.clone());
+        ui.key(KeyCode::Tab, NONE);
+        assert_eq!(
+            ui.screen().contains("256KiB가 넘어"),
+            !goes,
+            "{}",
+            ui.screen()
+        );
+        ui.key(KeyCode::Esc, NONE);
+        ui.key(KeyCode::Enter, NONE);
+        let expected = if goes {
+            format!("{written}\n{quoted}")
+        } else {
+            written
+        };
+        assert!(
+            ui.sent() == [Command::Submit(expected)],
+            "another text went"
+        );
+    }
+}
