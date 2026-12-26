@@ -721,6 +721,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-13 | `cp13_gui_key_or_press_from_before_the_question_answers_it` | linux |
 | CP-13 | `cp13_gui_press_that_waited_for_a_window_that_stood_still_answers` | all |
 | CP-13 | `cp13_gui_window_that_stood_still_counts_the_time` | all |
+| CP-13 | `cp13_gui_frame_of_the_question_before_shows_the_next_one` | all |
 | CP-13 | `cp13_gui_approval_counts_before_its_end_was_on_the_screen` | macos |
 | CP-13 | `cp13_gui_approval_counts_before_its_end_was_on_the_screen` | linux |
 | CP-13 | `cp13_gui_enter_or_a_shortcut_approves` | macos |

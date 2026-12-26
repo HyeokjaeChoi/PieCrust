@@ -307,10 +307,11 @@ fn cp13_gui_window_that_stood_still_counts_the_time() {
     let turn = ui.window.poll.unwrap();
     ui.window
         .update(|app, tx| assert!(turn(app, late, tx), "drawn again"));
+    // The clock of the window comes there too, for a press without a time of its own.
+    ui.window.frame(9.0);
     ui.quickly("push 보내기");
-    ui.seconds(1);
-    ui.shortly();
     assert_eq!(ui.sent(), []);
+    ui.seconds(1);
     ui.quickly("push 보내기");
     assert_eq!(ui.sent(), [answer(&push, Answer::Approve)]);
 }
@@ -422,6 +423,39 @@ fn cp13_gui_question_that_no_display_showed_can_be_approved() {
     ui.seconds(3);
     ui.quickly("push 보내기");
     assert_eq!(ui.sent(), [answer(&push, Answer::Approve)]);
+}
+
+/// A slow display says of the question before that it was shown, when the next one is there.
+#[test]
+fn cp13_gui_frame_of_the_question_before_shows_the_next_one() {
+    let [push, host, ..] = questions();
+    let mut ui = Ui::new(USUAL);
+    let tell = |ui: &Ui, news| ui.updates.try_send(Some(Update::Approval(news))).unwrap();
+    tell(&ui, Approval::Asked(push.clone()));
+    ui.window.frame(FRAME);
+    let before = ui.window.core_mut().take_after_presented();
+    assert!(!before.is_empty());
+    tell(&ui, Approval::Approved(push.id));
+    tell(&ui, Approval::Asked(host.clone()));
+    ui.window.frame(FRAME);
+    let after = ui.window.core_mut().take_after_presented();
+    for (frames, outcome) in [
+        (before, PresentedOutcome::Presented(None)),
+        (after, PresentedOutcome::Discarded),
+    ] {
+        for waiting in frames {
+            let core = ui.window.core_mut();
+            core.answer_after_presented(waiting, outcome);
+        }
+        ui.window.frame(FRAME);
+    }
+    for _ in 0..3 * 60 {
+        ui.frame(PresentedOutcome::Discarded);
+    }
+    drop(ui.sent());
+    ui.window.click_by_role("button", "이 세션 동안 허용");
+    ui.window.click_by_role("button", REFUSE);
+    assert_eq!(ui.sent(), []);
 }
 
 #[test]
