@@ -2250,6 +2250,8 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-12 | `cp12_tui_message_that_a_hook_refused_is_lost_or_said_to_have_waited` | all |
 | CP-29 | `cp29_gui_words_of_a_hook_look_like_piecrust` | all |
 | CP-29 | `cp29_gui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way` | all |
+| CP-29 | `cp29_headless_run_does_not_say_that_no_hook_runs` | macos |
+| CP-29 | `cp29_headless_run_does_not_say_that_no_hook_runs` | linux |
 | CP-12 | `cp12_gui_message_that_a_hook_refused_is_lost_or_said_to_have_waited` | all |
 | CP-12 | `cp12_words_of_a_hook_look_like_words_of_the_user` | macos |
 | CP-12 | `cp12_words_of_a_hook_look_like_words_of_the_user` | linux |

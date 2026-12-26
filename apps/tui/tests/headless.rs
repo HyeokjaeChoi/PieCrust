@@ -527,3 +527,31 @@ fn cp10_headless_words_from_inside_stand_as_lines_of_piecrust() -> Tried {
     assert!(err.contains(forged) && no_forged_line(&err), "{err}");
     Ok(())
 }
+
+#[test]
+fn cp29_headless_run_does_not_say_that_no_hook_runs() -> Tried {
+    let home = RealHome::new([says("하나"), says("둘"), says("셋")])?;
+    let Some(home) = home else { return Ok(()) };
+    fs::create_dir_all(home.kept().join("hooks"))?;
+    let list = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}"#;
+    fs::write(home.kept().join("hooks/hooks.json"), list)?;
+    let record = home.kept().join("plugins.json");
+    fs::write(&record, "{oops")?;
+    let (code, out, err) = run(&home, &["-p", "x"])?;
+    assert_eq!((code, out.as_str()), (0, "하나\n"), "{err}");
+    let line = "이 세션에서는 훅이 돌지 않습니다: ~/";
+    assert_eq!(err.matches(line).count(), 1, "{err}");
+    // A conversation that goes on says how it is now, whatever its old lines say.
+    let (code, _, err) = run(&home, &["-p", "x", "--continue"])?;
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        err.matches("plugins.json을 읽을 수 없습니다").count(),
+        1,
+        "{err}"
+    );
+    fs::write(&record, "{}")?;
+    let (code, _, err) = run(&home, &["-p", "x", "--continue"])?;
+    assert_eq!(code, 0, "{err}");
+    assert!(!err.contains("훅"), "{err}");
+    Ok(())
+}

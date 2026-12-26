@@ -420,6 +420,8 @@ fn begin(
     // Each process compares with the one before it, so this is said once for a change.
     let changed = started.instructions().announcement();
     let no_memory = started.no_memory.clone().filter(|line| !known(line));
+    // At every start: what an earlier one said may have changed since.
+    let no_hooks = started.hooks().at_start().map(str::to_owned);
     let (session, seen) = watch::channel(session);
     let (stderr_in, said) = oneshot::channel();
     if let Some(stdout) = started.stdout.take() {
@@ -503,6 +505,7 @@ fn begin(
     let damaged = running.session.borrow().cost().problem().map(str::to_owned);
     let earlier = started.earlier.iter().flat_map(Left::lines).chain(damaged);
     let at_start = about_git.into_iter().chain(changed).chain(no_memory);
+    let at_start = at_start.chain(no_hooks);
     running.explain_all(at_start.chain(earlier));
     let runtime = tokio::runtime::Handle::current();
     let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));

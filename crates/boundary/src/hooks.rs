@@ -67,6 +67,8 @@ pub struct Hooks {
     shown: Plugins,
     /// The user had turned them off before it began.
     was_off: bool,
+    /// What the user hears at the start, if a damaged record keeps their hooks from running.
+    at_start: Option<String>,
     /// What marks a word of the session process to the extension, if hooks run in this session.
     secret: Option<String>,
     /// The user turned them off and that is not saved. It is held as long as an answer is made:
@@ -92,6 +94,7 @@ pub(crate) fn gather(
             of_the_folder: of_the_folder(files),
         },
         was_off: false,
+        at_start: None,
         secret: None,
         only_now: Arc::default(),
     };
@@ -120,10 +123,16 @@ pub(crate) fn gather(
                         turned = Turned::Unusable;
                     }
                 }
-                // `answer` has the words for it.
-                Ok(_) | Err(_) => {
+                read => {
                     hooks.was_off = true;
                     turned = Turned::Off;
+                    if read.is_err() && !found.is_empty() {
+                        let file = hooks.record.as_str();
+                        hooks.at_start = Some(format!(
+                            "이 세션에서는 훅이 돌지 않습니다: {file}을 읽을 수 없습니다. 까닭은 \
+                             '지침과 기억'의 '훅' 탭이나 /플러그인에서 볼 수 있습니다."
+                        ));
+                    }
                 }
             }
         }
@@ -204,7 +213,8 @@ fn secret() -> io::Result<String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Without a record the user's own are on.
+/// Without a record the user's own are on. An empty one is damaged: it may be what a lost write
+/// left of a record that says off.
 fn record(kept: &Path) -> io::Result<Record> {
     match small_text(&kept.join(RECORD), MAX_RECORD) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Record::default()),
@@ -238,6 +248,11 @@ fn of_the_folder(files: &Files) -> Vec<Text> {
 }
 
 impl Hooks {
+    /// What PieCrust says of them at the start of the session.
+    pub fn at_start(&self) -> Option<&str> {
+        self.at_start.as_deref()
+    }
+
     /// For the words of the session process to the extension. `None` if no hook runs here.
     pub fn secret(&self) -> Option<&str> {
         self.secret.as_deref()
@@ -314,7 +329,10 @@ fn replace(file: &Path, content: &[u8]) -> io::Result<()> {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    io::Write::write_all(&mut private_file(&new)?, content)?;
+    let mut written = private_file(&new)?;
+    io::Write::write_all(&mut written, content)?;
+    // A computer that stops after the next line must not lose what the file says.
+    written.sync_all()?;
     fs::rename(new, file)
 }
 
@@ -350,6 +368,7 @@ mod tests {
                     ..Plugins::default()
                 },
                 was_off: false,
+                at_start: None,
                 secret: Some(String::new()),
                 only_now: Arc::default(),
             };

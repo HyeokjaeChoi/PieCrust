@@ -356,7 +356,7 @@ pub(crate) fn cp29_field_of_a_hook_is_lost_on_its_way() -> Tried {
 pub(crate) fn cp29_panel_shows_another_state_than_the_hooks_have() -> Tried {
     let root = Root::new()?;
     let calls = || [bash("true"), done()];
-    let script = [calls(), calls(), calls(), calls()];
+    let script = [calls(), calls(), calls(), calls(), calls()];
     let place = Place::new(&root, "a", script.into_iter().flatten())?;
     install(&place, &[("PreToolUse", "echo ran >> ran")])?;
     let ran = || {
@@ -366,7 +366,18 @@ pub(crate) fn cp29_panel_shows_another_state_than_the_hooks_have() -> Tried {
     let state = |shown: &Plugins| shown.each.first().map(|own| own.turned);
     let record = place.path("plugins.json");
     on_runtime(async {
+        let says_at_start = |open: &Open| {
+            let ours = |item: &Item| match item {
+                Item::Announcement(text) => text.as_str().contains("plugins.json을 읽을 수"),
+                _ => false,
+            };
+            let session = open.handle.session();
+            let session = session.borrow();
+            let items = session.transcript().iter();
+            items.filter(|(_, item)| ours(item)).count()
+        };
         let first = place.open().await?;
+        same("without a record", says_at_start(&first), 0)?;
         let second = place.open().await?;
         manage(&first, Manage::Turn(Whose::Mine, false)).await?;
         let shown = manage(&second, Manage::List).await?;
@@ -410,7 +421,18 @@ pub(crate) fn cp29_panel_shows_another_state_than_the_hooks_have() -> Tried {
         first.end().await?;
         second.end().await?;
 
+        fs::write(&record, "").map_err(said)?;
         let open = place.open().await?;
+        same("an empty record", says_at_start(&open), 1)?;
+        open.turn().await?;
+        same("runs after an empty record", ran(), 1)?;
+        let shown = manage(&open, Manage::List).await;
+        check(shown.is_err(), "an empty record", &shown)?;
+        open.end().await?;
+        fs::write(&record, "{oops").map_err(said)?;
+
+        let open = place.open().await?;
+        same("the word at the start", says_at_start(&open), 1)?;
         open.turn().await?;
         same("runs after a damaged record", ran(), 1)?;
         damaged(&open).await?;
