@@ -10,6 +10,7 @@ use crate::shared::kit::{BRANCH, col};
 pub(super) const PANEL: Panel = Panel {
     id: "git",
     side: Side::Right,
+    often: true,
     name: git::NAME,
     icon: &BRANCH,
     key: ("B", true),

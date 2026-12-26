@@ -59,6 +59,8 @@ pub(crate) struct App {
     dialog: Option<Dialog>,
     /// The menu of what is needed now and then is open.
     menu: MenuState,
+    /// The menu of the panels that have no icon of their own in the rail is open.
+    more_panels: MenuState,
     choices: Choices,
     /// Over everything else.
     approval: Approval,
@@ -199,6 +201,7 @@ fn window(
         waited: false,
         dialog: None,
         menu: MenuState::default(),
+        more_panels: MenuState::default(),
         choices,
         approval: Approval::default(),
         inbox,
@@ -1188,8 +1191,16 @@ impl App {
         self.chat.listens(voice);
     }
 
+    /// Whether something lies over the panel at the right, so that not all of it is seen: the
+    /// page of the left panel, or the menu of the rail. Whatever draws over that panel, or asks
+    /// whether it was seen, asks here.
+    fn panel_covered(&self) -> bool {
+        self.layout.hides_right() || self.more_panels.is_open()
+    }
+
     fn close_menus(&mut self) {
         self.menu.close();
+        self.more_panels.close();
         self.chat.menus.close();
         self.sessions.close_menu();
     }

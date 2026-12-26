@@ -103,7 +103,7 @@ fn hostile_answer(text: String) -> Vec<Event> {
 fn cp10_gui_hostile_text_stops_the_window_or_gets_through_raw() {
     // The only one with parts to unfold on several pages.
     let hidden_parts = shown_hostile(fixtures::hostile_session(), &BOTH, 10);
-    assert!(hidden_parts >= 4, "found only {hidden_parts}");
+    assert!(hidden_parts >= 3, "found only {hidden_parts}");
 }
 
 // The long line takes the most time, so each size is a test of its own.

@@ -1614,6 +1614,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-17 | `cp17_notes_are_written_that_cannot_be_read_again` | linux |
 | CP-17 | `cp17_notes_that_cannot_be_read_are_missing_without_a_word` | macos |
 | CP-17 | `cp17_notes_that_cannot_be_read_are_missing_without_a_word` | linux |
+| CP-17 | `cp17_gui_proposal_is_kept_after_time_under_the_menu_of_the_rail` | all |
 | CP-18 | `cp18_server_of_the_repository_starts` | macos |
 | CP-18 | `cp18_server_of_the_repository_starts` | linux |
 | CP-18 | `cp18_local_server_runs_outside_the_sandbox` | macos |
@@ -1723,6 +1724,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-13 | `cp13_gui_answer_moves_under_the_pointer` | linux |
 | CP-13 | `cp13_gui_code_font_is_not_ours_or_breaks_its_columns` | macos |
 | CP-13 | `cp13_gui_code_font_is_not_ours_or_breaks_its_columns` | linux |
+| CP-13 | `cp13_gui_menu_of_the_rail_stays_over_an_approval` | all |
 | CP-12 | `cp12_gui_theme_or_status_line_is_not_what_was_chosen` | all |
 | CP-12 | `cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy` | all |
 | CP-12 | `cp12_gui_command_of_a_missing_key_cannot_be_copied_or_is_lost_among_prose` | all |
@@ -2046,6 +2048,10 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-12 | `cp12_gui_search_of_sessions_cannot_be_seen_or_has_no_edge_when_needed` | linux |
 | CP-12 | `cp12_gui_what_increased_contrast_asks_for_has_no_edge` | macos |
 | CP-12 | `cp12_gui_what_increased_contrast_asks_for_has_no_edge` | linux |
+| CP-12 | `cp12_gui_panel_of_the_rail_or_its_menu_cannot_be_reached_or_closed` | all |
+| CP-12 | `cp12_gui_icon_moves_under_the_pointer_when_another_panel_opens` | all |
+| CP-12 | `cp12_gui_sign_of_a_panel_in_the_menu_is_not_seen` | all |
+| CP-12 | `cp12_gui_menu_of_the_rail_leaves_the_smallest_window` | all |
 | CP-26 | `cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch` | all |
 | CP-26 | `cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation` | all |
 | CP-26 | `cp26_gui_switch_of_the_costs_sends_another_order_or_shows_its_own_state` | all |

@@ -322,7 +322,7 @@ fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
         let mut ui = filled();
         // The icon also says what waits there.
         let icon = ui.names("button").into_iter().find(|n| n.starts_with(name));
-        ui.click("button", &icon.unwrap());
+        ui.open_panel(icon.as_deref().unwrap_or(name));
         answer(&mut ui);
         has_the_keyboard(&ui, name);
         assert_eq!(rings(&ui), [], "{name}");

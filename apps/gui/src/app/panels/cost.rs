@@ -8,6 +8,7 @@ use crate::shared::kit::{COINS, Sign, col};
 pub(super) const PANEL: Panel = Panel {
     id: "cost",
     side: Side::Right,
+    often: false,
     name: cost::NAME,
     icon: &COINS,
     key: ("E", true),
