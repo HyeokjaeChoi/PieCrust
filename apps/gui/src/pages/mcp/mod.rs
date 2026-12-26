@@ -11,13 +11,17 @@ use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     El, Kit, Tx, boxed, col, meanwhile, paragraph, row, tag, waits_for_another,
 };
-use crate::shared::panel::{self, Top, panel};
+use crate::shared::panel::{self, Top, details, panel, source_mark};
 
 pub(crate) const NAME: &str = "MCP 서버";
 
-/// `None` until the first answer.
 #[derive(Default)]
-pub(crate) struct Page(pub(crate) Option<Result<Box<Mcp>, Text>>);
+pub(crate) struct Page {
+    /// `None` until the first answer.
+    pub(crate) found: Option<Result<Box<Mcp>, Text>>,
+    /// The explanations are open.
+    details: bool,
+}
 
 pub(crate) fn focus(tx: &mut Tx) {
     panel::focus(None, tx);
@@ -38,26 +42,44 @@ pub(crate) fn view<S: 'static>(
         covers,
     };
     let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
-    let content = match &page.0 {
+    let content = match &page.found {
         None => vec![meanwhile(note("MCP 서버를 읽는 중입니다"))],
         Some(Err(why)) => vec![note(why.as_str())],
-        Some(Ok(mcp)) => listed(mcp, status, k),
+        Some(Ok(mcp)) => {
+            let flip = move |state: &mut S| {
+                let page = (port.get_mut)(state);
+                page.details = !page.details;
+            };
+            let (mut content, why) = listed(mcp, status, k);
+            content.push(details(page.details, k, flip, why));
+            content
+        }
     };
     let content = col().px(S4).py(S4).gap(theme::SECTION).children(content);
     panel(top, k, port.ask, None).child(panel::body(k, "MCP 패널의 내용", content))
 }
 
-fn listed(mcp: &Mcp, status: &Status, k: &Kit) -> Vec<El> {
-    let quiet = |words: String| paragraph(words, theme::NOTE, k.fg.muted);
+/// What is shown, and the explanations that wait below it.
+fn listed(mcp: &Mcp, status: &Status, k: &Kit) -> (Vec<El>, Vec<El>) {
+    let quiet = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
+    let path = paragraph(
+        format!("설정 {}", mcp.file.as_str()),
+        theme::SMALL,
+        k.fg.muted,
+    );
+    let servers = mcp_servers(mcp, status);
     let mut file = col()
         .w_full()
         .gap(S1)
-        .child(paragraph(
-            format!("설정 {}", mcp.file.as_str()),
-            theme::SMALL,
-            k.fg.muted,
-        ))
-        .child(quiet(COMMAND_NOTE.to_owned()));
+        .child(quiet("command에 비밀을 적지 마세요."));
+    // With no server yet, the file is where the user goes.
+    let mut why = Vec::new();
+    if servers.is_empty() {
+        file = file.child(path);
+    } else {
+        why.push(path);
+    }
+    why.extend([quiet(COMMAND_NOTE), quiet(SCHEMA_NOTE)]);
     if !mcp.not_read.is_empty() {
         let paths = mcp.not_read.iter().map(|path| path.as_str());
         let paths = paths.collect::<Vec<_>>().join(", ");
@@ -66,18 +88,21 @@ fn listed(mcp: &Mcp, status: &Status, k: &Kit) -> Vec<El> {
             .child(paragraph(paths, theme::CODE, k.fg.muted));
     }
     let mut content = vec![file];
-    let servers = mcp_servers(mcp, status);
     if servers.is_empty() {
-        content.push(paragraph(NO_SERVERS, theme::NOTE, k.fg.muted));
+        content.push(quiet(NO_SERVERS));
     }
-    let each = servers.iter().map(|server| one(server, k));
+    // Where the one above comes from. A server says it only where that changes.
+    let mut from = None;
+    let each = servers.iter().map(|server| {
+        let mark = from.replace(server.from) != Some(server.from);
+        one(server, mark.then(|| source_mark(server.from, k)), k)
+    });
     // A server is a thing of several lines.
     content.extend((!servers.is_empty()).then(|| col().w_full().gap(S4).children(each)));
-    content.push(quiet(SCHEMA_NOTE.to_owned()));
-    content
+    (content, why)
 }
 
-fn one(server: &McpServer, k: &Kit) -> El {
+fn one(server: &McpServer, mark: Option<El>, k: &Kit) -> El {
     let color = match server.tone {
         Tone::Plain => k.fg.muted,
         Tone::Good => k.fg.positive,
@@ -92,7 +117,9 @@ fn one(server: &McpServer, k: &Kit) -> El {
                 .role("heading")
                 .level(2),
         )
-        .child(tag(server.place, theme::SMALL, k.fg.muted));
+        .child(tag(server.place, theme::SMALL, k.fg.muted))
+        .child(row().grow(1.0))
+        .children(mark);
     let state = format!("{} ({})", server.state, server.source);
     let code = |words: &String| paragraph(words.as_str(), theme::CODE, k.fg.neutral);
     let trouble = (!server.trouble.is_empty())

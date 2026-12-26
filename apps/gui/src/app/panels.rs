@@ -119,6 +119,7 @@ pub(super) struct Beside {
     jobs: jobs::Page,
     memory: memory::Page,
     mcp: mcp::Page,
+    todo: todo::Page,
 }
 
 impl Beside {
@@ -132,19 +133,19 @@ impl Beside {
     }
 
     /// Returns an address that the user asked to see in their own browser.
-    pub(super) fn arrived(&mut self, found: Found) -> Option<String> {
+    pub(super) fn arrived(&mut self, found: Found) -> Option<(u16, String)> {
         match found {
             Found::Changes(found) => self.changes.arrived(found),
-            Found::Environment(found) => self.environment.0 = Some(found),
+            Found::Environment(found) => self.environment.found = Some(found),
             found @ (Found::Files(_) | Found::Folders(_) | Found::File(..)) => {
                 self.files.arrived(found);
             }
             Found::Git(found) => self.git.arrived(found),
-            Found::Instructions(found) => self.guidance.0 = Some(found),
+            Found::Instructions(found) => self.guidance.found = Some(found),
             Found::Commands(found) => self.jobs.arrived(found),
             Found::Review(found) => self.changes.reviewed(found),
             Found::Memory(found) => self.memory.arrived(found),
-            Found::Mcp(found) => self.mcp.0 = Some(found),
+            Found::Mcp(found) => self.mcp.found = Some(found),
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
                 return self.browser.arrived(found);
             }

@@ -394,8 +394,8 @@ impl App {
                 ));
             }
             Update::Found(ask, found) => {
-                if let Some(address) = self.found(found) {
-                    self.open_server(&address, tx);
+                if let Some((port, address)) = self.found(found) {
+                    self.open_server(port, &address, tx);
                 }
                 // The workspace is another one now.
                 if matches!(ask, Ask::Review(Review::Discard(_) | Review::Undo(_))) {
@@ -732,7 +732,7 @@ impl App {
             .find(|server| server.port == port);
         let running = server.filter(|server| server.running);
         match running.map(|server| server.address.clone()) {
-            Some(Some(address)) => self.open_server(&address, tx),
+            Some(Some(address)) => self.open_server(port, &address, tx),
             Some(None) => {
                 let from = tx.clock() + tx.double_click_interval();
                 // A frame then, so that the clock of the window has got there.
@@ -763,9 +763,9 @@ impl App {
         clippy::disallowed_methods,
         reason = "only for the user's own press, and only what was offered after the warning"
     )]
-    fn open_server(&mut self, address: &str, tx: &mut Tx) {
+    fn open_server(&mut self, port: u16, address: &str, tx: &mut Tx) {
         let failed = tx.open_url(address).is_err();
-        self.beside.browser.why = failed.then(|| Text::new("브라우저를 열지 못했습니다"));
+        self.beside.browser.why = failed.then(|| (port, Text::new("브라우저를 열지 못했습니다")));
     }
 
     /// Returns whether the answer is on its way.
@@ -918,7 +918,7 @@ impl App {
         sent.is_ok()
     }
 
-    fn found(&mut self, found: Found) -> Option<String> {
+    fn found(&mut self, found: Found) -> Option<(u16, String)> {
         if let Found::Files(files) = &found
             && self.chat.waits_for_files()
         {

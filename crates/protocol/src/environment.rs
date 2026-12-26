@@ -41,6 +41,8 @@ pub struct Section {
     pub lines: Vec<String>,
     /// What else is true of it.
     pub note: &'static str,
+    /// The note is something to act on, so it is not folded away with the others.
+    pub stays: bool,
 }
 
 impl Environment {
@@ -61,7 +63,12 @@ impl Environment {
         let instead = self.instead.iter();
         let instead = instead.map(|model| format!("{} (거부할 때 대신 답함)", model.as_str()));
         let other = |chosen| self.models.first().is_some_and(|last| last != chosen);
-        let section = |title, lines, note| Section { title, lines, note };
+        let section = |title, lines, note| Section {
+            title,
+            lines,
+            note,
+            stays: false,
+        };
         vec![
             section(
                 "샌드박스",
@@ -103,16 +110,19 @@ impl Environment {
                 programs.collect(),
                 "세션을 시작할 때의 버전입니다.",
             ),
-            section(
-                "요청에 쓴 모델",
-                models.chain(instead).collect(),
-                match chosen.is_some_and(other) {
-                    true => {
-                        "마지막 요청의 모델이 지금 고른 모델과 다릅니다. 방금 바꿨다면 다음 요청부터 쓰입니다."
-                    }
-                    false => "세션을 연 뒤 프록시가 LLM API로 보낸 요청에서 읽었습니다.",
-                },
-            ),
+            Section {
+                stays: chosen.is_some_and(other),
+                ..section(
+                    "요청에 쓴 모델",
+                    models.chain(instead).collect(),
+                    match chosen.is_some_and(other) {
+                        true => {
+                            "마지막 요청의 모델이 지금 고른 모델과 다릅니다. 방금 바꿨다면 다음 요청부터 쓰입니다."
+                        }
+                        false => "세션을 연 뒤 프록시가 LLM API로 보낸 요청에서 읽었습니다.",
+                    },
+                )
+            },
         ]
     }
 }

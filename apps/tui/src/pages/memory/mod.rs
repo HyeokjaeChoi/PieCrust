@@ -277,7 +277,7 @@ impl Overlay for Page {
             hints.push(keys::KEEP_NOTE);
         }
         if matches!(self.picked, Some(Pick::Proposed(_))) {
-            hints.push(keys::DISCARD.to("치우기"));
+            hints.push(keys::DISCARD.to("숨기기"));
         }
         if self.picked_kept().is_some() {
             hints.push(keys::DISCARD.to("지우기"));

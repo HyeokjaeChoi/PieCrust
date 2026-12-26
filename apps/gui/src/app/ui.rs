@@ -511,7 +511,7 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
     let target = address.to_owned();
     let buttons = vec![
         button("취소", k).on_press(close).build(k).autofocus(),
-        primary("브라우저에서 열기", k)
+        primary("내 브라우저에서 열기", k)
             .on_press(move |app: &mut App, tx: &mut Tx| {
                 close(app, tx);
                 if tx.open_url(&target).is_err() {

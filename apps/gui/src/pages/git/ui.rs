@@ -4,7 +4,7 @@ use piecrust_client::git::{self, Commit, Git, Kept, Place, Push, Pushed, Wrote};
 use piecrust_core::{Source, Sourced};
 
 use super::model::{Page, Part};
-use crate::shared::kit::theme::{self, S1, S2, S3, S4};
+use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     COMMIT, El, GrowthSpec, Icon, Kit, PULL_REQUEST, Tx, boxed, col, copy_button, el, icon_button,
     meanwhile, paragraph, row, tag,
@@ -115,14 +115,14 @@ fn part<S: 'static>(
             let mut lines = git.standing().into_iter();
             let first = lines.next().unwrap_or_default();
             let source = |of: Source| tag(of.label(), theme::SMALL, k.fg.subtle);
-            // What the line before some of them means, too.
-            let sources = row()
+            // What the line before some of them means, with the same line before its words.
+            let wrote = format!("선이 있는 글은 {}", Wrote::SOURCE.label());
+            let sources = col()
                 .w_full()
-                .flex_wrap()
-                .gap(S3)
+                .gap(S1)
                 .mt(S1)
                 .child(source(Git::SOURCE))
-                .child(quoted(k, source(Wrote::SOURCE)));
+                .child(quoted(k, tag(wrote, theme::SMALL, k.fg.subtle)));
             col()
                 .w_full()
                 .gap(S1)

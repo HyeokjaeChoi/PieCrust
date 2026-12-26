@@ -6,7 +6,8 @@ use piecrust_core::Source;
 use super::Request;
 use super::kit::theme::{self, S1, S2, S4};
 use super::kit::{
-    ARROW_LEFT, Color, El, Kit, Tx, col, icon_button, label, paragraph, row, scrolling, tag,
+    ARROW_LEFT, Color, El, Kit, Tx, col, disclosure, icon_button, label, row, scrolling, tag,
+    unfolding,
 };
 
 /// The key of what scrolls in a panel.
@@ -17,6 +18,8 @@ const TITLE: &str = "panel title";
 pub(crate) const TABS: &str = "panel tabs";
 /// The key of the buttons at the end of the bar.
 pub(crate) const BUTTONS: &str = "panel buttons";
+/// The key of the line that shows the explanations.
+const DETAILS: &str = "panel details";
 
 /// What a panel says about all of itself: in parts for the eye, and in one sentence for who
 /// cannot see them.
@@ -111,9 +114,42 @@ pub(crate) fn panel<S: 'static>(
         .fill(k.bg.default.rest)
         .child(bar)
         .children(source.map(|source| {
-            let words = paragraph(source.words(), theme::NOTE, k.fg.muted);
-            col().w_full().px(S4).child(words)
+            col()
+                .w_full()
+                .px(S4)
+                .child(row().child(source_mark(source, k)))
         }))
+}
+
+/// Where what follows comes from: a short word, and the whole sentence for who asks.
+pub(crate) fn source_mark(source: Source, k: &Kit) -> El {
+    let words = source.words();
+    row()
+        .role("note")
+        .label(words)
+        .help(words)
+        .shrink()
+        .h(theme::MARK)
+        .px(S2)
+        .center_y()
+        .radius(k.radius.sm)
+        .fill(k.bg.neutral_weak.rest)
+        .child(label(source.label(), theme::SMALL, k.fg.muted))
+}
+
+/// The explanations that are worth keeping, closed at the end of a panel.
+pub(crate) fn details<S: 'static>(
+    open: bool,
+    k: &Kit,
+    flip: impl Fn(&mut S) + 'static,
+    content: impl IntoIterator<Item = El>,
+) -> El {
+    let words = label("자세히", theme::SMALL, k.fg.muted);
+    let line = disclosure(k, "자세히", open, words)
+        .on_press(flip)
+        .key(DETAILS);
+    let content = open.then(|| col().w_full().pt(S1).gap(S2).children(content));
+    col().w_full().child(line).child(unfolding(content))
 }
 
 /// What scrolls below the bar, one for each panel. `name` says what it is.

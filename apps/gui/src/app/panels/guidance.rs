@@ -50,7 +50,12 @@ pub(super) const PANEL: Panel = Panel {
         let tabs = memory::tabs(shown, k, port);
         let guidance = &app.beside.guidance;
         let laid = |app: &mut App, rect| app.beside.memory.body_at(rect);
-        let page = guidance::view(guidance, k, App::ask, covers, tabs, notes, laid);
+        let calls = guidance::Calls {
+            ask: App::ask,
+            flip: |app: &mut App| app.beside.guidance.flip(),
+            laid,
+        };
+        let page = guidance::view(guidance, k, covers, tabs, notes, calls);
         col()
             .key("instructions")
             .min_h(0.0)

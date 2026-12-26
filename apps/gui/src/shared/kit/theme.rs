@@ -70,6 +70,8 @@ pub(crate) const WHOLE_WORD: usize = 12;
 pub(crate) const RING: f32 = 2.0;
 /// What an arrow key scrolls, as rune does in a view that has the keyboard.
 pub(crate) const LINE_STEP: f32 = 40.0;
+/// The mark that says where something comes from.
+pub(crate) const MARK: f32 = 20.0;
 
 pub(crate) const S1: f32 = 4.0;
 pub(crate) const S2: f32 = 8.0;

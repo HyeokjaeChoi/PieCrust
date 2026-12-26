@@ -98,6 +98,12 @@ pub(crate) fn primary(name: &str, k: &Kit) -> Button {
     filled(name, k, k.bg.accent_solid, k.fg.on_accent)
 }
 
+/// A button that removes something, among other things of a page: its words say so, and it does
+/// not call for the press.
+pub(crate) fn remover(name: &str, k: &Kit) -> Button {
+    filled(name, k, k.bg.neutral_weak, k.fg.critical)
+}
+
 /// A button that ends or removes something.
 pub(crate) fn danger(name: &str, k: &Kit) -> Button {
     filled(name, k, k.bg.critical_solid, Color::WHITE)

@@ -16,7 +16,7 @@ pub(super) const PANEL: Panel = Panel {
         app.servers.any_runs().then(|| Sign {
             count: None,
             urgent: false,
-            words: "도는 서버 있음".into(),
+            words: "실행 중인 서버 있음".into(),
         })
     }),
     // The list comes by itself.

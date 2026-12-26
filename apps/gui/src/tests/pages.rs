@@ -599,7 +599,7 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             "작업",
             'j',
             Some(Ask::Commands),
-            ("안에서 돌린 작업", "승인한 호스트 명령", 3),
+            ("안에서 돌린 작업", "승인한 호스트 명령", 2),
         ),
         (
             "실행 환경",
@@ -706,6 +706,14 @@ fn cp15_gui_environment_is_not_there_or_out_of_date() {
     assert!(!ui.shows("다릅니다"));
     ui.events(fixtures::status());
     assert!(ui.shows("다릅니다"));
+    // The other notes wait below, for whoever asks for them.
+    let note = "세션이 끝나면 다시 묻습니다.";
+    let core = ui.window.core_mut();
+    core.wheel(WIDE.0 - 100.0, WIDE.1 / 2.0, -2000.0);
+    ui.settle();
+    assert!(!ui.shows(note));
+    ui.click("button", "자세히");
+    assert!(ui.shows(note));
     // It is of one session.
     ui.update(attached(2, "~/work/site", Session::default()));
     assert!(!ui.shows("macOS Seatbelt"));

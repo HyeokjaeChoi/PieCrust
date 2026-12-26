@@ -14,7 +14,7 @@ use crate::shared::kit::{
     lines_field, meanwhile, paragraph, path, row, side_row, tag, unfolding,
 };
 use crate::shared::kit::{SEEN, TO_INPUT, TRASH, UNDO};
-use crate::shared::panel::{self, Summary, Top, panel};
+use crate::shared::panel::{self, Summary, Top, panel, source_mark};
 
 pub(crate) const NAME: &str = "바뀐 내용";
 
@@ -66,7 +66,7 @@ pub(crate) fn view<S: 'static>(
             .child(paragraph(Changes::LEFT_OUT, theme::NOTE, k.fg.muted))
             .children(hiding.map(|hiding| paragraph(hiding, theme::NOTE, k.fg.muted)))
     });
-    let source = paragraph(Changes::SOURCE.words(), theme::NOTE, k.fg.muted);
+    let source = source_mark(Changes::SOURCE, k);
     let page = head(diff, k, port, lines_width, covers).child(
         col()
             .w_full()
@@ -77,7 +77,8 @@ pub(crate) fn view<S: 'static>(
                     .w_full()
                     .gap(S4)
                     .center_y()
-                    .child(source.grow(1.0))
+                    .child(source)
+                    .child(row().grow(1.0))
                     .child(toggle),
             )
             .child(unfolding(out))

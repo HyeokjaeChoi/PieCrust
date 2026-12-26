@@ -6,13 +6,27 @@ use piecrust_core::{Sourced, Text};
 use crate::shared::Port;
 use crate::shared::kit::theme::{self, S2, S4};
 use crate::shared::kit::{El, Kit, Tx, col, meanwhile, paragraph, tag};
-use crate::shared::panel::{self, Top, panel};
+use crate::shared::panel::{self, Top, details, panel};
 
 pub(crate) const NAME: &str = "실행 환경";
 
-/// `None` until the first answer.
 #[derive(Default)]
-pub(crate) struct Page(pub(crate) Option<Result<Box<Environment>, Text>>);
+pub(crate) struct Page {
+    /// `None` until the first answer.
+    pub(crate) found: Option<Result<Box<Environment>, Text>>,
+    /// The notes of the sections are open.
+    details: bool,
+}
+
+/// The sections whose lines are paths, hosts and repositories.
+const CODE: [&str; 6] = [
+    "쓸 수 있는 곳",
+    "읽기만 하는 곳",
+    "허용한 도메인",
+    "이 세션에서 승인한 도메인",
+    "GitHub 저장소",
+    "이 컴퓨터의 port",
+];
 
 pub(crate) fn focus(tx: &mut Tx) {
     panel::focus(None, tx);
@@ -25,7 +39,7 @@ pub(crate) fn view<S: 'static>(
     port: Port<S, Page>,
     covers: Option<f32>,
 ) -> El {
-    let known = matches!(page.0, Some(Ok(_)));
+    let known = matches!(page.found, Some(Ok(_)));
     let top = Top {
         name: NAME,
         summary: None,
@@ -33,12 +47,22 @@ pub(crate) fn view<S: 'static>(
         covers,
     };
     let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
-    let content = match &page.0 {
+    let content = match &page.found {
         None => vec![meanwhile(note("실행 환경을 읽는 중입니다"))],
         Some(Err(why)) => vec![note(why.as_str())],
         Some(Ok(environment)) => {
             let sections = environment.sections(chosen);
-            sections.iter().map(|part| section(part, k)).collect()
+            let notes = sections.iter().filter(|part| !part.stays).map(|part| {
+                let name = paragraph(part.title, theme::SMALL_STRONG, k.fg.muted);
+                col().w_full().child(name).child(note(part.note))
+            });
+            let flip = move |state: &mut S| {
+                let page = (port.get_mut)(state);
+                page.details = !page.details;
+            };
+            let more = details(page.details, k, flip, notes);
+            let sections = sections.iter().map(|part| section(part, k));
+            sections.chain([more]).collect()
         }
     };
     let content = col().px(S4).py(S4).gap(theme::SECTION).children(content);
@@ -46,7 +70,11 @@ pub(crate) fn view<S: 'static>(
 }
 
 fn section(part: &Section, k: &Kit) -> El {
-    let line = |line: &String| paragraph(line, theme::NOTE, k.fg.neutral);
+    let font = match CODE.contains(&part.title) {
+        true => theme::CODE,
+        false => theme::NOTE,
+    };
+    let line = |line: &String| paragraph(line, font, k.fg.neutral);
     let none = part.lines.is_empty();
     let none = none.then(|| paragraph("없음", theme::NOTE, k.fg.muted));
     col()
@@ -62,5 +90,8 @@ fn section(part: &Section, k: &Kit) -> El {
         )
         .children(part.lines.iter().map(line))
         .children(none)
-        .child(paragraph(part.note, theme::NOTE, k.fg.muted))
+        .children(
+            part.stays
+                .then(|| paragraph(part.note, theme::NOTE, k.fg.muted)),
+        )
 }

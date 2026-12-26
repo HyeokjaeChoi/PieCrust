@@ -15,8 +15,9 @@ use piecrust_core::{Session, Sourced, Text};
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     El, Kit, LiveRegion, SegmentedControl, TRASH, Tx, boxed, button, col, icon_button, label,
-    meanwhile, paragraph, quiet, row, still, tag,
+    meanwhile, paragraph, quiet, remover, row, still, tag,
 };
+use crate::shared::panel::{details, source_mark};
 use crate::shared::{Port, Request, panel};
 
 /// The names of the two tabs of the panel.
@@ -37,6 +38,8 @@ pub(crate) struct Page {
     forgets: bool,
     forgot: bool,
     steady: Steady,
+    /// The explanation is open.
+    details: bool,
     /// The proposals that the user has put away.
     put_away: BTreeSet<String>,
     /// Where the body of the panel and the text of each proposal are, as last laid out.
@@ -179,7 +182,8 @@ pub(crate) fn view<S: 'static>(
         content.push(paragraph(memory::FORGOTTEN, theme::NOTE, k.fg.neutral));
     }
 
-    let mut saved = section("저장한 기억", memory::KEPT_ARE, k);
+    // What is kept or proposed was written inside, which the first heading says for both.
+    let mut saved = section("저장한 기억", Some(source_mark(Proposals::SOURCE, k)), k);
     match &page.found {
         None => saved = saved.child(meanwhile(note("기억을 읽는 중입니다"))),
         Some(Err(why)) => {
@@ -199,8 +203,7 @@ pub(crate) fn view<S: 'static>(
     let nothing = Memory::default();
     let notes = page.memory().unwrap_or(&nothing);
     let proposals = memory::proposals(session, notes, &page.put_away);
-    let from = Proposals::SOURCE.words();
-    let mut proposed = section("이번 세션의 제안", from, k).child(paragraph(
+    let mut proposed = section("이번 세션의 제안", None, k).child(paragraph(
         memory::WARNING,
         theme::NOTE,
         k.fg.warning,
@@ -219,13 +222,20 @@ pub(crate) fn view<S: 'static>(
         proposed = proposed.child(paragraph(more, theme::NOTE, k.fg.muted));
     }
     content.push(proposed);
+    let why = note(memory::KEPT_ARE);
+    let flip = move |state: &mut S| {
+        let page = (port.get_mut)(state);
+        page.details = !page.details;
+    };
+    content.push(details(page.details, k, flip, [why]));
     content
 }
 
-fn section(title: &'static str, from: &'static str, k: &Kit) -> El {
-    let title_line = tag(title, theme::UI_STRONG, k.fg.neutral)
+fn section(title: &'static str, mark: Option<El>, k: &Kit) -> El {
+    let heading = tag(title, theme::UI_STRONG, k.fg.neutral)
         .role("heading")
         .level(2);
+    let head = row().w_full().gap(S2).center_y();
     col()
         .key(title)
         .role("group")
@@ -233,11 +243,7 @@ fn section(title: &'static str, from: &'static str, k: &Kit) -> El {
         .w_full()
         // What is kept or proposed is a thing of several lines.
         .gap(S4)
-        .child(col().w_full().gap(S1).child(title_line).child(paragraph(
-            from,
-            theme::NOTE,
-            k.fg.muted,
-        )))
+        .child(head.child(heading).child(row().grow(1.0)).children(mark))
 }
 
 fn first_line(text: &Text) -> &str {
@@ -278,15 +284,17 @@ fn kept<S: 'static>(entry: &Note, title: Option<String>, k: &Kit, port: Port<S, 
         .child(forget);
     let name = format!("{ALL}: {}", first_line(&entry.text));
     let from = Remember::ForgetFrom(entry.session.clone());
-    let from = quiet(k, k.bg.default, name, ALL.to_owned()).on_press(press(from, port));
+    let from = remover(ALL, k)
+        .on_press(press(from, port))
+        .build(k)
+        .label(name);
     col()
         .key(format!("kept {}", entry.text.as_str()))
         .w_full()
         .gap(S1)
         .child(exact(&entry.text, k))
         .child(below)
-        // Its words begin where those above it do, and its ground reaches beyond them.
-        .child(row().w_full().child(from.mx(-S2)))
+        .child(row().w_full().child(from))
 }
 
 fn offered<S: 'static>(
@@ -307,9 +315,9 @@ fn offered<S: 'static>(
             .build(k)
             .label(name)
     };
-    let name = format!("치우기: {}", first_line(&proposal.text));
+    let name = format!("숨기기: {}", first_line(&proposal.text));
     let text = proposal.text.as_str().to_owned();
-    let away = quiet(k, k.bg.default, name, "치우기".to_owned())
+    let away = quiet(k, k.bg.default, name, "숨기기".to_owned())
         .on_press(move |state: &mut S, _: &mut Tx| (port.get_mut)(state).put_away(&text));
     let unread =
         (!proposal.kept && !read).then(|| paragraph(memory::UNREAD, theme::NOTE, k.fg.muted));

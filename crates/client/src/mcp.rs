@@ -1,8 +1,8 @@
 //! What the MCP panel shows, the same in every UI: what the session process knows of each server,
 //! and for a local one what is reported from inside the sandbox.
 
-use piecrust_core::Text;
 use piecrust_core::status::Status;
+use piecrust_core::{Source, Text};
 use piecrust_protocol::mcp::{Mcp, Place, Remote, State, Token};
 use serde_json::Value;
 
@@ -27,6 +27,8 @@ pub struct McpServer {
     pub tone: Tone,
     /// Who says so.
     pub source: &'static str,
+    /// The same, for a mark.
+    pub from: Source,
     /// The command, or the address.
     pub how: String,
     /// Why it does not work, and what it wrote before it ended.
@@ -111,6 +113,7 @@ fn inside(name: &str, command: &[Text], note: Option<&str>) -> McpServer {
         state: "아직 알 수 없음".to_owned(),
         tone: Tone::Plain,
         source: INSIDE,
+        from: Source::Inside,
         how: parts.join(" "),
         trouble: Vec::new(),
         advice: None,
@@ -162,7 +165,8 @@ fn inside(name: &str, command: &[Text], note: Option<&str>) -> McpServer {
 fn remote(name: &str, server: &Remote) -> McpServer {
     let (mut state, mut tone) = match &server.state {
         State::NotCalled => ("아직 부르지 않음".to_owned(), Tone::Plain),
-        State::Works { at } => (format!("됨 · {}", clock(*at)), Tone::Good),
+        // No connection stays open, so this says only that it answered then.
+        State::Works { at } => (format!("응답함 · {}", clock(*at)), Tone::Good),
         State::TokenRefused { at } => (format!("token을 받지 않음 · {}", clock(*at)), Tone::Bad),
         State::Failed { why, .. } => (format!("오류 · {}", why.as_str()), Tone::Bad),
     };
@@ -178,8 +182,12 @@ fn remote(name: &str, server: &Remote) -> McpServer {
         });
     }
     let tools = server.tools.iter().map(|tool| {
-        let asks = if tool.asks { "물음" } else { "묻지 않음" };
-        let sent = (tool.sent > 0).then(|| format!(" · 묻지 않고 {}번 보냄", tool.sent));
+        let asks = if tool.asks {
+            "매번 물음"
+        } else {
+            "자동 허용"
+        };
+        let sent = (tool.sent > 0).then(|| format!(" · {}번 사용", tool.sent));
         McpTool {
             name: tool.name.as_str().to_owned(),
             about: tool.about.as_str().to_owned(),
@@ -195,11 +203,12 @@ fn remote(name: &str, server: &Remote) -> McpServer {
         state,
         tone,
         source: OUTSIDE,
+        from: Source::Outside,
         how: server.address.as_str().to_owned(),
         trouble: missing.into_iter().collect(),
         advice,
         tools: tools.collect(),
-        more: (server.left_out > 0).then(|| format!("맞지 않아 뺀 도구 {}개", server.left_out)),
+        more: (server.left_out > 0).then(|| format!("쓸 수 없는 도구 {}개", server.left_out)),
     }
 }
 
@@ -335,7 +344,7 @@ mod tests {
         let servers = mcp_servers(&mcp, Session::default().status());
         assert_eq!(servers[0].state, "아직 부르지 않음");
         assert!(
-            servers[1].state.starts_with("됨 · "),
+            servers[1].state.starts_with("응답함 · "),
             "{}",
             servers[1].state
         );
@@ -349,10 +358,10 @@ mod tests {
         assert_eq!(
             marks,
             [
-                &Some("물음".to_owned()),
-                &Some("묻지 않음 · 묻지 않고 2번 보냄".to_owned())
+                &Some("매번 물음".to_owned()),
+                &Some("자동 허용 · 2번 사용".to_owned())
             ]
         );
-        assert_eq!(servers[0].more.as_deref(), Some("맞지 않아 뺀 도구 1개"));
+        assert_eq!(servers[0].more.as_deref(), Some("쓸 수 없는 도구 1개"));
     }
 }
