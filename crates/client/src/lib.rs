@@ -61,6 +61,7 @@ mod mcp;
 pub mod memory;
 mod naming;
 mod notice;
+mod pause;
 #[cfg(unix)]
 mod reach;
 mod reviewing;
@@ -71,6 +72,8 @@ mod shell;
 mod shortcuts;
 pub mod slash;
 mod standing;
+pub mod terminal;
+mod tool_row;
 mod tree;
 pub mod voice;
 
@@ -78,18 +81,19 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
 pub use asked::{Asked, asked, doctor, here, usage};
-pub use asking::{Asking, Card, Field, Line, Part, Yes};
+pub use asking::{Asking, Card, Field, Line, Part, TYPED_ON, Yes};
 pub use desk::{Desk, Dial, State};
 pub use kept::{days_until, export_name, last_in, size, what_goes};
 pub use layout::LayoutFile;
 #[cfg(unix)]
 pub use link::diagnose;
 pub use mcp::{
-    COMMAND_NOTE, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, SIGN_OUT, SignIn,
-    SignInCard, Tone, mcp_follow, mcp_servers,
+    COMMAND_NOTE, MISSING_TOOLS, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, SIGN_OUT,
+    SignIn, SignInCard, Tone, mcp_follow, mcp_servers,
 };
 pub use naming::{Named, Naming};
 pub use notice::{Before, Notice, Watch};
+pub use pause::Pause;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::diff::{
@@ -107,6 +111,7 @@ pub use servers::{Servers, open_address};
 pub use settings::{Settings, SettingsFile, StatusPart, Theme};
 pub use shortcuts::{Action, bound, rebind};
 use tokio::sync::mpsc;
+pub use tool_row::{ToolRow, one_line, tool_row};
 pub use tree::{Opened, Row, RowEntry, Tree};
 
 /// What a UI says while a session opens: why that can take as long as the user does.
@@ -289,6 +294,9 @@ pub struct Link {
     pub updates: Receiver<Update>,
     pub commands: Commands,
 }
+
+/// How the [`Update::Problem`] begins that says that the list of the sessions was not read.
+pub const NOT_LISTED: &str = "세션 목록을 읽지 못했습니다";
 
 /// Opens a session on threads of its own. It returns at once; the first update says how it went,
 /// and if it did not go well the link ends. Without a session to open, the link waits for the

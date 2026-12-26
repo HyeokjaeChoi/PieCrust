@@ -8,13 +8,14 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use piecrust_policy::makers::MINIMAX;
 use piecrust_policy::mcp::{self, Name};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::timeout;
 
-use super::{Authority, Limits, Reply, World, approve, read_request, render, with};
+use super::{Authority, BODY, KEY, Limits, Reply, World, approve, read_request, render, with};
 use crate::mcp::oauth::hashed;
 use crate::{
     CallEnd, Fake, McpKnown, McpState, McpTokenState, Question, Shelf, SignInReady, SignInStep,
@@ -25,6 +26,9 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const MCP: &str = "mcp.example.com";
 const LOGIN: &str = "login.example.com";
 const EVIL: &str = "evil.example.com";
+/// The makers of models, where an MCP server of the user can be too.
+const MAKER: &str = "api.anthropic.com";
+const OTHER_MAKER: &str = "api.minimax.io";
 const NOTES: &str = "https://mcp.example.com/a/mcp";
 const SERVERS: &str = "[servers.notes]\nurl = 'https://mcp.example.com/a/mcp'\noauth = true\n\
                        allow = ['read']\n\
@@ -193,7 +197,7 @@ async fn servers(play: &Arc<Play>) -> Fake {
         root: authority.root.clone(),
         ..Fake::default()
     };
-    for (at, host) in (30..).zip([MCP, LOGIN, EVIL]) {
+    for (at, host) in (30..).zip([MCP, LOGIN, EVIL, MAKER, OTHER_MAKER]) {
         let acceptor = authority.server(host);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = IpAddr::V4(Ipv4Addr::new(93, 184, 216, at));
@@ -1636,6 +1640,86 @@ async fn cp06_oauth_secret_is_in_an_error() {
         "{shown}"
     );
     assert_eq!(stage.shelf.at(NOTES), None);
+}
+
+/// The user has servers with the names of the makers, at their very hosts, and is signed in there.
+#[tokio::test]
+async fn cp30_sign_in_at_a_server_is_taken_for_the_key_of_a_maker_or_the_other_way_round() {
+    const OTHER_KEY: &str = "sk-api-MARKER-OF-THE-OTHER-KEY";
+    let file = "[servers.anthropic]\nurl = 'https://api.anthropic.com/mcp'\noauth = true\n\
+                [servers.minimax]\nurl = 'https://api.minimax.io/mcp'\noauth = true\n";
+    let stage = Stage::with(file, "", QUICK, |_| {}).await;
+    stage.change(|got| {
+        let tools = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{TOOLS}}}"#);
+        let is_llm = got.first.ends_with("/v1/messages?beta=true");
+        let said = (got.first == "POST /mcp").then_some(&*tools);
+        said.or(is_llm.then_some("{}")).map(json)
+    });
+    *stage.play.given.lock().unwrap() = 1;
+    // The token of the second one has to be replaced first.
+    for (host, expires) in [(MAKER, 9_999_999_999), (OTHER_MAKER, 1)] {
+        let at = format!("https://{host}/mcp");
+        stage.shelf.put(&at, &entry(1, expires).replace(NOTES, &at));
+    }
+    let ask = async |maker: &str, model: &str| {
+        let body = BODY.replace("claude-opus-5-5", model);
+        let target = format!("POST /llm/{maker}/v1/messages?beta=true");
+        let request = render(&target, &stage.world.pi(body.len()), &body);
+        stage.world.exchange(&request).await.status
+    };
+    for server in ["anthropic", "minimax"] {
+        let listed = stage.list(server).await;
+        assert!(listed.contains(r#""name":"read""#), "{listed}");
+    }
+    assert_eq!(ask("anthropic", "claude-opus-5-5").await, 200);
+    // Whoever is signed in at a server has chosen no model.
+    assert_eq!(ask("minimax", "MiniMax-M4").await, 403);
+    stage.world.makers.open(&MINIMAX, OTHER_KEY.into()).unwrap();
+    assert_eq!(ask("minimax", "MiniMax-M4").await, 200);
+    // And whoever signs out keeps the key.
+    stage.world.proxy.mcp().sign_out("minimax").await;
+    assert_eq!(stage.known("minimax").token, McpTokenState::SignedOut);
+    assert_eq!(ask("minimax", "MiniMax-M4").await, 200);
+
+    let secrets = [
+        KEY,
+        OTHER_KEY,
+        "ACCESS-1",
+        "ACCESS-2",
+        "REFRESH-1",
+        "REFRESH-2",
+    ];
+    let of = |text: &str| secrets.map(|secret| text.contains(secret).then_some(secret));
+    let got = stage.got();
+    let got: Vec<_> = got
+        .iter()
+        .map(|got| {
+            let carries = of(&format!("{}{}", got.head, got.body));
+            let carries: Vec<_> = carries.into_iter().flatten().collect();
+            (got.host, &*got.first, carries)
+        })
+        .collect();
+    let of_other = "POST /anthropic/v1/messages?beta=true";
+    assert_eq!(
+        got,
+        [
+            (MAKER, "POST /mcp", vec!["ACCESS-1"]),
+            (LOGIN, "POST /token", vec!["REFRESH-1"]),
+            (OTHER_MAKER, "POST /mcp", vec!["ACCESS-2"]),
+            (MAKER, "POST /v1/messages?beta=true", vec![KEY]),
+            (OTHER_MAKER, of_other, vec![OTHER_KEY]),
+            (LOGIN, "POST /revoke", vec!["REFRESH-2"]),
+            (LOGIN, "POST /revoke", vec!["ACCESS-2"]),
+            (OTHER_MAKER, of_other, vec![OTHER_KEY]),
+        ]
+    );
+    let shown = format!(
+        "{:?}{:?}{:?}",
+        stage.world.makers,
+        stage.known("anthropic"),
+        stage.known("minimax")
+    );
+    assert_eq!(of(&shown), [None; 6], "{shown}");
 }
 
 /// A UI follows a sign-in without asking again and again.

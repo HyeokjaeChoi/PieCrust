@@ -10,15 +10,16 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use crossterm::event::{Event as Input, KeyEvent};
+use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::attach::{Folders, Picked, pick};
 use piecrust_client::branching::{self, Prompt};
 use piecrust_client::jobs::{self, Inside};
+use piecrust_client::terminal::TerminalAsk;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
-    Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Servers,
-    SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, Weighed, bound,
+    Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Pause,
+    Servers, SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, Weighed, bound,
     mcp_follow, rebind, review::Review,
 };
 use piecrust_core::status::{Order, Report};
@@ -57,6 +58,7 @@ const HEARD_AGAIN: Duration = Duration::from_millis(200);
 
 /// What was asked of the page that branches, until the answer is there.
 struct Pending {
+    ask: Asked,
     /// The message of a branch. `None` while files that were put back are being undone.
     prompt: Option<Prompt>,
     /// Files are put back, which the next start of a session does.
@@ -66,7 +68,7 @@ struct Pending {
 impl Pending {
     fn unanswered(&self) -> &'static str {
         match self.prompt {
-            Some(_) => "갈라내기의 답을 받지 못했습니다. 만들어졌다면 세션 목록에 있습니다",
+            Some(_) => "새 세션 요청의 답을 받지 못했습니다. 만들어졌다면 세션 목록에 있습니다",
             None => {
                 "되돌리기 취소의 답을 받지 못했습니다. 접수됐다면 다음에 시작할 때 이루어집니다"
             }
@@ -109,7 +111,7 @@ pub(crate) struct App {
     looks_for: Option<(String, String)>,
     pending: Option<Pending>,
     /// The session that was made of it, and the message, until that session is there.
-    brings: Option<(String, Prompt)>,
+    brings: Option<(String, Prompt, bool)>,
     /// The list was asked for to see whether another session runs in this folder.
     looks_around: bool,
     /// Said in place of the hints until the next key.
@@ -119,9 +121,12 @@ pub(crate) struct App {
     /// The time of the last message, and when the work that goes on began. Nothing if it began
     /// before this UI came.
     now: Instant,
-    /// When the key that comes next was pressed, where that is known.
-    pressed: Option<Instant>,
     busy_since: Option<Instant>,
+    /// The last key, wherever it went, on a clock that counts from `began`.
+    pause: Pause<(KeyCode, KeyModifiers)>,
+    began: Instant,
+    /// When the key was pressed that comes now, if that is not now.
+    pressed: Option<Instant>,
     /// When the overlay last moved on by itself.
     moved: Instant,
     /// `NO_COLOR` is not set.
@@ -173,8 +178,10 @@ impl App {
             note: None,
             leaving: false,
             now: Instant::now(),
-            pressed: None,
             busy_since: None,
+            pause: Pause::default(),
+            began: Instant::now(),
+            pressed: None,
             moved: Instant::now(),
             colour,
             settings: Settings::default(),
@@ -346,16 +353,32 @@ impl App {
 
     fn look_for(&mut self, ask: Asked) {
         if let Err(why) = self.desk.send(Command::Ask(ask.clone())) {
-            self.found(Found::failed(&ask, Text::new(why)));
+            self.found(&ask, Found::failed(&ask, Text::new(why)));
         }
     }
 
-    pub(crate) fn found(&mut self, found: Found) {
+    /// Sends what the overlay on the screen has to ask.
+    fn send_wanted(&mut self) {
+        let asks = self.over().map(|over| over.wants());
+        for ask in asks.unwrap_or_default() {
+            self.look_for(ask);
+        }
+    }
+
+    pub(crate) fn found(&mut self, ask: &Asked, found: Found) {
         if let Found::Files(files) = &found
             && self.chat.waits_for_files()
         {
             self.chat.files_arrived(files.clone());
             self.changed = true;
+        }
+        if let Found::Terminal(closed) = &found
+            && *ask == Asked::Terminal(TerminalAsk::Close)
+        {
+            match closed {
+                Ok(_) => self.say("터미널을 끝냈습니다"),
+                Err(why) => self.tell(Told::Problem(why.clone())),
+            }
         }
         if let Found::Branch(answer) | Found::TakeBack(answer) = &found
             && let Some(pending) = self.pending.take()
@@ -363,8 +386,8 @@ impl App {
             self.started(answer, pending);
         }
         if let Some(over) = self.over() {
-            over.arrived(found);
-            self.changed = true;
+            let news = over.answered(ask, found);
+            self.changed |= news;
         }
     }
 
@@ -381,7 +404,7 @@ impl App {
             Err(_) => {}
             Ok(id) if here => self.go_to(id.to_string(), pending),
             Ok(_) => self.tell(Told::Hint(match pending.prompt {
-                Some(_) => "갈라낸 세션은 세션 목록에 있습니다",
+                Some(_) => "새 세션은 세션 목록에 있습니다",
                 None => "되돌리기 취소는 그 세션을 다음에 시작할 때 이루어집니다",
             })),
         }
@@ -401,7 +424,7 @@ impl App {
             // If it cannot be said, the user still gets the other session.
             self.send(Command::End);
         }
-        self.brings = pending.prompt.map(|prompt| (id, prompt));
+        self.brings = pending.prompt.map(|prompt| (id, prompt, pending.files));
         let sent = self.desk.open(open);
         self.sent(sent);
     }
@@ -542,9 +565,12 @@ impl App {
         self.sessions.failed();
         self.busy_since = None;
         self.looks_around = false;
+        if let Some((_, over)) = &mut self.over {
+            over.anew();
+        }
         if let Some(pending) = &self.pending {
-            let why = Text::new(pending.unanswered());
-            self.found(Found::Branch(Err(why)));
+            let (ask, why) = (pending.ask.clone(), Text::new(pending.unanswered()));
+            self.found(&ask, Found::failed(&ask, why));
         }
         if self.page == Page::Ask {
             self.page = Page::Chat;
@@ -597,7 +623,7 @@ impl App {
                     self.to_open = Some(address.clone());
                 }
                 let next = mcp_follow(&found);
-                self.found(found);
+                self.found(&ask, found);
                 if let Some(next) = next {
                     self.look_for(next);
                 }
@@ -707,6 +733,7 @@ impl App {
         if servers {
             self.show_servers();
         }
+        self.send_wanted();
         self.read_aloud();
     }
 
@@ -738,8 +765,11 @@ impl App {
         self.told.take_if(|told| !matches!(told, Told::Left(_)));
         self.approval.forget();
         self.chat.attached();
+        if let Some((_, over)) = &mut self.over {
+            over.anew();
+        }
         self.chat.reset_reading(&self.session);
-        if let Some((id, prompt)) = self.brings.take()
+        if let Some((id, prompt, files)) = self.brings.take()
             && self.desk.id() == Some(&id)
         {
             if self.chat.has_draft() {
@@ -752,6 +782,9 @@ impl App {
                     self.tell(Told::Hint(
                         "그때 첨부한 파일은 함께 오지 않습니다. 필요하면 다시 첨부하세요",
                     ));
+                } else if !files {
+                    // Else the session says what became of the files.
+                    self.tell(Told::Hint("앞의 대화로 새 세션을 열었습니다"));
                 }
             }
         }
@@ -833,7 +866,7 @@ impl App {
             && self.desk.has_neighbour(&entries, &self.workspace)
         {
             self.tell(Told::Hint(
-                "이 폴더에서 다른 세션도 돌고 있습니다. 서로의 변경을 덮어쓸 수 있습니다. /세션으로 볼 수 있습니다",
+                "이 폴더에서 다른 세션도 실행 중입니다. 서로의 변경을 덮어쓸 수 있습니다. /세션으로 볼 수 있습니다",
             ));
         }
         if let Some(over) = self.over() {
@@ -868,9 +901,11 @@ impl App {
                 self.obey(reply);
             }
             Input::Paste(pasted) if self.page == Page::Over => {
-                if let Some((_, over)) = &mut self.over {
-                    over.paste(&pasted);
-                    self.changed = true;
+                // Not into a shell that a card covers.
+                let asked = self.approval.is_open();
+                if let Some(over) = self.over().filter(|over| !(asked && over.takes_all())) {
+                    let reply = over.paste(&pasted);
+                    self.obey(reply);
                 }
             }
             Input::Resize(..) => self.changed = true,
@@ -881,6 +916,7 @@ impl App {
         if let Some(ask) = self.chat.asks() {
             self.look_for(ask);
         }
+        self.send_wanted();
     }
 
     /// The next input came then. It may have waited for this loop, and more of them with it.
@@ -891,18 +927,35 @@ impl App {
 
     fn key(&mut self, key: &KeyEvent) {
         let at = self.pressed.take().unwrap_or(self.now);
+        let since = at.saturating_duration_since(self.began);
+        let paused = self.pause.press((key.code, key.modifiers), since);
         self.changed |= self.note.take().is_some();
         let leaving = std::mem::take(&mut self.leaving);
         let busy = self.is_busy();
+        // It takes every key but the two that mean the same everywhere.
+        let asked = self.approval.is_open();
+        let mut at_a_shell = false;
+        if let Some(over) = self.over().filter(|over| over.takes_all()) {
+            if !asked {
+                let reply = over.key(key);
+                return self.obey(reply);
+            }
+            at_a_shell = true;
+        }
         // Reading stops first, and the run goes on. A card gets its key all the same.
         if (keys::ESCAPE.is(key) || keys::INTERRUPT.is(key)) && self.chat.hush() {
             self.changed = true;
-            if !self.approval.is_open() {
+            if !asked {
                 return;
             }
         }
-        // It takes every key but the two that mean the same everywhere.
-        let asked = self.approval.is_open();
+        // Whoever types at a shell has not read the card yet, and a no or a stop counts at once.
+        if at_a_shell && let Err(why) = self.approval.is_meant(key, paused, at) {
+            if let Some(why) = why {
+                self.say(why);
+            }
+            return;
+        }
         if asked && !keys::INTERRUPT.is(key) && !keys::REPAINT.is(key) && !self.asked(key, at) {
             return;
         }
@@ -1344,18 +1397,18 @@ impl App {
             Reply::Branch(prompt, files) => {
                 let with_files = files.is_some();
                 let asked = branching::branch(prompt.before, files);
-                let pending = Pending {
+                self.request(Pending {
+                    ask: Asked::Branch(asked),
                     prompt: Some(prompt),
                     files: with_files,
-                };
-                self.request(pending, Asked::Branch(asked));
+                });
             }
             Reply::TakeBack(run, files) => {
-                let pending = Pending {
+                self.request(Pending {
+                    ask: Asked::TakeBack { run, files },
                     prompt: None,
                     files: true,
-                };
-                self.request(pending, Asked::TakeBack { run, files });
+                });
             }
             Reply::Change(change) => {
                 let problem = self.change(change);
@@ -1376,8 +1429,9 @@ impl App {
     }
 
     /// A second press while the first is on its way sends nothing.
-    fn request(&mut self, pending: Pending, ask: Asked) {
+    fn request(&mut self, pending: Pending) {
         if self.pending.is_none() {
+            let ask = pending.ask.clone();
             self.pending = Some(pending);
             self.look_for(ask);
         }
@@ -1478,6 +1532,8 @@ impl App {
             self.draw_footer(buffer, row(area, usize::from(below - area.y)));
         }
         self.paint_theme(buffer);
+        // A page may have learned its size.
+        self.send_wanted();
     }
 
     /// The last thing on a frame. `NO_COLOR` counts for more than a theme.
@@ -1502,7 +1558,7 @@ impl App {
                 "/세션으로 고르거나 /새로로 새 세션을 시작하세요.",
                 Some("먼저 세션을 고르세요"),
             ),
-            State::Attached => ("새 대화입니다", new, None),
+            State::Attached => ("새 세션입니다", new, None),
             State::OtherBuild => (
                 "다른 빌드의 PieCrust가 돌리는 세션입니다",
                 "여기에는 보여 줄 수 없습니다.",
@@ -1622,8 +1678,9 @@ impl App {
             Page::Over => {
                 let over = self.over.as_ref();
                 let mut hints = over.map_or_else(Vec::new, |(_, over)| over.hints());
-                // A page may use it for something else first.
-                if !hints.iter().any(|hint| hint.codes == keys::ESCAPE.codes) {
+                // Unless the page has a use for Esc just now.
+                let takes_all = over.is_some_and(|(_, over)| over.takes_all());
+                if !takes_all && !hints.iter().any(|hint| hint.codes == keys::ESCAPE.codes) {
                     hints.push(keys::ESCAPE.to("돌아가기"));
                 }
                 // The way back always shows: where not all fit, others go, from the end.

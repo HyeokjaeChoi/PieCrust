@@ -69,6 +69,7 @@ mod uis;
 use std::collections::BTreeSet;
 use std::future::pending;
 use std::io::{self, Read, Write};
+use std::pin::Pin;
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::sync::Arc;
 use std::thread;
@@ -76,9 +77,9 @@ use std::time::Duration;
 
 use piecrust_boundary::approvals::{Approvals, Unasked};
 use piecrust_boundary::{
-    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, Left, LlmKey, McpToken,
-    NotBrought, Notes, Outside, Programs, Servers, Settle, SignIns, Started, Surroundings,
-    UserEnvironment, WithoutGit, not_chosen,
+    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, HasLlmKey, Left, LlmKey,
+    McpToken, NotBrought, Notes, Outside, Programs, Refusal, Servers, Settle, SignIns, Started,
+    Surroundings, Terminal, UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::status::{Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
@@ -102,7 +103,7 @@ use uis::Served;
 /// Git in a session runs no filter of the user's: a filter is a program. So it takes a large file
 /// for what is on the disk, and a pointer for the file.
 const LARGE_FILES: &str = "이 저장소는 git LFS를 쓰는데, 세션 안의 git은 LFS를 쓰지 않습니다. \
-    에이전트가 고치거나 더한 큰 파일은 보통 파일로 commit됩니다. 안에서 git switch나 git \
+    에이전트가 고치거나 더한 큰 파일은 보통 파일로 커밋됩니다. 안에서 git switch나 git \
     stash로 꺼낸 큰 파일은 폴더에서 짧은 포인터로 바뀝니다. 세션 밖에서 `git lfs pull`을 하면 \
     돌아옵니다. LFS로 올리는 요청은 거부합니다.";
 /// One read of a pipe.
@@ -132,6 +133,7 @@ pub struct World {
     pub programs: Programs,
     pub environment: UserEnvironment,
     pub llm_key: LlmKey,
+    pub has_llm_key: HasLlmKey,
     pub git_token: GitToken,
     pub mcp_token: McpToken,
     pub sign_ins: Arc<dyn SignIns>,
@@ -197,6 +199,7 @@ pub struct Handle {
     instructions: Arc<Instructions>,
     notes: Notes,
     attachments: Attachments,
+    terminal: Terminal,
     servers: Servers,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
@@ -351,7 +354,12 @@ enum Next {
     Costs(CostNews),
     News(Option<Vec<String>>),
     Records(Option<Records>),
+    /// Why the user cannot have the model that they chose.
+    NotOpened(Refusal),
 }
+
+/// Reads the key of a maker for a model that the user has chosen, and then chooses that.
+type Opening = Pin<Box<dyn Future<Output = Next> + Send>>;
 
 struct Loop {
     approvals: Approvals,
@@ -359,6 +367,8 @@ struct Loop {
     /// The model that the session began with, and those that the user has chosen since. What pi
     /// says of its model may come from code inside.
     chosen: BTreeSet<String>,
+    /// The choice that waits for its key. The next choice takes its place.
+    opening: Option<Opening>,
     /// The UIs in other processes. `None` for a session that only its [`Handle`]s use.
     served: Option<Served>,
     session: watch::Sender<Session>,
@@ -418,6 +428,12 @@ fn begin(
     // Each process compares with the one before it, so this is said once for a change.
     let changed = started.instructions().announcement();
     let no_memory = started.no_memory.clone().filter(|line| !known(line));
+    // As long as it is so.
+    let no_model = started
+        .model
+        .as_ref()
+        .err()
+        .map(|why| format!("모델을 고르기 전에는 대화를 아무 데도 보내지 않습니다. {why}"));
     let (session, seen) = watch::channel(session);
     let (stderr_in, said) = oneshot::channel();
     if let Some(stdout) = started.stdout.take() {
@@ -433,7 +449,10 @@ fn begin(
     let none = started
         .without_git()
         .map_or_else(String::new, WithoutGit::to_string);
-    // The queue is empty, so there is room.
+    // The queue is empty, so there is room. pi goes on with the last model of its own record, and in
+    // a conversation that was cut that may be an earlier one than the user has chosen.
+    let model = started.model.as_ref().ok().filter(|_| started.chosen);
+    let model = model.map(|model| encode(&Effect::Order(Order::Model(model.clone()))));
     let questions = [
         Question::Models,
         Question::Uses,
@@ -441,7 +460,8 @@ fn begin(
         Question::Commands,
     ];
     let questions = questions.map(|question| encode(&Effect::Ask(question)));
-    drop(to_harness.try_send(questions.concat()));
+    let first = [model.unwrap_or_default(), questions.concat()].concat();
+    drop(to_harness.try_send(first));
     let (tell, told) = mpsc::channel(1);
     #[cfg(unix)]
     let recorder = started.points().map(|points| {
@@ -464,6 +484,7 @@ fn begin(
         notes: started.notes(),
         instructions: Arc::new(started.instructions().clone()),
         attachments: started.attachments(),
+        terminal: started.terminal(),
         servers: started.servers(),
         commands: commands_in,
         session: seen,
@@ -471,7 +492,8 @@ fn begin(
     let mut running = Loop {
         approvals: started.approvals.clone(),
         costs: started.costs.take(),
-        chosen: BTreeSet::from([std::mem::take(&mut started.model)]),
+        chosen: started.model.clone().into_iter().collect(),
+        opening: None,
         // The other one is closed.
         before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
         #[cfg(unix)]
@@ -498,7 +520,11 @@ fn begin(
     running.show_costs();
     let damaged = running.session.borrow().cost().problem().map(str::to_owned);
     let earlier = started.earlier.iter().flat_map(Left::lines).chain(damaged);
-    let at_start = about_git.into_iter().chain(changed).chain(no_memory);
+    let at_start = about_git
+        .into_iter()
+        .chain(changed)
+        .chain(no_memory)
+        .chain(no_model);
     running.explain_all(at_start.chain(earlier));
     let runtime = tokio::runtime::Handle::current();
     let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));
@@ -573,7 +599,7 @@ impl Loop {
         }
         if ended == Ended::SurvivorsPossible {
             self.explain(
-                "샌드박스 안에 아직 도는 것이 있을 수 있습니다. 워크스페이스와 정책의 loopback \
+                "샌드박스 안에 아직 실행 중인 것이 있을 수 있습니다. 워크스페이스와 정책의 loopback \
                  포트에는 닿지만, 밖으로 나가는 길은 끊겼습니다."
                     .to_owned(),
             );
@@ -623,7 +649,7 @@ impl Loop {
             }
             Err(why) if self.not_brought.as_ref() != Some(&why) => {
                 self.explain(format!(
-                    "이 세션의 새 commit을 아직 저장소로 옮기지 못했습니다: {why}. turn이 끝날 \
+                    "이 세션의 새 커밋을 아직 저장소로 옮기지 못했습니다: {why}. turn이 끝날 \
                      때마다, 그리고 세션이 끝날 때 다시 옮깁니다."
                 ));
                 self.not_brought = Some(why);
@@ -652,7 +678,7 @@ impl Loop {
                     Turn::Stopping => return Reason::IgnoredAbort,
                     Turn::Idle | Turn::Ended => return Reason::Asked,
                     Turn::Waiting | Turn::Running => {
-                        self.explain("화면 없이 너무 오래 돌아 작업을 멈췄습니다.".to_owned());
+                        self.explain("화면 없이 너무 오래 실행되어 작업을 멈췄습니다.".to_owned());
                         let told = self.abort().await;
                         if self.to_harness.try_send(told).is_err() {
                             return Reason::DoesNotRead;
@@ -671,6 +697,7 @@ impl Loop {
                 told: point_news,
                 unasked,
                 costs,
+                opening,
                 ..
             } = self;
             let came_or_left = async {
@@ -704,6 +731,7 @@ impl Loop {
                             news = told(costs) => Next::Costs(news),
                             lines = news.next() => Next::News(lines),
                             Some(lines) = point_news.recv() => Next::News(Some(lines)),
+                            chosen = opened(opening) => chosen,
                         }
                     } => Some(next),
                 }
@@ -743,6 +771,11 @@ impl Loop {
                 }
                 Next::News(lines) => {
                     self.explain_all(lines.unwrap_or_else(|| vec![OVER.to_owned()]));
+                    continue;
+                }
+                // The conversation stays with the model that it had.
+                Next::NotOpened(refusal) => {
+                    self.explain(refusal.to_string());
                     continue;
                 }
                 Next::Command(Some(Command::Abort(run))) => {
@@ -827,6 +860,22 @@ impl Loop {
                     if !self.has_room() || !self.session.borrow().takes(&order) {
                         continue;
                     }
+                    // Only here is a maker opened: a choice of the user's comes this way, and
+                    // nothing that pi says does.
+                    if let Order::Model(model) = &order {
+                        let order = order.clone();
+                        self.opening = started.opening(model).map(|opens| -> Opening {
+                            Box::pin(async {
+                                let opened = opens.await;
+                                opened.map_or_else(Next::NotOpened, |()| {
+                                    Next::Command(Some(Command::Order(order)))
+                                })
+                            })
+                        });
+                        if self.opening.is_some() {
+                            continue;
+                        }
+                    }
                     // Before any screen says that it plans, and after all say that it does not.
                     if let Order::Plan(true) = order {
                         self.plan(started, true).await;
@@ -891,7 +940,7 @@ impl Loop {
     async fn plan(&mut self, started: &Started, plans: bool) {
         if let Err(error) = started.plan(plans).await {
             self.explain(format!(
-                "에이전트에게 계획 모드를 알리지 못했습니다: {error}. push, 새 host, 호스트 명령에는 \
+                "에이전트에게 계획 모드를 알리지 못했습니다: {error}. push, 새 호스트, 호스트 명령에는 \
                  그대로 적용됩니다."
             ));
         }
@@ -1008,6 +1057,16 @@ async fn finished(bringing: &mut Option<JoinHandle<Commits>>) -> Commits {
     let commits = task.await;
     *bringing = None;
     commits.unwrap_or_else(|error| Err(NotBrought::Failed(error.to_string())))
+}
+
+/// Waits until the key of a maker is read, and for ever if none is asked for.
+async fn opened(opening: &mut Option<Opening>) -> Next {
+    let Some(opens) = opening else {
+        return pending().await;
+    };
+    let next = opens.await;
+    *opening = None;
+    next
 }
 
 /// Tells the log about a record that was skipped. Its text is safe to show: `Rejected` holds

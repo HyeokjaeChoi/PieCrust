@@ -8,7 +8,7 @@ use piecrust_client::{Action, Check, Notice, Settings, SettingsFile, Theme, Watc
 use super::panels::Panel;
 use crate::pages::settings::{Shortcut, Shown};
 use crate::shared::Change;
-use crate::shared::kit::{ColorScheme, Notification, bring_to_front, post};
+use crate::shared::kit::{ColorScheme, Notification, Steps, bring_to_front, post};
 
 /// What goes out of the window.
 pub(crate) enum Outside<'a> {
@@ -99,6 +99,8 @@ pub(super) fn words(chord: &str) -> String {
 
 pub(super) struct Choices {
     pub(super) settings: Settings,
+    /// Of the command that the diagnosis asks for.
+    pub(super) steps: Steps,
     file: Option<SettingsFile>,
     actions: Vec<Named>,
     /// The shortcut that each action has now.
@@ -106,8 +108,9 @@ pub(super) struct Choices {
     pub(super) watch: Watch,
     pub(super) in_front: bool,
     pub(super) outside: Rc<dyn Fn(Outside<'_>)>,
-    /// Why the last change was not made.
-    pub(super) problem: Option<String>,
+    /// Why what was asked last was not done, and the action whose row says it, if it is about
+    /// one. It is set here alone, so that the words never come without their row.
+    problem: Option<(Option<&'static str>, String)>,
     pub(super) takes_key: Option<&'static str>,
     /// What the diagnosis found, once it is there.
     pub(super) checks: Option<Vec<Check>>,
@@ -141,6 +144,7 @@ impl Choices {
             problem: None,
             takes_key: None,
             checks: None,
+            steps: Steps::default(),
         };
         choices.bind();
         choices
@@ -199,6 +203,10 @@ impl Choices {
             self.takes_key = takes;
             return;
         }
+        let at = match change {
+            Change::Key(id, _) => Some(id),
+            _ => None,
+        };
         let actions = Self::actions(&self.actions);
         let mut refused = None;
         let apply = |settings: &mut Settings| match change {
@@ -228,11 +236,21 @@ impl Choices {
         match kept {
             Ok(settings) => {
                 self.settings = settings;
-                self.problem = refused;
+                self.problem = refused.map(|why| (at, why));
             }
-            Err(problem) => self.problem = Some(problem),
+            Err(why) => self.problem = Some((at, why)),
         }
         self.bind();
+    }
+
+    /// Says why the key that the user pressed is no shortcut. The action waits for another.
+    pub(super) fn refuse(&mut self, id: &'static str, why: &str) {
+        self.problem = Some((Some(id), why.to_owned()));
+    }
+
+    /// Nothing is waited for, and nothing is left to say.
+    pub(super) fn forget(&mut self) {
+        (self.problem, self.takes_key) = (None, None);
     }
 
     /// Tells of it, if the window is not in front and the user wants to hear.
@@ -259,7 +277,7 @@ impl Choices {
             settings: &self.settings,
             shortcuts: shortcuts.collect(),
             takes_key: self.takes_key,
-            problem: self.problem.as_deref(),
+            problem: self.problem.as_ref().map(|(at, why)| (*at, why.as_str())),
         }
     }
 }

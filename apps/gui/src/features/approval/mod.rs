@@ -9,17 +9,19 @@ mod ui;
 use std::time::Duration;
 
 use piecrust_client::approval::{Answer, Event};
-use piecrust_client::{Asking, Command, Yes};
+use piecrust_client::{Asking, Command, TYPED_ON, Yes};
 pub(crate) use ui::{band, scroll, view};
 
 use crate::shared::Port;
-use crate::shared::kit::{LiveRegion, Tx};
+use crate::shared::kit::{Key, LiveRegion, Tx};
 use crate::shared::sight::{Sight, pressed_at};
 
 pub(crate) struct Approval {
     asking: Asking,
     /// The card is there, and not only the row that says so.
     open: bool,
+    /// The keyboard was in the terminal when the card came.
+    over_shell: bool,
     /// The window has the keyboard of the system.
     active: bool,
     sight: Sight,
@@ -37,6 +39,7 @@ impl Default for Approval {
         Self {
             asking: Asking::default(),
             open: false,
+            over_shell: false,
             // A window hears only of changes, and it begins in front.
             active: true,
             sight: Sight::default(),
@@ -92,9 +95,44 @@ impl Approval {
         }
     }
 
+    /// The user asked for the card.
     pub(crate) fn show(&mut self) {
         self.open = self.waits();
+        self.over_shell = false;
         (self.end, self.note) = (false, None);
+    }
+
+    /// The card comes by itself. `shell`: the user types in the terminal, or did when the card
+    /// before this one came.
+    pub(crate) fn show_over(&mut self, shell: bool) {
+        self.show();
+        self.over_shell = shell;
+    }
+
+    pub(crate) fn is_over_shell(&self) -> bool {
+        self.over_shell
+    }
+
+    /// Whether a key is dropped, because it may have been meant for the shell that the card
+    /// covers. `paused`: the keys have, before this one. Whoever types there has not read the card
+    /// yet, and a no counts at once. So does a yes after Tab, and one key alone never gives it: a
+    /// key that answers has to come after a pause of its own.
+    pub(crate) fn drops(&mut self, key: &Key, paused: bool, tx: &Tx) -> bool {
+        if !(self.open && self.over_shell) {
+            return false;
+        }
+        let pressed = pressed_at(tx);
+        let moves = matches!(
+            key,
+            Key::Tab | Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End
+        );
+        let meant = self.asking.hears(paused, pressed) && (paused || moves);
+        // As long as no yes would count there is nothing to say.
+        let says = !meant && self.asking.opens_at().is_some_and(|at| pressed >= at);
+        if says || self.note == Some(TYPED_ON) {
+            self.note = says.then_some(TYPED_ON);
+        }
+        !meant
     }
 
     pub(crate) fn put_down(&mut self) {
@@ -105,6 +143,11 @@ impl Approval {
     fn starts_anew(&mut self) {
         self.asking.put_down();
         self.sight.lose();
+    }
+
+    /// Something of the question lies below. The first frame cannot know it.
+    fn has_more(&self) -> bool {
+        self.yes() == Yes::Unread && self.asking.opens_at().is_some() && !self.end
     }
 
     /// Whoever comes back to the window has not looked at the question until now.

@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use piecrust_client::tool_row;
 use piecrust_core::find::Words;
 use piecrust_core::{Item, ItemId, Text};
 
@@ -72,7 +73,7 @@ impl Find {
                 .for_each(|text| look(id, Part::Text, text));
             let Item::Tool(tool) = item else { continue };
             if escaped || words.are_in(tool.input.as_str()) {
-                for (nth, part) in parts(&tool.input).iter().enumerate() {
+                for (nth, part) in parts(&tool.name, &tool.input).iter().enumerate() {
                     look(id, Part::Input(nth), &part.text);
                 }
             }
@@ -129,20 +130,26 @@ impl Chat {
     fn reveal(&mut self, at: Place, tx: &mut Tx) {
         let id = at.item;
         let folded = match self.session().transcript().get(id) {
-            Some(Item::Tool(_)) => at.part != Part::Text,
-            Some(Item::Thinking(..)) => true,
+            // A row with our word for the tool shows its name only when it is open.
+            Some(Item::Tool(tool)) => {
+                at.part != Part::Text || tool_row(tool.name.as_str(), &tool.input, false).is_some()
+            }
+            // What the model's provider answered is below the words that say what it means.
+            Some(Item::Thinking(..) | Item::Problem(_)) => true,
             Some(Item::User(_)) => at.start >= LONG_PROMPT,
             _ => false,
         };
+        let mut unfolds = false;
         if folded && !self.unfolded.contains_key(&id) {
             self.toggle(id);
+            unfolds = true;
         }
         if let Some(fold) = self.folds(id).filter(|fold| !fold.open) {
             self.toggle_work(fold.work);
+            unfolds = true;
         }
         let Some(row) = self.row_key(id) else { return };
         tx.release_stick_bottom(super::ui::TRANSCRIPT);
-        tx.scroll_center_highlight_unless_visible_in(super::ui::TRANSCRIPT, row, HERE);
         // A long text has rows of its own in a box.
         let starts = self.unfolded.get(&id).and_then(|unfolded| match at.part {
             Part::Text => None,
@@ -153,6 +160,14 @@ impl Chat {
             let line = starts.partition_point(|start| *start <= at.start);
             let line = line.saturating_sub(1).to_string();
             tx.scroll_center_highlight_unless_visible_in(scope, line, HERE);
+        }
+        // After the box, so that the conversation sees where the line ends up in it. What a fold
+        // hid is brought to the middle: a mere look whether it is in sight would leave the
+        // transcript holding the row at its top, and the unfolding would push the word away.
+        if unfolds {
+            tx.scroll_center_highlight_in(super::ui::TRANSCRIPT, row, HERE);
+        } else {
+            tx.scroll_center_highlight_unless_visible_in(super::ui::TRANSCRIPT, row, HERE);
         }
     }
 

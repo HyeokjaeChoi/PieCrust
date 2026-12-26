@@ -10,6 +10,9 @@ use crate::Command;
 use crate::standing::Standing;
 use piecrust_core::{MAX_MARKS, joins};
 
+/// Why a key that was pressed over a shell did not count.
+pub const TYPED_ON: &str = "터미널에 치던 키는 받지 않습니다. 3초 뒤에 다시 누르세요";
+
 /// Follows [`Update::Approval`](crate::Update::Approval). Start anew with every
 /// [`Update::Attached`](crate::Update::Attached), and when the link is lost.
 ///
@@ -22,6 +25,8 @@ pub struct Asking {
     shown: Standing,
     /// Since when its last line has been on the screen.
     read: Option<Duration>,
+    /// The keys have paused while it was there. See [`hears`](Self::hears).
+    heard: bool,
     /// An answer is on its way.
     answered: bool,
     /// The last approval did not count.
@@ -67,7 +72,7 @@ impl Asking {
             Event::NotCounted(id) if current(&id) => {
                 (self.answered, self.not_counted) = (false, true);
                 // The answer was for a screen that did not say so.
-                self.shown.gone();
+                self.put_down();
                 return false;
             }
             Event::CannotRecord(why) => {
@@ -120,6 +125,7 @@ impl Asking {
     /// comes back.
     pub fn put_down(&mut self) {
         self.shown.gone();
+        self.heard = false;
     }
 
     /// Call it with every turn of the UI, before what was pressed. Returns whether the UI has
@@ -127,7 +133,20 @@ impl Asking {
     /// draw one, and call [`on_screen`](Self::on_screen).
     pub fn stood_still(&mut self, now: Duration) -> bool {
         let hold = self.question.as_ref().map(|question| question.hold);
-        hold.is_some_and(|hold| self.shown.stood_still(now, hold))
+        let stood = hold.is_some_and(|hold| self.shown.stood_still(now, hold));
+        self.heard &= !stood;
+        stood
+    }
+
+    /// Whether a key is for this question at all, when it covers a shell. There every key types
+    /// something, and whoever types has not looked up yet. So none counts before the question has
+    /// been there for as long as a yes takes *and* the keys have paused.
+    ///
+    /// `paused`: they have before this one, as [`Pause::press`](crate::Pause::press) says. A key
+    /// that answers has to come after a pause of its own, or one that is held would answer.
+    pub fn hears(&mut self, paused: bool, pressed: Duration) -> bool {
+        self.heard |= paused && self.opens_at().is_some_and(|at| pressed >= at);
+        self.heard
     }
 
     /// When the first approval counts, if nothing else is in the way. Draw a frame then.
@@ -289,6 +308,9 @@ impl Field {
         }
     }
 }
+
+const KIB: u64 = 1 << 10;
+const MIB: u64 = 1 << 20;
 
 /// Columns of one level of JSON, and the deepest one that is shown as such.
 const LEVEL: usize = 2;
@@ -463,35 +485,35 @@ impl Card {
                 bytes,
             } => {
                 let asks = if old.is_some() {
-                    "이 branch를 새 commit으로 옮길까요?"
+                    "원격 브랜치를 새 커밋으로 옮길까요?"
                 } else {
-                    "원격에 새 branch를 만들까요?"
+                    "원격에 새 브랜치를 만들까요?"
                 };
                 let old = old.as_ref().map_or_else(
-                    || Field::ours("이전 SHA", "없음 (새 branch)"),
+                    || Field::ours("이전 SHA", "없음 (새 브랜치)"),
                     |old| Field::value("이전 SHA", old),
                 );
                 let fields = vec![
                     Field::value("저장소", repository),
-                    Field::value("branch", branch),
+                    Field::value("브랜치", branch),
                     old,
                     Field::value("새 SHA", new),
-                    Field::value("올리는 크기", &format!("{bytes}바이트")),
+                    Field::value("올리는 크기", &size(*bytes)),
                 ];
                 let last = lines(&["한 번만 보냅니다. 다시 push하면 다시 묻습니다."]);
                 ("git push", asks.to_owned(), "push 보내기", fields, last)
             }
             What::Host(host) => {
                 let last = lines(&[
-                    "세션이 끝날 때까지 이 host는 다시 묻지 않습니다.",
-                    "이 host를 거쳐 다른 곳으로 나가는 것은 막지 못합니다.",
+                    "세션이 끝날 때까지 이 호스트는 다시 묻지 않습니다.",
+                    "이 호스트를 거쳐 다른 곳으로 나가는 것은 막지 못합니다.",
                     "거부하면 이 세션에서는 다시 묻지 않고 막습니다.",
                 ]);
                 (
                     "도메인",
-                    "이 세션 동안 이 host에 접속하게 할까요?".to_owned(),
+                    "이 세션 동안 이 호스트에 접속하게 할까요?".to_owned(),
                     "이 세션 동안 허용",
-                    vec![Field::value("host", host), Field::value("port", "443")],
+                    vec![Field::value("호스트", host), Field::value("포트", "443")],
                     last,
                 )
             }
@@ -505,7 +527,7 @@ impl Card {
                     Field::value("서버", server),
                     Field::value("주소", address),
                     Field::value("도구", tool),
-                    Field::value("인수의 크기", &format!("{}바이트", arguments.len())),
+                    Field::value("인수의 크기", &size(arguments.len() as u64)),
                     Field {
                         name: "인수".to_owned(),
                         lines: json_lines(arguments),
@@ -567,6 +589,23 @@ impl Card {
             last,
             yes,
         }
+    }
+}
+
+/// The exact number, and above a thousand also one that can be taken in.
+fn size(bytes: u64) -> String {
+    let digits = bytes.to_string();
+    let mut exact = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            exact.push(',');
+        }
+        exact.push(digit);
+    }
+    match bytes {
+        0..KIB => format!("{exact}바이트"),
+        KIB..MIB => format!("{} KiB ({exact}바이트)", bytes / KIB),
+        _ => format!("{} MiB ({exact}바이트)", bytes / MIB),
     }
 }
 
@@ -672,6 +711,29 @@ mod tests {
     }
 
     #[test]
+    fn cp13_pause_from_before_a_question_was_read_makes_it_hear_a_shell() {
+        let mut asking = Asking::default();
+        asking.take(asked(1, 0));
+        asking.on_screen(5 * SECOND, true);
+        // Heard at 9 seconds, and the key has its own time.
+        assert!(!asking.stood_still(6 * SECOND));
+        assert!(!asking.stood_still(9 * SECOND));
+        assert!(!asking.hears(true, 5 * SECOND + SECOND / 2));
+        assert!(!asking.hears(false, 9 * SECOND));
+        assert!(asking.hears(true, 9 * SECOND) && asking.hears(false, 9 * SECOND));
+
+        // A key may be read a little after the last turn. If the UI stands still then, no pause
+        // from before counts for the frame after it.
+        asking.put_down();
+        asking.on_screen(20 * SECOND, true);
+        assert!(!asking.stood_still(20 * SECOND + SECOND / 2));
+        assert!(asking.hears(true, 21 * SECOND));
+        assert!(asking.stood_still(29 * SECOND));
+        asking.on_screen(30 * SECOND, true);
+        assert!(!asking.hears(false, 40 * SECOND));
+    }
+
+    #[test]
     fn cp11_answer_is_for_another_question_or_goes_twice() {
         let mut asking = Asking::default();
         asking.take(asked(1, 3));
@@ -717,6 +779,21 @@ mod tests {
         assert_eq!(card(2, 1), [true, false]);
         assert_eq!(card(3, 1), [false, true]);
         assert_eq!(card(4, 2), [true, false]);
+    }
+
+    #[test]
+    fn cp11_size_on_an_approval_is_another_than_the_real_one() {
+        let sizes = [0, 999, 1_023, 1_024, 48_213, 1 << 20, u64::MAX].map(size);
+        let expected = [
+            "0바이트",
+            "999바이트",
+            "1,023바이트",
+            "1 KiB (1,024바이트)",
+            "47 KiB (48,213바이트)",
+            "1 MiB (1,048,576바이트)",
+            "17592186044415 MiB (18,446,744,073,709,551,615바이트)",
+        ];
+        assert_eq!(sizes, expected);
     }
 
     #[test]

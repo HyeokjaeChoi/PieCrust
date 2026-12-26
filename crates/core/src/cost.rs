@@ -82,7 +82,7 @@ impl Cost {
                  시작하세요.",
             ),
             (false, false, false, true) => Some(
-                "한도까지 남은 금액을 지금 도는 요청이 잡아 두고 있어 요청을 보내지 않았습니다. 그 \
+                "한도까지 남은 금액을 지금 실행 중인 요청이 잡아 두고 있어 요청을 보내지 않았습니다. 그 \
                  요청이 끝난 뒤 다시 시도하거나 한도를 올리세요.",
             ),
             (false, false, false, false) => None,
@@ -106,7 +106,7 @@ impl Cost {
             None => "한도 없음".to_owned(),
         });
         if self.guessed > 0 {
-            lines.push(format!("끝까지 오지 않아 어림한 답 {}개", self.guessed));
+            lines.push(format!("비용을 알 수 없어 어림한 답 {}개", self.guessed));
         }
         if self.uncounted > 0 {
             lines.push(format!("가격을 몰라 빠진 요청 {}개", self.uncounted));

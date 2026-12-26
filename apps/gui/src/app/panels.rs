@@ -1,4 +1,5 @@
-//! The panels at both sides of the conversation. Each one is an icon, a shortcut and a page.
+//! The panels at both sides of the conversation and below it. Each one is an icon, a shortcut and a
+//! page.
 //!
 //! A new panel is a slice in `pages`, a module below this one with its [`Panel`], and one line
 //! each in [`PANELS`], in [`Beside`] and in [`Beside::arrived`]. The icon, its tooltip, the
@@ -16,6 +17,7 @@ mod guidance;
 mod jobs;
 mod mcp;
 mod sessions;
+mod terminal;
 mod todo;
 
 use std::cell::Cell;
@@ -23,38 +25,39 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use piecrust_client::{Found, LayoutFile};
+use piecrust_client::{Ask, Found, LayoutFile};
 
 use super::App;
 use crate::pages::diff::Diff;
 use crate::pages::memory;
-use crate::shared::kit::theme::{PAGE, RAIL, TWO_COLUMNS, WINDOW};
-use crate::shared::kit::{El, Icon, Kit, Sign, Tx};
+use crate::shared::kit::theme::{MEASURE, PAGE, RAIL, S5, TALK, TWO_COLUMNS, WINDOW};
+use crate::shared::kit::{El, Icon, Ime, KeyEvent, Kit, Sign, Tx, scrolls};
+use crate::shared::panel;
 
-/// Left says which conversation, right what belongs to it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Side {
-    Left,
-    Right,
-}
+/// Left says which conversation, right what belongs to it, and the bottom is a sheet below both.
+pub(super) use crate::shared::kit::Edge as Side;
 
 pub(super) struct Panel {
     /// Its name in the file of the layout. It never changes.
     pub id: &'static str,
     pub side: Side,
+    /// At the right and at the bottom: its icon is always in the rail. Otherwise the menu below those reaches it,
+    /// and its icon is there only while it is open.
+    pub often: bool,
     pub name: &'static str,
     pub icon: &'static Icon,
     /// What is pressed with the command key, and whether Shift is too.
     pub key: (&'static str, bool),
     /// At least, at first and at most. Where less than the least is left beside the conversation,
-    /// a panel on the right covers it.
+    /// a panel on the right covers it. At the bottom these are heights.
     pub width: (f32, f32, f32),
     /// What the icon says while the panel is closed, too.
     pub sign: Option<fn(&App) -> Option<Sign>>,
     /// Asks for what the panel shows. It runs when the panel opens. On the right it also
     /// runs when a run has settled, if the panel is open or has a sign.
     pub read: fn(&mut App),
-    pub focus: fn(&mut Tx),
+    /// Moves the keyboard into the panel, when it opens.
+    pub focus: fn(&App, &mut Tx),
     pub view: fn(&App, &Rc<Kit>, Place) -> El,
 }
 
@@ -75,22 +78,49 @@ pub(super) static PANELS: &[Panel] = &[
     files::PANEL,
     git::PANEL,
     jobs::PANEL,
+    terminal::PANEL,
+    browser::PANEL,
     todo::PANEL,
     guidance::PANEL,
     mcp::PANEL,
-    browser::PANEL,
     cost::PANEL,
     environment::PANEL,
 ];
 
-/// Runs with every turn of the window. Returns whether a run time on a panel moved.
-pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
-    let runs = jobs::counts(app);
-    let moved = app.tick_memory(now, tx);
-    app.beside.jobs.tick(now, runs, tx) || moved
+impl App {
+    /// The keys that scroll, for the panel at the right. Returns whether `key` is one.
+    pub(super) fn scrolls_panel(&self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        let what = match self.layout.right().map(|panel| panel.id) {
+            Some("changes") => "diff/scroll",
+            // Without a file only the tree is there.
+            Some("files") if !self.beside.files.has_file() => "tree/rows",
+            _ => panel::BODY,
+        };
+        scrolls(key, what, tx)
+    }
 }
 
-/// What the panels on the right hold of the open session. With another session it begins anew.
+/// Runs with every turn of the window. Returns whether a panel shows something else by now.
+pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
+    let runs = jobs::counts(app);
+    let copied = app.beside.git.copied.tick(now);
+    let moved = app.tick_memory(now, tx);
+    let went = terminal::tick(app, tx);
+    app.beside.jobs.tick(now, runs, tx) || copied || moved || went
+}
+
+/// Words of the input method that no field took.
+pub(super) fn ime(app: &mut App, event: &Ime) -> bool {
+    terminal::ime(app, event)
+}
+
+/// Something pasted that no field took.
+pub(super) fn paste(app: &mut App, pasted: &str) {
+    terminal::paste(app, pasted);
+}
+
+/// What the panels on the right and at the bottom hold of the open session. With another session it
+/// begins anew.
 #[derive(Default)]
 pub(super) struct Beside {
     pub(super) browser: browser::Page,
@@ -103,28 +133,43 @@ pub(super) struct Beside {
     jobs: jobs::Page,
     memory: memory::Page,
     pub(super) mcp: mcp::Page,
+    pub(super) terminal: terminal::Page,
+    todo: todo::Page,
 }
 
 impl Beside {
+    /// What another session begins with.
+    pub(super) fn anew(&self) -> Self {
+        Self {
+            terminal: self.terminal.anew(),
+            ..Self::default()
+        }
+    }
+
     /// Runs before each frame. Returns whether a panel shows something else now.
     pub(super) fn follow(&mut self) -> bool {
         self.files.search()
     }
 
+    pub(super) fn job_rows(&self) -> Option<(usize, usize)> {
+        self.jobs.rows()
+    }
+
     /// Returns an address that the user asked to see in their own browser.
-    pub(super) fn arrived(&mut self, found: Found) -> Option<String> {
+    pub(super) fn arrived(&mut self, ask: &Ask, found: Found) -> Option<(u16, String)> {
         match found {
             Found::Changes(found) => self.changes.arrived(found),
-            Found::Environment(found) => self.environment.0 = Some(found),
+            Found::Environment(found) => self.environment.found = Some(found),
             found @ (Found::Files(_) | Found::Folders(_) | Found::File(..)) => {
                 self.files.arrived(found);
             }
             Found::Git(found) => self.git.arrived(found),
-            Found::Instructions(found) => self.guidance.0 = Some(found),
+            Found::Instructions(found) => self.guidance.found = Some(found),
             Found::Commands(found) => self.jobs.arrived(found),
             Found::Review(found) => self.changes.reviewed(found),
             Found::Memory(found) => self.memory.arrived(found),
             Found::Mcp(found) => self.mcp.found = Some(found),
+            found @ Found::Terminal(_) => self.terminal.arrived(ask, found),
             Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
                 return self.browser.arrived(found);
@@ -145,12 +190,21 @@ pub(super) struct Layout {
     pub panels: &'static [Panel],
     left: Dock,
     right: Dock,
+    bottom: Dock,
+    /// The session with which the sheet at the bottom was last seen.
+    session: Option<String>,
     /// In a narrow window the left panel is a page of its own, and only while it is asked for.
     pub page: bool,
     /// The widths that the user chose.
     widths: BTreeMap<&'static str, f32>,
     /// How wide the last frame was. What a key does depends on what it covers.
     pub window: Cell<f32>,
+    /// And how high.
+    pub height: Cell<f32>,
+    /// How much of it is neither for the conversation nor for the sheet at the bottom.
+    pub taken: Cell<f32>,
+    /// Whether the system asks for less motion.
+    pub still: Cell<bool>,
     /// Remembers all of this for the next window.
     file: Option<LayoutFile>,
 }
@@ -168,9 +222,17 @@ impl Layout {
                 panel: first(Side::Right, &PANELS[1]),
                 open: false,
             },
+            bottom: Dock {
+                panel: first(Side::Bottom, &terminal::PANEL),
+                open: false,
+            },
+            session: None,
             page: false,
             widths: BTreeMap::new(),
             window: Cell::new(WINDOW.0),
+            height: Cell::new(WINDOW.1),
+            taken: Cell::new(0.0),
+            still: Cell::new(false),
             file,
         };
         if let Some(text) = layout.file.as_ref().and_then(LayoutFile::read) {
@@ -199,6 +261,8 @@ impl Layout {
         }
         // A window begins with the conversation in sight.
         self.right.open &= !self.covers();
+        // And no shell starts unasked.
+        self.bottom.open = false;
     }
 
     /// One line for each panel: whether its side shows it (`open`), showed it last (`closed`) or
@@ -207,13 +271,15 @@ impl Layout {
         let mut text = String::new();
         for panel in self.panels {
             let dock = match panel.side {
-                Side::Left => &self.left,
-                Side::Right => &self.right,
+                Side::Left => Some(&self.left),
+                Side::Right => Some(&self.right),
+                // A window begins without it, so only its height is kept.
+                Side::Bottom => None,
             };
-            let state = match (dock.panel.id == panel.id, dock.open) {
-                (false, _) => "-",
-                (true, true) => "open",
-                (true, false) => "closed",
+            let state = match dock.map(|dock| (dock.panel.id == panel.id, dock.open)) {
+                None | Some((false, _)) => "-",
+                Some((true, true)) => "open",
+                Some((true, false)) => "closed",
             };
             let width = self.widths.get(panel.id);
             let width = width.map_or_else(String::new, |width| format!(" {width}"));
@@ -232,6 +298,7 @@ impl Layout {
         match side {
             Side::Left => &mut self.left,
             Side::Right => &mut self.right,
+            Side::Bottom => &mut self.bottom,
         }
     }
 
@@ -277,11 +344,30 @@ impl Layout {
         self.right.open.then_some(self.right.panel)
     }
 
-    pub(super) fn shows(&self, panel: &Panel) -> bool {
-        let shown = match panel.side {
+    /// The sheet at the bottom, unless the page of the left panel lies over it.
+    pub(super) fn bottom(&self) -> Option<&'static Panel> {
+        let hidden = self.narrow() && self.page;
+        (self.bottom.open && !hidden).then_some(self.bottom.panel)
+    }
+
+    /// A session shows. With another one the sheet at the bottom closes: no shell starts unasked.
+    pub(super) fn attached(&mut self, session: &str) {
+        if self.session.as_deref() != Some(session) {
+            self.session = Some(session.to_owned());
+            self.bottom.open = false;
+        }
+    }
+
+    fn shown(&self, side: Side) -> Option<&'static Panel> {
+        match side {
             Side::Left => self.left(),
             Side::Right => self.right(),
-        };
+            Side::Bottom => self.bottom(),
+        }
+    }
+
+    pub(super) fn shows(&self, panel: &Panel) -> bool {
+        let shown = self.shown(panel.side);
         shown.is_some_and(|shown| shown.id == panel.id)
     }
 
@@ -297,24 +383,32 @@ impl Layout {
         }
     }
 
-    /// The least and the most of a panel beside the conversation.
+    /// The least and the most of a panel beside the conversation, or below it.
     pub(super) fn range(&self, panel: &Panel) -> (f32, f32) {
         let (least, _, most) = panel.width;
-        let beside = match panel.side {
-            Side::Left => 0.0,
-            Side::Right => self.width_of(Side::Left),
+        let room = match panel.side {
+            Side::Left => self.window.get() - RAIL - PAGE,
+            Side::Right => self.window.get() - RAIL - PAGE - self.width_of(Side::Left),
+            Side::Bottom => self.below(),
         };
-        let room = self.window.get() - RAIL - PAGE - beside;
         (least, room.clamp(least, most))
     }
 
-    /// Nothing if the panel is closed.
+    /// How high a sheet at the bottom can be.
+    fn below(&self) -> f32 {
+        self.height.get() - self.taken.get() - TALK
+    }
+
+    /// Whether the window is high enough for the sheet of this panel.
+    pub(super) fn fits(&self, panel: &Panel) -> bool {
+        panel.width.0 <= self.below()
+    }
+
+    /// Nothing if the panel is closed. At the bottom it is a height.
     pub(super) fn width_of(&self, side: Side) -> f32 {
-        let shown = match side {
-            Side::Left => self.left(),
-            Side::Right => self.right(),
+        let Some(panel) = self.shown(side) else {
+            return 0.0;
         };
-        let Some(panel) = shown else { return 0.0 };
         let chosen = self.widths.get(panel.id).copied();
         let (least, most) = self.range(panel);
         chosen.unwrap_or(panel.width.1).clamp(least, most).floor()
@@ -326,6 +420,19 @@ impl Layout {
             let beside = self.width_of(Side::Left) + RAIL + PAGE;
             self.narrow() || self.window.get() - beside < panel.width.0
         })
+    }
+
+    /// How wide the row below the input is, where the conversation is shown. It is known before
+    /// the layout, so that nothing of the row waits for a second frame.
+    pub(super) fn row(&self) -> f32 {
+        (self.page() - 2.0 * S5).min(MEASURE)
+    }
+
+    /// How wide what lies between the two sides and the rail is.
+    pub(super) fn page(&self) -> f32 {
+        let rail = if self.narrow() { 0.0 } else { RAIL };
+        let sides = self.width_of(Side::Left) + self.width_of(Side::Right);
+        self.window.get() - rail - sides
     }
 
     /// `None` is the width it had at first.
@@ -342,10 +449,11 @@ impl Layout {
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
     use super::{
-        Panel, Sign, changes, cost, environment, files, git, guidance, jobs, mcp, sessions, todo,
+        Panel, Sign, browser, changes, cost, environment, files, git, guidance, jobs, mcp,
+        sessions, terminal, todo,
     };
 
-    pub(crate) static PLANNED: [Panel; 10] = [
+    pub(crate) static PLANNED: [Panel; 12] = [
         sessions::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
@@ -357,6 +465,8 @@ pub(super) mod planned {
             sign: Some(|_| Some(sign(Some(2), "실행 중 2"))),
             ..jobs::PANEL
         },
+        terminal::PANEL,
+        browser::PANEL,
         todo::PANEL,
         guidance::PANEL,
         Panel {
@@ -417,6 +527,18 @@ mod tests {
                 assert!(window - RAIL - sides >= PAGE, "{wish:?} {window}");
             }
         }
+        // Nor above the sheet at the bottom.
+        let terminal = layout.of_id("terminal").unwrap();
+        layout.show(terminal, true);
+        for wish in [None, Some(0.0), Some(9999.0), Some(f32::NAN)] {
+            layout.resize(terminal, wish);
+            for (height, taken) in (300..2400).flat_map(|high| [(high, 170), (high, 400)]) {
+                layout.height.set(height as f32);
+                layout.taken.set(taken as f32);
+                let talk = (height - taken) as f32 - layout.width_of(Side::Bottom);
+                assert_eq!(talk >= TALK, layout.fits(terminal), "{wish:?} {height}");
+            }
+        }
     }
 
     #[test]
@@ -434,6 +556,17 @@ mod tests {
         let layout = open(&layout.written());
         assert!(!layout.shows(&PANELS[0]) && layout.shows(&PANELS[1]));
         assert_eq!(layout.widths, BTreeMap::from([("sessions", 300.0)]));
+
+        // The sheet at the bottom is closed in the next window, and only its height is kept.
+        let mut layout = open("");
+        let terminal = layout.of_id("terminal").unwrap();
+        layout.show(terminal, true);
+        layout.resize(terminal, Some(400.0));
+        for text in [layout.written(), "terminal open 400".into()] {
+            let next = open(&text);
+            assert!(!next.shows(terminal), "{text}");
+            assert_eq!(next.widths.get("terminal"), Some(&400.0), "{text}");
+        }
 
         // Not what this app wrote. The panel would cover the conversation of the next window.
         let layout = open("gone open 1\nsessions\n\nsessions - x\nchanges open inf\n\u{1b}[2J");

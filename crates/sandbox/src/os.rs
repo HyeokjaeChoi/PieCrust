@@ -15,7 +15,7 @@ use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 
 mod unix;
-pub(crate) use unix::{lead_session, readable};
+pub(crate) use unix::{block_signals, lead_session, readable, usual_signals};
 
 /// The descriptor on which the watcher finds its lifeline.
 const LIFELINE: c_int = 3;

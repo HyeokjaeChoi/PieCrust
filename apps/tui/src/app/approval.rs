@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::KeyEvent;
 use piecrust_client::approval::{Answer, Event, RequestId};
-use piecrust_client::{Asking, Card, Command, Line, Part, Yes};
+use piecrust_client::{Asking, Card, Command, Line, Part, TYPED_ON, Yes};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -24,6 +24,16 @@ use crate::shared::{keys, theme};
 const SMALLEST: (u16, u16) = (40, 10);
 /// The rows around the question: the band, the divider and two rows of keys.
 const AROUND: u16 = 4;
+
+/// These answer nothing.
+const MOVES: [keys::Key; 6] = [
+    keys::UP,
+    keys::DOWN,
+    keys::PAGE_UP,
+    keys::PAGE_DOWN,
+    keys::TOP,
+    keys::BOTTOM,
+];
 
 /// What a key does here.
 pub(super) enum Did {
@@ -139,6 +149,24 @@ impl Approval {
 
     fn clock(&self) -> Duration {
         self.now.saturating_duration_since(self.start)
+    }
+
+    /// Whether a key that was pressed `at` this time is for this page while it covers a shell.
+    /// `paused`: the keys have, before this one. One that answers has to come after a pause of its own. The error is what to say, and
+    /// there is nothing to say as long as no yes would count.
+    pub(super) fn is_meant(
+        &mut self,
+        key: &KeyEvent,
+        paused: bool,
+        at: Instant,
+    ) -> Result<(), Option<&'static str>> {
+        let pressed = at.saturating_duration_since(self.start);
+        let heard = self.asking.hears(paused, pressed);
+        if heard && (paused || MOVES.iter().any(|moves| moves.is(key))) {
+            return Ok(());
+        }
+        let fresh = self.asking.opens_at().is_none_or(|at| pressed < at);
+        Err((!fresh).then_some(TYPED_ON))
     }
 
     /// The last frame has reached the terminal. What was typed until now was not for it.

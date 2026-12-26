@@ -1,6 +1,6 @@
 //! What `piecrust-inside` does inside the sandbox.
 //!
-//! `watch <lifeline> <ports>` is the first process: it opens the way out, runs what the lifeline
+//! `watch <lifeline> <ports> [<terminal>]` is the first process: it opens the way out, runs what the lifeline
 //! tells it, and ends the session. First that is the probe, `try <tag> <attempt>...`, a program
 //! like any other in there: it tries each thing and writes one line `name=outcome` for `launch`
 //! to judge. Then the watcher writes an empty line and waits. The program of the session comes
@@ -14,6 +14,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::mem::ManuallyDrop;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
@@ -52,7 +53,10 @@ pub fn inside() -> ExitCode {
     let words: Vec<&OsStr> = arguments.iter().map(OsString::as_os_str).collect();
     match words.as_slice() {
         [mode, tag, attempts @ ..] if *mode == "try" => try_all(tag, attempts),
-        [mode, lifeline, ports] if *mode == "watch" => watch(lifeline, ports),
+        [mode, lifeline, ports] if *mode == "watch" => watch(lifeline, ports, None),
+        [mode, lifeline, ports, terminal] if *mode == "watch" => {
+            watch(lifeline, ports, Some(terminal))
+        }
         [mode, lifeline, program, name, arguments @ ..] if *mode == "host" => {
             let line = lifeline.to_str().and_then(|number| number.parse().ok());
             let line = line.ok_or(io::ErrorKind::InvalidInput.into());
@@ -74,7 +78,7 @@ pub fn inside() -> ExitCode {
     }
 }
 
-const USAGE: &str = "usage: piecrust-inside try <tag> <attempt>... | watch <lifeline> <ports> | \
+const USAGE: &str = "usage: piecrust-inside try <tag> <attempt>... | watch <lifeline> <ports> [<terminal>] | \
                      read folders <path>... | read file <path> | read whole <path> | put <denied>... | \
                      host <lifeline> <program> <name> <argument>...";
 
@@ -134,8 +138,9 @@ fn counts_by_namespace() -> bool {
 }
 
 /// Runs a program to its end and returns its exit code. Orphans become children of the first
-/// process, and are reaped here too.
-fn run(words: &[OsString], probe: bool) -> ExitCode {
+/// process, and are reaped here too. With a terminal the program has it in place of this one's
+/// stdin, stdout and stderr, and as its controlling terminal.
+fn run(words: &[OsString], probe: bool, terminal: Option<&File>) -> ExitCode {
     let understood = || {
         let (program, rest) = words.split_first()?;
         let (count, rest) = rest.split_first()?;
@@ -157,6 +162,21 @@ fn run(words: &[OsString], probe: bool) -> ExitCode {
     command.args(arguments).envs(variables);
     if probe {
         command.stdin(Stdio::null());
+    }
+    if let Some(terminal) = terminal {
+        // Only who leads the session can take it, and only then can a shell give it to the programs
+        // that it starts.
+        let given = rustix::process::ioctl_tiocsctty(terminal)
+            .map_err(io::Error::from)
+            .and_then(|()| {
+                command.stdin(terminal.try_clone()?);
+                command.stdout(terminal.try_clone()?);
+                command.stderr(terminal.try_clone()?);
+                Ok(())
+            });
+        if let Err(error) = given {
+            return complain(&format!("watch cannot give the terminal: {error}"));
+        }
     }
     os::enter_program(&mut command, counts_by_namespace().then_some(PROCESSES));
     let child = match command.spawn() {
@@ -186,7 +206,7 @@ fn run(words: &[OsString], probe: bool) -> ExitCode {
 /// Runs the probe and then the program, and exits with its code when it exits, or when the
 /// lifeline closes. As the first process of its PID namespace it takes every other one with it:
 /// the kernel kills them.
-fn watch(lifeline: &OsStr, ports: &OsStr) -> ExitCode {
+fn watch(lifeline: &OsStr, ports: &OsStr, terminal: Option<&OsStr>) -> ExitCode {
     // No signal from inside reaches the first process of a PID namespace. Once it is closed to
     // others nothing inside can take it over either.
     let first = std::process::id() == 1 && os::has_own_session();
@@ -202,6 +222,15 @@ fn watch(lifeline: &OsStr, ports: &OsStr) -> ExitCode {
     let Some(Ok(mut lifeline)) = lifeline.map(os::inherited) else {
         return complain("watch found no lifeline");
     };
+    let terminal = terminal.map(|number| number.to_str().and_then(|number| number.parse().ok()));
+    let terminal = match terminal.map(|number| number.map(os::handed_over)) {
+        None => None,
+        Some(Some(Ok(terminal))) => Some(terminal),
+        Some(_) => return complain("watch found no terminal"),
+    };
+    // Open until this process is gone. Whoever reads there takes the end of it for the end of the
+    // program, and lets go of the lifeline before the exit code is out.
+    let terminal = ManuallyDrop::new(terminal);
     let ports: Option<Vec<u16>> = ports
         .to_str()
         .map(|ports| ports.split_terminator(','))
@@ -239,9 +268,10 @@ fn watch(lifeline: &OsStr, ports: &OsStr) -> ExitCode {
             continue;
         }
         if !probe {
-            serve::announce(ports.clone(), &order);
+            serve::announce(ports.clone(), &order, terminal.is_some().into());
         }
-        code = run(&order, probe);
+        // The probe must find that there is none.
+        code = run(&order, probe, terminal.as_ref().filter(|_| !probe));
         if probe && (code != ExitCode::SUCCESS || io::stdout().write_all(b"\n").is_err()) {
             break;
         }

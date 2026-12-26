@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use piecrust_boundary::doctor::Examined;
 use piecrust_boundary::index::{self, About, Held};
-use piecrust_boundary::{Choice, Left, Programs, Refusal, Start, Started, kept};
+use piecrust_boundary::{Choice, HasLlmKey, Left, Programs, Refusal, Start, Started, kept};
 use piecrust_core::{Event, Session, Text, step};
 use piecrust_protocol::{
     Hello, Kept, KeptAnswer, MAX_KEPT, MAX_SOCKET_PATH, PROTOCOL, Places, SessionId, TAKEN, build,
@@ -67,12 +67,11 @@ const MAX_FOLDER: u64 = 4096;
 
 /// `piecrust-session --doctor`, with the folder on stdin: prints what
 /// [`doctor`](piecrust_boundary::doctor) finds, as a JSON list of
-/// [`Check`](piecrust_protocol::doctor::Check). `key` says whether the user has put an LLM key,
-/// and reads none.
+/// [`Check`](piecrust_protocol::doctor::Check). `has_llm_key` reads no key.
 pub fn doctor(
     places: &Places,
     programs: Result<Programs, String>,
-    key: Option<bool>,
+    has_llm_key: HasLlmKey,
 ) -> Result<ExitCode, String> {
     let mut folder = Vec::new();
     let read = io::stdin().take(MAX_FOLDER).read_to_end(&mut folder);
@@ -85,7 +84,7 @@ pub fn doctor(
         run_dir: places.running(),
         state_dir: state_dir.as_deref(),
         programs,
-        key,
+        has_llm_key,
     });
     print(serde_json::to_vec(&checks)).map(|()| ExitCode::SUCCESS)
 }
@@ -234,6 +233,7 @@ async fn start(
         programs,
         environment,
         llm_key,
+        has_llm_key,
         git_token,
         mcp_token,
         sign_ins,
@@ -272,6 +272,7 @@ async fn start(
         programs,
         environment,
         llm_key,
+        has_llm_key,
         git_token,
         mcp_token,
         sign_ins,
