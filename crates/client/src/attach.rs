@@ -316,19 +316,19 @@ fn write_paths(places: &Places, workspace: &Path) -> Result<Vec<PathBuf>, String
     Ok(listed.map(|path| path.to_string().into()).collect())
 }
 
-/// Whether the content of one of these files stays outside: it looks like a secret by its name, or
-/// the policy of the workspace denies its path. For content that another program hands over, so
+/// The first of these files whose content stays outside: it looks like a secret by its name, or the
+/// policy of the workspace denies its path. For content that another program hands over, so
 /// nothing is read here. A link counts for what it leads to as well. `unclear` is the answer for a
 /// path that the policy cannot judge.
-pub fn is_closed(
-    files: &[PathBuf],
+pub fn closed_of<'a>(
+    files: &'a [PathBuf],
     home: &Path,
     workspace: &Path,
     unclear: bool,
-) -> Result<bool, String> {
+) -> Result<Option<&'a PathBuf>, String> {
     let policy = policy(&Places::new(home), workspace)?;
     let mut files = files.iter();
-    Ok(files.any(|file| is_closed_by(&policy, file, unclear)))
+    Ok(files.find(|file| is_closed_by(&policy, file, unclear)))
 }
 
 fn is_closed_by(policy: &Policy, file: &Path, unclear: bool) -> bool {
@@ -558,7 +558,10 @@ mod tests {
         let listed = format!("denied_paths = ['{}']", denied.display());
         fs::write(places.join(POLICY_FILE), listed).unwrap();
         let judged = |file: &Path, unclear| {
-            is_closed(&[at.join("out/a"), file.into()], &at, &work, unclear).unwrap()
+            let files = [at.join("out/a"), file.into()];
+            let closed = closed_of(&files, &at, &work, unclear).unwrap();
+            assert!(closed.is_none_or(|closed| closed == file), "{closed:?}");
+            closed.is_some()
         };
         let closed = |file: &Path| judged(file, true) && judged(file, false);
         std::os::unix::fs::symlink(work.join(".env"), work.join("plain")).unwrap();
@@ -596,7 +599,7 @@ mod tests {
             }
         }
         fs::write(places.join(POLICY_FILE), "broken").unwrap();
-        assert!(is_closed(&[work.join("a.rs")], &at, &work, false).is_err());
+        assert!(closed_of(&[work.join("a.rs")], &at, &work, false).is_err());
     }
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";

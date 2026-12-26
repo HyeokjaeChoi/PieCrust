@@ -248,6 +248,7 @@ fn cp28_editor_does_not_get_the_conversation_it_has_opened() -> Tried {
         ]),
         says("답은 마흔둘"),
         says("이어서 한 답"),
+        says("또 한 답"),
     ])?;
     let Some(home) = home else { return Ok(()) };
     let mut editor = Editor::greeted(&home)?;
@@ -356,6 +357,10 @@ fn cp28_editor_does_not_get_the_conversation_it_has_opened() -> Tried {
     let (updates, _) = editor.ask("session/load", load);
     let words = text(&updates, "user_message_chunk");
     assert_eq!(words, "◇ 6 곱하기 7은?더?");
+    // The one before is gone. It would tell this prompt as that of another screen.
+    let (updates, end) = editor.prompted(&session, "또?");
+    assert_eq!(end.unwrap()["stopReason"], "end_turn");
+    assert_eq!(text(&updates, "user_message_chunk"), "");
     editor.leaves();
     Ok(())
 }

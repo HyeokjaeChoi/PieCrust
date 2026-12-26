@@ -18,6 +18,7 @@ use piecrust_core::Text;
 use serde_json::{Map, Value, json};
 
 use crate::app::talk::Talk;
+use crate::shared::fetch::harmless;
 use crate::shared::marks::code;
 use crate::shared::wire::{self, Fault, Out, Said, theirs};
 use crate::shared::within::within;
@@ -401,7 +402,7 @@ impl<W: Write> Agent<W> {
                     json!({
                         "sessionId": entry.id.to_string(),
                         "cwd": entry.workspace.as_str(),
-                        "title": theirs(entry.title()),
+                        "title": harmless(&theirs(entry.title())),
                         "updatedAt": utc(entry.last_used),
                     })
                 });

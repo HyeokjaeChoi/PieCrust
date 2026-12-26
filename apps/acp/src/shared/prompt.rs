@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use piecrust_client::MAX_PROMPT;
-use piecrust_client::attach::{Attachment, Tray, Upload, is_closed};
+use piecrust_client::attach::{Attachment, Tray, Upload, closed_of};
 use piecrust_core::{FilePath, quoted};
 use serde_json::{Map, Value};
 
@@ -16,6 +16,10 @@ use crate::shared::within::within;
 /// Bytes of an address with a scheme that editors make up. A path of the system is shorter, with
 /// each of its bytes as `%XX` too.
 const LONGEST: usize = 16 << 10;
+/// Parts of such an address, of which each may be a file.
+const MOST_PARTS: usize = 64;
+/// Schemes in a row that an address may have, like `jar:file:`, of which each may be the last.
+const MOST_SCHEMES: usize = 4;
 
 /// Where the session is.
 pub(crate) struct Place<'a> {
@@ -141,13 +145,14 @@ fn look(from: Vec<(String, Places)>, place: &Place) -> Result<(), Fault> {
     let (home, workspace) = (place.home.to_owned(), place.workspace.to_owned());
     let looked = within(move || {
         for (name, places) in from {
-            let is_closed = match places {
-                Places::File(None) => Ok(true),
-                Places::File(Some(file)) => is_closed(&[file], &home, &workspace, true),
-                Places::Perhaps(files) => is_closed(&files, &home, &workspace, false),
+            let (files, unclear) = match places {
+                Places::File(None) => return Err(closed(&name)),
+                Places::File(Some(file)) => (vec![file], true),
+                Places::Perhaps(files) => (files, false),
             };
-            if is_closed.map_err(Fault::failed)? {
-                return Err(closed(&name));
+            let found = closed_of(&files, &home, &workspace, unclear).map_err(Fault::failed)?;
+            if let Some(found) = found {
+                return Err(closed(&found.to_string_lossy()));
             }
         }
         Ok(())
@@ -217,6 +222,11 @@ impl Source {
         if self.whole.len() + self.part.len() > LONGEST {
             let most = LONGEST >> 10;
             let why = format!("붙인 것의 주소는 {most}KiB까지입니다");
+            return Err(Fault::wrong(why));
+        }
+        let parts = [&self.whole, &self.part].map(|words| words.matches([':', '&']).count());
+        if parts.iter().sum::<usize>() > MOST_PARTS {
+            let why = format!("붙인 것의 주소는 {MOST_PARTS}조각까지입니다");
             return Err(Fault::wrong(why));
         }
         let query = self.part.split('#').next().unwrap_or_default();
@@ -290,7 +300,8 @@ fn readings(words: &str) -> Vec<String> {
 fn paths(words: &str) -> Vec<&str> {
     let mut all = vec![words];
     let mut rest = words;
-    while let Some((_, path)) = scheme(rest) {
+    for _ in 0..MOST_SCHEMES {
+        let Some((_, path)) = scheme(rest) else { break };
         all.push(path);
         rest = path;
         if let Some((_, path)) = path
@@ -427,8 +438,15 @@ mod tests {
             assert_eq!(places(page), [] as [PathBuf; 0]);
         }
         // Long ones are not taken apart, whatever is in them.
+        for long in ["a/", "a%3A", "a%253A///", "+%2B"] {
+            let long = long.repeat((LONGEST - 5) / long.len());
+            assert!(places(&format!("zed:?{long}")).len() < 128, "{long:.9}");
+        }
+        for many in ["a:", "?a=/b&", "a:///"] {
+            let refused = of(&format!("zed:{}", many.repeat(MOST_PARTS + 1))).unwrap_err();
+            assert!(refused.message.contains("64조각"), "{refused:?}");
+        }
         let long = "a/".repeat(LONGEST / 2 - 2);
-        assert!(places(&format!("zed:{long}")).len() < 16);
         let longer = of(&format!("zed:{long}?{long}")).unwrap_err();
         assert!(longer.message.contains("16KiB"), "{longer:?}");
     }
@@ -509,6 +527,10 @@ mod tests {
             let why = sent(closed.clone()).unwrap_err();
             assert!(why.contains("닫혀 있거나"), "{closed}: {why}");
         }
+        // It says what it has found, and not only of what.
+        let named = json!([text("zed:///agent/thread/1?name=credentials", "x")]);
+        let why = sent(named).unwrap_err();
+        assert!(why.contains("\"/credentials\""), "{why}");
         let many: Vec<_> = (0..9)
             .map(|at| text(&format!("file:///x/{at}"), "x"))
             .collect();

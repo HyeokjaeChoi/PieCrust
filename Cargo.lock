@@ -843,6 +843,7 @@ version = "0.0.0"
 dependencies = [
  "piecrust-client",
  "piecrust-core",
+ "proptest",
  "serde_json",
 ]
 

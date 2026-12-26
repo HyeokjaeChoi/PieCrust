@@ -1,3 +1,4 @@
+pub(crate) mod fetch;
 pub(crate) mod marks;
 pub(crate) mod prompt;
 pub(crate) mod shown;

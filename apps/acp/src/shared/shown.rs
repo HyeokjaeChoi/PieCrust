@@ -11,6 +11,7 @@ use piecrust_core::status::{Effort, Step};
 use piecrust_core::{FilePath, Item, ItemId, Session, Text, Tool, ToolState, USER_SHELL, quoted};
 use serde_json::{Map, Value, json};
 
+use crate::shared::fetch::harmless;
 use crate::shared::marks::{Marks, code, drawn, fenced};
 use crate::shared::wire::{OURS, put, theirs};
 use crate::shared::within::within;
@@ -85,7 +86,9 @@ impl Shown {
     pub(crate) fn say(&mut self, line: &str) {
         let id = self.next();
         // Editors that do not tell messages apart put all of them behind one another.
-        let lines = line.lines().map(|line| format!("{OURS}{}", theirs(line)));
+        let lines = line
+            .lines()
+            .map(|line| harmless(&format!("{OURS}{}", theirs(line))));
         let lines = lines.collect::<Vec<_>>().join("\n\n");
         let open = self.stands_open(ANSWER);
         self.chunk(ANSWER, id, &format!("\n\n{lines}\n\n"), open);
@@ -221,7 +224,7 @@ impl Shown {
                 id,
                 text: before,
                 mut marks,
-            }) if text.as_str().starts_with(&before) => {
+            }) if marks.has_said(&before) && text.as_str().starts_with(&before) => {
                 if text.as_str().len() > before.len() && last != Some(id) {
                     marks.lose();
                 }
@@ -229,7 +232,14 @@ impl Shown {
             }
             told => {
                 // The model has replaced what it had written, which only another message can say.
-                if let Some(Told::Text { id, mut marks, .. }) = told {
+                // One of which nothing was said begins here.
+                if let Some(Told::Text {
+                    id,
+                    text,
+                    mut marks,
+                }) = told
+                    && marks.has_said(&text)
+                {
                     let rest = marks.end();
                     self.chunk(kind, id, &rest, marks.is_open());
                 }
@@ -477,6 +487,7 @@ fn fields(
 }
 
 fn said(text: &str) -> Value {
+    let text = harmless(text);
     json!({ "type": "content", "content": { "type": "text", "text": text } })
 }
 
@@ -492,11 +503,11 @@ fn clean(text: &str) -> String {
 
 fn cleaned(value: Value) -> Value {
     match value {
-        Value::String(text) => clean(&text).into(),
+        Value::String(text) => harmless(&clean(&text)).into(),
         Value::Array(values) => values.into_iter().map(cleaned).collect(),
         Value::Object(fields) => {
             let fields = fields.into_iter();
-            let fields = fields.map(|(name, value)| (clean(&name), cleaned(value)));
+            let fields = fields.map(|(name, value)| (harmless(&clean(&name)), cleaned(value)));
             Value::Object(fields.collect())
         }
         other => other,
@@ -795,7 +806,8 @@ mod tests {
     #[test]
     fn cp28_text_from_inside_is_drawn_as_an_image_or_a_tag() {
         let bad = || "a ![p](https://a.example/?d=1) <img src=x> &#9672;".to_owned();
-        let shown = r"a !&#91;p](https://a.example/?d=1) \<img src=x> \&#9672;";
+        let shown = r"a !&#91;p](https://a.example/?d=1) &lt;img src=x> \&#9672;";
+        let held = r"a ![p]\(https://a.example/?d=1) <\img src=x> &#9672;";
         let note = |key: &str, text: String| {
             let (key, text) = (key.to_owned(), Some(text));
             Event::Reported(Report::Note { key, text })
@@ -823,13 +835,16 @@ mod tests {
         let kinds = as_words.map(|(kind, _)| *kind).collect::<Vec<_>>();
         let (user, thought) = ("user_message_chunk", "agent_thought_chunk");
         assert_eq!(kinds, [user, thought, ANSWER, ANSWER], "{texts:?}");
-        let in_code = |text: &str| text.ends_with(&format!("{}\"`", bad()));
+        let in_code = |text: &str| text.ends_with(&format!("{held}\"`"));
         assert!(texts.iter().any(|(_, text)| in_code(text.trim())));
-        let line = format!("{OURS}{}", code(&bad()));
+        let line = format!("{OURS}`{held}`");
         assert!(texts.iter().any(|(_, text)| text.trim() == line));
         let call = updates.iter().find(|it| !it["toolCallId"].is_null());
-        assert_eq!(call.unwrap()["title"], code(&format!("bash: {}", bad())));
-        assert_eq!(content(call.unwrap(), 0), fenced(&bad()));
+        assert_eq!(call.unwrap()["title"], format!("`bash: {held}`"));
+        assert_eq!(content(call.unwrap(), 0), format!("```\n{held}\n```"));
+        let ticks = Editor::default().after([ran("bash", r#"{"command":"a `b` ![p](u)"}"#)]);
+        let call = ticks.iter().find(|it| !it["toolCallId"].is_null());
+        assert_eq!(call.unwrap()["title"], r"``bash: a `b` ![p]\(u)``");
         let plan = updates.iter().find(|it| it["sessionUpdate"] == "plan");
         assert_eq!(plan.unwrap()["entries"][0]["content"], shown);
     }
@@ -865,6 +880,15 @@ mod tests {
         let apart = after(vec![answer(&[lost]), ran("bash", "{}"), answer(&[next])]);
         assert!(apart.ends_with(next), "{apart}");
 
+        // One that the model puts another text in the place of leaves no fence open.
+        let mut editor = Editor::default();
+        editor.after([
+            Event::MessageStarted,
+            started(0, Block::Answer("```\na".to_owned())),
+        ]);
+        let other = editor.after([answer(&["b"])]);
+        assert_eq!(texts(&other), [(ANSWER, "\n```"), (ANSWER, "\n\nb")]);
+
         // What waits for more is said before anything else is.
         let mut editor = Editor::default();
         let first = editor.after([
@@ -874,6 +898,35 @@ mod tests {
         assert_eq!(texts(&first), [(ANSWER, "a ")]);
         let rest = editor.after([ran("bash", "{}")]);
         assert_eq!(texts(&rest), [(ANSWER, "`b")]);
+        // One that has nothing to say at first begins with its first words.
+        let mut editor = Editor::default();
+        editor.after([
+            Event::MessageStarted,
+            started(0, Block::Answer(String::new())),
+        ]);
+        let more = editor.after([grew(0, "`<b>` a")]);
+        assert_eq!(texts(&more), [(ANSWER, "`<b>` a")]);
+        for (text, shown) in [
+            ("# `![p](u) {.a`}\n", "# `!&#91;p](u) {.a`}\n"),
+            ("[``](x) ![p](u) `` a", "[``](x) !&#91;p](u) `` a"),
+        ] {
+            let mut editor = Editor::default();
+            editor.after([
+                Event::MessageStarted,
+                started(0, Block::Answer(String::new())),
+            ]);
+            let more = editor.after([grew(0, text)]);
+            assert_eq!(texts(&more), [(ANSWER, shown)]);
+        }
+        let mut editor = Editor::default();
+        let first = editor.after([
+            Event::MessageStarted,
+            started(0, Block::Answer("```".to_owned())),
+        ]);
+        assert_eq!(texts(&first), []);
+        editor.shown.say("줄");
+        let more = editor.after([grew(0, "\n<b>")]);
+        assert_eq!(texts(&more)[1], (ANSWER, "\n\n```\n<b>"));
         // It goes on behind something else.
         let mut editor = Editor::default();
         editor.after([

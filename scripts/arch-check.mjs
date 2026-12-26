@@ -31,7 +31,7 @@ const CRATES = {
   },
   'piecrust-sandbox': { deps: ['piecrust-policy', 'libc', 'rustix'], dev: [] },
   'piecrust-gui': { deps: ['piecrust-client', 'piecrust-core', 'rune', 'rune-kit', 'rune-markdown', 'rune-notify', 'serde_json'], dev: ['piecrust-testkit'] },
-  'piecrust-acp': { deps: ['piecrust-client', 'piecrust-core', 'serde_json'], dev: [] },
+  'piecrust-acp': { deps: ['piecrust-client', 'piecrust-core', 'serde_json'], dev: ['proptest'] },
   'piecrust-headless': { deps: ['piecrust-client', 'piecrust-core', 'serde_json', 'signal-hook'], dev: [] },
   'piecrust-tui': {
     deps: [

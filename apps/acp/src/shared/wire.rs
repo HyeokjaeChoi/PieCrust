@@ -5,6 +5,7 @@ use std::io::{self, BufRead, Read, Write};
 use piecrust_core::quoted;
 use serde_json::{Map, Value, json};
 
+use crate::shared::fetch::harmless;
 use crate::shared::marks::code;
 
 /// Before each line of PieCrust's own, wherever the editor shows it. What comes from inside the
@@ -177,7 +178,7 @@ impl<W: Write> Out<W> {
                 data,
             }) => {
                 let mut error =
-                    json!({ "code": code, "message": format!("{OURS}{}", theirs(&message)) });
+                    json!({ "code": code, "message": harmless(&format!("{OURS}{}", theirs(&message))) });
                 if !data.is_null() {
                     put(&mut error, "data", data);
                 }

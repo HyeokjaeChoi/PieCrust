@@ -2173,6 +2173,8 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-28 | `cp28_code_from_inside_gets_marks_that_nobody_wrote` | all |
 | CP-28 | `cp28_fence_that_was_left_open_turns_the_next_message_round` | all |
 | CP-28 | `cp28_words_from_inside_leave_the_code_that_they_stand_in` | all |
+| CP-28 | `cp28_image_or_tag_loads_from_some_place_in_a_text` | all |
+| CP-28 | `cp28_changed_text_loads_something` | all |
 | CP-28 | `cp28_link_of_the_workspace_leads_the_editor_out` | macos |
 | CP-28 | `cp28_link_of_the_workspace_leads_the_editor_out` | linux |
 | CP-28 | `cp28_harmless_address_is_refused_as_a_closed_file` | macos |

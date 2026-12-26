@@ -16,7 +16,19 @@
 
 **편집기에 닿는 글은 온 곳이 보인다.** PieCrust의 줄은 언제나 `◈ PieCrust: `로 시작하고, 다른 글에 있는 `◈`는 `◇`로 바꾼다. 줄을 가려 보는 도움일 뿐 증명이 아니다. 닮은 글자는 많다. **승인은 PieCrust의 화면에서 한 것만 승인이다.** 안에서 온 알림과 오류는 그 표시 뒤에 온 곳과 함께 따옴표와 코드 안에 한 줄로 든다. 모델의 답은 답으로, 도구의 출력은 도구 호출 안에 간다.
 
-**안에서 온 글은 그림도 태그도 되지 않는다.** ACP의 글은 Markdown이다. 편집기가 `![…](https://…)`를 그리면서 그 주소를 가져가면 도메인 승인을 거치지 않고 데이터가 나간다. 그래서 코드 밖에서는 그림, HTML 태그, `&#9672;` 같은 문자 참조를 쓴 그대로 보이게 한다. 링크는 누를 때만 열리므로 둔다. 코드인지는 Markdown을 읽는 누구나 그렇게 볼 때만 코드로 치고, 모르면 막는다. 그래서 인용 안의 코드나 표 안에서 `|`가 든 코드에는 `\`나 `&#91;`이 더 보일 수 있다. 도구의 출력과 도구 호출의 제목은 통째로 코드 안에 둔다. 글이 조각으로 와도 판단은 이어지고, 표시의 중간에서 끊긴 조각은 다음 조각이나 끝까지 붙들어 둔다.
+**안에서 온 글은 스스로 아무것도 불러오지 못한다.** ACP의 글은 Markdown이다. 편집기가 `![…](https://…)`를 그리면서 그 주소를 가져가면 도메인 승인을 거치지 않고 데이터가 나간다. 무엇이 코드인지는 Markdown을 읽는 프로그램마다 다르게 본다. 그래서 보내기 직전의 마지막 단계는 코드인지 묻지 않고 글자만 보고, 불러올 수 있는 것에 `\`를 하나 넣는다.
+
+- 그림: 빈 줄(공백과 탭뿐인 줄) 없이 앞에 `![`가 있던 `](`는 `]\(`가 된다. `] (`도 같다. `![[`는 `![\[`가 된다.
+- 주소의 정의: 모든 `]:`는 `]\:`가 된다.
+- 불러오거나 실행하는 태그: `<img`는 `<\img`가 된다. `picture`, `source`, `video`, `audio`, `track`, `iframe`, `frame`, `object`, `embed`, `applet`, `link`, `style`, `script`, `svg`, `image`, `input`, `meta`, `base`, `math`도 같다.
+- 모든 태그의 속성: `src=`는 `src\=`가 된다. `srcset`, `srcdoc`, `dynsrc`, `href`, `poster`, `data`, `style`, `background`, `manifest`와 `on`으로 시작하는 것도 같다.
+- 그 줄에서 닫히지 않는 속성의 따옴표: `="`는 `=\"`가 된다. 열린 채로 두면 다음 문단의 글이 그 태그의 속성이 되고, 글에서는 `\=`가 다시 `=`가 된다.
+
+`\`를 태그와 그림의 앞에 두면 되지 않는다. HTML 안에서는 `\<img`도 그림이고, 웹 주소 뒤의 `\`는 주소가 가져가며, 링크의 글 안에서 `\[`를 다시 `[`로 바꾸는 프로그램이 있다. 메시지, 도구 호출의 제목과 출력, 할 일, 선택지, 명령, `rawInput`, 세션 제목, 오류가 모두 이 단계를 지난다. diff만 지나지 않는다. 파일에 든 그대로 보여야 하고 Markdown이 아니다.
+
+값은 코드에서도 `\`가 보인다는 것이다. NUMBERS 편집기에서 복사한 HTML은 `\`를 지워야 할 수 있다. 파일은 바뀌지 않는다. 글에서는 각주와, `![`가 든 문단의 링크가 글자로 보인다.
+
+그 앞 단계는 보기 좋게 할 뿐이다. 코드 밖의 그림과 태그와 `&#9672;` 같은 문자 참조를 쓴 그대로 보이게 한다. 누구나 코드로 볼 때만 코드로 치므로 어떤 코드에는 `\`나 `&#91;`이 더 보인다: 인용 안의 코드, `|`가 든 코드, 같은 문단에서 `*`, `_`, `~`, `[` 뒤에 그 짝이 든 코드, `{`를 닫지 않은 코드와 그 문단의 나머지 코드, 목록 안의 글에 바로 붙은 코드 블록. 도구의 출력과 도구 호출의 제목은 통째로 코드 안에 둔다. 제목을 Markdown으로 그리지 않는 편집기에서는 그 backtick이 보인다. 글이 조각으로 와도 판단은 이어지고, 표시의 중간에서 끊긴 조각은 다음 조각이나 끝까지 붙들어 둔다.
 
 stdout에는 프로토콜만 나간다. 한 줄은 16MiB, 연 세션은 16개, 기다리는 요청은 종류마다 정한 수까지다.
 
@@ -43,7 +55,7 @@ stdout에는 프로토콜만 나간다. 한 줄은 16MiB, 연 세션은 16개, �
 - 편집기가 죽거나 닫혀도 도는 일은 끝까지 돈다. 화면을 닫을 때와 같다. `session/close`는 편집기가 시킨 일만 멈춘다.
 - 다른 화면이 시킨 일이 도는 동안 온 프롬프트는 줄을 세우지 않고 오류로 답한다.
 - 명세는 모든 agent가 stdio MCP 서버를 받아야 한다고 한다(MUST). 여기서는 따르지 않는다.
-- 코드 안은 고치지 않는다. 코드를 그림으로 그리는 편집기(mermaid 따위)가 그 안의 주소를 가져가는지는 편집기에 달렸다. 명세가 Markdown이라고 하지 않은 칸(모델과 명령의 이름과 설명, 목록의 제목, `rawInput`, diff)은 글자 그대로 간다.
+- 코드를 그림으로 그리는 편집기(mermaid, 수식 따위)가 그 안의 주소를 가져가는지는 편집기에 달렸다. Markdown에 없는 제 문법으로 그림을 넣는 편집기도 같다.
 - 잘게 채운 16MiB짜리 한 줄은 읽는 동안 메모리를 2GiB 가까이 쓴다. 줄을 통째로 JSON 값으로 만들기 때문이다. 고장 난 편집기만 그런 줄을 보내므로 그대로 둔다.
 - 1판만 말한다. 2판만 아는 편집기는 연결을 끝낸다.
 
@@ -56,6 +68,7 @@ stdout에는 프로토콜만 나간다. 한 줄은 16MiB, 연 세션은 16개, �
 - 붙인 내용은 첨부의 규칙을 따른다: `cp28_content_from_the_editor_goes_around_the_rules_for_attached_files`, `cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name`, `cp28_denied_file_comes_in_under_another_scheme`, `cp28_harmless_address_is_refused_as_a_closed_file`
 - 모델, 추론 강도, 모드, 붙인 것이 모델에 닿는다: `cp28_choice_or_file_of_the_editor_does_not_reach_the_model`
 - 온 곳이 보인다: `cp28_words_from_inside_stand_as_a_line_of_piecrust`, `cp28_text_from_inside_has_the_sign_of_piecrust`
+- 안에서 온 글이 스스로 무언가를 불러오지 않는다: `cp28_image_or_tag_loads_from_some_place_in_a_text`, `cp28_changed_text_loads_something`
 - 안에서 온 글이 그림이나 태그가 되지 않는다: `cp28_text_from_inside_is_drawn_as_an_image_or_a_tag`, `cp28_editor_draws_an_image_a_tag_or_a_character_from_inside`, `cp28_message_stands_in_the_code_of_the_one_before`, `cp28_fence_that_was_left_open_turns_the_next_message_round`, `cp28_words_from_inside_leave_the_code_that_they_stand_in`, `cp28_code_from_inside_gets_marks_that_nobody_wrote`
 - 모델이 부른 경로가 워크스페이스 밖이면 편집기에 이름을 주지 않는다: `cp28_model_names_a_file_outside_the_workspace_to_the_editor`, `cp28_link_of_the_workspace_leads_the_editor_out`
 - 한도와 오류: `cp28_broken_or_hostile_editor_gets_more_than_an_error`, `cp28_line_without_an_end_fills_the_memory_or_hides_the_next_one`, `cp28_editor_opens_or_asks_without_a_limit`, `cp28_place_that_does_not_answer_holds_the_editor`, `cp28_folder_that_does_not_answer_holds_the_editor`

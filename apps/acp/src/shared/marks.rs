@@ -5,8 +5,10 @@
 //! code all three are shown as they were written.
 //!
 //! What stands in code is told only where every reader of Markdown agrees on it. Everywhere else
-//! the text is escaped, which code that was not recognised shows as a `\`.
+//! the text is escaped, which code that was not recognised shows as a `\`. Whether anything loads
+//! does not hang on that: [`crate::shared::fetch`] looks at all of it last.
 
+use crate::shared::fetch::{Fetch, harmless, loads};
 use crate::shared::wire::theirs;
 
 /// Bytes that wait at most for what tells what they are.
@@ -23,6 +25,8 @@ const BEFORE: &str = " \t>-*+.:)[]xX0123456789";
 pub(crate) struct Marks {
     /// What nobody can tell yet.
     held: String,
+    /// The last look at it, which does not ask what is code.
+    fetch: Fetch,
     /// The end was said.
     over: bool,
     place: Place,
@@ -36,8 +40,9 @@ pub(crate) struct Marks {
     unsure: bool,
     /// It may name the address of a link, or a note.
     names: bool,
-    /// A bracket was opened, which may be such a name over more than one line.
-    bracket: bool,
+    /// Brackets that are open. They may hold such a name over more than one line, or the words of a
+    /// link, which for some may end within code.
+    brackets: usize,
     /// Marks of stress that were in it. Some find the other one within code, which ends the code.
     stress: String,
     /// The line before was a rule, which for some begins data that the next rule ends.
@@ -78,10 +83,11 @@ impl Marks {
     /// What can be said of it now.
     pub(crate) fn push(&mut self, piece: &str) -> String {
         if self.over && !piece.is_empty() {
-            self.lose();
+            self.lost();
         }
         self.held.push_str(piece);
-        self.go(false)
+        let out = self.go(false);
+        self.fetch.pass(&out)
     }
 
     /// The rest of it. Leaves no fence open, for editors that put the next message right behind.
@@ -102,16 +108,26 @@ impl Marks {
             out.extend(std::iter::repeat_n(mark, length));
             self.place = Place::Text;
         }
-        out
+        self.fetch.pass(&out) + &self.fetch.end()
     }
 
-    /// Whether what is said next, right behind it, may stand in a fence.
+    /// Whether anything of this text, which is all that came, has been said.
+    pub(crate) fn has_said(&self, text: &str) -> bool {
+        self.held.len() + self.fetch.held() < text.len()
+    }
+
+    /// Whether what is said next, right behind it, may stand in a fence, or in quotes in a tag.
     pub(crate) fn is_open(&self) -> bool {
-        self.place != Place::Text
+        self.place != Place::Text || self.fetch.is_open()
     }
 
     /// Something else came in between, or before.
     pub(crate) fn lose(&mut self) {
+        self.lost();
+        self.fetch.lose();
+    }
+
+    fn lost(&mut self) {
         self.place = Place::Lost;
     }
 
@@ -160,7 +176,7 @@ impl Marks {
             };
             match next {
                 None if seen.more => return None,
-                None => self.lose(),
+                None => self.lost(),
                 Some(Next::Code) => {
                     self.begun = true;
                     let taken = keep(seen, blanks + line.len() + 1, out);
@@ -178,7 +194,7 @@ impl Marks {
     fn blank(&mut self) {
         (self.open, self.unsure, self.names) = (false, false, false);
         self.stress.clear();
-        (self.ruled, self.bracket) = (false, false);
+        (self.ruled, self.brackets) = (false, 0);
         self.aims = None;
         self.new_line();
     }
@@ -186,7 +202,7 @@ impl Marks {
     fn new_line(&mut self) {
         // An address goes on in the next line.
         self.unsure |= self.aims.take().is_some();
-        self.names |= self.bracket;
+        self.names |= self.brackets > 0;
         (self.mid, self.escaped, self.web, self.last) = (false, false, false, '\n');
     }
 
@@ -203,7 +219,7 @@ impl Marks {
         };
         // It stands in no list that held the fence, which ends it. Or there is none.
         if indent < own {
-            self.lose();
+            self.lost();
             return Some(Next::Words);
         }
         let run = run(line, mark);
@@ -221,7 +237,7 @@ impl Marks {
             return Some(Next::Code);
         }
         // Not everyone ends it here.
-        self.lose();
+        self.lost();
         Some(Next::Words)
     }
 
@@ -233,17 +249,19 @@ impl Marks {
             .next()
             .filter(|mark| ['`', '~'].contains(mark));
         let length = mark.map_or(0, |mark| run(inner, mark));
-        if !whole && (length == inner.len() || line == "$") {
+        let formula = inner.trim_end();
+        if !whole && (length == inner.len() || formula == "$") {
             return None;
         }
         let rule = inner.is_empty() && line.split_whitespace().last() == Some("---");
         if std::mem::replace(&mut self.ruled, rule) {
-            self.lose();
+            self.lost();
             return Some(Next::Words);
         }
         // Data about the text, or a formula, of which some know the end and others nothing.
-        if line.starts_with("+++") || line.starts_with("$$") || first && line.starts_with("---") {
-            self.lose();
+        let formula = formula == "$" || formula.starts_with("$$");
+        if formula || line.starts_with("+++") || first && line.starts_with("---") {
+            self.lost();
             return Some(Next::Words);
         }
         let tail = inner.get(length..).unwrap_or_default();
@@ -262,7 +280,7 @@ impl Marks {
             return Some(Next::Words);
         }
         if !before.is_empty() || self.names {
-            self.lose();
+            self.lost();
             return Some(Next::Words);
         }
         // So far to the right it stands in a list, or goes on with a paragraph.
@@ -285,6 +303,8 @@ impl Marks {
         }
         let next = seen.text.chars().next()?;
         let behind = seen.text.get(next.len_utf8()..).unwrap_or_default();
+        let is_named = next == '&' && is_named(behind, seen.more)?;
+        let loads = next == '<' && loads(behind, seen.more)?;
         let escaped = std::mem::take(&mut self.escaped);
         if next == '`' && !escaped {
             return self.ticks(seen, out);
@@ -297,23 +317,17 @@ impl Marks {
         }
         match next {
             // An address takes a backslash for its own, and ends before a tag.
-            '&' if self.web => {
-                if is_named(behind, seen.more)? {
-                    out.push_str("&amp;");
-                    self.last = next;
-                    return Some(1);
-                }
+            '&' if self.web && is_named => {
+                out.push_str("&amp;");
+                self.last = next;
+                return Some(1);
             }
-            '<' if self.web => {
+            '<' if self.web || loads && !escaped => {
                 out.push_str("&lt;");
                 self.last = next;
                 return Some(1);
             }
-            '&' if !escaped => {
-                if is_named(behind, seen.more)? {
-                    out.push('\\');
-                }
-            }
+            '&' if !escaped && is_named => out.push('\\'),
             '<' if !escaped => out.push('\\'),
             // No backslash: some take it away again within the words of a link.
             '[' if self.last == '!' => {
@@ -329,14 +343,14 @@ impl Marks {
             }
             '\\' => self.escaped = !escaped,
             // Perhaps a fence within a note.
-            '~' if self.names && self.last == '~' => self.lose(),
+            '~' if self.names && self.last == '~' => self.lost(),
             '$' => self.unsure |= !escaped,
             '*' | '_' | '~' if !self.stress.contains(next) => self.stress.push(next),
             _ => {}
         }
         match next {
-            '[' => self.bracket = true,
-            ']' if !escaped => self.bracket = false,
+            '[' => self.brackets += 1,
+            ']' if !escaped => self.brackets = self.brackets.saturating_sub(1),
             _ => {}
         }
         match (self.last, next) {
@@ -353,6 +367,13 @@ impl Marks {
         Some(next.len_utf8())
     }
 
+    /// Whether nothing in this code ends it for anyone: in a table a bar ends the cell, and what
+    /// began before it may end in it. A heading may end with `{.a}`, which is taken off first.
+    fn is_whole(&self, code: &str) -> bool {
+        !(code.contains(|c| c == '|' || c == ']' && self.brackets > 0 || self.stress.contains(c))
+            || code.rfind('{') > code.rfind('}'))
+    }
+
     /// Backticks in a line, and the code between them and the same number of others.
     fn ticks(&mut self, seen: &Seen, out: &mut String) -> Option<usize> {
         let length = run(seen.text, '`');
@@ -360,7 +381,7 @@ impl Marks {
             return None;
         }
         if length >= FENCE && self.names {
-            self.lose();
+            self.lost();
         }
         let certain = self.place == Place::Text && !self.unsure && !self.web;
         if certain && self.aims.is_none() {
@@ -368,12 +389,7 @@ impl Marks {
             let line = behind.split('\n').next().unwrap_or_default();
             let whole = line.len() < behind.len() || !seen.more && !seen.cut;
             match closing(line, whole, length) {
-                // In a table a bar ends the cell, and the code with it.
-                Some(Some(at))
-                    if !line.get(..at).is_some_and(|code| {
-                        code.contains(|c| c == '|' || self.stress.contains(c))
-                    }) =>
-                {
+                Some(Some(at)) if line.get(..at).is_some_and(|code| self.is_whole(code)) => {
                     self.last = '`';
                     return Some(keep(seen, length + at + length, out));
                 }
@@ -459,7 +475,7 @@ pub(crate) fn code(text: &str) -> String {
     } else {
         ""
     };
-    let line = theirs(&text.replace('\n', " "));
+    let line = harmless(&theirs(&text.replace('\n', " ")));
     format!("{marks}{room}{line}{room}{marks}")
 }
 
@@ -467,7 +483,7 @@ pub(crate) fn code(text: &str) -> String {
 pub(crate) fn fenced(text: &str) -> String {
     let marks = "`".repeat(longest(text).max(FENCE - 1) + 1);
     let end = if text.ends_with('\n') { "" } else { "\n" };
-    format!("{marks}\n{}{end}{marks}", theirs(text))
+    format!("{marks}\n{}{end}{marks}", harmless(&theirs(text)))
 }
 
 fn longest(text: &str) -> usize {
@@ -506,12 +522,16 @@ mod tests {
             ),
             (
                 "![p][a]\n\n[a]: https://a.example",
-                "!&#91;p][a]\n\n[a]: https://a.example",
+                "!&#91;p][a]\n\n[a]\\: https://a.example",
             ),
-            ("a <img src=\"x\"> <!-- b", "a \\<img src=\"x\"> \\<!-- b"),
+            ("a <img src=\"x\"> <!-- b", "a &lt;img src=\"x\"> \\<!-- b"),
             (
                 "&#9672; &#x25C8; &loz; a&b?c=1&d",
                 r"\&#9672; \&#x25C8; \&loz; a&b?c=1&d",
+            ),
+            (
+                "&CounterClockwiseContourIntegral;",
+                r"\&CounterClockwiseContourIntegral;",
             ),
             // What is no mark already stays one that is not.
             (
@@ -560,6 +580,12 @@ mod tests {
             "[a]:\n```\n![p](u)",
             "[^1]: ```\n\n```\n![p](u)",
             "[a\n```\n]: b\n![p](u)",
+            "[``](x) ![p](u) ``",
+            "[a [b] ``](x) ![p](u) ``",
+            "# `![p](u) {.a`}",
+            "`a {} ![p](u) {.a`}\n===",
+            "- $$\n  ```\n  $$\n  ![p](u)",
+            "$\n```\n$\n![p](u)",
             "[^1]: ~~~\n\n~~~\n![p](u)",
             "a\n\n---\nb\n\n```\n---\n![p](u)",
         ] {
@@ -570,19 +596,25 @@ mod tests {
     #[test]
     fn cp28_code_from_inside_gets_marks_that_nobody_wrote() {
         for text in [
-            "a `Vec<T>` b `` ` & &amp; `` c `![p](u)`",
+            "a `Vec<T>` b `` ` & &amp; `` c `a[p](u)`",
             "- **a**: `<b>`\n- [b](https://a.example): `<b>`",
-            "a\n```html\n<img> &amp;\n\n    ```\n``\n```\n`<b>`",
+            "a\n```html\n<bold> &amp;\n\n    ```\n``\n```\n`<b>`",
             "~~~~ `a`\n~~~\n<b>\n~~~~  \n",
             "1. a\n   ```\n   <b>\n\n     <c>\n   ```\n2. `<d>`",
             "10. a\n\n    ```\n    <b>\n    ```\n",
             "a ` b\n\n`<b>`",
             "> ```\n> a\n> ```\n\n`<b>`",
             "a\n\n---\n\n```\n<b>\n```",
+            "[a] `<b[c]>` `{<b>}`",
             "**a** `<b_c>`\n\n`<*>`",
         ] {
             assert_eq!(told(text), text);
         }
+        // What could load is held even there, and nothing else is.
+        assert_eq!(
+            told("`![p](u)` `<T>`\n\n```\n<img> &amp;\n```"),
+            "`![p]\\(u)` `<T>`\n\n```\n<\\img> &amp;\n```"
+        );
         // Too far to be looked for.
         let far = format!("`{}<b>`", "a".repeat(MOST_HELD));
         assert!(drawn(&far).ends_with(r"\<b>`"));
@@ -616,8 +648,8 @@ mod tests {
             ("`a``", "``` `a`` ```", "```\n`a``\n```"),
             (
                 "```\n![p](u)",
-                "```` ``` ![p](u) ````",
-                "````\n```\n![p](u)\n````",
+                r"```` ``` ![p]\(u) ````",
+                "````\n```\n![p]\\(u)\n````",
             ),
             ("◈", "`◇`", "```\n◇\n```"),
         ] {
