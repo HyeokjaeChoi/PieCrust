@@ -296,10 +296,12 @@ mod tests {
     use secrecy::ExposeSecret;
 
     use super::{NoSecret, SecretService, look_for, lookup};
+    use crate::Refusal;
     use crate::oauth::Vault;
-    use crate::{KEY_ACCOUNT, Refusal};
 
     type Tried<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    const KEY_ACCOUNT: &str = "anthropic-api-key";
 
     /// A home of nobody.
     struct Home(PathBuf);
@@ -496,7 +498,11 @@ mod tests {
     #[test]
     fn cp06_advice_for_the_key_file_leaves_one_that_is_refused() -> Tried {
         let home = Home::new()?;
-        let advice = Refusal::Key("it is not there".to_owned()).to_string();
+        let advice = Refusal::Key {
+            maker: &piecrust_policy::makers::ANTHROPIC,
+            problem: "it is not there".to_owned(),
+        };
+        let advice = advice.to_string();
         let command = advice.lines().find(|line| line.starts_with("(umask"));
         #[expect(clippy::disallowed_methods, reason = "the user's shell runs it")]
         let mut shell = std::process::Command::new("/bin/bash");

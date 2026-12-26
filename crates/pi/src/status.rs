@@ -1,18 +1,14 @@
 //! The records and answers in which pi says how it is doing: model, usage, compaction, retries.
 
-use piecrust_core::Text;
 use piecrust_core::status::{
     Command, CommandOrigin, Compacted, Compacting, Context, Effort, Model, Report, Retry, Usage,
 };
+use piecrust_core::{Text, makers};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::Rejected;
 use crate::rpc::parse;
-
-/// The only one that a session has an address and a token for. What pi knows of others cannot be
-/// used, so it is not offered.
-pub(crate) const PROVIDER: &str = "anthropic";
 
 /// `None` for a type that is not known here either.
 pub(crate) fn record(kind: &str, line: &str) -> Result<Option<Report>, Rejected> {
@@ -163,15 +159,16 @@ struct Models {
 #[derive(Deserialize)]
 struct PiModel {
     id: String,
-    name: String,
     provider: String,
 }
 
 impl PiModel {
     fn offered(self) -> Option<Model> {
-        (self.provider == PROVIDER).then(|| Model {
+        // What is not in the table cannot be used.
+        let name = makers::named(&self.provider)?.name_of(&self.id)?;
+        Some(Model {
             id: Text::new(&self.id),
-            name: Text::new(&self.name),
+            name: Text::new(&name),
         })
     }
 }
