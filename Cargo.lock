@@ -838,6 +838,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "piecrust-acp"
+version = "0.0.0"
+dependencies = [
+ "piecrust-client",
+ "piecrust-core",
+ "serde_json",
+]
+
+[[package]]
 name = "piecrust-boundary"
 version = "0.0.0"
 dependencies = [
@@ -996,6 +1005,7 @@ name = "piecrust-tui"
 version = "0.0.0"
 dependencies = [
  "crossterm",
+ "piecrust-acp",
  "piecrust-client",
  "piecrust-core",
  "piecrust-headless",

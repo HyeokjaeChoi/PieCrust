@@ -33,6 +33,7 @@
 | CP-21 **(새로 더함, 소유자 승인 전)** | 갈라내기와 되돌리기는 사용자의 파일, commit, 대화를 잃지 않는다. 앞 세션은 그대로 남고, 새 세션의 모델은 고른 메시지부터를 모른다. 파일은 사용자가 본 목록에서 고른 것만, 본 그대로일 때만 바뀐다. 에이전트의 편집 도구가 고치지 않은 파일은 처음에 골라 두지 않는다. 바꾸기 전에 돌아가는 길이 디스크에 있고, 30일 동안 남는다. 도중에 멈추면(kill, 가득 찬 디스크) 다음 시작이 무엇이 되돌아갔고 무엇이 아닌지 말하고, 그 상태에서도 취소할 수 있다 | 사용자의 일이 사라진다. 되돌렸다고 믿는다 | 진짜 세션을 단계마다 `kill -9`, 작은 디스크, 그 사이 바뀐 파일, 이상한 이름, 옆 세션 | 고르는 규칙의 property, mutant 0(`policy::points`) | M7 |
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
+| CP-28 **(새로 더함, 소유자 승인 전)** | ACP로 붙은 편집기에서는 아무것도 승인되지 않는다. 무엇을 보내도 같고, 승인을 기다린다는 말과 답이 없어 거절됐다는 말은 편집기에 보인다. 편집기가 주는 파일 기능, 터미널, MCP 서버는 쓰지 않는다. 편집기가 보낸 내용은 첨부 파일의 규칙을 지나고, `file:` 주소가 닫힌 파일이면 들어가지 않는다. stdout에는 프로토콜만 나가고, 안에서 온 글은 그림이나 HTML 태그로 그려지지 않는다. 편집기가 죽어도 도는 일은 끝까지 돈다. **빈틈:** 사용자의 권한으로 도는 악의적인 편집기는 막지 못한다. `file:`이 아닌 주소에서 닫힌 파일을 찾는 것과 PieCrust의 줄에 다는 표시는 도움일 뿐이다([ADR 0017](adr/0017-editors-over-acp.md)) | 편집기의 설정이 사용자 대신 승인한다. 샌드박스가 막은 파일이 안으로 들어간다 | 가짜 편집기를 pipe로 이어 진짜 세션 프로세스, 샌드박스, pi로 돌린다. 허락하는 답을 꾸며 보내고, 깨진 줄과 너무 긴 줄을 보내고, 도중에 죽이고, 둘을 붙인다 | 심은 버그를 시험이 잡는다 | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -2085,3 +2086,67 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-21 | `cp21_file_that_was_closed_comes_back_older_than_it_was` | linux |
 | CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | macos |
 | CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | linux |
+| CP-28 | `cp28_broken_line_is_taken_for_a_request_or_ends_the_connection` | all |
+| CP-28 | `cp28_line_without_an_end_fills_the_memory_or_hides_the_next_one` | all |
+| CP-28 | `cp28_message_takes_more_than_one_line` | all |
+| CP-28 | `cp28_session_opens_in_the_home_or_where_no_folder_is` | all |
+| CP-28 | `cp28_time_of_a_session_is_not_the_one_that_was_kept` | all |
+| CP-28 | `cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name` | macos |
+| CP-28 | `cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name` | linux |
+| CP-28 | `cp28_name_of_a_file_puts_words_into_the_prompt_of_the_editor` | macos |
+| CP-28 | `cp28_name_of_a_file_puts_words_into_the_prompt_of_the_editor` | linux |
+| CP-28 | `cp28_content_from_the_editor_goes_around_the_rules_for_attached_files` | macos |
+| CP-28 | `cp28_content_from_the_editor_goes_around_the_rules_for_attached_files` | linux |
+| CP-28 | `cp28_editor_misses_or_repeats_what_the_session_says` | macos |
+| CP-28 | `cp28_editor_misses_or_repeats_what_the_session_says` | linux |
+| CP-28 | `cp28_call_that_waits_for_an_approval_looks_like_one_that_runs` | macos |
+| CP-28 | `cp28_call_that_waits_for_an_approval_looks_like_one_that_runs` | linux |
+| CP-28 | `cp28_model_names_a_file_outside_the_workspace_to_the_editor` | macos |
+| CP-28 | `cp28_model_names_a_file_outside_the_workspace_to_the_editor` | linux |
+| CP-28 | `cp28_words_from_inside_stand_as_a_line_of_piecrust` | macos |
+| CP-28 | `cp28_words_from_inside_stand_as_a_line_of_piecrust` | linux |
+| CP-28 | `cp28_editor_shows_another_mode_model_or_plan_than_the_session_has` | macos |
+| CP-28 | `cp28_editor_shows_another_mode_model_or_plan_than_the_session_has` | linux |
+| CP-28 | `cp28_editor_does_not_hear_that_nobody_answered` | macos |
+| CP-28 | `cp28_editor_does_not_hear_that_nobody_answered` | linux |
+| CP-28 | `cp28_prompt_ends_in_another_way_than_its_run` | macos |
+| CP-28 | `cp28_prompt_ends_in_another_way_than_its_run` | linux |
+| CP-28 | `cp28_editor_opens_or_asks_without_a_limit` | macos |
+| CP-28 | `cp28_editor_opens_or_asks_without_a_limit` | linux |
+| CP-28 | `cp28_editor_does_not_get_the_conversation_it_has_opened` | macos |
+| CP-28 | `cp28_editor_does_not_get_the_conversation_it_has_opened` | linux |
+| CP-28 | `cp28_editor_approves_something` | macos |
+| CP-28 | `cp28_editor_approves_something` | linux |
+| CP-28 | `cp28_broken_or_hostile_editor_gets_more_than_an_error` | macos |
+| CP-28 | `cp28_broken_or_hostile_editor_gets_more_than_an_error` | linux |
+| CP-28 | `cp28_work_stops_or_is_lost_with_the_editor` | macos |
+| CP-28 | `cp28_work_stops_or_is_lost_with_the_editor` | linux |
+| CP-28 | `cp28_two_editors_in_one_session_show_different_conversations` | macos |
+| CP-28 | `cp28_two_editors_in_one_session_show_different_conversations` | linux |
+| CP-28 | `cp28_choice_or_file_of_the_editor_does_not_reach_the_model` | macos |
+| CP-28 | `cp28_choice_or_file_of_the_editor_does_not_reach_the_model` | linux |
+| CP-28 | `cp28_text_from_inside_has_the_sign_of_piecrust` | macos |
+| CP-28 | `cp28_text_from_inside_has_the_sign_of_piecrust` | linux |
+| CP-28 | `cp28_denied_file_comes_in_under_another_scheme` | macos |
+| CP-28 | `cp28_denied_file_comes_in_under_another_scheme` | linux |
+| CP-28 | `cp28_place_that_does_not_answer_holds_the_editor` | all |
+| CP-28 | `cp28_editor_draws_an_image_a_tag_or_a_character_from_inside` | all |
+| CP-28 | `cp28_code_from_inside_gets_marks_that_nobody_wrote` | all |
+| CP-28 | `cp28_fence_that_was_left_open_turns_the_next_message_round` | all |
+| CP-28 | `cp28_words_from_inside_leave_the_code_that_they_stand_in` | all |
+| CP-28 | `cp28_link_of_the_workspace_leads_the_editor_out` | macos |
+| CP-28 | `cp28_link_of_the_workspace_leads_the_editor_out` | linux |
+| CP-28 | `cp28_harmless_address_is_refused_as_a_closed_file` | macos |
+| CP-28 | `cp28_harmless_address_is_refused_as_a_closed_file` | linux |
+| CP-28 | `cp28_text_from_inside_is_drawn_as_an_image_or_a_tag` | macos |
+| CP-28 | `cp28_text_from_inside_is_drawn_as_an_image_or_a_tag` | linux |
+| CP-28 | `cp28_message_stands_in_the_code_of_the_one_before` | macos |
+| CP-28 | `cp28_message_stands_in_the_code_of_the_one_before` | linux |
+| CP-28 | `cp28_folder_that_does_not_answer_holds_the_editor` | macos |
+| CP-28 | `cp28_folder_that_does_not_answer_holds_the_editor` | linux |
+| CP-28 | `cp28_run_that_failed_without_a_connection_looks_whole` | macos |
+| CP-28 | `cp28_run_that_failed_without_a_connection_looks_whole` | linux |
+| CP-28 | `cp28_question_of_the_model_waits_or_is_answered_for_another_screen` | macos |
+| CP-28 | `cp28_question_of_the_model_waits_or_is_answered_for_another_screen` | linux |
+| CP-28 | `cp28_work_of_a_session_that_the_editor_has_closed_goes_on` | macos |
+| CP-28 | `cp28_work_of_a_session_that_the_editor_has_closed_goes_on` | linux |

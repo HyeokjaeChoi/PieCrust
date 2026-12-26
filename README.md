@@ -107,6 +107,14 @@ piecrust -p "어제 바뀐 것을 요약해" --at 09:00         # 예약 파일�
 
 예약은 `--at 09:00`(매일)이나 `--every 2h`다. macOS는 launchd plist, Linux는 systemd user timer를 출력하고 아무것도 설치하지 않는다. `--timeout`이 없으면 1시간을 적는다. 지금 셸의 `PATH`를 함께 적어 node를 찾게 한다. 예약 파일은 작업 폴더, PieCrust의 폴더, 정책이 샌드박스에서 쓰게 하는 폴더에는 쓰지 않는다. 안에서 바꾼 파일을 켜면 샌드박스 밖에서 돌기 때문이다. `--out ~/Library/LaunchAgents`(Linux는 `~/.config/systemd/user`)로 바로 넣거나 그 밖의 폴더를 고른다. **다른 때 작업 폴더로 여는 폴더에는 두지 않는다.** PieCrust는 지금 폴더만 알고, 그 폴더에서 연 세션은 거기 있는 예약 파일을 바꿀 수 있다. launchd의 답과 PieCrust의 줄은 `~/Library/Logs`의 `<이름>.log`와 `<이름>.err.log`에 따로 쌓인다. 글은 그 파일과 프로세스의 인수에 그대로 보인다.
 
+## 편집기에서 쓰기 (ACP)
+
+[Agent Client Protocol](https://agentclientprotocol.com) 1판을 말하는 편집기에 `piecrust acp`를 에이전트로 등록한다. 편집기마다 설정하는 곳이 다르다. 명령은 `piecrust`의 절대 경로, 인수는 `acp` 하나다.
+
+편집기에서 세션을 새로 열고, 목록에서 이어서 하고, 답과 도구 호출과 할 일을 보고, 멈추고, 모드(기본, 계획)와 모델과 추론 강도를 고른다. 그림과 글을 붙일 수 있고 `.env`처럼 닫힌 파일이 붙은 프롬프트는 보내지 않는다. 같은 세션을 PieCrust의 화면에서도 함께 연다.
+
+**승인은 편집기에서 할 수 없다.** 필요하면 대화와 도구 호출에 "승인을 기다립니다"와 여는 명령(`piecrust --resume <ID>`)이 나온다. PieCrust의 화면에서 답하고, 30분 동안 답이 없으면 거절된다. PieCrust가 쓴 줄은 `◈ PieCrust:`로 시작하지만, 에이전트가 비슷하게 꾸밀 수 있다. **PieCrust의 화면에서 한 승인만 승인이다.** 에이전트의 글에 든 그림과 HTML은 그려지지 않고 글자로 보인다. 편집기가 주는 파일 기능, 터미널, MCP 서버는 쓰지 않는다. 까닭은 [ADR 0017](docs/adr/0017-editors-over-acp.md)에 있다.
+
 ## 앱으로 쓰기 (macOS)
 
 ```sh

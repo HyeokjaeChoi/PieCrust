@@ -69,7 +69,7 @@ done
 # A crate's own clippy.toml replaces the root file, so it must repeat every root entry.
 entries=$(grep '^  { path = ' clippy.toml) || fail "clippy.toml has no entries"
 # The pure crates also ban files, processes and sockets there, and the apps files and sockets.
-for crate in crates/policy crates/core crates/pi crates/protocol apps/gui apps/headless apps/tui; do
+for crate in crates/policy crates/core crates/pi crates/protocol apps/acp apps/gui apps/headless apps/tui; do
   [ -f "$crate/clippy.toml" ] || fail "$crate/clippy.toml is missing"
 done
 for config in $(files '*clippy.toml'); do

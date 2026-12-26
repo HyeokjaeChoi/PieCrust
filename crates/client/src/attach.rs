@@ -7,7 +7,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use piecrust_core::{FilePath, PathFlavor, Policy};
+use piecrust_core::{Access, FilePath, PathDenial, PathFlavor, Policy};
 pub use piecrust_protocol::attach::{
     ATTACHED_MARK, MAX_ATTACHED, MAX_ATTACHED_BYTES, Upload, image_type, listed, written,
 };
@@ -298,8 +298,58 @@ pub fn reached_from_inside(folder: &Path, home: &Path, workspace: &Path) -> Resu
     Ok(roots.any(|root| through(&file, &root)))
 }
 
+/// Whether this path, which may name what is not there yet, leads out of the folder through no
+/// link.
+pub fn stays_in(file: &Path, folder: &Path) -> bool {
+    let there = file.ancestors().find(|at| fs::symlink_metadata(at).is_ok());
+    let real = |path| fs::canonicalize(path).ok();
+    let (Some(at), Some(folder)) = (there.and_then(real), real(folder)) else {
+        return false;
+    };
+    at.starts_with(folder)
+}
+
 /// What the policy of this workspace lets the sandbox write, as listed.
 fn write_paths(places: &Places, workspace: &Path) -> Result<Vec<PathBuf>, String> {
+    let policy = policy(places, workspace)?;
+    let listed = policy.write_paths().iter();
+    Ok(listed.map(|path| path.to_string().into()).collect())
+}
+
+/// Whether the content of one of these files stays outside: it looks like a secret by its name, or
+/// the policy of the workspace denies its path. For content that another program hands over, so
+/// nothing is read here. A link counts for what it leads to as well. `unclear` is the answer for a
+/// path that the policy cannot judge.
+pub fn is_closed(
+    files: &[PathBuf],
+    home: &Path,
+    workspace: &Path,
+    unclear: bool,
+) -> Result<bool, String> {
+    let policy = policy(&Places::new(home), workspace)?;
+    let mut files = files.iter();
+    Ok(files.any(|file| is_closed_by(&policy, file, unclear)))
+}
+
+fn is_closed_by(policy: &Policy, file: &Path, unclear: bool) -> bool {
+    // One that is not there yet belongs to the folder that is.
+    let through = |place: fn(&Path) -> Option<PathBuf>, file: &Path| {
+        let mut above = file.ancestors();
+        above.find_map(|above| Some(place(above)?.join(file.strip_prefix(above).ok()?)))
+    };
+    let real = through(|path| fs::canonicalize(path).ok(), file);
+    let real = real.and_then(|real| through(folder_place, &real));
+    let real = real.as_deref();
+    let judged = real.and_then(Path::to_str);
+    let denied = match judged.map(|real| policy.check_path(real, Access::Read)) {
+        Some(Err(PathDenial::Denied)) => true,
+        None | Some(Err(PathDenial::Unreadable(_))) => unclear,
+        Some(_) => false,
+    };
+    denied || secret_name(file) || real.is_some_and(secret_name)
+}
+
+fn policy(places: &Places, workspace: &Path) -> Result<Policy, String> {
     let file = places.policy(workspace).join(POLICY_FILE);
     let said = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
     let text = match fs::read_to_string(&file) {
@@ -312,10 +362,7 @@ fn write_paths(places: &Places, workspace: &Path) -> Result<Vec<PathBuf>, String
         PathFlavor::Linux
     };
     // The names as listed do: a folder is told by which one it is, links followed.
-    let policy = Policy::parse(&text, flavor, |listed| Some(listed.to_owned()))
-        .map_err(|error| said(&error))?;
-    let listed = policy.write_paths().iter();
-    Ok(listed.map(|path| path.to_string().into()).collect())
+    Policy::parse(&text, flavor, |listed| Some(listed.to_owned())).map_err(|error| said(&error))
 }
 
 /// Whether two names are of the same folder, links followed.
@@ -469,6 +516,87 @@ mod tests {
         fs::create_dir_all(at.join("work")).unwrap();
         fs::create_dir_all(at.join("out")).unwrap();
         fs::canonicalize(at).unwrap()
+    }
+
+    /// The model names it, and an editor may open what it is told.
+    #[cfg(unix)]
+    #[test]
+    fn cp28_link_of_the_workspace_leads_the_editor_out() {
+        let at = folder("stays");
+        let work = at.join("work");
+        fs::write(at.join("out/a"), "").unwrap();
+        fs::create_dir(work.join("src")).unwrap();
+        for (link, to) in [
+            ("way", at.join("out")),
+            ("file", at.join("out/a")),
+            ("gone", at.join("out/gone")),
+            ("inside", work.join("src")),
+        ] {
+            std::os::unix::fs::symlink(to, work.join(link)).unwrap();
+        }
+        for path in ["src/a.rs", "new/a.rs", "inside/a.rs", ""] {
+            assert!(stays_in(&work.join(path), &work), "{path:?}");
+        }
+        for path in ["way", "way/a", "way/new", "file", "gone", "../out/a"] {
+            assert!(!stays_in(&work.join(path), &work), "{path:?}");
+        }
+        assert!(!stays_in(&work.join("a"), &at.join("none")));
+        fs::remove_dir_all(at).unwrap();
+    }
+
+    /// The bytes come from another program, so only the name can tell.
+    #[cfg(unix)]
+    #[test]
+    fn cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name() {
+        let at = folder("closed");
+        let work = at.join("work");
+        let denied = at.join("out/denied");
+        fs::create_dir(&denied).unwrap();
+        fs::write(work.join(".env"), "KEY=1").unwrap();
+        let places = Places::new(&at).policy(&work);
+        fs::create_dir_all(&places).unwrap();
+        let listed = format!("denied_paths = ['{}']", denied.display());
+        fs::write(places.join(POLICY_FILE), listed).unwrap();
+        let judged = |file: &Path, unclear| {
+            is_closed(&[at.join("out/a"), file.into()], &at, &work, unclear).unwrap()
+        };
+        let closed = |file: &Path| judged(file, true) && judged(file, false);
+        std::os::unix::fs::symlink(work.join(".env"), work.join("plain")).unwrap();
+        std::os::unix::fs::symlink(&denied, work.join("way")).unwrap();
+        fs::write(denied.join("a"), "").unwrap();
+        for file in ["plain", "way/a", "way/new"] {
+            assert!(closed(&work.join(file)), "{file}");
+        }
+        for file in [
+            work.join(".env"),
+            work.join("not/there/.ENV.local"),
+            work.join(".ssh/config"),
+            denied.join("new"),
+        ] {
+            assert!(closed(&file), "{file:?}");
+        }
+        // Nobody can tell where that is, so it is what the caller says.
+        let unclear = work.join("../out/denied/new/../a");
+        assert!(judged(&unclear, true) && !judged(&unclear, false));
+        for file in [
+            work.join(".env.example"),
+            work.join("a.rs"),
+            at.join("out/a"),
+        ] {
+            assert!(!judged(&file, true) && !judged(&file, false), "{file:?}");
+        }
+        // The name by number that macOS has for everything on a disk.
+        #[cfg(target_os = "macos")]
+        for file in [denied.join("a"), work.join(".env")] {
+            use std::os::unix::fs::MetadataExt;
+            let it = fs::metadata(&file).unwrap();
+            for disk in [".vol", ".VOL"] {
+                let named = format!("/{disk}/{}/{}", it.dev(), it.ino());
+                assert!(judged(Path::new(&named), true), "{file:?}");
+            }
+        }
+        fs::write(places.join(POLICY_FILE), "broken").unwrap();
+        assert!(is_closed(&[work.join("a.rs")], &at, &work, false).is_err());
     }
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";

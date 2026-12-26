@@ -1,0 +1,16 @@
+[package]
+name = "piecrust-acp"
+description = "PieCrust as the agent of an editor, over the Agent Client Protocol: `piecrust acp`"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+piecrust-client = { path = "../../crates/client", version = "0.0.0" }
+piecrust-core = { path = "../../crates/core", version = "0.0.0" }
+serde_json = "1.0.157"
+
+[lints]
+workspace = true
