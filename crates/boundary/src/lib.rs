@@ -403,7 +403,9 @@ impl From<Refusal> for NotStarted {
 }
 
 /// Where the LLM key and the git token lie in the credential store.
+#[cfg(unix)]
 const KEY_SERVICE: &str = "PieCrust";
+#[cfg(unix)]
 const KEY_ACCOUNT: &str = "anthropic-api-key";
 /// How the user puts the key there, in a line of its own, and what to know about it.
 #[cfg(not(target_os = "linux"))]
