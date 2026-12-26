@@ -916,6 +916,14 @@ fn cp12_gui_copy_cut_or_paste_of_the_page_is_lost() {
     assert!(!ui.shows(cut));
     // More than one message takes is cut between two characters, and the panel says so.
     memory.set_text(&"가".repeat(20_000));
+    // A key that was down before the paste and is let go after it is not the next thing.
+    ui.key_on_board(
+        Key::Text("b".into()),
+        PhysicalKeyCode::KeyB,
+        Mods::NONE,
+        true,
+    );
+    ui.said();
     ui.chord(Key::Command('v'), COMMAND);
     // The line takes room from the page, whose size is said again.
     let said = ui.answered();
@@ -923,6 +931,13 @@ fn cp12_gui_copy_cut_or_paste_of_the_page_is_lost() {
         panic!("{said:?}");
     };
     assert_eq!(text.len(), 32766);
+    assert!(ui.shows(cut), "{:#?}", ui.texts());
+    ui.key_on_board(
+        Key::Text("b".into()),
+        PhysicalKeyCode::KeyB,
+        Mods::NONE,
+        false,
+    );
     assert!(ui.shows(cut), "{:#?}", ui.texts());
     // Until the user does the next thing.
     ui.press(Key::Text("a".into()));
@@ -1428,6 +1443,16 @@ fn cp24_gui_page_puts_words_into_the_conversation_by_itself() {
     ui.click("button", "대화에 넣기");
     assert!(ui.shows(TAKEN_IN), "{:#?}", ui.texts());
     ui.sends_nothing();
+
+    // The element can be here before the button that picked it is let go.
+    let (x, y) = ui.middle();
+    ui.window.pointer_move(x, y);
+    ui.window.pointer_down(x, y);
+    ui.settle();
+    ui.taken(taken("div", ""));
+    ui.window.pointer_up(x, y);
+    ui.settle();
+    assert!(ui.shows(TAKEN_IN), "{:#?}", ui.texts());
 }
 
 /// The picture that goes is the one that the user saw.
