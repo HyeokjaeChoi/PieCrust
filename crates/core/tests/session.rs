@@ -769,7 +769,7 @@ fn cp16_number_of_tokens_is_misread() {
 #[test]
 fn cp10_what_comes_from_inside_looks_checked() {
     let (outside, inside) = (Source::Outside, Source::Inside);
-    assert!(outside.label().contains("밖에서 확인한"));
+    assert!(outside.label().contains("샌드박스 밖에서 확인"));
     assert!(outside.words().contains("밖에서 확인한"));
     assert!(inside.label().contains("샌드박스 안의"));
     assert!(inside.words().contains("안에서 온") && inside.words().contains("믿지 마세요"));

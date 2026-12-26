@@ -122,9 +122,9 @@ fn cp04_question_whether_to_delete_comes_over_something_else() {
     assert_eq!(ui.sent(), [Command::Submit("쓰던 글".into())]);
 
     let mut ui = delete(1);
-    let why = KeptAnswer::Refused(Text::new("도는 세션은 지울 수 없습니다"));
+    let why = KeptAnswer::Refused(Text::new("실행 중인 세션은 지울 수 없습니다"));
     ui.update(Update::Kept(Kept::Weigh(of(1)), why));
-    assert!(ui.screen().contains("도는 세션은"), "{}", ui.screen());
+    assert!(ui.screen().contains("실행 중인 세션은"), "{}", ui.screen());
 }
 
 #[test]

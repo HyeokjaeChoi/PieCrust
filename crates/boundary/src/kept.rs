@@ -44,7 +44,7 @@ const TRY_AGAIN: Duration = Duration::from_millis(20);
 const MOST_HITS: usize = 200;
 
 const UNKNOWN: &str = "그런 세션이 없습니다. 다른 창에서 지웠을 수 있습니다";
-const RUNS: &str = "도는 세션은 지울 수 없습니다. 먼저 세션을 끝내세요";
+const RUNS: &str = "실행 중인 세션은 지울 수 없습니다. 먼저 세션을 끝내세요";
 const BUSY: &str =
     "다른 세션이 시작하면서 이 세션이 남긴 파일을 정리하고 있습니다. 잠시 뒤에 다시 하세요";
 
