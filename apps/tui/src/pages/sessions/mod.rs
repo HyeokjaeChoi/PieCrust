@@ -537,5 +537,9 @@ fn draw_state(buffer: &mut Buffer, area: Rect, entry: &SessionEntry, open: bool,
     }
     let about = format!(" · {age} · ");
     x = paint(buffer, rest(x), &about, theme::QUIET);
+    if let Some(branch) = &entry.branch {
+        x = paint(buffer, rest(x), branch.as_str(), theme::QUIET);
+        x = paint(buffer, rest(x), " · ", theme::QUIET);
+    }
     paint_path(buffer, rest(x), entry.workspace.as_str(), theme::QUIET);
 }

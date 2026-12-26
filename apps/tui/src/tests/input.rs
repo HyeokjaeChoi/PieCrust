@@ -351,6 +351,8 @@ fn cp12_key_that_help_names_does_something_else() {
         "가져오기",
         "갈라내기",
         "새로",
+        "전용 폴더",
+        "합치기 명령",
         "종료",
         "찾기",
         "첨부",

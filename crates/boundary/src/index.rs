@@ -89,7 +89,7 @@ impl About {
 pub struct Held {
     directory: PathBuf,
     /// Closing it gives the lock back.
-    _lock: File,
+    lock: File,
 }
 
 /// Every session that was given a prompt or still runs, the last used first.
@@ -169,7 +169,7 @@ pub fn hold(places: &Places, id: &SessionId) -> Result<Option<Held>, Refusal> {
     match file.try_lock() {
         Ok(()) => Ok(Some(Held {
             directory,
-            _lock: file,
+            lock: file,
         })),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(error)) => Err(problem(error)),
@@ -180,6 +180,11 @@ impl Held {
     /// Nothing if the session is new.
     pub fn about(&self) -> Option<About> {
         about_in(&self.directory)
+    }
+
+    /// Whoever has it open keeps the session from everybody else.
+    pub fn lock(&self) -> &File {
+        &self.lock
     }
 
     pub fn write_about(&self, about: &About) -> io::Result<()> {

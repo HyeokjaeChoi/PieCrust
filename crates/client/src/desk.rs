@@ -105,8 +105,8 @@ impl Desk {
         self.new
     }
 
-    /// Whether another session runs in this workspace, or in the folder that this session has. Two agents in one folder undo each other's
-    /// work.
+    /// Whether another session runs in this workspace, or in the folder that this session has. Two
+    /// agents in one folder undo each other's work.
     pub fn has_neighbour(&self, entries: &[SessionEntry], workspace: &Text) -> bool {
         entries.iter().any(|entry| {
             entry.running
@@ -136,6 +136,8 @@ impl Desk {
                     Some(Open::Existing(id)) => Some(id.clone()),
                     _ => None,
                 };
+                // It is not said.
+                self.branch = None;
                 self.arrived(State::OtherBuild);
             }
             Update::Problem(_) if self.state != State::Opening => {
@@ -431,6 +433,20 @@ mod tests {
         assert!(desk.deleted("a").is_some_and(|sent| sent.is_ok()));
         assert!(desk.deleted("a").is_none(), "another one is on its way");
         assert_eq!(sent(&dialled), [Command::Open(Open::New("/work".into()))]);
+    }
+
+    #[test]
+    fn cp12_branch_of_the_last_session_is_shown_for_one_of_another_build() {
+        let (mut desk, _) = desk(Some(existing("a")));
+        let mut one = attached("a");
+        if let Update::Attached { folder, .. } = &mut one {
+            folder.branch = Some(Text::new("piecrust/1a2b3c4d"));
+        }
+        desk.take(&one);
+        assert!(desk.branch().is_some());
+        desk.open(existing("b")).unwrap();
+        desk.take(&Update::OtherBuild);
+        assert_eq!(desk.branch(), None);
     }
 
     #[test]

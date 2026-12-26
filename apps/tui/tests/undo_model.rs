@@ -1262,10 +1262,17 @@ fn steps(kills: bool) -> impl Strategy<Value = Vec<Step>> {
     })
 }
 
-/// Runs the sequences, the same ones each time, and demands that the rare cases came.
+/// Runs the sequences, the same ones each time, and demands that the rare cases came. Outside CI it
+/// is the first half of them, because a sequence takes 20 to 30 seconds.
 fn search(kills: bool, sequences: u32, rare: &[&str]) -> Tried {
     let asked = std::env::var("PIECRUST_MODEL_SEQUENCES").ok();
     let asked: Option<u32> = asked.map(|n| n.parse()).transpose().map_err(said)?;
+    let all = std::env::var_os("CI").is_some();
+    let sequences = if all {
+        sequences
+    } else {
+        sequences.div_ceil(2)
+    };
     let config = Config {
         cases: asked.unwrap_or(sequences),
         max_shrink_iters: 30,
@@ -1290,7 +1297,7 @@ fn search(kills: bool, sequences: u32, rare: &[&str]) -> Tried {
     let missing = rare.iter().filter(|case| !seen.contains_key(*case));
     let missing: Vec<_> = missing.collect();
     // Nothing came where nothing could be run.
-    if asked.is_none() && !seen.is_empty() && !missing.is_empty() {
+    if all && asked.is_none() && !seen.is_empty() && !missing.is_empty() {
         return Err(format!("never came: {missing:?}"));
     }
     Ok(())

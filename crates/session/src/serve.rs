@@ -359,7 +359,8 @@ impl Folder {
             written.map_err(|error| refused(error.to_string()))?;
         }
         if let Some(apart) = &about.apart {
-            let made = apart::make(&self.places, &about.workspace, apart, &self.programs);
+            let lock = self.held.lock();
+            let made = apart::make(&self.places, &about.workspace, apart, &self.programs, lock);
             made.inspect_err(|_| self.unmake(&about.workspace, apart))
                 .map_err(refused)?;
         }
@@ -372,6 +373,7 @@ impl Folder {
             workspace,
             apart,
             &self.programs,
+            self.held.lock(),
         ));
     }
 }

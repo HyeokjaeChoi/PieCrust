@@ -19,6 +19,10 @@ pub(crate) enum Place {
     Sessions,
     /// A new session in the folder of this one.
     New,
+    /// The same, with a folder of its own.
+    Apart,
+    /// The command that merges the branch of this one, for the clipboard.
+    Merge,
     /// The question whether to end the session.
     End,
     /// Looking for words in the conversation.

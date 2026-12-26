@@ -113,7 +113,8 @@ fn folder_of(
     programs: impl FnOnce() -> Result<Programs, String>,
 ) -> Option<LostFolder> {
     let apart = about.apart.as_ref()?;
-    if has_another(places, id, &about.workspace) {
+    let is_gone = matches!(about.workspace.try_exists(), Ok(false));
+    if is_gone || has_another(places, id, &about.workspace) {
         return None;
     }
     let count = || {
@@ -154,7 +155,7 @@ pub fn delete(
     if !is_directory(&directory) {
         return Err(UNKNOWN.to_owned());
     }
-    let _lock = take_lock(&directory)?;
+    let lock = take_lock(&directory)?;
     let about = index::about(places, id).ok_or(UNKNOWN)?;
     // Before the rename, because these paths have to be there to be resolved.
     let record = record_of(places, id)?;
@@ -181,7 +182,7 @@ pub fn delete(
     let deleted = directory.with_extension(DELETED);
     fs::rename(&directory, &deleted)
         .map_err(|error| format!("세션을 지우지 못했습니다: {error}"))?;
-    lines.extend(remove(places, id, &deleted, left, &programs));
+    lines.extend(remove(places, id, &deleted, left, &programs, &lock));
     Ok(KeptAnswer::Deleted(
         lines.iter().map(|line| Text::new(line)).collect(),
     ))
@@ -210,7 +211,7 @@ pub fn finish_deletions(
             continue;
         }
         // Otherwise somebody is at it.
-        if let Ok(_lock) = take_lock(&deleted)
+        if let Ok(lock) = take_lock(&deleted)
             && let Ok(record) = record_of(places, &id)
             && let Ok(left) = left_by(places.running(), &record)
             && let Ok(left) = with_named(left, places, &deleted)
@@ -218,7 +219,7 @@ pub fn finish_deletions(
                 .map(Directory::unless_locked)
                 .collect()
         {
-            lines.extend(remove(places, &id, &deleted, left, &programs));
+            lines.extend(remove(places, &id, &deleted, left, &programs, &lock));
         }
     }
     lines
@@ -238,7 +239,7 @@ fn delete_unused(
     if index::is_running(places, id) {
         return None;
     }
-    let _lock = take_lock(directory).ok()?;
+    let lock = take_lock(directory).ok()?;
     let about = index::about_in(directory).filter(is_unused)?;
     let apart = about.apart.as_ref()?;
     let left = left_by(places.running(), &record_of(places, id).ok()?).ok()?;
@@ -258,7 +259,7 @@ fn delete_unused(
     let left = left.collect::<io::Result<_>>().ok()?;
     let deleted = directory.with_extension(DELETED);
     fs::rename(directory, &deleted).ok()?;
-    Some(remove(places, id, &deleted, left, programs))
+    Some(remove(places, id, &deleted, left, programs, &lock))
 }
 
 /// Those found by their notes, and those that the deletion has named: a note may be gone already.
@@ -284,6 +285,7 @@ fn remove(
     deleted: &Path,
     left: Vec<Directory>,
     programs: impl FnOnce() -> Result<Programs, String>,
+    lock: &File,
 ) -> Vec<String> {
     let mut all_gone = true;
     let mut lines = Vec::new();
@@ -323,7 +325,8 @@ fn remove(
             && all_gone
             && !has_another(places, id, &about.workspace)
         {
-            let unmake = |programs| apart::unmake(places, &about.workspace, apart, &programs);
+            let folder = &about.workspace;
+            let unmake = |programs| apart::unmake(places, folder, apart, &programs, lock);
             match programs().and_then(unmake) {
                 Ok(line) => lines.extend(line),
                 Err(problem) => {

@@ -23,7 +23,7 @@
 //! where it began.
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use crate::Programs;
 use crate::bring_out::{closed, closed_one, collect, denied_in};
 use crate::commits::WithoutGit;
-use crate::repository::{Host, Unusable, make as make_folder, problem};
+use crate::repository::{Answer, Host, Unusable, make as make_folder, problem};
 use crate::start::{SWEEP_PATIENCE, git_dir, holds, no_proxy, own_directory, read_policy};
 
 /// Stays free on the disk.
@@ -94,7 +94,7 @@ impl Apart {
                 fs::create_dir_all(&path).map_err(failed)?;
             } else if path.symlink_metadata().is_err() {
                 fs::create_dir_all(path.parent().unwrap_or(folder)).map_err(failed)?;
-                fs::File::create_new(&path).map_err(failed)?;
+                File::create_new(&path).map_err(failed)?;
             }
         }
         Ok(())
@@ -234,15 +234,24 @@ pub fn plan(
     }
 }
 
+/// Runs git with the lock of the session as its input. If this process is killed, git goes on and
+/// may yet make something. Until it has ended the session is taken, so nobody clears up too early.
+fn run_locked(host: &Host, arguments: &[&str], lock: &File) -> Result<Answer, String> {
+    let lock = lock.try_clone().map_err(|error| error.to_string())?;
+    host.run_with(arguments, lock.into())
+}
+
 /// Adds the worktree, without its files, in place of what a process that was killed has left of it.
+/// `lock` is the one of the session.
 pub fn make(
     places: &Places,
     folder: &Path,
     apart: &Apart,
     programs: &Programs,
+    lock: &File,
 ) -> Result<(), String> {
     let _all = own_directory(places.folders()).map_err(|refusal| refusal.to_string())?;
-    unmake(places, folder, apart, programs)?;
+    unmake(places, folder, apart, programs, lock)?;
     let name = named(folder)?;
     let gone = || format!("{}: 저장소가 없습니다", apart.origin.display());
     let host = host_of(&apart.origin, programs)?.ok_or_else(gone)?;
@@ -259,10 +268,10 @@ pub fn make(
         name,
         &apart.start,
     ];
-    host.run(&add)?.line().map_err(problem)?;
+    run_locked(&host, &add, lock)?.line().map_err(problem)?;
     let made = host_of(folder, programs)?.filter(|made| made.is_of_the_same(&host));
     let made = made.ok_or("git이 만든 폴더가 이 저장소의 것이 아닙니다")?;
-    made.run(&["read-tree", &apart.start])?
+    run_locked(&made, &["read-tree", &apart.start], lock)?
         .line()
         .map_err(problem)?;
     Ok(())
@@ -280,6 +289,7 @@ pub fn unmake(
     folder: &Path,
     apart: &Apart,
     programs: &Programs,
+    lock: &File,
 ) -> Result<Option<String>, String> {
     let failed = |error: io::Error| format!("{}: {error}", folder.display());
     // The path comes from a note of our own. Nothing else is ever removed.
@@ -306,7 +316,8 @@ pub fn unmake(
     let listed = host.run(&["worktree", "list", "--porcelain"])?;
     let entry = format!("worktree {name}");
     if listed.line()?.lines().any(|line| line == entry) {
-        let removed = host.run(&["worktree", "remove", "--force", name])?.line();
+        let remove = ["worktree", "remove", "--force", name];
+        let removed = run_locked(&host, &remove, lock)?.line();
         if let Err(said) = removed {
             // The user has locked it. Then the branch is theirs too.
             return Ok(Some(format!(
@@ -317,7 +328,7 @@ pub fn unmake(
     let branch = apart.reference();
     if host.commit(&branch)?.as_ref() == Some(&apart.start) {
         let forget = ["update-ref", "-d", &branch, &apart.start];
-        host.run(&forget)?.line().map_err(problem)?;
+        run_locked(&host, &forget, lock)?.line().map_err(problem)?;
     }
     Ok(None)
 }

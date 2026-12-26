@@ -2100,3 +2100,14 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_yes_to_a_skill_counts_for_another_content_in_a_folder_of_its_own` | macos |
 | CP-12 | `cp12_yes_to_a_skill_counts_for_another_content_in_a_folder_of_its_own` | linux |
 | CP-04 | `cp04_what_the_policy_denies_is_open_in_a_folder_of_its_own` | all |
+| CP-07 | `cp07_what_the_policy_denies_later_is_open_in_a_folder_that_is_there` | macos |
+| CP-07 | `cp07_what_the_policy_denies_later_is_open_in_a_folder_that_is_there` | linux |
+| CP-21 | `cp21_git_that_outlives_a_killed_start_leaves_a_folder_behind` | macos |
+| CP-21 | `cp21_git_that_outlives_a_killed_start_leaves_a_folder_behind` | linux |
+| CP-12 | `cp12_folder_of_its_own_is_not_offered_or_starts_in_the_users_folder` | all |
+| CP-12 | `cp12_merge_command_is_not_copied_or_nothing_is_said_without_a_branch` | all |
+| CP-21 | `cp21_branch_that_a_shell_reads_as_more_than_a_name_is_copied` | all |
+| CP-12 | `cp12_branch_of_the_session_is_not_seen_beside_its_folder` | all |
+| CP-12 | `cp12_list_of_sessions_does_not_tell_the_branch_of_one` | all |
+| CP-21 | `cp21_folder_of_its_own_is_deleted_without_saying_what_goes_with_it` | all |
+| CP-12 | `cp12_branch_of_the_last_session_is_shown_for_one_of_another_build` | all |

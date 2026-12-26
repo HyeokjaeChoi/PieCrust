@@ -56,8 +56,10 @@ tests! {
         cp04_folder_of_its_own_runs_what_the_repository_names
         cp04_session_in_a_folder_of_its_own_changes_the_users_or_another_branch
         cp07_what_the_policy_denies_is_open_in_a_folder_of_its_own
+        cp07_what_the_policy_denies_later_is_open_in_a_folder_that_is_there
         cp21_folder_of_its_own_goes_with_more_than_the_user_was_told
         cp21_folder_of_its_own_is_left_half_made_or_goes_with_work_in_it
+        cp21_git_that_outlives_a_killed_start_leaves_a_folder_behind
         cp21_removal_of_a_folder_that_is_killed_leaves_half_of_it
         cp05_folder_of_its_own_is_made_of_what_is_no_whole_repository
         cp12_yes_to_a_skill_counts_for_another_content_in_a_folder_of_its_own;
