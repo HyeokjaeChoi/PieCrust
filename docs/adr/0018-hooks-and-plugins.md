@@ -33,7 +33,7 @@
 
 - 저장소의 훅은 돌지 않는다: `cp29_hook_of_the_repository_runs`
 - 훅은 샌드박스 안에서 돌고 승인에 답하지 못한다: `cp29_hook_runs_outside_the_sandbox`, `cp29_hook_answers_an_approval`
-- 에이전트는 훅을 심지 못하고, 끈 훅은 돌지 않는다: `cp29_agent_writes_a_hook_for_later`, `cp29_turned_off_hook_runs_again`, `cp29_panel_shows_another_state_than_the_hooks_have`
+- 에이전트는 훅을 심지 못하고, 끈 훅은 돌지 않는다: `cp29_agent_writes_a_hook_for_later`, `cp29_turned_off_hook_runs_again`, `cp29_panel_shows_another_state_than_the_hooks_have`, `cp29_look_at_the_hooks_turns_them_on_again`
 - 보이는 명령이 도는 명령이고, 쓰지 않는 것은 이름이 나온다: `cp29_shown_command_is_not_the_one_that_runs`, `cp29_field_of_a_hook_is_lost_on_its_way`, `cp29_unused_part_of_a_hook_is_not_named`
 - 훅의 말과 사용자의 말은 섞이지 않고, 보내지 않은 말은 돌아온다: `cp12_words_of_a_hook_look_like_words_of_the_user`, `cp12_words_that_a_hook_refused_or_a_stop_held_are_lost`
 - 중단은 훅도 끝낸다: `cp08_hook_outlives_a_stopped_run`

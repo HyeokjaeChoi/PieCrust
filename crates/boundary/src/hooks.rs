@@ -8,6 +8,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use piecrust_core::{FilePath, Text};
@@ -66,6 +67,8 @@ pub struct Hooks {
     was_off: bool,
     /// What marks a word of the session process to the extension, if hooks run in this session.
     secret: Option<String>,
+    /// Questions come beside each other, and each may write the same files.
+    one_by_one: Arc<Mutex<()>>,
 }
 
 /// Reads them and writes what the extension runs. `kept` is the folder of what stays, `writable`
@@ -86,6 +89,7 @@ pub(crate) fn gather(
         },
         was_off: false,
         secret: None,
+        one_by_one: Arc::default(),
     };
     let folder = kept.join(OWN);
     // A link that leads nowhere, or a folder that cannot be read, is there and gets a word.
@@ -239,6 +243,8 @@ impl Hooks {
 
     /// Does what was asked, and returns how it then is. `Err` is a sentence for the user.
     pub fn answer(&self, asked: &Manage) -> Result<Plugins, String> {
+        let alone = self.one_by_one.lock();
+        let _alone = alone.unwrap_or_else(PoisonError::into_inner);
         if let Manage::Turn(whose, on) = asked {
             if *whose != Whose::Mine {
                 return Err("그런 플러그인이 없습니다".to_owned());
@@ -290,4 +296,42 @@ fn replace(file: &Path, content: &[u8]) -> io::Result<()> {
     }
     io::Write::write_all(&mut private_file(&new)?, content)?;
     fs::rename(new, file)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Barrier;
+    use std::thread;
+
+    use super::*;
+
+    #[test]
+    fn cp29_look_at_the_hooks_turns_them_on_again() {
+        let folder = std::env::temp_dir().join(format!("pc-hooks-{}", std::process::id()));
+        fs::create_dir_all(folder.join("ro")).unwrap();
+        let hooks = Hooks {
+            kept: folder.clone(),
+            session_dir: folder.clone(),
+            shown: Plugins::default(),
+            was_off: false,
+            secret: Some(String::new()),
+            one_by_one: Arc::default(),
+        };
+        let mine = |on| Manage::Turn(Whose::Mine, on);
+        for _ in 0..200 {
+            hooks.answer(&mine(true)).unwrap();
+            let both = Barrier::new(2);
+            let at_once = |asked: Manage| {
+                both.wait();
+                hooks.answer(&asked)
+            };
+            let answers = thread::scope(|scope| {
+                let look = scope.spawn(|| at_once(Manage::List));
+                (at_once(mine(false)), look.join().unwrap())
+            });
+            assert!(answers.0.is_ok() && answers.1.is_ok(), "{answers:?}");
+            assert_eq!(fs::read(folder.join(OFF)).unwrap(), b"[\"\"]");
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
 }
