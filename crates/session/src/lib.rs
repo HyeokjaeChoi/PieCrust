@@ -663,6 +663,15 @@ impl Loop {
         }
     }
 
+    /// Whether this line is the last thing in the conversation.
+    fn said_last(&self, line: &str) -> bool {
+        let session = self.session.borrow();
+        let last = session.transcript().iter().next_back();
+        let is_line =
+            |item: &Item| matches!(item, Item::Announcement(text) if text.as_str() == line);
+        last.is_some_and(|(_, item)| is_line(item))
+    }
+
     /// Leaves a line about commits that came out, or did not.
     fn tell(&mut self, commits: Commits) {
         match commits {
@@ -904,7 +913,10 @@ impl Loop {
                     let tells =
                         matches!(order, Order::Model(_) | Order::Effort(_) | Order::Compact);
                     if tells && !self.has_room() {
-                        self.explain(NO_ROOM.to_owned());
+                        // Once until something else is said: each press of a key comes here.
+                        if !self.said_last(NO_ROOM) {
+                            self.explain(NO_ROOM.to_owned());
+                        }
                         continue;
                     }
                     // Only here is a maker opened and the search turned on: a choice of the
