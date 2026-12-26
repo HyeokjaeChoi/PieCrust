@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use piecrust_core::Text;
 use piecrust_policy::Policy;
 use piecrust_protocol::browser::{
-    Browser, Button, Caret, Copied, Cursor, Go, Held, Input, MAX_PICTURE, MAX_TYPED, Mouse,
+    Browser, Button, Caret, Copied, Cursor, Go, Held, Input, MAX_PICTURE, MAX_TYPED, Mark, Mouse,
     Picture, Tab as Shown, Taken, ToBrowser,
 };
 use piecrust_proxy::Way;
@@ -116,8 +116,8 @@ pub(super) struct View {
     pub(super) taken: Option<Taken>,
     /// The next press takes an element.
     pub(super) picks: bool,
-    /// The box that is drawn around the one under the mouse.
-    marked: Option<[i32; 4]>,
+    /// The one under the mouse.
+    mark: Option<Mark>,
     /// Why something did not happen, until the user does something else, and the address if a tab
     /// of the web opens it.
     pub(super) notice: Option<(String, Option<String>)>,
@@ -174,23 +174,24 @@ impl Chrome {
             number,
         };
         let told = page.call("Runtime.evaluate", look).await.ok()?;
-        let [left, top, width, height] = place_of(&told)?;
+        let place = place_of(&told)?;
         let scrolled = |nth: usize| number_of(&told, nth).unwrap_or_default();
         let of = |nth: &str| cut(&text(&told, &format!("/result/value/{nth}")), HTML);
         let element = Text::new(&format!("{}\n{}", of("4"), of("5")));
-        let seen = |from: i32, long: i32, most: u16| {
-            let start = from.clamp(0, most.into());
-            (start, (from + long).clamp(0, most.into()) - start)
-        };
-        let (left, width) = seen(left, width, size.0);
-        let (top, height) = seen(top, height, size.1);
-        // Counted from where the page begins, and not from what of it is seen.
-        let (x, y) = (left + scrolled(6), top + scrolled(7));
-        let clip = json!({ "x": x, "y": y, "width": width, "height": height, "scale": 1 });
-        let how = json!({ "format": "jpeg", "quality": 80, "clip": clip });
-        let jpeg = match width > 0 && height > 0 {
-            true => page.call("Page.captureScreenshot", how).await.ok(),
-            false => None,
+        let jpeg = match in_sight(place, size) {
+            Some(mark) => {
+                // Counted from where the page begins, and not from what of it is seen.
+                let (x, y) = (
+                    i32::from(mark.x) + scrolled(6),
+                    i32::from(mark.y) + scrolled(7),
+                );
+                let clip = json!({
+                    "x": x, "y": y, "width": mark.width, "height": mark.height, "scale": 1,
+                });
+                let how = json!({ "format": "jpeg", "quality": 80, "clip": clip });
+                page.call("Page.captureScreenshot", how).await.ok()
+            }
+            None => None,
         };
         let jpeg = jpeg.map(|jpeg| text(&jpeg, "/data"));
         // Otherwise it may be a picture of the next page.
@@ -344,15 +345,7 @@ impl State {
         let Some(number) = self.view.filmed else {
             return Ok(());
         };
-        (self.view.picks, self.view.marked) = (on, None);
-        let orders = match on {
-            true => ["DOM.enable", "Overlay.enable"],
-            // With what it has drawn.
-            false => ["Overlay.disable", "DOM.disable"],
-        };
-        for method in orders {
-            self.order(Some(number), method, json!({}), What::Nothing)?;
-        }
+        (self.view.picks, self.view.mark) = (on, None);
         self.probe(number)
     }
 
@@ -365,29 +358,6 @@ impl State {
             self.pick(false)?;
         }
         Ok(takes)
-    }
-
-    /// Shows which element is under the mouse. A new box makes a new picture, and the same one
-    /// must not: with every picture this is asked again.
-    fn mark(&mut self, number: u32, told: &Value) -> Result<(), Gone> {
-        let place = place_of(told);
-        if std::mem::replace(&mut self.view.marked, place) == place {
-            return Ok(());
-        }
-        let Some([x, y, width, height]) = place else {
-            return self.order(
-                Some(number),
-                "Overlay.hideHighlight",
-                json!({}),
-                What::Nothing,
-            );
-        };
-        let of = |alpha: f32| json!({ "r": 15, "g": 98, "b": 254, "a": alpha });
-        let place = json!({
-            "x": x, "y": y, "width": width, "height": height,
-            "color": of(0.2), "outlineColor": of(1.0),
-        });
-        self.order(Some(number), "Overlay.highlightRect", place, What::Nothing)
     }
 
     fn go(&mut self, way: Go) -> Result<(), Gone> {
@@ -541,7 +511,8 @@ impl State {
         tab.down.probing = false;
         let stale = tab.down.stale;
         if picks {
-            self.mark(number, told)?;
+            let size = tab.size;
+            self.view.mark = place_of(told).and_then(|place| in_sight(place, size));
             return match stale {
                 true => self.probe(number),
                 false => Ok(()),
@@ -602,6 +573,7 @@ impl State {
             notice: notice.map(|why| of(&why, ADDRESS)),
             elsewhere: elsewhere.map(|to| Text::new(&to)),
             picks: self.view.picks,
+            mark: self.view.mark,
             ..Browser::default()
         };
         if let Some(tab) = self.view.shown.and_then(|number| self.tab(number)) {
@@ -629,6 +601,24 @@ fn take(tab: &Tab, x: u16, y: u16) -> Value {
 fn place_of(told: &Value) -> Option<[i32; 4]> {
     let of = |nth| number_of(told, nth);
     Some([of(0)?, of(1)?, of(2)?, of(3)?])
+}
+
+/// The part of a box that a view of this size shows.
+fn in_sight([left, top, width, height]: [i32; 4], size: (u16, u16)) -> Option<Mark> {
+    let part = |from: i32, long: i32, most: u16| {
+        let end = u16::try_from((from + long).clamp(0, most.into())).ok()?;
+        let start = u16::try_from(from.clamp(0, most.into())).ok()?;
+        end.checked_sub(start)
+            .filter(|long| *long > 0)
+            .map(|long| (start, long))
+    };
+    let ((x, width), (y, height)) = (part(left, width, size.0)?, part(top, height, size.1)?);
+    Some(Mark {
+        x,
+        y,
+        width,
+        height,
+    })
 }
 
 /// One of the numbers that a script of ours answers, in whole points.

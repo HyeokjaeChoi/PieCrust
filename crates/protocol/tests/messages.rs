@@ -701,6 +701,12 @@ fn browsed() -> Vec<ToUi> {
             }),
             cursor,
             picks: true,
+            mark: Some(panel::Mark {
+                x: 1,
+                y: 2,
+                width: 3,
+                height: 4,
+            }),
         });
     }
     let mut all: Vec<_> = all

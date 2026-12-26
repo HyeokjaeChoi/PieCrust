@@ -164,6 +164,9 @@ pub struct Browser {
     pub cursor: Cursor,
     /// See [`ToBrowser::Pick`].
     pub picks: bool,
+    /// What the next press takes. The UI draws a box there, over the picture: with a box of Chrome's
+    /// own a page at rest made 60 pictures a second.
+    pub mark: Option<Mark>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,6 +223,16 @@ pub struct Asks {
 pub struct Caret {
     pub x: u16,
     pub y: u16,
+    pub height: u16,
+}
+
+/// The part of an element that is in sight, in points of the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mark {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
     pub height: u16,
 }
 

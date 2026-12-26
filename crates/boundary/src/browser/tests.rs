@@ -17,7 +17,7 @@ use piecrust_policy::browser::{Act, KEYS};
 use piecrust_policy::cost::Ledger;
 use piecrust_policy::path::PathFlavor;
 use piecrust_protocol::browser::{
-    Button, Cursor, Go, Held, Input, MAX_TYPED, Mouse, Picture, Tab as TabSeen, Taken,
+    Button, Cursor, Go, Held, Input, MAX_TYPED, Mark, Mouse, Picture, Tab as TabSeen, Taken,
 };
 use piecrust_proxy::{Config, Fake, HostQuestion, Proxy, Question, Spending};
 use piecrust_testkit::{FakeGitHub, Fate};
@@ -1944,26 +1944,15 @@ async fn cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it() {
     // There is nothing to pick from yet.
     ui.hands.obey(ToBrowser::Pick(true));
     ui.open("/", "-").await;
-    // Which of red, green and blue there is much of at this place.
-    let colour = |jpeg: &str, (x, y): (u16, u16), much: u8| {
+    // Which of red, green and blue there is much of in a corner without text.
+    let colour = |jpeg: &str| {
         format!(
             "createImageBitmap(new Blob([Uint8Array.from(atob('{jpeg}'), (c) => c.charCodeAt(0))])).then((bitmap) => {{
   const canvas = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
   canvas.drawImage(bitmap, 0, 0);
-  return [...canvas.getImageData({x}, {y}, 1, 1).data.slice(0, 3)].map((one) => Number(one > {much})).join(''); }})"
+  return [...canvas.getImageData(10, 74, 1, 1).data.slice(0, 3)].map((one) => Number(one > 128)).join(''); }})"
         )
     };
-    let button = (300, 120);
-    // The first pictures may be of a page that is not drawn yet.
-    loop {
-        let picture = ui.pictures.pop().unwrap().jpeg;
-        let looks = ui.evaluate(&world, &colour(&picture, button, 240)).await;
-        if looks == "011" {
-            break;
-        }
-        ui.until("the next picture", |ui| !ui.pictures.is_empty())
-            .await;
-    }
 
     let address = format!("http://localhost:{PORT}/");
     for (y, path, html, size, looks) in [
@@ -2001,20 +1990,16 @@ async fn cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it() {
     ] {
         ui.hands.obey(ToBrowser::Pick(true));
         ui.until("it picks", |ui| ui.seen.picks).await;
-        let before = ui.pictures.len();
         ui.mouse(Mouse::Moves, 50, y, 0);
-        if y == 60 {
-            // The user sees which one it is.
-            loop {
-                ui.until("a new picture", |ui| ui.pictures.len() > before)
-                    .await;
-                let last = ui.pictures.pop().unwrap().jpeg;
-                // Blue lies over it.
-                if ui.evaluate(&world, &colour(&last, button, 240)).await == "001" {
-                    break;
-                }
-            }
-        }
+        // The user sees which one it is, and no more of it than is in sight.
+        let twice: u16 = size.split(' ').next().unwrap().parse().unwrap();
+        let mark = Mark {
+            x: 0,
+            y: y - 10,
+            width: twice / 2,
+            height: 40,
+        };
+        ui.until("the mark", |ui| ui.seen.mark == Some(mark)).await;
         ui.mouse(Mouse::Presses, 50, y, 1);
         ui.mouse(Mouse::LetsGo, 50, y, 1);
         ui.until(path, |ui| !ui.taken.is_empty()).await;
@@ -2030,13 +2015,20 @@ async fn cp24_element_that_the_user_picks_is_another_or_the_page_hears_of_it() {
         }
         assert_eq!(size_of(&ui, &world, &taken.jpeg).await, size, "{path}");
         if !looks.is_empty() {
-            let corner = colour(&taken.jpeg, (10, 74), 128);
-            assert_eq!(ui.evaluate(&world, &corner).await, looks, "{path}");
+            let corner = ui.evaluate(&world, &colour(&taken.jpeg)).await;
+            assert_eq!(corner, looks, "{path}");
         }
         ui.until("it is done", |ui| !ui.seen.picks).await;
     }
     assert_eq!(ui.title(), "-", "the page hears of it");
     assert_eq!(ui.evaluate(&world, "document.title").await, "-");
+    // While nothing moves there is nothing to draw.
+    ui.hands.obey(ToBrowser::Pick(true));
+    ui.mouse(Mouse::Moves, 50, 60, 0);
+    ui.until("the mark", |ui| ui.seen.mark.is_some()).await;
+    ui.pictures.clear();
+    let _rest = timeout(Duration::from_secs(1), ui.until("no end", |_| false)).await;
+    assert!(ui.pictures.len() < 5, "{} pictures", ui.pictures.len());
     // One that has no end ends all the same, and the picture has no box in it.
     ui.hands.obey(ToBrowser::Pick(true));
     ui.mouse(Mouse::Presses, 50, 260, 1);
