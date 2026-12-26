@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 use piecrust_policy::browser::{Act, KEYS};
 use piecrust_policy::cost::Ledger;
 use piecrust_policy::path::PathFlavor;
-use piecrust_protocol::browser::{Button, Cursor, Go, Held, Input, Mouse, Picture, Tab as TabSeen};
+use piecrust_protocol::browser::{
+    Button, Cursor, Go, Held, Input, MAX_TYPED, Mouse, Picture, Tab as TabSeen,
+};
 use piecrust_proxy::{Config, Fake, HostQuestion, Proxy, Question, Spending};
 use piecrust_testkit::{FakeGitHub, Fate};
 use secrecy::ExposeSecret;
@@ -28,7 +30,7 @@ use super::*;
 /// The server of the pages. Nobody listens there on the real loopback.
 const PORT: u16 = 5173;
 /// Longer than anything here takes.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(40);
 const OUTSIDE: IpAddr = IpAddr::V4(Ipv4Addr::new(140, 82, 121, 3));
 /// A page there, once [`World::has_outside`] has made it. It is a few words of text.
 const OUTSIDE_PAGE: &str = "https://github.com/o/r.git/HEAD";
@@ -167,7 +169,7 @@ impl World {
 
     async fn ask(&mut self, request: Request) -> Result<(String, Option<String>), Problem> {
         let answer = self.browser.desk.answer(&request);
-        timeout(3 * PATIENCE, answer).await.expect("no answer")
+        timeout(2 * PATIENCE, answer).await.expect("no answer")
     }
 
     fn chrome(&self) -> Arc<Chrome> {
@@ -916,6 +918,44 @@ async fn cp24_server_that_is_slow_ends_the_browser() {
     assert!(text.contains("the server has not answered yet"), "{text}");
     let text = world.look().await;
     assert!(text.contains("\ntext \"there\"\n"), "{text}");
+}
+
+/// Chrome has no page for a moment when one takes the place of another, and refuses then. Here it
+/// does so once for each of two orders, which a program between the two makes unknown.
+#[tokio::test]
+async fn cp24_page_that_chrome_refuses_for_a_moment_is_not_read() {
+    let page = "<p>there<script>console.error('wrong')</script>";
+    let mut world = World::new("moment", "", &[("/", page)]).await;
+    let orders =
+        "$a ||= s/Page.getFrameTree/Page.none/; $b ||= s/Page.captureScreenshot/Page.none/";
+    let between = format!(
+        "/usr/bin/perl -pe 'BEGIN {{ $/ = \"\\0\"; $| = 1 }} {orders}' <&3 |\n\
+         exec '{}' \"$@\" 3<&0 </dev/null",
+        real().display()
+    );
+    let program = script(world.directory.join("between"), &between);
+    world.use_with(&program, &[]).await;
+    let text = world.show("/").await;
+    assert!(
+        text.contains("\ntext \"there\"\n") && text.contains("wrong"),
+        "{text}"
+    );
+    world.evaluate("console.error('once more')").await;
+    let look = Request::Look { picture: true };
+    let (text, picture) = world.ask(look).await.unwrap();
+    assert!(text.contains("once more") && picture.is_some(), "{text}");
+}
+
+/// The first answer takes long where Chrome has not been read from the disk yet, or a lot starts.
+#[tokio::test]
+async fn cp24_chrome_that_starts_slowly_is_given_up() {
+    let mut world = World::new("late", "", &[("/", "<p>there")]).await;
+    let late = chrome::PATIENCE.as_secs() + 1;
+    let late = format!("/bin/sleep {late}\nexec '{}' \"$@\"", real().display());
+    let program = script(world.directory.join("late"), &late);
+    world.use_with(&program, &[]).await;
+    let text = world.show("/").await;
+    assert!(text.contains("\"there\""), "{text}");
 }
 
 #[tokio::test]
@@ -1769,7 +1809,24 @@ async fn cp24_input_of_the_user_does_something_else() {
         .await;
     ui.hands.obey(ToBrowser::Copy);
     ui.until("the word", |ui| ui.copied.is_some()).await;
-    assert_eq!(ui.copied.as_deref().map(str::trim), Some("words"));
+    assert_eq!(ui.copied.take().as_deref().map(str::trim), Some("words"));
+    // Of more than one message can hold only the beginning, and the user hears of it.
+    let long = "self.old = getSelection; getSelection = () => 'x'.repeat(1.7e7);
+      document.title = 'x'.repeat(1.7e7); 'done'";
+    assert_eq!(ui.evaluate(&world, long).await, "done");
+    ui.hands.obey(ToBrowser::Copy);
+    ui.until("the beginning", |ui| {
+        ui.copied.is_some() && ui.seen.notice.is_some()
+    })
+    .await;
+    assert_eq!(ui.copied.as_deref(), Some(&*"x".repeat(MAX_TYPED)));
+    let cut = ui.seen.notice.as_ref().unwrap().as_str();
+    assert!(cut.starts_with("길어서"), "{cut}");
+    ui.mouse(Mouse::Moves, 500, 500, 0);
+    ui.until("the title", |ui| ui.title().starts_with("xxx"))
+        .await;
+    let gone = "getSelection = old; document.title = '-'; 'done'";
+    assert_eq!(ui.evaluate(&world, gone).await, "done");
 
     // What stays down is let go when the user looks elsewhere.
     ui.clicks(190, 120, 1);
@@ -1847,6 +1904,50 @@ async fn cp24_input_of_the_user_does_something_else() {
             let no = "허용하지 않았습니다: not-open.example";
             ui.until(no, |ui| ui.notice() == no).await;
         }
+    }
+}
+
+/// Chrome shows nothing on the screen, and so nobody could ever close a window of it.
+#[tokio::test]
+async fn cp24_click_opens_a_window_that_nobody_sees() {
+    let page = "<title>-</title><style>* { margin: 0 } input, button { display: block; width: 200px; height: 40px }</style>
+<input type=file aria-label=File><button onclick='showOpenFilePicker().catch(tell)'>Open</button>
+<button onclick='showSaveFilePicker().catch(tell)'>Save</button>
+<button onclick='showDirectoryPicker().catch(tell)'>Folder</button>
+<button onclick='print(); tell({ name: \"printed\" })'>Print</button>
+<script>let n = 0; const tell = (what) => { document.title = what.name + ' ' + ++n; };</script>";
+    let mut world = World::new("windows", "", &[("/", page)]).await;
+    let mut ui = Ui::watching(&world, 800, 600);
+    ui.open("/", "-").await;
+    let no_file = "파일은 올릴 수 없습니다. 내 브라우저에서 여세요";
+    ui.clicks(50, 20, 1);
+    let told = |ui: &Ui| {
+        ui.seen
+            .notice
+            .as_ref()
+            .is_some_and(|why| why.as_str() == no_file)
+    };
+    ui.until("no file", told).await;
+    for (y, title) in [
+        (60, "AbortError 1"),
+        (100, "AbortError 2"),
+        (140, "AbortError 3"),
+        (180, "printed 4"),
+        (180, "printed 5"),
+    ] {
+        ui.clicks(50, y, 1);
+        ui.until(title, |ui| ui.title() == title).await;
+    }
+
+    let mut text = world.show("/").await;
+    for (line, says) in [
+        ("button \"File\"", "\n- a file, which it does not get\n"),
+        ("button \"Open\"", "AbortError 1\n"),
+        ("button \"Print\"", "printed 2\n"),
+    ] {
+        let click = Act::Click(number(&text, line));
+        text = world.act(click).await.unwrap();
+        assert!(text.contains(says), "{line}: {text}");
     }
 }
 

@@ -70,7 +70,7 @@ impl Page<'_> {
     }
 
     pub(super) async fn go(&self, address: &str) -> Result<(), Problem> {
-        let until = Instant::now() + PATIENCE;
+        let until = Instant::now() + self.chrome.patience();
         self.chrome.with(|state| {
             if let Some(tab) = state.tab_mut(self.number) {
                 tab.loaded = false;
@@ -218,6 +218,20 @@ impl Page<'_> {
 
     /// What the page shows and what went wrong since the last look, and a picture in base64.
     pub(super) async fn look(&self, picture: bool) -> Result<(String, Option<String>), Problem> {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            match self.read(picture).await {
+                // Chrome refuses while the next page takes the place of this one.
+                Err(Problem::Said(_)) if Instant::now() < until => self.settle().await,
+                Ok((_, Some(picture))) if picture.is_empty() || picture.len() > PICTURE => {
+                    return Err(said("the picture is too large"));
+                }
+                seen => return seen,
+            }
+        }
+    }
+
+    async fn read(&self, picture: bool) -> Result<(String, Option<String>), Problem> {
         let now = |state: &mut State| {
             let tab = state.tab(self.number)?;
             Some((tab.asks, tab.loaded, tab.wanted.clone(), tab.pages))
@@ -258,6 +272,15 @@ impl Page<'_> {
             found.extend(numbers.map(|number| (number, frame.clone())));
         }
         page.push('\n');
+        let picture = match picture {
+            true => {
+                let how = json!({ "format": "jpeg", "quality": 80 });
+                let taken = self.call("Page.captureScreenshot", how).await?;
+                Some(text(&taken, "/data"))
+            }
+            false => None,
+        };
+        // Said only once, and so after everything that can fail.
         self.chrome.change(|state| {
             // Chrome keeps frames of other sites apart, and the frames above do not name them.
             let mut left_out = Lines::default();
@@ -281,16 +304,7 @@ impl Page<'_> {
             }
             Ok::<_, Gone>(())
         })?;
-        if !picture {
-            return Ok((page, None));
-        }
-        let how = json!({ "format": "jpeg", "quality": 80 });
-        let taken = self.call("Page.captureScreenshot", how).await?;
-        let picture = text(&taken, "/data");
-        if picture.is_empty() || picture.len() > PICTURE {
-            return Err(said("the picture is too large"));
-        }
-        Ok((page, Some(picture)))
+        Ok((page, picture))
     }
 }
 
