@@ -146,7 +146,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
             libfontconfig1 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers xvfb xauth
-      - run: scripts/gate.sh full
+      - run: scripts/gate.sh full beside-jobs
       # The oldest git that a session works with. That of a runner is always new.
       - name: Bring commits out with git 2.34
         if: ${{ !cancelled() && matrix.os == 'ubuntu-26.04' }}
