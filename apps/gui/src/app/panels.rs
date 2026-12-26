@@ -118,7 +118,7 @@ pub(super) struct Beside {
     guidance: guidance::Page,
     jobs: jobs::Page,
     memory: memory::Page,
-    mcp: mcp::Page,
+    pub(super) mcp: mcp::Page,
     todo: todo::Page,
 }
 

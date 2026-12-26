@@ -15,7 +15,7 @@
 | CP-03 | push, 호스트 명령, 묻는 MCP 호출은 승인 하나에 많아야 한 번 수행된다. 시작한 뒤 결과를 모르면 알리고 다시 하지 않는다 | 같은 행동이 두 번 일어난다 | 기록, 수행, 결과 사이에서 세션 프로세스를 죽이는 component 테스트 | Quint, 기록을 임의 위치에서 자르는 property, mutant 0 | M3 |
 | CP-04 | 샌드박스가 하네스 전체를 가둔다: 쓰기, 읽기, 네트워크, socket, handle, 바깥 프로세스, 정책 파일, 승인 기록, **UI 프로토콜의 socket과 token, Docker socket, 시뮬레이터 서비스**. **호스트의 git도 지킨다**: 세션은 호스트의 `.git`에 쓰지 못한다. 세션이 남긴 저장소나 ref 때문에 사용자의 다음 git 명령이 프로그램을 돌리거나 워크스페이스 밖에 쓰지 않는다. commit은 검사한 것만 나오고, 사용자의 branch는 앞으로만 옮기며, 나오지 못한 commit은 지우지 않고 알린다 | 제품의 약속이 모두 사라진다. 안쪽이 자기 요청을 승인한다. 사용자의 `git checkout .`이 심은 명령을 돌린다 | 실제 OS 탈출 시험 (4.5절) | 정책에 적은 port는 붙고 옆 port는 안 붙는 짝 시험. 공개된 탈출 사례 추가 | M1b macOS, M2a UI socket, M4 나머지 OS |
 | CP-05 | 샌드박스가 없거나 **일부만** 적용되면 pi를 띄우지 않는다. 실행 파일이 워크스페이스 안에 있어도 같다 | 보호받는다고 착각한다 | 세션마다 새 샌드박스에서 작은 probe를 먼저 돌린다. 규칙을 하나씩 뺀 구성이 모두 거부되는지 본다 | 시작 판정의 mutant 0 | M1b, 모든 OS |
-| CP-06 | 호스트의 비밀이 샌드박스에 없다: LLM 키, git 자격 증명, 환경 변수의 token, OS 자격 증명 저장소, ssh-agent, 부모의 환경, MCP 서버의 token. proxy는 세션 token과 정해진 경로, 허용된 저장소가 아니면 아무것도 붙이지 않는다. LLM 요청으로 도메인 정책 밖의 host에 닿지 못한다. 사용자가 켠 웹 검색은 밖에서 만든 다른 요청이다(CP-27). 로그와 오류에도 없다 | 비밀 유출, 키 도용, 다른 비공개 저장소 읽기 | 표식 비밀을 심고 안쪽과 로그를 검색. token 없음, 다른 경로, 인증 header 추가, redirect, 목록 밖 저장소의 fetch. `web_fetch`, `mcp_servers`, 메시지 안의 서버 도구 정의, URL 이미지가 든 요청 | LLM 본문, host, 저장소, 경로 판정 property | M1b LLM, M3 git |
+| CP-06 | 호스트의 비밀이 샌드박스에 없다: LLM 키, git 자격 증명, 환경 변수의 token, OS 자격 증명 저장소, ssh-agent, 부모의 환경, MCP 서버의 token, OAuth의 code와 verifier와 refresh token. proxy는 세션 token과 정해진 경로, 허용된 저장소가 아니면 아무것도 붙이지 않는다. LLM 요청으로 도메인 정책 밖의 host에 닿지 못한다. 사용자가 켠 웹 검색은 밖에서 만든 다른 요청이다(CP-27). 로그와 오류에도 없다 | 비밀 유출, 키 도용, 다른 비공개 저장소 읽기 | 표식 비밀을 심고 안쪽과 로그를 검색. token 없음, 다른 경로, 인증 header 추가, redirect, 목록 밖 저장소의 fetch. `web_fetch`, `mcp_servers`, 메시지 안의 서버 도구 정의, URL 이미지가 든 요청 | LLM 본문, host, 저장소, 경로 판정 property | M1b LLM, M3 git |
 | CP-07 | 거부가 이긴다. 다른 표기로 우회되지 않는다. 정책 파일은 세션 시작 때 한 번 읽고, 그 뒤에 넓어지는 것은 승인된 도메인뿐이다. 정책이나 이 세션이 거부한 host는 열리지 않는다 | 조용한 과다 허용 | 풀린 경로를 넣는 단위 테스트. symlink와 바꿔치기는 파일을 여는 crate의 component 테스트 | property, mutant 0(세 OS 규칙) | M1a 판정, M1b 파일, M3 도메인 |
 | CP-08 | 중단을 확인한 뒤에는 새 수행이 없다. MCP 호출은 묻는 것도 묻지 않는 것도 그렇다. **세션 프로세스**가 `kill -9`로 죽으면 샌드박스와 호스트 명령의 협조적인 자손은 끝난다. 샌드박스의 적대적인 자손은 Linux와 Windows에서 끝나고, macOS에서는 남더라도 갇힌 채 proxy를 잃는다. 정책에 적은 loopback port에는 계속 닿는다. UI가 죽는 것은 세션을 끝내지 않는다 | "중지"가 중지하지 않는다 | 실제 자식 프로세스 component 테스트. `setsid`와 이중 fork를 하는 probe. UI를 `kill -9`한 뒤 다시 붙기 | 승인과 중단의 경합을 Quint로 | M1b macOS, M2a UI, M3 경합과 호스트 명령, M4 나머지 OS |
 | CP-09 | pi RPC 해석: LF만으로 나눈다 ([rpc.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc.md)). 쪼개진 입력, 모르는 사건, 깨진 JSON, 너무 긴 줄을 견딘다 | 멈춤, 충돌, 오독 | 바이트 단위 테스트, 실제 pi와의 계약 테스트 | 임의로 쪼개는 property | M1b |
@@ -28,9 +28,10 @@
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델과 추론 강도는 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token은 pi의 값 그대로다. 비용은 CP-26이다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
 | CP-17 **(새로 더함, 소유자 승인 전)** | 안에서 온 글은 사용자가 누를 때만 다음 세션으로 간다. 저장되는 글은 화면에 보인 글 전체다. 목록이 움직인 직후나 글 전체가 화면에 온 적 없는 누름은 받지 않는다. 저장한 글은 system prompt에서 제 줄을 벗어나지 못한다. 지운 글은 다음 세션에 없다. 기억은 권한이 아니다 | 한 번의 injection이 영구가 된다. 읽지 않은 글을 저장한다 | 저장 규칙 단위. 두 화면에서 움직인 목록과 긴 글. 진짜 pi와 가짜 모델로 제안하고 저장하고 지우기 | 놓친 mutant 0 | M7 |
 | CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
-| CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청, 사용자가 켠 웹 검색(CP-27) 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
+| CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청과 그때의 token 갱신, 사용자가 직접 누른 로그인과 로그아웃, 사용자가 켠 웹 검색(CP-27) 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
 | CP-21 **(새로 더함, 소유자 승인 전)** | 갈라내기와 되돌리기는 사용자의 파일, commit, 대화를 잃지 않는다. 앞 세션은 그대로 남고, 새 세션의 모델은 고른 메시지부터를 모른다. 파일은 사용자가 본 목록에서 고른 것만, 본 그대로일 때만 바뀐다. 에이전트의 편집 도구가 고치지 않은 파일은 처음에 골라 두지 않는다. 바꾸기 전에 돌아가는 길이 디스크에 있고, 30일 동안 남는다. 도중에 멈추면(kill, 가득 찬 디스크) 다음 시작이 무엇이 되돌아갔고 무엇이 아닌지 말하고, 그 상태에서도 취소할 수 있다 | 사용자의 일이 사라진다. 되돌렸다고 믿는다 | 진짜 세션을 단계마다 `kill -9`, 작은 디스크, 그 사이 바뀐 파일, 이상한 이름, 옆 세션 | 고르는 규칙의 property, mutant 0(`policy::points`) | M7 |
+| CP-22 **(새로 더함, 소유자 승인 전)** | 원격 MCP 서버의 로그인은 사용자가 누를 때만 시작하고, 브라우저는 로그인하는 곳과 token을 받는 곳, 다르면 결과를 받는 곳까지 보인 뒤 한 번 더 누를 때만 열린다. 그 로그인에 온 답만 받는다. token은 그 주소의 서버에만, refresh token은 그것을 준 로그인 서버에만 간다. 갱신은 모든 세션에서 한 번에 하나다. 로그아웃하면 이 컴퓨터에 남는 것이 없다 | 안의 코드나 다른 프로그램이 사용자의 이름으로 로그인한다. 다른 서비스의 token이 서버에 간다. 갱신이 겹쳐 로그인이 끊긴다 | loopback의 가짜 로그인 서버와 메모리의 가짜 저장소로 틀린 답, 바꿔치기, redirect, 안쪽 주소, 동시 갱신, 단계 사이의 죽음을 만든다. 진짜 로그인 서버와 진짜 Keychain은 시험하지 않는다 | parser의 놓친 mutant 0 | M7 |
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 웹 검색이 읽는 결과의 길이는 문서에 없어서 넉넉히 잡을 뿐이고, 그보다 긴 검색 하나는 한도를 조금 넘을 수 있다([ADR 0020](adr/0020-web-search.md)). 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
 | CP-27 **(새로 더함, 소유자 승인 전)** | 웹 검색은 사용자가 그 세션에서 켰을 때만, 켤 때 화면에 적힌 회사로만 나간다. 안에서 정하는 것은 검색어뿐이고, 나간 검색어는 모두 밖에 남아 화면에 보인다. 안에서 고른 주소를 열라는 요청은 없다. 횟수와 비용 한도에 든다([ADR 0020](adr/0020-web-search.md)). **빈틈:** 검색어에 담긴 비밀은 막지 못하고, 켤 때 그렇게 말한다. 검색어가 주소일 수 있고, 검색하는 회사가 그것을 열지 않는다고 적은 문서는 없다 | 모르는 사이에 폴더의 내용이 나간다. 검색을 핑계로 아무 서버에나 닿는다 | 켜기 전, 끈 뒤, 다른 필드, 긴 글. 가짜 API에 도착한 것과 목록을 비교 | 검색어 property, mutant 0 | M7 |
@@ -2151,6 +2152,59 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-26 | `cp26_branched_session_runs_without_the_limit_of_the_user` | linux |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | macos |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | linux |
+| CP-22 | `cp22_session_does_not_hear_of_a_change_by_another` | macos |
+| CP-22 | `cp22_session_does_not_hear_of_a_change_by_another` | linux |
+| CP-22 | `cp22_two_sessions_have_the_lock_at_once` | macos |
+| CP-22 | `cp22_two_sessions_have_the_lock_at_once` | linux |
+| CP-22 | `cp22_token_goes_to_another_than_the_server_that_it_is_for` | all |
+| CP-22 | `cp22_challenge_is_not_the_one_of_the_verifier` | all |
+| CP-22 | `cp22_sandbox_has_a_sign_in_started` | all |
+| CP-22 | `cp22_answer_of_somebody_else_is_taken` | all |
+| CP-22 | `cp22_wrong_answer_ends_the_wait` | all |
+| CP-22 | `cp22_metadata_of_another_is_used` | all |
+| CP-07 | `cp07_sign_in_reaches_a_host_that_is_closed` | all |
+| CP-22 | `cp22_code_goes_to_a_host_that_nobody_was_shown` | all |
+| CP-22 | `cp22_token_for_a_whole_host_is_not_said_to_be_one` | all |
+| CP-22 | `cp22_client_id_is_shown_to_another_login_server` | all |
+| CP-22 | `cp22_two_sign_ins_get_into_each_other` | all |
+| CP-08 | `cp08_sign_in_outlives_its_session` | all |
+| CP-22 | `cp22_refresh_token_goes_to_another_place` | all |
+| CP-22 | `cp22_two_sessions_refresh_at_once` | all |
+| CP-22 | `cp22_sign_in_that_is_over_is_tried_again` | all |
+| CP-22 | `cp22_token_is_used_before_it_is_kept` | all |
+| CP-22 | `cp22_sign_out_leaves_something_behind` | all |
+| CP-03 | `cp03_mcp_call_is_sent_again_after_a_refresh` | all |
+| CP-22 | `cp22_sandbox_has_tokens_made_without_end` | all |
+| CP-22 | `cp22_refused_call_ends_a_sign_in` | all |
+| CP-22 | `cp22_sandbox_sets_the_pace_of_refreshes` | all |
+| CP-22 | `cp22_login_server_out_of_order_is_asked_at_the_same_pace` | all |
+| CP-22 | `cp22_old_account_comes_back_after_a_new_sign_in` | all |
+| CP-22 | `cp22_silent_store_is_taken_for_an_empty_one` | all |
+| CP-22 | `cp22_token_that_has_worked_counts_as_one_in_vain` | all |
+| CP-22 | `cp22_server_is_lost_after_a_new_token` | all |
+| CP-22 | `cp22_more_scope_is_asked_for_without_the_user` | all |
+| CP-06 | `cp06_oauth_secret_is_in_an_error` | all |
+| CP-22 | `cp22_follower_waits_for_nothing` | all |
+| CP-22 | `cp22_gui_sign_in_opens_without_the_users_word` | all |
+| CP-22 | `cp22_gui_yes_is_in_sight_before_what_speaks_against_it` | all |
+| CP-22 | `cp22_sign_in_opens_without_the_users_word` | all |
+| CP-06 | `cp06_sign_in_is_an_argument_or_a_file_of_its_own` | linux |
+| CP-22 | `cp22_card_leaves_out_where_something_goes` | all |
+| CP-06 | `cp06_oauth_secret_is_shown_or_seen_inside` | macos |
+| CP-06 | `cp06_oauth_secret_is_shown_or_seen_inside` | linux |
+| CP-22 | `cp22_client_id_is_used_at_any_login_server` | all |
+| CP-22 | `cp22_challenge_is_read_otherwise_than_written` | all |
+| CP-22 | `cp22_document_is_looked_for_at_another_host` | all |
+| CP-22 | `cp22_metadata_of_another_resource_is_used` | all |
+| CP-22 | `cp22_login_server_is_chosen_by_somebody_else` | all |
+| CP-22 | `cp22_metadata_of_another_issuer_is_used` | all |
+| CP-22 | `cp22_more_is_asked_for_than_the_user_wants` | all |
+| CP-22 | `cp22_registration_takes_a_secret` | all |
+| CP-22 | `cp22_page_says_something_else_than_what_was_checked` | all |
+| CP-22 | `cp22_answer_of_another_login_server_is_taken` | all |
+| CP-22 | `cp22_token_that_cannot_be_used_is_kept` | all |
+| CP-22 | `cp22_kept_sign_in_is_read_as_another` | all |
+| CP-22 | `cp22_old_token_comes_back_after_a_refresh` | all |
 | CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | macos |
 | CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | linux |
 | CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | macos |

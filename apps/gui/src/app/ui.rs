@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use piecrust_client::{MAX_NAME, OFFER_WARNING, what_goes};
+use piecrust_client::{MAX_NAME, OFFER_WARNING, SignInCard, what_goes};
 
 use super::choices::{self, words};
 use super::panels::{Panel, Place, Side};
@@ -88,6 +88,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     match &app.dialog {
         Some(Dialog::Link(address)) => ask_about(address, k, &mut layers),
         Some(Dialog::Offer(port, _)) => offer(*port, k, &mut layers),
+        Some(Dialog::SignIn(card, _)) => sign_in(card, k, &mut layers),
         Some(Dialog::Shortcuts) => shortcuts(app, k, &mut layers),
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
@@ -544,6 +545,43 @@ fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
         .child(paragraph(server, theme::BODY_STRONG, k.fg.neutral))
         .child(paragraph(OFFER_WARNING, theme::BODY, k.fg.neutral));
     framed(card, k, content, buttons, layers);
+}
+
+/// Where the user signs in at an MCP server, and who gets what of it.
+fn sign_in(card: &SignInCard, k: &Kit, layers: &mut Vec<El>) {
+    // Below all that is read, not in the footer: where the card is higher than the window, the yes
+    // comes after what speaks against it.
+    let buttons = row()
+        .w_full()
+        .gap(S2)
+        .justify_end()
+        .child(button("취소", k).on_press(close).build(k).autofocus())
+        .child(
+            button("브라우저에서 열기", k)
+                .on_press(App::open_sign_in)
+                .build(k),
+        );
+    let lines = card.lines.iter().map(|(what, says)| {
+        col()
+            .w_full()
+            .child(paragraph(*what, theme::SMALL, k.fg.muted))
+            .child(paragraph(says.as_str(), theme::CODE, k.fg.neutral))
+    });
+    let notes = card.notes.iter();
+    let notes = notes.map(|note| paragraph(note.as_str(), theme::BODY, k.fg.neutral));
+    let server = format!("MCP 서버 {}", card.server);
+    let content = col()
+        .w_full()
+        .gap(S4)
+        .child(paragraph(server, theme::BODY_STRONG, k.fg.neutral))
+        .child(col().w_full().gap(S2).children(lines))
+        .child(col().w_full().gap(S2).children(notes))
+        .child(buttons);
+    let card = Card::alert("sign-in", SignInCard::QUESTION)
+        .width(theme::DIALOG)
+        .close_button(false)
+        .on_close_tx(close);
+    framed(card, k, content, Vec::new(), layers);
 }
 
 /// A question about the session. The answer that changes nothing has the keyboard, so that Enter

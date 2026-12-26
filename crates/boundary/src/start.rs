@@ -338,6 +338,35 @@ fn in_keychain(account: &str) -> Result<Option<SecretString>, String> {
     }
 }
 
+/// The Keychain as the place of sign-ins at MCP servers (ADR 0014). An entry that this program has
+/// made is read by it without a question.
+#[cfg(target_os = "macos")]
+pub(crate) struct Keychain;
+
+#[cfg(target_os = "macos")]
+impl crate::oauth::Vault for Keychain {
+    fn lasts(&self) -> bool {
+        true
+    }
+
+    fn read(&self, account: &str) -> Result<Option<SecretString>, String> {
+        in_keychain(account)
+    }
+
+    fn write(&self, account: &str, secret: &SecretString) -> Result<(), String> {
+        let secret = secret.expose_secret().as_bytes();
+        security_framework::passwords::set_generic_password(KEY_SERVICE, account, secret)
+            .map_err(|error| error.to_string())
+    }
+
+    fn forget(&self, account: &str) -> Result<(), String> {
+        match security_framework::passwords::delete_generic_password(KEY_SERVICE, account) {
+            Err(error) if error.code() != ERR_SEC_ITEM_NOT_FOUND => Err(error.to_string()),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Runs a part of the start that waits for the disk or for a process, off the runtime and not for
 /// ever. What a late part holds is let go when it is done.
 async fn part<T: Send + 'static>(
@@ -396,6 +425,7 @@ async fn begin(
         llm_key,
         git_token,
         mcp_token,
+        sign_ins,
         outside,
     } = start;
     // Beside what is kept of the session, so they go with it.
@@ -582,6 +612,7 @@ async fn begin(
             git_token: Arc::clone(&git_token),
             mcp: remote.clone(),
             mcp_token: Arc::clone(&mcp_token),
+            sign_ins: Arc::clone(&sign_ins),
             policy: Arc::clone(&policy),
             packs: inputs.state_dir.clone(),
             questions: questions.clone(),

@@ -1,6 +1,6 @@
 //! The panel of the servers in the sandbox, and the way of one into the user's own browser.
 
-use piecrust_client::{MAX_SERVERS, OFFER_WARNING, Server, approval};
+use piecrust_client::{MAX_SERVERS, Mcp, OFFER_WARNING, Server, approval};
 
 use super::*;
 use crate::shared::kit::{KitEnv, theme};
@@ -330,4 +330,95 @@ fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
         ui.press(Key::Down);
         assert!(at(&ui) < before, "{name}");
     }
+}
+
+/// The server names the place, and the user sees all that speaks for or against it before their
+/// own browser goes there.
+#[test]
+fn cp22_gui_sign_in_opens_without_the_users_word() {
+    const SHOW: &str = "로그인하는 곳 보기";
+    const YES: &str = "브라우저에서 열기";
+    let mcp = |mcp: Mcp| Update::Found(Ask::Mcp, Found::Mcp(Ok(Box::new(mcp))));
+    let asks = |ui: &Ui| {
+        let names = ui.names("alertdialog");
+        names.contains(&"내 브라우저에서 로그인할까요?".into())
+    };
+    let page = "https://login.example.com/authorize?state=0123456789abcdef";
+    for size in [WIDE, SMALL] {
+        let mut ui = Ui::new(size);
+        ui.write("/mcp");
+        ui.press(Key::Enter);
+        drop(ui.sent());
+        // It opens nothing by itself, and asks for the next step.
+        ui.update(mcp(fixtures::mcp_sign_in()));
+        assert_eq!(ui.sent(), [Command::Ask(Ask::McpFollow(0))]);
+        assert!(!asks(&ui));
+        // Neither Enter nor Esc agrees to it.
+        for key in [Key::Enter, Key::Escape] {
+            ui.click("button", SHOW);
+            assert!(asks(&ui));
+            for part in [
+                "MCP 서버 notes",
+                "https://login.example.com",
+                "https://mcp.example.com/notes/mcp",
+                "로그인 결과를 받는 곳",
+                "https://auth.example.net",
+                "notes.read notes.write offline_access",
+                "저장소가 없습니다",
+                "같은 서비스인지",
+            ] {
+                assert!(ui.shows(part), "{part}: {:#?}", ui.texts());
+            }
+            ui.press(key);
+            assert!(!asks(&ui));
+            assert_eq!(ui.opened(), Vec::<String>::new());
+        }
+        // The second click of a double click, right where the question came up.
+        ui.window.click_by_role("button", SHOW);
+        ui.window.click_by_role("button", YES);
+        ui.settle();
+        assert!(asks(&ui));
+        assert_eq!(ui.opened(), Vec::<String>::new());
+        // The same again changes nothing.
+        ui.update(mcp(fixtures::mcp_sign_in()));
+        assert!(asks(&ui));
+        ui.click("button", YES);
+        assert_eq!(ui.opened(), [page]);
+        assert!(!asks(&ui));
+
+        // The question does not outlive what it was about.
+        ui.click("button", SHOW);
+        ui.update(mcp(fixtures::mcp_signed_out()));
+        assert!(!asks(&ui) && ui.shows("로그인 필요"));
+        drop(ui.sent());
+        ui.click("button", "로그인");
+        let name = || Text::new("notes");
+        assert_eq!(ui.sent(), [Command::Ask(Ask::McpSignIn(name()))]);
+        assert!(!ui.names("button").contains(&"로그아웃".into()));
+        ui.update(mcp(fixtures::mcp_signed_in()));
+        assert!(!ui.names("button").contains(&"로그인".into()));
+        ui.click("button", "로그아웃");
+        assert_eq!(ui.sent(), [Command::Ask(Ask::McpSignOut(name()))]);
+        assert_eq!(ui.opened(), Vec::<String>::new());
+    }
+}
+
+/// Where the card is higher than the window, the yes is below all that is read.
+#[test]
+fn cp22_gui_yes_is_in_sight_before_what_speaks_against_it() {
+    const YES: &str = "브라우저에서 열기";
+    let mut ui = Ui::new((480.0, 360.0));
+    ui.write("/mcp");
+    ui.press(Key::Enter);
+    let mcp = Found::Mcp(Ok(Box::new(fixtures::mcp_sign_in())));
+    ui.update(Update::Found(Ask::Mcp, mcp));
+    ui.click("button", "로그인하는 곳 보기");
+    ui.settle();
+    assert!(ui.window.try_click_by_role("button", YES).is_err());
+    assert_eq!(ui.opened(), Vec::<String>::new());
+    for _ in 0..2 {
+        ui.press(Key::PageDown);
+    }
+    ui.click("button", YES);
+    assert_eq!(ui.opened().len(), 1);
 }

@@ -1,17 +1,18 @@
 //! The MCP servers of the session: what each is, where it runs and what it offers.
 
 use piecrust_client::{
-    COMMAND_NOTE, Mcp, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, Tone, mcp_servers,
+    Ask, COMMAND_NOTE, Mcp, McpServer, McpTool, NO_SERVERS, NOT_READ, SCHEMA_NOTE, SIGN_OUT,
+    SignIn, SignInCard, Tone, mcp_servers,
 };
 use piecrust_core::Text;
 use piecrust_core::status::Status;
 
-use crate::shared::Port;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, Kit, Tx, boxed, col, meanwhile, paragraph, row, tag, waits_for_another,
+    El, Kit, Tx, boxed, button, col, meanwhile, paragraph, row, tag, waits_for_another,
 };
 use crate::shared::panel::{self, Top, details, panel, source_mark};
+use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "MCP 서버";
 
@@ -21,6 +22,18 @@ pub(crate) struct Page {
     pub(crate) found: Option<Result<Box<Mcp>, Text>>,
     /// The explanations are open.
     details: bool,
+    /// A page that did not open in the user's browser.
+    pub(crate) unopened: Option<String>,
+}
+
+impl Page {
+    /// Whether a sign-in still waits for what this card says.
+    pub(crate) fn has(&self, card: &SignInCard) -> bool {
+        let found = self.found.iter().flatten();
+        let servers = found.flat_map(|mcp| mcp_servers(mcp, &Status::default()));
+        let mut cards = servers.filter_map(|server| server.sign_in?.card);
+        cards.any(|other| other == *card)
+    }
 }
 
 pub(crate) fn focus(tx: &mut Tx) {
@@ -50,7 +63,7 @@ pub(crate) fn view<S: 'static>(
                 let page = (port.get_mut)(state);
                 page.details = !page.details;
             };
-            let (mut content, why) = listed(mcp, status, k);
+            let (mut content, why) = listed(mcp, page.unopened.as_deref(), status, k, port);
             content.push(details(page.details, k, flip, why));
             content
         }
@@ -60,7 +73,13 @@ pub(crate) fn view<S: 'static>(
 }
 
 /// What is shown, and the explanations that wait below it.
-fn listed(mcp: &Mcp, status: &Status, k: &Kit) -> (Vec<El>, Vec<El>) {
+fn listed<S: 'static>(
+    mcp: &Mcp,
+    unopened: Option<&str>,
+    status: &Status,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> (Vec<El>, Vec<El>) {
     let quiet = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
     let path = paragraph(
         format!("설정 {}", mcp.file.as_str()),
@@ -95,14 +114,21 @@ fn listed(mcp: &Mcp, status: &Status, k: &Kit) -> (Vec<El>, Vec<El>) {
     let mut from = None;
     let each = servers.iter().map(|server| {
         let mark = from.replace(server.from) != Some(server.from);
-        one(server, mark.then(|| source_mark(server.from, k)), k)
+        let mark = mark.then(|| source_mark(server.from, k));
+        one(server, mark, unopened, k, port)
     });
     // A server is a thing of several lines.
     content.extend((!servers.is_empty()).then(|| col().w_full().gap(S4).children(each)));
     (content, why)
 }
 
-fn one(server: &McpServer, mark: Option<El>, k: &Kit) -> El {
+fn one<S: 'static>(
+    server: &McpServer,
+    mark: Option<El>,
+    unopened: Option<&str>,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> El {
     let color = match server.tone {
         Tone::Plain => k.fg.muted,
         Tone::Good => k.fg.positive,
@@ -146,8 +172,65 @@ fn one(server: &McpServer, mark: Option<El>, k: &Kit) -> El {
         .child(paragraph(server.how.as_str(), theme::CODE, k.fg.muted))
         .children(trouble)
         .children(advice)
+        .children(
+            server
+                .sign_in
+                .as_ref()
+                .map(|now| account(&server.name, now, unopened, k, port)),
+        )
         .children(tools)
         .children(more)
+}
+
+fn account<S: 'static>(
+    server: &str,
+    now: &SignIn,
+    unopened: Option<&str>,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> El {
+    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.neutral);
+    let press = |name: &str, request: Box<dyn Fn() -> Request>| {
+        button(name, k)
+            .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, request(), tx))
+            .build(k)
+    };
+    let name = Text::new(server);
+    let begins = now.begins.map(|words| {
+        let name = name.clone();
+        press(
+            words,
+            Box::new(move || Request::Look(Ask::McpSignIn(name.clone()))),
+        )
+    });
+    let shows = now.card.clone().map(|card| {
+        press(
+            "로그인하는 곳 보기",
+            Box::new(move || Request::SignIn(Box::new(card.clone()))),
+        )
+    });
+    let ends = now.ends.then(|| {
+        press(
+            SIGN_OUT,
+            Box::new(move || Request::Look(Ask::McpSignOut(name.clone()))),
+        )
+    });
+    let page = now.card.as_ref().map(|card| &*card.page);
+    let unopened = page.filter(|page| Some(*page) == unopened).map(|page| {
+        let words = "브라우저를 열지 못했습니다. 이 주소를 직접 여세요:";
+        let page = Text::new(page);
+        let page = paragraph(page.as_str(), theme::CODE, k.fg.neutral);
+        boxed(k, col().gap(S1).child(note(words)).child(page))
+    });
+    let buttons = [begins, shows, ends].into_iter().flatten();
+    let buttons = row().w_full().flex_wrap().gap(S2).children(buttons);
+    col()
+        .key("account")
+        .w_full()
+        .gap(S1)
+        .children(now.notes.iter().map(|words| note(words)))
+        .children(unopened)
+        .child(buttons.key("buttons").mt(S1))
 }
 
 fn tool(part: &McpTool, k: &Kit) -> El {

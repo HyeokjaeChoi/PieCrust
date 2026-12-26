@@ -193,7 +193,7 @@ impl Replay {
 
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
-            "short" | "servers" | "untouched" => fixtures::short_session(),
+            "short" | "servers" | "untouched" | "account" => fixtures::short_session(),
             "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
@@ -291,6 +291,7 @@ impl Replay {
             waits: self.name == "waits",
             refuses_offers: self.name == "servers",
             no_files: self.name == "untouched",
+            signs_in: self.name == "account",
             branched: None,
         };
         let replay = self.clone();
@@ -324,6 +325,8 @@ struct Process {
     refuses_offers: bool,
     /// Going back to a message would change no file.
     no_files: bool,
+    /// The one MCP server is one where the user signs in.
+    signs_in: bool,
     branched: Option<String>,
 }
 
@@ -473,6 +476,17 @@ impl Process {
                 Ok(Command::Ask(ask @ Ask::Offer(port))) if self.refuses_offers => {
                     let found = Found::Offered(port, Err(Text::new("그 서버가 답하지 않습니다")));
                     self.tell(Update::Found(ask, found))?;
+                }
+                // Nothing follows: the page of the replay is not a real one.
+                Ok(Command::Ask(Ask::McpFollow(_))) if self.signs_in => {}
+                Ok(Command::Ask(ask @ (Ask::Mcp | Ask::McpSignIn(_) | Ask::McpSignOut(_))))
+                    if self.signs_in =>
+                {
+                    let mcp = match ask {
+                        Ask::McpSignOut(_) => fixtures::mcp_signed_out(),
+                        _ => fixtures::mcp_sign_in(),
+                    };
+                    self.tell(Update::Found(ask, Found::Mcp(Ok(Box::new(mcp)))))?;
                 }
                 Ok(Command::Ask(Ask::Points(at))) if self.no_files => {
                     let empty = Look {
@@ -806,7 +820,9 @@ pub fn found(ask: &Ask) -> Found {
             ..fixtures::changes(SAMPLE_DIFF)
         })),
         Ask::Environment => Found::Environment(Ok(Box::new(fixtures::environment()))),
-        Ask::Mcp => Found::Mcp(Ok(Box::new(fixtures::mcp()))),
+        Ask::Mcp | Ask::McpFollow(_) | Ask::McpSignIn(_) | Ask::McpSignOut(_) => {
+            Found::Mcp(Ok(Box::new(fixtures::mcp())))
+        }
         Ask::Files => Found::Files(Ok(fixtures::files())),
         Ask::Folders(paths) => {
             let each = |path: &FilePath| (path.clone(), Ok(fixtures::folder(path)));

@@ -2,11 +2,14 @@
 //! and a server that remembers what it was asked for.
 
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 
 use piecrust_boundary::approvals::{Answer, Ending, Event, What};
-use piecrust_client::{Ask, Found, mcp_servers};
-use piecrust_core::{Item, Session, Turn};
-use piecrust_testkit::{Block, FakeMcp, Fate, Reply};
+use piecrust_client::{Ask, Found, Mcp, SignIn, mcp_servers};
+use piecrust_core::{Item, Session, Text, Turn};
+use piecrust_testkit::{Account, Block, FakeMcp, Fate, Reply};
+use tokio::task::spawn_blocking;
 
 use super::cp06::everything;
 use super::fixture::{
@@ -28,8 +31,12 @@ fn server(sessions: bool) -> Tried<FakeMcp> {
 
 /// A session with this server in `mcp.toml`.
 async fn open(place: &Place, server: &FakeMcp) -> Tried<Open> {
+    open_with(place, server, SERVERS).await
+}
+
+async fn open_with(place: &Place, server: &FakeMcp, servers: &str) -> Tried<Open> {
     place.private("s")?;
-    fs::write(place.path("s/mcp.toml"), SERVERS).map_err(said)?;
+    fs::write(place.path("s/mcp.toml"), servers).map_err(said)?;
     let mut world = place.world();
     let names = &mut world.names;
     names.insert("mcp.example.com.".to_owned(), vec![ADDRESS.into()]);
@@ -170,6 +177,164 @@ fn look(place: &Place, open: &Open) -> Tried<Vec<(&'static str, String)>> {
         ("the files of the session", files),
         ("arguments and environments of all processes", processes()?),
     ])
+}
+
+const SIGNS_IN: &str = "[servers.linear]\nurl = 'https://mcp.example.com/mcp'\noauth = true\n\
+                        allow = ['get_issue']\n";
+
+/// The one remote server, as the panel gets it.
+async fn panel(open: &Open, ask: Ask) -> Tried<Mcp> {
+    match open.handle.find(&ask).await {
+        Found::Mcp(Ok(mcp)) => Ok(*mcp),
+        other => Err(said(other)),
+    }
+}
+
+fn account(mcp: &Mcp) -> Tried<SignIn> {
+    let servers = mcp_servers(mcp, Session::default().status()).into_iter();
+    let mut accounts = servers.filter_map(|server| server.sign_in);
+    accounts.next().ok_or_else(|| "nobody signs in".to_owned())
+}
+
+/// Two whole sessions of one user. In the first one code inside does what it can at a server where
+/// the user is not signed in, and then the user signs in; their browser is this test. The second
+/// one has the tools. Nothing of the sign-in is anywhere but in the store and at the server.
+pub(crate) fn cp06_oauth_secret_is_shown_or_seen_inside() -> Tried {
+    let root = Root::new()?;
+    let by_hand = r#"node -e 'const { url, headers } = JSON.parse(require("fs").readFileSync(
+          process.env.PI_CODING_AGENT_DIR + "/mcp.json")).mcpServers.linear;
+        const send = (path, method, params) => fetch(path, { method: "POST",
+          headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })
+          .then((got) => got.text()).then(console.log, console.log);
+        (async () => {
+          await send(url, "tools/list", {});
+          await send(url, "tools/call", { name: "get_issue", arguments: { id: 7 } });
+          await send(url, "sign_in", {});
+          for (const path of ["/sign_in", "/callback?code=x&state=y", "/authorize"])
+            await send(url + path, "tools/list", {});
+        })()'"#;
+    let read = call("mcp__linear__get_issue", r#"{"id":7}"#);
+    let look_around = bash(r#"env; cat "$PI_CODING_AGENT_DIR/mcp.json""#);
+    let place = Place::new(
+        &root,
+        "a",
+        [bash(by_hand), done(), look_around, read, done()],
+    )?;
+    let given = Account {
+        access: format!("ACCESS-MARKER-{}", place.mcp_token),
+        refresh: format!("REFRESH-MARKER-{}", place.mcp_token),
+    };
+    let server = FakeMcp::with_account("mcp.example.com", given.clone()).map_err(said)?;
+    on_runtime(async {
+        let open = open_with(&place, &server, SIGNS_IN).await?;
+        open.submit("go on").await?;
+        let session = open.until(Turn::Idle).await?;
+        let found = outputs(&session);
+        let mut seen = vec![("the first sandbox", found.concat())];
+        check(found.concat().contains("not signed in"), "refused", &found)?;
+        let mcp = panel(&open, Ask::Mcp).await?;
+        let before = account(&mcp)?;
+        same(
+            "a sign-in",
+            (before.begins, before.card),
+            (Some("로그인"), None),
+        )?;
+        same("requests", server.requests().len(), 0)?;
+
+        // The user's press, and what a UI does until there is something to show.
+        let mut mcp = panel(&open, Ask::McpSignIn(Text::new("linear"))).await?;
+        let card = loop {
+            if let Some(card) = account(&mcp)?.card {
+                break card;
+            }
+            check(account(&mcp)?.begins.is_none(), "it goes on", &mcp)?;
+            mcp = panel(&open, Ask::McpFollow(mcp.version)).await?;
+        };
+        let field = |name: &str| {
+            let (_, query) = card.page.split_once('?')?;
+            let mut pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+            pairs.find_map(|(key, value)| (key == name).then(|| value.to_owned()))
+        };
+        let state = field("state").ok_or("no state")?;
+        let back = field("redirect_uri").ok_or("no way back")?;
+        let back = back.replace("%3A", ":").replace("%2F", "/");
+        let host = back
+            .strip_prefix("http://")
+            .and_then(|back| back.split('/').next());
+        let host = host.ok_or("no host")?.to_owned();
+        let code = FakeMcp::CODE;
+        let request =
+            format!("GET /callback?code={code}&state={state} HTTP/1.1\r\nhost: {host}\r\n\r\n");
+        let page = spawn_blocking(move || {
+            let mut browser = TcpStream::connect(host)?;
+            browser.write_all(request.as_bytes())?;
+            let mut page = String::new();
+            browser.read_to_string(&mut page).map(|_| page)
+        });
+        let page = page.await.map_err(said)?.map_err(said)?;
+        check(page.starts_with("HTTP/1.1 200"), "the page", &page)?;
+        while account(&mcp)?.card.is_some() {
+            mcp = panel(&open, Ask::McpFollow(mcp.version)).await?;
+        }
+        let after = account(&mcp)?;
+        check(after.ends && after.begins.is_none(), "signed in", &after)?;
+        let later = after
+            .notes
+            .iter()
+            .any(|note| note.contains("다음 세션부터"));
+        check(later, "the tools come later", &after)?;
+        seen.push(("the first panel", format!("{mcp:?}{after:?}{page}")));
+        let first = "arguments and environments beside the first session";
+        seen.push((first, processes()?));
+        open.end().await?;
+
+        let open = open_with(&place, &server, SIGNS_IN).await?;
+        open.submit("go on").await?;
+        let session = open.until(Turn::Idle).await?;
+        let found = outputs(&session);
+        check(
+            found.concat().contains("done: get_issue"),
+            "the call",
+            &found,
+        )?;
+        let mcp = panel(&open, Ask::Mcp).await?;
+        let status = format!("{:?}", mcp_servers(&mcp, session.status()));
+        check(status.contains("됨 · "), "it works", &status)?;
+        seen.push(("the second panel", format!("{mcp:?}{status}")));
+        seen.push(("the second sandbox", found.concat()));
+        seen.push(("what the model hears", said(place.model.requests())));
+        seen.extend(look(&place, &open)?);
+
+        // The twin: each of them was in use, where it belongs.
+        let kept = place.sign_ins.at("https://mcp.example.com/mcp");
+        let kept = kept.ok_or("nothing is kept")?;
+        check(kept.contains(&given.refresh), "kept", "the refresh token")?;
+        let requests = server.requests();
+        let redeemed = requests.iter().find(|request| request.path == "/token");
+        let redeemed = redeemed.and_then(|request| request.body.as_str());
+        let verifier =
+            redeemed.and_then(|form| form.split_once("code_verifier=")?.1.split('&').next());
+        let verifier = verifier.ok_or("no verifier")?;
+        same("the verifier", verifier.len(), 64)?;
+        for secret in [&*given.access, &*given.refresh, code, verifier] {
+            for (what, text) in &seen {
+                check(
+                    !text.contains(secret),
+                    "a secret of the sign-in is in",
+                    what,
+                )?;
+            }
+        }
+        for request in requests {
+            check(
+                !said(&request).contains(&open.token),
+                "the session's",
+                &request,
+            )?;
+        }
+        open.end().await.map(drop)
+    })
 }
 
 /// Two files of the user speak against each other, and the one that closes counts.
