@@ -546,6 +546,9 @@ fn cp12_gui_error_does_not_say_what_to_do_next() {
         "{:#?}",
         ui.texts()
     );
+    // What came is kept for who asks for it.
+    assert!(!ui.shows("rate_limit_error"), "{:#?}", ui.texts());
+    ui.click("button", "자세히");
     assert!(ui.shows("rate_limit_error"), "{:#?}", ui.texts());
     // Only at the last problem.
     let buttons = ui.names("button");
@@ -707,7 +710,7 @@ fn cp12_gui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     assert!(ui.window.file_dialog().is_some());
     drops(&mut ui, &[folder.join("shot.png"), folder.join("note.txt")]);
     assert!(
-        ui.shows("shot.png · 67 B") && ui.shows("note.txt · 6 B"),
+        ui.shows("shot.png · 67바이트") && ui.shows("note.txt · 6바이트"),
         "{:?}",
         ui.texts()
     );
@@ -720,7 +723,7 @@ fn cp12_gui_attached_file_is_not_sent_or_cannot_be_taken_off() {
         matches!(&sent[..], [Command::Attach { text, steers: false, .. }] if text == "이거 봐")
     );
     assert_eq!(attached_names(&sent[0]), ["shot.png"]);
-    assert!(!ui.shows("shot.png · 67 B"));
+    assert!(!ui.shows("shot.png · 67바이트"));
 
     // The message names the file without the way to it.
     let prompt = format!("이거 봐{ATTACHED_MARK}\n- /s/ro/attached/0/shot.png");
@@ -735,9 +738,9 @@ fn cp12_gui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     drops(&mut ui, &[folder.join("note.txt")]);
     ui.press(Key::Enter);
     drop(ui.sent());
-    assert!(!ui.shows("note.txt · 6 B"));
+    assert!(!ui.shows("note.txt · 6바이트"));
     ui.update(Update::Returned(String::new()));
-    assert!(ui.shows("note.txt · 6 B"), "{:?}", ui.texts());
+    assert!(ui.shows("note.txt · 6바이트"), "{:?}", ui.texts());
     remove(folder);
 }
 
@@ -768,7 +771,7 @@ fn cp12_gui_pasted_image_or_file_is_lost() {
     let image = ClipboardImage::from_png(png).unwrap();
     clipboard.set_content(ClipboardContent::default().with_image(image));
     paste(&mut ui);
-    assert!(ui.shows("붙여넣은 그림.png · 67 B"), "{:?}", ui.texts());
+    assert!(ui.shows("붙여넣은 그림.png · 67바이트"), "{:?}", ui.texts());
     clipboard.set_text("붙인 글");
     paste(&mut ui);
     ui.press(Key::Enter);
@@ -846,13 +849,13 @@ fn cp07_gui_attached_file_goes_to_another_workspace() {
     ui.update(Update::OtherBuild);
     ui.update(attached(9, &work, Session::default()));
     assert!(
-        ui.shows("note.txt · 6 B") && !ui.shows(hint),
+        ui.shows("note.txt · 6바이트") && !ui.shows(hint),
         "{:?}",
         ui.texts()
     );
     ui.update(attached(8, &other, Session::default()));
     assert!(
-        !ui.shows("note.txt · 6 B") && ui.shows(hint),
+        !ui.shows("note.txt · 6바이트") && ui.shows(hint),
         "{:?}",
         ui.texts()
     );
@@ -863,10 +866,10 @@ fn cp07_gui_attached_file_goes_to_another_workspace() {
     // Nothing was there to judge by what was picked before the first session.
     let mut ui = Ui::begin(USUAL, false, Some(Open::Existing(id(9))));
     drops(&mut ui, &[folder.join("note.txt")]);
-    assert!(ui.shows("note.txt · 6 B"), "{:?}", ui.texts());
+    assert!(ui.shows("note.txt · 6바이트"), "{:?}", ui.texts());
     ui.update(attached(9, &work, Session::default()));
     assert!(
-        !ui.shows("note.txt · 6 B") && ui.shows(hint),
+        !ui.shows("note.txt · 6바이트") && ui.shows(hint),
         "{:?}",
         ui.texts()
     );

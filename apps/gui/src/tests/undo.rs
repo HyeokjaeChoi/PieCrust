@@ -20,7 +20,7 @@ const OTHERS: &str = "고침 · Cargo.lock";
 const STAYS: &str = "고침 · docs/latest";
 const CHOSEN: [&str; 3] = ["src/parser.rs", "src/lines.rs", "tests/windows.txt"];
 const CONFIRMS: [&str; 4] = [
-    "에이전트가 실행 중인 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
+    "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
     "이 세션은 끝나고, 실행 중인 작업도 함께 끝납니다.",
     "커밋과 이미 밖으로 나간 것은 되돌리지 않습니다.",
     "지금 파일은 30일 동안 남아, 되돌리기를 취소할 수 있습니다.",
@@ -248,7 +248,7 @@ fn cp21_gui_way_back_cannot_be_taken() {
     ui.update(ways(fixtures::ways_back()));
     for said in [
         UNDO,
-        "되돌리기 전의 파일이 3MB를 씁니다",
+        "되돌리기 전의 파일이 3.0 MiB를 씁니다",
         "2일 전 · 파일 1개",
     ] {
         assert!(ui.shows(said), "{said}: {:?}", ui.texts());
@@ -439,10 +439,7 @@ fn cp21_gui_file_name_is_drawn_with_what_changes_how_it_reads() {
 fn cp21_gui_place_does_not_say_where_its_information_is_from() {
     let count = |ui: &Ui, source: Source| {
         let texts = ui.texts();
-        texts
-            .iter()
-            .filter(|text| text.contains(source.label()))
-            .count()
+        texts.iter().filter(|text| *text == source.label()).count()
     };
     // The message is from inside, the lists are found outside.
     let mut ui = Ui::with(USUAL, false, three_prompts());
@@ -456,6 +453,11 @@ fn cp21_gui_place_does_not_say_where_its_information_is_from() {
         (count(&ui, Source::Inside), count(&ui, Source::Outside)),
         (1, 1)
     );
+    // The mark of the panels, which tells all of it to who asks.
+    let notes = ui.names("note");
+    for source in [Source::Inside, Source::Outside] {
+        assert!(notes.iter().any(|note| note == source.words()), "{notes:?}");
+    }
     ui.click("button", FILES_TOO);
     let at = asked_points(&ui);
     ui.update(looked(at, Ok(fixtures::look())));
@@ -470,4 +472,55 @@ fn cp21_gui_place_does_not_say_where_its_information_is_from() {
         (count(&ui, Source::Inside), count(&ui, Source::Outside)),
         (0, 1)
     );
+}
+
+#[test]
+fn cp21_gui_way_back_reads_as_a_title_in_the_middle_of_a_button() {
+    let mut ui = Ui::with(USUAL, false, three_prompts());
+    press_on_message(&mut ui, 1);
+    ui.update(ways(fixtures::ways_back()));
+    ui.settle();
+    let elements = ui.window.elements();
+    let row = elements
+        .iter()
+        .find(|element| element.accessible_name.as_deref() == Some(WAY))
+        .unwrap();
+    let under = format!("{}/", row.path);
+    let words = elements
+        .iter()
+        .find(|element| element.path.starts_with(&under) && element.text.is_some())
+        .unwrap();
+    let left = words.rect[0] - row.rect[0];
+    assert!((left - crate::shared::kit::theme::S2).abs() < 0.5, "{left}");
+}
+
+#[test]
+fn cp21_gui_files_below_the_edge_of_the_list_are_missed() {
+    let mut long = fixtures::look();
+    long.files = (0..40)
+        .map(|number| Listed {
+            path: FilePath::new(&format!("src/generated/module_{number}.rs")).unwrap(),
+            effect: Effect::Changes,
+            mark: Mark::Chosen,
+        })
+        .collect();
+    for size in [SMALL, USUAL] {
+        let mut ui = Ui::with(size, false, three_prompts());
+        let at = list(&mut ui);
+        ui.update(looked(at, Ok(long.clone())));
+        ui.settle();
+        let elements = ui.window.elements();
+        let list = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some("files"))
+            .unwrap();
+        let [x, y, width, height] = list.rect;
+        // A thumb at the right edge of the list, without a pointer or a turn of the wheel.
+        let bar = ui.window.instances.iter().any(|instance| {
+            let [left, top, wide, tall] = instance.rect;
+            let edge = left >= x + width - 14.0 && left + wide <= x + width + 0.5;
+            edge && wide <= 10.0 && tall >= 16.0 && top >= y - 0.5 && top + tall <= y + height + 0.5
+        });
+        assert!(bar, "{size:?}: no bar in {:?}", list.rect);
+    }
 }

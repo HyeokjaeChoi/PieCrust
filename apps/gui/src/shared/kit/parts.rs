@@ -951,13 +951,7 @@ pub(crate) fn commanded<S: 'static>(
             .w_full()
             .gap(theme::S2)
             .child(paragraph(sentence, theme::NOTE, k.fg.neutral))
-            .child(
-                boxed(
-                    k,
-                    row().gap(theme::S2).items_start().child(words).child(copy),
-                )
-                .pr(theme::S1),
-            )
+            .child(boxed(k, row().gap(theme::S2).center_y().child(words).child(copy)).pr(theme::S1))
             .children(rest),
     )
 }

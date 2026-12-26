@@ -511,6 +511,34 @@ fn cp12_gui_what_explains_a_missing_key_is_cut_off() {
                 text.is_some_and(|text| text.starts_with("까닭"))
             })
             .unwrap();
+        // The ground of the line that opens reaches out on both sides of its words, and what
+        // scrolls does not cut it. The command of one line is level with the button that copies.
+        let named = |name: &str| {
+            let found = elements.iter().find(|element| {
+                element.role == "button" && element.accessible_name.as_deref() == Some(name)
+            });
+            found.unwrap().rect
+        };
+        let [x, _, width, _] = named("자세히");
+        assert!(
+            x >= shown.rect[0] && x + width <= shown.rect[0] + shown.rect[2],
+            "{size:?}: {x} {width} in {:?}",
+            shown.rect
+        );
+        let command = elements
+            .iter()
+            .find(|element| {
+                let text = element.text.as_deref();
+                text.is_some_and(|text| text.contains("add-generic-password"))
+            })
+            .unwrap()
+            .rect;
+        let copy = named("명령 복사");
+        let middle = |rect: [f32; 4]| rect[1] + rect[3] / 2.0;
+        assert!(
+            (middle(command) - middle(copy)).abs() < 1.0,
+            "{size:?}: {command:?} beside {copy:?}"
+        );
         let bottom = |rect: [f32; 4]| rect[1] + rect[3];
         // All of it in the usual window. The smallest one has room for some lines, and the rest
         // scrolls.

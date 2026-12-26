@@ -2373,3 +2373,25 @@ fn cp12_gui_menu_below_the_input_covers_it() {
         }
     }
 }
+
+#[test]
+fn cp12_gui_tooltip_of_a_button_above_the_code_covers_it() {
+    let mut ui = Ui::new(USUAL);
+    ui.click("button", "바뀐 내용");
+    ui.changes(&four_hunks());
+    for name in ["봤음으로 표시", "이 묶음 버리기", "의 바뀐 것 모두 버리기"] {
+        ui.window.pointer_move(0.0, 0.0);
+        ui.seconds(2);
+        let before = ui.window.drawn_above("바뀐 내용");
+        let [x, y, width, height] = named(&ui, "button", name).rect;
+        ui.window.pointer_move(x + width / 2.0, y + height / 2.0);
+        ui.seconds(2);
+        let mut tips = ui.window.drawn_above("바뀐 내용");
+        tips.retain(|tip| !before.contains(tip));
+        assert!(!tips.is_empty(), "{name}: no tooltip");
+        for tip in tips {
+            let [_, top, _, tall] = tip.rect;
+            assert!(top + tall <= y + 0.5, "{name}: {top}+{tall} over {y}");
+        }
+    }
+}

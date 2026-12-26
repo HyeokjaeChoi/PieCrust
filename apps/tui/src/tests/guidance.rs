@@ -42,7 +42,7 @@ fn cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing() {
     let screen = ui.screen();
     for line in [
         "계획 모드: 켜짐",
-        "라 보장이",
+        "보장이 아닙니다",
         "에이전트가 제안한 계획",
         "lines()",
         "완료  실패하는 테스트 확인",

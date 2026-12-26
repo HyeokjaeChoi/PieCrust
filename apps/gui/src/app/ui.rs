@@ -475,14 +475,15 @@ const DIALOG_BODY: &str = "dialog body";
 
 /// Every dialog: its title, then what is read, which scrolls with a fade and a bar where it is
 /// too long, and then its buttons, which are always in sight.
-fn framed(card: Card, k: &Kit, content: El, buttons: Vec<El>, layers: &mut Vec<El>) {
+pub(super) fn framed(card: Card, k: &Kit, content: El, buttons: Vec<El>, layers: &mut Vec<El>) {
     let content = col()
         .key(DIALOG_BODY)
         .w_full()
         .shrink()
         .min_h(0.0)
         // As far from the edges as the title above it.
-        .child(col().w_full().px(S4).pb(S4).child(content));
+        // A list in it that keeps its own height gives way before all of it scrolls.
+        .child(col().w_full().shrink().px(S4).pb(S4).child(content));
     let card = card
         .open(true)
         .fit()
@@ -494,9 +495,17 @@ fn framed(card: Card, k: &Kit, content: El, buttons: Vec<El>, layers: &mut Vec<E
         });
     match buttons.is_empty() {
         true => card.build(k, layers),
-        false => card
-            .footer(row().gap(S2).children(buttons))
-            .build(k, layers),
+        false => {
+            // They wrap in a narrow window.
+            let buttons = row()
+                .w_full()
+                .gap(S2)
+                .flex_wrap()
+                .justify_end()
+                .center_y()
+                .children(buttons);
+            card.footer(buttons).build(k, layers);
+        }
     }
 }
 

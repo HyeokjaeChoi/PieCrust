@@ -418,6 +418,7 @@ fn discard_button<S: 'static>(
     hunk: Option<usize>,
     words: &str,
 ) -> El {
+    // Its tooltip and that of its neighbor stand above the row: below, they would lie on the code.
     faint_button(k, &TRASH, words)
         .press_on_return(true)
         .on_press(move |state: &mut S, tx: &mut Tx| {
@@ -426,6 +427,7 @@ fn discard_button<S: 'static>(
             }
         })
         .build(k)
+        .help_above()
 }
 
 /// What is below a line: a comment or the field for one.
@@ -501,7 +503,8 @@ fn hunk_head<S: 'static>(
     let bin = discard_button(k, port, file, Some(hunk), "이 묶음 버리기");
     // The ring lies against the button: with a gap it would leave the head and be cut.
     let ring = |button: El| button.focus_ring(theme::RING, 0.0, k.fg.accent);
-    let buttons = row().gap(S1).child(ring(mark.build(k))).child(ring(bin));
+    let mark = ring(mark.build(k).help_above());
+    let buttons = row().gap(S1).child(mark).child(ring(bin));
     let head = row()
         .key(format!("hunk {file} {hunk}"))
         .role("group")

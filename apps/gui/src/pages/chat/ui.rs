@@ -21,6 +21,7 @@ use crate::shared::kit::{
     popping, pressable, prose, raised, row, step_line, swapping, tag, thumbnail, unfolding,
     waits_for_another,
 };
+use crate::shared::panel::details;
 use crate::shared::{Port, Request};
 
 pub(super) const TRANSCRIPT: &str = "transcript";
@@ -377,9 +378,13 @@ impl<S: 'static> Row<S> {
                 let event = match refused(text.as_str()) {
                     // What it means in our words, and below it what came.
                     Some(ours) => {
-                        let came = paragraph(text.as_str(), theme::SMALL, k.fg.muted);
+                        let open = chat.unfolded.contains_key(&id);
+                        let came = open.then(|| {
+                            let came = paragraph(text.as_str(), theme::SMALL, k.fg.muted);
+                            self.marked(chat, id, Part::Text, came)
+                        });
                         self.event(chat, id, Some(sign), "오류", &Text::new(ours))
-                            .child(self.marked(chat, id, Part::Text, came))
+                            .child(details(open, k, self.toggle(id), came))
                     }
                     None => self.event(chat, id, Some(sign), "오류", text),
                 };
@@ -1457,10 +1462,12 @@ fn notice(k: &Kit, title: &'static str, said: El, most: f32, button: Option<El>)
         .gap(S1)
         .child(tag(title, theme::UI_STRONG, k.fg.neutral))
         .child(
-            // A reason can be long.
+            // A reason can be long. The ground of a line that opens reaches out on both sides of
+            // the words, and what scrolls would cut it.
             col()
                 .key("reason")
-                .w_full()
+                .mx(-S2)
+                .px(S2)
                 .max_h(most)
                 .scroll(ScrollSpec::default())
                 .child(said),

@@ -98,7 +98,7 @@ fn cp12_prompt_that_comes_back_is_lost_or_replaces_what_was_written() {
 fn cp11_session_of_another_build_is_restarted_without_a_yes() {
     let mut ui = Ui::begin(80, 24, Some(Open::Existing(id(1))));
     ui.update(Update::OtherBuild);
-    ui.shows("다시 시작하면 실행 중인 작업과 에이전트가 띄운");
+    ui.shows("다시 시작하면 실행 중인 작업과 에이전트가");
     // A key that is held down agrees to nothing.
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::ListSessions]);

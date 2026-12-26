@@ -543,13 +543,13 @@ fn cp07_tui_attached_file_goes_to_another_workspace() {
     there(&mut ui, 1, &work);
     let screen = ui.screen();
     assert!(
-        screen.contains("note.txt · 6 B") && !screen.contains(hint),
+        screen.contains("note.txt · 6바이트") && !screen.contains(hint),
         "{screen}"
     );
     there(&mut ui, 2, &other);
     let screen = ui.screen();
     assert!(
-        !screen.contains("note.txt · 6 B") && screen.contains(hint),
+        !screen.contains("note.txt · 6바이트") && screen.contains(hint),
         "{screen}"
     );
     drop(ui.sent());
@@ -560,11 +560,11 @@ fn cp07_tui_attached_file_goes_to_another_workspace() {
     let mut ui = Ui::begin(80, 24, Some(Open::Existing(id(1))));
     attach(&mut ui);
     let screen = ui.screen();
-    assert!(screen.contains("note.txt · 6 B"), "{screen}");
+    assert!(screen.contains("note.txt · 6바이트"), "{screen}");
     there(&mut ui, 1, &work);
     let screen = ui.screen();
     assert!(
-        !screen.contains("note.txt · 6 B") && screen.contains(hint),
+        !screen.contains("note.txt · 6바이트") && screen.contains(hint),
         "{screen}"
     );
     std::fs::remove_dir_all(folder).unwrap();
@@ -595,7 +595,7 @@ fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     };
     attach(&mut ui, &dropped);
     let screen = ui.screen();
-    assert!(screen.contains("그림 · a shot.png · 8 B"), "{screen}");
+    assert!(screen.contains("그림 · a shot.png · 8바이트"), "{screen}");
     attach(&mut ui, "-");
     assert!(!ui.screen().contains("a shot.png"));
 

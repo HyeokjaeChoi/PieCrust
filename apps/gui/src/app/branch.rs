@@ -10,11 +10,12 @@ use piecrust_core::{ItemId, Source, Text};
 
 use super::{App, Dialog};
 use crate::pages::sessions::age_text;
-use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Button, Checkbox, Dialog as Card, El, Kit, ScrollSpec, boxed, col, failed, label, paragraph,
-    primary, quiet, raised, row, tag,
+    Button, Checkbox, Dialog as Card, El, Kit, boxed, col, failed, label, paragraph, primary,
+    quiet, raised, row, scrolling, side_row, tag,
 };
+use crate::shared::panel::source_mark;
 
 /// How a button of the kit looks.
 type Look_ = fn(&str, &Kit) -> Button;
@@ -33,7 +34,7 @@ const ABOUT: [&str; 2] = [
 ];
 /// What the user agrees to who has files put back.
 const CONFIRMS: [&str; 4] = [
-    "에이전트가 실행 중인 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
+    "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
     "이 세션은 끝나고, 실행 중인 작업도 함께 끝납니다.",
     "커밋과 이미 밖으로 나간 것은 되돌리지 않습니다.",
     "지금 파일은 30일 동안 남아, 되돌리기를 취소할 수 있습니다.",
@@ -317,7 +318,7 @@ pub(super) fn view(place: &Place, waits: Option<&Branching>, k: &Kit, layers: &m
     if restores.is_none()
         && let Some(prompt) = &place.prompt
     {
-        let from = tag(Source::Inside.label(), theme::SMALL, k.fg.muted);
+        let from = row().child(source_mark(Source::Inside, k));
         let message = col().key("message").w_full().gap(S1).child(from);
         body = body.child(message.child(self::message(prompt, k)));
     }
@@ -382,26 +383,11 @@ pub(super) fn view(place: &Place, waits: Option<&Branching>, k: &Kit, layers: &m
         let yes = action(primary, &name, Box::new(|app| app.confirm(true)));
         buttons.push(yes.key("confirm"));
     }
-    // They wrap in a narrow window.
-    let buttons = row()
-        .key("buttons")
-        .w_full()
-        .gap(S2)
-        .flex_wrap()
-        .justify_end()
-        .center_y()
-        .children(buttons);
-
-    Card::alert("branch", title)
-        .open(true)
-        .fit()
-        .body_padded(true)
+    let card = Card::alert("branch", title)
         .width(theme::DIALOG)
         .close_button(false)
-        .on_close_tx(super::ui::close)
-        .child(body)
-        .footer(buttons)
-        .build(k, layers);
+        .on_close_tx(super::ui::close);
+    super::ui::framed(card, k, body, buttons, layers);
 }
 
 /// Its first line, set apart as the address of a link is.
@@ -440,25 +426,32 @@ fn ways_back(ways: &Result<WaysBack, Text>, titled: bool, k: &Kit) -> Option<El>
             days_until(way.until, now),
         );
         let at = At::Restore(way.run);
-        raised(&words, k)
+        let line = row().child(label(words.clone(), theme::UI, k.fg.neutral));
+        let width = theme::DIALOG - 2.0 * S4;
+        side_row(k, k.bg.neutral_weak, words, width, line)
+            .fill(k.bg.neutral_weak.rest)
             .on_press(move |app: &mut App| app.list_files(at))
-            .build(k)
-            .w_full()
     });
-    let takes = format!(
-        "되돌리기 전의 파일이 {}를 씁니다 · {}",
-        size(ways.bytes),
-        Source::Outside.label()
-    );
+    let takes = format!("되돌리기 전의 파일이 {}를 씁니다", size(ways.bytes));
+    let takes = paragraph(takes, theme::NOTE, k.fg.muted);
+    let mark = source_mark(Source::Outside, k);
+    let head = row().gap(S2).center_y().flex_wrap();
+    // Where the title of the dialog is the heading, the mark stands by the line.
+    let head = match titled {
+        true => vec![head.child(takes).child(mark)],
+        false => {
+            let heading = label(UNDO, theme::LABEL, k.fg.neutral);
+            vec![head.child(heading).child(mark), takes]
+        }
+    };
     let list = col()
         .key("ways")
         .w_full()
         .gap(S1)
+        .pr(S3)
         .shrink()
         .min_h(least(ways.ways.len()))
         .max_h(theme::OUTPUT)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(theme::FADE)
         .children(rows);
     Some(
         col()
@@ -466,9 +459,8 @@ fn ways_back(ways: &Result<WaysBack, Text>, titled: bool, k: &Kit) -> Option<El>
             .gap(S2)
             .shrink()
             .min_h(0.0)
-            .children((!titled).then(|| label(UNDO, theme::LABEL, k.fg.neutral)))
-            .child(paragraph(takes, theme::NOTE, k.fg.muted))
-            .child(list),
+            .children(head)
+            .child(scrolling(k, list)),
     )
 }
 
@@ -483,12 +475,10 @@ fn files(mut body: El, list: &List, k: &Kit) -> El {
         Some(Err(why)) => return body.child(refusal(why, k).key("failed")),
         Some(Ok(look)) => look,
     };
-    let from = Source::Outside.label();
-    let from = match look.files.len() {
-        0 => from.to_owned(),
-        count => format!("파일 {count}개 · {from}"),
-    };
-    body = body.child(paragraph(from, theme::SMALL, k.fg.muted).key("from"));
+    let count = look.files.len();
+    let count = (count > 0).then(|| tag(format!("파일 {count}개"), theme::SMALL, k.fg.muted));
+    let from = row().key("from").gap(S2).center_y().children(count);
+    body = body.child(from.child(source_mark(Source::Outside, k)));
     if look.files.is_empty() {
         body = body.child(said("되돌릴 파일이 없습니다").key("empty"));
     } else {
@@ -520,13 +510,12 @@ fn files(mut body: El, list: &List, k: &Kit) -> El {
             .key("files")
             .w_full()
             .gap(S2)
+            .pr(S3)
             .shrink()
             .min_h(least(look.files.len()))
             .max_h(theme::OUTPUT)
-            .scroll(ScrollSpec::default())
-            .scroll_edge_fade(theme::FADE)
             .children(rows);
-        body = body.child(rows);
+        body = body.child(scrolling(k, rows));
     }
     if look.nameless > 0 {
         let stay = format!(

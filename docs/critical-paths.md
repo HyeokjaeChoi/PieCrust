@@ -1849,6 +1849,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-21 | `cp21_gui_list_of_another_message_or_way_is_shown_as_this_one` | all |
 | CP-21 | `cp21_gui_closed_place_keeps_its_list` | all |
 | CP-21 | `cp21_gui_confirmation_is_out_of_sight_when_its_button_is_there` | all |
+| CP-21 | `cp21_gui_way_back_reads_as_a_title_in_the_middle_of_a_button` | all |
+| CP-21 | `cp21_gui_files_below_the_edge_of_the_list_are_missed` | all |
 | CP-21 | `cp21_gui_way_back_cannot_be_taken` | all |
 | CP-21 | `cp21_gui_take_back_to_the_own_session_opens_instead_of_restarting` | all |
 | CP-21 | `cp21_gui_no_way_back_is_still_shown_as_a_place` | all |
@@ -1942,6 +1944,7 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard` | all |
 | CP-12 | `cp12_gui_panel_opened_by_its_key_takes_the_keyboard_to_what_is_not_chosen` | all |
 | CP-12 | `cp12_gui_card_cuts_its_buttons_or_cannot_be_read_to_its_end_by_keys` | all |
+| CP-12 | `cp12_gui_tooltip_of_a_button_above_the_code_covers_it` | all |
 | CP-12 | `cp12_hint_for_a_server_is_missing_or_stays` | all |
 | CP-12 | `cp12_model_is_told_another_thing_of_servers_than_holds` | macos |
 | CP-12 | `cp12_model_is_told_another_thing_of_servers_than_holds` | linux |

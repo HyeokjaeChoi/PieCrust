@@ -134,7 +134,8 @@ impl Chat {
             Some(Item::Tool(tool)) => {
                 at.part != Part::Text || tool_row(tool.name.as_str(), &tool.input, false).is_some()
             }
-            Some(Item::Thinking(..)) => true,
+            // What the model's provider answered is below the words that say what it means.
+            Some(Item::Thinking(..) | Item::Problem(_)) => true,
             Some(Item::User(_)) => at.start >= LONG_PROMPT,
             _ => false,
         };

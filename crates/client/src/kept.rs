@@ -48,12 +48,15 @@ pub fn days_until(until: u64, now: SystemTime) -> String {
     }
 }
 
-/// Bytes on the disk, for the user.
+/// A number of bytes, for the user.
 pub fn size(bytes: u64) -> String {
-    match bytes.div_ceil(1 << 20) {
-        0 | 1 => "1MB".to_owned(),
-        size if size < 1024 => format!("{size}MB"),
-        size => format!("{}GB", size.div_ceil(1024)),
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+    match bytes {
+        0..1024 => format!("{bytes}바이트"),
+        1024..MIB => format!("{} KiB", bytes >> 10),
+        MIB..GIB => format!("{:.1} MiB", bytes as f64 / MIB as f64),
+        _ => format!("{:.1} GiB", bytes as f64 / GIB as f64),
     }
 }
 
