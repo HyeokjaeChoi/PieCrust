@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use piecrust_client::attach::{Attachment, Folders, Picked, Tray, listed, pick, written};
 use piecrust_client::files::Files;
+use piecrust_client::plugins;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
 use piecrust_client::{Ask, Command, Naming, State, StatusPart};
@@ -437,12 +438,13 @@ impl Chat {
     /// The effects belong to the session process, which carried them out.
     pub(crate) fn apply(&mut self, event: Event) {
         let back = self.session.queue().returned_by(&event);
+        let came_back = plugins::came_back(&event);
         step(&mut self.session, event);
         for message in &back {
             self.returned(message);
         }
         if !back.is_empty() {
-            self.say("대기 중이던 메시지를 입력란에 돌려놓았습니다");
+            self.say(came_back);
         }
         self.follow_question();
         self.follow();

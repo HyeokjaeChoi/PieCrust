@@ -23,7 +23,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
+use piecrust_client::plugins::Plugins;
 use piecrust_client::{Found, LayoutFile};
+use piecrust_core::Text;
 
 use super::App;
 use crate::pages::diff::Diff;
@@ -119,6 +121,8 @@ pub(super) struct Beside {
     jobs: jobs::Page,
     memory: memory::Page,
     mcp: mcp::Page,
+    /// `None` until the first answer.
+    plugins: Option<Result<Box<Plugins>, Text>>,
     todo: todo::Page,
 }
 
@@ -146,8 +150,7 @@ impl Beside {
             Found::Review(found) => self.changes.reviewed(found),
             Found::Memory(found) => self.memory.arrived(found),
             Found::Mcp(found) => self.mcp.found = Some(found),
-            // Nothing here asks for them yet.
-            Found::Plugins(_) => {}
+            Found::Plugins(found) => self.plugins = Some(found),
             Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
                 return self.browser.arrived(found);

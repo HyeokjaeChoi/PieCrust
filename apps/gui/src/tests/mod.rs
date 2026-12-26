@@ -14,6 +14,7 @@ mod memory;
 mod motion;
 mod pages;
 mod panels;
+mod plugins;
 #[cfg(unix)]
 mod real;
 mod review;

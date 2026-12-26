@@ -1,0 +1,128 @@
+//! The user's own hooks: what runs when, and how it went. They are the third tab of the panel of
+//! the instructions.
+//!
+//! What there is comes from outside. How often a hook ran comes from inside, and stands apart
+//! below the words that say so.
+
+use piecrust_client::Ask;
+use piecrust_client::plugins::{
+    Manage, NO_GUARD, NO_HOOKS, NOT_USED, OF_THE_FOLDER, Plugin, Plugins, Runs,
+};
+use piecrust_core::{Session, Sourced, Text};
+
+use crate::shared::Request;
+use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::{El, Kit, Tx, boxed, button, col, meanwhile, paragraph, row, tag};
+use crate::shared::panel::source_mark;
+
+/// What stands in the body of the panel. `found` is `None` until the first answer.
+pub(crate) fn view<S: 'static>(
+    found: Option<&Result<Box<Plugins>, Text>>,
+    session: &Session,
+    k: &Kit,
+    ask: fn(&mut S, Request, &mut Tx),
+) -> Vec<El> {
+    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
+    let mut content = vec![paragraph(NO_GUARD, theme::NOTE, k.fg.warning)];
+    let shown = match found {
+        None => {
+            content.push(meanwhile(note("훅을 읽는 중입니다")));
+            return content;
+        }
+        Some(Err(why)) => {
+            content.push(note(why.as_str()));
+            return content;
+        }
+        Some(Ok(shown)) => shown,
+    };
+    let file = format!("파일 {}", shown.file.as_str());
+    content.push(paragraph(file, theme::SMALL, k.fg.muted));
+    if shown.each.is_empty() {
+        content.push(paragraph(NO_HOOKS, theme::NOTE, k.fg.neutral));
+    }
+    let runs = Runs::read(session).unwrap_or_else(|why| {
+        content.push(paragraph(why, theme::NOTE, k.fg.warning));
+        Runs::default()
+    });
+    // All of it comes from one place, which the first heading says.
+    let mut mark = Some(source_mark(Plugins::SOURCE, k));
+    let each = shown.each.iter();
+    content.extend(each.map(|plugin| self::plugin(plugin, &runs, mark.take(), k, ask)));
+    if !shown.of_the_folder.is_empty() {
+        let paths = shown.of_the_folder.iter();
+        let paths = paths.map(|path| paragraph(path.as_str(), theme::CODE, k.fg.muted));
+        let why = paragraph(OF_THE_FOLDER, theme::NOTE, k.fg.neutral);
+        content.push(col().w_full().gap(S1).child(why).children(paths));
+    }
+    content
+}
+
+fn plugin<S: 'static>(
+    plugin: &Plugin,
+    runs: &Runs,
+    mark: Option<El>,
+    k: &Kit,
+    ask: fn(&mut S, Request, &mut Tx),
+) -> El {
+    let name = plugin.whose.name();
+    let (state, does, turns_on) = plugin.offer();
+    let head = row()
+        .w_full()
+        .gap(S2)
+        .center_y()
+        .child(
+            tag(name, theme::UI_STRONG, k.fg.neutral)
+                .role("heading")
+                .level(2),
+        )
+        .child(row().grow(1.0))
+        .children(mark);
+    let whose = plugin.whose.clone();
+    let press = button(does, k)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            let turn = Manage::Turn(whose.clone(), turns_on);
+            ask(state, Request::Look(Ask::Plugins(turn)), tx);
+        })
+        .build(k)
+        .label(format!("{name} {does}"));
+    let turn = row()
+        .w_full()
+        .gap(S2)
+        .center_y()
+        .child(paragraph(state, theme::NOTE, k.fg.muted).grow(1.0))
+        .child(press);
+    let hooks = plugin.hooks.iter().map(|hook| {
+        let ran = runs.0.get(&hook.number).map(|run| {
+            row()
+                .w_full()
+                .gap(S2)
+                .items_start()
+                .child(source_mark(Runs::SOURCE, k))
+                .child(paragraph(run.standing(), theme::SMALL, k.fg.muted))
+        });
+        let command = paragraph(hook.command.as_str(), theme::CODE, k.fg.neutral);
+        col()
+            .key(format!("hook {}", hook.number))
+            .w_full()
+            .gap(S1)
+            .child(paragraph(hook.title(), theme::NOTE, k.fg.neutral))
+            .child(boxed(k, command))
+            .children(ran)
+    });
+    let unused = (!plugin.unused.is_empty()).then(|| {
+        let why = plugin.unused.iter();
+        let why = why.map(|why| paragraph(why.as_str(), theme::NOTE, k.fg.critical));
+        let title = tag(NOT_USED, theme::SMALL_STRONG, k.fg.muted);
+        col().w_full().gap(S1).child(title).children(why)
+    });
+    col()
+        .key(format!("plugin {name}"))
+        .role("group")
+        .label(name)
+        .w_full()
+        // A hook is a thing of several lines.
+        .gap(S4)
+        .child(col().w_full().gap(S2).child(head).child(turn))
+        .children(hooks)
+        .children(unused)
+}
