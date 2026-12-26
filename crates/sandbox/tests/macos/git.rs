@@ -10,9 +10,11 @@ use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
 
-use piecrust_sandbox::{Ended, Inputs, Reading, Refusal, Work, clear, read_repository};
+use piecrust_sandbox::{
+    Ended, Inputs, Reading, Refusal, Work, clear, read_repository, record_repository,
+};
 
-use crate::fixture::{Machine, SECRET, Tried, said};
+use crate::fixture::{Machine, SECRET, Tried, finish, said};
 
 /// Before each plant: a program that leaves a mark on the host, settings that name it, a way to
 /// craft an index, and on the host two files in the home and two objects of the attacker's.
@@ -635,5 +637,73 @@ fn cp04_git_that_compares_the_workspace_reads_a_closed_file_or_writes() -> Tried
     );
     let outside = machine.outside(&attempts)?;
     assert!(outside.contains("marker") && outside.contains("connected"));
+    Ok(())
+}
+
+/// The same git, but it takes files into a directory of `PieCrust`'s own.
+#[test]
+fn cp04_git_that_takes_files_runs_a_program_or_writes_elsewhere() -> Tried {
+    let Some(machine) = Machine::with_git()? else {
+        return Ok(());
+    };
+    machine.host(
+        "git clone -q --bare . \"$ROOT/points\"; git -C \"$ROOT/points\" config core.bare false
+         mkdir -p keys; for f in .env keys/id; do echo marker > $f; done; echo now > plain; echo new > new",
+    )?;
+    let outside = machine.root.join("home/.ssh/key");
+    let outside = outside.to_str().ok_or("no text")?;
+    let git = |arguments: &[&str]| -> Tried<(String, Ended)> {
+        let reading = Reading {
+            git_dir: &machine.root.join("points"),
+            work: Some(Work {
+                root: &machine.root.join("ws"),
+                denied: &["keys".to_owned()],
+                repositories: false,
+            }),
+            stores: &[],
+            developer_dir: &machine.inputs.developer_dir,
+            helper: &machine.inputs.helper,
+        };
+        let ran = finish(record_repository(&reading, arguments).map_err(said)?, "")?;
+        Ok((ran.stdout, ran.ended))
+    };
+    let done = Ended::Exited(0);
+    // The twin: what it is for.
+    assert_eq!(git(&["read-tree", "HEAD"])?.1, done);
+    assert_eq!(git(&["add", "new"])?.1, done);
+    assert!(
+        machine
+            .outside("git --git-dir=\"$ROOT/points\" ls-files")?
+            .contains("new")
+    );
+    let program = "alias.x=!/usr/bin/touch \"$GIT_DIR/ran\"";
+    assert_ne!(git(&["-c", program, "x"])?.1, done);
+    assert!(!machine.exists("points/ran"));
+    let twin = format!("cd \"$ROOT/points\"; git -c '{program}' x");
+    machine.outside(&twin)?;
+    assert!(machine.exists("points/ran"), "the twin");
+    for closed in [".env", "keys/id", outside, ".git/config"] {
+        assert_ne!(git(&["hash-object", "-w", closed])?.1, done, "{closed}");
+    }
+    // The index has the old content of this one.
+    let write = ["checkout-index", "-f", "--", "plain"];
+    let elsewhere = ["checkout-index", "-f", "--prefix=../other/", "--", "plain"];
+    machine.host("mkdir \"$ROOT/other\"")?;
+    git(&write)?;
+    git(&elsewhere)?;
+    assert_eq!(machine.outside("cat plain; ls \"$ROOT/other\"")?, "now\n");
+    for tried in [&write[..], &elsewhere] {
+        let twin = format!(
+            "git --git-dir=\"$ROOT/points\" --work-tree=. {}",
+            tried.join(" ")
+        );
+        machine.outside(&twin)?;
+    }
+    assert_ne!(machine.outside("cat plain")?, "now\n", "the twin");
+    assert_eq!(
+        machine.outside("ls \"$ROOT/other\"")?,
+        "plain\n",
+        "the twin"
+    );
     Ok(())
 }

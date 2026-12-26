@@ -7,6 +7,7 @@ use piecrust_core::Text;
 use serde::{Deserialize, Serialize};
 
 use crate::SessionId;
+use crate::points::Lost;
 
 /// Bytes of a [`Kept`] in JSON.
 pub const MAX_KEPT: usize = 64 << 10;
@@ -24,7 +25,7 @@ pub enum Kept {
     /// own, and the record of the approvals. `told` is what the user was told, as
     /// [`Weighed`](KeptAnswer::Weighed) said it. If more would be lost by now, nothing is deleted
     /// and the new count comes back.
-    Delete { id: SessionId, told: Option<u32> },
+    Delete { id: SessionId, told: Weighed },
     /// Looks for these words in the names of all sessions and in what was said and done in them.
     Search(String),
     /// Writes the conversation as Markdown into a new file at this absolute path, which the user
@@ -39,10 +40,7 @@ pub enum Kept {
 #[serde(deny_unknown_fields)]
 pub enum KeptAnswer {
     Renamed,
-    /// How many commits, and changes put aside with `git stash`, are nowhere but in the session.
-    /// They were counted in files that code inside the sandbox has written. `None` if they could
-    /// not be counted: there may be some.
-    Weighed(Option<u32>),
+    Weighed(Weighed),
     /// It is gone. The lines are for the user.
     Deleted(Vec<Text>),
     /// The sessions with the words in them, the last used first.
@@ -57,6 +55,27 @@ pub enum KeptAnswer {
     Imported(SessionId),
     /// Nothing was done. A sentence for the user.
     Refused(Text),
+}
+
+/// What is lost with a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Weighed {
+    /// How many commits, and changes put aside with `git stash`, are nowhere but in the session.
+    /// They were counted in files that code inside the sandbox has written. `None` if they could
+    /// not be counted: there may be some.
+    pub commits: Option<u32>,
+    pub ways_back: Lost,
+}
+
+/// Without a way back.
+impl From<Option<u32>> for Weighed {
+    fn from(commits: Option<u32>) -> Self {
+        Self {
+            commits,
+            ways_back: Lost::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

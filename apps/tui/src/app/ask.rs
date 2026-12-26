@@ -4,13 +4,14 @@
 use std::borrow::Cow;
 
 use crossterm::event::KeyEvent;
-use piecrust_client::{SessionId, what_goes};
+use piecrust_client::{SessionId, Weighed, what_goes};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
 use crate::shared::keys::Key;
-use crate::shared::text::{indent, paint, paint_clipped, paint_wrapped, row};
-use crate::shared::{keys, theme};
+use crate::shared::scroll::Scroll;
+use crate::shared::text::{indent, paint, paint_clipped, row, wrap};
+use crate::shared::{Reply, keys, theme};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Question {
@@ -20,7 +21,7 @@ pub(super) enum Question {
         id: SessionId,
         title: String,
         /// How much would be lost that is nowhere else, if that is known.
-        weighed: Option<u32>,
+        weighed: Weighed,
     },
     /// The session runs in a process of another build.
     Restart,
@@ -37,6 +38,8 @@ pub(super) enum Answer {
 pub(super) struct Ask {
     pub(super) question: Question,
     yes: bool,
+    /// Of the words, where they are longer than the screen.
+    scroll: Scroll,
 }
 
 impl Ask {
@@ -44,19 +47,29 @@ impl Ask {
         Self {
             question,
             yes: false,
+            scroll: Scroll::default(),
         }
     }
 
-    pub(super) fn hints() -> Vec<Key> {
-        vec![
+    pub(super) fn hints(&self) -> Vec<Key> {
+        // First, so that a narrow screen still has it.
+        let more = self.scroll.hint().map(|_| keys::PAGE_DOWN.to("더 보기"));
+        let hints = [
             keys::UP.to("위"),
             keys::DOWN.to("아래"),
             keys::ENTER.to("고르기"),
             keys::ESCAPE.to("그대로 두기"),
-        ]
+        ];
+        more.into_iter().chain(hints).collect()
     }
 
     pub(super) fn key(&mut self, key: &KeyEvent) -> Answer {
+        if keys::PAGE_UP.is(key) || keys::PAGE_DOWN.is(key) {
+            return match self.scroll.key(key) {
+                Reply::Redraw => Answer::Redraw,
+                _ => Answer::Nothing,
+            };
+        }
         let yes = if keys::UP.is(key) {
             false
         } else if keys::DOWN.is(key) {
@@ -77,11 +90,11 @@ impl Ask {
         }
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame, area: Rect) {
+    pub(super) fn draw(&mut self, frame: &mut Frame, area: Rect) {
         let (title, about, no, yes): (_, Cow<str>, _, _) = match &self.question {
             Question::Delete { title, weighed, .. } => (
                 Cow::from(format!("이 세션을 지울까요? {title}")),
-                what_goes(*weighed).into(),
+                what_goes(weighed).into(),
                 "그대로 두기",
                 "세션 지우기",
             ),
@@ -98,11 +111,27 @@ impl Ask {
                 "세션을 끝내고 다시 시작",
             ),
         };
+        let inner = indent(area, theme::INDENT);
+        let mut rows = Vec::new();
+        wrap(&about, 0, inner.width.into(), |start, end| {
+            rows.push(about.get(start..end).unwrap_or_default());
+        });
+        // The answers are on the screen whatever the length of the words.
+        let height = usize::from(area.height);
+        let fits = rows.len() + 5 <= height;
+        let (top, room) = if fits {
+            (1, rows.len())
+        } else {
+            (0, height.saturating_sub(3))
+        };
+        self.scroll.fit(rows.len(), room);
         let buffer = frame.buffer_mut();
         let place = |at| indent(row(area, at), theme::INDENT);
-        paint_clipped(buffer, place(1), &title, theme::STRONG);
-        let inner = indent(area, theme::INDENT);
-        let mut at = paint_wrapped(buffer, inner, 2, &about, theme::PLAIN);
+        paint_clipped(buffer, place(top), &title, theme::STRONG);
+        for (at, words) in self.scroll.shown(&rows) {
+            paint(buffer, place(top + 1 + at), words, theme::PLAIN);
+        }
+        let mut at = top + room + usize::from(fits);
         for (answer, words) in [(false, no), (true, yes)] {
             at += 1;
             let picked = answer == self.yes;

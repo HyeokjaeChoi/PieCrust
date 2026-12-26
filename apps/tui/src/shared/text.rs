@@ -2,6 +2,7 @@
 //! session process is `DisplayText` already, and the input cleans what is typed.
 
 use std::ops::Range;
+use std::time::{Duration, SystemTime};
 
 use piecrust_core::find::Words;
 use ratatui::buffer::{Buffer, CellWidth};
@@ -261,4 +262,17 @@ pub(crate) fn skip_columns(text: &str, columns: usize) -> &str {
         left = left.saturating_sub(width(grapheme));
     }
     if left == 0 && columns == 0 { text } else { "" }
+}
+
+/// How long ago a time in seconds since 1970 was.
+pub(crate) fn age(now: Option<SystemTime>, last_used: u64) -> String {
+    let now = now.and_then(|now| now.duration_since(SystemTime::UNIX_EPOCH).ok());
+    let age = now.unwrap_or(Duration::ZERO).as_secs();
+    let minutes = age.saturating_sub(last_used) / 60;
+    match minutes {
+        0 => "방금".into(),
+        1..60 => format!("{minutes}분 전"),
+        60..1440 => format!("{}시간 전", minutes / 60),
+        _ => format!("{}일 전", minutes / 1440),
+    }
 }

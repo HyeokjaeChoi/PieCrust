@@ -38,7 +38,7 @@ fn delete(n: u64) -> Ui {
 }
 
 fn weighed(n: u64, count: Option<u32>) -> Update {
-    Update::Kept(Kept::Weigh(of(n)), KeptAnswer::Weighed(count))
+    Update::Kept(Kept::Weigh(of(n)), KeptAnswer::Weighed(count.into()))
 }
 
 #[test]
@@ -60,13 +60,16 @@ fn cp04_session_is_deleted_without_saying_what_is_lost() {
     let agree = |ui: &mut Ui, told| {
         ui.key(KeyCode::Down, NONE);
         ui.key(KeyCode::Enter, NONE);
-        let kept = Kept::Delete { id: of(3), told };
+        let kept = Kept::Delete {
+            id: of(3),
+            told: Option::into(told),
+        };
         assert_eq!(ui.sent(), [Command::Kept(kept.clone())]);
         kept
     };
     // There is more by now, and it is asked again.
     let kept = agree(&mut ui, Some(0));
-    ui.update(Update::Kept(kept, KeptAnswer::Weighed(None)));
+    ui.update(Update::Kept(kept, KeptAnswer::Weighed(None.into())));
     assert!(
         ui.screen().contains("확인하지 못했습니다"),
         "{}",
@@ -96,7 +99,7 @@ fn cp04_session_that_was_deleted_stays_on_the_screen() {
     ui.sent();
     let kept = Kept::Delete {
         id: of(3),
-        told: Some(0),
+        told: Some(0).into(),
     };
     let line = Text::new("남은 파일이 있습니다");
     ui.update(Update::Kept(kept, KeptAnswer::Deleted(vec![line])));

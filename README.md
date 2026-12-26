@@ -6,12 +6,12 @@
 
 ## 빌드
 
-필요한 것: [rustup](https://rustup.rs), Node 24 이상, Bash(Windows는 Git Bash), [cargo-nextest](https://nexte.st).
+필요한 것: [rustup](https://rustup.rs), Node 24 이상, Bash(Windows는 Git Bash), [cargo-nextest](https://nexte.st), [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). cargo-deny는 CI와 같은 버전이어야 하고, 없거나 다르면 `gate.sh full`이 설치 명령을 알려 준다.
 
 ```sh
 rustup toolchain install                       # rust-toolchain.toml의 버전
 cargo install --locked cargo-nextest@0.9.154
-corepack enable; pnpm install --frozen-lockfile --prod   # 계약 테스트가 띄울 pi
+corepack enable; pnpm install --frozen-lockfile --filter @piecrust/pi-extension   # pi와 TypeScript
 git config core.hooksPath .githooks            # commit과 push 전에 게이트를 돌린다
 scripts/gate.sh full
 ```
@@ -24,7 +24,7 @@ scripts/gate.sh full
 |---|---|
 | `scripts/gate.sh fast` | repo 규칙과 형식. commit 전에 돈다 |
 | `scripts/gate.sh check` | 코드가 바뀌었으면 lint와 순수 crate의 테스트까지. 에이전트가 멈출 때 돈다 |
-| `scripts/gate.sh full` | 전부. push 전과 CI에서 돈다 |
+| `scripts/gate.sh full` | 전부: 위에 더해 모든 테스트, 확장의 타입 검사(`tsc`), 의존성의 라이선스와 출처(`cargo deny`). push 전과 CI에서 돈다. CI는 타입과 의존성을 따로 도는 job에서 본다 |
 
 ## 실행
 
