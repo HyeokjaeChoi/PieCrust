@@ -754,9 +754,10 @@ async fn cp24_host_is_opened_without_the_users_word() {
     let (answer, ()) = tokio::join!(desk.answer(&request), yes);
     let untrusted = "the page did not open: net::ERR_CERT_AUTHORITY_INVALID";
     assert_eq!(answer, Err(said(untrusted)));
-    // Chrome's page about it, which comes later than its answer, has no way on.
-    let way_on = "typeof loadTimeData == 'undefined' ? 'not yet' \
-                  : String(loadTimeData.getBoolean('overridable'))";
+    // Chrome's page about it, which comes later than its answer, has no way on. What it knows comes
+    // later still, and until then it throws.
+    let way_on = "(() => { try { return String(loadTimeData.getBoolean('overridable')); } \
+                  catch { return 'not yet'; } })()";
     let until = Instant::now() + PATIENCE;
     let mut told = world.evaluate(way_on).await;
     while told == "not yet" {
@@ -1436,7 +1437,14 @@ impl Ui {
         while !so(self) {
             let next = tokio::time::timeout_at(until, self.viewer.next()).await;
             let next = next.ok().filter(|_| tokio::time::Instant::now() < until);
-            match next.unwrap_or_else(|| panic!("{what}: {}", self.all())) {
+            let Some(next) = next else {
+                panic!(
+                    "{what}: {}, the page: {}",
+                    self.all(),
+                    self.page_says().await
+                );
+            };
+            match next {
                 ToUi::Browser(seen) => self.seen = *seen,
                 ToUi::Picture(picture) => {
                     self.hands.obey(ToBrowser::Drawn(picture.number));
@@ -1457,6 +1465,20 @@ impl Ui {
             chrome.with(|state| state.tabs.iter().map(of).collect::<Vec<_>>())
         });
         format!("{:?}, pictures of {pictures:?}, {down:?}", self.seen)
+    }
+
+    /// The same by the word of the page, which may keep what it saw in `saw`.
+    async fn page_says(&self) -> String {
+        let (Some(chrome), Some(number)) = (self.hands.desk.running(), self.seen.shown) else {
+            return "none".to_owned();
+        };
+        let page = tab::Page {
+            chrome: &chrome,
+            number,
+        };
+        let look = "JSON.stringify([scrollY, innerHeight, document.visibilityState, \
+                    document.hasFocus(), Math.round(performance.now()), self.saw])";
+        page.evaluate(look).await.unwrap_or_default()
     }
 
     fn shown(&self) -> Option<&TabSeen> {
@@ -1789,6 +1811,12 @@ async fn cp24_input_of_the_user_does_something_else() {
 <button style='top:250px' onclick=\"window.open('https://not-open.example/')\">Four</button>
 <p style='top:300px;cursor:pointer'>words to copy</p>
 <script>
+  self.saw = [];
+  for (const type of ['mousedown', 'mouseup', 'click', 'scroll', 'visibilitychange', 'blur', 'focus'])
+    addEventListener(type, (event) => {
+      saw.push([Math.round(performance.now()), type, event.clientY, scrollY, event.target.id]);
+      saw.splice(0, saw.length - 20);
+    }, true);
   onkeydown = onkeyup = (event) => { document.title += `${event.type.slice(3)}(${event.key},${event.keyCode})`; };
   onwheel = () => setTimeout(() => { document.title = field.value = 'at ' + scrollY; }, 300);
   document.querySelector('p').onmousedown = (event) => { document.title = 'clicks ' + event.detail + ' ' + event.isTrusted; };
