@@ -434,10 +434,11 @@ async fn closed(ready: &SignInReady) {
     timeout(PATIENCE, closed).await.expect("the door is open");
 }
 
+/// Status 0 if nobody answers: the wait may end while this one is still connecting.
 async fn knock(port: u16, request: &str) -> Reply {
-    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-        .await
-        .unwrap();
+    let Ok(mut stream) = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await else {
+        return Reply::parse(b"");
+    };
     let _sent = stream.write_all(request.as_bytes()).await;
     Reply::read(&mut stream).await
 }
