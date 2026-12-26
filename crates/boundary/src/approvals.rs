@@ -130,21 +130,21 @@ const SPENT: &str = "for each of their prompts the user lets 100 calls go out wi
                      prompt";
 const NOT_TOLD: &str = "PieCrust could not tell the user of it";
 
-const NOT_CHECKED: &str = "PieCrust는 이 commit의 내용을 확인하지 않았습니다.";
+const NOT_CHECKED: &str = "PieCrust는 이 커밋의 내용을 확인하지 않았습니다.";
 const UNRELATED: &str =
-    "이 commit과 상관없는 데이터도 올라갈 수 있고, 거부된 뒤에도 원격에 남을 수 있습니다.";
-const MAY_DROP: &str = "기존 commit이 사라질 수 있습니다.";
+    "이 커밋과 상관없는 데이터도 올라갈 수 있고, 거부된 뒤에도 원격에 남을 수 있습니다.";
+const MAY_DROP: &str = "기존 커밋이 사라질 수 있습니다.";
 const NOT_BROUGHT: &str =
-    "이 commit은 사용자의 저장소에 없어서, 승인하기 전에 `git log`나 `git diff`로 볼 수 없습니다.";
-const TAKES_PUSHES: &str = "이 host를 열면 샌드박스 안의 코드가 자기 token으로 여기에 push할 수 있습니다. 그런 push는 PieCrust가 묻지 않습니다.";
+    "이 커밋은 사용자의 저장소에 없어서, 승인하기 전에 `git log`나 `git diff`로 볼 수 없습니다.";
+const TAKES_PUSHES: &str = "이 호스트를 열면 샌드박스 안의 코드가 자기 token으로 여기에 push할 수 있습니다. 그런 push는 PieCrust가 묻지 않습니다.";
 
 /// The first for a program that runs what it finds in files. The others are for every command.
-const RUNS_CODE: &str = "빌드 도구나 스크립트 실행기입니다. 에이전트가 쓴 워크스페이스의 코드가 당신 계정의 모든 권한으로 실행될 수 있습니다.";
-const OUTSIDE: &str = "샌드박스 밖에서 당신 계정의 모든 권한으로 실행되고, 출력은 에이전트와 LLM 제공자에게 전달됩니다.";
+const RUNS_CODE: &str = "빌드 도구나 스크립트 실행기입니다. 에이전트가 쓴 워크스페이스의 코드가 사용자 계정의 모든 권한으로 실행될 수 있습니다.";
+const OUTSIDE: &str = "샌드박스 밖에서 사용자 계정의 모든 권한으로 실행되고, 출력은 에이전트와 LLM 제공자에게 전달됩니다.";
 const FILES: &str = "워크스페이스의 파일은 에이전트가 썼을 수 있고, 파일 이름이 워크스페이스 밖의 파일로 이어질 수도 있습니다.";
 const ENDS: &str = "시간 제한은 없고, 작업을 중지하면 멈춥니다. 끝나면 남은 프로세스도 끝내지만, 스스로 분리된 프로세스는 남을 수 있습니다.";
 
-const WITH_TOKEN: &str = "이 요청은 당신의 계정으로 서버에 전달되고 되돌릴 수 없습니다.";
+const WITH_TOKEN: &str = "이 요청은 사용자의 계정으로 서버에 전달되고 되돌릴 수 없습니다.";
 const WITHOUT_TOKEN: &str = "이 요청은 서버에 전달되고 되돌릴 수 없습니다.";
 const ANYONE: &str = "샌드박스 안의 어떤 프로그램이든 보냈을 수 있습니다.";
 const ANSWER: &str = "답은 에이전트와 LLM 제공자에게 전달됩니다.";
@@ -1417,7 +1417,7 @@ fn warnings(action: &Action) -> Vec<String> {
         }));
     }
     let warnings: &[&str] = match action {
-        Action::Push(push) if push.may_drop_commits() => &[NOT_CHECKED, UNRELATED, MAY_DROP],
+        Action::Push(push) if push.may_drop_commits() => &[MAY_DROP, NOT_CHECKED, UNRELATED],
         Action::Push(_) => &[NOT_CHECKED, UNRELATED],
         Action::OpenHost(host) if takes_pushes(host) => &[TAKES_PUSHES],
         Action::OpenHost(_) => &[],

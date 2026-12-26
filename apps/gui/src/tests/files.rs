@@ -55,7 +55,7 @@ fn cp12_gui_file_cannot_be_found_read_or_named_in_a_message() {
         for name in [
             "docs, 변경 있음",
             "target, git 무시",
-            "latest, link",
+            "latest, 링크",
             "README.md",
         ] {
             assert!(ui.names("button").contains(&name.into()), "{name}");
@@ -128,7 +128,7 @@ fn cp12_gui_file_behind_an_at_sign_is_not_offered_or_takes_words_along() {
     ui.press(Key::Enter);
     assert_eq!(ui.answer(), [Ask::Files]);
     assert_eq!(ui.names("option")[..2], ["docs/설계 노트.md", "src/lib.rs"]);
-    assert!(ui.shows("샌드박스 안에서 온 내용"));
+    assert!(ui.shows("샌드박스 안의 내용"));
     // It follows a syllable that is not finished, and leaves Enter and Esc to the input method.
     ui.window.ime(Ime::Preedit("노".into(), None, Vec::new()));
     ui.settle();

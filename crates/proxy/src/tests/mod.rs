@@ -11,8 +11,11 @@ mod hostile;
 #[cfg(unix)]
 mod listener;
 mod llm;
+mod makers;
 mod mcp;
+mod oauth;
 mod push;
+mod search;
 mod serve;
 mod spending;
 mod spending_replay;
@@ -29,9 +32,11 @@ use piecrust_policy::Policy;
 use piecrust_policy::approval::{Action, Answer, Approved, Effect, Event, UiId, step};
 use piecrust_policy::cost::{Kept, Ledger};
 use piecrust_policy::domain::Host;
+use piecrust_policy::makers::ANTHROPIC;
 use piecrust_policy::mcp::{Address, Name, Remote};
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::recovery::{read, recover};
+use piecrust_policy::search::Searched;
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use secrecy::ExposeSecret;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -44,14 +49,15 @@ use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
 use crate::{
-    Config, Fake, GitToken, Keep, Limits, McpToken, News, Proxy, Question, Spending, provider,
+    Config, Fake, GitToken, Keep, Limits, Makers, McpToken, News, Proxy, Question, Search, Shelf,
+    Spending, provider,
 };
 
 /// Stands for the user's key. It must show up at the fake LLM API and nowhere else.
 const KEY: &str = "sk-ant-MARKER-OF-THE-REAL-KEY";
 /// A public address. Nothing is sent to it: the fake outside routes it to the test.
 const LLM_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(160, 79, 104, 10));
-const TARGET: &str = "POST /v1/messages?beta=true";
+const TARGET: &str = "POST /llm/anthropic/v1/messages?beta=true";
 
 /// What a user's yes to this host gives. No other way leads to an `Approved`.
 fn approved(name: &str) -> Approved<Host> {
@@ -153,7 +159,13 @@ struct World {
     spending: Spending,
     news: mpsc::Receiver<News>,
     records: Records,
+    search: Search,
+    keeping: Keeping,
+    makers: Makers,
 }
+
+/// What a test does when the list of searches is written.
+type Keeping = Arc<Mutex<Box<dyn FnMut(&[Searched]) -> io::Result<()> + Send>>>;
 
 /// What was written down of the costs, the last one last.
 #[derive(Clone, Default)]
@@ -230,6 +242,18 @@ impl World {
         questions: mpsc::Sender<Question>,
         (mcp, mcp_token): (Vec<(Name, Remote)>, McpToken),
     ) -> Self {
+        let of_mcp = (mcp, mcp_token, Shelf::default());
+        Self::with_sign_ins(policy, fake, limits, git_token, questions, of_mcp).await
+    }
+
+    async fn with_sign_ins(
+        policy: &str,
+        fake: Fake,
+        limits: Limits,
+        git_token: GitToken,
+        questions: mpsc::Sender<Question>,
+        (mcp, mcp_token, sign_ins): (Vec<(Name, Remote)>, McpToken, Shelf),
+    ) -> Self {
         let (asked, dialed) = (fake.asked.clone(), fake.dialed.clone());
         let policy = Arc::new(Mutex::new(parsed(policy).unwrap()));
         let packs = format!("piecrust-packs-{:016x}", RandomState::new().hash_one(0_u8));
@@ -237,15 +261,23 @@ impl World {
         std::fs::create_dir(&packs).unwrap();
         let records = Records::default();
         let (spending, news) = Spending::new(Ledger::default(), records.keep());
+        let keeping: Keeping = Arc::new(Mutex::new(Box::new(|_| Ok(()))));
+        let keep = Arc::clone(&keeping);
+        let keep = move |listed: &[Searched]| keep.lock().unwrap()(listed);
+        let search = Search::new(Some(Vec::new()), Arc::new(keep));
+        let makers = Makers::default();
+        makers.open(&ANTHROPIC, KEY.into()).unwrap();
         let config = Config {
-            llm_key: KEY.into(),
+            makers: makers.clone(),
             git_token,
             mcp,
             mcp_token,
+            sign_ins: Arc::new(sign_ins),
             policy: policy.clone(),
             packs: packs.clone(),
             questions,
             spending: spending.clone(),
+            search: search.clone(),
             outside: fake.into(),
         };
         let proxy = Proxy::start_with(config, limits).await.unwrap();
@@ -260,6 +292,9 @@ impl World {
             spending,
             news,
             records,
+            search,
+            keeping,
+            makers,
         }
     }
 

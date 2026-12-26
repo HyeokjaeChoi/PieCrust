@@ -1,20 +1,24 @@
-//! The LLM route: one checked request to the LLM API, sent with the real key.
+//! The LLM route: one checked request to the API of a maker, sent with its real key.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 
 use http_body_util::{BodyExt, Either, Full, Limited};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
+use hyper::client::conn::http1::SendRequest;
 use hyper::header::{
     ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HOST, HeaderValue,
     TRANSFER_ENCODING, USER_AGENT,
 };
+use hyper::http::response::Parts;
 use hyper::{Request, Response, StatusCode};
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::llm::{self, Refusal, Upstream};
-use secrecy::ExposeSecret;
+use piecrust_policy::makers::{self, Maker};
+use secrecy::{ExposeSecret, SecretString};
 use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::timeout;
 
@@ -66,6 +70,56 @@ impl Models {
         now.asked.truncate(MODELS);
         now.instead.extend(instead.map(str::to_owned));
     }
+}
+
+/// Before the name of a maker in the path of a request.
+pub(crate) const PREFIX: &str = "/llm/";
+
+/// The makers that the conversation of this session may go to, with their keys. Every clone is the
+/// same one.
+///
+/// Whoever runs the session opens one when the user chooses a model of it, and for nothing that the
+/// sandbox says. Its key is not here before that. It stays open: the conversation has gone there.
+#[derive(Debug, Clone, Default)]
+pub struct Makers(Arc<Mutex<BTreeMap<&'static str, SecretString>>>);
+
+impl Makers {
+    /// An error if this cannot be a key: one with a line break in it would write a header of its
+    /// own.
+    pub fn open(&self, maker: &'static Maker, key: SecretString) -> io::Result<()> {
+        if HeaderValue::from_str(key.expose_secret()).is_err() {
+            let problem = "the LLM key is not a header value";
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, problem));
+        }
+        self.now().insert(maker.id, key);
+        Ok(())
+    }
+
+    pub fn is_open(&self, maker: &Maker) -> bool {
+        self.now().contains_key(maker.id)
+    }
+
+    fn header(&self, maker: &Maker) -> Option<(&'static str, HeaderValue)> {
+        let (name, before) = maker.key;
+        let now = self.now();
+        let key = now.get(maker.id)?.expose_secret();
+        let mut value = HeaderValue::from_str(&format!("{before}{key}")).ok()?;
+        value.set_sensitive(true);
+        Some((name, value))
+    }
+
+    pub(crate) fn now(&self) -> MutexGuard<'_, BTreeMap<&'static str, SecretString>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What the sandbox hears when the user has not chosen a model of this maker.
+fn closed(maker: &Maker) -> String {
+    format!(
+        "PieCrust refused this request: the user has chosen no model of {} in this session, and \
+         only the user can",
+        maker.name
+    )
 }
 
 /// The body of the API's answer, passed on as it arrives. The connection to the API lives
@@ -124,6 +178,15 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
         .uri
         .path_and_query()
         .map_or("", |target| target.as_str());
+    // What stands between the two is a name of the table, or this is no target at all.
+    let named = target
+        .strip_prefix(PREFIX)
+        .and_then(|rest| makers::named(rest.strip_suffix(llm::TARGET)?));
+    let maker = named.ok_or_else(not_found)?;
+    if !shared.makers.is_open(maker) {
+        shared.spending.closed(maker);
+        return Err(refusal(StatusCode::FORBIDDEN, &closed(maker)));
+    }
 
     // One length, in digits. hyper has dropped a length that came with a transfer
     // encoding, so a request with both ends here too.
@@ -177,9 +240,10 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
         .map(|(name, value)| (name.as_str(), value.as_bytes()))
         .collect();
     let decision = llm::check(
+        maker,
         &llm::Request {
             method: head.method.as_str(),
-            target,
+            target: llm::TARGET,
             headers: &headers,
             body: &body,
         },
@@ -205,36 +269,50 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
     let (upstream, open) = admitted.map_err(lost)?.map_err(|why| {
         let status = match why {
             NotSent::Busy { .. } => StatusCode::TOO_MANY_REQUESTS,
-            NotSent::Limit { .. } | NotSent::Unpriced | NotSent::Damaged | NotSent::NotKept => {
-                StatusCode::FORBIDDEN
-            }
+            NotSent::Limit { .. }
+            | NotSent::Unpriced
+            | NotSent::Image
+            | NotSent::Damaged
+            | NotSent::NotKept => StatusCode::FORBIDDEN,
         };
         refusal(status, &format!("PieCrust refused this request: {why}"))
     })?;
-    send(shared, upstream, open).await
+    send(shared, maker, upstream, open).await
 }
 
-/// A new request, made of constants, the checked body and the key. Nothing of the
-/// client's request is copied into it.
-async fn send(shared: &Shared, upstream: Upstream, mut open: Open) -> Result<Answer, Answer> {
-    // What went wrong stays here: the sandbox learns nothing about this machine's network.
-    let unreachable = || {
-        refusal(
-            StatusCode::BAD_GATEWAY,
-            "PieCrust could not reach the LLM API",
-        )
-    };
-    let connected = tunnel::https(shared, llm::HOST).await;
-    let (mut sender, driver) = connected.map_err(|refused| refused.unwrap_or_else(unreachable))?;
+/// What went wrong stays here: the sandbox learns nothing about this machine's network.
+fn unreachable() -> Answer {
+    refusal(
+        StatusCode::BAD_GATEWAY,
+        "PieCrust could not reach the LLM API",
+    )
+}
 
-    let mut key = HeaderValue::from_str(shared.key.expose_secret()).map_err(|_| unreachable())?;
-    key.set_sensitive(true);
-    let betas: Vec<&str> = upstream.betas.into_iter().collect();
-    let mut request = Request::new(Full::new(Bytes::from(upstream.body)));
+/// A request to the LLM API and a connection for it. Nothing of it has left yet.
+pub(crate) struct Ready {
+    sender: SendRequest<Full<Bytes>>,
+    request: Request<Full<Bytes>>,
+    connection: JoinSet<()>,
+}
+
+/// A new request to this maker, made of constants, its key and a body that the policy wrote.
+/// Nothing of the client's request is copied into it.
+pub(crate) async fn ready(
+    shared: &Shared,
+    maker: &'static Maker,
+    betas: &BTreeSet<&'static str>,
+    body: Vec<u8>,
+) -> Result<Ready, Answer> {
+    let (name, key) = shared.makers.header(maker).ok_or_else(unreachable)?;
+    let connected = tunnel::https(shared, maker.host).await;
+    let (sender, connection) = connected.map_err(|refused| refused.unwrap_or_else(unreachable))?;
+
+    let betas: Vec<&str> = betas.iter().copied().collect();
+    let mut request = Request::new(Full::new(Bytes::from(body)));
     *request.method_mut() = hyper::Method::POST;
-    *request.uri_mut() = hyper::Uri::from_static(llm::TARGET);
+    *request.uri_mut() = hyper::Uri::from_static(maker.target);
     let headers = request.headers_mut();
-    headers.insert(HOST, HeaderValue::from_static(llm::HOST));
+    headers.insert(HOST, HeaderValue::from_static(maker.host));
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
     // What comes back is passed on as it is, so it must not be compressed.
@@ -245,30 +323,55 @@ async fn send(shared: &Shared, upstream: Upstream, mut open: Open) -> Result<Ans
         let betas = HeaderValue::from_str(&betas.join(",")).map_err(|_| unreachable())?;
         headers.insert("anthropic-beta", betas);
     }
-    headers.insert("x-api-key", key);
+    headers.insert(name, key);
+    Ok(Ready {
+        sender,
+        request,
+        connection,
+    })
+}
 
+impl Ready {
+    /// The head of the answer, and its body for as long as the connection is kept.
+    pub(crate) async fn send(
+        mut self,
+        open: &mut Open,
+    ) -> Result<(Parts, Incoming, JoinSet<()>), Answer> {
+        open.sent();
+        let (head, body) = self
+            .sender
+            .send_request(self.request)
+            .await
+            .map_err(|_| unreachable())?
+            .into_parts();
+        if !head.status.is_success() {
+            open.free();
+        }
+        // A redirect is not followed and not passed on: the key and the body stay with one host.
+        let encoded = head
+            .headers
+            .get(CONTENT_ENCODING)
+            .is_some_and(|encoding| encoding != "identity");
+        if head.status.is_informational() || head.status.is_redirection() || encoded {
+            return Err(unreachable());
+        }
+        Ok((head, body, self.connection))
+    }
+}
+
+async fn send(
+    shared: &Shared,
+    maker: &'static Maker,
+    upstream: Upstream,
+    mut open: Open,
+) -> Result<Answer, Answer> {
+    let request = ready(shared, maker, &upstream.betas, upstream.body).await?;
     shared.models.ask(upstream.model, open.instead());
-    open.sent();
-    let (head, body) = sender
-        .send_request(request)
-        .await
-        .map_err(|_| unreachable())?
-        .into_parts();
-    if !head.status.is_success() {
-        open.free();
-    }
-    // A redirect is not followed and not passed on: the key and the body stay with one host.
-    let encoded = head
-        .headers
-        .get(CONTENT_ENCODING)
-        .is_some_and(|encoding| encoding != "identity");
-    if head.status.is_informational() || head.status.is_redirection() || encoded {
-        return Err(unreachable());
-    }
+    let (head, body, connection) = request.send(&mut open).await?;
     let mut answer = Response::new(Either::Right(Either::Left(Relay {
         body,
         open: Box::new(open),
-        _connection: driver,
+        _connection: connection,
     })));
     *answer.status_mut() = head.status;
     for name in PASSED_ON {

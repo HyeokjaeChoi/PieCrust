@@ -65,7 +65,7 @@ if (!crates.length || !npm.length) throw new Error('notices: found no crate or n
 const line = '='.repeat(100);
 const out = [
   'PieCrust is MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE). Its fonts are under the SIL Open',
-  'Font License 1.1 (LICENSE-Pretendard.txt, LICENSE-D2Coding.txt). What follows is what others',
+  'Font License 1.1 (LICENSE-Pretendard.txt, LICENSE-Monoplex.txt). What follows is what others',
   'made and this app contains.',
   '',
   line,

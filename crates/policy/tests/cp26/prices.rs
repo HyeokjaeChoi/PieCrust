@@ -10,6 +10,7 @@ fn tokens(input: u64, write: u64, read: u64, output: u64) -> Tokens {
         write,
         read,
         output,
+        searches: 0,
     }
 }
 
@@ -24,7 +25,7 @@ fn cost(ledger: &mut Ledger, model: &str, tokens: Tokens) -> u64 {
 
 /// Dollars for a million tokens, in thousandths: input, written to the cache, read from it,
 /// output. From the documentation of 2026-12-25.
-const DOCUMENTED: [(&str, [u64; 4]); 21] = [
+const DOCUMENTED: [(&str, [u64; 4]); 23] = [
     ("claude-fable-5-2", [8_000, 10_000, 200, 40_000]),
     ("claude-mythos-5-2", [8_000, 10_000, 200, 40_000]),
     ("claude-fable-5-1", [10_000, 12_500, 250, 50_000]),
@@ -46,6 +47,9 @@ const DOCUMENTED: [(&str, [u64; 4]); 21] = [
     ("claude-haiku-5-5", [500, 625, 50, 2_500]),
     ("claude-haiku-4-5", [1_000, 1_250, 100, 5_000]),
     ("claude-haiku-4-5-20251001", [1_000, 1_250, 100, 5_000]),
+    // It has no price of its own for writing: that costs what other input does.
+    ("MiniMax-M4", [800, 800, 50, 3_100]),
+    ("MiniMax-M3.1-Flash", [150, 150, 15, 600]),
 ];
 
 #[test]
