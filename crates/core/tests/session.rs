@@ -771,8 +771,8 @@ fn cp10_what_comes_from_inside_looks_checked() {
     let (outside, inside) = (Source::Outside, Source::Inside);
     assert!(outside.label().contains("밖에서 확인한"));
     assert!(outside.words().contains("밖에서 확인한"));
-    assert!(inside.label().contains("안에서 온"));
-    assert!(inside.words().contains("안에서 온") && inside.words().contains("승인의 근거가 아닙"));
+    assert!(inside.label().contains("샌드박스 안의"));
+    assert!(inside.words().contains("안에서 온") && inside.words().contains("믿지 마세요"));
 }
 
 #[test]

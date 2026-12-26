@@ -18,10 +18,17 @@ pub(super) const PANEL: Panel = Panel {
     read: |app| {
         app.look(Ask::Commands);
     },
-    focus: jobs::focus,
+    focus: |_, tx| jobs::focus(tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
-        let page = jobs::view(&app.beside.jobs, app.chat.session(), k, PORT, covers);
+        let page = jobs::view(
+            &app.beside.jobs,
+            app.chat.session(),
+            app.chat.attached,
+            k,
+            PORT,
+            covers,
+        );
         col().key("jobs").min_h(0.0).w(place.width).child(page)
     },
 };

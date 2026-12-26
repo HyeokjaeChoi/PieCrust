@@ -70,6 +70,7 @@ mod settings;
 mod shell;
 mod shortcuts;
 pub mod slash;
+mod tool_row;
 mod tree;
 pub mod voice;
 
@@ -105,6 +106,7 @@ pub use servers::{Servers, open_address};
 pub use settings::{Settings, SettingsFile, StatusPart, Theme};
 pub use shortcuts::{Action, bound, rebind};
 use tokio::sync::mpsc;
+pub use tool_row::{ToolRow, one_line, tool_row};
 pub use tree::{Opened, Row, RowEntry, Tree};
 
 /// What a UI says while a session opens: why that can take as long as the user does.
@@ -287,6 +289,9 @@ pub struct Link {
     pub updates: Receiver<Update>,
     pub commands: Commands,
 }
+
+/// How the [`Update::Problem`] begins that says that the list of the sessions was not read.
+pub const NOT_LISTED: &str = "세션 목록을 읽지 못했습니다";
 
 /// Opens a session on threads of its own. It returns at once; the first update says how it went,
 /// and if it did not go well the link ends. Without a session to open, the link waits for the

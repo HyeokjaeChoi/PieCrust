@@ -18,7 +18,7 @@ pub(super) const PANEL: Panel = Panel {
     read: |app| {
         app.look(Ask::Git);
     },
-    focus: git::focus,
+    focus: |app, tx| git::focus(&app.beside.git, tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
         let page = git::view(&app.beside.git, k, PORT, covers);

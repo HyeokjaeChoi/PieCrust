@@ -9,7 +9,7 @@ pub(super) const PANEL: Panel = Panel {
     name: "세션",
     icon: &SIDEBAR,
     key: ("B", false),
-    width: (208.0, 256.0, 400.0),
+    width: (208.0, 272.0, 400.0),
     sign: Some(|app| {
         let waiting = app.sessions.waiting();
         (waiting > 0).then(|| Sign {
@@ -19,6 +19,6 @@ pub(super) const PANEL: Panel = Panel {
         })
     }),
     read: App::list,
-    focus: sessions::focus,
+    focus: |_, tx| sessions::focus(tx),
     view: ui::list,
 };

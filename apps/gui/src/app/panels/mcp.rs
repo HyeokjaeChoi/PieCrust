@@ -18,7 +18,7 @@ pub(super) const PANEL: Panel = Panel {
     read: |app| {
         app.look(Ask::Mcp);
     },
-    focus: mcp::focus,
+    focus: |_, tx| mcp::focus(tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
         let status = app.chat.session().status();

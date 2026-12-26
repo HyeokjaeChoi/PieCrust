@@ -1,6 +1,8 @@
 use super::{Panel, Side};
 use crate::app::App;
 use crate::pages::todo;
+pub(super) use crate::pages::todo::Page;
+use crate::shared::Port;
 use crate::shared::kit::{LIST_CHECKS, col};
 
 pub(super) const PANEL: Panel = Panel {
@@ -13,10 +15,24 @@ pub(super) const PANEL: Panel = Panel {
     sign: None,
     // All of it comes with the session.
     read: |_| {},
-    focus: todo::focus,
+    focus: |_, tx| todo::focus(tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
-        let page = todo::view(app.chat.session(), k, App::ask, covers);
+        let session = app.chat.session();
+        let page = todo::view(
+            &app.beside.todo,
+            session,
+            app.chat.attached,
+            k,
+            PORT,
+            covers,
+        );
         col().key("todo").min_h(0.0).w(place.width).child(page)
     },
+};
+
+const PORT: Port<App, Page> = Port {
+    get: |app| &app.beside.todo,
+    get_mut: |app| &mut app.beside.todo,
+    ask: App::ask,
 };
