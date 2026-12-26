@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn cp06_advice_for_the_key_file_leaves_one_that_is_refused() -> Tried {
         let home = Home::new()?;
-        let advice = Refusal::Key("it is not there".to_owned()).to_string();
+        let advice = Refusal::NoKey("it is not there".to_owned()).to_string();
         let command = advice.lines().find(|line| line.starts_with("(umask"));
         #[expect(clippy::disallowed_methods, reason = "the user's shell runs it")]
         let mut shell = std::process::Command::new("/bin/bash");

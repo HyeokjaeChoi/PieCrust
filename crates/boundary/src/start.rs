@@ -249,7 +249,10 @@ pub fn has_llm_key(kept: &Path) -> Option<bool> {
 #[cfg(target_os = "macos")]
 pub fn llm_key(_kept: &Path) -> Result<SecretString, Refusal> {
     let key = security_framework::passwords::get_generic_password(KEY_SERVICE, KEY_ACCOUNT)
-        .map_err(|error| Refusal::Key(error.to_string()))?;
+        .map_err(|error| match error.code() {
+            ERR_SEC_ITEM_NOT_FOUND => Refusal::NoKey("Keychain에 항목이 없습니다".to_owned()),
+            _ => Refusal::Key(error.to_string()),
+        })?;
     let key = String::from_utf8(key).map_err(|_| Refusal::Key("텍스트가 아닙니다".to_owned()))?;
     Ok(key.into())
 }
@@ -259,8 +262,10 @@ pub fn llm_key(_kept: &Path) -> Result<SecretString, Refusal> {
 /// this, once, when it starts.
 #[cfg(target_os = "linux")]
 pub fn llm_key(kept: &Path) -> Result<SecretString, Refusal> {
-    secret(kept, KEY_ACCOUNT)
-        .map_err(|(NoSecret::NotThere(problem) | NoSecret::Unread(problem))| Refusal::Key(problem))
+    secret(kept, KEY_ACCOUNT).map_err(|none| match none {
+        NoSecret::NotThere(problem) => Refusal::NoKey(problem),
+        NoSecret::Unread(problem) => Refusal::Key(problem),
+    })
 }
 
 /// What whoever runs git hears if the token cannot be read.
@@ -490,7 +495,8 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     // Without a limit here: a person may have to answer.
     let llm_key = spawn_blocking(llm_key)
         .await
-        .map_err(|error| Refusal::Key(error.to_string()))??;
+        // What a panic says is not for a screen: it happened with the key at hand.
+        .map_err(|_| Refusal::Key("도중에 끊겼습니다".to_owned()))??;
     let remote = servers.remote();
     let remote: Vec<_> = remote
         .map(|(name, remote)| (name.clone(), remote.clone()))

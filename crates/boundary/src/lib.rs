@@ -235,7 +235,9 @@ pub struct Programs {
 pub enum Refusal {
     /// The process could not protect itself, or this system has no sandbox yet.
     Process(String),
-    /// The credential store gave no key.
+    /// The user has put no key anywhere.
+    NoKey(String),
+    /// It is there, or may be, and cannot be read. The reason holds nothing of the key.
     Key(String),
     Policy {
         file: PathBuf,
@@ -292,28 +294,15 @@ impl fmt::Display for Refusal {
             Self::Process(problem) => {
                 write!(f, "여기서는 PieCrust를 실행할 수 없습니다: {problem}")
             }
-            #[cfg(not(target_os = "linux"))]
-            Self::Key(problem) => write!(
+            Self::NoKey(problem) => write!(
                 f,
-                "LLM key가 없습니다: {problem}. 이 명령으로 넣으세요: security \
-                 add-generic-password -s {KEY_SERVICE} -a {KEY_ACCOUNT} -T \"\" -w\n-T를 비워 두면 \
-                 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다. 전에 넣은 \
-                 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security \
-                 delete-generic-password -s {KEY_SERVICE} -a {KEY_ACCOUNT}"
+                "API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n{PUT_KEY}\n까닭: \
+                 {problem}.\n{ABOUT_KEY}"
             ),
-            #[cfg(target_os = "linux")]
             Self::Key(problem) => write!(
                 f,
-                "LLM key가 없습니다: {problem}. 이 명령으로 넣으세요: secret-tool store \
-                 --label={KEY_SERVICE} service {KEY_SERVICE} account {KEY_ACCOUNT}\nkey를 물어본 \
-                 뒤 이 시스템의 Secret Service에 넣습니다. 둘 가운데 없는 것이 있으면 \
-                 Ubuntu에서는: sudo apt install libsecret-tools gnome-keyring\n\
-                 Secret Service를 둘 수 없는 시스템이면 파일에 넣으세요. 이 명령은 입력을 \
-                 기다리고, 입력한 것을 화면에 보이지 않습니다:\n\
-                 (umask 077; mkdir -p ~/.local/share/piecrust; read -rs key; \
-                 echo \"$key\" > ~/.local/share/piecrust/{KEY_ACCOUNT})\n\
-                 그러면 key가 평문으로 남습니다. 세션 밖에서 실행하는 모든 프로그램이 읽을 수 \
-                 있고 백업에도 들어갑니다. 이 파일은 답하는 Secret Service가 없을 때만 씁니다"
+                "API key를 읽지 못했습니다: {problem}. 허용하지 않았다면 다시 시도할 때 \
+                 허용하세요. 다시 넣으려면 터미널에서 이 명령을 실행하세요.\n{PUT_KEY}\n{ABOUT_KEY}"
             ),
             Self::Policy { file, error } => write!(
                 f,
@@ -410,6 +399,26 @@ impl From<Refusal> for NotStarted {
 /// Where the LLM key and the git token lie in the credential store.
 const KEY_SERVICE: &str = "PieCrust";
 const KEY_ACCOUNT: &str = "anthropic-api-key";
+/// How the user puts the key there, in a line of its own, and what to know about it.
+#[cfg(not(target_os = "linux"))]
+const PUT_KEY: &str = "security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w";
+#[cfg(not(target_os = "linux"))]
+const ABOUT_KEY: &str = "명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 \
+    않습니다.\n-T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 \
+    묻습니다.\n전에 넣은 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security \
+    delete-generic-password -s PieCrust -a anthropic-api-key";
+#[cfg(target_os = "linux")]
+const PUT_KEY: &str =
+    "secret-tool store --label=PieCrust service PieCrust account anthropic-api-key";
+#[cfg(target_os = "linux")]
+const ABOUT_KEY: &str = "명령이 key를 물으면 붙여 넣으세요. 이 시스템의 Secret Service에 \
+    들어갑니다.\nsecret-tool이나 Secret Service가 없으면 Ubuntu에서는: sudo apt install \
+    libsecret-tools gnome-keyring\nSecret Service를 둘 수 없는 시스템이면 파일에 넣으세요. 이 \
+    명령은 입력을 기다리고, 입력한 것을 화면에 보이지 않습니다:\n(umask 077; mkdir -p \
+    ~/.local/share/piecrust; read -rs key; echo \"$key\" > \
+    ~/.local/share/piecrust/anthropic-api-key)\n그러면 key가 평문으로 남습니다. 세션 밖에서 \
+    실행하는 모든 프로그램이 읽을 수 있고 백업에도 들어갑니다. 이 파일은 답하는 Secret Service가 \
+    없을 때만 씁니다";
 #[cfg(unix)]
 const GIT_ACCOUNT: &str = "github-token";
 
@@ -421,7 +430,7 @@ mod tests {
     /// entry that was made so keeps its list.
     #[test]
     fn cp06_advice_for_the_key_lets_every_program_read_it() {
-        let advice = Refusal::Key("항목이 없습니다".to_owned()).to_string();
+        let advice = Refusal::NoKey("항목이 없습니다".to_owned()).to_string();
         let command = "security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n";
         assert!(advice.contains(command), "{advice}");
         assert!(!advice.contains("-U"), "{advice}");

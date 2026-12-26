@@ -1341,7 +1341,7 @@ pub(crate) fn cp04_commits_of_a_dead_session_are_not_told_when_the_next_does_not
         .doomed("git commit -q --allow-empty -m agent")?
         .kill()?;
     let mut inputs = machine.inputs("true")?;
-    inputs.llm_key = Box::new(|| Err(Refusal::Key("there is none".to_owned())));
+    inputs.llm_key = Box::new(|| Err(Refusal::NoKey("there is none".to_owned())));
     let started = machine.runtime.block_on(piecrust_boundary::start(inputs));
     let refused = started.err().ok_or("it started")?;
     let brought = recovered(&machine, &refused.earlier)?;
