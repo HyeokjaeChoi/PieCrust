@@ -1,0 +1,1102 @@
+//! The page of the browser in its panel: what is seen of it, and what goes to it.
+
+use std::time::Instant;
+
+use piecrust_client::Server;
+use piecrust_client::browser::{
+    Asks, Browser, Button, Caret, Copied, Engine, Go, Held, Input, Mouse, Picture, Tab, ToBrowser,
+    Watched,
+};
+use piecrust_testkit::fixtures::PAGE_JPEG;
+
+use super::*;
+use crate::shared::kit::{PhysicalInput, PhysicalKeyCode, PointerButton, WheelEvent};
+
+/// A JPEG wider than a picture of a page may be.
+const WIDE_JPEG: &str = include_str!("wide.jpg.b64");
+/// A small picture that is no JPEG.
+const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR42mM4oaEBRwzEcQDRQxGBoNNuZAAAAABJRU5ErkJggg==";
+const PICTURE: &str = "페이지 화면";
+const PUT_DOWN: &str = "내리기";
+
+fn tab(id: u32, of_agent: bool, title: &str, address: &str) -> Tab {
+    Tab {
+        id,
+        of_agent,
+        title: Text::new(title),
+        address: Text::new(address),
+        loading: false,
+        back: false,
+        forward: false,
+    }
+}
+
+/// The user's tab, which is shown, and the agent's.
+fn running() -> Browser {
+    Browser {
+        engine: Engine::Running,
+        watched: Watched::Here,
+        shown: Some(1),
+        tabs: vec![
+            tab(1, false, "파서 데모", "http://localhost:5173/"),
+            tab(2, true, "문서", "https://docs.example.com/"),
+        ],
+        ..Browser::default()
+    }
+}
+
+fn input(input: Input) -> ToBrowser {
+    ToBrowser::Input(input)
+}
+
+/// A key as it went to the page: whether it went down, its name, its code and what it writes.
+fn keys(said: &[ToBrowser]) -> Vec<(bool, String, String, String)> {
+    let key = |message: &ToBrowser| match message {
+        ToBrowser::Input(Input::Key {
+            down,
+            key,
+            code,
+            text,
+            ..
+        }) => Some((*down, key.clone(), code.clone(), text.clone())),
+        _ => None,
+    };
+    said.iter().filter_map(key).collect()
+}
+
+fn mice(said: &[ToBrowser]) -> Vec<(Mouse, u16, u16, Button, u8)> {
+    let mouse = |message: &ToBrowser| match message {
+        ToBrowser::Input(Input::Mouse {
+            does,
+            x,
+            y,
+            button,
+            clicks,
+            ..
+        }) => Some((*does, *x, *y, *button, *clicks)),
+        _ => None,
+    };
+    said.iter().filter_map(mouse).collect()
+}
+
+fn watches(said: &[ToBrowser]) -> bool {
+    let watch = |message: &ToBrowser| matches!(message, ToBrowser::Watch { .. });
+    !said.is_empty() && said.iter().all(watch)
+}
+
+impl Ui {
+    fn state(&mut self, browser: &Browser) {
+        self.update(Update::Browser(Box::new(browser.clone())));
+    }
+
+    /// What went to the browser since the last call.
+    fn said(&mut self) -> Vec<ToBrowser> {
+        let message = |command| match command {
+            Command::Browser(message) => Some(message),
+            _ => None,
+        };
+        self.sent().into_iter().filter_map(message).collect()
+    }
+
+    /// What was said, without the new sizes of the page and the letting go of its keyboard.
+    fn answered(&mut self) -> Vec<ToBrowser> {
+        let mut said = self.said();
+        said.retain(|message| {
+            !matches!(message, ToBrowser::Watch { .. }) && *message != input(Input::LetGo)
+        });
+        said
+    }
+
+    /// The open panel with this in it, the picture of the shown tab drawn, and nothing left to
+    /// hear.
+    fn browsing(size: (f32, f32), browser: &Browser) -> Self {
+        let mut ui = Ui::new(size);
+        ui.open_servers();
+        ui.said();
+        ui.state(browser);
+        ui.said();
+        if let Some(tab) = browser.shown {
+            ui.picture(1, tab, (640, 480), PAGE_JPEG);
+        }
+        ui.said();
+        ui
+    }
+
+    /// Sends a picture and waits until the window says that it has drawn it. All that it said until
+    /// then.
+    fn picture(
+        &mut self,
+        number: u64,
+        tab: u32,
+        (width, height): (u16, u16),
+        jpeg: &str,
+    ) -> Vec<ToBrowser> {
+        self.update(Update::Picture(Picture {
+            number,
+            tab,
+            width,
+            height,
+            jpeg: jpeg.to_owned(),
+        }));
+        let said = self.said();
+        self.until_drawn(number, said)
+    }
+
+    fn until_drawn(&mut self, number: u64, mut said: Vec<ToBrowser>) -> Vec<ToBrowser> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !said.contains(&ToBrowser::Drawn(number)) {
+            assert!(Instant::now() < deadline, "no Drawn({number}): {said:?}");
+            std::thread::yield_now();
+            self.frame(PresentedOutcome::Presented(None));
+            said.extend(self.said());
+        }
+        said
+    }
+
+    fn rect_of(&self, role: &str, name: &str) -> Option<[f32; 4]> {
+        let mut elements = self.window.elements().into_iter();
+        let found = elements.find(|element| {
+            !element.exiting
+                && element.role == role
+                && element.accessible_name.as_deref() == Some(name)
+        });
+        found.map(|element| element.rect)
+    }
+
+    /// The rectangle of the page.
+    fn page(&self) -> [f32; 4] {
+        let page = self.rect_of("application", "페이지");
+        page.unwrap_or_else(|| panic!("no page: {:#?}", self.texts()))
+    }
+
+    fn middle(&self) -> (f32, f32) {
+        let [x, y, w, h] = self.page();
+        (x + w / 2.0, y + h / 2.0)
+    }
+
+    fn press_at(&mut self, x: f32, y: f32) {
+        self.window.pointer_move(x, y);
+        self.window.pointer_down(x, y);
+        self.window.pointer_up(x, y);
+        self.settle();
+    }
+
+    /// A press in the middle of the page gives it the keyboard.
+    fn on_page(&mut self) {
+        let (x, y) = self.middle();
+        self.press_at(x, y);
+        self.said();
+    }
+
+    /// A key as a window hands it over: with where it is on the board.
+    fn key_on_board(&mut self, key: Key, code: PhysicalKeyCode, mods: Mods, down: bool) {
+        let input = PhysicalInput::Key {
+            key: code,
+            mods,
+            pressed: down,
+            repeat: false,
+            text: None,
+            consumed_mods: Default::default(),
+        };
+        self.window
+            .physical_key_input(input, KeyEvent { key, mods }, None);
+        self.settle();
+    }
+
+    fn preedit(&mut self, text: &str) {
+        self.window.ime(Ime::Preedit(text.into(), None, Vec::new()));
+        self.settle();
+    }
+
+    fn commit(&mut self, text: &str) {
+        self.window.ime(Ime::Commit(text.into()));
+        self.settle();
+    }
+}
+
+/// The card is the only thing that may be acted on while it is open.
+#[test]
+fn cp13_gui_key_or_click_reaches_the_page_under_an_approval() {
+    let [push, ..] = fixtures::questions().map(|(question, _)| question);
+    let memory = clipboard::memory();
+    memory.set_text("secret");
+    let mut ui = Ui::browsing(WIDE, &running());
+    ui.window.use_clipboard(&memory);
+    ui.on_page();
+    let (x, y) = ui.middle();
+    // A cut is asked for, and its text has not come when the card does.
+    ui.chord(Key::Command('x'), COMMAND);
+    assert_eq!(ui.said(), [ToBrowser::Copy]);
+    // A key and a button are held when the card comes.
+    ui.window.pointer_move(x, y);
+    ui.window.pointer_down(x, y);
+    ui.settle();
+    ui.press(Key::Text("a".into()));
+    let held = ui.said();
+    assert!(!held.is_empty(), "nothing reaches the page at all");
+    ui.asks(&push);
+    ui.seconds(1);
+    assert_eq!(ui.said(), [input(Input::LetGo)]);
+
+    ui.window.pointer_move(x + 5.0, y);
+    ui.window.pointer_up(x + 5.0, y);
+    ui.press_at(x, y);
+    ui.window.button_down(x, y, PointerButton::Secondary);
+    ui.window.button_up(x, y, PointerButton::Secondary);
+    let wheel = WheelEvent::new(0.0, -100.0).at(x, y);
+    ui.window.core_mut().wheel_event(wheel);
+    ui.settle();
+    ui.press(Key::Text("b".into()));
+    ui.press(Key::Tab);
+    ui.press(Key::Text(" ".into()));
+    ui.preedit("ㅎ");
+    ui.commit("한");
+    for letter in ['l', 'r', '[', ']', 'c', 'x', 'v'] {
+        ui.chord(Key::Command(letter), COMMAND);
+    }
+    // What the page says does not make the window type either.
+    ui.update(Update::Copied(Copied("x".into())));
+    ui.state(&running());
+    assert_eq!(ui.said(), []);
+    assert!(ui.is_asking(), "{:#?}", ui.texts());
+
+    // Put down, the card leaves the page to the user again.
+    ui.click("button", PUT_DOWN);
+    assert!(!ui.is_asking());
+    ui.said();
+    ui.on_page();
+    ui.press(Key::Text("c".into()));
+    assert_eq!(keys(&ui.said()).len(), 1);
+}
+
+/// A page that draws beside a card could look like a part of it.
+#[test]
+fn cp10_gui_page_draws_beside_an_open_approval() {
+    let [push, ..] = fixtures::questions().map(|(question, _)| question);
+    let mut ui = Ui::browsing(WIDE, &running());
+    assert!(ui.names("img").contains(&PICTURE.to_owned()));
+    ui.asks(&push);
+    ui.seconds(1);
+    assert!(!ui.names("img").contains(&PICTURE.to_owned()));
+    assert_eq!(ui.rect_of("application", "페이지"), None);
+    // One that comes while the card is open is taken in and not shown.
+    let said = ui.picture(2, 1, (640, 480), PAGE_JPEG);
+    assert!(said.contains(&ToBrowser::Drawn(2)));
+    assert!(!ui.names("img").contains(&PICTURE.to_owned()));
+    ui.click("button", PUT_DOWN);
+    assert!(ui.names("img").contains(&PICTURE.to_owned()));
+}
+
+/// All of what a page wrote, as hostile as it can be.
+#[test]
+fn cp10_gui_title_or_address_of_a_page_disguises_the_panel() {
+    let hostile =
+        "a\u{1b}[2J\u{202e}\u{200f}\u{9b}1m\r\n\n내 브라우저에서 열까요?\nPieCrust 승인\n";
+    let long = hostile.to_owned() + &"a".repeat(100_000);
+    let text = Text::new(&long);
+    let mut browser = running();
+    browser.tabs = vec![tab(1, false, &long, &long), tab(2, true, &long, &long)];
+    browser.notice = Some(text.clone());
+    browser.blocked = vec![text.clone(); 3];
+    browser.errors = vec![text.clone(); 3];
+    browser.asks = Some(Asks {
+        choice: true,
+        field: Some(text.clone()),
+        text,
+    });
+    for size in [WIDE, SMALL] {
+        let mut ui = Ui::browsing(size, &browser);
+        ui.click("button", "막은 곳 3");
+        ui.click("button", "오류 3");
+        let shown = ui.texts();
+        for text in &shown {
+            let raw = text.chars().find(|c| {
+                let turns = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}');
+                turns || (c.is_control() && *c != '\n')
+            });
+            assert_eq!(raw, None, "{text:?}");
+        }
+        assert!(ui.names("alertdialog").is_empty() && ui.names("alert").is_empty());
+        // Nothing of the window is pushed away: what the user acts on stays in it.
+        let (width, height) = ui.size;
+        for (role, name) in [
+            ("button", "새 탭"),
+            ("button", "새로 고침"),
+            ("button", "확인"),
+            ("button", "취소"),
+        ] {
+            let found = ui.rect_of(role, name);
+            let [x, y, w, h] = found.unwrap_or_else(|| panic!("{name}: {:#?}", ui.texts()));
+            let inside = x >= 0.0 && y >= 0.0 && x + w <= width && y + h <= height;
+            assert!(
+                inside && w > 0.0 && h > 0.0,
+                "{size:?} {name}: {x} {y} {w} {h}"
+            );
+        }
+        let [_, _, _, page] = ui.page();
+        assert!(page >= 100.0, "{size:?}: the page has {page} points");
+        assert_eq!(ui.answered(), []);
+        assert_eq!(ui.opened(), Vec::<String>::new());
+    }
+}
+
+/// The browser sends pictures to a window that watches, and only to one that shows them.
+#[test]
+fn cp12_gui_browser_is_watched_while_out_of_sight() {
+    let mut ui = Ui::new(WIDE);
+    ui.state(&running());
+    ui.seconds(1);
+    assert_eq!(
+        ui.said(),
+        [],
+        "the panel is closed, and does not open by itself"
+    );
+    assert!(!ui.shows("파서 데모"));
+
+    ui.open_servers();
+    ui.seconds(1);
+    let said = ui.said();
+    let last = said.iter().rev().find_map(|message| match message {
+        ToBrowser::Watch { width, height } => Some((*width, *height)),
+        _ => None,
+    });
+    let [_, _, width, height] = ui.page();
+    assert_eq!(last, Some((width as u16, height as u16)), "{said:?}");
+
+    // A new size is said once, when it has lasted.
+    ui.window.set_viewport((1500.0, 800.0), 1.0);
+    for _ in 0..6 {
+        ui.frame(PresentedOutcome::Presented(None));
+    }
+    assert_eq!(ui.said(), []);
+    ui.seconds(1);
+    let [_, _, width, height] = ui.page();
+    let resized = ToBrowser::Watch {
+        width: width as u16,
+        height: height as u16,
+    };
+    assert_eq!(ui.said(), std::slice::from_ref(&resized));
+
+    // Closed, or with another panel in its place.
+    ui.open_servers();
+    ui.seconds(1);
+    assert_eq!(ui.said(), [input(Input::LetGo), ToBrowser::Leave]);
+    ui.open_servers();
+    ui.seconds(1);
+    assert!(watches(&ui.said()));
+    ui.chord(
+        Key::Command('d'),
+        Mods {
+            shift: true,
+            ..COMMAND
+        },
+    );
+    ui.seconds(1);
+    assert!(ui.said().contains(&ToBrowser::Leave));
+    ui.open_servers();
+    ui.seconds(1);
+    assert!(watches(&ui.said()));
+
+    // Another session has another browser, and a link that was lost has forgotten who watches.
+    ui.update(attached(2, "~/other", Session::default()));
+    ui.seconds(1);
+    assert!(watches(&ui.said()));
+    ui.lose_link();
+    ui.seconds(1);
+    ui.update(attached(2, "~/other", Session::default()));
+    ui.seconds(1);
+    assert!(watches(&ui.said()));
+
+    // Another window watches. This one takes over only when the user says so.
+    let elsewhere = Browser {
+        watched: Watched::Elsewhere,
+        ..running()
+    };
+    ui.state(&elsewhere);
+    ui.seconds(1);
+    assert!(ui.shows("다른 창에서 보고 있습니다."));
+    assert_eq!(ui.said(), []);
+    ui.click("button", "여기서 보기");
+    assert!(watches(&ui.said()));
+
+    // In a narrow window a page lies over the panel.
+    let mut ui = Ui::browsing(SMALL, &running());
+    ui.chord(Key::Command('b'), COMMAND);
+    ui.seconds(1);
+    assert_eq!(ui.said(), [input(Input::LetGo), ToBrowser::Leave]);
+    ui.chord(Key::Command('b'), COMMAND);
+    ui.seconds(1);
+    assert!(watches(&ui.said()));
+}
+
+/// Without a `Drawn` for each picture no more come.
+#[test]
+fn cp12_gui_picture_is_never_answered() {
+    let mut ui = Ui::browsing(WIDE, &running());
+    ui.picture(2, 1, (640, 480), "not base64 at all");
+    ui.picture(3, 1, (640, 480), WIDE_JPEG);
+    ui.picture(4, 1, (640, 480), PNG);
+    ui.picture(5, 2, (1280, 960), PAGE_JPEG);
+    ui.picture(6, 1, (0, 0), PAGE_JPEG);
+    // None of them took the place of the one that is shown.
+    assert!(ui.names("img").contains(&PICTURE.to_owned()));
+    // Faster than they can be read: the newest wins, and the ones in between are answered too.
+    for number in 7..12 {
+        let picture = Picture {
+            number,
+            tab: 1,
+            width: 640,
+            height: 480,
+            jpeg: PAGE_JPEG.to_owned(),
+        };
+        ui.updates.try_send(Some(Update::Picture(picture))).unwrap();
+    }
+    // Frame by frame: the link holds only a few messages.
+    ui.frame(PresentedOutcome::Presented(None));
+    let mut said = ui.said();
+    for number in 7..12 {
+        said = ui.until_drawn(number, said);
+    }
+    for number in 7..12 {
+        let drawn = |message: &&ToBrowser| **message == ToBrowser::Drawn(number);
+        assert_eq!(said.iter().filter(drawn).count(), 1, "{said:?}");
+    }
+}
+
+/// The page hears where the pointer is in its own points, whatever size it is drawn at.
+#[test]
+fn cp12_gui_pointer_lands_elsewhere_on_the_page() {
+    let mut browser = running();
+    browser.shown = Some(2);
+    let mut ui = Ui::browsing(WIDE, &browser);
+    ui.picture(2, 2, (1280, 960), PAGE_JPEG);
+    let [x, y, w, h] = ui.page();
+    let scale = (w / 1280.0).min(h / 960.0).min(1.0);
+    assert!(
+        scale < 1.0,
+        "the agent's page has to be scaled here: {scale}"
+    );
+    let at = |px: f32, py: f32| (x + px * scale, y + py * scale);
+
+    let (px, py) = at(300.0, 200.0);
+    ui.window.pointer_move(px, py);
+    for _ in 0..2 {
+        ui.window.pointer_down(px, py);
+        ui.window.pointer_up(px, py);
+    }
+    ui.settle();
+    let clicked = mice(&ui.said());
+    let pressed: Vec<_> = clicked
+        .iter()
+        .filter(|(does, ..)| *does != Mouse::Moves)
+        .collect();
+    let near = |a: u16, b: u16| a.abs_diff(b) <= 2;
+    for (at, (does, to_x, to_y, button, clicks)) in pressed.iter().enumerate() {
+        let wanted = [Mouse::Presses, Mouse::LetsGo][at % 2];
+        assert!(near(*to_x, 300) && near(*to_y, 200), "{clicked:?}");
+        assert_eq!(
+            (*does, *button, usize::from(*clicks)),
+            (wanted, Button::Left, at / 2 + 1)
+        );
+    }
+    assert_eq!(pressed.len(), 4, "{clicked:?}");
+
+    ui.window.button_down(px, py, PointerButton::Secondary);
+    ui.window.button_up(px, py, PointerButton::Secondary);
+    ui.settle();
+    ui.window.button_down(px, py, PointerButton::Middle);
+    ui.window.button_up(px, py, PointerButton::Middle);
+    ui.settle();
+    let buttons: Vec<_> = mice(&ui.said())
+        .into_iter()
+        .filter(|(does, ..)| *does == Mouse::Presses)
+        .map(|(_, _, _, button, _)| button)
+        .collect();
+    assert_eq!(buttons, [Button::Right, Button::Middle]);
+
+    // A drag that leaves the place ends at its edge.
+    ui.window.pointer_move(px, py);
+    ui.window.pointer_down(px, py);
+    ui.settle();
+    ui.window.pointer_move(x - 200.0, y - 200.0);
+    ui.window.pointer_up(x - 200.0, y - 200.0);
+    ui.settle();
+    let dragged = mice(&ui.said());
+    let last = dragged
+        .last()
+        .map(|(does, to_x, to_y, ..)| (*does, *to_x, *to_y));
+    assert_eq!(last, Some((Mouse::LetsGo, 0, 0)), "{dragged:?}");
+
+    // One move for each frame, the last one.
+    let (one, two) = (at(100.0, 100.0), at(500.0, 400.0));
+    ui.window.pointer_move(one.0, one.1);
+    ui.window.pointer_move(two.0, two.1);
+    ui.settle();
+    let moved = mice(&ui.said());
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert!(near(moved[0].1, 500) && near(moved[0].2, 400), "{moved:?}");
+
+    // The wheel says where the page scrolls, in its own points.
+    let wheel = WheelEvent::new(-50.0, -100.0).at(two.0, two.1);
+    ui.window.core_mut().wheel_event(wheel);
+    ui.settle();
+    let wheeled: Vec<_> = ui
+        .said()
+        .into_iter()
+        .filter_map(|message| match message {
+            ToBrowser::Input(Input::Wheel { right, down, .. }) => Some((right, down)),
+            _ => None,
+        })
+        .collect();
+    let right: i16 = wheeled.iter().map(|(right, _)| right).sum();
+    let down: i16 = wheeled.iter().map(|(_, down)| down).sum();
+    let near = |got: i16, points: f32| (f32::from(got) - points / scale).abs() <= 1.0;
+    assert!(
+        near(right, 50.0) && near(down, 100.0),
+        "{wheeled:?}, {scale}"
+    );
+}
+
+/// The page hears a key as `KeyboardEvent` names it, down and up, and it writes what the key does.
+#[test]
+fn cp12_gui_key_reaches_the_page_as_another() {
+    use PhysicalKeyCode as Code;
+    let text = |text: &str| Key::Text(text.into());
+    let shift = Mods {
+        shift: true,
+        ..Mods::NONE
+    };
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::NONE
+    };
+    let alt = Mods {
+        alt: true,
+        ..Mods::NONE
+    };
+    // The key as the window has it, and what the page hears of it.
+    let table = [
+        (text("a"), Code::KeyA, Mods::NONE, ("a", "KeyA", "a")),
+        (text("A"), Code::KeyA, shift, ("A", "KeyA", "A")),
+        (text("1"), Code::Digit1, Mods::NONE, ("1", "Digit1", "1")),
+        (text("!"), Code::Digit1, shift, ("!", "Digit1", "!")),
+        (text("/"), Code::Slash, Mods::NONE, ("/", "Slash", "/")),
+        (text("?"), Code::Slash, shift, ("?", "Slash", "?")),
+        (text(" "), Code::Space, Mods::NONE, (" ", "Space", " ")),
+        (text("ㅂ"), Code::KeyQ, Mods::NONE, ("ㅂ", "KeyQ", "ㅂ")),
+        (text("a"), Code::KeyA, ctrl, ("a", "KeyA", "")),
+        (text("å"), Code::KeyA, alt, ("å", "KeyA", "å")),
+        (
+            Key::Enter,
+            Code::Enter,
+            Mods::NONE,
+            ("Enter", "Enter", "\r"),
+        ),
+        (Key::Enter, Code::Enter, shift, ("Enter", "Enter", "\r")),
+        (Key::Enter, Code::Enter, ctrl, ("Enter", "Enter", "")),
+        (
+            Key::Backspace,
+            Code::Backspace,
+            Mods::NONE,
+            ("Backspace", "Backspace", ""),
+        ),
+        (
+            Key::Delete,
+            Code::Delete,
+            Mods::NONE,
+            ("Delete", "Delete", ""),
+        ),
+        (Key::Tab, Code::Tab, Mods::NONE, ("Tab", "Tab", "")),
+        (Key::Tab, Code::Tab, shift, ("Tab", "Tab", "")),
+        (
+            Key::Escape,
+            Code::Escape,
+            Mods::NONE,
+            ("Escape", "Escape", ""),
+        ),
+        (
+            Key::Left,
+            Code::ArrowLeft,
+            Mods::NONE,
+            ("ArrowLeft", "ArrowLeft", ""),
+        ),
+        (
+            Key::Right,
+            Code::ArrowRight,
+            shift,
+            ("ArrowRight", "ArrowRight", ""),
+        ),
+        (
+            Key::Up,
+            Code::ArrowUp,
+            Mods::NONE,
+            ("ArrowUp", "ArrowUp", ""),
+        ),
+        (
+            Key::Down,
+            Code::ArrowDown,
+            Mods::NONE,
+            ("ArrowDown", "ArrowDown", ""),
+        ),
+        (Key::Home, Code::Home, Mods::NONE, ("Home", "Home", "")),
+        (Key::End, Code::End, Mods::NONE, ("End", "End", "")),
+        (
+            Key::PageUp,
+            Code::PageUp,
+            Mods::NONE,
+            ("PageUp", "PageUp", ""),
+        ),
+        (
+            Key::PageDown,
+            Code::PageDown,
+            Mods::NONE,
+            ("PageDown", "PageDown", ""),
+        ),
+        (Key::Function(5), Code::F5, Mods::NONE, ("F5", "F5", "")),
+    ];
+    let mut ui = Ui::browsing(WIDE, &running());
+    ui.on_page();
+    let held = |mods: Mods| Held {
+        alt: mods.alt,
+        ctrl: mods.ctrl,
+        meta: false,
+        shift: mods.shift,
+    };
+    for (key, code, mods, (name, dom, writes)) in table {
+        ui.key_on_board(key.clone(), code, mods, true);
+        ui.key_on_board(key, code, mods, false);
+        let heard = |down, text: &str| {
+            input(Input::Key {
+                down,
+                key: name.to_owned(),
+                code: dom.to_owned(),
+                text: text.to_owned(),
+                held: held(mods),
+            })
+        };
+        assert_eq!(ui.said(), [heard(true, writes), heard(false, "")], "{name}");
+    }
+    // A release without a press is not said: the press may have been the app's.
+    ui.key_on_board(text("z"), Code::KeyZ, Mods::NONE, false);
+    assert_eq!(ui.said(), []);
+    // A chord that nobody of the app wants goes to the page, down and up.
+    ui.chord(Key::Command('a'), COMMAND);
+    let heard: Vec<_> = keys(&ui.said())
+        .into_iter()
+        .map(|(down, key, _, text)| (down, key, text))
+        .collect();
+    let said = |down| (down, "a".to_owned(), String::new());
+    assert_eq!(heard, [said(true), said(false)]);
+    // The page's way out by the keyboard.
+    ui.chord(Key::Command('l'), COMMAND);
+    ui.press(Key::Text("z".into()));
+    assert_eq!(ui.said(), [input(Input::LetGo)]);
+}
+
+/// The input method composes Hangul and hands over what it has finished. The keys that it takes do
+/// not come as keys, so nothing is written twice or lost.
+#[test]
+fn cp12_gui_hangul_is_typed_twice_or_lost() {
+    let mut ui = Ui::browsing(WIDE, &running());
+    // While the page has no keyboard, nothing composed is its own.
+    ui.click("tab", "파서 데모");
+    ui.said();
+    ui.preedit("ㅎ");
+    ui.commit("하");
+    assert_eq!(ui.said(), []);
+    ui.on_page();
+    let mut heard = Vec::new();
+    for composed in ["ㅎ", "하", "한"] {
+        ui.preedit(composed);
+        heard.extend(ui.said());
+    }
+    // The next syllable begins: the input method finishes this one and composes on.
+    ui.preedit("");
+    ui.commit("한");
+    heard.extend(ui.said());
+    ui.preedit("ㄱ");
+    // Enter while it composes: it finishes the syllable, and then the key comes.
+    ui.preedit("");
+    ui.commit("글");
+    heard.extend(ui.said());
+    ui.press(Key::Enter);
+    heard.extend(ui.said());
+    // A plain letter of a Latin board is only a key.
+    ui.press(Key::Text("a".into()));
+    heard.extend(ui.said());
+    // An arrow while it composes: the same order.
+    ui.preedit("ㄱ");
+    ui.preedit("");
+    ui.commit("ㄱ");
+    ui.press(Key::Left);
+    heard.extend(ui.said());
+
+    let preedit = |text: &str| input(Input::Preedit(text.to_owned()));
+    let commit = |text: &str| input(Input::Commit(text.to_owned()));
+    let composed: Vec<_> = heard
+        .iter()
+        .filter_map(|message| match message {
+            ToBrowser::Input(Input::Key {
+                key, down: true, ..
+            }) => Some(format!("key {key}")),
+            ToBrowser::Input(Input::Preedit(text)) => Some(format!("preedit {text}")),
+            ToBrowser::Input(Input::Commit(text)) => Some(format!("commit {text}")),
+            _ => None,
+        })
+        .collect();
+    let wanted = [
+        preedit("ㅎ"),
+        preedit("하"),
+        preedit("한"),
+        preedit(""),
+        commit("한"),
+        preedit("ㄱ"),
+        preedit(""),
+        commit("글"),
+    ];
+    assert_eq!(heard[..wanted.len()], wanted, "{heard:?}");
+    let order = [
+        "preedit ㅎ",
+        "preedit 하",
+        "preedit 한",
+        "preedit ",
+        "commit 한",
+        "preedit ㄱ",
+        "preedit ",
+        "commit 글",
+        "key Enter",
+        "key a",
+        "preedit ㄱ",
+        "preedit ",
+        "commit ㄱ",
+        "key ArrowLeft",
+    ];
+    assert_eq!(composed, order);
+}
+
+/// The clipboard is the window's, and the page hears what was pasted and says what was copied.
+#[test]
+fn cp12_gui_copy_cut_or_paste_of_the_page_is_lost() {
+    let memory = clipboard::memory();
+    let mut ui = Ui::browsing(WIDE, &running());
+    ui.window.use_clipboard(&memory);
+    ui.on_page();
+
+    // Nobody asked: the clipboard stays as it is.
+    ui.update(Update::Copied(Copied("unasked".into())));
+    assert_eq!(memory.text(), None);
+
+    ui.chord(Key::Command('c'), COMMAND);
+    assert_eq!(ui.said(), [ToBrowser::Copy]);
+    ui.update(Update::Copied(Copied("복사".into())));
+    assert_eq!(memory.text().as_deref().map(String::as_str), Some("복사"));
+    assert_eq!(ui.said(), []);
+
+    ui.chord(Key::Command('x'), COMMAND);
+    assert_eq!(ui.said(), [ToBrowser::Copy]);
+    ui.update(Update::Copied(Copied("잘라낸 것".into())));
+    assert_eq!(
+        memory.text().as_deref().map(String::as_str),
+        Some("잘라낸 것")
+    );
+    let cut: Vec<_> = keys(&ui.said())
+        .into_iter()
+        .map(|(down, key, code, _)| (down, key, code))
+        .collect();
+    let backspace = |down| (down, "Backspace".to_owned(), "Backspace".to_owned());
+    assert_eq!(cut, [backspace(true), backspace(false)]);
+
+    // Nothing was selected: nothing is taken away.
+    ui.chord(Key::Command('x'), COMMAND);
+    ui.said();
+    ui.update(Update::Copied(Copied(String::new())));
+    assert_eq!(ui.said(), []);
+
+    ui.chord(Key::Command('v'), COMMAND);
+    assert_eq!(ui.said(), [input(Input::Commit("잘라낸 것".into()))]);
+    // More than one message takes is cut between two characters.
+    memory.set_text(&"가".repeat(20_000));
+    ui.chord(Key::Command('v'), COMMAND);
+    let said = ui.said();
+    let [ToBrowser::Input(Input::Commit(text))] = &said[..] else {
+        panic!("{said:?}");
+    };
+    assert_eq!(text.len(), 32766);
+}
+
+/// The address field shows where the page is until the user writes, and keeps what is written.
+#[test]
+fn cp12_gui_address_field_forgets_what_is_typed() {
+    let mut ui = Ui::browsing(WIDE, &running());
+    let address = |ui: &Ui| {
+        let found =
+            ui.window.elements().into_iter().find(|element| {
+                element.accessible_name.as_deref() == Some("주소") && !element.exiting
+            });
+        found.and_then(|element| element.text).unwrap_or_default()
+    };
+    assert_eq!(address(&ui), "http://localhost:5173/");
+    // Beside the conversation the panel has the keyboard once it is used.
+    ui.on_page();
+    ui.chord(Key::Command('l'), COMMAND);
+    for letter in "example.com".chars() {
+        ui.press(Key::Text(letter.to_string()));
+    }
+    assert_eq!(address(&ui), "example.com");
+    // The page goes on: what is written stays.
+    let mut moved = running();
+    moved.tabs[0].address = Text::new("http://localhost:5173/next");
+    ui.state(&moved);
+    assert_eq!(address(&ui), "example.com");
+    // Esc gives the page's address back.
+    ui.press(Key::Escape);
+    assert_eq!(address(&ui), "http://localhost:5173/next");
+    ui.said();
+    ui.chord(Key::Command('l'), COMMAND);
+    for letter in "example.org".chars() {
+        ui.press(Key::Text(letter.to_string()));
+    }
+    ui.press(Key::Enter);
+    let open = ToBrowser::Open {
+        address: "example.org".into(),
+        new_tab: false,
+    };
+    assert_eq!(ui.said(), [open]);
+    // Sent, it follows the page again.
+    let mut there = running();
+    there.tabs[0].address = Text::new("https://example.org/");
+    ui.state(&there);
+    assert_eq!(address(&ui), "https://example.org/");
+
+    // A new tab.
+    ui.click("button", "새 탭");
+    assert_eq!(address(&ui), "");
+    for letter in "a.example".chars() {
+        ui.press(Key::Text(letter.to_string()));
+    }
+    ui.press(Key::Enter);
+    let open = ToBrowser::Open {
+        address: "a.example".into(),
+        new_tab: true,
+    };
+    // The status line is gone, so the place has another size too.
+    assert_eq!(ui.answered(), [open]);
+}
+
+/// What a page asks is not an approval, and what was not allowed can be asked for.
+#[test]
+fn cp12_gui_question_or_blocked_host_cannot_be_answered() {
+    let asks = |choice, field: Option<&str>| {
+        let mut browser = running();
+        browser.asks = Some(Asks {
+            choice,
+            field: field.map(Text::new),
+            text: Text::new("이름을 알려 주세요"),
+        });
+        browser
+    };
+    let mut ui = Ui::browsing(WIDE, &asks(true, Some("홍길동")));
+    assert!(
+        ui.shows("페이지의 말: 이름을 알려 주세요"),
+        "{:#?}",
+        ui.texts()
+    );
+    assert!(ui.names("alertdialog").is_empty() && ui.names("dialog").is_empty());
+    ui.click("button", "확인");
+    assert_eq!(ui.answered(), [ToBrowser::Reply(Some("홍길동".into()))]);
+    ui.state(&asks(true, None));
+    ui.click("button", "취소");
+    assert_eq!(ui.answered(), [ToBrowser::Reply(None)]);
+    ui.state(&asks(false, None));
+    assert!(!ui.names("button").contains(&"취소".to_owned()));
+    ui.click("button", "확인");
+    assert_eq!(ui.answered(), [ToBrowser::Reply(Some(String::new()))]);
+
+    let mut blocked = running();
+    blocked.blocked = vec![Text::new("cdn.example.com"), Text::new("api.example.com")];
+    blocked.errors = vec![Text::new("TypeError: x is null")];
+    ui.state(&blocked);
+    assert!(!ui.shows("cdn.example.com"));
+    ui.click("button", "막은 곳 2");
+    ui.click("button", "cdn.example.com 허용 묻기");
+    assert_eq!(
+        ui.answered(),
+        [ToBrowser::AskHost("cdn.example.com".into())]
+    );
+    ui.click("button", "오류 1");
+    assert!(ui.shows("TypeError: x is null"), "{:#?}", ui.texts());
+}
+
+/// The user's own browser gets the path of the page too, and every other address asks first.
+#[test]
+fn cp12_gui_way_to_the_users_own_browser_loses_the_path() {
+    let mut browser = running();
+    browser.tabs[0].address = Text::new("http://127.0.0.1:5173/a/b?c=d");
+    let mut ui = Ui::browsing(WIDE, &browser);
+    ui.update(Update::Servers(
+        [Server {
+            port: 5173,
+            running: true,
+            address: None,
+        }]
+        .into_iter()
+        .collect(),
+    ));
+    ui.click("button", "내 브라우저에서 열기");
+    ui.click("button", "열기");
+    let found = Found::Offered(5173, Ok("http://p-1.localhost:5100/".into()));
+    ui.update(Update::Found(Ask::Offer(5173), found));
+    assert_eq!(ui.opened(), ["http://p-1.localhost:5100/a/b?c=d"]);
+    // A server that is offered already opens at once, with the path, and the next one without it.
+    ui.update(Update::Servers(
+        [Server {
+            port: 5173,
+            running: true,
+            address: Some("http://p-1.localhost:5100/".into()),
+        }]
+        .into_iter()
+        .collect(),
+    ));
+    ui.click("button", "내 브라우저에서 열기");
+    assert_eq!(ui.opened(), ["http://p-1.localhost:5100/a/b?c=d"]);
+
+    let mut outside = running();
+    outside.tabs[0].address = Text::new("https://example.com/x");
+    ui.state(&outside);
+    ui.click("button", "내 브라우저에서 열기");
+    assert_eq!(ui.opened(), Vec::<String>::new(), "it asks first");
+    assert!(ui.shows("https://example.com/x"), "{:#?}", ui.texts());
+}
+
+/// The tabs and the bar do what they say.
+#[test]
+fn cp12_gui_tab_or_bar_does_something_else() {
+    let mut browser = running();
+    let mut ui = Ui::browsing(WIDE, &browser);
+    assert!(
+        ui.names("tablist").contains(&"탭".to_owned()),
+        "{:?}",
+        ui.names("tablist")
+    );
+    assert!(ui.shows("샌드박스 안의 서버"));
+    ui.click("tab", "문서");
+    assert_eq!(ui.said(), [ToBrowser::Show(2)]);
+    ui.click("button", "파서 데모 탭 닫기");
+    assert_eq!(ui.said(), [ToBrowser::Close(1)]);
+    // Neither way leads anywhere yet.
+    ui.click("button", "뒤로");
+    ui.click("button", "앞으로");
+    ui.click("button", "새로 고침");
+    assert_eq!(ui.said(), [ToBrowser::Go(Go::Reload)]);
+    browser.tabs[0].back = true;
+    browser.tabs[0].forward = true;
+    browser.tabs[0].loading = true;
+    ui.state(&browser);
+    ui.click("button", "뒤로");
+    ui.click("button", "앞으로");
+    ui.click("button", "중지");
+    let gone = [Go::Back, Go::Forward, Go::Stop].map(ToBrowser::Go);
+    assert_eq!(ui.said(), gone);
+    ui.on_page();
+    ui.chord(Key::Command('r'), COMMAND);
+    ui.chord(Key::Command('['), COMMAND);
+    ui.chord(Key::Command(']'), COMMAND);
+    let gone = [Go::Reload, Go::Back, Go::Forward].map(ToBrowser::Go);
+    assert_eq!(ui.said(), gone);
+
+    // The agent's page is outside, and it is the agent's.
+    browser.shown = Some(2);
+    ui.state(&browser);
+    assert!(
+        ui.shows("바깥 페이지") && ui.shows("에이전트가 보는 탭"),
+        "{:#?}",
+        ui.texts()
+    );
+    assert!(ui.names("img").contains(&"에이전트의 탭".to_owned()));
+
+    // Starting, and not started.
+    ui.state(&Browser {
+        engine: Engine::Starting,
+        watched: Watched::Here,
+        ..Browser::default()
+    });
+    assert!(ui.shows("브라우저를 띄우고 있습니다"));
+    ui.update(Update::Servers(
+        [Server {
+            port: 5173,
+            running: true,
+            address: None,
+        }]
+        .into_iter()
+        .collect(),
+    ));
+    ui.state(&Browser {
+        engine: Engine::Failed(Text::new("Chrome을 찾지 못했습니다")),
+        watched: Watched::Here,
+        ..Browser::default()
+    });
+    assert!(ui.shows("Chrome을 찾지 못했습니다") && ui.shows("localhost:5173"));
+    ui.state(&Browser {
+        engine: Engine::Running,
+        watched: Watched::Here,
+        ..Browser::default()
+    });
+    ui.said();
+    ui.click("button", "localhost:5173 열기");
+    let open = ToBrowser::Open {
+        address: "localhost:5173/".into(),
+        new_tab: true,
+    };
+    assert_eq!(ui.said(), [open]);
+
+    // More tabs than fit: the one that comes to be shown is brought into sight.
+    let mut many = running();
+    for id in 3..=12 {
+        let title = Text::new(&format!("{id}번"));
+        many.tabs.push(Tab {
+            id,
+            title,
+            ..many.tabs[0].clone()
+        });
+    }
+    many.shown = Some(12);
+    ui.state(&many);
+    ui.settle();
+    let [x, _, width, _] = ui.rect_of("tab", "12번").expect("the last tab");
+    let [plus, ..] = ui.rect_of("button", "새 탭").expect("a plus");
+    assert!(x >= 0.0 && x + width <= plus, "{x} {width} {plus}");
+}
+
+/// The input method is on only while the page has the keyboard, and lists its words at the caret.
+#[test]
+fn cp12_gui_candidates_of_the_input_method_are_away_from_the_caret() {
+    let [push, ..] = fixtures::questions().map(|(question, _)| question);
+    let mut typing = running();
+    typing.shown = Some(2);
+    typing.caret = Some(Caret {
+        x: 600,
+        y: 300,
+        height: 40,
+    });
+    let mut ui = Ui::browsing(WIDE, &typing);
+    ui.picture(2, 2, (1280, 960), PAGE_JPEG);
+    ui.click("tab", "문서");
+    ui.said();
+    assert_eq!(ui.window.window_ime_area(), None);
+    ui.on_page();
+    let [x, y, w, h] = ui.page();
+    let scale = (w / 1280.0).min(h / 960.0).min(1.0);
+    let [cx, cy, _, high] = ui
+        .window
+        .window_ime_area()
+        .expect("the input method is off");
+    let near = |a: f32, b: f32| (a - b).abs() <= 1.5;
+    assert!(
+        near(cx, x + 600.0 * scale) && near(cy, y + 300.0 * scale),
+        "{cx} {cy}"
+    );
+    assert!(near(high, 40.0 * scale), "{high}");
+    ui.asks(&push);
+    ui.seconds(1);
+    assert_eq!(ui.window.window_ime_area(), None);
+}

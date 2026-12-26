@@ -143,6 +143,7 @@ tests! {
         cp16_model_that_was_chosen_before_the_first_prompt_is_forgotten;
     cp24:
         cp24_page_of_a_server_inside_is_not_shown_or_its_browser_stays
+        cp24_page_of_a_server_inside_does_not_come_into_the_panel
         cp24_browser_outlives_a_killed_session_process;
     cp25:
         cp25_server_in_a_session_is_not_found_or_outlives_it

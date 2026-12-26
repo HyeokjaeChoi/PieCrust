@@ -102,6 +102,8 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     el().w_full()
         .h_full()
         .fill(k.c.bg_base)
+        // A new size changes what is seen: what follows from it runs after this.
+        .on_layout_tx(|_: &mut App, _, _: &mut Tx| {})
         .on_window_focus(|app: &mut App, active, _: &mut Tx| app.window_is_in_front(active))
         .child(
             col()

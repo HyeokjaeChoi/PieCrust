@@ -165,16 +165,6 @@ async fn cp24_project_page_reaches_a_host_outside_the_policy() {
     assert_eq!(world.asked(), [""; 0], "a name was looked up for nothing");
     // A page that could ask would have the user click until it may.
     assert!(questions.try_recv().is_err(), "a page asks for an approval");
-    // The agent hears about those that a yes of the user could open, once.
-    let undecided = pages.undecided();
-    assert!(undecided.contains("new.example"), "{undecided:?}");
-    assert!(!undecided.contains("denied.example") && !undecided.contains("open.example"));
-    assert_eq!(pages.undecided().len(), 0);
-    for n in 0..30 {
-        let first = format!("CONNECT made-up-{n}.example:443");
-        assert_eq!(show(&pages, &first).await.status, 403);
-    }
-    assert_eq!(pages.undecided().len(), 20);
 
     // What is open to the sandbox is open to a page, and is not read: Chrome hides the name of the
     // host in its first message.

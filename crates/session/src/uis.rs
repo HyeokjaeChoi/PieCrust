@@ -407,6 +407,8 @@ async fn converse(
     let mut approvals = handle.approvals().attach().await;
     let answers = approvals.answers();
     let mut servers = handle.servers.news();
+    let mut browser = handle.browser.viewer();
+    let hands = browser.hands();
     let (back_in, mut back) = mpsc::channel(1);
     let (asked_in, mut asked) = mpsc::channel(1);
     let (ping, pong) = (Notify::new(), Notify::new());
@@ -430,6 +432,7 @@ async fn converse(
                         return;
                     }
                 }
+                ToSession::Browser(order) => hands.obey(order),
                 ToSession::Pong => pong.notify_one(),
                 ToSession::Unqueue => handle.unqueue().await,
                 ToSession::Shell(command) => {
@@ -525,6 +528,9 @@ async fn converse(
                 servers = servers.next() => {
                     let message = encode(&ToUi::Servers(servers));
                     write.write_all(&message.map_err(io::Error::other)?).await?;
+                }
+                message = browser.next() => {
+                    write.write_all(&encode(&message).map_err(io::Error::other)?).await?;
                 }
                 () = ping.notified() => {
                     write.write_all(&encode(&ToUi::Ping).map_err(io::Error::other)?).await?;

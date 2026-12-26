@@ -46,4 +46,6 @@ GUI에 브라우저 패널을 두고, 에이전트에게도 같은 브라우저�
 - 제한을 따르지 않는 Chrome은 쓰지 않는다: `cp24_chrome_that_ignores_a_switch_is_used`
 - 프로필과 Chrome은 세션과 함께 없어진다: `cp24_chrome_outlives_its_session`, `cp24_browser_outlives_a_killed_session_process`
 - 새 host는 사용자가 허용해야 열리고, 도구의 부탁은 세션의 token이 있어야 듣는다: `cp24_host_is_opened_without_the_users_word`, `cp24_request_for_the_browser_is_obeyed_without_the_token`
-- 검사 없음: 브라우저 패널, 웹 탭. 아직 구현이 없다.
+- 바깥 페이지에는 사용자의 글쇠가 가지 않고, 에이전트는 사용자의 탭을 모른다: `cp24_user_types_a_login_into_an_outside_page_of_a_project_tab`, `cp24_agent_hears_of_a_tab_of_the_user`
+- 승인 카드가 떠 있는 동안 페이지는 보이지 않고 눌리지 않는다: `cp10_gui_page_draws_beside_an_open_approval`, `cp13_gui_key_or_click_reaches_the_page_under_an_approval`
+- 검사 없음: 웹 탭. 아직 구현이 없다.

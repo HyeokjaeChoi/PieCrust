@@ -1098,3 +1098,6 @@ pub fn tools() -> Vec<Event> {
     }
     events
 }
+
+/// A small JPEG of a made-up page, 640 by 480, in base64.
+pub const PAGE_JPEG: &str = include_str!("page.jpg.b64");

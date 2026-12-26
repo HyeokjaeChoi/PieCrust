@@ -12,9 +12,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{self, Answer, Ending};
 use piecrust_client::attach::ATTACHED_MARK;
+use piecrust_client::browser::{Asks, Browser, Engine, Picture, Tab, ToBrowser, Watched};
 use piecrust_client::{
     Ask, Changes, Check, Command, Config, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
-    SessionEntry, SettingsFile, Update,
+    Server, SessionEntry, SettingsFile, Update,
 };
 use piecrust_core::cost::Cost;
 use piecrust_core::find::Words;
@@ -129,8 +130,9 @@ impl Replay {
     /// `short`, `plan`, `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
     /// `jobs`, `explore` (jobs and explorers), `costs`, `damaged` (the record of the costs), `empty`, `first` (no session was ever saved), `connecting` (none ever comes),
     /// `refused` (none starts)
-    /// `build` (it runs in a process of another build) or `approval` (it asks one question after
-    /// the other).
+    /// `build` (it runs in a process of another build), `approval` (it asks one question after
+    /// the other) or `browser <what>` (what its panel shows: `page`, `agent`, `many`, `lists`,
+    /// `asks`, `none`, `bare` (no server either), `starting`, `failed`, `elsewhere` or `approval`).
     pub fn new(name: &str) -> io::Result<Self> {
         let (name, address) = name.split_once(' ').unwrap_or((name, ""));
         let replay = Self {
@@ -181,6 +183,7 @@ impl Replay {
                 events
             }
             "approval" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
+            "browser" => fixtures::short_session(),
             "empty" | "first" | "connecting" | "refused" | "build" => Vec::new(),
             _ => return None,
         })
@@ -211,6 +214,7 @@ impl Replay {
             },
             on_list: self.on_list,
             memory: fixtures::memory(),
+            browser: (self.name == "browser").then(|| self.address.clone()),
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -234,6 +238,8 @@ struct Process {
     sessions: Vec<SessionEntry>,
     on_list: Option<fn()>,
     memory: Memory,
+    /// What the browser shows once a UI watches it.
+    browser: Option<String>,
 }
 
 /// The UI has gone.
@@ -369,6 +375,8 @@ impl Process {
                     let found = found(&ask);
                     self.tell(Update::Found(ask, found))?;
                 }
+                Ok(Command::Browser(ToBrowser::Watch { .. })) => self.watched()?,
+                Ok(Command::Browser(_)) => {}
                 Ok(Command::End) => {
                     self.answer.clear();
                     self.event(Event::HarnessExited)?;
@@ -394,6 +402,103 @@ impl Process {
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
         }
+    }
+
+    /// The browser as the replay `browser <what>` makes it up, with its one picture.
+    fn watched(&mut self) -> Sent {
+        let Some(what) = self.browser.clone() else {
+            return Ok(());
+        };
+        let server = |port, running| Server {
+            port,
+            running,
+            address: None,
+        };
+        let mut servers = vec![server(5173, true), server(3000, false)];
+        if what == "bare" {
+            servers.clear();
+        }
+        self.tell(Update::Servers(servers.into_iter().collect()))?;
+        let tab = |id, of_agent, title: &str, address: &str| Tab {
+            id,
+            of_agent,
+            title: Text::new(title),
+            address: Text::new(address),
+            loading: false,
+            back: id == 1,
+            forward: false,
+        };
+        let mut browser = Browser {
+            engine: Engine::Running,
+            watched: Watched::Here,
+            shown: Some(1),
+            tabs: vec![
+                tab(1, false, "파서 데모", "http://localhost:5173/"),
+                tab(2, true, "문서", "https://docs.example.com/guide"),
+            ],
+            ..Browser::default()
+        };
+        let mut without_tabs = false;
+        match what.as_str() {
+            "starting" => (browser.engine, without_tabs) = (Engine::Starting, true),
+            "failed" => {
+                let why = Text::new("Chrome을 찾지 못했습니다");
+                (browser.engine, without_tabs) = (Engine::Failed(why), true);
+            }
+            "none" | "bare" => without_tabs = true,
+            "elsewhere" => browser.watched = Watched::Elsewhere,
+            "agent" => {
+                browser.shown = Some(2);
+                for tab in &mut browser.tabs {
+                    tab.loading = tab.of_agent;
+                }
+            }
+            "many" => {
+                let long = "아주 긴 이름을 가진 페이지의 제목";
+                browser
+                    .tabs
+                    .extend((3..=8).map(|id| tab(id, false, long, "http://localhost:5173/")));
+            }
+            "lists" => {
+                let blocked = ["fonts.example.com", "cdn.example.com"];
+                browser.blocked = blocked.map(Text::new).to_vec();
+                let errors = [
+                    "TypeError: Cannot read properties of null (reading 'value') at app.js:12",
+                    "404 http://localhost:5173/favicon.ico",
+                ];
+                browser.errors = errors.map(Text::new).to_vec();
+                browser.notice = Some(Text::new("파일 받기는 막았습니다: report.csv"));
+            }
+            "asks" => {
+                browser.asks = Some(Asks {
+                    choice: true,
+                    field: Some(Text::new("홍길동")),
+                    text: Text::new("이름을 알려 주세요"),
+                });
+            }
+            _ => {}
+        }
+        if without_tabs {
+            (browser.tabs, browser.shown) = (Vec::new(), None);
+        }
+        let shown = browser.shown.filter(|_| browser.watched == Watched::Here);
+        self.tell(Update::Browser(Box::new(browser)))?;
+        if let Some(tab) = shown {
+            // The page of the agent's tab has a size of its own.
+            let (width, height) = if tab == 2 { (1280, 960) } else { (640, 480) };
+            self.tell(Update::Picture(Picture {
+                number: 1,
+                tab,
+                width,
+                height,
+                jpeg: fixtures::PAGE_JPEG.to_owned(),
+            }))?;
+        }
+        if what == "approval" {
+            self.browser = None;
+            self.ask(0)?;
+        }
+        Ok(())
     }
 
     /// The third session has commits that are nowhere else, and the fourth has them uncounted.

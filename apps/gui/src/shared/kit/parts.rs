@@ -69,6 +69,15 @@ fn korean_words(text: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
+/// A sign that says what no words beside it say.
+pub(crate) fn told(sign: &'static Icon, color: rune::Color, words: &str) -> El {
+    icon(sign, theme::ICON)
+        .color(color)
+        .role("img")
+        .label(words)
+        .help(words)
+}
+
 /// A sign beside words that say the same, so assistive technology does not hear of it.
 pub(crate) fn mark(sign: &'static Icon, color: rune::Color) -> El {
     icon(sign, theme::ICON).color(color).a11y_hidden()

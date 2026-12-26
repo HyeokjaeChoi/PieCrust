@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crossterm::event::{Event as Input, KeyEvent};
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::attach::{Folders, Picked, pick};
+use piecrust_client::browser::Browser;
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
@@ -116,6 +117,8 @@ pub(crate) struct App {
     copied: Option<String>,
     /// Of the open session.
     servers: Servers,
+    /// The browser of the panel, without its pictures: a terminal does not watch it.
+    browser: Browser,
     /// The port that the user said yes to, until the answer comes.
     offering: Option<u16>,
     /// For the user's own browser. The loop opens it: the app alone opens nothing.
@@ -157,6 +160,7 @@ impl App {
             changed: true,
             copied: None,
             servers: Servers::default(),
+            browser: Browser::default(),
             offering: None,
             to_open: None,
             done: false,
@@ -362,6 +366,7 @@ impl App {
     fn show_servers(&mut self) {
         if let (Page::Over, Some((_, over))) = (self.page, &mut self.over) {
             over.servers(&self.servers);
+            over.browser(&self.browser);
             self.changed = true;
         }
     }
@@ -521,6 +526,11 @@ impl App {
             }
             // `servers` has them.
             Update::Servers(_) => {}
+            Update::Browser(browser) => {
+                self.browser = *browser;
+                self.show_servers();
+            }
+            Update::Picture(_) | Update::Copied(_) => {}
             Update::Event(event) => {
                 // The run may have changed what is on the page, and so may what PieCrust did
                 // after it and tells of.
@@ -634,6 +644,7 @@ impl App {
         self.looks_around = false;
         self.watch = Watch::default();
         self.forget_offer();
+        self.browser = Browser::default();
         self.show_servers();
         self.told.take_if(|told| !matches!(told, Told::Left(_)));
         self.approval.forget();
@@ -1000,6 +1011,7 @@ impl App {
                 let kept = self.kept.take_if(|(own, _)| own.names == entry.names);
                 let mut over = kept.map_or_else(overlay, |(_, over)| over);
                 over.servers(&self.servers);
+                over.browser(&self.browser);
                 self.over = Some((entry, over));
                 self.page = Page::Over;
                 let now = self.now;

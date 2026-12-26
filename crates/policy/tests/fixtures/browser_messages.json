@@ -1,9 +1,13 @@
 {
-  "//": "What browser_open and browser_look send and hear, byte for byte. crates/policy/tests/cp24.rs and packages/pi-extension/test/browser.test.ts read this file.",
+  "//": "What browser_open, browser_look and browser_act send and hear, byte for byte. crates/policy/tests/cp24.rs and packages/pi-extension/test/browser.test.ts read this file.",
   "requests": [
     "{\"action\":\"open\",\"url\":\"localhost:5173/로그인?a=\\\"b\\\"\"}",
     "{\"action\":\"look\",\"picture\":true}",
-    "{\"action\":\"look\",\"picture\":false}"
+    "{\"action\":\"look\",\"picture\":false}",
+    "{\"action\":\"click\",\"ref\":\"e12\"}",
+    "{\"action\":\"type\",\"ref\":\"e12\",\"text\":\"김\\n\"}",
+    "{\"action\":\"press\",\"text\":\"Enter\"}",
+    "{\"action\":\"scroll\",\"text\":\"down\"}"
   ],
   "answers": [
     {

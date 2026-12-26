@@ -108,6 +108,10 @@ npm registry에서 8일 전까지 나온 판만 `--ignore-scripts`로 받아 버
 - 배율 2의 그림은 시작할 때 `--force-device-scale-factor=2`를 줘야 온다. CDP의 배율만으로는 1배다.
 - `/bin/sh -c 'exec "$@" 3<&0 4>&1 </dev/null >/dev/null'`로 띄우면 부모는 stdin과 stdout만 주면 된다. pid는 Chrome 자신이다. **부모가 `kill -9`로 죽으면 Chrome의 프로세스 12개가 모두 0.2초 안에 끝난다**(8번. 기본 context의 탭). 아래의 `disposeOnDetach`가 있으면 끝나지 않는다.
 - 한글: `Input.imeSetComposition`과 `Input.insertText`로 `한글`이 들어간다. 페이지는 진짜 입력기와 같은 사건을 본다.
+- 배율은 탭마다 다르게 줄 수 있다. 위의 switch로 띄우고 탭에 `deviceScaleFactor: 1`을 주면 `Page.captureScreenshot`은 1배(1280×800), screencast는 2배(2560×1600)다. `clip`의 자리는 보이는 곳이 아니라 문서에서 센다.
+- 탭이 여럿이면 앞에 있는 하나만 `visible`이고 나머지는 `hidden`이라 `requestAnimationFrame`이 초당 0~1번이다. `Emulation.setFocusEmulationEnabled`를 준 탭은 뒤에 있어도 `visible`이고 초당 51번이었다. screencast와 `captureScreenshot`은 뒤에 있는 탭에서도 된다.
+- 서버가 답하지 않는 동안에도 `Page.stopLoading`, `Page.reload`, 다른 곳으로 가는 `Page.navigate`, `Page.getNavigationHistory`, `Page.startScreencast`, `Input.dispatchMouseEvent`에는 곧 답한다. `Emulation.setDeviceMetricsOverride`는 서버가 답한 뒤에 답한다.
+- 글 상자의 화살표, Shift와 함께 누른 것, Backspace, Delete, Enter는 글쇠만으로 된다. macOS에서 ⌘과 함께 누른 것과 ⌥⇧ 화살표는 `commands`가 있어야 된다. 마우스로 끄는 것(`draggable`, 링크)은 화면 없이도 페이지 안에서 끝까지 된다.
 - `nativeVirtualKeyCode`를 보내면 처리되지 않은 화살표와 Backspace 뒤에 그림이 멈췄다. 보내지 않으면 멈추지 않는다.
 
 - **끝내는 법에 따라 남는 것이 다르다.** Chrome은 도는 동안 사용자의 임시 폴더(`TMPDIR`이 아니라 시스템이 준 곳)에 `com.google.Chrome.*` 폴더를 하나 둔다. 일곱 번 끝내 봤다.

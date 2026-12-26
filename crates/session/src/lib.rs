@@ -75,8 +75,8 @@ use std::time::Duration;
 use piecrust_boundary::approvals::{Approvals, Unasked};
 use piecrust_boundary::{
     Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, Left, LlmKey, McpToken,
-    NotBrought, Notes, Outside, Programs, Servers, Settle, Started, Surroundings, UserEnvironment,
-    WithoutGit, not_chosen,
+    NotBrought, Notes, Outside, Panel, Programs, Servers, Settle, Started, Surroundings,
+    UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::status::{Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, Session, Turn, step};
@@ -182,6 +182,8 @@ pub struct Handle {
     notes: Notes,
     attachments: Attachments,
     servers: Servers,
+    #[cfg_attr(not(unix), expect(dead_code, reason = "no UI comes in there"))]
+    browser: Panel,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -418,6 +420,7 @@ fn begin(
         instructions: Arc::new(started.instructions().clone()),
         attachments: started.attachments(),
         servers: started.servers(),
+        browser: started.panel(),
         commands: commands_in,
         session: seen,
     };

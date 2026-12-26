@@ -2,7 +2,7 @@
 //!
 //! Each name says what is broken when the test fails.
 
-use piecrust_policy::browser::{Place, Refusal, Request, address, answer, wrap};
+use piecrust_policy::browser::{Act, KEYS, Place, Refusal, Request, address, answer, wrap};
 use piecrust_policy::domain::Host;
 use proptest::collection::vec;
 use proptest::prelude::{Strategy, any};
@@ -166,6 +166,24 @@ fn cp24_request_with_more_or_less_than_one_action_is_obeyed() {
         let body = format!(r#"{{"picture":{picture},"action":"look"}}"#);
         assert_eq!(read(&body), Ok(Request::Look { picture }));
     }
+    let act = |body: &str| match read(body) {
+        Ok(Request::Act(act)) => act,
+        other => panic!("{body}: {other:?}"),
+    };
+    let last = Act::Click(u32::MAX);
+    assert_eq!(act(r#"{"action":"click","ref":"e4294967295"}"#), last);
+    let (element, text) = (12, "a\nb".to_owned());
+    let typed = Act::Type { element, text };
+    let body = r#"{"action":"type","ref":"e12","text":"a\nb"}"#;
+    assert_eq!(act(body), typed);
+    for key in KEYS {
+        let body = format!(r#"{{"action":"press","text":"{key}"}}"#);
+        assert_eq!(act(&body), Act::Press(key));
+    }
+    for (way, down) in [("up", false), ("down", true)] {
+        let body = format!(r#"{{"action":"scroll","text":"{way}"}}"#);
+        assert_eq!(act(&body), Act::Scroll { down });
+    }
     for body in [
         "",
         "[]",
@@ -179,6 +197,29 @@ fn cp24_request_with_more_or_less_than_one_action_is_obeyed() {
         r#"{"action":"open","url":"localhost","tab":1}"#,
         r#"{"action":"run","url":"localhost"}"#,
         r#"{"action":"open","url":"localhost"} {}"#,
+        r#"{"action":"open","url":"localhost","ref":"e1"}"#,
+        r#"{"action":"open","url":"localhost","text":""}"#,
+        r#"{"action":"look","picture":true,"ref":"e1"}"#,
+        r#"{"action":"look","picture":true,"text":""}"#,
+        r#"{"action":"click"}"#,
+        r#"{"action":"click","text":"e1"}"#,
+        r#"{"action":"click","ref":"e1","text":""}"#,
+        r#"{"action":"click","ref":"e1","url":"localhost"}"#,
+        r#"{"action":"click","ref":"e1","picture":true}"#,
+        r#"{"action":"click","ref":1}"#,
+        r#"{"action":"click","ref":"1"}"#,
+        r#"{"action":"click","ref":"e0"}"#,
+        r#"{"action":"click","ref":"e01"}"#,
+        r#"{"action":"click","ref":"e+1"}"#,
+        r#"{"action":"click","ref":"e4294967296"}"#,
+        r#"{"action":"type","ref":"e1"}"#,
+        r#"{"action":"type","text":"a"}"#,
+        r#"{"action":"press","text":"a"}"#,
+        r#"{"action":"press","text":"enter"}"#,
+        r#"{"action":"press","ref":"e1","text":"Enter"}"#,
+        r#"{"action":"scroll","text":"left"}"#,
+        r#"{"action":"scroll","ref":"e1","text":"down"}"#,
+        r#"{"ref":"e1","text":"a"}"#,
     ] {
         assert_eq!(read(body), Err(Refusal::NotUnderstood), "{body}");
     }

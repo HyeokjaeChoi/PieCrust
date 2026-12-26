@@ -6,6 +6,9 @@
 //! asked before one is opened, except about a host that nobody has decided about, and that is the
 //! same question as for the sandbox.
 //!
+//! The user has tabs of their own in the same Chrome, and sees and uses all of them by way of a
+//! UI ([`Panel`]). The agent is told nothing of those tabs. All of them share one set of cookies.
+//!
 //! # What still gets through
 //!
 //! - What a page says to the model. It is wrapped and called data, and no more can be done.
@@ -16,26 +19,47 @@
 mod cdp;
 mod chrome;
 mod page;
+mod panel;
 mod seat;
+mod tab;
 #[cfg(test)]
 mod tests;
 
 use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
+use piecrust_core::Text;
 use piecrust_policy::Policy;
-use piecrust_policy::browser::{Place, Request, address, wrap};
+use piecrust_policy::browser::{Place, Refusal, Request, address, wrap};
 use piecrust_policy::host_command::Reach;
 use piecrust_policy::tunnel::Denial;
+use piecrust_protocol::ToUi;
+use piecrust_protocol::browser::{
+    Browser as Seen, Copied, Engine, MAX_TABS, MAX_TYPED, SIDES, ToBrowser, Watched,
+};
 use piecrust_proxy::PageRequest;
-use tokio::sync::mpsc;
-use tokio::task::{JoinSet, spawn_blocking};
+use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
+use tokio::time::{Instant, sleep_until};
 
-use self::chrome::{Chrome, Problem, decide, denied, said, switches};
+use self::chrome::{
+    Chrome, HEIGHT, Problem, Running, Unfit, WIDTH, decide, denied, said, switches,
+};
+use self::page::cut;
+use self::panel::Watcher;
 pub(crate) use self::seat::{Seat, beside};
+use self::tab::Page;
 use crate::Servers;
 use crate::host_command::Commands;
+
+/// How long Chrome goes on without a tab.
+const IDLE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 60 });
+/// The time between two views of the browser for one UI.
+const VIEWS: Duration = Duration::from_millis(100);
+/// What the user has asked for and what is not done yet.
+const JOBS: usize = 8;
 
 /// Below `/Applications` and `~/Applications`.
 #[cfg(target_os = "macos")]
@@ -70,42 +94,88 @@ pub(crate) struct Maker {
 #[derive(Debug)]
 #[must_use]
 pub(crate) struct Browser {
-    _task: JoinSet<()>,
+    desk: Arc<Desk>,
+    _tasks: JoinSet<()>,
 }
 
 impl Browser {
     /// Must be called inside the runtime of the proxy.
     pub(crate) fn new(maker: Maker, requests: mpsc::Receiver<PageRequest>) -> Self {
-        let mut task = JoinSet::new();
-        task.spawn(run(maker, requests));
-        Self { _task: task }
+        let (jobs, asked) = mpsc::channel(JOBS);
+        let desk = Arc::new(Desk::new(maker, jobs));
+        let mut tasks = JoinSet::new();
+        tasks.spawn(serve(Arc::clone(&desk), requests));
+        tasks.spawn(tend(Arc::clone(&desk), asked));
+        Self {
+            desk,
+            _tasks: tasks,
+        }
+    }
+
+    pub(crate) fn panel(&self) -> Panel {
+        Panel(Arc::clone(&self.desk))
     }
 }
 
-/// Does one request after the other. There is one tab, and what the agent sees of it has to be
-/// what its last request made of it.
-async fn run(maker: Maker, mut requests: mpsc::Receiver<PageRequest>) {
-    let mut chrome = None;
-    loop {
-        let request = tokio::select! {
-            request = requests.recv() => match request {
-                Some(request) => request,
-                None => return,
-            },
-            // A page goes on without anybody who asks: it opens dialogs and goes elsewhere.
-            () = listen(&mut chrome) => {
-                chrome = None;
-                continue;
-            }
-        };
+impl Drop for Browser {
+    /// A UI may still have the desk.
+    fn drop(&mut self) {
+        self.desk.now().running = None;
+    }
+}
+
+/// The browser of a session, whether Chrome runs or not.
+#[derive(Debug)]
+struct Desk {
+    maker: Maker,
+    now: Mutex<Now>,
+    /// Chrome is started once, however many want it.
+    starting: Semaphore,
+    /// Told whenever anything about the browser may have changed.
+    changed: Arc<watch::Sender<()>>,
+    jobs: mpsc::Sender<Job>,
+}
+
+#[derive(Debug, Default)]
+struct Now {
+    running: Option<Running>,
+    starts: bool,
+    /// Why there is no Chrome although somebody wanted it.
+    failed: Option<String>,
+    watcher: Option<Watcher>,
+    /// Why something did not happen that no tab knows of.
+    notice: Option<String>,
+    uis: u64,
+}
+
+/// What the user wants and what takes its time.
+#[derive(Debug)]
+enum Job {
+    Open {
+        wanted: String,
+        new_tab: bool,
+        /// Whether the user is asked about a host that nobody has decided about.
+        asks: bool,
+    },
+    Ask(String),
+    Copy,
+}
+
+/// Does one request of the agent after the other. It has one tab, and what it sees of it has to
+/// be what its last request made of it.
+async fn serve(desk: Arc<Desk>, mut requests: mpsc::Receiver<PageRequest>) {
+    while let Some(request) = requests.recv().await {
         // Whoever stops the work waits no longer. The page stays as it is by then.
         let done = tokio::select! {
             () = request.gone() => continue,
-            done = maker.answer(&mut chrome, request.request()) => done,
+            done = desk.answer(request.request()) => done,
         };
+        // Nobody works with Chrome any more.
+        desk.changed.send_replace(());
         match done {
             Ok((text, picture)) => request.tell(false, &text, picture.as_deref()),
             Err(Problem::Said(why)) => request.tell(true, &format!("Not done: {why}."), None),
+            Err(Problem::Unfit(why)) => request.tell(true, &format!("Not done: {why}."), None),
             Err(Problem::Gone) => {
                 let gone = "The browser or its page did not answer any more. It is closed now, \
                             and browser_open starts a new one.";
@@ -115,59 +185,171 @@ async fn run(maker: Maker, mut requests: mpsc::Receiver<PageRequest>) {
     }
 }
 
-/// Returns when Chrome is gone.
-async fn listen(chrome: &mut Option<Chrome>) {
-    match chrome {
-        Some(chrome) => drop(chrome.meanwhile(std::future::pending::<()>()).await),
-        None => std::future::pending().await,
+/// Does what the user wants, opens the windows of their pages, and lets Chrome go when nobody
+/// has a tab any more.
+async fn tend(desk: Arc<Desk>, mut jobs: mpsc::Receiver<Job>) {
+    let mut changed = desk.changed.subscribe();
+    let mut work = JoinSet::new();
+    let mut last_open: Option<AbortHandle> = None;
+    let mut idle: Option<Instant> = None;
+    loop {
+        let job = tokio::select! {
+            job = jobs.recv(), if work.len() < JOBS => match job {
+                Some(job) => job,
+                None => return,
+            },
+            Some(_) = work.join_next() => {
+                changed.mark_changed();
+                continue;
+            }
+            Ok(()) = changed.changed() => {
+                idle = desk
+                    .is_idle()
+                    .then(|| idle.unwrap_or_else(|| Instant::now() + IDLE));
+                // Otherwise it is looked for again when some of the work is done.
+                let window = (work.len() < JOBS).then(|| desk.window()).flatten();
+                let Some(wanted) = window else {
+                    continue;
+                };
+                Job::Open {
+                    wanted,
+                    new_tab: true,
+                    asks: false,
+                }
+            }
+            () = sleep_until(idle.unwrap_or_else(Instant::now)), if idle.is_some() => {
+                idle = None;
+                if desk.is_idle() {
+                    desk.now().running = None;
+                    desk.changed.send_replace(());
+                }
+                continue;
+            }
+        };
+        let same_tab = matches!(job, Job::Open { new_tab: false, .. });
+        if let (true, Some(last)) = (same_tab, last_open.take()) {
+            // The user wants to go elsewhere by now.
+            last.abort();
+        }
+        let desk = Arc::clone(&desk);
+        let task = work.spawn(async move { desk.work(job).await });
+        if same_tab {
+            last_open = Some(task);
+        }
     }
 }
 
-impl Maker {
-    /// What the page shows, for the model, and a picture in base64. Lets go of a Chrome that is
-    /// of no more use.
-    async fn answer(
-        &self,
-        chrome: &mut Option<Chrome>,
-        request: &Request,
-    ) -> Result<(String, Option<String>), Problem> {
-        let done = self.show(chrome, request).await;
-        if done == Err(Problem::Gone) {
-            *chrome = None;
+/// Says that Chrome starts for as long as it is there.
+struct Starts<'a>(&'a Desk);
+
+impl Drop for Starts<'_> {
+    fn drop(&mut self) {
+        self.0.now().starts = false;
+        self.0.changed.send_replace(());
+    }
+}
+
+impl Desk {
+    fn new(maker: Maker, jobs: mpsc::Sender<Job>) -> Self {
+        Self {
+            maker,
+            now: Mutex::default(),
+            starting: Semaphore::new(1),
+            changed: Arc::new(watch::Sender::new(())),
+            jobs,
         }
-        done
     }
 
-    async fn show(
-        &self,
-        chrome: &mut Option<Chrome>,
-        request: &Request,
-    ) -> Result<(String, Option<String>), Problem> {
-        let picture = match request {
-            Request::Open(address) => {
-                self.open(chrome, address).await?;
-                false
-            }
-            Request::Look { picture } => *picture,
-        };
-        let Some(chrome) = chrome else {
-            return Err(said("no page is open yet. Open one with browser_open"));
-        };
-        if matches!(request, Request::Look { .. }) {
-            chrome.arrive().await?;
+    fn now(&self) -> MutexGuard<'_, Now> {
+        let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        if now.running.as_ref().is_some_and(|it| it.chrome.is_gone()) {
+            now.running = None;
+            now.failed = Some("브라우저가 끝났습니다. 주소를 열면 다시 띄웁니다".to_owned());
         }
-        let (page, picture) = chrome.look(picture).await?;
+        now
+    }
+
+    fn running(&self) -> Option<Arc<Chrome>> {
+        let now = self.now();
+        now.running.as_ref().map(|it| Arc::clone(&it.chrome))
+    }
+
+    /// Nobody has a tab, and nobody is about to make one.
+    fn is_idle(&self) -> bool {
+        let now = self.now();
+        now.running.as_ref().is_some_and(|running| {
+            // It and its task that hears.
+            Arc::strong_count(&running.chrome) <= 2
+                && running.chrome.with(|state| state.tabs.is_empty())
+        })
+    }
+
+    fn window(&self) -> Option<String> {
+        self.running()?.with(|state| state.view.window.take())
+    }
+
+    fn notice(&self, why: String) {
+        self.now().notice = Some(why);
+        self.changed.send_replace(());
+    }
+
+    async fn chrome(&self) -> Result<Arc<Chrome>, Problem> {
+        let _one = self.starting.acquire().await;
+        if let Some(chrome) = self.running() {
+            return Ok(chrome);
+        }
+        {
+            let mut now = self.now();
+            (now.starts, now.failed) = (true, None);
+        }
+        self.changed.send_replace(());
+        let _starts = Starts(self);
+        let started = self.maker.start(Arc::clone(&self.changed)).await;
+        let mut now = self.now();
+        match started {
+            Ok(running) => {
+                running.chrome.watch(now.watcher);
+                let chrome = Arc::clone(&running.chrome);
+                now.running = Some(running);
+                Ok(chrome)
+            }
+            Err(why) => {
+                now.failed = Some(why.for_user());
+                Err(why.into())
+            }
+        }
+    }
+
+    /// What the page shows, for the model, and a picture in base64.
+    async fn answer(&self, request: &Request) -> Result<(String, Option<String>), Problem> {
+        let mut picture = false;
+        if let Request::Open(address) = request {
+            self.open(address).await?;
+        }
+        let none = || said("no page is open yet. Open one with browser_open");
+        let chrome = self.running().ok_or_else(none)?;
+        let page = chrome.of_agent().ok_or_else(none)?;
+        match request {
+            Request::Open(_) => {}
+            Request::Look { picture: wanted } => {
+                picture = *wanted;
+                page.arrive().await;
+            }
+            Request::Act(act) => page.act(act).await?,
+        }
+        let (page, picture) = page.look(picture).await?;
         // Made up after the page has said all this, so that it cannot say it.
         let mark = format!("{:016x}", RandomState::new().hash_one(0_u8));
         Ok((wrap(&mark, page.trim_end()), picture))
     }
 
-    async fn open(&self, chrome: &mut Option<Chrome>, wanted: &str) -> Result<(), Problem> {
+    /// Opens what the agent wants in its tab.
+    async fn open(&self, wanted: &str) -> Result<(), Problem> {
         let to = address(wanted).map_err(|refusal| said(refusal.to_string()))?;
         if let Place::Inside(port) = to.place()
-            && !self.servers.runs(*port).await
+            && !self.maker.servers.runs(*port).await
         {
-            let running = self.servers.running();
+            let running = self.maker.servers.running();
             let running: Vec<String> = running.iter().map(ToString::to_string).collect();
             let others = match running.as_slice() {
                 [] => "No server runs in the sandbox".to_owned(),
@@ -177,23 +359,320 @@ impl Maker {
                 "no server runs on port {port} of the sandbox. {others}"
             )));
         }
-        let chrome = match chrome {
-            Some(chrome) => chrome,
-            None => chrome.insert(self.start().await?),
-        };
+        let chrome = self.chrome().await?;
         if let Place::Outside(host) = to.place() {
             let name = host.to_string();
-            if let Err(Denial::NotListed(host)) = decide(&self.policy, &name) {
-                let pages = chrome.pages();
-                let answered = chrome.meanwhile(pages.ask(host)).await?;
-                answered.map_err(said)?;
+            if let Err(Denial::NotListed(host)) = decide(&self.maker.policy, &name) {
+                chrome.pages().ask(host).await.map_err(said)?;
             }
-            decide(&self.policy, &name).map_err(|denial| said(denied(&denial)))?;
+            decide(&self.maker.policy, &name).map_err(|denial| said(denied(&denial)))?;
         }
-        chrome.open(&to).await
+        let page = match chrome.of_agent() {
+            Some(page) => page,
+            None => chrome.make(true, (WIDTH, HEIGHT)).await?,
+        };
+        page.open(&to).await
     }
 
-    async fn start(&self) -> Result<Chrome, Problem> {
+    async fn work(&self, job: Job) {
+        let done = match job {
+            Job::Open {
+                wanted,
+                new_tab,
+                asks,
+            } => self.open_for_user(&wanted, new_tab, asks).await,
+            Job::Ask(host) => self.ask(host).await,
+            Job::Copy => self.copy().await,
+        };
+        if let Err(why) = done {
+            self.notice(why);
+        }
+    }
+
+    /// The error is for the user.
+    async fn open_for_user(&self, wanted: &str, new_tab: bool, asks: bool) -> Result<(), String> {
+        let to = address(wanted).map_err(|refusal| match refusal {
+            Refusal::Plain => "바깥은 https 주소만 엽니다".to_owned(),
+            Refusal::Port => "바깥은 443번 포트만 엽니다".to_owned(),
+            Refusal::Host => "localhost나 도메인 이름이 있는 주소만 엽니다".to_owned(),
+            _ => "열 수 없는 주소입니다".to_owned(),
+        })?;
+        if let Place::Inside(port) = to.place()
+            && !self.maker.servers.runs(*port).await
+        {
+            return Err(format!("샌드박스 안의 {port}번 포트에 서버가 없습니다"));
+        }
+        // Why there is none is told as the state of the browser.
+        let Ok(chrome) = self.chrome().await else {
+            return Ok(());
+        };
+        if let Place::Outside(host) = to.place() {
+            self.allows(&chrome, &host.to_string(), asks).await?;
+        }
+        let size = self.now().watcher.map(|watcher| watcher.size);
+        let page = match chrome.with(|state| state.view.shown) {
+            Some(number) if !new_tab => Page {
+                chrome: &chrome,
+                number,
+            },
+            _ => {
+                let of_user = |tab: &&chrome::Tab| !tab.of_agent;
+                if chrome.with(|state| state.tabs.iter().filter(of_user).count()) >= MAX_TABS {
+                    return Err(format!("탭은 {MAX_TABS}개까지 엽니다"));
+                }
+                let made = chrome.make(false, size.unwrap_or((WIDTH, HEIGHT))).await;
+                let page = made.map_err(|_| "탭을 열지 못했습니다".to_owned())?;
+                let _gone_too = chrome.change(|state| state.show(Some(page.number)));
+                page
+            }
+        };
+        // What goes wrong stands in the tab, as in every browser.
+        drop(page.open(&to).await);
+        Ok(())
+    }
+
+    /// Whether a page may be opened at a host outside.
+    async fn allows(&self, chrome: &Chrome, name: &str, asks: bool) -> Result<(), String> {
+        match decide(&self.maker.policy, name) {
+            Ok(()) => Ok(()),
+            Err(Denial::NotListed(host)) if asks => {
+                let answer = chrome.pages().ask(host).await;
+                answer.map_err(|_| format!("허용하지 않아서 열지 않았습니다: {name}"))
+            }
+            Err(Denial::NotListed(_)) => {
+                chrome.with(|state| {
+                    let shown = state.view.shown;
+                    if let Some(tab) = shown.and_then(|number| state.tab_mut(number)) {
+                        tab.block(name.to_owned());
+                    }
+                });
+                Err(format!("정책이 열지 않은 곳입니다: {name}"))
+            }
+            Err(_) => Err(format!("정책이 막은 곳입니다: {name}")),
+        }
+    }
+
+    /// Asks about a host that the page wanted, and shows the page anew if it may have it.
+    async fn ask(&self, host: String) -> Result<(), String> {
+        let Some(chrome) = self.running() else {
+            return Ok(());
+        };
+        let wants = |state: &mut chrome::State| {
+            let tab = state.tab(state.view.shown?)?;
+            tab.blocked.contains(&host).then_some(tab.number)
+        };
+        let Some(number) = chrome.with(wants) else {
+            return Ok(());
+        };
+        self.allows(&chrome, &host, true).await?;
+        let _gone_too = chrome.change(|state| {
+            if let Some(tab) = state.tab_mut(number) {
+                tab.blocked.retain(|other| *other != host);
+            }
+            state.reload(number)
+        });
+        Ok(())
+    }
+
+    async fn copy(&self) -> Result<(), String> {
+        let Some(chrome) = self.running() else {
+            return Ok(());
+        };
+        let text = chrome.selected().await;
+        if !text.is_empty() {
+            let copied = |state: &mut chrome::State| {
+                state.view.copied = Some(Copied(cut_bytes(text)));
+                Ok(())
+            };
+            let _gone_too = chrome.change(copied);
+        }
+        Ok(())
+    }
+
+    fn view(&self, ui: u64) -> Seen {
+        let now = self.now();
+        let running = now.running.as_ref();
+        let seen = running.map(|it| it.chrome.with(|state| state.view()));
+        let mut seen = seen.unwrap_or_default();
+        seen.engine = match (&now.failed, running) {
+            (_, Some(_)) => Engine::Running,
+            _ if now.starts => Engine::Starting,
+            (Some(why), _) => Engine::Failed(Text::new(&cut(why, chrome::ADDRESS))),
+            _ => Engine::Off,
+        };
+        seen.watched = match now.watcher {
+            None => Watched::ByNobody,
+            Some(watcher) if watcher.ui == ui => Watched::Here,
+            Some(_) => Watched::Elsewhere,
+        };
+        seen.notice = seen.notice.or_else(|| now.notice.as_deref().map(Text::new));
+        seen
+    }
+}
+
+fn cut_bytes(mut text: String) -> String {
+    text.truncate(text.floor_char_boundary(MAX_TYPED));
+    text
+}
+
+/// The browser for the UIs.
+#[derive(Debug, Clone)]
+pub struct Panel(Arc<Desk>);
+
+impl Panel {
+    pub fn viewer(&self) -> Viewer {
+        let mut now = self.0.now();
+        now.uis += 1;
+        Viewer {
+            ui: now.uis,
+            desk: Arc::clone(&self.0),
+            changed: self.0.changed.subscribe(),
+            seen: Seen::default(),
+            next: Instant::now(),
+        }
+    }
+}
+
+/// What one UI sees of the browser. It watches no more once this is dropped.
+#[derive(Debug)]
+pub struct Viewer {
+    desk: Arc<Desk>,
+    ui: u64,
+    changed: watch::Receiver<()>,
+    seen: Seen,
+    /// When it may be told of a change again.
+    next: Instant,
+}
+
+/// What one UI does with the browser.
+#[derive(Debug, Clone)]
+pub struct Hands {
+    desk: Arc<Desk>,
+    ui: u64,
+}
+
+impl Viewer {
+    pub fn hands(&self) -> Hands {
+        Hands {
+            desk: Arc::clone(&self.desk),
+            ui: self.ui,
+        }
+    }
+
+    /// The next message for this UI: a picture, copied text, or what has changed. May be dropped
+    /// anywhere.
+    pub async fn next(&mut self) -> ToUi {
+        loop {
+            if let Some(message) = self.picture() {
+                return message;
+            }
+            let now = Instant::now();
+            let due = self.next <= now;
+            if due {
+                self.next = now + VIEWS;
+                let seen = self.desk.view(self.ui);
+                if seen != self.seen {
+                    self.seen = seen.clone();
+                    return ToUi::Browser(Box::new(seen));
+                }
+            }
+            tokio::select! {
+                changed = self.changed.changed() => if changed.is_err() {
+                    std::future::pending::<()>().await;
+                },
+                // What changed in the meantime.
+                () = sleep_until(self.next), if !due => {}
+            }
+        }
+    }
+
+    fn picture(&self) -> Option<ToUi> {
+        let now = self.desk.now();
+        let here = now.watcher.is_some_and(|watcher| watcher.ui == self.ui);
+        let running = now.running.as_ref().filter(|_| here)?;
+        running.chrome.with(|state| {
+            let copied = state.view.copied.take().map(ToUi::Copied);
+            copied.or_else(|| state.view.picture.take().map(ToUi::Picture))
+        })
+    }
+}
+
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        self.hands().obey(ToBrowser::Leave);
+    }
+}
+
+impl Hands {
+    /// Does what the user of this UI wants, or lets it be done. Whoever does not watch only gets
+    /// to watch.
+    pub fn obey(&self, order: ToBrowser) {
+        let mut now = self.desk.now();
+        let chrome = now.running.as_ref().map(|it| Arc::clone(&it.chrome));
+        let here = now.watcher.is_some_and(|watcher| watcher.ui == self.ui);
+        let watcher = match &order {
+            ToBrowser::Watch { width, height } => {
+                let side = |side: &u16| *side.clamp(SIDES.start(), SIDES.end());
+                Some(Watcher {
+                    ui: self.ui,
+                    size: (side(width), side(height)),
+                })
+            }
+            _ if !here => return,
+            ToBrowser::Leave => None,
+            _ => now.watcher,
+        };
+        if watcher != now.watcher {
+            now.watcher = watcher;
+            if let Some(chrome) = chrome {
+                chrome.watch(watcher);
+            }
+            drop(now);
+            self.desk.changed.send_replace(());
+            return;
+        }
+        let more = match &order {
+            ToBrowser::Drawn(_) => false,
+            ToBrowser::Input(input) => !panel::does_nothing(input),
+            _ => true,
+        };
+        if more {
+            // What was said of the last thing is over.
+            now.notice = None;
+            if let Some(chrome) = &chrome {
+                let _gone_too = chrome.change(|state| {
+                    state.view.notice = None;
+                    Ok(())
+                });
+            }
+        }
+        let job = match order {
+            ToBrowser::Watch { .. } | ToBrowser::Leave => return,
+            ToBrowser::Open { address, new_tab } => Job::Open {
+                wanted: address,
+                new_tab,
+                asks: true,
+            },
+            ToBrowser::AskHost(host) => Job::Ask(host),
+            ToBrowser::Copy => Job::Copy,
+            order => {
+                drop(now);
+                if let Some(chrome) = chrome {
+                    chrome.obey(order);
+                }
+                return;
+            }
+        };
+        if self.desk.jobs.try_send(job).is_err() {
+            now.notice = Some("한꺼번에 너무 많이 열었습니다. 잠시 뒤에 다시 하세요".to_owned());
+        }
+        drop(now);
+        self.desk.changed.send_replace(());
+    }
+}
+
+impl Maker {
+    async fn start(&self, changed: Arc<watch::Sender<()>>) -> Result<Running, Unfit> {
         // Also what is left of one whose start was cut off.
         let (seat, reach, home) = (self.seat.clone(), self.reach.clone(), self.home.clone());
         let looked = spawn_blocking(move || {
@@ -203,18 +682,18 @@ impl Maker {
         let found = match looked.await {
             Ok(Ok(found)) => found,
             Ok(Err(error)) => {
-                return Err(said(format!("the last browser is still there: {error}")));
+                return Err(Unfit::Other(format!(
+                    "the last browser is still there: {error}"
+                )));
             }
-            Err(_) => return Err(Problem::Gone),
+            Err(_) => return Err(Unfit::Ended),
         };
-        let none = "there is no Chrome, Chromium, Edge or Brave on this computer. Tell the user \
-                    that the browser needs one";
-        let program = found.ok_or_else(|| said(none))?;
+        let program = found.ok_or(Unfit::NotThere)?;
         let pages = self.servers.pages();
-        let pages = Arc::new(pages.map_err(|error| said(error.to_string()))?);
+        let pages = Arc::new(pages.map_err(|error| Unfit::Other(error.to_string()))?);
         let switches = switches(&pages.address());
         let policy = Arc::clone(&self.policy);
-        Chrome::start(&self.seat, &program, switches, pages, policy).await
+        Chrome::start(&self.seat, &program, switches, pages, policy, changed).await
     }
 }
 

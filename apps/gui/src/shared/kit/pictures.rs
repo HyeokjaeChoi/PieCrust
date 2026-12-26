@@ -1,10 +1,12 @@
-//! Small pictures of the images that the user attached. Nothing else is ever decoded: not what the
-//! model, a tool or a page names.
+//! Small pictures of the images that the user attached, and the picture that the browser of the
+//! session process takes of a page. Nothing else is ever decoded: not what the model, a tool or a
+//! page names.
 
 use std::sync::Arc;
 
 use rune::{
     ImageCache, ImageLimits, RasterFormat, SurfaceFit, Waker, el, probe_raster_with_format,
+    raster_rgba_contain,
 };
 
 use super::theme;
@@ -19,6 +21,24 @@ const MOST_PIXELS: u64 = 40_000_000;
 const MOST_DECODE: u64 = 64 << 20;
 /// A camera's photo is larger than that, as a JPEG, which takes three bytes for a pixel.
 const MOST_DECODE_JPEG: u64 = 3 * MOST_PIXELS;
+
+/// The longest side of the picture of a page. Its page has at most 3000 points, and twice as many
+/// pixels would be more than any screen shows.
+const MOST_PAGE_SIDE: u32 = 4096;
+
+/// Width, height and the pixels, as `Pixels` takes them.
+pub(crate) type Raw = (u32, u32, Vec<u8>);
+
+/// Reads a JPEG of at most [`MOST_PAGE_SIDE`] a side. The caller has looked at the bytes that it
+/// is one, and this is not for the thread of the window.
+pub(crate) fn page_picture(jpeg: &[u8]) -> Option<Raw> {
+    let side = u64::from(MOST_PAGE_SIDE);
+    let limits = ImageLimits::new()
+        .with_max_source_side(MOST_PAGE_SIDE)
+        .with_max_source_pixels(side * side)
+        .with_first_frame_only(true);
+    raster_rgba_contain(jpeg, MOST_PAGE_SIDE, MOST_PAGE_SIDE, limits).ok()
+}
 
 /// Decodes them on the threads of the toolkit, off this one.
 pub(crate) struct Pictures(ImageCache);

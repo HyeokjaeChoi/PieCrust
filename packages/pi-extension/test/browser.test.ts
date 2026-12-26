@@ -61,7 +61,8 @@ test("cp24_browser_request_is_not_what_the_policy_reads", async () => {
     async (call, seen) => {
       for (const body of examples.requests) {
         const { action, ...params } = JSON.parse(body) as { action: string };
-        await call(`browser_${action}`, params);
+        const own = action === "open" || action === "look";
+        await (own ? call(`browser_${action}`, params) : call("browser_act", { action, ...params }));
       }
       const expected = { line: "POST /browser", key: "TOKEN" };
       assert.deepEqual(seen, examples.requests.map((body) => ({ ...expected, body })));

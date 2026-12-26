@@ -13,7 +13,18 @@ const LOOK = `Look at the page in your browser tab. You get its elements as text
 wrong since the last look: errors in the console, failed requests, blocked hosts.
 - With picture true you also get a picture of the visible part, 1280 by 800. Use the text first, \
 and a picture only for how it looks.
-- There is no clicking, typing or running of JavaScript in the page.`;
+- There is no running of JavaScript in the page.`;
+
+const ACT = `Use the page in your browser tab as a person would, and get what it shows then.
+- click: ref is the number behind an element in the text, such as e12. What has no number cannot \
+be used with a keyboard either.
+- type: puts text into the field ref, in the place of what is in it. For a list, text is the \
+option; for a date, it is 2026-01-31.
+- press: text is one key for what has the focus: Enter, Tab, Escape, Space, Backspace, Delete, \
+Home, End, PageUp, PageDown, ArrowUp, ArrowDown, ArrowLeft or ArrowRight.
+- scroll: text is up or down.
+- The numbers are those of the last answer. A page can open no new window, get no file and make no \
+download.`;
 
 /** Passes a request to the session's proxy, and its answer to the model. */
 async function ask(request: object, signal: AbortSignal | undefined) {
@@ -73,5 +84,21 @@ export function browser(pi: ExtensionAPI): void {
       additionalProperties: false,
     } as const,
     execute: (_id, { picture }, signal) => ask({ action: "look", picture }, signal),
+  });
+  pi.registerTool({
+    name: "browser_act",
+    label: "Use browser",
+    description: ACT,
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["click", "type", "press", "scroll"] },
+        ref: { type: "string" },
+        text: { type: "string", maxLength: 4096 },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    } as const,
+    execute: (_id, { action, ref, text }, signal) => ask({ action, ref, text }, signal),
   });
 }
