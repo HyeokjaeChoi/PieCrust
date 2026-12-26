@@ -52,7 +52,8 @@ fn home(root: &Root, script: impl IntoIterator<Item = Reply>) -> Tried<Home> {
 pub(crate) fn went(home: &Home) -> Vec<(String, String)> {
     let requests = home.place.model.requests().into_iter();
     let of = |request: piecrust_testkit::Request| {
-        let keys = ["x-api-key", "authorization"].map(|name| request.header(name));
+        let keys = ["x-api-key", "authorization", "x-goog-api-key"];
+        let keys = keys.map(|name| request.header(name));
         let host = request.header("host").unwrap_or_default().to_owned();
         (host, keys.into_iter().flatten().collect())
     };
@@ -613,6 +614,40 @@ pub(crate) fn cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_t
     }
     // Of each of the two 10 tokens in and 20 out, at $10.00 and $40.00 for a million.
     same("the cost", ui.session.cost().spent, 2 * (100 + 800))?;
+    same("guesses", ui.session.cost().guessed, 0)?;
+    ui.end()
+}
+
+/// Google keeps every request of a newer project unless it is told not to, and gets back what the
+/// model thought.
+pub(crate) fn cp30_conversation_with_google_breaks_off_or_is_stored_there() -> Tried {
+    const CARBON: &str = "gemini-4-carbon";
+    let root = Root::new()?;
+    let thought = Reply::Message(vec![
+        Block::Thinking("a tool"),
+        Block::tool("bash", r#"{"command":"echo MARKER-of-the-tool"}"#),
+    ]);
+    let home = Home::new(&root, [thought, done()])?;
+    home.write("world.keys", "anthropic google")?;
+    let mut ui = home.open(home.new_session())?;
+    choose(&mut ui, CARBON)?;
+    ui.turn()?;
+    ui.until(|session| session.cost().held == 0 && session.cost().spent > 0)?;
+    let expected = vec![to("generativelanguage.googleapis.com", "sk-MARKER-google"); 2];
+    same("requests", went(&home), expected)?;
+    for request in home.place.model.requests() {
+        let path = "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse";
+        same("the path", &*request.path, path)?;
+        same("store", &request.body["store"], &false.into())?;
+    }
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    let conversation = request.body["contents"].to_string();
+    for part in ["MARKER-of-the-tool\\n", "\"thoughtSignature\":\"c2ln\""] {
+        check(conversation.contains(part), part, &conversation)?;
+    }
+    // Of each of the two 10 tokens in and 20 out, at $5.00 and $20.00 for a million: what goes in
+    // counts as written to the cache.
+    same("the cost", ui.session.cost().spent, 2 * (50 + 400))?;
     same("guesses", ui.session.cost().guessed, 0)?;
     ui.end()
 }

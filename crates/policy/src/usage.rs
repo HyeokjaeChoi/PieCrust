@@ -63,7 +63,7 @@ impl Meter {
 
     fn keep(&mut self, part: &[u8]) {
         let most = match self.way {
-            Some(Way::Chat { .. } | Way::Mistral { .. } | Way::Responses) => LONG_LINE,
+            Some(Way::Chat { .. } | Way::Mistral { .. } | Way::Responses | Way::Google) => LONG_LINE,
             Some(Way::Messages { .. }) | None => LINE,
         };
         self.skips |= self.line.len() + part.len() > most;
@@ -82,6 +82,7 @@ impl Meter {
         match self.way {
             Some(Way::Chat { .. } | Way::Mistral { .. }) => return self.piece(data),
             Some(Way::Responses) => return self.response(data),
+            Some(Way::Google) => return self.chunk(data),
             Some(Way::Messages { .. }) | None => {}
         }
         // Most lines are pieces of text and need no more than this.
@@ -203,6 +204,32 @@ impl Meter {
         };
         let model = self.model.clone().unwrap_or_default();
         self.counted = Some(vec![(model, tokens)]);
+    }
+
+    /// One piece of an answer of Google. Each has the usage so far, and the last one a reason, also
+    /// where Google does not let the question through.
+    fn chunk(&mut self, data: &str) {
+        let Ok(chunk) = parse(data.trim()) else {
+            return;
+        };
+        self.failed |= matches!(chunk.member("error"), Some(Json::Object(_)));
+        let model = text(chunk.member("modelVersion")).map(str::to_owned);
+        self.model = model.or_else(|| self.model.take());
+        let candidates = chunk.member("candidates").map_or(&[][..], Json::items);
+        let reasons = candidates
+            .iter()
+            .map(|candidate| candidate.member("finishReason"));
+        let blocked = || chunk.member("promptFeedback")?.member("blockReason");
+        self.ended |= reasons.chain([blocked()]).any(|why| text(why).is_some());
+        let Some(tokens) = chunk.member("usageMetadata").and_then(in_google) else {
+            return;
+        };
+        if self.ended {
+            let model = self.model.clone().unwrap_or_default();
+            self.counted = Some(vec![(model, tokens)]);
+        } else {
+            self.begun = Some(tokens);
+        }
     }
 
     /// The counts of `message_delta` are those of the whole answer. The last one has a reason.
@@ -337,6 +364,32 @@ fn in_responses(usage: &Json<'_>) -> Option<Tokens> {
         write,
         read,
         output: usage.member("output_tokens")?.count()?.max(beside),
+        searches: 0,
+        everywhere: false,
+    })
+    .filter(|tokens| tokens.prompt() > 0)
+}
+
+/// The same for Google, which counts what the model has thought beside the answer, and leaves out a
+/// number that is zero. The total has it all.
+fn in_google(usage: &Json<'_>) -> Option<Tokens> {
+    let more = |name: &str| part(usage.member(name));
+    let of_tools = more("toolUsePromptTokenCount")?;
+    let prompt = usage
+        .member("promptTokenCount")?
+        .count()?
+        .checked_add(of_tools)?;
+    let read = more("cachedContentTokenCount")?;
+    let output = more("candidatesTokenCount")?.checked_add(more("thoughtsTokenCount")?)?;
+    let beside = usage
+        .member("totalTokenCount")?
+        .count()?
+        .checked_sub(prompt)?;
+    Some(Tokens {
+        input: 0,
+        write: prompt.checked_sub(read)?,
+        read,
+        output: output.max(beside),
         searches: 0,
         everywhere: false,
     })

@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::makers::{
-    ALIBABA, ANTHROPIC, DEEPSEEK, META, MINIMAX, MISTRAL, MOONSHOT, OPENAI, STEPFUN, SUBQUADRATIC,
+    ALIBABA, ANTHROPIC, DEEPSEEK, GOOGLE, META, MINIMAX, MISTRAL, MOONSHOT, OPENAI, STEPFUN, SUBQUADRATIC,
     UPSTAGE, Way, XAI, XIAOMI, ZAI,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -66,6 +66,14 @@ impl World {
     async fn chat_status(&self, target: &str, body: &str) -> u16 {
         let request = render(target, &self.chat(body.len()), body);
         self.exchange(&request).await.status
+    }
+
+    /// The headers of Google's client.
+    fn google(&self, length: usize) -> Vec<(&'static str, String)> {
+        let mut headers = self.pi(length);
+        headers.retain(|(name, _)| !["x-api-key", "anthropic-version"].contains(name));
+        headers.push(("x-goog-api-key", self.token.clone()));
+        headers
     }
 }
 
@@ -389,6 +397,81 @@ async fn cp30_chat_request_leaves_as_one_for_claude() {
             maker.id
         );
     }
+}
+
+#[tokio::test]
+async fn cp30_google_request_leaves_as_one_for_claude() {
+    let authority = Authority::new();
+    let (first, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    let answer = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
+        data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":\
+        {\"promptTokenCount\":1000000,\"cachedContentTokenCount\":500000,\
+        \"candidatesTokenCount\":90000,\"thoughtsTokenCount\":10000,\
+        \"totalTokenCount\":1100000},\"modelVersion\":\"gemini-4-neon\"}\n\n";
+    let host = "generativelanguage.googleapis.com";
+    let (second, mut other_requests) = llm(authority.server(host), answer).await;
+    let mut fake = outside(&authority, first);
+    fake.names.insert(format!("{host}."), vec![OTHER_ADDRESS]);
+    let address = SocketAddr::new(OTHER_ADDRESS, 443);
+    fake.routes.insert(address, second);
+    let world = World::new("", fake).await;
+    world.makers.open(&GOOGLE, OTHER_KEY.into()).unwrap();
+
+    let body = r#"{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":10}"#;
+    let target = "POST /llm/google/models/gemini-4-neon:streamGenerateContent?alt=sse";
+    let whole = format!("{body}}}");
+    let request = render(target, &world.google(whole.len()), &whole);
+    assert_eq!(world.exchange(&request).await.status, 200);
+    let seen = other_requests.try_recv().unwrap();
+    let sent = format!(r#"{body},"store":false}}"#);
+    let mut lines: Vec<&str> = seen.head.split("\r\n").collect();
+    lines.retain(|line| !line.is_empty());
+    assert_eq!(
+        lines.remove(0),
+        "POST /v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse HTTP/1.1"
+    );
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            "accept-encoding: identity",
+            "accept: application/json",
+            &format!("content-length: {}", sent.len()),
+            "content-type: application/json",
+            "host: generativelanguage.googleapis.com",
+            "user-agent: piecrust",
+            "x-goog-api-key: sk-api-MARKER-OF-THE-OTHER-KEY",
+        ]
+    );
+    assert_eq!(seen.body, sent.as_bytes());
+    assert!(requests.try_recv().is_err());
+    // $3.75 for writing to the cache, $0.15 for reading from it and $15 for the answer, for a
+    // million tokens each, with the 10,000 of thought.
+    let spent = 1_875_000 + 75_000 + 1_500_000;
+    let account = world.settled().await;
+    assert_eq!((account.spent, account.guessed), (spent, 0));
+
+    // The token of the session counts in no other header than the one of Google's client.
+    let token = &world.token;
+    for headers in [
+        vec![],
+        vec![("x-api-key", token.clone())],
+        vec![("authorization", format!("Bearer {token}"))],
+        vec![("x-goog-api-key", format!("Bearer {token}"))],
+        vec![("x-goog-api-key", OTHER_KEY.to_owned())],
+    ] {
+        let mut all = world.google(whole.len());
+        all.retain(|(name, _)| *name != "x-goog-api-key");
+        all.extend(headers.clone());
+        let reply = world.exchange(&render(target, &all, &whole)).await;
+        let message = "PieCrust needs the session token as x-goog-api-key";
+        assert_eq!(
+            reply.error(),
+            (401, "authentication_error", message),
+            "{headers:?}"
+        );
+    }
+    assert!(requests.try_recv().is_err() && other_requests.try_recv().is_err());
 }
 
 /// pi's client for these sends its key, which is the token of the session, in another header.
