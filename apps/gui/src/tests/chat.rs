@@ -186,6 +186,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "대화 내보내기",
         "대화 가져오기",
         "세션 끝내기",
+        "갈라내기",
         "대화에서 찾기",
         "받아쓰기",
         "음성대화",

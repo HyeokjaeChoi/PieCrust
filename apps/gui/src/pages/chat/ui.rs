@@ -13,10 +13,10 @@ use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
-    FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Picture, Placement, PopupItem,
-    PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
-    card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
+    ARROW_DOWN, ARROW_UP, Align, AutoComplete, BRANCH, CORNER_DOWN_RIGHT, Color, El,
+    FileDialogOptions, FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Picture,
+    Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed,
+    button, card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
     faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark, paragraph, path,
     popping, pressable, prose, raised, row, step_line, swapping, tag, thumbnail, unfolding,
     waits_for_another,
@@ -477,6 +477,14 @@ impl<S: 'static> Row<S> {
                 .on_press(self.toggle(id))
                 .build(k)
         });
+        let ask = self.port.ask;
+        let branch = icon_button(k, &BRANCH, "여기서 갈라내기")
+            .press_on_return(true)
+            .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Branch(id), tx))
+            .build(k)
+            // On the middle of the last line.
+            .mb(S1)
+            .group_opacity(0.0, 1.0);
         // What was asked starts a part of the conversation. Where the ground of the window is a
         // frame, what the user says is not from inside, and lies on that ground.
         let band = if k.crust {
@@ -485,8 +493,6 @@ impl<S: 'static> Row<S> {
             k.bg.neutral_weak
         };
         let band = col()
-            .role("article")
-            .label("내 메시지")
             .items_start()
             .gap(S2)
             .px(S4)
@@ -502,11 +508,23 @@ impl<S: 'static> Row<S> {
         // As wide as its words, or the whole column. Its words start where those of the answer
         // do either way.
         let band = if k.form {
-            band.max_w(theme::PROMPT).radius(k.radius.lg)
+            band.max_w(theme::PROMPT).shrink().radius(k.radius.lg)
         } else {
-            band.w_full().radius(k.radius.xl)
+            band.grow(1.0).radius(k.radius.xl)
         };
-        col().w_full().items_start().pt(S5).pb(S2).child(band)
+        // The button shows while the pointer is on the message or the keyboard is in it. Its room
+        // is there all the time, so that nothing moves when it shows.
+        let said = row()
+            .role("article")
+            .label("내 메시지")
+            .hover_group()
+            .max_w_full()
+            .items_end()
+            .gap(S1)
+            .child(band.min_w(0.0))
+            .child(branch);
+        let said = if k.form { said } else { said.w_full() };
+        col().w_full().items_start().pt(S5).pb(S2).child(said)
     }
 
     fn thinking(&self, chat: &Chat, id: ItemId, text: &Text, progress: Progress) -> El {

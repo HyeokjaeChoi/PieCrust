@@ -8,14 +8,16 @@
 use piecrust_core::{FilePath, Source, Sourced, Text};
 use serde::{Deserialize, Serialize};
 
-use crate::Environment;
+use crate::branch::Branch;
 use crate::files::{File, Files, Folders};
 use crate::git::Git;
 use crate::instructions::Instructions;
 use crate::jobs::Commands;
 use crate::mcp::Mcp;
 use crate::memory::{Memory, Remember};
+use crate::points::{At, Look, Restore, WaysBack};
 use crate::review::{Discarded, Review};
+use crate::{Environment, SessionId};
 
 /// The same one asked again while its answer is made is answered once more, of what is there then.
 /// So an answer never is older than the last time that it was asked for, and one that does
@@ -41,6 +43,17 @@ pub enum Ask {
     /// Shows the notes that the user keeps, or changes them.
     Memory(Remember),
     Mcp,
+    /// Makes a new kept session, which opening continues.
+    Branch(Branch),
+    /// What would change if the files were as they were then.
+    Points(At),
+    /// Which times that files were put back can be undone.
+    WaysBack,
+    /// Undoes one of them, with these files. The next start of the session in the answer does it.
+    TakeBack {
+        run: u64,
+        files: Restore,
+    },
     /// Opens the server on this port of the sandbox to the user's own browser. The user has
     /// confirmed [`OFFER_WARNING`](crate::servers::OFFER_WARNING).
     Offer(u16),
@@ -68,6 +81,12 @@ pub enum Found {
     /// All of them after what was asked, or why it did not happen.
     Memory(Result<Memory, Text>),
     Mcp(Result<Box<Mcp>, Text>),
+    /// The new session. End this one before you open it if it puts files back.
+    Branch(Result<SessionId, Text>),
+    Points(At, Result<Look, Text>),
+    WaysBack(Result<WaysBack, Text>),
+    /// The same. It can be the one that was asked.
+    TakeBack(Result<SessionId, Text>),
     /// The address for the user's browser.
     Offered(u16, Result<String, Text>),
     Withdrawn(u16, Result<(), Text>),
@@ -90,6 +109,10 @@ impl Found {
             Ask::Review(_) => Self::Review(Err(why)),
             Ask::Memory(_) => Self::Memory(Err(why)),
             Ask::Mcp => Self::Mcp(Err(why)),
+            Ask::Branch(_) => Self::Branch(Err(why)),
+            Ask::Points(at) => Self::Points(*at, Err(why)),
+            Ask::WaysBack => Self::WaysBack(Err(why)),
+            Ask::TakeBack { .. } => Self::TakeBack(Err(why)),
             Ask::Offer(port) => Self::Offered(*port, Err(why)),
             Ask::Withdraw(port) => Self::Withdrawn(*port, Err(why)),
         }

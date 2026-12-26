@@ -18,6 +18,7 @@ mod real;
 mod review;
 mod sessions;
 mod settings;
+mod undo;
 mod untrusted;
 #[cfg(unix)]
 mod voice;

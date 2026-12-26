@@ -168,6 +168,20 @@ pub(crate) fn also_writes(arguments: &mut [String], denied: usize) {
     }
 }
 
+/// The same for [`record_repository`](crate::record_repository): the git directory can be written
+/// too, and nothing but git can be run, whatever the workspace names.
+pub(crate) fn also_records(arguments: &mut [String]) {
+    if let Some(text) = arguments.get_mut(1) {
+        text.push_str(RECORDS);
+    }
+}
+
+const RECORDS: &str = r###"(deny process-exec*)
+(allow process-exec* (literal (param "HELPER")) (literal "/usr/sbin/taskpolicy")
+  (literal (string-append (param "DEV") "/usr/bin/git")))
+(allow file-write* (subpath (param "GITDIR_0")))
+"###;
+
 /// `@` stands for the workspace. No `.git` and no `.env` file, as in [`GIT`] and [`DOT_ENV`], and
 /// the workspace itself stays where it is.
 const WRITES: &str = r###"(deny process-exec*)

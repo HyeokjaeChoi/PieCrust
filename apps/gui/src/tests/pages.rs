@@ -2350,7 +2350,11 @@ fn cp12_gui_menu_below_the_input_covers_it() {
             let menu = elements.iter().find(|element| element.role == "menu");
             let [_, y, _, height] = menu.unwrap().rect;
             let input = named(&ui, "textbox", "메시지").rect[1];
-            assert!(y + height <= input, "{size:?} {button}: {} {input}", y + height);
+            assert!(
+                y + height <= input,
+                "{size:?} {button}: {} {input}",
+                y + height
+            );
             ui.press(Key::Escape);
         }
     }
