@@ -23,7 +23,7 @@ use piecrust_protocol::{
 };
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{Mutex, Notify, mpsc, watch};
 use tokio::task::{AbortHandle, Id, JoinHandle, JoinSet, spawn_blocking};
 use tokio::time::{Instant, interval_at, timeout};
 
@@ -448,6 +448,8 @@ async fn converse(
     let (back_in, mut back) = mpsc::channel(1);
     let (asked_in, mut asked) = mpsc::channel(1);
     let (ping, pong) = (Notify::new(), Notify::new());
+    // Held while a prompt waits for the files to be taken. Nobody reads what the UI says then.
+    let busy = Mutex::new(());
     let reading = async {
         let mut incoming = Incoming::new(MAX_TO_SESSION);
         let mut left = Vec::new();
@@ -496,10 +498,12 @@ async fn converse(
                     steers,
                     files,
                 } => {
+                    let held = busy.lock().await;
                     let taken = match () {
                         () if text.len() > MAX_PROMPT => Err(text),
                         () => handle.attach(text, steers, files).await,
                     };
+                    drop(held);
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()
                     {
@@ -511,11 +515,13 @@ async fn converse(
                     let (ToSession::Submit(text) | ToSession::Steer(text)) = message else {
                         continue;
                     };
+                    let held = busy.lock().await;
                     let taken = match () {
                         () if text.len() > MAX_PROMPT => Err(text),
                         () if steers => handle.steer(text).await,
                         () => handle.submit(text).await,
                     };
+                    drop(held);
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()
                     {
@@ -584,8 +590,12 @@ async fn converse(
         loop {
             due.tick().await;
             ping.notify_one();
-            if timeout(silence, pong.notified()).await.is_err() {
-                return;
+            while timeout(silence, pong.notified()).await.is_err() {
+                // `reading` is looked at first, so what came before has been read if it is free.
+                if busy.try_lock().is_ok() {
+                    return;
+                }
+                drop(busy.lock().await);
             }
         }
     };

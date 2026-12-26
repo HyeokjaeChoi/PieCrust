@@ -216,6 +216,7 @@ tests! {
         cp08_session_outlives_its_last_ui
         cp08_turn_without_any_ui_never_ends
         cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again
+        cp08_ui_that_answers_is_cut_while_its_prompt_waits
         cp08_abort_is_lost_when_the_ui_opens_another_session
         cp08_descendant_outlives_a_killed_turn
         cp08_files_of_a_killed_session_stay

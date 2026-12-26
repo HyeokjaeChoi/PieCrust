@@ -1143,6 +1143,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-08 | `cp08_turn_without_any_ui_never_ends` | linux |
 | CP-08 | `cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again` | macos |
 | CP-08 | `cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again` | linux |
+| CP-08 | `cp08_ui_that_answers_is_cut_while_its_prompt_waits` | macos |
+| CP-08 | `cp08_ui_that_answers_is_cut_while_its_prompt_waits` | linux |
 | CP-09 | `cp09_session_that_continues_waits_for_the_harness_before_it` | all |
 | CP-09 | `cp09_diff_without_an_end_holds_up_the_session` | macos |
 | CP-09 | `cp09_diff_without_an_end_holds_up_the_session` | linux |
