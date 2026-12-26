@@ -69,6 +69,7 @@ tests! {
         cp21_slow_recording_holds_up_the_run_or_is_not_said
         cp08_refused_prompt_holds_up_what_its_ui_says_next
         cp21_refused_prompt_ends_the_recording_of_a_later_run
+        cp08_prompt_that_waits_for_the_files_holds_up_the_end
         cp21_large_folder_is_recorded_or_not_said
         cp21_file_that_was_closed_comes_back_older_than_it_was
         cp21_way_back_goes_early_or_unsaid;
