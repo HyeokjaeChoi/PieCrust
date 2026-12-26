@@ -9,6 +9,8 @@ mod icons;
 mod parts;
 mod pictures;
 mod pressed;
+
+pub(crate) use pressed::Button;
 mod prose;
 pub(crate) mod theme;
 mod words;

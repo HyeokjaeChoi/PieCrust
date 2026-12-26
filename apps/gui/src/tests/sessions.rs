@@ -536,7 +536,7 @@ fn cp21_gui_branch_is_before_another_message_than_the_one_pressed() {
             assert!(ui.shows(said), "{said}: {:?}", ui.texts());
         }
         assert_eq!(ui.sent(), []);
-        ui.click("button", "대화만");
+        ui.click("button", "대화만 갈라내기");
         let asked = requested(&ui);
         assert_eq!((asked.before, asked.files), (prompts[1].before, None));
     }
@@ -560,7 +560,7 @@ fn cp21_gui_branch_from_menu_or_command_takes_another_message_than_the_newest() 
             ui.press(Key::Enter);
         }
         assert_eq!(ui.sent(), [Command::Ask(Ask::WaysBack)]);
-        ui.click("button", "대화만");
+        ui.click("button", "대화만 갈라내기");
         assert_eq!(requested(&ui).before, newest);
     }
 }
@@ -570,7 +570,7 @@ fn cp21_gui_branch_opens_no_session_or_loses_the_message() {
     for size in [USUAL, SMALL] {
         let mut ui = Ui::with(size, false, three_prompts());
         press_on_message(&mut ui, 1);
-        ui.click("button", "대화만");
+        ui.click("button", "대화만 갈라내기");
         let branch = requested(&ui);
         ui.update(answered(&branch, Ok("")));
         assert_eq!(ui.sent(), opens(&branch));
@@ -589,7 +589,7 @@ fn cp21_gui_branch_overwrites_what_is_in_the_input() {
     let mut ui = Ui::with(USUAL, false, three_prompts());
     ui.write("쓰던 글");
     press_on_message(&mut ui, 1);
-    ui.click("button", "대화만");
+    ui.click("button", "대화만 갈라내기");
     let branch = requested(&ui);
     ui.update(answered(&branch, Ok("")));
     drop(ui.sent());
@@ -602,7 +602,7 @@ fn cp21_gui_branch_overwrites_what_is_in_the_input() {
 fn cp21_gui_refused_branch_is_not_seen_or_opens_something() {
     let mut ui = Ui::with(SMALL, false, three_prompts());
     press_on_message(&mut ui, 1);
-    ui.click("button", "대화만");
+    ui.click("button", "대화만 갈라내기");
     let branch = requested(&ui);
     let why = "작업 중에는 갈라낼 수 없습니다. 멈춘 뒤에 다시 하세요";
     ui.update(answered(&branch, Err(why)));
@@ -610,7 +610,7 @@ fn cp21_gui_refused_branch_is_not_seen_or_opens_something() {
     assert!(ui.shows(why), "{:?}", ui.texts());
     assert_eq!(ui.sent(), []);
     // It can be asked once more.
-    ui.click("button", "대화만");
+    ui.click("button", "대화만 갈라내기");
     requested(&ui);
     assert!(!ui.shows(why));
 }
@@ -619,7 +619,7 @@ fn cp21_gui_refused_branch_is_not_seen_or_opens_something() {
 fn cp21_gui_second_press_branches_twice() {
     let mut ui = Ui::with(USUAL, false, three_prompts());
     press_on_message(&mut ui, 0);
-    ui.click("button", "대화만");
+    ui.click("button", "대화만 갈라내기");
     let branch = requested(&ui);
     ui.click("button", WAITS);
     ui.click("button", "취소");
@@ -636,7 +636,7 @@ fn cp21_gui_branch_opens_over_what_the_user_went_on_to() {
     const LISTED: &str = "세션 목록";
     let ask = |ui: &mut Ui| {
         press_on_message(ui, 0);
-        ui.click("button", "대화만");
+        ui.click("button", "대화만 갈라내기");
         requested(ui)
     };
     // Cancelled.
