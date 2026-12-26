@@ -90,6 +90,8 @@ fn issue_73_gui_without_voice_input_does_not_say_why() {
     let mut ui = Ui::new(USUAL);
     let home = std::env::temp_dir().join("piecrust-no-voice");
     ui.window.state.listens(Some(Dictation::new(&home)));
+    // Typed, so that the window is drawn with it.
+    ui.write("글");
     // This build has none on macOS, so nothing offers it there. On Linux it can be set up.
     if cfg!(target_os = "macos") {
         assert!(!ui.names("button").contains(&"받아쓰기".into()));
