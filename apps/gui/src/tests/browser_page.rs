@@ -7,6 +7,7 @@ use piecrust_client::browser::{
     Asks, Browser, Button, Caret, Copied, Engine, Go, Held, Input, Mouse, Picture, Tab, ToBrowser,
     Watched,
 };
+use piecrust_core::Source;
 use piecrust_testkit::fixtures::PAGE_JPEG;
 
 use super::*;
@@ -23,6 +24,7 @@ fn tab(id: u32, of_agent: bool, title: &str, address: &str) -> Tab {
     Tab {
         id,
         of_agent,
+        web: false,
         title: Text::new(title),
         address: Text::new(address),
         loading: false,
@@ -267,6 +269,17 @@ fn cp13_gui_key_or_click_reaches_the_page_under_an_approval() {
     ui.on_page();
     ui.press(Key::Text("c".into()));
     assert_eq!(keys(&ui.said()).len(), 1);
+
+    // Nor does a button that has the keyboard when the card comes.
+    ui.window.focus_by_role("button", "새로 고침");
+    ui.press(Key::Enter);
+    assert_eq!(ui.answered(), [ToBrowser::Go(Go::Reload)]);
+    ui.asks(&push);
+    ui.seconds(1);
+    ui.press(Key::Enter);
+    ui.press(Key::Text(" ".into()));
+    assert_eq!(ui.answered(), []);
+    assert!(ui.is_asking(), "{:#?}", ui.texts());
 }
 
 /// A page that draws beside a card could look like a part of it.
@@ -304,6 +317,11 @@ fn cp10_gui_title_or_address_of_a_page_disguises_the_panel() {
         field: Some(text.clone()),
         text,
     });
+    // As long as the session process lets an address be.
+    let far: String = long.chars().take(2048).collect();
+    let far = Text::new(&far);
+    let whole = far.as_str().replace('\n', "␊");
+    browser.elsewhere = Some(far);
     for size in [WIDE, SMALL] {
         let mut ui = Ui::browsing(size, &browser);
         ui.click("button", "막은 곳 3");
@@ -324,6 +342,7 @@ fn cp10_gui_title_or_address_of_a_page_disguises_the_panel() {
             ("button", "새로 고침"),
             ("button", "확인"),
             ("button", "취소"),
+            ("button", "웹 탭에서 열기"),
         ] {
             let found = ui.rect_of(role, name);
             let [x, y, w, h] = found.unwrap_or_else(|| panic!("{name}: {:#?}", ui.texts()));
@@ -333,6 +352,7 @@ fn cp10_gui_title_or_address_of_a_page_disguises_the_panel() {
                 "{size:?} {name}: {x} {y} {w} {h}"
             );
         }
+        assert!(shown.contains(&whole), "{size:?}: {shown:#?}");
         let [_, _, _, page] = ui.page();
         assert!(page >= 100.0, "{size:?}: the page has {page} points");
         assert_eq!(ui.answered(), []);
@@ -1099,4 +1119,116 @@ fn cp12_gui_candidates_of_the_input_method_are_away_from_the_caret() {
     ui.asks(&push);
     ui.seconds(1);
     assert_eq!(ui.window.window_ime_area(), None);
+}
+
+/// The user reads the whole of what a press opens, however long the page made it, and nothing but
+/// the press of a user opens it.
+#[test]
+fn cp24_gui_address_for_a_web_tab_is_shown_in_part_or_opens_another() {
+    let [push, ..] = fixtures::questions().map(|(question, _)| question);
+    let wanting = |length: usize| {
+        let (start, end) = ("https://a.io/?", "&end=1");
+        let middle = "q".repeat(length - start.len() - end.len());
+        let address = format!("{start}{middle}{end}");
+        let mut browser = running();
+        browser.notice = Some(Text::new("정책이 열지 않은 곳입니다"));
+        browser.elsewhere = Some(Text::new(&address));
+        (browser, address)
+    };
+    for size in [WIDE, SMALL] {
+        for length in [20, 600, 2048] {
+            let (browser, address) = wanting(length);
+            assert_eq!(address.len(), length);
+            let mut ui = Ui::browsing(size, &browser);
+            assert_eq!(ui.answered(), [], "nothing opens by itself");
+            assert!(ui.texts().contains(&address), "{:#?}", ui.texts());
+            ui.click("button", "웹 탭에서 열기");
+            let open = ToBrowser::Open {
+                address,
+                new_tab: true,
+            };
+            assert_eq!(ui.answered(), [open]);
+        }
+    }
+
+    // A card comes while the button has the keyboard: neither a key nor a click gets through.
+    let (browser, address) = wanting(600);
+    let mut ui = Ui::browsing(WIDE, &browser);
+    ui.window.focus_by_role("button", "웹 탭에서 열기");
+    ui.press(Key::Enter);
+    let open = ToBrowser::Open {
+        address,
+        new_tab: true,
+    };
+    assert_eq!(ui.answered(), [open]);
+    let [x, y, w, h] = ui.rect_of("button", "웹 탭에서 열기").expect("a button");
+    ui.asks(&push);
+    ui.seconds(1);
+    ui.press(Key::Enter);
+    ui.press(Key::Text(" ".into()));
+    ui.press_at(x + w / 2.0, y + h / 2.0);
+    assert_eq!(ui.answered(), []);
+}
+
+/// A tab of the web is the user's own: its line says so, and nothing calls its page one of the
+/// sandbox.
+#[test]
+fn cp24_gui_tab_of_the_web_is_taken_for_one_of_the_project() {
+    let source = Source::Inside.words();
+    let inside = "http://localhost:5173/";
+    let outside = "https://docs.example.com/";
+    let cases = [
+        (false, false, inside, "프로젝트 · 샌드박스 안의 서버"),
+        (false, false, outside, "프로젝트 · 바깥 페이지"),
+        (
+            true,
+            false,
+            inside,
+            "프로젝트 · 샌드박스 안의 서버 · 에이전트가 보는 탭",
+        ),
+        (
+            true,
+            false,
+            outside,
+            "프로젝트 · 바깥 페이지 · 에이전트가 보는 탭",
+        ),
+        (
+            false,
+            true,
+            outside,
+            "웹 · 에이전트는 이 탭을 보지 못합니다",
+        ),
+    ];
+    let mut ui = Ui::browsing(WIDE, &running());
+    let mut browser = running();
+    for (of_agent, web, address, line) in cases {
+        browser.tabs = vec![Tab {
+            web,
+            ..tab(1, of_agent, "문서", address)
+        }];
+        ui.state(&browser);
+        ui.settle();
+        let shown = ui.texts();
+        assert!(shown.contains(&line.to_owned()), "{line}: {shown:#?}");
+        assert_eq!(ui.shows(source), !web, "{line}");
+    }
+
+    // An engine that failed shows the servers of the sandbox in place of the page.
+    let engine = std::mem::replace(&mut browser.engine, Engine::Failed(Text::new("끝났습니다")));
+    ui.state(&browser);
+    ui.settle();
+    assert!(ui.shows(source));
+    browser.engine = engine;
+    ui.state(&browser);
+    ui.settle();
+    assert!(!ui.shows(source));
+
+    // So does a new tab, and with no server it says what can be written.
+    ui.click("button", "새 탭");
+    assert!(ui.shows(source));
+    assert!(
+        ui.shows("위에 localhost의 서버나 웹 주소를 적으세요"),
+        "{:#?}",
+        ui.texts()
+    );
 }

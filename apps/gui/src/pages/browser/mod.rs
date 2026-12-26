@@ -199,11 +199,15 @@ pub(crate) fn view<S: 'static>(
     covers: Option<f32>,
     card: bool,
 ) -> El {
+    let shown = page.shown_tab();
+    // Nothing of a tab of the web is from the sandbox, and its status line says what it is. An
+    // engine that failed shows the servers instead of it.
+    let web = shown.is_some_and(|tab| tab.web) && !matches!(page.browser.engine, Engine::Failed(_));
     let top = Top {
         name: NAME,
         summary: String::new(),
-        // That a server runs is the word of code in the sandbox, and so is what a page shows.
-        source: Some(Source::Inside),
+        // That a server runs is the word of code in the sandbox, and so is what its pages show.
+        source: (!web).then_some(Source::Inside),
         covers,
     };
     // Above everything else: no scrolling takes it out of sight.
@@ -212,7 +216,6 @@ pub(crate) fn view<S: 'static>(
         col().key("browser why").w_full().px(S4).mt(S1).child(words)
     });
     let tabs = (!page.browser.tabs.is_empty()).then(|| chrome::tabs(page, k, port));
-    let shown = page.shown_tab();
     let status = shown.map(|tab| chrome::status(page, tab, k, port));
     let list = shown.and_then(|_| chrome::list(page, k, port));
     // What comes and goes above has keys: the keyboard stays where it is.
@@ -223,6 +226,7 @@ pub(crate) fn view<S: 'static>(
         .children(status.map(|status| status.key("browser status")))
         .children(list)
         .children(chrome::notice(page, k))
+        .children(chrome::elsewhere(page, k, port).map(|open| open.key("browser elsewhere")))
         .children(chrome::question(page, k, port).map(|asks| asks.key("browser question")))
         .child(place(servers, page, k, port, card))
 }
@@ -296,7 +300,7 @@ fn servers_list<S: 'static>(servers: &Servers, k: &Kit, port: Port<S, Page>) -> 
     let none = list.is_empty().then(|| {
         note(
             "샌드박스 안에서 도는 서버가 없습니다. 에이전트에게 개발 서버를 켜 달라고 하거나 \
-             위에 주소를 적으세요.",
+             위에 localhost의 서버나 웹 주소를 적으세요.",
         )
     });
     let full = list.len() >= MAX_SERVERS;

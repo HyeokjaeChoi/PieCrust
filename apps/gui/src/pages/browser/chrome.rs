@@ -320,17 +320,22 @@ fn address_field<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
     field(input, k).key(ADDRESS)
 }
 
-/// The one line that says where the page is, and what went wrong in it.
+/// The one line that says whose tab it is and where its page is, and what went wrong in it.
 pub(super) fn status<S: 'static>(page: &Page, tab: &Tab, k: &Kit, port: Port<S, Page>) -> El {
-    let inside = own_name(tab.address.as_str()).is_some();
-    let mut words = if inside {
-        "샌드박스 안의 서버".to_owned()
+    let words = if tab.web {
+        "웹 · 에이전트는 이 탭을 보지 못합니다".to_owned()
     } else {
-        "바깥 페이지".to_owned()
+        let place = match own_name(tab.address.as_str()) {
+            Some(_) => "샌드박스 안의 서버",
+            None => "바깥 페이지",
+        };
+        let agent = if tab.of_agent {
+            " · 에이전트가 보는 탭"
+        } else {
+            ""
+        };
+        format!("프로젝트 · {place}{agent}")
     };
-    if tab.of_agent {
-        words.push_str(" · 에이전트가 보는 탭");
-    }
     let toggle = |list: List, words: String| {
         let open = page.chrome.unfolded == Some(list);
         let head = tag(words.clone(), theme::SMALL, k.c.warning.fg);
@@ -414,6 +419,35 @@ pub(super) fn notice(page: &Page, k: &Kit) -> Option<El> {
     let words = cut(notice.as_str(), WORDS);
     let words = paragraph(words, theme::SMALL, k.c.warning.fg);
     Some(scrolls("브라우저의 알림", theme::PAGE_SAYS, [words]))
+}
+
+/// Where the page or the user wanted to go and a tab of this kind does not. The agent's page may
+/// have made the address and put data into it: all of it is there to be read before the press.
+pub(super) fn elsewhere<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> Option<El> {
+    let whole = page.browser.elsewhere.as_ref()?.as_str().to_owned();
+    // Lines of its own could push the rest out of sight: a line break is drawn as its picture.
+    let words = paragraph(whole.replace('\n', "␊"), theme::CODE, k.c.text_base);
+    let words = boxed(k, col().child(words));
+    let words =
+        scrolls("웹 탭에서 열 주소", theme::PAGE_SAYS, [words]).scroll_edge_fade(theme::FADE);
+    let open = button("웹 탭에서 열기", k)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            let open = ToBrowser::Open {
+                address: whole.clone(),
+                new_tab: true,
+            };
+            (port.ask)(state, Request::Browser(open), tx);
+        })
+        .build(k);
+    Some(
+        col()
+            .w_full()
+            .min_h(0.0)
+            .shrink()
+            .gap(S1)
+            .child(words)
+            .child(row().w_full().px(S4).child(open)),
+    )
 }
 
 /// The question of a page. It is no approval and does not look like one, and it takes the

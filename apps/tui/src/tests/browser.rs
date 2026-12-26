@@ -252,6 +252,7 @@ fn tab(id: u32, of_agent: bool, title: &str, address: &str) -> Tab {
     Tab {
         id,
         of_agent,
+        web: false,
         title: Text::new(title),
         address: Text::new(address),
         loading: false,
@@ -282,6 +283,10 @@ fn cp12_tabs_of_the_browser_are_out_of_sight() {
         tabs: vec![
             tab(1, true, "로그인", "http://localhost:5173/login"),
             tab(2, false, "", "http://localhost:3000/"),
+            Tab {
+                web: true,
+                ..tab(3, false, "MDN", "https://developer.mozilla.org/")
+            },
         ],
         shown: Some(1),
         blocked: vec![Text::new("cdn.example.com")],
@@ -297,6 +302,7 @@ fn cp12_tabs_of_the_browser_are_out_of_sight() {
         "http://localhost:5173/login",
         "제목 없음",
         "http://localhost:3000/",
+        "MDN (웹 탭)",
         "막은 곳 1",
         "cdn.example.com",
         "오류 1",
