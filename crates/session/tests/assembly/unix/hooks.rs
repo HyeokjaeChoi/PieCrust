@@ -381,20 +381,40 @@ pub(crate) fn cp29_panel_shows_another_state_than_the_hooks_have() -> Tried {
 
         // It may say that they are off.
         fs::write(&record, "{oops").map_err(said)?;
-        let why = manage(&second, Manage::List).await;
-        check(
-            why.is_err_and(|why| why.contains("껐습니다")),
-            "no word",
-            "",
-        )?;
+        // The user mends it: nothing that they press writes over what it says.
+        let damaged = async |open: &Open| {
+            let turn = |on| Manage::Turn(Whose::Mine, on);
+            for asked in [Manage::List, turn(true), turn(false), Manage::List] {
+                let why = manage(open, asked).await.err().unwrap_or_default();
+                let file = why.contains("plugins.json을 읽을 수 없습니다: ");
+                let all =
+                    file && why.contains("at line 1 ") && why.contains("하나도 쓰지 않습니다");
+                check(all, "the words", &why)?;
+                let now = fs::read_to_string(&record).map_err(said)?;
+                same("the damaged record", now, "{oops".to_owned())?;
+            }
+            Tried::Ok(())
+        };
+        // Before anything is pressed that turns them off.
+        let shown = manage(&second, Manage::List).await;
+        check(shown.is_err(), "damaged", &shown)?;
         second.turn().await?;
         same("runs", ran(), 1)?;
+        damaged(&second).await?;
+        let shown = manage(&first, Manage::List).await;
+        check(shown.is_err(), "damaged for the first", &shown)?;
+        fs::write(&record, "{}").map_err(said)?;
+        let shown = manage(&first, Manage::List).await?;
+        same("mended", state(&shown), Some(Turned::On))?;
+        fs::write(&record, "{oops").map_err(said)?;
         first.end().await?;
         second.end().await?;
 
         let open = place.open().await?;
         open.turn().await?;
         same("runs after a damaged record", ran(), 1)?;
+        damaged(&open).await?;
+        fs::write(&record, "{}").map_err(said)?;
         let shown = manage(&open, Manage::Turn(Whose::Mine, true)).await?;
         same("on", state(&shown), Some(Turned::Next))?;
         open.end().await.map(drop)

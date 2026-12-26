@@ -60,6 +60,8 @@ struct Record {
 pub struct Hooks {
     /// The folder of what stays.
     kept: PathBuf,
+    /// The path of the record as the user knows it.
+    record: Text,
     session_dir: PathBuf,
     /// As they were when the session began.
     shown: Plugins,
@@ -82,6 +84,7 @@ pub(crate) fn gather(
 ) -> io::Result<Hooks> {
     let mut hooks = Hooks {
         kept: kept.to_owned(),
+        record: from_home(&kept.join(RECORD), home),
         session_dir: files.session_dir.clone(),
         shown: Plugins {
             file: from_home(&kept.join(OWN).join(LIST), home),
@@ -117,14 +120,10 @@ pub(crate) fn gather(
                         turned = Turned::Unusable;
                     }
                 }
-                Ok(_) => {
+                // `answer` has the words for it.
+                Ok(_) | Err(_) => {
                     hooks.was_off = true;
                     turned = Turned::Off;
-                }
-                Err(why) => {
-                    hooks.was_off = true;
-                    turned = Turned::Off;
-                    unused.push(Text::new(&why));
                 }
             }
         }
@@ -206,13 +205,11 @@ fn secret() -> io::Result<String> {
 }
 
 /// Without a record the user's own are on.
-fn record(kept: &Path) -> Result<Record, String> {
-    let file = kept.join(RECORD);
-    let problem = |why: &str| format!("{}을 읽을 수 없어 껐습니다: {why}", file.display());
-    match small_text(&file, MAX_RECORD) {
+fn record(kept: &Path) -> io::Result<Record> {
+    match small_text(&kept.join(RECORD), MAX_RECORD) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Record::default()),
-        Err(error) => Err(problem(&error.to_string())),
-        Ok(text) => serde_json::from_str(&text).map_err(|error| problem(&error.to_string())),
+        Err(error) => Err(error),
+        Ok(text) => Ok(serde_json::from_str(&text)?),
     }
 }
 
@@ -256,18 +253,26 @@ impl Hooks {
             }
             // Off counts at once and whatever becomes of the record, on only once it is saved.
             *only_now |= !on;
-            match self.save(!on) {
-                Ok(()) => *only_now = false,
-                Err(error) if *on => return Err(unsaved(error)),
-                Err(_) => {}
+            // A damaged record is the user's to mend. Written anew it would lose what it says.
+            if record(&self.kept).is_ok() {
+                match self.save(!on) {
+                    Ok(()) => *only_now = false,
+                    Err(error) if *on => return Err(unsaved(error)),
+                    Err(_) => {}
+                }
             }
         }
         let mut shown = self.shown.clone();
         let read = record(&self.kept).map(|record| record.mine_off);
         // Another session may have turned them. What is shown is what goes on here.
-        let off = *only_now || read.clone().unwrap_or(true);
+        let off = *only_now || *read.as_ref().unwrap_or(&true);
         self.tell(off).map_err(unsaved)?;
-        let off = read?;
+        let off = read.map_err(|why| {
+            let file = self.record.as_str();
+            format!(
+                "{file}을 읽을 수 없습니다: {why}. 고칠 때까지 훅과 플러그인을 하나도 쓰지 않습니다"
+            )
+        })?;
         for plugin in &mut shown.each {
             if plugin.turned == Turned::Unusable {
                 continue;
@@ -338,6 +343,7 @@ mod tests {
             };
             let hooks = Hooks {
                 kept: folder.clone(),
+                record: Text::new(RECORD),
                 session_dir: folder.clone(),
                 shown: Plugins {
                     each: vec![mine],
