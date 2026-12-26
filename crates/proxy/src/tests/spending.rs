@@ -19,7 +19,7 @@ use super::{Authority, BODY, OK, Records, Seen, World, find, outside, world_with
 use crate::spending::Open;
 use crate::{Account, News, Spending};
 
-const DOLLAR: u64 = 1_000_000;
+pub(super) const DOLLAR: u64 = 1_000_000;
 const PATIENCE: Duration = Duration::from_secs(10);
 const OPUS: &str = "claude-opus-5-5";
 const FABLE: &str = "claude-fable-5-2";
@@ -50,12 +50,12 @@ fn answer(model: &str, reason: &str, usage: &str) -> &'static str {
 }
 
 impl World {
-    fn account(&self) -> Account {
+    pub(super) fn account(&self) -> Account {
         self.spending.account().borrow().clone()
     }
 
     /// Waits until nothing runs any more, as this counts it, and it is written down.
-    async fn settled(&self) -> Account {
+    pub(super) async fn settled(&self) -> Account {
         let mut account = self.spending.account();
         let rests = account.wait_for(|account| account.held == 0);
         let account = timeout(PATIENCE, rests).await.unwrap().unwrap().clone();
@@ -66,11 +66,11 @@ impl World {
         account
     }
 
-    fn news(&mut self) -> Vec<News> {
+    pub(super) fn news(&mut self) -> Vec<News> {
         std::iter::from_fn(|| self.news.try_recv().ok()).collect()
     }
 
-    fn limit(&self, limit: u64) {
+    pub(super) fn limit(&self, limit: u64) {
         self.spending.change(|ledger| ledger.set_limit(Some(limit)));
     }
 }
