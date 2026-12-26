@@ -350,7 +350,11 @@ fn cp13_key_for_the_terminal_that_waited_answers_an_approval() {
         drop(ui.sent());
         ui.pressed(shown + push.hold / 2, KeyCode::Char(letter), CTRL);
         assert_eq!(ui.sent(), [], "{letter}");
+        // Nothing says how long that one had waited, so this one may have followed at once.
         ui.pressed(shown + 5 * SECOND, KeyCode::Char(letter), CTRL);
+        assert_eq!(ui.sent(), [], "{letter}");
+        ui.at(shown + 8 * SECOND);
+        ui.pressed(shown + 8 * SECOND, KeyCode::Char(letter), CTRL);
         assert_eq!(ui.sent()[..1], [answer(&push, Answer::Deny)], "{letter}");
     }
 }

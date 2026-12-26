@@ -1,6 +1,7 @@
 //! What may not grow with the length of a conversation, and what may not happen on a still
 //! screen (plan, 7.4).
 
+use std::cell::RefCell;
 use std::io::{self, Write};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, sync_channel};
 use std::thread;
@@ -16,7 +17,7 @@ use ratatui::Viewport;
 use ratatui::layout::Rect;
 
 use super::{CTRL, NONE, Ui};
-use crate::app::{App, Message, drive};
+use crate::app::{App, Message, drive, read_inputs};
 
 /// Allocations of one more piece of an open answer after `turns` turns, with the frame.
 fn cost_of_one_piece(turns: usize, scrolled_up: bool) -> usize {
@@ -107,14 +108,14 @@ fn budget_running_work_draws_more_than_once_a_second() {
 /// Takes frames, and can be told to stop taking them.
 struct Output {
     frames: Sender<Vec<u8>>,
-    /// Each frame waits for one of these.
+    /// Each frame waits for one of these, after it was given out.
     may_write: Receiver<()>,
 }
 
 impl Write for Output {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.may_write.recv().map_err(io::Error::other)?;
         self.frames.send(bytes.to_vec()).map_err(io::Error::other)?;
+        self.may_write.recv().map_err(io::Error::other)?;
         Ok(bytes.len())
     }
 
@@ -186,14 +187,15 @@ impl Running {
 
     /// Waits for a frame that holds `text`, and returns how many came until then.
     fn frames_until(&self, text: &str) -> usize {
-        let mut count = 0;
-        loop {
-            let frame = String::from_utf8(self.frames.recv().unwrap()).unwrap();
+        let mut count = 1;
+        while !self.frame().contains(text) {
             count += 1;
-            if frame.contains(text) {
-                return count;
-            }
         }
+        count
+    }
+
+    fn frame(&self) -> String {
+        String::from_utf8(self.frames.recv().unwrap()).unwrap()
     }
 }
 
@@ -251,6 +253,72 @@ fn cp13_tui_loop_hears_a_key_as_if_it_was_pressed_only_then() {
     assert_eq!(running.far.wait(), Some(refusal));
     running.send(Message::Stop(0));
     assert_eq!(running.ui.join().unwrap(), 0);
+}
+
+/// The loop takes all that waits at once, and that can take long. A frame that was written in the
+/// middle of it was not on the screen when it began.
+#[test]
+fn cp13_tui_card_is_seen_before_it_was_written() {
+    let mut running = Running::start();
+    let [(push, _), ..] = fixtures::questions();
+    running.send(Message::Update(Box::new(Update::Approval(
+        Approval::Asked(push.clone()),
+    ))));
+    while !running.frame().contains("승인 대기") {
+        running.may_write.send(()).unwrap();
+    }
+    // It is on its way, and the loop has a lot to do.
+    for _ in 0..100 {
+        running.send(Message::Update(Box::new(Update::Event(Event::Notice(
+            "긴 알림입니다. ".repeat(500),
+        )))));
+    }
+    thread::park_timeout(Duration::from_millis(20));
+    let written = Instant::now();
+    running.send(Message::Written);
+    let key = |c| Input::Key(KeyEvent::new(KeyCode::Char(c), CTRL));
+    let early = written + push.hold - Duration::from_millis(1);
+    running.send(Message::Input(early, key('y')));
+    let late = written + push.hold + Duration::from_mins(1);
+    running.send(Message::Input(late, key('n')));
+    let refusal = Command::Answer {
+        id: push.id,
+        unknown: push.unknown,
+        answer: Answer::Deny,
+    };
+    assert_eq!(running.far.wait(), Some(refusal));
+    (0..500).for_each(|_| running.may_write.send(()).unwrap());
+    running.send(Message::Stop(0));
+    assert_eq!(running.ui.join().unwrap(), 0);
+}
+
+/// The thread that reads may have been held up by the loop.
+#[test]
+fn cp13_tui_input_that_waited_looks_like_a_new_one() {
+    let (to_loop, messages) = sync_channel(9);
+    let waited = RefCell::new([false, true, true, false].into_iter());
+    let waits = || {
+        let next = waited.borrow_mut().next();
+        next.ok_or_else(|| io::Error::other("the terminal is gone"))
+    };
+    let read = || {
+        let begun = Instant::now();
+        while begun.elapsed().is_zero() {}
+        Ok(Input::FocusGained)
+    };
+    read_inputs(waits, read, &to_loop);
+    let times: Vec<_> = messages
+        .try_iter()
+        .map(|message| match message {
+            Message::Input(at, _) => Some(at),
+            _ => None,
+        })
+        .collect();
+    let [Some(first), second, third, Some(last), None] = times[..] else {
+        panic!("{times:?}");
+    };
+    assert_eq!([second, third], [Some(first); 2]);
+    assert!(last > first);
 }
 
 #[test]

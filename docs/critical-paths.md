@@ -741,7 +741,10 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-11 | `cp11_gui_press_for_the_session_that_is_left_answers_its_question` | linux |
 | CP-11 | `cp11_approval_leaves_out_something_that_was_asked_for` | all |
 | CP-10 | `cp10_command_draws_what_only_piecrust_may` | all |
+| CP-13 | `cp13_key_that_waited_makes_a_pause_before_the_next_one` | all |
 | CP-13 | `cp13_key_that_was_pressed_before_the_question_answers_it` | all |
+| CP-13 | `cp13_tui_card_is_seen_before_it_was_written` | all |
+| CP-13 | `cp13_tui_input_that_waited_looks_like_a_new_one` | all |
 | CP-13 | `cp13_tui_key_that_waited_for_a_screen_that_stood_still_answers` | all |
 | CP-13 | `cp13_tui_loop_hears_a_key_as_if_it_was_pressed_only_then` | all |
 | CP-13 | `cp13_approval_counts_before_its_end_was_on_the_screen` | all |

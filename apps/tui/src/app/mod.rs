@@ -42,7 +42,7 @@ use crate::shared::{Change, Place, Reply, keys, theme};
 
 pub use terminal::run;
 #[cfg(test)]
-pub(crate) use terminal::{Message, drive};
+pub(crate) use terminal::{Message, drive, read_inputs};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -919,7 +919,7 @@ impl App {
         self.send_wanted();
     }
 
-    /// The next input came then. It may have waited for this loop, and more of them with it.
+    /// The next input came then or later. It may have waited for this loop, and more of them with it.
     pub(crate) fn input_at(&mut self, at: Instant, input: Input) {
         self.pressed = Some(at);
         self.input(input);
@@ -927,8 +927,9 @@ impl App {
 
     fn key(&mut self, key: &KeyEvent) {
         let at = self.pressed.take().unwrap_or(self.now);
-        let since = at.saturating_duration_since(self.began);
-        let paused = self.pause.press((key.code, key.modifiers), since);
+        let [since, until] =
+            [at, at.max(self.now)].map(|time| time.saturating_duration_since(self.began));
+        let paused = self.pause.press((key.code, key.modifiers), since, until);
         self.changed |= self.note.take().is_some();
         let leaving = std::mem::take(&mut self.leaving);
         let busy = self.is_busy();
