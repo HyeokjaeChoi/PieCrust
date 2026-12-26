@@ -585,7 +585,7 @@ mod tests {
     use std::future::poll_fn;
     use std::io::{Read, Write};
     use std::pin::pin;
-    use std::sync::mpsc::{RecvTimeoutError, channel};
+    use std::sync::mpsc::{RecvTimeoutError, sync_channel};
     use std::task::Poll;
 
     use proptest::collection::vec;
@@ -918,12 +918,12 @@ mod tests {
     /// `closed` brings out what was committed in the shell.
     #[test]
     fn cp04_next_shell_waits_for_commits_or_the_end_of_the_session_does_not() {
-        let (began, begins) = channel();
-        let (goes_on, waits) = channel::<()>();
+        let (began, begins) = sync_channel(9);
+        let (goes_on, waits) = sync_channel::<()>(0);
         let waits = Mutex::new(waits);
         let terminal = Terminal::new(Box::new(|_, _| Err("no shell".to_owned())), move || {
             began.send(()).unwrap();
-            drop(lock(&waits).recv());
+            assert!(lock(&waits).recv().is_err());
         });
         thread::scope(|scope| {
             scope.spawn(|| terminal.0.tell(lock(&terminal.0.gate)));
@@ -931,7 +931,7 @@ mod tests {
             // Whoever opens the next one has got as far as to start it.
             let opened = terminal.0.open(size(24, 80));
             assert_eq!(opened, Err("no shell".to_owned()));
-            let (ended, ends) = channel();
+            let (ended, ends) = sync_channel(1);
             let ending = terminal.clone();
             scope.spawn(move || {
                 ending.end();

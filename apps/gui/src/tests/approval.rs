@@ -15,7 +15,7 @@ fn questions() -> [Question; 4] {
     fixtures::questions().map(|(question, _)| question)
 }
 
-fn answer(question: &Question, answer: Answer) -> Command {
+pub(super) fn answer(question: &Question, answer: Answer) -> Command {
     Command::Answer {
         id: question.id.clone(),
         unknown: question.unknown,

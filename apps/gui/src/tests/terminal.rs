@@ -6,6 +6,7 @@ use piecrust_client::approval::{Answer, Ending, Event as Approval};
 use piecrust_client::terminal::{INVERSE, Run, Screen, TerminalAsk, WARNING};
 use piecrust_core::Sourced as _;
 
+use super::approval::answer;
 use super::motion::keyed;
 use super::pages::{conversation, named, sheets};
 use super::*;
@@ -781,11 +782,45 @@ fn cp12_gui_terminal_leaves_nothing_of_the_conversation() {
         assert_eq!(ui.sent(), []);
         assert!(!ui.is_asking() && ui.shows("승인 보기"), "{:?}", ui.texts());
     }
+    // A press says where the next key goes, without a pause.
+    letters(&mut ui, "x");
     ui.window.click_by_role("textbox", "메시지");
     letters(&mut ui, "글");
     assert_eq!(ui.sent(), []);
-    // The press has put the caret somewhere in the lines.
+    // It has put the caret somewhere in the lines.
     assert_eq!(ui.window.state.draft().replace('\n', ""), "한 줄글");
+
+    // The sheet can also go while a card covers it. After the answer nothing has the keyboard.
+    let mut ui = Ui::after(SMALL, fixtures::long_session(3));
+    ui.terminal();
+    let open = ui.asked_of_the_shell();
+    ui.shell_shows(open, Ok(screen(1, &["$ "])));
+    ui.asks(&push);
+    ui.window.set_viewport((SMALL.0, SMALL.1 - 200.0), 1.0);
+    ui.seconds(3);
+    assert!(ui.is_asking() && !is_open(&ui));
+    drop(ui.sent());
+    ui.window.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::NONE,
+    });
+    ui.shortly();
+    assert_eq!(ui.sent(), [answer(&push, Answer::Deny)]);
+    let ended = Approval::Ended {
+        id: push.id,
+        ending: Ending::Refused,
+    };
+    ui.updates.try_send(Some(Update::Approval(ended))).unwrap();
+    ui.shortly();
+    // The panels ask anew once a question is over.
+    drop(ui.sent());
+    for key in [Key::Tab, Key::Enter, Key::Escape, Key::Tab, Key::Enter] {
+        let mods = Mods::NONE;
+        ui.window.key(KeyEvent { key, mods });
+        ui.shortly();
+        assert_eq!(ui.sent(), []);
+        assert!(!focused(&ui) && !ui.is_asking(), "{:?}", ui.texts());
+    }
 }
 
 /// Each sign that the font lacks is a piece of its own, and an empty row has none.
