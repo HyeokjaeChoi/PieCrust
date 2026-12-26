@@ -54,6 +54,12 @@ fn cp26_search_that_may_pass_the_limit_is_sent() {
     let left = MOST - 1;
     let refusal = NotSent::Limit { needs: MOST, left };
     assert_eq!(refused(&mut limited(left)), Some(refusal));
+    // All that is left is enough, for one and for two.
+    for searches in 1..=2 {
+        let mut ledger = limited(searches * MOST);
+        let sent = (0..searches).filter(|_| hold(&mut ledger).is_ok()).count();
+        assert_eq!((sent as u64, ledger.held()), (searches, searches * MOST));
+    }
     let mut ledger = limited(2 * MOST - 1);
     let first = hold(&mut ledger).expect("it fits");
     // It would fit alone.

@@ -358,6 +358,19 @@ fn cp27_answer_brings_more_than_text_and_addresses() {
     assert_eq!(found.text, Ok(text));
     assert!(found.instead.is_empty());
     assert!(matches!(found.end, End::Counted(_)));
+
+    // An address is whole or not there. It is counted in characters.
+    let address = |length: usize| format!("https://a.example/{}", "가".repeat(length - 18));
+    for (length, comes) in [(2_000, true), (2_001, false)] {
+        let address = address(length);
+        assert_eq!(address.chars().count(), length);
+        let found = read(
+            &query("a"),
+            &answer(&[results(&json!([result(&address, "T")]))]),
+        );
+        let text = found.text.expect("it was found");
+        assert_eq!(text.contains(&address), comes, "{length}");
+    }
 }
 
 #[test]
@@ -456,6 +469,21 @@ fn cp27_failed_search_is_told_as_an_answer() {
         (529, "(529)"),
     ] {
         assert!(refused(status).contains(word), "{status}");
+    }
+    // One that never left says what to do about it.
+    for (refusal, word) in [
+        (Refusal::NotUnderstood, "`query`"),
+        (Refusal::Empty, "no words"),
+        (Refusal::TooLong, "300 characters"),
+        (Refusal::Unshowable, "one line"),
+        (Refusal::Off, "Only the user can turn it on"),
+        (Refusal::Lost, "cannot be read"),
+        (Refusal::Busy, "still running"),
+        (Refusal::TooFast, "10 searches in a minute"),
+        (Refusal::TooMany, "100 searches"),
+    ] {
+        let said = refusal.to_string();
+        assert!(said.contains(word), "{said}");
     }
 }
 
