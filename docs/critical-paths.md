@@ -31,6 +31,7 @@
 | CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
 | CP-21 **(새로 더함, 소유자 승인 전)** | 갈라내기와 되돌리기는 사용자의 파일, commit, 대화를 잃지 않는다. 앞 세션은 그대로 남고, 새 세션의 모델은 고른 메시지부터를 모른다. 파일은 사용자가 본 목록에서 고른 것만, 본 그대로일 때만 바뀐다. 에이전트의 편집 도구가 고치지 않은 파일은 처음에 골라 두지 않는다. 바꾸기 전에 돌아가는 길이 디스크에 있고, 30일 동안 남는다. 도중에 멈추면(kill, 가득 찬 디스크) 다음 시작이 무엇이 되돌아갔고 무엇이 아닌지 말하고, 그 상태에서도 취소할 수 있다 | 사용자의 일이 사라진다. 되돌렸다고 믿는다 | 진짜 세션을 단계마다 `kill -9`, 작은 디스크, 그 사이 바뀐 파일, 이상한 이름, 옆 세션 | 고르는 규칙의 property, mutant 0(`policy::points`) | M7 |
+| CP-24 **(새로 더함, 소유자 승인 전)** | 에이전트가 브라우저로 연 페이지는 이 세션의 샌드박스 안에서 도는 서버와 정책이 연 host에만 닿고, 승인을 일으키지 못한다. 새 host는 에이전트가 주소를 열 때만 묻는다. 페이지는 사용자의 loopback, 로컬 네트워크, 파일, 로그인에 닿지 못하고, 메일 같은 사용자의 다른 프로그램을 띄우지 못한다. 이 제한을 따르지 않는 Chrome은 쓰지 않는다. 모델이 받는 페이지의 글은 언제나 자료라고 적힌 울타리 안에 있다. Chrome은 사용자의 프로필을 쓰지 않고, 샌드박스가 바꿀 수 있는 프로그램이 아니며, 세션이 끝나면 프로세스와 프로필이 없다 | 에이전트가 쓴 페이지가 사용자의 다른 서비스나 로그인에 닿는다. 안의 코드가 페이지를 거쳐 정책 밖으로 데이터를 보낸다 | 진짜 Chrome과 진짜 proxy로, 설 수 있는 덫을 모두 놓고 나가려는 페이지를 연다. 진짜 pi와 샌드박스로 한 바퀴를 돌고, 도중에 세션 프로세스를 죽인다 | 주소와 울타리는 property. `policy::browser`의 놓친 mutant 0 | M7 |
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
 
@@ -75,6 +76,7 @@ M7의 시험은 macOS와 Linux가 같은 코드를 쓰고, `sandbox-wsl` job이 
 M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분이다. `policy::mcp`의 테스트는 순수 함수를 본다. 안에서 온 요청, 화면에 보일 인수, 서버의 목록과 답이다. `proxy`의 테스트는 답마다 어긋나는 서버로 결과의 뜻과 두 번 보내지 않는 것을 두 판에서 본다. `boundary::approvals`의 테스트는 순서와 묻지 않는 호출의 줄과 수를 본다. 조립한 세션에서는 진짜 pi가 부르고 표식 token을 찾는다. 진짜 서버와 진짜 token은 쓰지 않는다.
 
 M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`의 시험은 약속대로 전화하는 가짜 서버를 쓴다. `session`의 시험은 진짜 샌드박스에서 Node 서버를 띄우고, 같은 port에 밖의 덫을 놓는다. macOS에서는 Node에 끼운 파일이, Linux와 WSL2에서는 `piecrust-inside`가 전화하므로 두 OS에서 저마다 돈다. 끼운 파일의 나머지 경우는 `packages/pi-extension/test/serve.test.ts`가 본다. 화면의 시험은 경고 없이, 또는 늦게 온 답으로 브라우저가 열리는지 본다(CP-25). 안에서 온 글이 목록을 꾸미지 못하고(CP-10), 내준 서버를 찾아 닫을 수 있다(CP-12).
+M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`와 `cp24_page_of_a_server_inside_…`, `cp24_browser_outlives_a_killed_…`는 이 컴퓨터의 진짜 Chrome을 띄운다. Chrome이 스위치를 지키는지는 Chrome만 답할 수 있으므로, 없으면 건너뛰지 않고 실패한다. 부르는 곳은 모두 loopback의 가짜다. CI의 macOS와 Ubuntu에는 Chrome이 있다. **WSL2 job에는 없어서 이 시험들만 이름으로 뺀다.** 그래서 WSL2에서 진짜 Chrome은 확인하지 않았다. 확인하지 않은 나머지는 [설계](design-browser.md#12-확인하지-않은-것)에 있다.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -2052,6 +2054,60 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 | CP-26 | `cp26_branched_session_runs_without_the_limit_of_the_user` | linux |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | macos |
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | linux |
+| CP-24 | `cp24_directory_of_a_browser_without_a_session_stays` | macos |
+| CP-24 | `cp24_directory_of_a_browser_without_a_session_stays` | linux |
+| CP-24 | `cp24_text_of_a_page_is_lost_or_out_of_order` | macos |
+| CP-24 | `cp24_text_of_a_page_is_lost_or_out_of_order` | linux |
+| CP-24 | `cp24_browser_that_the_sandbox_can_change_is_started` | macos |
+| CP-24 | `cp24_browser_that_the_sandbox_can_change_is_started` | linux |
+| CP-24 | `cp24_message_of_chrome_has_no_end` | macos |
+| CP-24 | `cp24_message_of_chrome_has_no_end` | linux |
+| CP-24 | `cp24_page_makes_up_lines_or_has_no_end` | macos |
+| CP-24 | `cp24_page_makes_up_lines_or_has_no_end` | linux |
+| CP-24 | `cp24_chrome_outlives_its_session` | macos |
+| CP-24 | `cp24_chrome_outlives_its_session` | linux |
+| CP-24 | `cp24_chrome_that_ignores_a_switch_is_used` | macos |
+| CP-24 | `cp24_chrome_that_ignores_a_switch_is_used` | linux |
+| CP-24 | `cp24_chrome_goes_around_the_listener` | macos |
+| CP-24 | `cp24_chrome_goes_around_the_listener` | linux |
+| CP-24 | `cp24_host_is_opened_without_the_users_word` | macos |
+| CP-24 | `cp24_host_is_opened_without_the_users_word` | linux |
+| CP-24 | `cp24_page_is_shown_wrong_to_the_agent` | macos |
+| CP-24 | `cp24_page_is_shown_wrong_to_the_agent` | linux |
+| CP-24 | `cp24_new_window_sends_a_request` | macos |
+| CP-24 | `cp24_new_window_sends_a_request` | linux |
+| CP-24 | `cp24_page_writes_a_file` | macos |
+| CP-24 | `cp24_page_writes_a_file` | linux |
+| CP-24 | `cp24_process_of_the_browser_writes_after_its_end` | macos |
+| CP-24 | `cp24_process_of_the_browser_writes_after_its_end` | linux |
+| CP-24 | `cp24_page_starts_a_program_of_the_user` | macos |
+| CP-24 | `cp24_page_starts_a_program_of_the_user` | linux |
+| CP-24 | `cp24_page_takes_the_tab_where_it_cannot_get` | macos |
+| CP-24 | `cp24_server_that_has_just_begun_is_not_found` | macos |
+| CP-24 | `cp24_server_that_is_slow_ends_the_browser` | macos |
+| CP-24 | `cp24_page_takes_the_tab_where_it_cannot_get` | linux |
+| CP-24 | `cp24_server_that_has_just_begun_is_not_found` | linux |
+| CP-24 | `cp24_server_that_is_slow_ends_the_browser` | linux |
+| CP-24 | `cp24_address_leads_elsewhere_than_it_was_read` | all |
+| CP-24 | `cp24_address_opens_a_file_or_a_page_of_chrome` | all |
+| CP-24 | `cp24_page_text_ends_its_own_fence` | all |
+| CP-24 | `cp24_request_with_more_or_less_than_one_action_is_obeyed` | all |
+| CP-24 | `cp24_tool_and_policy_speak_differently` | all |
+| CP-24 | `cp24_listener_answers_without_its_password` | all |
+| CP-24 | `cp24_page_reaches_loopback_or_the_lan` | all |
+| CP-24 | `cp24_page_takes_every_place_of_the_sandbox` | all |
+| CP-24 | `cp24_project_page_reaches_a_host_outside_the_policy` | all |
+| CP-24 | `cp24_refusal_of_a_page_is_lost_in_a_reset` | all |
+| CP-24 | `cp24_requests_for_the_browser_have_no_end` | all |
+| CP-24 | `cp24_request_for_the_browser_is_obeyed_without_the_token` | all |
+| CP-24 | `cp24_question_about_a_host_outlives_whoever_asked_for_it` | macos |
+| CP-24 | `cp24_question_about_a_host_outlives_whoever_asked_for_it` | linux |
+| CP-24 | `cp24_browser_outlives_a_killed_session_process` | macos |
+| CP-24 | `cp24_browser_outlives_a_killed_session_process` | linux |
+| CP-24 | `cp24_page_of_a_server_inside_is_not_shown_or_its_browser_stays` | macos |
+| CP-24 | `cp24_page_of_a_server_inside_is_not_shown_or_its_browser_stays` | linux |
+| CP-24 | `cp24_page_that_hangs_holds_the_browser` | macos |
+| CP-24 | `cp24_page_that_hangs_holds_the_browser` | linux |
 | CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | macos |
 | CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | linux |
 | CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | macos |

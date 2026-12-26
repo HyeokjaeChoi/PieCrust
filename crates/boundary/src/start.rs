@@ -30,6 +30,7 @@ use tokio::time::timeout;
 use crate::KEY_SERVICE;
 use crate::approvals::{self, Approvals, BringOut, Driver, Unasked};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
+use crate::browser::{Browser, Maker, Seat};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::costs::{Costs, costs};
 use crate::host_command::Commands;
@@ -117,6 +118,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         "features/explore/index.ts",
         include_str!("../../../packages/pi-extension/src/features/explore/index.ts"),
     ),
+    (
+        "features/browser/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/browser/index.ts"),
+    ),
 ];
 const EXTENSION: &str = "ro/extension";
 /// There while the session only plans. The extension looks for it, and nothing inside can make or
@@ -171,6 +176,7 @@ pub struct Started {
     // because of a yes, the files last.
     proxy: Proxy,
     driver: Driver,
+    browser: Browser,
     inside: Ending,
 }
 
@@ -178,6 +184,7 @@ pub struct Started {
 #[derive(Debug)]
 struct Inside {
     running: Running,
+    seat: Seat,
     directory: Directory,
     port: NonZeroU16,
     commits: Result<Commits, WithoutGit>,
@@ -190,7 +197,9 @@ struct Ending(Option<Inside>);
 impl Inside {
     /// The one order in which a session goes, once its proxy is closed.
     fn end(self) -> (Ended, Left) {
+        // Both take a moment, and what runs inside goes first.
         let ended = self.running.end().unwrap_or(Ended::SurvivorsPossible);
+        self.seat.end();
         let run_dir = self.directory.path.parent().map(Path::to_owned);
         let until = Instant::now() + END_PATIENCE;
         let left = self.directory.take_away(Ok(self.commits.ok()), until);
@@ -436,6 +445,7 @@ async fn begin(
         inputs.state_dir.clone(),
     )
     .map_err(|error| directory_problem(&inputs.workspace, error))?;
+    let reach = commands.reach().clone();
     let kept = record.clone();
     let cli = pi_cli.clone();
     let (policy, mut inputs, commits, uses_lfs, commands, asked, programs) = part(move || {
@@ -566,6 +576,7 @@ async fn begin(
         .collect();
     // They keep their ports until there is a better one, so that it is not one of theirs.
     let mut set_aside = Vec::new();
+    let (ask, pages) = mpsc::channel(1);
     let (spending, costs) = part(move || Ok(costs(cost_record))).await?;
     let proxy = loop {
         let config = Config {
@@ -576,6 +587,7 @@ async fn begin(
             policy: Arc::clone(&policy),
             packs: inputs.state_dir.clone(),
             questions: questions.clone(),
+            browser: ask.clone(),
             spending: spending.clone(),
             outside: outside.clone(),
         };
@@ -595,7 +607,7 @@ async fn begin(
         file: inputs.state_dir.join(MCP_FILE),
         servers: Arc::new(servers),
         remote: proxy.mcp(),
-        home,
+        home: home.clone(),
     };
     let surroundings = Surroundings {
         sandbox: SANDBOX,
@@ -609,6 +621,15 @@ async fn begin(
         proxy: proxy.servers(),
         run_dir: inputs.run_dir.clone(),
     };
+    let seat = Seat::new(&inputs.session_dir);
+    let maker = Maker {
+        seat: seat.clone(),
+        servers: servers.clone(),
+        policy: Arc::clone(&policy),
+        reach,
+        home,
+    };
+    let browser = Browser::new(maker, pages);
     let port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("듣는 포트가 없습니다".to_owned()))?;
     inputs.proxy_port = port;
@@ -761,6 +782,7 @@ async fn begin(
         directory.used = true;
         Ok(Ending(Some(Inside {
             running,
+            seat,
             directory,
             port,
             commits,
@@ -786,6 +808,7 @@ async fn begin(
         servers,
         proxy,
         driver,
+        browser,
         inside,
         uses_lfs,
         no_memory,
@@ -1155,6 +1178,7 @@ impl Started {
             stdin,
             proxy,
             driver,
+            browser,
             mut inside,
             spending,
             ..
@@ -1165,6 +1189,7 @@ impl Started {
         // First, so that whatever holds the killing up has no way out meanwhile.
         drop(proxy);
         drop(driver);
+        drop(browser);
         let inside = inside.0.take();
         let ended = inside.map_or((Ended::SurvivorsPossible, Left::default()), Inside::end);
         spending.finish();

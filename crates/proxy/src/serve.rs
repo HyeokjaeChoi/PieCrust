@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::io;
-use std::net::{self, Ipv4Addr};
+use std::net::Ipv4Addr;
 use std::num::NonZeroU16;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
@@ -40,9 +40,10 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until, timeout};
 
+use crate::browser::Pages;
 use crate::{
-    Answer, Connection, Door, Limits, Next, Shared, accept, admit, busy, git, listen, random,
-    refusal, same, shows_proxy_token, sole,
+    Answer, Connection, Door, Limits, Listeners, Next, Shared, accept, admit, busy, git, listen,
+    random, refusal, same, shows_proxy_token, sole,
 };
 
 /// What comes before the port in the request of a server that waits for clients.
@@ -179,7 +180,7 @@ impl Table {
 
     /// The other end of a connection to the server on `port`, or `None` if there is none. When
     /// clients have taken all that waited, this one waits for the next.
-    async fn take(&self, port: u16) -> Option<TcpStream> {
+    pub(crate) async fn take(&self, port: u16) -> Option<TcpStream> {
         loop {
             // Before the look at the table, so that no change after it is missed.
             let changed = self.changed.notified();
@@ -395,6 +396,15 @@ pub(crate) async fn from_inside(
         }
         found => found,
     };
+    hand(connection, request, found).await
+}
+
+/// Hands a client of the table to the server that was found for it.
+pub(crate) async fn hand(
+    connection: &Mutex<Connection>,
+    request: Request<Incoming>,
+    found: Option<TcpStream>,
+) -> Result<Answer, Answer> {
     let Some(inside) = found else {
         let message = "PieCrust found no server on this port in the sandbox";
         return Err(refusal(StatusCode::BAD_GATEWAY, message));
@@ -500,6 +510,23 @@ fn strip(headers: &mut HeaderMap) {
     }
 }
 
+/// Listens on a port that is neither one of the policy, nor served in the sandbox, nor `taken`.
+pub(crate) fn listen_apart(
+    shared: &Shared,
+    taken: impl Fn(u16) -> io::Result<bool>,
+) -> io::Result<(Listeners, u16)> {
+    // They keep their ports until there is a better one, so that it is not one of theirs.
+    let mut set_aside = Vec::new();
+    loop {
+        let (listeners, at) = listen()?;
+        let served = shared.table.lock().served.contains_key(&at);
+        if !served && !taken(at)? && !listed(shared, at) {
+            return Ok((listeners, at));
+        }
+        set_aside.push(listeners);
+    }
+}
+
 /// The servers in the sandbox, for whoever shows them to the user. It keeps nothing open: once
 /// the proxy is gone, so is every offer.
 #[derive(Debug, Clone)]
@@ -532,6 +559,13 @@ impl Servers {
     pub fn offer(&self, port: u16, taken: impl Fn(u16) -> io::Result<bool>) -> io::Result<String> {
         let offers = self.offers.upgrade().ok_or(io::ErrorKind::NotFound)?;
         offers.offer(port, taken)
+    }
+
+    /// Opens the way out for the pages of a browser. `taken` tells of ports that its listener must
+    /// not have. Must be called inside the runtime of the proxy.
+    pub fn pages(&self, taken: impl Fn(u16) -> io::Result<bool>) -> io::Result<Pages> {
+        let offers = self.offers.upgrade().ok_or(io::ErrorKind::NotFound)?;
+        offers.pages(taken)
     }
 
     /// Ends what [`offer`](Self::offer) began, and every connection that came of it.
@@ -577,17 +611,7 @@ impl Offers {
         if accepting.len() >= self.shared.limits.served {
             return Err(io::ErrorKind::QuotaExceeded.into());
         }
-        // They keep their ports until there is a better one, so that it is not one of theirs.
-        let mut set_aside = Vec::new();
-        let (listeners, at) = loop {
-            let (listeners, at): ((net::TcpListener, _, _), u16) = listen()?;
-            let served = self.shared.table.lock().served.contains_key(&at);
-            if !served && !taken(at)? && !listed(&self.shared, at) {
-                break (listeners, at);
-            }
-            set_aside.push(listeners);
-        };
-        drop(set_aside);
+        let (listeners, at) = listen_apart(&self.shared, taken)?;
         let host = format!("p-{}.localhost:{at}", random::<8>()?);
         let offered = Offered { port, at, host };
         let address = offered.address();
@@ -606,6 +630,10 @@ impl Offers {
         listening.spawn(accept(listeners, stalled, shared, door));
         accepting.insert(port, listening);
         Ok(address)
+    }
+
+    pub(crate) fn pages(&self, taken: impl Fn(u16) -> io::Result<bool>) -> io::Result<Pages> {
+        Pages::listen(Arc::clone(&self.shared), self.stalled.clone(), taken)
     }
 
     fn withdraw(&self, port: u16) {

@@ -40,6 +40,14 @@ fn cp12_part_of_the_conversation_is_missing_from_the_screen() {
     }
     assert!(!screen.contains("작업 중"), "{screen}");
 
+    // An address names a call too.
+    let call = fixtures::call("1", "browser_open", r#"{"url":"localhost:5173/"}"#);
+    let screen = Ui::after(80, 24, fixtures::message(&[call])).screen();
+    assert!(
+        screen.contains("browser_open 준비 중  localhost:5173/"),
+        "{screen}"
+    );
+
     let mut ui = Ui::after(80, 24, fixtures::prompt("시작"));
     for (event, text) in [
         (Event::MessageStarted, "작업 중"),

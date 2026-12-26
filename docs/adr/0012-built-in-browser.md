@@ -42,4 +42,8 @@ GUI에 브라우저 패널을 두고, 에이전트에게도 같은 브라우저�
 - 안의 서버는 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다: `cp25_name_in_the_table_reaches_the_real_loopback`, `cp25_server_in_a_session_is_not_found_or_outlives_it`
 - 예외는 정책의 `loopback_ports`다: `cp25_policy_port_is_reached_by_another_listener_or_name`, `cp25_port_of_the_policy_is_closed_by_its_name_or_opens_another`
 - 사용자의 브라우저로는 사용자가 확인해야 연다: `cp25_server_is_offered_without_the_users_word`, `cp25_gui_server_is_offered_without_the_users_word`
-- 검사 없음: 화면 없는 Chrome, 브라우저 패널, 프로필, 두 종류의 탭, 에이전트의 브라우저 도구. 아직 구현이 없다.
+- 페이지는 자기 listener로만 나가고 거기서는 정책이 연 곳에만 닿는다: `cp24_chrome_goes_around_the_listener`, `cp24_page_reaches_loopback_or_the_lan`, `cp24_project_page_reaches_a_host_outside_the_policy`
+- 제한을 따르지 않는 Chrome은 쓰지 않는다: `cp24_chrome_that_ignores_a_switch_is_used`
+- 프로필과 Chrome은 세션과 함께 없어진다: `cp24_chrome_outlives_its_session`, `cp24_browser_outlives_a_killed_session_process`
+- 새 host는 사용자가 허용해야 열리고, 도구의 부탁은 세션의 token이 있어야 듣는다: `cp24_host_is_opened_without_the_users_word`, `cp24_request_for_the_browser_is_obeyed_without_the_token`
+- 검사 없음: 브라우저 패널, 웹 탭. 아직 구현이 없다.

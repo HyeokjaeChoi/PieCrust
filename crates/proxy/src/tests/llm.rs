@@ -586,6 +586,7 @@ async fn cp06_key_or_token_shows_in_an_answer_or_in_debug_output() {
         policy: world.policy.clone(),
         packs: world.packs.0.clone(),
         questions: tokio::sync::mpsc::channel(1).0,
+        browser: tokio::sync::mpsc::channel(1).0,
         spending: world.spending.clone(),
         outside: crate::Outside::real(),
     };

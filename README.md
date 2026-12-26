@@ -179,6 +179,16 @@ PieCrust 폴더(macOS는 `~/Library/Application Support/PieCrust`, Linux는 `~/.
 - 서버는 32개까지 보인다. macOS에서 일꾼이 8개를 넘는 `cluster`는 아홉째부터 `ENOBUFS`로 실패하고, `req.socket.localPort`는 부른 port가 아니다. 안에서 `https`로 띄운 서버는 목록에는 나와도 열리지 않는다.
 - **webpack-dev-server는 연 페이지를 저절로 고치지 않는다.** 그 페이지가 주소에 보이는 port가 아니라 서버 자신의 port를 부르기 때문이다. 새로 고치면 바뀐 것이 보인다. 저절로 바뀌게 하려면 설정의 `devServer`에 `client: { webSocketURL: 'auto://0.0.0.0:0/ws' }`를 더한다. vite, Next.js, astro는 그대로 된다.
 
+## 에이전트의 브라우저
+
+에이전트는 자기가 만든 페이지를 화면 없는 브라우저로 열어 글과 그림, 콘솔 오류를 본다. 이 컴퓨터에 깔린 Chrome을 쓰고(159 이상. Chromium, Edge, Brave도 찾는다), 없으면 이 기능만 없다. PieCrust가 받아 오지는 않는다.
+
+- **사용자의 Chrome과 섞이지 않는다.** 세션마다 빈 프로필로 띄우고 세션이 끝나면 지운다. 사용자의 로그인, 방문 기록, 확장은 쓰지 않는다.
+- **페이지는 샌드박스와 같은 곳에만 닿는다.** `localhost`는 샌드박스 안의 서버고, 바깥은 정책이 연 host의 https뿐이다. 에이전트가 새 host를 열려고 하면 도메인 승인을 묻는다. 페이지가 스스로 부르는 새 host는 묻지 않고 막는다.
+- **시작할 때마다 Chrome이 이 제한을 지키는지 확인하고, 아니면 쓰지 않는다.** 이름 조회로 새는 것은 시작할 때 확인하지 못하고 CI에서만 확인한다.
+- 아직 누르거나 치지 못한다. 내려받기, 새 창, 다른 site의 frame 안의 글은 되지 않는다.
+- 페이지의 글과 그림은 모델이 읽고 LLM 제공자에게 간다.
+
 ## 저장소 설정 (소유자)
 
 `main`의 규칙은 [`.github/ruleset-main.json`](.github/ruleset-main.json)에 있다. `ci-required`가 PR에서 한 번 성공한 뒤에 적용한다.

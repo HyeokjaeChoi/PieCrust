@@ -77,6 +77,8 @@ mod attach;
 mod author;
 #[cfg(unix)]
 pub mod bring_out;
+#[cfg(unix)]
+mod browser;
 mod commits;
 mod costs;
 #[cfg(unix)]

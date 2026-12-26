@@ -85,7 +85,7 @@ pub fn refusal_without(inputs: &Inputs, policy: &Policy, group: RuleGroup) -> Op
 
 /// Open descriptors the session process may need at once. Each connection from the sandbox takes
 /// three, two in the relay and one in the proxy, and there are at most 256 + 192. The proxy has
-/// 460 more: to the outside, for the user's browser and for host commands. That is 1,804.
+/// 623 more: to the outside, for both browsers and for host commands. That is 1,967.
 const DESCRIPTORS: libc::rlim_t = 2048;
 
 /// Protects the session process itself: no core dumps, no debugger, no `DYLD_*` or `LD_*`
