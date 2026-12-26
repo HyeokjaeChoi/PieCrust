@@ -8,7 +8,7 @@ mod panels;
 mod ui;
 
 use std::sync::mpsc::{Receiver, sync_channel};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use branch::{Branching, Place};
 #[cfg(test)]
@@ -24,7 +24,7 @@ use piecrust_client::points::At;
 use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
-    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, NOT_LISTED, Notice, Open,
+    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, NOT_LISTED, Notice, Open, Pause,
     Servers, SessionEntry, SessionId, SettingsFile, State, Update, Watch, Weighed, export_name,
 };
 use piecrust_core::status::{Order, Report};
@@ -65,6 +65,13 @@ pub(crate) struct App {
     choices: Choices,
     /// Over everything else.
     approval: Approval,
+    /// The last key, wherever it went. `None` is what an input method made of some.
+    pause: Pause<Option<KeyEvent>>,
+    /// The clock of the keys counts from this one on.
+    first_key: Option<Instant>,
+    /// The terminal went from under the fingers, and nothing has the keyboard. What was meant for
+    /// the shell goes nowhere.
+    strays: bool,
     inbox: Inbox,
     desk: Desk,
     /// The list was asked for to see whether another session runs in this folder.
@@ -204,6 +211,9 @@ fn window(
         menu: MenuState::default(),
         choices,
         approval: Approval::default(),
+        pause: Pause::default(),
+        first_key: None,
+        strays: false,
         inbox,
         desk,
         looks_around: false,
@@ -835,9 +845,13 @@ impl App {
     }
 
     /// The keyboard goes back to where the card took it.
-    fn leave_card(&self, tx: &mut Tx) {
+    fn leave_card(&mut self, tx: &mut Tx) {
         match self.approval.is_over_shell() {
-            true => terminal::focus(tx),
+            true => {
+                terminal::focus(tx);
+                // It may have gone meanwhile.
+                self.strays = true;
+            }
             false => chat::focus(tx),
         }
     }
@@ -1151,16 +1165,37 @@ impl App {
 
     /// Esc stops the reading first, wherever the keyboard is but at a shell. A card gets it all
     /// the same, once somebody can have seen it.
-    fn hushed(&mut self, key: &KeyEvent, _: &mut Tx) -> bool {
-        if self.approval.drops_keys() {
+    fn hushed(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        let at = self.pressed_at(tx);
+        let paused = self.pause.press(Some(key.clone()), at) && !tx.key_repeat();
+        if self.approval.drops(&key.key, paused) {
+            return true;
+        }
+        // Whatever has the keyboard now got it from the user.
+        self.strays &= !paused && tx.focused().is_none();
+        if self.strays {
             return true;
         }
         let stops = key.key == Key::Escape && !self.beside.terminal.takes_input();
         stops && self.chat.hush() && !self.approval.is_open()
     }
 
-    fn ime(&mut self, event: &Ime, _: &mut Tx) -> bool {
+    fn ime(&mut self, event: &Ime, tx: &mut Tx) -> bool {
+        // The keys that it takes are told of nowhere else.
+        if matches!(event, Ime::Preedit(..) | Ime::Commit(_)) {
+            let at = self.pressed_at(tx);
+            self.pause.press(None, at);
+        }
         panels::ime(self, event)
+    }
+
+    /// When the key was pressed that a handler has now. Behind a slow frame many wait, each with its
+    /// own time. A window without a display has only the clock of its frames.
+    fn pressed_at(&mut self, tx: &Tx) -> Duration {
+        match tx.input_time() {
+            Some(at) => at.saturating_duration_since(*self.first_key.get_or_insert(at)),
+            None => Duration::try_from_secs_f64(tx.clock()).unwrap_or_default(),
+        }
     }
 
     /// Keys that the focused control does not take.

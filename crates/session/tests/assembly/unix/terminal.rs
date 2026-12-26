@@ -25,14 +25,14 @@ use super::ui::{Home, Ui};
 const PLACE: (u16, u16) = (24, 100);
 
 /// Somebody who sits at the terminal of a UI.
-struct User {
-    ui: Ui,
+pub(super) struct User {
+    pub(super) ui: Ui,
     terminal: Terminal,
 }
 
 impl User {
     /// Returns when the shell asks for a command.
-    fn at(ui: Ui) -> Tried<Self> {
+    pub(super) fn at(ui: Ui) -> Tried<Self> {
         let mut user = Self {
             ui,
             terminal: Terminal::default(),
@@ -59,8 +59,19 @@ impl User {
     }
 
     fn until(&mut self, holds: impl Fn(&Terminal) -> bool) -> Tried {
+        self.goes_on(|user| holds(&user.terminal))
+    }
+
+    /// A run of the agent, while the terminal gets its answers.
+    fn turn(&mut self) -> Tried {
+        self.ui.send(Command::Submit("go on".to_owned()))?;
+        self.goes_on(|user| user.ui.session.turn() != Turn::Idle)?;
+        self.goes_on(|user| user.ui.session.turn() == Turn::Idle)
+    }
+
+    fn goes_on(&mut self, until_holds: impl Fn(&Self) -> bool) -> Tried {
         let until = Instant::now() + PATIENCE;
-        while !holds(&self.terminal) {
+        while !until_holds(self) {
             let next = self.next();
             // The looks go on without end.
             if let (Err(_), _) | (_, false) = (&next, Instant::now() < until) {
@@ -75,7 +86,7 @@ impl User {
     }
 
     /// Returns when a line is this one.
-    fn shows(&mut self, line: &str) -> Tried {
+    pub(super) fn shows(&mut self, line: &str) -> Tried {
         self.until(|terminal| {
             let text = terminal.screen().map(text).unwrap_or_default();
             text.lines().any(|shown| shown == line)
@@ -100,7 +111,7 @@ impl User {
         self.prompted()
     }
 
-    fn types(&mut self, line: &str) -> Tried {
+    pub(super) fn types(&mut self, line: &str) -> Tried {
         let asks = self.terminal.press(Key::Text(line), Held::default());
         self.send(asks)?;
         let asks = self.terminal.press(Key::Enter, Held::default());
@@ -136,11 +147,11 @@ fn text(screen: &Screen) -> String {
 /// Three that a shell does not take along, and output without an end.
 const FLOOD: &str = "exec 9<> alive; (trap '' HUP TERM INT; exec sleep 1000) & \
      perl -MPOSIX -e 'exit if fork; POSIX::setsid(); exit if fork; exec \"sleep\", \"1000\"'; \
-     echo up > ready; yes flood";
+     echo up > ready; ";
 
 /// Returns the pipe that every one of them holds.
-fn floods(home: &Home, user: &mut User) -> Tried<fs::File> {
-    user.types(FLOOD)?;
+fn floods(home: &Home, user: &mut User, flood: &str) -> Tried<fs::File> {
+    user.types(&format!("{FLOOD}{flood}"))?;
     // Enter is sent when the shell has the rest, so somebody has to read the answers until then.
     user.until(|terminal| {
         let text = terminal.screen().map(text).unwrap_or_default();
@@ -243,7 +254,7 @@ pub(crate) fn cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked() 
     user.opens_another()?;
     check(!user.text().contains("after"), "a new one", user.text())?;
     pipes(&home)?;
-    let alive = floods(&home, &mut user)?;
+    let alive = floods(&home, &mut user, "yes flood")?;
     user.send(user.terminal.close())?;
     same("the closed one", &*on_runtime(hear(alive))?, "")?;
     user.until(|terminal| matches!(terminal.shell(), Shell::Ended(_)))?;
@@ -259,7 +270,7 @@ pub(crate) fn cp08_terminal_outlives_its_session() -> Tried {
         let id = SessionId::new(7);
         let mut process = home.serve(&id, true)?;
         let mut user = User::at(home.open(Open::Existing(id.to_string()))?)?;
-        let alive = floods(&home, &mut user)?;
+        let alive = floods(&home, &mut user, "yes flood")?;
         if ends {
             user.ui.end()?;
         } else {
@@ -283,7 +294,12 @@ pub(crate) fn cp08_terminal_outlives_its_session() -> Tried {
         let writes = "exec 9> alive; cd; for n in 1 2 3 4 5 6 7 8; do \
                       (while :; do i=$((i+1)); : > $n.$i; done) & done";
         let keys = format!("{writes}\r").into_bytes();
-        terminal.answer(&TerminalAsk::Type { at: 0, keys }).await?;
+        let keys = TerminalAsk::Type {
+            shell: 1,
+            at: 0,
+            keys,
+        };
+        terminal.answer(&keys).await?;
         let alive = listen(place.path("ws/alive")).await?;
         tokio::task::spawn_blocking(|| started.end())
             .await
@@ -334,7 +350,7 @@ pub(crate) fn cp04_agent_reads_the_terminal_of_the_user() -> Tried {
         user.shows("sleep 4242")?;
     }
     user.prompted()?;
-    user.ui.turn()?;
+    user.turn()?;
     let looked = outputs(&user.ui.session).pop().ok_or("no output")?;
     let refused = if cfg!(target_os = "macos") {
         "not permitted\n"
@@ -348,10 +364,10 @@ pub(crate) fn cp04_agent_reads_the_terminal_of_the_user() -> Tried {
     )?;
 
     // The user stops the agent, and not what they run themselves.
-    user.ui.submit("go on")?;
-    user.ui.until(|session| session.works())?;
+    user.ui.send(Command::Submit("go on".to_owned()))?;
+    user.goes_on(|user| user.ui.session.works())?;
     user.ui.send(Command::Abort(user.ui.session.run()))?;
-    user.ui.until_turn(Turn::Idle)?;
+    user.goes_on(|user| user.ui.session.turn() == Turn::Idle)?;
     user.ui.send(Command::Abort(user.ui.session.run()))?;
     user.types("kill -0 $(cat pid) && echo still-$((1+1))")?;
     user.shows("still-2")?;
@@ -420,18 +436,40 @@ pub(crate) fn cp04_commit_of_the_terminal_is_lost_when_it_closes() -> Tried {
     user.shows("committed 2")?;
     user.ui.end()?;
     home.wait_for_the_end(&user.ui.id)?;
-    same("the last commit", &*home.last()?, "more")
+    same("the last commit", &*home.last()?, "more")?;
+    // And when it ends while what the shell has committed is being brought out.
+    let mut user = User::at(home.open(home.new_session())?)?;
+    user.types(&format!("{COMMIT} last && echo committed $((1+1))"))?;
+    user.shows("committed 2")?;
+    user.send(user.terminal.close())?;
+    user.ui.end()?;
+    home.wait_for_the_end(&user.ui.id)?;
+    same("the last commit", &*home.last()?, "last")
 }
 
 /// The loop of the session answers while a program writes without end, and the screens come one
 /// after the other and not faster than somebody can look.
 pub(crate) fn budget_terminal_flood_holds_up_the_session() -> Tried {
+    // The second one asks for 65,535 signs with every eight bytes.
+    for (flood, shown) in [
+        ("yes flood", "flood"),
+        (
+            r"printf '가'; while :; do printf '\033[65535b'; done",
+            &*"가".repeat(50),
+        ),
+    ] {
+        held_up_by(flood, shown).map_err(|why| format!("{flood}: {why}"))?;
+    }
+    Ok(())
+}
+
+fn held_up_by(flood: &str, shown: &str) -> Tried {
     let root = Root::new()?;
     let home = Home::new(&root, [done()])?;
     pipes(&home)?;
     let mut user = User::at(home.open(home.new_session())?)?;
-    let alive = floods(&home, &mut user)?;
-    user.shows("flood")?;
+    let alive = floods(&home, &mut user, flood)?;
+    user.shows(shown)?;
     let begun = Instant::now();
     let mut looks = 0;
     while looks < 21 {

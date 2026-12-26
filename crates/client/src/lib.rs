@@ -61,6 +61,7 @@ mod mcp;
 pub mod memory;
 mod naming;
 mod notice;
+mod pause;
 #[cfg(unix)]
 mod reach;
 mod reviewing;
@@ -79,7 +80,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
 pub use asked::{Asked, asked, doctor, here, usage};
-pub use asking::{Asking, Card, Field, Line, Part, Yes};
+pub use asking::{Asking, Card, Field, Line, Part, TYPED_ON, Yes};
 pub use desk::{Desk, Dial, State};
 pub use kept::{days_until, export_name, last_in, size, what_goes};
 pub use layout::LayoutFile;
@@ -90,6 +91,7 @@ pub use mcp::{
 };
 pub use naming::{Named, Naming};
 pub use notice::{Before, Notice, Watch};
+pub use pause::Pause;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::diff::{

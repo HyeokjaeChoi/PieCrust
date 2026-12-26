@@ -4,9 +4,9 @@
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
-use piecrust_client::approval::{Answer, Event};
+use piecrust_client::approval::{Answer, Event, Question};
 use piecrust_client::terminal::{INVERSE, MAX_COLUMNS, Run, Screen, TerminalAsk, WARNING};
-use piecrust_client::{Ask, Command, Found, Update};
+use piecrust_client::{Ask, Command, Found, TYPED_ON, Update};
 use piecrust_core::{Session, Text};
 use piecrust_testkit::fixtures;
 use piecrust_testkit::replay::attached;
@@ -34,7 +34,7 @@ fn look(seen: u64, back: u16) -> TerminalAsk {
 
 fn keys(at: u64, keys: &str) -> TerminalAsk {
     let keys = keys.as_bytes().to_vec();
-    TerminalAsk::Type { at, keys }
+    TerminalAsk::Type { shell: 1, at, keys }
 }
 
 fn run(text: &str) -> Run {
@@ -54,6 +54,7 @@ fn wide(text: &str) -> Run {
 fn screen(version: u64, lines: &[&str]) -> Screen {
     Screen {
         version,
+        shell: 1,
         columns: 78,
         rows: lines.iter().map(|line| vec![run(line)]).collect(),
         ..Screen::default()
@@ -262,21 +263,78 @@ fn cp13_key_for_the_terminal_answers_an_approval() {
         ui.screen()
     );
 
-    // Later it is answered as everywhere, and still nothing goes to the shell under it.
+    // Later too it goes on with what was typed, and says so. After a pause it answers, and still
+    // nothing goes to the shell under the card.
     ui.app.tick(start + 5 * SECOND);
     ui.write("a");
     ui.paste("b");
-    assert_eq!(ui.sent(), []);
     ui.ctrl('y');
-    let yes = Command::Answer {
-        id: push.id.clone(),
-        unknown: push.unknown,
-        answer: Answer::Approve,
-    };
-    assert_eq!(ui.sent(), [yes]);
+    assert_eq!(ui.sent(), []);
+    shows(&ui, TYPED_ON);
+    ui.app.tick(start + 8 * SECOND);
+    ui.ctrl('y');
+    assert_eq!(ui.sent(), [answer(&push, Answer::Approve)]);
     ui.update(Update::Approval(Event::Approved(push.id)));
     ui.write("s");
     assert_eq!(ui.sent(), [ask(keys(1, "s"))]);
+}
+
+fn answer(question: &Question, answer: Answer) -> Command {
+    Command::Answer {
+        id: question.id.clone(),
+        unknown: question.unknown,
+        answer,
+    }
+}
+
+/// `Ctrl+Y` moves a line in `vim` and `less`, and puts text back in a shell. The agent chooses when
+/// the card comes, so it may come while that key is held.
+#[test]
+fn cp13_held_key_for_the_terminal_approves() {
+    let [(push, _), ..] = fixtures::questions();
+    let milliseconds = Duration::from_millis;
+    // As fast as a key can repeat, and as slowly. The last one is somebody who types.
+    let cases: [(&[char], Duration); 3] = [
+        (&['y'], milliseconds(33)),
+        (&['y'], milliseconds(2000)),
+        (&['y', 'n', 'c', 'x', 'c'], milliseconds(450)),
+    ];
+    for (letters, every) in cases {
+        let mut ui = running(screen(1, &["$ "]));
+        let mut at = Instant::now() + SECOND;
+        let mut asked = false;
+        let begun = at;
+        for letter in letters.iter().cycle() {
+            if at - begun > 20 * SECOND {
+                break;
+            }
+            ui.app.tick(at);
+            ui.ctrl(*letter);
+            if !asked && at - begun >= SECOND {
+                asked = true;
+                drop(ui.sent());
+                ui.update(Update::Approval(Event::Asked(push.clone())));
+            }
+            at += every;
+        }
+        assert_eq!(ui.sent(), [], "{every:?}");
+        assert!(ui.rows()[0].starts_with(" PieCrust 승인"));
+        shows(&ui, TYPED_ON);
+
+        // Whoever has let go reads on with a key that is held, and answers with one of its own.
+        at += 3 * SECOND;
+        for _ in 0..30 {
+            ui.app.tick(at);
+            ui.key(KeyCode::Down, NONE);
+            at += milliseconds(33);
+        }
+        ui.ctrl('n');
+        assert_eq!(ui.sent(), [], "{every:?}");
+        at += 3 * SECOND;
+        ui.app.tick(at);
+        ui.ctrl('n');
+        assert_eq!(ui.sent(), [answer(&push, Answer::Deny)], "{every:?}");
+    }
 }
 
 #[test]

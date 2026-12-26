@@ -45,7 +45,7 @@ bindkey '\e[1;5D' backward-word '\e[1;5C' forward-word '\e[1;3D' backward-word '
 unsetopt bg_nice
 ";
 /// Beside the way out. A UI draws what this kind of terminal can do.
-const SETTINGS: [(&str, &str); 4] = [
+const SETTINGS: [(&str, &str); 7] = [
     ("TERM", "xterm"),
     (
         "PS1",
@@ -58,12 +58,20 @@ const SETTINGS: [(&str, &str); 4] = [
     // What was typed is kept nowhere, and no file inside gives a key another meaning.
     ("HISTFILE", ""),
     ("INPUTRC", "/dev/null"),
+    // The same for what is typed at the programs that can be told so. Others keep it in the `HOME`
+    // inside, where the agent reads.
+    ("LESSHISTFILE", "-"),
+    ("PYTHON_HISTORY", "/dev/null"),
+    ("NODE_REPL_HISTORY", ""),
 ];
 /// A smaller one is of no use, and programs do not expect it.
 const MIN_ROWS: u16 = 2;
 const MIN_COLUMNS: u16 = 10;
 /// One read. The systems give less at once.
 const READ: usize = 16 << 10;
+/// So much is worked out before somebody else may look or type. Eight bytes can ask for 65,535
+/// signs, which take the parser milliseconds.
+const PIECE: usize = 32;
 /// How long a look waits for something new.
 const LOOK: Duration = Duration::from_secs(1);
 /// From one answer to the next while programs write all the time.
@@ -98,8 +106,11 @@ struct Shared {
     /// Held by whoever opens or ends a shell, for all of it. So the end of the session waits for
     /// them, and none opens after it.
     gate: Mutex<Gate>,
-    /// Never held for longer than some output takes, or one answer.
-    shown: Mutex<Option<Shown>>,
+    /// Held while `closed` runs, and taken while the gate is still held.
+    closing: Mutex<()>,
+    /// Never held for longer than one [`PIECE`] takes, or one answer. It goes to whoever has waited
+    /// longest, so a program that writes without end does not keep it.
+    shown: tokio::sync::Mutex<Option<Shown>>,
     /// [`Screen::version`]. Changes only while `shown` is held.
     version: watch::Sender<u64>,
     /// The next answer to a look comes no sooner.
@@ -116,9 +127,13 @@ struct Gate {
 
 /// The last shell, whether it runs or not.
 struct Shown {
+    /// [`Screen::shell`].
+    shell: u64,
     device: Arc<Device>,
     /// `None` when somebody ends it.
     running: Option<Running>,
+    /// Somebody ends it. What it still writes is read, so that it can die, and not worked out.
+    ends: bool,
     parser: Parser,
     /// The parser gave up. It is not used any more.
     broken: bool,
@@ -165,14 +180,16 @@ impl Terminal {
             opens,
             closed: Box::new(closed),
             gate: Mutex::default(),
-            shown: Mutex::default(),
+            closing: Mutex::default(),
+            shown: tokio::sync::Mutex::default(),
             version: watch::Sender::new(0),
             next: Mutex::new(Instant::now()),
         }))
     }
 
     /// Does what was asked, and says how the terminal is then. The error is a sentence for the user.
-    /// Call it inside the runtime.
+    /// Call it inside the runtime. It never blocks the thread that it runs on: that one also brings
+    /// the answers to approvals.
     pub async fn answer(&self, ask: &TerminalAsk) -> Result<Screen, String> {
         let shared = &self.0;
         let mut lines = 0;
@@ -187,16 +204,24 @@ impl Terminal {
                 let closed = spawn_blocking(move || target.close());
                 closed.await.map_err(|error| error.to_string())?;
             }
-            TerminalAsk::Size { rows, columns } => shared.resize(size(rows, columns)),
+            TerminalAsk::Size { rows, columns } => {
+                let mut shown = shared.shown.lock().await;
+                shared.resize(&mut shown, size(rows, columns));
+            }
             TerminalAsk::Look { seen, back } => {
                 shared.changed(seen).await;
                 lines = back;
             }
-            TerminalAsk::Type { at, ref keys } => {
+            TerminalAsk::Type {
+                shell,
+                at,
+                ref keys,
+            } => {
                 if keys.len() > MAX_TYPED {
                     return Err("한 번에 넣기에는 너무 깁니다".to_owned());
                 }
-                if !shared.types(at, keys) {
+                let went = shared.types(&mut *shared.shown.lock().await, shell, at, keys);
+                if !went {
                     // The program does not read. Whoever asks tries the rest again with the answer.
                     #[expect(
                         clippy::disallowed_methods,
@@ -206,16 +231,18 @@ impl Terminal {
                 }
             }
         }
-        shared.screen(lines)
+        shared.screen(&mut *shared.shown.lock().await, lines)
     }
 
     /// Ends the shell and all that it has started, and lets none start any more. Blocks for as long
-    /// as that takes. What the shell has committed is not brought out here. Says whether something
-    /// of it, or of an earlier one, may live on.
+    /// as that takes, so call it outside the runtime. What the shell has committed is not brought out
+    /// here, and nobody brings out what an earlier one has committed after this. Says whether
+    /// something of it, or of an earlier one, may live on.
     pub(crate) fn end(&self) -> bool {
         let mut gate = lock(&self.0.gate);
         gate.over = true;
         self.0.end_shell(&mut gate);
+        drop(lock(&self.0.closing));
         gate.survivors
     }
 }
@@ -233,8 +260,11 @@ fn size(rows: u16, columns: u16) -> (NonZeroU16, NonZeroU16) {
 
 impl Shared {
     /// Changes what is shown, and tells whoever looks.
-    fn change<T>(&self, change: impl FnOnce(&mut Shown) -> T) -> Option<T> {
-        let mut shown = lock(&self.shown);
+    fn change<T>(
+        &self,
+        shown: &mut Option<Shown>,
+        change: impl FnOnce(&mut Shown) -> T,
+    ) -> Option<T> {
         let changed = change(shown.as_mut()?);
         self.version.send_modify(|version| *version += 1);
         Some(changed)
@@ -245,25 +275,26 @@ impl Shared {
         if gate.over {
             return Err(OVER.to_owned());
         }
-        let runs = lock(&self.shown)
-            .as_ref()
-            .map(|shown| shown.ended.is_none());
-        if runs == Some(true) {
-            self.resize((rows, columns));
-            return Ok(());
+        {
+            let mut shown = self.shown.blocking_lock();
+            if shown.as_ref().is_some_and(|shown| shown.ended.is_none()) {
+                self.resize(&mut shown, (rows, columns));
+                return Ok(());
+            }
         }
         let (device, running) = (self.opens)(rows.get(), columns.get())?;
         let device = Arc::new(device);
         {
-            let mut shown = lock(&self.shown);
-            // One further, so that nothing that was typed at the last shell reaches this one.
-            let typed = shown.as_ref().map_or(0, |last| last.typed + 1);
+            let mut shown = self.shown.blocking_lock();
+            let shell = shown.as_ref().map_or(1, |last| last.shell + 1);
             *shown = Some(Shown {
+                shell,
                 device: Arc::clone(&device),
                 running: Some(running),
+                ends: false,
                 parser: Parser::new(rows, columns, usize::from(MAX_BACK)),
                 broken: false,
-                typed,
+                typed: 0,
                 ended: None,
             });
             self.version.send_modify(|version| *version += 1);
@@ -282,51 +313,62 @@ impl Shared {
         let mut buffer = vec![0; READ];
         // An error is no other end than that.
         while let Ok(read @ 1..) = device.read(&mut buffer) {
-            let output = buffer.get(..read).unwrap_or_default();
-            let broke = self.change(|shown| {
-                // ponytail: a survivor that is silent keeps this thread until the session ends.
-                if !Arc::ptr_eq(&shown.device, device) || shown.ended.is_some() {
-                    return None;
-                }
-                if shown.broken {
-                    return Some(false);
-                }
-                let parser = &mut shown.parser;
-                let parsed = catch_unwind(AssertUnwindSafe(|| parser.process(output)));
-                shown.broken = parsed.is_err();
-                Some(shown.broken)
-            });
-            match broke.flatten() {
-                None => return,
-                Some(false) => {}
-                Some(true) => {
-                    // Beside this one, which has to go on until all is read.
-                    let shared = Arc::clone(&self);
-                    let end = thread::Builder::new().name("piecrust-terminal-end".to_owned());
-                    drop(end.spawn(move || shared.close()));
+            for output in buffer.get(..read).unwrap_or_default().chunks(PIECE) {
+                let broke = self.change(&mut self.shown.blocking_lock(), |shown| {
+                    // ponytail: a survivor that is silent keeps this thread until the session ends.
+                    if !Arc::ptr_eq(&shown.device, device) || shown.ended.is_some() {
+                        return None;
+                    }
+                    if shown.broken || shown.ends {
+                        return Some(false);
+                    }
+                    let parser = &mut shown.parser;
+                    let parsed = catch_unwind(AssertUnwindSafe(|| parser.process(output)));
+                    shown.broken = parsed.is_err();
+                    Some(shown.broken)
+                });
+                match broke.flatten() {
+                    None => return,
+                    Some(false) => {}
+                    Some(true) => {
+                        // Beside this one, which has to go on until all is read.
+                        let (shared, device) = (Arc::clone(&self), Arc::clone(device));
+                        let end = thread::Builder::new().name("piecrust-terminal-end".to_owned());
+                        drop(end.spawn(move || shared.close_the_one_at(&device)));
+                    }
                 }
             }
         }
-        self.close_if(|shown| Arc::ptr_eq(&shown.device, device));
+        self.close_the_one_at(device);
     }
 
     fn close(&self) {
         self.close_if(|_| true);
     }
 
+    /// Not the one that may have taken its place meanwhile.
+    fn close_the_one_at(&self, device: &Arc<Device>) {
+        self.close_if(|shown| Arc::ptr_eq(&shown.device, device));
+    }
+
     fn close_if(&self, this: impl FnOnce(&Shown) -> bool) {
         let mut gate = lock(&self.gate);
-        let this = lock(&self.shown).as_ref().is_some_and(this);
+        let this = self.shown.blocking_lock().as_ref().is_some_and(this);
         if this && self.end_shell(&mut gate) {
+            // This can take minutes. The next shell does not wait for it, and the end of the session
+            // does: the directory goes then, and all that is in it is brought out before.
+            let _closing = lock(&self.closing);
+            drop(gate);
             (self.closed)();
         }
     }
 
     /// Whether one was running. Whoever holds the gate waits here until it is gone.
     fn end_shell(&self, gate: &mut Gate) -> bool {
-        let running = lock(&self.shown)
-            .as_mut()
-            .and_then(|shown| shown.running.take());
+        let running = self.shown.blocking_lock().as_mut().and_then(|shown| {
+            shown.ends = true;
+            shown.running.take()
+        });
         let Some(running) = running else {
             return false;
         };
@@ -337,12 +379,13 @@ impl Shared {
                 KILLED
             }
         };
-        self.change(|shown| shown.ended = Some(status));
+        let mut shown = self.shown.blocking_lock();
+        self.change(&mut shown, |shown| shown.ended = Some(status));
         true
     }
 
-    fn resize(&self, (rows, columns): (NonZeroU16, NonZeroU16)) {
-        self.change(|shown| {
+    fn resize(&self, shown: &mut Option<Shown>, (rows, columns): (NonZeroU16, NonZeroU16)) {
+        self.change(shown, |shown| {
             if shown.broken || shown.parser.screen().size() == (rows, columns) {
                 return;
             }
@@ -358,9 +401,9 @@ impl Shared {
     ///
     /// ponytail: if two UIs type at the same moment, the keys of one may be dropped, and it does not
     /// hear of it. They would need a count for each.
-    fn types(&self, at: u64, keys: &[u8]) -> bool {
-        let typed = self.change(|shown| {
-            if shown.ended.is_some() || at != shown.typed {
+    fn types(&self, shown: &mut Option<Shown>, shell: u64, at: u64, keys: &[u8]) -> bool {
+        let typed = self.change(shown, |shown| {
+            if shown.ended.is_some() || (shell, at) != (shown.shell, shown.typed) {
                 return true;
             }
             let written = shown.device.write(keys).unwrap_or(0);
@@ -388,14 +431,14 @@ impl Shared {
         *lock(&self.next) = at + PACE;
     }
 
-    fn screen(&self, back: u16) -> Result<Screen, String> {
-        let mut shown = lock(&self.shown);
+    fn screen(&self, shown: &mut Option<Shown>, back: u16) -> Result<Screen, String> {
         let shown = shown.as_mut().ok_or(NOT_OPEN)?;
         if shown.broken {
             return Err(BROKEN.to_owned());
         }
         let screen = Screen {
             version: *self.version.borrow(),
+            shell: shown.shell,
             typed: shown.typed,
             ended: shown.ended,
             ..drawn(&mut shown.parser, back)
@@ -532,7 +575,10 @@ fn sign(contents: &str) -> char {
 #[cfg(test)]
 mod tests {
     use std::fs::File;
+    use std::future::poll_fn;
     use std::io::{Read, Write};
+    use std::pin::pin;
+    use std::task::Poll;
 
     use proptest::collection::vec;
     use proptest::prelude::{Strategy, any};
@@ -714,15 +760,38 @@ mod tests {
         }
     }
 
+    /// A title that never ends, or anything else that is dropped at its end.
+    #[test]
+    fn cp23_string_without_an_end_fills_the_memory() {
+        struct Longest(usize);
+        impl vt100::Callbacks for Longest {
+            fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
+                self.0 = self.0.max(title.len());
+            }
+        }
+        let (rows, columns) = size(5, 20);
+        let mut parser = Parser::new_with_callbacks(rows, columns, 0, Longest(0));
+        parser.process(b"\x1b]2;");
+        for _ in 0..16 {
+            parser.process(&[b'y'; 1 << 20]);
+        }
+        // What it has kept is what it gives when the end comes after all.
+        parser.process(b"\x07");
+        let kept = parser.callbacks().0;
+        assert!((1..=1024).contains(&kept), "{kept}");
+    }
+
     /// A terminal without a shell, and what a program would read and write.
     fn terminal() -> (Terminal, File) {
         let never = |_, _| Err("no shell here".to_owned());
         let terminal = Terminal::new(Box::new(never), || {});
         let (outer, inner) = Device::open(24, 80).unwrap();
         let (rows, columns) = size(24, 80);
-        *lock(&terminal.0.shown) = Some(Shown {
+        *terminal.0.shown.try_lock().unwrap() = Some(Shown {
+            shell: 1,
             device: Arc::new(outer),
             running: None,
+            ends: false,
             parser: Parser::new(rows, columns, 10),
             broken: false,
             typed: 0,
@@ -733,17 +802,25 @@ mod tests {
     }
 
     #[test]
-    fn cp23_key_is_typed_twice_or_out_of_order() {
+    fn cp23_key_is_typed_twice_or_out_of_order_or_at_another_shell() {
         let (terminal, mut program) = terminal();
-        let typed = || lock(&terminal.0.shown).as_ref().unwrap().typed;
-        assert!(terminal.0.types(0, b"ab"));
+        let shared = &terminal.0;
+        let typed = || shared.shown.blocking_lock().as_ref().unwrap().typed;
+        let types = |shell, at, keys: &[u8]| {
+            let mut shown = shared.shown.blocking_lock();
+            shared.types(&mut shown, shell, at, keys)
+        };
+        assert!(types(1, 0, b"ab"));
         assert_eq!(typed(), 2);
         // Again, one that comes too early, and one that comes too late.
-        assert!(terminal.0.types(0, b"ab"));
-        assert!(terminal.0.types(3, b"X"));
-        assert!(terminal.0.types(1, b"X"));
+        assert!(types(1, 0, b"ab"));
+        assert!(types(1, 3, b"X"));
+        assert!(types(1, 1, b"X"));
+        // For the one before, and for the one after.
+        assert!(types(0, 2, b"X"));
+        assert!(types(2, 2, b"X"));
         assert_eq!(typed(), 2);
-        assert!(terminal.0.types(2, "가\r".as_bytes()));
+        assert!(types(1, 2, "가\r".as_bytes()));
         assert_eq!(typed(), 6);
         let mut line = [0; 6];
         program.read_exact(&mut line).unwrap();
@@ -753,22 +830,85 @@ mod tests {
         let line = [&[b'x'; 99][..], b"\r"].concat();
         let full = (0..10_000).find(|_| {
             let before = typed();
-            let went = terminal.0.types(before, &line);
+            let went = types(1, before, &line);
             assert_eq!(went, typed() > before);
             !went
         });
         assert!(full.unwrap() > 1);
-        assert_eq!(
-            terminal.0.shown.lock().unwrap().as_ref().unwrap().ended,
-            None
-        );
+        assert_eq!(shared.shown.blocking_lock().as_ref().unwrap().ended, None);
+    }
+
+    /// The runtime that answers has one thread, as in a session process, and approvals are answered
+    /// there too.
+    #[tokio::test]
+    async fn cp23_answer_waits_for_all_that_a_program_repeats() {
+        let (terminal, mut program) = terminal();
+        let shared = Arc::clone(&terminal.0);
+        let device = Arc::clone(&shared.shown.lock().await.as_ref().unwrap().device);
+        let reader = thread::spawn(move || shared.read(&device));
+        // Eight bytes for 65,535 signs, for as long as anybody reads.
+        let writer = thread::spawn(move || {
+            program.write_all("가".as_bytes()).unwrap();
+            while program.write_all(&b"\x1b[65535b".repeat(100)).is_ok() {}
+        });
+        let mut looked = terminal.0.version.subscribe();
+        looked.wait_for(|version| *version > 3).await.unwrap();
+        // While somebody waits for a screen, nothing else waits for the parser.
+        let asks = [
+            TerminalAsk::Look { seen: 0, back: 0 },
+            TerminalAsk::Size {
+                rows: 30,
+                columns: 90,
+            },
+            TerminalAsk::Type {
+                shell: 1,
+                at: 0,
+                keys: b"x".to_vec(),
+            },
+        ];
+        let mut worst = Duration::ZERO;
+        for ask in asks.iter().cycle().take(12) {
+            let asked = Instant::now();
+            let mut answer = pin!(terminal.answer(ask));
+            loop {
+                let polled = Instant::now();
+                let ready = poll_fn(|context| Poll::Ready(answer.as_mut().poll(context))).await;
+                worst = worst.max(polled.elapsed());
+                if ready.is_ready() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            assert!(asked.elapsed() < Duration::from_secs(5));
+        }
+        assert!(worst < Duration::from_millis(100), "{worst:?}");
+        // The reader goes, and then the terminal, so the program cannot write any more.
+        terminal.0.shown.lock().await.as_mut().unwrap().ended = Some(0);
+        reader.join().unwrap();
+        drop(terminal);
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn cp23_broken_shell_takes_the_next_one_along() {
+        let (terminal, _program) = terminal();
+        let ends = || {
+            let shown = terminal.0.shown.blocking_lock();
+            shown.as_ref().unwrap().ends
+        };
+        let (last, _) = Device::open(24, 80).unwrap();
+        terminal.0.close_the_one_at(&Arc::new(last));
+        assert!(!ends());
+        let device = Arc::clone(&terminal.0.shown.blocking_lock().as_ref().unwrap().device);
+        terminal.0.close_the_one_at(&device);
+        assert!(ends());
     }
 
     #[tokio::test]
     async fn cp23_terminal_answers_what_nobody_asked() {
         let (terminal, mut program) = terminal();
         let shared = Arc::clone(&terminal.0);
-        let device = Arc::clone(&lock(&shared.shown).as_ref().unwrap().device);
+        let device = Arc::clone(&shared.shown.lock().await.as_ref().unwrap().device);
         let reader = thread::spawn(move || shared.read(&device));
         let look = |seen| {
             let ask = TerminalAsk::Look { seen, back: 0 };
@@ -800,21 +940,27 @@ mod tests {
         assert_eq!(look(screen.version).await.unwrap(), screen);
         assert!(begun.elapsed() >= LOOK);
         let long = vec![b'x'; MAX_TYPED + 1];
-        let too_long = TerminalAsk::Type { at: 0, keys: long };
+        let too_long = TerminalAsk::Type {
+            shell: 1,
+            at: 0,
+            keys: long,
+        };
         assert!(terminal.answer(&too_long).await.is_err());
 
         // The last one lets go.
         drop(program);
         reader.join().unwrap();
         // This one had no shell that could end, so another one opens, and does not.
-        assert_eq!(terminal.0.close(), ());
-        lock(&terminal.0.shown).as_mut().unwrap().ended = Some(3);
+        let another = terminal.clone();
+        spawn_blocking(move || another.0.close()).await.unwrap();
+        terminal.0.shown.lock().await.as_mut().unwrap().ended = Some(3);
         let open = TerminalAsk::Open {
             rows: 24,
             columns: 80,
         };
         assert_eq!(terminal.answer(&open).await.unwrap_err(), "no shell here");
-        assert!(!terminal.end());
+        let another = terminal.clone();
+        assert!(!spawn_blocking(move || another.end()).await.unwrap());
         assert_eq!(terminal.answer(&open).await.unwrap_err(), OVER);
     }
 }

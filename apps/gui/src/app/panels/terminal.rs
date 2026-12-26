@@ -1,7 +1,7 @@
 use super::{Panel, Side};
 use crate::app::App;
+use crate::pages::terminal;
 pub(super) use crate::pages::terminal::Page;
-use crate::pages::{chat, terminal};
 use crate::shared::Port;
 use crate::shared::kit::theme::{BAR, CELL, S2};
 use crate::shared::kit::{Ime, TERMINAL, Tx, col};
@@ -44,10 +44,14 @@ pub(super) fn tick(app: &mut App, tx: &mut Tx) -> bool {
     let goes = app.layout.shows(&PANEL) && !app.layout.fits(&PANEL);
     if goes {
         app.slide(&PANEL, false, tx);
-        if app.beside.terminal.focused {
-            chat::focus(tx);
-        }
-        app.chat.say("터미널을 열 자리가 없습니다. 창을 높이세요");
+        app.chat.say(if app.beside.terminal.focused {
+            // The input sends what is typed to the model.
+            tx.blur();
+            app.strays = true;
+            "터미널을 둘 자리가 없어 닫았습니다. 이어서 친 키는 버립니다. 창을 높이세요"
+        } else {
+            "터미널을 열 자리가 없습니다. 창을 높이세요"
+        });
     }
     let in_sight = app.layout.shows(&PANEL);
     for ask in app.beside.terminal.asks(in_sight) {

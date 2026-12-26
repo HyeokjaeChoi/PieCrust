@@ -949,6 +949,7 @@ pub fn terminal() -> Screen {
     let last = u16::try_from(rows.len() - 1).unwrap_or_default();
     Screen {
         version: 1,
+        shell: 1,
         columns: 80,
         cursor: Some((last, 16)),
         rows,

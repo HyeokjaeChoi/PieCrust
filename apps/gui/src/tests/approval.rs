@@ -45,7 +45,7 @@ impl Ui {
     }
 
     /// Long enough for frames to be shown, and far from the time that a yes takes.
-    fn shortly(&mut self) {
+    pub(super) fn shortly(&mut self) {
         for _ in 0..6 {
             self.frame(PresentedOutcome::Presented(None));
         }

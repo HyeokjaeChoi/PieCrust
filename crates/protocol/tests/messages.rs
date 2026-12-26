@@ -399,6 +399,7 @@ fn screen() -> Screen {
     };
     Screen {
         version: 7,
+        shell: 2,
         typed: 9,
         columns: 80,
         rows: vec![vec![run], Vec::new()],
@@ -931,6 +932,7 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Ask(Ask::Terminal(TerminalAsk::Close)),
         ToSession::Ask(Ask::Terminal(TerminalAsk::Look { seen: 7, back: 3 })),
         ToSession::Ask(Ask::Terminal(TerminalAsk::Type {
+            shell: 2,
             at: 9,
             keys: b"\x1b[A".to_vec(),
         })),

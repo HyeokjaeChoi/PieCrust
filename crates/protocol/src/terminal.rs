@@ -38,7 +38,8 @@ pub enum TerminalAsk {
         rows: u16,
         columns: u16,
     },
-    /// Ends the shell and all that it has started.
+    /// Ends the shell and all that it has started, whichever runs: also one that this UI has not
+    /// seen yet.
     Close,
     /// Answered when there is something else than at the [`Screen::version`] that was seen, or
     /// after a second. One of 0 was never seen.
@@ -47,9 +48,11 @@ pub enum TerminalAsk {
         /// How many lines to look back.
         back: u16,
     },
-    /// Keys, in the bytes that a terminal sends for them. They count only if `at` is
-    /// [`Screen::typed`], so none is typed twice or before the one that was pressed before it.
+    /// Keys, in the bytes that a terminal sends for them. They count only for [`Screen::shell`],
+    /// and only if `at` is [`Screen::typed`]: none reaches another shell than the one that it was
+    /// pressed for, is typed twice, or comes before the one that was pressed before it.
     Type {
+        shell: u64,
         at: u64,
         keys: Vec<u8>,
     },
@@ -60,7 +63,9 @@ pub enum TerminalAsk {
 pub struct Screen {
     /// Grows with every change.
     pub version: u64,
-    /// How many bytes were typed. There may be room for fewer than were sent.
+    /// Which shell of this session it is, from 1.
+    pub shell: u64,
+    /// How many bytes were typed at it. There may be room for fewer than were sent.
     pub typed: u64,
     pub columns: u16,
     /// Each may end before the last column.

@@ -31,7 +31,11 @@ pub struct Terminal {
     /// So is a look at other lines.
     jumps: bool,
     back: u16,
-    /// Not at the shell yet. The first of them may be on their way.
+    /// The newest shell that an answer was about, and how much was typed at it. The screen is older
+    /// than this while other lines are looked at.
+    shell: u64,
+    typed: u64,
+    /// Not at that shell yet. The first of them may be on their way.
     waiting: Vec<u8>,
     types: bool,
     refused: bool,
@@ -155,13 +159,22 @@ impl Terminal {
                 return Vec::new();
             }
         };
-        if let TerminalAsk::Type { at, .. } = ask {
-            let went = screen.typed.saturating_sub(*at);
-            let went = usize::try_from(went).unwrap_or(usize::MAX);
-            self.waiting.drain(..went.min(self.waiting.len()));
-        }
-        if screen.ended.is_some() {
+        if screen.shell > self.shell {
+            // Another UI may have ended the one that these were for and started this one.
             self.waiting.clear();
+            (self.shell, self.typed) = (screen.shell, screen.typed);
+        } else if screen.shell == self.shell {
+            if let TerminalAsk::Type { shell, at, .. } = ask
+                && *shell == self.shell
+            {
+                let went = screen.typed.saturating_sub(*at);
+                let went = usize::try_from(went).unwrap_or(usize::MAX);
+                self.waiting.drain(..went.min(self.waiting.len()));
+            }
+            self.typed = self.typed.max(screen.typed);
+            if screen.ended.is_some() {
+                self.waiting.clear();
+            }
         }
         let mut asks = Vec::new();
         if let TerminalAsk::Open { rows, columns } = *ask
@@ -212,17 +225,14 @@ impl Terminal {
 
     /// The next piece, if none is on its way.
     fn send(&mut self) -> Vec<Ask> {
-        let Some(screen) = self
-            .screen
-            .as_ref()
-            .filter(|_| !self.types && !self.waiting.is_empty())
-        else {
+        if self.types || self.waiting.is_empty() {
             return Vec::new();
-        };
+        }
         let keys: Vec<u8> = self.waiting.iter().copied().take(MAX_TYPED).collect();
         self.types = true;
         vec![Ask::Terminal(TerminalAsk::Type {
-            at: screen.typed,
+            shell: self.shell,
+            at: self.typed,
             keys,
         })]
     }
@@ -373,6 +383,7 @@ mod tests {
     fn found(version: u64, typed: u64) -> Screen {
         Screen {
             version,
+            shell: 1,
             typed,
             columns: 80,
             ..Screen::default()
@@ -394,7 +405,7 @@ mod tests {
 
     fn keys(at: u64, keys: &str) -> TerminalAsk {
         let keys = keys.as_bytes().to_vec();
-        TerminalAsk::Type { at, keys }
+        TerminalAsk::Type { shell: 1, at, keys }
     }
 
     /// One that runs, with a look under way.
@@ -420,6 +431,7 @@ mod tests {
         assert_eq!(sent, [ask(keys(1, "b가"))]);
         // There was room for a part of it, and a letter may be cut.
         let rest = TerminalAsk::Type {
+            shell: 1,
             at: 3,
             keys: "가".as_bytes().get(1..).unwrap_or_default().to_vec(),
         };
@@ -445,9 +457,53 @@ mod tests {
         assert_eq!(answer(&mut terminal, keys(5, "c"), ended), []);
         assert_eq!(terminal.open(), [ask(OPEN)]);
         assert_eq!(terminal.open(), []);
-        let sent = answer(&mut terminal, OPEN, found(7, 6));
+        let next = |version, typed| Screen {
+            shell: 2,
+            ..found(version, typed)
+        };
+        let sent = answer(&mut terminal, OPEN, next(7, 0));
         assert_eq!(sent, [ask(look(7, 0))]);
-        assert_eq!(type_(&mut terminal, "f"), [ask(keys(6, "f"))]);
+        let at_the_next = |at, text: &str| TerminalAsk::Type {
+            shell: 2,
+            at,
+            keys: text.into(),
+        };
+        assert_eq!(type_(&mut terminal, "f"), [ask(at_the_next(0, "f"))]);
+
+        // Another UI ended this one too and started a third, and no answer has said so.
+        assert_eq!(type_(&mut terminal, "rm -rf build\r"), []);
+        let third = |version| Screen {
+            shell: 3,
+            ..found(version, 0)
+        };
+        assert_eq!(answer(&mut terminal, at_the_next(0, "f"), third(9)), []);
+        let fresh = TerminalAsk::Type {
+            shell: 3,
+            at: 0,
+            keys: b"g".to_vec(),
+        };
+        assert_eq!(type_(&mut terminal, "g"), [ask(fresh.clone())]);
+        // An answer about the second one that comes late takes nothing away.
+        assert_eq!(type_(&mut terminal, "h"), []);
+        let late = Screen {
+            ended: Some(0),
+            ..next(8, 1)
+        };
+        assert_eq!(answer(&mut terminal, look(7, 0), late).len(), 1);
+        assert_eq!(terminal.waiting, b"gh");
+    }
+
+    #[test]
+    fn cp23_key_is_lost_while_older_lines_are_looked_at() {
+        let mut terminal = running();
+        let type_ =
+            |terminal: &mut Terminal, text| terminal.press(Key::Text(text), Held::default());
+        assert_eq!(type_(&mut terminal, "a"), [ask(keys(0, "a"))]);
+        assert_eq!(terminal.scroll(5), [ask(look(0, 5))]);
+        // This screen is not shown, and still it says how much was typed.
+        assert_eq!(answer(&mut terminal, keys(0, "a"), found(2, 1)), []);
+        assert_eq!(terminal.screen().unwrap().version, 1);
+        assert_eq!(type_(&mut terminal, "b"), [ask(keys(1, "b"))]);
     }
 
     #[test]
@@ -521,7 +577,7 @@ mod tests {
         assert_eq!(answer(&mut terminal, keys(0, "a\rb\r[201~c\td"), marks), []);
         let long = "x".repeat(MAX_TYPED);
         let sent = terminal.paste(&long);
-        let [Ask::Terminal(TerminalAsk::Type { at: 12, keys })] = &*sent else {
+        let [Ask::Terminal(TerminalAsk::Type { at: 12, keys, .. })] = &*sent else {
             panic!("{sent:?}");
         };
         assert!(keys.starts_with(b"\x1b[200~x") && keys.len() == MAX_TYPED);

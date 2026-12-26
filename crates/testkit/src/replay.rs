@@ -556,7 +556,7 @@ impl Process {
             TerminalAsk::Look { seen: 1.., .. } => return Ok(()),
             TerminalAsk::Look { .. } => {}
             TerminalAsk::Open { rows, .. } | TerminalAsk::Size { rows, .. } => self.rows = *rows,
-            TerminalAsk::Type { at, keys } => shell.typed = at + keys.len() as u64,
+            TerminalAsk::Type { at, keys, .. } => shell.typed = at + keys.len() as u64,
             TerminalAsk::Close => {
                 shell.version += 1;
                 shell.ended = Some(0);

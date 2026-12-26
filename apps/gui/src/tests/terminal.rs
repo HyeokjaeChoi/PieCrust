@@ -1,6 +1,7 @@
 //! The sheet of the terminal. Its shell is made up here: screens come as the session process would
 //! give them.
 
+use piecrust_client::TYPED_ON;
 use piecrust_client::approval::{Answer, Ending, Event as Approval};
 use piecrust_client::terminal::{INVERSE, Run, Screen, TerminalAsk, WARNING};
 use piecrust_core::Sourced as _;
@@ -35,6 +36,7 @@ fn wide(text: &str) -> Run {
 fn screen(version: u64, lines: &[&str]) -> Screen {
     Screen {
         version,
+        shell: 1,
         columns: 80,
         rows: lines.iter().map(|line| vec![run(line)]).collect(),
         ..Screen::default()
@@ -51,7 +53,7 @@ fn look(seen: u64, back: u16) -> TerminalAsk {
 
 fn keys(at: u64, keys: &str) -> TerminalAsk {
     let keys = keys.as_bytes().to_vec();
-    TerminalAsk::Type { at, keys }
+    TerminalAsk::Type { shell: 1, at, keys }
 }
 
 /// What was typed for the shell among what was sent.
@@ -713,7 +715,7 @@ fn cp12_gui_terminal_leaves_nothing_of_the_conversation() {
     put_down(&mut ui);
     has_room(&ui);
     assert!(ui.grid().rect[3] < before);
-    write(&mut ui, 4);
+    write(&mut ui, 3);
     has_room(&ui);
     // The keyboard stays where it is.
     ui.chord(Key::Command('f'), COMMAND);
@@ -735,13 +737,43 @@ fn cp12_gui_terminal_leaves_nothing_of_the_conversation() {
     gives_way(&ui, "메시지");
     assert_eq!(ui.sent(), []);
 
-    // But not in a sheet that is gone.
+    // But not in a sheet that is gone. What was meant for the shell does not go to the model either.
     let mut ui = Ui::after(SMALL, fixtures::long_session(3));
     write(&mut ui, 5);
     ui.terminal();
     has_room(&ui);
-    put_down(&mut ui);
-    gives_way(&ui, "메시지");
+    let open = ui.asked_of_the_shell();
+    ui.shell_shows(open, Ok(screen(1, &["$ "])));
+    let letters = |ui: &mut Ui, text: &str| {
+        for letter in text.chars() {
+            let key = Key::Text(letter.to_string());
+            let mods = Mods::NONE;
+            ui.window.key(KeyEvent { key, mods });
+            ui.shortly();
+        }
+    };
+    letters(&mut ui, "l");
+    assert_eq!(typed(&ui.sent()), [&ask(keys(0, "l"))]);
+    let [(push, _), ..] = fixtures::questions();
+    ui.asks(&push);
+    letters(&mut ui, "s ~/secret-word");
+    ui.window.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::NONE,
+    });
+    ui.shortly();
+    let gone = "터미널을 둘 자리가 없어 닫았습니다. 이어서 친 키는 버립니다. 창을 높이세요";
+    assert!(!is_open(&ui) && ui.shows(gone), "{:?}", ui.texts());
+    let focused = |ui: &Ui| ui.window.elements().iter().any(|element| element.focused);
+    assert!(!focused(&ui));
+    // Nor after a pause: nothing has the keyboard until the user gives it to something.
+    ui.seconds(3);
+    letters(&mut ui, "word");
+    ui.window.click_by_role("textbox", "메시지");
+    letters(&mut ui, "글");
+    assert_eq!(ui.sent(), []);
+    // The press has put the caret somewhere in the lines.
+    assert_eq!(ui.window.state.draft().replace('\n', ""), "한 줄글");
 }
 
 /// Each sign that the font lacks is a piece of its own, and an empty row has none.
@@ -896,12 +928,45 @@ fn cp13_key_for_the_terminal_answers_an_approval() {
         assert_eq!(ui.sent(), []);
     }
 
-    // Later it is answered as everywhere, and then the keys are the shell's again.
+    // Later too: whoever types on, or holds a key, answers nothing. The card says so.
+    let quickly = |ui: &mut Ui, key: &Key| {
+        ui.window.key(KeyEvent {
+            key: key.clone(),
+            mods: Mods::NONE,
+        });
+        ui.shortly();
+    };
+    for _ in 0..12 {
+        for key in [Key::Enter, Key::Tab, Key::Enter, Key::Text(" ".into())] {
+            quickly(&mut ui, &key);
+        }
+    }
+    for _ in 0..40 {
+        quickly(&mut ui, &Key::Enter);
+    }
+    // Nor one that the system says is held, however long after the last one.
+    ui.seconds(5);
+    ui.window.repeat_key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::NONE,
+    });
+    ui.shortly();
+    assert_eq!(ui.sent(), []);
+    assert!(ui.is_asking() && ui.shows(TYPED_ON), "{:?}", ui.texts());
+
+    // After a pause Tab goes to the other answers, and the key that comes at once is dropped still.
     ui.seconds(3);
     ui.write("a");
     ui.window.paste("b");
+    ui.settle();
+    for key in [Key::Tab, Key::Enter, Key::Tab, Key::Text(" ".into())] {
+        quickly(&mut ui, &key);
+    }
     assert_eq!(ui.sent(), []);
-    ui.press(Key::Enter);
+    assert!(ui.is_asking());
+
+    // A press of the pointer is meant for the card, and then the keys are the shell's again.
+    ui.click("button", "거부");
     let no = Command::Answer {
         id: host.id.clone(),
         unknown: host.unknown,

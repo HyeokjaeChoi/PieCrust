@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use crossterm::event::{Event as Input, KeyEvent};
+use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::attach::{Folders, Picked, pick};
 use piecrust_client::branching::{self, Prompt};
@@ -18,9 +18,9 @@ use piecrust_client::jobs::{self, Inside};
 use piecrust_client::terminal::TerminalAsk;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
-    Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Servers,
-    SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, Weighed, bound, rebind,
-    review::Review,
+    Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Pause,
+    Servers, SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, Weighed, bound,
+    rebind, review::Review,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Source, Text, Turn, step};
@@ -122,6 +122,11 @@ pub(crate) struct App {
     /// before this UI came.
     now: Instant,
     busy_since: Option<Instant>,
+    /// The last key, wherever it went, on a clock that counts from `began`.
+    pause: Pause<(KeyCode, KeyModifiers)>,
+    began: Instant,
+    /// When the key was pressed that comes now, if that is not now.
+    pressed: Option<Instant>,
     /// When the overlay last moved on by itself.
     moved: Instant,
     /// `NO_COLOR` is not set.
@@ -174,6 +179,9 @@ impl App {
             leaving: false,
             now: Instant::now(),
             busy_since: None,
+            pause: Pause::default(),
+            began: Instant::now(),
+            pressed: None,
             moved: Instant::now(),
             colour,
             settings: Settings::default(),
@@ -897,7 +905,16 @@ impl App {
         self.send_wanted();
     }
 
+    /// The next input came then. It may have waited for this loop, and more of them with it.
+    pub(crate) fn input_at(&mut self, at: Instant, input: Input) {
+        self.pressed = Some(at);
+        self.input(input);
+    }
+
     fn key(&mut self, key: &KeyEvent) {
+        let at = self.pressed.take().unwrap_or(self.now);
+        let at = at.saturating_duration_since(self.began);
+        let paused = self.pause.press((key.code, key.modifiers), at);
         self.changed |= self.note.take().is_some();
         let leaving = std::mem::take(&mut self.leaving);
         let busy = self.is_busy();
@@ -919,7 +936,10 @@ impl App {
             }
         }
         // Whoever types at a shell has not read the card yet, and a no or a stop counts at once.
-        if at_a_shell && self.approval.is_fresh() {
+        if at_a_shell && let Err(why) = self.approval.is_meant(key, paused) {
+            if let Some(why) = why {
+                self.say(why);
+            }
             return;
         }
         if asked && !keys::INTERRUPT.is(key) && !keys::REPAINT.is(key) && !self.asked(key) {
