@@ -13,6 +13,7 @@ mod listener;
 mod llm;
 mod makers;
 mod mcp;
+mod oauth;
 mod push;
 mod search;
 mod serve;
@@ -48,7 +49,7 @@ use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
 use crate::{
-    Config, Fake, GitToken, Keep, Limits, Makers, McpToken, News, Proxy, Question, Search,
+    Config, Fake, GitToken, Keep, Limits, Makers, McpToken, News, Proxy, Question, Search, Shelf,
     Spending, provider,
 };
 
@@ -241,6 +242,18 @@ impl World {
         questions: mpsc::Sender<Question>,
         (mcp, mcp_token): (Vec<(Name, Remote)>, McpToken),
     ) -> Self {
+        let of_mcp = (mcp, mcp_token, Shelf::default());
+        Self::with_sign_ins(policy, fake, limits, git_token, questions, of_mcp).await
+    }
+
+    async fn with_sign_ins(
+        policy: &str,
+        fake: Fake,
+        limits: Limits,
+        git_token: GitToken,
+        questions: mpsc::Sender<Question>,
+        (mcp, mcp_token, sign_ins): (Vec<(Name, Remote)>, McpToken, Shelf),
+    ) -> Self {
         let (asked, dialed) = (fake.asked.clone(), fake.dialed.clone());
         let policy = Arc::new(Mutex::new(parsed(policy).unwrap()));
         let packs = format!("piecrust-packs-{:016x}", RandomState::new().hash_one(0_u8));
@@ -259,6 +272,7 @@ impl World {
             git_token,
             mcp,
             mcp_token,
+            sign_ins: Arc::new(sign_ins),
             policy: policy.clone(),
             packs: packs.clone(),
             questions,

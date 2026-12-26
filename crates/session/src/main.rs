@@ -53,6 +53,7 @@ fn run() -> Result<ExitCode, String> {
         Ok(World {
             programs: piecrust_session::programs(helper, vec![own])?,
             environment: piecrust_session::environment()?,
+            sign_ins: piecrust_boundary::sign_ins(&same),
             llm_key: Arc::new(move |maker| piecrust_boundary::llm_key(&kept, maker)),
             has_llm_key: Box::new(move |maker| piecrust_boundary::has_llm_key(&looked, maker)),
             git_token: Arc::new(move || piecrust_boundary::git_token(&same)),

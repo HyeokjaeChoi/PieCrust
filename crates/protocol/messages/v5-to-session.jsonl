@@ -26,6 +26,9 @@
 {"Reply":{"id":"가","answer":null}}
 {"Shell":"ls 가"}
 {"Ask":"Mcp"}
+{"Ask":{"McpFollow":4}}
+{"Ask":{"McpSignIn":{"shown":"e","dropped":0}}}
+{"Ask":{"McpSignOut":{"shown":"e","dropped":0}}}
 {"Ask":{"Offer":5173}}
 {"Ask":{"Withdraw":5173}}
 {"Ask":{"Skill":[{"shown":"s","dropped":0},true]}}

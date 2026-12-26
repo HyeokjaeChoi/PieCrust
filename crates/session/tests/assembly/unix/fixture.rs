@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use piecrust_boundary::{Ended, Refusal, SessionId, Start, UserEnvironment};
 use piecrust_core::makers::ANTHROPIC;
 use piecrust_core::{Item, Session, Turn};
-use piecrust_proxy::Fake;
+use piecrust_proxy::{Fake, Shelf};
 use piecrust_session::Handle;
 use piecrust_testkit::{Block, FakeAnthropic, Reply};
 use tokio::task::JoinHandle;
@@ -190,6 +190,7 @@ pub(crate) struct Place {
     pub(crate) key: String,
     pub(crate) git_token: String,
     pub(crate) mcp_token: String,
+    pub(crate) sign_ins: Shelf,
 }
 
 /// What the user is told first in every session here, because no [`Place`] is a repository.
@@ -209,6 +210,7 @@ impl Place {
             key: format!("sk-ant-MARKER-{}", random()),
             git_token: format!("github_pat_MARKER-{}", random()),
             mcp_token: format!("lin_MARKER-{}", random()),
+            sign_ins: Shelf::default(),
         };
         fs::create_dir_all(place.path("ws")).map_err(said)?;
         Ok(place)
@@ -264,6 +266,7 @@ impl Place {
             has_llm_key: Box::new(|maker| Some(*maker == ANTHROPIC)),
             git_token: Arc::new(move || Ok(Some(git_token.clone().into()))),
             mcp_token: Arc::new(move |_| Ok(Some(mcp_token.clone().into()))),
+            sign_ins: Arc::new(self.sign_ins.clone()),
             outside: self.world().into(),
         })
     }

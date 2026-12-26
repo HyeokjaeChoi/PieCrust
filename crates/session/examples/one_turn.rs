@@ -94,6 +94,7 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
         has_llm_key: Box::new(|maker| Some(*maker == ANTHROPIC)),
         git_token: Arc::new(|| Ok(None)),
         mcp_token: Arc::new(|_| Ok(None)),
+        sign_ins: Arc::new(piecrust_proxy::Shelf::default()),
         outside: fake.into(),
     };
 

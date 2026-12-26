@@ -77,6 +77,7 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
             }),
             git_token: Arc::new(move || Ok(token.clone().map(Into::into))),
             mcp_token: Arc::new(|_| Ok(None)),
+            sign_ins: Arc::new(piecrust_proxy::Shelf::default()),
             outside: outside.into(),
             unattended,
             silence,
