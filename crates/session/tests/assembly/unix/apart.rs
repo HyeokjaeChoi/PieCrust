@@ -605,7 +605,8 @@ pub(crate) fn cp21_file_that_the_sandbox_closes_goes_uncounted() -> Tried {
 
     let folder = unused(&home, "echo e > .env")?;
     starts_and_says(&home, &folder, "1개")?;
-    // What only the policy names has a cover on Linux, which is ours.
+    // What is denied and not in the commit has a cover on Linux, which is ours.
+    home.host("echo x > none")?;
     home.policy_of_the_workspace("denied_paths = [\"$WS/keys\", \"$WS/none\"]")?;
     let folder = unused(&home, "")?;
     let mut ui = home.open(home.new_session())?;
@@ -712,15 +713,87 @@ pub(crate) fn cp21_work_in_a_submodule_goes_with_the_folder_unsaid() -> Tried {
     let nested = format!("git init -q mine; cd mine; {GIT} commit -q --allow-empty -m work");
     let (id, folder) = used(&home, &nested)?;
     let told = home.weigh(&id)?;
-    let repositories = 1;
-    let one = LostFolder {
-        repositories,
-        ..files(0).unwrap_or_default()
-    };
-    same("another repository", told.folder, Some(one))?;
+    let known = |weighed: Weighed| weighed.folder.map(|it| (it.changes, it.repositories));
+    same("another repository", known(told), Some((Some(0), 1)))?;
     goes(&home, &id, told, &folder)?;
     let folder = unused(&home, &nested)?;
     starts_and_says(&home, &folder, "다른 git 저장소")
+}
+
+pub(crate) fn cp21_one_repository_in_the_folder_goes_for_another() -> Tried {
+    let (_root, home) = repository([])?;
+    // The names of both begin alike, so their git directories lie in one folder.
+    home.host(&format!(
+        r#"mkdir "$ROOT/sub"; (cd "$ROOT/sub"; git init -q -b main .; echo s > s; git add .
+            {GIT} commit -qm zero)
+        for name in a b; do
+            git -c protocol.file.allow=always submodule --quiet add "$ROOT/sub" libs/$name
+        done
+        {GIT} commit -qam modules"#
+    ))?;
+    let update = "git -c protocol.file.allow=always submodule --quiet update --init";
+    let gone = "git submodule --quiet deinit -f";
+    let work = |name| format!("(cd libs/{name}; echo more >> s; {GIT} commit -qam work)");
+    let mine = format!("git init -q mine; cd mine; echo x > x; {GIT} commit -q --allow-empty -m x");
+    let (id, folder) = used(&home, &mine)?;
+    let mut told = home.weigh(&id)?;
+    let steps = [
+        // The commit is only in the git directory of the worktree by now.
+        (format!("{update} libs/a; {}; {gone} libs/a", work("a")), 2),
+        (format!("{update} libs/b; {gone} libs/b"), 3),
+        (format!("{update} libs/b"), 3),
+        // The same repositories, with more in them.
+        (work("b"), 3),
+        ("echo more > libs/b/new".to_owned(), 3),
+        // Another one in the place of the first.
+        ("rm -rf mine; git init -q other".to_owned(), 3),
+    ];
+    for (step, count) in steps {
+        home.host_in(&folder, &step)?;
+        let KeptAnswer::Weighed(again) = home.delete(&id, told)? else {
+            return Err(format!("not asked again after: {step}"));
+        };
+        same(&step, again.folder.map(|it| it.repositories), Some(count))?;
+        told = again;
+    }
+    goes(&home, &id, told, &folder)
+}
+
+pub(crate) fn cp21_change_that_git_has_put_aside_goes_with_the_folder_unsaid() -> Tried {
+    let (_root, home) = repository([])?;
+    let user = "git config user.name t; git config user.email t@example.com";
+    let stop = "GIT_SEQUENCE_EDITOR=\"sh -c 'echo break > \\$1' sh\"";
+    // Nothing is to be seen: the files and HEAD are as they were.
+    let rebase = format!("{user}; echo mine > plain; {stop} git rebase -q -i --autostash HEAD");
+    let merge = format!(
+        "{user}; git branch side; git commit -q --allow-empty -m side
+         git update-ref refs/heads/side HEAD; git reset -q --hard HEAD~1
+         echo mine > plain; git merge -q --autostash --no-ff --no-commit side || true
+         git branch -qD side"
+    );
+    let only_here = format!(
+        "git update-ref refs/worktree/mine $({GIT} commit-tree -m mine -p HEAD HEAD^{{tree}})"
+    );
+    for script in [&rebase, &merge] {
+        let folder = unused(&home, script)?;
+        let clean = home.host_in(&folder, "git status --porcelain")?;
+        same("not to be seen", &*clean, "")?;
+        starts_and_says(&home, &folder, "끝나지 않은")?;
+
+        let (id, folder) = used(&home, "")?;
+        let told = home.weigh(&id)?;
+        home.host_in(&folder, script)?;
+        let KeptAnswer::Weighed(again) = home.delete(&id, told)? else {
+            return Err(format!("not asked again after: {script}"));
+        };
+        same("said", again.folder.map(|it| it.is_unfinished), Some(true))?;
+        goes(&home, &id, again, &folder)?;
+    }
+    // A commit that only a ref of this worktree has is on no branch either.
+    let folder = unused(&home, &only_here)?;
+    starts_and_says(&home, &folder, "refs/worktree")?;
+    let (id, folder) = used(&home, &only_here)?;
+    deleted_without(&home, &id, &folder, "refs/worktree")
 }
 
 pub(crate) fn cp21_folder_with_a_name_in_parts_never_goes() -> Tried {

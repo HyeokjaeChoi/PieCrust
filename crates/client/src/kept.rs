@@ -34,12 +34,17 @@ pub fn what_goes(weighed: &Weighed) -> String {
                  변경이나 commit이 있는지는 확인하지 않았습니다."
             ),
         };
+        let unfinished = if folder.is_unfinished {
+            " 끝나지 않은 rebase나 merge가 있고, git이 거기에 치워 둔 변경도 사라집니다."
+        } else {
+            ""
+        };
         let branch = if folder.is_cut_off {
             "원래 저장소를 열 수 없어, 어느 branch에도 없는 commit이 있는지 확인하지 못했습니다."
         } else {
             "commit이 있는 branch는 남습니다."
         };
-        format!("전용 폴더도 지웁니다. {files}{repositories} {branch}\n")
+        format!("전용 폴더도 지웁니다. {files}{repositories}{unfinished} {branch}\n")
     });
     let lost = match weighed.commits {
         Some(0) => String::new(),
@@ -153,10 +158,16 @@ mod tests {
         weighed.folder = Some(LostFolder {
             changes: Some(0),
             repositories: 2,
+            is_unfinished: true,
             is_cut_off: true,
+            ..LostFolder::default()
         });
         let text = what_goes(&weighed);
-        for said in ["다른 git 저장소 2개", "원래 저장소를 열 수 없어"] {
+        for said in [
+            "다른 git 저장소 2개",
+            "끝나지 않은 rebase",
+            "원래 저장소를 열 수 없어",
+        ] {
             assert!(text.contains(said), "{said}: {text}");
         }
         assert!(!text.contains("branch는 남습니다"), "{text}");

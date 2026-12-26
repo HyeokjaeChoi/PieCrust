@@ -66,6 +66,8 @@ tests! {
         cp21_file_that_the_sandbox_closes_goes_uncounted
         cp21_folder_that_git_is_to_keep_goes
         cp21_work_in_a_submodule_goes_with_the_folder_unsaid
+        cp21_one_repository_in_the_folder_goes_for_another
+        cp21_change_that_git_has_put_aside_goes_with_the_folder_unsaid
         cp21_folder_with_a_name_in_parts_never_goes
         cp21_what_became_of_a_folder_is_not_said_when_the_answer_is_another
         cp21_staged_change_goes_with_the_folder_uncounted

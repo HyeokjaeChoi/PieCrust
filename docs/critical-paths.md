@@ -2228,3 +2228,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-21 | `cp21_two_folders_are_taken_for_one` | linux |
 | CP-21 | `cp21_more_than_was_told_goes_with_the_folder` | macos |
 | CP-21 | `cp21_more_than_was_told_goes_with_the_folder` | linux |
+| CP-21 | `cp21_one_repository_in_the_folder_goes_for_another` | macos |
+| CP-21 | `cp21_one_repository_in_the_folder_goes_for_another` | linux |
+| CP-21 | `cp21_change_that_git_has_put_aside_goes_with_the_folder_unsaid` | macos |
+| CP-21 | `cp21_change_that_git_has_put_aside_goes_with_the_folder_unsaid` | linux |

@@ -27,9 +27,11 @@
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File};
+use std::fs::{self, DirEntry, File};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::io::{self, Write as _};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -45,7 +47,8 @@ use crate::bring_out::{closed_one, collect, denied_in};
 use crate::commits::WithoutGit;
 use crate::repository::{Answer, Host, Unusable, make as make_folder, problem};
 use crate::start::{
-    SWEEP_PATIENCE, git_dir, holds, is_empty, no_proxy, own_directory, read_policy,
+    MAX_GIT_LINK, SWEEP_PATIENCE, git_dir, holds, is_empty, no_proxy, own_directory, read_policy,
+    small_text,
 };
 
 /// Stays free on the disk.
@@ -419,6 +422,15 @@ pub(crate) fn why_it_stays(
     if own.is_locked {
         return Ok(Some("git worktree lock이 걸려 있습니다".to_owned()));
     }
+    // A folder that cannot be asked is not looked into either, and that is said.
+    if let Ok(Some(inside)) = host_of(folder, programs) {
+        let only_here = ["for-each-ref", "--count=1", "refs/worktree"];
+        if !inside.run(&only_here)?.line().map_err(problem)?.is_empty() {
+            return Ok(Some(
+                "refs/worktree에 이 폴더만의 commit이 있습니다".to_owned(),
+            ));
+        }
+    }
     let refs = ["for-each-ref", "--count=1", "--contains", &own.commit];
     let is_lost = own.branch.is_none() && host.run(&refs)?.line().map_err(problem)?.is_empty();
     Ok(is_lost.then(|| "어느 branch에도 없는 commit이 있습니다".to_owned()))
@@ -432,21 +444,22 @@ pub(crate) fn lost(
     scratch: &Path,
     is_cut_off: bool,
 ) -> LostFolder {
-    let inside = look(places, (folder, apart), programs, scratch, false).ok();
+    let inside = look(places, (folder, apart), programs, scratch, false);
     LostFolder {
-        changes: inside.as_ref().map(|inside| inside.changes),
-        repositories: inside.map_or(0, |inside| inside.repositories),
         is_cut_off,
+        ..inside.map_or_else(|_| LostFolder::default(), |inside| inside.lost)
     }
 }
 
-/// Whether more goes with the folder `now` than the user was `told`. Who was told that not
+/// Whether other things go with the folder `now` than the user was `told`. Who was told that not
 /// everything could be looked at has agreed to whatever is there.
 pub(crate) fn is_more(now: LostFolder, told: LostFolder) -> bool {
-    let of_files = told.changes.is_some_and(|told_of| {
-        now.changes.is_none_or(|now| now > told_of) || now.repositories > told.repositories
+    let is_inside = told.changes.is_some_and(|told_of| {
+        now.changes.is_none_or(|now| now > told_of)
+            || now.repositories > 0 && now.stamp != told.stamp
+            || now.is_unfinished && !told.is_unfinished
     });
-    of_files || now.is_cut_off && !told.is_cut_off
+    is_inside || now.is_cut_off && !told.is_cut_off
 }
 
 /// Removes the folder if nothing is in it but what the user was `told` of, and says so if it stays.
@@ -541,9 +554,8 @@ fn closed_in(
 
 /// What there is in a folder that was not there when it was made.
 struct Inside {
-    /// Files that are not as the last commit of the branch has them, also in the index alone.
-    changes: u32,
-    repositories: u32,
+    /// Without what its repository knows.
+    lost: LostFolder,
     /// Whether the last commit is still the one that the branch began at.
     is_at_start: bool,
 }
@@ -551,16 +563,21 @@ struct Inside {
 impl Inside {
     /// None if it is as it was made.
     fn why_it_is_used(&self) -> Option<String> {
-        match self {
-            Self { repositories, .. } if *repositories > 0 => {
-                Some(format!("안에 다른 git 저장소가 {repositories}개 있습니다"))
-            }
-            Self { changes, .. } if *changes > 0 => {
-                Some(format!("commit하지 않은 파일이 {changes}개 있습니다"))
-            }
-            Self { is_at_start, .. } => {
-                (!is_at_start).then(|| "만든 뒤에 한 commit이 있습니다".to_owned())
-            }
+        let LostFolder {
+            changes,
+            repositories,
+            is_unfinished,
+            ..
+        } = self.lost;
+        if repositories > 0 {
+            Some(format!("안에 다른 git 저장소가 {repositories}개 있습니다"))
+        } else if is_unfinished {
+            Some("끝나지 않은 rebase나 merge가 있습니다".to_owned())
+        } else if changes != Some(0) {
+            let count = changes.unwrap_or_default();
+            Some(format!("commit하지 않은 파일이 {count}개 있습니다"))
+        } else {
+            (!self.is_at_start).then(|| "만든 뒤에 한 commit이 있습니다".to_owned())
         }
     }
 }
@@ -580,7 +597,7 @@ fn look(
     let until = Instant::now() + COUNTING;
     // git goes on without a folder that it may not open, and its exit code does not tell. In the
     // sandbox it cannot tell a repository in the folder from any other files either.
-    let repositories = repositories(folder, until)?.max(submodules(&host)?);
+    let (repositories, stamp) = repositories(folder, &host.git_dir.join("modules"), until)?;
 
     let look = Look(scratch.join(LOOK));
     drop(fs::remove_dir_all(&look.0));
@@ -654,46 +671,119 @@ fn look(
     }
     let count = |many: usize| u32::try_from(many).unwrap_or(u32::MAX);
     Ok(Inside {
-        changes: count(files.len()),
-        repositories: count(repositories),
+        lost: LostFolder {
+            changes: Some(count(files.len())),
+            repositories: count(repositories),
+            stamp,
+            is_unfinished: is_unfinished(&host.git_dir)?,
+            is_cut_off: false,
+        },
         is_at_start: host.start.as_ref() == Some(&apart.start),
     })
 }
 
-/// How many submodules were ever checked out here. Their commits lie in the git directory of the
-/// worktree, and stay there when git takes their files away.
-fn submodules(host: &Host) -> Result<usize, String> {
-    let stores = host.git_dir.join("modules");
-    match fs::read_dir(&stores) {
-        Ok(stores) => Ok(stores.count()),
-        Err(error) if is_not_there(&error) => Ok(0),
-        Err(error) => Err(at(&stores)(error)),
+/// Whether git has not finished something in this git directory, for which it may have put changes
+/// of the user aside: they are in no file and on no branch then.
+fn is_unfinished(git_dir: &Path) -> Result<bool, String> {
+    let begun = [
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+        "MERGE_HEAD",
+        "MERGE_AUTOSTASH",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+    ];
+    for name in begun {
+        let path = git_dir.join(name);
+        match path.symlink_metadata() {
+            Ok(_) => return Ok(true),
+            Err(error) if is_not_there(&error) => {}
+            Err(error) => return Err(at(&path)(error)),
+        }
     }
+    Ok(false)
 }
 
-/// How many repositories lie below this folder. Fails if any folder there cannot be opened. Follows
-/// no link.
-fn repositories(top: &Path, until: Instant) -> Result<usize, String> {
-    let mut count = 0;
+/// How many repositories lie below this folder or in `modules`, and a stamp of what is in them.
+/// `modules` is where the git directories of the submodules are that were ever checked out here:
+/// they stay when git takes the files away. Nothing in them is believed or run. Fails if any folder
+/// cannot be opened.
+fn repositories(top: &Path, modules: &Path, until: Instant) -> Result<(usize, u64), String> {
+    // By git directory, because a submodule that is checked out is found twice.
+    let mut found = BTreeSet::new();
+    let mut holding = Vec::new();
+    each_below(top, until, |entry, is_folder| {
+        let path = entry.path();
+        if !entry.file_name().eq_ignore_ascii_case(".git") {
+            return Ok(is_folder);
+        }
+        let folder = path.parent().unwrap_or(top);
+        // An empty one is a cover on Linux, and git does not see a repository there.
+        if folder != top && !(is_folder && is_empty(&path)) {
+            holding.push(folder.to_owned());
+            let elsewhere = (!is_folder).then(|| named_in(&path)).flatten();
+            found.insert(elsewhere.unwrap_or(path));
+        }
+        Ok(false)
+    })?;
+    if modules.symlink_metadata().is_ok() {
+        each_below(modules, until, |entry, is_folder| {
+            let path = entry.path();
+            let folder = path.parent().unwrap_or(modules);
+            // The name of a submodule may have folders in it.
+            if entry.file_name() == "HEAD" && folder.join("objects").is_dir() {
+                found.insert(folder.to_owned());
+            }
+            Ok(is_folder)
+        })?;
+        holding.push(modules.to_owned());
+    }
+
+    // Entries come in any order, so the sum of all is the stamp.
+    let mut stamp = 0_u64;
+    for folder in &holding {
+        each_below(folder, until, |entry, is_folder| {
+            let about = entry.metadata().map_err(at(&entry.path()))?;
+            let mut hash = DefaultHasher::new();
+            entry.path().hash(&mut hash);
+            // Nobody can set the time of this change.
+            (about.ctime(), about.ctime_nsec(), about.len()).hash(&mut hash);
+            stamp = stamp.wrapping_add(hash.finish());
+            Ok(is_folder)
+        })?;
+    }
+    Ok((found.len(), stamp))
+}
+
+/// The git directory that this `.git` names, if it is there.
+fn named_in(dot_git: &Path) -> Option<PathBuf> {
+    let text = small_text(dot_git, MAX_GIT_LINK).ok()?;
+    let named = text.trim_end_matches('\n').strip_prefix("gitdir: ")?;
+    fs::canonicalize(dot_git.parent()?.join(named)).ok()
+}
+
+/// Shows everything below this folder to `visit`, which says of a folder whether to go on in it.
+/// Follows no link.
+fn each_below(
+    top: &Path,
+    until: Instant,
+    mut visit: impl FnMut(&DirEntry, bool) -> Result<bool, String>,
+) -> Result<(), String> {
     let mut folders = vec![top.to_owned()];
     while let Some(folder) = folders.pop() {
         if Instant::now() > until {
             return Err("파일이 많아 제때 다 보지 못했습니다".to_owned());
         }
-        for found in fs::read_dir(&folder).map_err(at(&folder))? {
-            let found = found.map_err(at(&folder))?;
-            let is_folder = found.file_type().map_err(at(&folder))?.is_dir();
-            let path = found.path();
-            if found.file_name().eq_ignore_ascii_case(".git") {
-                // An empty one is a cover on Linux, and git does not see a repository there.
-                let is_one = !is_folder || !is_empty(&path);
-                count += usize::from(is_one && folder != top);
-            } else if is_folder {
-                folders.push(path);
+        for entry in fs::read_dir(&folder).map_err(at(&folder))? {
+            let entry = entry.map_err(at(&folder))?;
+            let is_folder = entry.file_type().map_err(at(&folder))?.is_dir();
+            if visit(&entry, is_folder)? && is_folder {
+                folders.push(entry.path());
             }
         }
     }
-    Ok(count)
+    Ok(())
 }
 
 fn at(path: &Path) -> impl Fn(io::Error) -> String {
@@ -723,26 +813,37 @@ mod tests {
 
     #[test]
     fn cp21_more_than_was_told_goes_with_the_folder() {
-        let lost = |changes, repositories, is_cut_off| LostFolder {
-            changes,
-            repositories,
-            is_cut_off,
+        let told = LostFolder {
+            changes: Some(2),
+            repositories: 1,
+            stamp: 7,
+            ..LostFolder::default()
         };
-        let told = lost(Some(2), 1, false);
-        for (now, more) in [
-            (lost(Some(2), 1, false), false),
-            (lost(Some(1), 0, false), false),
-            (lost(Some(3), 1, false), true),
-            (lost(Some(2), 2, false), true),
-            (lost(Some(2), 1, true), true),
-            (lost(None, 0, false), true),
-        ] {
-            assert_eq!(is_more(now, told), more, "{now:?}");
-        }
+        let is_asked = |change: fn(&mut LostFolder)| {
+            let mut now = told;
+            change(&mut now);
+            is_more(now, told)
+        };
+        assert!(!is_asked(|_| {}));
+        assert!(!is_asked(|now| now.changes = Some(1)));
+        assert!(is_asked(|now| now.changes = Some(3)));
+        assert!(is_asked(|now| now.changes = None));
+        // Others in place of the first, or none.
+        assert!(is_asked(|now| now.stamp = 8));
+        assert!(!is_asked(|now| (now.repositories, now.stamp) = (0, 0)));
+        assert!(is_asked(|now| now.is_unfinished = true));
+        assert!(is_asked(|now| now.is_cut_off = true));
         // Who was told that it was not looked at has agreed to what is in it, and to no more.
-        let told = lost(None, 0, false);
-        assert!(!is_more(lost(Some(9), 9, false), told));
-        assert!(is_more(lost(None, 0, true), told));
+        let unseen = LostFolder::default();
+        assert!(!is_more(told, unseen));
+        let is_cut_off = true;
+        assert!(is_more(
+            LostFolder {
+                is_cut_off,
+                ..unseen
+            },
+            unseen
+        ));
     }
 
     #[test]

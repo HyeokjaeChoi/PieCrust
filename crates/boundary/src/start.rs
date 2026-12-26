@@ -57,7 +57,7 @@ use crate::{instructions, points};
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
 const MAX_POLICY_FILE: u64 = 1 << 20;
 /// The files that tie a worktree to its repository hold one path each.
-const MAX_GIT_LINK: u64 = 4096;
+pub(crate) const MAX_GIT_LINK: u64 = 4096;
 /// How long each part of a start may take. All of it takes some 200 ms. Longer than the probe gets,
 /// which says better what is wrong.
 const PATIENCE: Duration = Duration::from_secs(30);

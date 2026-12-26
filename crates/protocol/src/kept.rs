@@ -81,6 +81,11 @@ pub struct LostFolder {
     /// Repositories of their own in it, such as submodules that were checked out. Their settings
     /// may name programs, so nobody has looked into them: there may be work in each.
     pub repositories: u32,
+    /// Tells these repositories, and the state of their files, from any others.
+    pub stamp: u64,
+    /// A rebase, a merge or a cherry-pick was begun and not finished. git may have put changes
+    /// aside for it.
+    pub is_unfinished: bool,
     /// The repository that it belongs to is gone or cannot be read, so nobody knows whether a
     /// branch has its commits.
     pub is_cut_off: bool,
