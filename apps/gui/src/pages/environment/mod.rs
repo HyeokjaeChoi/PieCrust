@@ -5,18 +5,17 @@ use piecrust_core::{Sourced, Text};
 
 use crate::shared::Port;
 use crate::shared::kit::theme::{self, S2, S4};
-use crate::shared::kit::{El, Kit, ScrollSpec, Tx, col, meanwhile, paragraph, tag};
-use crate::shared::panel::{Top, panel};
+use crate::shared::kit::{El, Kit, Tx, col, meanwhile, paragraph, tag};
+use crate::shared::panel::{self, Top, panel};
 
 pub(crate) const NAME: &str = "실행 환경";
-const BODY: &str = "environment";
 
 /// `None` until the first answer.
 #[derive(Default)]
 pub(crate) struct Page(pub(crate) Option<Result<Box<Environment>, Text>>);
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, tx.focus_visible());
+    panel::focus(None, tx);
 }
 
 pub(crate) fn view<S: 'static>(
@@ -42,21 +41,8 @@ pub(crate) fn view<S: 'static>(
             sections.iter().map(|part| section(part, k)).collect()
         }
     };
-    let body = col()
-        .key(BODY)
-        .role("group")
-        .label("실행 환경의 내용")
-        .focusable(true)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(S4)
-        .py(S4)
-        .gap(theme::SECTION)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(theme::FADE)
-        .children(content);
-    panel(top, k, port.ask, None).child(body)
+    let content = col().px(S4).py(S4).gap(theme::SECTION).children(content);
+    panel(top, k, port.ask, None).child(panel::body(k, "실행 환경의 내용", content))
 }
 
 fn section(part: &Section, k: &Kit) -> El {

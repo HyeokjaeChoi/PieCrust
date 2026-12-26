@@ -274,7 +274,10 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
     let rows = copies_words(col())
         .w_full()
         .selection_group(true)
+        // With the keyboard the words can be selected and copied. The caret is the focus that
+        // shows: no ring around all of it.
         .caret_browsing(true)
+        .no_focus_ring()
         .role("log")
         .label("대화 기록")
         .growth(theme::CONVERSATION)

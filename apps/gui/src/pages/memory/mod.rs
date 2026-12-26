@@ -17,7 +17,7 @@ use crate::shared::kit::{
     El, Kit, LiveRegion, SegmentedControl, TRASH, Tx, boxed, button, col, icon_button, label,
     meanwhile, paragraph, quiet, row, still, tag,
 };
-use crate::shared::{Port, Request};
+use crate::shared::{Port, Request, panel};
 
 /// The names of the two tabs of the panel.
 const TABS: [&str; 2] = ["지침", "기억"];
@@ -157,7 +157,7 @@ pub(crate) fn tabs<S: 'static>(shown: bool, k: &Kit, port: Port<S, Page>) -> El 
             }
         })
         .build(&still(k));
-    row().w_full().px(S4).py(S2).child(tabs)
+    row().key(panel::TABS).w_full().px(S4).py(S2).child(tabs)
 }
 
 /// What stands in the body of the panel. `title` names the session of a kept note, once the list

@@ -14,13 +14,19 @@ use crate::shared::kit::{
     lines_field, meanwhile, paragraph, path, row, side_row, tag, unfolding,
 };
 use crate::shared::kit::{SEEN, TO_INPUT, TRASH, UNDO};
-use crate::shared::panel::{Summary, Top, panel};
+use crate::shared::panel::{self, Summary, Top, panel};
 
 pub(crate) const NAME: &str = "바뀐 내용";
 
-/// Gives the keyboard to the first control of the page.
-pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus_next_in(NAME, tx.focus_visible());
+const LEFT_OUT: &str = "left out";
+
+/// Gives the keyboard to the first control of the page: the buttons of the bar, or else the line
+/// about what is left out.
+pub(crate) fn focus(diff: &Diff, tx: &mut Tx) {
+    // Two columns are offered by the width alone, which is not known here.
+    let buttons = !diff.review.discarded.is_empty() || !diff.review.comments.0.is_empty();
+    let first = if buttons { panel::BUTTONS } else { LEFT_OUT };
+    panel::focus(diff.found.is_some().then_some(first), tx);
 }
 
 /// `state` holds the diff. `width` is what the page has. With `covers` it hides the
@@ -52,7 +58,8 @@ pub(crate) fn view<S: 'static>(
     .on_press(move |state: &mut S| {
         let diff = (port.get_mut)(state);
         diff.left_out = !diff.left_out;
-    });
+    })
+    .key(LEFT_OUT);
     let out = diff.left_out.then(|| {
         col()
             .w_full()
@@ -104,6 +111,8 @@ pub(crate) fn view<S: 'static>(
         // The list marks it.
         .on_visible_file(|_, _| ())
         .build(state, &interface_words(k))
+        // A ring around all of it says nothing that the row of its cursor does not.
+        .no_focus_ring()
         .label("바뀐 줄");
     page.children(notes(diff, k, port)).child(
         row()

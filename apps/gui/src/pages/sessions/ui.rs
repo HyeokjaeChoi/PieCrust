@@ -19,7 +19,7 @@ const FIELD: &str = "words for all sessions";
 const BEFORE: usize = 10;
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus_next_in(LIST, tx.focus_visible());
+    tx.focus_next_in(LIST, tx.by_keys());
 }
 
 /// Back to the session that something was asked about.

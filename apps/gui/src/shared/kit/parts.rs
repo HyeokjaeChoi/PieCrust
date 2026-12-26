@@ -5,12 +5,12 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{
-    Anim, Color, Cursor, El, GrowthSpec, Icon, Key, LiveRegion, Phase, ScrollSpec, Spring,
-    TextHighlight, TextStyle, Transition, Tx, col, el, icon, row, text,
+    Anim, Color, Cursor, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase, ScrollSpec,
+    Spring, TextHighlight, TextStyle, Transition, Tx, col, el, icon, row, text,
 };
 use rune_kit::{
     ButtonSkin, ButtonVariant, Checkbox, ControlSize, IconButtonMetrics, IconButtonVariant,
-    Keybind, RollingText, TextArea, TextAreaMetrics, TextInput,
+    Keybind, RollingText, ScrollBar, ScrollBarStyle, TextArea, TextAreaMetrics, TextInput,
 };
 
 use super::icons::COPY;
@@ -745,6 +745,40 @@ pub(crate) fn side_row(
     pressable(k, ground, line)
 }
 
+/// `viewport` scrolls, fades at the edge that has more, and shows its scroll bar for as long as
+/// there is more. It takes no keyboard: [`scrolls`] reaches it from whatever has it.
+pub(crate) fn scrolling(k: &Kit, viewport: El) -> El {
+    let bar = ScrollBarStyle::native(k.stroke.contrast, k.fg.muted)
+        .inside()
+        .always_visible();
+    viewport
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(theme::FADE)
+        .scroll_bar_styled(bar)
+}
+
+/// What a key that nothing else took does to the viewport keyed `target`. Returns whether it is
+/// one that scrolls.
+pub(crate) fn scrolls(key: &KeyEvent, target: &str, tx: &mut Tx) -> bool {
+    if key.mods.cmd || key.mods.ctrl || key.mods.alt {
+        return false;
+    }
+    let line = f64::from(theme::LINE_STEP);
+    match &key.key {
+        Key::PageUp => tx.scroll_page(target, -1),
+        Key::PageDown => tx.scroll_page(target, 1),
+        Key::Up => tx.scroll_by_f64(target, None, Some(-line)),
+        Key::Down => tx.scroll_by_f64(target, None, Some(line)),
+        Key::Home => tx.scroll_to_y(target, 0.0),
+        Key::End => tx.scroll_to_bottom_instant(target),
+        Key::Text(text) if text == " " => {
+            tx.scroll_page(target, if key.mods.shift { -1 } else { 1 });
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// The ground of code and output.
 pub(crate) fn boxed(k: &Kit, content: El) -> El {
     content
@@ -756,10 +790,11 @@ pub(crate) fn boxed(k: &Kit, content: El) -> El {
 }
 
 /// rune darkens a pressed segment of a segmented control. Here a press says nothing until the
-/// segment is chosen.
+/// segment is chosen. The keyboard is always on the chosen one, whose ground the ring must show on.
 pub(crate) fn still(k: &Kit) -> rune_kit::Kit {
     let mut still = rune_kit::Kit::clone(k);
     still.c.pressed = still.c.hover;
+    still.c.border_focus = k.fg.on_accent;
     still
 }
 
@@ -808,16 +843,25 @@ pub(crate) fn lines<S: 'static>(
         )
         .virtual_rows_version(count);
     let shown = (count as f32 * height + 2.0 * theme::S2).min(theme::OUTPUT);
-    boxed(k, col())
-        .key(key.into())
+    let key = key.into();
+    // The keyboard alone can scroll it, so it is a stop.
+    let view = boxed(k, col())
+        .key(key.clone())
         .role("group")
         .label(name)
         .focusable(true)
+        .no_focus_ring()
         .min_h(shown)
         .max_h(theme::OUTPUT)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
-        .child(rows)
+        .child(rows);
+    // Around the box itself, its fade would cut the ring.
+    col()
+        .w_full()
+        .radius(k.radius.md)
+        .focus_ring_for(key, theme::RING, -theme::RING, k.fg.accent)
+        .child(view)
 }
 
 #[cfg(test)]

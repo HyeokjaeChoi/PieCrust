@@ -29,7 +29,8 @@ use super::App;
 use crate::pages::diff::Diff;
 use crate::pages::memory;
 use crate::shared::kit::theme::{MEASURE, PAGE, RAIL, S5, TWO_COLUMNS, WINDOW};
-use crate::shared::kit::{El, Icon, Kit, Sign, Tx};
+use crate::shared::kit::{El, Icon, KeyEvent, Kit, Sign, Tx, scrolls};
+use crate::shared::panel;
 
 /// Left says which conversation, right what belongs to it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -54,7 +55,8 @@ pub(super) struct Panel {
     /// Asks for what the panel shows. It runs when the panel opens. On the right it also
     /// runs when a run has settled, if the panel is open or has a sign.
     pub read: fn(&mut App),
-    pub focus: fn(&mut Tx),
+    /// Moves the keyboard into the panel, when it opens.
+    pub focus: fn(&App, &mut Tx),
     pub view: fn(&App, &Rc<Kit>, Place) -> El,
 }
 
@@ -82,6 +84,19 @@ pub(super) static PANELS: &[Panel] = &[
     cost::PANEL,
     environment::PANEL,
 ];
+
+impl App {
+    /// The keys that scroll, for the panel at the right. Returns whether `key` is one.
+    pub(super) fn scrolls_panel(&self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        let what = match self.layout.right().map(|panel| panel.id) {
+            Some("changes") => "diff/scroll",
+            // Without a file only the tree is there.
+            Some("files") if !self.beside.files.has_file() => "tree/rows",
+            _ => panel::BODY,
+        };
+        scrolls(key, what, tx)
+    }
+}
 
 /// Runs with every turn of the window. Returns whether a panel shows something else by now.
 pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {

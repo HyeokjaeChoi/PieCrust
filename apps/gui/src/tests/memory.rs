@@ -182,7 +182,8 @@ fn cp17_gui_proposal_is_kept_before_all_of_it_was_on_the_screen() {
             let mut ui = Ui::noting(size, &[&tall]);
             // Beside the conversation the keyboard stays there until it is moved.
             if !wheel {
-                tab_to(&mut ui, "기억의 내용");
+                // Its button brings the end into sight, and Home goes back to the top.
+                tab_to(&mut ui, save);
                 ui.press(Key::Home);
             }
             for _ in 0..90 {

@@ -6,17 +6,17 @@ use piecrust_core::{Source, Sourced};
 use super::model::{Page, Part};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    COMMIT, El, GrowthSpec, Icon, Kit, PULL_REQUEST, ScrollSpec, Tx, boxed, col, copy_button, el,
-    icon_button, meanwhile, paragraph, row, tag,
+    COMMIT, El, GrowthSpec, Icon, Kit, PULL_REQUEST, Tx, boxed, col, copy_button, el, icon_button,
+    meanwhile, paragraph, row, tag,
 };
-use crate::shared::panel::{Top, panel};
+use crate::shared::panel::{self, Top, panel};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "브랜치";
-const BODY: &str = "git body";
 
-pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, tx.by_keys());
+/// To the buttons of the bar, which are there with a repository.
+pub(crate) fn focus(page: &Page, tx: &mut Tx) {
+    panel::focus(page.git().is_some().then_some(panel::BUTTONS), tx);
 }
 
 pub(crate) fn view<S: 'static>(
@@ -50,31 +50,8 @@ pub(crate) fn view<S: 'static>(
         Some(Err(why)) => note(why.as_str()),
         Some(Ok(_)) => parts(page, k, port),
     };
-    let body = col()
-        .key(BODY)
-        .role("group")
-        .label("저장소의 상태")
-        .focusable(true)
-        .no_focus_ring()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        // The ring is above the first line.
-        .pt(S2)
-        .pb(S4)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(theme::FADE)
-        .child(body);
-    // Around the body itself, its scroll and edge fade would cut the ring.
-    let framed = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        // As round as the sheet that clips it.
-        .radius(k.radius.lg)
-        .focus_ring_for(BODY, theme::RING, -theme::RING, k.fg.accent)
-        .child(body);
-    page_of_panel.child(framed)
+    let content = col().pt(S2).pb(S4).child(body);
+    page_of_panel.child(panel::body(k, "저장소의 상태", content))
 }
 
 /// A button that only writes into the input.

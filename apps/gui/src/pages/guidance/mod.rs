@@ -7,21 +7,22 @@ use piecrust_core::{Sourced, Text, quoted};
 
 use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S2, S4};
-use crate::shared::kit::{
-    El, Kit, ScrollSpec, Tx, boxed, button, col, meanwhile, paragraph, row, tag,
-};
-use crate::shared::panel::{Top, panel};
+use crate::shared::kit::{El, Kit, Tx, boxed, button, col, meanwhile, paragraph, row, tag};
+use crate::shared::panel::{self, Top, panel};
 
 pub(crate) const NAME: &str = "지침과 기억";
-/// Not the key of the panel around it, so that paging finds the part that scrolls.
-pub(crate) const BODY: &str = "instructions body";
 
 /// `None` until the first answer.
 #[derive(Default)]
 pub(crate) struct Page(pub(crate) Option<Result<Box<Instructions>, Text>>);
 
+/// To the tab that is chosen, which is the one stop of the two.
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, tx.focus_visible());
+    if tx.by_keys() {
+        tx.focus_next_in(panel::TABS, true);
+    } else {
+        panel::focus(None, tx);
+    }
 }
 
 /// The panel has `tabs` below its bar. With `other`, that stands in the body in place of the
@@ -54,19 +55,10 @@ pub(crate) fn view<S: 'static>(
         Some(Err(why)) => vec![note(why.as_str())],
         Some(Ok(shown)) => sections(shown, k, ask),
     });
-    let body = col()
-        .key(BODY)
-        .role("group")
-        .label(name)
-        .focusable(true)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
+    let content = col()
         .px(S4)
         .py(S4)
         .gap(theme::SECTION)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(theme::FADE)
         .on_layout(laid)
         .children(content);
     let from = known.then(|| {
@@ -77,7 +69,7 @@ pub(crate) fn view<S: 'static>(
     panel(top, k, ask, None)
         .child(tabs)
         .children(from)
-        .child(body)
+        .child(panel::body(k, name, content))
 }
 
 fn sections<S: 'static>(

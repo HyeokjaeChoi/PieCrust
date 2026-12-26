@@ -27,7 +27,6 @@ use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
-use crate::pages::browser;
 use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
@@ -35,7 +34,7 @@ use crate::shared::kit::{
     AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Key, KeyEvent, MenuState,
     Spring, TextEdit, Tx, Window, on_click, speak_korean,
 };
-use crate::shared::{Change, Port, Request, Seat};
+use crate::shared::{Change, Port, Request, Seat, panel};
 
 /// Updates that one frame takes in. The rest waits for the next.
 const AT_ONCE: usize = 4096;
@@ -889,7 +888,7 @@ impl App {
                 sessions::focus_on(&id, tx);
             }
             // Its panel may cover the conversation, and a second Enter shall not land in the input.
-            Some(Dialog::Offer(..)) => browser::focus(tx),
+            Some(Dialog::Offer(..)) => panel::focus(None, tx),
             _ => chat::focus(tx),
         }
     }
@@ -949,7 +948,7 @@ impl App {
         }
         // Beside the conversation, what belongs to it leaves it the keyboard.
         if open && (panel.side == Side::Left || self.layout.covers()) {
-            (panel.focus)(tx);
+            (panel.focus)(self, tx);
         } else {
             chat::focus(tx);
         }
@@ -1090,18 +1089,26 @@ impl App {
             Key::Escape if self.go_back(tx) => tx.instant(),
             Key::Escape if self.chat.close_find() => chat::focus(tx),
             Key::Escape => self.stop(),
-            Key::PageUp if self.page_notes(-1, tx) => {}
-            Key::PageDown if self.page_notes(1, tx) => {}
-            // Rune pages what has the keyboard, so the panel at the right keeps these two. Where
-            // it lies over the conversation it is the page.
-            Key::PageUp | Key::PageDown
+            // The panel at the right scrolls from all that is in it. Where it lies over the
+            // conversation it is the page.
+            Key::PageUp
+            | Key::PageDown
+            | Key::Up
+            | Key::Down
+            | Key::Home
+            | Key::End
+            | Key::Text(_)
                 if tx.focus_within(if self.layout.covers() {
                     "page"
                 } else {
                     "right"
                 }) =>
             {
-                return false;
+                // A list with a scroll of its own keeps them: rune pages what has the keyboard.
+                let own = tx.focus_within("tree") || tx.focus_within("changed files");
+                if own || !self.scrolls_panel(key, tx) {
+                    return false;
+                }
             }
             Key::PageUp => chat::scroll(-1, tx),
             Key::PageDown => chat::scroll(1, tx),

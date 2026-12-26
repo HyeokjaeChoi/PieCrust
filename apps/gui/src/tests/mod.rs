@@ -13,6 +13,7 @@ mod jobs;
 mod memory;
 mod motion;
 mod pages;
+mod panels;
 #[cfg(unix)]
 mod real;
 mod review;

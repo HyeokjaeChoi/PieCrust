@@ -261,7 +261,7 @@ fn cp10_gui_page_of_servers_disguises_itself() {
 
 /// The outlines in the colour of the ring: where each is drawn, and what of the window it may draw
 /// in. Lines beside quotes are as wide.
-fn rings(ui: &Ui) -> Vec<([f32; 4], [f32; 4])> {
+pub(super) fn rings(ui: &Ui) -> Vec<([f32; 4], [f32; 4])> {
     let accent = theme::build(&KitEnv::new(false)).fg.accent;
     // An instance holds its colour as the screen takes it.
     let linear = |c: f32| {
@@ -285,15 +285,18 @@ fn rings(ui: &Ui) -> Vec<([f32; 4], [f32; 4])> {
     rings.map(|i| (i.rect, i.clip)).collect()
 }
 
-/// These pages give all of their body the keyboard, and it scrolls.
+/// Opened by a key, the keyboard is on a control of these pages, and by the mouse on their title.
+/// Arrows then scroll them.
 #[test]
 fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
     // A panel covers the conversation here, so that it gets the keyboard, and the rail is there.
     const COVERS: (f32, f32) = (900.0, 400.0);
+    // With what has the keyboard when a key opens the panel.
     let pages = [
-        ("브라우저", 'u', "도는 서버", "localhost:3000"),
-        ("비용", 'e', "비용의 내용", "지금까지"),
-        ("브랜치", 'b', "저장소의 상태", "이 세션의 commit"),
+        ("브라우저", 'u', "내 브라우저에서 열기", "localhost:3000"),
+        ("비용", 'e', "한도(달러)", "지금까지"),
+        // It still reads when it opens, so its title has the keyboard.
+        ("브랜치", 'b', "브랜치", "이 세션의 commit"),
     ];
     let filled = || {
         let mut ui = Ui::after(COVERS, [Event::Costs(fixtures::costs())]);
@@ -305,11 +308,11 @@ fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
         let git = Found::Git(Ok(Box::new(fixtures::git())));
         ui.update(Update::Found(Ask::Git, git));
     };
-    for (name, letter, body, first) in pages {
-        let has_the_keyboard = |ui: &Ui| {
+    for (name, letter, control, first) in pages {
+        let has_the_keyboard = |ui: &Ui, what: &str| {
             let mut elements = ui.window.elements().into_iter();
             let focused = elements.find(|element| element.focused).unwrap();
-            assert_eq!(focused.accessible_name.as_deref(), Some(body), "{name}");
+            assert_eq!(focused.accessible_name.as_deref(), Some(what), "{name}");
         };
         let at = |ui: &Ui| {
             let elements = ui.window.elements().into_iter();
@@ -327,7 +330,7 @@ fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
         };
         ui.chord(Key::Command(letter), mods);
         answer(&mut ui);
-        has_the_keyboard(&ui);
+        has_the_keyboard(&ui, control);
         let [left, top, wide, tall] = ui.region(name);
         let drawn = rings(&ui);
         let [([x, y, width, height], [x0, y0, x1, y1])] = drawn[..] else {
@@ -348,7 +351,7 @@ fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
         let icon = ui.names("button").into_iter().find(|n| n.starts_with(name));
         ui.click("button", &icon.unwrap());
         answer(&mut ui);
-        has_the_keyboard(&ui);
+        has_the_keyboard(&ui, name);
         assert_eq!(rings(&ui), [], "{name}");
         let before = at(&ui);
         ui.press(Key::Down);

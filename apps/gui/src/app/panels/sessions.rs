@@ -19,6 +19,6 @@ pub(super) const PANEL: Panel = Panel {
         })
     }),
     read: App::list,
-    focus: sessions::focus,
+    focus: |_, tx| sessions::focus(tx),
     view: ui::list,
 };

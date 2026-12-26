@@ -15,7 +15,7 @@ pub(super) const PANEL: Panel = Panel {
     sign: Some(sign),
     // All of it comes with the session.
     read: |_| {},
-    focus: cost::focus,
+    focus: |_, tx| cost::focus(tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
         let counted = app.chat.session().cost();

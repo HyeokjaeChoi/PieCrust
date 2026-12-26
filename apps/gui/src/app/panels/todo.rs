@@ -13,7 +13,7 @@ pub(super) const PANEL: Panel = Panel {
     sign: None,
     // All of it comes with the session.
     read: |_| {},
-    focus: todo::focus,
+    focus: |_, tx| todo::focus(tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
         let page = todo::view(app.chat.session(), app.chat.attached, k, App::ask, covers);

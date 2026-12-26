@@ -7,18 +7,20 @@ use piecrust_core::{Session, Source};
 use crate::shared::Request;
 use crate::shared::kit::theme::{self, S2, S4};
 use crate::shared::kit::{
-    El, Kit, STEP_DONE, STEP_NOW, STEP_OPEN, ScrollSpec, Tx, button, col, copies_words, el, listed,
-    paragraph, prose, row, tag, turning, waits_for_another,
+    El, Kit, STEP_DONE, STEP_NOW, STEP_OPEN, Tx, button, col, copies_words, el, listed, paragraph,
+    prose, row, tag, turning, waits_for_another,
 };
-use crate::shared::panel::{Top, panel};
+use crate::shared::panel::{self, Top, panel};
 
 pub(crate) const NAME: &str = "할 일";
-const BODY: &str = "todo";
 /// What goes to the model when the user takes the plan as it is.
 const ACCEPT: &str = "제안한 계획대로 진행해 주세요.";
 
+const MODE: &str = "계획 모드";
+
+/// To the switch of the plan mode.
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, tx.focus_visible());
+    panel::focus(Some(MODE), tx);
 }
 
 /// `attached` is another number with another session.
@@ -37,23 +39,14 @@ pub(crate) fn view<S: 'static>(
         covers,
     };
     let content = [Some(mode(session, k, ask)), proposal(session, k, ask)];
-    let body = col()
-        .key(BODY)
-        .role("group")
-        .label("할 일의 내용")
-        .focusable(true)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
+    let content = col()
         .px(S4)
         .py(S4)
         .gap(theme::SECTION)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(theme::FADE)
         .children(content.into_iter().flatten())
         // The rows of another session take the place of these, and do not move among them.
         .child(waits_for_another(steps(session, k)).key(format!("steps of {attached}")));
-    panel(top, k, ask, None).child(body)
+    panel(top, k, ask, None).child(panel::body(k, "할 일의 내용", content))
 }
 
 fn section(title: &'static str, k: &Kit) -> El {
@@ -94,7 +87,7 @@ fn mode<S: 'static>(session: &Session, k: &Kit, ask: fn(&mut S, Request, &mut Tx
     } else {
         "꺼짐"
     };
-    section("계획 모드", k)
+    section(MODE, k)
         .child(paragraph(now, theme::NOTE, k.fg.neutral))
         .child(row().child(does(words, k, ask, move || {
             Request::Send(Command::Order(Order::Plan(!plans)))

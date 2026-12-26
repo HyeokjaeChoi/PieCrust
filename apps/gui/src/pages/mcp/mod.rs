@@ -9,19 +9,18 @@ use piecrust_core::status::Status;
 use crate::shared::Port;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, Kit, ScrollSpec, Tx, boxed, col, meanwhile, paragraph, row, tag, waits_for_another,
+    El, Kit, Tx, boxed, col, meanwhile, paragraph, row, tag, waits_for_another,
 };
-use crate::shared::panel::{Top, panel};
+use crate::shared::panel::{self, Top, panel};
 
 pub(crate) const NAME: &str = "MCP 서버";
-const BODY: &str = "mcp";
 
 /// `None` until the first answer.
 #[derive(Default)]
 pub(crate) struct Page(pub(crate) Option<Result<Box<Mcp>, Text>>);
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, tx.focus_visible());
+    panel::focus(None, tx);
 }
 
 pub(crate) fn view<S: 'static>(
@@ -44,21 +43,8 @@ pub(crate) fn view<S: 'static>(
         Some(Err(why)) => vec![note(why.as_str())],
         Some(Ok(mcp)) => listed(mcp, status, k),
     };
-    let body = col()
-        .key(BODY)
-        .role("group")
-        .label("MCP 패널의 내용")
-        .focusable(true)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(S4)
-        .py(S4)
-        .gap(theme::SECTION)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(theme::FADE)
-        .children(content);
-    panel(top, k, port.ask, None).child(body)
+    let content = col().px(S4).py(S4).gap(theme::SECTION).children(content);
+    panel(top, k, port.ask, None).child(panel::body(k, "MCP 패널의 내용", content))
 }
 
 fn listed(mcp: &Mcp, status: &Status, k: &Kit) -> Vec<El> {

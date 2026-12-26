@@ -21,7 +21,7 @@ pub(super) const PANEL: Panel = Panel {
     }),
     // The list comes by itself.
     read: |_| {},
-    focus: browser::focus,
+    focus: |app, tx| browser::focus(&app.servers, tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
         let page = browser::view(&app.servers, &app.beside.browser, k, PORT, covers);

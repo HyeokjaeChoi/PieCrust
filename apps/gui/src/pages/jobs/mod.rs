@@ -11,14 +11,13 @@ use piecrust_core::{Session, Source, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    El, Kit, STOP, ScrollSpec, Tx, boxed, col, failed, icon_button, listed, live, meanwhile,
-    paragraph, row, tag, waits_for_another,
+    El, Kit, STOP, Tx, boxed, col, failed, icon_button, listed, live, meanwhile, paragraph, row,
+    tag, waits_for_another,
 };
-use crate::shared::panel::{Top, panel};
+use crate::shared::panel::{self, Top, panel};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "작업";
-const BODY: &str = "jobs body";
 
 #[derive(Default)]
 pub(crate) struct Page {
@@ -66,7 +65,7 @@ impl Page {
 }
 
 pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, tx.focus_visible());
+    panel::focus(None, tx);
 }
 
 /// `attached` is another number with another session.
@@ -94,21 +93,12 @@ pub(crate) fn view<S: 'static>(
         .child(jobs_inside(Inside::read(session), now, k, port))
         .child(explorers(Explorers::read(session), now, k, port))
         .child(host_commands(page.found.as_ref(), session, now, k, port));
-    let body = col()
-        .key(BODY)
-        .role("group")
-        .label("작업의 내용")
-        .focusable(true)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
+    let content = col()
         .px(S4)
         .py(S4)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(theme::FADE)
         // The rows of another session take the place of these, and do not move among them.
         .child(waits_for_another(sections));
-    panel(top, k, port.ask, None).child(body)
+    panel(top, k, port.ask, None).child(panel::body(k, "작업의 내용", content))
 }
 
 fn section(title: &'static str, source: Source, k: &Kit) -> El {

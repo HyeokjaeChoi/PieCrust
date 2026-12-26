@@ -4,12 +4,11 @@ use piecrust_client::{Ask, Found, MAX_SERVERS, Server, Servers};
 use piecrust_core::{Source, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4, S5};
-use crate::shared::kit::{El, Kit, ScrollSpec, Tx, boxed, button, col, paragraph, row, tag};
-use crate::shared::panel::{Top, panel};
+use crate::shared::kit::{El, Kit, Tx, boxed, button, col, paragraph, row, tag};
+use crate::shared::panel::{self, Top, panel};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "브라우저";
-const BODY: &str = "browser body";
 
 #[derive(Default)]
 pub(crate) struct Page {
@@ -37,8 +36,13 @@ impl Page {
     }
 }
 
-pub(crate) fn focus(tx: &mut Tx) {
-    tx.focus(BODY, tx.by_keys());
+const SERVERS: &str = "servers";
+
+/// To the first button of a server, if one has a button.
+pub(crate) fn focus(servers: &Servers, tx: &mut Tx) {
+    let mut list = servers.list().iter();
+    let any = list.any(|server| server.running || server.address.is_some());
+    panel::focus(any.then_some(SERVERS), tx);
 }
 
 pub(crate) fn view<S: 'static>(
@@ -68,36 +72,23 @@ pub(crate) fn view<S: 'static>(
     });
     let full = list.len() >= MAX_SERVERS;
     let full = full.then(|| note(&format!("{MAX_SERVERS}개까지만 보입니다")));
-    let body = col()
-        .key(BODY)
-        .role("group")
-        .label("도는 서버")
-        .focusable(true)
-        .no_focus_ring()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
+    let content = col()
         .px(S4)
         .py(S4)
         .gap(S5)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(theme::FADE)
         .children(none)
-        .children(list.iter().map(|server| one(server, k, port)))
+        .child(
+            col()
+                .key(SERVERS)
+                .w_full()
+                .gap(S5)
+                .children(list.iter().map(|server| one(server, k, port))),
+        )
         .children(servers.hint().map(note))
         .children(full);
-    // Around the body itself, its scroll and edge fade would cut the ring.
-    let framed = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        // Clear of the words about the source.
-        .mt(S1)
-        // As round as the sheet that clips it.
-        .radius(k.radius.lg)
-        .focus_ring_for(BODY, theme::RING, -theme::RING, k.fg.accent)
-        .child(body);
-    panel(top, k, port.ask, None).children(why).child(framed)
+    panel(top, k, port.ask, None)
+        .children(why)
+        .child(panel::body(k, "도는 서버", content))
 }
 
 fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
