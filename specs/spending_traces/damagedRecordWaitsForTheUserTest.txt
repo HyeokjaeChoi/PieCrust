@@ -1,0 +1,10 @@
+boot -> limit none spent 0 held 0 uncounted 0 guessed 0
+limit 5 works -> limit 5 spent 0 held 0 uncounted 0 guessed 0, wrote 5 0 0 0 0
+crash unreadable -> limit none spent 0 held 0 uncounted 0 guessed 0 damaged
+arrived 1 own 2 works -> limit none spent 0 held 0 uncounted 0 guessed 0 damaged, refused Damaged, told NotSent own Damaged
+spoke -> limit none spent 0 held 0 uncounted 0 guessed 0 damaged
+arrived 1 own 2 works -> limit none spent 0 held 0 uncounted 0 guessed 0 damaged, refused Damaged, told NotSent own Damaged
+closed works -> limit none spent 0 held 0 uncounted 0 guessed 0 damaged
+crash unreadable -> limit none spent 0 held 0 uncounted 0 guessed 0 damaged
+limit none works -> limit none spent 0 held 0 uncounted 0 guessed 0, wrote none 0 0 0 0
+arrived 1 own 2 works -> limit none spent 0 held 2 uncounted 0 guessed 0, sent, wrote none 2 0 0 0

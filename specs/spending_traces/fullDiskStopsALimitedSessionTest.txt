@@ -1,0 +1,6 @@
+boot -> limit none spent 0 held 0 uncounted 0 guessed 0
+arrived 1 own 2 full -> limit none spent 0 held 2 uncounted 0 guessed 0 unkept, sent, wrote none 2 0 0 0
+limit 9 full -> limit 9 spent 0 held 2 uncounted 0 guessed 0 unkept, wrote 9 2 0 0 0
+arrived 2 own 2 full -> limit 9 spent 0 held 2 uncounted 0 guessed 0 unkept, refused NotKept, told NotSent own NotKept, wrote 9 2 0 0 0
+arrived 2 own 2 works -> limit 9 spent 0 held 4 uncounted 0 guessed 0, sent, wrote 9 4 0 0 0
+ended 1 Unsaid full -> limit 9 spent 2 held 2 uncounted 0 guessed 1 unkept, told Asked own, wrote 9 4 0 1 0

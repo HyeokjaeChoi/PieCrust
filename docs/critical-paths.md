@@ -1898,6 +1898,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-26 | `cp26_answer_that_nobody_could_read_is_free` | all |
 | CP-26 | `cp26_pi_asks_again_though_only_the_user_can_help` | all |
 | CP-26 | `cp26_some_order_of_requests_and_answers_passes_the_limit` | all |
+| CP-26 | `cp26_spending_differs_from_the_specification_on_a_recorded_run` | all |
 | CP-26 | `cp26_price_is_not_the_documented_one` | all |
 | CP-26 | `cp26_long_request_to_haiku_costs_as_much_as_a_short_one` | all |
 | CP-26 | `cp26_part_of_a_millionth_is_not_counted` | all |

@@ -84,6 +84,12 @@ fn cp26_part_of_a_millionth_is_not_counted() {
     assert_eq!(cost(&mut ledger, OPUS, tokens(0, 0, 1, 0)), 1);
     assert_eq!(cost(&mut ledger, OPUS, tokens(0, 0, 5, 0)), 1);
     assert_eq!(cost(&mut ledger, OPUS, tokens(0, 0, 6, 0)), 2);
+    // Haiku 5.5 reads a token of the cache for 10 billionths of a dollar. Less than a tenth of a
+    // millionth is rounded up too: 1 token is 0.00001 of it, and 101 tokens are 1.01.
+    let haiku = "claude-haiku-5-5";
+    assert_eq!(cost(&mut ledger, haiku, tokens(0, 0, 1, 0)), 1);
+    assert_eq!(cost(&mut ledger, haiku, tokens(0, 0, 100, 0)), 1);
+    assert_eq!(cost(&mut ledger, haiku, tokens(0, 0, 101, 0)), 2);
 }
 
 #[test]

@@ -16,6 +16,7 @@ mod push;
 mod search;
 mod serve;
 mod spending;
+mod spending_replay;
 mod tunnel;
 
 use std::hash::{BuildHasher, RandomState};
