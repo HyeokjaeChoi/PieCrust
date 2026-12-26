@@ -90,7 +90,19 @@ fn issue_73_gui_without_voice_input_does_not_say_why() {
     let mut ui = Ui::new(USUAL);
     let home = std::env::temp_dir().join("piecrust-no-voice");
     ui.window.state.listens(Some(Dictation::new(&home)));
-    ui.click("button", "받아쓰기");
+    // This build has none on macOS, so nothing offers it there. On Linux it can be set up.
+    if cfg!(target_os = "macos") {
+        assert!(!ui.names("button").contains(&"받아쓰기".into()));
+        ui.chord(
+            Key::Command('r'),
+            Mods {
+                shift: true,
+                ..COMMAND
+            },
+        );
+    } else {
+        ui.click("button", "받아쓰기");
+    }
     assert!(ui.shows("음성 입력"));
     ui.click("button", "닫기");
     assert!(!ui.shows("음성 입력"));

@@ -359,8 +359,27 @@ impl<S: 'static> Row<S> {
                     let words = "메시지를 보내면 여기서 이어집니다.";
                     paragraph(words, theme::NOTE, k.fg.neutral)
                 });
-                self.event(chat, id, Some(sign), "오류", text)
-                    .children(next)
+                let port = self.port;
+                let again = chat.to_retry(id).map(|_| {
+                    let again =
+                        raised("다시 시도", k).on_press(move |state: &mut S, tx: &mut Tx| {
+                            if let Some(request) = (port.get_mut)(state).retry(id) {
+                                (port.ask)(state, request, tx);
+                            }
+                            focus(tx);
+                        });
+                    row().pt(S1).child(again.build(k))
+                });
+                let event = match refused(text.as_str()) {
+                    // What it means in our words, and below it what came.
+                    Some(ours) => {
+                        let came = paragraph(text.as_str(), theme::SMALL, k.fg.muted);
+                        self.event(chat, id, Some(sign), "오류", &Text::new(ours))
+                            .child(self.marked(chat, id, Part::Text, came))
+                    }
+                    None => self.event(chat, id, Some(sign), "오류", text),
+                };
+                event.children(next).children(again)
             }
         }
     }
@@ -672,6 +691,20 @@ impl<S: 'static> Row<S> {
     }
 }
 
+/// What a failed request of the model means, where the problem has the form that pi gives it: the
+/// HTTP status, a space, and the body. PieCrust's own proxy answers in that form too, and its
+/// words say what happened.
+fn refused(problem: &str) -> Option<&'static str> {
+    let status = problem.split_once(' ')?.0;
+    Some(match status {
+        _ if problem.contains("PieCrust ") => return None,
+        "429" => "모델 제공자의 요청 한도에 걸렸습니다. 잠시 뒤에 다시 시도하세요",
+        "503" | "529" => "모델 제공자가 지금 바쁩니다. 잠시 뒤에 다시 시도하세요",
+        "401" => "API key를 모델 제공자가 받지 않았습니다",
+        _ => return None,
+    })
+}
+
 type Whole<S> = Box<dyn Fn(&S) -> &str>;
 
 /// What belongs to the line above it.
@@ -886,7 +919,8 @@ fn composer<S: 'static>(
 }
 
 fn microphone<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
-    let voice = chat.voice.as_ref()?;
+    // Where there is no voice input, nothing offers it.
+    let voice = chat.voice.as_ref().filter(|voice| !voice.is_absent())?;
     let name = match (voice.is_recording(), voice.is_conversing()) {
         (false, false) => "받아쓰기",
         (true, false) => "받아쓰기 끝내기",

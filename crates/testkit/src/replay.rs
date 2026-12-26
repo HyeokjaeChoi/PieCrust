@@ -223,7 +223,11 @@ impl Replay {
             "tools" => fixtures::tools(),
             "problem" => {
                 let mut events = fixtures::tools();
-                events.push(Event::Problem("모델이 요청을 받지 않았습니다 (429)".into()));
+                // As pi gives a request that failed: the status, a space and the body.
+                events.push(Event::Problem(
+                    r#"429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"},"request_id":"req_011CZw5qkT3mVbN8"}"#
+                        .into(),
+                ));
                 events.push(Event::RunSettled);
                 events
             }

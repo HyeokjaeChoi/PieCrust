@@ -65,6 +65,8 @@ pub(crate) struct Chat {
     pub(super) find: Option<Find>,
     /// Said under the input until the next key or answer.
     pub(super) note: Option<&'static str>,
+    /// The problem whose button to try again was pressed. It does not press twice.
+    retried: Option<ItemId>,
     /// When the turn began, on the clock of the window, and the whole seconds since.
     since: Option<f64>,
     pub(super) seconds: u64,
@@ -720,6 +722,39 @@ impl Chat {
         } else {
             self.say("모델을 아직 모릅니다");
         }
+    }
+
+    /// The last message of the user, for the button that sends it again at the problem `at`. Only
+    /// at the last problem, while nothing runs and no message came after it.
+    pub(super) fn to_retry(&self, at: ItemId) -> Option<&str> {
+        let ready = self.session.turn() == Turn::Idle
+            && self.seat.state == State::Attached
+            && !self.seat.opening
+            && self.note.is_none()
+            && self.retried != Some(at);
+        if !ready {
+            return None;
+        }
+        let mut newer = self.session.transcript().iter().rev();
+        for (id, item) in &mut newer {
+            match item {
+                Item::User(_) | Item::Problem(_) if id != at => return None,
+                Item::Problem(_) => break,
+                _ => {}
+            }
+        }
+        let said = newer.find_map(|(_, item)| match item {
+            Item::User(text) => Some(text),
+            _ => None,
+        });
+        // A message that was cut would not be the same one.
+        said.filter(|text| text.dropped() == 0).map(Text::as_str)
+    }
+
+    pub(super) fn retry(&mut self, at: ItemId) -> Option<Request> {
+        let again = Command::Submit(self.to_retry(at)?.into());
+        self.retried = Some(at);
+        Some(Request::Send(again))
     }
 
     /// What to send, if it can be sent now. The draft stays until the app says that it is sent.

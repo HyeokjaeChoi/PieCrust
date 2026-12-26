@@ -537,6 +537,31 @@ fn cp12_gui_error_does_not_say_what_to_do_next() {
     let mut ui = Ui::after(USUAL, fixtures::prompt("시작"));
     ui.events([Event::Problem("429".into()), Event::RunSettled]);
     assert!(ui.shows("메시지를 보내면 여기서 이어집니다."));
+    // A failed request says what it means, above what came, and the message goes again.
+    let came = r#"429 {"type":"error","error":{"type":"rate_limit_error"}}"#;
+    ui.events([Event::Problem(came.into()), Event::RunSettled]);
+    assert!(
+        ui.shows("모델 제공자의 요청 한도에 걸렸습니다"),
+        "{:#?}",
+        ui.texts()
+    );
+    assert!(ui.shows("rate_limit_error"), "{:#?}", ui.texts());
+    // Only at the last problem.
+    let buttons = ui.names("button");
+    assert_eq!(
+        buttons.iter().filter(|name| *name == "다시 시도").count(),
+        1
+    );
+    ui.sent();
+    ui.click("button", "다시 시도");
+    assert_eq!(ui.sent(), [Command::Submit("시작".into())]);
+    assert!(!ui.names("button").contains(&"다시 시도".into()));
+    // PieCrust's own refusal has the same form and keeps its words.
+    let ours = "429 PieCrust refused this request: busy";
+    ui.events([Event::Problem(ours.into()), Event::RunSettled]);
+    assert!(ui.texts().contains(&ours.into()), "{:#?}", ui.texts());
+    ui.events(fixtures::prompt("다음"));
+    assert!(!ui.names("button").contains(&"다시 시도".into()));
     ui.lose_link();
     assert!(ui.shows("대화와 쓰던 글은 그대로 있습니다. 다시 연결하면 이어집니다."));
 }
