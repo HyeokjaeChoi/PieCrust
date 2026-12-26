@@ -197,19 +197,15 @@ impl Served {
         Some(self.alone_since + patience)
     }
 
-    /// Sends the events to every UI and gives them back. A UI attached from now on finds them in
-    /// the state.
-    pub(crate) fn send(&mut self, events: Vec<Event>) -> Vec<Event> {
+    /// Lets `change` put the events into the state, and then sends them to every UI. In this order,
+    /// because a UI may ask for something as soon as it hears that the agent rests. A UI attached
+    /// from now on finds them in the state.
+    pub(crate) fn send(&mut self, events: Vec<Event>, change: impl FnOnce(Vec<Event>)) {
         for event in &events {
             match event {
                 Event::Submit(text) => {
                     if self.about.first_prompt.is_empty() {
-                        // What the user wrote, not the list of the files that came with it.
-                        let written = match attach::written(text).trim() {
-                            "" => "첨부 파일",
-                            written => written,
-                        };
-                        self.about.first_prompt = written.chars().take(SHOWN_PROMPT).collect();
+                        self.about.first_prompt = shown_prompt(text);
                     }
                     self.unsaved = true;
                     self.write_about();
@@ -221,10 +217,14 @@ impl Served {
         let first = self.next;
         self.next += events.len() as u64;
         if self.uis.is_empty() || events.is_empty() {
-            return events;
+            change(events);
+            return;
         }
         let message = ToUi::Events { first, events };
         let bytes: Option<Arc<[u8]>> = encode(&message).ok().map(Arc::from);
+        if let ToUi::Events { events, .. } = message {
+            change(events);
+        }
         let reserved = if self.ending { 0 } else { FOR_THE_END };
         self.uis.retain(|ui| {
             let room = ui.queue.capacity() > reserved;
@@ -235,10 +235,6 @@ impl Served {
             }
             takes
         });
-        match message {
-            ToUi::Events { events, .. } => events,
-            _ => Vec::new(),
-        }
     }
 
     /// Keeps the view whenever the session comes to rest, so that a killed process loses only
@@ -308,6 +304,16 @@ impl Served {
         let read = async { while self.tasks.join_next().await.is_some() {} };
         drop(timeout(LAST_WORDS, read).await);
     }
+}
+
+/// What the list shows of a prompt: the beginning of what the user wrote, not of the list of the
+/// files that came with it.
+pub(crate) fn shown_prompt(text: &str) -> String {
+    let written = match attach::written(text).trim() {
+        "" => "첨부 파일",
+        written => written,
+    };
+    written.chars().take(SHOWN_PROMPT).collect()
 }
 
 /// Seconds since 1970.

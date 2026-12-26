@@ -6,6 +6,7 @@ pub(crate) mod panel;
 use kit::Tx;
 use piecrust_client::approval::Answer;
 use piecrust_client::{Ask, Command, SessionId, State, StatusPart, Theme, slash};
+use piecrust_core::ItemId;
 
 /// What a page needs to know of the link to the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +73,8 @@ pub(crate) enum Request {
     StopExplorer(u32),
     /// Another session in the same folder.
     New,
+    /// Ask whether a new session begins before this message of the user.
+    Branch(ItemId),
     /// The session of the window again, after its link or itself has ended.
     Again,
     /// Ask whether to end the process of another build.

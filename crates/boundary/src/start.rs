@@ -34,9 +34,9 @@ use crate::commits::{Brought, Left, NotBrought};
 use crate::costs::{Costs, costs};
 use crate::host_command::Commands;
 use crate::index::COSTS;
-use crate::instructions;
 use crate::mcp::{MCP_FILE, Mcp, mcp_account};
 use crate::memory::{self, Notes};
+use crate::points::Points;
 use crate::repositories::{DotGit, remember};
 #[cfg(target_os = "linux")]
 use crate::repository::make as make_directory;
@@ -50,6 +50,7 @@ use crate::{
     Attachments, Files, GIT_ACCOUNT, KEY_ACCOUNT, NotStarted, POLICY_FILE, Programs, Refusal,
     Servers, Start, Surroundings, WithoutGit, servers, shim,
 };
+use crate::{instructions, points};
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
 const MAX_POLICY_FILE: u64 = 1 << 20;
@@ -160,6 +161,7 @@ pub struct Started {
     pub earlier: Vec<Left>,
     surroundings: Surroundings,
     files: Files,
+    points: Option<Points>,
     instructions: Instructions,
     notes: Notes,
     attachments: Attachments,
@@ -345,14 +347,33 @@ async fn part<T: Send + 'static>(
 /// runtime down in the background after [`Refusal::TooSlow`]: something may still hang.
 pub async fn start(start: Start) -> Result<Started, NotStarted> {
     let mut earlier = Vec::new();
-    match begin(start, &mut earlier).await {
+    let mut restored = None;
+    match begin(start, &mut earlier, &mut restored).await {
         Ok(started) => Ok(Started { earlier, ..started }),
-        Err(refusal) => Err(NotStarted { earlier, refusal }),
+        Err(refusal) => {
+            // Nobody may start a session here again. If a late part still holds the directory, the
+            // next start does this.
+            if let Some((directory, developer_dir, helper)) = restored {
+                let own = part(move || match Directory::unless_locked(directory) {
+                    Ok(own) => sweep(vec![own], &developer_dir, &helper),
+                    Err(_) => Ok(Vec::new()),
+                });
+                earlier.extend(own.await.unwrap_or_default());
+            }
+            Err(NotStarted { earlier, refusal })
+        }
     }
 }
 
+/// The directory of a session that has put files back, and what [`sweep`] needs for it.
+type Restored = Option<(PathBuf, PathBuf, PathBuf)>;
+
 /// `earlier` gets what became of sessions that are over, whatever becomes of this one.
-async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal> {
+async fn begin(
+    start: Start,
+    earlier: &mut Vec<Left>,
+    restored: &mut Restored,
+) -> Result<Started, Refusal> {
     let Start {
         session,
         workspace,
@@ -362,6 +383,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         run_dir,
         private,
         record,
+        places,
         choice,
         programs,
         environment,
@@ -416,11 +438,13 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
     .map_err(|error| directory_problem(&inputs.workspace, error))?;
     let kept = record.clone();
     let cli = pi_cli.clone();
-    let (policy, mut inputs, commits, uses_lfs, commands, author, programs) = part(move || {
+    let (policy, mut inputs, commits, uses_lfs, commands, asked, programs) = part(move || {
         if let Some(record) = &kept {
             continue_record(record, &inputs.session_dir)?;
         }
-        let author = commands.author(&git_of(&inputs.developer_dir), own.as_deref());
+        let git = git_of(&inputs.developer_dir);
+        let author = commands.author(&git, own.as_deref());
+        let excludes = commands.excludes(&git, own.as_deref());
         let commits = match own {
             None => {
                 // The sandbox keeps the name taken. What is there before the look at the
@@ -436,7 +460,13 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         let git = commits.as_ref().ok().map(Commits::git_version);
         let programs = versions(&node_dir, &cli, git);
         Ok((
-            policy, inputs, commits, uses_lfs, commands, author, programs,
+            policy,
+            inputs,
+            commits,
+            uses_lfs,
+            commands,
+            (author, excludes),
+            programs,
         ))
     })
     .await?;
@@ -455,6 +485,45 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         copies,
         confirmed: inputs.state_dir.join(skills::CONFIRMED),
     };
+    let (author, excludes) = asked;
+    let points = places.map(|places| {
+        let of_host = commits.as_ref().ok().map(Commits::excludes);
+        Points {
+            files: files.clone(),
+            places,
+            session: session.clone(),
+            folder: inputs.state_dir.join(points::FOLDER),
+            excludes: excludes.into_iter().chain(of_host).collect(),
+        }
+    });
+    let mut remembered = false;
+    if let (Some(points), Some(kept)) = (&points, record.as_deref().and_then(Path::parent)) {
+        let (points, order) = (points.clone(), kept.to_owned());
+        if order.join(points::RESTORE).exists() {
+            // Before the files come back: a repository among them was made inside, and is not the
+            // user's. From here on the directory stays if the start is refused, until what has come
+            // back is disarmed.
+            let known = (inputs.workspace.clone(), inputs.git_dir.clone());
+            let session_dir = inputs.session_dir.clone();
+            let known = move || remember(&known.0, Some(&known.1), HERE.1, &session_dir);
+            let known = spawn_blocking(known).await;
+            known
+                .unwrap_or_else(|_| Err("도중에 끊겼습니다".to_owned()))
+                .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
+            directory.used = true;
+            remembered = true;
+            *restored = Some((
+                inputs.session_dir.clone(),
+                inputs.developer_dir.clone(),
+                inputs.helper.clone(),
+            ));
+        }
+        // Not as long as the other parts: it may change thousands of files.
+        let restoring = spawn_blocking(move || points.restore(&order));
+        let done = restoring.await.map_err(|error| error.to_string());
+        // What was to be done is still written down, so the next start says it again.
+        done.flatten().map_err(Refusal::Harness)?;
+    }
     let policy = Arc::new(Mutex::new(policy));
     let (questions, asked) = mpsc::channel(4);
     let shared = Arc::clone(&policy);
@@ -647,6 +716,9 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         let (cleared, known) = thread::scope(|scope| {
             // In a large workspace this takes longer than the probe.
             let look = scope.spawn(|| {
+                if remembered {
+                    return Ok(());
+                }
                 let common = Some(&*inputs.git_dir);
                 remember(&inputs.workspace, common, HERE.1, &inputs.session_dir)
             });
@@ -708,6 +780,7 @@ async fn begin(start: Start, earlier: &mut Vec<Left>) -> Result<Started, Refusal
         spending,
         surroundings,
         files,
+        points,
         instructions,
         attachments,
         servers,
@@ -1044,6 +1117,11 @@ impl Started {
     /// Reads the workspace for the user.
     pub fn files(&self) -> Files {
         self.files.clone()
+    }
+
+    /// Takes the files of the workspace before and after each run, if the session is kept.
+    pub fn points(&self) -> Option<Points> {
+        self.points.clone()
     }
 
     /// The notes that the user keeps for the workspace.

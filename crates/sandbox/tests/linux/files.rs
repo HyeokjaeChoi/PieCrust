@@ -245,5 +245,8 @@ fn cp04_discard_writes_what_the_sandbox_closes() -> Tried {
         machine.outside("cat 'new folder/새 파일'; ls 'new folder'")?,
         "y새 파일\n"
     );
+    machine.outside("mkdir -p e/f/g e/h; umask 022; printf x > e/f/g/file")?;
+    assert_eq!(put(&machine, &[("e/f/g/file", file("x"), None)])?, "+|");
+    assert_eq!(machine.outside("ls e")?, "h\n");
     Ok(())
 }
