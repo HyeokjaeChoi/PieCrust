@@ -17,15 +17,18 @@
 //! The list is made from `about.json` and `name` alone, never from what a sandbox wrote.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use piecrust_core::Text;
+use piecrust_core::cost::Cost;
+use piecrust_core::{ItemId, Text};
 use piecrust_protocol::{Places, SessionEntry, SessionId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::costs::hand_on;
+use crate::points::{RESTORE, RESTORED, restored};
 use crate::run_dir::Directory;
 use crate::start::{directory_problem, own_directory, replace, small_text, sweep};
 use crate::{Choice, Left, Programs, Refusal, Stays};
@@ -64,6 +67,9 @@ pub struct About {
     /// How many requests wait for the user, as long as a process runs the session.
     #[serde(default)]
     pub approvals: u32,
+    /// The session and the message of the user that this one was branched before.
+    #[serde(default)]
+    pub from: Option<(SessionId, ItemId)>,
 }
 
 /// A session that this process has to itself until it drops this.
@@ -113,6 +119,15 @@ pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
     Ok(entries)
 }
 
+/// What is kept of this session, whether or not a process has it.
+pub fn about(places: &Places, id: &SessionId) -> Option<About> {
+    about_in(&places.sessions().join(id.as_str()))
+}
+
+pub(crate) fn about_in(directory: &Path) -> Option<About> {
+    read(&directory.join(ABOUT), MAX_ABOUT)
+}
+
 /// Whether a session process holds the lock right now. Asking takes the lock for a moment, so a
 /// process that starts in that moment finds it taken and has to be started again.
 pub(crate) fn is_running(places: &Places, id: &SessionId) -> bool {
@@ -149,7 +164,7 @@ pub fn hold(places: &Places, id: &SessionId) -> Result<Option<Held>, Refusal> {
 impl Held {
     /// Nothing if the session is new.
     pub fn about(&self) -> Option<About> {
-        read(&self.directory.join(ABOUT), MAX_ABOUT)
+        about_in(&self.directory)
     }
 
     pub fn write_about(&self, about: &About) -> io::Result<()> {
@@ -180,8 +195,49 @@ impl Held {
     }
 
     /// For a session that begins with a conversation from elsewhere: what pi knows of it.
-    pub fn write_record(&self, record: &str) -> io::Result<()> {
-        replace(&self.record(), &mut record.as_bytes())
+    pub fn write_record(&self, record: &mut impl Read) -> io::Result<()> {
+        replace(&self.record(), record)
+    }
+
+    /// For a new session that is branched from this one: the same limit and choices, and nothing
+    /// spent. Returns them. It fails if those of the other cannot be read.
+    pub fn begin_costs(&self, places: &Places, from: &SessionId) -> io::Result<Cost> {
+        let from = places.sessions().join(from.as_str()).join(COSTS);
+        hand_on(&from, self.directory.join(COSTS))
+    }
+
+    /// For a new session, before the list has it. See [`kept::rename`](crate::kept::rename).
+    pub fn write_name(&self, name: &str) -> io::Result<()> {
+        crate::kept::write_name(&self.directory, name)
+    }
+
+    /// Takes away what was written for a new session that could not be made.
+    pub fn unmake(&self) {
+        // It is written last, so only what was on its way to it can be there.
+        drop(fs::remove_file(
+            self.directory.join(ABOUT).with_extension("new"),
+        ));
+        for name in [RECORD, VIEW, IMAGES, NAME, COSTS, RESTORE] {
+            let file = self.directory.join(name);
+            // With what `replace` had not renamed yet. Neither may be there.
+            drop(fs::remove_file(file.with_extension("new")));
+            drop(fs::remove_file(file));
+        }
+    }
+
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    /// What came of putting files back, for the user. [`forget_restored`](Self::forget_restored)
+    /// when they have it.
+    pub fn restored(&self) -> Vec<String> {
+        restored(&self.directory).map_or_else(Vec::new, |restored| restored.lines)
+    }
+
+    pub fn forget_restored(&self) {
+        // Otherwise it is said once more.
+        drop(fs::remove_file(self.directory.join(RESTORED)));
     }
 
     /// For [`Start::journal`](crate::Start::journal).

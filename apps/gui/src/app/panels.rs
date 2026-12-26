@@ -127,6 +127,7 @@ impl Beside {
             Found::Mcp(found) => self.mcp.0 = Some(found),
             // Nothing here asks for them yet.
             Found::Plugins(_) => {}
+            Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
                 return self.browser.arrived(found);
             }
