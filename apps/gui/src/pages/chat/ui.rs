@@ -16,9 +16,9 @@ use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
     FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Picture, Placement, PopupItem,
     PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
-    card as kit_card, col, commanded, copies_words, disclosure, dot, el, failed, faint_button,
-    floating, gives, glyphs, icon_button, label, lines, live, mark, paragraph, path, popping,
-    pressable, prose, raised, row, step_line, swapping, tag, thumbnail, unfolding,
+    card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
+    faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark, paragraph, path,
+    popping, pressable, prose, raised, row, step_line, swapping, tag, thumbnail, unfolding,
     waits_for_another,
 };
 use crate::shared::{Port, Request};
@@ -116,6 +116,8 @@ fn work<S: 'static>(chat: &Chat, around: Around, session: El, k: &Kit, port: Por
         middle
     };
     let work = col()
+        // The menus of the row below the input stay inside, and so cover neither it nor the input.
+        .key(harness::ABOVE_INPUT)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -775,11 +777,11 @@ fn composer<S: 'static>(
             "보내기"
         };
         let send = swapping(&ARROW_UP, name, nothing, k).on_press(submit);
-        // Its tooltip has all of what the field may say only in short.
-        if goes_on && chat.answers().is_none() {
-            send.help(WHILE_IT_WORKS)
-        } else {
-            send
+        // Its tooltip has the keys that the field may have no room for.
+        match chat.answers() {
+            None if goes_on => send.help(WHILE_IT_WORKS),
+            None if narrow => send.help("Enter로 보내기"),
+            _ => send,
         }
     };
     // Beside it while a run goes on: what is written can also reach the agent now.
@@ -811,13 +813,12 @@ fn composer<S: 'static>(
             (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
             (State::Opening | State::Choosing, _) => "세션을 연 뒤에 보낼 수 있습니다",
             _ if chat.answers().is_some() => "답을 직접 적고 Enter로 보낼 수도 있습니다",
-            // The longer words would break inside one.
-            (_, Turn::Waiting | Turn::Running) if narrow => "Enter는 이어서, ⌘Enter는 바로",
+            // With less room than the longer words need, the button to send has them.
+            (_, Turn::Waiting | Turn::Running) if narrow => "메시지를 입력하세요",
             (_, Turn::Waiting | Turn::Running) => WHILE_IT_WORKS,
             (_, Turn::Stopping) => "멈추는 중입니다",
             (_, Turn::Ended) => "끝난 세션입니다",
             (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
-            // The longer words would break inside one.
             (_, Turn::Idle) if narrow => "메시지를 입력하세요",
             (_, Turn::Idle) => "메시지를 입력하고 Enter로 보내세요",
         })
@@ -1056,7 +1057,8 @@ fn asked<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .child(tag(number, theme::SMALL, k.fg.muted))
             .child(paragraph(choice.as_str(), theme::UI, k.fg.neutral).grow(1.0));
         let line = line.child(gives(words, theme::MEASURE, theme::SIDE_ROW));
-        pressable(k, k.bg.neutral_weak, line).on_press(reply(Some(choice.as_str().to_owned())))
+        pressable(k, k.bg.neutral_weak, edged(k, line))
+            .on_press(reply(Some(choice.as_str().to_owned())))
     });
     let card = col()
         .role("group")

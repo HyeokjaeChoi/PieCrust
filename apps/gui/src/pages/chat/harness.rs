@@ -28,6 +28,9 @@ impl Menus {
     }
 }
 
+/// The key of what is above the input.
+pub(super) const ABOVE_INPUT: &str = "above-input";
+
 /// Only what the harness has said so far and the user wants to see.
 pub(super) fn buttons<S: 'static>(
     chat: &Chat,
@@ -52,6 +55,7 @@ pub(super) fn buttons<S: 'static>(
                     .min_w(0.0),
             )
             .placement(Placement::TopEnd)
+            .boundary(ABOVE_INPUT)
             .min_width(theme::MENU)
             .open_state(open, move |state: &mut S| {
                 of(&mut (port.get_mut)(state).menus)
@@ -66,7 +70,7 @@ pub(super) fn buttons<S: 'static>(
     let efforts = |menu: Menu, effort: Effort, before: &str| {
         let offered = status.efforts.iter().map(|offered: &Effort| {
             let words = format!("{before}{}", offered.words());
-            let item = MenuItem::new(words).radio(*offered == effort);
+            let item = MenuItem::new(words).checked(*offered == effort);
             orders(item, Order::Effort(*offered))
         });
         offered.fold(menu, Menu::item)
@@ -77,7 +81,7 @@ pub(super) fn buttons<S: 'static>(
             name.push_str(" · 빠른 모드");
         }
         let offered = status.models.iter().map(|offered| {
-            let mut item = MenuItem::new(offered.name.as_str()).radio(offered.id == model.id);
+            let mut item = MenuItem::new(offered.name.as_str()).checked(offered.id == model.id);
             if chat.session.cost().fast.contains(&offered.id) {
                 item = item.description(cost::fast());
             }

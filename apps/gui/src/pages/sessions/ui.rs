@@ -278,9 +278,11 @@ fn entry<S: 'static>(
     let title = title.unwrap_or("(빈 대화)");
     let hit = sessions.hit(&entry.id);
     let words = hit.map(|(words, _)| words);
-    let line = hit.map(|(words, line)| match line {
-        Some(line) => near(words, line.as_str()),
-        None => "이름에 있습니다".to_owned(),
+    let line = hit.and_then(|(words, line)| match line {
+        // The title says it already.
+        Some(line) if line.as_str().trim() == title => None,
+        Some(line) => Some(near(words, line.as_str())),
+        None => Some("이름에 있습니다".to_owned()),
     });
     let age = sessions.age(entry);
     let open = sessions.open.as_deref() == Some(entry.id.as_str());
@@ -301,9 +303,10 @@ fn entry<S: 'static>(
     {
         name = format!("{name}, {part}");
     }
-    // What goes on matters more than when. Below a list of past times "ago" says nothing.
+    // What goes on matters more than when.
     let aside = match (entry.running, entry.approvals) {
-        (false, _) => tag(age.trim_end_matches(" 전"), theme::SMALL, k.fg.subtle),
+        // "1일" alone reads as a date.
+        (false, _) => tag(age, theme::SMALL, k.fg.subtle),
         (true, 0) => live(k).help(state.clone()),
         (true, waiting) => waits(k, waiting as usize).help(state.clone()),
     };

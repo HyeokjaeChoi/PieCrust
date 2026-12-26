@@ -8,8 +8,8 @@ use rune::{
 };
 use rune_kit::{
     ButtonMetrics, BySize, CheckboxColors, DialogMetrics, IconButtonMetrics, KeybindMetrics,
-    KitEnv, KitTheme, MenuMetrics, Radius, SegmentedLook, SegmentedMetrics, SwitchLook,
-    TextAreaMetrics,
+    KitEnv, KitTheme, MenuMetrics, PopoverMetrics, Radius, SegmentedLook, SegmentedMetrics,
+    SwitchLook, TextAreaMetrics,
 };
 
 use super::Cx;
@@ -618,16 +618,23 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
         },
         ..IconButtonMetrics::kit(&k)
     });
+    let edge = if env.increased_contrast {
+        stroke.contrast
+    } else {
+        stroke.weak
+    };
     k.metrics.menu = Some(MenuMetrics {
         fill: Some(bg.floating.rest),
         border_width: HAIR,
-        border_color: Some(if env.increased_contrast {
-            stroke.contrast
-        } else {
-            stroke.weak
-        }),
+        border_color: Some(edge),
         padding: S1,
         ..MenuMetrics::kit(&k)
+    });
+    // The list of commands and files takes this one.
+    k.metrics.popover = Some(PopoverMetrics {
+        border_width: HAIR,
+        border_color: Some(edge),
+        ..PopoverMetrics::kit(&k)
     });
     k.metrics.dialog = Some(DialogMetrics {
         radius: k.radius.xl,

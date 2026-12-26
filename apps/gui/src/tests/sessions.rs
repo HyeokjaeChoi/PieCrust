@@ -217,6 +217,23 @@ fn here(ui: &Ui) -> Option<String> {
 
 #[test]
 fn cp12_gui_search_opens_another_session_or_another_place() {
+    // A line that is the title is not said a second time.
+    let mut ui = listed(USUAL);
+    ui.click("textbox", "모든 세션에서 찾기");
+    ui.write("질문");
+    ui.press(Key::Enter);
+    let hit = Hit {
+        id: of(1),
+        line: Some(Text::new("질문 1")),
+    };
+    let found = KeptAnswer::Hits {
+        hits: vec![hit],
+        unread: 0,
+    };
+    ui.update(Update::Kept(Kept::Search("질문".into()), found));
+    let said = ui.texts().into_iter().filter(|text| text == "질문 1");
+    assert_eq!(said.count(), 1, "{:#?}", ui.texts());
+
     let mut ui = listed(USUAL);
     ui.click("textbox", "모든 세션에서 찾기");
     ui.write("바늘");
