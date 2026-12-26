@@ -9,6 +9,7 @@ use crate::shared::kit::{Ime, TERMINAL, Tx, col};
 pub(super) const PANEL: Panel = Panel {
     id: "terminal",
     side: Side::Bottom,
+    often: true,
     name: terminal::NAME,
     icon: &TERMINAL,
     key: ("T", true),

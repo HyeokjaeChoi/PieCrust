@@ -5,13 +5,14 @@ use crate::app::App;
 use crate::pages::jobs;
 pub(super) use crate::pages::jobs::Page;
 use crate::shared::Port;
-use crate::shared::kit::{ACTIVITY, Sign, col};
+use crate::shared::kit::{SQUARE_PLAY, Sign, col};
 
 pub(super) const PANEL: Panel = Panel {
     id: "jobs",
     side: Side::Right,
+    often: true,
     name: jobs::NAME,
-    icon: &ACTIVITY,
+    icon: &SQUARE_PLAY,
     key: ("J", true),
     width: (240.0, 320.0, 640.0),
     sign: Some(sign),

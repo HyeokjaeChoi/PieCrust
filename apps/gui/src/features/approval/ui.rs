@@ -179,6 +179,8 @@ pub(crate) fn view<S: 'static>(
     });
     let way_down = approval.has_more().then(|| {
         icon_button(k, &ARROW_DOWN, "아래 내용 보기")
+            // The line beside it says so. A tooltip would lie over the answers.
+            .help("")
             .on_press(move |state: &mut S, tx: &mut Tx| scroll((port.get)(state), 1, tx))
             .build(k)
             // The keyboard has Page Down, and stays on "거부".

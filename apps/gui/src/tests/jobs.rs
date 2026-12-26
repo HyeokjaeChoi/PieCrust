@@ -359,3 +359,45 @@ fn cp12_gui_icon_of_the_jobs_counts_no_explorer() {
     ]);
     assert!(ui.names("button").contains(&"작업, 실행 중 2".into()));
 }
+
+/// The count is not read anew each frame, so it has to follow whatever changes it.
+#[test]
+fn cp12_gui_count_of_the_jobs_stays_behind_what_it_counts() {
+    let icon = |ui: &Ui| -> String {
+        let names = ui.names("button").into_iter();
+        let mut icons = names.filter(|name| name == "작업" || name.starts_with("작업, "));
+        icons.next().unwrap()
+    };
+    let mut ui = Ui::after(WIDE, fixtures::prompt("빌드해 줘"));
+    ui.events([told(&[(1, "a", RUNS)])]);
+    assert_eq!(icon(&ui), "작업, 실행 중 1");
+    // Either of the two notes changes.
+    ui.events([told(&[(2, "b", RUNS), (1, "a", RUNS)])]);
+    assert_eq!(icon(&ui), "작업, 실행 중 2");
+    ui.events([explored("", &[(1, "c", "Running", "")])]);
+    assert_eq!(icon(&ui), "작업, 실행 중 3");
+    ui.events([told(&[(2, "b", OVER), (1, "a", RUNS)])]);
+    assert_eq!(icon(&ui), "작업, 실행 중 2");
+    // A host command ends.
+    ui.update(commands(fixtures::commands()));
+    assert_eq!(icon(&ui), "작업, 실행 중 3");
+    let mut over = fixtures::commands();
+    for job in &mut over.commands {
+        job.state = jobs::State::Exited(0);
+    }
+    ui.update(commands(over));
+    assert_eq!(icon(&ui), "작업, 실행 중 2");
+    ui.update(commands(fixtures::commands()));
+    ui.events([Event::HarnessExited]);
+    assert_eq!(icon(&ui), "작업");
+    // Another session is opened, and then one with no job.
+    let mut session = Session::default();
+    let events = fixtures::prompt("빌드해 줘").into_iter();
+    for event in events.chain([told(&[(4, "d", RUNS)])]) {
+        piecrust_core::step(&mut session, event);
+    }
+    ui.update(attached(2, "~/work/site", session));
+    assert_eq!(icon(&ui), "작업, 실행 중 1");
+    ui.update(attached(3, "~/work/other", Session::default()));
+    assert_eq!(icon(&ui), "작업");
+}

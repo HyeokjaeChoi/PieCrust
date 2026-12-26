@@ -8,6 +8,7 @@ use crate::shared::kit::{FOLDERS, col};
 pub(super) const PANEL: Panel = Panel {
     id: "files",
     side: Side::Right,
+    often: true,
     name: files::NAME,
     icon: &FOLDERS,
     key: ("F", true),

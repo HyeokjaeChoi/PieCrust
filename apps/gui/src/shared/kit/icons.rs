@@ -101,6 +101,25 @@ pub(crate) static BRANCH: Icon = Icon {
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></g>"#,
 };
 
+/// A new session from an earlier message.
+pub(crate) static NEW_FROM: Icon = Icon {
+    name: "message-circle-plus",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h8"/><path d="M12 8v8"/></g>"#,
+};
+
+pub(crate) static SQUARE_PLAY: Icon = Icon {
+    name: "square-play",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="m9 8 6 4-6 4Z"/></g>"#,
+};
+
+pub(crate) static SQUARES: Icon = Icon {
+    name: "layout-grid",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></g>"#,
+};
+
 pub(crate) static COMMIT: Icon = Icon {
     name: "git-commit-horizontal",
     view: 24.0,
@@ -150,12 +169,6 @@ pub(crate) static TERMINAL: Icon = Icon {
 };
 
 /// What runs beside the conversation.
-pub(crate) static ACTIVITY: Icon = Icon {
-    name: "activity",
-    view: 24.0,
-    body: r#"<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-
 pub(crate) static PLUG: Icon = Icon {
     name: "plug",
     view: 24.0,

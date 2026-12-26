@@ -17,6 +17,7 @@ pub mod path;
 pub mod points;
 pub mod push;
 pub mod recovery;
+pub mod search;
 pub mod tls;
 pub mod tunnel;
 pub mod usage;

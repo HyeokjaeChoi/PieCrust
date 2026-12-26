@@ -283,6 +283,7 @@ pub(crate) struct Fg {
     pub neutral: Color,
     pub muted: Color,
     pub subtle: Color,
+    pub disabled: Color,
     pub accent: Color,
     pub on_accent: Color,
     pub on_warning: Color,
@@ -312,12 +313,6 @@ pub(crate) struct Kit {
     /// The inks and grounds of the shell, by their numbers from 1. None of them is a colour of
     /// the card of an approval.
     pub term: [Color; 16],
-    /// The ground of the window is a frame around the work.
-    pub crust: bool,
-    /// The message of the user is as wide as its words, the bar names the session and its
-    /// folder, and the input has no dark outline.
-    /// TODO: only to choose a look, and gone with the choice.
-    pub form: bool,
 }
 
 impl Deref for Kit {
@@ -329,155 +324,91 @@ impl Deref for Kit {
 }
 
 impl Kit {
-    /// The ground of what lies around the work: that of the window where it is a frame, or else
-    /// that of the page.
-    pub(crate) fn around(&self) -> Ground {
-        if self.crust {
-            self.bg.basement
-        } else {
-            self.bg.default
-        }
-    }
-}
-
-/// Each role on a light and on a dark page.
-const LOOK: &str = "crust 1
-form 1
-bg_basement F3F0ED 0C0B09
-bg_basement_hover EAE7E3 1B1816
-bg_basement_pressed E2DED9 23211F
-bg_default FFFFFF 1C1A18
-bg_default_hover F5F3F0 262523
-bg_default_pressed ECEAE7 2F2D2C
-bg_floating FFFFFF 242221
-bg_floating_hover F2F0ED 2D2B29
-bg_floating_pressed E8E6E2 353331
-bg_neutral_weak F1EFEC 322F2D
-bg_neutral_weak_hover E8E6E2 383533
-bg_neutral_weak_pressed DFDDD9 3D3A38
-fg_neutral 1D1B19 ECEBEA
-fg_muted 595653 B6B4B2
-fg_subtle 5F5C5A A5A4A2
-fg_disabled AFADAB 5F5D5B
-stroke_muted E4E2E0 292726
-stroke_weak D6D4D2 383635
-stroke_contrast 8A8784 807D7A
-fg_critical B81F14 FF8A7D
-fg_warning 7A5A12 DDB04A
-fg_positive 006B56 46C99C
-fg_link 0F59C2 83BCF9
-fg_informative 0F59C2 83BCF9
-bg_informative_weak EFF6FF 202742
-bg_critical_weak FDF0F0 322323
-bg_critical_solid CA1D13 C93A2D
-bg_critical_solid_hover B3180F D14539
-bg_critical_solid_pressed 921708 B33024
-bg_warning_weak FFF4D1 302819
-bg_warning_solid F2B705 E0A91E
-fg_on_warning 2A1F00 2A1F00
-bg_positive_weak EDFAF6 202926
-shadow 000000 000000
-bg_accent_solid 762351 AC527A
-bg_accent_solid_hover 661343 B2587F
-bg_accent_solid_pressed 540836 9B466C
-fg_accent 762351 D282A0
-fg_on_accent FFFFFF FFFFFF
-term_1 1D1B19 8F8C89
-term_2 B3261E F07A70
-term_3 1E6B33 5FC98A
-term_4 6F5B00 D9C25A
-term_5 1D4FB8 79AEF5
-term_6 8E2C8A D58FD6
-term_7 00697A 55C3D0
-term_8 5F5C5A C9C7C5
-term_9 6B6865 A5A29F
-term_10 C62F22 FF9C90
-term_11 237D3C 7FDDA4
-term_12 8A6500 EBD67A
-term_13 2563D6 9CC4FA
-term_14 A83AA3 E6AAE6
-term_15 007A8C 7FD9E4
-term_16 3F3C3A F4F3F2
-";
-
-/// The two values of a role, in the look of the file that `LOOK` names if it has the role.
-/// TODO: only to choose a look, and gone with the choice.
-#[cfg_attr(
-    feature = "tooling",
-    expect(
-        clippy::disallowed_methods,
-        reason = "the switch that chooses a look, in no release, and gone with the choice"
-    )
-)]
-fn role(name: &str) -> Option<(&'static str, &'static str)> {
-    let find = |look: &'static str| {
-        look.lines().find_map(|line| {
-            let mut words = line.split_whitespace();
-            (words.next()? == name).then_some(())?;
-            let light = words.next()?;
-            Some((light, words.next().unwrap_or(light)))
-        })
-    };
-    #[cfg(feature = "tooling")]
-    {
-        static CHOSEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        let chosen = CHOSEN.get_or_init(|| {
-            let file = std::env::var_os("LOOK").unwrap_or_default();
-            std::fs::read_to_string(file).unwrap_or_default()
-        });
-        if let Some(values) = find(chosen) {
-            return Some(values);
-        }
-    }
-    find(LOOK)
-}
-
-fn color(name: &str, dark: bool) -> Color {
-    let values = role(name).map(|(light, night)| if dark { night } else { light });
-    let value = values.and_then(|hex| u32::from_str_radix(hex, 16).ok());
-    Color::srgb(value.unwrap_or_default())
-}
-
-impl Kit {
+    /// Each role on a light and on a dark page. All greys are neutral. The main action is ink, and
+    /// blue is only for what goes on, for what has the keyboard or is chosen, and for links.
     fn over(kit: Rc<rune_kit::Kit>, env: &KitEnv) -> Self {
-        let dark = env.dark;
-        let one = |name: &str| color(name, dark);
-        let ground = |name: &str| Ground {
-            rest: one(name),
-            hover: one(&format!("{name}_hover")),
-            pressed: one(&format!("{name}_pressed")),
+        let one = |light: u32, night: u32| Color::srgb(if env.dark { night } else { light });
+        let ground = |[rest, hover, pressed]: [(u32, u32); 3]| Ground {
+            rest: one(rest.0, rest.1),
+            hover: one(hover.0, hover.1),
+            pressed: one(pressed.0, pressed.1),
         };
+        let blue = one(0x0B62D6, 0x6FB1FF);
         let bg = Bg {
-            basement: ground("bg_basement"),
-            default: ground("bg_default"),
-            floating: ground("bg_floating"),
-            neutral_weak: ground("bg_neutral_weak"),
-            accent_solid: ground("bg_accent_solid"),
-            critical_solid: ground("bg_critical_solid"),
-            critical_weak: one("bg_critical_weak"),
-            positive_weak: one("bg_positive_weak"),
-            informative_weak: one("bg_informative_weak"),
-            warning_weak: one("bg_warning_weak"),
-            warning_solid: one("bg_warning_solid"),
+            basement: ground([
+                (0xF6F6F6, 0x101010),
+                (0xECECEC, 0x1F1F1F),
+                (0xE2E2E2, 0x292929),
+            ]),
+            default: ground([
+                (0xFFFFFF, 0x1A1A1A),
+                (0xF5F5F5, 0x262626),
+                (0xEBEBEB, 0x303030),
+            ]),
+            floating: ground([
+                (0xFFFFFF, 0x262626),
+                (0xF2F2F2, 0x303030),
+                (0xE8E8E8, 0x383838),
+            ]),
+            neutral_weak: ground([
+                (0xF2F2F2, 0x303030),
+                (0xE9E9E9, 0x383838),
+                (0xDFDFDF, 0x3D3D3D),
+            ]),
+            accent_solid: ground([
+                (0x171717, 0xEDEDED),
+                (0x333333, 0xFFFFFF),
+                (0x000000, 0xCFCFCF),
+            ]),
+            critical_solid: ground([
+                (0xCA1D13, 0xC93A2D),
+                (0xB3180F, 0xD14539),
+                (0x921708, 0xB33024),
+            ]),
+            critical_weak: one(0xFDF0F0, 0x322323),
+            positive_weak: one(0xEDFAF6, 0x202926),
+            informative_weak: one(0xEFF6FF, 0x1B2A3D),
+            warning_weak: one(0xFFF6DB, 0x2E2819),
+            warning_solid: one(0xF2B705, 0xE0A91E),
         };
         let mut fg = Fg {
-            neutral: one("fg_neutral"),
-            muted: one("fg_muted"),
-            subtle: one("fg_subtle"),
-            accent: one("fg_accent"),
-            on_accent: one("fg_on_accent"),
-            on_warning: one("fg_on_warning"),
-            link: one("fg_link"),
-            critical: one("fg_critical"),
-            informative: one("fg_informative"),
-            warning: one("fg_warning"),
-            positive: one("fg_positive"),
+            neutral: one(0x171717, 0xEDEDED),
+            muted: one(0x525252, 0xB4B4B4),
+            subtle: one(0x5E5E5E, 0xA8A8A8),
+            disabled: one(0xADADAD, 0x5E5E5E),
+            accent: blue,
+            on_accent: one(0xFFFFFF, 0x141414),
+            on_warning: one(0x2A1F00, 0x2A1F00),
+            link: blue,
+            critical: one(0xB81F14, 0xFF8A7D),
+            informative: blue,
+            warning: one(0x7A5A12, 0xDDB04A),
+            positive: one(0x006B56, 0x46C99C),
         };
         let stroke = Stroke {
-            muted: one("stroke_muted"),
-            weak: one("stroke_weak"),
-            contrast: one("stroke_contrast"),
+            muted: one(0xE6E6E6, 0x2C2C2C),
+            weak: one(0xD6D6D6, 0x3A3A3A),
+            contrast: one(0x868686, 0x7E7E7E),
         };
+        let term = [
+            (0x171717, 0x8C8C8C),
+            (0xB3261E, 0xF07A70),
+            (0x1E6B33, 0x5FC98A),
+            (0x6F5B00, 0xD9C25A),
+            (0x1D4FB8, 0x79AEF5),
+            (0x8E2C8A, 0xD58FD6),
+            (0x00697A, 0x55C3D0),
+            (0x5E5E5E, 0xC7C7C7),
+            (0x686868, 0xA2A2A2),
+            (0xC62F22, 0xFF9C90),
+            (0x237D3C, 0x7FDDA4),
+            (0x8A6500, 0xEBD67A),
+            (0x2563D6, 0x9CC4FA),
+            (0xA83AA3, 0xE6AAE6),
+            (0x007A8C, 0x7FD9E4),
+            (0x3C3C3C, 0xF3F3F3),
+        ]
+        .map(|(light, night)| one(light, night));
         // With increased contrast rune already goes further than these words. Its strong edge is
         // translucent, though, and weaker than ours.
         if env.increased_contrast {
@@ -486,13 +417,11 @@ impl Kit {
             fg.link = kit.c.text_accent;
         }
         Self {
-            crust: role("crust").is_some_and(|(on, _)| on == "1"),
-            form: role("form").is_some_and(|(on, _)| on == "1"),
             kit,
             fg,
             bg,
             stroke,
-            term: std::array::from_fn(|at| one(&format!("term_{}", at + 1))),
+            term,
         }
     }
 }
@@ -540,7 +469,6 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
     let mut k = rune_kit::Kit::clone(&KitTheme::neutral().kit(env));
     let roles = Kit::over(Rc::new(k.clone()), env);
     let (fg, bg, stroke) = (roles.fg, roles.bg, roles.stroke);
-    let disabled = color("fg_disabled", env.dark);
     k.c.bg_base = bg.default.rest;
     k.c.bg_deep = bg.basement.rest;
     k.c.layer_01 = bg.neutral_weak.rest;
@@ -555,7 +483,7 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
     k.c.text_faint = fg.subtle;
     k.c.icon_base = fg.muted;
     k.c.icon_muted = fg.subtle;
-    k.c.icon_faint = disabled;
+    k.c.icon_faint = fg.disabled;
     k.c.border_weak = stroke.muted;
     k.c.border_base = stroke.weak;
     k.c.border_strong = stroke.contrast;
@@ -596,7 +524,7 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
             y,
             blur,
             spread: 0.0,
-            color: color("shadow", env.dark).alpha(strength),
+            color: Color::BLACK.alpha(strength),
             inset: false,
         }];
         shadows.extend(edge);
@@ -607,7 +535,7 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
     k.elevation.md = shadow(MENU_SHADOW);
     k.elevation.floating = shadow(MENU_SHADOW);
     k.elevation.overlay = shadow(DIALOG_SHADOW);
-    k.c.scrim = color("shadow", env.dark).alpha(SCRIM);
+    k.c.scrim = Color::BLACK.alpha(SCRIM);
     k.ty.ui = UI;
     // For every control, those of rune_kit too.
     k.motion = k

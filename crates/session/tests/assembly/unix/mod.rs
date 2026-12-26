@@ -337,6 +337,7 @@ tests! {
         cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked;
     mcp_remote:
         cp06_mcp_token_is_seen_inside
+        cp06_oauth_secret_is_shown_or_seen_inside
         cp07_mcp_server_at_a_denied_host_is_reached
         cp08_mcp_call_waits_on_after_an_abort;
 }

@@ -33,6 +33,9 @@ const RATE: u64 = 250;
 /// next ones count in full.
 const CUTS: usize = 3;
 const CUT_TIME: Duration = Duration::from_secs(60 * 60);
+/// What the API asks for one web search, in billionths of a dollar: 10 dollars for 1,000. The tokens of
+/// the results come on top. One that fails costs nothing.
+const SEARCH: u64 = 10_000_000;
 /// Beginnings of conversations whose number of tokens is remembered.
 const COUNTED: usize = 64;
 
@@ -214,6 +217,8 @@ pub struct Tokens {
     pub write: u64,
     pub read: u64,
     pub output: u64,
+    /// Web searches that the model has made in the API.
+    pub searches: u64,
 }
 
 impl Tokens {
@@ -239,7 +244,8 @@ fn cost(model: &str, fast: bool, tokens: &Tokens) -> Option<u64> {
         (tokens.read, price.read),
         (tokens.output, price.output),
     ];
-    let billionths = parts.iter().fold(0_u64, |sum, (tokens, price)| {
+    let searches = tokens.searches.saturating_mul(SEARCH);
+    let billionths = parts.iter().fold(searches, |sum, (tokens, price)| {
         sum.saturating_add(tokens.saturating_mul(price * times))
     });
     Some(billionths.div_ceil(1_000))
@@ -331,6 +337,8 @@ pub struct Hold {
     amount: u64,
     pub(crate) max_tokens: u64,
     pub(crate) fallbacks: usize,
+    /// How many times it may search.
+    searches: u64,
     mark: Option<u64>,
 }
 
@@ -544,6 +552,7 @@ impl Ledger {
             amount: 0,
             max_tokens: ask.max_tokens,
             fallbacks: ask.fallbacks.len(),
+            searches: 0,
             mark: ask.parts.last().map(|part| part.mark),
         };
         let Some(limit) = self.limit else {
@@ -584,6 +593,41 @@ impl Ledger {
         hold.max_tokens = pays.max(least).min(ask.max_tokens);
         hold.amount = hold.most(hold.max_tokens).ok_or(NotSent::Unpriced)?;
         self.held = self.held.saturating_add(hold.amount);
+        Ok(hold)
+    }
+
+    /// Whether a request may be sent that searches the web once, reads this many tokens and writes
+    /// that many. It is written here, so there is nothing to lower.
+    pub(crate) fn admit_search(
+        &mut self,
+        model: &str,
+        input: u64,
+        output: u64,
+    ) -> Result<Hold, NotSent> {
+        if self.damaged {
+            return Err(NotSent::Damaged);
+        }
+        let mut hold = Hold {
+            chain: vec![(model.to_owned(), input)],
+            fast: false,
+            amount: 0,
+            max_tokens: output,
+            fallbacks: 0,
+            searches: 1,
+            mark: None,
+        };
+        let needs = hold.most(output).ok_or(NotSent::Unpriced)?;
+        if let Some(limit) = self.limit {
+            let left = limit.saturating_sub(self.spent);
+            if needs > left {
+                return Err(NotSent::Limit { needs, left });
+            }
+            if needs > left.saturating_sub(self.held) {
+                return Err(NotSent::Busy { needs });
+            }
+        }
+        hold.amount = needs;
+        self.held = self.held.saturating_add(needs);
         Ok(hold)
     }
 
@@ -665,6 +709,7 @@ impl Hold {
             let tokens = Tokens {
                 write: input.saturating_add(answers),
                 output: max_tokens,
+                searches: self.searches,
                 ..Tokens::default()
             };
             Some(sum.saturating_add(self.cost(model, &tokens)?))

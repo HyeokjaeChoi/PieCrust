@@ -26,6 +26,9 @@
 {"Reply":{"id":"가","answer":null}}
 {"Shell":"ls 가"}
 {"Ask":"Mcp"}
+{"Ask":{"McpFollow":4}}
+{"Ask":{"McpSignIn":{"shown":"e","dropped":0}}}
+{"Ask":{"McpSignOut":{"shown":"e","dropped":0}}}
 {"Ask":{"Terminal":{"Open":{"rows":24,"columns":80}}}}
 {"Ask":{"Terminal":{"Size":{"rows":60,"columns":200}}}}
 {"Ask":{"Terminal":"Close"}}

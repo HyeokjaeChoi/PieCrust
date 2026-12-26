@@ -8,6 +8,7 @@ use crate::shared::kit::{GLOBE, Sign, col};
 pub(super) const PANEL: Panel = Panel {
     id: "browser",
     side: Side::Right,
+    often: true,
     name: browser::NAME,
     icon: &GLOBE,
     key: ("U", true),

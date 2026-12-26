@@ -1,6 +1,7 @@
+use std::fmt::Write as _;
 use std::rc::Rc;
 
-use piecrust_client::{MAX_NAME, OFFER_WARNING, what_goes};
+use piecrust_client::{MAX_NAME, OFFER_WARNING, SignInCard, what_goes};
 
 use super::choices::{self, words};
 use super::panels::{self, Panel, Place, Side};
@@ -9,10 +10,10 @@ use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, ScrollSpec,
-    TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, col, danger, dialog_pops, dot,
-    el, field, grip, icon_button, keycaps, kit, label, mark, panel, paragraph, primary, row,
-    scrolling, scrolls, side_row, signed, waits_for_another,
+    Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, SQUARES,
+    ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, col, danger,
+    dialog_pops, dot, el, field, grip, icon_button, keycaps, kit, label, mark, panel, paragraph,
+    primary, row, scrolling, scrolls, side_row, signed, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -75,7 +76,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
                 (over.view)(app, k, place)
             } else {
                 let place = Place {
-                    width: place.width - gap(k),
+                    width: place.width - S2,
                     ..place
                 };
                 sheet(k, (over.view)(app, k, place), false)
@@ -98,11 +99,12 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         );
     }
     if icons {
-        columns.push(rail(app, k));
+        columns.push(rail(app, k, &mut layers));
     }
     match &app.dialog {
         Some(Dialog::Link(address)) => ask_about(address, k, &mut layers),
         Some(Dialog::Offer(port, _)) => offer(*port, k, &mut layers),
+        Some(Dialog::SignIn(card, _)) => sign_in(card, k, &mut layers),
         Some(Dialog::Shortcuts) => shortcuts(app, k, &mut layers),
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
@@ -126,13 +128,13 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         &mut layers,
     );
     let band = approval::band(&app.approval, k, App::approval_port());
-    // The ground of the window, which is a frame around the work in one look.
-    let window = if k.crust { k.bg.basement } else { k.bg.default };
     // On every page for as long as it is on.
     let talk = app.chat.is_conversing().then(|| talking(app, k));
-    el().w_full()
+    let window = el()
+        .w_full()
         .h_full()
-        .fill(window.rest)
+        // A frame around the work.
+        .fill(k.bg.basement.rest)
         .on_window_focus(|app: &mut App, active, _: &mut Tx| app.window_is_in_front(active))
         .on_paste(|app: &mut App, pasted, _: &mut Tx| panels::paste(app, pasted))
         .on_any_press(|app: &mut App, _, _, _| app.strays = false)
@@ -153,7 +155,12 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
                         .children(talk),
                 ),
         )
-        .children(layers)
+        .children(layers);
+    // With the wish for less motion the toolkit would still fade what comes, goes and changes.
+    match cx.system_reduced_motion() {
+        true => window.instant_changes().instant_entrances(),
+        false => window,
+    }
 }
 
 /// Says that the conversation by voice is on, and turns it off.
@@ -195,17 +202,9 @@ fn bar(inset: f32) -> El {
         .window_drag()
 }
 
-/// What a sheet loses of the width of its column to the frame.
-fn gap(k: &Kit) -> f32 {
-    if k.crust { S2 } else { 0.0 }
-}
-
-/// What lies on the ground of the window: a sheet with the frame around it, where the look has
-/// one.
+/// What lies on the ground of the window: a sheet with the frame around it, which takes [`S2`] of
+/// the width of its column, and at the bottom of its height.
 fn sheet(k: &Kit, content: El, below: bool) -> El {
-    if !k.crust {
-        return content;
-    }
     // The content is the sheet itself: a column in between would leave it no definite height.
     let sheet = content
         .grow(1.0)
@@ -233,16 +232,12 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32, across: f32) -> El {
     let size = layout.width_of(side);
     let below = side == Side::Bottom;
     let content = shown.map(|shown| {
-        // The page and the column of the sessions have grounds of their own, and so has a sheet on
-        // the frame. Two pages need a line.
-        let line = if side != Side::Left && !k.crust {
-            theme::HAIR
-        } else {
-            0.0
-        };
-        let around = if side == Side::Left { 0.0 } else { gap(k) };
         let place = Place {
-            width: if below { across } else { size - line - around },
+            width: match side {
+                Side::Left => size,
+                Side::Right => size - S2,
+                Side::Bottom => across,
+            },
             inset,
             covers: false,
         };
@@ -250,17 +245,18 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32, across: f32) -> El {
         let view = match side {
             Side::Left => view.w(place.width),
             Side::Right => sheet(k, view.w(place.width), false),
+            // A narrow window has no frame.
+            Side::Bottom if layout.narrow() => view.grow(1.0).min_h(0.0),
             Side::Bottom => sheet(k, view, true),
         };
-        let rule = el().fill(k.stroke.muted);
-        let (content, rule, what) = if below {
-            (col().w_full(), rule.w_full().h(line), "높이")
+        let (content, what) = if below {
+            (col().w_full(), "높이")
         } else {
-            (row().h_full(), rule.w(line).h_full(), "너비")
+            (row().h_full(), "너비")
         };
         let name = format!("{} {what}", shown.name);
         let range = layout.range(shown);
-        let content = content.child(rule).child(view).child(grip(
+        let content = content.child(view).child(grip(
             k,
             name,
             size,
@@ -275,12 +271,12 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32, across: f32) -> El {
         ));
         (shown.id, content)
     });
-    let (key, ground) = match side {
-        Side::Left => ("left", k.bg.basement.rest),
-        Side::Right => ("right", k.around().rest),
-        Side::Bottom => ("bottom", k.around().rest),
+    let key = match side {
+        Side::Left => "left",
+        Side::Right => "right",
+        Side::Bottom => "bottom",
     };
-    panel(key, size, side, ground, content)
+    panel(key, size, side, k.bg.basement.rest, content)
 }
 
 /// The icon of a panel: the only way to it beside its shortcut, and the way back.
@@ -321,8 +317,20 @@ fn openers(app: &App, k: &Kit, behind: Color) -> impl Iterator<Item = El> {
     panels.map(move |panel| opener(app, k, panel, behind))
 }
 
-/// The icons of the right side. They stay where they are, whatever opens and closes beside them.
-fn rail(app: &App, k: &Kit) -> El {
+/// The icons of the right side: those that are needed often, the menu of the others, and below
+/// it the icon of the other that is open. So nothing moves under the pointer when it comes or goes.
+fn rail(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
+    let icon = |panel| opener(app, k, panel, k.bg.basement.rest);
+    // What lies at the bottom is needed often, too.
+    let panels = || {
+        app.layout
+            .panels
+            .iter()
+            .filter(|panel| panel.side != Side::Left)
+    };
+    let often = panels().filter(|panel| panel.often).map(icon);
+    let menu = more_panels(app, k, layers);
+    let open = panels().filter(|panel| !panel.often && app.layout.shows(panel));
     col()
         .key("rail")
         .role("toolbar")
@@ -333,7 +341,6 @@ fn rail(app: &App, k: &Kit) -> El {
         .fill(k.bg.basement.rest)
         .paint_order(2)
         .window_drag()
-        // What stays at its foot, whatever the window has no height for, goes after this column.
         .child(
             col()
                 .key("panels")
@@ -346,20 +353,59 @@ fn rail(app: &App, k: &Kit) -> El {
                 .gap(S1)
                 .scroll(ScrollSpec::default())
                 .scroll_edge_fade(theme::FADE)
-                .children(
-                    app.layout
-                        .on(Side::Right)
-                        .map(|panel| opener(app, k, panel, k.bg.basement.rest)),
-                ),
+                .children(often)
+                .children(menu)
+                .children(open.map(icon)),
         )
-        // The icon of what lies at the bottom is down there, apart from the others.
-        .items_center()
-        .pb((theme::BAR - theme::BUTTON) / 2.0)
-        .children(
-            app.layout
-                .on(Side::Bottom)
-                .map(|panel| opener(app, k, panel, k.bg.basement.rest)),
-        )
+}
+
+/// The panels that are needed now and then. None if there is no such panel.
+fn more_panels(app: &App, k: &Kit, layers: &mut Vec<El>) -> Option<El> {
+    const NAME: &str = "패널 더 보기";
+    let mut items = Vec::new();
+    // What the icons that are not in sight would show.
+    let mut name = NAME.to_owned();
+    let mut urgent = None;
+    for panel in app.layout.on(Side::Right).filter(|panel| !panel.often) {
+        let open = app.layout.shows(panel);
+        let sign = panel.sign.and_then(|sign| sign(app));
+        let mut item = MenuItem::new(panel.name)
+            .icon(panel.icon)
+            .radio(open)
+            .on_select_tx(move |app: &mut App, tx: &mut Tx| app.toggle(panel, tx));
+        if let Some(chord) = app.choices.shortcut(panel.id) {
+            item = item.shortcut(words(chord));
+        }
+        if let Some(sign) = sign {
+            if !open {
+                let _in_memory = write!(name, ", {}: {}", panel.name, sign.words);
+                urgent = Some(urgent.unwrap_or(false) || sign.urgent);
+            }
+            item = item.badge(sign.words);
+        }
+        items.push(item);
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let button = icon_button(k, &SQUARES, &name)
+        .press_on_return(true)
+        .build(k)
+        .help_side(HelpSide::Left);
+    // A dot and never a number: they count different things.
+    let sign = urgent.map(|urgent| Sign {
+        count: None,
+        urgent,
+        words: String::new(),
+    });
+    let button = signed(k, "panels", button, sign.as_ref(), k.bg.basement.rest);
+    let menu = Menu::new("panels")
+        .label(NAME)
+        .trigger(button)
+        .placement(Placement::LeftEnd)
+        .min_width(theme::MENU)
+        .open_state(&app.more_panels, |app: &mut App| &mut app.more_panels);
+    Some(items.into_iter().fold(menu, Menu::item).build(k, layers))
 }
 
 fn new_session(app: &mut App, tx: &mut Tx) {
@@ -395,10 +441,9 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
 }
 
 fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Vec<El>) -> El {
-    // In one look the bar says which session this is also beside the list, and where it works.
+    // The bar says which session this is also beside the list, and where it works.
     let narrow_row = app.layout.row() < theme::ROOMY;
-    let folder = k.form.then(|| chat::headed(&app.chat, narrow_row, k));
-    let folder = folder.flatten();
+    let folder = chat::headed(&app.chat, narrow_row, k);
     // Or else the list beside it says which session this is.
     let title = (alone || folder.is_some()).then(|| {
         let name = title(app).unwrap_or("새 세션").to_owned();
@@ -419,10 +464,10 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
     // With no such column in sight, the open sheet shows here how to close it.
     let below = app.layout.bottom().filter(|_| app.layout.narrow());
     // What the icons of the bar lie on.
-    let lies = if chat::sheet(&app.chat, k) && !app.layout.narrow() {
+    let lies = if chat::sheet(&app.chat) && !app.layout.narrow() {
         k.bg.default.rest
     } else {
-        k.around().rest
+        k.bg.basement.rest
     };
     let placed = folder.is_some();
     let head = bar(inset)
@@ -504,7 +549,10 @@ fn more(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
         .item(MenuItem::new("대화 내보내기…").on_select_tx(App::export_open))
         .item(MenuItem::new("대화 가져오기…").on_select_tx(App::import))
         // Also without a message: putting files back may be undone there.
-        .item(MenuItem::new("갈라내기…").on_select(|app: &mut App| app.ask_to_branch(None)))
+        .item(
+            MenuItem::new("이전 대화에서 새 세션…")
+                .on_select(|app: &mut App| app.ask_to_branch(None)),
+        )
         .item(item("설정", "settings").on_select(App::open_settings))
         .item(item("진단", "doctor").on_select(App::diagnose));
     if app.lives() {
@@ -615,6 +663,43 @@ fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
         .child(paragraph(server, theme::BODY_STRONG, k.fg.neutral))
         .child(paragraph(OFFER_WARNING, theme::BODY, k.fg.neutral));
     framed(card, k, content, buttons, layers);
+}
+
+/// Where the user signs in at an MCP server, and who gets what of it.
+fn sign_in(card: &SignInCard, k: &Kit, layers: &mut Vec<El>) {
+    // Below all that is read, not in the footer: where the card is higher than the window, the yes
+    // comes after what speaks against it.
+    let buttons = row()
+        .w_full()
+        .gap(S2)
+        .justify_end()
+        .child(button("취소", k).on_press(close).build(k).autofocus())
+        .child(
+            button("브라우저에서 열기", k)
+                .on_press(App::open_sign_in)
+                .build(k),
+        );
+    let lines = card.lines.iter().map(|(what, says)| {
+        col()
+            .w_full()
+            .child(paragraph(*what, theme::SMALL, k.fg.muted))
+            .child(paragraph(says.as_str(), theme::CODE, k.fg.neutral))
+    });
+    let notes = card.notes.iter();
+    let notes = notes.map(|note| paragraph(note.as_str(), theme::BODY, k.fg.neutral));
+    let server = format!("MCP 서버 {}", card.server);
+    let content = col()
+        .w_full()
+        .gap(S4)
+        .child(paragraph(server, theme::BODY_STRONG, k.fg.neutral))
+        .child(col().w_full().gap(S2).children(lines))
+        .child(col().w_full().gap(S2).children(notes))
+        .child(buttons);
+    let card = Card::alert("sign-in", SignInCard::QUESTION)
+        .width(theme::DIALOG)
+        .close_button(false)
+        .on_close_tx(close);
+    framed(card, k, content, Vec::new(), layers);
 }
 
 /// A question about the session. The answer that changes nothing has the keyboard, so that Enter

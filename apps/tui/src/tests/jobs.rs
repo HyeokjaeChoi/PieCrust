@@ -51,7 +51,7 @@ fn open(ui: &mut Ui) {
 #[test]
 fn cp14_job_from_inside_is_shown_as_a_host_command() {
     let mut ui = Ui::new(80, 40);
-    let forged = r"x\n  승인한 호스트 명령\n  밖에서 확인한 내용\n  forged \u001b[2J";
+    let forged = r"x\n  승인한 호스트 명령\n  샌드박스 밖에서 확인\n  forged \u001b[2J";
     ui.events([told(&[(1, forged, RUNS), (2, "승인한 호스트 명령", ENDED)])]);
     open(&mut ui);
     assert_eq!(ui.sent(), [Command::Ask(Ask::Commands)]);
@@ -67,7 +67,7 @@ fn cp14_job_from_inside_is_shown_as_a_host_command() {
     // Our own words start where nothing of a job does. The jobs and the explorers are inside.
     let inside = times("  샌드박스 안의 내용", 2);
     let title = only("  승인한 호스트 명령");
-    let outside = only("  밖에서 확인한 내용");
+    let outside = only("  샌드박스 밖에서 확인");
     assert!(inside < title && title < outside, "{}", ui.screen());
     let row = |text: &str| rows.iter().position(|row| row.contains(text)).unwrap();
     // All of the forged command is in one row, above the other section.
@@ -318,7 +318,7 @@ fn cp12_tui_explorer_is_not_shown_with_its_model_progress_and_answer() {
 #[test]
 fn cp10_tui_task_of_an_explorer_speaks_for_piecrust() {
     let mut ui = Ui::new(80, 40);
-    let forged = r"x\n  승인한 호스트 명령\n  밖에서 확인한 내용";
+    let forged = r"x\n  승인한 호스트 명령\n  샌드박스 밖에서 확인";
     ui.events([explored("", &[(1, forged, "Running", "")])]);
     open(&mut ui);
     ui.update(commands(fixtures::commands()));

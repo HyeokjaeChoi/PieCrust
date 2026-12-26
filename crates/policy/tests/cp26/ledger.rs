@@ -343,6 +343,7 @@ fn cp26_answer_that_the_user_stopped_costs_nothing_or_all() {
         write: 1_000,
         read: 1_000,
         output: 3,
+        searches: 0,
     };
     let of = |by: &str, after| End::Cut {
         by: Some(by.to_owned()),

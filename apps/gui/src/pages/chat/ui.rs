@@ -13,13 +13,13 @@ use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, ARROW_UP, Align, AutoComplete, BRANCH, CORNER_DOWN_RIGHT, Color, El,
-    FileDialogOptions, FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, PAPERCLIP, Picture,
-    Placement, PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed,
-    button, card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
+    ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
+    FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, NEW_FROM, PAPERCLIP, Picture, Placement,
+    PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
+    card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
     faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark, paragraph, path,
-    popping, pressable, prose, raised, row, step_line, swapping, tag, thumbnail, unfolding,
-    waits_for_another,
+    popping, pressable, prose, raised, row, scrolling, step_line, swapping, tag, thumbnail,
+    unfolding, waits_for_another,
 };
 use crate::shared::panel::details;
 use crate::shared::{Port, Request};
@@ -117,14 +117,14 @@ fn kept<S: 'static>(part: El, at: usize, port: Port<S, Chat>) -> El {
 }
 
 /// Whether the conversation and its bar are a sheet on the frame.
-pub(crate) fn sheet(chat: &Chat, k: &Kit) -> bool {
-    k.crust && !chat.items.is_empty()
+pub(crate) fn sheet(chat: &Chat) -> bool {
+    !chat.items.is_empty()
 }
 
 /// The bar and the conversation. Where the ground of the window is a frame, they are a sheet on
 /// it while there is a conversation, and what the user writes lies on the frame.
 fn work<S: 'static>(chat: &Chat, around: Around, session: El, k: &Kit, port: Port<S, Chat>) -> El {
-    let sheet = sheet(chat, k);
+    let sheet = sheet(chat);
     let middle = col()
         .w_full()
         .grow(1.0)
@@ -301,6 +301,13 @@ fn transcript<S: 'static>(chat: &Chat, k: &Rc<Kit>, port: Port<S, Chat>) -> El {
         // shows: no ring around all of it.
         .caret_browsing(true)
         .no_focus_ring()
+        // All of the conversation would be brought into view from its top. Scrolling by nothing
+        // says that the place stays.
+        .on_focus_change(|_: &mut S, focused, tx| {
+            if focused {
+                tx.scroll_by_f64(TRANSCRIPT, None, Some(0.0));
+            }
+        })
         .role("log")
         .label("대화 기록")
         .growth(theme::CONVERSATION)
@@ -375,7 +382,14 @@ impl<S: 'static> Row<S> {
                 self.event(chat, id, None, "샌드박스 안 pi의 오류 출력", text)
             }
             Item::Announcement(text) => {
-                announcement(k, self.event(chat, id, None, "PieCrust 알림", text))
+                let ask = self.port.ask;
+                let undo = chat.undoes(id).then(|| {
+                    let undo = raised("되돌리기 취소", k)
+                        .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Undo, tx));
+                    row().pt(S1).child(undo.build(k))
+                });
+                let event = self.event(chat, id, None, "PieCrust 알림", text);
+                announcement(k, event.children(undo))
             }
             Item::Problem(text) => {
                 let sign = (&glyphs::CIRCLE_X, k.fg.critical);
@@ -507,26 +521,24 @@ impl<S: 'static> Row<S> {
                 .build(k)
         });
         let ask = self.port.ask;
-        let branch = icon_button(k, &BRANCH, "여기서 갈라내기")
+        let branch = icon_button(k, &NEW_FROM, "여기서 새 세션")
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Branch(id), tx))
             .build(k)
             // On the middle of the last line.
             .mb(S1)
             .group_opacity(0.0, 1.0);
-        // What was asked starts a part of the conversation. Where the ground of the window is a
-        // frame, what the user says is not from inside, and lies on that ground.
-        let band = if k.crust {
-            k.bg.basement
-        } else {
-            k.bg.neutral_weak
-        };
+        // What was asked starts a part of the conversation. It is as wide as its words, which start
+        // where those of the answer do.
         let band = col()
             .items_start()
             .gap(S2)
             .px(S4)
             .py(S3)
-            .fill(band.rest)
+            .fill(k.bg.neutral_weak.rest)
+            .max_w(theme::PROMPT)
+            .shrink()
+            .radius(k.radius.lg)
             .children((!shown.is_empty()).then(|| {
                 let words = paragraph(shown, theme::BODY, k.fg.neutral);
                 self.marked(chat, id, Part::Text, words)
@@ -534,13 +546,6 @@ impl<S: 'static> Row<S> {
             .children(files)
             .children(button)
             .children(shortened(k, text));
-        // As wide as its words, or the whole column. Its words start where those of the answer
-        // do either way.
-        let band = if k.form {
-            band.max_w(theme::PROMPT).shrink().radius(k.radius.lg)
-        } else {
-            band.grow(1.0).radius(k.radius.xl)
-        };
         // The button shows while the pointer is on the message or the keyboard is in it. Its room
         // is there all the time, so that nothing moves when it shows.
         let said = row()
@@ -552,7 +557,6 @@ impl<S: 'static> Row<S> {
             .gap(S1)
             .child(band.min_w(0.0))
             .child(branch);
-        let said = if k.form { said } else { said.w_full() };
         col().w_full().items_start().pt(S5).pb(S2).child(said)
     }
 
@@ -836,16 +840,10 @@ fn composer<S: 'static>(
             .build(k)
     });
     // Without the dark outline, unless the system asks for more contrast.
-    let edge = if k.form && !k.is_increased_contrast() {
+    let edge = if !k.is_increased_contrast() {
         k.stroke.weak
     } else {
         k.stroke.contrast
-    };
-    // White on white would not be seen.
-    let ground = if k.form && !k.crust {
-        k.bg.neutral_weak.rest
-    } else {
-        k.bg.floating.rest
     };
     let attach = icon_button(k, &PAPERCLIP, "파일 첨부")
         .on_press(move |_: &mut S, tx: &mut Tx| choose(port, tx))
@@ -929,7 +927,7 @@ fn composer<S: 'static>(
         .plain()
         .build(k)
         .border(theme::HAIR, edge)
-        .fill(ground)
+        .fill(k.bg.floating.rest)
         .radius(k.radius.xl)
         .key(PROMPT)
         // Where the keyboard came to the field, the dark edge says so, over the weak one. A
@@ -1367,19 +1365,21 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .build(k)
     };
     let again = |words| Some(ask(words, || Request::Again));
-    // The missing key brings the command that puts it there.
-    let said = |words: &str| {
-        commanded(k, words, &chat.steps, move |state: &mut S| {
+    let notice = |k: &Kit, title, words: &str, button| {
+        // The missing key brings the command that puts it there.
+        let command = commanded(k, words, &chat.steps, move |state: &mut S| {
             &mut (port.get_mut)(state).steps
-        })
-        .unwrap_or_else(|| paragraph(words, theme::NOTE, k.fg.muted))
+        });
+        // That command and the line that opens the rest are in sight without scrolling for them,
+        // in the narrowest window too.
+        let most = if chat.steps.open || command.is_some() {
+            theme::NOTICE_OPENED
+        } else {
+            theme::NOTICE
+        };
+        let said = command.unwrap_or_else(|| paragraph(words, theme::NOTE, k.fg.muted));
+        notice(k, title, said, most, button)
     };
-    let most = if chat.steps.open {
-        theme::NOTICE_OPENED
-    } else {
-        theme::NOTICE
-    };
-    let notice = |k: &Kit, title, words: &str, button| notice(k, title, said(words), most, button);
     match (chat.seat.state, chat.session.turn()) {
         _ if chat.seat.opening => {}
         (State::Lost, _) if chat.seat.known => {
@@ -1485,13 +1485,10 @@ fn notice(k: &Kit, title: &'static str, said: El, most: f32, button: Option<El>)
         .child(
             // A reason can be long. The ground of a line that opens reaches out on both sides of
             // the words, and what scrolls would cut it.
-            col()
-                .key("reason")
-                .mx(-S2)
-                .px(S2)
-                .max_h(most)
-                .scroll(ScrollSpec::default())
-                .child(said),
+            scrolling(
+                k,
+                col().key("reason").mx(-S2).px(S2).max_h(most).child(said),
+            ),
         );
     let notice = row()
         .key("notice")

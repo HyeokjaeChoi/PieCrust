@@ -10,6 +10,7 @@ use crate::shared::kit::{PLUG, col};
 pub(super) const PANEL: Panel = Panel {
     id: "mcp",
     side: Side::Right,
+    often: false,
     name: mcp::NAME,
     icon: &PLUG,
     key: ("K", true),

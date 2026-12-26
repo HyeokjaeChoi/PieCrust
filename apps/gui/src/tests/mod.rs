@@ -14,6 +14,7 @@ mod memory;
 mod motion;
 mod pages;
 mod panels;
+mod rail;
 #[cfg(unix)]
 mod real;
 mod review;
@@ -207,6 +208,25 @@ impl Ui {
         self.window.ime(Ime::Preedit(text.into(), None, Vec::new()));
         self.settle();
         self.window.ime(Ime::Commit(text.into()));
+        self.settle();
+    }
+
+    /// Presses the icon of a panel, or its line in the menu of the rail.
+    fn press_panel(&mut self, name: &str) {
+        let buttons = self.names("button");
+        if !buttons.iter().any(|button| button == name) {
+            let menu = buttons
+                .iter()
+                .find(|button| button.starts_with("패널 더 보기"));
+            self.click("button", menu.unwrap());
+            return self.window.click_by_role("menuitemradio", name);
+        }
+        self.window.click_by_role("button", name);
+    }
+
+    /// Presses it, and waits for the panel.
+    fn open_panel(&mut self, name: &str) {
+        self.press_panel(name);
         self.settle();
     }
 
