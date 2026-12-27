@@ -309,7 +309,7 @@ pub static ZAI: Maker = Maker {
     ],
     tried: false,
     terms: Terms {
-        place: Some("처리는 싱가포르"),
+        place: Some("처리는 보통 싱가포르. 다른 나라의 계열사나 맡긴 회사로 갈 수 있음"),
         kept: Some("기간이 적혀 있지 않음. API를 제공하고 남용을 살피는 데 필요한 동안 둔다고 함"),
         training: Some(
             "사업자가 API에 넣은 것은 쓰지 않음. 남용을 막고 안전을 지키는 데 필요한 것은 예외",
@@ -353,13 +353,15 @@ pub static ALIBABA: Maker = Maker {
     ],
     tried: false,
     terms: Terms {
-        place: Some("처리는 싱가포르의 서버"),
+        place: Some(
+            "보관은 싱가포르, 처리는 여러 나라. 작업 공간의 범위가 Global이면 중국 본토도 들어감",
+        ),
         kept: Some("부른 기록을 둔다고 함. 기간은 찾지 못함"),
         training: Some("쓰지 않음"),
         limits: None,
         sources: &[
             "www.alibabacloud.com/help/en/model-studio/privacy-notice",
-            "www.alibabacloud.com/help/en/model-studio/base-url",
+            "www.alibabacloud.com/help/en/model-studio/singapore-regional-access-information",
         ],
         read: "2026-12-26",
     },
@@ -425,7 +427,7 @@ pub static XIAOMI: Maker = Maker {
     ],
     tried: false,
     terms: Terms {
-        place: Some("보관은 유럽과 싱가포르. 회사는 싱가포르"),
+        place: Some("보관은 유럽과 싱가포르. 처리하는 곳은 찾지 못함. 회사는 싱가포르"),
         kept: Some("서비스가 끝나거나 요청하면 지운다고 함. 기간은 적혀 있지 않음"),
         training: None,
         limits: None,
@@ -463,7 +465,7 @@ pub static STEPFUN: Maker = Maker {
     ],
     tried: false,
     terms: Terms {
-        place: Some("서버는 미국. 회사는 홍콩"),
+        place: Some("서버는 미국. 다른 나라의 계열사나 맡긴 회사로 갈 수 있음. 회사는 홍콩"),
         kept: Some("기간이 적혀 있지 않음. 필요한 동안 둔다고 함"),
         training: Some(
             "넣은 것과 답을 서비스를 만들고 고치는 데 쓸 수 있고, 어떤 프로그램에서는 모델을 학습시키는 데도 쓴다고 함",
