@@ -416,6 +416,7 @@ async fn cp30_google_request_leaves_as_one_for_claude() {
     fake.routes.insert(address, second);
     let world = World::new("", fake).await;
     world.makers.open(&GOOGLE, OTHER_KEY.into()).unwrap();
+    world.makers.choose(Some(&GOOGLE));
 
     let body = r#"{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":10}"#;
     let target = "POST /llm/google/models/gemini-4-neon:streamGenerateContent?alt=sse";
