@@ -16,6 +16,7 @@ mod memory;
 mod other_pages;
 mod redraw;
 mod review;
+mod search;
 mod sessions;
 mod settings;
 #[cfg(unix)]

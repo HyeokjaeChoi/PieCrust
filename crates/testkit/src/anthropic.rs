@@ -27,6 +27,8 @@ pub enum Reply {
     Message(Vec<Block>),
     /// The same by another model than the one that was asked.
     Instead(&'static str, Vec<Block>),
+    /// Has searched the web for these words, and says what it found in one piece.
+    Searched(&'static str),
     /// The model's safety check refuses before it answers anything.
     Refusal,
     /// Streams the blocks, then keeps the connection open and silent until the client leaves.
@@ -232,6 +234,30 @@ impl Shared {
             Some(Reply::Instead(model, blocks)) => {
                 Stream::open(&mut client, number, model)?.message(&blocks)
             }
+            Some(Reply::Searched(words)) => {
+                let result = json!({
+                    "type": "web_search_result",
+                    "url": "https://example.com/release",
+                    "title": "Release notes",
+                    "encrypted_content": "SEALED",
+                });
+                let body = json!({
+                    "type": "message",
+                    "model": model,
+                    "content": [
+                        {"type": "server_tool_use", "name": "web_search", "input": {"query": words}},
+                        {"type": "web_search_tool_result", "content": [result]},
+                        {"type": "text", "text": "Version 2.0 is out."},
+                    ],
+                    "stop_reason": "end_turn",
+                    "usage": {
+                        "input_tokens": 1000,
+                        "output_tokens": 100,
+                        "server_tool_use": {"web_search_requests": 1},
+                    },
+                });
+                send(&mut client, "200 OK", &body)
+            }
             Some(Reply::Refusal) => Stream::open(&mut client, number, &model)?.end("refusal"),
             Some(Reply::BreakOff(blocks, kind)) => {
                 let mut stream = Stream::open(&mut client, number, &model)?;
@@ -285,10 +311,15 @@ pub(crate) fn read_request(client: &mut impl Read) -> io::Result<Request<Vec<u8>
 }
 
 fn send_error(client: &mut impl Write, status: u16, kind: &str, message: &str) -> io::Result<()> {
-    let body = json!({"type": "error", "error": {"type": kind, "message": message}}).to_string();
+    let body = json!({"type": "error", "error": {"type": kind, "message": message}});
+    send(client, &format!("{status} Error"), &body)
+}
+
+fn send(client: &mut impl Write, status: &str, body: &Value) -> io::Result<()> {
+    let body = body.to_string();
     write!(
         client,
-        "HTTP/1.1 {status} Error\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
          connection: close\r\n\r\n{body}",
         body.len()
     )
