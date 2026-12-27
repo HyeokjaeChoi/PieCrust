@@ -510,7 +510,19 @@ fn cp26_picture_costs_more_than_was_held_for_it() {
     ] {
         assert!(with(model, 0).is_ok());
         let refusal = Refusal::Type("image".to_owned());
-        assert_eq!(with(model, 1), Err(Not::Checked(refusal)), "{model}");
+        assert_eq!(
+            with(model, 1),
+            Err(Not::Checked(refusal.clone())),
+            "{model}"
+        );
+        // Also where it is not the first message that has it.
+        let mut body = small(model);
+        let picture = json!([{"type": "image_url", "image_url": {"url": PICTURE}}]);
+        let messages = body["messages"].as_array_mut().unwrap();
+        messages.push(json!({"role": "assistant", "content": "ok"}));
+        messages.push(json!({"role": "user", "content": picture}));
+        let later = send(&mut Ledger::default(), &body).map(|_| ());
+        assert_eq!(later, Err(Not::Checked(refusal)), "{model}");
     }
 }
 

@@ -96,7 +96,7 @@ impl Cost {
         let answers = model.least().map(|least| {
             let now = match left > least {
                 true => format!(
-                    "남은 금액 {}가 그보다 적어지면 요청을 보내지 않습니다.",
+                    "남은 금액 {}가 그보다 적으면 요청을 보내지 않습니다.",
                     dollars(left)
                 ),
                 false => format!(
@@ -107,7 +107,7 @@ impl Cost {
             };
             format!(
                 "{}의 문서에는 답의 길이를 제한하면 생각의 길이도 제한되는지 나와 있지 않습니다. \
-                 그래서 요청마다 가장 긴 답의 비용 {}를 잡아 둡니다. {now}",
+                 그래서 요청마다 가장 긴 답의 비용 {}에 보내는 대화의 비용을 더해 잡아 둡니다. {now}",
                 model.name,
                 dollars(least)
             )

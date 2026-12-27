@@ -55,7 +55,10 @@ fn cp26_model_that_the_limit_may_block_is_chosen_without_a_word() {
     for (left, now) in [
         (0, "지금은 요청을 보내지 못합니다"),
         (least, "지금은 요청을 보내지 못합니다"),
-        (least + 1, "그보다 적어지면 요청을 보내지 않습니다"),
+        (
+            least + 1,
+            "보내는 대화의 비용을 더해 잡아 둡니다. 남은 금액 $0.58가 그보다 적으면",
+        ),
     ] {
         let warning = warned(left);
         assert!(warning.contains(now), "{left}: {warning}");

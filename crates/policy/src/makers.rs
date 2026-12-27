@@ -498,7 +498,7 @@ pub static UPSTAGE: Maker = Maker {
     tried: false,
     terms: Terms {
         place: Some("한국의 회사. 처리하는 곳은 찾지 못함"),
-        kept: Some("모델의 문서는 저장하지 않는다고 함"),
+        kept: Some("넣은 것은 저장하지 않는다고 함. 서비스에 필요하고 따로 밝힌 때는 예외"),
         training: Some("동의하지 않으면 쓰지 않음"),
         limits: Some("답을 경쟁하는 모델을 학습시키는 데 쓸 수 없음"),
         sources: &[
@@ -544,7 +544,7 @@ pub static SUBQUADRATIC: Maker = Maker {
     tried: false,
     terms: Terms {
         place: None,
-        kept: Some("60일 안에 지움. 약관을 어긴 것으로 걸린 것은 더 둘 수 있음"),
+        kept: Some("60일 안에 지움. 약관을 어긴 것으로 걸리거나 법이 요구하면 더 둘 수 있음"),
         training: Some("쓰지 않음"),
         limits: Some("답을 다른 모델을 학습시키는 데 쓸 수 없음"),
         sources: &[

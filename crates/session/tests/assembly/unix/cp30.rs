@@ -562,7 +562,7 @@ pub(crate) fn cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted()
     same("requests past the limit", went(&home), vec![])?;
 
     ui.send(Command::Order(Order::Limit(Some(10 * LEAST))))?;
-    ui.until(|session| warned(session, "그보다 적어지면"))?;
+    ui.until(|session| warned(session, "그보다 적으면"))?;
     ui.turn()?;
     ui.until(|session| session.cost().held == 0 && session.cost().spent > 0)?;
     let expected = vec![to("api.stepfun.ai", "Bearer sk-MARKER-stepfun"); 2];
