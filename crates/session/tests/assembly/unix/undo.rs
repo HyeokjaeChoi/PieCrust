@@ -1,9 +1,11 @@
 //! The files as they were before a message, put back by the session that is branched there. A
 //! file of the user's that is lost here is the worst that can happen.
 
+use std::collections::BTreeSet;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::thread;
+use std::path::Path;
+use std::process::Child;
 use std::time::{Duration, Instant, SystemTime};
 
 use piecrust_client::{Command, Kept, KeptAnswer, Open, Update};
@@ -15,7 +17,7 @@ use piecrust_testkit::{Block, Reply};
 use serde_json::{Value, json};
 
 use super::branch::mine;
-use super::fixture::{PATIENCE, Root, Tried, bash, check, done, outside, said, same};
+use super::fixture::{PATIENCE, Root, Tried, bash, check, done, outside, said, same, until_free};
 use super::ui::{Home, Ui, told as refusals, words};
 
 /// The model asks for this content in a file, with the tool for that.
@@ -340,6 +342,36 @@ pub(crate) fn cp21_undo_killed_after_the_files_loses_one_or_its_way_back() -> Tr
     .map(drop)
 }
 
+/// Kills this process, and returns when nothing runs any more that it had started. The writer of
+/// the files is such a process: it ends a little later and tells nobody.
+fn kill_with_all(mut process: Child) -> Tried {
+    let root = Path::new("/");
+    let id = process.id().to_string();
+    // A stopped process starts nothing that would be missed below.
+    outside("/bin/kill", &["-STOP", &id], root)?;
+    let mut known = BTreeSet::from([id]);
+    let mut running = || -> Tried<bool> {
+        let all = outside("/bin/ps", &["-axo", "pid=,ppid=,stat="], root)?;
+        let rows = all.lines().map(|row| row.split_whitespace().collect());
+        let rows: Vec<Vec<&str>> = rows.collect();
+        let mut before = 0;
+        while before < known.len() {
+            before = known.len();
+            let started = rows.iter().filter(|row| known.contains(row[1]));
+            let started: Vec<String> = started.map(|row| row[0].to_owned()).collect();
+            known.extend(started);
+        }
+        // What has ended and waits to be asked how is not running.
+        let mut there = rows.iter().filter(|row| known.contains(row[0]));
+        Ok(there.any(|row| !row[2].starts_with('Z')))
+    };
+    running()?;
+    process.kill().map_err(said)?;
+    process.wait().map_err(said)?;
+    let end = Instant::now() + PATIENCE;
+    until_free(end, "something of the killed session", || Ok(!running()?))
+}
+
 /// Each step kills the process that puts the files back as soon as it has come this far. Returns
 /// how many of the kills came half way.
 fn killed_undos(steps: [(&str, Reached); 2]) -> Tried<usize> {
@@ -362,16 +394,12 @@ fn killed_undos(steps: [(&str, Reached); 2]) -> Tried<usize> {
         let branch = ui.branch_with(number, message, all(&look))?;
         ui.end()?;
         home.wait_for_the_end(&ui.id)?;
-        let mut process = home.serve(&branch, false)?;
+        let process = home.serve(&branch, false)?;
         let until = Instant::now() + PATIENCE;
         while !reached(&home, &branch) {
             check(Instant::now() < until, "never", step)?;
         }
-        process.kill().map_err(said)?;
-        process.wait().map_err(said)?;
-        // The writer ends with the file that it was at, and tells nobody.
-        #[expect(clippy::disallowed_methods, reason = "nothing says when")]
-        thread::sleep(Duration::from_millis(300));
+        kill_with_all(process)?;
         let count = old(&home, COUNT).map_err(|why| format!("{step}: {why}"))?;
         let noted = noted(&home, &branch);
         half += usize::from(0 < count && count < COUNT);

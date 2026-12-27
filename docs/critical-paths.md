@@ -1828,6 +1828,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_message_comes_back_with_the_list_of_its_files` | all |
 | CP-21 | `cp21_killed_restore_loses_a_file` | macos |
 | CP-21 | `cp21_killed_restore_loses_a_file` | linux |
+| CP-21 | `cp21_writer_changes_the_next_file_after_its_session_was_killed` | macos |
+| CP-21 | `cp21_writer_changes_the_next_file_after_its_session_was_killed` | linux |
 | CP-21 | `cp21_first_prompt_is_taken_for_one_of_an_earlier_process` | macos |
 | CP-21 | `cp21_first_prompt_is_taken_for_one_of_an_earlier_process` | linux |
 | CP-21 | `cp21_message_shows_the_files_of_another_run` | macos |
