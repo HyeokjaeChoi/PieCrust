@@ -749,6 +749,8 @@ pub(crate) fn cp21_one_repository_in_the_folder_goes_for_another() -> Tried {
         // The same repositories, with more in them.
         (work("b"), 3),
         ("echo more > libs/b/new".to_owned(), 3),
+        // Not even a name or a length is another.
+        ("echo else > libs/b/new".to_owned(), 3),
         // Another one in the place of the first.
         ("rm -rf mine; git init -q other".to_owned(), 3),
     ];
