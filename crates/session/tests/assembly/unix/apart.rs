@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use piecrust_client::{Kept, KeptAnswer, Open, Update};
 use piecrust_core::{Item, Text};
@@ -387,20 +387,19 @@ pub(crate) fn cp21_folder_of_its_own_goes_with_more_than_the_user_was_told() -> 
     same("left", left, vec!["users", "zero", "2"])
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the moment of the kill is the test"
-)]
-fn wait(time: Duration) {
-    thread::sleep(time);
-}
-
 /// Nothing is left of any folder: no file, no branch, no entry in the user's repository.
 fn nothing_left(home: &Home) -> Tried {
     same("folders", home.folders()?, vec![])?;
     let left =
         home.host("git branch --list 'piecrust/*'; ls .git/worktrees 2>/dev/null || true")?;
     same("in the repository", &*left, "")
+}
+
+/// Whether all 1500 files of `many` are on disk. `many/999` is last in index order, so checking
+/// it first keeps the poll loop to one lstat until the checkout is nearly done.
+fn all_many(folder: &Path) -> bool {
+    folder.join("many/999").symlink_metadata().is_ok()
+        && fs::read_dir(folder.join("many")).is_ok_and(|all| all.count() == 1500)
 }
 
 pub(crate) fn cp21_folder_of_its_own_is_left_half_made_or_goes_with_work_in_it() -> Tried {
@@ -410,21 +409,35 @@ pub(crate) fn cp21_folder_of_its_own_is_left_half_made_or_goes_with_work_in_it()
         "mkdir many; for i in $(seq 1500); do echo $i > many/$i; done
          git add -A; {GIT} commit -qm many"
     ))?;
-    let step = Duration::from_millis(150);
     let mut half = 0;
     let id = |number: u32| SessionId::new(u64::from(number) << 32 | 0xabcd);
-    for number in 1..30 {
-        let mut child = home.serve_with(&id(number), &["--apart"])?;
-        let until = Instant::now() + step * number;
-        while Instant::now() < until && child.try_wait().map_err(said)?.is_none() {
+    let stages: [fn(&Path) -> bool; 3] = [
+        // The folder exists, before (or just as) git writes its .git file.
+        |folder| folder.symlink_metadata().is_ok(),
+        // The .git file is there and checkout of `many` has begun, before all files are written.
+        |folder| {
+            folder.join(".git").symlink_metadata().is_ok()
+                && folder.join("many").symlink_metadata().is_ok()
+        },
+        // All 1500 files of `many` are there, before the start marks the folder made.
+        all_many,
+    ];
+    for (number, reached) in (1_u32..).zip(stages) {
+        let session = id(number);
+        let short = session.as_str().get(..8).ok_or("a short id")?;
+        let folder = home.places.folders().join(format!("ws-{short}"));
+        let mut child = home.serve_with(&session, &["--apart"])?;
+        let until = Instant::now() + PATIENCE;
+        while !reached(&folder)
+            && !home.is_made(&session)
+            && child.try_wait().map_err(said)?.is_none()
+        {
+            check(Instant::now() < until, "never reached stage", number)?;
             thread::yield_now();
         }
-        let done = home.is_made(&id(number));
+        let done = home.is_made(&session);
         signal(&mut child, "-KILL")?;
         half += usize::from(!home.folders()?.is_empty() && !done);
-        if done {
-            break;
-        }
         // Another session, which has nothing to do with it.
         let mut ui = home.open(home.new_session())?;
         nothing_left(&home)?;
@@ -432,7 +445,9 @@ pub(crate) fn cp21_folder_of_its_own_is_left_half_made_or_goes_with_work_in_it()
     }
     check(half > 2, "never cut in the middle", half)?;
 
-    // The last one was finished, and nobody has worked in it.
+    // One that was finished, and nobody has worked in it.
+    let mut ui = home.open(home.apart())?;
+    home.end(&mut ui)?;
     let mut ui = home.open(home.new_session())?;
     nothing_left(&home)?;
     home.end(&mut ui)?;
@@ -484,19 +499,30 @@ pub(crate) fn cp21_git_that_outlives_a_killed_start_leaves_a_folder_behind() -> 
 }
 
 pub(crate) fn cp21_removal_of_a_folder_that_is_killed_leaves_half_of_it() -> Tried {
+    let stages: [fn(&Path, &Path) -> bool; 3] = [
+        // Right after `sessions/<id>` is renamed to `.deleted`.
+        |_, _| true,
+        // After the folder is renamed aside and its files are being removed.
+        |_, hidden| hidden.symlink_metadata().is_ok(),
+        // After the files are gone, while the repository metadata is being cleaned up.
+        |folder, hidden| folder.symlink_metadata().is_err() && hidden.symlink_metadata().is_err(),
+    ];
     let replies = std::iter::repeat_with(|| [bash("echo 2 > plain"), done()]);
-    let (_root, home) = repository(replies.take(4).flatten())?;
+    let (_root, home) = repository(replies.take(stages.len()).flatten())?;
     home.host(&format!(
         "mkdir many; for i in $(seq 1500); do echo $i > many/$i; done
          git add -A; {GIT} commit -qm many"
     ))?;
     let mut half = 0;
-    for number in 0..4 {
+    for reached in stages {
         let mut ui = home.open(home.apart())?;
         ui.turn()?;
         let id = home.end(&mut ui)?;
         let told = home.weigh(&id)?;
         let folder = home.folders()?.pop().ok_or("no folder")?;
+        let mut name = std::ffi::OsString::from(".");
+        name.push(folder.file_name().ok_or("no folder name")?);
+        let hidden = folder.with_file_name(name);
         let mut deleting = home.start_to(&Kept::Delete {
             id: id.clone(),
             told,
@@ -505,8 +531,13 @@ pub(crate) fn cp21_removal_of_a_folder_that_is_killed_leaves_half_of_it() -> Tri
         let begun = || home.folder(&id).with_extension("deleted").exists();
         while !begun() && deleting.try_wait().map_err(said)?.is_none() {
             check(Instant::now() < until, "nothing happens", &folder)?;
+            thread::yield_now();
         }
-        wait(Duration::from_millis(number * 15));
+        while begun() && !reached(&folder, &hidden) && deleting.try_wait().map_err(said)?.is_none()
+        {
+            check(Instant::now() < until, "never reached stage", &folder)?;
+            thread::yield_now();
+        }
         signal(&mut deleting, "-KILL")?;
         half += usize::from(begun());
         let mut ui = home.open(home.new_session())?;

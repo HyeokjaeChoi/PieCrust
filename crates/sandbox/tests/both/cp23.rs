@@ -121,6 +121,9 @@ fn cp23_shell_of_a_terminal_cannot_use_it() -> Tried {
     shell.types("stty size; echo si''zed\n")?;
     let sizes = shell.until("sized\r\n")?;
     assert!(sizes.contains("24 80\r\n"), "{sizes}");
+    // Wait for the prompt so bash's own TIOCGWINSZ/TIOCSWINSZ before readline cannot write the
+    // old size back over the resize.
+    shell.until("> ")?;
     shell.terminal.resize(50, 132).map_err(said)?;
     shell.types("stty size; echo re''sized\n")?;
     let sizes = shell.until("resized\r\n")?;

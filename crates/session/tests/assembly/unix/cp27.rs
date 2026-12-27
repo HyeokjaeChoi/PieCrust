@@ -196,7 +196,7 @@ pub(crate) fn cp27_next_session_searches_by_itself() -> Tried {
 pub(crate) fn cp27_search_stays_on_while_pi_does_not_read() -> Tried {
     let root = Root::new()?;
     on_runtime(async {
-        let (_place, open) = unread::open(&root, "").await?;
+        let (_place, open) = unread::open(&root, "reads_one_byte_of_it").await?;
         open.handle.order(switch(false).order).await;
         unread::until(&open, "on", |session| searches(session) == Some(BY.name)).await?;
         unread::fill(&open).await?;

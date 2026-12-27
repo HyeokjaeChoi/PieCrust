@@ -17,11 +17,12 @@ use super::cp08::{announced, harness};
 use super::fixture::{
     Place, Root, Tried, bash, check, done, named_pipe, on_runtime, output, said, same,
 };
-use super::ui::{Home, Ui, words};
+use super::ui::{Home, Ui, told, words};
 
 const CLAUDE: &str = "claude-sonnet-5-5";
 const OTHER: &str = "MiniMax-M4";
 const REFUSED: &str = "MiniMax에 보내려는 요청을 막았습니다";
+const FROM_HERE: &str = "여기부터 MiniMax의 모델입니다";
 /// And of a maker that the user has chosen before.
 const LEFT: &str = "에 보내려던 요청은 보내지 않았습니다. 작업이 멈췄으면 이어서 하라고";
 
@@ -307,9 +308,10 @@ pub(crate) fn cp30_refused_request_shows_a_raw_error_or_is_sent_again() -> Tried
     same("after the choice", went(&home), vec![first(); 2])?;
     let words = words(&ui.session);
     let new: Vec<&str> = words.iter().skip(before).map(String::as_str).collect();
-    let [summary, "> go on", prompt] = new[..] else {
+    let [chosen, summary, "> go on", prompt] = new[..] else {
         return Err(format!("not one line for each: {new:#?}"));
     };
+    check(chosen.contains(FROM_HERE), "the choice", chosen)?;
     same("the lines", summary, prompt)?;
     let plain = prompt.contains("Anthropic에 보내려던") && prompt.contains("모델을 다시 고르세요");
     check(plain, "what the user reads", prompt)?;
@@ -343,7 +345,11 @@ pub(crate) fn cp30_turn_that_runs_stops_when_the_user_changes_the_maker() -> Tri
     ];
     same("requests", went(&home), expected)?;
     let words = words(&ui.session).split_off(before);
-    same("words", words, vec!["> go on".into(), "done".into()])?;
+    let ["> go on", chosen, "done"] = words.iter().map(String::as_str).collect::<Vec<_>>()[..]
+    else {
+        return Err(format!("the words: {words:#?}"));
+    };
+    check(chosen.contains(FROM_HERE), "the choice", chosen)?;
     ui.end()
 }
 
@@ -486,14 +492,134 @@ pub(crate) fn cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone()
     again.end()?;
     home.wait_for_the_end(&ui.id)?;
 
-    // It stays so until the user chooses one.
+    // It stays so until the user chooses one, and the conversation opens without any key too.
+    home.write("world.keys", "")?;
     let mut again = home.open(Open::Existing(ui.id.clone()))?;
     again.until(|session| asks(session) == 2)?;
+    home.write("world.keys", "anthropic")?;
     choose(&mut again, CLAUDE)?;
     again.turn()?;
     expected.push(to("api.anthropic.com", "sk-MARKER-anthropic"));
     same("after the choice", went(&home), expected)?;
     again.end()
+}
+
+/// Who gets the conversation from here on, which a user reads again later.
+pub(crate) fn cp30_change_of_maker_is_not_said() -> Tried {
+    let root = Root::new()?;
+    let home = home(&root, [])?;
+    let mut ui = home.open(home.new_session())?;
+    for chosen in [
+        OTHER,
+        "MiniMax-M3.1-Flash",
+        CLAUDE,
+        "claude-opus-5-5",
+        OTHER,
+    ] {
+        choose(&mut ui, chosen)?;
+    }
+    let said = words(&ui.session);
+    let said: Vec<_> = said
+        .iter()
+        .filter_map(|line| line.strip_prefix("PieCrust: 여기부터 "))
+        .filter_map(|line| line.split_once("의 모델입니다. "))
+        .collect();
+    let all = "다음 요청부터 지금까지의 대화도 함께 그 회사로 갑니다.";
+    let expected = ["MiniMax", "Anthropic", "MiniMax"].map(|name| (name, all));
+    same("what is said", said, expected.to_vec())?;
+    ui.end()
+}
+
+/// Somebody who has a key for another maker only. Without any, or with a store that does not answer,
+/// there is nothing to begin.
+pub(crate) fn cp30_session_without_its_first_key_does_not_open_or_sends_unasked() -> Tried {
+    for (keys, why) in [
+        ("", "Anthropic의 API key가 없습니다"),
+        ("locked", "Anthropic의 API key를 읽지 못했습니다"),
+    ] {
+        let root = Root::new()?;
+        let home = Home::new(&root, [done()])?;
+        home.write("world.keys", keys)?;
+        let said = told(home.config.clone(), home.new_session())?.concat();
+        check(said.contains(why), "why it does not begin", &said)?;
+        same("requests", went(&home), vec![])?;
+    }
+
+    let root = Root::new()?;
+    let home = Home::new(&root, [done()])?;
+    home.write("world.keys", "minimax")?;
+    let mut ui = home.open(home.new_session())?;
+    ui.until(|session| !session.status().models.is_empty())?;
+    let models = &ui.session.status().models;
+    let others = models
+        .iter()
+        .all(|model| model.id.as_str().starts_with("MiniMax-"));
+    check(others, "what can be chosen", models)?;
+    let told = |session: &Session| {
+        let mut lines = announced(session).into_iter();
+        lines.any(|line| {
+            line.starts_with("모델을 고르기 전에는")
+                && line.contains("Anthropic의 API key가 없습니다")
+        })
+    };
+    ui.until(told)?;
+    // pi has taken a model by itself, and the user has not.
+    ui.submit("go on")?;
+    ui.until(|session| session.turn() == Turn::Idle && refusals(session) == 1)?;
+    same("requests", went(&home), vec![])?;
+
+    choose(&mut ui, OTHER)?;
+    ui.turn()?;
+    let expected = vec![to("api.minimax.io", "Bearer sk-MARKER-minimax")];
+    same("requests", went(&home), expected)?;
+    ui.end()
+}
+
+/// What was said before can be read without any key, and the user can put one in and go on. A store
+/// that does not answer is no missing key.
+pub(crate) fn cp30_conversation_without_its_key_does_not_open_or_sends_unasked() -> Tried {
+    let root = Root::new()?;
+    let home = home(&root, std::iter::repeat_with(done).take(4))?;
+    let mut ui = home.open(home.new_session())?;
+    choose(&mut ui, OTHER)?;
+    ui.submit("the secret plan")?;
+    ui.until(|session| session.turn() == Turn::Idle && !went(&home).is_empty())?;
+    ui.end()?;
+    let mut expected = went(&home);
+    let missing = "MiniMax의 API key가 없습니다.";
+    let unread = "MiniMax의 API key를 읽지 못했습니다: 잠겨 있습니다";
+    for (keys, why) in [("anthropic", missing), ("", missing), ("locked", unread)] {
+        home.wait_for_the_end(&ui.id)?;
+        home.write("world.keys", keys)?;
+        let before = refusals(&ui.session);
+        ui = home.open(Open::Existing(ui.id.clone()))?;
+        let says = |line: &&str| {
+            let offers = line.contains("다시 고르거나, 다른 모델을 고르세요");
+            line.starts_with("모델을 고르기 전에는") && line.contains(why) && offers
+        };
+        ui.until(|session| announced(session).last().is_some_and(says))?;
+        let shown = words(&ui.session);
+        let read = shown.iter().any(|line| line.contains("the secret plan"));
+        check(read, "what was said before", &shown)?;
+        ui.submit("go on")?;
+        ui.until(|session| session.turn() == Turn::Idle && refusals(session) > before)?;
+        // It is still not there.
+        ui.send(Command::Order(Order::Model(OTHER.into())))?;
+        let told = |line: &&str| line.starts_with(why);
+        ui.until(|session| announced(session).last().is_some_and(told))?;
+        same("requests", went(&home), expected.clone())?;
+
+        // The user puts it in, or lets it be read, and says that this is the model.
+        home.write("world.keys", "minimax")?;
+        ui.send(Command::Order(Order::Model(OTHER.into())))?;
+        let opened = |line: &&str| line.contains(FROM_HERE);
+        ui.until(|session| announced(session).last().is_some_and(opened))?;
+        ui.turn()?;
+        expected.push(to("api.minimax.io", "Bearer sk-MARKER-minimax"));
+        same("requests", went(&home), expected.clone())?;
+        ui.end()?;
+    }
+    Ok(())
 }
 
 /// The user has none after all, or does not let it be read.
