@@ -14,6 +14,7 @@ mod cp15;
 mod cp16;
 mod cp25;
 mod cp26;
+mod cp27;
 mod cp30;
 mod doctor;
 mod explore;
@@ -38,6 +39,7 @@ mod skills;
 mod terminal;
 mod ui;
 mod undo;
+mod unread;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -178,9 +180,21 @@ tests! {
         cp26_branched_session_runs_without_the_limit_of_the_user
         cp26_answers_that_the_user_stops_cost_nothing_or_all
         cp26_request_that_waits_for_code_inside_fails_without_a_reason;
+    cp27:
+        cp27_code_inside_turns_the_search_on
+        cp27_search_is_missing_in_the_list_of_the_user
+        cp27_next_session_searches_by_itself
+        cp27_search_stays_on_while_pi_does_not_read
+        cp27_key_that_comes_late_turns_the_search_on_again
+        cp27_switch_names_another_company_than_the_one_that_gets_the_words;
     cp30:
         cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after
         cp30_session_opens_the_maker_that_pi_names
+        cp30_conversation_goes_to_the_maker_before_the_choice_while_pi_has_not_taken_it
+        cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read
+        cp30_refused_request_shows_a_raw_error_or_is_sent_again
+        cp30_turn_that_runs_stops_when_the_user_changes_the_maker
+        cp30_choice_that_is_not_written_down_changes_the_model
         cp30_choice_without_a_key_changes_the_model_or_says_nothing
         cp30_branch_goes_on_with_another_model_than_the_chosen_one
         cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone;
@@ -227,6 +241,11 @@ tests! {
         cp08_stopped_watcher_holds_an_abort
         cp08_harness_that_ignores_an_abort_runs_on
         cp08_flood_from_the_harness_holds_off_the_deadline;
+    unread:
+        cp09_choice_is_lost_without_a_word_while_pi_does_not_read
+        cp09_plan_mode_is_lost_while_pi_does_not_read
+        cp09_what_the_user_takes_back_stays_while_pi_does_not_read
+        cp26_lower_limit_is_lost_while_pi_does_not_read;
     cp09:
         cp06_session_runs_on_without_its_way_out
         cp09_code_inside_speaks_as_piecrust

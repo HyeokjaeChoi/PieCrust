@@ -20,8 +20,9 @@ use piecrust_policy::llm::shown;
 use piecrust_policy::makers::{self, Maker};
 use piecrust_policy::mcp::{self, Address};
 use piecrust_policy::path::PathFlavor;
+use piecrust_policy::search::BY;
 use piecrust_protocol::instructions::Instructions;
-use piecrust_proxy::{Config, Makers, Proxy, Spending};
+use piecrust_proxy::{Config, Makers, Proxy, Search, Spending};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -91,12 +92,20 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/index.ts"),
     ),
     (
+        "shared/ask-proxy.ts",
+        include_str!("../../../packages/pi-extension/src/shared/ask-proxy.ts"),
+    ),
+    (
         "features/ask-user/index.ts",
         include_str!("../../../packages/pi-extension/src/features/ask-user/index.ts"),
     ),
     (
         "features/host-command/index.ts",
         include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
+    ),
+    (
+        "features/search/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/search/index.ts"),
     ),
     (
         "features/plan/index.ts",
@@ -178,6 +187,7 @@ pub struct Started {
     servers: Servers,
     spending: Spending,
     opened: Opened,
+    search: Search,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -692,6 +702,7 @@ async fn begin(
         policy: Arc::clone(&policy),
         programs,
         models: proxy.models(),
+        search: search.clone(),
         mcp: mcp.clone(),
     };
     let servers = Servers {
@@ -878,6 +889,7 @@ async fn begin(
         costs: Some(costs),
         spending,
         opened,
+        search,
         surroundings,
         files,
         points,
@@ -912,12 +924,22 @@ impl fmt::Debug for Opened {
 
 impl Opened {
     async fn open(&self, maker: &'static Maker) -> Result<(), Refusal> {
+        self.open_in(&self.makers, maker).await
+    }
+
+    /// Reads the key of a maker, if the conversation has none for it yet, and puts it there.
+    async fn open_in(&self, makers: &Makers, maker: &'static Maker) -> Result<(), Refusal> {
         let refused = |problem: String| Refusal::Key { maker, problem };
-        let llm_key = Arc::clone(&self.llm_key);
-        let key = spawn_blocking(move || llm_key(maker)).await;
-        // What a panic says is not for a screen: it happened with the key at hand.
-        let key = key.map_err(|_| refused("도중에 끊겼습니다".to_owned()))??;
-        let opened = self.makers.open(maker, key);
+        let key = match self.makers.key(maker) {
+            Some(key) => key,
+            None => {
+                let llm_key = Arc::clone(&self.llm_key);
+                let key = spawn_blocking(move || llm_key(maker)).await;
+                // What a panic says is not for a screen: it happened with the key at hand.
+                key.map_err(|_| refused("도중에 끊겼습니다".to_owned()))??
+            }
+        };
+        let opened = makers.open(maker, key);
         opened.map_err(|error| refused(error.to_string()))
     }
 }
@@ -1261,9 +1283,9 @@ impl Started {
         self.terminal.clone()
     }
 
-    /// `None` if the conversation may go to the maker of this model already. Else what lets it,
-    /// once the user has chosen the model: it reads the key of that maker, for which the system may
-    /// ask the user, so it takes any time. Never do this for what pi says of its model.
+    /// `None` if the maker of this model is open already. Else what opens it, once the user has
+    /// chosen the model: it reads the key of that maker, for which the system may ask the user, so
+    /// it takes any time. Never do this for what pi says of its model.
     pub fn opening(
         &self,
         model: &str,
@@ -1271,6 +1293,33 @@ impl Started {
         let maker = makers::of(model).filter(|maker| !self.opened.makers.is_open(maker))?;
         let opened = self.opened.clone();
         Some(async move { opened.open(maker).await })
+    }
+
+    /// The user has chosen this model, and its maker is open. From now on the conversation goes
+    /// there and to no other maker. With `None`, and before the first call, it goes nowhere.
+    pub fn choose(&self, model: Option<&str>) {
+        self.opened.makers.choose(model.and_then(makers::of));
+    }
+
+    /// `None` if [`search`](Self::search) can turn the web search on already. Else what lets it,
+    /// once the user has asked for it: it reads the key of the maker that searches, for which the
+    /// system may ask the user. That opens the maker to no conversation.
+    pub fn opening_search(
+        &self,
+    ) -> Option<impl Future<Output = Result<(), Refusal>> + Send + use<>> {
+        let (search, opened) = (self.search.clone(), self.opened.clone());
+        (!search.keys().is_open(BY)).then_some(async move {
+            if search.is_lost() {
+                return Err(Refusal::Searches);
+            }
+            opened.open_in(search.keys(), BY).await
+        })
+    }
+
+    /// Whether the agent may search the web from now on. Only the user says so. One that has left
+    /// already is answered.
+    pub fn search(&self, on: bool) {
+        self.search.switch(on);
     }
 
     /// The servers that run in the sandbox.

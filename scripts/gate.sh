@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The one entry point for the gates. Usage: gate.sh fast | check | full | rules | format <file>
 # `full beside-jobs` is for the CI job `rust`: the jobs `harness` and `deps` check the types and the
-# dependencies there, so it does not.
+# dependencies there, so it does not. `full beside-jobs K/N` is part K of N of that job: every part
+# runs its share of the tests, and part 1 also does what runs once.
 set -euo pipefail
 # git exports these to its hooks, and they would point other git commands at the wrong tree.
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
@@ -41,6 +42,19 @@ voice() { [ "$(uname -s)" != Darwin ] || scripts/build-voice.sh target/gate/voic
 test_names() {
   cargo nextest list "${what[@]}" --locked --message-format oneline |
     scripts/check-repo-rules.sh tests ${without_gui[@]+"${without_gui[@]}"}
+}
+
+# Every test must be in one of the parts.
+parts_are_whole() {
+  local whole parts k
+  list() { cargo nextest list "${what[@]}" --locked --message-format oneline "$@"; }
+  whole=$(list | sort)
+  parts=$(for ((k = 1; k <= $1; k++)); do list --partition "slice:$k/$1" || exit; done | sort)
+  [ -n "$whole" ] && [ "$parts" = "$whole" ] || {
+    echo "gate: the $1 parts are not the whole list of tests" >&2
+    exit 1
+  }
+  echo "gate: the $1 parts hold all $(wc -l <<<"$whole" | tr -d ' ') tests"
 }
 
 # What `full` needs beyond the toolchain. A missing tool stops it at once, and it never leaves a
@@ -107,21 +121,35 @@ case "${1:-}" in
         exit 2
         ;;
     esac
-    fmt
-    arch
-    if [ -z "${2:-}" ]; then
-      cargo deny --locked check bans licenses sources
-      node --test scripts/*.test.mjs .claude/hooks/*.test.mjs
-      # The type check and the tests of the extension.
-      pnpm --filter @piecrust/pi-extension run check
-    else
-      node --test scripts/*.test.mjs .claude/hooks/*.test.mjs packages/pi-extension/test/*.test.ts
+    part=${3:-}
+    slice=()
+    once=true
+    if [ -n "$part" ]; then
+      [[ ${2:-} == beside-jobs && $part =~ ^([1-9])/([1-9])$ ]] && ((BASH_REMATCH[1] <= BASH_REMATCH[2])) || {
+        echo "gate: not a part: $part" >&2
+        exit 2
+      }
+      [ "${BASH_REMATCH[1]}" = 1 ] || once=false
+      slice=(--partition "slice:$part")
     fi
-    clippy
-    voice
-    test_names
-    cargo nextest run "${what[@]}" --locked
-    cargo test --doc "${what[@]}" --locked
+    if $once; then
+      fmt
+      arch
+      if [ -z "${2:-}" ]; then
+        cargo deny --locked check bans licenses sources
+        node --test scripts/*.test.mjs .claude/hooks/*.test.mjs
+        # The type check and the tests of the extension.
+        pnpm --filter @piecrust/pi-extension run check
+      else
+        node --test scripts/*.test.mjs .claude/hooks/*.test.mjs packages/pi-extension/test/*.test.ts
+      fi
+      clippy
+      voice
+      test_names
+      [ -z "$part" ] || parts_are_whole "${part#*/}"
+    fi
+    cargo nextest run "${what[@]}" --locked ${slice[@]+"${slice[@]}"}
+    if $once; then cargo test --doc "${what[@]}" --locked; fi
     ;;
   format)
     case "$2" in

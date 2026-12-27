@@ -78,7 +78,7 @@ use piecrust_core::{Event, Session, Text};
 use serde::{Deserialize, Serialize};
 
 pub use ask::{Ask, Changes, Found};
-pub use environment::{Environment, Section};
+pub use environment::{Environment, Section, WebSearch};
 pub use frame::{Broken, Incoming, MAX_FRAME, encode};
 pub use kept::{Hit, Kept, KeptAnswer, MAX_KEPT, MAX_NAME, Weighed};
 pub use places::{MAX_SOCKET_PATH, NotAnId, POLICY_FILE, Places, SessionId};

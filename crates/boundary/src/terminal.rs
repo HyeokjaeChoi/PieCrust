@@ -582,11 +582,10 @@ fn sign(contents: &str) -> char {
 #[cfg(test)]
 mod tests {
     use std::fs::File;
-    use std::future::poll_fn;
     use std::io::{Read, Write};
     use std::pin::pin;
     use std::sync::mpsc::{RecvTimeoutError, sync_channel};
-    use std::task::Poll;
+    use std::task::{Context, Waker};
 
     use proptest::collection::vec;
     use proptest::prelude::{Strategy, any};
@@ -865,54 +864,93 @@ mod tests {
     }
 
     /// The runtime that answers has one thread, as in a session process, and approvals are answered
-    /// there too.
+    /// there too. So nobody waits on it for the parser, and beside it for one piece at most. How
+    /// long that is depends on the machine, so nothing here is a time.
     #[tokio::test]
     async fn cp23_answer_waits_for_all_that_a_program_repeats() {
         let (terminal, mut program) = terminal();
         let shared = Arc::clone(&terminal.0);
+        let look = TerminalAsk::Look { seen: 0, back: 0 };
+        let size = TerminalAsk::Size {
+            rows: 30,
+            columns: 90,
+        };
+        let types = TerminalAsk::Type {
+            shell: 1,
+            at: 0,
+            keys: b"x".to_vec(),
+        };
+        // As long as somebody has the parser.
+        let mut context = Context::from_waker(Waker::noop());
+        {
+            let _piece = shared.shown.lock().await;
+            for ask in [&look, &size, &types] {
+                let answer = pin!(terminal.answer(ask));
+                assert!(answer.poll(&mut context).is_pending(), "{ask:?}");
+            }
+        }
+
         let device = Arc::clone(&shared.shown.lock().await.as_ref().unwrap().device);
-        let reader = thread::spawn(move || shared.read(&device));
+        let reads = Arc::clone(&shared);
+        let reader = thread::spawn(move || reads.read(&device));
         // Eight bytes for 65,535 signs, for as long as anybody reads.
         let writer = thread::spawn(move || {
             program.write_all("가".as_bytes()).unwrap();
             while program.write_all(&b"\x1b[65535b".repeat(100)).is_ok() {}
         });
-        let mut looked = terminal.0.version.subscribe();
+        let mut looked = shared.version.subscribe();
         looked.wait_for(|version| *version > 3).await.unwrap();
-        // While somebody waits for a screen, nothing else waits for the parser.
-        let asks = [
-            TerminalAsk::Look { seen: 0, back: 0 },
-            TerminalAsk::Size {
-                rows: 30,
-                columns: 90,
-            },
-            TerminalAsk::Type {
-                shell: 1,
-                at: 0,
-                keys: b"x".to_vec(),
-            },
-        ];
-        let mut worst = Duration::ZERO;
-        for ask in asks.iter().cycle().take(12) {
-            let asked = Instant::now();
-            let mut answer = pin!(terminal.answer(ask));
-            loop {
-                let polled = Instant::now();
-                let ready = poll_fn(|context| Poll::Ready(answer.as_mut().poll(context))).await;
-                worst = worst.max(polled.elapsed());
-                if ready.is_ready() {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-            assert!(asked.elapsed() < Duration::from_millis(1500));
+        for _ in 0..4 {
+            let mut answer = Box::pin(terminal.answer(&look));
+            let before = {
+                let _piece = shared.shown.lock().await;
+                assert!(answer.as_mut().poll(&mut context).is_pending());
+                *shared.version.borrow()
+            };
+            let screen = answer.await.unwrap();
+            assert!(screen.version <= before + 1, "{before} {}", screen.version);
         }
-        assert!(worst < Duration::from_millis(100), "{worst:?}");
         // The reader goes, and then the terminal, so the program cannot write any more.
-        terminal.0.shown.lock().await.as_mut().unwrap().ended = Some(0);
+        shared.shown.lock().await.as_mut().unwrap().ended = Some(0);
         reader.join().unwrap();
-        drop(terminal);
+        drop((terminal, shared));
         writer.join().unwrap();
+    }
+
+    /// Reads all of this output. Says in how many pieces, and what is on the screen then.
+    fn read(output: &[u8], ends: bool) -> (u64, Vec<Vec<Run>>) {
+        let (terminal, mut program) = terminal();
+        let shared = Arc::clone(&terminal.0);
+        let device = {
+            let mut shown = shared.shown.blocking_lock();
+            let shown = shown.as_mut().unwrap();
+            shown.ends = ends;
+            Arc::clone(&shown.device)
+        };
+        let before = *shared.version.borrow();
+        let reader = thread::spawn(move || shared.read(&device));
+        program.write_all(output).unwrap();
+        drop(program);
+        reader.join().unwrap();
+        let mut shown = terminal.0.shown.blocking_lock();
+        let screen = terminal.0.screen(&mut shown, 0).unwrap();
+        (screen.version - before, screen.rows)
+    }
+
+    /// Four times 65,535 signs are the most that somebody may have to wait for.
+    #[test]
+    fn cp23_piece_has_more_than_a_few_bytes() {
+        let (pieces, rows) = read(&[b'x'; 3200], false);
+        assert!(pieces >= 100, "{pieces}");
+        assert!(rows.iter().any(|row| !row.is_empty()));
+    }
+
+    /// The end waits until all of it is read. To work it out as well can take minutes.
+    #[test]
+    fn cp23_end_waits_for_what_a_program_repeats() {
+        let (pieces, rows) = read(&[b'x'; 3200], true);
+        assert!(pieces > 0);
+        assert!(rows.iter().all(Vec::is_empty), "{rows:?}");
     }
 
     /// `closed` brings out what was committed in the shell.

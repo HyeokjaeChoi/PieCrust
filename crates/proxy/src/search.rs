@@ -4,21 +4,20 @@
 //! key. The switch and the list of the searches are the owner's ([`Search`]): no request can reach
 //! them. The answer has the form of the one to a host command.
 
-use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{fmt, io};
 
 use http_body_util::{BodyExt, Either, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{CONTENT_TYPE, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use piecrust_policy::host_command::answer;
-use piecrust_policy::makers::ANTHROPIC;
 use piecrust_policy::search::{self, Query, Refusal, Searched, Searches};
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
-use crate::{Answer, Shared, llm, refusal};
+use crate::{Answer, Makers, Shared, llm, refusal};
 
 /// The one request target.
 pub(crate) const TARGET: &str = "/search";
@@ -36,6 +35,13 @@ struct Inner {
     /// Held while the list is written, so that no older one replaces a newer one.
     writing: Mutex<()>,
     keep: KeepSearches,
+    keys: Makers,
+}
+
+impl fmt::Debug for Search {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Search").field(&*self.now()).finish()
+    }
 }
 
 impl Search {
@@ -45,7 +51,14 @@ impl Search {
             now: Mutex::new(Searches::new(listed)),
             writing: Mutex::new(()),
             keep,
+            keys: Makers::default(),
         }))
+    }
+
+    /// The key for the searches, of [`search::BY`]. It opens that maker to nothing else: the
+    /// conversation goes only where [`Makers`] of the [`Config`](crate::Config) lets it.
+    pub fn keys(&self) -> &Makers {
+        &self.0.keys
     }
 
     /// Only the user does this. One that has left already is answered.
@@ -55,6 +68,11 @@ impl Search {
 
     pub fn is_on(&self) -> bool {
         self.now().is_on()
+    }
+
+    /// The list cannot be read, so nothing is searched for.
+    pub fn is_lost(&self) -> bool {
+        self.now().is_lost()
     }
 
     /// Every search, the oldest one first.
@@ -148,7 +166,7 @@ async fn run(shared: &Shared, query: Query) -> Result<String, String> {
     let held = spawn_blocking(move || spending.admit_search()).await;
     let held = held.map_err(|_| not_sent("PieCrust could not count its cost"))?;
     let mut open = held.map_err(not_sent)?;
-    let request = llm::ready(shared, &ANTHROPIC, &[].into(), query.request()).await;
+    let request = llm::ready(shared, list.keys(), search::BY, &[].into(), query.request()).await;
     let request = request.map_err(|_| not_sent("PieCrust could not reach the LLM API"))?;
 
     list.now().list(&query, clock());

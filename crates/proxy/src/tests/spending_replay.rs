@@ -211,7 +211,7 @@ impl Session {
                 News::InFull | News::More => format!("told {news:?}"),
                 // The specification has its cost, and no word about it.
                 News::Unsaid(_) => continue,
-                News::Instead { .. } | News::Refused { .. } | News::Closed(_) => {
+                News::Instead { .. } | News::Refused { .. } | News::Closed { .. } => {
                     panic!("not in the specification: {news:?}")
                 }
             });
