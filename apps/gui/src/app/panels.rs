@@ -23,13 +23,11 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use piecrust_client::plugins::Plugins;
 use piecrust_client::{Found, LayoutFile};
-use piecrust_core::Text;
 
 use super::App;
 use crate::pages::diff::Diff;
-use crate::pages::memory;
+use crate::pages::{memory, plugins};
 use crate::shared::kit::theme::{MEASURE, PAGE, RAIL, S5, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{El, Icon, KeyEvent, Kit, Sign, Tx, scrolls};
 use crate::shared::panel;
@@ -108,7 +106,8 @@ pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
     let runs = jobs::counts(app);
     let copied = app.beside.git.copied.tick(now);
     let moved = app.tick_memory(now, tx);
-    app.beside.jobs.tick(now, runs, tx) || copied || moved
+    let counts = app.tick_plugins(now, tx);
+    app.beside.jobs.tick(now, runs, tx) || copied || moved || counts
 }
 
 /// What the panels on the right hold of the open session. With another session it begins anew.
@@ -124,8 +123,7 @@ pub(super) struct Beside {
     jobs: jobs::Page,
     memory: memory::Page,
     pub(super) mcp: mcp::Page,
-    /// `None` until the first answer.
-    plugins: Option<Result<Box<Plugins>, Text>>,
+    pub(super) plugins: plugins::Page,
     todo: todo::Page,
 }
 
@@ -153,9 +151,9 @@ impl Beside {
             Found::Review(found) => self.changes.reviewed(found),
             Found::Memory(found) => self.memory.arrived(found),
             Found::Mcp(found) => self.mcp.found = Some(found),
-            Found::Plugins(found) => self.plugins = Some(found),
-            // Nothing asks for them before the page can show them.
-            Found::PluginFolder(_) | Found::PluginFile(..) => {}
+            found @ (Found::Plugins(_) | Found::PluginFolder(_) | Found::PluginFile(..)) => {
+                self.plugins.arrived(found);
+            }
             Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
                 return self.browser.arrived(found);

@@ -2432,6 +2432,10 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-29 | `cp29_plugin_is_used_although_the_record_is_damaged` | linux |
 | CP-29 | `cp29_tui_words_of_a_hook_look_like_piecrust` | all |
 | CP-29 | `cp29_tui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way` | all |
+| CP-29 | `cp29_tui_plugin_is_turned_on_before_it_was_shown_whole` | all |
+| CP-29 | `cp29_tui_plugin_is_turned_on_without_a_yes` | all |
+| CP-29 | `cp29_tui_file_of_a_plugin_cannot_be_read` | all |
+| CP-29 | `cp29_tui_key_means_another_plugin_than_the_marked_one` | all |
 | CP-12 | `cp12_tui_message_that_a_hook_refused_is_lost_or_said_to_have_waited` | all |
 | CP-29 | `cp29_gui_words_of_a_hook_look_like_piecrust` | all |
 | CP-29 | `cp29_gui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way` | all |

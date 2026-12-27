@@ -1019,20 +1019,23 @@ pub fn plugins() -> Plugins {
     let test = "cd \"$CLAUDE_PROJECT_DIR\"\ncargo nextest run --workspace";
     Plugins {
         file: Text::new("~/Library/Application Support/PieCrust/hooks/hooks.json"),
-        each: vec![Plugin {
-            turned: Turned::On,
-            hooks: vec![
-                hook(
-                    0,
-                    When::PostToolUse,
-                    Some("Edit|Write"),
-                    "\"${CLAUDE_PLUGIN_ROOT}/hooks/fmt.sh\"",
-                ),
-                hook(1, When::Stop, None, test),
-            ],
-            unused: vec![Text::new("\"SessionEnd\": PieCrust에 없는 때입니다")],
-            ..Plugin::new(Whose::Mine)
-        }],
+        each: vec![
+            Plugin {
+                turned: Turned::On,
+                hooks: vec![
+                    hook(
+                        0,
+                        When::PostToolUse,
+                        Some("Edit|Write"),
+                        "\"${CLAUDE_PLUGIN_ROOT}/hooks/fmt.sh\"",
+                    ),
+                    hook(1, When::Stop, None, test),
+                ],
+                unused: vec![Text::new("\"SessionEnd\": PieCrust에 없는 때입니다")],
+                ..Plugin::new(Whose::Mine)
+            },
+            candidate().plugin,
+        ],
         of_the_folder: vec![Text::new(".codex/hooks.json")],
     }
 }
@@ -1073,7 +1076,10 @@ pub fn candidate() -> Candidate {
         },
         hash: Text::new(&"5f".repeat(32)),
         words: vec![
-            words("commands/tidy.md", "cargo fmt을 돌리고 남은 경고를 고쳐라: $@"),
+            words(
+                "commands/tidy.md",
+                "cargo fmt을 돌리고 남은 경고를 고쳐라: $@",
+            ),
             words(
                 "skills/review-rust/SKILL.md",
                 "---\nname: review-rust\ndescription: Rust 코드를 읽고 고칠 것을 찾는다\n---\n\

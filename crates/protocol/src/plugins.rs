@@ -116,6 +116,36 @@ impl Plugin {
         }
     }
 
+    /// What it is and brings besides its hooks, one line each.
+    pub fn facts(&self) -> Vec<String> {
+        let joined = |names: &[Text]| {
+            let names: Vec<&str> = names.iter().map(Text::as_str).collect();
+            names.join(", ")
+        };
+        let mut facts = Vec::new();
+        facts.extend(
+            self.version
+                .as_ref()
+                .map(|it| format!("버전 {}", it.as_str())),
+        );
+        facts.extend(
+            self.from
+                .as_ref()
+                .map(|it| format!("온 곳 {}", it.as_str())),
+        );
+        if !self.skills.is_empty() {
+            facts.push(format!("스킬 {}", joined(&self.skills)));
+        }
+        if !self.commands.is_empty() {
+            facts.push(format!("명령 {}", joined(&self.commands)));
+        }
+        let servers = self.servers.iter();
+        let server =
+            |it: &Server| format!("MCP 서버 {} · {}", it.name.as_str(), it.command.as_str());
+        facts.extend(servers.map(server));
+        facts
+    }
+
     /// What turning it over is called, and whether that turns it on.
     pub fn offer(&self) -> Option<(&'static str, bool)> {
         match self.turned {

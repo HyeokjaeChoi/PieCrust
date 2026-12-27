@@ -10,7 +10,9 @@ use piecrust_protocol::plugins::{Candidate, Manage, Plugin, Plugins, Shown, Turn
 use piecrust_protocol::{Ask, Found};
 use serde_json::json;
 
-use super::fixture::{Open, Place, Root, Tried, bash, check, done, on_runtime, outputs, said, same};
+use super::fixture::{
+    Open, Place, Root, Tried, bash, check, done, on_runtime, outputs, said, same,
+};
 use super::hooks::{install as own_hooks, manage};
 use super::mcp::{call, panel, reported, server_command, write_servers};
 use super::skills::{commands, put, request};
@@ -104,18 +106,31 @@ pub(crate) fn cp29_plugin_is_run_while_it_is_installed() -> Tried {
         same("hooks", plugin.hooks.len(), 1)?;
         let server = plugin.servers.first().ok_or("no server")?;
         check(
-            server.command.as_str().contains("${CLAUDE_PLUGIN_ROOT}/server.mjs"),
+            server
+                .command
+                .as_str()
+                .contains("${CLAUDE_PLUGIN_ROOT}/server.mjs"),
             "the server",
             server,
         )?;
         check(
-            texts(&plugin.unused).iter().any(|why| why.contains("agents")),
+            texts(&plugin.unused)
+                .iter()
+                .any(|why| why.contains("agents")),
             "what is not used",
             &plugin.unused,
         )?;
         // All that the model may get is there as a whole, and all the rest by its name.
-        let words: Vec<&str> = shown.words.iter().map(|words| words.path.as_str()).collect();
-        same("words", words, vec!["commands/tidy.md", "skills/look/SKILL.md"])?;
+        let words: Vec<&str> = shown
+            .words
+            .iter()
+            .map(|words| words.path.as_str())
+            .collect();
+        same(
+            "words",
+            words,
+            vec!["commands/tidy.md", "skills/look/SKILL.md"],
+        )?;
         let files: Vec<&str> = shown.files.iter().map(|file| file.path.as_str()).collect();
         let expected = [
             ".claude-plugin/plugin.json",
@@ -261,7 +276,11 @@ pub(crate) fn cp29_yes_to_one_content_turns_on_another() -> Tried {
         // One of the same name from elsewhere takes nothing over.
         let other = folder(&place, "other", "THREE")?;
         let refused = look(&open, &other).await.err().unwrap_or_default();
-        check(refused.contains("먼저 그것을 지우세요"), "the name", &refused)?;
+        check(
+            refused.contains("먼저 그것을 지우세요"),
+            "the name",
+            &refused,
+        )?;
         open.end().await.map(drop)
     })
 }
@@ -279,14 +298,20 @@ pub(crate) fn cp29_changed_plugin_is_loaded_without_a_yes() -> Tried {
             fs::set_permissions(copy.join("bin/run.sh"), mode)
         }),
         ("more", |_, copy| fs::write(copy.join("more"), "")),
-        ("less", |_, copy| fs::remove_file(copy.join("agents/one.md"))),
+        ("less", |_, copy| {
+            fs::remove_file(copy.join("agents/one.md"))
+        }),
         ("name", |_, copy| {
             fs::rename(copy.join("agents/one.md"), copy.join("agents/two.md"))
         }),
         ("record", |place, _| {
             let record = fs::read_to_string(place.path("plugins.json"))?;
             let at = record.find("\"hash\":\"").unwrap_or_default() + 8;
-            let other = if record.as_bytes().get(at) == Some(&b'0') { "1" } else { "0" };
+            let other = if record.as_bytes().get(at) == Some(&b'0') {
+                "1"
+            } else {
+                "0"
+            };
             let changed = format!("{}{other}{}", &record[..at], &record[at + 1..]);
             fs::write(place.path("plugins.json"), changed)
         }),
@@ -306,7 +331,11 @@ pub(crate) fn cp29_changed_plugin_is_loaded_without_a_yes() -> Tried {
             same(name, &*hooked(&place), "")?;
             same(name, commands(&session), Vec::new())?;
             same(name, panel(&open).await?.len(), 0)?;
-            check(!open.directory.join("ro/plugins/kit").exists(), name, "copied")?;
+            check(
+                !open.directory.join("ro/plugins/kit").exists(),
+                name,
+                "copied",
+            )?;
             let shown = manage(&open, Manage::List).await?;
             let plugin = kit(&shown)?;
             same(name, plugin.turned, Turned::Unusable)?;
@@ -358,7 +387,11 @@ pub(crate) fn cp29_plugin_reads_through_a_link_or_out_of_its_folder() -> Tried {
                 let named = |why: &Text| why.as_str().contains(left);
                 check(shown.plugin.unused.iter().any(named), left, &shown.plugin)?;
             }
-            check(!format!("{shown:?}").contains("MARKER-SECRET"), "a link", "")?;
+            check(
+                !format!("{shown:?}").contains("MARKER-SECRET"),
+                "a link",
+                "",
+            )?;
         }
 
         // No place that code inside writes, by whatever way, but the workspace.
@@ -433,7 +466,10 @@ pub(crate) fn cp29_plugin_takes_the_place_of_what_the_user_has() -> Tried {
     put(&place.path("ws/server.mjs"), super::mcp::SERVER)?;
     let parts = command.iter().map(|part| format!("'{part}'"));
     let parts: Vec<String> = parts.collect();
-    let servers = format!("[servers.docs]\ncommand = [{}, 'fails']\n", parts.join(", "));
+    let servers = format!(
+        "[servers.docs]\ncommand = [{}, 'fails']\n",
+        parts.join(", ")
+    );
     write_servers(&place, &servers)?;
     let from = folder(&place, "src", "THEIRS")?;
     on_runtime(async {

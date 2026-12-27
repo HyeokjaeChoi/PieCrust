@@ -698,18 +698,29 @@ mod tests {
             on: true,
         };
         let shown = held(&new).shown(Some(&entry), Some(&old)).expect("shown");
-        let changed: Vec<_> = shown.files.iter().map(|file| {
-            (file.path.as_str(), file.changed.as_ref().map(Text::as_str))
-        });
+        let changed: Vec<_> = shown
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), file.changed.as_ref().map(Text::as_str)));
         let changed: Vec<_> = changed.collect();
         assert_eq!(changed[0].0, ".mcp.json");
-        assert_eq!(changed[1..3], [("bin/a", Some("-two\n+2")), ("bin/b", None)]);
+        assert_eq!(
+            changed[1..3],
+            [("bin/a", Some("-two\n+2")), ("bin/b", None)]
+        );
         assert_eq!(changed[3].0, "hooks/hooks.json");
         assert_eq!(changed.len(), 4);
-        let words: Vec<_> = shown.words.iter().map(|it| (it.path.as_str(), &it.text)).collect();
+        let words: Vec<_> = shown
+            .words
+            .iter()
+            .map(|it| (it.path.as_str(), &it.text))
+            .collect();
         let all = Shown::Whole(Text::new("all of it"));
         let lines = Shown::Changed(Text::new("+two"));
-        assert_eq!(words, [("skills/a/SKILL.md", &lines), ("skills/b/SKILL.md", &all)]);
+        assert_eq!(
+            words,
+            [("skills/a/SKILL.md", &lines), ("skills/b/SKILL.md", &all)]
+        );
         assert_eq!(shown.plugin.hooks.len(), 1);
         assert_eq!(shown.plugin.hooks[0].command.as_str(), "new");
         assert_eq!(shown.plugin.servers[0].command.as_str(), "\"b\"");
@@ -738,7 +749,10 @@ mod tests {
         let whole = held(&old).shown(Some(&entry), None).expect("shown");
         assert_eq!((whole.words.len(), whole.files.len()), (1, 6));
         assert!(whole.update.is_none());
-        let elsewhere = Entry { from: "/other".to_owned(), ..entry };
+        let elsewhere = Entry {
+            from: "/other".to_owned(),
+            ..entry
+        };
         assert!(held(&old).shown(Some(&elsewhere), None).is_err());
     }
 }

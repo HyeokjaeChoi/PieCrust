@@ -6,7 +6,9 @@
 use std::time::Duration;
 
 use piecrust_core::Text;
-use piecrust_protocol::plugins::{Candidate, INSTALL, Manage, NOT_USED, Plugin, Shown, TRUST, Whose};
+use piecrust_protocol::plugins::{
+    Candidate, INSTALL, Manage, NOT_USED, Plugin, Shown, TRUST, Whose,
+};
 use piecrust_protocol::{Ask, Found};
 
 use crate::Yes;
@@ -46,11 +48,11 @@ pub struct Installing {
     /// Why there is nothing to read, or why the last yes did not count.
     problem: Option<Text>,
     paragraphs: Vec<Paragraph>,
-    /// Since when the end has been on the screen, or since when it is there again.
+    /// Since when the end is on the screen.
     since: Option<Duration>,
-    /// The end has been there.
-    read: bool,
     waits: bool,
+    /// A yes is on its way.
+    sent: bool,
 }
 
 impl Installing {
@@ -106,7 +108,8 @@ impl Installing {
         let hash = candidate.hash.clone();
         let there = self.opened.iter().position(|(other, _)| other == path);
         let ask = if let Some(there) = there {
-            self.opened.remove(there);
+            // Only the text of the file as it was shown, or why it was not. Nothing was asked of it.
+            let _ = self.opened.remove(there);
             None
         } else {
             candidate.files.iter().find(|file| file.path == *path)?;
@@ -125,7 +128,6 @@ impl Installing {
         if self.candidate.is_none() || !end {
             self.since = None;
         } else {
-            self.read = true;
             self.since.get_or_insert(now);
         }
     }
@@ -135,13 +137,13 @@ impl Installing {
         Some(self.since? + HOLD)
     }
 
+    /// It counts only while the end is on the screen, so that the warning is, too.
     pub fn yes(&self, now: Duration) -> Yes {
-        if self.candidate.is_none() || !self.read {
-            Yes::Unread
-        } else if self.opens_at().is_some_and(|at| now >= at) {
-            Yes::Counts
-        } else {
-            Yes::TooEarly
+        match self.opens_at() {
+            _ if self.sent => Yes::Answered,
+            None => Yes::Unread,
+            Some(at) if now < at => Yes::TooEarly,
+            Some(_) => Yes::Counts,
         }
     }
 
@@ -151,21 +153,26 @@ impl Installing {
     }
 
     /// The user's yes to what they have read. Nothing if it does not count.
-    pub fn install(&self, now: Duration) -> Option<Ask> {
-        let candidate = self.candidate.as_ref()?;
-        if self.yes(now) != Yes::Counts {
-            return None;
-        }
-        Some(Ask::Plugins(Manage::Install {
+    pub fn install(&mut self, now: Duration) -> Option<Ask> {
+        let counts = self.yes(now) == Yes::Counts;
+        let candidate = self.candidate.as_ref().filter(|_| counts)?;
+        let yes = Manage::Install {
             from: candidate.plugin.from.clone()?,
             hash: candidate.hash.clone(),
-        }))
+        };
+        (self.sent, self.problem) = (true, None);
+        Some(Ask::Plugins(yes))
     }
 
-    /// Why the yes changed nothing. What was read stays.
-    pub fn refused(&mut self, why: Text) {
-        self.problem = Some(why);
+    /// The answer to a yes, or to a question for the list that came in between. Gives whether
+    /// there is nothing to read any more. What was read stays after a yes that changed nothing.
+    pub fn answered(&mut self, why: Option<&Text>) -> bool {
+        if !std::mem::take(&mut self.sent) {
+            return false;
+        }
+        self.problem = why.cloned();
         self.since = None;
+        why.is_none()
     }
 
     fn write(&mut self) {
@@ -354,12 +361,28 @@ mod tests {
         let mut installing = found();
         let all = |installing: &Installing| {
             let words = installing.paragraphs().iter();
-            words.map(|it| format!("{}\n", it.words)).collect::<String>()
+            words
+                .map(|it| format!("{}\n", it.words))
+                .collect::<String>()
         };
         let lines = all(&installing);
         for part in [
-            "n-ame", "v-ersion", "/f-rom", "h-ook", "s-erver", "r-un", "s-kill", "c-ommand",
-            "u-nused", "w-hole.md", "a-ll", "p-art.md", "+l-ine", "f-ile", "+c-hange", "g-one",
+            "n-ame",
+            "v-ersion",
+            "/f-rom",
+            "h-ook",
+            "s-erver",
+            "r-un",
+            "s-kill",
+            "c-ommand",
+            "u-nused",
+            "w-hole.md",
+            "a-ll",
+            "p-art.md",
+            "+l-ine",
+            "f-ile",
+            "+c-hange",
+            "g-one",
             "41개",
         ] {
             assert!(lines.contains(part), "{part}: {lines}");
@@ -370,7 +393,13 @@ mod tests {
         let path = Text::new("f-ile");
         let hash = Text::new("h-ash");
         let ask = installing.open(&path);
-        assert_eq!(ask, Some(Ask::PluginFile { hash, path: path.clone() }));
+        assert_eq!(
+            ask,
+            Some(Ask::PluginFile {
+                hash,
+                path: path.clone()
+            })
+        );
         installing.arrived(Found::PluginFile(path.clone(), Ok(Text::new("i-nside"))));
         assert!(all(&installing).contains("i-nside"));
         assert_eq!(installing.open(&path), None);
@@ -387,7 +416,10 @@ mod tests {
         let late = 10 * HOLD;
         assert_eq!(installing.yes(late), Yes::Unread);
         installing.on_screen(HOLD, false);
-        assert_eq!((installing.yes(late), installing.install(late)), (Yes::Unread, None));
+        assert_eq!(
+            (installing.yes(late), installing.install(late)),
+            (Yes::Unread, None)
+        );
         installing.on_screen(HOLD, true);
         assert_eq!(installing.yes(HOLD), Yes::TooEarly);
         assert_eq!(installing.install(HOLD), None);
@@ -401,16 +433,23 @@ mod tests {
         });
         assert_eq!(installing.install(2 * HOLD), Some(yes));
 
-        // Something is over it, or the user has gone up again: a press just after that is early.
+        // Once is enough, and a refusal leaves what was read.
+        assert_eq!(installing.yes(late), Yes::Answered);
+        assert_eq!(installing.install(late), None);
+        assert!(!installing.answered(Some(&Text::new("full"))));
+        assert_eq!(installing.problem(), Some("full"));
+        assert_eq!(installing.install(late), None);
+
+        // Something is over it, or the user has gone up again.
+        installing.on_screen(3 * HOLD, true);
         installing.on_screen(3 * HOLD, false);
-        assert_eq!(installing.yes(3 * HOLD), Yes::TooEarly);
+        assert_eq!(installing.yes(late), Yes::Unread);
         installing.on_screen(4 * HOLD, true);
         assert_eq!(installing.yes(4 * HOLD), Yes::TooEarly);
-        assert_eq!(installing.yes(5 * HOLD), Yes::Counts);
-
-        installing.refused(Text::new("full"));
-        assert_eq!(installing.problem(), Some("full"));
-        assert_eq!(installing.install(9 * HOLD), None);
+        // The list of the plugins comes for other reasons, too.
+        assert!(!installing.answered(None));
+        assert!(installing.install(5 * HOLD).is_some());
+        assert!(installing.answered(None));
 
         // Another folder is not read yet, and one that cannot be read is no plugin.
         installing.on_screen(5 * HOLD, true);
@@ -422,7 +461,10 @@ mod tests {
         installing.on_screen(late, true);
         installing.arrived(Found::PluginFolder(Err(Text::new("no"))));
         installing.on_screen(late, true);
-        assert_eq!((installing.yes(2 * late), installing.offer()), (Yes::Unread, None));
+        assert_eq!(
+            (installing.yes(2 * late), installing.offer()),
+            (Yes::Unread, None)
+        );
         assert!(installing.paragraphs().is_empty());
     }
 }

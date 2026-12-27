@@ -327,6 +327,23 @@ pub(crate) const DISCARD: Key = key(
     "버리기",
     &[(KeyCode::Backspace, NONE), (KeyCode::Delete, NONE)],
 );
+// On the page of the plugins.
+pub(crate) const INSTALL: Key = key(
+    "i",
+    "폴더에서 설치",
+    &[(KeyCode::Char('i'), NONE), (KeyCode::Char('ㅑ'), NONE)],
+);
+pub(crate) const READ_AGAIN: Key = key(
+    "r",
+    "다시 읽기",
+    &[(KeyCode::Char('r'), NONE), (KeyCode::Char('ㄱ'), NONE)],
+);
+/// Not Enter, which would turn on what somebody only wanted to look at.
+pub(crate) const TURN_ON: Key = key(
+    "s",
+    "확인하고 켜기",
+    &[(KeyCode::Char('s'), NONE), (KeyCode::Char('ㄴ'), NONE)],
+);
 /// On the page of memory, and only for what is picked there.
 pub(crate) const KEEP_NOTE: Key = key(
     "s",

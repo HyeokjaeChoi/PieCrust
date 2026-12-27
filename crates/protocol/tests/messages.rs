@@ -24,8 +24,8 @@ use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::mcp::{self, Mcp};
 use piecrust_protocol::memory::{Memory, Note, Remember};
 use piecrust_protocol::plugins::{
-    Candidate, File as Brings, Hook, Manage, Plugin, Plugins, Server as Brought, Shown, Turned, Update, When,
-    Whose, Words,
+    Candidate, File as Brings, Hook, Manage, Plugin, Plugins, Server as Brought, Shown, Turned,
+    Update, When, Whose, Words,
 };
 use piecrust_protocol::points::{At, Effect, Listed, Look, Mark, Restore, WayBack, WaysBack};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
