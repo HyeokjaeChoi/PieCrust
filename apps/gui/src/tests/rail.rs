@@ -5,6 +5,7 @@ use piecrust_core::cost::Cost;
 use piecrust_testkit::replay::found;
 
 use super::*;
+use crate::shared::kit::{KitEnv, theme};
 
 /// What has no icon of its own in the rail.
 const OTHERS: [(&str, char); 5] = [
@@ -231,4 +232,77 @@ fn cp13_gui_menu_of_the_rail_stays_over_an_approval() {
     ui.asks(&fixtures::questions()[0].0);
     ui.settle();
     assert_eq!(ui.names("menuitemradio"), [""; 0]);
+}
+
+#[test]
+fn cp12_gui_state_of_a_row_in_the_menu_of_the_rail_moves_its_shortcut() {
+    let k = theme::build(&KitEnv::new(false));
+    // As the system writes it.
+    let before = if cfg!(target_os = "macos") {
+        "⇧⌘"
+    } else {
+        "Ctrl+Shift+"
+    };
+    let [todo, guidance, mcp, costs, environment] =
+        ["L", "I", "K", "E", "G"].map(|letter| format!("{before}{letter}"));
+    let damaged = Cost {
+        damaged: true,
+        ..Cost::default()
+    };
+    for open in [false, true] {
+        let mut ui = Ui::new(USUAL);
+        ui.events([Event::Costs(damaged.clone())]);
+        // The dot of the row of an open panel is at its right, too.
+        ui.chord(Key::Command(if open { 'l' } else { 'd' }), SHIFTED);
+        ui.click("button", "패널 더 보기, 비용: 확인 필요");
+        let elements = ui.window.elements();
+        let menu = elements.iter().find(|element| element.role == "menu");
+        let menu = menu.unwrap();
+        let [menu_left, _, menu_width, _] = menu.rect;
+        // What the menu itself shows.
+        let text = |words: &str| {
+            let found = elements.iter().find(|element| {
+                let [left, _, width, _] = element.rect;
+                let inside = menu_left <= left && left + width <= menu_left + menu_width;
+                inside && element.text.as_deref() == Some(words)
+            });
+            found.unwrap_or_else(|| panic!("no {words}: {:?}", ui.texts()))
+        };
+        // The shortcuts end where each other does.
+        let ends: Vec<f32> = [&todo, &guidance, &mcp, &costs, &environment]
+            .iter()
+            .map(|shortcut| text(shortcut).rect[0] + text(shortcut).rect[2])
+            .collect();
+        let apart = ends.iter().any(|end| (end - ends[0]).abs() > 0.5);
+        assert!(!apart, "{open}: {ends:?}");
+        let starts = [text("할 일").rect[0], text("비용").rect[0]];
+        assert!((starts[0] - starts[1]).abs() < 0.5, "{starts:?}");
+        // What waits stands before the column: the dot of the rail, and words without a ground.
+        let state = text("확인 필요");
+        let [left, top, width, height] = state.rect;
+        assert!(left + width <= text(&costs).rect[0], "{state:#?}");
+        assert_eq!(state.text_color, Some(k.fg.muted), "{state:#?}");
+        let (x, y) = (left + width / 2.0, top + height / 2.0);
+        let line = elements.iter().find(|element| {
+            element.role == "menuitemradio" && element.accessible_name.as_deref() == Some("비용")
+        });
+        let line = line.unwrap();
+        assert_eq!(line.description.as_deref(), Some("확인 필요"), "{line:#?}");
+        // Not of the panel that the menu lies over.
+        let of_menu = elements.iter().filter(|e| e.path.starts_with(&menu.path));
+        let grounds = of_menu.filter(|element| {
+            let [l, t, w, h] = element.rect;
+            let around = l <= x && x <= l + w && t <= y && y <= t + h;
+            around && h < line.rect[3] - 1.0 && element.fill.a > 0.0
+        });
+        assert_eq!(grounds.count(), 0, "{open}");
+        let dot = elements.iter().any(|element| {
+            let [l, t, w, h] = element.rect;
+            element.fill == k.fg.warning
+                && (w, h) == (theme::DOT, theme::DOT)
+                && l + w <= left
+                && (t + h / 2.0 - y).abs() < 2.0
+        });
+        assert!(dot, "{open}: no dot");
+    }
 }

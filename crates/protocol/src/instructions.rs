@@ -63,7 +63,10 @@ impl Part {
             title.push_str(" · 실행 파일");
         }
         if self.text.is_none() {
-            title.push_str(&format!(" · 내용을 보일 수 없음, {}바이트", self.size));
+            title.push_str(&format!(
+                " · 내용을 보일 수 없음, {}",
+                crate::size(self.size)
+            ));
         } else if self.strange > 0 {
             title.push_str(&format!(" · 글이 아닌 바이트 {}개", self.strange));
         } else if self.size == 0 {
@@ -222,6 +225,28 @@ impl Instructions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cp12_size_of_a_file_is_said_in_another_form_than_elsewhere() {
+        let part = |size| Part {
+            path: Text::new("a"),
+            runs: false,
+            size,
+            strange: 0,
+            text: None,
+        };
+        for (size, said) in [
+            (7, "7바이트"),
+            (999, "999바이트"),
+            (1000, "1,000바이트"),
+            (1023, "1,023바이트"),
+            (48213, "47 KiB"),
+            (3 << 20, "3.0 MiB"),
+        ] {
+            let title = format!("\"a\" · 내용을 보일 수 없음, {said}");
+            assert_eq!(part(size).title(), title);
+        }
+    }
 
     #[test]
     fn cp12_changed_instructions_are_not_announced() {
