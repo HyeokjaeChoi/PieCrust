@@ -1246,9 +1246,9 @@ impl Started {
         self.hooks.clone()
     }
 
-    /// `None` if the conversation may go to the maker of this model already. Else what lets it,
-    /// once the user has chosen the model: it reads the key of that maker, for which the system may
-    /// ask the user, so it takes any time. Never do this for what pi says of its model.
+    /// `None` if the maker of this model is open already. Else what opens it, once the user has
+    /// chosen the model: it reads the key of that maker, for which the system may ask the user, so
+    /// it takes any time. Never do this for what pi says of its model.
     pub fn opening(
         &self,
         model: &str,
@@ -1256,6 +1256,12 @@ impl Started {
         let maker = makers::of(model).filter(|maker| !self.opened.makers.is_open(maker))?;
         let opened = self.opened.clone();
         Some(async move { opened.open(maker).await })
+    }
+
+    /// The user has chosen this model, and its maker is open. From now on the conversation goes
+    /// there and to no other maker. With `None`, and before the first call, it goes nowhere.
+    pub fn choose(&self, model: Option<&str>) {
+        self.opened.makers.choose(model.and_then(makers::of));
     }
 
     /// The servers that run in the sandbox.

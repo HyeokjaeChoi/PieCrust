@@ -8,7 +8,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, mpsc};
 use tokio_rustls::server::TlsStream;
 
-use piecrust_policy::makers::ANTHROPIC;
+use piecrust_policy::makers::{ANTHROPIC, MINIMAX};
 
 use super::{
     Authority, BODY, KEY, LLM_ADDRESS, OK, Reply, TARGET, World, find, llm, outside, read_request,
@@ -645,6 +645,8 @@ async fn cp06_answer_is_held_back_until_upstream_has_finished() {
         arrived.extend_from_slice(&buffer[..count]);
     }
     assert!(find(&arrived, b"message_stop").is_none());
+    // An answer that has begun is paid for. It arrives, whatever the user has chosen meanwhile.
+    world.makers.choose(Some(&MINIMAX));
     proceed.add_permits(1);
     stream.read_to_end(&mut arrived).await.unwrap();
     let reply = Reply::parse(&arrived);

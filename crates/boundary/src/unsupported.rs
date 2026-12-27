@@ -219,6 +219,10 @@ impl Started {
         match self.never {}
     }
 
+    pub fn choose(&self, _model: Option<&str>) {
+        match self.never {}
+    }
+
     pub fn instructions(&self) -> &piecrust_protocol::instructions::Instructions {
         match self.never {}
     }
