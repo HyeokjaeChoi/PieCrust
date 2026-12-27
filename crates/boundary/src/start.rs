@@ -30,8 +30,6 @@ use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
-#[cfg(target_os = "macos")]
-use crate::KEY_SERVICE;
 use crate::apart::{self, Apart};
 use crate::approvals::{self, Approvals, BringOut, Driver, Unasked};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
@@ -58,6 +56,8 @@ use crate::{
     Start, Surroundings, WithoutGit, servers, shim,
 };
 use crate::{instructions, points};
+#[cfg(target_os = "macos")]
+use piecrust_core::keys::SERVICE as KEY_SERVICE;
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
 const MAX_POLICY_FILE: u64 = 1 << 20;
@@ -510,38 +510,41 @@ async fn begin(
     let cli = pi_cli.clone();
     let of_folder = own.clone();
     let is_apart = apart.is_some();
-    let (policy, mut inputs, commits, uses_lfs, commands, asked, programs) = part(move || {
-        if let Some(record) = &kept {
-            continue_record(record, &inputs.session_dir)?;
-        }
-        let git = git_of(&inputs.developer_dir);
-        let author = commands.author(&git, own.as_deref());
-        let excludes = commands.excludes(&git, own.as_deref());
-        let commits = match own {
-            None => {
-                // The sandbox keeps the name taken. What is there before the look at the
-                // repositories counts as the user's, also if they run `git init` meanwhile.
-                #[cfg(target_os = "linux")]
-                make_directory(&inputs.git_dir)
-                    .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
-                Err(WithoutGit::NotTheRoot)
-            }
-            Some(own) => own_git(&own, &mut inputs, &policy, is_apart)?,
-        };
-        let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
-        let git = commits.as_ref().ok().map(Commits::git_version);
-        let programs = versions(&node_dir, &cli, git);
-        Ok((
-            policy,
-            inputs,
-            commits,
-            uses_lfs,
-            commands,
-            (author, excludes),
-            programs,
-        ))
-    })
-    .await?;
+    let (goes_on, policy, mut inputs, commits, uses_lfs, commands, asked, programs) =
+        part(move || {
+            let goes_on = match &kept {
+                Some(record) => continue_record(record, &inputs.session_dir)?,
+                None => false,
+            };
+            let git = git_of(&inputs.developer_dir);
+            let author = commands.author(&git, own.as_deref());
+            let excludes = commands.excludes(&git, own.as_deref());
+            let commits = match own {
+                None => {
+                    // The sandbox keeps the name taken. What is there before the look at the
+                    // repositories counts as the user's, also if they run `git init` meanwhile.
+                    #[cfg(target_os = "linux")]
+                    make_directory(&inputs.git_dir)
+                        .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
+                    Err(WithoutGit::NotTheRoot)
+                }
+                Some(own) => own_git(&own, &mut inputs, &policy, is_apart)?,
+            };
+            let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
+            let git = commits.as_ref().ok().map(Commits::git_version);
+            let programs = versions(&node_dir, &cli, git);
+            Ok((
+                goes_on,
+                policy,
+                inputs,
+                commits,
+                uses_lfs,
+                commands,
+                (author, excludes),
+                programs,
+            ))
+        })
+        .await?;
     let policy = if apart.as_ref().is_some_and(|apart| !apart.made) {
         let commits = commits.as_ref();
         commits.map_err(|why| Refusal::Apart(why.to_string()))?;
@@ -658,25 +661,43 @@ async fn begin(
         llm_key,
     };
     // Without a limit here: a person may have to answer.
-    if let Some(maker) = maker {
-        opened.open(maker).await?;
-    }
-    // One that was chosen before an update may be no longer in the table. No other takes its place:
-    // that would send the conversation to a maker that the user has not chosen.
-    let model = match maker {
-        Some(_) => Ok(model),
-        None => Err(format!(
-            "이 세션에서 고른 모델이 이 버전의 모델 목록에 없습니다: {}",
-            shown(&model)
-        )),
+    let refused = match maker {
+        Some(maker) => opened.open(maker).await.err(),
+        None => None,
     };
+    // A conversation can be read without any key, and its model be chosen again when there is one.
+    let begins = refused.is_none() || goes_on;
     let offered = part(move || {
-        let offered =
-            |&other: &&'static Maker| Some(other) == maker || has_llm_key(other) != Some(false);
+        let offered = |&other: &&'static Maker| match Some(other) == maker {
+            true => begins,
+            // Without any key, a new session would begin for nothing.
+            false => has_llm_key(other).unwrap_or(begins),
+        };
         let offered = makers::MAKERS.into_iter().filter(offered);
         Ok(offered.collect::<Vec<&Maker>>())
     });
-    let offered = offered.await?;
+    let mut offered = offered.await?;
+    // No other maker takes the place of one that cannot be opened, or that has no such model any more
+    // after an update: that would send the conversation where the user has not chosen it to go.
+    let model = match refused {
+        Some(refusal) if offered.is_empty() => return Err(refusal),
+        Some(refusal) if goes_on => Err(format!(
+            "{refusal}\n그 뒤 이 세션의 모델({})을 다시 고르거나, 다른 모델을 고르세요",
+            shown(&model)
+        )),
+        Some(refusal) => Err(format!(
+            "{refusal}\n그 뒤 세션을 다시 열거나, 다른 모델을 고르세요"
+        )),
+        None if maker.is_none() => Err(format!(
+            "이 세션에서 고른 모델이 이 버전의 모델 목록에 없습니다: {}",
+            shown(&model)
+        )),
+        None => Ok(model),
+    };
+    // pi does not start without a model. No maker is opened by this.
+    if offered.is_empty() {
+        offered.extend(makers::of(MODEL));
+    }
     let remote = servers.remote();
     let remote: Vec<_> = remote
         .map(|(name, remote)| (name.clone(), remote.clone()))
@@ -1133,14 +1154,15 @@ pub(crate) fn sweep(
     Ok(left.into_iter().map(sweep).collect())
 }
 
-/// Puts what is kept of a conversation into the directory of the session that continues it.
-fn continue_record(record: &Path, session_dir: &Path) -> Result<(), Refusal> {
+/// Puts what is kept of a conversation into the directory of the session that continues it, and
+/// says whether there was one.
+fn continue_record(record: &Path, session_dir: &Path) -> Result<bool, Refusal> {
     let kept = match fs::File::open(record) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         kept => kept,
     };
     kept.and_then(|mut kept| io::copy(&mut kept, &mut private_file(&session_dir.join(RECORD))?))
-        .map(drop)
+        .map(|_| true)
         .map_err(|error| directory_problem(record, error))
 }
 
