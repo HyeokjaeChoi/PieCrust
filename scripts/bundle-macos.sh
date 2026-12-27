@@ -47,12 +47,14 @@ cp packages/pi-extension/package.json "$resources/pi/packages/pi-extension/"
 # pnpm writes where it was run and where its store is. Nothing needs that to run pi.
 rm -f "$resources"/pi/node_modules/.modules.yaml "$resources"/pi/node_modules/.pnpm-workspace-state*
 find "$resources/pi" -name .bin -type d -prune -exec rm -rf {} +
+# No examples, one of which is a game built from code under the GPL, and no pictures.
+node scripts/prune-pi.mjs "$resources/pi/node_modules"
 
 echo "bundle: licences"
 cp LICENSE-MIT LICENSE-APACHE "$resources/licenses/"
-cp apps/gui/fonts/LICENSE-*.txt apps/gui/fonts/SOURCES.txt "$resources/licenses/"
+cp apps/gui/fonts/LICENSE-*.txt apps/gui/fonts/SOURCES.txt apps/gui/LICENSE-Lucide.txt "$resources/licenses/"
 cargo metadata --format-version 1 --locked --filter-platform "$(rustc -vV | sed -n 's/^host: //p')" |
-  node scripts/notices.mjs "$resources/pi/node_modules" >"$resources/licenses/THIRD-PARTY.txt"
+  node scripts/notices.mjs "$resources/pi" >"$resources/licenses/THIRD-PARTY.txt"
 
 echo "bundle: icon"
 icons=$(mktemp -d)/PieCrust.iconset
@@ -100,4 +102,12 @@ if grep -rqaF -e "$root" -e "$HOME/" "$app"; then
   grep -rlaF -e "$root" -e "$HOME/" "$app" >&2
   exit 1
 fi
+# pi as it lies in the app, without what was left out above.
+if [ -n "$(find "$app" \( -path '*/examples/*' -o -name doom.wasm \))" ]; then
+  echo "bundle: the app holds examples of a package" >&2
+  exit 1
+fi
+HOME=$(mktemp -d) node "$resources/pi/packages/pi-extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js" --version >/dev/null
 echo "bundle: $app"
+echo "bundle: before you give this app to others, see to what has no licence text:"
+sed -n '/^What has no licence text here/,/^npm packages/p' "$resources/licenses/THIRD-PARTY.txt" | grep -v -e '^npm packages' -e '^=*$' -e '^$'
