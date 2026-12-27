@@ -699,7 +699,10 @@ impl Ledger {
         let known = match &end {
             End::Free | End::Unsaid => None,
             End::Counted(attempts) => attempts.first().map(|(model, tokens)| (model, tokens)),
-            End::Cut { by, begun, .. } => by.as_ref().zip(begun.as_ref()),
+            End::Cut { by, begun, .. } => {
+                let begins = makers::of(hold.asked()).is_some_and(|maker| maker.way.begins());
+                begins.then_some(by.as_ref().zip(begun.as_ref())).flatten()
+            }
         };
         if let (Some((model, tokens)), Some(mark)) = (known, hold.mark)
             && same(model, hold.asked())

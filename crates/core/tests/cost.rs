@@ -74,13 +74,13 @@ fn cp26_model_that_the_limit_may_block_is_chosen_without_a_word() {
     let of_images = limited(0).warning("kimi-k3").unwrap();
     assert!(of_images.starts_with("Kimi K3의 ") && of_images.ends_with(&format!("{images}.")));
     assert!(!of_images.contains("답의 길이"));
-    for bounded in [
-        OPUS,
-        "qwen3.8-flash",
-        "deepseek-flash",
-        "nobody-knows-it",
-        "",
-    ] {
+    assert!(
+        limited(0)
+            .warning("deepseek-flash")
+            .unwrap()
+            .contains("답의 길이를 제한하면 생각의 길이도 제한되는지")
+    );
+    for bounded in [OPUS, "qwen3.8-flash", "nobody-knows-it", ""] {
         assert_eq!(limited(0).warning(bounded), None, "{bounded}");
     }
 }

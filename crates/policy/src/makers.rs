@@ -63,9 +63,16 @@ pub enum Way {
         begins: bool,
     },
     /// Chat Completions of OpenAI, with the field that bounds the answer.
-    Chat { maximum: &'static str },
+    Chat {
+        maximum: &'static str,
+        /// Whether an early usage chunk before `finish_reason` already says what was read.
+        begins: bool,
+    },
     /// Mistral's own form of it. pi asks for it at another place.
-    Mistral,
+    Mistral {
+        /// Whether an early usage chunk before `finish_reason` already says what was read.
+        begins: bool,
+    },
 }
 
 impl Way {
@@ -74,7 +81,7 @@ impl Way {
         match self {
             Self::Messages { .. } => crate::llm::TARGET,
             Self::Chat { .. } => "/chat/completions",
-            Self::Mistral => "/v1/chat/completions",
+            Self::Mistral { .. } => "/v1/chat/completions",
         }
     }
 
@@ -83,24 +90,35 @@ impl Way {
     pub fn key_from_pi(&self) -> (&'static str, &'static str) {
         match self {
             Self::Messages { .. } => ANTHROPIC.key,
-            Self::Chat { .. } | Self::Mistral => BEARER,
+            Self::Chat { .. } | Self::Mistral { .. } => BEARER,
         }
     }
 
     /// The field that bounds the answer.
     pub fn maximum(&self) -> &'static str {
         match self {
-            Self::Chat { maximum } => maximum,
-            Self::Messages { .. } | Self::Mistral => "max_tokens",
+            Self::Chat { maximum, .. } => maximum,
+            Self::Messages { .. } | Self::Mistral { .. } => "max_tokens",
+        }
+    }
+
+    /// Whether an early usage event or chunk already says what was read.
+    pub fn begins(&self) -> bool {
+        match *self {
+            Self::Messages { begins, .. }
+            | Self::Chat { begins, .. }
+            | Self::Mistral { begins } => begins,
         }
     }
 }
 
 const CHAT: Way = Way::Chat {
     maximum: "max_tokens",
+    begins: false,
 };
 const NEWER_CHAT: Way = Way::Chat {
     maximum: "max_completion_tokens",
+    begins: false,
 };
 const BEARER: (&str, &str) = ("authorization", "Bearer ");
 
@@ -201,7 +219,9 @@ pub static MINIMAX: Maker = Maker {
 };
 
 /// These are the prices of the busy hours. At other times it takes half of them. That `max_tokens`
-/// bounds the thinking too is how its documents read, but no sentence says so alone.
+/// bounds the thinking too is how its documents read, but no sentence says so alone and no real key
+/// has checked it yet. So the documented 384K ceiling (defaults: 8K non-thinking, 64K thinking, up
+/// to 128K at `reasoning_effort: "max"`) is held for each request until then.
 pub static DEEPSEEK: Maker = Maker {
     id: "deepseek",
     name: "DeepSeek",
@@ -215,6 +235,7 @@ pub static DEEPSEEK: Maker = Maker {
         Model {
             image: Some(1_200),
             window: MILLION,
+            longest: 393_216,
             ..model(
                 "deepseek-flash",
                 "DeepSeek Flash",
@@ -224,6 +245,7 @@ pub static DEEPSEEK: Maker = Maker {
         Model {
             image: Some(0),
             window: MILLION,
+            longest: 393_216,
             ..model(
                 "deepseek-v4-pro",
                 "DeepSeek V4 Pro",
@@ -382,7 +404,7 @@ pub static MISTRAL: Maker = Maker {
     others: &["api.eu.mistral.ai", "api.us.mistral.ai"],
     target: "/v1/chat/completions",
     key: BEARER,
-    way: Way::Mistral,
+    way: Way::Mistral { begins: false },
     models: &[Model {
         image: None,
         window: MILLION,

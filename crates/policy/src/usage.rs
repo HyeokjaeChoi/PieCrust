@@ -24,6 +24,8 @@ pub struct Meter {
     failed: bool,
     /// It has said why the answer ends here.
     ended: bool,
+    /// A present `usage` could not be read, so no earlier count is trusted.
+    poisoned: bool,
     way: Option<Way>,
     /// Who answers, and what the API has said of the input.
     model: Option<String>,
@@ -61,7 +63,7 @@ impl Meter {
 
     fn keep(&mut self, part: &[u8]) {
         let most = match self.way {
-            Some(Way::Chat { .. } | Way::Mistral) => LONG_LINE,
+            Some(Way::Chat { .. } | Way::Mistral { .. }) => LONG_LINE,
             Some(Way::Messages { .. }) | None => LINE,
         };
         self.skips |= self.line.len() + part.len() > most;
@@ -78,7 +80,7 @@ impl Meter {
             return;
         };
         match self.way {
-            Some(Way::Chat { .. } | Way::Mistral) => return self.piece(data),
+            Some(Way::Chat { .. } | Way::Mistral { .. }) => return self.piece(data),
             Some(Way::Messages { .. }) | None => {}
         }
         // Most lines are pieces of text and need no more than this.
@@ -131,18 +133,27 @@ impl Meter {
         let choices = piece.member("choices").map_or(&[][..], Json::items);
         let reasons = choices.iter().map(|choice| choice.member("finish_reason"));
         self.ended |= reasons.filter_map(text).any(|reason| !reason.is_empty());
-        let inner = || {
+        fn present<'a, 'b>(value: Option<&'a Json<'b>>) -> Option<&'a Json<'b>> {
+            value.filter(|usage| !matches!(usage, Json::Null))
+        }
+        let usage = present(piece.member("usage")).or_else(|| {
             choices
                 .iter()
-                .find_map(|choice| in_chat(choice.member("usage")?))
+                .find_map(|choice| present(choice.member("usage")))
+        });
+        let Some(usage) = usage else {
+            return;
         };
-        let Some(tokens) = piece.member("usage").and_then(in_chat).or_else(inner) else {
+        let Some(tokens) = in_chat(usage) else {
+            self.counted = None;
+            self.begun = None;
+            self.poisoned = true;
             return;
         };
         if self.ended {
             let model = self.model.clone().unwrap_or_default();
             self.counted = Some(vec![(model, tokens)]);
-        } else {
+        } else if self.way.is_some_and(|way| way.begins()) {
             self.begun = Some(tokens);
         }
     }
@@ -198,6 +209,9 @@ impl Meter {
 
     /// `whole` says that the answer came to its end, `after` is the time since the request was sent.
     pub fn end_of(self, whole: bool, after: Duration, by_user: bool) -> End {
+        if self.poisoned {
+            return End::Unsaid;
+        }
         match self.counted {
             Some(attempts) => End::Counted(attempts),
             // It was written to its end, and what it cost is not there or in another form. Or it
@@ -224,7 +238,11 @@ pub(crate) fn text<'a>(value: Option<&'a Json<'_>>) -> Option<&'a str> {
 /// written to the cache, and that never costs less. What the model has thought is part of the
 /// completion, and if a maker counts it beside that, the total still has it.
 fn in_chat(usage: &Json<'_>) -> Option<Tokens> {
-    let details = usage.member("prompt_tokens_details");
+    let details = match usage.member("prompt_tokens_details") {
+        None | Some(Json::Null) => None,
+        Some(value @ Json::Object(_)) => Some(value),
+        Some(_) => return None,
+    };
     let prompt = usage.member("prompt_tokens")?.count()?;
     let read = part(details.and_then(|details| details.member("cached_tokens")))?
         .max(part(usage.member("prompt_cache_hit_tokens"))?)

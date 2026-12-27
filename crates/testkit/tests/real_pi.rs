@@ -520,7 +520,7 @@ fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
         match maker.way {
             // Those that pi does not offer may answer.
             Way::Messages { .. } => assert!(maker.models.iter().any(|model| offered(model.id))),
-            Way::Chat { .. } | Way::Mistral => {
+            Way::Chat { .. } | Way::Mistral { .. } => {
                 assert!(
                     maker.models.iter().all(|model| offered(model.id)),
                     "{}",
@@ -561,7 +561,7 @@ fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
                     let parts: &[&str] = match maker.way {
                         Way::Messages { .. } => &["redacted_thinking", "image", "is_error", "late"],
                         // One without images must not be sent any: the proxy would refuse it.
-                        Way::Chat { .. } | Way::Mistral => {
+                        Way::Chat { .. } | Way::Mistral { .. } => {
                             let pictures = maker.model(id).unwrap().image != Some(0);
                             assert_eq!(sent.contains("\"data:image/png;base64,"), pictures, "{id}");
                             &["tool_call_id", "late"]

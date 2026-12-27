@@ -84,7 +84,7 @@ OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 �
 | Google | `gemini-4-hydrogen` 1.50/0.075/7.50, `gemini-4-neon` 3/0.15/15 | 2027-01-12부터 cache 쓰기가 입력의 1.25배 [google-pricing] | 예 [google-thinking] |
 | xAI | `grok-4.7` 2/0.50/6 [xai-pricing] | 입력 200K부터 두 배. 미국 host는 10% 더 [xai-regions] | 찾지 못함 |
 | Meta | `muse-spark-1.3` 1.25/0.15/4.25 | | 예 [meta-resp] |
-| DeepSeek | `deepseek-flash` 0.30/0.006/1.20, `deepseek-v4-pro` 1.32/0.044/3.96 [deepseek-pricing] | 붐비는 시간의 값이다. 그 밖에는 절반 | 예. `max_tokens`의 기본값이 생각하지 않을 때 8K, 생각할 때 64K다 [deepseek-chat] |
+| DeepSeek | `deepseek-flash` 0.30/0.006/1.20, `deepseek-v4-pro` 1.32/0.044/3.96 [deepseek-pricing] | 붐비는 시간의 값이다. 그 밖에는 절반 | 그렇게 읽히나 한 문장으로 적힌 곳이 없다. `max_tokens`의 기본값이 생각하지 않을 때 8K, 생각할 때 64K(`reasoning_effort: "max"`일 때 128K까지), 문서상 상한은 384K(`393_216`)다 [deepseek-chat]. 진짜 키로 확인하기 전까지 상한을 잡아 둔다 |
 | Moonshot | `kimi-k3.1-pro` 2/0.20/10, `kimi-k3` 3/0.30/15 [kimi-pricing] | cache 쓰기는 5분짜리가 입력과 같은 값이고, 1시간짜리는 요청이 따로 정해야 한다 | 예 [kimi-think] |
 | MiniMax | `MiniMax-M4` 0.80/0.05/3.10, `MiniMax-M3.1-Flash` 0.15/0.015/0.60 [minimax-price] | 미국 host는 1.5배. pi에 든 `MiniMax-M3`와 `M2.7`은 문서가 옛 모델로 적어 넣지 않는다 | 예 [minimax-anthropic] |
 | Z.ai | `glm-5.4` 1.40/0.26/4.40, `glm-5.3-flash` 0.15/0.03/0.50 [zai-price] | | 찾지 못함 |

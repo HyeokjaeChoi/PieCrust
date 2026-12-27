@@ -4,7 +4,10 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use piecrust_policy::cost::NotSent;
-use piecrust_policy::makers::{ANTHROPIC, DEEPSEEK, MINIMAX};
+use piecrust_policy::makers::{
+    ALIBABA, ANTHROPIC, DEEPSEEK, MINIMAX, MISTRAL, MOONSHOT, STEPFUN, SUBQUADRATIC, UPSTAGE, Way,
+    XIAOMI, ZAI,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -265,60 +268,127 @@ async fn cp30_image_of_a_size_that_nobody_knows_leaves_under_a_limit() {
     assert!(other_requests.try_recv().is_ok());
 }
 
-/// A maker with an API of the Chat kind: its own place, its own fields, and what it cost.
+/// Every maker with an API of the Chat or Mistral kind: its own host, path, header, maximum field,
+/// `stream_options`, and what it cost.
 #[tokio::test]
 async fn cp30_chat_request_leaves_as_one_for_claude() {
-    let authority = Authority::new();
-    let (first, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
-    let answer = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
-        data: {\"model\":\"deepseek-flash\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\
-        \"usage\":{\"prompt_tokens\":1000000,\"prompt_cache_hit_tokens\":500000,\
-        \"completion_tokens\":100000,\"total_tokens\":1100000}}\n\ndata: [DONE]\n\n";
-    let (second, mut other_requests) = llm(authority.server("api.deepseek.com"), answer).await;
-    let mut fake = outside(&authority, first);
-    fake.names
-        .insert("api.deepseek.com.".to_owned(), vec![OTHER_ADDRESS]);
-    let address = SocketAddr::new(OTHER_ADDRESS, 443);
-    fake.routes.insert(address, second);
-    let world = World::new("", fake).await;
-    world.makers.open(&DEEPSEEK, OTHER_KEY.into()).unwrap();
-    world.makers.choose(Some(&DEEPSEEK));
+    let makers = [
+        &DEEPSEEK,
+        &MOONSHOT,
+        &ZAI,
+        &ALIBABA,
+        &MISTRAL,
+        &XIAOMI,
+        &STEPFUN,
+        &UPSTAGE,
+        &SUBQUADRATIC,
+    ];
+    for (index, maker) in makers.into_iter().enumerate() {
+        let model = &maker.models[0];
+        let authority = Authority::new();
+        let (first, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
+            data: {{\"model\":\"{}\",\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}],\
+            \"usage\":{{\"prompt_tokens\":1000000,\"prompt_cache_hit_tokens\":500000,\
+            \"completion_tokens\":100000,\"total_tokens\":1100000}}}}\n\ndata: [DONE]\n\n",
+            model.id
+        )
+        .leak();
+        let (second, mut other_requests) = llm(authority.server(maker.host), answer).await;
+        let mut fake = outside(&authority, first);
+        let ip = IpAddr::V4(Ipv4Addr::new(47, 252, 72, 194 + index as u8));
+        fake.names.insert(format!("{}.", maker.host), vec![ip]);
+        let address = SocketAddr::new(ip, 443);
+        fake.routes.insert(address, second);
+        let world = World::new("", fake).await;
+        world.makers.open(maker, OTHER_KEY.into()).unwrap();
+        world.makers.choose(Some(maker));
 
-    let body = r#"{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"stream":true,"store":false,"max_tokens":10"#;
-    let target = "POST /llm/deepseek/chat/completions";
-    assert_eq!(world.chat_status(target, &format!("{body}}}")).await, 200);
-    let seen = other_requests.try_recv().unwrap();
-    let sent = format!(r#"{body},"stream_options":{{"include_usage":true}}}}"#);
-    let mut lines: Vec<&str> = seen.head.split("\r\n").collect();
-    lines.retain(|line| !line.is_empty());
-    assert_eq!(lines.remove(0), "POST /chat/completions HTTP/1.1");
-    lines.sort_unstable();
-    assert_eq!(
-        lines,
-        [
-            "accept-encoding: identity",
-            "accept: application/json",
-            "authorization: Bearer sk-api-MARKER-OF-THE-OTHER-KEY",
-            &format!("content-length: {}", sent.len()),
-            "content-type: application/json",
-            "host: api.deepseek.com",
-            "user-agent: piecrust",
-        ]
-    );
-    assert_eq!(seen.body, sent.as_bytes());
-    assert!(requests.try_recv().is_err());
-    // $0.30, $0.006 and $1.20 for a million tokens.
-    let spent = 150_000 + 3_000 + 120_000;
-    let account = world.settled().await;
-    assert_eq!((account.spent, account.guessed), (spent, 0));
+        let field = maker.way.maximum();
+        let other_field = match field {
+            "max_tokens" => "max_completion_tokens",
+            _ => "max_tokens",
+        };
+        let body = format!(
+            r#"{{"model":"{}","messages":[{{"role":"user","content":"hi"}}],"stream":true,"store":false,"{field}":10"#,
+            model.id
+        );
+        let target = format!("POST /llm/{}{}", maker.id, maker.way.target());
+        assert_eq!(
+            world.chat_status(&target, &format!("{body}}}")).await,
+            200,
+            "{}",
+            maker.id
+        );
+        let seen = other_requests.try_recv().unwrap();
+        let sent = match maker.way {
+            Way::Chat { .. } => format!(r#"{body},"stream_options":{{"include_usage":true}}}}"#),
+            Way::Mistral { .. } => format!("{body}}}"),
+            Way::Messages { .. } => unreachable!(),
+        };
+        let mut lines: Vec<&str> = seen.head.split("\r\n").collect();
+        lines.retain(|line| !line.is_empty());
+        assert_eq!(
+            lines.remove(0),
+            format!("POST {} HTTP/1.1", maker.target),
+            "{}",
+            maker.id
+        );
+        lines.sort_unstable();
+        assert_eq!(
+            lines,
+            [
+                "accept-encoding: identity",
+                "accept: application/json",
+                "authorization: Bearer sk-api-MARKER-OF-THE-OTHER-KEY",
+                &format!("content-length: {}", sent.len()),
+                "content-type: application/json",
+                &format!("host: {}", maker.host),
+                "user-agent: piecrust",
+            ],
+            "{}",
+            maker.id
+        );
+        assert_eq!(seen.body, sent.as_bytes(), "{}", maker.id);
+        assert!(requests.try_recv().is_err(), "{}", maker.id);
+        // 500k uncached input, 500k cache read, 100k output.
+        let spent = (500_000 * model.price.write
+            + 500_000 * model.price.read
+            + 100_000 * model.price.output)
+            / 1_000;
+        let account = world.settled().await;
+        assert_eq!((account.spent, account.guessed), (spent, 0), "{}", maker.id);
 
-    // Without a number that bounds the answer it would cost what the maker likes.
-    let without = body.replace(r#","max_tokens":10"#, "}");
-    assert_eq!(world.chat_status(target, &without).await, 400);
-    let wrong = "POST /llm/deepseek/v1/messages?beta=true";
-    // No maker is named there, so the token is asked for as Claude's client sends it.
-    assert_eq!(world.status(wrong, &format!("{body}}}")).await, 404);
-    assert!(requests.try_recv().is_err() && other_requests.try_recv().is_err());
+        // Without the maker's own maximum field (or with only the other one) nothing is sent.
+        let without = body.replace(&format!(r#","{field}":10"#), "}");
+        assert_eq!(
+            world.chat_status(&target, &without).await,
+            400,
+            "{}",
+            maker.id
+        );
+        let swapped = body.replace(field, other_field) + "}";
+        assert_eq!(
+            world.chat_status(&target, &swapped).await,
+            400,
+            "{}",
+            maker.id
+        );
+        let wrong = format!("POST /llm/{}/v1/messages?beta=true", maker.id);
+        // No maker is named there, so the token is asked for as Claude's client sends it.
+        assert_eq!(
+            world.status(&wrong, &format!("{body}}}")).await,
+            404,
+            "{}",
+            maker.id
+        );
+        assert!(
+            requests.try_recv().is_err() && other_requests.try_recv().is_err(),
+            "{}",
+            maker.id
+        );
+    }
 }
 
 /// pi's client for these sends its key, which is the token of the session, in another header.

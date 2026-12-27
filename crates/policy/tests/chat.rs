@@ -66,7 +66,7 @@ fn tool(name: &str) -> Value {
 
 /// Every form that pi 1.10.0 gives a request, for a maker of this kind and for Mistral.
 fn everything(model: &str) -> Value {
-    let mistral = maker(model).way == Way::Mistral;
+    let mistral = matches!(maker(model).way, Way::Mistral { .. });
     let picture = match mistral {
         true => json!(PICTURE),
         false => json!({"url": PICTURE}),
@@ -115,7 +115,7 @@ fn small(model: &str) -> Value {
 
 /// The models of the table whose maker has an API of this kind.
 fn chatting() -> impl Iterator<Item = &'static Model> {
-    let chats = |maker: &&Maker| matches!(maker.way, Way::Chat { .. } | Way::Mistral);
+    let chats = |maker: &&Maker| matches!(maker.way, Way::Chat { .. } | Way::Mistral { .. });
     MAKERS
         .into_iter()
         .filter(chats)
@@ -136,7 +136,7 @@ fn cp30_chat_request_that_pi_sends_is_refused() {
         let (sent, _) = send(&mut Ledger::default(), &body).expect(model.id);
         let sent = String::from_utf8(sent.body).expect("text");
         let usage = r#","stream_options":{"include_usage":true}}"#;
-        let expected = match maker(model.id).way == Way::Mistral {
+        let expected = match matches!(maker(model.id).way, Way::Mistral { .. }) {
             true => expected,
             false => expected.trim_end_matches('}').to_owned() + usage,
         };
@@ -318,22 +318,25 @@ fn cp26_chat_request_without_a_maximum_is_sent() {
     assert!(said.contains("'max_tokens'"), "{said}");
 }
 
-/// Z.ai, Mistral and StepFun do not say that the number bounds what the model thinks.
+/// DeepSeek, Z.ai, Mistral and StepFun do not say outright that the number bounds what the model
+/// thinks.
 #[test]
 fn cp26_thinking_outside_the_maximum_passes_the_limit() {
     // Dollars for a million tokens of the answer, in thousandths.
     for (model, longest, output) in [
+        ("deepseek-flash", 393_216, 1_200),
+        ("deepseek-v4-pro", 393_216, 3_960),
         ("glm-5.4", 131_072, 4_400),
         ("glm-5.3-flash", 131_072, 500),
         (MISTRAL, 262_144, 2_100),
         ("step-5", 65_536, 2_700),
         ("step-3.7-flash", 262_144, 1_150),
     ] {
-        let answer: u64 = longest * output / 1_000;
+        let answer = u64::div_ceil(longest * output, 1_000);
         let body = small(model);
         let (_, held) = send(&mut Ledger::default(), &body).expect("there is no limit");
         let least = known(model).and_then(Model::least).expect("it says so");
-        assert_eq!(least / 10, answer / 10, "{model}");
+        assert_eq!(least, answer, "{model}");
         assert!(held.amount() > least, "{model}");
         assert!(held.amount() < answer + answer / 5, "{model}");
         // It is all or nothing, because a lower number in the request would save nothing.
@@ -641,6 +644,10 @@ fn cp26_usage_of_chat_is_read_wrong() {
     let usage = json!({"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 500});
     assert_eq!(at_the_end(usage), counted(100, 0, 400));
 
+    // None of the untried Chat or Mistral makers is trusted before `finish_reason`.
+    for model in chatting() {
+        assert!(!maker(model.id).way.begins(), "{}", model.id);
+    }
     // StepFun says it with every piece, and an empty reason means that it goes on.
     let so_far = |tokens: u64| json!({"prompt_tokens": 100, "completion_tokens": tokens, "total_tokens": 100 + tokens});
     let begun = [piece(&json!(""), &so_far(1)), piece(&json!(""), &so_far(7))];
@@ -655,20 +662,53 @@ fn cp26_usage_of_chat_is_read_wrong() {
     else {
         panic!("a part was taken for the whole: {end:?}");
     };
-    let tokens = Tokens {
-        write: 100,
-        output: 7,
-        ..Tokens::default()
-    };
-    assert_eq!((by.as_deref(), seen), (Some(KIMI), Some(tokens)));
+    assert_eq!((by.as_deref(), seen), (Some(KIMI), None));
     assert_eq!((after, by_user), (AFTER, false));
     // Also if it says it after the pieces, and the answer has not ended yet.
     let early = json!({"model": KIMI, "choices": [], "usage": so_far(7)});
     let end = read_to(&stream(&[early]), false);
-    assert!(matches!(end, End::Cut { begun: Some(seen), .. } if seen == tokens));
+    assert!(matches!(end, End::Cut { begun: None, .. }), "{end:?}");
+    // Even if `End::Cut` carries a count, the ledger does not cache it when `begins` is false.
+    let mut ledger = Ledger::default();
+    let mut body = small(KIMI);
+    body["messages"][0]["content"] = json!("a".repeat(10_000));
+    let (_, hold) = send(&mut ledger, &body).expect("there is no limit");
+    let before = hold.amount();
+    let cut = End::Cut {
+        by: Some(KIMI.to_owned()),
+        begun: Some(Tokens {
+            write: 100,
+            output: 7,
+            ..Tokens::default()
+        }),
+        after: AFTER,
+        by_user: false,
+    };
+    ledger.settle(hold, cut, Duration::from_secs(1));
+    let (_, next_hold) = send(&mut ledger, &body).expect("there is no limit");
+    assert_eq!(next_hold.amount(), before);
     let [first, second] = begun;
     let whole = stream(&[first, second, piece(&json!("tool_calls"), &so_far(9))]);
     assert_eq!(read(&whole), counted(100, 0, 9));
+    // A malformed trailing usage after a valid one clears the earlier count.
+    let malformed_after = stream(&[
+        piece(&json!("stop"), &so_far(9)),
+        json!({"model": KIMI, "choices": [], "usage": {"prompt_tokens": "bad"}}),
+    ]);
+    assert_eq!(read(&malformed_after), End::Unsaid);
+    // And a valid one after a malformed trailing usage does not undo the poison.
+    let valid_after_bad = stream(&[
+        piece(&json!("stop"), &so_far(9)),
+        json!({"model": KIMI, "choices": [], "usage": {"prompt_tokens": "bad"}}),
+        json!({"model": KIMI, "choices": [], "usage": so_far(12)}),
+    ]);
+    assert_eq!(read(&valid_after_bad), End::Unsaid);
+    let mut bad_choice = piece(&json!("stop"), &json!(null));
+    bad_choice["choices"][0]["usage"] = json!({"prompt_tokens": "bad"});
+    assert_eq!(
+        read(&stream(&[piece(&json!("stop"), &so_far(9)), bad_choice])),
+        End::Unsaid
+    );
     // Some write it into the choice.
     let mut inside = piece(&json!("stop"), &json!(null));
     inside["choices"][0]["usage"] = so_far(9);
@@ -727,6 +767,10 @@ fn cp26_count_of_chat_that_is_missing_or_in_another_form_is_taken_for_nothing() 
         ("total_tokens", json!(99)),
         ("prompt_tokens_details", json!({"cached_tokens": 101})),
         ("prompt_tokens_details", json!({"cached_tokens": "30"})),
+        ("prompt_tokens_details", json!("bad")),
+        ("prompt_tokens_details", json!([30])),
+        ("prompt_tokens_details", json!(30)),
+        ("prompt_tokens_details", json!(true)),
         ("prompt_cache_hit_tokens", json!(101)),
         ("cached_tokens", json!("30")),
     ] {

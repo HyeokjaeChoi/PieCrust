@@ -222,7 +222,7 @@ impl Shared {
             return send_error(&mut client, 404, "not_found_error", "no such path");
         }
         let form = match makers::of(&model).map(|maker| maker.way) {
-            Some(Way::Mistral) if chats => Form::Mistral,
+            Some(Way::Mistral { .. }) if chats => Form::Mistral,
             _ if chats => Form::Chat,
             _ => Form::Messages,
         };

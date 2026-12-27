@@ -168,7 +168,7 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
             }
             (&REQUEST, betas(known, request)?)
         }
-        Way::Chat { .. } | Way::Mistral => (&chat::REQUEST, BTreeSet::new()),
+        Way::Chat { .. } | Way::Mistral { .. } => (&chat::REQUEST, BTreeSet::new()),
     };
     if request.body.len() > MAX_BODY {
         return Err(Refusal::TooLarge);
