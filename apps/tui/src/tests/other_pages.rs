@@ -197,10 +197,9 @@ fn cp16_model_or_cost_cannot_be_seen_or_chosen() {
     assert_eq!(ui.sent(), [Command::Order(opus)]);
     // On a low screen, too, what is picked can be seen.
     ui.resize(80, 8);
-    for _ in 0..9 {
+    while ui.find("▌ 높음").is_none() {
         ui.key(KeyCode::Down, NONE);
     }
-    assert!(ui.screen().contains("▌ 높음"), "{}", ui.screen());
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::Order(Order::Effort(Effort::High))]);
     ui.key(KeyCode::Esc, NONE);

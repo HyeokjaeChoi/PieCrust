@@ -32,9 +32,13 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         Err(_) => Ok(usual),
     };
     let node = read("world.node");
-    // A fake of the credential store: the makers that the user has a key for.
-    let keys = read("world.keys").unwrap_or_else(|_| ANTHROPIC.id.to_owned());
-    let has_key = move |maker: &Maker| keys.split(' ').any(|id| id == maker.id);
+    // A fake of the credential store: the makers that the user has a key for. `None` is a store that
+    // does not answer.
+    let keys = home.join("world.keys");
+    let has_key = move |maker: &Maker| {
+        let keys = fs::read_to_string(&keys).unwrap_or_else(|_| ANTHROPIC.id.to_owned());
+        (keys != "locked").then(|| keys.split(' ').any(|id| id == maker.id))
+    };
     let unattended = time("world.unattended", piecrust_session::UNATTENDED)?;
     let silence = time("world.silence", piecrust_session::SILENCE)?;
     // The usual one is for a user who waits, and too short for a machine that is busy with tests.
@@ -46,7 +50,7 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         let programs = piecrust_session::programs(own, Vec::new());
         // Never the real credential store.
         let places = Places::new(&home);
-        let has_llm_key = Box::new(move |maker| Some(has_key(maker)));
+        let has_llm_key = Box::new(has_key);
         return piecrust_session::doctor(&places, programs, has_llm_key);
     }
     let world = move || {
@@ -67,18 +71,23 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         Ok(World {
             programs,
             environment: piecrust_session::environment()?,
-            has_llm_key: Box::new({
-                let has_key = has_key.clone();
-                move |maker| Some(has_key(maker))
-            }),
+            has_llm_key: Box::new(has_key.clone()),
             llm_key: Arc::new(move |maker| {
                 // The system asks the user, if it is a named pipe: until that has been written.
                 if *maker != ANTHROPIC {
                     drop(fs::read(&asks));
                 }
-                let key = has_key(maker).then(|| format!("sk-MARKER-{}", maker.id).into());
-                let problem = "항목이 없습니다".to_owned();
-                key.ok_or(Refusal::NoKey { maker, problem })
+                match has_key(maker) {
+                    Some(true) => Ok(format!("sk-MARKER-{}", maker.id).into()),
+                    Some(false) => Err(Refusal::NoKey {
+                        maker,
+                        problem: "항목이 없습니다".to_owned(),
+                    }),
+                    None => Err(Refusal::Key {
+                        maker,
+                        problem: "잠겨 있습니다".to_owned(),
+                    }),
+                }
             }),
             git_token: Arc::new(move || Ok(token.clone().map(Into::into))),
             mcp_token: Arc::new(|_| Ok(None)),

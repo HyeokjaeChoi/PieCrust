@@ -39,6 +39,7 @@
 pub mod cost;
 mod file_path;
 pub mod find;
+pub mod keys;
 mod markdown;
 mod question;
 mod queue;

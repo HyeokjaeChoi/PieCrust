@@ -201,7 +201,10 @@ tests! {
         cp30_choice_that_is_not_written_down_changes_the_model
         cp30_choice_without_a_key_changes_the_model_or_says_nothing
         cp30_branch_goes_on_with_another_model_than_the_chosen_one
-        cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone;
+        cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone
+        cp30_conversation_without_its_key_does_not_open_or_sends_unasked
+        cp30_change_of_maker_is_not_said
+        cp30_session_without_its_first_key_does_not_open_or_sends_unasked;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token

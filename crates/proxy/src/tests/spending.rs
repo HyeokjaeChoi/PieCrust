@@ -33,7 +33,7 @@ fn event(name: &str, rest: &str) -> String {
 
 /// 1,000 tokens of input at 4 cents for 10,000, so 0.4 cents.
 fn start(model: &str) -> String {
-    let usage = r#""usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}"#;
+    let usage = r#""usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1,"inference_geo":"global"}"#;
     event(
         "message_start",
         &format!(r#","message":{{"model":"{model}",{usage}}}"#),

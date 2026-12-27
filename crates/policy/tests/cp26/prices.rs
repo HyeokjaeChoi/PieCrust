@@ -1,6 +1,6 @@
 use piecrust_policy::cost::{Ledger, Tokens, all_stand_ins, known, same, stand_ins};
 
-use crate::{NOW, OPUS, choosing, counted, request, send};
+use crate::{NOW, OPUS, bound, choosing, counted, request, send};
 
 const MILLION: u64 = 1_000_000;
 
@@ -11,6 +11,7 @@ fn tokens(input: u64, write: u64, read: u64, output: u64) -> Tokens {
         read,
         output,
         searches: 0,
+        everywhere: true,
     }
 }
 
@@ -67,6 +68,34 @@ fn cp26_price_is_not_the_documented_one() {
             assert_eq!(cost, thousandths * 1_000, "{model} {used:?}");
         }
     }
+}
+
+/// "Claude 4.6 and later models" cost 1.1 times as much for work that stays in the USA. The settings
+/// of the user's account can say so, and then only the answer does.
+#[test]
+fn cp26_work_that_is_bound_to_one_country_has_the_usual_price() {
+    let mut ledger = Ledger::default();
+    let used = Tokens {
+        everywhere: false,
+        ..tokens(MILLION, 1_000, 3_000, 7_000)
+    };
+    for (model, [input, write, read, output]) in DOCUMENTED {
+        let usual = input * 1_000 + write + 3 * read + 7 * output;
+        let older = ["claude-opus-4-5", "claude-haiku-4-5", "MiniMax"];
+        let expected = match older.iter().any(|older| model.starts_with(older)) {
+            true => usual,
+            false => bound(usual),
+        };
+        assert_eq!(cost(&mut ledger, model, used), expected, "{model}");
+    }
+    // On top of fast mode, and not for what a search costs.
+    let mut ledger = choosing(None, &[OPUS], &[]);
+    let searched = Tokens {
+        input: 1_000,
+        searches: 1,
+        ..Tokens::default()
+    };
+    assert_eq!(cost(&mut ledger, OPUS, searched), 8_800 + 10_000);
 }
 
 #[test]

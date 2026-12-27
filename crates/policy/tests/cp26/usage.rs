@@ -20,7 +20,8 @@ fn start(model: &str) -> Value {
         "id": "msg_01", "type": "message", "role": "assistant", "content": [], "model": model,
         "stop_reason": null, "stop_sequence": null,
         "usage": {"input_tokens": 10, "cache_creation_input_tokens": 20,
-            "cache_read_input_tokens": 30, "output_tokens": 1, "speed": "standard"},
+            "cache_read_input_tokens": 30, "output_tokens": 1, "speed": "standard",
+            "inference_geo": "global"},
     }})
 }
 
@@ -53,6 +54,7 @@ fn tokens(input: u64, write: u64, read: u64, output: u64) -> Tokens {
         read,
         output,
         searches: 0,
+        everywhere: true,
     }
 }
 
@@ -108,6 +110,46 @@ fn cp26_usage_of_an_answer_is_not_read() {
         meter.end_of(true, AFTER, false),
         of(OPUS, tokens(11, 0, 33, 15))
     );
+}
+
+/// Only the answer says whether the work was bound to one country, at its beginning. What is not
+/// known costs the more.
+#[test]
+fn cp26_answer_from_one_country_is_taken_for_one_from_anywhere() {
+    let end = |first: &Value, last: &Value| -> [Vec<bool>; 3] {
+        let mut start = start(OPUS);
+        start["message"]["usage"]["inference_geo"] = first.clone();
+        let mut usage = json!({"output_tokens": 15});
+        usage["inference_geo"] = last.clone();
+        let whole = read(&[start.clone(), delta("end_turn", &usage)]);
+        let attempt = |place: Value| {
+            json!({"model": OPUS, "input_tokens": 1, "output_tokens": 2, "inference_geo": place,
+                "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0})
+        };
+        usage["iterations"] = json!([attempt(json!(null)), attempt(json!("us"))]);
+        let two = read(&[start.clone(), delta("end_turn", &usage)]);
+        [whole, two, read(&[start])].map(|meter| match meter.end_of(false, AFTER, false) {
+            End::Counted(attempts) => attempts.iter().map(|(_, used)| used.everywhere).collect(),
+            End::Cut { begun, .. } => begun.iter().map(|begun| begun.everywhere).collect(),
+            other => panic!("{other:?}"),
+        })
+    };
+    let (global, us, none) = (json!("global"), json!("us"), json!(null));
+    for (first, last, expected) in [
+        (&global, &none, [vec![true], vec![true, false], vec![true]]),
+        (&us, &none, [vec![false], vec![false, false], vec![false]]),
+        (&none, &none, [vec![false], vec![false, false], vec![false]]),
+        (
+            &json!(1),
+            &none,
+            [vec![false], vec![false, false], vec![false]],
+        ),
+        // The end says it once more, or for the first time.
+        (&global, &us, [vec![false], vec![false, false], vec![true]]),
+        (&us, &global, [vec![true], vec![true, false], vec![false]]),
+    ] {
+        assert_eq!(end(first, last), expected, "{first} {last}");
+    }
 }
 
 #[test]
@@ -175,9 +217,11 @@ fn cp26_count_that_is_missing_or_in_another_form_is_taken_for_nothing() {
         "output_tokens",
     ];
     let usage = |counts: [u64; 4]| {
-        let named = NAMES.iter().zip(counts);
-        let named = named.map(|(name, count)| ((*name).to_owned(), json!(count)));
-        Value::Object(named.collect())
+        let mut usage = json!({"inference_geo": "global"});
+        for (name, count) in NAMES.iter().zip(counts) {
+            usage[*name] = json!(count);
+        }
+        usage
     };
     let answered = |model: &str, first: &Value, last: &Value| {
         let mut start = start(model);
