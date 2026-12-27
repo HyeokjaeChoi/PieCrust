@@ -1038,7 +1038,8 @@ pub(crate) fn issue_206_prompt_is_lost_or_looks_unsent_after_a_kill() -> Tried {
         let view = home.kept(id.as_str(), "view.json");
         let kept = || -> Option<Session> { serde_json::from_slice(&fs::read(&view).ok()?).ok() };
         until_free(Instant::now() + PATIENCE, "the prompt on the disk", || {
-            let said = |session: &Session| session.transcript().iter().next().is_some();
+            let is_user = |(_, item): (_, &Item)| matches!(item, Item::User(_));
+            let said = |session: &Session| session.transcript().iter().any(is_user);
             Ok(kept()
                 .is_some_and(|session| session.is_unsure() != taken && said(&session) == taken))
         })?;
