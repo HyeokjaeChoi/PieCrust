@@ -17,6 +17,7 @@ mod other_pages;
 mod plugins;
 mod redraw;
 mod review;
+mod search;
 mod sessions;
 mod settings;
 #[cfg(unix)]

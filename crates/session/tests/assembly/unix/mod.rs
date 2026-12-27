@@ -14,6 +14,7 @@ mod cp15;
 mod cp16;
 mod cp25;
 mod cp26;
+mod cp27;
 mod cp30;
 mod doctor;
 mod explore;
@@ -189,6 +190,13 @@ tests! {
         cp26_branched_session_runs_without_the_limit_of_the_user
         cp26_answers_that_the_user_stops_cost_nothing_or_all
         cp26_request_that_waits_for_code_inside_fails_without_a_reason;
+    cp27:
+        cp27_code_inside_turns_the_search_on
+        cp27_search_is_missing_in_the_list_of_the_user
+        cp27_next_session_searches_by_itself
+        cp27_search_stays_on_while_pi_does_not_read
+        cp27_key_that_comes_late_turns_the_search_on_again
+        cp27_switch_names_another_company_than_the_one_that_gets_the_words;
     cp30:
         cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after
         cp30_session_opens_the_maker_that_pi_names

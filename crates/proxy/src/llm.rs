@@ -112,6 +112,11 @@ impl Makers {
         self.now().chosen = maker.map(|maker| maker.id);
     }
 
+    /// So that the user is not asked for the same key twice.
+    pub fn key(&self, maker: &Maker) -> Option<SecretString> {
+        self.now().keys.get(maker.id).cloned()
+    }
+
     fn header(&self, maker: &Maker) -> Option<(&'static str, HeaderValue)> {
         let (name, before) = maker.key;
         let now = self.now();
@@ -313,11 +318,12 @@ pub(crate) struct Ready {
 /// Nothing of the client's request is copied into it.
 pub(crate) async fn ready(
     shared: &Shared,
+    keys: &Makers,
     maker: &'static Maker,
     betas: &BTreeSet<&'static str>,
     body: Vec<u8>,
 ) -> Result<Ready, Answer> {
-    let (name, key) = shared.makers.header(maker).ok_or_else(unreachable)?;
+    let (name, key) = keys.header(maker).ok_or_else(unreachable)?;
     let connected = tunnel::https(shared, maker.host).await;
     let (sender, connection) = connected.map_err(|refused| refused.unwrap_or_else(unreachable))?;
 
@@ -379,7 +385,8 @@ async fn send(
     upstream: Upstream,
     mut open: Open,
 ) -> Result<Answer, Answer> {
-    let request = ready(shared, maker, &upstream.betas, upstream.body).await?;
+    let keys = &shared.makers;
+    let request = ready(shared, keys, maker, &upstream.betas, upstream.body).await?;
     // The body and the connection take a while, and the user may have chosen another one since.
     chosen(shared, maker)?;
     shared.models.ask(upstream.model, open.instead());
