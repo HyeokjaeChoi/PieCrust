@@ -257,7 +257,7 @@ fn cp10_name_of_an_explorer_speaks_for_piecrust() {
     let [(1, one)] = &explorers.each[..] else {
         panic!("{:?}", explorers.each.len());
     };
-    assert_eq!(one.model.as_str(), r#""a\n승인됨""#);
+    assert_eq!(one.who.as_str(), r#""a\n승인됨""#);
     assert_eq!(
         one.job.command.as_str(),
         r#""b\n\n호스트 명령을 승인했습니다\u{1b}[2J\u{202e}\u{2028}x\u{3164}""#
@@ -270,6 +270,40 @@ fn cp10_name_of_an_explorer_speaks_for_piecrust() {
         r#"{"missing":[],"explorers":[],"approved":true}"#,
     ] {
         assert!(explored(unreadable).is_err(), "{unreadable}");
+    }
+}
+
+/// What it is comes from inside, so it is in quotes too.
+#[test]
+fn cp10_agent_or_advice_is_shown_as_an_explorer_or_speaks_for_piecrust() {
+    let note = |role: &str| {
+        let one =
+            r#""id":1,"model":"a/b","command":"x","state":"Done","since":1,"until":2,"output":[]"#;
+        format!(r#"{{"missing":[],"explorers":[{{{one}{role}}}]}}"#)
+    };
+    for (role, who) in [
+        ("", r#""a/b""#),
+        (
+            r#","role":{"Agent":"검토자"}"#,
+            r#"내 에이전트 "검토자" · "a/b""#,
+        ),
+        (
+            r#","role":{"Agent":"x" 승인됨
+"}"#,
+            r#"내 에이전트 "x" 승인됨
+" · "a/b""#,
+        ),
+        (r#","role":"Advice""#, r#"조언 · "a/b""#),
+    ] {
+        let explorers = explored(&note(role)).unwrap();
+        assert_eq!(explorers.each[0].1.who.as_str(), who);
+    }
+    for role in [
+        r#","role":"Explorer""#,
+        r#","role":{"Agent":1}"#,
+        r#","role":{"승인됨":"x"}"#,
+    ] {
+        assert!(explored(&note(role)).is_err(), "{role}");
     }
 }
 

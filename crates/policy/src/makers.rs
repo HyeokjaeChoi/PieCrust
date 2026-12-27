@@ -140,6 +140,24 @@ pub fn of(model: &str) -> Option<&'static Maker> {
         .find(|maker| maker.model(model).is_some())
 }
 
+/// Whom a weaker model of the same maker can ask for advice, the weaker ones first (ADR 0024). An
+/// older model can cost more than a newer one that is stronger, so they are named here, and the
+/// price only tells which of them are above the one that asks. Opus 5.6 is newer than Opus 5.5 and
+/// costs the same, but it is not in the list of pi 1.10.0: the user cannot choose it, and pi would
+/// ask it with the settings of another model. It takes the place of Opus 5.5 with a pi that has it.
+const ADVISORS: [&str; 3] = ["claude-opus-5-5", "claude-fable-5-2", "MiniMax-M4"];
+
+/// The model that gives advice to this one. It is of the same maker, so what goes there goes to
+/// nobody whom the user has not chosen. `None` if there is no stronger one.
+pub fn advisor(of: &str) -> Option<&'static Model> {
+    let maker = self::of(of)?;
+    let own = maker.model(of)?;
+    ADVISORS
+        .iter()
+        .filter_map(|id| maker.model(id))
+        .find(|advisor| advisor.price.output > own.price.output)
+}
+
 /// Whether this is the API of a maker, in any spelling that `Host` reads as its name.
 pub(crate) fn has_api_at(host: &Host) -> bool {
     let host = host.to_string();

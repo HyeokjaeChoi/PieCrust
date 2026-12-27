@@ -1,5 +1,5 @@
 use crossterm::event::KeyCode;
-use piecrust_client::instructions::{Instructions, Part, Trust};
+use piecrust_client::instructions::{Agent, Instructions, Part, Skill, Trust};
 use piecrust_client::{Ask, Command, Found, Update, slash};
 use piecrust_core::status::{self, CommandOrigin, Order, Report};
 use piecrust_core::{Event, Text};
@@ -80,7 +80,7 @@ fn cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing() {
 
 #[test]
 fn cp12_instructions_are_not_shown_as_the_model_got_them() {
-    let mut ui = Ui::new(80, 60);
+    let mut ui = Ui::new(80, 80);
     ui.command("/지침");
     assert_eq!(ui.sent(), [Command::Ask(Ask::Instructions)]);
     assert!(ui.screen().contains("지침을 읽는 중입니다"));
@@ -213,6 +213,61 @@ fn cp10_file_of_a_skill_speaks_for_piecrust() {
         let theirs: Vec<&String> = theirs.collect();
         // Both files, and the end of the name.
         assert!(theirs.len() >= 7, "{}", ui.screen());
+        for row in theirs {
+            assert!(row.starts_with("    "), "{row:?}:\n{}", ui.screen());
+        }
+    }
+}
+
+/// Without blanks and breaks, so that a wrapped text is found.
+fn packed(text: &str) -> String {
+    text.split_whitespace().collect()
+}
+
+#[test]
+fn cp12_tui_tools_of_an_own_agent_are_not_shown() {
+    for width in [80, 40] {
+        let ui = panel(width, 100, |_| {});
+        let screen = packed(&ui.screen());
+        // In this order, above the skills. What one can do stands right under its name.
+        let mut rest = screen.clone();
+        for part in [
+            Agent::ABOUT,
+            "\"검토자\" 도구: read, grep, web_search · 모델: Claude Haiku 4.5",
+            "바뀐 코드를 읽고 빠진 것을 찾는다.",
+            "\"테스트-고치기\" 도구: read, bash, edit · 모델: 부른 에이전트와 같음",
+            "실패하는 테스트를 고치고 다시 돌린다.",
+            Skill::ABOUT,
+        ] {
+            let at = rest.find(&packed(part));
+            let at = at.unwrap_or_else(|| panic!("{width}: {part}:\n{}", ui.screen()));
+            rest = rest.split_off(at + packed(part).len());
+        }
+        assert_eq!(screen.matches(&packed(Agent::ABOUT)).count(), 1);
+    }
+}
+
+#[test]
+fn cp12_tui_section_of_own_agents_is_there_without_one() {
+    let ui = panel(80, 100, |shown| shown.agents.clear());
+    let screen = ui.screen();
+    assert!(screen.contains("PieCrust가 덧붙인 설명"), "{screen}");
+    for words in ["내 에이전트", "도구:", "모델:"] {
+        assert!(!screen.contains(words), "{words}:\n{screen}");
+    }
+}
+
+/// The user may have copied the file of an agent from a stranger.
+#[test]
+fn cp10_tui_description_of_an_own_agent_speaks_for_piecrust() {
+    let forged = "mine\n\"mine\"\n도구: mine\n".to_owned() + &"mine ".repeat(30);
+    for width in [80, 40] {
+        let ui = panel(width, 100, |shown| {
+            shown.agents[0].about = Text::new(&forged);
+        });
+        let rows = ui.rows();
+        let theirs: Vec<&String> = rows.iter().filter(|row| row.contains("mine")).collect();
+        assert!(theirs.len() >= 4, "{}", ui.screen());
         for row in theirs {
             assert!(row.starts_with("    "), "{row:?}:\n{}", ui.screen());
         }

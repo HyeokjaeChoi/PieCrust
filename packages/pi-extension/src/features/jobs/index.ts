@@ -137,6 +137,8 @@ type Told = Pick<Job, "id" | "command" | "since" | "until" | "output"> & {
   state: State | "Done" | "Failed" | "Limit";
   /** An explorer says its model. */
   model?: string;
+  /** What it is, if it is no explorer. */
+  role?: unknown;
 };
 
 function seconds(): number {
@@ -208,13 +210,14 @@ export function note(jobs: Told[]): string {
     [3, 200],
     [0, 60],
   ] as const) {
-    const each = jobs.toReversed().map(({ id, model, command, state, since, until, output }) => {
+    const each = jobs.toReversed().map(({ id, model, role, command, state, since, until, output }) => {
       const end = plain(output.bytes.subarray(-lines * width * 4 || output.bytes.length).toString());
       const last = lines ? end.trimEnd().split("\n").slice(-lines) : [];
       return {
         id,
         // Left out of the note of the jobs, which has none.
         model,
+        role,
         command: cut(command, width),
         state,
         since,

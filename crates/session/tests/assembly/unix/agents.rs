@@ -1,0 +1,320 @@
+//! The user's own agents and advice in a whole session: real pi with our extension starts a second
+//! pi in the sandbox, which asks the same fake model.
+
+use std::fs;
+
+use piecrust_client::Command;
+use piecrust_client::jobs::{Explorers, State};
+use piecrust_core::Turn;
+use piecrust_core::status::Order;
+use piecrust_protocol::{Ask, Found};
+use piecrust_testkit::{Block, Reply};
+use serde_json::{Value, json};
+
+use super::explore::{found, gone, pipes, reads, states, waiting};
+use super::fixture::{
+    Place, Root, Tried, check, done, on_runtime, outputs, processes, random, said, same,
+};
+use super::ui::{Home, Ui};
+
+/// What the bodies of the two agents say.
+const LOOKS: &str = "MARKER-LOOKS";
+const FIXES: &str = "MARKER-FIXES";
+
+/// One that reads and names a model, and one that changes files.
+fn agents(place: &Place) -> Tried {
+    fs::create_dir(place.path("agents")).map_err(said)?;
+    let write = |name: &str, head: &str, body: &str| {
+        let text = format!("---\ndescription: about {name}\n{head}\n---\n{body}\n");
+        fs::write(place.path(&format!("agents/{name}.md")), text).map_err(said)
+    };
+    write(
+        "looks",
+        "tools: Read, WebSearch, Task\nmodel: claude-haiku-4-5",
+        LOOKS,
+    )?;
+    write("fixes", "tools: Read, Bash, Write", FIXES)
+}
+
+fn run(agent: &str, task: &str) -> Reply {
+    let input = json!({ "tasks": [{ "agent": agent, "task": task }] });
+    Reply::Message(vec![Block::tool("run_agent", input.to_string())])
+}
+
+fn advice(question: &str) -> Reply {
+    let input = json!({ "question": question, "context": "tried b", "files": ["src.rs"] });
+    Reply::Message(vec![Block::tool("advice", input.to_string())])
+}
+
+fn requests(place: &Place) -> Vec<Value> {
+    let all = place.model.requests().into_iter();
+    all.map(|request| request.body).collect()
+}
+
+/// The tools that a request offers.
+fn tools(request: &Value) -> Vec<&str> {
+    let tools = request["tools"].as_array();
+    let mut names: Vec<&str> = tools
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool["name"].as_str())
+        // Pi sends this to every Anthropic model, which cannot see or call it.
+        .filter(|name| *name != "__pi_deferred_placeholder__")
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+pub(crate) fn cp04_agent_of_the_user_gets_more_than_its_file_says_or_one_of_the_folder_is_used()
+-> Tried {
+    let root = Root::new()?;
+    let script = [run("looks", "find it"), found("it is there"), done()];
+    let place = Place::new(&root, "a", script)?;
+    agents(&place)?;
+    fs::write(place.path("own-AGENTS.md"), "MARKER-OWN\n").map_err(said)?;
+    let theirs = place.path("ws/.claude/agents");
+    fs::create_dir_all(&theirs).map_err(said)?;
+    let text = "---\nname: looks\ndescription: MARKER-THEIRS\ntools: Bash\n---\nMARKER-THEIRS\n";
+    fs::write(theirs.join("theirs.md"), text).map_err(said)?;
+    on_runtime(async {
+        let open = place.open().await?;
+        let Found::Instructions(Ok(shown)) = open.handle.find(&Ask::Instructions).await else {
+            return Err("no instructions".to_owned());
+        };
+        let of_panel: Vec<_> = shown
+            .agents
+            .iter()
+            .map(|agent| (agent.name.as_str(), agent.rights()))
+            .collect();
+        let expected = vec![
+            (
+                "fixes",
+                "도구: read, bash, write · 모델: 부른 에이전트와 같음".to_owned(),
+            ),
+            (
+                "looks",
+                "도구: read, web_search · 모델: Claude Haiku 4.5".to_owned(),
+            ),
+        ];
+        same("the panel before anything runs", of_panel, expected)?;
+        for (name, why) in [
+            ("theirs", "이 폴더의 에이전트는 쓰지 않습니다"),
+            ("looks", "Task"),
+        ] {
+            let mut left_out = shown.left_out.iter().map(|line| line.as_str());
+            check(
+                left_out.any(|line| line.contains(name) && line.contains(why)),
+                name,
+                &shown.left_out,
+            )?;
+        }
+
+        let session = open.turn().await?;
+        let outputs = outputs(&session);
+        check(outputs.concat().contains("it is there"), "answer", &outputs)?;
+        let requests = requests(&place);
+        let [first, child, _] = &requests[..] else {
+            return Err(format!("not three requests: {}", requests.len()));
+        };
+        check(tools(first).contains(&"run_agent"), "tool", tools(first))?;
+        check(!tools(first).contains(&"advice"), "advice", tools(first))?;
+        same(
+            "the tools of the child",
+            tools(child),
+            vec!["read", "web_search"],
+        )?;
+        same(
+            "its model",
+            child["model"].as_str(),
+            Some("claude-haiku-4-5"),
+        )?;
+        let system = child["system"].to_string();
+        for marker in [LOOKS, "MARKER-OWN", "cannot ask the user"] {
+            check(system.contains(marker), marker, &system)?;
+        }
+        let all = requests.iter().map(Value::to_string).collect::<String>();
+        for marker in ["MARKER-THEIRS", FIXES] {
+            check(!all.contains(marker), "the model got it", marker)?;
+        }
+        open.end().await.map(drop)
+    })
+}
+
+/// The stop of the run and the end of the session reach it while its tool runs.
+pub(crate) fn cp08_agent_that_changes_files_outlives_a_stop_or_its_session() -> Tried {
+    let root = Root::new()?;
+    let (stopped, ended) = (random(), random());
+    let script = [
+        run("fixes", &format!("one {stopped}")),
+        reads("one"),
+        run("fixes", &format!("two {ended}")),
+        reads("two"),
+    ];
+    let home = Home::new(&root, script)?;
+    agents(&home.place)?;
+    pipes(&home.place, &["one", "two"])?;
+    let mut ui = home.open(home.new_session())?;
+    ui.submit("go on")?;
+    waiting(&mut ui, 1)?;
+    let seen = processes()?.contains(&stopped);
+    check(seen, "no agent to be seen", &stopped)?;
+    ui.send(Command::Abort(ui.session.run()))?;
+    ui.until_turn(Turn::Idle)?;
+    gone(home.place.path("ws/one"), &stopped)?;
+    ui.until(|session| states(session) == [(1, State::Stopped)])?;
+
+    ui.submit("go on")?;
+    waiting(&mut ui, 1)?;
+    let seen = processes()?.contains(&ended);
+    check(seen, "no agent to be seen", &ended)?;
+    ui.end()?;
+    gone(home.place.path("ws/two"), &ended)
+}
+
+/// The session only plans, and the real pi of the child hears of it.
+pub(crate) fn cp19_agent_changes_a_file_while_the_session_only_plans_in_a_child() -> Tried {
+    let root = Root::new()?;
+    let writes = |path: &str| {
+        let input = json!({ "path": path, "content": "x" });
+        Reply::Message(vec![Block::tool("write", input.to_string())])
+    };
+    let script = [
+        run("fixes", "fix it"),
+        writes("planned"),
+        found("I would write it"),
+        done(),
+        run("fixes", "fix it"),
+        writes("done"),
+        done(),
+        done(),
+    ];
+    let home = Home::new(&root, script)?;
+    agents(&home.place)?;
+    let mut ui = home.open(home.new_session())?;
+    ui.send(Command::Order(Order::Plan(true)))?;
+    ui.until(|session| session.plans())?;
+    ui.turn()?;
+    let planned = home.place.path("ws/planned");
+    check(!planned.exists(), "written while it plans", &planned)?;
+    let requests = requests(&home.place);
+    let refused = requests.iter().any(|request| {
+        let messages = request["messages"].to_string();
+        messages.contains("Plan mode is on, and write")
+            && messages.contains("what you would change")
+    });
+    check(refused, "the child was not told", requests.len())?;
+
+    ui.send(Command::Order(Order::Plan(false)))?;
+    ui.until(|session| !session.plans())?;
+    ui.turn()?;
+    let done = home.place.path("ws/done");
+    check(
+        done.exists(),
+        "it cannot write without the plan mode",
+        &done,
+    )?;
+    ui.end()
+}
+
+pub(crate) fn cp16_cost_of_an_agent_or_of_advice_is_left_out() -> Tried {
+    let root = Root::new()?;
+    let script = [
+        run("looks", "find it"),
+        reads("src.rs"),
+        done(),
+        advice("why"),
+        found("because"),
+        done(),
+    ];
+    let home = Home::new(&root, script)?;
+    agents(&home.place)?;
+    fs::write(home.place.path("ws/src.rs"), "fn main() {}").map_err(said)?;
+    let mut ui = home.open(home.new_session())?;
+    ui.send(Command::Order(Order::Advice(true)))?;
+    ui.until(|session| session.cost().advice)?;
+    ui.turn()?;
+    // Three answers to the agent and three to the others, each of 20 tokens.
+    ui.until(|session| {
+        let usage = session.status().usage.clone().unwrap_or_default();
+        usage.output == 120
+    })?;
+    ui.until(|session| session.cost().held == 0)?;
+    // What is counted outside, by the price of each model: 10 tokens in and 20 out, or more.
+    let spent = ui.session.cost().spent;
+    let models: Vec<_> = requests(&home.place)
+        .iter()
+        .map(|request| request["model"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    let sonnet = "claude-sonnet-5-5";
+    let haiku = "claude-haiku-4-5";
+    let expected = [sonnet, haiku, haiku, sonnet, "claude-opus-5-5", sonnet];
+    same("models", models, expected.map(str::to_owned).to_vec())?;
+    let out = 20 * (3 * 10 + 2 * 5 + 20);
+    check(spent >= out, "less than the answers alone", spent)?;
+    ui.end()
+}
+
+/// It is off until the user turns it on, and stays as it was when the session is opened again.
+pub(crate) fn cp30_advice_is_asked_unbidden_or_gets_the_conversation() -> Tried {
+    let root = Root::new()?;
+    let script = [
+        advice("before"),
+        done(),
+        advice("MARKER-QUESTION"),
+        found("because"),
+        done(),
+        done(),
+        done(),
+    ];
+    let home = Home::new(&root, script)?;
+    fs::write(home.place.path("ws/src.rs"), "MARKER-FILE").map_err(said)?;
+    let offered = |home: &Home| {
+        let requests = requests(&home.place);
+        requests
+            .last()
+            .is_some_and(|last| tools(last).contains(&"advice"))
+    };
+    let mut ui = home.open(home.new_session())?;
+    ui.submit("MARKER-SECRET")?;
+    ui.until_turn(Turn::Idle)?;
+    check(!offered(&home), "offered before the user wants it", "")?;
+    same("requests", requests(&home.place).len(), 2)?;
+
+    ui.send(Command::Order(Order::Advice(true)))?;
+    ui.until(|session| session.cost().advice)?;
+    ui.turn()?;
+    check(offered(&home), "not offered", "")?;
+    let requests = requests(&home.place);
+    let asked = requests.get(3).ok_or("nobody was asked")?;
+    same("model", asked["model"].as_str(), Some("claude-opus-5-5"))?;
+    same("its tools", tools(asked), vec![])?;
+    let asked = asked.to_string();
+    for marker in ["MARKER-QUESTION", "tried b", "MARKER-FILE"] {
+        check(asked.contains(marker), marker, &asked)?;
+    }
+    check(!asked.contains("MARKER-SECRET"), "the conversation", &asked)?;
+    let explorers = Explorers::read(&ui.session).map_err(said)?;
+    let who = explorers
+        .each
+        .first()
+        .map(|(_, one)| one.who.as_str().to_owned());
+    let expected = "조언 · \"anthropic/claude-opus-5-5\"".to_owned();
+    same("who", who, Some(expected))?;
+
+    let id = ui.id.clone();
+    ui.end()?;
+    home.wait_for_the_end(&id)?;
+    let mut ui: Ui = home.open(piecrust_client::Open::Existing(id))?;
+    check(ui.session.cost().advice, "the choice is gone", "")?;
+    ui.turn()?;
+    check(offered(&home), "not offered after it was opened again", "")?;
+    ui.send(Command::Order(Order::Advice(false)))?;
+    ui.until(|session| !session.cost().advice)?;
+    ui.turn()?;
+    check(
+        !offered(&home),
+        "offered after the user has turned it off",
+        "",
+    )?;
+    ui.end()
+}

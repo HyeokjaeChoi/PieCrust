@@ -2,9 +2,9 @@
 //! files.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::instructions::{Change, Instructions, Skill};
+use piecrust_client::instructions::{Agent, Change, Instructions, Skill};
 use piecrust_client::{Ask, Command, Found};
-use piecrust_core::{Session, Source, Sourced, Text};
+use piecrust_core::{Session, Source, Sourced, Text, quoted};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -111,6 +111,17 @@ impl Page {
             lines.push(line(why.as_str(), theme::BAD));
         }
         if !shown.left_out.is_empty() {
+            lines.push(blank());
+        }
+        if !shown.agents.is_empty() {
+            lines.push(quiet(Agent::ABOUT));
+            lines.push(blank());
+        }
+        for agent in &shown.agents {
+            lines.push((quoted(agent.name.as_str()), theme::STRONG, NAMED));
+            lines.push((agent.rights(), theme::PLAIN, NAMED));
+            // The user may have copied the file from a stranger.
+            lines.extend(set_in(agent.about.as_str(), THEIRS));
             lines.push(blank());
         }
         if !shown.skills.is_empty() {

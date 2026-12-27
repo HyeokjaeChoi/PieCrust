@@ -53,7 +53,7 @@ const MOST_FILES: usize = 64;
 const MOST_DEPTH: usize = 4;
 const MOST_BYTES: usize = 1 << 20;
 /// Bytes of a `SKILL.md` or a command: the model may get all of it.
-const MOST_TEXT: usize = 64 << 10;
+pub(crate) const MOST_TEXT: usize = 64 << 10;
 /// Bytes of a skill of the workspace as the user is shown it. With all of them a message to a UI
 /// stays far below the 64 MiB that it takes.
 const MOST_SHOWN: usize = 256 << 10;
@@ -67,10 +67,10 @@ const ANSWER: u64 = (MOST_BYTES + MOST_FILES * 64) as u64;
 
 /// One file of a skill: its path below the folder of the skill.
 #[derive(Debug, PartialEq, Eq)]
-struct Part {
-    path: String,
-    runs: bool,
-    bytes: Vec<u8>,
+pub(crate) struct Part {
+    pub(crate) path: String,
+    pub(crate) runs: bool,
+    pub(crate) bytes: Vec<u8>,
 }
 
 /// What a session gets.
@@ -250,7 +250,7 @@ fn copy(to: &Path, parts: &[Part]) -> io::Result<Option<Why>> {
 }
 
 /// Writes the files below `to`, which only this user reads.
-fn write(to: &Path, parts: &[Part]) -> io::Result<()> {
+pub(crate) fn write(to: &Path, parts: &[Part]) -> io::Result<()> {
     for part in parts {
         let path = to.join(&part.path);
         if let Some(folder) = path.parent() {
@@ -271,11 +271,11 @@ fn write(to: &Path, parts: &[Part]) -> io::Result<()> {
 }
 
 /// Why a skill or a command is not given.
-type Why = String;
+pub(crate) type Why = String;
 
 /// Refuses a name that is drawn as another one or on several lines. The user says yes to the name
 /// that is drawn, and the sentences of `PieCrust` hold it.
-fn plain(name: &str) -> Result<(), Why> {
+pub(crate) fn plain(name: &str) -> Result<(), Why> {
     match DisplayText::verbatim(name) {
         Some(_) if !name.contains('\n') => Ok(()),
         _ => Err("이름에 그대로 보일 수 없는 글자가 있어 주지 않았습니다".to_owned()),
@@ -293,7 +293,7 @@ fn note(notes: &mut Vec<String>, below: &str, why: &str) -> Result<(), Why> {
 
 /// The entries of a folder of the user's own, by name, without the hidden ones. Nothing if there is
 /// no folder.
-fn entries(folder: &Path, left_out: &mut Vec<Text>) -> Vec<(String, PathBuf)> {
+pub(crate) fn entries(folder: &Path, left_out: &mut Vec<Text>) -> Vec<(String, PathBuf)> {
     let found = match fs::read_dir(folder) {
         Ok(found) => found,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
@@ -316,7 +316,7 @@ fn entries(folder: &Path, left_out: &mut Vec<Text>) -> Vec<(String, PathBuf)> {
 
 /// Where the entry leads. The user may have made a link of it, but not into what the agent writes,
 /// nor to a folder that holds some of that.
-fn mine(path: &Path, writable: &[PathBuf]) -> Result<PathBuf, Why> {
+pub(crate) fn mine(path: &Path, writable: &[PathBuf]) -> Result<PathBuf, Why> {
     let real = fs::canonicalize(path).map_err(|error| error.to_string())?;
     // What cannot be looked up may be the very place.
     let unknown = |error: io::Error| {
@@ -656,7 +656,7 @@ fn entries_of(folder: Result<Folder, Text>) -> Result<Vec<(FilePath, Kind)>, Why
 }
 
 /// What is in these folders of the workspace.
-fn listed(
+pub(crate) fn listed(
     files: &Files,
     folders: &[FilePath],
     until: Instant,
@@ -703,7 +703,7 @@ fn own_commands(
     commands
 }
 
-fn command_file(real: &Path) -> io::Result<Vec<u8>> {
+pub(crate) fn command_file(real: &Path) -> io::Result<Vec<u8>> {
     let (folder, name) = real
         .parent()
         .zip(real.file_name())

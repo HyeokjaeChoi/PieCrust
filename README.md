@@ -156,6 +156,21 @@ PieCrust 폴더(macOS는 `~/Library/Application Support/PieCrust`, Linux는 `~/.
 
 `/review`(`/검토`)는 이 세션이 바꾼 것을 살펴보게 하고, `/init`(`/지침 초안`)은 `AGENTS.md`를 제안하게 한다.
 
+## 내 에이전트와 조언
+
+PieCrust 폴더의 `agents/<이름>.md`에 둔다. 예를 들어 `agents/reviewer.md`:
+```markdown
+---
+name: reviewer
+description: 바뀐 코드를 검토한다
+model: claude-haiku-4-5
+tools: read, grep, bash
+---
+바뀐 것을 읽고 문제만 적는다.
+```
+- 도구는 `read`, `ls`, `grep`, `find`, `bash`, `edit`, `write`, `web_search`이고, `tools`를 적지 않으면 읽기만 한다. `bash`, `edit`, `write`가 있으면 혼자 돈다. 다른 에이전트, 사용자에게 묻기, 호스트 명령, MCP는 없다. 계획 모드, 승인, 비용 한도는 똑같이 걸린다. 파일은 32개까지, 하나에 64 KiB까지고, 답 100번이나 30분이면 끝난다. `model`은 지금 고른 제공사의 것이어야 하고 적지 않으면 부른 에이전트와 같다. 저장소의 `.claude/agents`, `.agents/agents`는 지침과 기억 패널이 이름만 말한다. 고친 것은 다음 세션부터다.
+- **조언**은 꺼져 있고 비용 패널에서 세션마다 켠다. 켜면 에이전트가 같은 제공사의 더 센 모델에게 메시지 하나에 세 번까지 묻는다(Haiku와 Sonnet은 Opus 5.5, Opus는 Fable 5.2, MiniMax M3.1 Flash는 M4). 에이전트가 적은 글과 고른 파일만 가고, 대화는 가지 않으며 다른 회사에는 묻지 않는다.
+
 ## 호스트 명령
 
 에이전트는 `docker`나 `xcrun simctl`처럼 샌드박스 안에서 안 되는 프로그램을 밖에서 돌려 달라고 부탁할 수 있다. **부탁마다 묻는다.** 같은 명령도 다시 묻는다.

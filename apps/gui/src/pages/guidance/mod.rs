@@ -2,7 +2,7 @@
 //! files.
 
 use piecrust_client::Ask;
-use piecrust_client::instructions::{Change, Instruction, Instructions, Skill};
+use piecrust_client::instructions::{Agent, Change, Instruction, Instructions, Skill};
 use piecrust_core::{Sourced, Text, quoted};
 
 use crate::shared::Request;
@@ -113,6 +113,11 @@ fn sections<S: 'static>(
     sections.extend(files.map(|(at, file)| instruction(at, file, mark.take(), k)));
     let why = shown.left_out.iter();
     sections.extend(why.map(|why| paragraph(why.as_str(), theme::NOTE, k.fg.critical)));
+    if !shown.agents.is_empty() {
+        sections.push(small(Agent::ABOUT));
+    }
+    let agents = shown.agents.iter();
+    sections.extend(agents.map(|agent| self::agent(agent, mark.take(), k)));
     if !shown.skills.is_empty() {
         sections.push(small(
             "이 폴더의 스킬은 내용을 읽고 켜야 에이전트에게 갑니다. 켜고 끈 것은 다음 세션부터 \
@@ -130,6 +135,15 @@ fn sections<S: 'static>(
         )),
     );
     sections
+}
+
+/// What it can do stands right under its name, for the user to see before it is called.
+fn agent(agent: &Agent, mark: Option<El>, k: &Kit) -> El {
+    let name = agent.name.as_str();
+    let about = paragraph(agent.about.as_str(), theme::NOTE, k.fg.muted);
+    section(format!("agent {name}"), quoted(name), mark, k)
+        .child(paragraph(agent.rights(), theme::NOTE, k.fg.neutral))
+        .child(about)
 }
 
 fn skill<S: 'static>(

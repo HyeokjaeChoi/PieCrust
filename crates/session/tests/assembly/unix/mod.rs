@@ -1,3 +1,4 @@
+mod agents;
 mod approvals;
 mod attach;
 mod branch;
@@ -68,6 +69,7 @@ tests! {
         cp21_terminal_writes_while_files_are_put_back
         cp21_undo_beside_another_session_changes_its_files
         cp21_undo_overwrites_what_changed_since_it_was_shown
+        cp21_undo_leaves_out_what_an_agent_of_the_user_changed
         cp21_undo_takes_a_change_of_the_user_along
         #[cfg(target_os = "macos")] cp21_undo_without_room_begins_all_the_same
         cp21_slow_recording_holds_up_the_run_or_is_not_said
@@ -143,6 +145,12 @@ tests! {
         cp12_tree_or_search_misses_a_file_or_marks_the_wrong_one
         cp12_workspace_without_git_has_no_files_to_find
         cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files;
+    agents:
+        cp04_agent_of_the_user_gets_more_than_its_file_says_or_one_of_the_folder_is_used
+        cp08_agent_that_changes_files_outlives_a_stop_or_its_session
+        cp16_cost_of_an_agent_or_of_advice_is_left_out
+        cp19_agent_changes_a_file_while_the_session_only_plans_in_a_child
+        cp30_advice_is_asked_unbidden_or_gets_the_conversation;
     explore:
         cp08_explorer_outlives_a_stop_of_the_user_or_of_its_run
         cp08_explorer_outlives_its_session

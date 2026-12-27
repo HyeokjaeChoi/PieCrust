@@ -18,7 +18,7 @@ use piecrust_protocol::branch::Branch;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::instructions::{
-    Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
+    Agent, Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
 };
 use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::mcp::{self, Mcp};
@@ -102,7 +102,8 @@ fn events() -> Vec<Event> {
                 Event::Ordered(Order::Search(Some("anthropic".into())))
             }
             Event::Ordered(Order::Search(Some(_))) => Event::Ordered(Order::Search(None)),
-            Event::Ordered(Order::Search(None)) => Event::PromptAnswered(1, PromptAnswer::Started),
+            Event::Ordered(Order::Search(None)) => Event::Ordered(Order::Advice(true)),
+            Event::Ordered(Order::Advice(_)) => Event::PromptAnswered(1, PromptAnswer::Started),
             Event::PromptAnswered(_, PromptAnswer::Started) => {
                 Event::PromptAnswered(1, PromptAnswer::Queued)
             }
@@ -213,6 +214,7 @@ fn cost() -> Cost {
         guessed: 4,
         fast: vec![Text::new("m")],
         fallbacks: vec![Text::new("n")],
+        advice: true,
         last: Some((Text::new("m"), Text::new("n"))),
         over: true,
         busy: true,
@@ -936,6 +938,14 @@ fn instructions() -> Instructions {
                 hash: Text::new("h"),
                 given: false,
                 trust,
+            })
+            .into(),
+        agents: [None, Some(Text::new("m"))]
+            .map(|model| Agent {
+                name: Text::new("가"),
+                about: Text::new("a"),
+                model,
+                tools: vec![Text::new("read")],
             })
             .into(),
     }

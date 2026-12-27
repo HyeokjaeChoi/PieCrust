@@ -70,6 +70,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
+#[cfg(unix)]
+mod agents;
 pub mod approvals;
 #[cfg(unix)]
 mod attach;

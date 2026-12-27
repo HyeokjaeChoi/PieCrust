@@ -563,6 +563,9 @@ impl Loop {
         if self.session.borrow().plans() {
             self.plan(&started, true).await;
         }
+        if self.session.borrow().cost().advice {
+            self.advice(&started, true).await;
+        }
         let reason = tokio::select! {
             biased;
             () = started.way_out_lost() => Reason::WayOutLost,
@@ -962,6 +965,9 @@ impl Loop {
                     if let Order::Plan(true) = order {
                         self.plan(started, true).await;
                     }
+                    if let Order::Advice(on) = order {
+                        self.advice(started, on).await;
+                    }
                     if let Some(costs) = &self.costs {
                         costs.order(&order);
                     }
@@ -1028,6 +1034,15 @@ impl Loop {
         }
         self.approvals.abort().await;
         self.step(Event::Abort)
+    }
+
+    async fn advice(&mut self, started: &Started, on: bool) {
+        if let Err(error) = started.advice(on).await {
+            self.explain(format!(
+                "조언을 켜거나 끈 것을 에이전트에게 알리지 못했습니다: {error}. 비용 한도는 그대로 \
+                 적용됩니다."
+            ));
+        }
     }
 
     async fn plan(&mut self, started: &Started, plans: bool) {

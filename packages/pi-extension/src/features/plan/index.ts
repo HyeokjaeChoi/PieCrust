@@ -29,6 +29,8 @@ const ROOM = 15 << 10;
 const READING = new Set([
   ...["read", "grep", "find", "ls", "todo", "propose_plan"],
   ...["job_output", "job_list", "ask_user", "remember", "explore", "web_search"],
+  // Its own plan mode holds for an agent, and one that gives advice has no tools.
+  ...["run_agent", "advice"],
 ]);
 
 /** Programs that read, each with the arguments that make it write or run something. */
@@ -64,14 +66,26 @@ export function onlyReads(command: string): boolean {
   });
 }
 
+/** A file that is there while the mode is on. The session process alone makes it. */
+const MARK = fileURLToPath(new URL("../../../plan", import.meta.url));
+
 /**
- * Keeps the model from changing anything while the user wants a plan. The session process refuses
- * what would leave the sandbox by itself. The rest is only this: code inside can go around it.
- *
- * `mark` is a file that is there while the mode is on. The session process alone makes it.
+ * Keeps the model from changing anything while the user wants a plan, and tells it what to do
+ * `instead`. The session process refuses what would leave the sandbox by itself. The rest is only
+ * this: code inside can go around it.
  */
-export function plan(pi: ExtensionAPI, mark = fileURLToPath(new URL("../../../plan", import.meta.url))): void {
+export function guard(pi: ExtensionAPI, instead: string, mark = MARK): void {
+  pi.on("tool_call", ({ toolName, input }) => {
+    if (!existsSync(mark) || READING.has(toolName)) return undefined;
+    if (toolName === "bash" && onlyReads(String((input as { command?: unknown }).command))) return undefined;
+    const what = toolName === "bash" ? "this command may change something" : `${toolName} is not for planning`;
+    return { block: true, reason: `Plan mode is on, and ${what}. ${instead}` };
+  });
+}
+
+export function plan(pi: ExtensionAPI, mark = MARK): void {
   const plans = (): boolean => existsSync(mark);
+  guard(pi, "Go on reading, or call propose_plan.", mark);
 
   pi.on("before_agent_start", (_event, ctx) => {
     if (plans()) return { message: { customType: KIND, content: ON, display: false } };
@@ -80,13 +94,6 @@ export function plan(pi: ExtensionAPI, mark = fileURLToPath(new URL("../../../pl
     });
     const told = last?.type === "custom_message" && last.content === ON;
     return told ? { message: { customType: KIND, content: OFF, display: false } } : undefined;
-  });
-
-  pi.on("tool_call", ({ toolName, input }) => {
-    if (!plans() || READING.has(toolName)) return undefined;
-    if (toolName === "bash" && onlyReads(String((input as { command?: unknown }).command))) return undefined;
-    const what = toolName === "bash" ? "this command may change something" : `${toolName} is not for planning`;
-    return { block: true, reason: `Plan mode is on, and ${what}. Go on reading, or call propose_plan.` };
   });
 
   pi.registerTool({

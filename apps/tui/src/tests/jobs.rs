@@ -280,11 +280,18 @@ fn cp12_tui_explorer_is_not_shown_with_its_model_progress_and_answer() {
     open(&mut ui);
     ui.update(commands(Commands::default()));
     assert!(
-        ui.screen().contains("띄운 탐색자가 없습니다"),
+        ui.screen().contains("띄운 것이 없습니다"),
         "{}",
         ui.screen()
     );
-    assert!(ui.screen().contains(jobs::EXPLORERS_ARE), "{}", ui.screen());
+    // It takes more than one row.
+    let packed = |text: &str| text.split_whitespace().collect::<String>();
+    let said = packed(&ui.screen());
+    assert!(
+        said.contains(&packed(jobs::EXPLORERS_ARE)),
+        "{}",
+        ui.screen()
+    );
     ui.events([explored(
         r#""rg""#,
         &[
@@ -368,4 +375,44 @@ fn cp08_tui_stop_of_an_explorer_hits_another_one_or_a_job() {
         "{}",
         ui.screen()
     );
+}
+
+#[test]
+fn cp12_tui_own_agent_or_advice_is_shown_as_an_explorer() {
+    let mut ui = Ui::new(80, 60);
+    ui.write("/작업");
+    assert!(ui.screen().contains("탐색자와 에이전트"), "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    ui.update(commands(Commands::default()));
+    ui.events([fixtures::explorers()]);
+    let rows = ui.rows();
+    assert!(
+        rows.iter().any(|row| row == "  탐색자와 에이전트"),
+        "{}",
+        ui.screen()
+    );
+    for words in [
+        r#""줄 끝 처리를 파서에서 할지 읽는 곳에서 할지 정해 줘""#,
+        r#"조언 · "anthropic/claude-opus-5-5" · 실행 중"#,
+        r#""줄 나누기를 바꾼 것을 검토해 줘""#,
+        r#"내 에이전트 "검토자" · "anthropic/claude-haiku-4-5" · 실행 중"#,
+        "read crates/parser/src/lines.rs",
+    ] {
+        assert!(ui.screen().contains(words), "{words}:\n{}", ui.screen());
+    }
+}
+
+#[test]
+fn cp08_tui_own_agent_or_advice_cannot_be_stopped() {
+    let mut ui = Ui::new(80, 60);
+    ui.events([fixtures::explorers()]);
+    open(&mut ui);
+    ui.update(commands(Commands::default()));
+    ui.sent();
+    // The newest is first: the advice, then the agent.
+    ui.write("x");
+    assert_eq!(ui.sent(), [Command::Submit(jobs::stop_explorer(5))]);
+    ui.key(KeyCode::Down, NONE);
+    ui.write("x");
+    assert_eq!(ui.sent(), [Command::Submit(jobs::stop_explorer(4))]);
 }

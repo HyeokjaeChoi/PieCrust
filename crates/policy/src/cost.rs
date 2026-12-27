@@ -265,6 +265,9 @@ pub struct Choices {
     pub fast: BTreeSet<&'static str>,
     /// These may answer where the API lets them, of [`all_stand_ins`].
     pub fallbacks: BTreeSet<&'static str>,
+    /// The agent may ask [`advisor`](makers::advisor) of its model. No request says that it is
+    /// one for advice, so the harness is only not given the tool, and no request is refused.
+    pub advice: bool,
 }
 
 impl Choices {

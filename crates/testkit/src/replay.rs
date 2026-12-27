@@ -778,6 +778,7 @@ impl Process {
         match &order {
             Order::Fast { model, on } => switch(&mut cost.fast, model, *on),
             Order::Fallback { model, on } => switch(&mut cost.fallbacks, model, *on),
+            Order::Advice(on) => cost.advice = *on,
             Order::Limit(limit) => (cost.limit, cost.damaged) = (*limit, false),
             _ => {}
         }

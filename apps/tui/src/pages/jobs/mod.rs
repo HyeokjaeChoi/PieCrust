@@ -1,4 +1,5 @@
-//! What the agent left running inside, its explorers, and the host commands that the user approved.
+//! What the agent left running inside, its explorers and agents, and the host commands that the
+//! user approved.
 //! What is inside and what is outside stands in sections of its own.
 //!
 //! What a job inside says of itself is what the code inside chose to say. A job starts one step
@@ -25,7 +26,7 @@ use crate::shared::{Reply, keys, theme};
 pub(crate) const ENTRY: Entry = Entry {
     names: ["작업", "jobs"],
     key: None,
-    about: "안에서 돌린 작업, 탐색자, 호스트 명령",
+    about: "안에서 돌린 작업, 탐색자와 에이전트, 호스트 명령",
     does: Does::Open(|| Box::<Page>::default()),
 };
 
@@ -87,8 +88,8 @@ fn section(lines: &mut Vec<Line>, title: &str, source: Source) {
     lines.push(line(source.label(), theme::QUIET));
 }
 
-/// How it goes, of an explorer after its model. A failed one says so, and in another colour.
-fn standing(id: Id, job: &Job, model: Option<&Text>, now: u64) -> Line {
+/// How it goes, of an explorer after who it is. A failed one says so, and in another colour.
+fn standing(id: Id, job: &Job, who: Option<&Text>, now: u64) -> Line {
     let style = if job.failed() {
         theme::BAD
     } else if job.runs() {
@@ -97,8 +98,8 @@ fn standing(id: Id, job: &Job, model: Option<&Text>, now: u64) -> Line {
         theme::QUIET
     };
     let stands = job.standing(now);
-    let words = match model {
-        Some(model) => format!("{} · {stands}", model.as_str()),
+    let words = match who {
+        Some(who) => format!("{} · {stands}", who.as_str()),
         None => stands,
     };
     Line {
@@ -118,14 +119,14 @@ fn output(id: Id, words: &str) -> Line {
 }
 
 /// One job or explorer as it stands in the list.
-fn brief(lines: &mut Vec<Line>, id: Id, job: &Job, model: Option<&Text>, now: u64) {
+fn brief(lines: &mut Vec<Line>, id: Id, job: &Job, who: Option<&Text>, now: u64) {
     lines.push(Line {
         of: Some(id),
         steps: 2,
         clipped: true,
         ..line(job.command.as_str().replace('\n', " ↵ "), theme::PLAIN)
     });
-    lines.push(standing(id, job, model, now));
+    lines.push(standing(id, job, who, now));
     let written = job.output.as_str().trim_end();
     let mut last: Vec<&str> = written.lines().rev().take(LAST).collect();
     last.reverse();
@@ -180,23 +181,17 @@ impl Page {
         }
 
         lines.push(line("", theme::PLAIN));
-        section(&mut lines, "탐색자", Explorers::SOURCE);
+        section(&mut lines, "탐색자와 에이전트", Explorers::SOURCE);
         lines.push(line(jobs::EXPLORERS_ARE, theme::QUIET));
         match explorers {
             Err(why) => lines.push(line(*why, theme::PLAIN)),
             Ok(explorers) => {
                 lines.extend(explorers.limited().map(|why| line(why, theme::BUSY)));
                 if explorers.each.is_empty() {
-                    lines.push(line("띄운 탐색자가 없습니다", theme::PLAIN));
+                    lines.push(line("띄운 것이 없습니다", theme::PLAIN));
                 }
                 for (id, one) in &explorers.each {
-                    brief(
-                        &mut lines,
-                        Id::Explorer(*id),
-                        &one.job,
-                        Some(&one.model),
-                        now,
-                    );
+                    brief(&mut lines, Id::Explorer(*id), &one.job, Some(&one.who), now);
                 }
             }
         }
@@ -241,7 +236,7 @@ impl Page {
             }),
             Some(id @ Id::Explorer(number)) => explorers.as_ref().ok().and_then(|explorers| {
                 let one = explorers.each.iter().find(|(other, _)| *other == number);
-                one.map(|(_, one)| (id, &one.job, Some(&one.model), Explorers::SOURCE))
+                one.map(|(_, one)| (id, &one.job, Some(&one.who), Explorers::SOURCE))
             }),
             Some(picked) => commands.and_then(|commands| {
                 let job = host(commands).find(|(id, _)| *id == picked);
@@ -249,7 +244,7 @@ impl Page {
             }),
             None => None,
         };
-        let Some((id, job, model, source)) = found else {
+        let Some((id, job, who, source)) = found else {
             return Vec::new();
         };
         let mut lines = vec![line(source.label(), theme::QUIET)];
@@ -259,7 +254,7 @@ impl Page {
             steps: 2,
             ..output(id, job.command.as_str())
         });
-        lines.push(standing(id, job, model, now));
+        lines.push(standing(id, job, who, now));
         let written = job.output.as_str().trim_end();
         lines.extend((!written.is_empty()).then(|| output(id, written)));
         if let Id::Inside(_) = id {
