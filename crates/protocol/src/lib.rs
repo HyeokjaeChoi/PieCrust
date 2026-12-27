@@ -68,6 +68,7 @@ mod places;
 pub mod points;
 pub mod review;
 pub mod servers;
+pub mod terminal;
 
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};

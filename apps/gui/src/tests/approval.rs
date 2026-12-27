@@ -15,7 +15,7 @@ fn questions() -> [Question; 4] {
     fixtures::questions().map(|(question, _)| question)
 }
 
-fn answer(question: &Question, answer: Answer) -> Command {
+pub(super) fn answer(question: &Question, answer: Answer) -> Command {
     Command::Answer {
         id: question.id.clone(),
         unknown: question.unknown,
@@ -45,7 +45,7 @@ impl Ui {
     }
 
     /// Long enough for frames to be shown, and far from the time that a yes takes.
-    fn shortly(&mut self) {
+    pub(super) fn shortly(&mut self) {
         for _ in 0..6 {
             self.frame(PresentedOutcome::Presented(None));
         }
