@@ -257,7 +257,8 @@ fn cp12_gui_state_of_a_row_in_the_menu_of_the_rail_moves_its_shortcut() {
         ui.click("button", "패널 더 보기, 비용: 확인 필요");
         let elements = ui.window.elements();
         let menu = elements.iter().find(|element| element.role == "menu");
-        let [menu_left, _, menu_width, _] = menu.unwrap().rect;
+        let menu = menu.unwrap();
+        let [menu_left, _, menu_width, _] = menu.rect;
         // What the menu itself shows.
         let text = |words: &str| {
             let found = elements.iter().find(|element| {
@@ -287,7 +288,9 @@ fn cp12_gui_state_of_a_row_in_the_menu_of_the_rail_moves_its_shortcut() {
         });
         let line = line.unwrap();
         assert_eq!(line.description.as_deref(), Some("확인 필요"), "{line:#?}");
-        let grounds = elements.iter().filter(|element| {
+        // Not of the panel that the menu lies over.
+        let of_menu = elements.iter().filter(|e| e.path.starts_with(&menu.path));
+        let grounds = of_menu.filter(|element| {
             let [l, t, w, h] = element.rect;
             let around = l <= x && x <= l + w && t <= y && y <= t + h;
             around && h < line.rect[3] - 1.0 && element.fill.a > 0.0
