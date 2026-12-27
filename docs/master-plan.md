@@ -431,7 +431,7 @@ UNC와 장치 경로는 파일 시스템을 건드리기 **전에** 문자열로
 | agent stop (Stop) | `gate.sh check` | 코드 변경이 없으면 끝. repo 규칙, 형식 확인, `arch-check`, 작업공간 clippy, 필수 테스트 이름, 순수 crate의 테스트 | 사용자 중단, 연속 8회 상한, 시간 초과 |
 | commit (pre-commit) | `gate.sh fast` | repo 규칙, `cargo fmt --check` | `--no-verify` |
 | push (pre-push) | `gate.sh full` | 위 전부(순수 crate만이 아닌 `cargo nextest run --workspace`, M3부터 명세의 재생 포함), `cargo test --doc`, 이 OS의 탈출 시험과 e2e, TS 테스트, 확장의 `tsc`, `cargo deny check bans licenses sources`. 문서만 바뀌면 규칙만 | `--no-verify` |
-| CI | 6절 | 전부 다시, 세 OS. `rust` job은 `gate.sh full beside-jobs`를 돌리고, `tsc`와 `cargo deny`는 `harness`와 `deps` job이 돈다. 명세의 모델 검사 | 6.3절 |
+| CI | 6절 | 전부 다시, 세 OS. `rust` job은 `gate.sh full beside-jobs`를 돌리고, `tsc`와 `cargo deny`는 `harness`와 `deps` job이 돈다. 명세의 모델 검사. Ubuntu와 macOS의 `rust` job은 테스트를 둘로 나눠 나란히 돈다 | 6.3절 |
 
 - **로컬 hook은 실수를 막는 장치다.** commit 단계에 lint와 테스트가 없는 것은 의도다. Stop과 push가 같은 검사를 한다.
 - `full`은 먼저 여기서 샌드박스와 loopback listener를 쓸 수 있는지 본다. 안 되면 탈출 시험과 e2e를 큰 메시지와 함께 건너뛴다. 에이전트 자신의 샌드박스에서는 안 될 수 있기 때문이고, 같은 이유로 Stop에는 넣지 않는다. CI가 건너뜀 없이 돌린다.
@@ -456,6 +456,8 @@ hook 관리 도구는 쓰지 않는다. hook 파일은 실행 권한으로 커�
 ## 6. CI/CD 게이트
 
 ### 6.1 job
+
+Ubuntu와 macOS의 `rust`는 `gate.sh full beside-jobs K/N`으로 테스트를 나눈다(nextest `--partition slice:`). 한 번만 도는 검사는 1번 조각에 있고, git 2.34와 실제 창도 그렇다. matrix에서 조각이 빠지면 `scripts/ci-parts.test.mjs`가, 조각의 합이 전체 목록과 다르면 1번 조각의 `gate.sh`가 실패한다. 조각은 cache 하나를 읽고 1번만 저장한다. cache의 key에는 루트 `Cargo.toml`의 hash가 들어간다. rust-cache의 key가 build profile을 보지 않기 때문이다.
 
 필수 check는 `ci-required` 하나다. `if: always()`로 돌고 나머지 결과를 스크립트로 확인한다. `failure`와 `cancelled`는 실패다. `skipped`는 변경 감지 job이 "영향 없음"이라고 적은 것만 받는다. workflow 수준의 `paths` 필터는 필수 check를 대기 상태로 남겨 병합을 막으므로 쓰지 않는다 ([GitHub](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks)).
 
