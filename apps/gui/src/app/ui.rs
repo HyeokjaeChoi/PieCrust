@@ -13,7 +13,7 @@ use crate::shared::kit::{
     Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, SQUARES,
     ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, col, danger,
     dialog_pops, dot, el, field, grip, icon_button, keycaps, kit, label, mark, panel, paragraph,
-    primary, row, scrolling, scrolls, side_row, signed, waits_for_another,
+    primary, row, scrolling, scrolls, side_row, signed, waiting_item, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -104,8 +104,8 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     match &app.dialog {
         Some(Dialog::Link(address)) => ask_about(address, k, &mut layers),
         Some(Dialog::Offer(port, _)) => offer(*port, k, &mut layers),
-        Some(Dialog::SignIn(card, _)) => sign_in(card, k, &mut layers),
-        Some(Dialog::Shortcuts) => shortcuts(app, k, &mut layers),
+        Some(Dialog::SignIn(card, _, read)) => sign_in(card, *read, k, &mut layers),
+        Some(Dialog::Shortcuts) => shortcuts(app, height, k, &mut layers),
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
         Some(Dialog::Branch(place)) => {
@@ -369,19 +369,24 @@ fn more_panels(app: &App, k: &Kit, layers: &mut Vec<El>) -> Option<El> {
     for panel in app.layout.on(Side::Right).filter(|panel| !panel.often) {
         let open = app.layout.shows(panel);
         let sign = panel.sign.and_then(|sign| sign(app));
-        let mut item = MenuItem::new(panel.name)
-            .icon(panel.icon)
+        let item = match &sign {
+            None => MenuItem::new(panel.name).icon(panel.icon),
+            Some(sign) => MenuItem::new("")
+                .a11y_label(panel.name)
+                .a11y_description(sign.words.clone())
+                .lead(waiting_item(k, panel.icon, panel.name, sign)),
+        };
+        let mut item = item
             .radio(open)
             .on_select_tx(move |app: &mut App, tx: &mut Tx| app.toggle(panel, tx));
         if let Some(chord) = app.choices.shortcut(panel.id) {
             item = item.shortcut(words(chord));
         }
-        if let Some(sign) = sign {
-            if !open {
-                let _in_memory = write!(name, ", {}: {}", panel.name, sign.words);
-                urgent = Some(urgent.unwrap_or(false) || sign.urgent);
-            }
-            item = item.badge(sign.words);
+        if let Some(sign) = sign
+            && !open
+        {
+            let _in_memory = write!(name, ", {}: {}", panel.name, sign.words);
+            urgent = Some(urgent.unwrap_or(false) || sign.urgent);
         }
         items.push(item);
     }
@@ -574,19 +579,35 @@ const DIALOG_BODY: &str = "dialog body";
 /// Every dialog: its title, then what is read, which scrolls with a fade and a bar where it is
 /// too long, and then its buttons, which are always in sight.
 pub(super) fn framed(card: Card, k: &Kit, content: El, buttons: Vec<El>, layers: &mut Vec<El>) {
-    let content = col()
+    framed_to(card, k, content, buttons, None, layers);
+}
+
+/// [`framed`], with no more than `most` of the content in view at once.
+fn framed_to(
+    card: Card,
+    k: &Kit,
+    content: El,
+    buttons: Vec<El>,
+    most: Option<f32>,
+    layers: &mut Vec<El>,
+) {
+    let mut viewport = col()
         .key(DIALOG_BODY)
         .w_full()
         .shrink()
         .min_h(0.0)
+        .on_scroll_tail_gap_if(1.0, App::dialog_goes_on)
         // As far from the edges as the title above it.
         // A list in it that keeps its own height gives way before all of it scrolls.
         .child(col().w_full().shrink().px(S4).pb(S4).child(content));
+    if let Some(most) = most {
+        viewport = viewport.max_h(most);
+    }
     let card = card
         .open(true)
         .fit()
         .body_padded(false)
-        .child(scrolling(k, content))
+        .child(scrolling(k, viewport))
         // Where no control wants them. A key that is being chosen as a shortcut is left alone.
         .on_key(|app: &mut App, key, tx| {
             app.choices.takes_key.is_none() && scrolls(key, DIALOG_BODY, tx)
@@ -666,19 +687,24 @@ fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
 }
 
 /// Where the user signs in at an MCP server, and who gets what of it.
-fn sign_in(card: &SignInCard, k: &Kit, layers: &mut Vec<El>) {
-    // Below all that is read, not in the footer: where the card is higher than the window, the yes
-    // comes after what speaks against it.
-    let buttons = row()
-        .w_full()
-        .gap(S2)
-        .justify_end()
-        .child(button("취소", k).on_press(close).build(k).autofocus())
-        .child(
-            button("브라우저에서 열기", k)
-                .on_press(App::open_sign_in)
-                .build(k),
-        );
+fn sign_in(card: &SignInCard, read: Option<bool>, k: &Kit, layers: &mut Vec<El>) {
+    let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 열 수 있습니다";
+    let more = (read == Some(false)).then(|| paragraph(more, theme::NOTE, k.fg.muted).w_full());
+    // Where the card is higher than the window, both stay in sight, and the yes waits for the end.
+    // Their keys hold the keyboard at the no when the words before them go.
+    let answers = [
+        button("취소", k)
+            .on_press(close)
+            .build(k)
+            .key("no")
+            .autofocus(),
+        button("브라우저에서 열기", k)
+            .aria_disabled(read != Some(true))
+            .on_press(App::open_sign_in)
+            .build(k)
+            .key("yes"),
+    ];
+    let buttons = more.into_iter().chain(answers).collect();
     let lines = card.lines.iter().map(|(what, says)| {
         col()
             .w_full()
@@ -693,13 +719,12 @@ fn sign_in(card: &SignInCard, k: &Kit, layers: &mut Vec<El>) {
         .gap(S4)
         .child(paragraph(server, theme::BODY_STRONG, k.fg.neutral))
         .child(col().w_full().gap(S2).children(lines))
-        .child(col().w_full().gap(S2).children(notes))
-        .child(buttons);
+        .child(col().w_full().gap(S2).children(notes));
     let card = Card::alert("sign-in", SignInCard::QUESTION)
         .width(theme::DIALOG)
         .close_button(false)
         .on_close_tx(close);
-    framed(card, k, content, Vec::new(), layers);
+    framed(card, k, content, buttons, layers);
 }
 
 /// A question about the session. The answer that changes nothing has the keyboard, so that Enter
@@ -791,7 +816,29 @@ fn name_it(name: &TextEdit, k: &Kit, layers: &mut Vec<El>) {
     framed(card, k, content, buttons, layers);
 }
 
-fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
+/// A row of the help whose words take two lines.
+const TALL: &str = "dictate";
+
+/// The most of the help to show in a window of this height, for rows of these heights: as far as
+/// the middle of a row, so that a list with more below does not end as if it were whole. None
+/// where all of it fits.
+fn help_most(window: f32, rows: &[f32]) -> Option<f32> {
+    // The margins of the window and the title of the dialog.
+    let room = window - 2.0 * S4 - 58.0;
+    let half = theme::UI.line_height / 2.0;
+    let (mut top, mut most) = (0.0, None);
+    for height in rows {
+        if top + half <= room {
+            most = Some(top + half);
+        }
+        top += height + S2;
+    }
+    // Under the rows: the two lines, and the room over and under them.
+    let whole = top - S2 + S2 + S2 + 2.0 * theme::NOTE.line_height + S4;
+    most.filter(|_| whole > room)
+}
+
+fn shortcuts(app: &App, window: f32, k: &Kit, layers: &mut Vec<El>) {
     let fixed: [(&[&str], &str); 7] = [
         (&["Enter"], "보내기"),
         (&["Shift", "Enter"], "줄바꿈"),
@@ -803,7 +850,7 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
     ];
     let fixed = fixed.map(|(caps, does)| {
         let caps = caps.iter().map(|cap| (*cap).to_owned());
-        (caps.collect::<Vec<String>>(), does)
+        (caps.collect::<Vec<String>>(), does, false)
     });
     let mut rows = fixed.to_vec();
     let panels = [Side::Left, Side::Right, Side::Bottom].into_iter();
@@ -811,10 +858,7 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
     let own = [
         ("new", "새 세션"),
         ("find", "대화에서 찾기"),
-        (
-            "dictate",
-            "받아쓰기 켜기, 끝내기. Enter도 끝내고 Esc는 버립니다",
-        ),
+        (TALL, "받아쓰기 켜기, 끝내기. Enter도 끝내고 Esc는 버립니다"),
     ];
     let own = own
         .into_iter()
@@ -826,10 +870,14 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
         ("help", "도움말과 단축키"),
     ]);
     // What has no shortcut is not listed.
-    rows.extend(
-        own.filter_map(|(id, does)| Some((choices::caps(app.choices.shortcut(id)?), does))),
-    );
-    let rows = rows.into_iter().map(|(caps, does)| {
+    rows.extend(own.filter_map(|(id, does)| {
+        Some((choices::caps(app.choices.shortcut(id)?), does, id == TALL))
+    }));
+    let heights: Vec<f32> = rows
+        .iter()
+        .map(|(_, _, tall)| theme::UI.line_height * if *tall { 2.0 } else { 1.0 })
+        .collect();
+    let rows = rows.into_iter().map(|(caps, does, _)| {
         let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
         row()
             .w_full()
@@ -851,7 +899,8 @@ fn shortcuts(app: &App, k: &Kit, layers: &mut Vec<El>) {
         )
         .pt(S2),
     );
-    framed(card, k, content, Vec::new(), layers);
+    let most = help_most(window, &heights);
+    framed_to(card, k, content, Vec::new(), most, layers);
 }
 
 fn settings_card(app: &App, k: &Rc<Kit>, layers: &mut Vec<El>) {

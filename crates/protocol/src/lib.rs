@@ -101,6 +101,20 @@ pub const MAX_TO_UI: usize = 64 << 20;
 /// the session, or somebody asked at that moment whether one does.
 pub const TAKEN: u8 = 75;
 
+/// A number of bytes, for the user.
+#[must_use]
+pub fn size(bytes: u64) -> String {
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+    match bytes {
+        0..1000 => format!("{bytes}바이트"),
+        1000..1024 => format!("1,{:03}바이트", bytes - 1000),
+        1024..MIB => format!("{} KiB", bytes >> 10),
+        MIB..GIB => format!("{:.1} MiB", bytes as f64 / MIB as f64),
+        _ => format!("{:.1} GiB", bytes as f64 / GIB as f64),
+    }
+}
+
 /// Who speaks. It never changes, so that two versions can still tell each other apart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

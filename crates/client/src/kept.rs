@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use piecrust_core::Text;
 
 use piecrust_protocol::points::Lost;
+pub use piecrust_protocol::size;
 
 use crate::{SessionEntry, Weighed};
 
@@ -86,18 +87,6 @@ pub fn days_until(until: u64, now: SystemTime) -> String {
     match until.saturating_sub(now.as_secs()).div_ceil(24 * 60 * 60) {
         0 | 1 => "하루".to_owned(),
         days => format!("{days}일"),
-    }
-}
-
-/// A number of bytes, for the user.
-pub fn size(bytes: u64) -> String {
-    const MIB: u64 = 1 << 20;
-    const GIB: u64 = 1 << 30;
-    match bytes {
-        0..1024 => format!("{bytes}바이트"),
-        1024..MIB => format!("{} KiB", bytes >> 10),
-        MIB..GIB => format!("{:.1} MiB", bytes as f64 / MIB as f64),
-        _ => format!("{:.1} GiB", bytes as f64 / GIB as f64),
     }
 }
 

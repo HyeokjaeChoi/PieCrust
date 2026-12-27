@@ -644,6 +644,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_open_session_looks_like_the_others` | linux |
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | macos |
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | linux |
+| CP-12 | `cp12_gui_news_is_said_in_the_colour_of_a_warning` | all |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | macos |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | linux |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens_in_a_wide_window` | macos |
@@ -1480,6 +1481,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_model_is_told_another_name_than_that_of_its_commits` | macos |
 | CP-12 | `cp12_model_is_told_another_name_than_that_of_its_commits` | linux |
 | CP-12 | `cp12_changed_instructions_are_not_announced` | all |
+| CP-12 | `cp12_size_of_a_file_is_said_in_another_form_than_elsewhere` | all |
 | CP-12 | `cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing` | all |
 | CP-12 | `cp12_instructions_are_not_shown_as_the_model_got_them` | all |
 | CP-12 | `cp12_gui_plan_or_list_of_steps_is_not_shown_or_its_buttons_do_another_thing` | all |
@@ -1745,9 +1747,15 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-13 | `cp13_gui_code_font_is_not_ours_or_breaks_its_columns` | macos |
 | CP-13 | `cp13_gui_code_font_is_not_ours_or_breaks_its_columns` | linux |
 | CP-13 | `cp13_gui_menu_of_the_rail_stays_over_an_approval` | all |
+| CP-11 | `cp11_gui_approval_shows_an_empty_box_for_a_sign` | all |
+| CP-11 | `cp11_gui_values_that_cannot_be_drawn_look_alike` | all |
+| CP-11 | `cp11_gui_words_under_a_value_are_taken_for_a_part_of_it` | all |
+| CP-11 | `cp11_gui_words_under_a_value_are_those_of_the_question_before` | all |
+| CP-11 | `cp11_gui_path_in_a_warning_that_cannot_be_drawn_looks_like_another` | all |
 | CP-12 | `cp12_gui_theme_or_status_line_is_not_what_was_chosen` | all |
 | CP-12 | `cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy` | all |
 | CP-12 | `cp12_gui_command_of_a_remedy_has_nothing_that_copies_it` | all |
+| CP-12 | `cp12_gui_command_of_a_key_that_is_missing_later_cannot_be_copied` | all |
 | CP-12 | `cp12_gui_command_of_a_missing_key_cannot_be_copied_or_is_lost_among_prose` | all |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | macos |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | linux |
@@ -1999,6 +2007,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_the_later_panels_of_a_wide_window` | all |
 | CP-12 | `cp12_gui_panel_opened_by_its_key_takes_the_keyboard_to_what_is_not_chosen` | all |
 | CP-12 | `cp12_gui_card_cuts_its_buttons_or_cannot_be_read_to_its_end_by_keys` | all |
+| CP-12 | `cp12_gui_help_ends_between_two_rows_as_if_it_were_whole` | all |
 | CP-12 | `cp12_gui_tooltip_of_a_button_above_the_code_covers_it` | all |
 | CP-12 | `cp12_gui_tooltip_of_a_hunk_button_covers_the_counted_lines` | all |
 | CP-12 | `cp12_hint_for_a_server_is_missing_or_stays` | all |
@@ -2090,6 +2099,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_a_usual_window` | all |
 | CP-12 | `cp12_gui_icon_moves_under_the_pointer_when_another_panel_opens` | all |
 | CP-12 | `cp12_gui_sign_of_a_panel_in_the_menu_is_not_seen` | all |
+| CP-12 | `cp12_gui_state_of_a_row_in_the_menu_of_the_rail_moves_its_shortcut` | all |
 | CP-12 | `cp12_gui_menu_of_the_rail_leaves_the_smallest_window` | all |
 | CP-26 | `cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch` | all |
 | CP-26 | `cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation` | all |
@@ -2246,7 +2256,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-06 | `cp06_oauth_secret_is_in_an_error` | all |
 | CP-22 | `cp22_follower_waits_for_nothing` | all |
 | CP-22 | `cp22_gui_sign_in_opens_without_the_users_word` | all |
-| CP-22 | `cp22_gui_yes_is_in_sight_before_what_speaks_against_it` | all |
+| CP-22 | `cp22_gui_yes_counts_before_what_speaks_against_it_was_in_sight` | all |
 | CP-22 | `cp22_sign_in_opens_without_the_users_word` | all |
 | CP-06 | `cp06_sign_in_is_an_argument_or_a_file_of_its_own` | linux |
 | CP-22 | `cp22_card_leaves_out_where_something_goes` | all |
