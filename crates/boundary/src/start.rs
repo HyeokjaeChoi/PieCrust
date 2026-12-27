@@ -30,8 +30,6 @@ use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
-#[cfg(target_os = "macos")]
-use crate::KEY_SERVICE;
 use crate::approvals::{self, Approvals, BringOut, Driver, Unasked};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
@@ -56,6 +54,8 @@ use crate::{
     Start, Surroundings, WithoutGit, servers, shim,
 };
 use crate::{instructions, points};
+#[cfg(target_os = "macos")]
+use piecrust_core::keys::SERVICE as KEY_SERVICE;
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
 const MAX_POLICY_FILE: u64 = 1 << 20;

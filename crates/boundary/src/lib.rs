@@ -144,7 +144,7 @@ pub use mcp::MCP_FILE;
 pub use memory::Notes;
 #[cfg(unix)]
 pub use oauth::sign_ins;
-use piecrust_core::keys::{self, SERVICE as KEY_SERVICE};
+use piecrust_core::keys;
 use piecrust_core::status::Effort;
 use piecrust_policy::PolicyError;
 use piecrust_policy::makers::Maker;

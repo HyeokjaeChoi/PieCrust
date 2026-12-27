@@ -22,6 +22,7 @@ use super::ui::{Home, Ui, words};
 const CLAUDE: &str = "claude-sonnet-5-5";
 const OTHER: &str = "MiniMax-M4";
 const REFUSED: &str = "MiniMax에 보내려는 요청을 막았습니다";
+const FROM_HERE: &str = "여기부터 MiniMax의 모델입니다";
 /// And of a maker that the user has chosen before.
 const LEFT: &str = "에 보내려던 요청은 보내지 않았습니다. 작업이 멈췄으면 이어서 하라고";
 
@@ -307,9 +308,10 @@ pub(crate) fn cp30_refused_request_shows_a_raw_error_or_is_sent_again() -> Tried
     same("after the choice", went(&home), vec![first(); 2])?;
     let words = words(&ui.session);
     let new: Vec<&str> = words.iter().skip(before).map(String::as_str).collect();
-    let [summary, "> go on", prompt] = new[..] else {
+    let [chosen, summary, "> go on", prompt] = new[..] else {
         return Err(format!("not one line for each: {new:#?}"));
     };
+    check(chosen.contains(FROM_HERE), "the choice", chosen)?;
     same("the lines", summary, prompt)?;
     let plain = prompt.contains("Anthropic에 보내려던") && prompt.contains("모델을 다시 고르세요");
     check(plain, "what the user reads", prompt)?;
@@ -343,7 +345,11 @@ pub(crate) fn cp30_turn_that_runs_stops_when_the_user_changes_the_maker() -> Tri
     ];
     same("requests", went(&home), expected)?;
     let words = words(&ui.session).split_off(before);
-    same("words", words, vec!["> go on".into(), "done".into()])?;
+    let ["> go on", chosen, "done"] = words.iter().map(String::as_str).collect::<Vec<_>>()[..]
+    else {
+        return Err(format!("the words: {words:#?}"));
+    };
+    check(chosen.contains(FROM_HERE), "the choice", chosen)?;
     ui.end()
 }
 
@@ -593,7 +599,7 @@ pub(crate) fn cp30_conversation_without_its_key_does_not_open_or_sends_unasked()
         // The user puts it in, or lets it be read, and says that this is the model.
         home.write("world.keys", "minimax")?;
         ui.send(Command::Order(Order::Model(OTHER.into())))?;
-        let opened = |line: &&str| line.contains("여기부터 MiniMax의 모델입니다");
+        let opened = |line: &&str| line.contains(FROM_HERE);
         ui.until(|session| announced(session).last().is_some_and(opened))?;
         ui.turn()?;
         expected.push(to("api.minimax.io", "Bearer sk-MARKER-minimax"));
