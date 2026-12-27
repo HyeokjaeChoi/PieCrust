@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use piecrust_policy::cost::{End, Hold, Ledger, NotSent, Tokens};
 use piecrust_policy::llm::{Refusal, Request, TARGET, Upstream, check};
-use piecrust_policy::makers::{MAKERS, Maker, OPENROUTER, Way};
+use piecrust_policy::makers::{MAKERS, Maker, OPENAI, OPENROUTER, Way};
 use piecrust_policy::usage::Meter;
 use serde_json::{Value, json};
 
@@ -249,9 +249,12 @@ fn cp30_router_sends_the_conversation_to_another_company() {
             let (upstream, _) =
                 send_to(maker, &target, &mut Ledger::default(), &body.to_string()).expect(model.id);
             let body: Value = serde_json::from_slice(&upstream.body).expect("JSON");
-            for field in ["provider", "service_tier", "plugins"] {
+            for field in ["provider", "plugins"] {
                 assert_eq!(body.get(field), None, "{}", model.id);
             }
+            // What else is written there is for the prices of the maker itself.
+            let tier = (*maker == OPENAI).then(|| json!("default"));
+            assert_eq!(body.get("service_tier"), tier.as_ref(), "{}", model.id);
         }
     }
 }
