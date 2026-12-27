@@ -537,6 +537,8 @@ pub(crate) fn cp21_undo_overwrites_what_changed_since_it_was_shown() -> Tried {
 /// middle of a file is tested where the writer is. On Linux only root makes a small disk.
 #[cfg(target_os = "macos")]
 pub(crate) fn cp21_undo_without_room_begins_all_the_same() -> Tried {
+    use super::fixture::until_free;
+
     let root = Root::new()?;
     let home = Home::new(&root, [writes("a", "agent"), done()])?;
     let (disk, ws) = (home.place.path("disk.dmg"), home.place.path("ws"));
@@ -545,10 +547,26 @@ pub(crate) fn cp21_undo_without_room_begins_all_the_same() -> Tried {
     disks(&[
         "create", "-size", "160m", "-fs", "APFS", "-volname", "small", disk,
     ])?;
-    disks(&["attach", "-nobrowse", "-mountpoint", at, disk])?;
+    let attached = disks(&["attach", "-nobrowse", "-mountpoint", at, disk])?;
+    let device = attached.split_whitespace().next().ok_or("no device")?;
     let tried = without_room(&home);
-    disks(&["detach", "-force", at])?;
-    tried
+
+    // `-force` takes the files away from whoever has them open, and says nothing.
+    let list = "/usr/sbin/lsof -w +c 0 +f -- \"$0\" || :";
+    let mut holders = String::new();
+    let left = until_free(Instant::now() + PATIENCE, "the sessions are over", || {
+        holders = outside("/bin/sh", &["-c", list, at], "/".as_ref())?;
+        Ok(holders.is_empty())
+    });
+    let left = left.map_err(|why| format!("{holders} still has files open: {why}"));
+    // The volume goes at once. The system may still look at the device below it.
+    let mut refused = String::new();
+    let gone = until_free(Instant::now() + PATIENCE, "every file is closed", || {
+        let detached = disks(&["detach", "-force", device]);
+        Ok(detached.map_err(|why| refused = why).is_ok())
+    });
+    let gone = gone.map_err(|why| format!("the disk stays: {refused}: {why}"));
+    tried.and(left).and(gone)
 }
 
 #[cfg(target_os = "macos")]

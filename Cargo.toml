@@ -44,6 +44,20 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+# The GUI tests draw every frame with these crates of the window toolkit, which take most of
+# their time when unoptimised. Debug assertions and overflow checks stay on.
+[profile.dev.package.rune-el]
+opt-level = 2
+[profile.dev.package.rune-font]
+opt-level = 2
+[profile.dev.package.rune-motion]
+opt-level = 2
+[profile.dev.package.rune-runtime]
+opt-level = 2
+[profile.dev.package.rune-runtime-paint]
+opt-level = 2
+[profile.dev.package.rune-unicode]
+opt-level = 2
 
 [profile.release]
 lto = "thin"
