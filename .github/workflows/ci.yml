@@ -107,13 +107,25 @@ jobs:
             exit 1
           }
 
+  # Where a whole run comes too close to the time limit, the tests run in parts beside each other.
+  # What runs once is in part 1. scripts/ci-parts.test.mjs holds that no part is left out.
   rust:
+    name: rust (${{ matrix.os }}${{ matrix.part && !startsWith(matrix.part, '1/') && format(', tests {0}', matrix.part) || '' }})
     needs: changes
     if: needs.changes.outputs.kind != 'docs'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, macos-26, windows-2025]
+        include:
+          - os: ubuntu-26.04
+            part: 1/2
+          - os: ubuntu-26.04
+            part: 2/2
+          - os: macos-26
+            part: 1/2
+          - os: macos-26
+            part: 2/2
+          - os: windows-2025
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -124,7 +136,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target/gate
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # The action's own key leaves the profiles out, and it does not save over a key it hit.
+          key: ${{ hashFiles('Cargo.toml') }}
+          # The parts read one cache, and part 1 has built the most.
+          save-if: ${{ github.ref == 'refs/heads/main' && (!matrix.part || startsWith(matrix.part, '1/')) }}
       - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: cargo-nextest@0.9.154
@@ -146,10 +161,12 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
             libfontconfig1 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers xvfb xauth
-      - run: scripts/gate.sh full beside-jobs
+      - run: scripts/gate.sh full beside-jobs "$PART"
+        env:
+          PART: ${{ matrix.part }}
       # The oldest git that a session works with. That of a runner is always new.
       - name: Bring commits out with git 2.34
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-26.04' }}
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-26.04' && startsWith(matrix.part, '1/') }}
         env:
           CARGO_TARGET_DIR: target/gate
         run: |
@@ -163,7 +180,7 @@ jobs:
       # Headless tests do not see a window that cannot open.
       - name: Open a real window once
         # Also when a test failed: this tells something else.
-        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        if: ${{ !cancelled() && runner.os != 'Windows' && startsWith(matrix.part, '1/') }}
         timeout-minutes: 10
         run: |
           cargo build --locked --target-dir target/gate -p piecrust-gui --example gui-replay
@@ -330,7 +347,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: wsl --install -d Ubuntu-26.04 --no-launch --web-download
+      # wsl reads the list of distributions from raw.githubusercontent.com, which has answered 503.
+      # Only this download is tried again, never a test.
+      - name: Install WSL and the distribution
+        run: |
+          for pause in 15 30 60 120 0; do
+            wsl --install -d Ubuntu-26.04 --no-launch --web-download && exit 0
+            status=$?
+            if [ "$pause" != 0 ]; then sleep "$pause"; fi
+          done
+          exit "$status"
       # Outside /mnt/c, where a file has no owner and no mode.
       - name: Prepare the distribution
         run: |

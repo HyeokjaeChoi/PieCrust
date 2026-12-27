@@ -43,9 +43,9 @@ pub enum News {
     Refused { model: String, chosen: bool },
     /// The request was not sent.
     NotSent { model: String, why: NotSent },
-    /// Something inside wanted to send the conversation to this maker, and the user has chosen no
-    /// model of it in this session.
-    Closed(&'static str),
+    /// Something inside wanted to send the conversation to this maker, and the model that the user
+    /// has chosen last is none of it. `left` if one before that was.
+    Closed { maker: &'static str, left: bool },
     /// Too many answers were cut off. From now on each of them counts as if it had gone on.
     InFull,
     /// An answer of this model does not say what it costs. It counts as the most that it can.
@@ -212,8 +212,9 @@ impl Spending {
     }
 
     /// A request to this maker was refused.
-    pub(crate) fn closed(&self, maker: &'static Maker) {
-        self.tell(&mut self.now(), News::Closed(maker.name));
+    pub(crate) fn closed(&self, maker: &'static Maker, left: bool) {
+        let maker = maker.name;
+        self.tell(&mut self.now(), News::Closed { maker, left });
     }
 
     pub(crate) fn rules(&self) -> piecrust_policy::cost::Rules {

@@ -294,7 +294,9 @@ fn cp27_search_is_on_in_a_session_that_goes_on_or_after_it_was_turned_off() {
 
 #[test]
 fn cp27_list_that_cannot_be_read_is_taken_for_an_empty_one() {
+    assert!(!Searches::new(Some(Vec::new())).is_lost());
     let mut searches = Searches::new(None);
+    assert!(searches.is_lost());
     assert_eq!(search(&mut searches, NOW), Err(Refusal::Off));
     searches.switch(true);
     assert_eq!(search(&mut searches, NOW), Err(Refusal::Lost));

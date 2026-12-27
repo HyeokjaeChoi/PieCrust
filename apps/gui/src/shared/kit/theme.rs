@@ -25,6 +25,12 @@ pub(crate) const PAGE: f32 = 400.0;
 pub(crate) const BAR: f32 = 48.0;
 /// The column of icons at the right edge.
 pub(crate) const RAIL: f32 = 48.0;
+/// The least that the sheet at the bottom leaves of the conversation: three lines, and the room
+/// under the last one.
+pub(crate) const TALK: f32 = 3.0 * 26.0 + S5;
+/// The sentence in the bar of the terminal wraps rather than get narrower than this, and then what
+/// is beside it goes below.
+pub(crate) const SENTENCE: f32 = 200.0;
 /// The edge of a panel that the pointer can take, and how far one press of an arrow moves it.
 pub(crate) const GRIP: f32 = 8.0;
 pub(crate) const GRIP_STEP: f32 = 16.0;
@@ -123,6 +129,10 @@ pub(crate) const OUTPUT_LINES: usize = 17;
 pub(crate) const JOB_LINES: usize = 8;
 /// How soft the edge is under which a list goes on.
 pub(crate) const FADE: f32 = 16.0;
+/// How strong the ink of the shell is where it asks for dim, and the ground of its caret, which
+/// lets the letter under it be read.
+pub(crate) const DIM_INK: f32 = 0.65;
+pub(crate) const CARET: f32 = 0.5;
 /// The least and the most of a line that the name of a tool takes. The short names are the common
 /// ones, and what they work on starts at one edge.
 pub(crate) const TOOL_NAME: (f32, f32) = (40.0, 200.0);
@@ -244,6 +254,11 @@ pub(crate) const SMALL_LABEL: TextStyle = TextStyle::new(12.0, MEDIUM).lh(18.0);
 pub(crate) const COUNT: TextStyle = TextStyle::new(10.0, STRONG).lh(14.0);
 pub(crate) const DOT: f32 = 6.0;
 pub(crate) const CODE: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0).mono();
+/// The shell. Its lines stand close, as those of a terminal do.
+pub(crate) const TERMINAL: TextStyle = TextStyle::new(13.0, REGULAR).lh(18.0).mono();
+/// The width of a Latin letter in it and the height of a line. A Hangul syllable is two cells.
+/// The width is that of the code font: 528 of the 1000 units of its size.
+pub(crate) const CELL: (f32, f32) = (13.0 * 0.528, 18.0);
 
 /// The colours of a ground, at rest and under the pointer. All are opaque.
 #[derive(Clone, Copy)]
@@ -302,6 +317,9 @@ pub(crate) struct Kit {
     pub fg: Fg,
     pub bg: Bg,
     pub stroke: Stroke,
+    /// The inks and grounds of the shell, by their numbers from 1. None of them is a colour of
+    /// the card of an approval.
+    pub term: [Color; 16],
 }
 
 impl Deref for Kit {
@@ -379,6 +397,25 @@ impl Kit {
             weak: one(0xD6D6D6, 0x3A3A3A),
             contrast: one(0x868686, 0x7E7E7E),
         };
+        let term = [
+            (0x171717, 0x8C8C8C),
+            (0xB3261E, 0xF07A70),
+            (0x1E6B33, 0x5FC98A),
+            (0x6F5B00, 0xD9C25A),
+            (0x1D4FB8, 0x79AEF5),
+            (0x8E2C8A, 0xD58FD6),
+            (0x00697A, 0x55C3D0),
+            (0x5E5E5E, 0xC7C7C7),
+            (0x686868, 0xA2A2A2),
+            (0xC62F22, 0xFF9C90),
+            (0x237D3C, 0x7FDDA4),
+            (0x8A6500, 0xEBD67A),
+            (0x2563D6, 0x9CC4FA),
+            (0xA83AA3, 0xE6AAE6),
+            (0x007A8C, 0x7FD9E4),
+            (0x3C3C3C, 0xF3F3F3),
+        ]
+        .map(|(light, night)| one(light, night));
         // With increased contrast rune already goes further than these words. Its strong edge is
         // translucent, though, and weaker than ours.
         if env.increased_contrast {
@@ -391,6 +428,7 @@ impl Kit {
             fg,
             bg,
             stroke,
+            term,
         }
     }
 }

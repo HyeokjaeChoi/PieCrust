@@ -18,6 +18,8 @@ piecrust -p <글>       화면 없이 글 하나를 실행하고 답만 출력�
   --timeout <시간>     30s, 10m, 2h. 넘으면 멈춥니다
   --max-cost <달러>    이 실행의 비용 한도. 추정한 비용이 넘을 수 있는 요청은 보내지 않고 멈춥니다.
                        세션에 정해 둔 한도를 바꾸고, 실행이 끝나도 남습니다
+  --web-search         이 실행에서 웹 검색을 켭니다. 에이전트가 정한 검색어가 묻지 않고 Anthropic과
+                       미국의 검색 회사로 나갑니다. 1,000번에 $10이 듭니다
   --json               한 줄에 사건 하나씩 JSON으로 출력합니다
   종료 코드            0 끝남, 1 실패, 2 잘못된 인수, 3 거절한 것이 있음, 4 한도, 130/143 중단
 
@@ -37,6 +39,7 @@ pub(crate) struct Args {
     pub(crate) timeout: Option<Duration>,
     /// In millionths of a US dollar.
     pub(crate) max_cost: Option<u64>,
+    pub(crate) web_search: bool,
     pub(crate) json: bool,
     pub(crate) schedule: Option<Schedule>,
     /// The options that a scheduled run takes along.
@@ -105,6 +108,7 @@ pub(crate) fn read(arguments: &[OsString]) -> Result<Args, String> {
                 let wrong = || format!("{word}: 비용은 0.5 처럼 달러로 씁니다");
                 args.max_cost = Some(cost.ok_or_else(wrong)?);
             }
+            "--web-search" => args.web_search = true,
             "--json" => args.json = true,
             "--at" => when = Some(daily(value()?)?),
             "--every" => when = Some(When::Every(seconds(value()?)?)),
@@ -157,6 +161,9 @@ fn carried(args: &Args) -> Vec<String> {
             "--max-cost",
             format!("{}.{:06}", cost / 1_000_000, cost % 1_000_000),
         );
+    }
+    if args.web_search {
+        carried.push("--web-search".to_owned());
     }
     match &args.session {
         Which::New => {}
@@ -221,10 +228,26 @@ fn daily(word: &str) -> Result<When, String> {
 
 #[cfg(test)]
 mod tests {
+    use piecrust_core::search;
+
     use super::*;
 
     fn of(words: &[&str]) -> Result<Args, String> {
         read(&words.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    /// The option is all of the user's yes, so who gets the words stands beside it.
+    #[test]
+    fn cp27_headless_run_searches_unasked_or_does_not_say_who_gets_the_words() {
+        for other in [&["-p", "x"][..], &["-p", "x", "--every", "30m"]] {
+            let args = of(other).unwrap();
+            assert!(!args.web_search, "{other:?}");
+            assert!(!args.carried.contains(&"--web-search".to_owned()));
+        }
+        assert!(of(&["-p", "x", "--web-search"]).unwrap().web_search);
+        let about = USAGE.split("--web-search").nth(1).unwrap();
+        let about = about.split("--json").next().unwrap();
+        assert!(about.contains(search::BY.name), "{about}");
     }
 
     #[test]
@@ -271,6 +294,7 @@ mod tests {
             "2h",
             "--max-cost",
             "1.000001",
+            "--web-search",
             "--resume",
             "7f",
             "--json",

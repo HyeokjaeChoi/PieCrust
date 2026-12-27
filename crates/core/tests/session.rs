@@ -7,7 +7,7 @@ use piecrust_core::status::{
     Retry, Step, Usage, tokens,
 };
 use piecrust_core::{
-    Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Source, Text, Turn, step,
+    Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Source, Text, Turn, search, step,
 };
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
@@ -910,6 +910,51 @@ fn cp19_session_plans_or_stops_planning_without_the_user() {
     note(&mut session, "plan", "3. z");
     assert_eq!(order(&mut session, Order::Plan(false)), []);
     assert!(!session.plans() && !session.resumed().plans());
+}
+
+#[test]
+fn cp27_state_searches_without_the_user_or_in_the_next_process() {
+    let order = |by: Option<&str>| Order::Search(by.map(str::to_owned));
+    let off = search::switch(false);
+    // Who gets the words is what the user reads, and no other maker does.
+    assert!(!off.on && off.about.contains("Anthropic") && off.about.contains("Brave Search"));
+    assert_eq!(off.order, order(Some("anthropic")));
+    assert_eq!(search::switch(true).order, order(None));
+    let mut session = Session::default();
+    assert!(session.takes(&off.order) && session.takes(&order(None)));
+    assert!(!session.takes(&order(Some("minimax"))) && !session.takes(&order(Some(""))));
+
+    // Nothing goes to the harness, and it is not on before the session process says so.
+    assert_eq!(step(&mut session, Event::Ordered(off.order)), []);
+    assert_eq!((session.searches(), session.aim()), (None, None));
+    assert_eq!(
+        step(&mut session, Event::Searches(Some("Anthropic".into()))),
+        []
+    );
+    assert_eq!(session.searches().map(Text::as_str), Some("Anthropic"));
+    note(&mut session, "todo", "- a");
+    let line = "웹 검색 켜짐 (Anthropic) · 에이전트의 할 일 0/1";
+    assert_eq!(session.aim().as_deref(), Some(line));
+
+    assert_eq!(session.clone().resumed().searches(), None);
+    let mut ended = session.clone();
+    step(&mut ended, Event::HarnessExited);
+    assert!(ended.searches().is_none() && !ended.takes(&order(None)));
+    step(&mut session, Event::Searches(None));
+    assert_eq!(session.searches(), None);
+
+    // While the key is read it is not on yet, and the user can take it back.
+    let mut waits = Session::default();
+    step(&mut waits, Event::SearchAwaits("Anthropic".into()));
+    assert!(waits.search_waits() && waits.searches().is_some());
+    assert_eq!(waits.aim().as_deref(), Some("웹 검색 켜는 중 (Anthropic)"));
+    for ends in [Event::Searches(None), Event::HarnessExited] {
+        let mut waits = waits.clone();
+        step(&mut waits, ends);
+        assert!(!waits.search_waits() && waits.searches().is_none());
+    }
+    step(&mut waits, Event::Searches(Some("Anthropic".into())));
+    assert!(!waits.search_waits() && waits.searches().is_some());
 }
 
 #[test]

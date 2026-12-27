@@ -8,7 +8,7 @@ mod panels;
 mod ui;
 
 use std::sync::mpsc::{Receiver, sync_channel};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use branch::{Branching, Place};
 #[cfg(test)]
@@ -25,7 +25,7 @@ use piecrust_client::points::At;
 use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
-    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, NOT_LISTED, Notice, Open,
+    Ask, Command, Desk, Found, Kept, KeptAnswer, LayoutFile, Link, NOT_LISTED, Notice, Open, Pause,
     Servers, SessionEntry, SessionId, SettingsFile, SignInCard, State, Update, Watch, Weighed,
     export_name, mcp_follow,
 };
@@ -36,6 +36,7 @@ use crate::features::approval::{self, Approval};
 use crate::pages::browser;
 use crate::pages::chat::{self, Chat};
 use crate::pages::sessions::{self, Sessions};
+use crate::pages::terminal;
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
     AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Ime, Key, KeyEvent, MenuState,
@@ -57,6 +58,8 @@ pub(crate) struct App {
     /// Of the open session.
     servers: Servers,
     layout: Layout,
+    /// How high what lies below the page and the panels is.
+    foot: f32,
     /// Whether the start takes so long that the window says what it waits for.
     waited: bool,
     dialog: Option<Dialog>,
@@ -67,6 +70,13 @@ pub(crate) struct App {
     choices: Choices,
     /// Over everything else.
     approval: Approval,
+    /// The last key, wherever it went. `None` is what an input method made of some.
+    pause: Pause<Option<KeyEvent>>,
+    /// The clock of the keys counts from this one on.
+    first_key: Option<Instant>,
+    /// The terminal went from under the fingers. What was meant for the shell goes nowhere, until
+    /// the pointer is pressed, or the keys have paused and something has the keyboard.
+    strays: bool,
     inbox: Inbox,
     desk: Desk,
     /// The list was asked for to see whether another session runs in this folder.
@@ -203,12 +213,16 @@ fn window(
         beside: Beside::default(),
         servers: Servers::default(),
         layout,
+        foot: 0.0,
         waited: false,
         dialog: None,
         menu: MenuState::default(),
         more_panels: MenuState::default(),
         choices,
         approval: Approval::default(),
+        pause: Pause::default(),
+        first_key: None,
+        strays: false,
         inbox,
         desk,
         looks_around: false,
@@ -243,6 +257,7 @@ fn window(
         .color_scheme(scheme)
         // Before whatever has the keyboard.
         .on_key_capture(App::hushed)
+        // For the one place that draws its own caret: the terminal.
         .on_ime(App::ime)
         // A quit ends the process without dropping anything: what records or reads ends here.
         .on_quit(|app, _| app.listens(None))
@@ -357,10 +372,6 @@ impl App {
         }
     }
 
-    fn ime(&mut self, ime: &Ime, tx: &mut Tx) -> bool {
-        !self.approval.is_open() && browser::ime(self, panels::BROWSER_PORT, ime, tx)
-    }
-
     /// What the icons of the panels show.
     fn signs(&self) -> Vec<Option<(Option<usize>, bool)>> {
         let shown = |panel: &Panel| panel.sign.and_then(|sign| sign(self));
@@ -415,11 +426,12 @@ impl App {
         self.servers.take(&update);
         match update {
             Update::Attached {
+                id,
                 workspace,
                 folder,
                 session,
-                ..
             } => {
+                self.layout.attached(&id);
                 self.show(workspace, folder, *session, tx);
                 self.list();
                 self.looks_around = self.desk.is_new();
@@ -477,7 +489,7 @@ impl App {
             Update::Found(_, Found::WaysBack(ways)) => self.ways_arrived(ways),
             Update::Found(ask, found) => {
                 let next = mcp_follow(&found);
-                if let Some((port, address)) = self.found(found) {
+                if let Some((port, address)) = self.found(&ask, found) {
                     self.open_server(port, &address, tx);
                 }
                 // The question does not outlive what it was about.
@@ -512,6 +524,8 @@ impl App {
                     self.look(Ask::Commands);
                 }
                 let was_open = self.approval.is_open();
+                let at_a_shell = self.beside.terminal.takes_input()
+                    || (was_open && self.approval.is_over_shell());
                 // It says yes also when a question is gone.
                 let other = self.approval.take(event);
                 if other && self.approval.waits() {
@@ -519,13 +533,13 @@ impl App {
                 }
                 // Whoever writes goes on writing, and opens it from the row below.
                 if other && !self.chat.has_draft() {
-                    self.approval.show();
+                    self.approval.show_over(at_a_shell);
                 }
                 if self.approval.is_open() {
                     self.dialog = None;
                     self.close_menus();
                 } else if was_open {
-                    chat::focus(tx);
+                    self.leave_card(tx);
                 }
             }
             Update::OtherBuild => {
@@ -581,7 +595,7 @@ impl App {
         // The answer to a click, only later. Nothing else that arrives moves.
         tx.animated();
         let browser = std::mem::take(&mut self.beside.browser);
-        self.beside = Beside::default();
+        self.beside = self.beside.anew();
         self.beside.browser = browser.forgotten();
         // A host command may run already, and the icon of the jobs has to count it.
         if self.chat.turn() == Turn::Running {
@@ -829,7 +843,7 @@ impl App {
             }
             Request::PutDown => {
                 self.approval.put_down();
-                chat::focus(tx);
+                self.leave_card(tx);
             }
             Request::Change(change) => self.change(change, tx),
             Request::Diagnose => self.diagnose(),
@@ -928,6 +942,18 @@ impl App {
     fn open_server(&mut self, port: u16, address: &str, tx: &mut Tx) {
         let failed = tx.open_url(address).is_err();
         self.beside.browser.why = failed.then(|| (port, Text::new("브라우저를 열지 못했습니다")));
+    }
+
+    /// The keyboard goes back to where the card took it.
+    fn leave_card(&mut self, tx: &mut Tx) {
+        match self.approval.is_over_shell() {
+            true => {
+                terminal::focus(tx);
+                // Its sheet may have gone meanwhile.
+                self.strays = self.layout.width_of(Side::Bottom) <= 0.0;
+            }
+            false => chat::focus(tx),
+        }
     }
 
     /// Returns whether the answer is on its way.
@@ -1075,18 +1101,18 @@ impl App {
     fn look(&mut self, ask: Ask) -> bool {
         let sent = self.desk.send(Command::Ask(ask.clone()));
         if let Err(why) = sent {
-            self.found(Found::failed(&ask, Text::new(why)));
+            self.found(&ask, Found::failed(&ask, Text::new(why)));
         }
         sent.is_ok()
     }
 
-    fn found(&mut self, found: Found) -> Option<(u16, String)> {
+    fn found(&mut self, ask: &Ask, found: Found) -> Option<(u16, String)> {
         if let Found::Files(files) = &found
             && self.chat.waits_for_files()
         {
             self.chat.files_arrived(files.clone());
         }
-        self.beside.arrived(found)
+        self.beside.arrived(ask, found)
     }
 
     /// What the open panel on the right shows, and what the icons there say.
@@ -1101,19 +1127,33 @@ impl App {
     /// What the icon of a panel does, and its shortcut.
     fn toggle(&mut self, panel: &'static Panel, tx: &mut Tx) {
         let open = !self.layout.shows(panel);
-        // Only the sheet of the panel moves. The page is laid out once.
-        tx.motion(Spring::NONE);
-        self.layout.show(panel, open);
+        self.slide(panel, open, tx);
         self.layout.save();
         if open {
             (panel.read)(self);
         }
-        // Beside the conversation, what belongs to it leaves it the keyboard.
-        if open && (panel.side == Side::Left || self.layout.covers()) {
+        // Beside the conversation, what belongs to it leaves it the keyboard. The shell at the
+        // bottom is typed into.
+        if open && (panel.side != Side::Right || self.layout.covers()) {
             (panel.focus)(self, tx);
         } else {
             chat::focus(tx);
         }
+    }
+
+    fn slide(&mut self, panel: &'static Panel, open: bool, tx: &mut Tx) {
+        // Only the sheet of the panel moves. The page is laid out once.
+        tx.motion(Spring::NONE);
+        // For less motion rune fades what would move. The shell is not to be seen through.
+        if panel.side == Side::Bottom && self.layout.still.get() {
+            tx.instant();
+        }
+        self.layout.show(panel, open);
+    }
+
+    /// How much of the height of the window is neither for the conversation nor for a sheet.
+    fn taken(&self) -> f32 {
+        self.chat.around() + self.foot
     }
 
     /// Leaves the page that hides the conversation, if one does.
@@ -1223,9 +1263,44 @@ impl App {
         }
     }
 
-    /// Esc stops the reading first, wherever the keyboard is. A card gets it all the same.
-    fn hushed(&mut self, key: &KeyEvent, _: &mut Tx) -> bool {
-        key.key == Key::Escape && self.chat.hush() && !self.approval.is_open()
+    /// Esc stops the reading first, wherever the keyboard is but at a shell. A card gets it all
+    /// the same, once somebody can have seen it.
+    fn hushed(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        let at = self.pressed_at(tx);
+        let paused = self.pause.press(Some(key.clone()), at);
+        if self.approval.drops(&key.key, paused) {
+            return true;
+        }
+        if self.strays {
+            // A key after a pause is meant for the window. If something has the keyboard by then,
+            // so are those that follow.
+            self.strays = !(paused && tx.focused().is_some());
+            if !paused {
+                return true;
+            }
+        }
+        let stops = key.key == Key::Escape && !self.beside.terminal.takes_input();
+        stops && self.chat.hush() && !self.approval.is_open()
+    }
+
+    fn ime(&mut self, event: &Ime, tx: &mut Tx) -> bool {
+        // The keys that it takes are told of nowhere else.
+        if matches!(event, Ime::Preedit(..) | Ime::Commit(_)) {
+            let at = self.pressed_at(tx);
+            self.pause.press(None, at);
+        }
+        // Beside an open card the page hears nothing.
+        let page = !self.approval.is_open() && browser::ime(self, panels::BROWSER_PORT, event, tx);
+        page || panels::ime(self, event)
+    }
+
+    /// When the key was pressed that a handler has now. Behind a slow frame many wait, each with its
+    /// own time. A window without a display has only the clock of its frames.
+    fn pressed_at(&mut self, tx: &Tx) -> Duration {
+        match tx.input_time() {
+            Some(at) => at.saturating_duration_since(*self.first_key.get_or_insert(at)),
+            None => Duration::try_from_secs_f64(tx.clock()).unwrap_or_default(),
+        }
     }
 
     /// Keys that the focused control does not take.

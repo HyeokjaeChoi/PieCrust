@@ -27,6 +27,7 @@ use piecrust_core::{
 use piecrust_protocol::SessionId;
 use piecrust_protocol::memory::{Memory, Note, Remember};
 use piecrust_protocol::points::{Look, WAY_BACK};
+use piecrust_protocol::terminal::{Screen, TerminalAsk};
 
 use crate::fixtures;
 
@@ -181,9 +182,10 @@ impl Replay {
     /// (none starts), `nokey` (none starts for want of a key), `question` (the model asks),
     /// `build` (it runs in a process of another build), `approval` (it asks one question after
     /// the other), `browser <what>` (what its panel shows: `page`, `agent`, `many`, `lists`,
-    /// `asks`, `none`, `bare` (no server either), `starting`, `failed`, `elsewhere` or `approval`)
-    /// or `servers` (a `short` with three servers: 5173 runs without an address, 3000
-    /// runs and is offered, 8080 stopped; an offer of 5173 fails, so that no browser opens).
+    /// `asks`, `none`, `bare` (no server either), `starting`, `failed`, `elsewhere` or `approval`),
+    /// `servers` (a `short` with three servers: 5173 runs without an address, 3000
+    /// runs and is offered, 8080 stopped; an offer of 5173 fails, so that no browser opens),
+    /// `terminal` (a shell with a prompt) or `terminal-ended` (its shell has ended).
     pub fn new(name: &str) -> io::Result<Self> {
         let (name, address) = name.split_once(' ').unwrap_or((name, ""));
         let replay = Self {
@@ -258,11 +260,26 @@ impl Replay {
                 events.extend([fixtures::jobs(), fixtures::explorers()]);
                 events
             }
+            "terminal" | "terminal-ended" => fixtures::short_session(),
             "approval" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
             "browser" => fixtures::short_session(),
             "empty" | "first" | "connecting" | "refused" | "nokey" | "build" => Vec::new(),
             _ => return None,
         })
+    }
+
+    fn shell(&self) -> Option<Screen> {
+        let mut screen = fixtures::terminal();
+        match self.name.as_str() {
+            // The card of `approval` also lies over a sheet with a shell.
+            "terminal" | "approval" => {}
+            "terminal-ended" => {
+                screen.ended = Some(0);
+                screen.cursor = None;
+            }
+            _ => return None,
+        }
+        Some(screen)
     }
 
     /// In place of `piecrust_client::connect`.
@@ -298,6 +315,8 @@ impl Replay {
             browser: (self.name == "browser").then(|| self.address.clone()),
             short_diff: self.name == "review",
             waits: self.name == "waits",
+            shell: self.shell(),
+            rows: 0,
             refuses_offers: self.name == "servers",
             no_files: self.name == "untouched",
             signs_in: self.name == "account",
@@ -332,6 +351,9 @@ struct Process {
     /// Two hunks that are both in sight.
     short_diff: bool,
     waits: bool,
+    shell: Option<Screen>,
+    /// The rows that the UI has room for.
+    rows: u16,
     /// An address would open the user's real browser.
     refuses_offers: bool,
     /// Going back to a message would change no file.
@@ -484,6 +506,9 @@ impl Process {
                 Ok(Command::Ask(Ask::Changes)) if self.short_diff => {
                     let found = Found::Changes(Ok(fixtures::changes(SHORT_DIFF)));
                     self.tell(Update::Found(Ask::Changes, found))?;
+                }
+                Ok(Command::Ask(Ask::Terminal(asked))) if self.shell.is_some() => {
+                    self.terminal(asked)?;
                 }
                 Ok(Command::Ask(ask @ Ask::Offer(port))) if self.refuses_offers => {
                     let found = Found::Offered(port, Err(Text::new("그 서버가 답하지 않습니다")));
@@ -645,6 +670,35 @@ impl Process {
             self.ask(0)?;
         }
         Ok(())
+    }
+
+    /// Nothing runs in the shell of a picture, so a look that waits for something new is never
+    /// answered.
+    fn terminal(&mut self, asked: TerminalAsk) -> Sent {
+        let Some(shell) = &mut self.shell else {
+            return Ok(());
+        };
+        match &asked {
+            TerminalAsk::Look { seen: 1.., .. } => return Ok(()),
+            TerminalAsk::Look { .. } => {}
+            TerminalAsk::Open { rows, .. } | TerminalAsk::Size { rows, .. } => self.rows = *rows,
+            TerminalAsk::Type { at, keys, .. } => shell.typed = at + keys.len() as u64,
+            TerminalAsk::Close => {
+                shell.version += 1;
+                shell.ended = Some(0);
+                shell.cursor = None;
+            }
+        }
+        // As a shell scrolls: its last lines.
+        let mut screen = shell.clone();
+        let cut = screen.rows.len().saturating_sub(self.rows.into());
+        screen.rows.drain(..cut);
+        let cut = u16::try_from(cut).unwrap_or_default();
+        screen.cursor = screen
+            .cursor
+            .and_then(|(row, column)| Some((row.checked_sub(cut)?, column)));
+        let found = Found::Terminal(Ok(Box::new(screen)));
+        self.tell(Update::Found(Ask::Terminal(asked), found))
     }
 
     /// The third session has commits that are nowhere else, and the fourth has them uncounted.
@@ -965,6 +1019,7 @@ pub fn found(ask: &Ask) -> Found {
         Ask::WaysBack => Found::WaysBack(Ok(fixtures::ways_back())),
         Ask::TakeBack { .. } => Found::TakeBack(Ok(SessionId::new(1))),
         Ask::Memory(_) => Found::Memory(Ok(fixtures::memory())),
+        Ask::Terminal(_) => Found::Terminal(Err(Text::new("replay에는 터미널이 없습니다"))),
         Ask::Offer(port) => Found::Offered(
             *port,
             Ok(format!("http://p-0000000000000000.localhost:{port}/")),
