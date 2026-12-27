@@ -79,10 +79,10 @@ use piecrust_boundary::approvals::{Approvals, Unasked};
 use piecrust_boundary::{
     Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, HasLlmKey, Left, LlmKey,
     McpToken, NotBrought, Notes, Outside, Panel, Programs, Refusal, Servers, Settle, SignIns,
-    Started, Surroundings, UserEnvironment, WithoutGit, not_chosen,
+    Started, Surroundings, Terminal, UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::status::{Compacted, Order, Question, Report};
-use piecrust_core::{Effect, Event, Item, Session, Turn, step};
+use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, search, step};
 use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
@@ -113,6 +113,8 @@ const READ: usize = 64 << 10;
 const WAITING_READS: usize = 1;
 /// Writes that wait for pi. All that follows from one read is one write.
 const WAITING_WRITES: usize = 64;
+const NO_ROOM: &str = "pi가 지금 입력을 받지 않아 방금 고른 것을 전하지 못했습니다. 바뀐 것은 없습니다. \
+    잠시 뒤에 다시 고르세요.";
 /// How long pi gets to confirm an abort. Measured, it takes some milliseconds.
 const STOP_PATIENCE: Duration = Duration::from_secs(5);
 /// How much of the end of pi's stderr is shown when pi ends by itself.
@@ -180,6 +182,9 @@ enum Command {
     /// Names the run that it means.
     Abort(u64),
     Order(Order),
+    /// Asks to hear when every command before it is done, also a choice that waits for its key.
+    #[cfg(unix)]
+    Decided(oneshot::Sender<()>),
     End,
 }
 
@@ -199,6 +204,7 @@ pub struct Handle {
     instructions: Arc<Instructions>,
     notes: Notes,
     attachments: Attachments,
+    terminal: Terminal,
     servers: Servers,
     #[cfg_attr(not(unix), expect(dead_code, reason = "no UI comes in there"))]
     browser: Panel,
@@ -301,6 +307,15 @@ impl Handle {
         drop(self.commands.send(Command::Order(order)).await);
     }
 
+    /// Returns when it is decided which model the last choice before this has led to.
+    #[cfg(unix)]
+    async fn decided(&self) {
+        let (answer, answered) = oneshot::channel();
+        drop(self.commands.send(Command::Decided(answer)).await);
+        // A session that is over answers nothing, and decides nothing any more.
+        drop(answered.await);
+    }
+
     /// Stops the run, everything queued and what waits for an approval. While the session is idle it stops what earlier runs
     /// left running, a server for example, so a UI should not send it by accident then. pi that
     /// does not confirm it in time is ended.
@@ -356,10 +371,12 @@ enum Next {
     News(Option<Vec<String>>),
     Records(Option<Records>),
     /// Why the user cannot have the model that they chose.
-    NotOpened(Refusal),
+    NotOpened(String),
+    /// The same for the web search.
+    NotSearching(String),
 }
 
-/// Reads the key of a maker for a model that the user has chosen, and then chooses that.
+/// Reads the key that an order of the user needs, and then gives the order again.
 type Opening = Pin<Box<dyn Future<Output = Next> + Send>>;
 
 struct Loop {
@@ -368,8 +385,14 @@ struct Loop {
     /// The model that the session began with, and those that the user has chosen since. What pi
     /// says of its model may come from code inside.
     chosen: BTreeSet<String>,
+    /// The last of them. The conversation goes to its maker and to no other.
+    model: Option<String>,
     /// The choice that waits for its key. The next choice takes its place.
     opening: Option<Opening>,
+    /// The same for the switch of the web search.
+    opening_search: Option<Opening>,
+    /// Who waits until that is decided.
+    undecided: Vec<oneshot::Sender<()>>,
     /// The UIs in other processes. `None` for a session that only its [`Handle`]s use.
     served: Option<Served>,
     session: watch::Sender<Session>,
@@ -485,6 +508,7 @@ fn begin(
         notes: started.notes(),
         instructions: Arc::new(started.instructions().clone()),
         attachments: started.attachments(),
+        terminal: started.terminal(),
         servers: started.servers(),
         browser: started.panel(),
         commands: commands_in,
@@ -494,7 +518,10 @@ fn begin(
         approvals: started.approvals.clone(),
         costs: started.costs.take(),
         chosen: started.model.clone().into_iter().collect(),
+        model: started.model.clone().ok(),
         opening: None,
+        opening_search: None,
+        undecided: Vec::new(),
         // The other one is closed.
         before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
         #[cfg(unix)]
@@ -641,6 +668,15 @@ impl Loop {
         }
     }
 
+    /// Whether this line is the last thing in the conversation.
+    fn said_last(&self, line: &str) -> bool {
+        let session = self.session.borrow();
+        let last = session.transcript().iter().next_back();
+        let is_line =
+            |item: &Item| matches!(item, Item::Announcement(text) if text.as_str() == line);
+        last.is_some_and(|(_, item)| is_line(item))
+    }
+
     /// Leaves a line about commits that came out, or did not.
     fn tell(&mut self, commits: Commits) {
         match commits {
@@ -666,6 +702,8 @@ impl Loop {
         // before the next one, or an end could wait for any number of them.
         let mut after_records = false;
         loop {
+            // Before the next command, and also after a choice that has come to nothing.
+            self.decide(started);
             let turn = self.session.borrow().turn();
             stopping = match turn {
                 Turn::Stopping => stopping.or_else(|| Some(Instant::now() + STOP_PATIENCE)),
@@ -699,6 +737,7 @@ impl Loop {
                 unasked,
                 costs,
                 opening,
+                opening_search,
                 ..
             } = self;
             let came_or_left = async {
@@ -733,6 +772,7 @@ impl Loop {
                             lines = news.next() => Next::News(lines),
                             Some(lines) = point_news.recv() => Next::News(Some(lines)),
                             chosen = opened(opening) => chosen,
+                            switched = opened(opening_search) => switched,
                         }
                     } => Some(next),
                 }
@@ -775,8 +815,13 @@ impl Loop {
                     continue;
                 }
                 // The conversation stays with the model that it had.
-                Next::NotOpened(refusal) => {
-                    self.explain(refusal.to_string());
+                Next::NotOpened(why) => {
+                    self.explain(why);
+                    continue;
+                }
+                Next::NotSearching(why) => {
+                    self.search(started, false);
+                    self.explain(format!("웹 검색을 켜지 못했습니다. {why}"));
                     continue;
                 }
                 Next::Command(Some(Command::Abort(run))) => {
@@ -797,8 +842,10 @@ impl Loop {
                     }
                     self.abort().await
                 }
+                // What only takes something back is never refused for want of room, and it cannot
+                // fill the queue: it means something that is there, and does so once.
                 Next::Command(Some(Command::Unqueue)) => {
-                    if !self.has_room() {
+                    if self.session.borrow().queue().waiting().next().is_none() {
                         continue;
                     }
                     self.step(Event::Unqueue)
@@ -812,14 +859,19 @@ impl Loop {
                     drop(answer.send(Ok(())));
                     self.step(Event::Shell(command))
                 }
+                #[cfg(unix)]
+                Next::Command(Some(Command::Decided(answer))) => {
+                    self.undecided.push(answer);
+                    continue;
+                }
                 Next::Command(Some(Command::Reply(id, answer))) => {
-                    if !self.has_room() {
-                        continue;
-                    }
                     self.step(Event::Reply { id, answer })
                 }
                 Next::Command(Some(Command::Submit(text, steers, images, answer))) => {
-                    let mut takes = self.has_room() && self.session.borrow().takes_prompts();
+                    // The stop of a job takes something back too. No more of them wait than of all
+                    // prompts.
+                    let fits = text.starts_with(STOP_JOB) || self.has_room();
+                    let mut takes = fits && self.session.borrow().takes_prompts();
                     if takes && attached::full(&self.sent, &images) {
                         takes = false;
                         self.explain_all([attached::FULL.to_owned()]);
@@ -858,24 +910,56 @@ impl Loop {
                     told
                 }
                 Next::Command(Some(Command::Order(order))) => {
-                    if !self.has_room() || !self.session.borrow().takes(&order) {
+                    if !self.session.borrow().takes(&order) {
                         continue;
                     }
-                    // Only here is a maker opened: a choice of the user's comes this way, and
-                    // nothing that pi says does.
+                    // pi is told nothing of the others, so they hold whether it reads or not: the
+                    // plan mode, for example, and a lower limit.
+                    let tells =
+                        matches!(order, Order::Model(_) | Order::Effort(_) | Order::Compact);
+                    if tells && !self.has_room() {
+                        // Once until something else is said: each press of a key comes here.
+                        if !self.said_last(NO_ROOM) {
+                            self.explain(NO_ROOM.to_owned());
+                        }
+                        continue;
+                    }
+                    // Only here is a maker opened and the search turned on: a choice of the
+                    // user's comes this way, and nothing that pi says does.
                     if let Order::Model(model) = &order {
-                        let order = order.clone();
-                        self.opening = started.opening(model).map(|opens| -> Opening {
-                            Box::pin(async {
-                                let opened = opens.await;
-                                opened.map_or_else(Next::NotOpened, |()| {
-                                    Next::Command(Some(Command::Order(order)))
-                                })
-                            })
-                        });
+                        let opens = started.opening(model);
+                        self.opening = opens.map(|opens| then(opens, &order, Next::NotOpened));
                         if self.opening.is_some() {
                             continue;
                         }
+                    }
+                    // Before pi and any screen hear of it: pi may take it late or not at all, and
+                    // the next process and a branch go on with what is written.
+                    if let Order::Model(model) = &order {
+                        let written = self.served.as_mut().map(|served| served.choose(model));
+                        if let Some(Err(error)) = written {
+                            self.explain(format!(
+                                "고른 모델을 적어 두지 못해 바꾸지 않았습니다: {error}. 디스크에 \
+                                 남은 공간을 확인하고 다시 고르세요."
+                            ));
+                            continue;
+                        }
+                        self.chosen.insert(model.clone());
+                        self.model = Some(model.clone());
+                        self.decide(started);
+                    }
+                    if let Order::Search(by) = &order {
+                        let opens = by.as_ref().and_then(|_| started.opening_search());
+                        let opens = opens.map(|opens| then(opens, &order, Next::NotSearching));
+                        self.opening_search = opens;
+                        if self.opening_search.is_some() {
+                            // Nothing leaves before the key is there. The user sees that it
+                            // waits, and can turn it off again.
+                            drop(self.step(Event::SearchAwaits(search::BY.name.to_owned())));
+                        } else {
+                            self.search(started, by.is_some());
+                        }
+                        continue;
                     }
                     // Before any screen says that it plans, and after all say that it does not.
                     if let Order::Plan(true) = order {
@@ -883,9 +967,6 @@ impl Loop {
                     }
                     if let Some(costs) = &self.costs {
                         costs.order(&order);
-                    }
-                    if let Order::Model(model) = &order {
-                        self.chosen.insert(model.clone());
                     }
                     let told = self.step(Event::Ordered(order.clone()));
                     if let Order::Plan(false) = order {
@@ -917,6 +998,19 @@ impl Loop {
         }
     }
 
+    /// The conversation goes to the maker of the model that the user has chosen last, whatever pi
+    /// has made of it, and nowhere while the key for that is being read.
+    fn decide(&mut self, started: &Started) {
+        let decided = self.opening.is_none();
+        started.choose(self.model.as_deref().filter(|_| decided));
+        if decided {
+            for waits in self.undecided.drain(..) {
+                // Whoever waits for it may be gone.
+                waits.send(()).ok();
+            }
+        }
+    }
+
     /// So that a session that is opened again knows what its model already has.
     fn keep_sent(&self) {
         if let Some(served) = &self.served {
@@ -925,6 +1019,7 @@ impl Loop {
     }
 
     /// A UI that sends without end must not fill the queue: pi would look as if it did not read.
+    /// Whoever asks says so to the user where there is none.
     fn has_room(&self) -> bool {
         self.to_harness.capacity() > WAITING_WRITES / 2
     }
@@ -944,6 +1039,17 @@ impl Loop {
                 "에이전트에게 계획 모드를 알리지 못했습니다: {error}. push, 새 호스트, 호스트 명령에는 \
                  그대로 적용됩니다."
             ));
+        }
+    }
+
+    /// The screen says that it searches for as long as a search can leave.
+    fn search(&mut self, started: &Started, on: bool) {
+        if !on {
+            started.search(false);
+        }
+        drop(self.step(Event::Searches(on.then(|| search::BY.name.to_owned()))));
+        if on {
+            started.search(true);
         }
     }
 
@@ -1019,7 +1125,7 @@ impl Loop {
             None => change(events),
         }
         if let Some(served) = &mut self.served {
-            served.keep(&self.session.borrow(), &self.chosen);
+            served.keep(&self.session.borrow(), self.model.as_deref());
         }
         let session = self.session.borrow();
         let rests = session.turn() == Turn::Idle && session.queue().waiting().next().is_none();
@@ -1058,6 +1164,21 @@ async fn finished(bringing: &mut Option<JoinHandle<Commits>>) -> Commits {
     let commits = task.await;
     *bringing = None;
     commits.unwrap_or_else(|error| Err(NotBrought::Failed(error.to_string())))
+}
+
+/// Does what an order of the user needs, and gives the order again if that went well.
+fn then(
+    needs: impl Future<Output = Result<(), Refusal>> + Send + 'static,
+    order: &Order,
+    failed: fn(String) -> Next,
+) -> Opening {
+    let order = order.clone();
+    Box::pin(async move {
+        match needs.await {
+            Ok(()) => Next::Command(Some(Command::Order(order))),
+            Err(refusal) => failed(refusal.to_string()),
+        }
+    })
 }
 
 /// Waits until the key of a maker is read, and for ever if none is asked for.

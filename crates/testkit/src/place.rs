@@ -12,6 +12,16 @@ pub const SERVER: &str = "server/owner/name.git";
 /// The same repository as the user knows it.
 pub const GITHUB: &str = "https://github.com/Owner/Name.git";
 
+/// The environment of every git that a test runs outside the sandbox. A commit would start git's
+/// maintenance in the background, and that changes the repository while a test compares it.
+pub const NO_MAINTENANCE: [(&str, &str); 5] = [
+    ("GIT_CONFIG_COUNT", "2"),
+    ("GIT_CONFIG_KEY_0", "maintenance.auto"),
+    ("GIT_CONFIG_VALUE_0", "false"),
+    ("GIT_CONFIG_KEY_1", "gc.auto"),
+    ("GIT_CONFIG_VALUE_1", "0"),
+];
+
 /// A directory with the server's repositories in `server` and the client's beside it.
 #[derive(Debug, Clone)]
 pub struct Place(PathBuf);
@@ -101,6 +111,7 @@ impl Place {
             .env("GIT_CEILING_DIRECTORIES", &self.0)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .envs(NO_MAINTENANCE)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("LC_ALL", "C")
             .env("TZ", "UTC")

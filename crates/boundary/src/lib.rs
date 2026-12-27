@@ -119,6 +119,8 @@ mod shim;
 mod skills;
 #[cfg(unix)]
 mod start;
+#[cfg(unix)]
+mod terminal;
 #[cfg(not(unix))]
 mod unsupported;
 #[cfg(unix)]
@@ -163,10 +165,12 @@ pub use versions::node_version;
 
 #[cfg(unix)]
 pub use start::{Started, git_token, harden, has_llm_key, llm_key, mcp_token, start};
+#[cfg(unix)]
+pub use terminal::Terminal;
 #[cfg(not(unix))]
 pub use unsupported::{
-    Attachments, Commits, Files, Notes, Panel, Servers, Started, git_token, harden, llm_key,
-    mcp_token, start,
+    Attachments, Commits, Files, Notes, Panel, Servers, Started, Terminal, git_token, harden,
+    llm_key, mcp_token, start,
 };
 
 /// The name of the policy file in [`Start::state_dir`].
@@ -308,6 +312,9 @@ pub enum Refusal {
         /// all of it.
         unknown: Vec<(RequestId, What)>,
     },
+    /// What the session has searched the web for cannot be read, so the user could not see all of
+    /// it.
+    Searches,
     /// The repository of the workspace is there, and git cannot use it.
     Repository {
         git_dir: PathBuf,
@@ -390,6 +397,9 @@ impl fmt::Display for Refusal {
                 }
                 Ok(())
             }
+            Self::Searches => f.write_str(
+                "이 세션에서 검색한 목록을 읽을 수 없습니다. 새 세션에서는 켤 수 있습니다",
+            ),
             Self::Repository { git_dir, problem } => write!(
                 f,
                 "저장소 {}을 쓸 수 없습니다: {problem}",
