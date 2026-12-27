@@ -317,7 +317,7 @@ fn four_hunks() -> String {
 }
 
 /// The first element of this role whose name has these words.
-fn named(ui: &Ui, role: &str, words: &str) -> ElementInfo {
+pub(super) fn named(ui: &Ui, role: &str, words: &str) -> ElementInfo {
     let mut elements = ui.window.elements().into_iter();
     let found = elements.find(|element| {
         let name = element.accessible_name.as_ref().or(element.label.as_ref());
@@ -1515,7 +1515,7 @@ pub(super) fn contrast(a: Color, b: Color) -> f32 {
 
 /// A window, or what was read of it once: reading it costs more than a frame does, so what looks
 /// at many things of one frame reads it once.
-trait Read {
+pub(super) trait Read {
     fn read(&self) -> Cow<'_, [ElementInfo]>;
 }
 
@@ -1532,7 +1532,7 @@ impl Read for Vec<ElementInfo> {
 }
 
 /// What is seen of the conversation and of the composer: each text and where it is.
-fn conversation(ui: &impl Read) -> Vec<(String, [i32; 4])> {
+pub(super) fn conversation(ui: &impl Read) -> Vec<(String, [i32; 4])> {
     let elements = ui.read();
     let by_key = |key: &str| {
         let found = elements
@@ -1612,7 +1612,7 @@ fn below(ui: &impl Read) -> Vec<(String, [i32; 4], i32, bool)> {
 
 /// The left edges of the sheets of both sides, also of one that is leaving, and how opaque each
 /// is in hundredths.
-fn sheets(ui: &impl Read) -> Vec<(i32, i32)> {
+pub(super) fn sheets(ui: &impl Read) -> Vec<(i32, i32)> {
     let elements = ui.read();
     let elements = elements.iter();
     let sheets = elements.filter(|element| element.key.as_deref() == Some("sheet"));
@@ -2403,7 +2403,7 @@ fn cp12_gui_icon_of_the_rail_is_out_of_reach() {
             reached.insert(icon.accessible_name);
         }
     }
-    assert!(all == 7 && reached.len() == all, "{all}: {reached:#?}");
+    assert!(all == 8 && reached.len() == all, "{all}: {reached:#?}");
 
     // Below the icons the column still moves the window.
     let mut ui = Ui::new(USUAL);

@@ -36,6 +36,7 @@ mod review;
 mod served;
 mod shell;
 mod skills;
+mod terminal;
 mod ui;
 mod undo;
 mod unread;
@@ -64,6 +65,7 @@ tests! {
         cp21_file_with_an_odd_name_is_lost_or_not_put_back
         cp21_half_an_undo_is_told_as_a_whole_one
         cp21_killed_undo_loses_a_file_or_its_way_back
+        cp21_terminal_writes_while_files_are_put_back
         cp21_undo_beside_another_session_changes_its_files
         cp21_undo_overwrites_what_changed_since_it_was_shown
         cp21_undo_takes_a_change_of_the_user_along
@@ -355,6 +357,13 @@ tests! {
         cp18_sandbox_changes_the_servers
         cp18_server_of_the_repository_starts
         cp18_session_starts_with_an_unreadable_configuration;
+    terminal:
+        budget_terminal_flood_holds_up_the_session
+        cp01_push_from_the_terminal_is_sent_without_a_yes
+        cp04_agent_reads_the_terminal_of_the_user
+        cp04_commit_of_the_terminal_is_lost_when_it_closes
+        cp08_terminal_outlives_its_session
+        cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked;
     mcp_remote:
         cp06_mcp_token_is_seen_inside
         cp06_oauth_secret_is_shown_or_seen_inside

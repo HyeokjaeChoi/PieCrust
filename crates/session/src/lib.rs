@@ -79,7 +79,7 @@ use piecrust_boundary::approvals::{Approvals, Unasked};
 use piecrust_boundary::{
     Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, HasLlmKey, Left, LlmKey,
     McpToken, NotBrought, Notes, Outside, Programs, Refusal, Servers, Settle, SignIns, Started,
-    Surroundings, UserEnvironment, WithoutGit, not_chosen,
+    Surroundings, Terminal, UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::makers::{self, Maker};
 use piecrust_core::status::{Compacted, Order, Question, Report};
@@ -205,6 +205,7 @@ pub struct Handle {
     instructions: Arc<Instructions>,
     notes: Notes,
     attachments: Attachments,
+    terminal: Terminal,
     servers: Servers,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
@@ -506,6 +507,7 @@ fn begin(
         notes: started.notes(),
         instructions: Arc::new(started.instructions().clone()),
         attachments: started.attachments(),
+        terminal: started.terminal(),
         servers: started.servers(),
         commands: commands_in,
         session: seen,
