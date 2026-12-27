@@ -116,7 +116,7 @@ fn cp26_usage_of_an_answer_is_not_read() {
 /// known costs the more.
 #[test]
 fn cp26_answer_from_one_country_is_taken_for_one_from_anywhere() {
-    let end = |first: &Value, last: &Value| {
+    let end = |first: &Value, last: &Value| -> [Vec<bool>; 3] {
         let mut start = start(OPUS);
         start["message"]["usage"]["inference_geo"] = first.clone();
         let mut usage = json!({"output_tokens": 15});
