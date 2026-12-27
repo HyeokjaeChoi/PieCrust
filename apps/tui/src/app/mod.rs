@@ -1217,6 +1217,12 @@ impl App {
                 self.sent(sent);
                 return;
             }
+            Place::Apart => {
+                let sent = self.desk.open_apart();
+                self.sent(sent);
+                return;
+            }
+            Place::Merge => return self.copy_merge(),
             Place::Doctor => return self.run(&doctor::ENTRY),
             Place::Find => {
                 self.chat.find("");
@@ -1251,6 +1257,19 @@ impl App {
         self.changed = true;
     }
 
+    /// The command goes into a shell, so only a branch of the form that `PieCrust` makes does.
+    fn copy_merge(&mut self) {
+        let Some(branch) = self.desk.branch().map(Text::as_str) else {
+            return self.say("이 세션은 전용 폴더를 쓰지 않습니다");
+        };
+        let own = |id: &str| id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+        if !branch.strip_prefix("piecrust/").is_some_and(own) {
+            return self.say("PieCrust가 만든 브랜치 이름이 아니어서 복사하지 않았습니다");
+        }
+        let command = format!("git merge {branch}");
+        self.obey(Reply::Copy(command));
+    }
+
     fn list_page(&mut self) -> Page {
         self.sessions.closed();
         if !self.list() {
@@ -1277,7 +1296,7 @@ impl App {
             Reply::Send(Command::Open(open)) => {
                 self.looks_for = match &open {
                     Open::Existing(id) => Some(id.clone()).zip(self.sessions.words()),
-                    Open::New(_) | Open::Last(_) => None,
+                    Open::New(_) | Open::Apart(_) | Open::Last(_) => None,
                 };
                 let sent = self.desk.open(open);
                 self.sent(sent);
@@ -1639,10 +1658,21 @@ impl App {
             ..area
         };
         let place = indent(between, x - area.x + theme::HINT_GAP);
-        if self.page == Page::Chat {
-            paint_path(buffer, place, &about, theme::QUIET);
-        } else {
+        if self.page != Page::Chat {
             paint_clipped(buffer, place, &about, theme::QUIET);
+        } else if let Some(branch) = self.desk.branch() {
+            // The branch stays, and the path before it is shortened.
+            let after = format!(" · {}", branch.as_str());
+            let left = usize::from(place.width).saturating_sub(width(&after));
+            if left == 0 {
+                paint_clipped(buffer, place, branch.as_str(), theme::QUIET);
+            } else {
+                let width = u16::try_from(left).unwrap_or(u16::MAX);
+                let x = paint_path(buffer, Rect { width, ..place }, &about, theme::QUIET);
+                paint(buffer, indent(place, x - place.x), &after, theme::QUIET);
+            }
+        } else {
+            paint_path(buffer, place, &about, theme::QUIET);
         }
     }
 

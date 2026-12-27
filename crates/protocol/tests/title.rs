@@ -8,6 +8,7 @@ fn cp12_session_has_another_title_than_its_name() {
         let entry = SessionEntry {
             id: "0000000000000001".parse().unwrap(),
             workspace: Text::new("/work"),
+            branch: None,
             last_used: 0,
             first_prompt: Text::new(prompt),
             name: name.map(Text::new),

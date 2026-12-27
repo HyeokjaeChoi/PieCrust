@@ -79,6 +79,8 @@ fn run(root: &Path) -> Result<(), Box<dyn Error>> {
     let start = Start {
         session: SessionId::new(1),
         workspace,
+        #[cfg(unix)]
+        apart: None,
         state_dir: root.join("state"),
         instructions: root.join("state/AGENTS.md"),
         journal: root.join("state/approvals"),

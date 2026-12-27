@@ -40,7 +40,7 @@ impl Home {
 
     /// The program itself, so that a test can kill it.
     #[expect(clippy::disallowed_methods, reason = "starts the real program")]
-    fn start_to(&self, kept: &Kept) -> Tried<Child> {
+    pub(super) fn start_to(&self, kept: &Kept) -> Tried<Child> {
         let mut child = Program::new(&self.config.program)
             .arg("--kept")
             .env("HOME", &self.config.home)

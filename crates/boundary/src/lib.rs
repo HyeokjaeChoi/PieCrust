@@ -70,6 +70,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
+#[cfg(unix)]
+pub mod apart;
 pub mod approvals;
 #[cfg(unix)]
 mod attach;
@@ -187,8 +189,12 @@ pub struct Start {
     /// The questions to the user name it, and an answer counts only if it does too.
     pub session: SessionId,
     pub workspace: PathBuf,
+    /// If that folder was made for this session. Its files are put there if they are not yet.
+    #[cfg(unix)]
+    pub apart: Option<apart::Apart>,
     /// PieCrust's own files, where nothing inside a sandbox may reach: the policy file. A push that waits lies here too, in a file without a name.
-    /// Made if it is not there.
+    /// Made if it is not there. Of a folder that was made for a session, the one of the folder that
+    /// the user chose.
     pub state_dir: PathBuf,
     /// The instructions of the user for every session, a file outside every workspace. No file is
     /// none.
@@ -319,6 +325,8 @@ pub enum Refusal {
     },
     Proxy(String),
     Sandbox(piecrust_sandbox::Refusal),
+    /// The session was to have a folder of its own, and has none. Holds why.
+    Apart(String),
     /// The sandbox was whole and pi did not start in it.
     Harness(String),
     /// The disk or the system did not answer in time.
@@ -404,6 +412,7 @@ impl fmt::Display for Refusal {
             ),
             Self::Proxy(problem) => write!(f, "proxy가 시작되지 않았습니다: {problem}"),
             Self::Sandbox(refusal) => fmt::Display::fmt(refusal, f),
+            Self::Apart(problem) => write!(f, "전용 폴더를 만들지 못했습니다: {problem}"),
             Self::Harness(problem) => write!(f, "pi가 시작되지 않았습니다: {problem}"),
             Self::TooSlow => write!(
                 f,
