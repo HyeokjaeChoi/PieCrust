@@ -236,6 +236,18 @@ fn cp30_request_target_leads_to_another_maker() {
     assert_eq!(at("deepseek/v1/messages?beta=true"), None);
 }
 
+/// Each client of pi puts its key, which is the token of the session here, where its API wants one.
+#[test]
+fn cp30_token_of_the_session_is_looked_for_in_another_header() {
+    for maker in MAKERS {
+        let expected = match maker.id {
+            "anthropic" | "minimax" => ("x-api-key", ""),
+            _ => ("authorization", "Bearer "),
+        };
+        assert_eq!(maker.way.key_from_pi(), expected, "{}", maker.id);
+    }
+}
+
 /// pi has to be told of these models, and it is told of no other: the table alone says what is sent.
 #[test]
 fn cp30_pi_is_told_of_models_that_the_table_does_not_have() {

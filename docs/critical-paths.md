@@ -2336,6 +2336,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_feature_of_another_maker_is_asked_for` | all |
 | CP-30 | `cp30_tunnel_to_a_maker_is_opened` | all |
 | CP-30 | `cp30_request_target_leads_to_another_maker` | all |
+| CP-30 | `cp30_token_of_the_session_is_looked_for_in_another_header` | all |
 | CP-30 | `cp30_pi_is_told_of_models_that_the_table_does_not_have` | all |
 | CP-30 | `cp30_chat_request_that_pi_sends_is_refused` | all |
 | CP-30 | `cp30_chat_request_lets_the_maker_reach_out` | all |
