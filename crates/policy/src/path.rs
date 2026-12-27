@@ -444,6 +444,27 @@ impl PathRules {
         }
     }
 
+    pub(crate) fn moved(&mut self, from: &str, to: &str) -> Result<(), PathError> {
+        let from = ResolvedPath::parse(self.flavor, from)?;
+        let to = ResolvedPath::parse(self.flavor, to)?;
+        for listed in [&mut self.readable, &mut self.writable] {
+            listed.retain(|path| !path.is_under(&from));
+        }
+        let mut there = BTreeSet::new();
+        for denied in &self.denied {
+            if from.is_under(denied) {
+                there.insert(to.clone());
+            } else if denied.is_under(&from) {
+                let mut path = to.clone();
+                let rest = denied.names.iter().skip(from.names.len());
+                path.names.extend(rest.cloned());
+                there.insert(ResolvedPath::parse(self.flavor, &path.to_string())?);
+            }
+        }
+        self.denied.append(&mut there);
+        Ok(())
+    }
+
     pub(crate) fn check(&self, resolved: &str, access: Access) -> Result<(), PathDenial> {
         let path = ResolvedPath::parse(self.flavor, resolved).map_err(PathDenial::Unreadable)?;
         self.decide(&path, access)

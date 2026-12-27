@@ -143,6 +143,7 @@ pub fn entry(
     SessionEntry {
         id: id(number).parse().expect("16 digits"),
         workspace: Text::new(workspace),
+        branch: None,
         name: None,
         first_prompt: Text::new(prompt),
         last_used: now.map_or(0, |now| now.as_secs()) - minutes * 60,
@@ -554,7 +555,7 @@ impl Process {
                     let answer = self.keep(&kept);
                     self.tell(Update::Kept(kept, answer))?;
                 }
-                Ok(Command::Open(Open::New(workspace))) => {
+                Ok(Command::Open(Open::New(workspace) | Open::Apart(workspace))) => {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
                 }
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,

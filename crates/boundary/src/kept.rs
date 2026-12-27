@@ -7,7 +7,17 @@
 //! `sessions/<id>.deleted`, which no list and no start takes for a session. Before it nothing has
 //! changed. After it the rest goes, what a killed process has left in the run directory first, and
 //! whoever is cut short there leaves it to [`finish_deletions`], which every start of a session
-//! and every deletion begins with.
+//! begins with and every deletion ends with: only a session that is deleted can say what became of
+//! the others.
+//!
+//! A folder that was made for sessions ([`apart`](crate::apart)) goes with the last one that has
+//! it. The session that was never given a prompt goes at the next start, because no list has it.
+//! Its folder goes along if it is as it was made and git agrees. Otherwise the folder stays, and
+//! the user is told that once.
+//!
+//! One lock for all these folders is held from the count until the folder is gone, and the last
+//! thing before it goes is another look: only what the user was told of goes. Whatever else is
+//! there keeps the folder, and the user is told.
 //!
 //! Commits of the session that are already in the user's repository stay there, and so do their
 //! refs below `refs/piecrust/`.
@@ -22,19 +32,21 @@ use std::time::{Duration, Instant};
 
 use piecrust_core::find::{Words, excerpt};
 use piecrust_core::{Session, Text, markdown};
-use piecrust_protocol::{Hit, KeptAnswer, MAX_NAME, Places, SessionId, Weighed};
+use piecrust_protocol::{Hit, KeptAnswer, LostFolder, MAX_NAME, Places, SessionId, Weighed};
 
 use crate::bring_out;
-use crate::index::{self, ABOUT, MAX_VIEW, NAME, VIEW};
+use crate::index::{self, ABOUT, About, MAX_VIEW, NAME, VIEW};
 use crate::repositories::enter;
 use crate::run_dir::{Directory, is_directory, is_session, left_by, locked};
 use crate::start::{O_NOFOLLOW, SWEEP_PATIENCE, read_policy, replace, small_text, text_of};
-use crate::{Commits, Left, Programs, points};
+use crate::{Commits, Left, Programs, apart, points};
 
 /// What a deleted session is called after its id until all of it is gone.
 const DELETED: &str = "deleted";
 /// Names the run directories of a session that is being deleted, one in each line.
 const RUN: &str = "left";
+/// What the user was told of the folder that goes with a session, if it does.
+const TOLD: &str = "told";
 /// Some bytes for each, and there are few.
 const MAX_RUN: u64 = 4096;
 /// Somebody who makes the list holds each lock for a moment.
@@ -88,13 +100,87 @@ pub fn weigh(
     if index::is_running(places, id) {
         return Err(RUNS.to_owned());
     }
+    let about = index::about(places, id).ok_or(UNKNOWN)?;
+    let directory = places.sessions().join(id.as_str());
     // A session that starts now takes them away under this. Then they cannot be counted, and it
     // cannot be deleted either.
     let left = left_by(places.running(), &record_of(places, id)?).map_err(|_| BUSY)?;
     Ok(Weighed {
         commits: count(&left, &programs),
         ways_back: points::lost(places, id, &programs)?,
+        folder: folder_of(places, id, &directory, &about, &programs),
     })
+}
+
+/// What goes with the folder that was made for this session, if nobody else works there.
+fn folder_of(
+    places: &Places,
+    id: &SessionId,
+    directory: &Path,
+    about: &About,
+    programs: impl FnOnce() -> Result<Programs, String>,
+) -> Option<LostFolder> {
+    let apart = about.apart.as_ref()?;
+    let folder = &about.workspace;
+    let is_gone = matches!(folder.try_exists(), Ok(false));
+    if is_gone || has_another(places, id, folder) {
+        return None;
+    }
+    let Ok(programs) = programs() else {
+        return Some(LostFolder {
+            is_cut_off: true,
+            ..LostFolder::default()
+        });
+    };
+    let seen = apart::why_it_stays(folder, apart, &programs);
+    if let Ok(Some(_)) = seen {
+        return None;
+    }
+    let folder = (&**folder, apart);
+    Some(apart::lost(
+        places,
+        folder,
+        &programs,
+        directory,
+        seen.is_err(),
+    ))
+}
+
+/// The lock of all folders that were made for sessions, if this one has such a folder. Two sessions
+/// may share it, so whoever counts, decides and removes does that alone. Fails if somebody else is
+/// at it, unless it is to `wait`.
+fn hold_folders(places: &Places, about: Option<&About>, wait: bool) -> io::Result<Option<File>> {
+    if about.is_none_or(|about| about.apart.is_none()) {
+        return Ok(None);
+    }
+    let folders = match File::open(places.folders()) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        folders => folders?,
+    };
+    match wait {
+        true => folders.lock()?,
+        false => folders.try_lock()?,
+    }
+    Ok(Some(folders))
+}
+
+/// The step that decides. Returns the new place.
+fn mark_deleted(directory: &Path, told: Option<LostFolder>) -> io::Result<PathBuf> {
+    let deleted = directory.with_extension(DELETED);
+    replace(&directory.join(TOLD), &mut &*serde_json::to_vec(&told)?)?;
+    fs::rename(directory, &deleted)?;
+    Ok(deleted)
+}
+
+/// Whether any other session that is kept works in this folder.
+fn has_another(places: &Places, id: &SessionId, workspace: &Path) -> bool {
+    let Ok(sessions) = fs::read_dir(places.sessions()) else {
+        return true;
+    };
+    let ids = sessions.filter_map(|found| found.ok()?.file_name().to_str()?.parse().ok());
+    ids.filter(|other: &SessionId| other != id)
+        .filter_map(|other| index::about(places, &other))
+        .any(|about| about.workspace == workspace)
 }
 
 /// Deletes the session if no more would be lost than the user was `told`.
@@ -104,12 +190,16 @@ pub fn delete(
     told: Weighed,
     programs: impl Fn() -> Result<Programs, String>,
 ) -> Result<KeptAnswer, String> {
-    let mut lines = finish_deletions(places);
     let directory = places.sessions().join(id.as_str());
     if !is_directory(&directory) {
-        return Err(UNKNOWN.to_owned());
+        // It may be one whose deletion was cut short.
+        let mut lines = vec![UNKNOWN.to_owned()];
+        lines.extend(finish_deletions(places, &programs));
+        return Err(lines.join("\n"));
     }
-    let _lock = take_lock(&directory)?;
+    let lock = take_lock(&directory)?;
+    let about = index::about(places, id).ok_or(UNKNOWN)?;
+    let alone = hold_folders(places, Some(&about), true).map_err(|error| error.to_string())?;
     // Before the rename, because these paths have to be there to be resolved.
     let record = record_of(places, id)?;
     let left = left_by(places.running(), &record).map_err(|_| BUSY)?;
@@ -119,23 +209,34 @@ pub fn delete(
     let now = Weighed {
         commits: count(&paths, &programs),
         ways_back: points::lost(places, id, &programs)?,
+        folder: folder_of(places, id, &directory, &about, &programs),
     };
     // Who was told that nobody knows has agreed to any number.
-    let more = |told: u32| now.commits.is_none_or(|now| now > told);
-    if told.commits.is_some_and(more) || now.ways_back.ways > told.ways_back.ways {
+    let more = |told: Option<u32>, now: Option<u32>| {
+        told.is_some_and(|told| now.is_none_or(|now| now > told))
+    };
+    let of_folder = now
+        .folder
+        .is_some_and(|now| told.folder.is_none_or(|told| apart::is_more(now, told)));
+    if more(told.commits, now.commits) || now.ways_back.ways > told.ways_back.ways || of_folder {
         return Ok(KeptAnswer::Weighed(now));
     }
-    let deleted = directory.with_extension(DELETED);
-    fs::rename(&directory, &deleted)
+    let deleted = mark_deleted(&directory, told.folder)
         .map_err(|error| format!("세션을 지우지 못했습니다: {error}"))?;
-    lines.extend(remove(places, id, &deleted, left));
+    let mut lines = remove(places, id, &deleted, left, &programs, &lock);
+    drop(alone);
+    lines.extend(finish_deletions(places, &programs));
     Ok(KeptAnswer::Deleted(
         lines.iter().map(|line| Text::new(line)).collect(),
     ))
 }
 
-/// Goes on with every deletion that was cut short. Returns what there is to tell the user.
-pub fn finish_deletions(places: &Places) -> Vec<String> {
+/// Goes on with every deletion that was cut short, and deletes the sessions that have a folder of
+/// their own and were never used. Returns what there is to tell the user.
+pub fn finish_deletions(
+    places: &Places,
+    programs: impl Fn() -> Result<Programs, String>,
+) -> Vec<String> {
     let Ok(sessions) = fs::read_dir(places.sessions()) else {
         return Vec::new();
     };
@@ -145,11 +246,17 @@ pub fn finish_deletions(places: &Places) -> Vec<String> {
             .file_stem()
             .and_then(|stem| stem.to_str()?.parse().ok());
         let is_deleted = deleted.extension().is_some_and(|kind| kind == DELETED);
-        let Some(id) = id.filter(|_| is_deleted && is_directory(&deleted)) else {
+        let Some(id) = id.filter(|_| is_directory(&deleted)) else {
             continue;
         };
+        if !is_deleted {
+            lines.extend(delete_unused(places, &id, &deleted, &programs).unwrap_or_default());
+            continue;
+        }
         // Otherwise somebody is at it.
-        if let Ok(_lock) = take_lock(&deleted)
+        if let Ok(lock) = take_lock(&deleted)
+            && let about = index::about_in(&deleted)
+            && let Ok(_alone) = hold_folders(places, about.as_ref(), false)
             && let Ok(record) = record_of(places, &id)
             && let Ok(left) = left_by(places.running(), &record)
             && let Ok(left) = with_named(left, places, &deleted)
@@ -157,10 +264,39 @@ pub fn finish_deletions(places: &Places) -> Vec<String> {
                 .map(Directory::unless_locked)
                 .collect()
         {
-            lines.extend(remove(places, &id, &deleted, left));
+            lines.extend(remove(places, &id, &deleted, left, &programs, &lock));
         }
     }
     lines
+}
+
+/// Deletes the session if it was to have a folder of its own and was never given a prompt. `None`
+/// if it stays.
+fn delete_unused(
+    places: &Places,
+    id: &SessionId,
+    directory: &Path,
+    programs: impl Fn() -> Result<Programs, String>,
+) -> Option<Vec<String>> {
+    let is_unused = |about: &About| about.apart.is_some() && about.first_prompt.is_empty();
+    // Most are not, and asking for the lock of one that runs takes a while.
+    index::about_in(directory).filter(is_unused)?;
+    if index::is_running(places, id) {
+        return None;
+    }
+    let lock = take_lock(directory).ok()?;
+    let about = index::about_in(directory).filter(is_unused)?;
+    let apart = about.apart.as_ref()?;
+    let _alone = hold_folders(places, Some(&about), false).ok()?;
+    let left = left_by(places.running(), &record_of(places, id).ok()?).ok()?;
+    // Commits that did not come out of it are a use too.
+    if apart.made && count(&left, &programs) != Some(0) {
+        return None;
+    }
+    let left = left.into_iter().map(Directory::unless_locked);
+    let left = left.collect::<io::Result<_>>().ok()?;
+    let deleted = mark_deleted(directory, None).ok()?;
+    Some(remove(places, id, &deleted, left, programs, &lock))
 }
 
 /// Those found by their notes, and those that the deletion has named: a note may be gone already.
@@ -179,8 +315,16 @@ fn with_named(mut left: Vec<PathBuf>, places: &Places, deleted: &Path) -> Vec<Pa
     left
 }
 
-/// Removes all that is left of a deleted session. The caller holds its lock.
-fn remove(places: &Places, id: &SessionId, deleted: &Path, left: Vec<Directory>) -> Vec<String> {
+/// Removes all that is left of a deleted session. The caller holds its lock and that of the
+/// folders.
+fn remove(
+    places: &Places,
+    id: &SessionId,
+    deleted: &Path,
+    left: Vec<Directory>,
+    programs: impl FnOnce() -> Result<Programs, String>,
+    lock: &File,
+) -> Vec<String> {
     let mut all_gone = true;
     let mut lines = Vec::new();
     let until = Instant::now() + SWEEP_PATIENCE;
@@ -215,6 +359,23 @@ fn remove(places: &Places, id: &SessionId, deleted: &Path, left: Vec<Directory>)
     }
     if let Some(about) = index::about_in(deleted) {
         points::forget(places, &about.workspace);
+        if let Some(apart) = &about.apart
+            && all_gone
+            && !has_another(places, id, &about.workspace)
+        {
+            let told = small_text(&deleted.join(TOLD), MAX_RUN).ok();
+            let told = told.and_then(|told| serde_json::from_str(&told).ok()?);
+            let folder = (&*about.workspace, apart);
+            let take_down =
+                |programs| apart::take_down(places, folder, &programs, deleted, told, lock);
+            match programs().and_then(take_down) {
+                Ok(line) => lines.extend(line),
+                Err(problem) => {
+                    all_gone = false;
+                    lines.push(format!("전용 폴더를 다 지우지 못했습니다: {problem}"));
+                }
+            }
+        }
     }
     // Without it nobody would know whose the rest is.
     if !all_gone || fs::remove_dir_all(deleted).is_err() {
@@ -283,7 +444,7 @@ const MAX_PICKED: u64 = 64 << 20;
 /// the user chose, and returns where it lies. It writes over nothing.
 pub fn export(places: &Places, id: &SessionId, file: &str) -> Result<PathBuf, String> {
     let directory = places.sessions().join(id.as_str());
-    let about: index::About = small_text(&directory.join(ABOUT), MAX_VIEW)
+    let about: About = small_text(&directory.join(ABOUT), MAX_VIEW)
         .ok()
         .and_then(|about| serde_json::from_str(&about).ok())
         .ok_or(UNKNOWN)?;
@@ -299,7 +460,7 @@ pub fn export(places: &Places, id: &SessionId, file: &str) -> Result<PathBuf, St
     let entries = index::list(places).map_err(|refusal| refusal.to_string())?;
     let entry = entries.iter().find(|entry| entry.id == *id);
     let title = entry.map(|entry| entry.title()).unwrap_or_default();
-    let (folder, name) = picked(places, &about.workspace, file)?;
+    let (folder, name) = picked(places, about.chosen(), &about.workspace, file)?;
     let mut file = folder.join(name);
     // So that it is never a file that some program runs or reads as its settings.
     if file
@@ -329,7 +490,7 @@ pub fn export(places: &Places, id: &SessionId, file: &str) -> Result<PathBuf, St
 /// The text of a file of another tool that the user picked for a session of this workspace. It is
 /// only read.
 pub fn read_picked(places: &Places, workspace: &Path, file: &str) -> Result<String, String> {
-    let (folder, name) = picked(places, workspace, file)?;
+    let (folder, name) = picked(places, workspace, workspace, file)?;
     let file = enter(&folder).and_then(|folder| folder.file(name));
     let text = file.and_then(|file| text_of(file, MAX_PICKED));
     text.map_err(|error| match error.kind() {
@@ -347,9 +508,11 @@ pub fn read_picked(places: &Places, workspace: &Path, file: &str) -> Result<Stri
 /// one of them, because code inside puts links there. Nothing of PieCrust's own is named. Folders
 /// are compared by what they are: one has several paths, and code inside chooses what can be asked
 /// of the workspace. The policy is read now: a folder that the user has taken out of it since the
-/// session started does not count, though the sandbox still writes there.
+/// session started does not count, though the sandbox still writes there. It is the one of
+/// `chosen`, which is another folder than the workspace if that was made for a session.
 fn picked<'a>(
     places: &Places,
+    chosen: &Path,
     workspace: &Path,
     file: &'a str,
 ) -> Result<(PathBuf, &'a OsStr), String> {
@@ -370,7 +533,7 @@ fn picked<'a>(
             }
         }
     }
-    let policy = read_policy(&places.policy(workspace)).map_err(|refusal| refusal.to_string())?;
+    let policy = read_policy(&places.policy(chosen)).map_err(|refusal| refusal.to_string())?;
     let workspace = fs::metadata(workspace).map_err(|_| {
         "작업 폴더를 확인할 수 없어, 이 경로가 그 밖으로 나가는지 알 수 없습니다".to_owned()
     })?;
@@ -584,7 +747,7 @@ mod tests {
         let ws = place.0.join("ws");
         let places = Places::new(&place.0.join("home"));
         let file = ws.join("sub/text");
-        let (folder, name) = picked(&places, &ws, file.to_str().unwrap()).unwrap();
+        let (folder, name) = picked(&places, &ws, &ws, file.to_str().unwrap()).unwrap();
         assert_eq!((&folder, name.to_str()), (&ws.join("sub"), Some("text")));
         fs::rename(ws.join("sub"), ws.join("away")).unwrap();
         symlink(place.0.join("outside"), ws.join("sub")).unwrap();
