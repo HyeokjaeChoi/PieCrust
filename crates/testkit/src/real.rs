@@ -18,7 +18,7 @@ use piecrust_client::Config;
 use piecrust_protocol::Places;
 
 use crate::anthropic::PATIENCE;
-use crate::place::GITHUB;
+use crate::place::{GITHUB, NO_MAINTENANCE};
 use crate::{FakeAnthropic, FakeGitHub, Fate, Reply, SERVER};
 
 /// Goes with the test. The session processes must have ended by then.
@@ -95,6 +95,7 @@ impl RealHome {
             .current_dir(self.workspace())
             .env("HOME", &self.home)
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .envs(NO_MAINTENANCE)
             .output()?;
         if !answer.status.success() {
             let said = String::from_utf8_lossy(&answer.stderr).into_owned();

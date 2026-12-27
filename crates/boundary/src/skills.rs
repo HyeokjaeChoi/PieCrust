@@ -968,8 +968,8 @@ mod tests {
 
         let look = || {
             let mut seen = [0; 3];
-            let began = Instant::now();
-            while began.elapsed() < Duration::from_secs(4) {
+            // As many as a computer with nothing else to do comes to in three seconds.
+            while seen.iter().any(|&times| times < 200) {
                 let (mut parts, mut notes) = (Vec::new(), Vec::new());
                 let done = enter(&skill)
                     .map_err(unread)
@@ -986,7 +986,6 @@ mod tests {
                     seen[2] += 1;
                 }
             }
-            seen
         };
         let turn = |from: &Path, to: &str| fs::rename(from, root.join(to)).unwrap();
         let swaps = [
@@ -998,7 +997,7 @@ mod tests {
             ("commands/c.md", "link"),
             ("commands/c.md", "pipe"),
         ];
-        let seen = std::thread::scope(|scope| {
+        std::thread::scope(|scope| {
             let looking = scope.spawn(look);
             while !looking.is_finished() {
                 for (real, other) in swaps {
@@ -1008,11 +1007,9 @@ mod tests {
                     turn(&root.join("aside"), real);
                 }
             }
-            looking.join().unwrap()
+            looking.join().unwrap();
         });
         fs::remove_dir_all(&root).unwrap();
-        // Otherwise nothing was tried.
-        assert!(seen.iter().all(|&times| times > 50), "{seen:?}");
     }
 
     /// The reader does not answer: a disk that hangs, or a program that code inside keeps busy.

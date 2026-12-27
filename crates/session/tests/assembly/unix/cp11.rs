@@ -1,9 +1,9 @@
 //! CP-11 for real processes: one session process, any number of UIs, one state.
 
-use std::fs;
+use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -44,9 +44,9 @@ pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried
     // Some thousand events, with text that is changed for display and cut anywhere.
     let long = "가\u{1b}[31m e\u{301}\u{301}\r\n \"quoted\" \\ 👩\u{200d}🚀 ".repeat(150);
     let long = || Block::Text(Box::leak(long.clone().into_boxed_str()));
-    // Not before one of the others is there, or the turn may be over before any of them comes.
-    let command =
-        "until [ -e there ]; do sleep 0.01; done; for i in $(seq 300); do echo \"line $i\"; done";
+    // The turn lasts until the others have attached, however long that takes.
+    let lines = "for i in $(seq 150); do echo \"line $i\"; done";
+    let command = format!("{lines}; read -r line < go; {lines}");
     let home = Home::new(
         &root,
         [
@@ -59,38 +59,41 @@ pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried
             Reply::Message(vec![long()]),
         ],
     )?;
+    let go = home.place.path("ws/go");
+    named_pipe(&go)?;
+    // Both ends, so that nobody waits for the other.
+    let go = File::options().read(true).write(true).open(go);
+    let mut go = go.map_err(said)?;
     let mut first = home.open(home.new_session())?;
     let id = Open::Existing(first.id.clone());
     first.submit("go on")?;
-    // Two UIs come and go for as long as the turn lasts, whenever the other one lets them.
-    let come_and_go = || -> Tried<usize> {
-        let mut during = 0;
-        loop {
-            let mut ui = home.open(id.clone())?;
-            if ui.session.turn() == Turn::Idle {
-                return Ok(during);
-            }
-            during += 1;
-            fs::write(home.place.path("ws/there"), "").map_err(said)?;
-            // Every other one stays to the end.
-            if during % 2 == 0 {
-                ui.until_turn(Turn::Idle)?;
-                let after = home.open(id.clone())?;
-                ui.until_like(&after)?;
-                return Ok(during);
-            }
-        }
+    // Two UIs come and go during the turn, whenever the other one lets them.
+    let come_and_go = |attached: SyncSender<()>| -> Tried {
+        let attach = || {
+            let ui = home.open(id.clone())?;
+            let turn = ui.session.turn();
+            check(turn != Turn::Idle, "attached during the turn", turn)?;
+            Ok::<_, String>(ui)
+        };
+        drop(attach()?);
+        // This one stays to the end.
+        let mut ui = attach()?;
+        attached.send(()).map_err(said)?;
+        ui.until_turn(Turn::Idle)?;
+        ui.until_like(&home.open(id.clone())?)
     };
-    let during = thread::scope(|scope| {
-        let others = [(), ()].map(|()| scope.spawn(come_and_go));
+    thread::scope(|scope| {
+        let (attached, both) = sync_channel(2);
+        let others =
+            [attached.clone(), attached].map(|attached| scope.spawn(|| come_and_go(attached)));
+        // One that fails lets go of its end.
+        both.iter().take(2).for_each(drop);
+        go.write_all(b"\n").map_err(said)?;
         first.until_turn(Turn::Idle)?;
-        let mut during = 0;
-        for other in others {
-            during += other.join().map_err(said)??;
-        }
-        Ok::<_, String>(during)
+        others
+            .into_iter()
+            .try_for_each(|other| other.join().map_err(said)?)
     })?;
-    check(during > 0, "UIs that attached during the turn", during)?;
 
     let mut last = home.open(id)?;
     first.until_like(&last)?;
@@ -560,8 +563,7 @@ pub(crate) fn cp11_ui_that_was_cut_goes_on_with_an_old_state() -> Tried {
 /// As many as there may be, and none of them reads or says anything any more.
 pub(crate) fn cp11_silent_uis_keep_the_user_out() -> Tried {
     let root = Root::new()?;
-    // More than a socket holds, which is some 200 KiB on Linux, and no more than that takes: all
-    // eight have to be there before the first of them is given up.
+    // More than a socket holds, which is some 200 KiB on Linux.
     let words = if cfg!(target_os = "linux") {
         60_000
     } else {
@@ -569,6 +571,16 @@ pub(crate) fn cp11_silent_uis_keep_the_user_out() -> Tried {
     };
     let long = Block::Text(Box::leak("long ".repeat(words).into_boxed_str()));
     let home = Home::new(&root, [Reply::Message(vec![long])])?;
+    // While nobody is given up, eight are there, however long they took to come.
+    home.silence(Duration::from_secs(3600))?;
+    let mut first = home.open(home.new_session())?;
+    let more = |_| Raw::attach(&home, &first.id);
+    let more: Vec<Raw> = (0..7).map(more).collect::<Tried<_>>()?;
+    let kept_out = told(home.config.clone(), Open::Existing(first.id.clone()))?;
+    check(kept_out.concat().contains("8개"), "the ninth UI", kept_out)?;
+    drop(more);
+    first.end()?;
+
     home.silence(Duration::from_secs(3))?;
     let id = SessionId::new(8);
     let mut process = home.serve(&id, true)?;
@@ -584,8 +596,6 @@ pub(crate) fn cp11_silent_uis_keep_the_user_out() -> Tried {
     check(deaf.receive()?.is_some(), "a hello", id.as_str())?;
     let silent = |_| Raw::attach(&home, id.as_str());
     let silent: Vec<Raw> = (0..6).map(silent).collect::<Tried<_>>()?;
-    let kept_out = told(home.config.clone(), Open::Existing(id.to_string()))?;
-    check(kept_out.concat().contains("8개"), "the ninth UI", kept_out)?;
     for mut raw in silent {
         same("a ping", received_but_reports(&mut raw)?, Some(ToUi::Ping))?;
         same("after it", received_but_reports(&mut raw)?, None)?;
