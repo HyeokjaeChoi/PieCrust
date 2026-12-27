@@ -2296,6 +2296,10 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-23 | `cp23_terminal_opens_more_than_its_own_device` | macos |
 | CP-23 | `cp23_answer_waits_for_all_that_a_program_repeats` | macos |
 | CP-23 | `cp23_answer_waits_for_all_that_a_program_repeats` | linux |
+| CP-23 | `cp23_piece_has_more_than_a_few_bytes` | macos |
+| CP-23 | `cp23_piece_has_more_than_a_few_bytes` | linux |
+| CP-23 | `cp23_end_waits_for_what_a_program_repeats` | macos |
+| CP-23 | `cp23_end_waits_for_what_a_program_repeats` | linux |
 | CP-23 | `cp23_broken_shell_takes_the_next_one_along` | macos |
 | CP-23 | `cp23_broken_shell_takes_the_next_one_along` | linux |
 | CP-23 | `cp23_sign_in_a_cell_ends_the_line` | macos |

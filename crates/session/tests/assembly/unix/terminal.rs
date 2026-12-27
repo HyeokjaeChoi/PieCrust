@@ -11,7 +11,7 @@ use piecrust_client::terminal::{Held, Key, Screen, Shell, Terminal, TerminalAsk}
 use piecrust_client::{Ask, Command, Found, Open, Update};
 use piecrust_core::Turn;
 use piecrust_protocol::SessionId;
-use piecrust_testkit::Fate;
+use piecrust_testkit::{Fate, Reply};
 
 use super::approvals::Cloned;
 use super::cp08::announced;
@@ -67,6 +67,20 @@ impl User {
         self.ui.send(Command::Submit("go on".to_owned()))?;
         self.goes_on(|user| user.ui.session.turn() != Turn::Idle)?;
         self.goes_on(|user| user.ui.session.turn() == Turn::Idle)
+    }
+
+    /// Returns when so many screens have come.
+    fn looks(&mut self, count: usize) -> Tried {
+        let mut looks = 0;
+        while looks < count {
+            if let Update::Found(Ask::Terminal(TerminalAsk::Look { .. }), Found::Terminal(found)) =
+                self.next()?
+            {
+                check(found.is_ok(), "a screen", &found)?;
+                looks += 1;
+            }
+        }
+        Ok(())
     }
 
     fn goes_on(&mut self, until_holds: impl Fn(&Self) -> bool) -> Tried {
@@ -447,55 +461,59 @@ pub(crate) fn cp04_commit_of_the_terminal_is_lost_when_it_closes() -> Tried {
     same("the last commit", &*home.last()?, "last")
 }
 
-/// The loop of the session answers while a program writes without end, and the screens come one
-/// after the other and not faster than somebody can look.
+/// The loop of the session answers while a program writes without end, and the screens come not
+/// faster than somebody can look. What an answer or the end waits for is counted in the boundary.
 pub(crate) fn budget_terminal_flood_holds_up_the_session() -> Tried {
-    // The second one asks for 65,535 signs with every eight bytes.
-    for (flood, shown) in [
-        ("yes flood", "flood"),
-        (
-            r"printf '가'; while :; do printf '\033[65535b'; done",
-            &*"가".repeat(50),
-        ),
-    ] {
-        held_up_by(flood, shown).map_err(|why| format!("{flood}: {why}"))?;
-    }
-    Ok(())
-}
-
-fn held_up_by(flood: &str, shown: &str) -> Tried {
-    let root = Root::new()?;
-    let home = Home::new(&root, [done()])?;
+    let (root, other) = (Root::new()?, Root::new()?);
+    let home = Home::new(&root, runs())?;
     pipes(&home)?;
     let mut user = User::at(home.open(home.new_session())?)?;
-    let alive = floods(&home, &mut user, flood)?;
-    user.shows(shown)?;
-    let begun = Instant::now();
-    let mut looks = 0;
-    while looks < 21 {
-        if let Update::Found(Ask::Terminal(TerminalAsk::Look { .. }), Found::Terminal(found)) =
-            user.next()?
-        {
-            check(found.is_ok(), "a screen", &found)?;
-            looks += 1;
-        }
-    }
-    // Twenty pauses of 50 ms.
-    let taken = begun.elapsed();
-    check(
-        taken >= Duration::from_millis(950),
-        "too many screens",
-        taken,
-    )?;
-    check(taken < Duration::from_secs(5), "late screens", taken)?;
+    let home_of_quiet = Home::new(&other, runs())?;
+    let mut quiet = User::at(home_of_quiet.open(home_of_quiet.new_session())?)?;
+    // pi takes longer for its first run.
+    user.turn()?;
+    quiet.turn()?;
 
-    let begun = Instant::now();
-    user.ui.turn()?;
-    let turn = begun.elapsed();
-    check(turn < Duration::from_secs(5), "a slow turn", turn)?;
-    let begun = Instant::now();
+    let alive = floods(&home, &mut user, "yes flood")?;
+    user.shows("flood")?;
+    goes_on_as(&mut quiet, &mut user)?;
+    user.ctrl("c")?;
+    user.prompted()?;
+    // Every eight bytes ask for 65,535 signs.
+    user.types(r"printf '가'; while :; do printf '\033[65535b'; done")?;
+    user.shows(&"가".repeat(50))?;
+    goes_on_as(&mut quiet, &mut user)?;
     user.ui.end()?;
-    let end = begun.elapsed();
-    check(end < Duration::from_secs(5), "a slow end", end)?;
-    same("alive", &*on_runtime(hear(alive))?, "")
+    same("alive", &*on_runtime(hear(alive))?, "")?;
+    quiet.ui.end()
+}
+
+/// What pi asks: one run first, and up to two for each flood.
+fn runs() -> impl Iterator<Item = Reply> {
+    std::iter::repeat_with(done).take(5)
+}
+
+/// How long a run takes is up to the machine and to its undo point. So the limit is no time but
+/// another session at the same moment, whose terminal is quiet.
+fn goes_on_as(quiet: &mut User, user: &mut User) -> Tried {
+    let taken = timed(|| user.looks(11))?;
+    // Ten pauses of 50 ms, and the first screen may have been late.
+    let paced = taken > Duration::from_millis(250);
+    check(paced, "too many screens", taken)?;
+    let mut slow = Vec::new();
+    // Once may be chance: the machine had something else to do. Never so much twice.
+    while slow.len() < 2 {
+        let turns = (timed(|| quiet.turn())?, timed(|| user.turn())?);
+        if turns.1 < turns.0 * 4 {
+            return Ok(());
+        }
+        slow.push(turns);
+    }
+    Err(format!("slow turns: {slow:?}"))
+}
+
+fn timed(does: impl FnOnce() -> Tried) -> Tried<Duration> {
+    let begun = Instant::now();
+    does()?;
+    Ok(begun.elapsed())
 }
