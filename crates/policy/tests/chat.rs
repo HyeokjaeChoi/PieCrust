@@ -644,9 +644,9 @@ fn cp26_usage_of_chat_is_read_wrong() {
     let usage = json!({"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 500});
     assert_eq!(at_the_end(usage), counted(100, 0, 400));
 
-    // None of the untried Chat or Mistral makers is trusted before `finish_reason`.
-    for model in chatting() {
-        assert!(!maker(model.id).way.begins(), "{}", model.id);
+    // Only Anthropic is trusted before the end of an answer; none of the untried makers is.
+    for maker in MAKERS {
+        assert_eq!(maker.way.begins(), maker.id == "anthropic", "{}", maker.id);
     }
     // StepFun says it with every piece, and an empty reason means that it goes on.
     let so_far = |tokens: u64| json!({"prompt_tokens": 100, "completion_tokens": tokens, "total_tokens": 100 + tokens});
@@ -687,6 +687,53 @@ fn cp26_usage_of_chat_is_read_wrong() {
     ledger.settle(hold, cut, Duration::from_secs(1));
     let (_, next_hold) = send(&mut ledger, &body).expect("there is no limit");
     assert_eq!(next_hold.amount(), before);
+    // When `begins` is true (Anthropic), `End::Cut` prefix counts are cached.
+    let mut ledger = Ledger::default();
+    let opus = "claude-opus-5-5";
+    let body = json!({
+        "model": opus,
+        "max_tokens": 1_000,
+        "stream": true,
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "a".repeat(10_000)}]}],
+    })
+    .to_string();
+    let headers = [
+        ("content-type", &b"application/json"[..]),
+        ("anthropic-version", &b"2023-06-01"[..]),
+    ];
+    let anthropic = maker(opus);
+    let ask = |ledger: &mut Ledger| {
+        let request = Request {
+            method: "POST",
+            target: anthropic.way.target(),
+            headers: &headers,
+            body: body.as_bytes(),
+        };
+        check(anthropic, &request, ledger.rules())
+            .expect("valid")
+            .admit(ledger)
+            .expect("there is no limit")
+            .1
+    };
+    let hold = ask(&mut ledger);
+    let before = hold.amount();
+    let cut = End::Cut {
+        by: Some(opus.to_owned()),
+        begun: Some(Tokens {
+            write: 100,
+            output: 7,
+            ..Tokens::default()
+        }),
+        after: AFTER,
+        by_user: false,
+    };
+    ledger.settle(hold, cut, Duration::from_secs(1));
+    let next_hold = ask(&mut ledger);
+    assert!(
+        next_hold.amount() < before,
+        "{before} -> {}",
+        next_hold.amount()
+    );
     let [first, second] = begun;
     let whole = stream(&[first, second, piece(&json!("tool_calls"), &so_far(9))]);
     assert_eq!(read(&whole), counted(100, 0, 9));
