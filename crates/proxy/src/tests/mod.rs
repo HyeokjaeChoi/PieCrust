@@ -267,6 +267,7 @@ impl World {
         let search = Search::new(Some(Vec::new()), Arc::new(keep));
         let makers = Makers::default();
         makers.open(&ANTHROPIC, KEY.into()).unwrap();
+        makers.choose(Some(&ANTHROPIC));
         let config = Config {
             makers: makers.clone(),
             git_token,

@@ -21,6 +21,11 @@ use crate::domain::Host;
 /// What the documents call a million tokens may be a little more.
 const MILLION: u64 = 1 << 20;
 
+/// What the proxy answers to a request for another maker than the chosen one, before the name of
+/// that. It is for the agent: the user reads a line of its own.
+pub const NOT_CHOSEN: &str =
+    "PieCrust refused this request: the user's present choice is no model of";
+
 /// A company that makes models, and its API.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Maker {
