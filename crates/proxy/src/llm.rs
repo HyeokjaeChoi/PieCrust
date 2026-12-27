@@ -17,7 +17,7 @@ use hyper::http::response::Parts;
 use hyper::{Request, Response, StatusCode};
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::llm::{self, Refusal, Upstream};
-use piecrust_policy::makers::{self, Maker};
+use piecrust_policy::makers::{self, Maker, NOT_CHOSEN};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::timeout;
@@ -75,13 +75,20 @@ impl Models {
 /// Before the name of a maker in the path of a request.
 pub(crate) const PREFIX: &str = "/llm/";
 
-/// The makers that the conversation of this session may go to, with their keys. Every clone is the
-/// same one.
+/// The makers that the user has chosen a model of in this session, with their keys, and the one that
+/// the conversation goes to now. Every clone is the same one.
 ///
 /// Whoever runs the session opens one when the user chooses a model of it, and for nothing that the
-/// sandbox says. Its key is not here before that. It stays open: the conversation has gone there.
+/// sandbox says. Its key is not here before that. The key stays, so that the user can come back, and
+/// nothing goes there meanwhile.
 #[derive(Debug, Clone, Default)]
-pub struct Makers(Arc<Mutex<BTreeMap<&'static str, SecretString>>>);
+pub struct Makers(Arc<Mutex<Opened>>);
+
+#[derive(Debug, Default)]
+pub(crate) struct Opened {
+    pub(crate) keys: BTreeMap<&'static str, SecretString>,
+    chosen: Option<&'static str>,
+}
 
 impl Makers {
     /// An error if this cannot be a key: one with a line break in it would write a header of its
@@ -91,35 +98,45 @@ impl Makers {
             let problem = "the LLM key is not a header value";
             return Err(io::Error::new(io::ErrorKind::InvalidInput, problem));
         }
-        self.now().insert(maker.id, key);
+        self.now().keys.insert(maker.id, key);
         Ok(())
     }
 
     pub fn is_open(&self, maker: &Maker) -> bool {
-        self.now().contains_key(maker.id)
+        self.now().keys.contains_key(maker.id)
+    }
+
+    /// From now on requests go to this one and to no other, and with `None` to none at all. Call it
+    /// when the user has chosen, and not when the sandbox says that it has taken the choice.
+    pub fn choose(&self, maker: Option<&'static Maker>) {
+        self.now().chosen = maker.map(|maker| maker.id);
     }
 
     fn header(&self, maker: &Maker) -> Option<(&'static str, HeaderValue)> {
         let (name, before) = maker.key;
         let now = self.now();
-        let key = now.get(maker.id)?.expose_secret();
+        let key = now.keys.get(maker.id)?.expose_secret();
         let mut value = HeaderValue::from_str(&format!("{before}{key}")).ok()?;
         value.set_sensitive(true);
         Some((name, value))
     }
 
-    pub(crate) fn now(&self) -> MutexGuard<'_, BTreeMap<&'static str, SecretString>> {
+    pub(crate) fn now(&self) -> MutexGuard<'_, Opened> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// What the sandbox hears when the user has not chosen a model of this maker.
-fn closed(maker: &Maker) -> String {
-    format!(
-        "PieCrust refused this request: the user has chosen no model of {} in this session, and \
-         only the user can",
+/// An error if the model that the user has chosen last is none of this maker. The user hears of it.
+fn chosen(shared: &Shared, maker: &'static Maker) -> Result<(), Answer> {
+    if shared.makers.now().chosen == Some(maker.id) {
+        return Ok(());
+    }
+    shared.spending.closed(maker, shared.makers.is_open(maker));
+    let message = format!(
+        "{NOT_CHOSEN} {}, and only the user can change it",
         maker.name
-    )
+    );
+    Err(refusal(StatusCode::FORBIDDEN, &message))
 }
 
 /// The body of the API's answer, passed on as it arrives. The connection to the API lives
@@ -183,10 +200,7 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
         .strip_prefix(PREFIX)
         .and_then(|rest| makers::named(rest.strip_suffix(llm::TARGET)?));
     let maker = named.ok_or_else(not_found)?;
-    if !shared.makers.is_open(maker) {
-        shared.spending.closed(maker);
-        return Err(refusal(StatusCode::FORBIDDEN, &closed(maker)));
-    }
+    chosen(shared, maker)?;
 
     // One length, in digits. hyper has dropped a length that came with a transfer
     // encoding, so a request with both ends here too.
@@ -366,6 +380,8 @@ async fn send(
     mut open: Open,
 ) -> Result<Answer, Answer> {
     let request = ready(shared, maker, &upstream.betas, upstream.body).await?;
+    // The body and the connection take a while, and the user may have chosen another one since.
+    chosen(shared, maker)?;
     shared.models.ask(upstream.model, open.instead());
     let (head, body, connection) = request.send(&mut open).await?;
     let mut answer = Response::new(Either::Right(Either::Left(Relay {
