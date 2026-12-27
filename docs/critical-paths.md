@@ -1866,6 +1866,10 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_file_with_an_odd_name_is_lost_or_not_put_back` | linux |
 | CP-21 | `cp21_slow_recording_holds_up_the_run_or_is_not_said` | macos |
 | CP-21 | `cp21_slow_recording_holds_up_the_run_or_is_not_said` | linux |
+| CP-08 | `cp08_refused_prompt_holds_up_what_its_ui_says_next` | macos |
+| CP-08 | `cp08_refused_prompt_holds_up_what_its_ui_says_next` | linux |
+| CP-21 | `cp21_refused_prompt_ends_the_recording_of_a_later_run` | macos |
+| CP-21 | `cp21_refused_prompt_ends_the_recording_of_a_later_run` | linux |
 | CP-21 | `cp21_way_back_goes_early_or_unsaid` | macos |
 | CP-21 | `cp21_way_back_goes_early_or_unsaid` | linux |
 | CP-21 | `cp21_full_disk_loses_a_file` | macos |
