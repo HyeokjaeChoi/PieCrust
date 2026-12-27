@@ -95,6 +95,8 @@ test("plan mode lets the model change something, or holds it back when it is off
     assert(!blocks("ask_user"));
     // An explorer has only tools that read.
     assert(!blocks("explore"));
+    // The user has allowed it for this session, or it is refused outside.
+    assert(!blocks("web_search"));
     assert(blocks("bash", { command: "rm x" }) && !blocks("bash", { command: "ls" }) && !blocks("read"));
     const on = says();
     assert.match(on?.content ?? "", /is on/);

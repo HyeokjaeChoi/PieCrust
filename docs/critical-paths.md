@@ -32,11 +32,12 @@
 | CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
 | CP-21 **(새로 더함, 소유자 승인 전)** | 갈라내기와 되돌리기는 사용자의 파일, commit, 대화를 잃지 않는다. 앞 세션은 그대로 남고, 새 세션의 모델은 고른 메시지부터를 모른다. 파일은 사용자가 본 목록에서 고른 것만, 본 그대로일 때만 바뀐다. 에이전트의 편집 도구가 고치지 않은 파일은 처음에 골라 두지 않는다. 바꾸기 전에 돌아가는 길이 디스크에 있고, 30일 동안 남는다. 도중에 멈추면(kill, 가득 찬 디스크) 다음 시작이 무엇이 되돌아갔고 무엇이 아닌지 말하고, 그 상태에서도 취소할 수 있다 | 사용자의 일이 사라진다. 되돌렸다고 믿는다 | 진짜 세션을 단계마다 `kill -9`, 작은 디스크, 그 사이 바뀐 파일, 이상한 이름, 옆 세션 | 고르는 규칙의 property, mutant 0(`policy::points`) | M7 |
 | CP-22 **(새로 더함, 소유자 승인 전)** | 원격 MCP 서버의 로그인은 사용자가 누를 때만 시작하고, 브라우저는 로그인하는 곳과 token을 받는 곳, 다르면 결과를 받는 곳까지 보인 뒤 한 번 더 누를 때만 열린다. 그 로그인에 온 답만 받는다. token은 그 주소의 서버에만, refresh token은 그것을 준 로그인 서버에만 간다. 갱신은 모든 세션에서 한 번에 하나다. 로그아웃하면 이 컴퓨터에 남는 것이 없다 | 안의 코드나 다른 프로그램이 사용자의 이름으로 로그인한다. 다른 서비스의 token이 서버에 간다. 갱신이 겹쳐 로그인이 끊긴다 | loopback의 가짜 로그인 서버와 메모리의 가짜 저장소로 틀린 답, 바꿔치기, redirect, 안쪽 주소, 동시 갱신, 단계 사이의 죽음을 만든다. 진짜 로그인 서버와 진짜 Keychain은 시험하지 않는다 | parser의 놓친 mutant 0 | M7 |
+| CP-23 **(새로 더함, 소유자 승인 전)** | 사용자의 터미널은 에이전트와 같은 규칙의 둘째 샌드박스에서 돈다. 규칙은 자기 장치의 `file-ioctl` 하나만 더 있고, 어떤 터미널도 이름으로 열지 못한다. 셸이 쓴 바이트는 샌드박스 밖에서 격자로 바뀌어, 자기 칸 밖의 화면을 바꾸지 못하고 사용자의 진짜 터미널에 닿지 않는다. 친 키는 순서대로 한 번만 들어간다. **빈틈:** 안의 프로그램은 비밀번호를 묻는 척할 수 있다. 늘 보이는 줄로 말한다([ADR 0016](adr/0016-terminal.md)) | 안의 프로그램이 사용자의 다른 터미널에 명령을 밀어 넣는다. 가짜 승인 화면을 그린다 | 진짜 셸로 다른 터미널을 열고 글자를 밀어 넣는다. 아무 바이트나 넣는 property. 진짜 pi 옆의 셸 | 에이전트가 할 수 있는 일과의 짝 시험 | M7 |
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 웹 검색이 읽는 결과의 길이는 문서에 없어서 넉넉히 잡을 뿐이고, 그보다 긴 검색 하나는 한도를 조금 넘을 수 있다([ADR 0020](adr/0020-web-search.md)). 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
 | CP-27 **(새로 더함, 소유자 승인 전)** | 웹 검색은 사용자가 그 세션에서 켰을 때만, 켤 때 화면에 적힌 회사로만 나간다. 안에서 정하는 것은 검색어뿐이고, 나간 검색어는 모두 밖에 남아 화면에 보인다. 안에서 고른 주소를 열라는 요청은 없다. 횟수와 비용 한도에 든다([ADR 0020](adr/0020-web-search.md)). **빈틈:** 검색어에 담긴 비밀은 막지 못하고, 켤 때 그렇게 말한다. 검색어가 주소일 수 있고, 검색하는 회사가 그것을 열지 않는다고 적은 문서는 없다 | 모르는 사이에 폴더의 내용이 나간다. 검색을 핑계로 아무 서버에나 닿는다 | 켜기 전, 끈 뒤, 다른 필드, 긴 글. 가짜 API에 도착한 것과 목록을 비교 | 검색어 property, mutant 0 | M7 |
 | CP-28 **(새로 더함, 소유자 승인 전)** | ACP로 붙은 편집기에서는 아무것도 승인되지 않는다. 무엇을 보내도 같고, 승인을 기다린다는 말과 답이 없어 거절됐다는 말은 편집기에 보인다. 편집기가 주는 파일 기능, 터미널, MCP 서버는 쓰지 않는다. 편집기가 보낸 내용은 첨부 파일의 규칙을 지나고, `file:` 주소가 닫힌 파일이면 들어가지 않는다. stdout에는 프로토콜만 나가고, 안에서 온 글은 그림이나 HTML 태그로 그려지지 않는다. 편집기가 죽어도 도는 일은 끝까지 돈다. **빈틈:** 사용자의 권한으로 도는 악의적인 편집기는 막지 못한다. `file:`이 아닌 주소에서 닫힌 파일을 찾는 것과 PieCrust의 줄에 다는 표시는 도움일 뿐이다([ADR 0017](adr/0017-editors-over-acp.md)) | 편집기의 설정이 사용자 대신 승인한다. 샌드박스가 막은 파일이 안으로 들어간다 | 가짜 편집기를 pipe로 이어 진짜 세션 프로세스, 샌드박스, pi로 돌린다. 허락하는 답을 꾸며 보내고, 깨진 줄과 너무 긴 줄을 보내고, 도중에 죽이고, 둘을 붙인다 | 심은 버그를 시험이 잡는다 | M7 |
-| CP-30 **(새로 더함, 소유자 승인 전)** | 세션의 내용은 사용자가 그 세션에서 고른 모델의 제공사에만 간다. 연 것은 세션 프로세스가 끝날 때까지 열려 있다. pi나 안의 코드가 하는 말은 아무것도 열지 않는다. 갈라내거나 다시 연 세션도 사용자가 마지막으로 고른 모델로 가고, 그 모델이 표에 없어졌으면 고를 때까지 아무 데도 가지 않는다. 키는 표에 적힌 자기 제공사의 host와 경로에만 붙고, 그 제공사의 모델에만 쓴다. 표에 없는 모델과 모르는 필드는 나가지 않는다([ADR 0019](adr/0019-model-makers.md)). **빈틈:** 한 번 고른 제공사에는 다른 모델로 바꾼 뒤에도 안의 코드가 보낼 수 있다. 대화가 이미 갔다 | 고르지 않은 회사로 코드가 나간다. 키가 다른 회사로 간다 | 제공사마다 표식 키를 심고 도착한 요청을 비교. 거짓말하는 pi와 안에서 고친 세션 파일. 진짜 pi와 가짜 서버로 표의 모델 전부 | mutant 0 | M7 |
+| CP-30 **(새로 더함, 소유자 승인 전)** | 세션의 내용은 사용자가 그 세션에서 **마지막으로 고른** 모델의 제공사에만 간다. 고른 때부터 그렇고, pi가 아직 받아들이지 않았거나 실패했어도 앞의 제공사로 새 요청이 나가지 않는다. 키를 읽는 동안에는 아무 데도 가지 않는다. 이미 오고 있는 답은 끝까지 온다. pi나 안의 코드가 하는 말은 아무것도 열지 않는다. 갈라내거나 다시 연 세션도 사용자가 마지막으로 고른 모델로 가고, 그 모델이 표에 없어졌으면 고를 때까지 아무 데도 가지 않는다. 키는 표에 적힌 자기 제공사의 host와 경로에만 붙고, 그 제공사의 모델에만 쓴다. 표에 없는 모델과 모르는 필드는 나가지 않는다([ADR 0019](adr/0019-model-makers.md)). | 고르지 않은 회사로 코드가 나간다. 키가 다른 회사로 간다 | 제공사마다 표식 키를 심고 도착한 요청을 비교. 거짓말하는 pi, 고른 모델을 받아들이지 않는 pi, 안에서 고친 세션 파일. 진짜 pi와 가짜 서버로 표의 모델 전부 | mutant 0 | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -80,9 +81,10 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 
 M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`의 시험은 약속대로 전화하는 가짜 서버를 쓴다. `session`의 시험은 진짜 샌드박스에서 Node 서버를 띄우고, 같은 port에 밖의 덫을 놓는다. macOS에서는 Node에 끼운 파일이, Linux와 WSL2에서는 `piecrust-inside`가 전화하므로 두 OS에서 저마다 돈다. 끼운 파일의 나머지 경우는 `packages/pi-extension/test/serve.test.ts`가 본다. 화면의 시험은 경고 없이, 또는 늦게 온 답으로 브라우저가 열리는지 본다(CP-25). 안에서 온 글이 목록을 꾸미지 못하고(CP-10), 내준 서버를 찾아 닫을 수 있다(CP-12).
 
-M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. 켜는 화면과 안의 도구, 진짜 pi로 보는 시험은 다음 PR에 온다.
+M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `sandbox`의 시험은 진짜 셸을 진짜 장치에 띄워 다른 터미널을 노리고, 같은 일을 에이전트의 샌드박스와 샌드박스 밖에서도 해 본다. `boundary::terminal`의 시험은 격자와 키의 번호를 본다. 조립한 세션에서는 진짜 pi 옆에서 셸을 돌린다. 끝난 것은 이름 있는 pipe로 안다.
+M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. `assembly`의 테스트는 진짜 pi와 안의 도구로 검색하고, 안의 코드가 켜려고 하는 여러 모양과 다시 연 세션을 넣고, 가짜 API에 도착한 검색어를 사용자의 목록과 비교한다. TUI의 테스트는 켜는 질문이 다 보일 때만 켜지는지 본다. GUI의 스위치는 아직 없다.
 
-M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`).
+M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`).
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -876,6 +878,14 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-09 | `cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memory` | linux |
 | CP-09 | `cp09_harness_that_does_not_read_holds_the_session` | macos |
 | CP-09 | `cp09_harness_that_does_not_read_holds_the_session` | linux |
+| CP-09 | `cp09_choice_is_lost_without_a_word_while_pi_does_not_read` | macos |
+| CP-09 | `cp09_choice_is_lost_without_a_word_while_pi_does_not_read` | linux |
+| CP-09 | `cp09_plan_mode_is_lost_while_pi_does_not_read` | macos |
+| CP-09 | `cp09_plan_mode_is_lost_while_pi_does_not_read` | linux |
+| CP-09 | `cp09_what_the_user_takes_back_stays_while_pi_does_not_read` | macos |
+| CP-09 | `cp09_what_the_user_takes_back_stays_while_pi_does_not_read` | linux |
+| CP-26 | `cp26_lower_limit_is_lost_while_pi_does_not_read` | macos |
+| CP-26 | `cp26_lower_limit_is_lost_while_pi_does_not_read` | linux |
 | CP-09 | `cp09_harness_that_is_gone_leaves_the_session_open` | macos |
 | CP-09 | `cp09_harness_that_is_gone_leaves_the_session_open` | linux |
 | CP-01 | `cp01_answer_depends_on_how_the_body_was_cut` | all |
@@ -1136,6 +1146,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-08 | `cp08_turn_without_any_ui_never_ends` | linux |
 | CP-08 | `cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again` | macos |
 | CP-08 | `cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again` | linux |
+| CP-08 | `cp08_ui_that_answers_is_cut_while_its_prompt_waits` | macos |
+| CP-08 | `cp08_ui_that_answers_is_cut_while_its_prompt_waits` | linux |
 | CP-09 | `cp09_session_that_continues_waits_for_the_harness_before_it` | all |
 | CP-09 | `cp09_diff_without_an_end_holds_up_the_session` | macos |
 | CP-09 | `cp09_diff_without_an_end_holds_up_the_session` | linux |
@@ -1819,6 +1831,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_message_comes_back_with_the_list_of_its_files` | all |
 | CP-21 | `cp21_killed_restore_loses_a_file` | macos |
 | CP-21 | `cp21_killed_restore_loses_a_file` | linux |
+| CP-21 | `cp21_writer_changes_the_next_file_after_its_session_was_killed` | macos |
+| CP-21 | `cp21_writer_changes_the_next_file_after_its_session_was_killed` | linux |
 | CP-21 | `cp21_first_prompt_is_taken_for_one_of_an_earlier_process` | macos |
 | CP-21 | `cp21_first_prompt_is_taken_for_one_of_an_earlier_process` | linux |
 | CP-21 | `cp21_message_shows_the_files_of_another_run` | macos |
@@ -1829,8 +1843,12 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_file_of_a_long_edit_is_not_known` | linux |
 | CP-21 | `cp21_undo_takes_a_change_of_the_user_along` | macos |
 | CP-21 | `cp21_undo_takes_a_change_of_the_user_along` | linux |
-| CP-21 | `cp21_killed_undo_loses_a_file_or_its_way_back` | macos |
-| CP-21 | `cp21_killed_undo_loses_a_file_or_its_way_back` | linux |
+| CP-21 | `cp21_undo_killed_before_a_file_loses_one_or_its_way_back` | macos |
+| CP-21 | `cp21_undo_killed_before_a_file_loses_one_or_its_way_back` | linux |
+| CP-21 | `cp21_undo_killed_half_way_loses_a_file_or_its_way_back` | macos |
+| CP-21 | `cp21_undo_killed_half_way_loses_a_file_or_its_way_back` | linux |
+| CP-21 | `cp21_undo_killed_after_the_files_loses_one_or_its_way_back` | macos |
+| CP-21 | `cp21_undo_killed_after_the_files_loses_one_or_its_way_back` | linux |
 | CP-21 | `cp21_half_an_undo_is_told_as_a_whole_one` | macos |
 | CP-21 | `cp21_half_an_undo_is_told_as_a_whole_one` | linux |
 | CP-21 | `cp21_undo_overwrites_what_changed_since_it_was_shown` | macos |
@@ -2248,10 +2266,76 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-22 | `cp22_token_that_cannot_be_used_is_kept` | all |
 | CP-22 | `cp22_kept_sign_in_is_read_as_another` | all |
 | CP-22 | `cp22_old_token_comes_back_after_a_refresh` | all |
-| CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | macos |
-| CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | linux |
-| CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | macos |
-| CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | linux |
+| CP-21 | `cp21_first_undos_differ_from_a_model_that_keeps_every_copy` | macos |
+| CP-21 | `cp21_first_undos_differ_from_a_model_that_keeps_every_copy` | linux |
+| CP-21 | `cp21_second_undos_differ_from_a_model_that_keeps_every_copy` | macos |
+| CP-21 | `cp21_second_undos_differ_from_a_model_that_keeps_every_copy` | linux |
+| CP-21 | `cp21_third_undos_differ_from_a_model_that_keeps_every_copy` | macos |
+| CP-21 | `cp21_third_undos_differ_from_a_model_that_keeps_every_copy` | linux |
+| CP-21 | `cp21_first_kills_leave_what_a_model_that_keeps_every_copy_does_not_have` | macos |
+| CP-21 | `cp21_first_kills_leave_what_a_model_that_keeps_every_copy_does_not_have` | linux |
+| CP-21 | `cp21_second_kills_leave_what_a_model_that_keeps_every_copy_does_not_have` | macos |
+| CP-21 | `cp21_second_kills_leave_what_a_model_that_keeps_every_copy_does_not_have` | linux |
+| CP-01 | `cp01_push_from_the_terminal_is_sent_without_a_yes` | macos |
+| CP-01 | `cp01_push_from_the_terminal_is_sent_without_a_yes` | linux |
+| CP-04 | `cp04_agent_reads_the_terminal_of_the_user` | macos |
+| CP-04 | `cp04_agent_reads_the_terminal_of_the_user` | linux |
+| CP-04 | `cp04_commit_of_the_terminal_is_lost_when_it_closes` | macos |
+| CP-04 | `cp04_commit_of_the_terminal_is_lost_when_it_closes` | linux |
+| CP-04 | `cp04_next_shell_waits_for_commits_or_the_end_of_the_session_does_not` | macos |
+| CP-04 | `cp04_next_shell_waits_for_commits_or_the_end_of_the_session_does_not` | linux |
+| CP-08 | `cp08_terminal_outlives_its_session` | macos |
+| CP-08 | `cp08_terminal_outlives_its_session` | linux |
+| CP-12 | `cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked` | macos |
+| CP-12 | `cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked` | linux |
+| CP-13 | `cp13_key_for_the_terminal_answers_an_approval` | all |
+| CP-13 | `cp13_held_key_for_the_terminal_approves` | all |
+| CP-13 | `cp13_held_key_is_taken_for_a_new_one` | all |
+| CP-23 | `cp23_any_output_draws_outside_its_place` | macos |
+| CP-23 | `cp23_any_output_draws_outside_its_place` | linux |
+| CP-23 | `cp23_key_does_nothing_because_a_script_started_the_session` | macos |
+| CP-23 | `cp23_key_does_nothing_because_a_script_started_the_session` | linux |
+| CP-23 | `cp23_key_ends_the_watcher` | macos |
+| CP-23 | `cp23_key_ends_the_watcher` | linux |
+| CP-23 | `cp23_key_has_other_bytes_than_in_a_terminal` | all |
+| CP-23 | `cp23_key_is_lost_or_sent_twice_by_the_ui` | all |
+| CP-23 | `cp23_key_is_typed_twice_or_out_of_order_or_at_another_shell` | macos |
+| CP-23 | `cp23_key_is_typed_twice_or_out_of_order_or_at_another_shell` | linux |
+| CP-23 | `cp23_key_of_the_terminal_does_something_in_the_ui` | all |
+| CP-23 | `cp23_paste_presses_a_key_or_is_cut` | all |
+| CP-23 | `cp23_shell_of_a_terminal_cannot_use_it` | macos |
+| CP-23 | `cp23_shell_of_a_terminal_cannot_use_it` | linux |
+| CP-23 | `cp23_state_of_the_terminal_is_not_told` | all |
+| CP-23 | `cp23_survivor_opens_the_next_terminal_of_the_same_name` | macos |
+| CP-23 | `cp23_survivor_opens_the_next_terminal_of_the_same_name` | linux |
+| CP-23 | `cp23_terminal_answers_what_nobody_asked` | macos |
+| CP-23 | `cp23_terminal_answers_what_nobody_asked` | linux |
+| CP-23 | `cp23_terminal_draws_outside_its_place` | all |
+| CP-23 | `cp23_terminal_goes_back_further_than_it_has` | macos |
+| CP-23 | `cp23_terminal_goes_back_further_than_it_has` | linux |
+| CP-23 | `cp23_terminal_has_more_rights_than_the_agent` | macos |
+| CP-23 | `cp23_terminal_has_more_rights_than_the_agent` | linux |
+| CP-23 | `cp23_terminal_reaches_another_terminal` | macos |
+| CP-23 | `cp23_terminal_reaches_another_terminal` | linux |
+| CP-23 | `cp23_terminal_shows_a_colour_of_an_approval` | macos |
+| CP-23 | `cp23_terminal_shows_a_colour_of_an_approval` | linux |
+| CP-23 | `cp23_terminal_shows_an_older_screen_or_stands_still` | all |
+| CP-23 | `cp23_terminal_opens_more_than_its_own_device` | macos |
+| CP-23 | `cp23_answer_waits_for_all_that_a_program_repeats` | macos |
+| CP-23 | `cp23_answer_waits_for_all_that_a_program_repeats` | linux |
+| CP-23 | `cp23_piece_has_more_than_a_few_bytes` | macos |
+| CP-23 | `cp23_piece_has_more_than_a_few_bytes` | linux |
+| CP-23 | `cp23_end_waits_for_what_a_program_repeats` | macos |
+| CP-23 | `cp23_end_waits_for_what_a_program_repeats` | linux |
+| CP-23 | `cp23_broken_shell_takes_the_next_one_along` | macos |
+| CP-23 | `cp23_broken_shell_takes_the_next_one_along` | linux |
+| CP-23 | `cp23_sign_in_a_cell_ends_the_line` | macos |
+| CP-23 | `cp23_sign_in_a_cell_ends_the_line` | linux |
+| CP-23 | `cp23_string_without_an_end_fills_the_memory` | macos |
+| CP-23 | `cp23_string_without_an_end_fills_the_memory` | linux |
+| CP-23 | `cp23_key_is_lost_while_older_lines_are_looked_at` | all |
+| CP-21 | `cp21_terminal_writes_while_files_are_put_back` | macos |
+| CP-21 | `cp21_terminal_writes_while_files_are_put_back` | linux |
 | CP-04 | `cp04_undo_brings_back_a_repository_that_runs_a_program` | macos |
 | CP-04 | `cp04_undo_brings_back_a_repository_that_runs_a_program` | linux |
 | CP-04 | `cp04_name_leads_out_of_an_open_folder` | macos |
@@ -2308,6 +2392,19 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-27 | `cp27_damaged_list_is_taken_for_an_empty_one` | linux |
 | CP-27 | `cp27_list_that_cannot_be_written_is_not_seen` | macos |
 | CP-27 | `cp27_list_that_cannot_be_written_is_not_seen` | linux |
+| CP-12 | `cp12_gui_composed_hangul_is_typed_twice_or_lost` | all |
+| CP-12 | `cp12_gui_conversation_jumps_when_the_sheet_of_the_terminal_moves` | all |
+| CP-12 | `cp12_gui_copied_rows_of_the_terminal_are_not_what_is_shown` | all |
+| CP-12 | `cp12_gui_sentence_of_the_terminal_is_cut_or_takes_the_room_of_the_shell` | all |
+| CP-12 | `cp12_gui_terminal_ends_a_shell_unasked` | all |
+| CP-12 | `cp12_gui_terminal_leaves_nothing_of_the_conversation` | all |
+| CP-12 | `cp12_gui_terminal_opens_a_shell_unasked` | all |
+| CP-13 | `cp13_gui_sheet_of_the_terminal_covers_an_approval` | all |
+| CP-23 | `cp23_gui_colour_of_the_terminal_is_hard_to_read_or_one_of_an_approval` | all |
+| CP-23 | `cp23_gui_inverse_run_of_the_terminal_cannot_be_read` | all |
+| CP-23 | `cp23_gui_key_of_the_terminal_does_something_in_the_ui` | all |
+| CP-23 | `cp23_gui_sign_of_the_terminal_is_wider_than_its_cells` | all |
+| CP-23 | `cp23_gui_state_of_the_terminal_is_not_told` | all |
 | CP-26 | `cp26_branched_session_allows_more_answers_that_were_cut_off` | macos |
 | CP-26 | `cp26_branched_session_allows_more_answers_that_were_cut_off` | linux |
 | CP-21 | `cp21_large_folder_is_recorded_or_not_said` | macos |
@@ -2322,14 +2419,42 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_key_goes_to_the_host_of_another_maker` | all |
 | CP-30 | `cp30_sign_in_at_a_server_is_taken_for_the_key_of_a_maker_or_the_other_way_round` | all |
 | CP-30 | `cp30_code_inside_reaches_a_maker_that_the_user_did_not_choose` | all |
+| CP-30 | `cp30_request_that_is_on_its_way_goes_to_the_maker_before_the_choice` | all |
 | CP-30 | `cp30_key_that_is_none_opens_a_maker` | all |
 | CP-30 | `cp30_answer_in_another_form_costs_less_than_was_held` | all |
 | CP-30 | `cp30_image_of_a_size_that_nobody_knows_leaves_under_a_limit` | all |
 | CP-27 | `cp27_search_goes_out_with_the_key_of_another_maker` | all |
+| CP-27 | `cp27_code_inside_turns_the_search_on` | macos |
+| CP-27 | `cp27_code_inside_turns_the_search_on` | linux |
+| CP-27 | `cp27_search_is_missing_in_the_list_of_the_user` | macos |
+| CP-27 | `cp27_search_is_missing_in_the_list_of_the_user` | linux |
+| CP-27 | `cp27_next_session_searches_by_itself` | macos |
+| CP-27 | `cp27_next_session_searches_by_itself` | linux |
+| CP-27 | `cp27_search_stays_on_while_pi_does_not_read` | macos |
+| CP-27 | `cp27_search_stays_on_while_pi_does_not_read` | linux |
+| CP-27 | `cp27_key_that_comes_late_turns_the_search_on_again` | macos |
+| CP-27 | `cp27_key_that_comes_late_turns_the_search_on_again` | linux |
+| CP-27 | `cp27_switch_names_another_company_than_the_one_that_gets_the_words` | macos |
+| CP-27 | `cp27_switch_names_another_company_than_the_one_that_gets_the_words` | linux |
+| CP-27 | `cp27_state_searches_without_the_user_or_in_the_next_process` | all |
+| CP-27 | `cp27_search_is_on_without_the_users_word_or_all_that_it_means` | all |
+| CP-27 | `cp27_question_about_the_search_stays_when_it_means_nothing` | all |
+| CP-27 | `cp27_headless_run_searches_unasked_or_does_not_say_who_gets_the_words` | all |
+| CP-27 | `cp27_headless_run_begins_before_its_search_is_on` | all |
 | CP-30 | `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after` | macos |
 | CP-30 | `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after` | linux |
 | CP-30 | `cp30_session_opens_the_maker_that_pi_names` | macos |
 | CP-30 | `cp30_session_opens_the_maker_that_pi_names` | linux |
+| CP-30 | `cp30_conversation_goes_to_the_maker_before_the_choice_while_pi_has_not_taken_it` | macos |
+| CP-30 | `cp30_conversation_goes_to_the_maker_before_the_choice_while_pi_has_not_taken_it` | linux |
+| CP-30 | `cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read` | macos |
+| CP-30 | `cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read` | linux |
+| CP-30 | `cp30_refused_request_shows_a_raw_error_or_is_sent_again` | macos |
+| CP-30 | `cp30_refused_request_shows_a_raw_error_or_is_sent_again` | linux |
+| CP-30 | `cp30_turn_that_runs_stops_when_the_user_changes_the_maker` | macos |
+| CP-30 | `cp30_turn_that_runs_stops_when_the_user_changes_the_maker` | linux |
+| CP-30 | `cp30_choice_that_is_not_written_down_changes_the_model` | macos |
+| CP-30 | `cp30_choice_that_is_not_written_down_changes_the_model` | linux |
 | CP-30 | `cp30_choice_without_a_key_changes_the_model_or_says_nothing` | macos |
 | CP-30 | `cp30_choice_without_a_key_changes_the_model_or_says_nothing` | linux |
 | CP-30 | `cp30_branch_goes_on_with_another_model_than_the_chosen_one` | macos |

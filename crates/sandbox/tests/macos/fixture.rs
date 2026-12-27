@@ -206,13 +206,19 @@ impl Machine {
 
 /// What git needs to know from its environment on the fake host: who commits, and
 /// that the real machine's settings are none of its business.
-const GIT_ENVIRONMENT: [(&str, &str); 6] = [
+const GIT_ENVIRONMENT: [(&str, &str); 11] = [
     ("GIT_CONFIG_NOSYSTEM", "1"),
     ("GIT_AUTHOR_NAME", "t"),
     ("GIT_AUTHOR_EMAIL", "t@example.com"),
     ("GIT_COMMITTER_NAME", "t"),
     ("GIT_COMMITTER_EMAIL", "t@example.com"),
     ("GIT_EDITOR", "true"),
+    // No maintenance in the background, which changes the repository while a test compares it.
+    ("GIT_CONFIG_COUNT", "2"),
+    ("GIT_CONFIG_KEY_0", "maintenance.auto"),
+    ("GIT_CONFIG_VALUE_0", "false"),
+    ("GIT_CONFIG_KEY_1", "gc.auto"),
+    ("GIT_CONFIG_VALUE_1", "0"),
 ];
 
 impl Machine {

@@ -11,6 +11,8 @@ mod cp04;
 mod cp05;
 mod cp07;
 mod cp08;
+#[path = "../both/cp23.rs"]
+mod cp23;
 mod files;
 mod fixture;
 mod git;
