@@ -62,6 +62,10 @@ pub(crate) struct Fetch {
     /// The last word, which may be an attribute, and the `\` behind it.
     word: String,
     strokes: usize,
+    /// Where a browser is in a tag that was let through, and whether a line has only had `>` and
+    /// blanks so far.
+    place: Option<Place>,
+    tag_start: bool,
 }
 
 impl Default for Fetch {
@@ -80,6 +84,8 @@ impl Default for Fetch {
             brace: false,
             word: String::new(),
             strokes: 0,
+            place: None,
+            tag_start: true,
         }
     }
 }
@@ -122,7 +128,12 @@ impl Fetch {
                 };
                 if loads {
                     // `<<EOF` of a shell means the same with a blank, and another thing with a `\`.
-                    let stop = if self.last == '<' { ' ' } else { '\\' };
+                    // Inside a tag (or after text we did not see) a blank could end a name or value.
+                    let stop = if self.last == '<' && self.place.is_none() && !self.lasting {
+                        ' '
+                    } else {
+                        '\\'
+                    };
                     for next in [next, stop] {
                         out.push(next);
                         self.see(next);
@@ -134,6 +145,9 @@ impl Fetch {
                 self.parts |= odd || self.start && behind.starts_with(html);
                 self.raw |= is_named(name(behind), &RAW);
                 self.lasting |= self.start && (odd || is_named(name(behind), &LASTING));
+                if behind.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    self.place.get_or_insert(Place::Name);
+                }
             } else {
                 before = self.before(next);
             }
@@ -197,6 +211,12 @@ impl Fetch {
         }
         self.behind = next == ']' || self.behind && next.is_whitespace();
         self.last = next;
+        let tag_start = self.tag_start;
+        self.tag_start = next == '\n' || tag_start && (next == '>' || next.is_ascii_whitespace());
+        if let Some(place) = self.place {
+            let blank = self.tag_start || next.is_ascii_whitespace();
+            self.place = step_place(place, next, blank);
+        }
     }
 }
 
@@ -224,6 +244,7 @@ fn is_named(name: &str, all: &[&str]) -> bool {
 }
 
 /// Where a browser is in a tag.
+#[derive(Clone, Copy)]
 enum Place {
     Name,
     /// Before the name of an attribute.
@@ -234,6 +255,25 @@ enum Place {
     Value,
     Bare,
     Quoted(char),
+}
+
+/// Next place in a start tag, or `None` when a `>` closes it.
+fn step_place(place: Place, next: char, blank: bool) -> Option<Place> {
+    Some(match (place, next) {
+        (Place::Quoted(quote), _) if next == quote => Place::Before,
+        (Place::Quoted(quote), _) => Place::Quoted(quote),
+        (_, '>') if !blank => return None,
+        (Place::Attribute | Place::After, '=') => Place::Value,
+        (Place::Value, _) if blank => Place::Value,
+        (Place::Value, '"' | '\'') => Place::Quoted(next),
+        (Place::Value, _) => Place::Bare,
+        (Place::Attribute | Place::After, _) if blank => Place::After,
+        (Place::Bare, _) if !blank => Place::Bare,
+        _ if blank => Place::Before,
+        (_, '/') => Place::Before,
+        (Place::Name, _) => Place::Name,
+        _ => Place::Attribute,
+    })
 }
 
 /// Whether the text behind a `<` is a tag that loads, or one that would go on behind the part of it
@@ -253,8 +293,9 @@ fn tag(behind: &str, parts: bool, raw: bool, rest: Option<bool>) -> Option<bool>
     let mut start = false;
     let mut stroke = false;
     for (at, next) in behind.char_indices() {
-        // Behind a `[` they may take marks for text again.
-        if raw && (next == '[' || stroke && "=\"'>".contains(next)) {
+        // Behind a `[` they may take marks for text again, and in quotes other marks may pair the
+        // quotes anew.
+        if raw && (next == '[' || next == '"' || next == '\'' || stroke && "=>".contains(next)) {
             return Some(true);
         }
         stroke = next == '\\' && !stroke;
@@ -265,31 +306,32 @@ fn tag(behind: &str, parts: bool, raw: bool, rest: Option<bool>) -> Option<bool>
         let ends = next == '>' && !start;
         start = next == '\n' || start && (next == '>' || next.is_ascii_whitespace());
         let blank = start || next.is_ascii_whitespace();
-        place = match (place, next) {
-            (Place::Quoted(quote), _) if next == quote => Place::Before,
-            (Place::Quoted(_), '>') if parts => return Some(true),
-            (Place::Quoted(quote), _) => Place::Quoted(quote),
-            _ if ends => return Some(false),
-            (Place::Attribute | Place::After, '=') if is_loading(&word) => return Some(true),
-            (Place::Attribute | Place::After, '=') => Place::Value,
-            (Place::Value, _) if blank => Place::Value,
-            (Place::Value, '"' | '\'') => Place::Quoted(next),
-            (Place::Value, _) => Place::Bare,
-            (Place::Attribute | Place::After, _) if blank => Place::After,
-            (Place::Bare, _) if !blank => Place::Bare,
-            _ if blank => Place::Before,
-            (_, '/') => Place::Before,
-            (Place::Name, _) => Place::Name,
-            (Place::Attribute, _) => {
-                word.push(next);
-                Place::Attribute
+        if matches!(place, Place::Quoted(_)) {
+            if parts && next == '>' {
+                return Some(true);
             }
-            _ => {
-                word.clear();
-                word.push(next);
-                Place::Attribute
-            }
+            let Some(next_place) = step_place(place, next, blank) else {
+                return Some(false);
+            };
+            place = next_place;
+            continue;
+        }
+        if ends {
+            return Some(false);
+        }
+        if matches!(place, Place::Attribute | Place::After) && next == '=' && is_loading(&word) {
+            return Some(true);
+        }
+        let Some(next_place) = step_place(place, next, blank) else {
+            return Some(false);
         };
+        if matches!(next_place, Place::Attribute) {
+            if !matches!(place, Place::Attribute) {
+                word.clear();
+            }
+            word.push(next);
+        }
+        place = next_place;
     }
     rest
 }
@@ -362,11 +404,35 @@ mod tests {
             ("a <kbd> <i b[c=' src=x '>", "a <kbd> <\\i b[c=' src=x '>"),
             // The same for a shell.
             ("cat <<EOF\nstyle=x", "cat << EOF\nstyle=x"),
+            // Inside a tag a blank would end the name or value before it.
+            ("<div<<style=x>", r"<div<<\style=x>"),
+            ("<i<<style=x>", r"<i<<\style=x>"),
+            ("<div title<<style=x>", r"<div title<<\style=x>"),
+            ("<div a=b<<style=x>", r"<div a=b<<\style=x>"),
+            ("x <a b=\"> <<img src=x>\">", r#"x <a b="> <<\img src=x>">"#),
+            (
+                "<a b=\"x\"> cat <<EOF\nstyle=x",
+                "<a b=\"x\"> cat << EOF\nstyle=x",
+            ),
+            // Behind a raw tag, quotes may pair anew when another reader turns marks inside them.
+            (
+                "a <code> <i = b=\"`\" c`=\" style=x \">",
+                "a <code> <\\i = b=\"`\" c`=\" style=x \">",
+            ),
+            (
+                "a <kbd> <i b='https://a/'c=' style=x '>",
+                "a <kbd> <\\i b='https://a/'c=' style=x '>",
+            ),
+            (
+                "a <pre><i b=\"`\"`=\" style=x \">",
+                "a <pre><\\i b=\"`\"`=\" style=x \">",
+            ),
             (r"# {a\style=x}", r"# {a\style\\=x}"),
             ("# a {style=x}", r"# a {style\\=x}"),
             (r"# a {.b x:onLoad\=x}", r"# a {.b x:onLoad\\=x}"),
         ] {
             assert_eq!(harmless(text), shown);
+            assert_eq!(harmless(shown), shown, "idempotent: {shown:?}");
         }
         // Once more by hand, so that none goes missing.
         let tags = "img image picture source video audio track iframe frame object embed applet \
@@ -405,10 +471,14 @@ mod tests {
         assert_eq!(fetch.pass("a <i b") + &fetch.end(), r"a <\i b");
         fetch.pass("\n<!--");
         assert!(fetch.is_open());
-        for text in ["\n\na <b c\n>", r"a <b c\='d'>"] {
+        for text in ["\n\na <b c\n>", r"a <b c\='d'>", "x > a <<EOF\nstyle=x"] {
             let mut fetch = Fetch::default();
             fetch.lose();
-            assert!(fetch.pass(text).contains(r"a <\b"));
+            let passed = fetch.pass(text);
+            assert!(
+                passed.contains(r"a <\b") || passed.contains(r"a <<\EOF"),
+                "{text}: {passed}"
+            );
         }
         let mut fetch = Fetch::default();
         assert!(!fetch.is_open());
@@ -466,7 +536,7 @@ mod tests {
             let behind = behind.get(1..)?;
             let tag = behind.starts_with(|c: char| c.is_ascii_alphabetic());
             let own = behind.replace("\\\\", "  ");
-            let marks = ["\\=", "\\\"", "\\'", "\\>", "["];
+            let marks = ["\\=", "\\\"", "\\'", "\\>", "[", "\"", "'"];
             let stroke = marks.iter().filter_map(|mark| own.find(mark)).min();
             if tag && raw && stroke < own.find('>') && stroke.is_some() {
                 return Some("another tag".to_owned());
