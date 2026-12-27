@@ -53,6 +53,7 @@ mod asking;
 pub mod attach;
 pub mod branching;
 mod desk;
+mod installing;
 mod kept;
 mod layout;
 #[cfg(unix)]
@@ -80,6 +81,7 @@ use std::sync::mpsc::{Receiver, sync_channel};
 pub use asked::{Asked, asked, doctor, here, usage};
 pub use asking::{Asking, Card, Field, Line, Part, Yes};
 pub use desk::{Desk, Dial, State};
+pub use installing::{Installing, Looks, Paragraph};
 pub use kept::{days_until, export_name, last_in, size, what_goes};
 pub use layout::LayoutFile;
 #[cfg(unix)]

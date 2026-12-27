@@ -44,8 +44,8 @@ const ONE: Limits = Limits {
     bytes: 16 << 20,
     hidden: true,
 };
-/// Bytes of what the user reads at once, so that it stays far below what a UI takes.
-const MOST_SHOWN: usize = 8 << 20;
+/// Bytes of what the user reads before a yes. Nobody reads more, and a UI draws all of it.
+const MOST_SHOWN: usize = 1 << 20;
 /// Bytes of one other file that can be looked into.
 const MOST_OPENED: usize = 1 << 20;
 const READ_TIME: Duration = Duration::from_secs(20);
@@ -472,7 +472,7 @@ impl Held {
         let changes = candidate.files.iter().filter_map(|it| it.changed.as_ref());
         let size: usize = texts.chain(changes.map(|text| text.as_str().len())).sum();
         if size > MOST_SHOWN {
-            return Err("글이 8 MiB보다 많아 다 보일 수 없으므로 켤 수 없습니다".to_owned());
+            return Err("읽을 글이 1 MiB보다 많아 다 보일 수 없으므로 켤 수 없습니다".to_owned());
         }
         Ok(candidate)
     }
@@ -608,4 +608,137 @@ fn lines_between(old: &Part, new: &Part) -> Text {
         }
     }
     Text::new(said.trim_end_matches('\n'))
+}
+
+#[cfg(test)]
+#[expect(clippy::indexing_slicing, reason = "a test may panic")]
+mod tests {
+    use super::*;
+
+    fn content(files: &[(&str, &str)]) -> Content {
+        let parts = files.iter().map(|(path, text)| Part {
+            path: (*path).to_owned(),
+            runs: false,
+            bytes: text.as_bytes().to_vec(),
+        });
+        Content::new(parts.collect(), "kit", Vec::new()).expect("a plugin")
+    }
+
+    fn held(content: &Content) -> Held {
+        Held {
+            from: "/src".to_owned(),
+            content: content.clone(),
+        }
+    }
+
+    /// Up to a limit it is used, and beyond nothing of it is.
+    #[test]
+    fn cp29_plugin_over_a_limit_is_used_in_part() {
+        let hooks = r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "a"}]}]}}"#;
+        let one = content(&[
+            ("skills/a/SKILL.md", "x"),
+            ("commands/a.md", "x"),
+            ("hooks/hooks.json", hooks),
+            (".mcp.json", r#"{"a": {"command": "a"}}"#),
+        ]);
+        let some = |count: usize| vec![String::new(); count];
+        let taken = |bytes, hooks, skills, commands, servers| Taken {
+            bytes,
+            hooks,
+            names: Names {
+                skills: some(skills),
+                commands: some(commands),
+            },
+            servers: some(servers),
+        };
+        let bytes = MOST_ON - one.bytes();
+        let mut full = taken(bytes, 63, 31, 63, 15);
+        assert_eq!(full.with(&one), Ok(()));
+        for (mut over, what) in [
+            (taken(bytes + 1, 0, 0, 0, 0), "33개라 한도 32개"),
+            (taken(0, 64, 0, 0, 0), "훅 65개라 한도 64개"),
+            (taken(0, 0, 32, 0, 0), "스킬 33개라 한도 32개"),
+            (taken(0, 0, 0, 64, 0), "명령 65개라 한도 64개"),
+            (taken(0, 0, 0, 0, 16), "MCP 서버 17개라 한도 16개"),
+        ] {
+            let why = over.with(&one).expect_err("over a limit");
+            assert!(why.contains(what), "{why}");
+        }
+    }
+
+    /// Whatever is not as it was is named, and what the user reads is all that is new.
+    #[test]
+    fn cp29_update_of_a_plugin_leaves_out_what_is_new() {
+        let hooks = |command: &str| {
+            let hook = format!(r#"{{"type": "command", "command": "{command}"}}"#);
+            format!(r#"{{"hooks": {{"Stop": [{{"hooks": [{hook}]}}]}}}}"#)
+        };
+        let (was, is) = (hooks("old"), hooks("new"));
+        let old = content(&[
+            ("bin/a", "one\ntwo\nthree"),
+            ("bin/gone", ""),
+            ("bin/same", "x"),
+            ("bin/\u{1}", "x\u{1b}"),
+            ("hooks/hooks.json", &was),
+            ("skills/a/SKILL.md", "one\ntwo\n"),
+            (".mcp.json", r#"{"a": {"command": "a"}}"#),
+        ]);
+        let mut new = content(&[
+            ("bin/a", "one\n2\nthree"),
+            ("bin/b", ""),
+            ("bin/same", "x"),
+            ("hooks/hooks.json", &is),
+            ("skills/a/SKILL.md", "one\ntwo\ntwo\n"),
+            ("skills/b/SKILL.md", "all of it"),
+            (".mcp.json", r#"{"a": {"command": "b"}}"#),
+        ]);
+        let entry = Entry {
+            from: "/src".to_owned(),
+            hash: old.hash.clone(),
+            on: true,
+        };
+        let shown = held(&new).shown(Some(&entry), Some(&old)).expect("shown");
+        let changed: Vec<_> = shown.files.iter().map(|file| {
+            (file.path.as_str(), file.changed.as_ref().map(Text::as_str))
+        });
+        let changed: Vec<_> = changed.collect();
+        assert_eq!(changed[0].0, ".mcp.json");
+        assert_eq!(changed[1..3], [("bin/a", Some("-two\n+2")), ("bin/b", None)]);
+        assert_eq!(changed[3].0, "hooks/hooks.json");
+        assert_eq!(changed.len(), 4);
+        let words: Vec<_> = shown.words.iter().map(|it| (it.path.as_str(), &it.text)).collect();
+        let all = Shown::Whole(Text::new("all of it"));
+        let lines = Shown::Changed(Text::new("+two"));
+        assert_eq!(words, [("skills/a/SKILL.md", &lines), ("skills/b/SKILL.md", &all)]);
+        assert_eq!(shown.plugin.hooks.len(), 1);
+        assert_eq!(shown.plugin.hooks[0].command.as_str(), "new");
+        assert_eq!(shown.plugin.servers[0].command.as_str(), "\"b\"");
+        let update = shown.update.expect("an update");
+        assert_eq!(update.same, 1);
+        let gone: Vec<&str> = update.gone.iter().map(Text::as_str).collect();
+        let expected = [
+            "훅 일을 끝낼 때 \"old\"",
+            "MCP 서버 a \"a\"",
+            "파일 \"bin/\\u{1}\"",
+            "파일 \"bin/gone\"",
+        ];
+        assert_eq!(gone, expected);
+
+        // A file that is only now a program, and one that is no text.
+        let part = new.parts.iter_mut().find(|part| part.path == "bin/a");
+        let part = part.expect("the file");
+        let before = part.clone();
+        part.runs = true;
+        assert_eq!(lines_between(&before, part).as_str(), "(이제 실행 파일)");
+        part.bytes = vec![0xff];
+        let said = lines_between(&before, part);
+        assert!(said.as_str().contains("글이 아닌"), "{said:?}");
+
+        // All of it, if nobody can say what the user has read of it.
+        let whole = held(&old).shown(Some(&entry), None).expect("shown");
+        assert_eq!((whole.words.len(), whole.files.len()), (1, 6));
+        assert!(whole.update.is_none());
+        let elsewhere = Entry { from: "/other".to_owned(), ..entry };
+        assert!(held(&old).shown(Some(&elsewhere), None).is_err());
+    }
 }
