@@ -23,7 +23,7 @@ use piecrust_protocol::{
 };
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
-use tokio::sync::{Mutex, Notify, mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::{AbortHandle, Id, JoinHandle, JoinSet, spawn_blocking};
 use tokio::time::{Instant, interval_at, timeout};
 
@@ -448,8 +448,8 @@ async fn converse(
     let (back_in, mut back) = mpsc::channel(1);
     let (asked_in, mut asked) = mpsc::channel(1);
     let (ping, pong) = (Notify::new(), Notify::new());
-    // Held while a prompt waits for the files to be taken. Nobody reads what the UI says then.
-    let busy = Mutex::new(());
+    // While a prompt waits for the files to be taken, nobody reads what the UI says.
+    let (busy, mut waits) = watch::channel(false);
     let reading = async {
         let mut incoming = Incoming::new(MAX_TO_SESSION);
         let mut left = Vec::new();
@@ -498,12 +498,12 @@ async fn converse(
                     steers,
                     files,
                 } => {
-                    let held = busy.lock().await;
+                    busy.send_replace(true);
                     let taken = match () {
                         () if text.len() > MAX_PROMPT => Err(text),
                         () => handle.attach(text, steers, files).await,
                     };
-                    drop(held);
+                    busy.send_replace(false);
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()
                     {
@@ -515,13 +515,13 @@ async fn converse(
                     let (ToSession::Submit(text) | ToSession::Steer(text)) = message else {
                         continue;
                     };
-                    let held = busy.lock().await;
+                    busy.send_replace(true);
                     let taken = match () {
                         () if text.len() > MAX_PROMPT => Err(text),
                         () if steers => handle.steer(text).await,
                         () => handle.submit(text).await,
                     };
-                    drop(held);
+                    busy.send_replace(false);
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()
                     {
@@ -592,10 +592,10 @@ async fn converse(
             ping.notify_one();
             while timeout(silence, pong.notified()).await.is_err() {
                 // `reading` is looked at first, so what came before has been read if it is free.
-                if busy.try_lock().is_ok() {
+                if !*waits.borrow() {
                     return;
                 }
-                drop(busy.lock().await);
+                drop(waits.wait_for(|waits| !waits).await);
             }
         }
     };
