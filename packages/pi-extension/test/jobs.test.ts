@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -17,6 +17,8 @@ const [shell, , ...rest] = words;
 if (mode !== "host") process.exit(1);
 const line = new (require("node:net").Socket)({ fd: 3, allowHalfOpen: true });
 const child = require("node:child_process").spawn(shell, rest, { stdio: "inherit" });
+require("node:fs").writeFileSync("begun", "");
+line.write("started\\n");
 let stopped = false;
 line.on("end", () => { stopped = true; child.kill("SIGKILL"); }).resume();
 child.on("exit", (code, signal) => {
@@ -97,6 +99,15 @@ test("only the end of a long output is kept, and the answer says so", watched, a
   const from = Number(/Only the output from byte (\d+)/.exec(answer)?.[1]);
   assert.equal(from, 5_000_004 - (1 << 20));
   assert(text(await pi.call("job_output", { id: 1 })).endsWith("0123456\nend\n"));
+});
+
+test("cp08_job_that_has_no_session_of_its_own_yet_counts_as_started", watched, async () => {
+  const pi = new Pi();
+  rmSync(join(place, "begun"), { force: true });
+  await pi.call("job_start", { command: "true" });
+  // Else the run could rest before, and the abort of a later run would end the job.
+  assert(existsSync(join(place, "begun")));
+  assert.match(await pi.call("job_output", { id: 1, wait: 30 }), /^Job 1 ended with exit status 0/);
 });
 
 test("a stop ends the job, for the model and for the user", watched, async () => {

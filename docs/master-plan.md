@@ -479,7 +479,7 @@ Ubuntu와 macOS의 `rust`는 `gate.sh full beside-jobs K/N`으로 테스트를 �
 
 - 공개 저장소의 표준 runner는 무료다 ([GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). 동시에 도는 macOS job은 5개까지다 ([한도](https://docs.github.com/en/actions/reference/limits)). 이미지는 이름으로 고정한다.
 - Ubuntu의 AppArmor 제한을 끄지 않는다. `ubuntu-26.04` 이미지에는 `bwrap`과 그것만 허용하는 profile이 이미 있다(S1). 이미지가 바뀌면 건너뛰지 않고 실패한다.
-- WSL2의 탈출 시험은 `windows-2025` runner에서 WSL을 설치해 돌린다. 설치에 30초쯤 걸렸다(S3). Windows 네이티브 job은 시작을 거부하는지만 본다.
+- WSL2의 탈출 시험은 `windows-2025` runner에서 WSL을 설치해 돌린다. 설치에 30초쯤 걸렸다(S3). 설치가 배포판 목록을 받지 못해(HTTP 503) 실패한 실행이 있어, 설치 명령만 15, 30, 60, 120초를 쉬고 다섯 번까지 한다. 테스트는 다시 돌리지 않는다. Windows 네이티브 job은 시작을 거부하는지만 본다.
 - `pull_request`에 branch 조건을 두지 않는다. `main`이 아닌 branch 위에 쌓은 PR에서도 CI가 돌아야 한다(6.3절).
 - 모든 workflow는 `permissions: contents: read`, SHA로 고정한 action, `persist-credentials: false`, 제한 시간, PR별 이전 실행 취소, cargo의 `--locked`를 쓴다.
 - **CI에 저장한 secret은 하나도 없다.** 에이전트가 workflow를 고쳐 읽을 수 있기 때문이다(추론). `live-llm`은 저장한 키 대신 실행할 때 받는 짧은 token을 쓴다. `pull_request_target`은 쓰지 않는다.

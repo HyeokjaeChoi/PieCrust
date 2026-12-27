@@ -17,7 +17,7 @@ use super::cp08::{announced, harness};
 use super::fixture::{
     Place, Root, Tried, bash, check, done, named_pipe, on_runtime, output, said, same,
 };
-use super::ui::{Home, Ui, words};
+use super::ui::{Home, Ui, told, words};
 
 const CLAUDE: &str = "claude-sonnet-5-5";
 const OTHER: &str = "MiniMax-M4";
@@ -605,8 +605,21 @@ pub(crate) fn cp30_change_of_maker_is_not_said() -> Tried {
     ui.end()
 }
 
-/// Somebody who has a key for another maker only.
+/// Somebody who has a key for another maker only. Without any, or with a store that does not answer,
+/// there is nothing to begin.
 pub(crate) fn cp30_session_without_its_first_key_does_not_open_or_sends_unasked() -> Tried {
+    for (keys, why) in [
+        ("", "Anthropic의 API key가 없습니다"),
+        ("locked", "Anthropic의 API key를 읽지 못했습니다"),
+    ] {
+        let root = Root::new()?;
+        let home = Home::new(&root, [done()])?;
+        home.write("world.keys", keys)?;
+        let said = told(home.config.clone(), home.new_session())?.concat();
+        check(said.contains(why), "why it does not begin", &said)?;
+        same("requests", went(&home), vec![])?;
+    }
+
     let root = Root::new()?;
     let home = Home::new(&root, [done()])?;
     home.write("world.keys", "minimax")?;

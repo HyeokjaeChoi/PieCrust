@@ -49,6 +49,7 @@ use crate::searches::search;
 #[cfg(target_os = "linux")]
 use crate::secret::{NoSecret, secret, there};
 use crate::skills;
+use crate::terminal::{Terminal, shell};
 use crate::versions::versions;
 use crate::{
     Attachments, Files, GIT_ACCOUNT, HasLlmKey, LlmKey, NotStarted, POLICY_FILE, Programs, Refusal,
@@ -183,6 +184,7 @@ pub struct Started {
     instructions: Instructions,
     notes: Notes,
     attachments: Attachments,
+    terminal: Terminal,
     servers: Servers,
     spending: Spending,
     opened: Opened,
@@ -194,10 +196,11 @@ pub struct Started {
     inside: Ending,
 }
 
-/// pi, and what is left of it when it is gone.
+/// pi and the user's terminal, and what is left of them when they are gone.
 #[derive(Debug)]
 struct Inside {
     running: Running,
+    terminal: Terminal,
     directory: Directory,
     port: NonZeroU16,
     commits: Result<Commits, WithoutGit>,
@@ -210,7 +213,11 @@ struct Ending(Option<Inside>);
 impl Inside {
     /// The one order in which a session goes, once its proxy is closed.
     fn end(self) -> (Ended, Left) {
-        let ended = self.running.end().unwrap_or(Ended::SurvivorsPossible);
+        let mut ended = self.running.end().unwrap_or(Ended::SurvivorsPossible);
+        // Before the directory goes: the shell works in it too.
+        if self.terminal.end() {
+            ended = Ended::SurvivorsPossible;
+        }
         let run_dir = self.directory.path.parent().map(Path::to_owned);
         let until = Instant::now() + END_PATIENCE;
         let left = self.directory.take_away(Ok(self.commits.ok()), until);
@@ -603,6 +610,12 @@ async fn begin(
     let shared = Arc::clone(&policy);
     let (tell, brought) = mpsc::channel(WAITING_NEWS);
     let own_commits = commits.as_ref().ok().cloned();
+    let (of_terminal, tell_closed) = (own_commits.clone(), tell.clone());
+    let closed = move || {
+        if let Some(commits) = &of_terminal {
+            drop(tell_closed.try_send(commits.bring_out()));
+        }
+    };
     let bring_out: BringOut = Arc::new(move |commit| {
         let Some(commits) = &own_commits else {
             return false;
@@ -834,6 +847,21 @@ async fn begin(
     let record = record.map(text).transpose()?;
     let helper = text(inputs.helper.clone())?;
     let https_proxy = proxy.https_proxy();
+    let on = || SecretString::from("1");
+    // For pi and for the shell of the terminal.
+    let way_out = vec![
+        // Tools read one spelling or the other. Node reads neither without the third.
+        ("HTTPS_PROXY", https_proxy.clone()),
+        ("https_proxy", https_proxy.clone()),
+        ("NODE_USE_ENV_PROXY", on()),
+        // The files of the whole machine are closed inside, and git gives up on "not
+        // permitted" where it expects "not found".
+        ("GIT_CONFIG_NOSYSTEM", on()),
+        ("GIT_ATTR_NOSYSTEM", on()),
+    ];
+    let opens = shell(inputs.clone(), Arc::clone(&policy), way_out.clone());
+    let terminal = Terminal::new(opens, closed);
+    let of_inside = terminal.clone();
 
     // The probe and the start of pi block for as long as a process takes.
     let mut inside = part(move || {
@@ -859,19 +887,12 @@ async fn begin(
             .unwrap_or_else(|_| Err("도중에 끊겼습니다".to_owned()))
             .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
         let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let mut environment = vec![
-            ("PI_OFFLINE", "1"),
-            // Tools read one spelling or the other. Node reads neither without the third.
-            ("HTTPS_PROXY", https_proxy),
-            ("https_proxy", https_proxy),
-            ("NODE_USE_ENV_PROXY", "1"),
-            ("PIECRUST_INSIDE", &helper),
-            // The files of the whole machine are closed inside, and git gives up on "not
-            // permitted" where it expects "not found".
-            ("GIT_CONFIG_NOSYSTEM", "1"),
-            ("GIT_ATTR_NOSYSTEM", "1"),
-        ];
-        environment.extend(for_servers.iter().map(|(name, value)| (*name, &**value)));
+        let way_out = way_out
+            .iter()
+            .map(|(name, value)| (*name, value.expose_secret()));
+        let own = [("PI_OFFLINE", "1"), ("PIECRUST_INSIDE", &*helper)];
+        let for_servers = for_servers.iter().map(|(name, value)| (*name, &**value));
+        let environment: Vec<_> = way_out.chain(own).chain(for_servers).collect();
         // Before pi can do anything. A process that is killed later leaves it there.
         change_ports(&inputs.run_dir, |ports| {
             ports.insert(port.get());
@@ -888,6 +909,7 @@ async fn begin(
         directory.used = true;
         Ok(Ending(Some(Inside {
             running,
+            terminal: of_inside,
             directory,
             port,
             commits,
@@ -912,6 +934,7 @@ async fn begin(
         points,
         instructions,
         attachments,
+        terminal,
         servers,
         proxy,
         driver,
@@ -956,7 +979,8 @@ impl Opened {
             }
         };
         let opened = makers.open(maker, key);
-        opened.map_err(|error| refused(error.to_string()))
+        // It is no value of a header.
+        opened.map_err(|_| refused("줄 바꿈처럼 key에 있을 수 없는 글자가 있습니다".to_owned()))
     }
 }
 
@@ -1293,6 +1317,11 @@ impl Started {
     /// The notes that the user keeps for the workspace.
     pub fn notes(&self) -> Notes {
         self.notes.clone()
+    }
+
+    /// The terminal of the user. Nothing runs there until somebody opens it.
+    pub fn terminal(&self) -> Terminal {
+        self.terminal.clone()
     }
 
     /// `None` if the maker of this model is open already. Else what opens it, once the user has
@@ -1660,19 +1689,31 @@ mod tests {
         // The store may do so with the key at hand.
         let panics: LlmKey = Arc::new(|_| panic!("Key42"));
         for maker in MAKERS {
-            for llm_key in [&broken, &panics] {
+            for (llm_key, why) in [
+                (&broken, "줄 바꿈처럼 key에 있을 수 없는 글자가 있습니다"),
+                (&panics, "도중에 끊겼습니다"),
+            ] {
                 let opened = Opened {
                     makers: Makers::default(),
                     llm_key: Arc::clone(llm_key),
                 };
-                let Err(refused) = opened.open(maker).await else {
-                    return Err(Refusal::Harness("it was taken".to_owned()));
-                };
-                assert!(matches!(refused, Refusal::Key { .. }), "{refused:?}");
-                let said = format!("{refused:?} {refused}");
-                assert!(said.contains(&maker.account()), "{said}");
-                assert!(!said.contains("Key42"), "{said}");
-                assert!(!opened.makers.is_open(maker));
+                // Those of the web search are others.
+                let others = Makers::default();
+                for refused in [
+                    opened.open(maker).await,
+                    opened.open_in(&others, maker).await,
+                ] {
+                    let Err(refused) = refused else {
+                        return Err(Refusal::Harness("it was taken".to_owned()));
+                    };
+                    assert!(matches!(refused, Refusal::Key { .. }), "{refused:?}");
+                    let said = format!("{refused:?} {refused}");
+                    assert!(said.contains(&maker.account()), "{said}");
+                    assert!(!said.contains("Key42"), "{said}");
+                    // It is about this key, and in the language of the rest.
+                    assert!(refused.to_string().contains(why), "{said}");
+                }
+                assert!(!opened.makers.is_open(maker) && !others.is_open(maker));
             }
             // The twin: one that is well.
             let opened = Opened {

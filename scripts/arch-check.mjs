@@ -30,7 +30,7 @@ const CRATES = {
     dev: ['rcgen', 'proptest'],
   },
   'piecrust-sandbox': { deps: ['piecrust-policy', 'libc', 'rustix'], dev: [] },
-  'piecrust-gui': { deps: ['piecrust-client', 'piecrust-core', 'rune', 'rune-kit', 'rune-markdown', 'rune-notify', 'serde_json'], dev: ['piecrust-testkit'] },
+  'piecrust-gui': { deps: ['piecrust-client', 'piecrust-core', 'ring', 'rune', 'rune-font', 'rune-kit', 'rune-markdown', 'rune-notify', 'serde_json'], dev: ['piecrust-testkit'] },
   'piecrust-headless': { deps: ['piecrust-client', 'piecrust-core', 'serde_json', 'signal-hook'], dev: [] },
   'piecrust-tui': {
     deps: [
@@ -58,8 +58,9 @@ const CRATES = {
       'tokio',
       'security-framework',
       'ring',
+      'vt100',
     ],
-    dev: ['piecrust-proxy', 'piecrust-testkit'],
+    dev: ['piecrust-proxy', 'piecrust-testkit', 'proptest'],
   },
   'piecrust-session': {
     deps: ['piecrust-boundary', 'piecrust-core', 'piecrust-pi', 'piecrust-protocol', 'serde_json', 'tokio'],

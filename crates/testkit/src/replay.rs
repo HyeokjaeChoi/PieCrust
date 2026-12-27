@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use piecrust_client::approval::{self, Answer, Ending, What};
+use piecrust_client::approval::{self, Answer, Ending, Question, What};
 use piecrust_client::attach::ATTACHED_MARK;
 use piecrust_client::review::{Discarded, Review};
 use piecrust_client::{
@@ -26,6 +26,7 @@ use piecrust_core::{
 use piecrust_protocol::SessionId;
 use piecrust_protocol::memory::{Memory, Note, Remember};
 use piecrust_protocol::points::{Look, WAY_BACK};
+use piecrust_protocol::terminal::{Screen, TerminalAsk};
 
 use crate::fixtures;
 
@@ -88,26 +89,20 @@ const NO_KEY: &str = "Anthropic의 API key가 없습니다. 터미널에서 이 
     security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
     까닭: Keychain에 항목이 없습니다.\n\
     명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\
-    -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.\n\
-    전에 넣은 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security delete-generic-password \
-    -s PieCrust -a anthropic-api-key";
+    -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다";
 
-/// The line of the session about the `number`th of [`fixtures::questions`], as it words it.
-fn settled(number: usize, ending: &Ending) -> Option<String> {
-    let (question, _) = fixtures::questions()
-        .into_iter()
-        .nth(number.checked_sub(1)?)?;
-    let what = question.what;
+/// The line of the session about this, as it words it.
+fn settled(what: &What, ending: &Ending) -> String {
     let (did, did_not) = match what {
         What::Push { .. } | What::McpCall { .. } => ("보냈습니다", "보내지 않았습니다"),
         What::Host(_) => ("이 세션이 끝날 때까지 열어 둡니다", "열지 않았습니다"),
         What::Command { .. } => ("실행했습니다", "실행하지 않았습니다"),
     };
     let what = what.in_short();
-    Some(match ending {
+    match ending {
         Ending::Refused => format!("거부함 · {what}. {did_not}."),
         _ => format!("승인함 · {what}. {did}."),
-    })
+    }
 }
 
 /// The links that a [`desk`] has made, and what each began with. The last one is in use.
@@ -179,8 +174,9 @@ impl Replay {
     /// `empty`, `first` (no session was ever saved), `connecting` (none ever comes), `refused`
     /// (none starts), `nokey` (none starts for want of a key), `question` (the model asks),
     /// `build` (it runs in a process of another build), `approval` (it asks one question after
-    /// the other) or `servers` (a `short` with three servers: 5173 runs without an address, 3000
-    /// runs and is offered, 8080 stopped; an offer of 5173 fails, so that no browser opens).
+    /// the other), `servers` (a `short` with three servers: 5173 runs without an address, 3000
+    /// runs and is offered, 8080 stopped; an offer of 5173 fails, so that no browser opens),
+    /// `terminal` (a shell with a prompt) or `terminal-ended` (its shell has ended).
     pub fn new(name: &str) -> io::Result<Self> {
         let (name, address) = name.split_once(' ').unwrap_or((name, ""));
         let replay = Self {
@@ -255,10 +251,25 @@ impl Replay {
                 events.extend([fixtures::jobs(), fixtures::explorers()]);
                 events
             }
-            "approval" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
+            "approval" | "letters" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
+            "terminal" | "terminal-ended" => fixtures::short_session(),
             "empty" | "first" | "connecting" | "refused" | "nokey" | "build" => Vec::new(),
             _ => return None,
         })
+    }
+
+    fn shell(&self) -> Option<Screen> {
+        let mut screen = fixtures::terminal();
+        match self.name.as_str() {
+            // The card of `approval` also lies over a sheet with a shell.
+            "terminal" | "approval" => {}
+            "terminal-ended" => {
+                screen.ended = Some(0);
+                screen.cursor = None;
+            }
+            _ => return None,
+        }
+        Some(screen)
     }
 
     /// In place of `piecrust_client::connect`.
@@ -293,9 +304,15 @@ impl Replay {
             memory: fixtures::memory(),
             short_diff: self.name == "review",
             waits: self.name == "waits",
+            shell: self.shell(),
+            rows: 0,
             refuses_offers: self.name == "servers",
             no_files: self.name == "untouched",
             signs_in: self.name == "account",
+            questions: match self.name.as_str() {
+                "letters" => fixtures::letters(),
+                _ => fixtures::questions().map(|(question, _)| question),
+            },
             branched: None,
         };
         let replay = self.clone();
@@ -325,12 +342,17 @@ struct Process {
     /// Two hunks that are both in sight.
     short_diff: bool,
     waits: bool,
+    shell: Option<Screen>,
+    /// The rows that the UI has room for.
+    rows: u16,
     /// An address would open the user's real browser.
     refuses_offers: bool,
     /// Going back to a message would change no file.
     no_files: bool,
     /// The one MCP server is one where the user signs in.
     signs_in: bool,
+    /// Asked one after the other.
+    questions: [Question; 4],
     /// The session that was branched off last, and how many files were put back for it.
     branched: Option<(String, Option<usize>)>,
 }
@@ -366,7 +388,7 @@ impl Process {
         if replay.name == "servers" {
             self.tell(Update::Servers(servers()))?;
         }
-        if replay.name == "approval" {
+        if matches!(replay.name.as_str(), "approval" | "letters") {
             self.ask(0)?;
         }
         self.serve(commands)
@@ -462,7 +484,8 @@ impl Process {
                         Answer::Deny => Ending::Refused,
                     };
                     let next = usize::try_from(id.number).unwrap_or_default();
-                    if let Some(said) = settled(next, &ending) {
+                    if let Some(question) = self.questions.get(next.wrapping_sub(1)) {
+                        let said = settled(&question.what, &ending);
                         self.event(Event::Announced(said))?;
                     }
                     self.tell(Update::Approval(approval::Event::Ended { id, ending }))?;
@@ -477,6 +500,9 @@ impl Process {
                 Ok(Command::Ask(Ask::Changes)) if self.short_diff => {
                     let found = Found::Changes(Ok(fixtures::changes(SHORT_DIFF)));
                     self.tell(Update::Found(Ask::Changes, found))?;
+                }
+                Ok(Command::Ask(Ask::Terminal(asked))) if self.shell.is_some() => {
+                    self.terminal(asked)?;
                 }
                 Ok(Command::Ask(ask @ Ask::Offer(port))) if self.refuses_offers => {
                     let found = Found::Offered(port, Err(Text::new("그 서버가 답하지 않습니다")));
@@ -539,6 +565,35 @@ impl Process {
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
         }
+    }
+
+    /// Nothing runs in the shell of a picture, so a look that waits for something new is never
+    /// answered.
+    fn terminal(&mut self, asked: TerminalAsk) -> Sent {
+        let Some(shell) = &mut self.shell else {
+            return Ok(());
+        };
+        match &asked {
+            TerminalAsk::Look { seen: 1.., .. } => return Ok(()),
+            TerminalAsk::Look { .. } => {}
+            TerminalAsk::Open { rows, .. } | TerminalAsk::Size { rows, .. } => self.rows = *rows,
+            TerminalAsk::Type { at, keys, .. } => shell.typed = at + keys.len() as u64,
+            TerminalAsk::Close => {
+                shell.version += 1;
+                shell.ended = Some(0);
+                shell.cursor = None;
+            }
+        }
+        // As a shell scrolls: its last lines.
+        let mut screen = shell.clone();
+        let cut = screen.rows.len().saturating_sub(self.rows.into());
+        screen.rows.drain(..cut);
+        let cut = u16::try_from(cut).unwrap_or_default();
+        screen.cursor = screen
+            .cursor
+            .and_then(|(row, column)| Some((row.checked_sub(cut)?, column)));
+        let found = Found::Terminal(Ok(Box::new(screen)));
+        self.tell(Update::Found(Ask::Terminal(asked), found))
     }
 
     /// The third session has commits that are nowhere else, and the fourth has them uncounted.
@@ -752,8 +807,8 @@ impl Process {
     }
 
     fn ask(&self, at: usize) -> Sent {
-        match fixtures::questions().into_iter().nth(at) {
-            Some((question, _)) => self.tell(Update::Approval(approval::Event::Asked(question))),
+        match self.questions.get(at) {
+            Some(question) => self.tell(Update::Approval(approval::Event::Asked(question.clone()))),
             None => Ok(()),
         }
     }
@@ -859,6 +914,7 @@ pub fn found(ask: &Ask) -> Found {
         Ask::WaysBack => Found::WaysBack(Ok(fixtures::ways_back())),
         Ask::TakeBack { .. } => Found::TakeBack(Ok(SessionId::new(1))),
         Ask::Memory(_) => Found::Memory(Ok(fixtures::memory())),
+        Ask::Terminal(_) => Found::Terminal(Err(Text::new("replay에는 터미널이 없습니다"))),
         Ask::Offer(port) => Found::Offered(
             *port,
             Ok(format!("http://p-0000000000000000.localhost:{port}/")),

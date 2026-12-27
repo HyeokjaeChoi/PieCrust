@@ -10,7 +10,7 @@ use super::aim;
 use super::call::{Drawn, about};
 use super::find::{self, Part, To, marks};
 use super::harness;
-use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
+use super::model::{Chat, Fold, LONG_PROMPT, Taken, Tone, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
@@ -86,13 +86,34 @@ pub(crate) fn view<S: 'static>(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(work(chat, around, session, k, port))
-        .child(composer(chat, narrow, (bare, placed), k, port, layers))
+        .child(work(chat, around, kept(session, 0, port), k, port))
+        .child(kept(
+            composer(chat, narrow, (bare, placed), k, port, layers),
+            1,
+            port,
+        ))
         // The input is in the middle as long as there is nothing above it.
         .child(
             el().key("below")
                 .grow(if nothing { theme::EMPTY_BELOW } else { 0.0 }),
         )
+}
+
+/// Keeps where a part lies: the sheet below the page gives way to what the input takes.
+fn kept<S: 'static>(part: El, at: usize, port: Port<S, Chat>) -> El {
+    part.on_layout_tx(move |state: &mut S, rect, tx| {
+        let chat = (port.get_mut)(state);
+        let before = chat.around();
+        if let Some(kept) = chat.laid.get_mut(at) {
+            *kept = rect;
+        }
+        if (chat.around() - before).abs() < 0.5 {
+            tx.live_only();
+        } else {
+            // Layout runs no turn of the window by itself.
+            tx.request_poll();
+        }
+    })
 }
 
 /// Whether the conversation and its bar are a sheet on the frame.
@@ -367,8 +388,17 @@ impl<S: 'static> Row<S> {
                         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Undo, tx));
                     row().pt(S1).child(undo.build(k))
                 });
-                let event = self.event(chat, id, None, "PieCrust 알림", text);
-                announcement(k, event.children(undo))
+                let event = |words| event(k, None, "PieCrust 알림", words);
+                // The missing key of another maker is said here. Words that are looked for are
+                // marked in the whole text.
+                let port = self.port;
+                let looked_for = !chat.found(id, Part::Text, 0, text.as_str()).is_empty();
+                let command = commanded(k, text.as_str(), &chat.steps, move |state: &mut S| {
+                    &mut (port.get_mut)(state).steps
+                });
+                let words = command.filter(|_| !looked_for);
+                let words = words.unwrap_or_else(|| self.words(chat, id, text));
+                announcement(k, event(words).children(undo))
             }
             Item::Problem(text) => {
                 let sign = (&glyphs::CIRCLE_X, k.fg.critical);
@@ -635,21 +665,12 @@ impl<S: 'static> Row<S> {
         name: &'static str,
         text: &Text,
     ) -> El {
-        let k = &*self.k;
-        let title = row()
-            .gap(S1)
-            .center_y()
-            .children(sign.map(|(sign, color)| mark(sign, color)))
-            .child(tag(name, theme::UI_STRONG, k.fg.neutral));
-        let text = paragraph(text.as_str(), theme::NOTE, k.fg.muted);
-        col()
-            .role("note")
-            .label(name)
-            .items_start()
-            .gap(S1)
-            .py(S2)
-            .child(title)
-            .child(self.marked(chat, id, Part::Text, text))
+        event(&self.k, sign, name, self.words(chat, id, text))
+    }
+
+    fn words(&self, chat: &Chat, id: ItemId, text: &Text) -> El {
+        let text = paragraph(text.as_str(), theme::NOTE, self.k.fg.muted);
+        self.marked(chat, id, Part::Text, text)
     }
 
     /// Everything that went into a tool and came out of it.
@@ -743,6 +764,23 @@ fn inside(content: El) -> El {
     content.w_full().pt(S1).pb(S3)
 }
 
+/// What is neither of the user nor of the model, under the name of what it is.
+fn event(k: &Kit, sign: Option<(&'static Icon, Color)>, name: &'static str, words: El) -> El {
+    let title = row()
+        .gap(S1)
+        .center_y()
+        .children(sign.map(|(sign, color)| mark(sign, color)))
+        .child(tag(name, theme::UI_STRONG, k.fg.neutral));
+    col()
+        .role("note")
+        .label(name)
+        .items_start()
+        .gap(S1)
+        .py(S2)
+        .child(title)
+        .child(words)
+}
+
 /// What PieCrust itself says. Its sign is in the margin, where nothing from the session is drawn.
 fn announcement(k: &Kit, event: El) -> El {
     let words = row()
@@ -828,23 +866,26 @@ fn composer<S: 'static>(
     let attach = icon_button(k, &PAPERCLIP, "파일 첨부")
         .on_press(move |_: &mut S, tx: &mut Tx| choose(port, tx))
         .build(k);
+    let empty = match (chat.seat.state, chat.session.turn()) {
+        _ if chat.seat.opening => "세션이 열리면 보낼 수 있습니다",
+        (State::Lost, _) => "Enter를 누르면 다시 연결합니다",
+        (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
+        (State::Opening | State::Choosing, _) => "세션을 연 뒤에 보낼 수 있습니다",
+        _ if chat.answers().is_some() => "답을 직접 적고 Enter로 보낼 수도 있습니다",
+        // With less room than the longer words need, the button to send has them.
+        (_, Turn::Waiting | Turn::Running) if narrow => "메시지를 입력하세요",
+        (_, Turn::Waiting | Turn::Running) => WHILE_IT_WORKS,
+        (_, Turn::Stopping) => "멈추는 중입니다",
+        (_, Turn::Ended) => "끝난 세션입니다",
+        (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
+        (_, Turn::Idle) if narrow => "메시지를 입력하세요",
+        (_, Turn::Idle) => "메시지를 입력하고 Enter로 보내세요",
+    };
     let input = TextArea::new(&chat.draft)
         .label("메시지")
-        .placeholder(match (chat.seat.state, chat.session.turn()) {
-            _ if chat.seat.opening => "세션이 열리면 보낼 수 있습니다",
-            (State::Lost, _) => "Enter를 누르면 다시 연결합니다",
-            (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
-            (State::Opening | State::Choosing, _) => "세션을 연 뒤에 보낼 수 있습니다",
-            _ if chat.answers().is_some() => "답을 직접 적고 Enter로 보낼 수도 있습니다",
-            // With less room than the longer words need, the button to send has them.
-            (_, Turn::Waiting | Turn::Running) if narrow => "메시지를 입력하세요",
-            (_, Turn::Waiting | Turn::Running) => WHILE_IT_WORKS,
-            (_, Turn::Stopping) => "멈추는 중입니다",
-            (_, Turn::Ended) => "끝난 세션입니다",
-            (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
-            (_, Turn::Idle) if narrow => "메시지를 입력하세요",
-            (_, Turn::Idle) => "메시지를 입력하고 Enter로 보내세요",
-        })
+        // The caret of an empty input stands where the first letter begins. The toolkit has no
+        // room for these words alone, so a thin space is part of them.
+        .placeholder(format!("\u{2009}{empty}"))
         .width(None)
         .auto_grow(theme::INPUT_ROWS.0, theme::INPUT_ROWS.1)
         .on_edit(move |state: &mut S| &mut get_mut(state).draft)
@@ -1521,7 +1562,8 @@ fn status<S: 'static>(
     let attached = chat.seat.state == State::Attached;
     let inside = attached && chat.session.turn() != Turn::Ended;
     let (words, color): (String, _) = match chat.note {
-        Some(note) => (note.into(), k.fg.warning),
+        Some((note, Tone::Problem)) => (note.into(), k.fg.warning),
+        Some((note, Tone::News)) => (note.into(), k.fg.subtle),
         None if chat.seat.state == State::Lost => (turn, k.fg.critical),
         None if chat.goes_on() => (turn, k.fg.accent),
         None => (turn, k.fg.subtle),

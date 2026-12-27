@@ -9,6 +9,9 @@ use time::{OffsetDateTime, UtcOffset};
 use crate::Command;
 use piecrust_core::{MAX_MARKS, joins};
 
+/// Why a key that was pressed over a shell did not count.
+pub const TYPED_ON: &str = "터미널에 치던 키는 받지 않습니다. 3초 뒤에 다시 누르세요";
+
 /// Follows [`Update::Approval`](crate::Update::Approval). Start anew with every
 /// [`Update::Attached`](crate::Update::Attached), and when the link is lost.
 ///
@@ -22,6 +25,8 @@ pub struct Asking {
     shown: Option<Duration>,
     /// Its last line has been on the screen.
     read: bool,
+    /// The keys have paused while it was there. See [`hears`](Self::hears).
+    heard: bool,
     /// An answer is on its way.
     answered: bool,
     /// The last approval did not count.
@@ -67,7 +72,7 @@ impl Asking {
             Event::NotCounted(id) if current(&id) => {
                 (self.answered, self.not_counted) = (false, true);
                 // The answer was for a screen that did not say so.
-                self.shown = None;
+                self.put_down();
                 return false;
             }
             Event::CannotRecord(why) => {
@@ -119,7 +124,18 @@ impl Asking {
     /// The question is not on the screen any more, and still waits. Its time begins anew when it
     /// comes back.
     pub fn put_down(&mut self) {
-        self.shown = None;
+        (self.shown, self.heard) = (None, false);
+    }
+
+    /// Whether a key is for this question at all, when it covers a shell. There every key types
+    /// something, and whoever types has not looked up yet. So none counts before the question has
+    /// been there for as long as a yes takes *and* the keys have paused.
+    ///
+    /// `paused`: they have before this one, as [`Pause::press`](crate::Pause::press) says. A key
+    /// that answers has to come after a pause of its own, or one that is held would answer.
+    pub fn hears(&mut self, paused: bool, now: Duration) -> bool {
+        self.heard |= paused && self.opens_at().is_some_and(|at| now >= at);
+        self.heard
     }
 
     /// When the first approval counts, if nothing else is in the way. Draw a frame then.
@@ -223,6 +239,8 @@ pub struct Card {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
     pub name: String,
+    /// The value itself, before it is cut into lines. Empty where the words are PieCrust's.
+    pub value: String,
     /// The value's own lines, in order.
     pub lines: Vec<Line>,
 }
@@ -254,12 +272,16 @@ impl Field {
         };
         Self {
             name: name.to_owned(),
+            value: String::new(),
             lines: vec![line],
         }
     }
 
     fn value(name: &str, value: &str) -> Self {
-        Self::new(name, Part::Value(value.to_owned()))
+        Self {
+            value: value.to_owned(),
+            ..Self::new(name, Part::Value(value.to_owned()))
+        }
     }
 
     fn ours(name: &str, words: &str) -> Self {
@@ -270,6 +292,7 @@ impl Field {
         let lines = value.split('\n').enumerate();
         Self {
             name: format!("인수 {}/{of}", at + 1),
+            value: value.to_owned(),
             lines: lines
                 .map(|(at, line)| Line::of_argument(at > 0, line, value.is_empty()))
                 .collect(),
@@ -498,6 +521,7 @@ impl Card {
                     Field::value("인수의 크기", &size(arguments.len() as u64)),
                     Field {
                         name: "인수".to_owned(),
+                        value: arguments.clone(),
                         lines: json_lines(arguments),
                     },
                 ];

@@ -20,6 +20,17 @@ pub fn command(maker: &Maker) -> String {
     }
 }
 
+/// The same where a key may be there already. `secret-tool` replaces it. `security` puts none beside
+/// an old one, and with `-U` the old one would keep the list of who may read it.
+pub fn command_again(maker: &Maker) -> String {
+    let (account, put) = (maker.account(), command(maker));
+    if cfg!(target_os = "linux") {
+        put
+    } else {
+        format!("security delete-generic-password -s {SERVICE} -a {account} && {put}")
+    }
+}
+
 /// The command, and what else there is to know of it.
 pub fn how(maker: &Maker) -> String {
     let (command, about) = (command(maker), about(maker));
@@ -28,14 +39,10 @@ pub fn how(maker: &Maker) -> String {
 
 /// What to know of the command.
 #[cfg(not(target_os = "linux"))]
-pub fn about(maker: &Maker) -> String {
-    format!(
-        "명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n-T를 \
-         비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.\n전에 넣은 \
-         항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security delete-generic-password -s \
-         {SERVICE} -a {}",
-        maker.account()
-    )
+pub fn about(_maker: &Maker) -> String {
+    "명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n-T를 비워 \
+     두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다"
+        .to_owned()
 }
 
 /// What to know of the command.

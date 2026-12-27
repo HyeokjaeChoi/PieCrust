@@ -28,6 +28,8 @@ pub struct Meter {
     /// Who answers, and what the API has said of the input.
     model: Option<String>,
     begun: Option<Tokens>,
+    /// [`Tokens::everywhere`], as the first event says it.
+    everywhere: bool,
     counted: Option<Vec<(String, Tokens)>>,
     refused: bool,
 }
@@ -94,7 +96,9 @@ impl Meter {
                 let message = event.member("message");
                 let model = message.and_then(|message| text(message.member("model")));
                 self.model = model.map(str::to_owned);
-                let begun = message.and_then(|message| tokens(message.member("usage")?));
+                let usage = message.and_then(|message| message.member("usage"));
+                self.everywhere = usage.and_then(everywhere).unwrap_or_default();
+                let begun = usage.and_then(|usage| tokens(usage, self.everywhere));
                 // One without a row has no price either.
                 let begins = !matches!(self.way, Some(Way::Messages { begins: false, .. }));
                 self.begun = begun.filter(|begun| begins && begun.prompt() > 0);
@@ -154,20 +158,22 @@ impl Meter {
         };
         let model = self.model.as_deref().unwrap_or_default();
         self.refused = reason == "refusal";
+        let everywhere = everywhere(usage).unwrap_or(self.everywhere);
         // Every attempt, also of the models that refused before another one answered.
         let attempts = usage.member("iterations").map_or(&[][..], Json::items);
         let attempts: Option<Vec<_>> = attempts
             .iter()
             .map(|attempt| {
                 let by = text(attempt.member("model")).unwrap_or(model);
-                Some((by.to_owned(), tokens(attempt)?))
+                Some((by.to_owned(), tokens(attempt, everywhere)?))
             })
             .collect();
         let Some(mut attempts) = attempts else {
             return;
         };
         if attempts.is_empty() {
-            let Some(tokens) = tokens(usage).or_else(|| again(usage, self.begun?)) else {
+            let Some(tokens) = tokens(usage, everywhere).or_else(|| again(usage, self.begun?))
+            else {
                 return;
             };
             attempts.push((model.to_owned(), tokens));
@@ -231,6 +237,7 @@ fn in_chat(usage: &Json<'_>) -> Option<Tokens> {
         read,
         output: completion.max(beside),
         searches: 0,
+        everywhere: false,
     })
     .filter(|tokens| tokens.prompt() > 0)
 }
@@ -243,9 +250,15 @@ fn part(value: Option<&Json<'_>>) -> Option<u64> {
     }
 }
 
+/// [`Tokens::everywhere`], or `None` if nothing is said of it.
+fn everywhere(usage: &Json<'_>) -> Option<bool> {
+    let place = usage.member("inference_geo")?;
+    (!matches!(place, Json::Null)).then(|| text(Some(place)) == Some("global"))
+}
+
 /// Only with all four counts. Those of the cache may be `null`, which is none. The LLM route lets no
 /// search through, and [`search`](crate::search) counts its own.
-fn tokens(usage: &Json<'_>) -> Option<Tokens> {
+fn tokens(usage: &Json<'_>, by_default: bool) -> Option<Tokens> {
     let count = |name: &str| usage.member(name)?.count();
     let cached = |name: &str| part(Some(usage.member(name)?));
     Some(Tokens {
@@ -254,6 +267,7 @@ fn tokens(usage: &Json<'_>) -> Option<Tokens> {
         read: cached("cache_read_input_tokens")?,
         output: count("output_tokens")?,
         searches: 0,
+        everywhere: everywhere(usage).unwrap_or(by_default),
     })
 }
 
@@ -276,5 +290,6 @@ fn again(usage: &Json<'_>, begun: Tokens) -> Option<Tokens> {
         read: count("cache_read_input_tokens", begun.read)?,
         output: usage.member("output_tokens")?.count()?,
         searches: 0,
+        everywhere: everywhere(usage).unwrap_or(begun.everywhere),
     })
 }
