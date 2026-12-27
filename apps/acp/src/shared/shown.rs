@@ -149,7 +149,8 @@ impl Shown {
         }
         let behind = self.behind.replace(Behind { kind, id, open });
         let joins = behind.is_some_and(|behind| behind.kind == kind && behind.id < id);
-        let apart = if joins && !text.starts_with('\n') {
+        // Whole, so that no image begins in one message and ends in the next.
+        let apart = if joins && !text.starts_with("\n\n") {
             "\n\n"
         } else {
             ""
@@ -224,7 +225,7 @@ impl Shown {
                 id,
                 text: before,
                 mut marks,
-            }) if marks.has_said(&before) && text.as_str().starts_with(&before) => {
+            }) if marks.has_said() && text.as_str().starts_with(&before) => {
                 if text.as_str().len() > before.len() && last != Some(id) {
                     marks.lose();
                 }
@@ -233,12 +234,8 @@ impl Shown {
             told => {
                 // The model has replaced what it had written, which only another message can say.
                 // One of which nothing was said begins here.
-                if let Some(Told::Text {
-                    id,
-                    text,
-                    mut marks,
-                }) = told
-                    && marks.has_said(&text)
+                if let Some(Told::Text { id, mut marks, .. }) = told
+                    && marks.has_said()
                 {
                     let rest = marks.end();
                     self.chunk(kind, id, &rest, marks.is_open());
@@ -847,6 +844,11 @@ mod tests {
         assert_eq!(call.unwrap()["title"], r"``bash: a `b` ![p]\(u)``");
         let plan = updates.iter().find(|it| it["sessionUpdate"] == "plan");
         assert_eq!(plan.unwrap()["entries"][0]["content"], shown);
+        // Whatever comes to be said without code around it.
+        assert_eq!(said("![p](u)")["content"]["text"], r"![p]\(u)");
+        editor.shown.say("![p](u)");
+        let line = json!(editor.shown.updates).to_string();
+        assert!(line.contains(r"![p]\\(u)"), "{line}");
     }
 
     /// Editors put messages of the same kind right behind one another, or tell them apart.
@@ -867,6 +869,15 @@ mod tests {
                 .collect::<String>()
         };
         assert_eq!(after(vec![answer(&["```\na", "b"])]), "```\na\n```\n\nb");
+        // Each is a paragraph of its own, so none ends an image of the one before.
+        for block in [Block::Answer, Block::Thinking] {
+            let blocks = ["![a", "\n", "](u)"].map(|text| block(text.to_owned()));
+            let image = after(vec![Event::MessageFinished {
+                blocks: blocks.into(),
+                end: MessageEnd::Complete,
+            }]);
+            assert_eq!(image, "!&#91;a\n\n\n\n\n](u)");
+        }
         // Nobody can tell whether that is still open, and so what the next fence does.
         let lost = "- a\n  ```\nb";
         let next = "```\n<b>\n```";
@@ -898,6 +909,21 @@ mod tests {
         assert_eq!(texts(&first), [(ANSWER, "a ")]);
         let rest = editor.after([ran("bash", "{}")]);
         assert_eq!(texts(&rest), [(ANSWER, "`b")]);
+        // What is said is not said again while a long tag waits for its end.
+        let mut editor = Editor::default();
+        let begin = Block::Answer(format!("a <a b=\"{}", "<".repeat(20)));
+        let mut all = editor.after([Event::MessageStarted, started(0, begin)]);
+        for piece in ["<<", "c", "\">", "d"] {
+            all.extend(editor.after([grew(0, piece)]));
+        }
+        let ids = all.iter().filter_map(|it| it["messageId"].as_str());
+        let mut ids = ids.collect::<Vec<_>>();
+        assert!(ids.len() > 1);
+        ids.dedup();
+        assert_eq!(ids.len(), 1);
+        let words = texts(&all);
+        let words = words.iter().map(|(_, text)| *text).collect::<String>();
+        assert_eq!(words.matches("b=").count(), 1, "{words}");
         // One that has nothing to say at first begins with its first words.
         let mut editor = Editor::default();
         editor.after([

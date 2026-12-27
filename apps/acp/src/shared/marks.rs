@@ -27,6 +27,7 @@ pub(crate) struct Marks {
     held: String,
     /// The last look at it, which does not ask what is code.
     fetch: Fetch,
+    said: bool,
     /// The end was said.
     over: bool,
     place: Place,
@@ -87,7 +88,9 @@ impl Marks {
         }
         self.held.push_str(piece);
         let out = self.go(false);
-        self.fetch.pass(&out)
+        let out = self.fetch.pass(&out);
+        self.said |= !out.is_empty();
+        out
     }
 
     /// The rest of it. Leaves no fence open, for editors that put the next message right behind.
@@ -108,15 +111,17 @@ impl Marks {
             out.extend(std::iter::repeat_n(mark, length));
             self.place = Place::Text;
         }
-        self.fetch.pass(&out) + &self.fetch.end()
+        let out = self.fetch.pass(&out) + &self.fetch.end();
+        self.said |= !out.is_empty();
+        out
     }
 
-    /// Whether anything of this text, which is all that came, has been said.
-    pub(crate) fn has_said(&self, text: &str) -> bool {
-        self.held.len() + self.fetch.held() < text.len()
+    /// Whether anything of it has been said.
+    pub(crate) fn has_said(&self) -> bool {
+        self.said
     }
 
-    /// Whether what is said next, right behind it, may stand in a fence, or in quotes in a tag.
+    /// Whether what is said next, right behind it, may stand in a fence, or in HTML.
     pub(crate) fn is_open(&self) -> bool {
         self.place != Place::Text || self.fetch.is_open()
     }
