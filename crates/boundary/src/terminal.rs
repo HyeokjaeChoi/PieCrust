@@ -582,11 +582,10 @@ fn sign(contents: &str) -> char {
 #[cfg(test)]
 mod tests {
     use std::fs::File;
-    use std::future::poll_fn;
     use std::io::{Read, Write};
     use std::pin::pin;
     use std::sync::mpsc::{RecvTimeoutError, sync_channel};
-    use std::task::Poll;
+    use std::task::{Context, Waker};
 
     use proptest::collection::vec;
     use proptest::prelude::{Strategy, any};
@@ -881,14 +880,15 @@ mod tests {
             at: 0,
             keys: b"x".to_vec(),
         };
-        // Somebody has the parser, and does not give it back.
-        let piece = shared.shown.lock().await;
-        for ask in [&look, &size, &types] {
-            let mut answer = pin!(terminal.answer(ask));
-            let polled = poll_fn(|context| Poll::Ready(answer.as_mut().poll(context))).await;
-            assert!(polled.is_pending(), "{ask:?}");
+        // As long as somebody has the parser.
+        let mut context = Context::from_waker(Waker::noop());
+        {
+            let _piece = shared.shown.lock().await;
+            for ask in [&look, &size, &types] {
+                let answer = pin!(terminal.answer(ask));
+                assert!(answer.poll(&mut context).is_pending(), "{ask:?}");
+            }
         }
-        drop(piece);
 
         let device = Arc::clone(&shared.shown.lock().await.as_ref().unwrap().device);
         let reads = Arc::clone(&shared);
@@ -901,12 +901,12 @@ mod tests {
         let mut looked = shared.version.subscribe();
         looked.wait_for(|version| *version > 3).await.unwrap();
         for _ in 0..4 {
-            let piece = shared.shown.lock().await;
-            let before = *shared.version.borrow();
-            let mut answer = pin!(terminal.answer(&look));
-            let polled = poll_fn(|context| Poll::Ready(answer.as_mut().poll(context))).await;
-            assert!(polled.is_pending());
-            drop(piece);
+            let mut answer = Box::pin(terminal.answer(&look));
+            let before = {
+                let _piece = shared.shown.lock().await;
+                assert!(answer.as_mut().poll(&mut context).is_pending());
+                *shared.version.borrow()
+            };
             let screen = answer.await.unwrap();
             assert!(screen.version <= before + 1, "{before} {}", screen.version);
         }
