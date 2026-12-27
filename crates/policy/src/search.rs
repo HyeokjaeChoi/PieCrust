@@ -38,8 +38,11 @@ use crate::cost::{End, Hold, Ledger, NotSent, Tokens};
 use crate::display::DisplayText;
 use crate::host_command::is_line;
 use crate::llm::{Json, parse, quote, shown};
+use crate::makers::{ANTHROPIC, Maker};
 use crate::usage::{text, uncached};
 
+/// Who gets the words of every search. The user reads its name before they turn the search on.
+pub static BY: &Maker = &ANTHROPIC;
 /// Characters of one search, as they leave.
 pub const MAX_QUERY: usize = 300;
 /// Bytes of what the sandbox sends. It may write each character as an escape, and in parts.
@@ -48,7 +51,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 const EACH_MINUTE: usize = 10;
 const EACH_SESSION: usize = 100;
 
-/// The cheapest one of the table. It writes the query of the search and what the results say.
+/// The cheapest one of [`BY`]. It writes the query of the search and what the results say.
 const MODEL: &str = "claude-haiku-5-5";
 const MAX_TOKENS: u64 = 2_048;
 /// The API may ask the model several times for one request, and each time it reads everything again
@@ -228,6 +231,11 @@ impl Searches {
 
     pub fn is_on(&self) -> bool {
         self.on
+    }
+
+    /// What was searched for before cannot be read, so nothing can be searched for.
+    pub fn is_lost(&self) -> bool {
+        self.lost
     }
 
     /// The oldest one first.

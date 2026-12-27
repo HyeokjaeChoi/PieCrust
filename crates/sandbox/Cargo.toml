@@ -23,8 +23,8 @@ piecrust-policy = { version = "0.0.0", path = "../policy" }
 # std has no kill, setsid, dup2, sysctl, sem_open, setrlimit or ptrace, and on Linux no pidfd,
 # memfd, prctl or numbers of system calls.
 libc = "0.2.191"
-# std cannot exchange two files, or refuse to replace one, in one step.
-rustix = { version = "1.1.6", features = ["fs"] }
+# std cannot exchange two files, or refuse to replace one, in one step. It has no terminals either.
+rustix = { version = "1.1.6", features = ["fs", "process", "pty", "termios"] }
 
 [lints]
 workspace = true

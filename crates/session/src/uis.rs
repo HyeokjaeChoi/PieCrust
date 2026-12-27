@@ -5,7 +5,7 @@
 //! bounded queue of its own. When the queue is full the UI is cut, and may attach again. So is one
 //! that does not answer a ping: it is stopped or hangs, and nobody watches the session with it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::future::pending;
 use std::io;
 use std::pin::pin;
@@ -67,10 +67,11 @@ pub(crate) struct Served {
     /// For the tasks of the UIs. It also keeps the loop from ending for lack of handles.
     handle: Handle,
     uis: Vec<Ui>,
-    /// The tasks of `uis`. A UI that has left is found here, with true if it was cut.
-    tasks: JoinSet<bool>,
-    /// Other builds, which can only end the session.
-    others: JoinSet<()>,
+    /// The tasks of `uis`. A UI that has left is found here, with true if it was cut. Its
+    /// connection closes when it is taken out: whoever sees that finds its place free.
+    tasks: JoinSet<(bool, UnixStream)>,
+    /// Other builds, which can only end the session. Their connections close in the same way.
+    others: JoinSet<UnixStream>,
     /// How many requests wait for the user, for the list of sessions.
     waiting: watch::Receiver<usize>,
     /// The number of the next event.
@@ -131,7 +132,7 @@ impl Served {
             Some(left) = self.tasks.join_next() => {
                 self.uis.retain(|ui| !ui.task.is_finished());
                 self.alone_since = Instant::now();
-                self.cut |= left.unwrap_or_default();
+                self.cut |= left.is_ok_and(|(cut, _)| cut);
             }
             Ok(()) = self.waiting.changed() => {
                 let waiting = *self.waiting.borrow_and_update();
@@ -145,17 +146,27 @@ impl Served {
     }
 
     fn welcome(&mut self, arrival: Arrival, session: &watch::Sender<Session>) {
-        let Arrival { stream, same_build } = arrival;
+        let Arrival {
+            mut stream,
+            same_build,
+        } = arrival;
         if !same_build {
             if self.others.len() < MAX_UIS {
-                let task = only_end(stream, self.handle.clone(), self.silence);
+                let (handle, silence) = (self.handle.clone(), self.silence);
+                let task = async move {
+                    only_end(&mut stream, handle, silence).await;
+                    stream
+                };
                 self.others.spawn_on(task, &self.door.sockets);
             }
             return;
         }
-        if self.tasks.len() >= MAX_UIS {
+        if self.uis.len() >= MAX_UIS {
             let full = format!("이 세션에는 화면을 {MAX_UIS}개까지만 붙일 수 있습니다");
-            let task = async move { refuse(stream, &full).await };
+            let task = async move {
+                refuse(&mut stream, &full).await;
+                stream
+            };
             self.others.spawn_on(task, &self.door.sockets);
             return;
         }
@@ -168,14 +179,12 @@ impl Served {
         };
         let (queue, queued) = mpsc::channel(MAX_WAITING);
         let waiting = Arc::new(AtomicUsize::new(0));
-        let task = converse(
-            stream,
-            self.handle.clone(),
-            whole,
-            queued,
-            Arc::clone(&waiting),
-            self.silence,
-        );
+        let (handle, silence) = (self.handle.clone(), self.silence);
+        let sent = Arc::clone(&waiting);
+        let task = async move {
+            let cut = converse(&mut stream, handle, whole, queued, sent, silence).await;
+            (cut, stream)
+        };
         self.uis.push(Ui {
             queue,
             waiting,
@@ -222,10 +231,10 @@ impl Served {
     /// Keeps the view whenever the session comes to rest, so that a killed process loses only
     /// what the last run showed. The next process begins with the model of this one, unless only
     /// pi says that it is that.
-    pub(crate) fn keep(&mut self, session: &Session, chosen: &BTreeSet<String>) {
+    pub(crate) fn keep(&mut self, session: &Session, chosen: Option<&str>) {
         let status = session.status();
         let model = status.model.as_ref().map(|model| model.id.as_str());
-        let model = model.filter(|model| chosen.contains(*model));
+        let model = model.filter(|model| chosen == Some(*model));
         let choice = Choice {
             model: model
                 .map(str::to_owned)
@@ -244,6 +253,16 @@ impl Served {
             self.write_about();
             self.saving = Some(self.save(session.clone()));
         }
+    }
+
+    /// Writes down that the next process goes on with this model, whatever pi says of its own.
+    pub(crate) fn choose(&mut self, model: &str) -> io::Result<()> {
+        let earlier = self.about.choice.model.replace(model.to_owned());
+        let written = self.held.write_about(&self.about);
+        if written.is_err() {
+            self.about.choice.model = earlier;
+        }
+        written
     }
 
     fn save(&self, session: Session) -> JoinHandle<io::Result<()>> {
@@ -416,20 +435,22 @@ impl Asks {
 /// Talks to one UI until either side has had enough. True if the UI may come back: it was cut,
 /// because it did not read what it was told of the approvals, or did not answer.
 async fn converse(
-    stream: UnixStream,
+    stream: &mut UnixStream,
     handle: Handle,
     whole: Attached,
     mut queued: mpsc::Receiver<Arc<[u8]>>,
     waiting: Arc<AtomicUsize>,
     silence: Duration,
 ) -> bool {
-    let (mut read, mut write) = stream.into_split();
+    let (mut read, mut write) = stream.split();
     let mut approvals = handle.approvals().attach().await;
     let answers = approvals.answers();
     let mut servers = handle.servers.news();
     let (back_in, mut back) = mpsc::channel(1);
     let (asked_in, mut asked) = mpsc::channel(1);
     let (ping, pong) = (Notify::new(), Notify::new());
+    // While a prompt waits for the files to be taken, nobody reads what the UI says.
+    let (busy, mut waits) = watch::channel(false);
     let reading = async {
         let mut incoming = Incoming::new(MAX_TO_SESSION);
         let mut left = Vec::new();
@@ -478,10 +499,12 @@ async fn converse(
                     steers,
                     files,
                 } => {
+                    busy.send_replace(true);
                     let taken = match () {
                         () if text.len() > MAX_PROMPT => Err(text),
                         () => handle.attach(text, steers, files).await,
                     };
+                    busy.send_replace(false);
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()
                     {
@@ -493,11 +516,13 @@ async fn converse(
                     let (ToSession::Submit(text) | ToSession::Steer(text)) = message else {
                         continue;
                     };
+                    busy.send_replace(true);
                     let taken = match () {
                         () if text.len() > MAX_PROMPT => Err(text),
                         () if steers => handle.steer(text).await,
                         () => handle.submit(text).await,
                     };
+                    busy.send_replace(false);
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()
                     {
@@ -566,8 +591,12 @@ async fn converse(
         loop {
             due.tick().await;
             ping.notify_one();
-            if timeout(silence, pong.notified()).await.is_err() {
-                return;
+            while timeout(silence, pong.notified()).await.is_err() {
+                // `reading` is looked at first, so what came before has been read if it is free.
+                if !*waits.borrow() {
+                    return;
+                }
+                drop(waits.wait_for(|waits| !waits).await);
             }
         }
     };
@@ -590,9 +619,9 @@ async fn converse(
 /// has not said it for a while, and it connects again if it still runs. After the end was said, the
 /// connection closes when the session is over, so that the other side knows when it can start its
 /// own.
-async fn only_end(mut stream: UnixStream, handle: Handle, silence: Duration) {
+async fn only_end(stream: &mut UnixStream, handle: Handle, silence: Duration) {
     let (mut incoming, mut left) = (Incoming::new(MAX_TO_SESSION), Vec::new());
-    let said = timeout(silence, receive(&mut stream, &mut incoming, &mut left)).await;
+    let said = timeout(silence, receive(stream, &mut incoming, &mut left)).await;
     if let Ok(Some(ToSession::End)) = said {
         handle.end().await;
         pending().await
@@ -600,7 +629,7 @@ async fn only_end(mut stream: UnixStream, handle: Handle, silence: Duration) {
 }
 
 /// Tells a UI why it gets no session.
-async fn refuse(mut stream: UnixStream, reason: &str) {
+async fn refuse(stream: &mut UnixStream, reason: &str) {
     if let Ok(message) = encode(&ToUi::Refused(Text::new(reason))) {
         // It may be gone already.
         drop(timeout(LAST_WORDS, stream.write_all(&message)).await);

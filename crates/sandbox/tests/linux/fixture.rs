@@ -24,7 +24,7 @@ pub(crate) const SECRET: &str = "marker-secret-7f3a";
 pub(crate) const PLAIN: &str = "marker-plain-c41d";
 
 /// Who commits, inside and outside. No git setting of the real user is read.
-const GIT: [(&str, &str); 7] = [
+const GIT: [(&str, &str); 12] = [
     ("GIT_AUTHOR_NAME", "a"),
     ("GIT_AUTHOR_EMAIL", "a@example.invalid"),
     ("GIT_COMMITTER_NAME", "a"),
@@ -32,6 +32,12 @@ const GIT: [(&str, &str); 7] = [
     ("GIT_CONFIG_NOSYSTEM", "1"),
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ("GIT_EDITOR", "true"),
+    // No maintenance in the background, which changes the repository while a test compares it.
+    ("GIT_CONFIG_COUNT", "2"),
+    ("GIT_CONFIG_KEY_0", "maintenance.auto"),
+    ("GIT_CONFIG_VALUE_0", "false"),
+    ("GIT_CONFIG_KEY_1", "gc.auto"),
+    ("GIT_CONFIG_VALUE_1", "0"),
 ];
 
 pub(crate) fn said(error: impl std::fmt::Debug) -> String {

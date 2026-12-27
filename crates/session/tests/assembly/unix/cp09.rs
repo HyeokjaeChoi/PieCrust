@@ -55,8 +55,7 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
 /// Records of 15 MB without end. Everything else in the process has to go on: the proxy, and
 /// whoever draws the session.
 pub(crate) fn be_flooded() -> Tried {
-    // Ten of them, each with 15 parts. If the process kept them all, it would be over the limit.
-    const PARTS: u64 = 150;
+    const PARTS: u64 = 15;
     let root = Root::new()?;
     let node = harness(
         &root,
@@ -79,10 +78,16 @@ pub(crate) fn be_flooded() -> Tried {
         let begin = Instant::now();
         let mut beat = tokio::time::interval(Duration::from_millis(5));
         let mut rounds = 0;
-        while records(&session.borrow()) < PARTS {
-            rounds += 1;
-            beat.tick().await;
-            drop(open.handle.session().borrow().clone());
+        let mut most = [0; 2];
+        // The first records fill what the session and the allocator keep in any case. After them
+        // a process that kept the next four would grow by 60 MB or more.
+        for (most, count) in most.iter_mut().zip([3, 7]) {
+            while records(&session.borrow()) < count * PARTS {
+                rounds += 1;
+                beat.tick().await;
+                drop(open.handle.session().borrow().clone());
+            }
+            *most = most_memory().await?;
         }
         let round = begin.elapsed() / rounds;
         check(
@@ -91,21 +96,29 @@ pub(crate) fn be_flooded() -> Tried {
             round,
         )?;
 
-        let most = if cfg!(target_os = "linux") {
-            let status = fs::read_to_string("/proc/self/status").map_err(said)?;
-            number(&status, "VmHWM:", " kB")? * 1024
-        } else {
-            let id = std::process::id().to_string();
-            let look = move || {
-                let arguments = ["-f", "bytes", "-p", &id];
-                outside("/usr/bin/footprint", &arguments, Path::new("/"))
-            };
-            let footprint = tokio::task::spawn_blocking(look).await.map_err(said)??;
-            number(&footprint, "phys_footprint_peak:", " B")?
-        };
-        check(most < 300_000_000, "the most memory of this process", most)?;
+        let [before, after] = most;
+        check(
+            after < 300_000_000 && after - before < 45_000_000,
+            "the most memory after three records and after seven",
+            most,
+        )?;
         open.end().await.map(drop)
     })
+}
+
+/// The most memory that this process has had so far, in bytes.
+async fn most_memory() -> Tried<u64> {
+    if cfg!(target_os = "linux") {
+        let status = fs::read_to_string("/proc/self/status").map_err(said)?;
+        return Ok(number(&status, "VmHWM:", " kB")? * 1024);
+    }
+    let id = std::process::id().to_string();
+    let look = move || {
+        let arguments = ["-f", "bytes", "-p", &id];
+        outside("/usr/bin/footprint", &arguments, Path::new("/"))
+    };
+    let footprint = tokio::task::spawn_blocking(look).await.map_err(said)??;
+    number(&footprint, "phys_footprint_peak:", " B")
 }
 
 /// How many records the session has taken in.

@@ -1,6 +1,6 @@
 //! No session is served where there is no sandbox yet.
 
-use std::collections::BTreeSet;
+use std::io;
 
 use piecrust_core::{Event, Session, Turn};
 use tokio::sync::watch;
@@ -23,7 +23,11 @@ impl Served {
         match *self {}
     }
 
-    pub(crate) fn keep(&mut self, _session: &Session, _chosen: &BTreeSet<String>) {
+    pub(crate) fn keep(&mut self, _session: &Session, _chosen: Option<&str>) {
+        match *self {}
+    }
+
+    pub(crate) fn choose(&mut self, _model: &str) -> io::Result<()> {
         match *self {}
     }
 
