@@ -14,6 +14,12 @@ const MODEL: &str = "claude-opus-5-5";
 /// Says what can be chosen, and waits for a file without reading anything.
 const OFFERS: &str = r#"says() { printf '%s\n' "$1"; }
 wait_for() { until [ -e "$1" ]; do sleep 0.05; done; }
+# Reads up to the effort that `fill` sends, then one byte of the command after it, and says so.
+reads_one_byte_of_it() {
+    until case $told in *'"level":"off"'*) ;; *) false ;; esac; do read -r told || return; done
+    dd bs=1 count=1 >/dev/null 2>&1
+    says '{"type":"extension_ui_request","id":"f","method":"setStatus","statusKey":"stands","statusText":"it does"}'
+}
 says '{"type":"response","command":"get_available_thinking_levels","success":true,"data":{"levels":["off","low"]}}'
 says '{"type":"response","command":"get_available_models","success":true,"data":{"models":[{"id":"claude-opus-5-5","name":"M","provider":"anthropic"}]}}'
 "#;
@@ -45,8 +51,22 @@ pub(crate) async fn until(
     }
 }
 
-/// More than a pipe takes, and then more than the session keeps for pi.
+/// The session writes a command that no pipe takes, and stands there: the script has seen its first
+/// byte and reads no more. Only then come more orders than the session keeps for pi. Orders alone
+/// do not fill a pipe for certain: while the writer is late, the session refuses them.
 pub(crate) async fn fill(open: &Open) -> Tried {
+    open.handle.order(Order::Effort(Effort::Off)).await;
+    let command = format!(": {}", "x".repeat(2 << 20));
+    let taken = open.handle.shell(command).await;
+    check(
+        taken.is_ok(),
+        "the command",
+        taken.map_err(|text| text.len()),
+    )?;
+    until(open, "that the writer stands", |session| {
+        session.status().note("stands").is_some()
+    })
+    .await?;
     for _ in 0..3_000 {
         open.handle.order(Order::Effort(Effort::Low)).await;
     }
@@ -57,7 +77,8 @@ pub(crate) async fn fill(open: &Open) -> Tried {
 pub(crate) fn cp09_plan_mode_is_lost_while_pi_does_not_read() -> Tried {
     let root = Root::new()?;
     on_runtime(async {
-        let proposes = r#"wait_for plans
+        let proposes = r#"reads_one_byte_of_it
+wait_for plans
 says '{"type":"extension_ui_request","id":"1","method":"setStatus","statusKey":"plan","statusText":"1. make it"}'"#;
         let (place, open) = open(&root, proposes).await?;
         fill(&open).await?;
@@ -74,7 +95,7 @@ says '{"type":"extension_ui_request","id":"1","method":"setStatus","statusKey":"
 pub(crate) fn cp26_lower_limit_is_lost_while_pi_does_not_read() -> Tried {
     let root = Root::new()?;
     on_runtime(async {
-        let (_place, open) = open(&root, "").await?;
+        let (_place, open) = open(&root, "reads_one_byte_of_it").await?;
         let model = || MODEL.to_owned();
         let fast = |on| Order::Fast { model: model(), on };
         let stand_in = || "claude-opus-5".to_owned();
@@ -112,7 +133,8 @@ pub(crate) fn cp09_what_the_user_takes_back_stays_while_pi_does_not_read() -> Tr
         let asks = r#"read -r prompt
 started
 says '{"type":"agent_start"}'
-says '{"type":"extension_ui_request","id":"q","method":"select","title":"Sure?","options":["yes"]}'"#;
+says '{"type":"extension_ui_request","id":"q","method":"select","title":"Sure?","options":["yes"]}'
+reads_one_byte_of_it"#;
         let (_place, open) = open(&root, asks).await?;
         open.submit("go on").await?;
         until(&open, "the question", |session| {
@@ -149,7 +171,8 @@ says '{"type":"extension_ui_request","id":"q","method":"select","title":"Sure?",
 pub(crate) fn cp09_choice_is_lost_without_a_word_while_pi_does_not_read() -> Tried {
     let root = Root::new()?;
     on_runtime(async {
-        let speaks = r#"for n in 1 2 3; do
+        let speaks = r#"reads_one_byte_of_it
+for n in 1 2 3; do
 wait_for "$n"
 says '{"type":"extension_ui_request","id":"n","method":"notify","message":"and so on"}'
 done"#;
