@@ -47,7 +47,7 @@ fn cp15_environment_is_not_there_or_out_of_date() {
         ui.key(KeyCode::PageDown, NONE);
         seen.push_str(&ui.screen());
     }
-    for section in known.sections(None) {
+    for section in known.sections(None, 0) {
         assert!(seen.contains(section.title), "{}:\n{seen}", section.title);
         for line in section.lines {
             assert!(seen.contains(&line), "{line}:\n{seen}");

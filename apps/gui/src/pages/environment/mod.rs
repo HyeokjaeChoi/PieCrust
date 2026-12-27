@@ -1,5 +1,7 @@
 //! What the sandbox of the session opens.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use piecrust_client::{Environment, Section};
 use piecrust_core::{Sourced, Text};
 
@@ -51,7 +53,8 @@ pub(crate) fn view<S: 'static>(
         None => vec![meanwhile(note("실행 환경을 읽는 중입니다"))],
         Some(Err(why)) => vec![note(why.as_str())],
         Some(Ok(environment)) => {
-            let sections = environment.sections(chosen);
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            let sections = environment.sections(chosen, now.map_or(0, |now| now.as_secs()));
             let notes = sections.iter().filter(|part| !part.stays).map(|part| {
                 let name = paragraph(part.title, theme::SMALL_STRONG, k.fg.muted);
                 col().w_full().child(name).child(note(part.note))

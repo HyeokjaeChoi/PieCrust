@@ -607,7 +607,7 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             "실행 환경",
             'g',
             Some(Ask::Environment),
-            ("샌드박스", "요청에 쓴 모델", 9),
+            ("샌드박스", "요청에 쓴 모델", 10),
         ),
         (
             "브랜치",
@@ -689,7 +689,7 @@ fn cp15_gui_environment_is_not_there_or_out_of_date() {
     let known = fixtures::environment();
     ui.update(found(Ok(Box::new(known.clone()))));
     assert!(ui.shows("밖에서 확인한"));
-    for section in known.sections(None) {
+    for section in known.sections(None, 0) {
         assert!(ui.shows(section.title), "{}", section.title);
         for line in section.lines {
             assert!(ui.shows(&line), "{line}");

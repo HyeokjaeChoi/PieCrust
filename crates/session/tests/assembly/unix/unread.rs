@@ -4,7 +4,7 @@
 use std::fs;
 
 use piecrust_core::status::{Effort, Order};
-use piecrust_core::{STOP_JOB, Session, Text, Turn};
+use piecrust_core::{Item, STOP_JOB, Session, Text, Turn};
 use tokio::time::timeout;
 
 use super::cp08::{announced, harness};
@@ -149,7 +149,11 @@ says '{"type":"extension_ui_request","id":"q","method":"select","title":"Sure?",
 pub(crate) fn cp09_choice_is_lost_without_a_word_while_pi_does_not_read() -> Tried {
     let root = Root::new()?;
     on_runtime(async {
-        let (_place, open) = open(&root, "").await?;
+        let speaks = r#"for n in 1 2 3; do
+wait_for "$n"
+says '{"type":"extension_ui_request","id":"n","method":"notify","message":"and so on"}'
+done"#;
+        let (place, open) = open(&root, speaks).await?;
         fill(&open).await?;
         let told = |session: &Session| {
             let told = announced(session).into_iter();
@@ -157,11 +161,31 @@ pub(crate) fn cp09_choice_is_lost_without_a_word_while_pi_does_not_read() -> Tri
                 .count()
         };
         let model = Order::Model(MODEL.to_owned());
-        for order in [model, Order::Effort(Effort::Off), Order::Compact] {
-            let before = told(&open.handle.session().borrow());
-            open.handle.order(order.clone()).await;
-            let what = format!("a word about {order:?}");
-            let session = until(&open, &what, |session| told(session) > before).await?;
+        let mut before = told(&open.handle.session().borrow());
+        same("words about 3,000 presses of a key", before, 1)?;
+        for (at, order) in [model, Order::Effort(Effort::Off), Order::Compact]
+            .into_iter()
+            .enumerate()
+        {
+            let at = at + 1;
+            fs::write(place.path(&format!("ws/{at}")), "").map_err(said)?;
+            let notices = |session: &Session| {
+                let items = session.transcript().iter();
+                let notices = items.filter(|(_, item)| matches!(item, Item::Notice(_)));
+                notices.count()
+            };
+            until(&open, "what pi says", |session| notices(session) == at).await?;
+            for _ in 0..3 {
+                open.handle.order(order.clone()).await;
+            }
+            // What comes after them holds.
+            let limit = u64::try_from(at).map_err(said)?;
+            open.handle.order(Order::Limit(Some(limit))).await;
+            let what = format!("the limit after {order:?}");
+            let session = until(&open, &what, |session| session.cost().limit == Some(limit));
+            let session = session.await?;
+            before += 1;
+            same("words about it", told(&session), before)?;
             // It still says what is true.
             check(session.status().compacting.is_none(), "compacts", &order)?;
             same("turn", session.turn(), Turn::Idle)?;
