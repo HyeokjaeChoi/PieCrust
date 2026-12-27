@@ -222,7 +222,7 @@ impl Overlay for Page {
         }
         let mut hints = Vec::new();
         if let Some((_, now)) = self.account() {
-            let opens = now.card.as_ref().map(|_| "로그인하는 곳 보기");
+            let opens = now.card.as_ref().map(|_| "로그인 계속");
             hints.extend(opens.or(now.begins).map(|does| keys::ENTER.to(does)));
             if now.ends {
                 hints.push(keys::WITHDRAW.to(SIGN_OUT));

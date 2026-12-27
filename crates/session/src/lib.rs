@@ -157,7 +157,8 @@ pub struct World {
 pub const UNATTENDED: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// How long a UI may leave a ping without an answer. There is one ping in this time, so a UI that
-/// is stopped counts as somebody who watches for at most twice as long.
+/// is stopped counts as somebody who watches for at most twice as long. The time in which a prompt
+/// waits for the files does not count: nobody reads an answer then.
 ///
 /// The thread of the UI that answers does nothing else for long. A UI that was cut attaches again
 /// by itself when it runs, if the session has not ended meanwhile.

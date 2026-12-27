@@ -6,6 +6,7 @@
 
 mod ui;
 
+use std::cell::OnceCell;
 use std::time::Duration;
 
 use piecrust_client::approval::{Answer, Event};
@@ -28,6 +29,9 @@ pub(crate) struct Approval {
     /// The last line of the question is in sight.
     end: bool,
     now: f64,
+    /// What is said under each value of the question and under each warning, as [`ui::unseen`]
+    /// finds it. It takes a while for a long one, and the card is drawn often.
+    unseen: OnceCell<[Vec<Option<String>>; 2]>,
     /// Why the last answer is not on its way.
     note: Option<&'static str>,
     /// The title of the window does not say yet whether somebody waits.
@@ -45,6 +49,7 @@ impl Default for Approval {
             sight: Sight::default(),
             end: false,
             now: 0.0,
+            unseen: OnceCell::new(),
             note: None,
             news: None,
         }
@@ -65,6 +70,7 @@ impl Approval {
         let other = self.asking.take(event);
         if other {
             (self.end, self.note) = (false, None);
+            self.unseen = OnceCell::new();
             self.open &= self.waits();
             self.news = Some(self.waits());
         }

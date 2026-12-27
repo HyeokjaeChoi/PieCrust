@@ -1,15 +1,21 @@
 //! CP-11 and CP-13 on the approval card.
 
-use piecrust_client::approval::{Answer, Ending, Event as Approval, Question, RequestId, What};
+use std::collections::BTreeSet;
+
+use piecrust_client::approval::{
+    Answer, Directory, Ending, Event as Approval, Question, RequestId, What,
+};
 use piecrust_core::status::Report;
 use piecrust_testkit::fixtures;
 
 use super::*;
 use crate::shared::kit::theme::{S2, S5};
+use crate::shared::kit::{ElementInfo, not_ours};
 
 const REFUSE: &str = "거부";
 const WHOLE: &str = "나중에";
 const DOWN: &str = "아래 내용 보기";
+const UNSEEN: &str = "제대로 보이지 않을 수 있는 글자";
 
 fn questions() -> [Question; 4] {
     fixtures::questions().map(|(question, _)| question)
@@ -83,7 +89,7 @@ impl Ui {
         card.unwrap().rect
     }
 
-    fn rect(&self, button: &str) -> [f32; 4] {
+    pub(super) fn rect(&self, button: &str) -> [f32; 4] {
         let mut elements = self.window.elements().into_iter();
         let found = elements.find(|element| {
             element.role == "button" && element.accessible_name.as_deref() == Some(button)
@@ -208,6 +214,10 @@ fn cp11_gui_wraps_a_line_of_an_mcp_argument() {
         assert_eq!(first, "{");
         let mut value = first;
         for (text, of_this) in rows {
+            // What is said under the value ends it.
+            if text.replace('\u{2060}', "").starts_with(UNSEEN) {
+                break;
+            }
             // A sign of another font makes its row a point higher. A second row is as high again.
             if of_this > 1.5 * height {
                 wrapped.push(format!("{size:?}: {text}"));
@@ -839,4 +849,195 @@ fn cp13_gui_code_font_is_not_ours_or_breaks_its_columns() {
     for (text, columns) in [(r"a\|b한글", 8.0), ("47 KiB (48,213바이트)", 21.0)] {
         assert!((width(text) - columns * column).abs() < 1.0, "{text}");
     }
+}
+
+/// Linux and WSL2 may have no font that could stand in, and then a sign is an empty box or nothing.
+/// Letters of other scripts in a value are not in here: our files do not have them all.
+#[test]
+fn cp11_gui_approval_shows_an_empty_box_for_a_sign() {
+    let hangul = '가'..='힣';
+    // What the text of others is drawn with, for what would not show.
+    let pictures = '\u{2400}'..='\u{2421}';
+    let mut signs: BTreeSet<char> = ('!'..='~').chain(hangul).chain(pictures).collect();
+    signs.extend(['\u{fffd}', '◌']);
+    for question in questions() {
+        for size in [USUAL, SMALL] {
+            let mut ui = Ui::new(size);
+            ui.asks(&question);
+            let texts = ui.texts();
+            assert!(texts.contains(&REFUSE.to_owned()));
+            signs.extend(texts.iter().flat_map(|text| text.chars()));
+        }
+    }
+    signs.retain(|sign| *sign != '\u{2060}');
+    assert!(signs.len() > 11_172 + 94 + 34);
+    let signs: String = signs.into_iter().collect();
+    assert_eq!(not_ours(&signs), []);
+}
+
+/// What the card says under the values that our fonts do not draw, in order.
+fn unseen(ui: &Ui) -> Vec<String> {
+    let texts = ui.texts().into_iter();
+    let texts = texts.map(|text| text.replace('\u{2060}', ""));
+    let ours = texts.filter(|text| text.starts_with(UNSEEN));
+    ours.collect()
+}
+
+/// Two values that differ in letters which no font of ours has look the same where the system has
+/// none either.
+#[test]
+fn cp11_gui_values_that_cannot_be_drawn_look_alike() {
+    let asked = |what| {
+        let [first, ..] = questions();
+        Question { what, ..first }
+    };
+    let host = |host: &str| asked(What::Host(host.to_owned()));
+    for size in [USUAL, SMALL, (480.0, 360.0)] {
+        let says = |question: &Question| {
+            let mut ui = Ui::new(size);
+            ui.asks(question);
+            (unseen(&ui), ui.texts())
+        };
+        // Nothing is said of what our fonts draw.
+        for question in questions() {
+            assert_eq!(says(&question).0, Vec::<String>::new());
+        }
+        // Each value has its own, in order, and each letter as often as it is there.
+        let (said, texts) = says(&asked(What::Push {
+            repository: "github.com/example/shop-api".into(),
+            branch: "docs/漢字-정리-字".into(),
+            old: None,
+            new: "b81e47a2c95d30f6e7124b08d9a3c56f10e2747d".into(),
+            bytes: 1,
+        }));
+        assert_eq!(
+            said,
+            ["제대로 보이지 않을 수 있는 글자 3개: U+6F22 U+5B57 U+5B57"]
+        );
+        let whole = |text: &String| text.replace('\u{2060}', "") == "docs/漢字-정리-字";
+        assert!(texts.iter().any(whole), "{texts:#?}");
+        let command = What::Command {
+            program: "/opt/資料/run".into(),
+            real: Some("/opt/日本/run".into()),
+            arguments: vec!["값".into(), "漢\n字".into(), "🜁".into()],
+            directory: Directory::Empty,
+        };
+        let (said, _) = says(&asked(command));
+        let points = said.iter().filter_map(|said| said.split_once(": "));
+        let points: Vec<_> = points.map(|(_, points)| points).collect();
+        assert_eq!(
+            points,
+            ["U+8CC7 U+6599", "U+65E5 U+672C", "U+6F22 U+5B57", "U+1F701"]
+        );
+        let call = What::McpCall {
+            server: "漢".into(),
+            address: "https://mcp.example.com/mcp".into(),
+            tool: "字".into(),
+            arguments: r#"{"title":"資料","body":"정리"}"#.into(),
+        };
+        let (said, _) = says(&asked(call));
+        assert_eq!(said.len(), 3, "{said:#?}");
+
+        // Of many, some are left out. The words stay short, and two values never have the same.
+        let many = |last: char, count: usize| {
+            let (said, _) = says(&host(&format!("{}{last}", "漢".repeat(count))));
+            let [said] = said.try_into().unwrap();
+            said
+        };
+        let (one, other) = (many('字', 40), many('本', 40));
+        assert_ne!(one, other);
+        assert!(
+            one.contains("글자 41개: U+6F22 ") && one.contains("그 밖에 25개."),
+            "{one}"
+        );
+        assert_eq!(one.chars().count(), other.chars().count());
+        assert!(many('字', 4000).chars().count() < one.chars().count() + 8);
+        let digest = one.split_once("SHA-256\n").unwrap().1;
+        assert_eq!(digest.len(), 64);
+        // The last that is written out in full, and the first that is not.
+        assert!(!many('字', 15).contains("SHA-256") && many('字', 16).contains("그 밖에 1개."));
+    }
+}
+
+/// Where a link leads out of the workspace is said in a warning, and not among the values.
+#[test]
+fn cp11_gui_path_in_a_warning_that_cannot_be_drawn_looks_like_another() {
+    let [_, _, question, _] = questions();
+    let out = |name: &str| format!("1번째 인수는 워크스페이스 밖으로 이어집니다: /srv/{name}");
+    for size in [USUAL, SMALL] {
+        let said = |name: &str| {
+            let mut ui = Ui::new(size);
+            let warnings = vec!["앞의 경고".to_owned(), out(name), "뒤의 경고".to_owned()];
+            ui.asks(&Question {
+                warnings,
+                ..question.clone()
+            });
+            // It is under its own warning.
+            let texts = ui.texts();
+            let at = |text: &str| texts.iter().position(|shown| shown == text);
+            let said = texts[at(&out(name)).unwrap() + 1].clone();
+            assert!(said.starts_with(UNSEEN), "{texts:#?}");
+            assert_eq!(unseen(&ui).concat(), said);
+            assert!(texts.contains(&"뒤의 경고".to_owned()));
+            said
+        };
+        assert!(said("漢").ends_with("1개: U+6F22"));
+        assert!(said("字").ends_with("1개: U+5B57"));
+        let many = |last: &str| said(&format!("{}{last}", "漢".repeat(20)));
+        assert!(many("漢").contains("그 밖에 5개. 경고 전체의 SHA-256\n"));
+        assert_ne!(many("漢"), many("字"));
+    }
+}
+
+/// The next question comes up in the place of the one before.
+#[test]
+fn cp11_gui_words_under_a_value_are_those_of_the_question_before() {
+    let mut ui = Ui::new(USUAL);
+    let mut said = Vec::new();
+    for question in fixtures::letters() {
+        ui.asks(&question);
+        let words = unseen(&ui).concat();
+        said.push(words.split_once(' ').unwrap().1.to_owned());
+        ui.update(Update::Approval(Approval::Ended {
+            id: question.id,
+            ending: Ending::Refused,
+        }));
+    }
+    let counts = ["글자 2개", "글자 2개", "글자 3개", "글자 19개"];
+    for (said, count) in said.iter().zip(counts) {
+        assert!(said.contains(count), "{said}");
+    }
+    assert_eq!(said.len(), counts.len());
+}
+
+/// A value could have the words of the card in it.
+#[test]
+fn cp11_gui_words_under_a_value_are_taken_for_a_part_of_it() {
+    let words = "제대로 보이지 않을 수 있는 글자 1개: U+5B57";
+    let [_, _, command, _] = questions();
+    let what = What::Command {
+        program: "/usr/local/bin/docker".into(),
+        real: None,
+        arguments: vec!["漢".into(), words.into()],
+        directory: Directory::Workspace,
+    };
+    let mut ui = Ui::new(USUAL);
+    ui.asks(&Question { what, ..command });
+    let elements = ui.window.elements();
+    let says = |words: &str| {
+        let mut found = elements.iter().filter(|element| {
+            let text = element.text.as_deref().unwrap_or_default();
+            text.replace('\u{2060}', "") == words
+        });
+        let element = found.next().unwrap_or_else(|| panic!("no {words}"));
+        assert!(found.next().is_none());
+        element
+    };
+    let ours = says("제대로 보이지 않을 수 있는 글자 1개: U+6F22");
+    let value = says(words);
+    let font = |element: &ElementInfo| element.text_style.clone().unwrap().family;
+    assert_ne!(font(ours), font(value));
+    // It has a ground of its own, and a value has none but that of the card.
+    assert_eq!(says("漢").effective_fill, value.effective_fill);
+    assert_ne!(ours.effective_fill, value.effective_fill);
 }

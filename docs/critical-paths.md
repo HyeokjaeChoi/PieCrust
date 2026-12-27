@@ -644,6 +644,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_open_session_looks_like_the_others` | linux |
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | macos |
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | linux |
+| CP-12 | `cp12_gui_news_is_said_in_the_colour_of_a_warning` | all |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | macos |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | linux |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens_in_a_wide_window` | macos |
@@ -1154,6 +1155,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-08 | `cp08_turn_without_any_ui_never_ends` | linux |
 | CP-08 | `cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again` | macos |
 | CP-08 | `cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again` | linux |
+| CP-08 | `cp08_ui_that_answers_is_cut_while_its_prompt_waits` | macos |
+| CP-08 | `cp08_ui_that_answers_is_cut_while_its_prompt_waits` | linux |
 | CP-09 | `cp09_session_that_continues_waits_for_the_harness_before_it` | all |
 | CP-09 | `cp09_diff_without_an_end_holds_up_the_session` | macos |
 | CP-09 | `cp09_diff_without_an_end_holds_up_the_session` | linux |
@@ -1488,6 +1491,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_model_is_told_another_name_than_that_of_its_commits` | macos |
 | CP-12 | `cp12_model_is_told_another_name_than_that_of_its_commits` | linux |
 | CP-12 | `cp12_changed_instructions_are_not_announced` | all |
+| CP-12 | `cp12_size_of_a_file_is_said_in_another_form_than_elsewhere` | all |
 | CP-12 | `cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing` | all |
 | CP-19 | `cp19_key_from_before_a_plan_answers_it` | all |
 | CP-12 | `cp12_instructions_are_not_shown_as_the_model_got_them` | all |
@@ -1758,9 +1762,15 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-13 | `cp13_gui_code_font_is_not_ours_or_breaks_its_columns` | macos |
 | CP-13 | `cp13_gui_code_font_is_not_ours_or_breaks_its_columns` | linux |
 | CP-13 | `cp13_gui_menu_of_the_rail_stays_over_an_approval` | all |
+| CP-11 | `cp11_gui_approval_shows_an_empty_box_for_a_sign` | all |
+| CP-11 | `cp11_gui_values_that_cannot_be_drawn_look_alike` | all |
+| CP-11 | `cp11_gui_words_under_a_value_are_taken_for_a_part_of_it` | all |
+| CP-11 | `cp11_gui_words_under_a_value_are_those_of_the_question_before` | all |
+| CP-11 | `cp11_gui_path_in_a_warning_that_cannot_be_drawn_looks_like_another` | all |
 | CP-12 | `cp12_gui_theme_or_status_line_is_not_what_was_chosen` | all |
 | CP-12 | `cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy` | all |
 | CP-12 | `cp12_gui_command_of_a_remedy_has_nothing_that_copies_it` | all |
+| CP-12 | `cp12_gui_command_of_a_key_that_is_missing_later_cannot_be_copied` | all |
 | CP-12 | `cp12_gui_command_of_a_missing_key_cannot_be_copied_or_is_lost_among_prose` | all |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | macos |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | linux |
@@ -1843,6 +1853,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_message_comes_back_with_the_list_of_its_files` | all |
 | CP-21 | `cp21_killed_restore_loses_a_file` | macos |
 | CP-21 | `cp21_killed_restore_loses_a_file` | linux |
+| CP-21 | `cp21_writer_changes_the_next_file_after_its_session_was_killed` | macos |
+| CP-21 | `cp21_writer_changes_the_next_file_after_its_session_was_killed` | linux |
 | CP-21 | `cp21_first_prompt_is_taken_for_one_of_an_earlier_process` | macos |
 | CP-21 | `cp21_first_prompt_is_taken_for_one_of_an_earlier_process` | linux |
 | CP-21 | `cp21_message_shows_the_files_of_another_run` | macos |
@@ -1853,8 +1865,12 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_file_of_a_long_edit_is_not_known` | linux |
 | CP-21 | `cp21_undo_takes_a_change_of_the_user_along` | macos |
 | CP-21 | `cp21_undo_takes_a_change_of_the_user_along` | linux |
-| CP-21 | `cp21_killed_undo_loses_a_file_or_its_way_back` | macos |
-| CP-21 | `cp21_killed_undo_loses_a_file_or_its_way_back` | linux |
+| CP-21 | `cp21_undo_killed_before_a_file_loses_one_or_its_way_back` | macos |
+| CP-21 | `cp21_undo_killed_before_a_file_loses_one_or_its_way_back` | linux |
+| CP-21 | `cp21_undo_killed_half_way_loses_a_file_or_its_way_back` | macos |
+| CP-21 | `cp21_undo_killed_half_way_loses_a_file_or_its_way_back` | linux |
+| CP-21 | `cp21_undo_killed_after_the_files_loses_one_or_its_way_back` | macos |
+| CP-21 | `cp21_undo_killed_after_the_files_loses_one_or_its_way_back` | linux |
 | CP-21 | `cp21_half_an_undo_is_told_as_a_whole_one` | macos |
 | CP-21 | `cp21_half_an_undo_is_told_as_a_whole_one` | linux |
 | CP-21 | `cp21_undo_overwrites_what_changed_since_it_was_shown` | macos |
@@ -2008,6 +2024,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_the_later_panels_of_a_wide_window` | all |
 | CP-12 | `cp12_gui_panel_opened_by_its_key_takes_the_keyboard_to_what_is_not_chosen` | all |
 | CP-12 | `cp12_gui_card_cuts_its_buttons_or_cannot_be_read_to_its_end_by_keys` | all |
+| CP-12 | `cp12_gui_help_ends_between_two_rows_as_if_it_were_whole` | all |
 | CP-12 | `cp12_gui_tooltip_of_a_button_above_the_code_covers_it` | all |
 | CP-12 | `cp12_gui_tooltip_of_a_hunk_button_covers_the_counted_lines` | all |
 | CP-12 | `cp12_hint_for_a_server_is_missing_or_stays` | all |
@@ -2100,6 +2117,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_a_usual_window` | all |
 | CP-12 | `cp12_gui_icon_moves_under_the_pointer_when_another_panel_opens` | all |
 | CP-12 | `cp12_gui_sign_of_a_panel_in_the_menu_is_not_seen` | all |
+| CP-12 | `cp12_gui_state_of_a_row_in_the_menu_of_the_rail_moves_its_shortcut` | all |
 | CP-12 | `cp12_gui_menu_of_the_rail_leaves_the_smallest_window` | all |
 | CP-26 | `cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch` | all |
 | CP-26 | `cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation` | all |
@@ -2257,7 +2275,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-06 | `cp06_oauth_secret_is_in_an_error` | all |
 | CP-22 | `cp22_follower_waits_for_nothing` | all |
 | CP-22 | `cp22_gui_sign_in_opens_without_the_users_word` | all |
-| CP-22 | `cp22_gui_yes_is_in_sight_before_what_speaks_against_it` | all |
+| CP-22 | `cp22_gui_yes_counts_before_what_speaks_against_it_was_in_sight` | all |
 | CP-22 | `cp22_sign_in_opens_without_the_users_word` | all |
 | CP-22 | `cp22_yes_from_before_the_card_opens_a_sign_in` | all |
 | CP-06 | `cp06_sign_in_is_an_argument_or_a_file_of_its_own` | linux |
@@ -2277,6 +2295,16 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-22 | `cp22_token_that_cannot_be_used_is_kept` | all |
 | CP-22 | `cp22_kept_sign_in_is_read_as_another` | all |
 | CP-22 | `cp22_old_token_comes_back_after_a_refresh` | all |
+| CP-21 | `cp21_first_undos_differ_from_a_model_that_keeps_every_copy` | macos |
+| CP-21 | `cp21_first_undos_differ_from_a_model_that_keeps_every_copy` | linux |
+| CP-21 | `cp21_second_undos_differ_from_a_model_that_keeps_every_copy` | macos |
+| CP-21 | `cp21_second_undos_differ_from_a_model_that_keeps_every_copy` | linux |
+| CP-21 | `cp21_third_undos_differ_from_a_model_that_keeps_every_copy` | macos |
+| CP-21 | `cp21_third_undos_differ_from_a_model_that_keeps_every_copy` | linux |
+| CP-21 | `cp21_first_kills_leave_what_a_model_that_keeps_every_copy_does_not_have` | macos |
+| CP-21 | `cp21_first_kills_leave_what_a_model_that_keeps_every_copy_does_not_have` | linux |
+| CP-21 | `cp21_second_kills_leave_what_a_model_that_keeps_every_copy_does_not_have` | macos |
+| CP-21 | `cp21_second_kills_leave_what_a_model_that_keeps_every_copy_does_not_have` | linux |
 | CP-01 | `cp01_push_from_the_terminal_is_sent_without_a_yes` | macos |
 | CP-01 | `cp01_push_from_the_terminal_is_sent_without_a_yes` | linux |
 | CP-04 | `cp04_agent_reads_the_terminal_of_the_user` | macos |
@@ -2340,10 +2368,6 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-23 | `cp23_key_is_lost_while_older_lines_are_looked_at` | all |
 | CP-21 | `cp21_terminal_writes_while_files_are_put_back` | macos |
 | CP-21 | `cp21_terminal_writes_while_files_are_put_back` | linux |
-| CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | macos |
-| CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | linux |
-| CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | macos |
-| CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | linux |
 | CP-04 | `cp04_undo_brings_back_a_repository_that_runs_a_program` | macos |
 | CP-04 | `cp04_undo_brings_back_a_repository_that_runs_a_program` | linux |
 | CP-04 | `cp04_name_leads_out_of_an_open_folder` | macos |

@@ -114,7 +114,7 @@ fn cp12_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
         "\"release-notes\" · 내 스킬",
         "\"deploy\" · 이 폴더의 스킬",
         "`scripts/ship.sh`를 돌린다.",
-        "\"assets/logo.png\" · 내용을 보일 수 없음, 48213바이트",
+        "\"assets/logo.png\" · 내용을 보일 수 없음, 47 KiB",
         "\"scripts/old.sh\" · 글이 아닌 바이트 1개",
         "# caf\\xe9",
         "\"scripts/ship.sh\" · 실행 파일",
