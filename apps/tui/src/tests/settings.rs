@@ -63,6 +63,7 @@ impl Ui {
         self.events([
             Event::Submit("secret words".into()),
             Event::PromptAnswered(0, PromptAnswer::Started),
+            Event::UserMessage("secret words".into()),
             Event::RunSettled,
         ]);
     }
