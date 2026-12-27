@@ -14,6 +14,10 @@ impl Served {
         match *self {}
     }
 
+    pub(crate) fn watched(&self) -> bool {
+        match *self {}
+    }
+
     pub(crate) fn alone_until(&self, _turn: Turn) -> Option<Instant> {
         match *self {}
     }

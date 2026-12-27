@@ -88,13 +88,14 @@ impl Costs {
                 self.spending.change(change);
             }
             Order::Limit(limit) => self.spending.change(|ledger| ledger.set_limit(*limit)),
-            // It makes a request of its own.
-            Order::Compact => self.asked_again(),
+            // They make requests of their own.
+            Order::Compact | Order::Goal { .. } => self.asked_again(),
             Order::Model(_)
             | Order::Effort(_)
             | Order::Plan(_)
             | Order::RefusePlan
-            | Order::Search(_) => {}
+            | Order::Search(_)
+            | Order::EndGoal => {}
         }
     }
 

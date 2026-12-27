@@ -56,6 +56,10 @@ impl slash::Own for Own {
     fn names(&self) -> [&'static str; 2] {
         self.names
     }
+
+    fn takes_words(&self) -> bool {
+        matches!(self.names[1], "goal" | "btw")
+    }
 }
 
 /// What a page wants from the app.
@@ -65,6 +69,8 @@ pub(crate) enum Request {
     Run(&'static str),
     /// The same, but the input has something else.
     Open(&'static str),
+    /// One of its own commands with the words that follow its name in the input.
+    With(&'static str, String),
     /// Stop the run, if one goes on.
     Stop,
     /// End one job inside, by its number.

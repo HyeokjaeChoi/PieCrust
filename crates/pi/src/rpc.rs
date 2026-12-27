@@ -218,6 +218,9 @@ fn response(line: &str) -> Result<Option<Event>, Rejected> {
     let response: Response<'_> = parse(line, KIND)?;
     let error = response.error.unwrap_or_default();
     // As [`encode`] gave it to a prompt.
+    if response.id.as_deref() == Some(TO_EXTENSION) {
+        return Ok(None);
+    }
     let number = response.id.and_then(|id| id.parse().ok());
     let number = number.ok_or(Rejected::Malformed(KIND));
     Ok(match (response.command.as_ref(), response.success) {
@@ -421,6 +424,20 @@ fn surrogate(escape: &str) -> Option<Half> {
     }
 }
 
+/// In the place of a number, for a prompt that is no word of the user.
+const TO_EXTENSION: &str = "piecrust";
+
+/// A word of `PieCrust` to its extension, which takes it before the model could see it. No event
+/// says what came of it.
+pub(crate) fn to_extension(word: &str) -> Vec<u8> {
+    line(&Command {
+        id: Some(TO_EXTENSION),
+        streaming: Some("followUp"),
+        message: Some(word),
+        ..Command::new("prompt")
+    })
+}
+
 pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
     let images = (!images.is_empty()).then_some(images);
     match effect {
@@ -479,7 +496,9 @@ pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
             | Order::Fast { .. }
             | Order::Fallback { .. }
             | Order::Limit(_)
-            | Order::Search(_),
+            | Order::Search(_)
+            | Order::Goal { .. }
+            | Order::EndGoal,
         ) => Vec::new(),
         Effect::Ask(Question::Models) => line(&Command::new("get_available_models")),
         Effect::Ask(Question::Uses) => {

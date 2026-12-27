@@ -454,6 +454,7 @@ impl App {
             }
             Update::Found(_, Found::Points(at, look)) => self.files_arrived(at, look),
             Update::Found(_, Found::WaysBack(ways)) => self.ways_arrived(ways),
+            Update::Found(ask @ Ask::Aside(_), found) => self.aside_arrived(&ask, &found),
             Update::Found(ask, found) => {
                 let next = mcp_follow(&found);
                 if let Some((port, address)) = self.found(&ask, found) {
@@ -530,6 +531,10 @@ impl App {
             Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE
         );
         let before = of_jobs.then(|| Inside::read(self.chat.session()));
+        // The session has taken a goal: the form that asked for it begins anew.
+        if matches!(event, Event::Ordered(Order::Goal { .. })) {
+            self.beside.new_goal();
+        }
         self.chat.apply(event);
         if let Some(Ok(before)) = before
             && let Ok(after) = Inside::read(self.chat.session())
@@ -721,6 +726,7 @@ impl App {
             Request::Send(command) => self.send(command, tx),
             Request::Run(name) => self.run(name, tx),
             Request::Open(name) => self.open(name, tx),
+            Request::With(name, words) => self.run_with(name, &words, tx),
             Request::Stop => self.stop(),
             Request::StopJob(id) => self.stop_job(jobs::stop(id)),
             Request::StopExplorer(id) => self.stop_job(jobs::stop_explorer(id)),

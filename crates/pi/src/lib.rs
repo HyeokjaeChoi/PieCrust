@@ -29,6 +29,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
+pub mod aside;
 mod entry;
 mod frame;
 mod import;

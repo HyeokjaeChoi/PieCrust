@@ -8,6 +8,7 @@
 use piecrust_core::{FilePath, Source, Sourced, Text};
 use serde::{Deserialize, Serialize};
 
+use crate::aside::{AsideAsk, Asides};
 use crate::branch::Branch;
 use crate::files::{File, Files, Folders};
 use crate::git::Git;
@@ -70,6 +71,8 @@ pub enum Ask {
     Offer(u16),
     /// Ends that, and every connection that came of it.
     Withdraw(u16),
+    /// Asks the model beside the conversation, or shows the answers.
+    Aside(AsideAsk),
     /// The user's yes or no to a skill of the workspace, by its name, as
     /// [`Instructions`] shows it. Answered with [`Found::Instructions`].
     Skill(Text, bool),
@@ -103,6 +106,8 @@ pub enum Found {
     /// The address for the user's browser.
     Offered(u16, Result<String, Text>),
     Withdrawn(u16, Result<(), Text>),
+    /// All of them after what was asked, or why it did not happen.
+    Asides(Result<Asides, Text>),
 }
 
 impl Found {
@@ -131,6 +136,7 @@ impl Found {
             Ask::TakeBack { .. } => Self::TakeBack(Err(why)),
             Ask::Offer(port) => Self::Offered(*port, Err(why)),
             Ask::Withdraw(port) => Self::Withdrawn(*port, Err(why)),
+            Ask::Aside(_) => Self::Asides(Err(why)),
         }
     }
 }

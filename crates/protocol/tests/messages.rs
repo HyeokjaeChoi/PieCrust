@@ -13,6 +13,7 @@ use piecrust_core::{
     Block, Event, FilePath, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
 };
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
+use piecrust_protocol::aside::{Aside, AsideAsk, Asides};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::branch::Branch;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
@@ -86,7 +87,12 @@ fn events() -> Vec<Event> {
             Event::QueueHeld { .. } => Event::Ordered(Order::Model("m".into())),
             Event::Ordered(Order::Model(_)) => Event::Ordered(Order::Effort(Effort::XHigh)),
             Event::Ordered(Order::Effort(_)) => Event::Ordered(Order::Compact),
-            Event::Ordered(Order::Compact) => Event::Ordered(Order::Plan(true)),
+            Event::Ordered(Order::Compact) => Event::Ordered(Order::Goal {
+                text: "가".into(),
+                runs: 20,
+            }),
+            Event::Ordered(Order::Goal { .. }) => Event::Ordered(Order::EndGoal),
+            Event::Ordered(Order::EndGoal) => Event::Ordered(Order::Plan(true)),
             Event::Ordered(Order::Plan(_)) => Event::Ordered(Order::RefusePlan),
             Event::Ordered(Order::RefusePlan) => Event::Ordered(Order::Fast {
                 model: "m".into(),
@@ -192,7 +198,8 @@ fn events() -> Vec<Event> {
             Event::Costs(_) => Event::Searches(None),
             Event::Searches(None) => Event::Searches(Some("Anthropic".into())),
             Event::Searches(Some(_)) => Event::SearchAwaits("Anthropic".into()),
-            Event::SearchAwaits(_) => Event::HarnessExited,
+            Event::SearchAwaits(_) => Event::GoalNext,
+            Event::GoalNext => Event::HarnessExited,
             // They have a line each, below.
             Event::Reported(_) => return events,
             Event::HarnessExited => {
@@ -380,7 +387,7 @@ fn approvals() -> Vec<approval::Event> {
 /// A session with every kind of item, and with a block and a tool call that are still open.
 fn session() -> Session {
     let mut events = events();
-    events.truncate(events.len() - 7);
+    events.truncate(events.len() - 8);
     events.push(Event::BlockStarted {
         block: 7,
         content: Block::Tool {
@@ -393,6 +400,7 @@ fn session() -> Session {
     events.push(Event::Steer("waits".into()));
     let session = after(&events);
     assert_ne!(session.queue().waiting().count(), 0);
+    assert!(session.goal().is_some());
     session
 }
 
@@ -868,6 +876,29 @@ fn commands() -> Commands {
     Commands { commands, more: 1 }
 }
 
+/// Every state of a side question. The match has no wildcard, as above.
+fn asides() -> Asides {
+    use piecrust_protocol::aside::State;
+    let (mut all, mut state) = (Vec::new(), Some(State::Asked));
+    while let Some(now) = state {
+        state = match &now {
+            State::Asked => Some(State::Answers),
+            State::Answers => Some(State::Done),
+            State::Done => Some(State::Cut),
+            State::Cut => Some(State::Stopped),
+            State::Stopped => Some(State::Failed(Text::new("no"))),
+            State::Failed(_) => None,
+        };
+        all.push(Aside {
+            id: u64::MAX,
+            question: Text::new("가\n"),
+            answer: Text::new("a"),
+            state: now,
+        });
+    }
+    Asides { version: 7, all }
+}
+
 fn hunk() -> Hunk {
     Hunk {
         old: (1, 2),
@@ -1023,6 +1054,13 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Ask(Ask::Offer(5173)),
         ToSession::Ask(Ask::Withdraw(5173)),
         ToSession::Ask(Ask::Skill(Text::new("s"), true)),
+        ToSession::Ask(Ask::Aside(AsideAsk::Look)),
+        ToSession::Ask(Ask::Aside(AsideAsk::Follow(4))),
+        ToSession::Ask(Ask::Aside(AsideAsk::Put {
+            id: u64::MAX,
+            question: "가\n".into(),
+        })),
+        ToSession::Ask(Ask::Aside(AsideAsk::Drop(1))),
     ];
     to_session.extend(branches().map(ToSession::Ask));
     to_session.extend([Ask::WaysBack, take_back()].map(ToSession::Ask));
@@ -1096,6 +1134,9 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(failed(asked));
     to_ui.extend(points());
     to_ui.extend(served());
+    let asked = Ask::Aside(AsideAsk::Look);
+    to_ui.push(found(asked.clone(), Found::Asides(Ok(asides()))));
+    to_ui.push(failed(asked));
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -1110,7 +1151,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Review(_) | Ask::Branch(_) | Ask::Skill(..) | Ask::Memory(_)) => {}
             ToSession::Ask(Ask::Points(_) | Ask::WaysBack | Ask::TakeBack { .. }) => {}
             ToSession::Ask(Ask::Terminal(_)) => {}
-            ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_)) => {}
+            ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_) | Ask::Aside(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -1126,7 +1167,7 @@ fn cp11_message_changes_without_a_new_version() {
                 Found::Review(_) | Found::Branch(_) | Found::Memory(_) => {}
                 Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
                 Found::Terminal(_) => {}
-                Found::Offered(..) | Found::Withdrawn(..) => {}
+                Found::Offered(..) | Found::Withdrawn(..) | Found::Asides(_) => {}
             },
         }
     }
@@ -1374,6 +1415,10 @@ fn any_event() -> impl Strategy<Value = Event> {
         any::<bool>().prop_map(|plans| Event::Ordered(Order::Plan(plans))),
         any_report().prop_map(Event::Reported),
         Just(Event::Costs(cost())),
+        Just(Event::Costs(Cost::default())),
+        (hostile_text(), 0..3_u32)
+            .prop_map(|(text, runs)| Event::Ordered(Order::Goal { text, runs })),
+        Just(Event::GoalNext),
         proptest::option::of(hostile_text()).prop_map(Event::Searches),
         (block.clone(), any_block())
             .prop_map(|(block, content)| Event::BlockStarted { block, content }),

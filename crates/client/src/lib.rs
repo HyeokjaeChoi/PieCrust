@@ -51,6 +51,7 @@
 mod asked;
 mod asking;
 pub mod attach;
+pub mod beside;
 pub mod branching;
 mod desk;
 mod kept;
@@ -101,8 +102,8 @@ pub use piecrust_protocol::diff::{
 pub use piecrust_protocol::doctor::{Check, Health};
 pub use piecrust_protocol::servers::{MAX_SERVERS, OFFER_WARNING, Server, could_not_listen};
 pub use piecrust_protocol::{
-    Ask, Changes, Environment, Found, Section, SessionEntry, WebSearch, approval, branch::Branch,
-    files, git, instructions, jobs, mcp::Mcp, points, review,
+    Ask, Changes, Environment, Found, Section, SessionEntry, WebSearch, approval, aside,
+    branch::Branch, files, git, instructions, jobs, mcp::Mcp, points, review,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId, Weighed};
 pub use reviewing::{Comment, Comments, Seen};

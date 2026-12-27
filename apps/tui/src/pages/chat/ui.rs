@@ -125,7 +125,9 @@ impl Chat {
         let under = input_rows + 1 + waiting.len();
         // Fast mode costs more, so it is said first, where a long line is not cut.
         let plan = session.aim();
-        let command = if session.plans() || session.status().todo_line().is_some() {
+        let command = if session.goal().is_some() {
+            "/목표"
+        } else if session.plans() || session.status().todo_line().is_some() {
             "/할 일"
         } else if session.searches().is_some() {
             "/실행 환경"

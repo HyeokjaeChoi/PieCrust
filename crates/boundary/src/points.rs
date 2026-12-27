@@ -114,6 +114,10 @@ struct Run {
     /// The first message of the user with this id or a later one began it. A message that was sent
     /// into a run has none of its own. `None` if the session has lost its conversation since.
     message: Option<ItemId>,
+    /// It went on for that message after another run, so the files before it are not those before
+    /// the message.
+    #[serde(default)]
+    goes_on: bool,
     from: Option<Point>,
     to: Option<Point>,
     /// Milliseconds since 1970.
@@ -365,16 +369,16 @@ impl Points {
     /// Notes that the agent begins with the next message of the user, which has this id or a later
     /// one, and the files as they are. It takes no longer than this: the prompt waits for it. What
     /// went wrong is told when somebody asks for the point.
-    pub fn begin(&self, message: ItemId, patience: Duration) -> Begun {
+    pub fn begin(&self, message: ItemId, goes_on: bool, patience: Duration) -> Begun {
         let began = now();
         let noted = self
             .taking(Instant::now() + patience)
             .and_then(|mut taking| {
                 let from = taking.take().map(|taken| taken.point);
-                taking.begin(message, began, from)
+                taking.begin((message, goes_on), began, from)
             });
         Begun {
-            message,
+            message: (message, goes_on),
             began,
             noted,
         }
@@ -818,6 +822,7 @@ impl Runs {
                 self.runs.iter().rev().find(|run| {
                     run.message
                         .is_some_and(|first| first <= *message && Some(&first) > earlier)
+                        && !run.goes_on
                         && is_ours(line, run)
                 })
             }
@@ -904,7 +909,7 @@ impl Taking<'_> {
     /// Notes a run that has just begun, with the point there or why there is none.
     fn begin(
         &mut self,
-        message: ItemId,
+        (message, goes_on): (ItemId, bool),
         began: u64,
         from: Result<Point, String>,
     ) -> Result<u64, String> {
@@ -928,6 +933,7 @@ impl Taking<'_> {
             id,
             session: session.clone(),
             message: Some(message),
+            goes_on,
             from,
             to: None,
             began,

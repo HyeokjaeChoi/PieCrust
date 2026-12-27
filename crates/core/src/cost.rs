@@ -89,6 +89,11 @@ impl Cost {
         }
     }
 
+    /// Whether the user has to do something before the next request can be sent.
+    pub(crate) fn holds_back(&self) -> bool {
+        self.over || self.damaged || (self.unkept && self.limit.is_some())
+    }
+
     /// How it stands, one fact on each line.
     pub fn lines(&self) -> Vec<String> {
         if self.damaged {

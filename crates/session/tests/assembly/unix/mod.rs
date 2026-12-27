@@ -16,6 +16,8 @@ mod cp25;
 mod cp26;
 mod cp27;
 mod cp30;
+mod cp31;
+mod cp32;
 mod doctor;
 mod explore;
 mod files;
@@ -198,6 +200,19 @@ tests! {
         cp30_choice_without_a_key_changes_the_model_or_says_nothing
         cp30_branch_goes_on_with_another_model_than_the_chosen_one
         cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone;
+    cp31:
+        cp31_goal_runs_past_its_number_or_shows_our_words_as_the_users
+        cp31_word_of_the_agent_does_not_end_the_goal_or_passes_for_a_fact
+        cp31_goal_goes_on_after_a_stop
+        cp31_goal_goes_on_without_a_ui_or_in_the_next_process
+        cp31_side_question_near_the_limit_ends_the_goal
+        cp31_stop_between_two_runs_is_lost
+        cp31_files_of_a_later_run_stay_or_count_as_the_users;
+    cp32:
+        cp32_side_question_enters_the_conversation_or_disturbs_the_run
+        cp32_tool_call_of_a_side_question_is_carried_out
+        cp32_side_question_passes_the_limit_of_the_costs
+        cp32_stop_of_a_run_or_of_a_side_question_hits_the_other;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token

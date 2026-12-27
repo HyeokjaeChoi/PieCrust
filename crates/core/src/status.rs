@@ -272,6 +272,15 @@ pub enum Order {
     /// Let the maker with this name search the web for the agent from now on, or nobody. The user
     /// has confirmed [`search::switch`](crate::search::switch).
     Search(Option<String>),
+    /// Go on by itself for this until the agent says that it is reached, for so many runs at most.
+    /// The session process sees to it, and the harness is told nothing.
+    Goal {
+        text: String,
+        runs: u32,
+    },
+    /// No longer go on for the goal. The run that goes on is not stopped. One that is over goes
+    /// out of sight.
+    EndGoal,
 }
 
 /// What the harness tells only when it is asked. The answer is a [`Report`].
@@ -345,7 +354,7 @@ impl Status {
             Order::RefusePlan => self.note(PLAN).is_some(),
             Order::Fast { model, .. } => FAST.contains(&model.as_str()),
             Order::Fallback { model, .. } => all_stand_ins().contains(model.as_str()),
-            Order::Limit(_) => true,
+            Order::Limit(_) | Order::Goal { .. } | Order::EndGoal => true,
             Order::Search(by) => by.as_ref().is_none_or(|by| by == search::BY.id),
         }
     }

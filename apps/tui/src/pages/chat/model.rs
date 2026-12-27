@@ -610,6 +610,7 @@ impl Chat {
         match meaning(self.draft.text(), self.commands, session) {
             Meaning::Prompt => {}
             Meaning::Own(entry) => return Reply::Run(entry),
+            Meaning::With(entry, words) => return Reply::Begin(entry, words.to_owned()),
             Meaning::Unknown => {
                 return Reply::Say("없는 명령이라 보내지 않았습니다. /도움말에 목록이 있습니다");
             }

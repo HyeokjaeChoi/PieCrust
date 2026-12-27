@@ -96,6 +96,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/shared/ask-proxy.ts"),
     ),
     (
+        "features/aside/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/aside/index.ts"),
+    ),
+    (
         "features/ask-user/index.ts",
         include_str!("../../../packages/pi-extension/src/features/ask-user/index.ts"),
     ),
@@ -110,6 +114,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
     (
         "features/plan/index.ts",
         include_str!("../../../packages/pi-extension/src/features/plan/index.ts"),
+    ),
+    (
+        "features/goal/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/goal/index.ts"),
     ),
     (
         "features/todo/index.ts",

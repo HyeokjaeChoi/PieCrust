@@ -1,0 +1,279 @@
+//! The goal that the agent goes on for by itself, and the form for a new one. Only a press here
+//! begins one: what is pasted, or written behind `/goal`, only fills the field.
+
+use piecrust_client::Command;
+use piecrust_core::goal::{Claim, Goal, MAX_GOAL, MOST_RUNS, Over, USUAL_RUNS};
+use piecrust_core::status::Order;
+use piecrust_core::{Session, Source, Text};
+
+use crate::shared::kit::theme::{self, S1, S2, S4, S5};
+use crate::shared::kit::{
+    El, Kit, LiveRegion, TextArea, TextEdit, TextInput, Tx, boxed, button, col, field, lines_field,
+    paragraph, primary, row, tag,
+};
+use crate::shared::panel::{self, Top, panel, source_mark};
+use crate::shared::{Port, Request};
+
+pub(crate) const NAME: &str = "목표";
+/// Why there is no form for a new one.
+pub(crate) const PLANNING: &str = "계획 모드에서는 목표를 정할 수 없습니다";
+pub(crate) const GOES: &str = "지금 목표를 끝낸 뒤에 새 목표를 정하세요";
+/// The name of the field of the goal, and its key.
+const TEXT: &str = "새 목표";
+const RUNS: &str = "실행 횟수";
+/// Lines of the goal that are written without scrolling.
+const ROWS: (usize, usize) = (3, 12);
+
+pub(crate) struct Page {
+    text: TextEdit,
+    runs: TextEdit,
+    /// The form was asked for while there is a goal.
+    anew: bool,
+    /// What keeps the form from being sent.
+    wrong: Option<Wrong>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wrong {
+    Empty,
+    Long,
+    Runs,
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Self {
+            text: TextEdit::default(),
+            runs: TextEdit::new(USUAL_RUNS.to_string()),
+            anew: false,
+            wrong: None,
+        }
+    }
+}
+
+impl Page {
+    /// Words that came with the command. They start nothing.
+    pub(crate) fn fill(&mut self, words: &str, anew: bool) {
+        self.text = TextEdit::new(words);
+        self.anew = anew;
+        self.wrong = None;
+    }
+
+    /// The order for what is written, or `None` and why below the field.
+    fn start(&mut self) -> Option<Order> {
+        let text = self.text.text.trim();
+        let runs = self.runs.text.trim().parse().ok();
+        let runs = runs.filter(|runs| (1..=MOST_RUNS).contains(runs));
+        self.wrong = match runs {
+            _ if text.is_empty() => Some(Wrong::Empty),
+            _ if !Goal::fits(text) => Some(Wrong::Long),
+            None => Some(Wrong::Runs),
+            Some(_) => None,
+        };
+        let text = text.to_owned();
+        let runs = runs.filter(|_| self.wrong.is_none())?;
+        Some(Order::Goal { text, runs })
+    }
+
+    fn shows_form(&self, session: &Session) -> bool {
+        !session.plans() && (self.anew || session.goal().is_none())
+    }
+}
+
+/// To the field of the goal, if there is one.
+pub(crate) fn focus(page: &Page, session: &Session, tx: &mut Tx) {
+    panel::focus(page.shows_form(session).then_some(TEXT), tx);
+}
+
+/// The same when its command was written, however it was taken.
+pub(crate) fn write(page: &Page, session: &Session, tx: &mut Tx) {
+    if page.shows_form(session) {
+        tx.focus(TEXT, tx.by_keys());
+    }
+}
+
+pub(crate) fn view<S: 'static>(
+    page: &Page,
+    session: &Session,
+    k: &Kit,
+    port: Port<S, Page>,
+    covers: Option<f32>,
+) -> El {
+    let top = Top {
+        name: NAME,
+        summary: None,
+        // What is from inside says it itself.
+        source: None,
+        covers,
+    };
+    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
+    let content = col().px(S4).py(S4).gap(S5);
+    let content = match session.goal() {
+        _ if page.shows_form(session) => content.children(form(page, session, k, port)),
+        Some(goal) => content.children(standing(goal, session.plans(), k, port)),
+        None => content.child(note(PLANNING)),
+    };
+    panel(top, k, port.ask, None).child(panel::body(k, "목표의 내용", content))
+}
+
+/// What the button and Enter in the number do.
+fn press<S: 'static>(state: &mut S, port: Port<S, Page>, tx: &mut Tx) {
+    if let Some(order) = (port.get_mut)(state).start() {
+        (port.ask)(state, Request::Send(Command::Order(order)), tx);
+    }
+}
+
+fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Port<S, Page>) -> [El; 2] {
+    let get_mut = port.get_mut;
+    let name = |words: &'static str| tag(words, theme::SMALL, k.fg.muted).pb(S1).a11y_hidden();
+    let wrong = |words: Option<String>| {
+        let words = words.map(|words| paragraph(words, theme::NOTE, k.fg.critical).pt(S1));
+        col()
+            .role("status")
+            .live_region(LiveRegion::Polite)
+            .w_full()
+            .children(words)
+    };
+    let of_text = page.wrong.and_then(|wrong| match wrong {
+        Wrong::Empty => Some("목표를 적으세요".to_owned()),
+        Wrong::Long => Some(format!("목표는 {}KB까지 쓸 수 있습니다", MAX_GOAL >> 10)),
+        Wrong::Runs => None,
+    });
+    let of_runs = (page.wrong == Some(Wrong::Runs))
+        .then(|| format!("{RUNS}는 1에서 {MOST_RUNS}까지의 숫자로 적으세요"));
+    let text = TextArea::new(&page.text)
+        .label(TEXT)
+        .placeholder("예: 테스트를 모두 통과시켜 줘")
+        .auto_grow(ROWS.0, ROWS.1)
+        .return_inserts_newline(true)
+        .on_edit(move |state: &mut S| &mut get_mut(state).text)
+        .on_change(move |state: &mut S, _| get_mut(state).wrong = None);
+    let runs = TextInput::new(&page.runs)
+        .label(RUNS)
+        .on_edit(move |state: &mut S| &mut get_mut(state).runs)
+        .on_change(move |state: &mut S, _| get_mut(state).wrong = None)
+        .on_submit(move |state: &mut S, tx| press(state, port, tx));
+    let start =
+        primary("목표 시작", k).on_press(move |state: &mut S, tx: &mut Tx| press(state, port, tx));
+    let back = session.goal().map(|_| {
+        let back = button("취소", k).on_press(move |state: &mut S, _: &mut Tx| {
+            get_mut(state).anew = false;
+        });
+        row().pt(S2).child(back.build(k))
+    });
+    let form = col()
+        .w_full()
+        .child(name(TEXT))
+        .child(lines_field(text, k).key(TEXT))
+        .child(wrong(of_text))
+        .child(name(RUNS).pt(S2))
+        .child(
+            row()
+                .w_full()
+                .gap(S2)
+                .center_y()
+                .child(field(runs, k).grow(1.0).min_w(0.0))
+                .child(start.build(k)),
+        )
+        .child(wrong(of_runs))
+        .children(back);
+    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
+    let limit = session.cost().limit.is_none();
+    let limit =
+        limit.then(|| note("비용 한도가 없습니다. 자리를 비운다면 비용 패널에서 한도도 정하세요"));
+    let about = col()
+        .w_full()
+        .gap(S2)
+        .child(note(
+            "에이전트가 정한 횟수까지 스스로 이어 갑니다. 승인은 지금처럼 하나씩 묻습니다. \
+             작업을 중단하면 목표도 끝납니다",
+        ))
+        .children(limit);
+    [form, about]
+}
+
+/// The goal that there is, what is said of it, and what can be done with it.
+fn standing<S: 'static>(goal: &Goal, plans: bool, k: &Kit, port: Port<S, Page>) -> Vec<El> {
+    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
+    let words = col()
+        .w_full()
+        .gap(S2)
+        .child(paragraph(goal.text().as_str(), theme::UI, k.fg.neutral))
+        .child(paragraph(goal.state(), theme::UI_STRONG, k.fg.neutral).role("status"));
+    let mut content = vec![words];
+    content.extend(goal.claim().map(|claim| claimed(claim, goal.over(), k)));
+    content.extend(
+        goal.failed()
+            .map(|why| said("마지막 답이 실패한 까닭", why, k)),
+    );
+
+    let ask = port.ask;
+    let order = |words: &str, order: Order| {
+        button(words, k)
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                ask(state, Request::Send(Command::Order(order.clone())), tx);
+            })
+            .build(k)
+    };
+    let buttons = row().w_full().gap(S2).flex_wrap();
+    let (buttons, below) = if goal.goes() {
+        let buttons = buttons.child(order("목표 끝내기", Order::EndGoal));
+        let below = "도는 실행은 마칩니다. 바로 멈추려면 중단을 누르세요";
+        (buttons, below)
+    } else if plans {
+        let buttons = buttons.child(order("치우기", Order::EndGoal));
+        (buttons, PLANNING)
+    } else {
+        let again = Order::Goal {
+            text: goal.text().as_str().to_owned(),
+            runs: goal.most(),
+        };
+        let go_on = primary("이어 가기", k).on_press(move |state: &mut S, tx: &mut Tx| {
+            ask(state, Request::Send(Command::Order(again.clone())), tx);
+        });
+        let get_mut = port.get_mut;
+        let new = button("새 목표 정하기", k).on_press(move |state: &mut S, tx: &mut Tx| {
+            let page = get_mut(state);
+            (page.anew, page.wrong) = (true, None);
+            tx.focus(TEXT, tx.by_keys());
+        });
+        let buttons = buttons
+            .child(go_on.build(k))
+            .child(new.build(k))
+            .child(order("치우기", Order::EndGoal));
+        (buttons, "이어 가면 실행을 처음부터 다시 셉니다")
+    };
+    content.push(col().w_full().gap(S2).child(buttons).child(note(below)));
+    content
+}
+
+/// What the agent says of the goal. Nobody has checked it.
+fn claimed(claim: &Claim, over: Option<Over>, k: &Kit) -> El {
+    let title = if claim.reached {
+        "에이전트가 이루었다고 한 까닭"
+    } else {
+        "에이전트가 사용자에게 바라는 것"
+    };
+    // The state above says it of this one already.
+    let told = claim.reached && over == Some(Over::Claimed);
+    let unchecked = (!told).then(|| paragraph("확인한 것은 아닙니다", theme::NOTE, k.fg.muted));
+    said(title, &claim.why, k).children(unchecked)
+}
+
+/// Words from inside, under what they are.
+fn said(title: &'static str, words: &Text, k: &Kit) -> El {
+    let heading = tag(title, theme::UI_STRONG, k.fg.neutral)
+        .role("heading")
+        .level(2);
+    let words = words.as_str().trim();
+    let words = (!words.is_empty()).then(|| boxed(k, paragraph(words, theme::NOTE, k.fg.neutral)));
+    col()
+        .key(title)
+        .role("group")
+        .label(title)
+        .w_full()
+        .gap(S2)
+        .child(heading)
+        .child(row().child(source_mark(Source::Inside, k)))
+        .children(words)
+}

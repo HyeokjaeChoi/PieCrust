@@ -7,7 +7,10 @@ use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wro
 use piecrust_client::jobs::{Commands, EXPLORERS, Job, NOTE, State};
 use piecrust_core::cost::Cost;
 use piecrust_core::status::{Command, CommandOrigin, Context, Effort, Model, Order, Report, Usage};
-use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
+use piecrust_core::{
+    Block, Effect, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, step,
+};
+use piecrust_protocol::aside::{Aside, Asides, State as Answered};
 use piecrust_protocol::diff::shown;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::instructions::{
@@ -353,6 +356,92 @@ pub fn remembering(texts: &[&str]) -> Vec<Event> {
     }
     events.push(Event::RunSettled);
     events
+}
+
+/// The session of [`short_session`], then this many runs for a goal of five. The last one goes on,
+/// or the agent says this of the goal in it.
+pub fn goal_session(runs: usize, says: Option<&str>) -> Vec<Event> {
+    let text = "파서 테스트를 모두 통과시켜 줘. 끝나면 cargo clippy에도 경고가 없어야 해.";
+    let mut events = short_session();
+    events.push(Event::Ordered(Order::Goal {
+        text: text.to_owned(),
+        runs: 5,
+    }));
+    let mut session = Session::default();
+    for event in events.clone() {
+        step(&mut session, event);
+    }
+    for run in 1..=runs {
+        let effects = step(&mut session, Event::GoalNext);
+        events.push(Event::GoalNext);
+        let sent = effects.into_iter().find_map(|effect| match effect {
+            Effect::SendPrompt(number, text) => Some((number, text)),
+            _ => None,
+        });
+        let Some((number, text)) = sent else {
+            break;
+        };
+        let mut of_run = vec![
+            Event::PromptAnswered(number, PromptAnswer::Started),
+            Event::RunStarted,
+            Event::UserMessage(text),
+        ];
+        of_run.extend(message(&[Block::Answer(
+            "CRLF 테스트를 더했고 모두 통과합니다. 다음은 clippy입니다.".into(),
+        )]));
+        if run < runs {
+            of_run.push(Event::RunSettled);
+        } else if let Some(says) = says {
+            of_run.push(Event::Reported(Report::Note {
+                key: "goal".into(),
+                text: Some(says.into()),
+            }));
+            of_run.extend([Event::RunSettled, Event::GoalNext]);
+        }
+        for event in &of_run {
+            step(&mut session, event.clone());
+        }
+        events.extend(of_run);
+    }
+    events
+}
+
+/// What the agent says of the goal of [`goal_session`].
+pub const REACHED: &str = "reached\ncargo test -p parser: 4 passed\ncargo clippy: 경고 없음";
+pub const STUCK: &str = "stuck\nCRLF 파일의 예제가 없습니다. 하나를 저장소에 넣어 주세요.";
+
+/// A side question that is answered, one that is being answered, and one that is not.
+pub fn asides() -> Asides {
+    let aside = |id, question: &str, answer: &str, state| Aside {
+        id,
+        question: Text::new(question),
+        answer: Text::new(answer),
+        state,
+    };
+    let failed = "429: too many requests";
+    Asides {
+        version: 1,
+        all: vec![
+            aside(
+                1,
+                "retry_after는 초야, 밀리초야?",
+                "초입니다. `src/retry.rs`의 `retry_after`가 `Duration::from_secs`로 읽습니다.",
+                Answered::Done,
+            ),
+            aside(
+                2,
+                "이 상수는 어디서 왔어?",
+                "",
+                Answered::Failed(Text::new(failed)),
+            ),
+            aside(
+                3,
+                "지금까지 바꾼 파일은?",
+                "`src/retry.rs`와",
+                Answered::Answers,
+            ),
+        ],
+    }
 }
 
 /// The notes that the user keeps: one of this session and one of a session that is gone.

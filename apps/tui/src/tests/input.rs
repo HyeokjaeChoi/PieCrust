@@ -338,6 +338,8 @@ fn cp12_key_that_help_names_does_something_else() {
         "터미널끄기",
         "할 일",
         "계획",
+        "목표",
+        "곁질문",
         "지침",
         "기억",
         "MCP 서버",

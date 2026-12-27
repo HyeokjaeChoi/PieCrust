@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::goal;
 use crate::session::{Event, STOP_JOB};
 
 /// Messages that can wait at once. Each of them is kept and sent to every UI.
@@ -16,6 +17,13 @@ pub struct Waiting {
     pub text: String,
     /// It changes the direction of the run, instead of following it.
     pub steers: bool,
+}
+
+impl Waiting {
+    /// No word of the user: the stop of a job, which the extension takes, or a run for a goal.
+    fn is_ours(&self) -> bool {
+        self.text.starts_with(STOP_JOB) || goal::read(&self.text).is_some()
+    }
 }
 
 /// How far a message has come.
@@ -108,8 +116,7 @@ impl Queue {
     /// back to the user when it is taken out of the queue.
     pub fn waiting(&self) -> impl Iterator<Item = &Waiting> {
         let waits = |(message, place): &&(Waiting, Place)| {
-            // The stop of a job is no word of the user: the extension takes it.
-            matches!(place, Place::SentInRun | Place::Held) && !message.text.starts_with(STOP_JOB)
+            matches!(place, Place::SentInRun | Place::Held) && !message.is_ours()
         };
         let waiting = self.messages.values().filter(waits);
         waiting.map(|(message, _)| message)

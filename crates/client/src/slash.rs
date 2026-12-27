@@ -18,6 +18,11 @@ pub const INIT: &str = "이 저장소를 살펴보고 에이전트를 위한 AGE
 pub trait Own {
     /// In Korean and in English.
     fn names(&self) -> [&'static str; 2];
+
+    /// Whether words may follow the name, which are what it is to begin with.
+    fn takes_words(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -126,6 +131,8 @@ pub enum Meaning<'a, T> {
     /// For the harness, which knows the command if it begins with one.
     Prompt,
     Own(&'a T),
+    /// With what follows the name.
+    With(&'a T, &'a str),
     /// The harness would send it to the model as it is.
     Unknown,
 }
@@ -138,6 +145,10 @@ pub fn meaning<'a, T: Own>(written: &str, own: &'a [T], session: &Session) -> Me
     let name = whole.split(char::is_whitespace).next().unwrap_or_default();
     if let Some(own) = named(own, whole) {
         return Meaning::Own(own);
+    }
+    let known = named(own, name).filter(|own| own.takes_words());
+    if let (Some(own), Some(words)) = (known, whole.strip_prefix(name)) {
+        return Meaning::With(own, words.trim());
     }
     let mut commands = session.status().commands.iter();
     let known = commands.any(|command| command.name.as_str() == name) && named(own, name).is_none();
@@ -162,13 +173,18 @@ mod tests {
         fn names(&self) -> [&'static str; 2] {
             self.0
         }
+
+        fn takes_words(&self) -> bool {
+            self.0[1] == "goal"
+        }
     }
 
-    const OWN: [Named; 4] = [
+    const OWN: [Named; 5] = [
         Named(["실행 환경", "environment"]),
         Named(["새 창", "news"]),
         Named(["새로", "new"]),
         Named(["도움말", "help"]),
+        Named(["목표", "goal"]),
     ];
 
     fn session() -> Session {
@@ -263,6 +279,9 @@ mod tests {
         for unknown in ["/", "/ new", "/new x", "/revie", "/Review", "/도움"] {
             assert_eq!(means(unknown), Meaning::Unknown, "{unknown:?}");
         }
+        assert_eq!(means("/goal"), Meaning::Own(&OWN[4]));
+        assert_eq!(means("/목표\n a /b \n"), Meaning::With(&OWN[4], "a /b"));
+        assert_eq!(means("/goals a"), Meaning::Unknown);
     }
 
     #[test]
