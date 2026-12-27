@@ -138,7 +138,7 @@ impl Sessions {
             return;
         };
         let mut file = Draft::default();
-        file.insert_line(&format!("~/{}", export_name(entry.title())));
+        file.insert_line(&format!("~/{}", export_name(&entry.title())));
         self.does = Does::Export(file);
     }
 
@@ -507,8 +507,8 @@ impl Sessions {
 
 fn title(entry: &SessionEntry) -> String {
     match entry.title() {
-        "" => "(빈 대화)".to_owned(),
-        title => title.to_owned(),
+        title if title.is_empty() => "(빈 대화)".to_owned(),
+        title => title.into_owned(),
     }
 }
 

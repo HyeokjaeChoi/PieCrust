@@ -19,8 +19,8 @@ use piecrust_client::terminal::TerminalAsk;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Pause,
-    Servers, SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, Weighed, bound,
-    mcp_follow, rebind, review::Review,
+    Servers, SessionEntry, SessionId, Settings, SettingsFile, State, Update, VimKey, Watch,
+    Weighed, bound, mcp_follow, rebind, review::Review,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Source, Text, Turn, step};
@@ -208,6 +208,7 @@ impl App {
         self.settings = file.read();
         self.file = Some(file);
         self.bind();
+        self.chat.set_vim(self.settings.vim);
     }
 
     /// The keys as the settings have them.
@@ -230,6 +231,7 @@ impl App {
         let apply = |settings: &mut Settings| match change {
             Change::Theme(theme) => settings.theme = theme,
             Change::Notify(notify) => settings.notify = notify,
+            Change::Vim(vim) => settings.vim = vim,
             Change::Status(part, shows) => {
                 if shows {
                     settings.status.insert(part);
@@ -261,6 +263,7 @@ impl App {
             Err(problem) => Some(problem),
         };
         self.bind();
+        self.chat.set_vim(self.settings.vim);
         // The terminal has the colours of the other theme on every cell.
         self.changed = true;
         problem
@@ -995,7 +998,11 @@ impl App {
         }
         if self.page == Page::Chat && !self.chat.is_picking() {
             if keys::ESCAPE.is(key) {
-                if !self.chat.close_menu(&self.session) && (busy || self.told.take().is_none()) {
+                // What is on top goes first, then vim leaves insert mode. Only then the run stops.
+                if !self.chat.close_menu(&self.session)
+                    && !self.chat.vim_key(VimKey::Esc, &self.session)
+                    && (busy || self.told.take().is_none())
+                {
                     self.stop();
                 }
                 self.changed = true;

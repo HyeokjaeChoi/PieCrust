@@ -42,6 +42,8 @@ pub(crate) enum Place {
 pub(crate) enum Change {
     Theme(Theme),
     Notify(bool),
+    /// Whether the input takes the keys of vim.
+    Vim(bool),
     /// Whether the status line shows this part.
     Status(StatusPart, bool),
     /// Another key for a slash command, by its English name, or its own again.

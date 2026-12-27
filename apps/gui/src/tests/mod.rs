@@ -23,6 +23,7 @@ mod settings;
 mod terminal;
 mod undo;
 mod untrusted;
+mod vim;
 #[cfg(unix)]
 mod voice;
 

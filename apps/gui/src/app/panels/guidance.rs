@@ -39,7 +39,7 @@ pub(super) const PANEL: Panel = Panel {
         let notes = shown.then(|| {
             let title = |id: &SessionId| {
                 let title = app.sessions.title(id.as_str());
-                let title = title.map(|title| match title {
+                let title = title.as_deref().map(|title| match title {
                     "" => "제목 없는 세션",
                     title => title,
                 });

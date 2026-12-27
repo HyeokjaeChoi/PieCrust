@@ -248,11 +248,11 @@ impl Overlay for Page {
         let titled = |entry: &SessionEntry| {
             let title = entry.title();
             let title = if title.is_empty() {
-                "제목 없는 세션"
+                "제목 없는 세션".into()
             } else {
                 title
             };
-            (entry.id.clone(), title.to_owned())
+            (entry.id.clone(), title.into_owned())
         };
         self.titles = Some(sessions.iter().map(titled).collect());
     }

@@ -2458,3 +2458,16 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone` | linux |
 | CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | macos |
 | CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | linux |
+| CP-12 | `cp12_key_of_normal_mode_moves_or_cuts_the_wrong_text` | all |
+| CP-12 | `cp12_escape_is_taken_from_the_ui_in_normal_mode` | all |
+| CP-12 | `cp12_command_is_lost_with_a_korean_input_source` | all |
+| CP-12 | `cp12_vim_is_on_unasked_or_its_mode_is_not_seen` | all |
+| CP-12 | `cp12_command_of_vim_writes_into_the_input_or_loses_it` | all |
+| CP-12 | `cp12_escape_stops_the_run_from_insert_mode` | all |
+| CP-12 | `cp12_gui_vim_is_on_unasked_or_its_mode_is_not_seen` | all |
+| CP-12 | `cp12_gui_command_of_vim_writes_into_the_input_or_loses_it` | all |
+| CP-12 | `cp12_gui_korean_composition_is_broken_by_vim` | all |
+| CP-12 | `cp12_gui_escape_stops_the_run_from_insert_mode` | all |
+| CP-12 | `cp12_gui_earlier_prompt_does_not_come_back_or_replaces_what_was_written` | all |
+| CP-13 | `cp13_vim_takes_or_changes_the_key_of_an_answer` | all |
+| CP-13 | `cp13_gui_vim_takes_or_changes_the_key_of_an_answer` | all |

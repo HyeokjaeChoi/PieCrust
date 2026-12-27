@@ -298,7 +298,7 @@ pub fn export(places: &Places, id: &SessionId, file: &str) -> Result<PathBuf, St
         serde_json::from_str(&view).map_err(|_| "지난 대화를 읽지 못했습니다".to_owned())?;
     let entries = index::list(places).map_err(|refusal| refusal.to_string())?;
     let entry = entries.iter().find(|entry| entry.id == *id);
-    let title = entry.map_or("", |entry| entry.title());
+    let title = entry.map(|entry| entry.title()).unwrap_or_default();
     let (folder, name) = picked(places, &about.workspace, file)?;
     let mut file = folder.join(name);
     // So that it is never a file that some program runs or reads as its settings.
@@ -308,7 +308,7 @@ pub fn export(places: &Places, id: &SessionId, file: &str) -> Result<PathBuf, St
     {
         file.as_mut_os_string().push(".md");
     }
-    let text = markdown(&view, title);
+    let text = markdown(&view, &title);
     let problem = |error: io::Error| match error.kind() {
         io::ErrorKind::AlreadyExists => {
             "같은 이름의 파일이 있습니다. 덮어쓰지 않으니 다른 이름을 고르세요".to_owned()
@@ -462,7 +462,7 @@ pub fn search(places: &Places, typed: &str, until: Instant) -> Result<(Vec<Hit>,
             unread += 1;
             None
         });
-        if line.is_some() || words.are_in(entry.title()) {
+        if line.is_some() || words.are_in(&entry.title()) {
             hits.push(Hit { id: entry.id, line });
         }
     }
