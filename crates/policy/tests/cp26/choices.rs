@@ -95,6 +95,7 @@ fn cp26_answer_of_another_model_is_counted_as_one_of_the_model_that_was_asked() 
     let tokens = Tokens {
         input: 1_000,
         output: 1_000,
+        everywhere: true,
         ..Tokens::default()
     };
     let mut ledger = choosing(None, &[OPUS], &["claude-opus-5"]);
@@ -110,6 +111,7 @@ fn cp26_answer_of_another_model_is_counted_as_one_of_the_model_that_was_asked() 
 fn cp26_answer_of_a_model_that_nobody_asked_costs_nothing() {
     let tokens = Tokens {
         output: 1_000,
+        everywhere: true,
         ..Tokens::default()
     };
     let mut ledger = choosing(None, &[], &["claude-opus-5"]);
