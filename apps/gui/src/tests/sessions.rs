@@ -889,6 +889,26 @@ fn cp12_gui_branch_of_the_session_is_not_seen_beside_its_folder() {
         assert!((middle(branch) - middle(copy)).abs() <= 1.0, "{size:?}");
         assert!((middle(more) - middle(copy)).abs() <= 1.0, "{size:?}");
     }
+
+    // Where there is spare room, the branch stands right beside the folder instead of being
+    // pushed to the end of the bar.
+    let mut ui = Ui::after(USUAL, prompt("짧은 질문"));
+    let mut session = Session::default();
+    for event in prompt("짧은 질문") {
+        step(&mut session, event);
+    }
+    let mut update = attached(1, APART, session);
+    if let Update::Attached { folder, .. } = &mut update {
+        folder.branch = Some(Text::new(BRANCH));
+    }
+    ui.update(update);
+    let name = found(&ui, "parser-1a2b3c4d").unwrap().rect;
+    let branch = found(&ui, BRANCH).unwrap().rect;
+    let gap = branch[0] - (name[0] + name[2]);
+    assert!(
+        gap >= 0.0 && gap <= theme::S2 + 1.0,
+        "folder {name:?} branch {branch:?} gap {gap}"
+    );
 }
 
 #[test]

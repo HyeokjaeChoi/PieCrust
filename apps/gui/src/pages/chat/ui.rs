@@ -1608,7 +1608,8 @@ fn place(chat: &Chat, shown: bool, narrow: bool, k: &Kit) -> El {
         .child(label(folder(name), theme::SMALL, k.fg.subtle))
 }
 
-/// The branch of a folder of its own, as the bar shows it after that folder. It is always whole.
+/// The branch of a folder of its own, as the bar shows it after that folder. Longer names are
+/// shortened like folder names so they cannot push the rest of the bar out.
 pub(crate) fn branch(name: &Text, k: &Kit) -> El {
     tag(folder(name.as_str()), theme::SMALL, k.fg.subtle)
 }
