@@ -77,10 +77,14 @@ pub const POLICY_FILE: &str = "policy.toml";
 ///   laid out.
 /// - `~/.piecrust`: what goes with the process: `<id>.sock`, `<id>.token`, and the directories
 ///   that the sandboxes write in. It is short because the path of a socket must be.
+///
+/// `~/.piecrust-work` lies beside them, because a sandbox does reach into it: each session that
+/// works in a folder of its own has that folder there.
 #[derive(Debug, Clone)]
 pub struct Places {
     kept: PathBuf,
     running: PathBuf,
+    folders: PathBuf,
 }
 
 impl Places {
@@ -92,6 +96,7 @@ impl Places {
                 "Library/Application Support/PieCrust"
             }),
             running: home.join(".piecrust"),
+            folders: home.join(".piecrust-work"),
         }
     }
 
@@ -103,6 +108,11 @@ impl Places {
     /// Everything that goes with the process.
     pub fn running(&self) -> &Path {
         &self.running
+    }
+
+    /// The folders that sessions have to themselves.
+    pub fn folders(&self) -> &Path {
+        &self.folders
     }
 
     /// Where the policy file of a workspace lies. The whole path is one name, so that a workspace

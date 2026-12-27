@@ -174,6 +174,9 @@ fn missing(program: &std::path::Path) -> String {
 pub enum Open {
     /// A new one in this workspace.
     New(PathBuf),
+    /// A new one with a folder of its own, on a branch of its own, made from the repository in this
+    /// workspace.
+    Apart(PathBuf),
     /// One of the list, by its id. If it runs, this attaches; otherwise it continues.
     Existing(String),
     /// The last used one of this workspace, or a new one there if it has none.
