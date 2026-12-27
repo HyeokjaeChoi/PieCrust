@@ -8,7 +8,7 @@
 // app. Nothing here writes a licence text: what a package lacks is named, and the owner decides.
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { unneededFolder } from './prune-pi.mjs';
@@ -36,26 +36,33 @@ const hash = (bytes) => createHash('sha256').update(bytes).digest('hex').slice(0
 const textOf = (file) => readFileSync(file, 'utf8').replaceAll('\r\n', '\n').trim();
 
 // Every file below a folder, without what a package brings for others and without other packages.
-function filesBelow(folder) {
-  return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(folder, entry.name);
-    if (entry.isDirectory()) return entry.name === 'node_modules' || unneededFolder(entry.name) ? [] : filesBelow(path);
-    return entry.isFile() ? [path] : [];
-  });
+export function filesBelow(folder) {
+  return readdirSync(folder, { withFileTypes: true })
+    .sort((a, b) => order(a.name, b.name))
+    .flatMap((entry) => {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) return entry.name === 'node_modules' || unneededFolder(entry.name) ? [] : filesBelow(path);
+      return entry.isFile() ? [path] : [];
+    });
 }
 
 const isLicence = (file) => LICENCE.test(basename(file)) && !SOURCE.test(file);
 
 // A crate of a git repository has its licence, and what it took from others, at the root of the
 // repository. A crate may also hold code of others in a folder of its own.
-function crateFiles(p) {
+export function crateFiles(p) {
   const folder = dirname(p.manifest_path);
   const files = filesBelow(folder).filter(isLicence);
   if (p.source.startsWith('git+')) {
     let root = folder;
     while (!existsSync(join(root, '.git')) && dirname(root) !== root) root = dirname(root);
     if (root !== folder && existsSync(join(root, '.git'))) {
-      files.push(...readdirSync(root).map((name) => join(root, name)).filter((f) => isLicence(f)));
+      files.push(
+        ...readdirSync(root, { withFileTypes: true })
+          .sort((a, b) => order(a.name, b.name))
+          .filter((entry) => entry.isFile() && isLicence(join(root, entry.name)))
+          .map((entry) => join(root, entry.name)),
+      );
     }
   }
   return files.sort(order);
@@ -80,8 +87,13 @@ function crates() {
     .map((p) => ({ name: `${p.name} ${p.version}`, licence: p.license ?? 'see its text', texts: crateFiles(p).map(textOf) }));
 }
 
-// pi and everything that it needs, as node would find it.
-function npm(root) {
+// pi and everything that it needs, as node would find it inside `root`.
+export function npm(root) {
+  const boundary = realpathSync(root);
+  const insideRoot = (dir) => {
+    const rel = relative(boundary, dir);
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  };
   const found = new Map();
   const visit = (folder) => {
     const manifest = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'));
@@ -91,17 +103,18 @@ function npm(root) {
     found.set(id, { name: id, pkg: manifest.name, folder, licence: manifest.license ?? 'no licence named', files });
     // A peer may be named in the meta data alone, and pnpm installs it all the same.
     const needs = { ...manifest.dependencies, ...manifest.optionalDependencies, ...manifest.peerDependencies, ...manifest.peerDependenciesMeta };
-    for (const dep of Object.keys(needs)) {
-      for (let up = folder; up !== dirname(up); up = dirname(up)) {
+    for (const dep of Object.keys(needs).sort(order)) {
+      for (let up = folder; insideRoot(up); up = dirname(up)) {
         const at = join(up, 'node_modules', dep);
         if (existsSync(join(at, 'package.json'))) {
           visit(realpathSync(at));
           break;
         }
+        if (up === dirname(up)) break;
       }
     }
   };
-  visit(realpathSync(join(root, 'packages/pi-extension/node_modules', PI)));
+  visit(realpathSync(join(boundary, 'packages/pi-extension/node_modules', PI)));
   return [...found.values()].sort((a, b) => order(a.name, b.name));
 }
 
@@ -138,7 +151,7 @@ function open(packages, rust) {
 
 function inventory(packages, rust) {
   const texts = (list) => (list.length ? [...new Set(list.map(hash))].sort().join(',') : NO_TEXT);
-  const tracked = [join('apps/gui/LICENSE-Lucide.txt'), ...['apps/gui/fonts', 'apps/gui/assets'].flatMap((d) => readdirSync(join(checkout, d)).map((n) => `${d}/${n}`))];
+  const tracked = ['apps/gui/LICENSE-Lucide.txt', ...['apps/gui/fonts', 'apps/gui/assets'].flatMap((d) => readdirSync(join(checkout, d)).sort(order).map((n) => `${d}/${n}`))];
   const ours = tracked.sort(order).map((path) => {
     const licence = OURS.find(([name]) => name.test(path))?.[1];
     if (!licence) throw new Error(`notices: ${path}: name its licence in scripts/notices.mjs`);
@@ -184,9 +197,14 @@ function notices(packages, rust) {
   ];
 }
 
-const [mode, root] = process.argv[2]?.startsWith('--') ? process.argv.slice(2) : ['', process.argv[2]];
-const packages = npm(root);
-const write = { '': notices, '--inventory': inventory }[mode];
-if (!write) throw new Error(`notices: unknown argument ${mode}`);
-const out = write(packages, crates());
-process.stdout.write(`${out.join('\n')}\n`);
+function main(args) {
+  const [mode, root, extra] = args[0]?.startsWith('--') ? args : ['', args[0], args[1]];
+  const write = { '': notices, '--inventory': inventory }[mode];
+  if (!write) throw new Error(`notices: unknown argument ${mode}`);
+  if (!root || extra !== undefined) throw new Error('usage: notices.mjs [--inventory] <root>');
+  const packages = npm(root);
+  const out = write(packages, crates());
+  process.stdout.write(`${out.join('\n')}\n`);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));

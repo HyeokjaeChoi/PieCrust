@@ -25,7 +25,8 @@ done
 echo "bundle: building the programs"
 # The paths of this machine stay out of what is built, and the programs do not look for pi here.
 export PIECRUST_BUNDLE=1
-export RUSTFLAGS="--remap-path-prefix=$HOME=/builder --remap-path-prefix=$root=/piecrust"
+unset RUSTFLAGS
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/builder"$'\x1f'"--remap-path-prefix=$root=/piecrust"
 # Stripped below with the system's strip: the one that comes with rustup may not start.
 export CARGO_PROFILE_RELEASE_DEBUG=false CARGO_PROFILE_RELEASE_STRIP=none
 export CARGO_TARGET_DIR=$root/target/bundle-build

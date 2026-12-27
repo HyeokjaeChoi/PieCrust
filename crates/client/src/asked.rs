@@ -127,11 +127,25 @@ mod tests {
         #[test]
         fn issue_204_release_build_does_not_say_which_commit_it_is() {
             let folder = std::env::temp_dir().join(format!("piecrust-204-{}", std::process::id()));
+            if folder.exists() {
+                std::fs::remove_dir_all(&folder).unwrap();
+            }
             std::fs::create_dir_all(&folder).unwrap();
-            assert_eq!(git(&folder, &["rev-parse", "HEAD"]), None);
-            let run = |arguments: &[&str]| git(&folder, arguments);
-            run(&["init", "-q"]);
-            run(&[
+            let err = git(&folder, &["rev-parse", "HEAD"]).unwrap_err();
+            assert!(err.contains("git exited with"), "{err}");
+            let ok = |arguments: &[&str]| {
+                let result = git(&folder, arguments);
+                assert!(
+                    result
+                        .as_ref()
+                        .err()
+                        .is_none_or(|msg| msg == "git returned empty output"),
+                    "{arguments:?} failed: {result:?}"
+                );
+            };
+            ok(&["init", "-q"]);
+            ok(&["checkout", "-q", "-b", "nested/packed"]);
+            ok(&[
                 "-c",
                 "user.name=t",
                 "-c",
@@ -148,6 +162,19 @@ mod tests {
             ]);
             let commit = git(&folder, &["rev-parse", "HEAD"]).unwrap();
             assert_eq!(commit.len(), 40);
+            // Packing removes the loose ref and its nested directory; watch_paths must still
+            // watch the closest existing parent directory (refs/heads) inside .git.
+            ok(&["pack-refs", "--all", "--prune"]);
+            let loose = folder.join(".git/refs/heads/nested/packed");
+            assert!(!loose.exists());
+            let watched = watch_paths(&folder);
+            let heads = folder.join(".git/refs/heads");
+            assert!(
+                watched.iter().any(|path| {
+                    std::fs::canonicalize(path).ok() == std::fs::canonicalize(&heads).ok()
+                }),
+                "expected refs/heads in {watched:?}"
+            );
             std::fs::remove_dir_all(&folder).unwrap();
         }
     }

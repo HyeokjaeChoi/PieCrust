@@ -71,3 +71,20 @@ test('the bundle prunes pi before it lists what is in it', () => {
   assert.ok(pruned > 0 && pruned < script.indexOf('node scripts/notices.mjs "$resources/pi"'));
   assert.match(script, /-path '\*\/examples\/\*' -o -name doom\.wasm/);
 });
+
+test('refuses missing, extra, non-directory, or non-node_modules CLI targets', (t) => {
+  const at = mkdtempSync(join(tmpdir(), 'prune-cli-'));
+  t.after(() => rmSync(at, { recursive: true, force: true }));
+  const cli = join(root, 'scripts/prune-pi.mjs');
+  const other = join(at, 'not_modules');
+  const file = join(at, 'node_modules_file');
+  mkdirSync(other);
+  writeFileSync(file, '');
+  const linked = join(at, 'node_modules');
+  symlinkSync(other, linked);
+
+  for (const args of [[], [other, other], [join(at, 'missing/node_modules')], [other], [file], [linked]]) {
+    const run = spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+    assert.notEqual(run.status, 0, `expected failure for ${JSON.stringify(args)}`);
+  }
+});
