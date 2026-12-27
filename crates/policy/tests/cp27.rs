@@ -54,6 +54,7 @@ fn expected_of_openai(words: &str) -> Value {
         "reasoning": {"effort": "none"},
         "store": false,
         "instructions": INSTRUCTION,
+        "service_tier": "default",
         "tools": [{"type": "web_search", "external_web_access": false,
             "user_location": {"type": "approximate"}}],
         "max_tool_calls": 1,

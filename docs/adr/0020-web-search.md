@@ -15,7 +15,7 @@
 | 차례 | 검색하는 곳 | 쓰는 것 |
 |---|---|---|
 | 1 | Anthropic | `web_search_20250305`, `allowed_callers: ["direct"]`, `max_uses: 1`, 표에서 가장 싼 모델 |
-| 2 | OpenAI | `web_search`, `external_web_access: false`, `max_tool_calls: 1`, `store: false`, 표에서 가장 싼 모델 |
+| 2 | OpenAI | `web_search`, `external_web_access: false`, `max_tool_calls: 1`, `store: false`, `service_tier: default`, 표에서 가장 싼 모델 |
 
 **새 계정은 필요 없다.** 대화의 제공사가 둘 가운데 하나면 그곳이 하고, 아니면 키가 있는 곳이 위의 차례로 한다. 스위치에 누가 하는지 적혀 있고, 켜져 있는 동안 바뀌지 않는다. When the user changes the maker of the conversation and another company would search, the search is turned off and that is said. Whoever turns it on again sees the name of that company. 그곳의 키는 켤 때 읽는다. 이것으로 그 제공사가 대화에 열리지는 않는다. 검색어만 간다.
 

@@ -222,7 +222,7 @@ impl Query {
         let model = by.model;
         let (mut body, end) = if by.maker.way == Way::Responses {
             let start = format!(
-                r#"{{"model":"{model}","max_output_tokens":{MAX_TOKENS},"reasoning":{{"effort":"none"}},"store":false,"instructions":"{INSTRUCTION}","tools":[{{"type":"web_search","external_web_access":false,"user_location":{{"type":"approximate"}}}}],"max_tool_calls":1,"input":"#
+                r#"{{"model":"{model}","max_output_tokens":{MAX_TOKENS},"reasoning":{{"effort":"none"}},"store":false,"service_tier":"default","instructions":"{INSTRUCTION}","tools":[{{"type":"web_search","external_web_access":false,"user_location":{{"type":"approximate"}}}}],"max_tool_calls":1,"input":"#
             );
             (start, "}")
         } else {
