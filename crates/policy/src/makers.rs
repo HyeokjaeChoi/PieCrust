@@ -83,16 +83,20 @@ pub static ANTHROPIC: Maker = Maker {
     models: &MODELS,
     tried: true,
     terms: Terms {
-        place: Some("보관은 미국, 처리는 여러 나라. Console에서 처리도 미국으로 묶을 수 있음"),
-        kept: Some("30일 안에 지움. 사용 정책에 걸린 것은 2년까지"),
-        training: Some("동의하지 않으면 쓰지 않음"),
+        place: Some("보관은 미국, 처리는 여러 나라"),
+        kept: Some(
+            "30일 안에 지움. Fable과 Mythos, Opus 5.6은 적어도 30일 둠. 사용 정책에 걸린 것은 2년까지, \
+             그 점수는 7년까지 둠. 법이 요구하면 더 둘 수 있음",
+        ),
+        training: Some("쓰지 않음"),
         limits: Some("경쟁하는 제품을 만들거나 경쟁하는 모델을 학습시키는 데 쓸 수 없음"),
         sources: &[
             "platform.claude.com/docs/en/manage-claude/data-residency",
             "privacy.claude.com/en/articles/7996866",
+            "support.claude.com/en/articles/15425695",
             "www.anthropic.com/legal/commercial-terms",
         ],
-        read: "2026-12-26",
+        read: "2026-12-27",
     },
 };
 
@@ -127,7 +131,10 @@ pub static MINIMAX: Maker = Maker {
     ],
     tried: false,
     terms: Terms {
-        place: Some("보관은 미국. 회사는 싱가포르"),
+        place: Some(
+            "보관은 미국. 처리를 다른 회사에 맡길 수 있고, 어느 나라에서 하는지는 문서에서 찾지 못함. \
+             회사는 싱가포르",
+        ),
         kept: Some("기간이 적혀 있지 않음. 필요한 동안 둔다고 함"),
         training: Some("넣은 것과 답을 서비스를 만들고 고치는 데 쓸 수 있다고 함"),
         limits: Some("답을 다른 AI 모델을 고치는 데 쓸 수 없음"),
