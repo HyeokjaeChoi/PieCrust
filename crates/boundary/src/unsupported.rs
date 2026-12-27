@@ -223,6 +223,14 @@ impl Started {
         match self.never {}
     }
 
+    pub fn opening_search(&self) -> Option<std::future::Ready<Result<(), Refusal>>> {
+        match self.never {}
+    }
+
+    pub fn search(&self, _on: bool) {
+        match self.never {}
+    }
+
     pub fn instructions(&self) -> &piecrust_protocol::instructions::Instructions {
         match self.never {}
     }
