@@ -1257,16 +1257,13 @@ impl App {
         self.changed = true;
     }
 
-    /// The command goes into a shell, so only a branch of the form that `PieCrust` makes does.
     fn copy_merge(&mut self) {
-        let Some(branch) = self.desk.branch().map(Text::as_str) else {
+        if self.desk.branch().is_none() {
             return self.say("이 세션은 전용 폴더를 쓰지 않습니다");
-        };
-        let own = |id: &str| id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
-        if !branch.strip_prefix("piecrust/").is_some_and(own) {
-            return self.say("PieCrust가 만든 브랜치 이름이 아니어서 복사하지 않았습니다");
         }
-        let command = format!("git merge {branch}");
+        let Some(command) = self.desk.merge_command() else {
+            return self.say("PieCrust가 만든 브랜치 이름이 아니어서 복사하지 않았습니다");
+        };
         self.obey(Reply::Copy(command));
     }
 

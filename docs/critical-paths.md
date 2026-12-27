@@ -718,6 +718,10 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_session_ends_without_a_yes_or_cannot_be_ended` | linux |
 | CP-12 | `cp12_gui_new_session_cannot_be_started_or_starts_elsewhere` | macos |
 | CP-12 | `cp12_gui_new_session_cannot_be_started_or_starts_elsewhere` | linux |
+| CP-12 | `cp12_gui_folder_of_its_own_is_not_offered_or_starts_in_another_folder` | all |
+| CP-12 | `cp12_gui_folder_of_its_own_is_started_without_a_folder_of_the_user` | all |
+| CP-12 | `cp12_gui_branch_of_the_session_is_not_seen_beside_its_folder` | all |
+| CP-12 | `cp12_gui_merge_command_is_not_copied_or_only_by_the_pointer` | all |
 | CP-12 | `cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation` | macos |
 | CP-12 | `cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation` | linux |
 | CP-10 | `cp10_gui_text_of_the_agent_passes_for_piecrusts_own` | macos |
@@ -1916,6 +1920,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_gui_undo_dialog_gives_the_keyboard_to_more_than_leaving` | all |
 | CP-21 | `cp21_gui_list_ends_between_two_rows_as_if_it_were_whole` | all |
 | CP-21 | `cp21_gui_new_session_does_not_say_that_it_opened` | all |
+| CP-21 | `cp21_gui_branch_that_a_shell_reads_as_more_than_a_name_can_be_copied` | all |
+| CP-21 | `cp21_gui_folder_of_its_own_is_deleted_without_saying_what_goes_with_it` | all |
 | CP-21 | `cp21_file_that_the_user_did_not_choose_is_put_back` | all |
 | CP-21 | `cp21_file_that_stays_can_be_chosen` | all |
 | CP-21 | `cp21_old_session_is_not_ended_before_the_new_one_opens` | all |

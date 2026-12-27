@@ -1604,8 +1604,13 @@ fn place(chat: &Chat, shown: bool, narrow: bool, k: &Kit) -> El {
     let (parent, name) = place.split_at_checked(cut).unwrap_or(("", place));
     let parent = if narrow { "" } else { parent };
     row()
-        .child(path(parent, theme::SMALL, k.fg.subtle))
+        .child(path(parent, theme::SMALL, k.fg.subtle).shrink_by(theme::FIRST))
         .child(label(folder(name), theme::SMALL, k.fg.subtle))
+}
+
+/// The branch of a folder of its own, as the bar shows it after that folder. It is always whole.
+pub(crate) fn branch(name: &Text, k: &Kit) -> El {
+    tag(folder(name.as_str()), theme::SMALL, k.fg.subtle)
 }
 
 /// What the bar says about where the agent works. `None` while neither that nor a conversation is
