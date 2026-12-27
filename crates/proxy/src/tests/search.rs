@@ -403,7 +403,7 @@ async fn cp27_search_goes_out_with_the_key_of_another_maker() {
     let authority = Authority::new();
     let (llm, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
     let world = World::new("", outside(&authority, llm)).await;
-    world.makers.now().clear();
+    world.makers.now().keys.clear();
     world.makers.open(&MINIMAX, "sk-other".into()).unwrap();
     world.search.switch(true);
     let reply = world.search(BODY).await;

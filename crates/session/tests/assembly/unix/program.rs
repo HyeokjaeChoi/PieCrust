@@ -40,6 +40,7 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
     // The usual one is for a user who waits, and too short for a machine that is busy with tests.
     let recording = time("world.recording", Duration::from_mins(1))?;
     let github = read("world.github").ok();
+    let asks = home.join("world.asks");
     let model = read("world").map_err(said)?;
     if arguments == ["--doctor"] {
         let programs = piecrust_session::programs(own, Vec::new());
@@ -71,6 +72,10 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
                 move |maker| Some(has_key(maker))
             }),
             llm_key: Arc::new(move |maker| {
+                // The system asks the user, if it is a named pipe: until that has been written.
+                if *maker != ANTHROPIC {
+                    drop(fs::read(&asks));
+                }
                 let key = has_key(maker).then(|| format!("sk-MARKER-{}", maker.id).into());
                 let problem = "항목이 없습니다".to_owned();
                 key.ok_or(Refusal::NoKey { maker, problem })

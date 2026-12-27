@@ -130,8 +130,12 @@ fn line(news: &News) -> String {
             name(model)
         ),
         News::NotSent { model, why } => not_sent(&name(model), *why),
-        News::Closed(maker) => format!(
-            "{maker}에 보내려는 요청을 막았습니다. 이 세션에서 {maker}의 모델을 고른 적이 없습니다. \
+        News::Closed { maker, left: true } => format!(
+            "모델을 바꾼 뒤라 {maker}에 보내려던 요청은 보내지 않았습니다. 작업이 멈췄으면 이어서 \
+             하라고 보내세요. 또 이러면 모델을 다시 고르세요."
+        ),
+        News::Closed { maker, left: false } => format!(
+            "{maker}에 보내려는 요청을 막았습니다. 지금 고른 모델의 제공사가 아닙니다. \
              서브에이전트나 샌드박스 안의 코드가 보낸 것일 수 있습니다. 직접 쓰려면 그 모델을 \
              고르세요."
         ),
