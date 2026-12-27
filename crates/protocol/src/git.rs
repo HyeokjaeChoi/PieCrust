@@ -44,15 +44,15 @@ impl Git {
         let head = self.head.as_ref().map(short);
         let Some(branch) = &self.branch else {
             let head = head.unwrap_or("모름");
-            return vec![format!("branch 없이 {head}에 있습니다 (detached HEAD)")];
+            return vec![format!("브랜치 없이 {head}에 있습니다 (detached HEAD)")];
         };
         let branch = branch.as_str();
         let at = match head {
             Some(head) => format!("{branch} · {head}"),
-            None => format!("{branch} · 아직 commit이 없습니다"),
+            None => format!("{branch} · 아직 커밋이 없습니다"),
         };
         let upstream = match &self.upstream {
-            None => "따라가는 원격 branch가 없습니다".to_owned(),
+            None => "따라가는 원격 브랜치가 없습니다".to_owned(),
             Some(Upstream { name, apart }) => {
                 let apart = match apart {
                     None => "이제 없습니다".to_owned(),
@@ -123,9 +123,9 @@ impl fmt::Display for Commit {
 impl fmt::Display for Place {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Branch => "branch에 있음",
+            Self::Branch => "브랜치에 있음",
             Self::Kept(_) => "따로 보관됨",
-            Self::Loose => "branch에 없음",
+            Self::Loose => "브랜치에 없음",
             Self::Session => "아직 저장소로 옮기지 않음",
         })
     }
@@ -272,6 +272,6 @@ impl fmt::Display for Pushed {
 
 /// What the two buttons put into the input. The user may change it, and sends it or not.
 pub const ASK_FOR_A_COMMIT: &str =
-    "지금까지 바꾼 것을 살펴보고, 알맞은 단위로 나눠 commit해 줘. push는 하지 마.";
-pub const ASK_FOR_A_PR: &str = "이 branch의 commit을 읽고 PR 제목과 본문을 써 줘. 무엇을 왜 \
+    "지금까지 바꾼 것을 살펴보고, 알맞은 단위로 나눠 커밋해 줘. push는 하지 마.";
+pub const ASK_FOR_A_PR: &str = "이 브랜치의 커밋을 읽고 PR 제목과 본문을 써 줘. 무엇을 왜 \
     바꿨는지와 어떻게 확인했는지를 짧게 적어 줘. PR을 만들거나 push하지는 마.";

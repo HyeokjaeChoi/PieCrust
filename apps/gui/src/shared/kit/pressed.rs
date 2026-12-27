@@ -1,0 +1,131 @@
+//! The buttons that pages get: those of `rune_kit`, which also shrink a little while pressed.
+//! Their methods have the names and signatures of `rune_kit`, with what pages use of them.
+
+use rune::{El, Icon, IntoPressHandler};
+use rune_kit::{ButtonSkin, ButtonVariant, ControlSize, IconButtonVariant};
+
+use super::theme::{self, Kit};
+
+macro_rules! pressed {
+    ($name:ident, $variant:ty) => {
+        pub(crate) struct $name {
+            inner: rune_kit::$name,
+            /// Nothing moves under the pointer while it answers an approval.
+            answers: bool,
+            disabled: bool,
+            aria_disabled: bool,
+        }
+
+        impl $name {
+            pub(super) fn of(inner: rune_kit::$name) -> Self {
+                Self {
+                    inner,
+                    answers: false,
+                    disabled: false,
+                    aria_disabled: false,
+                }
+            }
+
+            pub(crate) fn variant(mut self, variant: $variant) -> Self {
+                self.inner = self.inner.variant(variant);
+                self
+            }
+
+            pub(crate) fn control_size(mut self, size: ControlSize) -> Self {
+                self.inner = self.inner.control_size(size);
+                self
+            }
+
+            pub(crate) fn aria_disabled(mut self, disabled: bool) -> Self {
+                self.aria_disabled = disabled;
+                self.inner = self.inner.aria_disabled(disabled);
+                self
+            }
+
+            pub(crate) fn press_on_return(mut self, enabled: bool) -> Self {
+                self.inner = self.inner.press_on_return(enabled);
+                self
+            }
+
+            pub(crate) fn help(mut self, text: impl Into<String>) -> Self {
+                self.inner = self.inner.help(text);
+                self
+            }
+
+            pub(crate) fn skin_with(
+                mut self,
+                skin: impl FnOnce(ButtonSkin) -> ButtonSkin + 'static,
+            ) -> Self {
+                self.inner = self.inner.skin_with(skin);
+                self
+            }
+
+            pub(crate) fn on_press<M>(mut self, handler: impl IntoPressHandler<M>) -> Self {
+                self.inner = self.inner.on_press(handler);
+                self
+            }
+
+            pub(crate) fn build(self, k: &Kit) -> El {
+                let still = self.answers || self.disabled || self.aria_disabled;
+                let button = self.inner.build(k);
+                if still {
+                    button
+                } else {
+                    button.press_scale(theme::pressed_scale(0.0, theme::BUTTON))
+                }
+            }
+        }
+
+        #[expect(
+            dead_code,
+            reason = "not all of them are used here, but branches that are not merged may"
+        )]
+        impl $name {
+            pub(crate) fn disabled(mut self, disabled: bool) -> Self {
+                self.disabled |= disabled;
+                self.inner = self.inner.disabled(disabled);
+                self
+            }
+
+            pub(crate) fn pressed(mut self, on: bool) -> Self {
+                self.inner = self.inner.pressed(on);
+                self
+            }
+
+            pub(crate) fn expanded(mut self, on: bool) -> Self {
+                self.inner = self.inner.expanded(on);
+                self
+            }
+
+            pub(crate) fn shortcut(mut self, shortcut: impl Into<String>) -> Self {
+                self.inner = self.inner.shortcut(shortcut);
+                self
+            }
+        }
+    };
+}
+
+pressed!(Button, ButtonVariant);
+pressed!(IconButton, IconButtonVariant);
+
+#[expect(dead_code, reason = "as above")]
+impl Button {
+    pub(crate) fn icon(mut self, icon: &'static Icon) -> Self {
+        self.inner = self.inner.icon(icon);
+        self
+    }
+}
+
+impl Button {
+    pub(super) fn answers(mut self) -> Self {
+        self.answers = true;
+        self
+    }
+}
+
+impl IconButton {
+    pub(crate) fn label(mut self, label: impl Into<String>) -> Self {
+        self.inner = self.inner.label(label);
+        self
+    }
+}

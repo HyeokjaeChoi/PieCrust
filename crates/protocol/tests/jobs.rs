@@ -112,9 +112,9 @@ fn cp03_end_of_a_command_reads_like_another_one() {
     let standing = |state| job("x", state, 0, until, "").standing(9_000);
     for (state, expected, failed) in [
         (State::Running, "실행 중 · 2시간 30분", false),
-        (State::Exited(0), "끝남 · 종료 코드 0 · 1시간 2분", false),
+        (State::Exited(0), "완료 · 종료 코드 0 · 1시간 2분", false),
         (State::Exited(3), "실패 · 종료 코드 3 · 1시간 2분", true),
-        (State::Killed(9), "강제로 끝남 · signal 9 · 1시간 2분", true),
+        (State::Killed(9), "강제 종료됨 · signal 9 · 1시간 2분", true),
         (State::Stopped, "멈춤 · 1시간 2분", false),
         (State::NotStarted, "시작하지 못함 · 1시간 2분", true),
         (State::Failed, "실패 · 1시간 2분", true),
@@ -204,7 +204,7 @@ fn cp09_explorer_is_shown_with_another_state_than_the_extension_wrote() {
     };
     let expected = [
         (6, State::Running, "실행 중 · 4초", false),
-        (5, State::Done, "끝남 · 1분 5초", false),
+        (5, State::Done, "완료 · 1분 5초", false),
         (4, State::Limit, "한도에 닿아 멈춤 · 10분 0초", false),
         (3, State::Failed, "실패 · 0초", true),
         (2, State::Stopped, "멈춤 · 0초", false),

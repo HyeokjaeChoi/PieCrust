@@ -20,7 +20,7 @@ use std::{fs, thread};
 
 use piecrust_policy::cost::Ledger;
 use piecrust_policy::path::PathFlavor;
-use piecrust_proxy::{Config, Fake, Proxy, Search, Spending};
+use piecrust_proxy::{Config, Fake, Makers, Proxy, Search, Spending};
 use piecrust_testkit::{FakeGitHub, Fate, GitRequest, Place, SERVER};
 use secrecy::ExposeSecret;
 use tokio::task::JoinHandle;
@@ -209,7 +209,7 @@ async fn start(
         ..Fake::default()
     };
     let config = Config {
-        llm_key: "sk-ant-MARKER-OF-THE-REAL-KEY".into(),
+        makers: Makers::default(),
         git_token: Arc::new(|| Ok(Some(TOKEN.into()))),
         mcp: Vec::new(),
         mcp_token: Arc::new(|_| Ok(None)),
@@ -433,6 +433,15 @@ fn packs() -> usize {
     open.filter_map(|file| is_pack(file.ok()?.path())).count()
 }
 
+/// The pictures and tests of the UIs draw cards with the warnings of the test kit.
+#[test]
+fn cp11_cards_that_are_looked_at_have_other_warnings_than_the_real_ones() {
+    use piecrust_testkit::fixtures::{CALL_WARNINGS, COMMAND_WARNINGS, PUSH_WARNINGS};
+    assert_eq!(PUSH_WARNINGS, [MAY_DROP, NOT_CHECKED, UNRELATED]);
+    assert_eq!(COMMAND_WARNINGS, [RUNS_CODE, OUTSIDE, FILES, ENDS]);
+    assert_eq!(CALL_WARNINGS, [WITH_TOKEN, ANYONE, ANSWER]);
+}
+
 /// The intent is on the disk, then the push goes out, then its result is on the disk, and then
 /// somebody hears of it.
 #[tokio::test]
@@ -457,7 +466,7 @@ async fn cp02_push_comes_before_its_intent_or_the_news_before_its_result() {
             new: new.clone(),
             bytes,
         },
-        warnings: [NOT_CHECKED, UNRELATED, MAY_DROP].map(str::to_owned).into(),
+        warnings: [MAY_DROP, NOT_CHECKED, UNRELATED].map(str::to_owned).into(),
         unknown: 0,
         unanswered: None,
         expires: question.expires,

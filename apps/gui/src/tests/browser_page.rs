@@ -18,7 +18,7 @@ const WIDE_JPEG: &str = include_str!("wide.jpg.b64");
 /// A small picture that is no JPEG.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR42mM4oaEBRwzEcQDRQxGBoNNuZAAAAABJRU5ErkJggg==";
 const PICTURE: &str = "페이지 화면";
-const PUT_DOWN: &str = "내리기";
+const PUT_DOWN: &str = "나중에";
 
 fn tab(id: u32, of_agent: bool, title: &str, address: &str) -> Tab {
     Tab {

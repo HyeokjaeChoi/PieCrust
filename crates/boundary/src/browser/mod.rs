@@ -84,7 +84,7 @@ const PROGRAMS: [&str; 6] = [
 
 /// What the browser is made of. It starts when it is first needed.
 #[derive(Debug)]
-pub(crate) struct Maker {
+pub(crate) struct Launcher {
     pub(crate) seat: Seat,
     pub(crate) servers: Servers,
     pub(crate) policy: Arc<Mutex<Policy>>,
@@ -102,9 +102,9 @@ pub(crate) struct Browser {
 
 impl Browser {
     /// Must be called inside the runtime of the proxy.
-    pub(crate) fn new(maker: Maker, requests: mpsc::Receiver<PageRequest>) -> Self {
+    pub(crate) fn new(launcher: Launcher, requests: mpsc::Receiver<PageRequest>) -> Self {
         let (jobs, asked) = mpsc::channel(JOBS);
-        let desk = Arc::new(Desk::new(maker, jobs));
+        let desk = Arc::new(Desk::new(launcher, jobs));
         let mut tasks = JoinSet::new();
         tasks.spawn(serve(Arc::clone(&desk), requests));
         tasks.spawn(tend(Arc::clone(&desk), asked));
@@ -129,7 +129,7 @@ impl Drop for Browser {
 /// The browser of a session, whether Chrome runs or not.
 #[derive(Debug)]
 struct Desk {
-    maker: Maker,
+    launcher: Launcher,
     now: Mutex<Now>,
     /// Chrome is started once, however many want it.
     starting: Semaphore,
@@ -252,9 +252,9 @@ impl Drop for Starts<'_> {
 }
 
 impl Desk {
-    fn new(maker: Maker, jobs: mpsc::Sender<Job>) -> Self {
+    fn new(launcher: Launcher, jobs: mpsc::Sender<Job>) -> Self {
         Self {
-            maker,
+            launcher,
             now: Mutex::default(),
             starting: Semaphore::new(1),
             changed: Arc::new(watch::Sender::new(())),
@@ -306,7 +306,7 @@ impl Desk {
         }
         self.changed.send_replace(());
         let _starts = Starts(self);
-        let started = self.maker.start(Arc::clone(&self.changed)).await;
+        let started = self.launcher.start(Arc::clone(&self.changed)).await;
         let mut now = self.now();
         match started {
             Ok(running) => {
@@ -349,9 +349,9 @@ impl Desk {
     async fn open(&self, wanted: &str) -> Result<(), Problem> {
         let to = address(wanted).map_err(|refusal| said(refusal.to_string()))?;
         if let Place::Inside(port) = to.place()
-            && !self.maker.servers.runs(*port).await
+            && !self.launcher.servers.runs(*port).await
         {
-            let running = self.maker.servers.running();
+            let running = self.launcher.servers.running();
             let running: Vec<String> = running.iter().map(ToString::to_string).collect();
             let others = match running.as_slice() {
                 [] => "No server runs in the sandbox".to_owned(),
@@ -364,10 +364,10 @@ impl Desk {
         let chrome = self.chrome().await?;
         if let Place::Outside(host) = to.place() {
             let name = host.to_string();
-            if let Err(Denial::NotListed(host)) = decide(&self.maker.policy, &name) {
+            if let Err(Denial::NotListed(host)) = decide(&self.launcher.policy, &name) {
                 chrome.pages.project.ask(host).await.map_err(said)?;
             }
-            decide(&self.maker.policy, &name).map_err(|denial| said(denied(&denial)))?;
+            decide(&self.launcher.policy, &name).map_err(|denial| said(denied(&denial)))?;
         }
         let page = match chrome.of_agent() {
             Some(page) => page,
@@ -400,7 +400,7 @@ impl Desk {
     ) -> Result<(), String> {
         let to = address(wanted).map_err(|refusal| for_user(refusal).to_owned())?;
         if let Place::Inside(port) = to.place()
-            && !self.maker.servers.runs(*port).await
+            && !self.launcher.servers.runs(*port).await
         {
             return Err(format!("샌드박스 안의 {port}번 포트에 서버가 없습니다"));
         }
@@ -451,7 +451,7 @@ impl Desk {
         let Some(number) = chrome.with(wants) else {
             return Ok(());
         };
-        match decide(&self.maker.policy, &host) {
+        match decide(&self.launcher.policy, &host) {
             Ok(()) => {}
             Err(Denial::NotListed(asked)) => {
                 let answer = chrome.pages.project.ask(asked).await;
@@ -668,7 +668,7 @@ impl Hands {
     }
 }
 
-impl Maker {
+impl Launcher {
     async fn start(&self, changed: Arc<watch::Sender<()>>) -> Result<Running, Unfit> {
         // Also what is left of one whose start was cut off.
         let (seat, reach, home) = (self.seat.clone(), self.reach.clone(), self.home.clone());

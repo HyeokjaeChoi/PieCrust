@@ -45,7 +45,7 @@ GUI에 브라우저 패널을 두고, 에이전트에게도 같은 브라우저�
 - 페이지는 자기 listener로만 나가고 거기서는 정책이 연 곳에만 닿는다: `cp24_chrome_goes_around_the_listener`, `cp24_page_reaches_loopback_or_the_lan`, `cp24_project_page_reaches_a_host_outside_the_policy`
 - 제한을 따르지 않는 Chrome은 쓰지 않는다: `cp24_chrome_that_ignores_a_switch_is_used`
 - 프로필과 Chrome은 세션과 함께 없어진다: `cp24_chrome_outlives_its_session`, `cp24_browser_outlives_a_killed_session_process`
-- 새 host는 사용자가 허용해야 열리고, 도구의 부탁은 세션의 token이 있어야 듣는다: `cp24_host_is_opened_without_the_users_word`, `cp24_request_for_the_browser_is_obeyed_without_the_token`
+- 새 호스트는 사용자가 허용해야 열리고, 도구의 부탁은 세션의 token이 있어야 듣는다: `cp24_host_is_opened_without_the_users_word`, `cp24_request_for_the_browser_is_obeyed_without_the_token`
 - 바깥 페이지에는 사용자의 글쇠가 가지 않고, 에이전트는 사용자의 탭을 모른다: `cp24_user_types_a_login_into_an_outside_page_of_a_project_tab`, `cp24_agent_hears_of_a_tab_of_the_user`
 - 승인 카드가 떠 있는 동안 페이지는 보이지 않고 눌리지 않는다: `cp10_gui_page_draws_beside_an_open_approval`, `cp13_gui_key_or_click_reaches_the_page_under_an_approval`
 - 웹 탭은 쿠키와 저장소를 프로젝트 탭과 나누지 않고, 공인 주소에만 닿고 샌드박스 안에는 닿지 않는다: `cp24_tabs_of_two_kinds_share_a_cookie`, `cp24_page_of_the_web_reaches_this_computer_or_the_sandbox`, `cp24_chrome_goes_around_the_listener`

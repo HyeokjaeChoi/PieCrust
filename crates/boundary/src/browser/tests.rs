@@ -118,7 +118,7 @@ impl World {
         let (browser, requests) = mpsc::channel(1);
         let policy = Arc::new(Mutex::new(read(policy)));
         let config = Config {
-            llm_key: "sk-ant-MARKER-OF-THE-REAL-KEY".into(),
+            makers: piecrust_proxy::Makers::default(),
             git_token: Arc::new(|| Ok(None)),
             mcp: Vec::new(),
             mcp_token: Arc::new(|_| Ok(None)),
@@ -134,7 +134,7 @@ impl World {
         let proxy = Proxy::start(config).await.unwrap();
         let seen = Arc::default();
         serve(&proxy, PORT, pages, &seen);
-        let maker = Maker {
+        let launcher = Launcher {
             seat: Seat::new(&directory.join("session")),
             servers: Servers {
                 proxy: proxy.servers(),
@@ -148,7 +148,7 @@ impl World {
         let serves = listed.wait_for(|servers| servers.iter().any(|server| server.running));
         assert!(timeout(PATIENCE, serves).await.is_ok_and(|it| it.is_ok()));
         Self {
-            browser: Browser::new(maker, requests),
+            browser: Browser::new(launcher, requests),
             questions,
             seen,
             dialed,
@@ -255,16 +255,16 @@ impl World {
     /// Starts this program with these switches in the place of the one that is found.
     async fn start(&self, program: &Path, more: &[String]) -> Result<Running, Unfit> {
         let desk = &self.browser.desk;
-        let way_out = |way| Arc::new(desk.maker.servers.pages(way).unwrap());
+        let way_out = |way| Arc::new(desk.launcher.servers.pages(way).unwrap());
         let ways_out = Both {
             project: way_out(Way::Project),
             web: way_out(Way::Web),
         };
         let mut all = switches(&ways_out.project.address());
         all.extend_from_slice(more);
-        let policy = Arc::clone(&desk.maker.policy);
+        let policy = Arc::clone(&desk.launcher.policy);
         let changed = Arc::clone(&desk.changed);
-        Chrome::start(&desk.maker.seat, program, all, ways_out, policy, changed).await
+        Chrome::start(&desk.launcher.seat, program, all, ways_out, policy, changed).await
     }
 
     /// The same, and it is the browser from now on.
@@ -275,7 +275,7 @@ impl World {
     }
 
     fn seat(&self) -> &Seat {
-        &self.browser.desk.maker.seat
+        &self.browser.desk.launcher.seat
     }
 
     fn let_go(&self) {
@@ -751,7 +751,7 @@ async fn cp24_host_is_opened_without_the_users_word() {
     let (desk, questions) = (&world.browser.desk, &mut world.questions);
     let yes = async {
         let question = host(questions.recv().await);
-        *desk.maker.policy.lock().unwrap() = read("domains = ['new.example']");
+        *desk.launcher.policy.lock().unwrap() = read("domains = ['new.example']");
         question.answer(Ok(()));
     };
     let (answer, ()) = tokio::join!(desk.answer(&request), yes);
@@ -2058,7 +2058,7 @@ async fn cp24_input_of_the_user_does_something_else() {
         assert_eq!(question.host().to_string(), "not-open.example");
         if yes {
             let policy = read("domains = ['not-open.example']");
-            *world.browser.desk.maker.policy.lock().unwrap() = policy;
+            *world.browser.desk.launcher.policy.lock().unwrap() = policy;
             question.answer(Ok(()));
             ui.until("the page anew", |ui| {
                 ui.seen.blocked.is_empty() && world.seen().len() > before
