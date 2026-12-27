@@ -62,7 +62,9 @@ tests! {
         cp04_undo_brings_back_a_repository_that_runs_a_program
         cp21_file_with_an_odd_name_is_lost_or_not_put_back
         cp21_half_an_undo_is_told_as_a_whole_one
-        cp21_killed_undo_loses_a_file_or_its_way_back
+        cp21_undo_killed_before_a_file_loses_one_or_its_way_back
+        cp21_undo_killed_half_way_loses_a_file_or_its_way_back
+        cp21_undo_killed_after_the_files_loses_one_or_its_way_back
         cp21_undo_beside_another_session_changes_its_files
         cp21_undo_overwrites_what_changed_since_it_was_shown
         cp21_undo_takes_a_change_of_the_user_along

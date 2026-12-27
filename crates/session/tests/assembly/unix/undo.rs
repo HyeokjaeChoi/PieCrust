@@ -296,8 +296,53 @@ fn left(home: &Home) -> Tried<Vec<String>> {
     Ok(names.filter(|name| name.starts_with(".piecrust")).collect())
 }
 
-pub(crate) fn cp21_killed_undo_loses_a_file_or_its_way_back() -> Tried {
-    const COUNT: usize = 300;
+/// The files that a killed undo puts back.
+const COUNT: usize = 300;
+
+/// Whether an undo has come this far, in the session that it leads to.
+type Reached = fn(&Home, &SessionId) -> bool;
+
+/// Whether the way back from this session is written down.
+fn noted(home: &Home, id: &SessionId) -> bool {
+    let noted = |(_, runs): (_, Value)| {
+        let runs = runs["runs"].as_array().cloned().unwrap_or_default();
+        runs.iter()
+            .any(|run| run["session"] == id.as_str() && !run["back"].is_null())
+    };
+    home.runs().is_ok_and(noted)
+}
+
+pub(crate) fn cp21_undo_killed_before_a_file_loses_one_or_its_way_back() -> Tried {
+    killed_undos([
+        ("at the start", |_, _| true),
+        ("before the first file", noted),
+    ])
+    .map(drop)
+}
+
+pub(crate) fn cp21_undo_killed_half_way_loses_a_file_or_its_way_back() -> Tried {
+    let half = killed_undos([
+        ("after the first", |home, _| old(home, COUNT) != Ok(0)),
+        ("half way", |home, _| {
+            old(home, COUNT).is_ok_and(|old| old >= COUNT / 2)
+        }),
+    ])?;
+    check(half > 0, "no kill came half way", half)
+}
+
+pub(crate) fn cp21_undo_killed_after_the_files_loses_one_or_its_way_back() -> Tried {
+    killed_undos([
+        ("after the last", |home, _| old(home, COUNT) == Ok(COUNT)),
+        ("when it is told", |home, id| {
+            home.folder(id).join("restored.json").exists()
+        }),
+    ])
+    .map(drop)
+}
+
+/// Each step kills the process that puts the files back as soon as it has come this far. Returns
+/// how many of the kills came half way.
+fn killed_undos(steps: [(&str, Reached); 2]) -> Tried<usize> {
     let root = Root::new()?;
     let script = [bash("for f in f*; do printf new > $f; done"), done()];
     let home = Home::new(&root, script)?;
@@ -309,28 +354,6 @@ pub(crate) fn cp21_killed_undo_loses_a_file_or_its_way_back() -> Tried {
     let earlier: SessionId = ui.id.parse().map_err(said)?;
     let message = first(&ui)?;
 
-    // Each kills the process that puts the files back as soon as it has come this far.
-    type Reached = fn(&Home, &SessionId) -> bool;
-    let runs = |home: &Home, id: &SessionId| {
-        let noted = |(_, runs): (_, Value)| {
-            let runs = runs["runs"].as_array().cloned().unwrap_or_default();
-            runs.iter()
-                .any(|run| run["session"] == id.as_str() && !run["back"].is_null())
-        };
-        home.runs().is_ok_and(noted)
-    };
-    let steps: [(&str, Reached); 6] = [
-        ("at the start", |_, _| true),
-        ("before the first file", runs),
-        ("after the first", |home, _| old(home, COUNT) != Ok(0)),
-        ("half way", |home, _| {
-            old(home, COUNT).is_ok_and(|old| old >= COUNT / 2)
-        }),
-        ("after the last", |home, _| old(home, COUNT) == Ok(COUNT)),
-        ("when it is told", |home, id| {
-            home.folder(id).join("restored.json").exists()
-        }),
-    ];
     let mut half = 0;
     for (at, (step, reached)) in steps.into_iter().enumerate() {
         let look = ui.look(At::Message(message))?;
@@ -350,7 +373,7 @@ pub(crate) fn cp21_killed_undo_loses_a_file_or_its_way_back() -> Tried {
         #[expect(clippy::disallowed_methods, reason = "nothing says when")]
         thread::sleep(Duration::from_millis(300));
         let count = old(&home, COUNT).map_err(|why| format!("{step}: {why}"))?;
-        let noted = runs(&home, &branch);
+        let noted = noted(&home, &branch);
         half += usize::from(0 < count && count < COUNT);
 
         ui = home.open(Open::Existing(branch.to_string()))?;
@@ -386,8 +409,8 @@ pub(crate) fn cp21_killed_undo_loses_a_file_or_its_way_back() -> Tried {
         ui = home.go(ui, &back)?;
         same(step, old(&home, COUNT)?, 0)?;
     }
-    check(half > 0, "no kill came half way", half)?;
-    ui.end()
+    ui.end()?;
+    Ok(half)
 }
 
 /// The states that a killed process can leave, made by hand, so that none of them depends on
