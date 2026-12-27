@@ -120,13 +120,31 @@ for (const [name, message, names] of [
     assert.match(stderr, message);
   });
 }
-const others = list(required.filter((name) => !name.includes('_gui_')));
+// The GUI's own tests, by where they are: a name need not say it.
+const defined = (...where) => new Set(git('grep', '-hoE', 'fn [a-z0-9_]+', '--', ...where).stdout.split(/\n|fn /));
+const [inGui, elsewhere] = [defined('apps/gui'), defined('*.rs', ':!apps/gui')];
+const ofGui = required.filter((name) => inGui.has(name) && !elsewhere.has(name));
+const others = required.filter((name) => !ofGui.includes(name));
 // Windows asks for none of them.
-test('asks for the GUI tests unless the GUI is left out', { skip: others === list(required) }, () => {
-  assert.equal(rules(['tests', 'without-gui'], others).status, 0);
-  const { status, stderr } = rules(['tests'], others);
+test('asks for the GUI tests unless the GUI is left out', { skip: os === 'windows' }, () => {
+  assert.ok(ofGui.some((name) => !name.includes('_gui_')));
+  assert.deepEqual(rules(['tests', 'without-gui'], list(others)), { status: 0, stderr: '' });
+  const { status, stderr } = rules(['tests'], list(others));
   assert.equal(status, 1);
-  assert.match(stderr, /required test is missing: \w+_gui_/);
+  assert.deepEqual(stderr.match(/(?<=missing: )\w+/g), ofGui);
+});
+test('asks for every other test when the GUI is left out', () => {
+  const { status, stderr } = rules(['tests', 'without-gui']);
+  assert.equal(status, 1);
+  assert.deepEqual(stderr.match(/(?<=missing: )\w+/g), others);
+});
+test('asks for a GUI test that is gone, also when the GUI is left out', () => {
+  const path = join(copy, 'docs/critical-paths.md');
+  writeFileSync(path, criticalPaths.replace(/^\| CP-/m, '| CP-07 | `cp07_gui_gone` | all |\n| CP-'));
+  const { status, stderr } = rules(['tests', 'without-gui'], list(others));
+  writeFileSync(path, criticalPaths);
+  assert.equal(status, 1);
+  assert.match(stderr, /required test is missing: cp07_gui_gone\n/);
 });
 test('rejects a required test row that it cannot read', () => {
   appendFileSync(join(copy, 'docs/critical-paths.md'), '| CP-07 | `cp07_x` | macOS |\n');

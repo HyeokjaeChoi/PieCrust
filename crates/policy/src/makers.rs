@@ -49,6 +49,25 @@ pub struct Maker {
     /// The first event of an answer already says what was read. Otherwise only the last one counts.
     pub begins: bool,
     pub models: &'static [Model],
+    /// Whether anybody has used it with a real key. Every list says so until then.
+    pub tried: bool,
+    pub terms: Terms,
+}
+
+/// What the documents of a maker say about what it gets from a user, in the words for the user.
+/// `None` is what was not found there, and a user must not read it as a promise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Terms {
+    /// In which country it is worked on and kept.
+    pub place: Option<&'static str>,
+    pub kept: Option<&'static str>,
+    /// Whether models learn from it.
+    pub training: Option<&'static str>,
+    /// What somebody who writes programs could do without knowing that it is not allowed.
+    pub limits: Option<&'static str>,
+    /// The documents, and the day they were read.
+    pub sources: &'static [&'static str],
+    pub read: &'static str,
 }
 
 pub static ANTHROPIC: Maker = Maker {
@@ -62,6 +81,23 @@ pub static ANTHROPIC: Maker = Maker {
     betas: &crate::llm::BETAS,
     begins: true,
     models: &MODELS,
+    tried: true,
+    terms: Terms {
+        place: Some("보관은 미국, 처리는 여러 나라"),
+        kept: Some(
+            "30일 안에 지움. Fable과 Mythos, Opus 5.6은 적어도 30일 둠. 사용 정책에 걸린 것은 2년까지, \
+             그 점수는 7년까지 둠. 법이 요구하면 더 둘 수 있음",
+        ),
+        training: Some("쓰지 않음"),
+        limits: Some("경쟁하는 제품을 만들거나 경쟁하는 모델을 학습시키는 데 쓸 수 없음"),
+        sources: &[
+            "platform.claude.com/docs/en/manage-claude/data-residency",
+            "privacy.claude.com/en/articles/7996866",
+            "support.claude.com/en/articles/15425695",
+            "www.anthropic.com/legal/commercial-terms",
+        ],
+        read: "2026-12-27",
+    },
 };
 
 /// Writing into its cache costs as much as other input. It counts what the model thinks as output,
@@ -93,6 +129,21 @@ pub static MINIMAX: Maker = Maker {
             )
         },
     ],
+    tried: false,
+    terms: Terms {
+        place: Some(
+            "보관은 미국. 처리를 다른 회사에 맡길 수 있고, 어느 나라에서 하는지는 문서에서 찾지 못함. \
+             회사는 싱가포르",
+        ),
+        kept: Some("기간이 적혀 있지 않음. 필요한 동안 둔다고 함"),
+        training: Some("넣은 것과 답을 서비스를 만들고 고치는 데 쓸 수 있다고 함"),
+        limits: Some("답을 다른 AI 모델을 고치는 데 쓸 수 없음"),
+        sources: &[
+            "platform.minimax.io/protocol/privacy-policy",
+            "platform.minimax.io/protocol/terms-of-service",
+        ],
+        read: "2026-12-26",
+    },
 };
 
 /// No two of them have a model of the same name.

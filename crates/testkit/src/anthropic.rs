@@ -348,7 +348,8 @@ impl<'a, C: Write> Stream<'a, C> {
             "stop_reason": null,
             "stop_sequence": null,
             "usage": {"input_tokens": 10, "cache_creation_input_tokens": 0,
-                "cache_read_input_tokens": 0, "output_tokens": 1},
+                "cache_read_input_tokens": 0, "output_tokens": 1,
+                "inference_geo": "global"},
         });
         stream.event("message_start", json!({ "message": message }))?;
         stream.event("ping", json!({}))?;

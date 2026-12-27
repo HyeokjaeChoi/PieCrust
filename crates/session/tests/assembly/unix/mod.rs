@@ -64,13 +64,17 @@ tests! {
         cp04_undo_brings_back_a_repository_that_runs_a_program
         cp21_file_with_an_odd_name_is_lost_or_not_put_back
         cp21_half_an_undo_is_told_as_a_whole_one
-        cp21_killed_undo_loses_a_file_or_its_way_back
+        cp21_undo_killed_before_a_file_loses_one_or_its_way_back
+        cp21_undo_killed_half_way_loses_a_file_or_its_way_back
+        cp21_undo_killed_after_the_files_loses_one_or_its_way_back
         cp21_terminal_writes_while_files_are_put_back
         cp21_undo_beside_another_session_changes_its_files
         cp21_undo_overwrites_what_changed_since_it_was_shown
         cp21_undo_takes_a_change_of_the_user_along
         #[cfg(target_os = "macos")] cp21_undo_without_room_begins_all_the_same
         cp21_slow_recording_holds_up_the_run_or_is_not_said
+        cp08_refused_prompt_holds_up_what_its_ui_says_next
+        cp21_refused_prompt_ends_the_recording_of_a_later_run
         cp21_large_folder_is_recorded_or_not_said
         cp21_file_that_was_closed_comes_back_older_than_it_was
         cp21_way_back_goes_early_or_unsaid;
@@ -197,7 +201,10 @@ tests! {
         cp30_choice_that_is_not_written_down_changes_the_model
         cp30_choice_without_a_key_changes_the_model_or_says_nothing
         cp30_branch_goes_on_with_another_model_than_the_chosen_one
-        cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone;
+        cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone
+        cp30_conversation_without_its_key_does_not_open_or_sends_unasked
+        cp30_change_of_maker_is_not_said
+        cp30_session_without_its_first_key_does_not_open_or_sends_unasked;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token
@@ -226,6 +233,7 @@ tests! {
         cp08_session_outlives_its_last_ui
         cp08_turn_without_any_ui_never_ends
         cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again
+        cp08_ui_that_answers_is_cut_while_its_prompt_waits
         cp08_abort_is_lost_when_the_ui_opens_another_session
         cp08_descendant_outlives_a_killed_turn
         cp08_files_of_a_killed_session_stay
@@ -413,6 +421,9 @@ fn run(arguments: &[&str]) -> Tried {
     }
     if *arguments == [cp09::FEW_DESCRIPTORS] {
         return cp09::be_without_descriptors();
+    }
+    if *arguments == [cp09::FLOODED] {
+        return cp09::be_flooded();
     }
     // Before anything is skipped: a name that is not here must not pass.
     if !TESTS.iter().any(|(name, _)| asked(name)) {
