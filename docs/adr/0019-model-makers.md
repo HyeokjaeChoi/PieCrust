@@ -26,7 +26,7 @@
 
 ## 어디로 나가나
 
-- **한 세션의 내용은 사용자가 그 세션에서 모델을 고른 제공사에만 간다.** 시작할 때의 모델과 UI에서 고른 모델이 그 제공사를 연다. 키가 있어도 고르지 않은 제공사로 가는 요청은 거부한다. 안의 코드가 다른 제공사의 길을 직접 부르거나 탐색자가 다른 모델을 골라도 같다. 한 번 연 것은 세션이 끝날 때까지 열려 있다. 대화가 이미 갔기 때문이다.
+- **한 세션의 내용은 사용자가 그 세션에서 마지막으로 고른 모델의 제공사에만 간다.** 시작할 때의 모델과 UI에서 고른 모델이 그 제공사를 연다. 키가 있어도 고르지 않은 제공사로 가는 요청은 거부한다. 안의 코드가 다른 제공사의 길을 직접 부르거나 탐색자가 다른 모델을 골라도 같다. 전에 고른 제공사도 거부한다. 읽은 키는 세션 프로세스가 기억하므로 돌아갈 때 다시 묻지 않는다.
 - **길은 제공사마다 하나다.** `<proxy>/llm/<제공사>/…`로 들어온다. 이름은 표에서 찾을 뿐이고 host, 경로, 인증 header는 표의 상수다. 안의 header는 옮기지 않는다. 그래서 키는 자기 host에만 붙는다. redirect는 따르지 않는다.
 - **표의 모든 host는 터널로 열리지 않는다.** Anthropic에서 지금 그런 것처럼, 터널은 안에서 고른 키와 읽지 않은 본문을 나른다. 정책 파일에 적어도 같다.
 
@@ -57,6 +57,8 @@
 ## 제공사를 바꾸면
 
 pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구의 답만 새 모델에 보낸다(코드에서 확인했다). proxy는 고치지 않는다. 대화 **전체**가 새 제공사로 가고 cache도 처음부터다. 고르는 줄에 제공사의 이름이 있으므로 다시 묻지 않고, 바꾼 자리에 "여기부터 OpenAI. 지금까지의 대화가 함께 갔습니다"를 남긴다.
+
+고른 때부터 앞의 제공사로는 새 요청이 나가지 않는다. pi는 `set_model`과 prompt를 함께 처리하고 `set_model`이 실패할 수도 있으므로, pi의 확인을 기다리지 않고 proxy가 거부한다. 그래서 고른 것은 pi에게 말하기 전에 밖에 적고, 갈라내기는 앞서 고른 것이 정해진 뒤에 한다. 도는 turn은 멈추지 않는다. pi는 같은 turn의 다음 요청부터 새 모델을 쓴다(1.10.0에서 확인했다). 바꾸는 순간에 막 나가려던 요청만 거부될 수 있고, 그러면 화면이 까닭과 할 일을 한 줄로 말한다. pi는 그 거부를 받고 다시 시도하지 않는다. 이미 오고 있는 답은 끝까지 온다. pi가 스스로 하는 요약에도 같은 규칙이 든다.
 
 이어서 여는 세션의 모델은 pi의 말이 아니라 밖에 적어 둔 것으로 연다. pi의 기록은 갈라낸 대화에서 다른 모델로 끝날 수 있어서, 시작할 때 pi에게 고른 모델을 말한다. 그 제공사의 키가 없어졌으면 세션은 열리고, 어느 키가 없는지 말하고, 넣거나 다른 모델을 고를 때까지 아무것도 보내지 않는다(2에서 한다. 그때까지는 시작하지 않고 어느 키가 없는지와 넣는 방법을 말한다). 고른 모델이 표에 없어졌으면 다른 제공사의 모델로 바꾸지 않는다. 세션은 열리고, 옛 이름을 보이고, 고를 때까지 아무것도 보내지 않는다.
 
@@ -120,6 +122,7 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 ## 검사
 
 - 고른 제공사에만 간다: `cp30_code_inside_reaches_a_maker_that_the_user_did_not_choose`, `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after`, `cp30_session_opens_the_maker_that_pi_names`.
+- 마지막으로 고른 곳에만 간다: `cp30_conversation_goes_to_the_maker_before_the_choice_while_pi_has_not_taken_it`, `cp30_request_that_is_on_its_way_goes_to_the_maker_before_the_choice`, `cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read`, `cp30_branch_goes_on_with_another_model_than_the_chosen_one`. 도는 turn은 이어지고 거부는 한 줄로 말한다: `cp30_turn_that_runs_stops_when_the_user_changes_the_maker`, `cp30_refused_request_shows_a_raw_error_or_is_sent_again`.
 - 키는 자기 host와 자기 모델에만: `cp30_key_of_a_maker_goes_to_a_host_that_is_not_its_own`, `cp30_key_goes_to_the_host_of_another_maker`, `cp27_search_goes_out_with_the_key_of_another_maker`.
 - 키는 고를 때 하나만 읽고, 읽지 못하면 모델이 그대로다: `cp30_choice_without_a_key_changes_the_model_or_says_nothing`, `cp30_key_that_is_none_opens_a_maker`.
 - 표에 없는 모델과 남의 기능은 나가지 않는다: `cp30_model_from_outside_the_table_is_sent`, `cp30_feature_of_another_maker_is_asked_for`. 화면의 이름은 표의 것이다: `cp30_model_goes_by_the_name_of_another_one`.
