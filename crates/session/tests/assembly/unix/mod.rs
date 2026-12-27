@@ -73,6 +73,8 @@ tests! {
         cp21_undo_takes_a_change_of_the_user_along
         #[cfg(target_os = "macos")] cp21_undo_without_room_begins_all_the_same
         cp21_slow_recording_holds_up_the_run_or_is_not_said
+        cp08_refused_prompt_holds_up_what_its_ui_says_next
+        cp21_refused_prompt_ends_the_recording_of_a_later_run
         cp21_large_folder_is_recorded_or_not_said
         cp21_file_that_was_closed_comes_back_older_than_it_was
         cp21_way_back_goes_early_or_unsaid;
@@ -417,6 +419,9 @@ fn run(arguments: &[&str]) -> Tried {
     }
     if *arguments == [cp09::FEW_DESCRIPTORS] {
         return cp09::be_without_descriptors();
+    }
+    if *arguments == [cp09::FLOODED] {
+        return cp09::be_flooded();
     }
     // Before anything is skipped: a name that is not here must not pass.
     if !TESTS.iter().any(|(name, _)| asked(name)) {
