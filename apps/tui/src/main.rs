@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use piecrust_client::{
-    Asked, Config, SettingsFile, asked, connect_beside_this_program, doctor, usage,
+    Asked, Config, SettingsFile, asked, connect_beside_this_program, doctor, usage, version,
 };
 
 const NAME: &str = "piecrust";
@@ -18,7 +18,7 @@ fn main() -> ExitCode {
     }
     let open = match asked() {
         Ok(Asked::Begin(open)) => open,
-        Ok(Asked::Version) => return say(&format!("{NAME} {}", env!("CARGO_PKG_VERSION"))),
+        Ok(Asked::Version) => return say(&version(NAME)),
         Ok(Asked::Help) => return say(&format!("{}\n\n{}", usage(NAME), piecrust_headless::USAGE)),
         Ok(Asked::Doctor) => {
             let (report, well) = doctor();

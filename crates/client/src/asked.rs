@@ -28,6 +28,18 @@ pub fn usage(name: &str) -> String {
     )
 }
 
+/// What this build of a UI is made of.
+pub fn version(name: &str) -> String {
+    format!(
+        "{name} {}\ncommit {}\nprotocol {}\npi {}\nrune {}",
+        env!("CARGO_PKG_VERSION"),
+        env!("PIECRUST_COMMIT"),
+        piecrust_protocol::PROTOCOL,
+        env!("PIECRUST_PI"),
+        env!("PIECRUST_RUNE"),
+    )
+}
+
 /// Reads the arguments of this process. An error is a sentence for the user.
 pub fn asked() -> Result<Asked, String> {
     let folder = std::env::current_dir();
@@ -109,6 +121,37 @@ fn same(a: &Path, b: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    mod built {
+        include!("../commit.rs");
+
+        #[test]
+        fn issue_204_release_build_does_not_say_which_commit_it_is() {
+            let folder = std::env::temp_dir().join(format!("piecrust-204-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            assert_eq!(git(&folder, &["rev-parse", "HEAD"]), None);
+            let run = |arguments: &[&str]| git(&folder, arguments);
+            run(&["init", "-q"]);
+            run(&[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@localhost",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=none",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "x",
+            ]);
+            let commit = git(&folder, &["rev-parse", "HEAD"]).unwrap();
+            assert_eq!(commit.len(), 40);
+            std::fs::remove_dir_all(&folder).unwrap();
+        }
+    }
+
     use super::*;
 
     #[test]
