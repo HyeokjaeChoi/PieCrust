@@ -404,7 +404,7 @@ jobs:
           wsl -d Ubuntu-26.04 -u dev -- bash -eux -s <<'EOF'
           cd ~/piecrust
           export CI=1 PATH="/opt/node/bin:$PATH"
-          cargo build --locked -p piecrust-session --examples </dev/null
+          cargo build --locked -p piecrust-session --examples -p piecrust-tui --bins </dev/null
           cargo test --locked -p piecrust-tui --test real -- --test-threads=1 </dev/null
           cargo test --locked -p piecrust-gui --lib -- --test-threads=1 tests::real </dev/null
           cargo build --locked -p piecrust-gui --example gui-replay </dev/null
