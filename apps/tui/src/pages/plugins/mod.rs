@@ -40,7 +40,8 @@ fn hooks(plugin: &Plugin, runs: &Result<Runs, &'static str>, lines: &mut Vec<Lin
         lines.push((hook.title(), theme::PLAIN, 2));
         let command = hook.command.as_str().lines();
         lines.extend(command.map(|line| (line.to_owned(), theme::PLAIN, 4)));
-        if let Some(run) = runs.as_ref().ok().and_then(|runs| runs.0.get(&hook.number)) {
+        let runs = runs.as_ref().ok();
+        if let Some(run) = runs.zip(hook.number).and_then(|(runs, it)| runs.0.get(&it)) {
             let told = format!("{}: {}", Runs::SOURCE.label(), run.standing());
             lines.push((told, theme::QUIET, 4));
         }

@@ -41,6 +41,7 @@ use crate::host_command::Commands;
 use crate::index::{COSTS, SEARCHES};
 use crate::mcp::{MCP_FILE, Mcp, mcp_account};
 use crate::memory::{self, Notes};
+use crate::plugins::Taken;
 use crate::points::Points;
 use crate::repositories::{DotGit, remember};
 #[cfg(target_os = "linux")]
@@ -686,6 +687,7 @@ async fn begin(
     let mcp = Mcp {
         file: inputs.state_dir.join(MCP_FILE),
         servers: Arc::new(servers),
+        of_plugins: Arc::default(),
         remote: proxy.mcp(),
         home: home.clone(),
     };
@@ -722,9 +724,6 @@ async fn begin(
         file.write_all(content.as_bytes())
     };
     settings_file("agent/models.json", &models).map_err(settings)?;
-    if let Some(servers) = mcp.config(&proxy.base_url(), token) {
-        settings_file("agent/mcp.json", &servers).map_err(settings)?;
-    }
     // Defaults and not arguments, so that pi goes on with what the conversation has.
     let mut defaults = match (maker, &model) {
         (Some(maker), Ok(model)) => json!({ "defaultProvider": maker.id, "defaultModel": model }),
@@ -748,7 +747,9 @@ async fn begin(
     let problem = |error| directory_problem(session_dir, error);
     let writable = surroundings.writable().map_err(Refusal::Harness)?;
     let of_notes = inputs.state_dir.clone();
-    let (instructions, prompt, skill_arguments, no_memory, hooks) = part(move || {
+    let names = mcp.servers.iter().map(|(name, _)| name.as_str().to_owned());
+    let names: Vec<String> = names.collect();
+    let (instructions, prompt, skill_arguments, no_memory, hooks, of_plugins) = part(move || {
         let (mut instructions, mut prompt) = instructions::gather(
             &of_files,
             &own_instructions,
@@ -761,16 +762,28 @@ async fn begin(
         let notes = memory::prompt(&of_notes);
         prompt.push_str(notes.as_deref().unwrap_or_default());
         let found = skills::gather(&of_files, &kept_folder, &of_files.confirmed, &writable);
-        let hooks = hooks::gather(&of_files, &kept_folder, &writable, &home);
         Ok(found.and_then(|found| {
             instructions.skills = found.skills;
             instructions.left_out.extend(found.left_out);
-            Ok((instructions, prompt, found.arguments, notes.err(), hooks?))
+            let taken = Taken {
+                names: found.own,
+                servers: names,
+                ..Taken::default()
+            };
+            let (hooks, plugins) = hooks::gather(&of_files, &kept_folder, &writable, &home, taken)?;
+            let arguments = skills::arguments(&of_files.session_dir, &plugins)?;
+            let servers = plugins.into_iter().flat_map(|plugin| plugin.servers);
+            let servers: Vec<_> = servers.collect();
+            Ok((instructions, prompt, arguments, notes.err(), hooks, servers))
         }))
     })
     .await?
     .map_err(problem)?;
     settings_file(PROMPT, &prompt).map_err(settings)?;
+    mcp.of_plugins.get_or_init(|| of_plugins);
+    if let Some(servers) = mcp.config(&proxy.base_url(), token) {
+        settings_file("agent/mcp.json", &servers).map_err(settings)?;
+    }
 
     let text = |path: PathBuf| {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));

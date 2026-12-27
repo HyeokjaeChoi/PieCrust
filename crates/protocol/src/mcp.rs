@@ -27,6 +27,8 @@ impl Sourced for Mcp {
 pub struct Server {
     pub name: Text,
     pub place: Place,
+    /// The plugin that brings it. The others are in the user's configuration.
+    pub plugin: Option<Text>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

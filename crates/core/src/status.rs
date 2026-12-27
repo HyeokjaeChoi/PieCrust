@@ -165,6 +165,8 @@ pub enum CommandOrigin {
     MySkill,
     /// A skill of the workspace that the user has confirmed.
     FolderSkill,
+    /// A skill or a command of a plugin that the user has turned on.
+    Plugin,
 }
 
 impl CommandOrigin {
@@ -175,6 +177,7 @@ impl CommandOrigin {
             Self::MyCommand => "내 명령",
             Self::MySkill => "내 스킬",
             Self::FolderSkill => "이 폴더의 스킬",
+            Self::Plugin => "플러그인",
         }
     }
 }

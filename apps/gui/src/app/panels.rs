@@ -154,6 +154,8 @@ impl Beside {
             Found::Memory(found) => self.memory.arrived(found),
             Found::Mcp(found) => self.mcp.found = Some(found),
             Found::Plugins(found) => self.plugins = Some(found),
+            // Nothing asks for them before the page can show them.
+            Found::PluginFolder(_) | Found::PluginFile(..) => {}
             Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
                 return self.browser.arrived(found);

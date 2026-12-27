@@ -97,8 +97,9 @@ fn plugin<S: 'static>(
         .center_y()
         .child(paragraph(plugin.standing(), theme::NOTE, k.fg.muted).grow(1.0))
         .children(press);
-    let hooks = plugin.hooks.iter().map(|hook| {
-        let ran = runs.0.get(&hook.number).map(|run| {
+    let hooks = plugin.hooks.iter().enumerate().map(|(place, hook)| {
+        let ran = hook.number.and_then(|number| runs.0.get(&number));
+        let ran = ran.map(|run| {
             row()
                 .w_full()
                 .gap(S2)
@@ -108,7 +109,7 @@ fn plugin<S: 'static>(
         });
         let command = paragraph(hook.command.as_str(), theme::CODE, k.fg.neutral);
         col()
-            .key(format!("hook {}", hook.number))
+            .key(format!("hook {place}"))
             .w_full()
             .gap(S1)
             .child(paragraph(hook.title(), theme::NOTE, k.fg.neutral))

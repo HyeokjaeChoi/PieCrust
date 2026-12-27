@@ -106,6 +106,8 @@ pub enum Why {
     TooLong,
     /// Only for starts that do not exist here.
     NeverMatches,
+    /// It wants a value of the settings of its plugin, and there are none here.
+    Settings,
     TooMany,
 }
 
@@ -132,6 +134,9 @@ impl fmt::Display for Unused {
                 MAX_COMMAND >> 10
             ),
             Why::NeverMatches => f.write_str("PieCrust에 없는 시작에만 맞습니다"),
+            Why::Settings => {
+                f.write_str("플러그인의 설정(user_config)을 쓰고, 여기에는 그것이 없습니다")
+            }
             Why::TooMany => write!(f, "훅은 {MAX_HOOKS}개까지만 씁니다. 여기부터 쓰지 않습니다"),
         }
     }
@@ -159,36 +164,44 @@ pub fn parse(text: &str) -> Result<Hooks, NotHooks> {
     let Json::Object(fields) = &file else {
         return Err(NotHooks);
     };
-    let Some(Json::Object(events)) = file.member("hooks") else {
-        return Err(NotHooks);
-    };
+    let events = file.member("hooks").ok_or(NotHooks)?;
     let mut found = Hooks::default();
     for (field, _) in fields {
         if !matches!(field.as_str(), "hooks" | "description" | "$schema") {
             found.leave(field, None, Why::Field(field.clone()));
         }
     }
-    for (event, groups) in events {
-        let Json::List(groups) = groups else {
-            return Err(NotHooks);
-        };
-        for group in groups {
-            for one in read_group(event, group) {
-                if found.hooks.len() + found.unused.len() == MAX_HOOKS {
-                    found.leave(event, None, Why::TooMany);
-                    return Ok(found);
-                }
-                match one {
-                    Ok(hook) => found.hooks.push(hook),
-                    Err(unused) => found.unused.push(unused),
-                }
-            }
-        }
-    }
+    found.add(events)?;
     Ok(found)
 }
 
 impl Hooks {
+    /// Adds those of a map of events. After an error none of them is there.
+    pub(crate) fn add(&mut self, events: &Json<'_>) -> Result<(), NotHooks> {
+        let Json::Object(events) = events else {
+            return Err(NotHooks);
+        };
+        let mut each = Vec::new();
+        for (event, groups) in events {
+            let Json::List(groups) = groups else {
+                return Err(NotHooks);
+            };
+            let read = groups.iter().flat_map(|group| read_group(event, group));
+            each.extend(read.map(|one| (event, one)));
+        }
+        for (event, one) in each {
+            if self.hooks.len() + self.unused.len() >= MAX_HOOKS {
+                self.leave(event, None, Why::TooMany);
+                return Ok(());
+            }
+            match one {
+                Ok(hook) => self.hooks.push(hook),
+                Err(unused) => self.unused.push(unused),
+            }
+        }
+        Ok(())
+    }
+
     fn leave(&mut self, when: &str, command: Option<&str>, why: Why) {
         self.unused.push(Unused::new(when, command, why));
     }
@@ -300,6 +313,9 @@ fn read_hook(when: When, matcher: Option<String>, hook: &Json<'_>) -> Result<Hoo
     }
     if parts().any(|part| shows(part).is_none()) {
         return Err(Why::NotShown);
+    }
+    if parts().any(|part| part.contains("${user_config.")) {
+        return Err(Why::Settings);
     }
     let hook = Hook {
         when,
