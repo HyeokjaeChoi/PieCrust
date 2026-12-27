@@ -170,6 +170,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "파일",
         "브랜치",
         "작업",
+        "터미널",
         "브라우저",
         "할 일",
         "지침과 기억",
@@ -201,10 +202,10 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     let top = ui.names("option");
     assert!(top.len() >= 10 && top.len() <= all.len(), "{top:?}");
     assert_eq!(top, all[..top.len()]);
-    assert!(ui.shows("내 명령. 실패하는 테스트 고치기"));
     for _ in 1..all.len() {
         ui.press(Key::Down);
     }
+    assert!(ui.shows("내 명령. 실패하는 테스트 고치기"));
     let bottom = ui.names("option");
     assert_eq!(bottom, all[all.len() - bottom.len()..]);
     assert!(top.len() + bottom.len() >= all.len());

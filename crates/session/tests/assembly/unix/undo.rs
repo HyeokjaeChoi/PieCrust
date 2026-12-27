@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use super::branch::mine;
 use super::fixture::{PATIENCE, Root, Tried, bash, check, done, outside, said, same};
+use super::terminal::User;
 use super::ui::{Home, Ui, told as refusals, words};
 
 /// The model asks for this content in a file, with the tool for that.
@@ -526,6 +527,83 @@ pub(crate) fn cp21_undo_overwrites_what_changed_since_it_was_shown() -> Tried {
     let mut ui = home.go(ui, &branch)?;
     std::io::Write::write_all(&mut open, b" and more").map_err(said)?;
     home.holds(&[("a", "user"), ("b", "before"), ("c", "")])?;
+    ui.end()
+}
+
+/// Writes a line after the other to this file, and does not end with the shell.
+fn goes_on_writing(home: &Home, ui: Ui, path: &str) -> Tried<Ui> {
+    let mut user = User::at(ui)?;
+    user.types(&format!(
+        "(trap '' HUP TERM INT; n=0; while :; do n=$((n+1)); echo $n >> {path}; done) & echo up"
+    ))?;
+    user.shows("up")?;
+    let until = Instant::now() + PATIENCE;
+    while !home.get(path).ends_with('\n') && Instant::now() < until {
+        thread::yield_now();
+    }
+    Ok(user.ui)
+}
+
+/// How many lines the program has written. None is missing.
+fn lines_of(home: &Home, path: &str) -> Tried<usize> {
+    let text = home.get(path);
+    let lines: Vec<&str> = text.lines().collect();
+    for (at, line) in lines.iter().enumerate() {
+        same(path, *line, (at + 1).to_string().as_str())?;
+    }
+    check(!lines.is_empty(), "nothing was written", path)?;
+    Ok(lines.len())
+}
+
+/// The files are put back when the session has ended whose terminal wrote to them, and that program
+/// has ended with it. What it wrote is there, or can be got back.
+pub(crate) fn cp21_terminal_writes_while_files_are_put_back() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [writes("a", ""), writes("b", "agent"), done()])?;
+    for path in ["a", "b"] {
+        home.put(path, "before")?;
+    }
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    ui.ways_back()?;
+    let earlier: SessionId = ui.id.parse().map_err(said)?;
+    let message = first(&ui)?;
+
+    // It writes to a file that is to be put back: nothing is, and that is said.
+    let look = ui.look(At::Message(message))?;
+    ui = goes_on_writing(&home, ui, "a")?;
+    let branch = ui.branch_with(7, message, all(&look))?;
+    let asked = lines_of(&home, "a")?;
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+    let left = lines_of(&home, "a")?;
+    check(asked < left, "it did not go on", (asked, left))?;
+    ui = home.open(Open::Existing(branch.to_string()))?;
+    tells(&ui, "파일을 되돌리지 않았습니다. 그 사이 파일이 바뀌어")?;
+    same("a", lines_of(&home, "a")?, left)?;
+    home.holds(&[("b", "agent")])?;
+
+    // To one that is not, also while the files are looked at: that one keeps every line, and the
+    // others are put back.
+    ui = home.go(ui, &earlier)?;
+    ui = goes_on_writing(&home, ui, "own")?;
+    let look = ui.look(At::Message(message))?;
+    let branch = ui.branch_with(8, message, choose(&look, |path, _| path != "own"))?;
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+    let own = lines_of(&home, "own")?;
+    ui = home.open(Open::Existing(branch.to_string()))?;
+    tells(&ui, "파일 2개를 되돌렸습니다")?;
+    home.holds(&[("a", "before"), ("b", "before")])?;
+
+    // What the user agreed to lose is not lost either.
+    let way = ui.ways_back()?.ways.first().copied().ok_or("no way back")?;
+    let look = ui.look(At::Restore(way.run))?;
+    let to = ui.take_back(way.run, choose(&look, |path, _| path != "own"))?;
+    let mut ui = home.go(ui, &to)?;
+    same("a", lines_of(&home, "a")?, left)?;
+    same("own", lines_of(&home, "own")?, own)?;
+    home.holds(&[("b", "agent")])?;
     ui.end()
 }
 
