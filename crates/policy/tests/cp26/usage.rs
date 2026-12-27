@@ -217,9 +217,11 @@ fn cp26_count_that_is_missing_or_in_another_form_is_taken_for_nothing() {
         "output_tokens",
     ];
     let usage = |counts: [u64; 4]| {
-        let named = NAMES.iter().zip(counts);
-        let named = named.map(|(name, count)| ((*name).to_owned(), json!(count)));
-        Value::Object(named.collect())
+        let mut usage = json!({"inference_geo": "global"});
+        for (name, count) in NAMES.iter().zip(counts) {
+            usage[*name] = json!(count);
+        }
+        usage
     };
     let answered = |model: &str, first: &Value, last: &Value| {
         let mut start = start(model);

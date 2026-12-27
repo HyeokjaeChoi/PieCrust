@@ -85,8 +85,8 @@ fn cp26_answer_may_get_longer_than_the_limit_pays() {
     let input = most(&asks);
     let mut ledger = limited(DOLLAR);
     let sent = send(&mut ledger, &asks);
-    // Half of what is left after the input, at 2 cents for 1,000 tokens.
-    let pays = (DOLLAR - input * 5) / 2 / 20;
+    // Half of what is left after the input, at 2.2 cents for 1,000 tokens.
+    let pays = (DOLLAR - bound(input * 5)) / 2 / 22;
     let mut expected = asks.clone();
     expected["max_tokens"] = json!(pays);
     assert_eq!(body(&sent), expected);
