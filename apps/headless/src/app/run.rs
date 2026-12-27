@@ -714,7 +714,7 @@ impl Signals {
 mod tests {
     use piecrust_core::Block;
     use piecrust_core::cost::Cost;
-    use piecrust_core::status::Model;
+    use piecrust_core::status::{Effort, Model};
     use serde_json::Value;
 
     use super::*;
