@@ -697,12 +697,16 @@ async fn cp30_own_server_gets_the_key_or_the_conversation_of_another() {
     let (small, big) = (own_body("small"), own_body("big"));
     assert_eq!(world.chat_status(TO_LOCAL, &small).await, 403);
     assert_eq!(world.chat_status(TO_TEAM, &big).await, 403);
-    let closed = [local, team].map(|maker| News::Closed(maker.name));
-    assert_eq!(world.news(), closed);
+    let refused = [local, team].map(|own| News::Closed {
+        maker: own.name,
+        left: false,
+    });
+    assert_eq!(world.news(), refused);
     assert!(world.asked().is_empty() && world.dialed().is_empty());
 
     world.makers.open(team, OTHER_KEY.into()).unwrap();
     world.makers.open(local, SecretString::default()).unwrap();
+    world.makers.choose(Some(local));
     assert_eq!(world.chat_status(TO_LOCAL, &small).await, 200);
     let seen = of_local.try_recv().unwrap();
     let length = format!("content-length: {}", small.len());
@@ -725,6 +729,9 @@ async fn cp30_own_server_gets_the_key_or_the_conversation_of_another() {
     assert!(world.asked().is_empty());
     assert_eq!(world.dialed(), [written]);
 
+    // A model of one is not asked for at the other.
+    assert_eq!(world.chat_status(TO_LOCAL, &big).await, 400);
+    world.makers.choose(Some(team));
     assert_eq!(world.chat_status(TO_TEAM, &big).await, 200);
     let seen = of_team.try_recv().unwrap();
     let (first, headers) = lines(&seen);
@@ -734,8 +741,6 @@ async fn cp30_own_server_gets_the_key_or_the_conversation_of_another() {
     assert_eq!(world.asked(), ["llm.example.com."]);
     assert_eq!(world.dialed(), [written, team_address]);
 
-    // A model of one is not asked for at the other.
-    assert_eq!(world.chat_status(TO_LOCAL, &big).await, 400);
     assert_eq!(world.chat_status(TO_TEAM, &small).await, 400);
     assert!(of_local.try_recv().is_err() && of_team.try_recv().is_err());
     assert!(requests.try_recv().is_err());
@@ -754,6 +759,7 @@ async fn cp30_own_address_leads_into_the_local_network() {
     fake.routes.insert(SocketAddr::new(inside, 443), there);
     let world = World::new("", fake).await;
     world.makers.open(team, OTHER_KEY.into()).unwrap();
+    world.makers.choose(Some(team));
     let body = own_body("big");
     assert_eq!(world.chat_status(TO_TEAM, &body).await, 403);
     assert_eq!(world.asked(), ["llm.example.com."]);
