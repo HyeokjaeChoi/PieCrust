@@ -431,7 +431,7 @@ UNC와 장치 경로는 파일 시스템을 건드리기 **전에** 문자열로
 | agent stop (Stop) | `gate.sh check` | 코드 변경이 없으면 끝. repo 규칙, 형식 확인, `arch-check`, 작업공간 clippy, 필수 테스트 이름, 순수 crate의 테스트 | 사용자 중단, 연속 8회 상한, 시간 초과 |
 | commit (pre-commit) | `gate.sh fast` | repo 규칙, `cargo fmt --check` | `--no-verify` |
 | push (pre-push) | `gate.sh full` | 위 전부(순수 crate만이 아닌 `cargo nextest run --workspace`, M3부터 명세의 재생 포함), `cargo test --doc`, 이 OS의 탈출 시험과 e2e, TS 테스트, 확장의 `tsc`, `cargo deny check bans licenses sources`. 문서만 바뀌면 규칙만 | `--no-verify` |
-| CI | 6절 | 전부 다시, 세 OS. `rust` job은 `gate.sh full beside-jobs`를 돌리고, `tsc`와 `cargo deny`는 `harness`와 `deps` job이 돈다. 명세의 모델 검사 | 6.3절 |
+| CI | 6절 | 전부 다시, 세 OS. `rust` job은 `gate.sh full beside-jobs`를 돌리고, `tsc`와 `cargo deny`는 `harness`와 `deps` job이 돈다. 명세의 모델 검사. Ubuntu와 macOS의 `rust` job은 테스트를 둘로 나눠 나란히 돈다 | 6.3절 |
 
 - **로컬 hook은 실수를 막는 장치다.** commit 단계에 lint와 테스트가 없는 것은 의도다. Stop과 push가 같은 검사를 한다.
 - `full`은 먼저 여기서 샌드박스와 loopback listener를 쓸 수 있는지 본다. 안 되면 탈출 시험과 e2e를 큰 메시지와 함께 건너뛴다. 에이전트 자신의 샌드박스에서는 안 될 수 있기 때문이고, 같은 이유로 Stop에는 넣지 않는다. CI가 건너뜀 없이 돌린다.
@@ -457,6 +457,8 @@ hook 관리 도구는 쓰지 않는다. hook 파일은 실행 권한으로 커�
 
 ### 6.1 job
 
+Ubuntu와 macOS의 `rust`는 `gate.sh full beside-jobs K/N`으로 테스트를 나눈다(nextest `--partition slice:`). 한 번만 도는 검사는 1번 조각에 있고, git 2.34와 실제 창도 그렇다. matrix에서 조각이 빠지면 `scripts/ci-parts.test.mjs`가, 조각의 합이 전체 목록과 다르면 1번 조각의 `gate.sh`가 실패한다. 조각은 cache 하나를 읽고 1번만 저장한다. cache의 key에는 루트 `Cargo.toml`의 hash가 들어간다. rust-cache의 key가 build profile을 보지 않기 때문이다.
+
 필수 check는 `ci-required` 하나다. `if: always()`로 돌고 나머지 결과를 스크립트로 확인한다. `failure`와 `cancelled`는 실패다. `skipped`는 변경 감지 job이 "영향 없음"이라고 적은 것만 받는다. workflow 수준의 `paths` 필터는 필수 check를 대기 상태로 남겨 병합을 막으므로 쓰지 않는다 ([GitHub](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks)).
 
 | job | 언제 | OS | 필수 | 잡는 것 | 켜는 때 |
@@ -477,7 +479,7 @@ hook 관리 도구는 쓰지 않는다. hook 파일은 실행 권한으로 커�
 
 - 공개 저장소의 표준 runner는 무료다 ([GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). 동시에 도는 macOS job은 5개까지다 ([한도](https://docs.github.com/en/actions/reference/limits)). 이미지는 이름으로 고정한다.
 - Ubuntu의 AppArmor 제한을 끄지 않는다. `ubuntu-26.04` 이미지에는 `bwrap`과 그것만 허용하는 profile이 이미 있다(S1). 이미지가 바뀌면 건너뛰지 않고 실패한다.
-- WSL2의 탈출 시험은 `windows-2025` runner에서 WSL을 설치해 돌린다. 설치에 30초쯤 걸렸다(S3). Windows 네이티브 job은 시작을 거부하는지만 본다.
+- WSL2의 탈출 시험은 `windows-2025` runner에서 WSL을 설치해 돌린다. 설치에 30초쯤 걸렸다(S3). 설치가 배포판 목록을 받지 못해(HTTP 503) 실패한 실행이 있어, 설치 명령만 15, 30, 60, 120초를 쉬고 다섯 번까지 한다. 테스트는 다시 돌리지 않는다. Windows 네이티브 job은 시작을 거부하는지만 본다.
 - `pull_request`에 branch 조건을 두지 않는다. `main`이 아닌 branch 위에 쌓은 PR에서도 CI가 돌아야 한다(6.3절).
 - 모든 workflow는 `permissions: contents: read`, SHA로 고정한 action, `persist-credentials: false`, 제한 시간, PR별 이전 실행 취소, cargo의 `--locked`를 쓴다.
 - **CI에 저장한 secret은 하나도 없다.** 에이전트가 workflow를 고쳐 읽을 수 있기 때문이다(추론). `live-llm`은 저장한 키 대신 실행할 때 받는 짧은 token을 쓴다. `pull_request_target`은 쓰지 않는다.
@@ -844,7 +846,7 @@ UI 없이 도는 시간의 상한(M2a), 승인 화면의 문구와 CP-13의 지�
 
 **산출물.** 먼저 만든 것은 이렇다.
 
-- **실행 환경.** 읽고 쓰는 경로, 허용한 도메인, 이 세션에서 승인한 host, push할 수 있는 저장소, port, 샌드박스, 프로그램 버전. 모두 밖에서 확인한 값이다. 버전은 설치된 파일에서 읽고 프로그램을 돌리지 않는다. 비밀과 그것이 있는 자리는 보이지 않는다.
+- **실행 환경.** 읽고 쓰는 경로, 허용한 도메인, 이 세션에서 승인한 host, push할 수 있는 저장소, port, 샌드박스, 프로그램 버전. 모두 밖에서 확인한 값이다. 버전은 설치된 파일에서 읽고 프로그램을 돌리지 않는다. 비밀과 그것이 있는 자리는 보이지 않는다. 웹 검색을 켜고 끄는 자리와 이 세션의 검색어 목록도 여기 있다([ADR 0020](adr/0020-web-search.md)).
 - **git.** branch와 upstream의 차이(마지막 fetch 기준), 이 세션의 commit이 있는 곳과 보관한 까닭, push의 결과, 보관한 commit을 가져오는 명령. push의 결과는 승인 기록에서만 온다. "커밋 요청"과 "PR에 쓸 글 요청"은 입력란에 글만 넣는다. branch 전환, ref 삭제, fetch는 하지 않는다.
 - **모델과 비용.** 모델과 추론 강도를 고르고, token, context, 비용, 압축, 재시도를 본다. 고른 것은 세션에 남아 다시 열어도 그대로다. 모델과 token은 pi가 말하는 값이다. 비용은 proxy가 API의 `usage`로 셈한 추정이고, 세션의 한도도 proxy가 지킨다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 proxy가 요청에 써 넣는다([ADR 0015](adr/0015-cost-limit.md), CP-26).
 

@@ -24,7 +24,7 @@ use crate::{
     Brought, Costs, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit,
 };
 #[cfg(unix)]
-use crate::{Commits, Files, Notes, Servers};
+use crate::{Commits, Files, Notes, Servers, Terminal};
 
 /// Never made on this system.
 #[derive(Debug, Clone)]
@@ -120,6 +120,21 @@ impl Notes {
 /// Never made on this system.
 #[cfg(not(unix))]
 #[derive(Debug, Clone)]
+pub struct Terminal(Infallible);
+
+#[cfg(not(unix))]
+impl Terminal {
+    pub async fn answer(
+        &self,
+        _ask: &piecrust_protocol::terminal::TerminalAsk,
+    ) -> Result<piecrust_protocol::terminal::Screen, String> {
+        match self.0 {}
+    }
+}
+
+/// Never made on this system.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
 pub struct Servers(Infallible);
 
 #[cfg(not(unix))]
@@ -200,6 +215,18 @@ impl Started {
         match self.never {}
     }
 
+    pub fn choose(&self, _model: Option<&str>) {
+        match self.never {}
+    }
+
+    pub fn opening_search(&self) -> Option<std::future::Ready<Result<(), Refusal>>> {
+        match self.never {}
+    }
+
+    pub fn search(&self, _on: bool) {
+        match self.never {}
+    }
+
     pub fn instructions(&self) -> &piecrust_protocol::instructions::Instructions {
         match self.never {}
     }
@@ -221,6 +248,10 @@ impl Started {
     }
 
     pub fn notes(&self) -> Notes {
+        match self.never {}
+    }
+
+    pub fn terminal(&self) -> crate::Terminal {
         match self.never {}
     }
 

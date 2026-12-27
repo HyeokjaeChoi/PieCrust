@@ -5,7 +5,7 @@
 //! bounded queue of its own. When the queue is full the UI is cut, and may attach again. So is one
 //! that does not answer a ping: it is stopped or hangs, and nobody watches the session with it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::future::pending;
 use std::io;
 use std::pin::pin;
@@ -231,10 +231,10 @@ impl Served {
     /// Keeps the view whenever the session comes to rest, so that a killed process loses only
     /// what the last run showed. The next process begins with the model of this one, unless only
     /// pi says that it is that.
-    pub(crate) fn keep(&mut self, session: &Session, chosen: &BTreeSet<String>) {
+    pub(crate) fn keep(&mut self, session: &Session, chosen: Option<&str>) {
         let status = session.status();
         let model = status.model.as_ref().map(|model| model.id.as_str());
-        let model = model.filter(|model| chosen.contains(*model));
+        let model = model.filter(|model| chosen == Some(*model));
         let choice = Choice {
             model: model
                 .map(str::to_owned)
@@ -253,6 +253,16 @@ impl Served {
             self.write_about();
             self.saving = Some(self.save(session.clone()));
         }
+    }
+
+    /// Writes down that the next process goes on with this model, whatever pi says of its own.
+    pub(crate) fn choose(&mut self, model: &str) -> io::Result<()> {
+        let earlier = self.about.choice.model.replace(model.to_owned());
+        let written = self.held.write_about(&self.about);
+        if written.is_err() {
+            self.about.choice.model = earlier;
+        }
+        written
     }
 
     fn save(&self, session: Session) -> JoinHandle<io::Result<()>> {
@@ -438,6 +448,8 @@ async fn converse(
     let (back_in, mut back) = mpsc::channel(1);
     let (asked_in, mut asked) = mpsc::channel(1);
     let (ping, pong) = (Notify::new(), Notify::new());
+    // While a prompt waits for the files to be taken, nobody reads what the UI says.
+    let (busy, mut waits) = watch::channel(false);
     let reading = async {
         let mut incoming = Incoming::new(MAX_TO_SESSION);
         let mut left = Vec::new();
@@ -486,10 +498,12 @@ async fn converse(
                     steers,
                     files,
                 } => {
+                    busy.send_replace(true);
                     let taken = match () {
                         () if text.len() > MAX_PROMPT => Err(text),
                         () => handle.attach(text, steers, files).await,
                     };
+                    busy.send_replace(false);
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()
                     {
@@ -501,11 +515,13 @@ async fn converse(
                     let (ToSession::Submit(text) | ToSession::Steer(text)) = message else {
                         continue;
                     };
+                    busy.send_replace(true);
                     let taken = match () {
                         () if text.len() > MAX_PROMPT => Err(text),
                         () if steers => handle.steer(text).await,
                         () => handle.submit(text).await,
                     };
+                    busy.send_replace(false);
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()
                     {
@@ -574,8 +590,12 @@ async fn converse(
         loop {
             due.tick().await;
             ping.notify_one();
-            if timeout(silence, pong.notified()).await.is_err() {
-                return;
+            while timeout(silence, pong.notified()).await.is_err() {
+                // `reading` is looked at first, so what came before has been read if it is free.
+                if !*waits.borrow() {
+                    return;
+                }
+                drop(waits.wait_for(|waits| !waits).await);
             }
         }
     };

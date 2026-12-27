@@ -6,8 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use piecrust_core::Text;
 use piecrust_policy::Policy;
-use piecrust_protocol::Environment;
-use piecrust_proxy::Models;
+use piecrust_policy::search::Searched;
+use piecrust_protocol::{Environment, WebSearch};
+use piecrust_proxy::{Models, Search};
 
 use crate::mcp::Mcp;
 
@@ -19,6 +20,7 @@ pub struct Surroundings {
     pub(crate) policy: Arc<Mutex<Policy>>,
     pub(crate) programs: Vec<(Text, Text)>,
     pub(crate) models: Models,
+    pub(crate) search: Search,
     pub(crate) mcp: Mcp,
 }
 
@@ -44,6 +46,7 @@ impl Surroundings {
             programs: self.programs.clone(),
             models: shown(self.models.seen()),
             instead: shown(self.models.instead()),
+            searches: self.searches(),
         })
     }
 }
@@ -52,6 +55,18 @@ impl Surroundings {
     fn policy(&self) -> Result<MutexGuard<'_, Policy>, String> {
         let policy = self.policy.lock();
         policy.map_err(|_| "정책을 잃었습니다. 세션을 다시 여세요".to_owned())
+    }
+
+    /// `None` if the list cannot be read.
+    fn searches(&self) -> Option<Vec<WebSearch>> {
+        let search = |searched: Searched| WebSearch {
+            at: searched.at.as_secs(),
+            words: Text::new(&searched.words),
+            left: searched.left,
+            instead: shown(searched.instead),
+        };
+        let listed = self.search.listed().into_iter().map(search);
+        (!self.search.is_lost()).then(|| listed.collect())
     }
 
     /// What the sandbox may write. The paths of an [`Environment`] are for a person: drawn, one can
