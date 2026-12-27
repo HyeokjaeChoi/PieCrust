@@ -170,6 +170,8 @@ fn show_window(
     // Before the window runs, so that a click that starts it is heard too.
     let clicked = inbox.clicks();
     on_click(move |click| clicked(click.id));
+    // On this thread the window draws, so code is coloured beside it from here on.
+    piecrust_colour::work_beside(inbox.wakes());
     window(inbox, desk, layout, voice, choices).run();
     let _ended = ended.recv_timeout(LAST_COMMANDS);
 }
@@ -286,6 +288,7 @@ impl App {
         }) {
             tx.animated();
         }
+        changed |= piecrust_colour::here().take();
         self.follow_desk();
         if let Some(session) = self.inbox.take_click() {
             changed = true;

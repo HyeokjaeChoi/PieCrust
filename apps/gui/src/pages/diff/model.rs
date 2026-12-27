@@ -2,7 +2,9 @@ use piecrust_client::{Changes, DiffKind, REST, diff_rows};
 use piecrust_core::Text;
 
 use super::review::Review;
-use crate::shared::kit::{DiffMode, DiffState, FileDiff, LineKind, PreparedDiff, Side, parse};
+use crate::shared::kit::{
+    DiffMode, DiffState, FileDiff, LineKind, PreparedDiff, Side, diff_colours, parse,
+};
 
 #[derive(Default)]
 pub(crate) struct Diff {
@@ -43,6 +45,7 @@ impl Diff {
             return;
         }
         let files = found.as_ref().map(files).unwrap_or_default();
+        let colours = diff_colours(&files);
         *self = Self {
             review: std::mem::take(&mut self.review),
             left_out: self.left_out,
@@ -55,6 +58,7 @@ impl Diff {
             // Long lines wrap.
             state: PreparedDiff::with_options(files, self.state.mode(), true, None).into_state(),
         };
+        self.state.set_highlight_provider(colours);
         self.read_again();
     }
 

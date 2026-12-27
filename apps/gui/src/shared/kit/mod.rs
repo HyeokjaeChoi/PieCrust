@@ -4,6 +4,7 @@
 //! What it leaves out on purpose: pictures (`Markdown::images`), links that open by themselves
 //! (`El::href`), and `Tx::open_url` anywhere but in `app`, which asks first.
 
+mod code;
 mod fonts;
 mod icons;
 mod parts;
@@ -15,6 +16,7 @@ mod prose;
 pub(crate) mod theme;
 mod words;
 
+pub(crate) use code::{diff_colours, syntax_theme};
 pub(crate) use fonts::{FAMILIES, FILES as FONTS, not_ours};
 pub(crate) use icons::{
     ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COINS, COLUMNS, COMMIT,

@@ -43,6 +43,8 @@ use crate::shared::{Change, Place, Reply, keys, theme};
 pub use terminal::run;
 #[cfg(test)]
 pub(crate) use terminal::{Message, drive};
+#[cfg(test)]
+pub(crate) use terminal::restore_on_panic;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -1455,6 +1457,11 @@ impl App {
         self.changed |= self.desk.is_opening();
         self.approval.leave(self.desk.is_opening());
         sent.is_ok()
+    }
+
+    /// Colours came for code that may be on the screen.
+    pub(crate) fn coloured(&mut self) {
+        self.changed |= piecrust_colour::here().take();
     }
 
     pub(crate) fn draw(&mut self, frame: &mut Frame) {
