@@ -231,8 +231,8 @@ pub static MINIMAX: Maker = Maker {
     },
 };
 
-/// The prices are those of its worldwide host at the usual speed. The API gets no `service_tier` from
-/// here, and without `ttl` a write into its cache is for half an hour. An image has at most 30,000
+/// The prices are those of its worldwide host at the usual speed, for which every request asks.
+/// Without `ttl` a write into its cache is for half an hour. An image has at most 30,000
 /// parts there, and for each of them it counts 1.2 tokens.
 pub static OPENAI: Maker = Maker {
     id: "openai",

@@ -157,19 +157,36 @@ fn cp30_responses_request_that_pi_sends_is_refused() {
     for model in responding() {
         let body = everything(model.id);
         let (sent, _) = send(&mut Ledger::default(), &body).expect(model.id);
-        // The same, but that one field is written here.
+        // The same, but for what is written here.
         let mut expected = body;
         expected.as_object_mut().expect("an object").remove("store");
         let expected = expected.to_string();
         let expected = expected.trim_end_matches('}').to_owned();
         // What ends the object before it belongs to it.
         let sent = String::from_utf8(sent.body).expect("text");
-        let start = sent.strip_suffix(r#","store":false}"#);
+        let written = match model.id.starts_with("gpt-") {
+            true => r#","store":false,"service_tier":"default"}"#,
+            false => r#","store":false}"#,
+        };
+        let start = sent.strip_suffix(written);
         let start = start.map(|start| start.trim_end_matches('}'));
         assert_eq!(start, Some(expected.as_str()), "{}", model.id);
         models += 1;
     }
     assert!(models > 5, "{models}");
+}
+
+/// OpenAI takes the speed and its price from the settings of the user's project, if a request does not
+/// say them. The others do so only where a request asks for it.
+#[test]
+fn cp26_setting_of_the_project_makes_an_answer_dearer_than_was_held() {
+    for (model, tier) in [
+        (SOL, json!("default")),
+        (GROK, json!(null)),
+        (SPARK, json!(null)),
+    ] {
+        assert_eq!(sent(&small(model))["service_tier"], tier, "{model}");
+    }
 }
 
 /// Each of these companies keeps the answers, and what was asked, unless it is told not to.

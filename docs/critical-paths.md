@@ -2441,6 +2441,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-26 | `cp26_usage_of_chat_is_read_wrong` | all |
 | CP-26 | `cp26_count_of_chat_that_is_missing_or_in_another_form_is_taken_for_nothing` | all |
 | CP-26 | `cp26_responses_request_without_a_maximum_is_sent` | all |
+| CP-26 | `cp26_setting_of_the_project_makes_an_answer_dearer_than_was_held` | all |
 | CP-26 | `cp26_price_of_a_responses_maker_is_not_the_documented_one` | all |
 | CP-26 | `cp26_responses_model_reads_more_than_the_table_says` | all |
 | CP-26 | `cp26_long_input_is_held_at_the_price_of_a_short_one` | all |

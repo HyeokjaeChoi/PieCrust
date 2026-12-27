@@ -42,7 +42,7 @@
 
 | 프로토콜 | 따로 정하는 것 |
 |---|---|
-| Responses | 안에서 무엇이 왔든 `"store": false`는 proxy가 요청마다 직접 쓴다. `false`가 아닌 `store`는 거부한다. `include`는 `reasoning.encrypted_content`만. cache는 30분짜리나 아예 쓰지 않는 것만. `background`, `previous_response_id`, `conversation`, `prompt`, `service_tier`, 그리고 `input`의 서버 도구 항목은 거부한다 |
+| Responses | 안에서 무엇이 왔든 `"store": false`는 proxy가 요청마다 직접 쓴다. `false`가 아닌 `store`는 거부한다. OpenAI에는 `"service_tier": "default"`도 쓴다. 없으면 사용자의 project 설정이 더 비싼 속도를 고를 수 있다. `include`는 `reasoning.encrypted_content`만. cache는 30분짜리나 아예 쓰지 않는 것만. `background`, `previous_response_id`, `conversation`, `prompt`, `service_tier`, 그리고 `input`의 서버 도구 항목은 거부한다 |
 | Chat | `stream_options.include_usage`는 proxy가 쓴다. 제공사마다 더 받는 필드(`thinking`, `enable_thinking`, `reasoning_content` 들)는 pi가 어느 제공사에든 보내는 것을 모은 목록 하나다. 어느 것도 제공사가 밖에 접속하게 하지 않는다. 답의 길이를 묶는 필드는 제공사마다 하나이고, 없거나 다른 이름으로 오면 거부한다. `web_search_options`, `enable_search`, `search_options`, `plugins`, `models`는 거부한다 |
 | Google | `tools`에는 `functionDeclarations`만. `fileData`와 `cachedContent`는 거부한다. 경로의 모델은 표에서 찾은 이름으로 새로 쓴다 |
 | OpenRouter | `provider`와 `plugins`는 안에서 온 것을 거부하고 proxy가 쓴다. 표에 적은 회사 하나만(`only`), 다른 회사로 넘기지 않고, 내용을 모으는 곳은 빼고, 표의 값보다 비싸면 보내지 않게(`max_price`) 하며, 계정에서 켠 검색을 끈다. 그 회사가 하지 않으면 화면이 누가 돌리는지 적는다 |

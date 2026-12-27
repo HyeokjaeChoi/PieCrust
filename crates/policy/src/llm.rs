@@ -28,7 +28,7 @@ use std::ops::Range;
 use std::str::Chars;
 
 use crate::cost::{Ask, Hold, Ledger, Model, NotSent, Part, Rules, stand_ins};
-use crate::makers::{Maker, Way};
+use crate::makers::{Maker, OPENAI, Way};
 
 mod chat;
 mod responses;
@@ -308,6 +308,10 @@ fn rewrite(
     // Without this the company keeps the conversation, for whoever has the key to read again.
     if maker.way == Way::Responses {
         body.push_str(r#","store":false"#);
+    }
+    // Without this a setting of the user's project may choose a faster one, which costs more.
+    if *maker == OPENAI {
+        body.push_str(r#","service_tier":"default""#);
     }
     let mut part = Part {
         mark: head.finish(),
