@@ -347,7 +347,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: wsl --install -d Ubuntu-26.04 --no-launch --web-download
+      # wsl reads the list of distributions from raw.githubusercontent.com, which has answered 503.
+      # Only this download is tried again, never a test.
+      - name: Install WSL and the distribution
+        run: |
+          for pause in 15 30 60 120 0; do
+            wsl --install -d Ubuntu-26.04 --no-launch --web-download && exit 0
+            status=$?
+            if [ "$pause" != 0 ]; then sleep "$pause"; fi
+          done
+          exit "$status"
       # Outside /mnt/c, where a file has no owner and no mode.
       - name: Prepare the distribution
         run: |
