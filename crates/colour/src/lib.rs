@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::mpsc::{Receiver, SyncSender, channel, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
 
 use rune_highlights::{Highlighter, Token};
@@ -20,7 +20,8 @@ pub use rune_highlights::Lang;
 pub const MAX_BYTES: usize = 256 << 10;
 /// Of one line. A longer one is data, not code that somebody reads.
 pub const MAX_LINE: usize = 4 << 10;
-/// Jobs for the thread. One that does not fit is asked for again with the next frame.
+/// Jobs for the thread, and answers for the UI. A job that does not fit is asked for again with
+/// the next frame.
 const WAITING: usize = 64;
 /// What is kept at most, before all of it is coloured again.
 const MAX_KEPT: usize = 2048;
@@ -47,7 +48,10 @@ pub type Spans = Vec<(Range<usize>, Ink)>;
 /// The language of a file, by its name. Nothing for one that has no lexer of its own.
 pub fn of_path(path: &str) -> Option<Lang> {
     let name = path.rsplit('/').next()?;
-    of_tag(name.rsplit_once('.').map_or(name, |(_, extension)| extension))
+    of_tag(
+        name.rsplit_once('.')
+            .map_or(name, |(_, extension)| extension),
+    )
 }
 
 /// The language that a fenced block names.
@@ -149,7 +153,7 @@ impl Colourer {
     /// Without a thread the code stays plain.
     pub fn beside(wake: impl Fn() + Send + 'static) -> Self {
         let (jobs, waiting) = sync_channel::<(u64, Lang, String)>(WAITING);
-        let (answers, done) = channel();
+        let (answers, done) = sync_channel(WAITING);
         let work = move || {
             for (key, lang, code) in waiting {
                 if answers.send((key, colour(lang, &code))).is_err() {

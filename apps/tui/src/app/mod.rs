@@ -40,11 +40,11 @@ use crate::shared::text::{
 };
 use crate::shared::{Change, Place, Reply, keys, theme};
 
+#[cfg(test)]
+pub(crate) use terminal::restore_on_panic;
 pub use terminal::run;
 #[cfg(test)]
 pub(crate) use terminal::{Message, drive};
-#[cfg(test)]
-pub(crate) use terminal::restore_on_panic;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {

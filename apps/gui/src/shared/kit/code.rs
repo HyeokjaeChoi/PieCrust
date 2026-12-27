@@ -20,7 +20,7 @@ pub(crate) const INKS: [Ink; 3] = [Ink::Keyword, Ink::Literal, Ink::Comment];
 pub(crate) fn ink(k: &Kit, ink: Ink) -> Color {
     let one = |light: u32, night: u32| Color::srgb(if k.dark { night } else { light });
     match ink {
-        Ink::Keyword => one(0x4F4785, 0xBFB9E8),
+        Ink::Keyword => one(0x524C78, 0xBFB9E8),
         Ink::Literal => one(0x654B1C, 0xD6C09A),
         // Not the quietest grey: a comment may stand on a word that was changed.
         Ink::Comment => k.fg.muted,
@@ -79,7 +79,9 @@ impl DiffHighlightProvider for Provider {
         let pending = spans.is_none();
         let runs = spans.unwrap_or_default().into_iter();
         ProvidedHighlights {
-            runs: runs.map(|(range, of)| (range, Paint::Kind(kind(of)))).collect(),
+            runs: runs
+                .map(|(range, of)| (range, Paint::Kind(kind(of))))
+                .collect(),
             pending,
         }
     }
@@ -176,7 +178,10 @@ mod tests {
         let kinds = |side, line, text| {
             let found = colours.line_highlights(0, LineRef::new(side, line), text);
             assert!(!found.pending);
-            found.runs.into_iter().map(|(range, paint)| (&text[range], paint))
+            found
+                .runs
+                .into_iter()
+                .map(|(range, paint)| (&text[range], paint))
         };
         let keyword = ("let", Paint::Kind(Syntax::Keyword));
         assert!(kinds(Side::New, 1, "let kept = 1;").any(|run| run == keyword));
@@ -187,7 +192,10 @@ mod tests {
         let k = build(&KitEnv::new(false));
         let block = highlighter(&k);
         let found = block.highlight(Some("rust"), "let a = 1;");
-        assert_eq!(found.first(), Some(&(0..3, Paint::Color(ink(&k, Ink::Keyword)))));
+        assert_eq!(
+            found.first(),
+            Some(&(0..3, Paint::Color(ink(&k, Ink::Keyword))))
+        );
         assert!(block.highlight(Some("text"), "let a = 1;").is_empty());
         assert!(block.highlight(None, "let a = 1;").is_empty());
     }

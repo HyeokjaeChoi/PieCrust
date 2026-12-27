@@ -69,7 +69,10 @@ pub(super) fn colour(
     code: &[Code],
 ) {
     let first = code.partition_point(|block| block.bytes.end <= shown.start);
-    let Some(block) = code.get(first).filter(|block| block.bytes.start < shown.end) else {
+    let Some(block) = code
+        .get(first)
+        .filter(|block| block.bytes.start < shown.end)
+    else {
         return;
     };
     let ask = || {

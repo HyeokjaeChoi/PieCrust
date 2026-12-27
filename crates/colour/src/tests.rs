@@ -1,4 +1,4 @@
-use std::sync::mpsc::channel;
+use std::sync::mpsc::sync_channel;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -8,7 +8,10 @@ use super::*;
 fn marked<'a>(lang: &str, code: &'a str) -> Vec<(&'a str, Ink)> {
     let spans = colour(of_tag(lang).unwrap(), code);
     let text = |range: Range<usize>| code.get(range).unwrap();
-    spans.into_iter().map(|(range, ink)| (text(range), ink)).collect()
+    spans
+        .into_iter()
+        .map(|(range, ink)| (text(range), ink))
+        .collect()
 }
 
 #[test]
@@ -64,9 +67,34 @@ fn cp12_hostile_code_is_coloured_instead_of_left_plain() {
 /// Every language with what nests without end, and with what is opened and never closed.
 fn hostile() -> impl Iterator<Item = String> {
     let opened = [
-        "(", "[", "{", "<", "\"", "'", "`", "/*", "`${", "\"${", "#{", "${", "$(", "<a>",
-        "<div {", "{{", "{%", "<!--", "if (a) {\n", "- ", "> ", "#if 1\n", "<<A\n", "r#\"",
-        "({[<", "\\", "= ", "<%= ",
+        "(",
+        "[",
+        "{",
+        "<",
+        "\"",
+        "'",
+        "`",
+        "/*",
+        "`${",
+        "\"${",
+        "#{",
+        "${",
+        "$(",
+        "<a>",
+        "<div {",
+        "{{",
+        "{%",
+        "<!--",
+        "if (a) {\n",
+        "- ",
+        "> ",
+        "#if 1\n",
+        "<<A\n",
+        "r#\"",
+        "({[<",
+        "\\",
+        "= ",
+        "<%= ",
     ];
     let filled = |part: &str| {
         let mut code = String::new();
@@ -105,12 +133,15 @@ fn budget_hostile_code_holds_the_colours_up_or_ends_the_process() {
     let worker = thread::Builder::new().stack_size(STACK).spawn(work);
     let (took, lang, code) = worker.unwrap().join().unwrap();
     println!("slowest: {took:?}, {lang} on {code:?}");
-    assert!(took < Duration::from_secs(1), "{took:?}: {lang} on {code:?}");
+    assert!(
+        took < Duration::from_secs(1),
+        "{took:?}: {lang} on {code:?}"
+    );
 }
 
 #[test]
 fn cp12_colours_never_come_from_the_thread() {
-    let (woken, wake) = channel();
+    let (woken, wake) = sync_channel(1);
     let colourer = Colourer::beside(move || woken.send(()).unwrap());
     let rust = of_tag("rs").unwrap();
     assert_eq!(colourer.get(rust, "let a = 1;"), None);
@@ -165,7 +196,15 @@ fn cp12_big_file_of_a_diff_is_coloured_without_end() {
     let mut diffed = Diffed::default();
     diffed.file(0, "a.rs", [numbered(1), numbered(41), numbered(81)]);
     let colourer = Colourer::default();
-    let coloured = |number| !diffed.line(&colourer, (0, true, number), &text).unwrap().is_empty();
+    let coloured = |number| {
+        !diffed
+            .line(&colourer, (0, true, number), &text)
+            .unwrap()
+            .is_empty()
+    };
     assert!(coloured(1) && coloured(80));
-    assert!(!coloured(81), "a third hunk of 120 KB goes past {MAX_BYTES}");
+    assert!(
+        !coloured(81),
+        "a third hunk of 120 KB goes past {MAX_BYTES}"
+    );
 }

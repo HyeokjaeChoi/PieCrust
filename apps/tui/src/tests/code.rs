@@ -49,8 +49,8 @@ fn cp12_code_in_a_diff_of_the_tui_has_no_colours_or_takes_those_of_the_signs() {
     assert_eq!(colour(&ui, "// why"), COMMENT);
     assert_eq!(colour(&ui, "\"old\""), LITERAL);
     assert_eq!(colour(&ui, "total"), PLAIN);
-    assert_eq!(colour(&ui, "-let gone").0, Color::Red);
-    assert_eq!(colour(&ui, "+let come").0, Color::Green);
+    assert_eq!(colour(&ui, "- let gone").0, Color::Red);
+    assert_eq!(colour(&ui, "+ let come").0, Color::Green);
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn cp12_colours_of_a_diff_of_the_tui_stay_where_the_text_was_before_it_moved() {
     let mut ui = diff(&format!(
         "diff --git a/a.rs b/a.rs\n@@ -0,0 +1,2 @@\n+// 한글 주석 let\n+{long}\n"
     ));
-    assert_eq!(colour(&ui, "let"), COMMENT, "{}", ui.screen());
+    assert_eq!(colour(&ui, "// 한글"), COMMENT, "{}", ui.screen());
     for _ in 0..5 {
         ui.key(KeyCode::Right, NONE);
     }
@@ -133,13 +133,17 @@ fn budget_colours_of_the_largest_diff_take_too_long_or_fill_memory() {
     let mut spans = 0;
     for (at, lines) in files.iter().enumerate() {
         for (number, text) in (1..).zip(lines) {
-            spans += diffed.line(&colourer, (at, true, number), text).unwrap().len();
+            spans += diffed
+                .line(&colourer, (at, true, number), text)
+                .unwrap()
+                .len();
         }
     }
     let took = start.elapsed();
     let live = CountingAllocator::live() - before;
     println!("{spans} spans in {took:?}, {live} bytes live");
-    assert!(spans > 100_000, "{spans}");
+    // A keyword, a string, two numbers and a comment in each line.
+    assert_eq!(spans, 5 * files.iter().map(Vec::len).sum::<usize>());
     assert!(took < Duration::from_secs(5), "{took:?}");
     assert!(live < 16 << 20, "{live} bytes are live");
 }

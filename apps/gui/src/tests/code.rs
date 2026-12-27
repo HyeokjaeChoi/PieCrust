@@ -1,18 +1,20 @@
 //! That the code on the screen is asked for its colours, from the thread beside the window. Which
 //! colours it gets is tested where they are.
 
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::Duration;
 
-use piecrust_core::{Block, Event, Session, step};
+use piecrust_core::{Block, Event};
 use piecrust_testkit::fixtures;
 
 use super::{Ui, WIDE};
 
 /// From now on colours come from a thread, which says when it has some.
 fn colours() -> Receiver<()> {
-    let (came, coming) = channel();
-    piecrust_colour::work_beside(move || drop(came.send(())));
+    let (came, coming) = sync_channel(64);
+    piecrust_colour::work_beside(move || {
+        let _gone = came.send(());
+    });
     coming
 }
 
@@ -21,11 +23,9 @@ fn came(coming: &Receiver<()>) -> bool {
 }
 
 fn told(events: impl IntoIterator<Item = Event>) -> Ui {
-    let (mut session, mut answers) = (Session::default(), 0);
-    for event in events {
-        step(&mut session, fixtures::numbered(&mut answers, event));
-    }
-    Ui::with(WIDE, false, session)
+    let mut ui = Ui::new(WIDE);
+    ui.events(events);
+    ui
 }
 
 fn answer(text: &str) -> Vec<Event> {
