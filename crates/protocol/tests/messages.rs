@@ -28,7 +28,7 @@ use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_protocol::servers::Server;
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
-    MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, encode,
+    MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, WebSearch, encode,
 };
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
@@ -97,7 +97,11 @@ fn events() -> Vec<Event> {
             }),
             Event::Ordered(Order::Fallback { .. }) => Event::Ordered(Order::Limit(Some(1))),
             Event::Ordered(Order::Limit(Some(_))) => Event::Ordered(Order::Limit(None)),
-            Event::Ordered(Order::Limit(None)) => Event::PromptAnswered(1, PromptAnswer::Started),
+            Event::Ordered(Order::Limit(None)) => {
+                Event::Ordered(Order::Search(Some("anthropic".into())))
+            }
+            Event::Ordered(Order::Search(Some(_))) => Event::Ordered(Order::Search(None)),
+            Event::Ordered(Order::Search(None)) => Event::PromptAnswered(1, PromptAnswer::Started),
             Event::PromptAnswered(_, PromptAnswer::Started) => {
                 Event::PromptAnswered(1, PromptAnswer::Queued)
             }
@@ -184,7 +188,10 @@ fn events() -> Vec<Event> {
             Event::RunSettled => Event::Abort,
             Event::Abort => Event::AbortConfirmed,
             Event::AbortConfirmed => Event::Costs(cost()),
-            Event::Costs(_) => Event::HarnessExited,
+            Event::Costs(_) => Event::Searches(None),
+            Event::Searches(None) => Event::Searches(Some("Anthropic".into())),
+            Event::Searches(Some(_)) => Event::SearchAwaits("Anthropic".into()),
+            Event::SearchAwaits(_) => Event::HarnessExited,
             // They have a line each, below.
             Event::Reported(_) => return events,
             Event::HarnessExited => {
@@ -372,7 +379,7 @@ fn approvals() -> Vec<approval::Event> {
 /// A session with every kind of item, and with a block and a tool call that are still open.
 fn session() -> Session {
     let mut events = events();
-    events.truncate(events.len() - 5);
+    events.truncate(events.len() - 7);
     events.push(Event::BlockStarted {
         block: 7,
         content: Block::Tool {
@@ -497,13 +504,33 @@ fn environment() -> Environment {
         programs: vec![(Text::new("node"), Text::new("24.0.0"))],
         models: vec![Text::new("m"), Text::new("n")],
         instead: vec![Text::new("o")],
+        searches: Some(vec![
+            WebSearch {
+                at: 1_800_000_000,
+                words: Text::new("first"),
+                left: None,
+                instead: Vec::new(),
+            },
+            WebSearch {
+                at: 1_800_000_060,
+                words: Text::new("second"),
+                left: Some(true),
+                instead: vec![Text::new("other"), Text::new("words")],
+            },
+            WebSearch {
+                at: 1_800_000_119,
+                words: Text::new("third"),
+                left: Some(false),
+                instead: Vec::new(),
+            },
+        ]),
     }
 }
 
 #[test]
 fn cp15_ui_hides_something_that_is_open() {
     let chosen = Text::new("m");
-    let sections = environment().sections(Some(&chosen));
+    let sections = environment().sections(Some(&chosen), 1_800_000_119);
     let lines: Vec<&str> = sections
         .iter()
         .flat_map(|part| &part.lines)
@@ -518,6 +545,9 @@ fn cp15_ui_hides_something_that_is_open() {
             "/read",
             "*.listed.example",
             "approved.example",
+            "방금 · 나가지 않음 · third",
+            "방금 · second (검색한 모델이 바꾼 말: other, words)",
+            "1분 전 · 나갔는지 모름 · first",
             "github.com/a/b",
             "localhost:5432",
             "node 24.0.0",
@@ -528,12 +558,18 @@ fn cp15_ui_hides_something_that_is_open() {
     );
     // Another model than the one that the UI shows is said, and only that.
     let note = |chosen: Option<&str>| {
-        let sections = environment().sections(chosen.map(Text::new).as_ref());
+        let sections = environment().sections(chosen.map(Text::new).as_ref(), 0);
         let models = sections.iter().find(|part| part.title == "요청에 쓴 모델");
         models.unwrap().note
     };
     assert_eq!(note(Some("m")), note(None));
     assert_ne!(note(Some("n")), note(None));
+    // A list that cannot be read is not an empty one.
+    let mut lost = environment();
+    lost.searches = None;
+    let sections = lost.sections(None, 0);
+    let searches = sections.iter().find(|part| part.title == "웹 검색");
+    assert!(searches.unwrap().lines[0].contains("읽지 못했습니다"));
     // New files that the session has hidden are said, and also that nobody could count them.
     let hiding = |hidden| {
         let (diff, paths, cut) = (Text::new(""), Vec::new(), None);
@@ -1290,6 +1326,7 @@ fn any_event() -> impl Strategy<Value = Event> {
         any::<bool>().prop_map(|plans| Event::Ordered(Order::Plan(plans))),
         any_report().prop_map(Event::Reported),
         Just(Event::Costs(cost())),
+        proptest::option::of(hostile_text()).prop_map(Event::Searches),
         (block.clone(), any_block())
             .prop_map(|(block, content)| Event::BlockStarted { block, content }),
         (block.clone(), hostile_text()).prop_map(|(block, text)| Event::BlockGrew { block, text }),
