@@ -237,6 +237,14 @@ fn cp13_gui_menu_of_the_rail_stays_over_an_approval() {
 #[test]
 fn cp12_gui_state_of_a_row_in_the_menu_of_the_rail_moves_its_shortcut() {
     let k = theme::build(&KitEnv::new(false));
+    // As the system writes it.
+    let before = if cfg!(target_os = "macos") {
+        "⇧⌘"
+    } else {
+        "Ctrl+Shift+"
+    };
+    let [todo, guidance, mcp, costs, environment] =
+        ["L", "I", "K", "E", "G"].map(|letter| format!("{before}{letter}"));
     let damaged = Cost {
         damaged: true,
         ..Cost::default()
@@ -260,7 +268,7 @@ fn cp12_gui_state_of_a_row_in_the_menu_of_the_rail_moves_its_shortcut() {
             found.unwrap_or_else(|| panic!("no {words}: {:?}", ui.texts()))
         };
         // The shortcuts end where each other does.
-        let ends: Vec<f32> = ["⇧⌘L", "⇧⌘I", "⇧⌘K", "⇧⌘E", "⇧⌘G"]
+        let ends: Vec<f32> = [&todo, &guidance, &mcp, &costs, &environment]
             .iter()
             .map(|shortcut| text(shortcut).rect[0] + text(shortcut).rect[2])
             .collect();
@@ -271,7 +279,7 @@ fn cp12_gui_state_of_a_row_in_the_menu_of_the_rail_moves_its_shortcut() {
         // What waits stands before the column: the dot of the rail, and words without a ground.
         let state = text("확인 필요");
         let [left, top, width, height] = state.rect;
-        assert!(left + width <= text("⇧⌘E").rect[0], "{state:#?}");
+        assert!(left + width <= text(&costs).rect[0], "{state:#?}");
         assert_eq!(state.text_color, Some(k.fg.muted), "{state:#?}");
         let (x, y) = (left + width / 2.0, top + height / 2.0);
         let line = elements.iter().find(|element| {
