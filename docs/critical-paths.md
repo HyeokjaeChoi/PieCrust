@@ -2452,6 +2452,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | linux |
 | CP-30 | `cp30_change_of_maker_is_not_said` | macos |
 | CP-30 | `cp30_change_of_maker_is_not_said` | linux |
+| CP-30 | `cp30_headless_run_begins_with_a_model_that_only_pi_has_chosen` | all |
 | CP-30 | `cp30_session_without_its_first_key_does_not_open_or_sends_unasked` | macos |
 | CP-30 | `cp30_session_without_its_first_key_does_not_open_or_sends_unasked` | linux |
 | CP-30 | `cp30_conversation_without_its_key_does_not_open_or_sends_unasked` | macos |
