@@ -313,6 +313,16 @@ pub(crate) const WORD_RIGHT: Key = key(
     ],
 );
 
+// The terminal, where every other key is the shell's.
+/// Most terminals send for it what they send for Ctrl+5, and it is reported as that.
+pub(crate) const LEAVE_TERMINAL: Key = key(
+    "Ctrl+]",
+    "돌아가기",
+    &[(KeyCode::Char(']'), CTRL), (KeyCode::Char('5'), CTRL)],
+);
+pub(crate) const SCROLL_BACK: Key = key("Shift+PgUp", "위로", &[(KeyCode::PageUp, SHIFT)]);
+pub(crate) const SCROLL_ON: Key = key("Shift+PgDn", "아래로", &[(KeyCode::PageDown, SHIFT)]);
+
 /// While something of the conversation is picked, where no letter is typed.
 pub(crate) const FIND: Key = key("/", "찾기", &[(KeyCode::Char('/'), NONE)]);
 /// On the picked session.
