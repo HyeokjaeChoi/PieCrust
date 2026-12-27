@@ -42,6 +42,13 @@ fn running() -> Vec<Event> {
     ]
 }
 
+/// The same, and the harness has reported the message.
+fn taken() -> impl Iterator<Item = Event> {
+    running()
+        .into_iter()
+        .chain([Event::UserMessage("go".into())])
+}
+
 /// The items as text, one per line, so that a test can state all of them.
 fn lines(session: &Session) -> Vec<String> {
     let line = |item: &Item| match item {
@@ -231,7 +238,7 @@ fn cp09_turn_with_a_tool_is_misread() {
 
 #[test]
 fn cp09_interrupted_message_looks_complete_or_stays_open() {
-    let mut session = after(running());
+    let mut session = after(taken());
     let blocks = || vec![answer("one"), answer("tw")];
     for event in [
         Event::MessageStarted,
@@ -274,6 +281,7 @@ fn cp09_interrupted_message_looks_complete_or_stays_open() {
     assert_eq!(
         lines(&session),
         [
+            "user go",
             "answer Complete one",
             "answer Cut tw",
             "answer Cut x",
@@ -286,7 +294,7 @@ fn cp09_interrupted_message_looks_complete_or_stays_open() {
 
 #[test]
 fn cp09_session_that_continues_waits_for_the_harness_before_it() {
-    let mut session = after(running());
+    let mut session = after(taken());
     for event in [
         Event::MessageStarted,
         Event::BlockStarted {
@@ -303,7 +311,7 @@ fn cp09_session_that_continues_waits_for_the_harness_before_it() {
     }
     let mut session = session.resumed();
     assert_eq!(session.turn(), Turn::Idle);
-    let before = ["answer Cut half", "tool Cut bash {} -> "];
+    let before = ["user go", "answer Cut half", "tool Cut bash {} -> "];
     assert_eq!(lines(&session), before);
 
     // Neither the prompt nor the abort from before counts, and nothing reopens the items.
@@ -643,7 +651,7 @@ fn cp16_order_reaches_the_harness_that_it_does_not_offer() {
 
 #[test]
 fn cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped() {
-    let mut session = after(running());
+    let mut session = after(taken());
     // It would end the run.
     assert_eq!(order(&mut session, Order::Compact), []);
     step(&mut session, Event::RunSettled);
@@ -669,7 +677,10 @@ fn cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped() {
     );
     assert_eq!(
         lines(&session),
-        ["notice 앞의 대화를 요약해 줄였습니다. 전 48.2k 토큰, 지금 약 6.1k"]
+        [
+            "user go",
+            "notice 앞의 대화를 요약해 줄였습니다. 전 48.2k 토큰, 지금 약 6.1k"
+        ]
     );
     assert!(session.takes_prompts() && !session.works());
     assert_eq!(session.status().work(), None);
@@ -679,7 +690,7 @@ fn cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped() {
     report(&mut session, failed);
     // The answer to the command says it again.
     report(&mut session, Report::Compacted(Compacted::Stopped));
-    assert_eq!(lines(&session)[1..], ["problem too small"]);
+    assert_eq!(lines(&session)[2..], ["problem too small"]);
     assert!(session.takes_prompts());
 
     // The harness never says that it is over.
@@ -1141,7 +1152,12 @@ fn issue_206_words_that_the_harness_never_took_are_lost_or_look_sent() {
     let ends = [
         vec![Event::HarnessExited],
         vec![Event::Abort, Event::HarnessExited],
-        vec![Event::Abort, started(), Event::AbortConfirmed],
+        vec![
+            Event::Abort,
+            started(),
+            Event::AbortConfirmed,
+            Event::AbortConfirmed,
+        ],
         vec![started(), Event::HarnessExited],
         vec![started(), Event::RunStarted, Event::RunSettled],
         vec![Event::PromptAnswered(0, PromptAnswer::Refused("no".into()))],
@@ -1177,7 +1193,7 @@ fn issue_206_words_that_the_harness_never_took_are_lost_or_look_sent() {
 #[test]
 fn issue_206_words_that_the_harness_took_look_unsent() {
     let said = |text: &str| Event::UserMessage(text.into());
-    let taken = || {
+    let heard = || {
         let mut session = after([Event::Submit("고쳐 줘".into())]);
         // Its message came, and the answer to the prompt did not.
         for event in [Event::RunStarted, said("고쳐 줘")] {
@@ -1186,9 +1202,9 @@ fn issue_206_words_that_the_harness_took_look_unsent() {
         session
     };
     for end in [None, Some(Event::HarnessExited)] {
-        let mut session = taken();
+        let mut session = heard();
         assert!(!session.is_unsure());
-        for event in end.clone() {
+        if let Some(event) = end.clone() {
             step(&mut session, event);
         }
         let session = session.resumed();

@@ -149,6 +149,7 @@ mod tests {
             Event::Submit("first".into()),
             Event::PromptAnswered(0, PromptAnswer::Started),
             Event::RunStarted,
+            Event::UserMessage("first".into()),
         ];
         for event in started.into_iter().chain(events) {
             step(&mut session, event);
@@ -180,9 +181,12 @@ mod tests {
         step(&mut session, held(0, 1));
         assert_eq!(waiting(&session), [("later", false)]);
         for event in [Event::Abort, Event::Unqueue, Event::HarnessExited] {
-            assert_eq!(session.queue().returned_by(&event), ["later"], "{event:?}");
+            // Those of a harness that is gone stand in the session.
+            let mut back = session.queue().returned_by(&event);
             let mut session = session.clone();
-            step(&mut session, event);
+            step(&mut session, event.clone());
+            back.extend_from_slice(session.untaken());
+            assert_eq!(back, ["later"], "{event:?}");
             assert_eq!(waiting(&session), []);
         }
         let settled = Event::RunSettled;
