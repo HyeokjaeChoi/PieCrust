@@ -84,6 +84,9 @@ pub fn letters() -> [Question; 4] {
             },
         };
     }
+    if let Some(line) = questions[2].warnings.get_mut(1) {
+        *line = "2번째 인수는 워크스페이스 밖으로 이어집니다: /srv/문서/會議錄.txt".to_owned();
+    }
     questions
 }
 

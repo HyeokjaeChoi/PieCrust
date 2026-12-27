@@ -38,9 +38,9 @@ pub(crate) struct Approval {
     /// The last line of the question is in sight.
     end: bool,
     now: f64,
-    /// What is said under each value of the question, as [`ui::unseen`] finds it. It takes a while
-    /// for a long one, and the card is drawn often.
-    unseen: OnceCell<Vec<Option<String>>>,
+    /// What is said under each value of the question and under each warning, as [`ui::unseen`]
+    /// finds it. It takes a while for a long one, and the card is drawn often.
+    unseen: OnceCell<[Vec<Option<String>>; 2]>,
     /// Why the last answer is not on its way.
     note: Option<&'static str>,
     /// The title of the window does not say yet whether somebody waits.

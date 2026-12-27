@@ -1739,6 +1739,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-11 | `cp11_gui_values_that_cannot_be_drawn_look_alike` | all |
 | CP-11 | `cp11_gui_words_under_a_value_are_taken_for_a_part_of_it` | all |
 | CP-11 | `cp11_gui_words_under_a_value_are_those_of_the_question_before` | all |
+| CP-11 | `cp11_gui_path_in_a_warning_that_cannot_be_drawn_looks_like_another` | all |
 | CP-12 | `cp12_gui_theme_or_status_line_is_not_what_was_chosen` | all |
 | CP-12 | `cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy` | all |
 | CP-12 | `cp12_gui_command_of_a_remedy_has_nothing_that_copies_it` | all |

@@ -868,6 +868,36 @@ fn cp11_gui_values_that_cannot_be_drawn_look_alike() {
     }
 }
 
+/// Where a link leads out of the workspace is said in a warning, and not among the values.
+#[test]
+fn cp11_gui_path_in_a_warning_that_cannot_be_drawn_looks_like_another() {
+    let [_, _, question, _] = questions();
+    let out = |name: &str| format!("1번째 인수는 워크스페이스 밖으로 이어집니다: /srv/{name}");
+    for size in [USUAL, SMALL] {
+        let said = |name: &str| {
+            let mut ui = Ui::new(size);
+            let warnings = vec!["앞의 경고".to_owned(), out(name), "뒤의 경고".to_owned()];
+            ui.asks(&Question {
+                warnings,
+                ..question.clone()
+            });
+            // It is under its own warning.
+            let texts = ui.texts();
+            let at = |text: &str| texts.iter().position(|shown| shown == text);
+            let said = texts[at(&out(name)).unwrap() + 1].clone();
+            assert!(said.starts_with(UNSEEN), "{texts:#?}");
+            assert_eq!(unseen(&ui).concat(), said);
+            assert!(texts.contains(&"뒤의 경고".to_owned()));
+            said
+        };
+        assert!(said("漢").ends_with("1개: U+6F22"));
+        assert!(said("字").ends_with("1개: U+5B57"));
+        let many = |last: &str| said(&format!("{}{last}", "漢".repeat(20)));
+        assert!(many("漢").contains("그 밖에 5개. 경고 전체의 SHA-256\n"));
+        assert_ne!(many("漢"), many("字"));
+    }
+}
+
 /// The next question comes up in the place of the one before.
 #[test]
 fn cp11_gui_words_under_a_value_are_those_of_the_question_before() {

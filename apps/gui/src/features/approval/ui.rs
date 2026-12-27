@@ -97,23 +97,27 @@ pub(crate) fn view<S: 'static>(
             .gap(S2)
             .children(lines.iter().map(|l| words(l)))
     };
-    let stands_out = |lines: &[String]| {
-        let line = |line: &String| {
+    let stands_out = |lines: &[String], unseen: &[Option<String>]| {
+        let line = |(at, line): (usize, &String)| {
+            let unseen = unseen.get(at).and_then(Option::as_deref);
+            let says = col().shrink().min_w(0.0).w_full().child(words(line));
             row()
                 .w_full()
                 .gap(S2)
                 .child(mark(&WARNING, ink).mt(S1))
-                .child(words(line))
+                .child(says.children(unseen.map(|words| not_drawn(words, k))))
         };
-        (!lines.is_empty())
-            .then(|| boxed(k, col().gap(S2).children(lines.iter().map(line))).fill(ground))
+        let lines = lines.iter().enumerate().map(line);
+        (lines.len() > 0).then(|| boxed(k, col().gap(S2).children(lines)).fill(ground))
     };
     let narrow = width < theme::APPROVAL + 2.0 * theme::APPROVAL_MARGIN;
-    let unseen = approval.unseen.get_or_init(|| {
-        let values = card.fields.iter().map(|one| unseen(&one.value));
-        values.collect()
+    let [of_fields, of_warnings] = approval.unseen.get_or_init(|| {
+        let values = card.fields.iter().map(|one| unseen("값", &one.value));
+        // One of them ends with a path that decides, and it is not among the values.
+        let warnings = card.warnings.iter().map(|line| unseen("경고", line));
+        [values.collect(), warnings.collect()]
     });
-    let fields = card.fields.iter().zip(unseen);
+    let fields = card.fields.iter().zip(of_fields);
     let fields = fields.map(|(one, unseen)| field(one, unseen.as_deref(), narrow, k));
     let fields = col().gap(S2).children(fields);
 
@@ -167,9 +171,9 @@ pub(crate) fn view<S: 'static>(
                             k.fg.muted,
                         )),
                 )
-                .children(stands_out(&card.first))
+                .children(stands_out(&card.first, &[]))
                 .child(boxed(k, fields))
-                .children(stands_out(&card.warnings))
+                .children(stands_out(&card.warnings, of_warnings))
                 .child(list(&card.last)),
         );
 
@@ -252,8 +256,9 @@ pub(crate) fn view<S: 'static>(
 
 /// Which characters of a value may be an empty box on this screen, as code points: two values that
 /// differ only there would look the same. Of many, only the first are written out. The digest is
-/// that of the whole value, so what is left out still tells one value from another.
-fn unseen(value: &str) -> Option<String> {
+/// that of the whole value, so what is left out still tells one value from another. `of` is what
+/// the value is called.
+fn unseen(of: &str, value: &str) -> Option<String> {
     const WRITTEN: usize = 16;
     let signs = not_ours(value);
     let points = signs.iter().take(WRITTEN);
@@ -267,7 +272,7 @@ fn unseen(value: &str) -> Option<String> {
             let digest = digest(&SHA256, value.as_bytes());
             let digest = digest.as_ref().iter().map(|byte| format!("{byte:02x}"));
             format!(
-                "\n그 밖에 {}개. 값 전체의 SHA-256\n{}",
+                "\n그 밖에 {}개. {of} 전체의 SHA-256\n{}",
                 count - WRITTEN,
                 digest.collect::<String>()
             )
@@ -278,18 +283,19 @@ fn unseen(value: &str) -> Option<String> {
     ))
 }
 
+/// What [`unseen`] says, on the ground of what is not of the value.
+fn not_drawn(words: &str, k: &Kit) -> El {
+    paragraph(words, theme::NOTE, k.fg.neutral)
+        .w_full()
+        .mt(S1)
+        .px(S2)
+        .py(S1)
+        .radius(k.radius.xs)
+        .fill(k.bg.neutral_weak.pressed)
+}
+
 /// In a narrow window the name stands above, so that a value has the same room for its columns.
 fn field(field: &Field, unseen: Option<&str>, narrow: bool, k: &Kit) -> El {
-    // On the ground of what is not of the value.
-    let unseen = unseen.map(|words| {
-        paragraph(words, theme::NOTE, k.fg.neutral)
-            .w_full()
-            .mt(S1)
-            .px(S2)
-            .py(S1)
-            .radius(k.radius.xs)
-            .fill(k.bg.neutral_weak.pressed)
-    });
     if narrow { col() } else { row().gap(S3) }
         .role("group")
         .label(field.name.clone())
@@ -301,7 +307,7 @@ fn field(field: &Field, unseen: Option<&str>, narrow: bool, k: &Kit) -> El {
                 .shrink()
                 .min_w(0.0)
                 .children(field.lines.iter().map(|one| line(one, k)))
-                .children(unseen),
+                .children(unseen.map(|words| not_drawn(words, k))),
         )
 }
 
