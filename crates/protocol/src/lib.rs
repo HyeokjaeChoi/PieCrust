@@ -80,7 +80,7 @@ use serde::{Deserialize, Serialize};
 pub use ask::{Ask, Changes, Found};
 pub use environment::{Environment, Section, WebSearch};
 pub use frame::{Broken, Incoming, MAX_FRAME, encode};
-pub use kept::{Hit, Kept, KeptAnswer, MAX_KEPT, MAX_NAME, Weighed};
+pub use kept::{Hit, Kept, KeptAnswer, LostFolder, MAX_KEPT, MAX_NAME, Weighed};
 pub use places::{MAX_SOCKET_PATH, NotAnId, POLICY_FILE, Places, SessionId};
 
 /// Raise it with every change to a message.
@@ -215,7 +215,10 @@ pub struct Attached {
 #[serde(deny_unknown_fields)]
 pub struct SessionEntry {
     pub id: SessionId,
+    /// The folder that the user chose.
     pub workspace: Text,
+    /// If the session has a folder of its own: the branch that this one is on.
+    pub branch: Option<Text>,
     /// What the user calls it. See [`title`](Self::title).
     pub name: Option<Text>,
     /// The beginning of it. Empty before the first prompt.
@@ -350,6 +353,7 @@ mod tests {
         let entry = SessionEntry {
             id: SessionId::new(1),
             workspace: Text::new("/work"),
+            branch: None,
             name: Some(Text::new("## 내가 지은 이름. 그대로")),
             first_prompt: Text::new("다른 말"),
             last_used: 0,

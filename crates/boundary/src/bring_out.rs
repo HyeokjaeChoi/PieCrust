@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub(crate) use changes::{Names, Part, closed, collect, partly};
+pub(crate) use changes::{Names, Part, closed, closed_one, collect, partly};
 use piecrust_policy::Policy;
 use piecrust_policy::display::quoted;
 use piecrust_policy::path::commit_touches_closed;
