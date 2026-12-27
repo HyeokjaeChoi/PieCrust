@@ -25,7 +25,6 @@ const CTRL_HOME: &str = "\u{1b}[1;5H";
 const PAGE_DOWN: &str = "\u{1b}[6~";
 const CTRL_S: &str = "\u{13}";
 const CTRL_T: &str = "\u{14}";
-const DOWN: &str = "\u{1b}[B";
 
 fn bash(command: &str) -> Reply {
     let input = format!("{{\"command\":\"{command}\"}}");
@@ -57,7 +56,7 @@ fn start_in(
 fn end(mut shell: Shell) {
     shell.write("/종료\r");
     shell.until_shows("이 세션을 끝낼까요?");
-    agree(&mut shell, "세션 종료");
+    shell.agree("세션 종료");
     shell.until_shows("끝난 세션입니다");
     shell.write(CTRL_D);
     assert_eq!(shell.ended().0, "0");
@@ -123,31 +122,8 @@ fn cp12_user_cannot_work_with_the_agent_in_the_terminal() -> Tried {
 /// Answers the question on the screen when it takes a yes. A key that comes with the first frame
 /// is not for it.
 fn answer(shell: &mut Shell, key: &str) {
-    shell.until("the yes opens", |screen| is_bright(screen, "Ctrl+Y"));
+    shell.until_bright("Ctrl+Y");
     shell.write(key);
-}
-
-/// Marks the yes below the no, and presses Enter when it counts.
-fn agree(shell: &mut Shell, yes: &str) {
-    shell.write(DOWN);
-    let marked = format!("▌ {yes}");
-    shell.until("the yes counts", |screen| {
-        screen.contents().contains(&marked) && is_bright(screen, "Enter")
-    });
-    shell.write("\r");
-}
-
-/// The label of this key is on the screen, and no longer dim.
-fn is_bright(screen: &vt100::Screen, label: &str) -> bool {
-    let (rows, columns) = screen.size();
-    let width = u16::try_from(label.len()).unwrap();
-    // The hints are the last row.
-    let mut places = (0..rows)
-        .rev()
-        .flat_map(|row| (0..columns - width).map(move |at| (row, at)));
-    let place =
-        places.find(|&(row, at)| screen.contents_between(row, at, row, at + width) == label);
-    place.is_some_and(|(row, at)| !screen.cell(row, at).unwrap().dim())
 }
 
 #[test]
@@ -304,7 +280,7 @@ fn cp11_new_build_cannot_open_the_session_of_the_old_one() -> Tried {
     shell.until_shows("Enter를 누르면 다시 시작할지 묻습니다");
     shell.write("\r");
     shell.until_shows("이 세션을 돌리고 있습니다");
-    agree(&mut shell, "세션을 끝내고 다시 시작");
+    shell.agree("세션을 끝내고 다시 시작");
     shell.until_shows("▸ 질문");
     shell.write("또 질문\r");
     shell.until_shows("새 빌드의 답");

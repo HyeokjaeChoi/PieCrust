@@ -322,7 +322,7 @@ fn cp26_enter_from_before_the_panel_costs_more() {
     let Order::Fast { model, on: true } = &first else {
         panic!("{first:?}");
     };
-    other.fast.push(model.clone());
+    other.fast.push(Text::new(model));
     let opposite = orders(&other).remove(0);
     assert_ne!(first, opposite);
     ui.events([Event::Costs(other)]);
