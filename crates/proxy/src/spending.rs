@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_policy::cost::{Choices, End, Hold, Kept, Ledger, NotSent, same, stand_ins};
 use piecrust_policy::llm::{Checked, Upstream, shown};
+use piecrust_policy::makers::Maker;
 use piecrust_policy::search;
 use piecrust_policy::usage::Meter;
 use tokio::runtime::Handle;
@@ -42,8 +43,13 @@ pub enum News {
     Refused { model: String, chosen: bool },
     /// The request was not sent.
     NotSent { model: String, why: NotSent },
+    /// Something inside wanted to send the conversation to this maker, and the user has chosen no
+    /// model of it in this session.
+    Closed(&'static str),
     /// Too many answers were cut off. From now on each of them counts as if it had gone on.
     InFull,
+    /// An answer of this model does not say what it costs. It counts as the most that it can.
+    Unsaid(String),
     /// There is more of one kind than is told.
     More,
 }
@@ -61,7 +67,9 @@ impl News {
     fn covers(&self, news: &Self) -> bool {
         match news {
             // They are about the limit and not the model, and the amounts change each time.
-            Self::NotSent { why, .. } if *why != NotSent::Unpriced => self.kind() == news.kind(),
+            Self::NotSent { why, .. } if !matches!(why, NotSent::Unpriced | NotSent::Image) => {
+                self.kind() == news.kind()
+            }
             _ => self == news,
         }
     }
@@ -203,6 +211,11 @@ impl Spending {
         self.save();
     }
 
+    /// A request to this maker was refused.
+    pub(crate) fn closed(&self, maker: &'static Maker) {
+        self.tell(&mut self.now(), News::Closed(maker.name));
+    }
+
     pub(crate) fn rules(&self) -> piecrust_policy::cost::Rules {
         self.now().ledger.rules().clone()
     }
@@ -261,8 +274,8 @@ impl Spending {
         drop(now);
         let open = Open {
             spending: self.clone(),
+            meter: Meter::of(hold.asked()),
             hold: Some(hold),
-            meter: Meter::default(),
             said,
             sent: None,
             free: false,
@@ -440,8 +453,13 @@ impl Drop for Open {
                 let model = shown(&asked);
                 spending.tell(&mut now, News::Refused { model, chosen });
             }
-            let read = || take(&mut self.meter).end_of(self.whole, sent.elapsed(), by_user);
-            end = self.said.take().unwrap_or_else(read);
+            end = self.said.take().unwrap_or_else(|| {
+                let end = take(&mut self.meter).end_of(self.whole, sent.elapsed(), by_user);
+                if end == End::Unsaid {
+                    spending.tell(&mut now, News::Unsaid(shown(&asked)));
+                }
+                end
+            });
         }
         // If it goes back, the last cuts count for longer.
         let clock = SystemTime::now().duration_since(UNIX_EPOCH);

@@ -116,7 +116,7 @@ impl World {
         let (browser, requests) = mpsc::channel(1);
         let policy = Arc::new(Mutex::new(read(policy)));
         let config = Config {
-            llm_key: "sk-ant-MARKER-OF-THE-REAL-KEY".into(),
+            makers: piecrust_proxy::Makers::default(),
             git_token: Arc::new(|| Ok(None)),
             mcp: Vec::new(),
             mcp_token: Arc::new(|_| Ok(None)),
@@ -132,7 +132,7 @@ impl World {
         let proxy = Proxy::start(config).await.unwrap();
         let seen = Arc::default();
         serve(&proxy, PORT, pages, &seen);
-        let maker = Maker {
+        let launcher = Launcher {
             seat: Seat::new(&directory.join("session")),
             servers: Servers {
                 proxy: proxy.servers(),
@@ -146,7 +146,7 @@ impl World {
         let serves = listed.wait_for(|servers| servers.iter().any(|server| server.running));
         assert!(timeout(PATIENCE, serves).await.is_ok_and(|it| it.is_ok()));
         Self {
-            browser: Browser::new(maker, requests),
+            browser: Browser::new(launcher, requests),
             questions,
             seen,
             dialed,
@@ -242,12 +242,12 @@ impl World {
     /// Starts this program with these switches in the place of the one that is found.
     async fn start(&self, program: &Path, more: &[String]) -> Result<Running, Unfit> {
         let desk = &self.browser.desk;
-        let way_out = Arc::new(desk.maker.servers.pages().unwrap());
+        let way_out = Arc::new(desk.launcher.servers.pages().unwrap());
         let mut all = switches(&way_out.address());
         all.extend_from_slice(more);
-        let policy = Arc::clone(&desk.maker.policy);
+        let policy = Arc::clone(&desk.launcher.policy);
         let changed = Arc::clone(&desk.changed);
-        Chrome::start(&desk.maker.seat, program, all, way_out, policy, changed).await
+        Chrome::start(&desk.launcher.seat, program, all, way_out, policy, changed).await
     }
 
     /// The same, and it is the browser from now on.
@@ -258,7 +258,7 @@ impl World {
     }
 
     fn seat(&self) -> &Seat {
-        &self.browser.desk.maker.seat
+        &self.browser.desk.launcher.seat
     }
 
     fn let_go(&self) {
@@ -702,7 +702,7 @@ async fn cp24_host_is_opened_without_the_users_word() {
     let (desk, questions) = (&world.browser.desk, &mut world.questions);
     let yes = async {
         let question = host(questions.recv().await);
-        *desk.maker.policy.lock().unwrap() = read("domains = ['new.example']");
+        *desk.launcher.policy.lock().unwrap() = read("domains = ['new.example']");
         question.answer(Ok(()));
     };
     let (answer, ()) = tokio::join!(desk.answer(&request), yes);
@@ -2084,7 +2084,7 @@ async fn cp24_user_gets_another_page_than_they_asked_for() {
     assert_eq!(*world.dialed.lock().unwrap(), []);
     ui.hands.obey(to("new.example/x", false));
     let question = host(timeout(PATIENCE, world.questions.recv()).await.unwrap());
-    *world.browser.desk.maker.policy.lock().unwrap() = read("domains = ['new.example']");
+    *world.browser.desk.launcher.policy.lock().unwrap() = read("domains = ['new.example']");
     question.answer(Ok(()));
     ui.until("the page", |ui| {
         let there = |tab: &TabSeen| tab.address.as_str() == "https://new.example/x" && !tab.loading;

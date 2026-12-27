@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 use piecrust_core::status::{Compacted, Effort, Order, Question, Report};
-use piecrust_core::{Block, Effect, Event, MessageEnd, PromptAnswer};
+use piecrust_core::{Block, Effect, Event, MessageEnd, PromptAnswer, makers};
 use serde::de::{Deserializer, Error, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -463,7 +463,7 @@ pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
         }),
         Effect::SendAbortShell => line(&Command::new("abort_bash")),
         Effect::Order(Order::Model(id)) => line(&Command {
-            provider: Some(status::PROVIDER),
+            provider: makers::of(id).map(|maker| maker.id),
             model: Some(id),
             ..Command::new("set_model")
         }),

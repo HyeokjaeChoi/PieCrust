@@ -12,7 +12,10 @@ mod files;
 mod guidance;
 mod jobs;
 mod memory;
+mod motion;
 mod pages;
+mod panels;
+mod rail;
 #[cfg(unix)]
 mod real;
 mod review;
@@ -199,6 +202,25 @@ impl Ui {
         self.settle();
     }
 
+    /// Presses the icon of a panel, or its line in the menu of the rail.
+    fn press_panel(&mut self, name: &str) {
+        let buttons = self.names("button");
+        if !buttons.iter().any(|button| button == name) {
+            let menu = buttons
+                .iter()
+                .find(|button| button.starts_with("패널 더 보기"));
+            self.click("button", menu.unwrap());
+            return self.window.click_by_role("menuitemradio", name);
+        }
+        self.window.click_by_role("button", name);
+    }
+
+    /// Presses it, and waits for the panel.
+    fn open_panel(&mut self, name: &str) {
+        self.press_panel(name);
+        self.settle();
+    }
+
     fn click(&mut self, role: &str, name: &str) {
         self.window.click_by_role(role, name);
         self.settle();
@@ -231,6 +253,17 @@ impl Ui {
             // keeps a Korean word whole, and copying takes it out.
             .map(|text| text.replace(['\u{2060}', '\u{2066}', '\u{2069}'], ""))
             .collect()
+    }
+
+    /// Where the panel with this name is.
+    fn region(&self, name: &str) -> [f32; 4] {
+        let mut elements = self.window.elements().into_iter();
+        let found = elements.find(|element| {
+            element.role == "region"
+                && !element.exiting
+                && element.accessible_name.as_deref() == Some(name)
+        });
+        found.unwrap().rect
     }
 
     fn shows(&self, text: &str) -> bool {

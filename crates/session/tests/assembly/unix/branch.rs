@@ -137,7 +137,7 @@ fn before_each_of_three() -> Tried {
         &["3-question", "3-answer"],
     )?;
     let shown = shown.concat();
-    check(shown.contains("갈라낸 세션입니다"), "told", &shown)?;
+    check(shown.contains("앞 대화로 연 새 세션입니다"), "told", &shown)?;
     check(!shown.contains("3-"), "shown", &shown)?;
 
     let (_, sent) = home.heard(&second)?;

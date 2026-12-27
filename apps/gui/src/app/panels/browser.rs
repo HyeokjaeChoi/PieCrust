@@ -8,6 +8,7 @@ use crate::shared::kit::{GLOBE, Sign, col};
 pub(super) const PANEL: Panel = Panel {
     id: "browser",
     side: Side::Right,
+    often: true,
     name: browser::NAME,
     icon: &GLOBE,
     key: ("U", true),
@@ -16,12 +17,12 @@ pub(super) const PANEL: Panel = Panel {
         app.servers.any_runs().then(|| Sign {
             count: None,
             urgent: false,
-            words: "도는 서버 있음".into(),
+            words: "실행 중인 서버 있음".into(),
         })
     }),
     // The list comes by itself.
     read: |_| {},
-    focus: browser::focus,
+    focus: |app, tx| browser::focus(&app.servers, &app.beside.browser, tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
         let card = app.approval.is_open();

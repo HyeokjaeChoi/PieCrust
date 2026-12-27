@@ -489,7 +489,10 @@ impl Sessions {
             }
             _ if self.looks_for.is_some() => "찾는 중입니다".to_owned(),
             (Some(_), Some(found)) if found.unread > 0 => {
-                format!("세션 {}개는 끝까지 찾아보지 못했습니다", found.unread)
+                // The result comes first.
+                let none = shown.is_empty().then_some("맞는 세션이 없습니다. ");
+                let none = none.unwrap_or_default();
+                format!("{none}세션 {}개는 끝까지 찾아보지 못했습니다", found.unread)
             }
             (Some(_), Some(_)) if shown.is_empty() => "맞는 세션이 없습니다".to_owned(),
             _ if !shown.is_empty() || self.found.is_some() => String::new(),

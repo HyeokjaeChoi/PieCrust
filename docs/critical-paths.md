@@ -15,8 +15,8 @@
 | CP-03 | push, 호스트 명령, 묻는 MCP 호출은 승인 하나에 많아야 한 번 수행된다. 시작한 뒤 결과를 모르면 알리고 다시 하지 않는다 | 같은 행동이 두 번 일어난다 | 기록, 수행, 결과 사이에서 세션 프로세스를 죽이는 component 테스트 | Quint, 기록을 임의 위치에서 자르는 property, mutant 0 | M3 |
 | CP-04 | 샌드박스가 하네스 전체를 가둔다: 쓰기, 읽기, 네트워크, socket, handle, 바깥 프로세스, 정책 파일, 승인 기록, **UI 프로토콜의 socket과 token, Docker socket, 시뮬레이터 서비스**. **호스트의 git도 지킨다**: 세션은 호스트의 `.git`에 쓰지 못한다. 세션이 남긴 저장소나 ref 때문에 사용자의 다음 git 명령이 프로그램을 돌리거나 워크스페이스 밖에 쓰지 않는다. commit은 검사한 것만 나오고, 사용자의 branch는 앞으로만 옮기며, 나오지 못한 commit은 지우지 않고 알린다 | 제품의 약속이 모두 사라진다. 안쪽이 자기 요청을 승인한다. 사용자의 `git checkout .`이 심은 명령을 돌린다 | 실제 OS 탈출 시험 (4.5절) | 정책에 적은 port는 붙고 옆 port는 안 붙는 짝 시험. 공개된 탈출 사례 추가 | M1b macOS, M2a UI socket, M4 나머지 OS |
 | CP-05 | 샌드박스가 없거나 **일부만** 적용되면 pi를 띄우지 않는다. 실행 파일이 워크스페이스 안에 있어도 같다 | 보호받는다고 착각한다 | 세션마다 새 샌드박스에서 작은 probe를 먼저 돌린다. 규칙을 하나씩 뺀 구성이 모두 거부되는지 본다 | 시작 판정의 mutant 0 | M1b, 모든 OS |
-| CP-06 | 호스트의 비밀이 샌드박스에 없다: LLM 키, git 자격 증명, 환경 변수의 token, OS 자격 증명 저장소, ssh-agent, 부모의 환경, MCP 서버의 token, OAuth의 code와 verifier와 refresh token. proxy는 세션 token과 정해진 경로, 허용된 저장소가 아니면 아무것도 붙이지 않는다. LLM 요청으로 도메인 정책 밖의 host에 닿지 못한다. 사용자가 켠 웹 검색은 밖에서 만든 다른 요청이다(CP-27). 로그와 오류에도 없다 | 비밀 유출, 키 도용, 다른 비공개 저장소 읽기 | 표식 비밀을 심고 안쪽과 로그를 검색. token 없음, 다른 경로, 인증 header 추가, redirect, 목록 밖 저장소의 fetch. `web_fetch`, `mcp_servers`, 메시지 안의 서버 도구 정의, URL 이미지가 든 요청 | LLM 본문, host, 저장소, 경로 판정 property | M1b LLM, M3 git |
-| CP-07 | 거부가 이긴다. 다른 표기로 우회되지 않는다. 정책 파일은 세션 시작 때 한 번 읽고, 그 뒤에 넓어지는 것은 승인된 도메인뿐이다. 정책이나 이 세션이 거부한 host는 열리지 않는다 | 조용한 과다 허용 | 풀린 경로를 넣는 단위 테스트. symlink와 바꿔치기는 파일을 여는 crate의 component 테스트 | property, mutant 0(세 OS 규칙) | M1a 판정, M1b 파일, M3 도메인 |
+| CP-06 | 호스트의 비밀이 샌드박스에 없다: LLM 키, git 자격 증명, 환경 변수의 token, OS 자격 증명 저장소, ssh-agent, 부모의 환경, MCP 서버의 token, OAuth의 code와 verifier와 refresh token. proxy는 세션 token과 정해진 경로, 허용된 저장소가 아니면 아무것도 붙이지 않는다. 모델 제공사마다 키가 따로이고, 자기 제공사의 host에만 붙는다(CP-30). LLM 요청으로 도메인 정책 밖의 host에 닿지 못한다. 사용자가 켠 웹 검색은 밖에서 만든 다른 요청이다(CP-27). 로그와 오류에도 없다 | 비밀 유출, 키 도용, 다른 비공개 저장소 읽기 | 표식 비밀을 심고 안쪽과 로그를 검색. token 없음, 다른 경로, 인증 header 추가, redirect, 목록 밖 저장소의 fetch. `web_fetch`, `mcp_servers`, 메시지 안의 서버 도구 정의, URL 이미지가 든 요청 | LLM 본문, host, 저장소, 경로 판정 property | M1b LLM, M3 git |
+| CP-07 | 거부가 이긴다. 다른 표기로 우회되지 않는다. 정책 파일은 세션 시작 때 한 번 읽고, 그 뒤에 넓어지는 것은 승인된 도메인뿐이다. 정책이나 이 세션이 거부한 host는 열리지 않는다. 모델 제공사의 API로 가는 터널은 정책 파일에 적어도 열리지 않는다 | 조용한 과다 허용 | 풀린 경로를 넣는 단위 테스트. symlink와 바꿔치기는 파일을 여는 crate의 component 테스트 | property, mutant 0(세 OS 규칙) | M1a 판정, M1b 파일, M3 도메인 |
 | CP-08 | 중단을 확인한 뒤에는 새 수행이 없다. MCP 호출은 묻는 것도 묻지 않는 것도 그렇다. **세션 프로세스**가 `kill -9`로 죽으면 샌드박스와 호스트 명령의 협조적인 자손은 끝난다. 샌드박스의 적대적인 자손은 Linux와 Windows에서 끝나고, macOS에서는 남더라도 갇힌 채 proxy를 잃는다. 정책에 적은 loopback port에는 계속 닿는다. UI가 죽는 것은 세션을 끝내지 않는다 | "중지"가 중지하지 않는다 | 실제 자식 프로세스 component 테스트. `setsid`와 이중 fork를 하는 probe. UI를 `kill -9`한 뒤 다시 붙기 | 승인과 중단의 경합을 Quint로 | M1b macOS, M2a UI, M3 경합과 호스트 명령, M4 나머지 OS |
 | CP-09 | pi RPC 해석: LF만으로 나눈다 ([rpc.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc.md)). 쪼개진 입력, 모르는 사건, 깨진 JSON, 너무 긴 줄을 견딘다 | 멈춤, 충돌, 오독 | 바이트 단위 테스트, 실제 pi와의 계약 테스트 | 임의로 쪼개는 property | M1b |
 | CP-10 | 비신뢰 내용이 화면을 위장하지 못하고, 신뢰 프로세스의 I/O를 일으키지 못한다 | 보지 못한 것을 승인한다. 네트워크 정책을 우회한다 | 변환 함수 단위. 이미지와 링크가 든 기록을 재생하고 시험 서버의 접속이 0인지 확인 | property | M2b TUI, M5 GUI |
@@ -36,6 +36,7 @@
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 웹 검색이 읽는 결과의 길이는 문서에 없어서 넉넉히 잡을 뿐이고, 그보다 긴 검색 하나는 한도를 조금 넘을 수 있다([ADR 0020](adr/0020-web-search.md)). 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
 | CP-27 **(새로 더함, 소유자 승인 전)** | 웹 검색은 사용자가 그 세션에서 켰을 때만, 켤 때 화면에 적힌 회사로만 나간다. 안에서 정하는 것은 검색어뿐이고, 나간 검색어는 모두 밖에 남아 화면에 보인다. 안에서 고른 주소를 열라는 요청은 없다. 횟수와 비용 한도에 든다([ADR 0020](adr/0020-web-search.md)). **빈틈:** 검색어에 담긴 비밀은 막지 못하고, 켤 때 그렇게 말한다. 검색어가 주소일 수 있고, 검색하는 회사가 그것을 열지 않는다고 적은 문서는 없다 | 모르는 사이에 폴더의 내용이 나간다. 검색을 핑계로 아무 서버에나 닿는다 | 켜기 전, 끈 뒤, 다른 필드, 긴 글. 가짜 API에 도착한 것과 목록을 비교 | 검색어 property, mutant 0 | M7 |
+| CP-30 **(새로 더함, 소유자 승인 전)** | 세션의 내용은 사용자가 그 세션에서 고른 모델의 제공사에만 간다. 연 것은 세션 프로세스가 끝날 때까지 열려 있다. pi나 안의 코드가 하는 말은 아무것도 열지 않는다. 갈라내거나 다시 연 세션도 사용자가 마지막으로 고른 모델로 가고, 그 모델이 표에 없어졌으면 고를 때까지 아무 데도 가지 않는다. 키는 표에 적힌 자기 제공사의 host와 경로에만 붙고, 그 제공사의 모델에만 쓴다. 표에 없는 모델과 모르는 필드는 나가지 않는다([ADR 0019](adr/0019-model-makers.md)). **빈틈:** 한 번 고른 제공사에는 다른 모델로 바꾼 뒤에도 안의 코드가 보낼 수 있다. 대화가 이미 갔다 | 고르지 않은 회사로 코드가 나간다. 키가 다른 회사로 간다 | 제공사마다 표식 키를 심고 도착한 요청을 비교. 거짓말하는 pi와 안에서 고친 세션 파일. 진짜 pi와 가짜 서버로 표의 모델 전부 | mutant 0 | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -81,6 +82,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`와 `cp24_page_of_a_server_inside_…`, `cp24_browser_outlives_a_killed_…`는 이 컴퓨터의 진짜 Chrome을 띄운다. Chrome이 스위치를 지키는지는 Chrome만 답할 수 있으므로, 없으면 건너뛰지 않고 실패한다. 부르는 곳은 모두 loopback의 가짜다. CI의 macOS와 Ubuntu에는 Chrome이 있다. **WSL2 job에는 없어서 이 시험들만 이름으로 뺀다.** 그래서 WSL2에서 진짜 Chrome은 확인하지 않았다. 확인하지 않은 나머지는 [설계](design-browser.md#12-확인하지-않은-것)에 있다.
 
 M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. 켜는 화면과 안의 도구, 진짜 pi로 보는 시험은 다음 PR에 온다.
+
+M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`).
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -603,8 +606,14 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-10 | `cp10_gui_link_opens_something_else_than_a_web_page` | linux |
 | CP-10 | `cp10_gui_link_or_image_is_fetched_or_opened_without_asking` | macos |
 | CP-10 | `cp10_gui_link_or_image_is_fetched_or_opened_without_asking` | linux |
+| CP-12 | `cp12_gui_composer_cannot_be_told_from_its_ground_or_has_no_edge_when_needed` | macos |
+| CP-12 | `cp12_gui_composer_cannot_be_told_from_its_ground_or_has_no_edge_when_needed` | linux |
 | CP-12 | `cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse` | macos |
 | CP-12 | `cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse` | linux |
+| CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens` | macos |
+| CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens` | linux |
+| CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens_in_a_wide_window` | macos |
+| CP-12 | `cp12_gui_conversation_moves_while_a_panel_opens_in_a_wide_window` | linux |
 | CP-12 | `cp12_gui_copies_something_else_than_what_is_shown` | macos |
 | CP-12 | `cp12_gui_copies_something_else_than_what_is_shown` | linux |
 | CP-12 | `cp12_gui_diff_shows_other_lines_than_git` | macos |
@@ -621,6 +630,10 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-12 | `cp12_gui_escape_stops_work_that_is_out_of_sight` | linux |
 | CP-12 | `cp12_gui_korean_input_is_changed_or_sent_too_early` | macos |
 | CP-12 | `cp12_gui_korean_input_is_changed_or_sent_too_early` | linux |
+| CP-12 | `cp12_gui_menu_below_the_input_covers_it` | macos |
+| CP-12 | `cp12_gui_menu_below_the_input_covers_it` | linux |
+| CP-12 | `cp12_gui_menu_of_a_row_stands_alone` | macos |
+| CP-12 | `cp12_gui_menu_of_a_row_stands_alone` | linux |
 | CP-12 | `cp12_gui_narrow_window_has_no_way_to_another_session` | macos |
 | CP-12 | `cp12_gui_narrow_window_has_no_way_to_another_session` | linux |
 | CP-12 | `cp12_gui_new_text_pulls_the_reader_away` | macos |
@@ -631,18 +644,36 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-12 | `cp12_gui_open_session_looks_like_the_others` | linux |
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | macos |
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | linux |
+| CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | macos |
+| CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | linux |
+| CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens_in_a_wide_window` | macos |
+| CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens_in_a_wide_window` | linux |
+| CP-12 | `cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens` | macos |
+| CP-12 | `cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens` | linux |
+| CP-12 | `cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens_in_a_wide_window` | macos |
+| CP-12 | `cp12_gui_place_scrolled_to_is_lost_while_a_panel_opens_in_a_wide_window` | linux |
+| CP-12 | `cp12_gui_press_moves_the_ground_of_a_row_or_too_far` | macos |
+| CP-12 | `cp12_gui_press_moves_the_ground_of_a_row_or_too_far` | linux |
 | CP-12 | `cp12_gui_prompt_is_lost_when_it_cannot_be_sent` | macos |
 | CP-12 | `cp12_gui_prompt_is_lost_when_it_cannot_be_sent` | linux |
 | CP-12 | `cp12_gui_reader_finds_no_way_back_to_the_newest_text` | macos |
 | CP-12 | `cp12_gui_reader_finds_no_way_back_to_the_newest_text` | linux |
+| CP-12 | `cp12_gui_sections_of_a_panel_run_into_each_other` | macos |
+| CP-12 | `cp12_gui_sections_of_a_panel_run_into_each_other` | linux |
 | CP-12 | `cp12_gui_session_cannot_be_found_or_another_one_opens` | macos |
 | CP-12 | `cp12_gui_session_cannot_be_found_or_another_one_opens` | linux |
+| CP-12 | `cp12_gui_state_of_a_session_is_told_by_colour_only` | macos |
+| CP-12 | `cp12_gui_state_of_a_session_is_told_by_colour_only` | linux |
 | CP-12 | `cp12_gui_state_of_the_work_goes_unnoticed` | macos |
 | CP-12 | `cp12_gui_state_of_the_work_goes_unnoticed` | linux |
 | CP-12 | `cp12_gui_tool_line_does_not_say_what_the_tool_does` | macos |
 | CP-12 | `cp12_gui_tool_line_does_not_say_what_the_tool_does` | linux |
+| CP-12 | `cp12_row_of_a_tool_says_something_else_than_its_call` | all |
+| CP-11 | `cp11_foreign_tool_looks_like_one_of_ours` | all |
 | CP-12 | `cp12_gui_waiting_prompt_is_gone_from_the_window` | macos |
 | CP-12 | `cp12_gui_waiting_prompt_is_gone_from_the_window` | linux |
+| CP-12 | `cp12_gui_what_explains_a_missing_key_is_cut_off` | macos |
+| CP-12 | `cp12_gui_what_explains_a_missing_key_is_cut_off` | linux |
 | CP-12 | `cp12_gui_window_of_some_size_hides_the_way_back` | macos |
 | CP-12 | `cp12_gui_window_of_some_size_hides_the_way_back` | linux |
 | CP-12 | `cp12_gui_wish_for_less_motion_is_ignored` | macos |
@@ -724,12 +755,16 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-13 | `cp13_gui_enter_or_a_shortcut_approves` | linux |
 | CP-13 | `cp13_gui_question_takes_the_keyboard_from_somebody_who_writes` | macos |
 | CP-13 | `cp13_gui_question_takes_the_keyboard_from_somebody_who_writes` | linux |
+| CP-13 | `cp13_gui_what_the_diff_leaves_out_is_not_said` | macos |
+| CP-13 | `cp13_gui_what_the_diff_leaves_out_is_not_said` | linux |
 | CP-13 | `cp13_gui_window_that_was_behind_counts_the_time` | macos |
 | CP-13 | `cp13_gui_window_that_was_behind_counts_the_time` | linux |
 | CP-13 | `cp13_gui_question_that_no_display_showed_can_be_approved` | macos |
 | CP-13 | `cp13_gui_question_that_no_display_showed_can_be_approved` | linux |
 | CP-13 | `cp13_gui_refusing_and_stopping_leaves_the_work_or_the_question` | macos |
 | CP-13 | `cp13_gui_refusing_and_stopping_leaves_the_work_or_the_question` | linux |
+| CP-13 | `cp13_gui_answers_lie_on_or_close_to_one_another` | macos |
+| CP-13 | `cp13_gui_answers_lie_on_or_close_to_one_another` | linux |
 | CP-11 | `cp11_gui_question_stays_when_it_is_settled_or_its_session_is_gone` | macos |
 | CP-11 | `cp11_gui_question_stays_when_it_is_settled_or_its_session_is_gone` | linux |
 | CP-13 | `cp13_waiting_approval_is_not_announced_or_its_title_says_what_it_is` | macos |
@@ -750,6 +785,20 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-12 | `cp12_list_of_changed_files_names_another_file` | all |
 | CP-12 | `cp12_gui_changed_file_cannot_be_picked_from_the_list` | macos |
 | CP-12 | `cp12_gui_changed_file_cannot_be_picked_from_the_list` | linux |
+| CP-12 | `cp12_gui_hunk_and_its_buttons_are_apart` | macos |
+| CP-12 | `cp12_gui_hunk_and_its_buttons_are_apart` | linux |
+| CP-12 | `cp12_gui_diff_has_colours_or_faces_that_are_not_ours` | macos |
+| CP-12 | `cp12_gui_diff_has_colours_or_faces_that_are_not_ours` | linux |
+| CP-12 | `cp12_gui_composer_looks_focused_while_another_field_or_a_button_is` | macos |
+| CP-12 | `cp12_gui_composer_looks_focused_while_another_field_or_a_button_is` | linux |
+| CP-12 | `cp12_gui_bar_does_not_say_which_session_is_open` | macos |
+| CP-12 | `cp12_gui_bar_does_not_say_which_session_is_open` | linux |
+| CP-12 | `cp12_gui_question_touches_the_conversation` | macos |
+| CP-12 | `cp12_gui_question_touches_the_conversation` | linux |
+| CP-12 | `cp12_gui_hint_of_the_field_breaks_in_a_narrow_window` | macos |
+| CP-12 | `cp12_gui_hint_of_the_field_breaks_in_a_narrow_window` | linux |
+| CP-12 | `cp12_gui_icon_of_the_rail_is_out_of_reach` | macos |
+| CP-12 | `cp12_gui_icon_of_the_rail_is_out_of_reach` | linux |
 | CP-12 | `cp12_gui_diff_hides_that_something_is_missing` | all |
 | CP-04 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` | macos |
 | CP-04 | `cp04_loopback_port_beside_a_listed_one_is_reached_from_a_session` | linux |
@@ -768,10 +817,14 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-05 | `cp05_refused_start_leaves_something_behind` | macos |
 | CP-05 | `cp05_refused_start_leaves_something_behind` | linux |
 | CP-06 | `cp06_advice_for_the_key_lets_every_program_read_it` | macos |
+| CP-06 | `cp06_advice_for_the_key_of_a_maker_is_for_another_or_for_no_key` | all |
+| CP-06 | `cp06_reason_for_a_key_that_opens_no_maker_shows_some_of_it` | macos |
+| CP-06 | `cp06_reason_for_a_key_that_opens_no_maker_shows_some_of_it` | linux |
 | CP-06 | `cp06_key_file_counts_although_the_secret_service_answers` | linux |
 | CP-06 | `cp06_key_file_that_others_can_get_at_is_used` | linux |
 | CP-06 | `cp06_advice_for_the_key_file_leaves_one_that_is_refused` | linux |
 | CP-06 | `cp06_secret_that_nobody_could_read_counts_as_none` | linux |
+| CP-06 | `cp06_reason_for_an_unread_key_shows_some_of_it` | linux |
 | CP-06 | `cp06_key_is_read_for_a_session_that_is_refused` | macos |
 | CP-06 | `cp06_key_is_read_for_a_session_that_is_refused` | linux |
 | CP-06 | `cp06_llm_key_is_found_inside_the_sandbox` | macos |
@@ -1440,6 +1493,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-09 | `cp09_gui_ended_session_shows_something_running` | all |
 | CP-12 | `cp12_gui_end_of_a_job_goes_unnoticed` | all |
 | CP-12 | `cp12_gui_icon_of_the_jobs_counts_something_else` | all |
+| CP-12 | `cp12_gui_count_of_the_jobs_stays_behind_what_it_counts` | all |
 | CP-12 | `cp12_output_or_exit_status_of_a_job_is_lost` | macos |
 | CP-12 | `cp12_output_or_exit_status_of_a_job_is_lost` | linux |
 | CP-08 | `cp08_stop_of_a_job_leaves_a_process_or_ends_another_job` | macos |
@@ -1570,6 +1624,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-17 | `cp17_notes_are_written_that_cannot_be_read_again` | linux |
 | CP-17 | `cp17_notes_that_cannot_be_read_are_missing_without_a_word` | macos |
 | CP-17 | `cp17_notes_that_cannot_be_read_are_missing_without_a_word` | linux |
+| CP-17 | `cp17_gui_proposal_is_kept_after_time_under_the_menu_of_the_rail` | all |
 | CP-18 | `cp18_server_of_the_repository_starts` | macos |
 | CP-18 | `cp18_server_of_the_repository_starts` | linux |
 | CP-18 | `cp18_local_server_runs_outside_the_sandbox` | macos |
@@ -1675,8 +1730,15 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-12 | `cp12_gui_notification_comes_while_in_front_or_says_more_than_what_waits` | all |
 | CP-12 | `cp12_gui_click_on_a_notification_does_not_bring_its_session_to_the_front` | all |
 | CP-13 | `cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action` | all |
+| CP-13 | `cp13_gui_answer_moves_under_the_pointer` | macos |
+| CP-13 | `cp13_gui_answer_moves_under_the_pointer` | linux |
+| CP-13 | `cp13_gui_code_font_is_not_ours_or_breaks_its_columns` | macos |
+| CP-13 | `cp13_gui_code_font_is_not_ours_or_breaks_its_columns` | linux |
+| CP-13 | `cp13_gui_menu_of_the_rail_stays_over_an_approval` | all |
 | CP-12 | `cp12_gui_theme_or_status_line_is_not_what_was_chosen` | all |
 | CP-12 | `cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy` | all |
+| CP-12 | `cp12_gui_command_of_a_remedy_has_nothing_that_copies_it` | all |
+| CP-12 | `cp12_gui_command_of_a_missing_key_cannot_be_copied_or_is_lost_among_prose` | all |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | macos |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | linux |
 | CP-12 | `cp12_gui_off_switch_or_words_of_a_card_cannot_be_told_from_their_ground` | all |
@@ -1810,6 +1872,8 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-21 | `cp21_gui_list_of_another_message_or_way_is_shown_as_this_one` | all |
 | CP-21 | `cp21_gui_closed_place_keeps_its_list` | all |
 | CP-21 | `cp21_gui_confirmation_is_out_of_sight_when_its_button_is_there` | all |
+| CP-21 | `cp21_gui_way_back_reads_as_a_title_in_the_middle_of_a_button` | all |
+| CP-21 | `cp21_gui_files_below_the_edge_of_the_list_are_missed` | all |
 | CP-21 | `cp21_gui_way_back_cannot_be_taken` | all |
 | CP-21 | `cp21_gui_take_back_to_the_own_session_opens_instead_of_restarting` | all |
 | CP-21 | `cp21_gui_no_way_back_is_still_shown_as_a_place` | all |
@@ -1822,6 +1886,12 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-21 | `cp21_gui_refusal_after_the_place_was_closed_is_not_seen` | all |
 | CP-21 | `cp21_gui_file_name_is_drawn_with_what_changes_how_it_reads` | all |
 | CP-21 | `cp21_gui_place_does_not_say_where_its_information_is_from` | all |
+| CP-21 | `cp21_gui_row_says_what_was_done_and_not_what_will_happen` | all |
+| CP-21 | `cp21_gui_yes_deletes_files_without_saying_so` | all |
+| CP-21 | `cp21_gui_way_back_is_not_offered_where_it_was_said` | all |
+| CP-21 | `cp21_gui_undo_dialog_gives_the_keyboard_to_more_than_leaving` | all |
+| CP-21 | `cp21_gui_list_ends_between_two_rows_as_if_it_were_whole` | all |
+| CP-21 | `cp21_gui_new_session_does_not_say_that_it_opened` | all |
 | CP-21 | `cp21_file_that_the_user_did_not_choose_is_put_back` | all |
 | CP-21 | `cp21_file_that_stays_can_be_chosen` | all |
 | CP-21 | `cp21_old_session_is_not_ended_before_the_new_one_opens` | all |
@@ -1832,6 +1902,10 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-21 | `cp21_refused_restore_is_not_seen_or_ends_the_session` | all |
 | CP-21 | `cp21_ways_back_are_missing_or_shown_when_there_are_none` | all |
 | CP-21 | `cp21_way_back_undoes_another_or_does_not_restart_its_own_session` | all |
+| CP-21 | `cp21_row_says_what_was_done_and_not_what_will_happen` | all |
+| CP-21 | `cp21_yes_deletes_files_without_saying_so` | all |
+| CP-21 | `cp21_way_back_is_not_offered_where_it_was_said` | all |
+| CP-21 | `cp21_new_session_without_files_does_not_say_that_it_opened` | all |
 | CP-21 | `cp21_message_of_files_only_is_a_blank_row` | all |
 | CP-21 | `cp21_files_of_one_session_stay_on_the_screen_of_another` | all |
 | CP-21 | `cp21_delete_question_hides_what_is_lost_or_its_answers` | all |
@@ -1897,6 +1971,20 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-12 | `cp12_offered_server_cannot_be_found_or_withdrawn` | all |
 | CP-12 | `cp12_gui_offered_server_cannot_be_found_or_withdrawn` | all |
 | CP-12 | `cp12_gui_reason_of_a_failure_is_out_of_sight` | all |
+| CP-12 | `cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse` | all |
+| CP-12 | `cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard` | all |
+| CP-12 | `cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard_in_a_middle_window` | all |
+| CP-12 | `cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard_in_a_usual_window` | all |
+| CP-12 | `cp12_gui_panel_opened_by_its_key_is_framed_all_round_or_loses_the_keyboard_in_a_wide_window` | all |
+| CP-12 | `cp12_gui_panel_that_overflows_cannot_be_scrolled_by_the_keys` | all |
+| CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard` | all |
+| CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_the_later_panels` | all |
+| CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_a_wide_window` | all |
+| CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_the_later_panels_of_a_wide_window` | all |
+| CP-12 | `cp12_gui_panel_opened_by_its_key_takes_the_keyboard_to_what_is_not_chosen` | all |
+| CP-12 | `cp12_gui_card_cuts_its_buttons_or_cannot_be_read_to_its_end_by_keys` | all |
+| CP-12 | `cp12_gui_tooltip_of_a_button_above_the_code_covers_it` | all |
+| CP-12 | `cp12_gui_tooltip_of_a_hunk_button_covers_the_counted_lines` | all |
 | CP-12 | `cp12_hint_for_a_server_is_missing_or_stays` | all |
 | CP-12 | `cp12_model_is_told_another_thing_of_servers_than_holds` | macos |
 | CP-12 | `cp12_model_is_told_another_thing_of_servers_than_holds` | linux |
@@ -1960,7 +2048,51 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-10 | `cp10_gui_file_of_a_skill_speaks_for_piecrust` | all |
 | CP-12 | `cp12_byte_that_is_no_text_hides_a_file_from_whoever_confirms_it` | macos |
 | CP-12 | `cp12_byte_that_is_no_text_hides_a_file_from_whoever_confirms_it` | linux |
+| CP-12 | `cp12_gui_approval_moves_under_the_pointer` | macos |
+| CP-12 | `cp12_gui_approval_moves_under_the_pointer` | linux |
+| CP-12 | `cp12_gui_panel_has_no_width_while_an_approval_waits` | macos |
+| CP-12 | `cp12_gui_panel_has_no_width_while_an_approval_waits` | linux |
+| CP-12 | `cp12_gui_stream_shakes_while_a_panel_opens` | macos |
+| CP-12 | `cp12_gui_stream_shakes_while_a_panel_opens` | linux |
+| CP-12 | `cp12_gui_notice_makes_the_conversation_jump` | macos |
+| CP-12 | `cp12_gui_notice_makes_the_conversation_jump` | linux |
+| CP-12 | `cp12_gui_notice_makes_the_conversation_jump_where_it_was_scrolled_to` | macos |
+| CP-12 | `cp12_gui_notice_makes_the_conversation_jump_where_it_was_scrolled_to` | linux |
+| CP-12 | `cp12_gui_words_below_a_panel_glide_over_what_arrives_first` | macos |
+| CP-12 | `cp12_gui_words_below_a_panel_glide_over_what_arrives_first` | linux |
+| CP-12 | `cp12_gui_place_is_lost_when_the_sidebar_comes_back_by_its_key` | macos |
+| CP-12 | `cp12_gui_place_is_lost_when_the_sidebar_comes_back_by_its_key` | linux |
+| CP-12 | `cp12_gui_place_that_is_read_is_lost_when_tab_comes_to_the_conversation` | macos |
+| CP-12 | `cp12_gui_place_that_is_read_is_lost_when_tab_comes_to_the_conversation` | linux |
+| CP-12 | `cp12_gui_wish_for_less_motion_leaves_rows_and_messages_moving` | macos |
+| CP-12 | `cp12_gui_wish_for_less_motion_leaves_rows_and_messages_moving` | linux |
+| CP-12 | `cp12_gui_wish_for_less_motion_is_answered_with_a_fade` | macos |
+| CP-12 | `cp12_gui_wish_for_less_motion_is_answered_with_a_fade` | linux |
+| CP-12 | `cp12_gui_panel_from_the_keyboard_is_waited_for` | macos |
+| CP-12 | `cp12_gui_panel_from_the_keyboard_is_waited_for` | linux |
+| CP-12 | `cp12_gui_state_of_a_tool_changes_without_being_seen` | macos |
+| CP-12 | `cp12_gui_state_of_a_tool_changes_without_being_seen` | linux |
+| CP-12 | `cp12_gui_step_says_where_it_is_only_by_how_it_looks` | macos |
+| CP-12 | `cp12_gui_step_says_where_it_is_only_by_how_it_looks` | linux |
+| CP-12 | `cp12_gui_words_of_a_card_are_outside_of_it` | macos |
+| CP-12 | `cp12_gui_words_of_a_card_are_outside_of_it` | linux |
+| CP-12 | `cp12_gui_plan_is_shown_as_its_source_or_opens_a_link_by_itself` | macos |
+| CP-12 | `cp12_gui_plan_is_shown_as_its_source_or_opens_a_link_by_itself` | linux |
+| CP-12 | `cp12_gui_field_has_no_edge_to_be_found_by` | macos |
+| CP-12 | `cp12_gui_field_has_no_edge_to_be_found_by` | linux |
+| CP-12 | `cp12_gui_search_of_sessions_cannot_be_seen_or_has_no_edge_when_needed` | macos |
+| CP-12 | `cp12_gui_search_of_sessions_cannot_be_seen_or_has_no_edge_when_needed` | linux |
+| CP-12 | `cp12_gui_what_increased_contrast_asks_for_has_no_edge` | macos |
+| CP-12 | `cp12_gui_what_increased_contrast_asks_for_has_no_edge` | linux |
+| CP-12 | `cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_the_smallest_window` | all |
+| CP-12 | `cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_a_narrow_window` | all |
+| CP-12 | `cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_a_middle_window` | all |
+| CP-12 | `cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_a_usual_window` | all |
+| CP-12 | `cp12_gui_icon_moves_under_the_pointer_when_another_panel_opens` | all |
+| CP-12 | `cp12_gui_sign_of_a_panel_in_the_menu_is_not_seen` | all |
+| CP-12 | `cp12_gui_menu_of_the_rail_leaves_the_smallest_window` | all |
 | CP-26 | `cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch` | all |
+| CP-26 | `cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation` | all |
 | CP-26 | `cp26_gui_switch_of_the_costs_sends_another_order_or_shows_its_own_state` | all |
 | CP-26 | `cp26_gui_typed_limit_is_lost_or_wrong_words_are_sent` | all |
 | CP-26 | `cp26_gui_damaged_record_shows_no_way_on_or_sends_another_order` | all |
@@ -2019,6 +2151,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-26 | `cp26_beginning_that_the_api_has_counted_is_counted_by_its_bytes` | all |
 | CP-26 | `cp26_other_beginning_is_taken_for_one_that_the_api_has_counted` | all |
 | CP-26 | `cp26_input_that_looks_like_an_image_is_counted_as_one` | all |
+| CP-26 | `cp26_image_of_a_size_that_nobody_knows_is_sent_under_a_limit` | all |
 | CP-26 | `cp26_model_without_a_price_runs_under_a_limit` | all |
 | CP-26 | `cp26_other_models_are_waited_for_when_only_the_first_can_be_paid` | all |
 | CP-26 | `cp26_fast_answer_is_held_for_as_a_slow_one` | all |
@@ -2037,6 +2170,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-26 | `cp26_model_stands_in_for_another_one_that_the_api_does_not_allow` | all |
 | CP-26 | `cp26_usage_of_an_answer_is_not_read` | all |
 | CP-26 | `cp26_answer_without_its_end_is_counted_as_a_whole_one` | all |
+| CP-26 | `cp26_count_that_is_missing_or_in_another_form_is_taken_for_nothing` | all |
 | CP-26 | `cp26_words_of_the_model_are_read_as_usage` | all |
 | CP-26 | `cp26_line_without_an_end_fills_the_memory_or_hides_the_usage` | all |
 | CP-26 | `cp26_attempt_of_a_model_that_refused_is_not_counted` | all |
@@ -2049,6 +2183,8 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-26 | `cp26_other_model_answers_and_nobody_says_so` | all |
 | CP-26 | `cp26_request_that_the_api_refuses_costs_something` | all |
 | CP-26 | `cp26_answers_that_are_cut_off_cost_nothing` | all |
+| CP-26 | `cp26_what_the_api_has_counted_of_an_answer_that_is_cut_off_is_not_read` | all |
+| CP-26 | `cp26_beginning_of_an_answer_is_believed_that_says_nothing_yet` | all |
 | CP-26 | `cp26_request_is_sent_before_its_cost_is_written_down` | all |
 | CP-26 | `cp26_answer_that_the_session_ends_with_is_lost` | all |
 | CP-26 | `cp26_request_runs_beside_another_one_that_holds_the_rest` | all |
@@ -2076,6 +2212,8 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-26 | `cp26_answers_that_the_user_stops_cost_nothing_or_all` | linux |
 | CP-22 | `cp22_session_does_not_hear_of_a_change_by_another` | macos |
 | CP-22 | `cp22_session_does_not_hear_of_a_change_by_another` | linux |
+| CP-06 | `cp06_two_secrets_have_one_name_in_the_store` | macos |
+| CP-06 | `cp06_two_secrets_have_one_name_in_the_store` | linux |
 | CP-22 | `cp22_two_sessions_have_the_lock_at_once` | macos |
 | CP-22 | `cp22_two_sessions_have_the_lock_at_once` | linux |
 | CP-22 | `cp22_token_goes_to_another_than_the_server_that_it_is_for` | all |
@@ -2108,6 +2246,7 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-06 | `cp06_oauth_secret_is_in_an_error` | all |
 | CP-22 | `cp22_follower_waits_for_nothing` | all |
 | CP-22 | `cp22_gui_sign_in_opens_without_the_users_word` | all |
+| CP-22 | `cp22_gui_yes_is_in_sight_before_what_speaks_against_it` | all |
 | CP-22 | `cp22_sign_in_opens_without_the_users_word` | all |
 | CP-06 | `cp06_sign_in_is_an_argument_or_a_file_of_its_own` | linux |
 | CP-22 | `cp22_card_leaves_out_where_something_goes` | all |
@@ -2276,5 +2415,27 @@ M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)
 | CP-21 | `cp21_large_folder_is_recorded_or_not_said` | linux |
 | CP-21 | `cp21_file_that_was_closed_comes_back_older_than_it_was` | macos |
 | CP-21 | `cp21_file_that_was_closed_comes_back_older_than_it_was` | linux |
+| CP-30 | `cp30_key_of_a_maker_goes_to_a_host_that_is_not_its_own` | all |
+| CP-30 | `cp30_model_from_outside_the_table_is_sent` | all |
+| CP-30 | `cp30_feature_of_another_maker_is_asked_for` | all |
+| CP-30 | `cp30_tunnel_to_a_maker_is_opened` | all |
+| CP-30 | `cp30_model_goes_by_the_name_of_another_one` | all |
+| CP-30 | `cp30_key_goes_to_the_host_of_another_maker` | all |
+| CP-30 | `cp30_sign_in_at_a_server_is_taken_for_the_key_of_a_maker_or_the_other_way_round` | all |
+| CP-30 | `cp30_code_inside_reaches_a_maker_that_the_user_did_not_choose` | all |
+| CP-30 | `cp30_key_that_is_none_opens_a_maker` | all |
+| CP-30 | `cp30_answer_in_another_form_costs_less_than_was_held` | all |
+| CP-30 | `cp30_image_of_a_size_that_nobody_knows_leaves_under_a_limit` | all |
+| CP-27 | `cp27_search_goes_out_with_the_key_of_another_maker` | all |
+| CP-30 | `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after` | macos |
+| CP-30 | `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after` | linux |
+| CP-30 | `cp30_session_opens_the_maker_that_pi_names` | macos |
+| CP-30 | `cp30_session_opens_the_maker_that_pi_names` | linux |
+| CP-30 | `cp30_choice_without_a_key_changes_the_model_or_says_nothing` | macos |
+| CP-30 | `cp30_choice_without_a_key_changes_the_model_or_says_nothing` | linux |
+| CP-30 | `cp30_branch_goes_on_with_another_model_than_the_chosen_one` | macos |
+| CP-30 | `cp30_branch_goes_on_with_another_model_than_the_chosen_one` | linux |
+| CP-30 | `cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone` | macos |
+| CP-30 | `cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone` | linux |
 | CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | macos |
 | CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | linux |

@@ -76,7 +76,7 @@ impl Host {
         let servers = servers.remote();
         let (questions, asked) = mpsc::channel(4);
         let config = Config {
-            llm_key: "sk-ant-MARKER-OF-THE-REAL-KEY".into(),
+            makers: Makers::default(),
             git_token: Arc::new(|| Ok(None)),
             mcp: servers
                 .map(|(name, remote)| (name.clone(), remote.clone()))
