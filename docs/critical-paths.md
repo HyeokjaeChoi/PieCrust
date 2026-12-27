@@ -1870,6 +1870,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-08 | `cp08_refused_prompt_holds_up_what_its_ui_says_next` | linux |
 | CP-21 | `cp21_refused_prompt_ends_the_recording_of_a_later_run` | macos |
 | CP-21 | `cp21_refused_prompt_ends_the_recording_of_a_later_run` | linux |
+| CP-21 | `cp21_change_after_a_refused_prompt_counts_as_the_agents` | macos |
+| CP-21 | `cp21_change_after_a_refused_prompt_counts_as_the_agents` | linux |
 | CP-21 | `cp21_way_back_goes_early_or_unsaid` | macos |
 | CP-21 | `cp21_way_back_goes_early_or_unsaid` | linux |
 | CP-21 | `cp21_full_disk_loses_a_file` | macos |
