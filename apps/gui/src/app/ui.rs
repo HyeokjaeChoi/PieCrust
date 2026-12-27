@@ -13,10 +13,10 @@ use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, SQUARES,
-    ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, col, copyable,
-    danger, dialog_pops, dot, el, field, grip, icon_button, keycaps, kit, label, mark, panel,
-    paragraph, primary, row, scrolling, scrolls, side_row, signed, tag, waiting_item,
+    Button, Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, SQUARES,
+    ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, coded, col,
+    copyable, danger, dialog_pops, dot, el, field, grip, icon_button, keycaps, kit, label, mark,
+    panel, paragraph, primary, row, scrolling, scrolls, side_row, signed, tag, waiting_item,
     waits_for_another,
 };
 use crate::shared::{Change, Request};
@@ -694,7 +694,7 @@ fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
 
 /// The answers of a question whose yes counts only once all of it was in sight, and until then
 /// `more`. Where the card is higher than the window, both stay in sight.
-fn answers(yes: Yes, more: &str, to_yes: crate::shared::kit::Button, k: &Kit) -> Vec<El> {
+fn answers(yes: Yes, more: &str, to_yes: Button, k: &Kit) -> Vec<El> {
     let more = (yes.read == Some(false)).then(|| paragraph(more, theme::NOTE, k.fg.muted).w_full());
     // Their keys hold the keyboard at the no when the words before them go.
     let answers = [
@@ -786,7 +786,7 @@ fn key_page(app: &App, maker: &'static Maker, k: &Kit, layers: &mut Vec<El>) {
         let (before, after) = words.split_once(&command).unwrap_or((words.as_str(), ""));
         let lines = |text: &str| {
             let lines = text.split('\n').filter(|line| !line.is_empty());
-            let lines = lines.map(|line| paragraph(line, theme::BODY, k.fg.neutral));
+            let lines = lines.map(|line| coded(line, theme::BODY, k.fg.neutral));
             lines.collect::<Vec<El>>()
         };
         col()

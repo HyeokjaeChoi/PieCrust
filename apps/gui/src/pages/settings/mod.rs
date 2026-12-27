@@ -74,7 +74,7 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, wide: bool, k: &Rc<Kit>, ask: 
         })
         .build(&still(k));
     let switch = |on: bool, words: &str, then: Change| {
-        let name = label(words, theme::UI, k.fg.neutral);
+        let name = label(words, theme::UI, k.fg.neutral).a11y_hidden();
         switch_row(k, on, words, words, name, change(ask, then))
     };
     let notify = switch(

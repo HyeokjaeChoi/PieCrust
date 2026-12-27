@@ -91,7 +91,7 @@ pub(crate) fn view<S: 'static>(
 fn section(part: &Section, k: &Kit) -> El {
     group(part.title)
         .child(title(part.title, k))
-        .children(body(part, k))
+        .children(body(part, "없음", k))
 }
 
 fn group(name: &'static str) -> El {
@@ -104,15 +104,15 @@ fn title(words: &str, k: &Kit) -> El {
         .level(2)
 }
 
-/// The lines of a section, and its note if it stays.
-fn body(part: &Section, k: &Kit) -> impl Iterator<Item = El> {
+/// The lines of a section, or `empty` when it has none, and its note if it stays.
+fn body(part: &Section, empty: &'static str, k: &Kit) -> impl Iterator<Item = El> {
     let font = match CODE.contains(&part.title) {
         true => theme::CODE,
         false => theme::NOTE,
     };
     let line = move |line: &String| paragraph(line, font, k.fg.neutral);
     let none = part.lines.is_empty();
-    let none = none.then(|| paragraph("없음", theme::NOTE, k.fg.muted));
+    let none = none.then(|| paragraph(empty, theme::NOTE, k.fg.muted));
     let note = part
         .stays
         .then(|| paragraph(part.note, theme::NOTE, k.fg.muted));
@@ -126,9 +126,14 @@ fn searching<S: 'static>(
     k: &Kit,
     port: Port<S, Page>,
 ) -> El {
-    let head = match switch(session) {
+    let asked = switch(session);
+    // The row of the switch is higher than its words, and that is the room under them.
+    let room = if asked.is_some() { 0.0 } else { S2 };
+    let head = match asked {
         Some(asked) => {
-            let name = label(SEARCH, theme::UI_STRONG, k.fg.neutral);
+            let name = label(SEARCH, theme::UI_STRONG, k.fg.neutral)
+                .role("heading")
+                .level(2);
             let (on, words) = (asked.on, asked.name.clone());
             switch_row(k, on, SWITCH, &words, name, move |state: &mut S, tx| {
                 (port.ask)(state, Request::Search(Box::new(asked.clone())), tx);
@@ -143,8 +148,15 @@ fn searching<S: 'static>(
         Some(by) => format!("켜져 있습니다 · {}", by.as_str()),
         None => "꺼져 있습니다".to_owned(),
     };
+    // The state belongs to the switch, so it is closer to it than what was searched, and quieter.
+    let switched =
+        col()
+            .w_full()
+            .gap(room)
+            .child(head)
+            .child(paragraph(state, theme::NOTE, k.fg.muted));
+    let searched = part.into_iter();
     group(SEARCH)
-        .child(head)
-        .child(paragraph(state, theme::NOTE, k.fg.neutral))
-        .children(part.into_iter().flat_map(|part| body(part, k)))
+        .child(switched)
+        .children(searched.flat_map(|part| body(part, "나간 검색어 없음", k)))
 }

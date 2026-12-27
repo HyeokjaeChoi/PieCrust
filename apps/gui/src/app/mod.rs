@@ -408,12 +408,15 @@ impl App {
         self.looks_around = false;
         if matches!(
             self.dialog,
-            Some(Dialog::Ask(_) | Dialog::Branch(_) | Dialog::Offer(..) | Dialog::SignIn(..))
+            Some(
+                Dialog::Ask(_)
+                    | Dialog::Branch(_)
+                    | Dialog::Offer(..)
+                    | Dialog::SignIn(..)
+                    | Dialog::Search(..)
+            )
         ) {
             self.dialog = None;
-        }
-        if matches!(self.dialog, Some(Dialog::Search(..))) {
-            self.close_dialog(tx);
         }
     }
 
@@ -550,9 +553,11 @@ impl App {
                 tx.animated();
             }
         }
-        // Somebody else has turned the search on, or the session takes no order any more.
-        let moot = matches!(self.dialog, Some(Dialog::Search(..)))
-            && environment::switch(self.chat.session()).is_none_or(|now| now.on);
+        // The switch that the question was asked with is not there any more: somebody else turned
+        // it on, or the session takes no order. Another session or an approval that came up has
+        // dropped the question above, and the keyboard stays with them.
+        let moot = matches!(&self.dialog, Some(Dialog::Search(asked, _))
+            if environment::switch(self.chat.session()).as_ref() != Some(asked.as_ref()));
         if moot {
             self.close_dialog(tx);
         }

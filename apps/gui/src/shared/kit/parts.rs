@@ -68,6 +68,23 @@ pub(crate) fn named(words: &str, names: &[String], font: TextStyle, color: rune:
     paragraph(all, font, color).spans(spans)
 }
 
+/// Text in which the words between backticks are names from code: they stand in the code font,
+/// without the marks.
+pub(crate) fn coded(words: &str, font: TextStyle, color: rune::Color) -> El {
+    if words.matches('`').count() % 2 == 1 {
+        return paragraph(words, font, color);
+    }
+    let mut all = String::new();
+    let mut spans = Vec::new();
+    for (nth, part) in words.split('`').enumerate() {
+        if nth % 2 == 1 {
+            spans.push(Span::new(all.len(), all.len() + part.len()).mono());
+        }
+        all.push_str(part);
+    }
+    paragraph(all, font, color).spans(spans)
+}
+
 /// Where the Korean words are that a line should not break, as it does not break Latin ones. rune
 /// would let them run over the edge, so the long ones are not here.
 fn korean_words(text: &str) -> Vec<Range<usize>> {
@@ -248,7 +265,7 @@ pub(crate) fn check<S: 'static>(
 }
 
 /// The words at the left and the switch at the right edge, and all of the row presses it.
-/// `words` is what assistive technology calls it, and `name` what is seen.
+/// `words` is what assistive technology calls the switch, and `name` what is seen.
 pub(crate) fn switch_row<S: 'static>(
     k: &Kit,
     on: bool,
@@ -270,7 +287,7 @@ pub(crate) fn switch_row<S: 'static>(
             row()
                 .pin(Some(0.0), Some(0.0), None, Some(0.0))
                 .center_y()
-                .child(name.a11y_hidden()),
+                .child(name),
         )
 }
 
