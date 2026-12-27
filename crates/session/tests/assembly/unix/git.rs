@@ -17,6 +17,7 @@ use piecrust_boundary::{
     Brought, Disarmed, Ended, Kept, Landed, Left, NotRemoved, NotStarted, Refusal, Start, Started,
     WithoutGit,
 };
+use piecrust_testkit::NO_MAINTENANCE;
 
 use super::cp08::{announced, harness};
 use super::fixture::{Place, Root, Tried, check, entries, said, same};
@@ -78,6 +79,7 @@ impl Machine {
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .envs(NO_MAINTENANCE)
             .env("HOME", self.root.0.join("home"))
             .env("ROOT", &self.root.0)
             .env("WS", self.place.path("ws"))

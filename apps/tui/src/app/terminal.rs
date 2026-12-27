@@ -38,7 +38,8 @@ const WAITING: usize = 256;
 const LAST_FRAME: Duration = Duration::from_secs(1);
 
 pub(crate) enum Message {
-    Input(Input),
+    /// And when it came.
+    Input(Instant, Input),
     Update(Box<Update>),
     /// The link has ended.
     Lost,
@@ -90,7 +91,7 @@ pub fn run(
     let to_loop = sender.clone();
     thread::spawn(move || {
         while let Ok(input) = crossterm::event::read() {
-            if to_loop.send(Message::Input(input)).is_err() {
+            if to_loop.send(Message::Input(Instant::now(), input)).is_err() {
                 return;
             }
         }
@@ -176,7 +177,7 @@ pub(crate) fn drive(
         app.tick(Instant::now());
         for message in first.into_iter().chain(messages.try_iter().take(WAITING)) {
             match message {
-                Message::Input(input) => app.input(input),
+                Message::Input(at, input) => app.input_at(at, input),
                 Message::Update(update) => app.update(*update),
                 Message::Lost => app.link_lost(),
                 Message::Written => {

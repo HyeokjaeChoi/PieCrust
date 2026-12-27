@@ -17,6 +17,7 @@ use crate::mcp::Mcp;
 use crate::memory::{Memory, Remember};
 use crate::points::{At, Look, Restore, WaysBack};
 use crate::review::{Discarded, Review};
+use crate::terminal::{Screen, TerminalAsk};
 use crate::{Environment, SessionId};
 
 /// The same one asked again while its answer is made is answered once more, of what is there then.
@@ -52,6 +53,7 @@ pub enum Ask {
     McpSignIn(Text),
     /// Forgets the sign-in at the server with this name.
     McpSignOut(Text),
+    Terminal(TerminalAsk),
     /// Makes a new kept session, which opening continues.
     Branch(Branch),
     /// What would change if the files were as they were then.
@@ -91,6 +93,7 @@ pub enum Found {
     Memory(Result<Memory, Text>),
     /// The answer to every question about MCP servers.
     Mcp(Result<Box<Mcp>, Text>),
+    Terminal(Result<Box<Screen>, Text>),
     /// The new session. End this one before you open it if it puts files back.
     Branch(Result<SessionId, Text>),
     Points(At, Result<Look, Text>),
@@ -121,6 +124,7 @@ impl Found {
             Ask::Mcp | Ask::McpFollow(_) | Ask::McpSignIn(_) | Ask::McpSignOut(_) => {
                 Self::Mcp(Err(why))
             }
+            Ask::Terminal(_) => Self::Terminal(Err(why)),
             Ask::Branch(_) => Self::Branch(Err(why)),
             Ask::Points(at) => Self::Points(*at, Err(why)),
             Ask::WaysBack => Self::WaysBack(Err(why)),

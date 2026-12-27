@@ -2,7 +2,7 @@
 //! picks, with these routes:
 //!
 //! - **LLM**: `POST /llm/<maker>/v1/messages?beta=true`, as pi sends it with the session token as
-//!   its API key. The maker must be one that the user has chosen a model of ([`Makers`]).
+//!   its API key. The maker must be that of the model that the user has chosen last ([`Makers`]).
 //!   `piecrust_policy::llm` decides the request. What it accepts is sent to the API of that maker
 //!   as a new request with its real key, and the answer is passed on as it arrives.
 //!   What the answer costs is counted on the way ([`Spending`]), and a request that may cost more
@@ -102,6 +102,7 @@
 //! // The user has chosen a model of this maker. No other one is reached.
 //! let makers = Makers::default();
 //! makers.open(&ANTHROPIC, "the user's key".into())?;
+//! makers.choose(Some(&ANTHROPIC));
 //! let proxy = Proxy::start(Config {
 //!     makers: makers.clone(),
 //!     git_token: Arc::new(|| Ok(Some("the user's token".into()))),

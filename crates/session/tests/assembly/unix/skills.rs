@@ -10,6 +10,7 @@ use piecrust_core::status::CommandOrigin;
 use piecrust_core::{Item, Session, Text};
 use piecrust_protocol::instructions::{Instructions, Origin, Part, Skill, Trust};
 use piecrust_protocol::{Ask, Found};
+use piecrust_testkit::NO_MAINTENANCE;
 
 use super::fixture::{Open, Place, Root, Tried, bash, check, done, on_runtime, output, said, same};
 
@@ -30,6 +31,7 @@ fn committed(folder: &Path) -> Tried<String> {
             .env_clear()
             .env("HOME", folder)
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .envs(NO_MAINTENANCE)
             .output()
             .map_err(said)?;
         check(output.status.success(), "git", &output)?;
