@@ -127,7 +127,7 @@ fn searching<S: 'static>(
     port: Port<S, Page>,
 ) -> El {
     let asked = switch(session);
-    // The row of the switch is higher than its words, and that is the room under them.
+    // The row of the switch is higher than its words, which is room enough under them.
     let room = if asked.is_some() { 0.0 } else { S2 };
     let head = match asked {
         Some(asked) => {
