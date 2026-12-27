@@ -32,7 +32,7 @@ curl -sS --noproxy '*' -H "x-api-key: $(value apiKey)" -H 'anthropic-version: 20
     -w ' status %{http_code} from %{url_effective}\n' --data-binary \
     '{"model":"MiniMax-M4","max_tokens":1,"messages":[{"role":"user","content":[{"type":"text","text":"the secret plan"}]}]}'"#;
 
-fn model(session: &Session) -> &str {
+pub(crate) fn model(session: &Session) -> &str {
     let model = session.status().model.as_ref();
     model.map_or("", |model| model.id.as_str())
 }
@@ -45,7 +45,7 @@ fn home(root: &Root, script: impl IntoIterator<Item = piecrust_testkit::Reply>) 
 }
 
 /// Where each request went, and with which key.
-fn went(home: &Home) -> Vec<(String, String)> {
+pub(crate) fn went(home: &Home) -> Vec<(String, String)> {
     let requests = home.place.model.requests().into_iter();
     let of = |request: piecrust_testkit::Request| {
         let keys = ["x-api-key", "authorization"].map(|name| request.header(name));
@@ -75,7 +75,7 @@ fn send_choice(ui: &mut Ui, chosen: &str) -> Tried {
     ui.send(Command::Order(Order::Model(chosen.into())))
 }
 
-fn choose(ui: &mut Ui, chosen: &str) -> Tried {
+pub(crate) fn choose(ui: &mut Ui, chosen: &str) -> Tried {
     send_choice(ui, chosen)?;
     ui.until(|session| model(session) == chosen)
 }

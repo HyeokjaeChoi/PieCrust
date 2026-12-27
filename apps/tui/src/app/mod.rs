@@ -1321,6 +1321,10 @@ impl App {
                 self.page = Page::Chat;
                 self.changed = true;
             }
+            Reply::Switch(order) => {
+                self.obey(Reply::Send(Command::Order(order)));
+                self.obey(Reply::Leave);
+            }
             Reply::Leave => {
                 self.page = Page::Chat;
                 self.changed = true;

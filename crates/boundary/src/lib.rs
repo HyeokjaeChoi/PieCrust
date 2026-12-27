@@ -304,6 +304,9 @@ pub enum Refusal {
         /// all of it.
         unknown: Vec<(RequestId, What)>,
     },
+    /// What the session has searched the web for cannot be read, so the user could not see all of
+    /// it.
+    Searches,
     /// The repository of the workspace is there, and git cannot use it.
     Repository {
         git_dir: PathBuf,
@@ -386,6 +389,9 @@ impl fmt::Display for Refusal {
                 }
                 Ok(())
             }
+            Self::Searches => f.write_str(
+                "이 세션에서 검색한 목록을 읽을 수 없습니다. 새 세션에서는 켤 수 있습니다",
+            ),
             Self::Repository { git_dir, problem } => write!(
                 f,
                 "저장소 {}을 쓸 수 없습니다: {problem}",

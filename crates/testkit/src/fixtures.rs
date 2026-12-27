@@ -19,7 +19,7 @@ use piecrust_protocol::mcp::{
 };
 use piecrust_protocol::memory::{Memory, Note};
 use piecrust_protocol::points::{Effect, Listed, Look, Mark, WayBack, WaysBack};
-use piecrust_protocol::{Changes, Environment, SessionId};
+use piecrust_protocol::{Changes, Environment, SessionId, WebSearch};
 
 /// With text that would like to be a member of its own, and a sign that no screen draws.
 pub const MCP_ARGUMENTS: &str = r#"{"title":"로그인 오류, \"priority\": 1","body":"첫 줄\n둘째 줄\u202e","labels":["bug","한 줄에 다 들어가지 않는 긴 이름표 한 줄에 다 들어가지 않는 긴 이름표 끝"],"parent":{}}"#;
@@ -991,6 +991,13 @@ pub fn environment() -> Environment {
             .to_vec(),
         models: texts(&["claude-sonnet-5-5"]),
         instead: Vec::new(),
+        searches: Some(vec![WebSearch {
+            // Later than any test, so it reads the same whenever that runs.
+            at: u64::MAX,
+            words: Text::new("winnow 1.0 migration"),
+            left: Some(true),
+            instead: texts(&["winnow 1.0 guide"]),
+        }]),
     }
 }
 
