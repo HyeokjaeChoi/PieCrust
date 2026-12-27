@@ -2155,6 +2155,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-26 | `cp26_some_order_of_requests_and_answers_passes_the_limit` | all |
 | CP-26 | `cp26_spending_differs_from_the_specification_on_a_recorded_run` | all |
 | CP-26 | `cp26_price_is_not_the_documented_one` | all |
+| CP-26 | `cp26_work_that_is_bound_to_one_country_has_the_usual_price` | all |
+| CP-26 | `cp26_answer_from_one_country_is_taken_for_one_from_anywhere` | all |
 | CP-26 | `cp26_long_request_to_haiku_costs_as_much_as_a_short_one` | all |
 | CP-26 | `cp26_part_of_a_millionth_is_not_counted` | all |
 | CP-26 | `cp26_fast_mode_costs_what_the_same_model_costs_without_it` | all |

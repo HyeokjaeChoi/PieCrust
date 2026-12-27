@@ -6,7 +6,9 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Value, json};
 
-use crate::{DOLLAR, FABLE, NOW, Not, OPUS, body, choosing, counted, cut, limited, request, send};
+use crate::{
+    DOLLAR, FABLE, NOW, Not, OPUS, body, bound, choosing, counted, cut, limited, request, send,
+};
 
 /// For what the API adds by itself.
 const MARGIN: u64 = 1_000;
@@ -45,7 +47,7 @@ fn cp26_request_that_may_pass_the_limit_is_sent() {
     // 10,000 tokens into the cache for 5 cents, and 8,192 of an answer for 16.384.
     let text = "a".repeat(9_000);
     let asks = request(OPUS, 128_000, &[&text]);
-    let needs = most(&asks) * 5 + 8_192 * 20;
+    let needs = bound(most(&asks) * 5 + 8_192 * 20);
     let (_, hold) = send(&mut limited(needs), &asks).expect("it fits");
     drop(hold);
     let left = needs - 1;
@@ -88,12 +90,12 @@ fn cp26_answer_may_get_longer_than_the_limit_pays() {
     let mut expected = asks.clone();
     expected["max_tokens"] = json!(pays);
     assert_eq!(body(&sent), expected);
-    assert_eq!(held(&ledger), input * 5 + pays * 20);
+    assert_eq!(held(&ledger), bound(input * 5 + pays * 20));
 
     // Without a limit, or one that is far away, the request is not changed.
     for mut ledger in [Ledger::default(), limited(100 * DOLLAR)] {
         assert_eq!(body(&send(&mut ledger, &asks)), asks);
-        assert_eq!(held(&ledger), input * 5 + 128_000 * 20);
+        assert_eq!(held(&ledger), bound(input * 5 + 128_000 * 20));
     }
     // One that asks for less gets no more.
     let little = request(OPUS, 5, &["a"]);
@@ -148,9 +150,9 @@ fn cp26_beginning_that_the_api_has_counted_is_counted_by_its_bytes() {
         let (_, hold) = send(ledger, body).expect("not sent");
         let held = ledger.kept().spent - before;
         ledger.settle(hold, End::Free, NOW);
-        held - 20
+        held
     };
-    assert_eq!(hold(&mut ledger, &first), (80_000 + MARGIN) * 5);
+    assert_eq!(hold(&mut ledger, &first), bound((80_000 + MARGIN) * 5 + 20));
 
     // The conversation goes on, and the mark for the cache moves.
     let mut next = request(OPUS, 1, &[&long, "Hello", "more"]);
@@ -158,20 +160,29 @@ fn cp26_beginning_that_the_api_has_counted_is_counted_by_its_bytes() {
         .map(|at| next["messages"][at].to_string().len() as u64)
         .iter()
         .sum();
-    assert_eq!(hold(&mut ledger, &next), (80_000 + new + MARGIN) * 5);
+    assert_eq!(
+        hold(&mut ledger, &next),
+        bound((80_000 + new + MARGIN) * 5 + 20)
+    );
     let marked = json!({"type": "ephemeral"});
     next["messages"][0]["content"][0]["cache_control"] = marked.clone();
-    assert_eq!(hold(&mut ledger, &next), (80_000 + new + MARGIN) * 5);
+    assert_eq!(
+        hold(&mut ledger, &next),
+        bound((80_000 + new + MARGIN) * 5 + 20)
+    );
     // Other effort and another length of the answer change nothing in what was counted.
     next["output_config"] = json!({"effort": "low"});
-    assert_eq!(hold(&mut ledger, &next), (80_000 + new + MARGIN) * 5);
+    assert_eq!(
+        hold(&mut ledger, &next),
+        bound((80_000 + new + MARGIN) * 5 + 20)
+    );
 
     // The last 64 conversations are remembered beside each other, and each of them once.
     let other = |at: u64| request(OPUS, 1, &[&at.to_string()]);
     for at in (1..64).chain([1]) {
         answered(&mut ledger, &other(at), 1);
     }
-    assert_eq!(hold(&mut ledger, &first), (80_000 + MARGIN) * 5);
+    assert_eq!(hold(&mut ledger, &first), bound((80_000 + MARGIN) * 5 + 20));
     answered(&mut ledger, &other(64), 1);
     assert!(hold(&mut ledger, &first) > 300_000 * 5);
 }
@@ -232,7 +243,7 @@ fn cp26_input_that_looks_like_an_image_is_counted_as_one() {
         let mut ledger = Ledger::default();
         let (_, hold) = send(&mut ledger, &asks).expect("not sent");
         drop(hold);
-        ((held(&ledger) - 20) / 5) as usize
+        ((held(&ledger) * 10 / 11 - 20) / 5) as usize
     };
     let result = json!({"type": "tool_result", "tool_use_id": "t", "content": [image, image]});
     let seen = input(image.clone());
@@ -337,10 +348,11 @@ fn cp26_other_models_are_waited_for_when_only_the_first_can_be_paid() {
     };
     // Each of them may read all of it and what those before it have written, and answer too.
     let input = most(&asks);
-    let first = input * 5 + 8_192 * 20;
+    let first = bound(input * 5 + 8_192 * 20);
     let other = |answers: u64| {
         let reads = (input * 3).div_ceil(2) + answers * 8_192 * 3 / 2;
-        (reads * 25).div_ceil(4) + 8_192 * 25
+        // 6.25 and 25 dollars for a million, and a tenth more.
+        ((reads * 25 + 8_192 * 100) * 11).div_ceil(40)
     };
     let (second, third) = (other(1), other(2));
     assert_eq!(fallbacks(first + second + third), 2);
@@ -358,9 +370,10 @@ fn cp26_fast_answer_is_held_for_as_a_slow_one() {
         drop(hold);
         held(&ledger)
     };
-    let slow = hold(Ledger::default());
-    assert_eq!(hold(choosing(None, &[OPUS], &[])), 2 * slow);
-    assert_eq!(hold(choosing(Some(DOLLAR), &[OPUS], &[])), 2 * slow);
+    let slow = most(&asks) * 5 + 1_000 * 20;
+    assert_eq!(hold(Ledger::default()), bound(slow));
+    assert_eq!(hold(choosing(None, &[OPUS], &[])), bound(2 * slow));
+    assert_eq!(hold(choosing(Some(DOLLAR), &[OPUS], &[])), bound(2 * slow));
 }
 
 /// What an answer costs that was cut off.
@@ -381,7 +394,7 @@ fn cp26_answer_that_the_user_stopped_costs_nothing_or_all() {
     let mut ledger = limited(100 * DOLLAR);
     for _ in 0..20 {
         let (cost, _) = cost_of(&mut ledger, |_| cut(seconds(10), true), NOW);
-        assert_eq!(cost, input * 5 + 2_500 * 20);
+        assert_eq!(cost, bound(input * 5 + 2_500 * 20));
     }
     // No more than it could ever write.
     let (cost, held) = cost_of(&mut ledger, |_| cut(seconds(10_000), true), NOW);
@@ -393,6 +406,7 @@ fn cp26_answer_that_the_user_stopped_costs_nothing_or_all() {
         read: 1_000,
         output: 3,
         searches: 0,
+        everywhere: true,
     };
     let of = |by: &str, after| End::Cut {
         by: Some(by.to_owned()),
@@ -414,7 +428,7 @@ fn cp26_answer_that_the_user_stopped_costs_nothing_or_all() {
     let mut ledger = choosing(None, &[], &["claude-opus-5"]);
     let (cost, _) = cost_of(&mut ledger, |_| of("claude-opus-5", seconds(1)), NOW);
     let answered = (5 * 4 + 6_250 * 4 + 500 * 4 + 250 * 25 * 4_u64).div_ceil(4);
-    assert_eq!(cost, input * 5 + answered);
+    assert_eq!(cost, bound(input * 5) + answered);
 }
 
 #[test]

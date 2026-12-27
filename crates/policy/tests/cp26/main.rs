@@ -27,6 +27,11 @@ const DOLLAR: u64 = 1_000_000;
 const OPUS: &str = "claude-opus-5-5";
 const FABLE: &str = "claude-fable-5-2";
 
+/// What so much costs where the user's account binds the work to one country. That much is held.
+const fn bound(usual: u64) -> u64 {
+    (usual * 11).div_ceil(10)
+}
+
 /// Has a model that no table has a price for.
 static UNPRICED: Maker = Maker {
     models: &[Model {

@@ -22,9 +22,10 @@ use super::spending::{OTHER, UNPRICED};
 use crate::spending::Open;
 use crate::{Account, News, Spending};
 
-/// What 1 in the specification costs: 2,000 tokens that the model writes. That takes it 8 seconds,
-/// so an answer that is cut off here at once costs what the API has said of it.
-const UNIT: u64 = 40_000;
+/// What 1 in the specification costs: 2,000 tokens that the model writes, at the price that holds as
+/// long as the API does not say another one. That takes it 8 seconds, so an answer that is cut off
+/// here at once costs what the API has said of it.
+const UNIT: u64 = 44_000;
 const TOKENS: u64 = 2_000;
 const OWN: &str = "claude-opus-5-5";
 
