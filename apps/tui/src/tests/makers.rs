@@ -68,8 +68,10 @@ fn cp30_maker_without_a_key_looks_usable() {
     let title = format!("MiniMax 모델 ({untried})");
     assert!(ui.screen().contains(&title), "{}", ui.screen());
     assert!(!ui.screen().contains("API key가 없는"), "{}", ui.screen());
+    // Its old row is gone, so the mark returns to the model in use rather than another item.
+    assert!(ui.find("▌ Claude Sonnet 4.6").is_some(), "{}", ui.screen());
     while ui.find("▌ MiniMax M4").is_none() {
-        ui.key(KeyCode::Up, NONE);
+        ui.key(KeyCode::Down, NONE);
     }
     ui.key(KeyCode::Enter, NONE);
     let order = Order::Model("MiniMax-M4".into());
