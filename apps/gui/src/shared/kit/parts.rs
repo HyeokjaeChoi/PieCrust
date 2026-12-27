@@ -505,6 +505,29 @@ pub(crate) fn signed(
     button.child(mark.key("sign").transition(motion).a11y_hidden())
 }
 
+/// What a row of a menu shows before its label when something waits there: its icon and name, the
+/// mark of the rail and the words for it. rune draws a badge after the shortcut, which would push
+/// the shortcut out of its column, so the label of such a row is empty.
+pub(crate) fn waiting_item(k: &Kit, sign: &'static Icon, name: &str, waits: &Sign) -> El {
+    let color = if waits.urgent {
+        k.fg.warning
+    } else {
+        k.fg.muted
+    };
+    let state = row()
+        .gap(theme::S1)
+        .center_y()
+        .child(disc(theme::DOT, color))
+        .child(label(waits.words.clone(), theme::SMALL, k.fg.muted));
+    row()
+        .gap(theme::S2)
+        .center_y()
+        // As rune draws the icon and the label of the other rows.
+        .child(icon(sign, k.text_size(14.0)).color(k.c.icon_base))
+        .child(label(name.to_owned(), k.ty.ui_compact, k.c.text_base))
+        .child(state)
+}
+
 /// The edge of a panel, which the pointer moves, and the arrow keys once it has the keyboard. Two
 /// clicks bring back the size from the beginning. `at` is where its panel is. `set` gets the width,
 /// at the bottom the height, or none for that first one, and whether the user is done.

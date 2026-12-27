@@ -907,7 +907,7 @@ mod tests {
         let picked = pick(&at.join("out/.ssh/config"), &work);
         assert!(matches!(picked, Ok(Picked::File(f)) if f.secret));
         for (length, label) in [
-            (1023, "a · 1023바이트"),
+            (1023, "a · 1,023바이트"),
             (2048, "a · 2 KiB"),
             (3 << 20, "a · 3.0 MiB"),
         ] {

@@ -940,7 +940,8 @@ impl Opened {
             }
         };
         let opened = makers.open(maker, key);
-        opened.map_err(|error| refused(error.to_string()))
+        // It is no value of a header.
+        opened.map_err(|_| refused("줄 바꿈처럼 key에 있을 수 없는 글자가 있습니다".to_owned()))
     }
 }
 
@@ -1648,19 +1649,31 @@ mod tests {
         // The store may do so with the key at hand.
         let panics: LlmKey = Arc::new(|_| panic!("Key42"));
         for maker in MAKERS {
-            for llm_key in [&broken, &panics] {
+            for (llm_key, why) in [
+                (&broken, "줄 바꿈처럼 key에 있을 수 없는 글자가 있습니다"),
+                (&panics, "도중에 끊겼습니다"),
+            ] {
                 let opened = Opened {
                     makers: Makers::default(),
                     llm_key: Arc::clone(llm_key),
                 };
-                let Err(refused) = opened.open(maker).await else {
-                    return Err(Refusal::Harness("it was taken".to_owned()));
-                };
-                assert!(matches!(refused, Refusal::Key { .. }), "{refused:?}");
-                let said = format!("{refused:?} {refused}");
-                assert!(said.contains(&maker.account()), "{said}");
-                assert!(!said.contains("Key42"), "{said}");
-                assert!(!opened.makers.is_open(maker));
+                // Those of the web search are others.
+                let others = Makers::default();
+                for refused in [
+                    opened.open(maker).await,
+                    opened.open_in(&others, maker).await,
+                ] {
+                    let Err(refused) = refused else {
+                        return Err(Refusal::Harness("it was taken".to_owned()));
+                    };
+                    assert!(matches!(refused, Refusal::Key { .. }), "{refused:?}");
+                    let said = format!("{refused:?} {refused}");
+                    assert!(said.contains(&maker.account()), "{said}");
+                    assert!(!said.contains("Key42"), "{said}");
+                    // It is about this key, and in the language of the rest.
+                    assert!(refused.to_string().contains(why), "{said}");
+                }
+                assert!(!opened.makers.is_open(maker) && !others.is_open(maker));
             }
             // The twin: one that is well.
             let opened = Opened {

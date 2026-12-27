@@ -342,7 +342,7 @@ impl fmt::Display for Refusal {
                 "{}의 API key를 읽지 못했습니다: {problem}. 허용하지 않았다면 다시 시도할 때 \
                  허용하세요. 다시 넣으려면 터미널에서 이 명령을 실행하세요.\n{}\n{}",
                 maker.name,
-                put_key(maker),
+                put_key_again(maker),
                 about_key(maker)
             ),
             Self::Policy { file, error } => write!(
@@ -450,16 +450,20 @@ fn put_key(maker: &Maker) -> String {
     format!("security add-generic-password -s {KEY_SERVICE} -a {account} -T \"\" -w")
 }
 
+/// The same where one may be there already. `security` puts none beside an old one, and with `-U`
+/// the old one would keep the list of who may read it.
+#[cfg(not(target_os = "linux"))]
+fn put_key_again(maker: &Maker) -> String {
+    let (account, put) = (maker.account(), put_key(maker));
+    format!("security delete-generic-password -s {KEY_SERVICE} -a {account} && {put}")
+}
+
 /// What to know about it.
 #[cfg(not(target_os = "linux"))]
-fn about_key(maker: &Maker) -> String {
-    format!(
-        "명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n-T를 \
-         비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.\n전에 넣은 \
-         항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security delete-generic-password -s \
-         {KEY_SERVICE} -a {}",
-        maker.account()
-    )
+fn about_key(_maker: &Maker) -> String {
+    "명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n-T를 비워 \
+     두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다"
+        .to_owned()
 }
 
 /// How the user puts the key of this maker there, in a line of its own.
@@ -467,6 +471,12 @@ fn about_key(maker: &Maker) -> String {
 fn put_key(maker: &Maker) -> String {
     let account = maker.account();
     format!("secret-tool store --label={KEY_SERVICE} service {KEY_SERVICE} account {account}")
+}
+
+/// The same where one may be there already, which this replaces.
+#[cfg(target_os = "linux")]
+fn put_key_again(maker: &Maker) -> String {
+    put_key(maker)
 }
 
 /// What to know about it.
@@ -529,7 +539,15 @@ mod tests {
             let unread = Refusal::Key { maker, problem }.to_string();
             assert!(missing.starts_with(&format!("{}의 API key가 없습니다", maker.name)));
             assert!(unread.starts_with(&format!("{}의 API key를 읽지 못했습니다", maker.name)));
-            for advice in [missing, unread] {
+            // `security` puts none where an old one is.
+            let old = if cfg!(target_os = "linux") {
+                String::new()
+            } else {
+                format!("security delete-generic-password -s PieCrust -a {account} && ")
+            };
+            let again = format!("\n{old}{}", command.trim_start());
+            assert!(!missing.contains("delete"), "{missing}");
+            for (advice, command) in [(missing, command), (unread, again)] {
                 assert!(advice.contains(&command), "{advice}");
                 assert!(advice.contains("a reason"), "{advice}");
                 for other in MAKERS.into_iter().filter(|other| *other != maker) {
