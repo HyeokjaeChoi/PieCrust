@@ -116,9 +116,10 @@ impl Queue {
     }
 
     /// The words that this event is about to take out of the queue without a run for them. A UI
-    /// asks before it applies the event, and puts them back into its input.
+    /// asks before it applies the event, and puts them back into its input. When the harness ends,
+    /// they are in [`Session::untaken`](crate::Session::untaken).
     pub fn returned_by(&self, event: &Event) -> Vec<String> {
-        let empties = matches!(event, Event::Abort | Event::Unqueue | Event::HarnessExited);
+        let empties = matches!(event, Event::Abort | Event::Unqueue);
         let waiting = self.waiting().filter(|_| empties);
         waiting.map(|message| message.text.clone()).collect()
     }

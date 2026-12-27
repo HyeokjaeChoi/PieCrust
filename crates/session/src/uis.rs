@@ -62,6 +62,8 @@ pub(crate) struct Served {
     about: About,
     /// Something happened that the kept view does not have.
     unsaved: bool,
+    /// Whether the kept view has a prompt of which nobody knows yet whether pi took it.
+    unsure: bool,
     /// Writes the view. There is one at a time.
     saving: Option<JoinHandle<io::Result<()>>>,
     /// For the tasks of the UIs. It also keeps the loop from ending for lack of handles.
@@ -107,6 +109,7 @@ impl Served {
             id,
             about,
             unsaved: false,
+            unsure: false,
             saving: None,
             waiting: handle.approvals().waiting(),
             handle,
@@ -229,7 +232,8 @@ impl Served {
     }
 
     /// Keeps the view whenever the session comes to rest, so that a killed process loses only
-    /// what the last run showed. The next process begins with the model of this one, unless only
+    /// what the last run showed, and before and after pi takes a prompt, so that its words are not
+    /// lost and one that was taken does not look unsent. The next process begins with the model of this one, unless only
     /// pi says that it is that.
     pub(crate) fn keep(&mut self, session: &Session, chosen: Option<&str>) {
         let status = session.status();
@@ -248,8 +252,11 @@ impl Served {
         }
         // One that is skipped here is made up for by the next one, or by the end.
         let saving = self.saving.as_ref().is_some_and(|save| !save.is_finished());
-        if self.unsaved && session.turn() == Turn::Idle && !saving {
+        let unsure = session.is_unsure();
+        let due = self.unsaved && session.turn() == Turn::Idle || unsure != self.unsure;
+        if due && !saving {
             self.unsaved = false;
+            self.unsure = unsure;
             self.write_about();
             self.saving = Some(self.save(session.clone()));
         }

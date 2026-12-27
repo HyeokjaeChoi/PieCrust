@@ -294,6 +294,20 @@ pub struct Link {
     pub commands: Commands,
 }
 
+/// What goes back into the input of [`Session::untaken`](piecrust_core::Session::untaken), and what
+/// to say about it.
+pub fn taken_back(untaken: &[String]) -> (impl Iterator<Item = &str>, &'static str) {
+    let files = untaken
+        .iter()
+        .any(|words| attach::listed(words).next().is_some());
+    let hint = if files {
+        "받았는지 알 수 없는 글을 입력란에 돌려놓았습니다. 파일은 다시 첨부하세요"
+    } else {
+        "받았는지 알 수 없는 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요"
+    };
+    (untaken.iter().map(|words| attach::written(words)), hint)
+}
+
 /// How the [`Update::Problem`] begins that says that the list of the sessions was not read.
 pub const NOT_LISTED: &str = "세션 목록을 읽지 못했습니다";
 

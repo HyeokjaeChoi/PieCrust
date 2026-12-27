@@ -342,6 +342,7 @@ tests! {
         cp11_connection_without_the_token_is_answered
         cp11_prompts_without_end_stop_the_session
         cp11_prompts_that_come_back_hold_the_link
+        issue_206_prompt_is_lost_or_looks_unsent_after_a_kill
         cp11_start_that_fails_gives_no_reason
         cp11_list_shows_another_session_than_there_is;
     memory:
