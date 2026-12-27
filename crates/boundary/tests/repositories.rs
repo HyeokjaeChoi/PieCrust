@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use piecrust_boundary::repositories::{DotGit, disarm, remember};
 use piecrust_boundary::{Disarmed, Renamed};
+use piecrust_testkit::NO_MAINTENANCE;
 
 type Tried<T = ()> = Result<T, String>;
 
@@ -111,6 +112,7 @@ impl Machine {
                 ("GIT_COMMITTER_NAME", "t"),
                 ("GIT_COMMITTER_EMAIL", "t@example.com"),
             ])
+            .envs(NO_MAINTENANCE)
             .env("HOME", self.0.join("home"))
             .env("ROOT", &self.0)
             .current_dir(self.0.join("ws"))
