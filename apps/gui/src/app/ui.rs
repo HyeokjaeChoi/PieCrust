@@ -807,7 +807,7 @@ fn key_page(app: &App, maker: &'static Maker, k: &Kit, layers: &mut Vec<El>) {
             ))
             .children(lines(after))
     });
-    let card = Card::new("key", &format!("{}의 API key", maker.name))
+    let card = Card::new("key", format!("{}의 API key", maker.name))
         .width(theme::DIALOG)
         .close_button(false)
         .on_close_tx(close);
