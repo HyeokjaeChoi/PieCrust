@@ -377,3 +377,92 @@ fn cp04_keys_from_before_the_question_delete_a_session() {
     };
     assert_eq!(ui.sent(), [Command::Kept(kept)]);
 }
+
+/// Attached to a session with a folder of its own, on this branch.
+fn apart(width: u16, branch: &str) -> Ui {
+    let mut ui = Ui::begin(width, 24, Some(Open::Existing(id(1))));
+    let workspace = "~/.piecrust-work/project-00000001";
+    let mut update = attached(1, workspace, Session::default());
+    if let Update::Attached { folder, .. } = &mut update {
+        folder.branch = Some(Text::new(branch));
+    }
+    ui.update(update);
+    ui
+}
+
+fn merge(ui: &mut Ui) -> Option<String> {
+    ui.write("/merge");
+    ui.key(KeyCode::Enter, NONE);
+    ui.app.take_copied()
+}
+
+#[test]
+fn cp12_folder_of_its_own_is_not_offered_or_starts_in_the_users_folder() {
+    for command in ["/전용 폴더", "/worktree"] {
+        let mut ui = Ui::new(80, 24);
+        ui.write(command);
+        ui.key(KeyCode::Enter, NONE);
+        let open = Command::Open(Open::Apart("~/work".into()));
+        assert_eq!(ui.sent(), [open], "{command}");
+    }
+}
+
+#[test]
+fn cp12_merge_command_is_not_copied_or_nothing_is_said_without_a_branch() {
+    let mut ui = apart(80, "piecrust/1a2b3c4d");
+    let copied = merge(&mut ui);
+    assert_eq!(copied.as_deref(), Some("git merge piecrust/1a2b3c4d"));
+    assert!(
+        ui.screen().contains("복사를 요청했습니다"),
+        "{}",
+        ui.screen()
+    );
+    assert_eq!(ui.sent(), []);
+
+    let mut ui = Ui::new(80, 24);
+    assert_eq!(merge(&mut ui), None);
+    let said = "전용 폴더를 쓰지 않습니다";
+    assert!(ui.screen().contains(said), "{}", ui.screen());
+}
+
+#[test]
+fn cp21_branch_that_a_shell_reads_as_more_than_a_name_is_copied() {
+    for branch in [
+        "piecrust/1a2b3c4d;id",
+        "piecrust/$(id)123",
+        "piecrust/1a2b",
+        "main",
+    ] {
+        let mut ui = apart(80, branch);
+        assert_eq!(merge(&mut ui), None, "{branch}");
+        assert!(ui.screen().contains("아니어서"), "{}", ui.screen());
+    }
+}
+
+#[test]
+fn cp12_branch_of_the_session_is_not_seen_beside_its_folder() {
+    for (width, shown) in [
+        (100, "~/.piecrust-work/project-00000001 · piecrust/1a2b3c4d"),
+        // The path is shortened, and then it goes.
+        (60, "00000001 · piecrust/1a2b3c4d"),
+        (40, "piecrust/1a2b3c4d"),
+    ] {
+        let ui = apart(width, "piecrust/1a2b3c4d");
+        let header = &ui.rows()[0];
+        assert!(header.contains(shown), "{header}");
+        assert!(header.ends_with("샌드박스 안"), "{header}");
+    }
+}
+
+#[test]
+fn cp12_list_of_sessions_does_not_tell_the_branch_of_one() {
+    for width in [100, 40] {
+        let mut ui = Ui::new(width, 24);
+        ui.ctrl('s');
+        let mut own = entry(2, "~/.piecrust-work/project-00000002", "질문", 2, false);
+        own.branch = Some(Text::new("piecrust/1a2b3c4d"));
+        ui.update(Update::Sessions(vec![own]));
+        let screen = ui.screen();
+        assert!(screen.contains("piecrust/1a2b3c4d · "), "{screen}");
+    }
+}

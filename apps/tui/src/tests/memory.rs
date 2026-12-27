@@ -273,6 +273,7 @@ fn cp17_tui_note_names_another_session_than_its_own() {
     let entry = SessionEntry {
         id: SessionId::new(1),
         workspace: Text::new("/w"),
+        branch: None,
         name: Some(Text::new("파서 고치기")),
         first_prompt: Text::new("p"),
         last_used: 1,
