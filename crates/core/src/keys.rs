@@ -41,7 +41,7 @@ pub fn how(maker: &Maker) -> String {
 #[cfg(not(target_os = "linux"))]
 pub fn about(_maker: &Maker) -> String {
     "명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n-T를 비워 \
-     두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다"
+     두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다."
         .to_owned()
 }
 
@@ -55,7 +55,7 @@ pub fn about(maker: &Maker) -> String {
          화면에 보이지 않습니다:\n(umask 077; mkdir -p ~/.local/share/piecrust; read -rs key; echo \
          \"$key\" > ~/.local/share/piecrust/{})\n그러면 key가 평문으로 남습니다. 세션 밖에서 실행하는 \
          모든 프로그램이 읽을 수 있고 백업에도 들어갑니다. 이 파일은 답하는 Secret Service가 없을 \
-         때만 씁니다",
+         때만 씁니다.",
         maker.account()
     )
 }
