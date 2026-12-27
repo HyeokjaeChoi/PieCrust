@@ -1048,8 +1048,12 @@ pub(crate) fn issue_206_prompt_is_lost_or_looks_unsent_after_a_kill() -> Tried {
         // Twice: it is told once.
         for _ in 0..2 {
             let mut ui = home.open(existing())?;
-            let untaken: &[&str] = if taken { &[] } else { &["고쳐 줘"] };
-            same("untaken", ui.session.untaken(), untaken)?;
+            let untaken = if taken { vec![] } else { vec!["고쳐 줘"] };
+            same(
+                "untaken",
+                ui.session.untaken().iter().map(String::as_str).collect(),
+                untaken,
+            )?;
             let said = words(&ui.session);
             let prompts = said.iter().filter(|line| line.contains("고쳐 줘"));
             let prompts: Vec<_> = prompts.map(|line| line.starts_with('>')).collect();
