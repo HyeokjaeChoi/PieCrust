@@ -12,7 +12,8 @@ use rune::{
 };
 use rune_kit::{
     ButtonSkin, ButtonVariant, Checkbox, ControlSize, IconButtonMetrics, IconButtonVariant,
-    Keybind, RollingText, ScrollBar, ScrollBarStyle, TextArea, TextAreaMetrics, TextInput,
+    Keybind, MenuItem, RollingText, ScrollBar, ScrollBarStyle, Switch, TextArea, TextAreaMetrics,
+    TextInput,
 };
 
 use super::icons::{COPY, STEP_DONE, STEP_NOW, STEP_OPEN};
@@ -244,6 +245,41 @@ pub(crate) fn check<S: 'static>(
         .on_toggle_tx(toggle)
         .build(k)
         .items_start()
+}
+
+/// The words at the left and the switch at the right edge, and all of the row presses it.
+/// `words` is what assistive technology calls it, and `name` what is seen.
+pub(crate) fn switch_row<S: 'static>(
+    k: &Kit,
+    on: bool,
+    key: &str,
+    words: &str,
+    name: El,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    Switch::new(on)
+        .key(key.to_owned())
+        .label(words)
+        .hide_label()
+        .on_toggle_tx(toggle)
+        .build(k)
+        .w_full()
+        .h(theme::SETTING_ROW)
+        .justify_end()
+        .child(
+            row()
+                .pin(Some(0.0), Some(0.0), None, Some(0.0))
+                .center_y()
+                .child(name.a11y_hidden()),
+        )
+}
+
+/// A row of a menu that leads somewhere and is no choice: its words are quieter than those of the
+/// choices. rune has no quieter ink for one label, so they come before an empty one.
+pub(crate) fn quiet_item(k: &Kit, name: &str) -> MenuItem {
+    MenuItem::new("")
+        .a11y_label(name)
+        .lead(label(name, k.ty.ui_compact, k.fg.muted))
 }
 
 /// A button that answers an approval: higher, and as wide as the others beside it.

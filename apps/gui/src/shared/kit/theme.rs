@@ -62,6 +62,8 @@ pub(crate) const ANSWER: f32 = 88.0;
 pub(crate) const APPROVAL_LEAST: f32 = 320.0;
 /// The names of the fields of an approval.
 pub(crate) const FIELD: f32 = 112.0;
+/// The short names of what is said of a maker, in small letters.
+pub(crate) const TERM: f32 = 72.0;
 /// The width of a shortcut in the list of them.
 pub(crate) const KEYS: f32 = 128.0;
 /// How far the button of the input reaches into the space around the text, so that a single line
