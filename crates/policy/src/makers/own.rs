@@ -296,6 +296,8 @@ fn model(id: &str, value: &DeValue<'_>) -> Result<Model, OwnError> {
         longest: answer,
         long: None,
         server: None,
+        // The price is the one that the user wrote.
+        binds: false,
     })
 }
 
