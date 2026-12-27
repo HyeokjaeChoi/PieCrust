@@ -217,6 +217,9 @@ fn response(line: &str) -> Result<Option<Event>, Rejected> {
     const KIND: &str = "response";
     let response: Response<'_> = parse(line, KIND)?;
     let error = response.error.unwrap_or_default();
+    if response.id.as_deref() == Some(RECONNECT) {
+        return Ok(None);
+    }
     // As [`encode`] gave it to a prompt.
     let number = response.id.and_then(|id| id.parse().ok());
     let number = number.ok_or(Rejected::Malformed(KIND));
@@ -419,6 +422,18 @@ fn surrogate(escape: &str) -> Option<Half> {
         0xdc00..=0xdfff => Some(Half::Low),
         _ => None,
     }
+}
+
+/// The id of [`reconnect`]. A prompt has a number.
+const RECONNECT: &str = "reconnect";
+
+/// A command of pi's own MCP. It goes to no model, and pi answers it like a prompt.
+pub(crate) fn reconnect(server: &str) -> Vec<u8> {
+    line(&Command {
+        id: Some(RECONNECT),
+        message: Some(&format!("/mcp reconnect {server}")),
+        ..Command::new("prompt")
+    })
 }
 
 pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {

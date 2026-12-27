@@ -12,6 +12,7 @@ pub(crate) mod upstream;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use std::future::pending;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -83,8 +84,10 @@ pub struct Known {
     pub step: Option<Step>,
     /// What came of the last sign-in or sign-out, if it is not what the user wanted. Safe to draw.
     pub said: Option<String>,
-    /// The user has signed in after pi had asked for the tools in vain. It does not ask again.
+    /// The user has signed in after pi had asked for the tools in vain, and it has not asked again.
     pub tools_come_later: bool,
+    /// The same, until [`Servers::late`] has told it.
+    late: bool,
 }
 
 /// How the last contact went.
@@ -154,6 +157,7 @@ pub(crate) fn remotes(remote: Vec<(Name, Remote)>, allowed_at_once: usize) -> Re
                 step: None,
                 said: None,
                 tools_come_later: false,
+                late: false,
             }),
             waiting: Mutex::default(),
             allowed: Arc::new(Semaphore::new(allowed_at_once)),
@@ -196,6 +200,25 @@ impl Servers {
     pub async fn sign_out(&self, name: &str) {
         if let Some((shared, server)) = self.with_account(name) {
             oauth::sign_out(&shared, &server).await;
+        }
+    }
+
+    /// Waits for a server that the user has signed in at after its tools had been asked for in
+    /// vain, and tells each such sign-in once. Nothing inside can cause it.
+    pub async fn late(&self) -> Name {
+        // Before the first look, so that nothing falls between.
+        let changes = self.shared.upgrade();
+        let mut changes = changes.map(|shared| shared.desk.changes());
+        loop {
+            let late = |server: &&Arc<Server>| std::mem::take(&mut server.known().late);
+            if let Some(server) = self.all.values().find(late) {
+                return server.name.clone();
+            }
+            match &mut changes {
+                Some(now) if now.changed().await.is_ok() => {}
+                // The proxy is gone.
+                _ => return pending().await,
+            }
         }
     }
 
@@ -256,7 +279,9 @@ impl Server {
                         _ = proxy.changed() => return,
                     };
                     if let Ok(tools) = &tools {
-                        server.known().tools = Arc::clone(tools);
+                        let mut known = server.known();
+                        known.tools = Arc::clone(tools);
+                        known.tools_come_later = false;
                     }
                     tell.send_replace(Some(tools));
                 });
@@ -285,6 +310,7 @@ impl Server {
         known.token = token;
         known.state = State::NotCalled;
         known.tools_come_later |= in_vain;
+        known.late |= in_vain;
     }
 
     /// Ends the waiting for every call with this ID, as if its client had left. A call that is on

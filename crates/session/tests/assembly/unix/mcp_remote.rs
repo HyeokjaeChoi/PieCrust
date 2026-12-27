@@ -7,6 +7,7 @@ use std::net::TcpStream;
 
 use piecrust_boundary::approvals::{Answer, Ending, Event, What};
 use piecrust_client::{Ask, Found, Mcp, SignIn, mcp_servers};
+use piecrust_core::status::Order;
 use piecrust_core::{Item, Session, Text, Turn};
 use piecrust_testkit::{Account, Block, FakeMcp, Fate, Reply};
 use tokio::task::spawn_blocking;
@@ -16,6 +17,7 @@ use super::fixture::{
     Open, Place, Root, Tried, bash, check, done, on_runtime, outputs, processes, said, same,
 };
 use super::push::asked;
+use super::unread::until;
 
 const ADDRESS: [u8; 4] = [93, 184, 216, 34];
 const SERVERS: &str = "[servers.linear]\nurl = 'https://mcp.example.com/mcp'\ntoken = true\n\
@@ -194,6 +196,46 @@ fn account(mcp: &Mcp) -> Tried<SignIn> {
     accounts.next().ok_or_else(|| "nobody signs in".to_owned())
 }
 
+/// The user signs in, with the browser at the way back. Returns the panel then, and the page.
+async fn signs_in(open: &Open) -> Tried<(Mcp, String)> {
+    // The user's press, and what a UI does until there is something to show.
+    let mut mcp = panel(open, Ask::McpSignIn(Text::new("linear"))).await?;
+    let card = loop {
+        if let Some(card) = account(&mcp)?.card {
+            break card;
+        }
+        check(account(&mcp)?.begins.is_none(), "it goes on", &mcp)?;
+        mcp = panel(open, Ask::McpFollow(mcp.version)).await?;
+    };
+    let field = |name: &str| {
+        let (_, query) = card.page.split_once('?')?;
+        let mut pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+        pairs.find_map(|(key, value)| (key == name).then(|| value.to_owned()))
+    };
+    let state = field("state").ok_or("no state")?;
+    let back = field("redirect_uri").ok_or("no way back")?;
+    let back = back.replace("%3A", ":").replace("%2F", "/");
+    let host = back
+        .strip_prefix("http://")
+        .and_then(|back| back.split('/').next());
+    let host = host.ok_or("no host")?.to_owned();
+    let code = FakeMcp::CODE;
+    let request =
+        format!("GET /callback?code={code}&state={state} HTTP/1.1\r\nhost: {host}\r\n\r\n");
+    let page = spawn_blocking(move || {
+        let mut browser = TcpStream::connect(host)?;
+        browser.write_all(request.as_bytes())?;
+        let mut page = String::new();
+        browser.read_to_string(&mut page).map(|_| page)
+    });
+    let page = page.await.map_err(said)?.map_err(said)?;
+    check(page.starts_with("HTTP/1.1 200"), "the page", &page)?;
+    while account(&mcp)?.card.is_some() {
+        mcp = panel(open, Ask::McpFollow(mcp.version)).await?;
+    }
+    Ok((mcp, page))
+}
+
 /// Two whole sessions of one user. In the first one code inside does what it can at a server where
 /// the user is not signed in, and then the user signs in; their browser is this test. The second
 /// one has the tools. Nothing of the sign-in is anywhere but in the store and at the server.
@@ -240,48 +282,9 @@ pub(crate) fn cp06_oauth_secret_is_shown_or_seen_inside() -> Tried {
         )?;
         same("requests", server.requests().len(), 0)?;
 
-        // The user's press, and what a UI does until there is something to show.
-        let mut mcp = panel(&open, Ask::McpSignIn(Text::new("linear"))).await?;
-        let card = loop {
-            if let Some(card) = account(&mcp)?.card {
-                break card;
-            }
-            check(account(&mcp)?.begins.is_none(), "it goes on", &mcp)?;
-            mcp = panel(&open, Ask::McpFollow(mcp.version)).await?;
-        };
-        let field = |name: &str| {
-            let (_, query) = card.page.split_once('?')?;
-            let mut pairs = query.split('&').filter_map(|pair| pair.split_once('='));
-            pairs.find_map(|(key, value)| (key == name).then(|| value.to_owned()))
-        };
-        let state = field("state").ok_or("no state")?;
-        let back = field("redirect_uri").ok_or("no way back")?;
-        let back = back.replace("%3A", ":").replace("%2F", "/");
-        let host = back
-            .strip_prefix("http://")
-            .and_then(|back| back.split('/').next());
-        let host = host.ok_or("no host")?.to_owned();
-        let code = FakeMcp::CODE;
-        let request =
-            format!("GET /callback?code={code}&state={state} HTTP/1.1\r\nhost: {host}\r\n\r\n");
-        let page = spawn_blocking(move || {
-            let mut browser = TcpStream::connect(host)?;
-            browser.write_all(request.as_bytes())?;
-            let mut page = String::new();
-            browser.read_to_string(&mut page).map(|_| page)
-        });
-        let page = page.await.map_err(said)?.map_err(said)?;
-        check(page.starts_with("HTTP/1.1 200"), "the page", &page)?;
-        while account(&mcp)?.card.is_some() {
-            mcp = panel(&open, Ask::McpFollow(mcp.version)).await?;
-        }
+        let (mcp, page) = signs_in(&open).await?;
         let after = account(&mcp)?;
         check(after.ends && after.begins.is_none(), "signed in", &after)?;
-        let later = after
-            .notes
-            .iter()
-            .any(|note| note.contains("다음 세션부터"));
-        check(later, "the tools come later", &after)?;
         seen.push(("the first panel", format!("{mcp:?}{after:?}{page}")));
         let first = "arguments and environments beside the first session";
         seen.push((first, processes()?));
@@ -329,6 +332,69 @@ pub(crate) fn cp06_oauth_secret_is_shown_or_seen_inside() -> Tried {
                 check(!said(&request).contains(other), "another secret", &request)?;
             }
         }
+        open.end().await.map(drop)
+    })
+}
+
+/// The user signs in while the session plans. pi asks the server once more, but only after that, and
+/// no model hears of it.
+pub(crate) fn issue_207_tools_come_only_with_the_next_session_after_the_sign_in() -> Tried {
+    let root = Root::new()?;
+    let read = call("mcp__linear__get_issue", r#"{"id":7}"#);
+    let place = Place::new(&root, "a", [done(), done(), read, done()])?;
+    let given = Account {
+        access: format!("ACCESS-MARKER-{}", place.mcp_token),
+        refresh: format!("REFRESH-MARKER-{}", place.mcp_token),
+    };
+    let server = FakeMcp::with_account("mcp.example.com", given).map_err(said)?;
+    let lists = || {
+        let requests = server.requests();
+        let lists = requests
+            .iter()
+            .filter(|request| said(&request.body).contains("tools/list"));
+        lists.count()
+    };
+    on_runtime(async {
+        let open = open_with(&place, &server, SIGNS_IN).await?;
+        // Its servers are up, and the list was refused.
+        open.submit("go on").await?;
+        open.until(Turn::Idle).await?;
+        open.handle.order(Order::Plan(true)).await;
+        let (mcp, _) = signs_in(&open).await?;
+        let notes = account(&mcp)?.notes;
+        let later = notes.iter().any(|note| note.contains("다음 세션부터"));
+        check(later, "the tools come later", &notes)?;
+        // A whole turn later nothing has happened yet.
+        open.submit("go on").await?;
+        open.until(Turn::Idle).await?;
+        same("while it plans", lists(), 0)?;
+        let asked = place.model.requests().len();
+
+        open.handle.order(Order::Plan(false)).await;
+        let says =
+            |item: &Item| matches!(item, Item::Notice(text) if text.as_str().contains("linear"));
+        let session = until(&open, "that pi has the tools", |session| {
+            session.transcript().iter().any(|(_, item)| says(item))
+        });
+        let session = session.await?;
+        let mcp = panel(&open, Ask::Mcp).await?;
+        let notes = account(&mcp)?.notes;
+        check(notes.is_empty(), "nothing comes later", &notes)?;
+        let prompts = |(_, item): &(_, &Item)| matches!(item, Item::User(_));
+        let prompts = session.transcript().iter().filter(prompts).count();
+        same("prompts", prompts, 2)?;
+        same("a turn", session.turn(), Turn::Idle)?;
+        same("the model", place.model.requests().len(), asked)?;
+
+        open.submit("go on").await?;
+        let session = open.until(Turn::Idle).await?;
+        let found = outputs(&session);
+        check(
+            found.concat().contains("done: get_issue"),
+            "the call",
+            &found,
+        )?;
+        same("lists", lists(), 1)?;
         open.end().await.map(drop)
     })
 }

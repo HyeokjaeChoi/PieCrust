@@ -564,11 +564,18 @@ async fn cp22_sandbox_has_a_sign_in_started() {
         (&McpTokenState::SignedOut, &None)
     );
     assert!(stage.got().is_empty() && stage.dialed().is_empty());
+    let servers = stage.world.proxy.mcp();
+    let late = || timeout(Duration::from_millis(1), servers.late());
+    assert!(late().await.is_err());
 
-    // The twin: the user's press opens the way, also for the list that had failed.
+    // The twin: the user's press opens the way, also for the list that had failed. Whoever has pi
+    // ask again hears of it once.
     let known = stage.sign_in("notes").await;
     assert!(known.tools_come_later);
+    assert_eq!(late().await.unwrap().as_str(), "notes");
+    assert!(late().await.is_err());
     assert!(stage.list("notes").await.contains(r#""name":"read""#));
+    assert!(!stage.known("notes").tools_come_later);
     assert!(matches!(stage.known("notes").state, McpState::Works(_)));
     // A server without a sign-in in the configuration has none.
     let plain = "[servers.open]\nurl = 'https://mcp.example.com/open'\n";
