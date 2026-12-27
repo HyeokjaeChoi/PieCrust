@@ -96,8 +96,9 @@ enum Dialog {
     /// Asks before the server on this port is opened to the user's own browser. A yes counts from
     /// this time of the window's clock on.
     Offer(u16, f64),
-    /// Asks before the user's own browser opens the page of this card. A yes counts as above.
-    SignIn(Box<SignInCard>, f64),
+    /// Asks before the user's own browser opens the page of this card. A yes counts as above, and
+    /// not before the end of the card was in sight. `None` until it is known whether it is.
+    SignIn(Box<SignInCard>, f64, Option<bool>),
     Shortcuts,
     Ask(Question),
     /// The name that this session gets, as it is typed.
@@ -459,7 +460,7 @@ impl App {
                     self.open_server(port, &address, tx);
                 }
                 // The question does not outlive what it was about.
-                if matches!(&self.dialog, Some(Dialog::SignIn(card, _)) if !self.beside.mcp.has(card))
+                if matches!(&self.dialog, Some(Dialog::SignIn(card, ..)) if !self.beside.mcp.has(card))
                 {
                     self.close_dialog(tx);
                 }
@@ -534,7 +535,7 @@ impl App {
             && let Ok(after) = Inside::read(self.chat.session())
             && after.ended_since(&before)
         {
-            self.chat.say(jobs::ENDED);
+            self.chat.report(jobs::ENDED);
         }
     }
 
@@ -593,7 +594,7 @@ impl App {
                     "그때 첨부한 파일은 함께 오지 않습니다. 필요하면 다시 첨부하세요",
                 ));
             } else if !files {
-                self.chat.say(branch::OPENED);
+                self.chat.report(branch::OPENED);
             }
         }
     }
@@ -747,7 +748,7 @@ impl App {
             Request::Browse(port) => self.browse(port, tx),
             Request::SignIn(card) => {
                 let from = Self::after_a_double_click(tx);
-                self.dialog = Some(Dialog::SignIn(card, from));
+                self.dialog = Some(Dialog::SignIn(card, from, None));
             }
             Request::Look(ask) => drop(self.look(ask)),
             Request::Mention(file) => {
@@ -783,7 +784,7 @@ impl App {
                     self.go_back(tx);
                     chat::focus(tx);
                     self.chat
-                        .say("계획 모드를 껐습니다. 계획을 고친 뒤 Enter로 보내세요");
+                        .report("계획 모드를 껐습니다. 계획을 고친 뒤 Enter로 보내세요");
                 }
             }
             Request::Leave => {
@@ -854,13 +855,24 @@ impl App {
         from
     }
 
+    /// Something of what the open dialog says lies below, or nothing any more. Returns whether that
+    /// changes what it shows. What was read once stays read.
+    fn dialog_goes_on(&mut self, more: bool) -> bool {
+        let Some(Dialog::SignIn(_, _, read)) = &mut self.dialog else {
+            return false;
+        };
+        let before = *read;
+        *read = Some(before == Some(true) || !more);
+        *read != before
+    }
+
     /// The user has seen the whole card and said yes.
     #[expect(
         clippy::disallowed_methods,
         reason = "only for the user's own press, and only what the card was about"
     )]
     fn open_sign_in(&mut self, tx: &mut Tx) {
-        let Some(Dialog::SignIn(card, from)) = &self.dialog else {
+        let Some(Dialog::SignIn(card, from, Some(true))) = &self.dialog else {
             return;
         };
         if tx.clock() < *from {

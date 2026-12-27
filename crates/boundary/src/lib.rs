@@ -343,7 +343,7 @@ impl fmt::Display for Refusal {
                 "{}의 API key를 읽지 못했습니다: {problem}. 허용하지 않았다면 다시 시도할 때 \
                  허용하세요. 다시 넣으려면 터미널에서 이 명령을 실행하세요.\n{}\n{}",
                 maker.name,
-                keys::command(maker),
+                keys::command_again(maker),
                 keys::about(maker)
             ),
             Self::Policy { file, error } => write!(
@@ -487,7 +487,15 @@ mod tests {
             let unread = Refusal::Key { maker, problem }.to_string();
             assert!(missing.starts_with(&format!("{}의 API key가 없습니다", maker.name)));
             assert!(unread.starts_with(&format!("{}의 API key를 읽지 못했습니다", maker.name)));
-            for advice in [missing, unread] {
+            // `security` puts none where an old one is.
+            let old = if cfg!(target_os = "linux") {
+                String::new()
+            } else {
+                format!("security delete-generic-password -s PieCrust -a {account} && ")
+            };
+            let again = format!("\n{old}{}", command.trim_start());
+            assert!(!missing.contains("delete"), "{missing}");
+            for (advice, command) in [(missing, command), (unread, again)] {
                 assert!(advice.contains(&command), "{advice}");
                 assert!(advice.contains("a reason"), "{advice}");
                 for other in MAKERS.into_iter().filter(|other| *other != maker) {
