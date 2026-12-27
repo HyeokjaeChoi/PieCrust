@@ -478,7 +478,8 @@ pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
             | Order::RefusePlan
             | Order::Fast { .. }
             | Order::Fallback { .. }
-            | Order::Limit(_),
+            | Order::Limit(_)
+            | Order::Search(_),
         ) => Vec::new(),
         Effect::Ask(Question::Models) => line(&Command::new("get_available_models")),
         Effect::Ask(Question::Uses) => {

@@ -1,5 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+import { askProxy } from "../../shared/ask-proxy.ts";
+
 const DESCRIPTION = `Run one program on the host, outside the sandbox, for work that the sandbox \
 cannot do, like docker or xcrun simctl. The user is asked every time and sees exactly this \
 command, so an answer can take long, and a refusal is final: do not ask for the same command again.
@@ -37,25 +39,7 @@ export function hostCommand(pi: ExtensionAPI): void {
     label: "Host command",
     description: DESCRIPTION,
     parameters: PARAMETERS,
-    async execute(_id, { program, arguments: list, directory }, signal) {
-      // The one way out of the sandbox, with the token of this session in it.
-      const proxy = new URL(process.env.HTTPS_PROXY ?? "");
-      const response = await fetch(`http://${proxy.host}/host-command`, {
-        method: "POST",
-        headers: { "x-api-key": proxy.password },
-        body: JSON.stringify({ program, arguments: list, directory }),
-        // An abort closes the connection, which ends the command.
-        signal: signal ?? null,
-      });
-      if (!response.ok) {
-        throw new Error(await response.text());
-      }
-      // Spaces come first while the user thinks and the program runs.
-      const answer = (await response.json()) as { failed: boolean; text: string };
-      if (answer.failed) {
-        throw new Error(answer.text);
-      }
-      return { content: [{ type: "text", text: answer.text }], details: {} };
-    },
+    execute: (_id, { program, arguments: list, directory }, signal) =>
+      askProxy("/host-command", { program, arguments: list, directory }, signal),
   });
 }

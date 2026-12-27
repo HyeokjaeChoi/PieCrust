@@ -61,6 +61,7 @@ mod mcp;
 pub mod memory;
 mod naming;
 mod notice;
+mod pause;
 #[cfg(unix)]
 mod reach;
 mod reviewing;
@@ -70,6 +71,7 @@ mod settings;
 mod shell;
 mod shortcuts;
 pub mod slash;
+pub mod terminal;
 mod tool_row;
 mod tree;
 pub mod voice;
@@ -78,7 +80,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
 pub use asked::{Asked, asked, doctor, here, usage};
-pub use asking::{Asking, Card, Field, Line, Part, Yes};
+pub use asking::{Asking, Card, Field, Line, Part, TYPED_ON, Yes};
 pub use desk::{Desk, Dial, State};
 pub use kept::{days_until, export_name, last_in, size, what_goes};
 pub use layout::LayoutFile;
@@ -90,6 +92,7 @@ pub use mcp::{
 };
 pub use naming::{Named, Naming};
 pub use notice::{Before, Notice, Watch};
+pub use pause::Pause;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::diff::{
@@ -98,8 +101,8 @@ pub use piecrust_protocol::diff::{
 pub use piecrust_protocol::doctor::{Check, Health};
 pub use piecrust_protocol::servers::{MAX_SERVERS, OFFER_WARNING, Server, could_not_listen};
 pub use piecrust_protocol::{
-    Ask, Changes, Environment, Found, Section, SessionEntry, approval, branch::Branch, files, git,
-    instructions, jobs, mcp::Mcp, points, review,
+    Ask, Changes, Environment, Found, Section, SessionEntry, WebSearch, approval, branch::Branch,
+    files, git, instructions, jobs, mcp::Mcp, points, review,
 };
 pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId, Weighed};
 pub use reviewing::{Comment, Comments, Seen};

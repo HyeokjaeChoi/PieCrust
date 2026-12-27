@@ -116,8 +116,9 @@ fn until_joined(mut stream: &UnixStream, request: &str) -> io::Result<()> {
 }
 
 /// Starts to look, if the program gets the way to a proxy with its [`order`](super::inside::order).
-/// `own` are the ports that the first process listens on itself.
-pub(super) fn announce(own: Vec<u16>, order: &[OsString]) {
+/// `own` are the ports that the first process listens on itself. `sandbox` tells the sandbox of
+/// the terminal from pi's.
+pub(super) fn announce(own: Vec<u16>, order: &[OsString], sandbox: u8) {
     // The variables come last.
     let mut words = order.iter().rev().filter_map(|word| word.to_str());
     let proxy = words.find_map(|word| word.strip_prefix("HTTPS_PROXY=http://piecrust:"));
@@ -125,10 +126,11 @@ pub(super) fn announce(own: Vec<u16>, order: &[OsString]) {
         return;
     };
     // All ports of the sandbox are this process's for the proxy: two cannot listen on one here.
+    // In the other sandbox they can, and a client must not get now the one and now the other.
     let headers = format!(
         " HTTP/1.1\r\nHost: {host}\r\nx-api-key: {token}\r\nx-piecrust-owner: {:032}\r\n\
          Connection: Upgrade\r\nUpgrade: piecrust-serve\r\n\r\n",
-        0
+        sandbox
     );
     // Without a thread nobody outside sees a server, and the session goes on.
     drop(thread::Builder::new().spawn(move || look(&own, &headers)));

@@ -39,7 +39,7 @@ use crate::path::{Access, PathDenial, PathError, PathFlavor, PathRules, Resolved
 ///
 /// It comes from the policy file and from nowhere else. After that only
 /// [`approve_host`](Self::approve_host) widens it, and nothing here outlives the session.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Policy {
     paths: PathRules,
     hosts: HostRules,

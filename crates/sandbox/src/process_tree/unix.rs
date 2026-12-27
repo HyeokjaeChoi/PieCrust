@@ -1,7 +1,8 @@
 //! Both sides of the socket between the session process and the watcher of one command.
 //!
-//! The session process never writes to it. The watcher takes its end for the order to stop, and
-//! writes one line when nothing of the command is left.
+//! The session process never writes to it. The watcher takes its end for the order to stop. It
+//! writes [`BEGUN`] when the command has its own session, and one line when nothing of the command
+//! is left.
 
 use std::ffi::OsStr;
 use std::io::{self, PipeReader, Read, Write};
@@ -30,6 +31,8 @@ pub use watch::end_leftovers;
 
 /// A process that left the command's session can hold its output open for ever.
 const LAST_WORDS: Duration = Duration::from_secs(1);
+/// Jobs inside the sandbox wait for it: whoever looks at the sessions afterwards finds the job.
+const BEGUN: &str = "started\n";
 /// No report of a watcher is longer.
 const REPORT: usize = 64;
 
@@ -182,6 +185,12 @@ impl Tail {
     }
 }
 
+/// The command runs, in a session of its own.
+fn begun(mut line: &UnixStream) {
+    // If nobody listens, nobody has to know.
+    drop(line.write_all(BEGUN.as_bytes()));
+}
+
 fn write(end: End) -> String {
     match end {
         End::Exited(code) => format!("exited {code}\n"),
@@ -195,6 +204,7 @@ fn write(end: End) -> String {
 /// A watcher that was killed said nothing, or half a line.
 fn read(report: &[u8]) -> End {
     let line = std::str::from_utf8(report).ok();
+    let line = line.map(|line| line.strip_prefix(BEGUN).unwrap_or(line));
     let Some(line) = line.and_then(|line| line.strip_suffix('\n')) else {
         return End::Unknown;
     };

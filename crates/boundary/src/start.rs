@@ -20,8 +20,9 @@ use piecrust_policy::llm::shown;
 use piecrust_policy::makers::{self, Maker};
 use piecrust_policy::mcp::{self, Address};
 use piecrust_policy::path::PathFlavor;
+use piecrust_policy::search::BY;
 use piecrust_protocol::instructions::Instructions;
-use piecrust_proxy::{Config, Makers, Proxy, Spending};
+use piecrust_proxy::{Config, Makers, Proxy, Search, Spending};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -50,6 +51,7 @@ use crate::searches::search;
 #[cfg(target_os = "linux")]
 use crate::secret::{NoSecret, secret, there};
 use crate::skills;
+use crate::terminal::{Terminal, shell};
 use crate::versions::versions;
 use crate::{
     Attachments, Files, GIT_ACCOUNT, LlmKey, NotStarted, POLICY_FILE, Programs, Refusal, Servers,
@@ -91,12 +93,20 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/index.ts"),
     ),
     (
+        "shared/ask-proxy.ts",
+        include_str!("../../../packages/pi-extension/src/shared/ask-proxy.ts"),
+    ),
+    (
         "features/ask-user/index.ts",
         include_str!("../../../packages/pi-extension/src/features/ask-user/index.ts"),
     ),
     (
         "features/host-command/index.ts",
         include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
+    ),
+    (
+        "features/search/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/search/index.ts"),
     ),
     (
         "features/plan/index.ts",
@@ -174,9 +184,11 @@ pub struct Started {
     instructions: Instructions,
     notes: Notes,
     attachments: Attachments,
+    terminal: Terminal,
     servers: Servers,
     spending: Spending,
     opened: Opened,
+    search: Search,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -184,10 +196,11 @@ pub struct Started {
     inside: Ending,
 }
 
-/// pi, and what is left of it when it is gone.
+/// pi and the user's terminal, and what is left of them when they are gone.
 #[derive(Debug)]
 struct Inside {
     running: Running,
+    terminal: Terminal,
     directory: Directory,
     port: NonZeroU16,
     commits: Result<Commits, WithoutGit>,
@@ -200,7 +213,11 @@ struct Ending(Option<Inside>);
 impl Inside {
     /// The one order in which a session goes, once its proxy is closed.
     fn end(self) -> (Ended, Left) {
-        let ended = self.running.end().unwrap_or(Ended::SurvivorsPossible);
+        let mut ended = self.running.end().unwrap_or(Ended::SurvivorsPossible);
+        // Before the directory goes: the shell works in it too.
+        if self.terminal.end() {
+            ended = Ended::SurvivorsPossible;
+        }
         let run_dir = self.directory.path.parent().map(Path::to_owned);
         let until = Instant::now() + END_PATIENCE;
         let left = self.directory.take_away(Ok(self.commits.ok()), until);
@@ -600,6 +617,12 @@ async fn begin(
     let shared = Arc::clone(&policy);
     let (tell, brought) = mpsc::channel(WAITING_NEWS);
     let own_commits = commits.as_ref().ok().cloned();
+    let (of_terminal, tell_closed) = (own_commits.clone(), tell.clone());
+    let closed = move || {
+        if let Some(commits) = &of_terminal {
+            drop(tell_closed.try_send(commits.bring_out()));
+        }
+    };
     let bring_out: BringOut = Arc::new(move |commit| {
         let Some(commits) = &own_commits else {
             return false;
@@ -700,6 +723,7 @@ async fn begin(
         policy: Arc::clone(&policy),
         programs,
         models: proxy.models(),
+        search: search.clone(),
         mcp: mcp.clone(),
     };
     let servers = Servers {
@@ -805,6 +829,21 @@ async fn begin(
     let record = record.map(text).transpose()?;
     let helper = text(inputs.helper.clone())?;
     let https_proxy = proxy.https_proxy();
+    let on = || SecretString::from("1");
+    // For pi and for the shell of the terminal.
+    let way_out = vec![
+        // Tools read one spelling or the other. Node reads neither without the third.
+        ("HTTPS_PROXY", https_proxy.clone()),
+        ("https_proxy", https_proxy.clone()),
+        ("NODE_USE_ENV_PROXY", on()),
+        // The files of the whole machine are closed inside, and git gives up on "not
+        // permitted" where it expects "not found".
+        ("GIT_CONFIG_NOSYSTEM", on()),
+        ("GIT_ATTR_NOSYSTEM", on()),
+    ];
+    let opens = shell(inputs.clone(), Arc::clone(&policy), way_out.clone());
+    let terminal = Terminal::new(opens, closed);
+    let of_inside = terminal.clone();
 
     // The probe and the start of pi block for as long as a process takes.
     let mut inside = part(move || {
@@ -830,19 +869,12 @@ async fn begin(
             .unwrap_or_else(|_| Err("도중에 끊겼습니다".to_owned()))
             .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
         let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let mut environment = vec![
-            ("PI_OFFLINE", "1"),
-            // Tools read one spelling or the other. Node reads neither without the third.
-            ("HTTPS_PROXY", https_proxy),
-            ("https_proxy", https_proxy),
-            ("NODE_USE_ENV_PROXY", "1"),
-            ("PIECRUST_INSIDE", &helper),
-            // The files of the whole machine are closed inside, and git gives up on "not
-            // permitted" where it expects "not found".
-            ("GIT_CONFIG_NOSYSTEM", "1"),
-            ("GIT_ATTR_NOSYSTEM", "1"),
-        ];
-        environment.extend(for_servers.iter().map(|(name, value)| (*name, &**value)));
+        let way_out = way_out
+            .iter()
+            .map(|(name, value)| (*name, value.expose_secret()));
+        let own = [("PI_OFFLINE", "1"), ("PIECRUST_INSIDE", &*helper)];
+        let for_servers = for_servers.iter().map(|(name, value)| (*name, &**value));
+        let environment: Vec<_> = way_out.chain(own).chain(for_servers).collect();
         // Before pi can do anything. A process that is killed later leaves it there.
         change_ports(&inputs.run_dir, |ports| {
             ports.insert(port.get());
@@ -859,6 +891,7 @@ async fn begin(
         directory.used = true;
         Ok(Ending(Some(Inside {
             running,
+            terminal: of_inside,
             directory,
             port,
             commits,
@@ -877,11 +910,13 @@ async fn begin(
         costs: Some(costs),
         spending,
         opened,
+        search,
         surroundings,
         files,
         points,
         instructions,
         attachments,
+        terminal,
         servers,
         proxy,
         driver,
@@ -910,12 +945,22 @@ impl fmt::Debug for Opened {
 
 impl Opened {
     async fn open(&self, maker: &'static Maker) -> Result<(), Refusal> {
+        self.open_in(&self.makers, maker).await
+    }
+
+    /// Reads the key of a maker, if the conversation has none for it yet, and puts it there.
+    async fn open_in(&self, makers: &Makers, maker: &'static Maker) -> Result<(), Refusal> {
         let refused = |problem: String| Refusal::Key { maker, problem };
-        let llm_key = Arc::clone(&self.llm_key);
-        let key = spawn_blocking(move || llm_key(maker)).await;
-        // What a panic says is not for a screen: it happened with the key at hand.
-        let key = key.map_err(|_| refused("도중에 끊겼습니다".to_owned()))??;
-        let opened = self.makers.open(maker, key);
+        let key = match self.makers.key(maker) {
+            Some(key) => key,
+            None => {
+                let llm_key = Arc::clone(&self.llm_key);
+                let key = spawn_blocking(move || llm_key(maker)).await;
+                // What a panic says is not for a screen: it happened with the key at hand.
+                key.map_err(|_| refused("도중에 끊겼습니다".to_owned()))??
+            }
+        };
+        let opened = makers.open(maker, key);
         opened.map_err(|error| refused(error.to_string()))
     }
 }
@@ -1274,6 +1319,11 @@ impl Started {
         self.notes.clone()
     }
 
+    /// The terminal of the user. Nothing runs there until somebody opens it.
+    pub fn terminal(&self) -> Terminal {
+        self.terminal.clone()
+    }
+
     /// `None` if the maker of this model is open already. Else what opens it, once the user has
     /// chosen the model: it reads the key of that maker, for which the system may ask the user, so
     /// it takes any time. Never do this for what pi says of its model.
@@ -1290,6 +1340,27 @@ impl Started {
     /// there and to no other maker. With `None`, and before the first call, it goes nowhere.
     pub fn choose(&self, model: Option<&str>) {
         self.opened.makers.choose(model.and_then(makers::of));
+    }
+
+    /// `None` if [`search`](Self::search) can turn the web search on already. Else what lets it,
+    /// once the user has asked for it: it reads the key of the maker that searches, for which the
+    /// system may ask the user. That opens the maker to no conversation.
+    pub fn opening_search(
+        &self,
+    ) -> Option<impl Future<Output = Result<(), Refusal>> + Send + use<>> {
+        let (search, opened) = (self.search.clone(), self.opened.clone());
+        (!search.keys().is_open(BY)).then_some(async move {
+            if search.is_lost() {
+                return Err(Refusal::Searches);
+            }
+            opened.open_in(search.keys(), BY).await
+        })
+    }
+
+    /// Whether the agent may search the web from now on. Only the user says so. One that has left
+    /// already is answered.
+    pub fn search(&self, on: bool) {
+        self.search.switch(on);
     }
 
     /// The servers that run in the sandbox.

@@ -12,6 +12,7 @@ use menu::Entry;
 use piecrust_client::branching::Prompt;
 use piecrust_client::points::Restore;
 use piecrust_client::{Command, StatusPart, Theme};
+use piecrust_core::status::Order;
 
 /// Where only the app can go.
 #[derive(Clone, Copy)]
@@ -78,6 +79,8 @@ pub(crate) enum Reply {
     Edit(String),
     /// Back to the chat, with this in the input behind what is there.
     Compose(String),
+    /// Gives this order and goes back to the chat, which shows what comes of it.
+    Switch(Order),
     /// Back to the chat.
     Leave,
     /// A new session from before this message, which goes into its input, with these files put

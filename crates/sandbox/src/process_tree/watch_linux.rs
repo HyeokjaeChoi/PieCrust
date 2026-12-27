@@ -97,6 +97,7 @@ pub(super) fn watch(
         Ok(program) => drop(begin.send(program.id().cast_signed())),
         Err(error) => return not_started(&error),
     }
+    super::begun(line);
 
     let end = match events.recv() {
         Ok(Over::Ordered) => End::Stopped,

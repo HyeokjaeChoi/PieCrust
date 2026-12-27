@@ -161,13 +161,18 @@ impl Wrote {
 
     /// How long ago that was at this second since 1970.
     pub fn age(&self, now: u64) -> String {
-        let minutes = now.saturating_sub(self.time) / 60;
-        match minutes {
-            0 => "방금".to_owned(),
-            1..60 => format!("{minutes}분 전"),
-            60..1440 => format!("{}시간 전", minutes / 60),
-            _ => format!("{}일 전", minutes / 1440),
-        }
+        age(self.time, now)
+    }
+}
+
+/// How long ago one second since 1970 was at another.
+pub(crate) fn age(time: u64, now: u64) -> String {
+    let minutes = now.saturating_sub(time) / 60;
+    match minutes {
+        0 => "방금".to_owned(),
+        1..60 => format!("{minutes}분 전"),
+        60..1440 => format!("{}시간 전", minutes / 60),
+        _ => format!("{}일 전", minutes / 1440),
     }
 }
 

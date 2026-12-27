@@ -334,6 +334,8 @@ fn cp12_key_that_help_names_does_something_else() {
         "파일",
         "브랜치",
         "작업",
+        "터미널",
+        "터미널끄기",
         "할 일",
         "계획",
         "지침",

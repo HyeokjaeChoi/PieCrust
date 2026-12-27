@@ -1262,15 +1262,13 @@ fn steps(kills: bool) -> impl Strategy<Value = Vec<Step>> {
     })
 }
 
-/// Runs the sequences, the same ones each time, and demands that the rare cases came. Each takes 20
-/// to 30 seconds, so outside CI it is only those `here`: planted faults that all of them find, these
-/// find too.
-fn search(kills: bool, sequences: u32, here: &[u32], rare: &[&str]) -> Tried {
+/// Runs one of the sequences, the same ones each time, and demands that its rare cases came. Each
+/// has a test of its own, so that they run at the same time.
+fn search(kills: bool, number: u32, rare: &[&str]) -> Tried {
     let asked = std::env::var("PIECRUST_MODEL_SEQUENCES").ok();
     let asked: Option<u32> = asked.map(|n| n.parse()).transpose().map_err(said)?;
-    let all = std::env::var_os("CI").is_some();
     let config = Config {
-        cases: asked.unwrap_or(sequences),
+        cases: asked.unwrap_or(number),
         max_shrink_iters: 30,
         max_shrink_time: 30_000,
         failure_persistence: None,
@@ -1283,17 +1281,15 @@ fn search(kills: bool, sequences: u32, here: &[u32], rare: &[&str]) -> Tried {
             TestRunner::new_with_rng(config, rng)
         }
     };
+    // Those before it are drawn and not run.
+    let others = Cell::new(asked.map_or(number - 1, |_| 0));
     let seen = RefCell::new(Seen::new());
-    let (number, failed) = (Cell::new(0), Cell::new(false));
     let ran = runner.run(&steps(kills), |steps| {
-        let number = number.replace(number.get() + 1);
-        // What makes a failure smaller has numbers too.
-        if !all && asked.is_none() && !failed.get() && !here.contains(&number) {
+        if let Some(left) = others.get().checked_sub(1) {
+            others.set(left);
             return Ok(());
         }
-        let ran = sequence(&steps, &mut seen.borrow_mut());
-        failed.set(failed.get() || ran.is_err());
-        ran.map_err(TestCaseError::fail)
+        sequence(&steps, &mut seen.borrow_mut()).map_err(TestCaseError::fail)
     });
     let seen = seen.into_inner();
     writeln!(std::io::stderr(), "came: {seen:#?}").map_err(said)?;
@@ -1301,16 +1297,15 @@ fn search(kills: bool, sequences: u32, here: &[u32], rare: &[&str]) -> Tried {
     let missing = rare.iter().filter(|case| !seen.contains_key(*case));
     let missing: Vec<_> = missing.collect();
     // Nothing came where nothing could be run.
-    if all && asked.is_none() && !seen.is_empty() && !missing.is_empty() {
+    if asked.is_none() && !seen.is_empty() && !missing.is_empty() {
         return Err(format!("never came: {missing:?}"));
     }
     Ok(())
 }
 
 #[test]
-fn cp21_undo_differs_from_a_model_that_keeps_every_copy() {
+fn cp21_first_undos_differ_from_a_model_that_keeps_every_copy() {
     let rare = [
-        "undo in a branch of a branch",
         "chosen file that a hand had changed",
         "undo refused for a change in between",
         "a folder gone, or a file in its place",
@@ -1318,17 +1313,49 @@ fn cp21_undo_differs_from_a_model_that_keeps_every_copy() {
         "a content that came back",
         "fork with files changed since",
     ];
-    let why = search(false, 3, &[0], &rare).err();
+    let why = search(false, 1, &rare).err();
     assert!(why.is_none(), "{}", why.unwrap_or_default());
 }
 
 #[test]
-fn cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have() {
+fn cp21_second_undos_differ_from_a_model_that_keeps_every_copy() {
+    let rare = [
+        "chosen file that a hand had changed",
+        "rename",
+        "a content that came back",
+    ];
+    let why = search(false, 2, &rare).err();
+    assert!(why.is_none(), "{}", why.unwrap_or_default());
+}
+
+#[test]
+fn cp21_third_undos_differ_from_a_model_that_keeps_every_copy() {
+    let rare = [
+        "undo in a branch of a branch",
+        "chosen file that a hand had changed",
+        "undo refused for a change in between",
+        "a folder gone, or a file in its place",
+        "a content that came back",
+        "fork with files changed since",
+    ];
+    let why = search(false, 3, &rare).err();
+    assert!(why.is_none(), "{}", why.unwrap_or_default());
+}
+
+#[test]
+fn cp21_first_kills_leave_what_a_model_that_keeps_every_copy_does_not_have() {
     let rare = [
         "undo of an undo",
         "kill that left a half state",
         "kill in a turn",
     ];
-    let why = search(true, 2, &[1], &rare).err();
+    let why = search(true, 1, &rare).err();
+    assert!(why.is_none(), "{}", why.unwrap_or_default());
+}
+
+#[test]
+fn cp21_second_kills_leave_what_a_model_that_keeps_every_copy_does_not_have() {
+    let rare = ["undo of an undo"];
+    let why = search(true, 2, &rare).err();
     assert!(why.is_none(), "{}", why.unwrap_or_default());
 }
