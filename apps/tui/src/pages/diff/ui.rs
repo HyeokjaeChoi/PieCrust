@@ -77,7 +77,7 @@ impl Overlay for Diff {
         }
         hints.extend([
             keys::ENTER.to("의견"),
-            keys::DISCARD.once(self.consent.counts()),
+            keys::DISCARD.once(self.would_go().is_some() && self.consent.counts()),
             keys::TOGGLE.to("봤음"),
             keys::NEXT_FILE,
             keys::NEXT_HUNK,
@@ -113,7 +113,7 @@ impl Overlay for Diff {
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, _session: &Session) {
-        self.consent.drawn(true);
+        self.consent.drawn(!self.lines.is_empty());
         let buffer = frame.buffer_mut();
         let mut below = 0;
         let mut note = |note: &str, style| {

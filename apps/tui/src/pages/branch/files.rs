@@ -221,6 +221,8 @@ impl Files {
             return match self.chosen.get_mut(self.marked) {
                 Some(chosen) if !stays => {
                     *chosen = !*chosen;
+                    self.consent.gone();
+                    self.offer = Offer::Nothing;
                     Reply::Redraw
                 }
                 _ => Reply::Nothing,

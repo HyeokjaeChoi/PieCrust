@@ -130,7 +130,11 @@ impl Diff {
         let last_file = self.files.last().copied().unwrap_or(0);
         top = top.min(self.last_top().max(last_file));
         let moved = (top, left, cursor) != (self.top, self.left, self.cursor);
+        let cursor_moved = cursor != self.cursor;
         (self.top, self.left, self.cursor) = (top, left, cursor);
+        if cursor_moved {
+            self.consent.gone();
+        }
         Reply::redraw_if(moved)
     }
 

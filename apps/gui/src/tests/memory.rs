@@ -300,3 +300,31 @@ fn cp17_gui_key_of_the_notes_opens_something_else() {
         assert!(ui.shows("저장한 기억"));
     }
 }
+
+#[test]
+fn issue_208_gui_memory_arrival_and_put_away_reset_hold() {
+    let mut ui = Ui::noting(WIDE, &fixtures::PROPOSALS);
+    let second = fixtures::PROPOSALS[1].lines().next().unwrap();
+    let save = format!("저장: {second}");
+    // Queue an Ok(Memory) update and click immediately before any tick has laid out the new list.
+    let mut fewer = fixtures::memory();
+    fewer.entries.remove(0);
+    let update = Update::Found(LIST, Found::Memory(Ok(fewer)));
+    ui.updates.try_send(Some(update)).unwrap();
+    ui.window.click_by_role("button", &save);
+    ui.frame(PresentedOutcome::Presented(None));
+    assert_eq!(ui.asked(), []);
+    ui.seconds(2);
+    ui.click("button", &save);
+    assert_eq!(ui.asked(), [Remember::Keep(fixtures::PROPOSALS[1].into())]);
+
+    // Putting away a proposal resets the hold before the next click in the same turn.
+    let mut ui = Ui::noting(WIDE, &["첫 제안", "둘째 제안"]);
+    ui.window.click_by_role("button", "숨기기: 첫 제안");
+    ui.window.click_by_role("button", "저장: 둘째 제안");
+    ui.frame(PresentedOutcome::Presented(None));
+    assert_eq!(ui.asked(), []);
+    ui.seconds(2);
+    ui.click("button", "저장: 둘째 제안");
+    assert_eq!(ui.asked(), [Remember::Keep("둘째 제안".into())]);
+}

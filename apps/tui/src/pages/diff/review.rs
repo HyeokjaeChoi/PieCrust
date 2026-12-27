@@ -120,8 +120,11 @@ impl Diff {
         self.review.seen.toggle(file, hunk);
         if self.review.seen.has(file, hunk) {
             let next = self.hunks().find(|at| *at > self.cursor);
-            self.cursor = next.unwrap_or(self.cursor);
-            self.top = self.top.max(self.cursor.saturating_sub(self.height / 2));
+            if let Some(next) = next {
+                self.cursor = next;
+                self.top = self.top.max(self.cursor.saturating_sub(self.height / 2));
+                self.consent.gone();
+            }
         }
         Reply::Redraw
     }

@@ -330,3 +330,19 @@ fn cp26_enter_from_before_the_panel_costs_more() {
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::Order(opposite)]);
 }
+
+#[test]
+fn issue_208_cost_same_batch_down_and_enter_sends_nothing() {
+    use crossterm::event::{Event as Input, KeyEvent};
+
+    let cost = fixtures::costs();
+    let mut ui = open(100, 60, cost);
+    ui.wait();
+    ui.app.input(Input::Key(KeyEvent::new(KeyCode::Down, NONE)));
+    ui.app
+        .input(Input::Key(KeyEvent::new(KeyCode::Enter, NONE)));
+    ui.draw();
+    assert_eq!(ui.sent(), []);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), limit(None));
+}

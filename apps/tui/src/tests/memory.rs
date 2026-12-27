@@ -285,3 +285,61 @@ fn cp17_tui_note_names_another_session_than_its_own() {
     let (gone, _) = page.ui.find("· 지워진 세션").unwrap();
     assert!(titled < gone, "{screen}");
 }
+
+#[test]
+fn issue_208_memory_put_away_and_arrival_reset_hold() {
+    use crossterm::event::{Event as Input, KeyEvent};
+
+    // Same-batch Delete (put away) + s (keep next proposal) must not keep the next proposal.
+    let mut page = Page::open(60, &["첫 제안", "둘째 제안"]);
+    page.down(3);
+    page.wait();
+    page.ui
+        .app
+        .input(Input::Key(KeyEvent::new(KeyCode::Delete, NONE)));
+    page.ui
+        .app
+        .input(Input::Key(KeyEvent::new(KeyCode::Char('s'), NONE)));
+    page.ui.draw();
+    assert_eq!(page.ui.sent(), []);
+
+    // An Ok(Memory) arrival in the same batch before redraw must also reset the hold.
+    let mut page = Page::open(60, &["짧은 제안"]);
+    page.down(3);
+    page.wait();
+    let mut fewer = fixtures::memory();
+    fewer.entries.pop();
+    page.ui.app.update(notes(fewer));
+    page.ui
+        .app
+        .input(Input::Key(KeyEvent::new(KeyCode::Char('s'), NONE)));
+    page.ui.draw();
+    assert_eq!(page.ui.sent(), []);
+    page.wait();
+    assert_eq!(
+        page.key(KeyCode::Char('s')),
+        [asked(Remember::Keep("짧은 제안".into()))]
+    );
+}
+
+#[test]
+fn issue_208_memory_written_requests_redraw_for_save_hint() {
+    let lines: Vec<String> = (0..40).map(|at| format!("{at}번 줄")).collect();
+    let long = lines.join("\n");
+    let mut page = Page::open(16, &[&long]);
+    page.down(3);
+    page.wait();
+    let mut saw_redraw = false;
+    for _ in 0..8 {
+        page.ui.key(KeyCode::PageDown, NONE);
+        if page.ui.screen().contains("39번 줄") && !saw_redraw {
+            // `app.written()` marks the proposal read while `still` is already true, requesting a redraw.
+            assert!(page.ui.app.needs_frame(), "{}", page.ui.screen());
+            let dimmed = page.ui.bright_hints();
+            page.ui.draw();
+            assert_eq!(page.ui.bright_hints(), dimmed + 1, "{}", page.ui.screen());
+            saw_redraw = true;
+        }
+    }
+    assert!(saw_redraw, "{}", page.ui.screen());
+}

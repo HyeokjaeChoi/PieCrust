@@ -182,6 +182,7 @@ impl Page {
         });
         (self.picked, self.follows, self.span) = (next.cloned(), true, None);
         self.put_away.insert(text.as_str().to_owned());
+        self.steady.away();
         Reply::PutAway(text.as_str().to_owned())
     }
 
@@ -239,7 +240,10 @@ impl Overlay for Page {
                 // A line above the list moves it.
                 self.steady.away();
             }
-            found => self.found = Some(found),
+            found => {
+                self.found = Some(found);
+                self.steady.away();
+            }
         }
     }
 
@@ -276,8 +280,8 @@ impl Overlay for Page {
         Some(self.born? + at)
     }
 
-    fn written(&mut self) {
-        self.steady.on_screen(self.now);
+    fn written(&mut self) -> bool {
+        self.steady.on_screen(self.now)
     }
 
     fn pressed(&mut self, at: Instant) {

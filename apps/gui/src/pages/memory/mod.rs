@@ -60,10 +60,8 @@ impl Page {
             found => self.found = Some(found),
         }
         self.forgot |= forgot;
-        // A line above the list moves it.
-        if forgot || self.problem.is_some() {
-            self.moves();
-        }
+        // New notes or a line above the list moves it.
+        self.moves();
     }
 
     /// Until the list is on the screen as it is then, no press means it.
@@ -155,6 +153,7 @@ impl Page {
     fn put_away(&mut self, text: &str, at: Duration) {
         if self.steady.still(at) {
             self.put_away.insert(text.to_owned());
+            self.moves();
         }
     }
 }

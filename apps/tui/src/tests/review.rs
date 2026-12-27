@@ -223,3 +223,32 @@ fn cp12_key_from_before_a_hunk_discards_it() {
     ui.key(KeyCode::Delete, NONE);
     assert!(matches!(asked(ui.sent()), Review::Discard(_)));
 }
+
+#[test]
+fn issue_208_diff_move_or_mark_seen_resets_discard_consent() {
+    use crossterm::event::{Event as Input, KeyEvent};
+
+    // Same-batch Down + Delete after holding on another line must send nothing.
+    let mut ui = opened();
+    to(&mut ui, " one");
+    ui.wait();
+    ui.app.input(Input::Key(KeyEvent::new(KeyCode::Down, NONE)));
+    ui.app
+        .input(Input::Key(KeyEvent::new(KeyCode::Delete, NONE)));
+    ui.draw();
+    assert_eq!(ui.sent(), []);
+    ui.wait();
+    ui.key(KeyCode::Delete, NONE);
+    assert!(matches!(asked(ui.sent()), Review::Discard(_)));
+
+    // Marking a hunk seen jumps the cursor to the next hunk and must reset consent.
+    let mut ui = opened();
+    to(&mut ui, " one");
+    ui.wait();
+    ui.key(KeyCode::Char(' '), NONE);
+    ui.key(KeyCode::Delete, NONE);
+    assert_eq!(ui.sent(), []);
+    ui.wait();
+    ui.key(KeyCode::Delete, NONE);
+    assert!(matches!(asked(ui.sent()), Review::Discard(_)));
+}

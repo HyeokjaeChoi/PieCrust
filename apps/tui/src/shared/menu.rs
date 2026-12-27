@@ -128,8 +128,10 @@ pub(crate) trait Overlay {
         None
     }
 
-    /// Its last frame has reached the terminal.
-    fn written(&mut self) {}
+    /// Its last frame has reached the terminal. Returns whether it has to be drawn again.
+    fn written(&mut self) -> bool {
+        false
+    }
 
     /// When the key that comes next was pressed.
     fn pressed(&mut self, _at: Instant) {}

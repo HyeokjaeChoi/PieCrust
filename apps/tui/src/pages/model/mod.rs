@@ -47,6 +47,9 @@ struct Page {
     /// The one that Enter chooses. At first the model in use. By what it is, so that a list that
     /// changed does not put another one under the mark.
     picked: Option<Choice>,
+    /// One was picked before. If that is gone and no model is in use, no other one is picked until
+    /// the user moves the mark.
+    began: bool,
     scroll: Scroll,
 }
 
@@ -212,10 +215,11 @@ impl Overlay for Page {
             }
             return self.scroll.key(key);
         }
-        let Some(picked) = self.place() else {
-            return Reply::Nothing;
-        };
+        let at = self.place();
         let next = if keys::ENTER.is(key) {
+            if at.is_none() {
+                return Reply::Nothing;
+            }
             return match self.picked.clone() {
                 None => Reply::Nothing,
                 Some(Choice::Order(order)) => Reply::Send(Command::Order(order)),
@@ -225,14 +229,18 @@ impl Overlay for Page {
                 }
             };
         } else if keys::UP.is(key) {
-            picked.saturating_sub(1)
+            at.map_or(0, |at| at.saturating_sub(1))
         } else if keys::DOWN.is(key) {
-            (picked + 1).min(self.choices.len().saturating_sub(1))
+            at.map_or(0, |at| (at + 1).min(self.choices.len().saturating_sub(1)))
         } else {
             return Reply::Nothing;
         };
-        self.picked = self.choices.get(next).cloned();
-        Reply::redraw_if(next != picked)
+        let picked = self.choices.get(next).cloned();
+        let moved = picked.is_some() && picked != self.picked;
+        if moved {
+            self.picked = picked;
+        }
+        Reply::redraw_if(moved)
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
@@ -243,8 +251,16 @@ impl Overlay for Page {
         let (rows, choices) = rows(session.status(), &session.cost().fast, narrow);
         self.choices = choices;
         let used = rows.iter().find(|row| row.used).and_then(|row| row.choice);
-        if self.place().is_none() {
+        let used_model = session
+            .status()
+            .model
+            .as_ref()
+            .map(|model| Choice::Order(Order::Model(model.id.as_str().to_owned())));
+        if !self.began {
             self.picked = self.choices.get(used.unwrap_or_default()).cloned();
+            self.began = self.picked.is_some();
+        } else if self.place().is_none() {
+            self.picked = used_model.filter(|choice| self.choices.contains(choice));
         }
         let picked = self.place();
         // The first row stays empty, as in the other lists.

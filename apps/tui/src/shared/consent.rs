@@ -67,14 +67,42 @@ impl Consent {
         Some(self.born? + at)
     }
 
+    /// Whether the app has told it a time yet.
+    pub(crate) fn born(&self) -> bool {
+        self.born.is_some()
+    }
+
     /// The last frame has reached the terminal.
     pub(crate) fn written(&mut self) {
-        if self.whole == Some(true) {
+        if self.whole == Some(true) && self.born.is_some() {
             self.standing.on_screen(self.now);
         }
     }
 
     pub(crate) fn pressed(&mut self, at: Instant) {
         self.pressed = self.since_born(at);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_208_written_before_tick_does_not_anchor_consent() {
+        let mut consent = Consent::default();
+        consent.drawn(true);
+        consent.written();
+        let t0 = Instant::now();
+        consent.tick(t0);
+        consent.pressed(t0 + HOLD);
+        assert_ne!(consent.given(), Yes::Counts);
+        consent.written();
+        consent.tick(t0 + HOLD / 2);
+        consent.pressed(t0 + HOLD / 2);
+        assert_ne!(consent.given(), Yes::Counts);
+        consent.tick(t0 + HOLD);
+        consent.pressed(t0 + HOLD);
+        assert_eq!(consent.given(), Yes::Counts);
     }
 }

@@ -485,10 +485,16 @@ impl App {
         // Not under a card, which is all that is there.
         if !self.approval.is_open() {
             self.chat.words_seen();
-            if let Some(over) = self.over() {
-                over.written();
+            if let Some(over) = self.over()
+                && over.written()
+            {
+                self.changed = true;
             }
+            let now = self.now;
             if let Some(consent) = self.consent() {
+                if !consent.born() {
+                    consent.tick(now);
+                }
                 consent.written();
             }
         }

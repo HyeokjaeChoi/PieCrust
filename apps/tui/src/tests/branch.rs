@@ -791,3 +791,19 @@ fn cp21_enter_from_before_the_list_puts_files_back() {
         "{sent:?}"
     );
 }
+
+#[test]
+fn issue_208_branch_files_same_batch_toggle_and_enter_sends_nothing() {
+    use crossterm::event::{Event as Input, KeyEvent};
+
+    let mut ui = files(80, 24);
+    ui.wait();
+    for code in [KeyCode::Down, KeyCode::Char(' '), KeyCode::Enter] {
+        ui.app.input(Input::Key(KeyEvent::new(code, NONE)));
+    }
+    ui.draw();
+    assert_eq!(ui.sent(), []);
+    ui.wait();
+    let (_, sent) = confirm(&mut ui);
+    assert_eq!(sent.unwrap(), ["src/parser.rs", "tests/windows.txt"]);
+}

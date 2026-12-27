@@ -155,7 +155,7 @@ impl Overlay for Page {
         vec![
             keys::ENTER
                 .to("고르기")
-                .once(writes || self.consent.counts()),
+                .once(writes || (self.on_screen && self.consent.counts())),
             keys::UP.to("위로"),
             keys::DOWN.to("아래로"),
         ]
@@ -200,9 +200,12 @@ impl Overlay for Page {
             }
         } else if keys::UP.is(key) && self.picked > 0 {
             self.picked -= 1;
+            // Not drawn yet: an Enter in the same batch must wait for the frame.
+            self.on_screen = false;
             Reply::Redraw
         } else if keys::DOWN.is(key) && self.picked + 1 < self.choices.len() {
             self.picked += 1;
+            self.on_screen = false;
             Reply::Redraw
         } else {
             // Before the first choice and behind the last one there is text, too.
