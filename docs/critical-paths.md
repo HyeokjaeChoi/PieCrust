@@ -2375,7 +2375,9 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read` | macos |
 | CP-30 | `cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read` | linux |
 | CP-30 | `cp30_refused_request_shows_a_raw_error_or_is_sent_again` | macos |
+| CP-30 | `cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again` | macos |
 | CP-30 | `cp30_refused_request_shows_a_raw_error_or_is_sent_again` | linux |
+| CP-30 | `cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again` | linux |
 | CP-30 | `cp30_turn_that_runs_stops_when_the_user_changes_the_maker` | macos |
 | CP-30 | `cp30_turn_that_runs_stops_when_the_user_changes_the_maker` | linux |
 | CP-30 | `cp30_choice_that_is_not_written_down_changes_the_model` | macos |

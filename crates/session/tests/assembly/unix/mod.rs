@@ -191,6 +191,7 @@ tests! {
         cp30_conversation_goes_to_the_maker_before_the_choice_while_pi_has_not_taken_it
         cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read
         cp30_refused_request_shows_a_raw_error_or_is_sent_again
+        cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again
         cp30_turn_that_runs_stops_when_the_user_changes_the_maker
         cp30_choice_that_is_not_written_down_changes_the_model
         cp30_choice_without_a_key_changes_the_model_or_says_nothing
