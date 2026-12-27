@@ -15,6 +15,7 @@ use crate::shared::{Port, Request};
 pub(super) const PANEL: Panel = Panel {
     id: "instructions",
     side: Side::Right,
+    often: false,
     name: guidance::NAME,
     icon: &BOOK,
     key: ("I", true),
@@ -26,7 +27,7 @@ pub(super) const PANEL: Panel = Panel {
             app.look(Ask::Memory(Remember::List));
         }
     },
-    focus: guidance::focus,
+    focus: |_, tx| guidance::focus(tx),
     view: |app, k, place| {
         let covers = place.covers.then_some(place.inset);
         let port: Port<App, memory::Page> = Port {
@@ -50,7 +51,12 @@ pub(super) const PANEL: Panel = Panel {
         let tabs = memory::tabs(shown, k, port);
         let guidance = &app.beside.guidance;
         let laid = |app: &mut App, rect| app.beside.memory.body_at(rect);
-        let page = guidance::view(guidance, k, App::ask, covers, tabs, notes, laid);
+        let calls = guidance::Calls {
+            ask: App::ask,
+            flip: |app: &mut App| app.beside.guidance.flip(),
+            laid,
+        };
+        let page = guidance::view(guidance, k, covers, tabs, notes, calls);
         col()
             .key("instructions")
             .min_h(0.0)
@@ -70,28 +76,18 @@ impl App {
         self.beside.memory.shown = true;
         if shows {
             (PANEL.read)(self);
-            (PANEL.focus)(tx);
+            (PANEL.focus)(self, tx);
         } else {
             self.toggle(&PANEL, tx);
         }
         self.ask(Request::List, tx);
     }
 
-    /// `PgUp` and `PgDn` page the notes while the keyboard is in them, not the conversation.
-    /// Returns whether it was.
-    pub(in crate::app) fn page_notes(&self, pages: i32, tx: &mut Tx) -> bool {
-        let within = self.beside.memory.shown && tx.focus_within(guidance::BODY);
-        if within {
-            tx.scroll_page(guidance::BODY, pages);
-        }
-        within
-    }
-
     /// Runs with every turn of the window: the buttons of the notes wait after the list moved.
     pub(super) fn tick_memory(&mut self, now: f64, tx: &mut Tx) -> bool {
         let built = self.layout.shows(&PANEL) && self.beside.memory.shown;
         let over = self.approval.is_open() || self.dialog.is_some();
-        let covered = over || self.layout.hides_right();
+        let covered = over || self.panel_covered();
         let session = self.chat.session();
         self.beside.memory.tick(now, built, covered, session, tx)
     }

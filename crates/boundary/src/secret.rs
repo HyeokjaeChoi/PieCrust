@@ -292,14 +292,17 @@ mod tests {
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
+    use piecrust_policy::makers::{MAKERS, Maker};
     use piecrust_sandbox::user_id;
     use secrecy::ExposeSecret;
 
     use super::{NoSecret, SecretService, look_for, lookup};
+    use crate::Refusal;
     use crate::oauth::Vault;
-    use crate::{KEY_ACCOUNT, Refusal};
 
     type Tried<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    const KEY_ACCOUNT: &str = "anthropic-api-key";
 
     /// A home of nobody.
     struct Home(PathBuf);
@@ -325,7 +328,11 @@ mod tests {
         }
 
         fn tool_that_finds(&self, does: &str, finds: &str) -> Tried<PathBuf> {
-            let entry = "service PieCrust account anthropic-api-key";
+            self.tool_for(KEY_ACCOUNT, does, finds)
+        }
+
+        fn tool_for(&self, account: &str, does: &str, finds: &str) -> Tried<PathBuf> {
+            let entry = format!("service PieCrust account {account}");
             let text = format!(
                 "#!/bin/sh\ncase \"$*\" in\n'lookup {entry}') {does} ;;\n'search {entry}') {finds} ;;\n\
                  *) echo \"$*\" >&2; exit 9 ;;\nesac\n"
@@ -382,6 +389,37 @@ mod tests {
         let start = Instant::now();
         assert_eq!(asked(&asks, Duration::from_millis(300), &home.0), file());
         assert!(start.elapsed() < Duration::from_mins(5));
+        Ok(())
+    }
+
+    /// The reason goes to the screen and into the diagnosis.
+    #[test]
+    fn cp06_reason_for_an_unread_key_shows_some_of_it() -> Tried {
+        let home = Home::new()?;
+        let nowhere = home.0.join("nowhere");
+        let minute = Duration::from_mins(1);
+        for account in MAKERS.map(Maker::account) {
+            let reason =
+                |program: &Path| match lookup(program, minute, &home.0, user_id(), &account) {
+                    Err(NoSecret::NotThere(said) | NoSecret::Unread(said)) => Ok(said),
+                    Ok(_) => Err("it was taken"),
+                };
+            // It cannot be in a header, it is too long, or its program fails after it has said it.
+            let long = "Key42".repeat(1000);
+            for key in [b"Key42\xff".as_slice(), long.as_bytes()] {
+                fs::write(home.file(&account, "", 0o600)?, key)?;
+                assert!(!reason(&nowhere)?.contains("Key42"));
+            }
+            fs::remove_file(home.0.join(&account))?;
+            for does in [
+                "printf 'Key42\\377'",
+                "printf Key42; exit 1",
+                "printf Key42; kill -KILL $$",
+            ] {
+                let tool = home.tool_for(&account, does, "exit 0")?;
+                assert!(!reason(&tool)?.contains("Key42"), "{account}: {does}");
+            }
+        }
         Ok(())
     }
 
@@ -496,7 +534,11 @@ mod tests {
     #[test]
     fn cp06_advice_for_the_key_file_leaves_one_that_is_refused() -> Tried {
         let home = Home::new()?;
-        let advice = Refusal::Key("it is not there".to_owned()).to_string();
+        let advice = Refusal::NoKey {
+            maker: &piecrust_policy::makers::ANTHROPIC,
+            problem: "it is not there".to_owned(),
+        };
+        let advice = advice.to_string();
         let command = advice.lines().find(|line| line.starts_with("(umask"));
         #[expect(clippy::disallowed_methods, reason = "the user's shell runs it")]
         let mut shell = std::process::Command::new("/bin/bash");

@@ -9,8 +9,8 @@ use super::{Page, own_name, server_of};
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     ARROW_LEFT, BOT, CAMERA, CROSSHAIR, EXTERNAL, El, InputMode, Key, Kit, LiveRegion, RELOAD,
-    STOP, ScrollSpec, Spinner, TextEdit, TextInput, Tx, boxed, button, col, disclosure, field,
-    glyphs, icon_button, label, mark, paragraph, quiet, row, tag, told,
+    STOP, TextEdit, TextInput, Tx, boxed, button, col, disclosure, dot, faint_button, field,
+    glyphs, icon_button, label, paragraph, pressable, quiet, row, scrolling, tag, told,
 };
 use crate::shared::{Port, Request};
 
@@ -163,61 +163,52 @@ fn one<S: 'static>(tab: &Tab, selected: bool, k: &Kit, port: Port<S, Page>) -> E
     let name = line(title);
     let agent = tab
         .of_agent
-        .then(|| told(&BOT, k.c.icon_base, "에이전트의 탭"));
-    let loading = tab.loading.then(|| {
-        Spinner::new()
-            .size(theme::ICON)
-            .color(k.c.icon_muted)
-            .build(k)
-    });
+        .then(|| told(&BOT, k.fg.muted, "에이전트의 탭"));
+    // It stands still: the name says that the page loads.
+    let loading = tab.loading.then(|| dot(k.fg.subtle));
+    let said = match tab.loading {
+        true => format!("{name}, 불러오는 중"),
+        false => name.clone(),
+    };
+    let ground = if selected {
+        k.bg.neutral_weak
+    } else {
+        k.bg.default
+    };
     let head = row()
         .key(format!("browser tab {id}"))
         .role("tab")
-        .label(name.clone())
+        .label(said)
         .a11y_selected(selected)
         .focusable(true)
         .press_on_return()
-        .h(theme::TOOL_ROW)
+        .h(theme::BUTTON)
         .w(theme::TAB)
         .px(S2)
         .gap(S1)
         .center_y()
         .radius(k.radius.md)
-        .hover(k.c.hover)
         .children(agent)
         .children(loading)
-        .child(label(name.clone(), theme::SMALL, k.c.text_base))
+        .child(label(name.clone(), theme::SMALL, k.fg.neutral))
         .on_press(move |state: &mut S, tx: &mut Tx| {
             (port.get_mut)(state).chrome.fresh = false;
             (port.ask)(state, Request::Browser(ToBrowser::Show(id)), tx);
         });
-    let close = row()
-        .role("button")
-        .label(format!("{name} 탭 닫기"))
-        .focusable(true)
-        .press_on_return()
-        .size(theme::QUIET, theme::QUIET)
-        .center()
-        .radius(k.radius.sm)
-        .hover(k.c.hover)
+    let close = faint_button(k, &glyphs::CLOSE, &format!("{name} 탭 닫기"))
         .help("탭 닫기")
-        .child(mark(&glyphs::CLOSE, k.c.icon_muted))
+        .press_on_return(true)
         .on_press(move |state: &mut S, tx: &mut Tx| {
             (port.ask)(state, Request::Browser(ToBrowser::Close(id)), tx);
-        });
-    let ground = if selected {
-        k.alpha(k.c.text_base, theme::BUTTON_INK)
-    } else {
-        k.c.bg_base
-    };
+        })
+        .build(k);
     // Keyed, so that closing one tab moves the keyboard to no other.
     row()
         .key(tab_key(id))
         .center_y()
-        .pr(S1)
         .radius(k.radius.md)
-        .fill(ground)
-        .child(head)
+        .fill(ground.rest)
+        .child(pressable(k, ground, head))
         .child(close)
 }
 
@@ -311,11 +302,11 @@ fn take_from<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> [Option<E
             (port.ask)(state, Request::Browser(ToBrowser::Pick(on)), tx);
             // Where the press takes an element, and where Esc ends it.
             if on {
-                super::focus(tx);
+                tx.focus(super::BODY, true);
             }
         });
     let pick = if picks {
-        let ground = k.alpha(k.c.text_base, theme::OPEN);
+        let ground = k.bg.neutral_weak.rest;
         pick.skin_with(move |skin| skin.fill(ground))
     } else {
         pick
@@ -381,7 +372,7 @@ pub(super) fn status<S: 'static>(page: &Page, tab: &Tab, k: &Kit, port: Port<S, 
     };
     let toggle = |list: List, words: String| {
         let open = page.chrome.unfolded == Some(list);
-        let head = tag(words.clone(), theme::SMALL, k.c.warning.fg);
+        let head = tag(words.clone(), theme::SMALL, k.fg.warning);
         disclosure(k, words, open, head).on_press(move |state: &mut S, _: &mut Tx| {
             let chrome = &mut (port.get_mut)(state).chrome;
             chrome.unfolded = (chrome.unfolded != Some(list)).then_some(list);
@@ -398,7 +389,7 @@ pub(super) fn status<S: 'static>(page: &Page, tab: &Tab, k: &Kit, port: Port<S, 
         .min_h(theme::TOOL_ROW)
         .center_y()
         .flex_wrap()
-        .child(tag(words, theme::SMALL, k.c.text_muted))
+        .child(tag(words, theme::SMALL, k.fg.muted))
         .children(blocked)
         .children(errors);
     if !page.browser.picks || page.on_screen().is_none() {
@@ -411,10 +402,10 @@ pub(super) fn status<S: 'static>(page: &Page, tab: &Tab, k: &Kit, port: Port<S, 
         .h_full()
         .px(S4)
         .center_y()
-        .fill(k.c.bg_base)
+        .fill(k.bg.default.rest)
         .role("status")
         .live_region(LiveRegion::Polite)
-        .child(tag(PICKS, theme::SMALL, k.c.text_base));
+        .child(tag(PICKS, theme::SMALL, k.fg.neutral));
     col().w_full().child(line.inert()).child(picks)
 }
 
@@ -424,7 +415,7 @@ pub(super) fn list<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> Opt
         List::Blocked if !page.browser.blocked.is_empty() => {
             let hosts = page.browser.blocked.iter().take(ENTRIES);
             let rows = hosts.map(|host| blocked(host, k, port));
-            Some(scrolls("막은 곳", theme::PAGE_LIST, rows))
+            Some(scrolls(k, "막은 곳", theme::PAGE_LIST, rows))
         }
         List::Errors if !page.browser.errors.is_empty() => Some(errors(page, k, port)),
         _ => None,
@@ -436,8 +427,8 @@ fn errors<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
     let errors = page.browser.errors.iter().take(ENTRIES);
     let errors = errors.map(|error| cut(error.as_str(), WORDS));
     let words = errors.collect::<Vec<_>>().join("\n");
-    let words = paragraph(words, theme::CODE, k.c.text_base);
-    let words = scrolls("오류", theme::PAGE_LIST, [boxed(k, col().child(words))]);
+    let words = paragraph(words, theme::CODE, k.fg.neutral);
+    let words = scrolls(k, "오류", theme::PAGE_LIST, [boxed(k, col().child(words))]);
     let into = button("대화에 넣기", k)
         .on_press(move |state: &mut S, tx: &mut Tx| {
             if let Some(words) = (port.get)(state).browser.quoted_errors() {
@@ -460,23 +451,27 @@ fn errors<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
 fn blocked<S: 'static>(host: &Text, k: &Kit, port: Port<S, Page>) -> El {
     let asked = host.as_str().to_owned();
     let name = line(host);
-    let ask = quiet(k, format!("{name} 허용 묻기"), "허용 묻기".to_owned()).on_press(
-        move |state: &mut S, tx: &mut Tx| {
-            let ask = ToBrowser::AskHost(asked.clone());
-            (port.ask)(state, Request::Browser(ask), tx);
-        },
-    );
+    let ask = quiet(
+        k,
+        k.bg.default,
+        format!("{name} 허용 묻기"),
+        "허용 묻기".to_owned(),
+    )
+    .on_press(move |state: &mut S, tx: &mut Tx| {
+        let ask = ToBrowser::AskHost(asked.clone());
+        (port.ask)(state, Request::Browser(ask), tx);
+    });
     row()
         .w_full()
         .gap(S2)
         .center_y()
-        .child(label(name, theme::CODE, k.c.text_base).grow(1.0))
+        .child(label(name, theme::CODE, k.fg.neutral).grow(1.0))
         .child(ask)
 }
 
 /// What scrolls when there is more of it than its room.
-fn scrolls(name: &'static str, most: f32, content: impl IntoIterator<Item = El>) -> El {
-    col()
+fn scrolls(k: &Kit, name: &'static str, most: f32, content: impl IntoIterator<Item = El>) -> El {
+    let content = col()
         .key(name)
         .role("group")
         .label(name)
@@ -486,18 +481,18 @@ fn scrolls(name: &'static str, most: f32, content: impl IntoIterator<Item = El>)
         .max_h(most)
         .min_h(0.0)
         .shrink()
-        .scroll(ScrollSpec::default())
-        .children(content)
+        .children(content);
+    scrolling(k, content)
 }
 
 pub(super) fn notice(page: &Page, k: &Kit) -> Option<El> {
     let said = [page.said.as_ref(), page.browser.notice.as_ref()];
     let lines = said.into_iter().flatten().map(|notice| {
         let words = cut(notice.as_str(), WORDS);
-        paragraph(words, theme::SMALL, k.c.warning.fg)
+        paragraph(words, theme::NOTE, k.fg.warning)
     });
     let lines: Vec<El> = lines.collect();
-    (!lines.is_empty()).then(|| scrolls("브라우저의 알림", theme::PAGE_SAYS, lines))
+    (!lines.is_empty()).then(|| scrolls(k, "브라우저의 알림", theme::PAGE_SAYS, lines))
 }
 
 /// Where the page or the user wanted to go and a tab of this kind does not. The agent's page may
@@ -505,10 +500,9 @@ pub(super) fn notice(page: &Page, k: &Kit) -> Option<El> {
 pub(super) fn elsewhere<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> Option<El> {
     let whole = page.browser.elsewhere.as_ref()?.as_str().to_owned();
     // Lines of its own could push the rest out of sight: a line break is drawn as its picture.
-    let words = paragraph(whole.replace('\n', "␊"), theme::CODE, k.c.text_base);
+    let words = paragraph(whole.replace('\n', "␊"), theme::CODE, k.fg.neutral);
     let words = boxed(k, col().child(words));
-    let words =
-        scrolls("웹 탭에서 열 주소", theme::PAGE_SAYS, [words]).scroll_edge_fade(theme::FADE);
+    let words = scrolls(k, "웹 탭에서 열 주소", theme::PAGE_SAYS, [words]);
     let open = button("웹 탭에서 열기", k)
         .on_press(move |state: &mut S, tx: &mut Tx| {
             let open = ToBrowser::Open {
@@ -534,8 +528,8 @@ pub(super) fn elsewhere<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -
 pub(super) fn question<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> Option<El> {
     let asks = page.browser.asks.as_ref()?;
     let words = format!("페이지의 말: {}", cut(asks.text.as_str(), WORDS));
-    let words = paragraph(words, theme::SMALL, k.c.text_base);
-    let words = scrolls("페이지의 말", theme::PAGE_SAYS, [words]);
+    let words = paragraph(words, theme::NOTE, k.fg.neutral);
+    let words = scrolls(k, "페이지의 말", theme::PAGE_SAYS, [words]);
     let has_field = asks.field.is_some();
     let reply = move |yes: bool| {
         move |state: &mut S, tx: &mut Tx| {

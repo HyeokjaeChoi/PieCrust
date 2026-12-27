@@ -195,7 +195,7 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
   piecrust-gui ──┴─► piecrust-session (세션마다 하나)
                       core 상태, boundary, policy, 승인 기록
                       승인된 호스트 명령 ──► docker, xcrun ... (격리 없음)
-                      proxy: 세션 token 검사, LLM 키, git 자격 증명, 도메인
+                      proxy: 세션 token 검사, 제공사마다 LLM 키, git 자격 증명, 도메인
         │ stdin/stdout/stderr 모두 pipe              ▲ 네트워크: proxy, 정책에 적은 loopback port
 ────────┼───────────────── 샌드박스 경계 ─────────────┼────────────
         ▼                                             │
@@ -228,7 +228,8 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 - **샌드박스의 환경.** 환경 변수는 상속하지 않고 허용 목록으로 만든다. 제어 터미널이나 console 없이 시작한다. stderr도 pipe로 받아 `policy::display`를 거친다.
 - **파일 위치.** 설정은 세션마다 새 디렉터리에 만들어 읽기 전용으로 보여 준다. 승인 기록, 색인, 잠금, 정책 파일은 샌드박스가 닿지 못하는 사용자 설정 위치에 둔다. socket과 token은 홈 바로 아래의 짧은 사용자 전용 디렉터리에 둔다. macOS는 socket 경로를 104바이트까지만 받아 설정 위치 아래의 긴 이름이 들어가지 않았다(로컬 확인). 시작할 때 길이를 검사한다. 샌드박스가 쓸 수 있는 곳의 파일은 handle 기준으로 열고 symlink를 따라가지 않는다.
 - **proxy.** pi가 가진 가짜 키는 세션마다 만든 임의의 token이다. 실행 인수가 아니라 주입한 설정 파일로 준다. proxy는 token과 `Host`를 확인하고, **원격으로 가는 요청을 새로 만든다.** 정해진 method와 경로, 허용 목록의 header만 옮기고 진짜 키를 붙인다. redirect는 따르지 않는다. 키를 훔치지 못해도 proxy로 키를 **쓰는** 것이 같은 피해를 내기 때문이다(추론).
-- **LLM 요청의 본문.** Anthropic API는 요청자를 대신해 밖에 접속해 준다: web fetch 같은 서버 도구와 MCP connector ([도구 목록](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference)), URL로 준 이미지와 PDF ([이미지](https://platform.claude.com/docs/en/build-with-claude/vision), [PDF](https://platform.claude.com/docs/en/build-with-claude/pdf-support)). 그대로 두면 안쪽의 코드가 승인 없이 워크스페이스의 내용을 내보낸다. 그래서 `policy::llm`이 본문을 상한 안에서 한 번 해석하고 **pi가 실제로 보내는 최상위 필드, content block, source 종류, `anthropic-beta` 값만** 통과시킨다. 도구 정의는 사용자 정의만 받는다. 정의는 `tools`뿐 아니라 메시지 안의 `tool_addition`으로도 오고 ([문서](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)) pi도 그 길을 쓰므로 ([코드](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/api/anthropic-messages.ts)) 둘 다 본다. 중복된 키는 거부한다. 목록은 pi 1.10.0이 여섯 모델에서 보낸 요청을 기록해 만들었고([S4](evidence/m0-s4-approvals-push-llm.md)), pi를 올릴 때마다 다시 만든다. pi가 고르게 해 주는 모델 16개가 모두 통과하는지는 실제 pi로 시험한다. **웹 검색은 이 길로 가지 않는다.** 사용자가 켠 세션에서만, 안에서 온 검색어 하나로 밖에서 새 요청을 만든다([ADR 0020](adr/0020-web-search.md)).
+- **모델 제공사.** 누구에게 보낼 수 있는지는 밖의 표(`policy::makers`)가 정한다. 안에서는 `/llm/<제공사>/…`로 이름만 부르고, host, 경로, 키의 header는 표의 상수다. 사용자가 그 세션에서 모델을 고른 제공사만 열리고, 그때 그 제공사의 키만 읽는다. pi가 말하는 모델은 아무것도 열지 않는다([ADR 0019](adr/0019-model-makers.md)).
+- **LLM 요청의 본문.** Anthropic API는 요청자를 대신해 밖에 접속해 준다: web fetch 같은 서버 도구와 MCP connector ([도구 목록](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference)), URL로 준 이미지와 PDF ([이미지](https://platform.claude.com/docs/en/build-with-claude/vision), [PDF](https://platform.claude.com/docs/en/build-with-claude/pdf-support)). 그대로 두면 안쪽의 코드가 승인 없이 워크스페이스의 내용을 내보낸다. 그래서 `policy::llm`이 본문을 상한 안에서 한 번 해석하고 **pi가 실제로 보내는 최상위 필드, content block, source 종류, `anthropic-beta` 값만** 통과시킨다. 도구 정의는 사용자 정의만 받는다. 정의는 `tools`뿐 아니라 메시지 안의 `tool_addition`으로도 오고 ([문서](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)) pi도 그 길을 쓰므로 ([코드](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/api/anthropic-messages.ts)) 둘 다 본다. 중복된 키는 거부한다. 목록은 pi 1.10.0이 여섯 모델에서 보낸 요청을 기록해 만들었고([S4](evidence/m0-s4-approvals-push-llm.md)), pi를 올릴 때마다 다시 만든다. 모델은 표에 있는 이름만 받고, pi가 고르게 해 주는 모델이 모두 통과하는지는 실제 pi로 시험한다. **웹 검색은 이 길로 가지 않는다.** 사용자가 켠 세션에서만, 안에서 온 검색어 하나로 밖에서 새 요청을 만든다([ADR 0020](adr/0020-web-search.md)).
 - **자기 보호.** PieCrust 실행 파일이나 pi 사본이 워크스페이스 안에 있으면 시작을 거부한다. PieCrust를 고칠 때는 다른 clone에서 빌드한 것을 쓴다. core dump와 debugger 부착을 막고 주입용 환경 변수(`LD_*`, `DYLD_*`)를 지운다.
 
 ### 2.7 안에서 하는 일, 승인받고 밖으로 나가는 일
@@ -247,9 +248,9 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 4. 승인되면 원격으로 보낼 요청을 proxy가 새로 만든다. header는 고정 목록이고, 명령 목록은 **승인한 값으로 새로 쓰며**, 그 뒤에 크기를 센 바로 그 pack을 붙인다. 받은 그대로 넘기면 원격이 본문의 경계나 압축을 다르게 읽을 자리가 남는다. `Transfer-Encoding`은 `chunked` 하나만, gzip은 member 하나만 받는다. `chunked`와 함께 온 `Content-Length`는 HTTP 라이브러리가 먼저 버려서 거부할 수 없지만([기록](evidence/m3-push-proxy.md)), 본문은 한 번만 풀고 나가는 요청은 새로 만들므로 두 가지로 읽히지 않는다. 새 SHA의 object가 pack에 없으면 git의 서버는 이미 갖고 있을 때만 받는다. GitHub는 보지 않았다.
 5. 원격의 보고는 proxy가 읽어 성공, 거부, 알 수 없음 가운데 하나로 정한다. 정해진 모양의 보고만 성공이고, 원격이 사람에게 하는 말은 결과에 쓰지 않는다. git에는 그 결과를 git이 요구한 형식으로 새로 써 준다. **한 번 보낸 push는 다시 보내지 않는다.** 서버가 같은 push를 거부하는 것은 branch가 이전 SHA에 있지 않은 동안뿐이다. 되돌아오면 다시 수행한다(로컬 확인).
 
-**화면은 commit의 내용을 보증하지 않는다.** 저장소, branch, 이전 SHA는 원격이 강제하지만 새 SHA는 사람이 보고 판단할 수 없다. 그래서 화면에 늘 "PieCrust는 이 commit의 내용을 확인하지 않았습니다"를 둔다. pack에는 이 commit과 상관없는 파일이나 기록도 들 수 있다. git의 서버는 push를 거부한 뒤에도 그것을 갖고 있다가 ID를 아는 요청에 내준다(로컬 확인). 그래서 크기 옆에 "이 commit과 상관없는 데이터도 올라갈 수 있고, 거부된 뒤에도 원격에 남을 수 있습니다"를 둔다. `.github/workflows`를 바꾼 commit이면 push만으로 저장소의 secret을 쥔 workflow가 돌 수 있다(추론). git token은 저장소를 좁히고 **Workflows 권한을 뺀 것**을 권한다. 그런 push를 GitHub가 거부하는지는 S4에서 본다(미확인).
+**화면은 commit의 내용을 보증하지 않는다.** 저장소, branch, 이전 SHA는 원격이 강제하지만 새 SHA는 사람이 보고 판단할 수 없다. 그래서 화면에 늘 "PieCrust는 이 커밋의 내용을 확인하지 않았습니다"를 둔다. pack에는 이 commit과 상관없는 파일이나 기록도 들 수 있다. git의 서버는 push를 거부한 뒤에도 그것을 갖고 있다가 ID를 아는 요청에 내준다(로컬 확인). 그래서 크기 옆에 "이 커밋과 상관없는 데이터도 올라갈 수 있고, 거부된 뒤에도 원격에 남을 수 있습니다"를 둔다. `.github/workflows`를 바꾼 commit이면 push만으로 저장소의 secret을 쥔 workflow가 돌 수 있다(추론). git token은 저장소를 좁히고 **Workflows 권한을 뺀 것**을 권한다. 그런 push를 GitHub가 거부하는지는 S4에서 본다(미확인).
 
-**강제 push는 proxy가 알아낼 수 없다.** 보통 push와 요청의 모양이 같다(로컬 확인). 그래서 막는다고 약속하지 않는다. 있는 branch를 옮기는 push의 화면에는 언제나 "기존 commit이 사라질 수 있다"를 붙이고 이전 SHA를 기록한다. 지켜야 할 branch는 원격의 branch 보호로 지킨다. 관리자의 token은 설정에 따라 그 보호를 넘을 수 있다(미확인).
+**강제 push는 proxy가 알아낼 수 없다.** 보통 push와 요청의 모양이 같다(로컬 확인). 그래서 막는다고 약속하지 않는다. 있는 branch를 옮기는 push의 화면에는 언제나 "기존 커밋이 사라질 수 있습니다"를 첫 경고로 붙이고 이전 SHA를 기록한다. 지켜야 할 branch는 원격의 branch 보호로 지킨다. 관리자의 token은 설정에 따라 그 보호를 넘을 수 있다(미확인).
 
 **fetch를 좁혀서 안 되는 것.** commit ID만 주는 fetch, branch나 tag의 끝이 아닌 commit에 고정한 submodule 가운데 일부, `--filter`를 쓰는 partial clone이다. partial clone은 새로 하면 전체를 받고, 이미 있는 것은 빠진 파일을 받지 못한다. git이 이유를 보여 준다.
 
@@ -264,7 +265,7 @@ pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 5. 승인은 **저장된 그 `Action`의 실행 한 번**이다. 기억하지 않고 "항상 허용"은 없다.
 6. 허용 목록의 환경 변수, 빈 stdin, 제어 터미널 없음으로 띄운다. 출력은 상한에서 자르고 비신뢰 글로 다룬다. 자기 세션(`setsid`)에서 돌고 중단하거나 세션이 끝나면 함께 끝난다. process group 하나만 끝내면 `xcodebuild`의 스크립트가 남았으므로 그 세션의 모든 group에 신호를 보낸다.
 
-**승인의 뜻은 화면에 그대로 적는다.** "이 명령은 샌드박스 밖에서 당신 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다." 명령줄만 읽어서는 안전을 알 수 없다. compose 파일은 홈을 mount할 수 있고 `xcodebuild`는 프로젝트의 스크립트를 실행한다.
+**승인의 뜻은 화면에 그대로 적는다.** "이 명령은 샌드박스 밖에서 사용자 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다." 명령줄만 읽어서는 안전을 알 수 없다. compose 파일은 홈을 mount할 수 있고 `xcodebuild`는 프로젝트의 스크립트를 실행한다.
 
 - **Docker socket이나 시뮬레이터 서비스를 샌드박스에 열어 주지 않는다.** Docker도 믿는 사용자만 daemon을 다루게 하라고 적는다 ([문서](https://docs.docker.com/engine/security/)).
 - **중단이 닿지 않는 것이 있다.** 컨테이너와 시뮬레이터는 명령의 자식이 아니라서 명령을 끝내도 남는다. macOS에서는 스스로 `setsid`를 부른 프로세스도 남고, 감시 프로세스 자체가 `kill -9`로 죽으면 명령이 남는다. Linux에서는 둘 다 끝난다. 감시 프로세스가 죽었으면 세션 프로세스가, 그것도 죽었으면 다음 세션의 시작이 끝낸다. 다른 사용자로 도는 것(`sudo`)은 두 OS에서 남는다.
@@ -881,7 +882,7 @@ M7이 푼 것은 8.10절에 있다. 아래는 그대로 뺀다.
 - 세션보다 오래 사는 상주 데몬, 원격 접속, 설정 화면.
 - 커버리지 게이트, 화면 픽셀 비교, 시간 기준 성능 게이트, PR에서의 실제 모델 호출.
 - Intel macOS, arm64 Linux, arm64 Windows의 정기 CI. 그 플랫폼의 사용자가 생기면 켠다.
-- 구독 로그인, Anthropic 밖의 필수 프로바이더.
+- 구독 로그인, 필수인 둘째 모델 제공사. Anthropic의 키만으로 모두 쓸 수 있어야 한다.
 
 ## 부록 A. 도구 판정
 

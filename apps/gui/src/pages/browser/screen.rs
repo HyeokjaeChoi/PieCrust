@@ -495,8 +495,8 @@ pub(super) fn view<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El 
         let frame = el()
             .absolute(at(mark.x), at(mark.y))
             .size(at(mark.width), at(mark.height))
-            .border(MARK, k.c.bg_accent)
-            .fill(k.alpha(k.c.bg_accent, 0.2))
+            .border(MARK, k.fg.accent)
+            .fill(k.alpha(k.fg.accent, 0.2))
             .role("img")
             .label("고를 요소")
             .key("browser mark");
@@ -505,7 +505,7 @@ pub(super) fn view<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El 
         let inner = el()
             .absolute(at(mark.x) + MARK, at(mark.y) + MARK)
             .size(within(mark.width), within(mark.height))
-            .border(1.0, k.c.submit_fg)
+            .border(1.0, k.fg.on_accent)
             .key("browser mark inside");
         screen = screen.child(
             el().absolute(0.0, 0.0)
