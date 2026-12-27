@@ -1,6 +1,6 @@
 # 다른 회사의 모델은 프로토콜 넷으로 받고, 사용자가 고른 제공사에만 보낸다
 
-소유자가 2026-12-26에 정했다: Artificial Analysis에 나오는 주요 모델 제공사를 모두 연결할 수 있게 한다. 제공사 23곳 가운데 **15곳은 직접, 8곳은 OpenRouter의 키 하나로** 연결한다. 문서에서 본 것과 출처는 [M7 모델 제공사](../evidence/m7-model-makers.md)에 있다. 지금 있는 것은 `만드는 순서`의 1과 2다: Anthropic과 MiniMax, 그리고 TUI와 headless의 화면. GUI의 화면과 나머지는 설계다.
+소유자가 2026-12-26에 정했다: Artificial Analysis에 나오는 주요 모델 제공사를 모두 연결할 수 있게 한다. 제공사 23곳 가운데 **15곳은 직접, 8곳은 OpenRouter의 키 하나로** 연결한다. 문서에서 본 것과 출처는 [M7 모델 제공사](../evidence/m7-model-makers.md)에 있다. 지금 있는 것은 `만드는 순서`의 1과 2다: Anthropic과 MiniMax, 그리고 TUI, GUI, headless의 화면. 나머지는 설계다.
 
 경계는 그대로다. pi는 안에서 가짜 키로 proxy를 부르고, proxy가 요청을 해석해 새로 만들고 진짜 키를 붙인다([ADR 0007](0007-credentials.md)). 늘어나는 것은 **밖에 있는 표 하나**(`policy::makers`)와 프로토콜마다 하나씩인 본문 검사다.
 
@@ -110,7 +110,7 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 | PR | 파일 | 시험 (모두 새것) | 심을 오류 | 함께 할 수 있나 |
 |---|---|---|---|---|
 | **1. 표와 길** (L). MiniMax로 둘째 제공사를 연다 | `policy/src/{makers,tunnel,cost}.rs`, `policy/src/llm/{mod,anthropic}.rs`, `proxy/src/{llm,spending}.rs`, `boundary/src/{start,secret,doctor}.rs`, `testkit` | `cp30_key_goes_to_the_host_of_another_maker`, `cp30_code_inside_reaches_a_maker_that_the_user_did_not_choose`, `cp30_tunnel_to_a_maker_is_opened`, `cp30_model_from_outside_the_table_is_sent`, `cp30_session_opens_the_maker_that_pi_names` | 연 제공사를 보지 않기. 키를 제공사로 찾지 않기. 터널에서 첫 host만 보기 | 먼저 |
-| **2. 화면** (L). **만들었다.** GUI의 것만 새 디자인을 합친 뒤다 | `policy/src/makers.rs`, `core/src/{keys,status}.rs`, `boundary/src/start.rs`, `session/src/lib.rs`, TUI `pages/model`, headless, GUI `pages/chat/harness.rs` | `cp30_maker_without_a_key_looks_usable`, `cp30_change_of_maker_is_not_said`, `cp30_key_page_says_what_no_document_says` | 바꾼 자리의 글을 빼기. 없는 말을 "학습하지 않음"으로 그리기 | 1 뒤, 3~5와 함께 |
+| **2. 화면** (L). **만들었다** | `policy/src/makers.rs`, `core/src/{keys,status}.rs`, `boundary/src/start.rs`, `session/src/lib.rs`, TUI `pages/model`, headless, GUI `pages/chat/harness.rs` | `cp30_maker_without_a_key_looks_usable`, `cp30_change_of_maker_is_not_said`, `cp30_key_page_says_what_no_document_says` | 바꾼 자리의 글을 빼기. 없는 말을 "학습하지 않음"으로 그리기 | 1 뒤, 3~5와 함께 |
 | **3. Chat** (L). 아홉 제공사 | `policy/src/llm/chat.rs`, `policy/src/usage.rs`, `makers.rs`의 줄, `testkit/src/chat.rs`, 기록한 요청 | `cp30_chat_request_lets_the_maker_reach_out`, `cp30_chat_request_that_pi_sends_is_refused`, `cp26_usage_of_chat_is_read_wrong`, `cp26_thinking_outside_the_maximum_passes_the_limit` | `tools`의 `type`을 보지 않기. 이미지의 `https:`를 받기. cache token을 두 번 세기. `include_usage`를 빼기 | 1 뒤, 4, 5와 함께 |
 | **4. Responses** (M). OpenAI, xAI, Meta | `policy/src/llm/responses.rs`, `testkit/src/responses.rs` | `cp30_responses_request_lets_the_maker_reach_out`, `cp30_answer_is_stored_at_the_maker`, `cp30_tool_inside_the_conversation_is_not_read`, `cp26_usage_of_responses_is_read_wrong` | `store`가 없으면 받기. `additional_tools`를 보지 않기. 긴 입력의 값을 빼기 | 3, 5와 함께 |
 | **5. Google** (M) | `policy/src/llm/google.rs`, `testkit/src/google.rs` | `cp30_google_request_lets_the_maker_reach_out`, `cp30_path_names_a_model_outside_the_table`, `cp26_thinking_of_google_is_left_out` | 경로의 글을 그대로 보내기. 생각 token을 빼기 | 3, 4와 함께 |
@@ -127,7 +127,8 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 - 키는 고를 때 하나만 읽고, 읽지 못하면 모델이 그대로다: `cp30_choice_without_a_key_changes_the_model_or_says_nothing`, `cp30_key_that_is_none_opens_a_maker`.
 - 표에 없는 모델과 남의 기능은 나가지 않는다: `cp30_model_from_outside_the_table_is_sent`, `cp30_feature_of_another_maker_is_asked_for`. 화면의 이름은 표의 것이다: `cp30_model_goes_by_the_name_of_another_one`.
 - 키가 없는 제공사는 그렇게 보이고, 넣기 전에 누가 무엇을 받는지 읽는다: `cp30_maker_without_a_key_looks_usable`, `cp30_key_page_says_what_no_document_says`. 첫 모델의 키가 없으면 고를 때까지 아무 데도 보내지 않는다: `cp30_session_without_its_first_key_does_not_open_or_sends_unasked`. 하던 대화의 키가 없어지거나 저장소가 답하지 않아도 대화를 읽고, 키가 돌아오면 이어 간다: `cp30_conversation_without_its_key_does_not_open_or_sends_unasked`. 바꾼 자리에 누가 받는지 적는다: `cp30_change_of_maker_is_not_said`.
+- GUI의 메뉴와 키 화면: `cp30_gui_maker_without_a_key_looks_usable`, `cp30_gui_choice_of_a_maker_without_a_key_changes_the_model`, `cp30_gui_key_page_leaves_a_part_out_or_takes_a_key`.
 - 터널은 열리지 않는다: `cp30_tunnel_to_a_maker_is_opened`.
 - 표의 모델이 모두 통과한다: `cp16_model_in_the_menu_sends_what_the_proxy_refuses`. 가격은 문서의 것이다: `cp26_price_is_not_the_documented_one`.
-- 검사 없음: GUI의 화면과 `만드는 순서`의 3부터 7. 아직 구현이 없다. 만들 시험은 위 표에 있다.
+- 검사 없음: `만드는 순서`의 3부터 7. 아직 구현이 없다. 만들 시험은 위 표에 있다.
 - 검사 없음: 각 제공사의 API가 문서대로 하는지와 가격이 문서와 같은지. 진짜 키로만 안다.
