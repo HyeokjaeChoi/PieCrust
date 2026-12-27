@@ -44,7 +44,9 @@ pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried
     // Some thousand events, with text that is changed for display and cut anywhere.
     let long = "가\u{1b}[31m e\u{301}\u{301}\r\n \"quoted\" \\ 👩\u{200d}🚀 ".repeat(150);
     let long = || Block::Text(Box::leak(long.clone().into_boxed_str()));
-    let command = "for i in $(seq 300); do echo \"line $i\"; done";
+    // Not before one of the others is there, or the turn may be over before any of them comes.
+    let command =
+        "until [ -e there ]; do sleep 0.01; done; for i in $(seq 300); do echo \"line $i\"; done";
     let home = Home::new(
         &root,
         [
@@ -69,6 +71,7 @@ pub(crate) fn cp11_ui_that_attaches_during_a_turn_shows_another_state() -> Tried
                 return Ok(during);
             }
             during += 1;
+            fs::write(home.place.path("ws/there"), "").map_err(said)?;
             // Every other one stays to the end.
             if during % 2 == 0 {
                 ui.until_turn(Turn::Idle)?;
