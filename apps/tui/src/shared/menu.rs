@@ -9,6 +9,7 @@ use piecrust_core::{Session, Source};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
+use super::consent::Consent;
 use super::keys::Key;
 use super::{Place, Reply};
 
@@ -135,6 +136,12 @@ pub(crate) trait Overlay {
 
     /// The card of an approval lies over it.
     fn covered(&mut self) {}
+
+    /// For a page where a key turns something on, costs money or loses something. The app keeps
+    /// it up to date.
+    fn consent(&mut self) -> Option<&mut Consent> {
+        None
+    }
 
     /// The servers of the session: when it opens, and whenever they may have changed.
     fn servers(&mut self, _servers: &Servers) {}

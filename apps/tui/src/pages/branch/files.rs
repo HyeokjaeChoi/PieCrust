@@ -1,6 +1,7 @@
 //! The files that would be put back, to choose from, and the confirmation below them.
 
 use crossterm::event::KeyEvent;
+use piecrust_client::Yes;
 use piecrust_client::branching::Prompt;
 use piecrust_client::points::{At, Effect, Listed, Look, Mark, Restore, warning};
 use piecrust_core::Text;
@@ -9,6 +10,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+use crate::shared::consent::Consent;
 use crate::shared::keys::Key;
 use crate::shared::scroll::Scroll;
 use crate::shared::text::{indent, paint, paint_clipped, paint_path, row, width, wrap};
@@ -50,6 +52,8 @@ pub(super) struct Files {
     marked: usize,
     /// As last drawn. Enter does only what the screen says.
     offer: Offer,
+    /// To the files. The list comes by itself, under an Enter that was meant for the page before.
+    pub(super) consent: Consent,
     scroll: Scroll,
 }
 
@@ -112,6 +116,7 @@ impl Files {
             chosen: Vec::new(),
             marked: 0,
             offer: Offer::Nothing,
+            consent: Consent::default(),
             scroll: Scroll::default(),
         }
     }
@@ -185,7 +190,9 @@ impl Files {
         match self.offer {
             Offer::Nothing => {}
             Offer::Conversation => hints.push(keys::ENTER.to("대화만")),
-            Offer::Files => hints.push(keys::ENTER.to("되돌리기")),
+            Offer::Files => {
+                hints.push(keys::ENTER.to("되돌리기").once(self.consent.counts()));
+            }
         }
         if !self.listed().is_empty() {
             hints.extend([keys::UP.to("위로"), keys::DOWN.to("아래로")]);
@@ -197,6 +204,7 @@ impl Files {
         if keys::ENTER.is(key) {
             return match (self.offer, &self.of) {
                 (Offer::Conversation, Of::Message(prompt)) => Reply::Branch(prompt.clone(), None),
+                (Offer::Files, _) if self.consent.given() != Yes::Counts => Reply::Nothing,
                 (Offer::Files, of) => match (of, self.restore()) {
                     (Of::Message(prompt), Some(files)) => {
                         Reply::Branch(prompt.clone(), Some(files))
@@ -394,7 +402,9 @@ impl Files {
         if let Some((offer, label)) = button {
             let place = indent(row(area, at), theme::INDENT);
             if offer != Offer::Nothing {
-                let end = paint(buffer, place, keys::ENTER.label, theme::ACCENT);
+                let counts = offer != Offer::Files || self.consent.counts();
+                let ink = if counts { theme::ACCENT } else { theme::QUIET };
+                let end = paint(buffer, place, keys::ENTER.label, ink);
                 let place = indent(place, end - place.x + 1);
                 paint_clipped(buffer, place, &label, theme::STRONG);
                 // Not one that is below the screen.
@@ -405,6 +415,7 @@ impl Files {
                 paint_clipped(buffer, place, &label, theme::BUSY);
             }
         }
+        self.consent.drawn(self.offer == Offer::Files);
     }
 
     fn draw_line(&self, buffer: &mut Buffer, area: Rect, line: &Line, room: usize) {

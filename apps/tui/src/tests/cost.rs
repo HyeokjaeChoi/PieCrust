@@ -65,6 +65,7 @@ fn cp26_enter_sends_another_order_than_that_of_the_picked_line() {
     let cost = fixtures::costs();
     let mut ui = open(100, 60, cost.clone());
     assert_eq!(ui.sent(), []);
+    ui.wait();
     let orders = std::iter::once(Order::Limit(None)).chain(orders(&cost));
     let mut last = None;
     for order in orders {
@@ -87,6 +88,7 @@ fn cp26_panel_shows_an_old_state_or_the_mark_moves_to_another_choice() {
         ..cost.clone()
     };
     let mut ui = open(80, 40, cost.clone());
+    ui.wait();
     ui.key(KeyCode::Down, NONE);
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), limit(None));
@@ -102,6 +104,7 @@ fn cp26_panel_shows_an_old_state_or_the_mark_moves_to_another_choice() {
     ui.key(KeyCode::Esc, NONE);
 
     // The mark stays on its switch while the choice above it comes and goes.
+    ui.wait();
     ui.key(KeyCode::Down, NONE);
     let first = Command::Order(orders(&cost).remove(0));
     for cost in [none, cost.clone()] {
@@ -188,6 +191,7 @@ fn cp26_damaged_record_hides_what_is_wrong_or_a_way_out() {
     ui.key(KeyCode::Esc, NONE);
     ui.key(KeyCode::Down, NONE);
     assert!(ui.screen().contains("▌ 한도 없이"), "{}", ui.screen());
+    ui.wait();
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), limit(None));
 }
@@ -299,4 +303,30 @@ fn cp26_fast_mode_is_not_said_or_is_said_when_it_is_off() {
     ui.key(KeyCode::Esc, NONE);
     assert!(!ui.screen().contains("빠른 모드"), "{}", ui.screen());
     assert!(ui.screen().contains("계획 모드"), "{}", ui.screen());
+}
+
+#[test]
+fn cp26_enter_from_before_the_panel_costs_more() {
+    let cost = fixtures::costs();
+    let mut ui = open(100, 60, cost.clone());
+    ui.key(KeyCode::Down, NONE);
+    ui.press_too_early(KeyCode::Enter);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), limit(None));
+    // A second Enter does not undo the first: the switch does the opposite by now.
+    ui.key(KeyCode::Down, NONE);
+    let first = orders(&cost).remove(0);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Order(first.clone())]);
+    let mut other = cost;
+    let Order::Fast { model, on: true } = &first else {
+        panic!("{first:?}");
+    };
+    other.fast.push(model.clone());
+    let opposite = orders(&other).remove(0);
+    assert_ne!(first, opposite);
+    ui.events([Event::Costs(other)]);
+    ui.press_too_early(KeyCode::Enter);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Order(opposite)]);
 }

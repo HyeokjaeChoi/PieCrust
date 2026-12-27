@@ -9,6 +9,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use super::model::Diff;
+use crate::shared::consent::Consent;
 use crate::shared::keys::Key;
 use crate::shared::menu::Overlay;
 use crate::shared::text::{
@@ -45,6 +46,10 @@ impl Overlay for Diff {
         Reply::redraw_if(self.review.writing.is_some())
     }
 
+    fn consent(&mut self) -> Option<&mut Consent> {
+        Some(&mut self.consent)
+    }
+
     fn source(&self) -> Option<Source> {
         (!self.lines.is_empty()).then_some(Changes::SOURCE)
     }
@@ -72,7 +77,7 @@ impl Overlay for Diff {
         }
         hints.extend([
             keys::ENTER.to("의견"),
-            keys::DISCARD,
+            keys::DISCARD.once(self.consent.counts()),
             keys::TOGGLE.to("봤음"),
             keys::NEXT_FILE,
             keys::NEXT_HUNK,
@@ -108,6 +113,7 @@ impl Overlay for Diff {
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, _session: &Session) {
+        self.consent.drawn(true);
         let buffer = frame.buffer_mut();
         let mut below = 0;
         let mut note = |note: &str, style| {

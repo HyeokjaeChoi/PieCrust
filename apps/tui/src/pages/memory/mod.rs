@@ -265,8 +265,10 @@ impl Overlay for Page {
     }
 
     fn tick(&mut self, now: Instant) -> bool {
+        let before = self.steady.still(self.now);
         self.now = self.since_born(now);
-        self.steady.stood_still(self.now)
+        let stood = self.steady.stood_still(self.now);
+        stood || self.steady.still(self.now) != before
     }
 
     fn opens_at(&self) -> Option<Instant> {
@@ -293,15 +295,17 @@ impl Overlay for Page {
 
     fn hints(&self) -> Vec<Key> {
         let mut hints = Vec::new();
-        if self.picked_new().is_some() {
-            hints.push(keys::KEEP_NOTE);
+        let still = self.steady.still(self.now);
+        if let Some(text) = self.picked_new() {
+            let keeps = self.steady.keeps(self.now, text.as_str());
+            hints.push(keys::KEEP_NOTE.once(keeps == Yes::Counts));
         }
         if matches!(self.picked, Some(Pick::Proposed(_))) {
-            hints.push(keys::DISCARD.to("숨기기"));
+            hints.push(keys::DISCARD.to("숨기기").once(still));
         }
         if self.picked_kept().is_some() {
-            hints.push(keys::DISCARD.to("지우기"));
-            hints.push(keys::FORGET_SESSION);
+            hints.push(keys::DISCARD.to("지우기").once(still));
+            hints.push(keys::FORGET_SESSION.once(still));
         }
         if !self.drawn.is_empty() {
             hints.push(keys::UP.to("위"));

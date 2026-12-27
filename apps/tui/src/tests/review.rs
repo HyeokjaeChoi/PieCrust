@@ -44,6 +44,7 @@ fn to(ui: &mut Ui, sign_and_text: &str) {
 fn cp12_discard_in_the_tui_names_another_hunk() {
     let mut ui = opened();
     to(&mut ui, "+ten");
+    ui.wait();
     ui.key(KeyCode::Delete, NONE);
     let Review::Discard(discard) = asked(ui.sent()) else {
         panic!("not a discard")
@@ -156,6 +157,7 @@ fn discarded_at(diff: &str, sign_and_text: &str) -> Option<Review> {
     for _ in 0..found {
         ui.key(KeyCode::Down, NONE);
     }
+    ui.wait();
     ui.key(KeyCode::Delete, NONE);
     Some(asked(ui.sent()))
 }
@@ -200,4 +202,24 @@ fn cp12_discard_in_the_tui_names_a_file_that_a_line_made_up() {
         panic!("no discard")
     };
     assert_eq!(discard.path.as_str(), "notes.md");
+}
+
+/// The agent works on while the user looks, so another hunk comes under the cursor.
+#[test]
+fn cp12_key_from_before_a_hunk_discards_it() {
+    let mut ui = opened();
+    to(&mut ui, "+ten");
+    ui.press_too_early(KeyCode::Delete);
+    let (above, below) = ("+1,2 @@\n one\n-two\n+TWO\n", "+9,2 @@\n");
+    let more = DIFF.replace(above, "+1,3 @@\n one\n-two\n+TWO\n+zero\n");
+    ui.update(changes(&more.replace(below, "+10,2 @@\n")));
+    assert!(ui.screen().contains("+10,2"), "{}", ui.screen());
+    ui.press_too_early(KeyCode::Delete);
+    // The page is kept while it is closed.
+    ui.key(KeyCode::Esc, NONE);
+    ui.ctrl('t');
+    ui.sent();
+    ui.press_too_early(KeyCode::Delete);
+    ui.key(KeyCode::Delete, NONE);
+    assert!(matches!(asked(ui.sent()), Review::Discard(_)));
 }

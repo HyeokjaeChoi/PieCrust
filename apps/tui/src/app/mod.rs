@@ -34,6 +34,7 @@ use crate::pages::branch;
 use crate::pages::chat::{About, Chat};
 use crate::pages::doctor;
 use crate::pages::sessions::Sessions;
+use crate::shared::consent::Consent;
 use crate::shared::menu::{Does, Entry, Overlay, Shown};
 use crate::shared::text::{
     indent, paint, paint_clipped, paint_hints, paint_path, paint_right, row, width, wrap,
@@ -343,6 +344,14 @@ impl App {
         }
     }
 
+    /// Whether a key agrees to what is on the screen, on a page where one does.
+    fn consent(&mut self) -> Option<&mut Consent> {
+        if self.page == Page::Ask {
+            return Some(&mut self.ask.consent);
+        }
+        self.over()?.consent()
+    }
+
     /// Asks for what the overlay shows, or tells it why nobody can be asked.
     fn look(&mut self) {
         let asks = self.over().map(|over| over.asks());
@@ -479,6 +488,9 @@ impl App {
             if let Some(over) = self.over() {
                 over.written();
             }
+            if let Some(consent) = self.consent() {
+                consent.written();
+            }
         }
     }
 
@@ -496,7 +508,7 @@ impl App {
 
     /// When the screen changes by itself: with each second of work, and when an approval can be
     /// given. A yes begins to count then, so the loop wants a turn whatever changes.
-    pub(crate) fn next_change(&self) -> Option<Instant> {
+    pub(crate) fn next_change(&mut self) -> Option<Instant> {
         let busy = self.chat.is_dictating() || self.chat.is_reading();
         let heard = busy.then(|| self.now + HEARD_AGAIN);
         if self.approval.is_open() {
@@ -509,7 +521,8 @@ impl App {
             .map(|(since, seconds)| since + Duration::from_secs(seconds + 1));
         let over = self.over.as_ref().filter(|_| self.page == Page::Over);
         let opens = over.and_then(|(_, over)| over.opens_at());
-        let moves = self.moves_at().into_iter().chain(opens);
+        let agrees = self.consent().and_then(|consent| consent.opens_at());
+        let moves = self.moves_at().into_iter().chain(opens).chain(agrees);
         moves.chain(heard).chain(second).min()
     }
 
@@ -521,6 +534,13 @@ impl App {
             let again = over.tick(now);
             if card {
                 over.covered();
+            }
+            self.changed |= again;
+        }
+        if let Some(consent) = self.consent() {
+            let again = consent.tick(now);
+            if card {
+                consent.gone();
             }
             self.changed |= again;
         }
@@ -1033,6 +1053,9 @@ impl App {
         {
             return self.run(entry);
         }
+        if let Some(consent) = self.consent() {
+            consent.pressed(at);
+        }
         let reply = match self.page {
             Page::Chat if keys::SHOW_APPROVAL.is(key) && self.approval.waits() => {
                 self.approval.show();
@@ -1100,6 +1123,7 @@ impl App {
         let answer = self.ask.key(key);
         match (answer, self.ask.question.clone()) {
             (Answer::Nothing, _) => return,
+            (Answer::Say(note), _) => return self.say(note),
             (Answer::Redraw, _) => {}
             (Answer::No, Question::End) => self.page = Page::Chat,
             (Answer::No, Question::Delete { .. }) => self.page = Page::Sessions,
@@ -1183,6 +1207,10 @@ impl App {
                 let now = self.now;
                 if let Some((_, over)) = &mut self.over {
                     over.given(&self.put_away);
+                }
+                // A page that was kept has been away.
+                if let Some(consent) = self.consent() {
+                    consent.gone();
                 }
                 let lists = self.over().is_some_and(|over| {
                     over.tick(now);

@@ -144,7 +144,9 @@ fn cp17_tui_key_that_waited_for_a_screen_that_stood_still_counts() {
     page.ui.at(awake + HOLD / 2);
     page.ui.pressed(awake + HOLD / 2, save, NONE);
     assert_eq!(page.ui.sent(), []);
+    let quiet = page.ui.bright_hints();
     page.ui.at(awake + HOLD);
+    assert!(page.ui.bright_hints() > quiet, "{}", page.ui.screen());
     page.ui.pressed(awake + HOLD, save, NONE);
     assert_eq!(page.ui.sent(), keep);
 }

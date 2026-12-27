@@ -110,6 +110,7 @@ pub use reviewing::{Comment, Comments, Seen};
 pub use servers::{Servers, open_address};
 pub use settings::{Settings, SettingsFile, StatusPart, Theme};
 pub use shortcuts::{Action, bound, rebind};
+pub use standing::Standing;
 use tokio::sync::mpsc;
 pub use tool_row::{ToolRow, one_line, tool_row};
 pub use tree::{Opened, Row, RowEntry, Tree};
