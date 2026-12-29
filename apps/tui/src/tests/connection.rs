@@ -106,6 +106,7 @@ fn cp11_session_of_another_build_is_restarted_without_a_yes() {
     ui.enter("새 부탁");
     ui.shows("다른 빌드의 PieCrust가");
     assert_eq!(ui.sent(), []);
+    ui.wait();
     ui.key(KeyCode::Down, NONE);
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::Restart]);
@@ -123,6 +124,7 @@ fn cp12_session_ends_without_a_yes_or_cannot_be_ended() {
     ui.key(KeyCode::Esc, NONE);
     assert_eq!(ui.sent(), []);
     ui.enter("/종료");
+    ui.wait();
     ui.key(KeyCode::Down, NONE);
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::End]);
