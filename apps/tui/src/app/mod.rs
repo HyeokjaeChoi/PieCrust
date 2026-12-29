@@ -21,7 +21,7 @@ use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Pause,
     Servers, SessionEntry, SessionId, Settings, SettingsFile, State, Update, VimKey, Watch,
-    Weighed, bound, mcp_follow, rebind, review::Review,
+    Weighed, bound, mcp_follow, rebind, review::Review, taken_back,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Source, Text, Turn, step};
@@ -682,6 +682,7 @@ impl App {
                 let back = self.session.queue().returned_by(&event);
                 let came_back = plugins::came_back(&event);
                 let before = self.watch.before(&self.session, &event);
+                let had_untaken = !self.session.untaken().is_empty();
                 // Only the session process carries out effects.
                 step(&mut self.session, event);
                 if let Some(notice) = self.watch.after(before, &self.session) {
@@ -693,6 +694,9 @@ impl App {
                 if !back.is_empty() {
                     self.tell(Told::Hint(came_back));
                     self.changed = true;
+                }
+                if !had_untaken {
+                    self.take_untaken();
                 }
                 match (was_busy, self.is_busy()) {
                     (false, true) => self.busy_since = Some(self.now),
@@ -770,7 +774,7 @@ impl App {
 
     fn show(&mut self, workspace: Text, session: Session) {
         self.workspace = workspace;
-        self.session = session;
+        let before = std::mem::replace(&mut self.session, session);
         // What was written about another session stays behind.
         if self.kept_for.as_deref() != self.desk.id() {
             self.kept_for = self.desk.id().map(str::to_owned);
@@ -819,6 +823,10 @@ impl App {
                 }
             }
         }
+        // One that this screen has seen already has been in the input.
+        if self.session.untaken() != before.untaken() {
+            self.take_untaken();
+        }
         if let Some((id, words)) = self.looks_for.take()
             && self.desk.id() == Some(&id)
         {
@@ -828,6 +836,20 @@ impl App {
             self.page = Page::Chat;
         }
         self.look();
+        self.changed = true;
+    }
+
+    /// The words that the harness never took go back into the input, or only stand in the
+    /// conversation if something else is there.
+    fn take_untaken(&mut self) {
+        if self.session.untaken().is_empty() || self.chat.has_draft() {
+            return;
+        }
+        let (words, hint) = taken_back(self.session.untaken());
+        for words in words {
+            self.chat.returned(words);
+        }
+        self.tell(Told::Hint(hint));
         self.changed = true;
     }
 
