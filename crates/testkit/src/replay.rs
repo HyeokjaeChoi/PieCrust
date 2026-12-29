@@ -33,6 +33,8 @@ use crate::fixtures;
 const PIECE_EVERY: Duration = Duration::from_millis(40);
 /// 0.6 s of them.
 const TICK_AFTER: u32 = 15;
+/// Who searches the web in the replay.
+const SEARCHED_BY: &str = "Anthropic";
 
 /// What a session process would hold of a link.
 pub struct FarEnd {
@@ -181,6 +183,8 @@ pub struct Replay {
 
 impl Replay {
     /// `ticking` (a `plan` with jobs, that moves on while it answers the first prompt), `short`,
+    /// `makers` (a `short` with models of two makers), `searching` and `search-waits` (a `short`
+    /// with the web search on, or its key still being read),
     /// `talk`, `review` (a `talk` with a short diff), `waits` (its diagnosis never comes), `plan`,
     /// `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
     /// `jobs`, `explore` (jobs and explorers), `costs`, `damaged` (the record of the costs),
@@ -206,7 +210,8 @@ impl Replay {
 
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
-            "short" | "servers" | "untouched" | "account" | "apart" => fixtures::short_session(),
+            "short" | "makers" | "searching" | "search-waits" | "servers" | "untouched"
+            | "account" | "apart" => fixtures::short_session(),
             "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
@@ -272,6 +277,15 @@ impl Replay {
         })
     }
 
+    fn more(&self) -> Vec<Event> {
+        match self.name.as_str() {
+            "makers" => vec![fixtures::two_makers()],
+            "searching" => vec![Event::Searches(Some(SEARCHED_BY.into()))],
+            "search-waits" => vec![Event::SearchAwaits(SEARCHED_BY.into())],
+            _ => Vec::new(),
+        }
+    }
+
     fn shell(&self) -> Option<Screen> {
         let mut screen = fixtures::terminal();
         match self.name.as_str() {
@@ -327,6 +341,7 @@ impl Replay {
                 "letters" => fixtures::letters(),
                 _ => fixtures::questions().map(|(question, _)| question),
             },
+            more: self.more(),
             branched: None,
         };
         let replay = self.clone();
@@ -367,6 +382,8 @@ struct Process {
     signs_in: bool,
     /// Asked one after the other.
     questions: [Question; 4],
+    /// What the harness and the session process say after all else.
+    more: Vec<Event>,
     /// The session that was branched off last, and how many files were put back for it.
     branched: Option<(String, Option<usize>)>,
 }
@@ -428,7 +445,8 @@ impl Process {
     fn attach(&mut self, number: u64, workspace: &str, events: Vec<Event>) -> Sent {
         let mut session = Session::default();
         self.answers = 0;
-        for event in events.into_iter().chain(fixtures::status()) {
+        let status = fixtures::status().into_iter().chain(self.more.clone());
+        for event in events.into_iter().chain(status) {
             step(&mut session, fixtures::numbered(&mut self.answers, event));
         }
         self.session = session.clone();
@@ -801,6 +819,9 @@ impl Process {
             Order::Fallback { model, on } => switch(&mut cost.fallbacks, model, *on),
             Order::Limit(limit) => (cost.limit, cost.damaged) = (*limit, false),
             _ => {}
+        }
+        if let Order::Search(by) = &order {
+            self.event(Event::Searches(by.as_ref().map(|_| SEARCHED_BY.into())))?;
         }
         for effect in self.event(Event::Ordered(order))? {
             let status = self.session.status();

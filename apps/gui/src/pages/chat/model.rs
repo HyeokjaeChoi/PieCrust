@@ -15,7 +15,7 @@ use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn, USER_SHELL,
 
 use super::call::{Part, parts};
 use super::find::Find;
-use super::harness::Menus;
+use super::harness::{self, Menus};
 use crate::shared::kit::theme::FEW_STEPS;
 use crate::shared::kit::{ClipboardContent, Picture, Pictures, Steps, TextEdit, Tx, Waker, starts};
 use crate::shared::{Own, Request, Seat};
@@ -844,9 +844,10 @@ impl Chat {
     }
 
     /// Nothing opens before the harness has said what there is.
-    pub(crate) fn choose_model(&mut self) {
+    pub(crate) fn choose_model(&mut self, tx: &mut Tx) {
         if self.session.status().model.is_some() {
             self.menus.model.open();
+            harness::reveal_chosen(tx);
         } else {
             self.say("모델을 아직 모릅니다");
         }
