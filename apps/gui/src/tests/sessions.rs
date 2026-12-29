@@ -3,7 +3,7 @@
 use piecrust_client::approval::{Ending, Event as Decision};
 use piecrust_client::attach::ATTACHED_MARK;
 use piecrust_client::branching::prompts;
-use piecrust_client::{Branch, Hit, Kept, KeptAnswer, SessionId};
+use piecrust_client::{Branch, Hit, Kept, KeptAnswer, SessionId, Weighed};
 use piecrust_core::step;
 use piecrust_testkit::fixtures::{call, message, prompt};
 
@@ -783,5 +783,202 @@ fn cp12_gui_menu_of_a_row_stands_alone() {
         }
         reached.dedup();
         assert_eq!(reached.len(), 4, "{reached:?}");
+    }
+}
+
+/// Attached to a session in a folder of its own, which was made from `~/work`.
+fn apart(ui: &mut Ui, number: u64, branch: &str) {
+    let mut update = attached(number, APART, Session::default());
+    if let Update::Attached { folder, .. } = &mut update {
+        folder.chosen = "~/work".into();
+        folder.branch = Some(Text::new(branch));
+    }
+    ui.update(update);
+    drop(ui.sent());
+}
+
+const APART: &str = "~/.piecrust-work/parser-1a2b3c4d";
+const BRANCH: &str = "piecrust/1a2b3c4d";
+const MERGE: &str = "합치기 명령 복사";
+
+#[test]
+fn cp12_gui_folder_of_its_own_is_not_offered_or_starts_in_another_folder() {
+    let open = [Command::Open(Open::Apart("~/work".into()))];
+    for command in ["/전용 폴더에서 새 세션", "/worktree"] {
+        let mut ui = Ui::new(USUAL);
+        ui.write(command);
+        ui.press(Key::Enter);
+        assert_eq!(ui.sent(), open, "{command}");
+
+        // One that has a folder of its own already is not where the next one is made from.
+        let mut ui = Ui::new(USUAL);
+        apart(&mut ui, 1, BRANCH);
+        ui.write(command);
+        ui.press(Key::Enter);
+        assert_eq!(ui.sent(), open, "{command}");
+    }
+}
+
+/// As Finder starts it. nextest gives every test a process of its own, so this moves no other.
+#[test]
+fn cp12_gui_folder_of_its_own_is_started_without_a_folder_of_the_user() {
+    std::env::set_current_dir("/").unwrap();
+    let mut ui = Ui::begin(USUAL, false, None);
+    ui.update(Update::Sessions(Vec::new()));
+    ui.sent();
+    ui.click("textbox", "메시지");
+    ui.write("/worktree");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+    ui.window.resolve_file_dialog(None).unwrap();
+    ui.settle();
+    assert_eq!(ui.sent(), []);
+
+    ui.write("/worktree");
+    ui.press(Key::Enter);
+    ui.window
+        .resolve_file_dialog(Some("/work/a".into()))
+        .unwrap();
+    ui.settle();
+    assert_eq!(ui.sent(), [Command::Open(Open::Apart("/work/a".into()))]);
+    assert!(ui.shows("세션을 여는 중입니다"));
+}
+
+/// The first element with this name or these words, without what rune and Korean put in.
+fn found(ui: &Ui, wanted: &str) -> Option<ElementInfo> {
+    let mut shown = ui.window.elements().into_iter();
+    shown.find(|element| {
+        let words = element.text.as_ref().or(element.accessible_name.as_ref());
+        !element.exiting
+            && words.is_some_and(|words| {
+                words.replace(['\u{2060}', '\u{2066}', '\u{2069}'], "") == wanted
+            })
+    })
+}
+
+#[test]
+fn cp12_gui_branch_of_the_session_is_not_seen_beside_its_folder() {
+    // Longer than the bar of any of these windows.
+    let asked = "줄 나누기가 Windows 줄바꿈을 남기는 까닭을 찾고 테스트를 더해 줘 ".repeat(4);
+    for size in [USUAL, SMALL, (480.0, 360.0)] {
+        let mut ui = Ui::after(size, prompt(&asked));
+        assert!(!ui.shows(BRANCH) && found(&ui, MERGE).is_none());
+        let before = found(&ui, "더 보기").unwrap().rect;
+
+        let mut session = Session::default();
+        for event in prompt(&asked) {
+            step(&mut session, event);
+        }
+        let mut update = attached(1, &format!("/a/long/way/to/{APART}"), session);
+        if let Update::Attached { folder, .. } = &mut update {
+            folder.branch = Some(Text::new(BRANCH));
+        }
+        ui.update(update);
+
+        let more = found(&ui, "더 보기").unwrap().rect;
+        assert_eq!(more, before, "{size:?}");
+        let branch = found(&ui, BRANCH).unwrap().rect;
+        let copy = found(&ui, MERGE).unwrap().rect;
+        let [x, y, width, height] = branch;
+        // Whole, as it is where there is room for everything.
+        assert!(width > 90.0, "{size:?} {branch:?}");
+        assert!(y > 0.0 && y + height < theme::BAR, "{size:?} {branch:?}");
+        assert!(x + width <= copy[0], "{size:?} {branch:?} {copy:?}");
+        assert!(copy[0] + copy[2] <= more[0], "{size:?} {copy:?} {more:?}");
+        let middle = |[_, y, _, height]: [f32; 4]| y + height / 2.0;
+        assert!((middle(branch) - middle(copy)).abs() <= 1.0, "{size:?}");
+        assert!((middle(more) - middle(copy)).abs() <= 1.0, "{size:?}");
+    }
+
+    // Where there is spare room, the branch stands right beside the folder instead of being
+    // pushed to the end of the bar.
+    let mut ui = Ui::after(USUAL, prompt("짧은 질문"));
+    let mut session = Session::default();
+    for event in prompt("짧은 질문") {
+        step(&mut session, event);
+    }
+    let mut update = attached(1, APART, session);
+    if let Update::Attached { folder, .. } = &mut update {
+        folder.branch = Some(Text::new(BRANCH));
+    }
+    ui.update(update);
+    let name = found(&ui, "parser-1a2b3c4d").unwrap().rect;
+    let branch = found(&ui, BRANCH).unwrap().rect;
+    let gap = branch[0] - (name[0] + name[2]);
+    assert!(
+        (0.0..=theme::S2 + 1.0).contains(&gap),
+        "folder {name:?} branch {branch:?} gap {gap}"
+    );
+}
+
+#[test]
+fn cp12_gui_merge_command_is_not_copied_or_only_by_the_pointer() {
+    let command = format!("git merge {BRANCH}");
+    let mut ui = Ui::new(USUAL);
+    let clipboard = clipboard::memory();
+    ui.window.use_clipboard(&clipboard);
+    apart(&mut ui, 1, BRANCH);
+    ui.click("button", MERGE);
+    assert_eq!(clipboard.text().unwrap().as_str(), command);
+    assert_eq!(ui.names("button").iter().filter(|n| *n == MERGE).count(), 0);
+    assert!(found(&ui, "복사했습니다").is_some());
+
+    clipboard.set_text("다른 글");
+    let mut ui = Ui::new(SMALL);
+    ui.window.use_clipboard(&clipboard);
+    apart(&mut ui, 1, BRANCH);
+    let reached = (0..40).any(|_| {
+        ui.press(Key::Tab);
+        let mut elements = ui.window.elements().into_iter();
+        elements.any(|element| {
+            element.focused
+                && element.focus_visible
+                && element.accessible_name.as_deref() == Some(MERGE)
+        })
+    });
+    assert!(reached);
+    ui.press(Key::Enter);
+    assert_eq!(clipboard.text().unwrap().as_str(), command);
+    assert_eq!(ui.sent(), []);
+}
+
+#[test]
+fn cp21_gui_branch_that_a_shell_reads_as_more_than_a_name_can_be_copied() {
+    for branch in [
+        "piecrust/1a2b3c4d;id",
+        "piecrust/$(id)123",
+        "piecrust/1a2b",
+        "main",
+    ] {
+        let mut ui = Ui::new(USUAL);
+        apart(&mut ui, 1, branch);
+        assert!(found(&ui, branch).is_some(), "{branch}: {:#?}", ui.texts());
+        assert!(found(&ui, MERGE).is_none(), "{branch}");
+    }
+}
+
+#[test]
+fn cp21_gui_folder_of_its_own_is_deleted_without_saying_what_goes_with_it() {
+    for size in [USUAL, SMALL] {
+        let mut ui = listed(size);
+        delete(&mut ui, 3);
+        let mut lost = Weighed::from(Some(0));
+        let folder = lost.folder.get_or_insert_default();
+        (folder.changes, folder.repositories, folder.is_unfinished) = (Some(3), 2, true);
+        ui.update(Update::Kept(Kept::Weigh(of(3)), KeptAnswer::Weighed(lost)));
+        assert_eq!(ui.names("alertdialog"), ["이 세션을 지울까요?"]);
+        let dialog = ui.texts().join("\n").replace('\u{2060}', "");
+        for said in [
+            "전용 폴더도 지웁니다",
+            "커밋하지 않은 파일 3개",
+            "다른 git 저장소 2개",
+            "끝나지 않은 rebase",
+        ] {
+            assert!(dialog.contains(said), "{said}: {dialog}");
+        }
+        // Enter agrees to nothing.
+        ui.press(Key::Enter);
+        assert!(ui.names("alertdialog").is_empty());
+        assert_eq!(ui.sent(), []);
     }
 }

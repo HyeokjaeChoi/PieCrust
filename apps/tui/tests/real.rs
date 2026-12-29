@@ -329,8 +329,17 @@ fn cp12_reason_why_no_session_starts_is_not_said() -> Tried {
         "{raw}"
     );
     let (status, raw) = said(&["--version"])?;
-    let version = concat!("piecrust ", env!("CARGO_PKG_VERSION"));
-    assert!(status == "0" && raw.contains(version), "{raw}");
+    assert!(status == "0", "{raw}");
+    // What the build was made of.
+    for line in [
+        concat!("piecrust ", env!("CARGO_PKG_VERSION")),
+        "commit not recorded in a debug build",
+        "protocol ",
+        "pi 1.10.0",
+        "rune 770d5997031ed8b092f0b4903035e06f94d26528",
+    ] {
+        assert!(raw.contains(line), "{line}: {raw}");
+    }
     fs::remove_file(home.path().join("bin/piecrust-session"))?;
     let (status, raw) = said(&[])?;
     assert!(status == "1" && raw.contains("piecrust-session"), "{raw}");

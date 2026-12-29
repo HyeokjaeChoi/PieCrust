@@ -82,7 +82,7 @@ pub mod voice;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-pub use asked::{Asked, asked, doctor, here, project, usage};
+pub use asked::{Asked, asked, doctor, here, project, usage, version};
 pub use asking::{Asking, Card, Field, Line, Part, TYPED_ON, Yes, utc};
 pub use desk::{Desk, Dial, State};
 pub use kept::{days_until, export_name, last_in, size, what_goes};
