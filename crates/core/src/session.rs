@@ -659,7 +659,9 @@ impl Session {
     }
 
     fn prompt_answered(&mut self, number: u64, answer: PromptAnswer) -> Vec<Effect> {
-        if !self.queue.answered(number, answer == PromptAnswer::Queued) {
+        // The next abort empties the harness's queue.
+        let holds = answer == PromptAnswer::Queued && self.turn != Turn::Stopping;
+        if !self.queue.answered(number, holds) {
             return Vec::new();
         }
         match answer {
@@ -703,7 +705,7 @@ impl Session {
     fn give_back(&mut self) {
         let begins = self.begins.take().map(|(_, words)| words);
         let waiting: Vec<String> = self.queue.waiting().map(|one| one.text.clone()).collect();
-        self.queue.clear();
+        self.queue = Queue::default();
         self.say_untaken(begins.into_iter().chain(waiting));
     }
 

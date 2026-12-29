@@ -170,6 +170,8 @@ impl Beside {
             Found::Memory(found) => self.memory.arrived(found),
             Found::Mcp(found) => self.mcp.found = Some(found),
             found @ Found::Terminal(_) => self.terminal.arrived(ask, found),
+            // Nothing here asks for them yet.
+            Found::Plugins(_) => {}
             Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
                 return self.browser.arrived(found);

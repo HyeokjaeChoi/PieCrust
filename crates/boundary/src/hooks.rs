@@ -1,0 +1,388 @@
+//! The user's own hooks: `hooks/hooks.json` in `PieCrust`'s folder, with the scripts beside it
+//! (ADR 0018). The extension runs them inside. It gets copies in `ro`, which the sandbox closes for
+//! writing, of what the user is shown.
+//!
+//! Hooks that a repository brings are never read, only named: whoever wrote the repository would
+//! run commands, and the agent could change them for the next session.
+
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use piecrust_core::{FilePath, Text};
+use piecrust_policy::hooks::{self, Hook, When};
+use piecrust_protocol::plugins::{self, Manage, Plugin, Plugins, Turned, Whose};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::files::Files;
+use crate::skills::{Part, copy, mine, own_files};
+use crate::start::{O_NOFOLLOW, private_file, replace_on_disk, small_text};
+
+/// The user's own folder, below the folder of what stays, and the list in it.
+const OWN: &str = "hooks";
+const LIST: &str = "hooks.json";
+/// What the user has turned off, in the folder of what stays, and the lock that guards it across
+/// sessions.
+const RECORD: &str = "plugins.json";
+const RECORD_LOCK: &str = "plugins.lock";
+const LOCK_TRIES: usize = 100;
+const LOCK_WAIT: Duration = Duration::from_millis(20);
+const MAX_RECORD: u64 = 64 << 10;
+/// Below the session directory: the copy, what the extension runs, and what of that is off.
+const COPY: &str = "ro/own";
+const GIVEN: &str = "ro/hooks.json";
+const OFF: &str = "ro/hooks.off";
+const DATA: &str = "tmp/plugins/own";
+/// Where other tools look for hooks in a workspace. Those that hold other settings as well count
+/// only if they name hooks.
+const OTHERS: &[(&str, bool)] = &[
+    (".claude/settings.json", true),
+    (".claude/settings.local.json", true),
+    (".codex/hooks.json", false),
+    (".cursor/hooks.json", false),
+    (".gemini/settings.json", true),
+    (".github/hooks", false),
+];
+const MAX_SETTINGS: u64 = 256 << 10;
+const LOOK_TIME: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    /// The user's own hooks are off.
+    #[serde(default)]
+    mine_off: bool,
+}
+
+/// The hooks of a session, and what the user turns on and off.
+#[derive(Debug, Clone)]
+pub struct Hooks {
+    /// The folder of what stays.
+    kept: PathBuf,
+    session_dir: PathBuf,
+    /// As they were when the session began.
+    shown: Plugins,
+    /// The user had turned them off before it began.
+    was_off: bool,
+    /// What marks a word of the session process to the extension, if hooks run in this session.
+    secret: Option<String>,
+}
+
+/// Reads them and writes what the extension runs. `kept` is the folder of what stays, `writable`
+/// what the sandbox may write: no hook comes from there.
+pub(crate) fn gather(files: &Files, kept: &Path, writable: &[PathBuf]) -> io::Result<Hooks> {
+    let mut hooks = Hooks {
+        kept: kept.to_owned(),
+        session_dir: files.session_dir.clone(),
+        shown: Plugins {
+            each: Vec::new(),
+            of_the_folder: of_the_folder(files),
+        },
+        was_off: false,
+        secret: None,
+    };
+    let folder = kept.join(OWN);
+    // A link that leads nowhere, or a folder that cannot be read, is there and gets a word.
+    if nothing(&folder.join(LIST)) && (folder.exists() || nothing(&folder)) {
+        return Ok(hooks);
+    }
+    let mut unused = Vec::new();
+    let read = mine(&folder, writable).and_then(|real| {
+        own_hook_dir(&real, kept)?;
+        own_files(&real, &mut unused)
+    });
+    let read = read.and_then(|parts| Ok((understood(&parts)?, parts)));
+    let mut unused: Vec<Text> = unused.iter().map(|note| Text::new(note)).collect();
+    let mut found = Vec::new();
+    let mut turned = Turned::Off;
+    match read {
+        Err(why) => unused.push(Text::new(&why)),
+        Ok((list, parts)) => {
+            unused.extend(list.unused.iter().map(|one| Text::new(&one.to_string())));
+            found = list.hooks;
+            // A record that cannot be read may say that they are off.
+            match record(kept) {
+                Ok(record) if !record.mine_off => {
+                    turned = Turned::On;
+                    if let Some(why) = copy(&files.session_dir.join(COPY).join(OWN), &parts)? {
+                        unused.push(Text::new(&why));
+                        turned = Turned::Off;
+                    }
+                }
+                Ok(_) => hooks.was_off = true,
+                Err(why) => {
+                    hooks.was_off = true;
+                    unused.push(Text::new(&why));
+                }
+            }
+        }
+    }
+    if turned == Turned::On && !found.is_empty() {
+        let secret = secret()?;
+        let given = json!({
+            "secret": secret,
+            "hooks": found.iter().zip(0_u32..).map(|(hook, number)| given(files, hook, number)).collect::<Vec<_>>(),
+        });
+        let mut file = private_file(&files.session_dir.join(GIVEN))?;
+        io::Write::write_all(&mut file, given.to_string().as_bytes())?;
+        hooks.secret = Some(secret);
+    }
+    hooks.shown.each.push(Plugin {
+        whose: Whose::Mine,
+        turned,
+        hooks: found
+            .iter()
+            .zip(0..)
+            .map(|(hook, number)| shown(hook, number))
+            .collect(),
+        unused,
+    });
+    Ok(hooks)
+}
+
+fn nothing(path: &Path) -> bool {
+    let there = fs::symlink_metadata(path);
+    there.is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+}
+
+/// Ensures the canonicalized hooks folder belongs to the same user as `kept` and cannot be
+/// written by group or others (e.g. a symlink pointing into a world-writable folder).
+fn own_hook_dir(real: &Path, kept: &Path) -> Result<(), String> {
+    let owner = fs::metadata(kept).map_err(|error| error.to_string())?.uid();
+    let found = fs::metadata(real).map_err(|error| error.to_string())?;
+    if found.uid() != owner {
+        return Err("내 훅 폴더가 현재 사용자의 것이 아닙니다".to_owned());
+    }
+    if found.mode() & 0o022 != 0 {
+        return Err("다른 사용자가 쓸 수 있는 훅 폴더는 쓰지 않습니다".to_owned());
+    }
+    Ok(())
+}
+
+fn understood(parts: &[Part]) -> Result<hooks::Hooks, String> {
+    let list = parts.iter().find(|part| part.path == LIST);
+    let list = list.ok_or_else(|| format!("{LIST}이 일반 파일이 아닙니다"))?;
+    let text = std::str::from_utf8(&list.bytes).map_err(|_| hooks::NotHooks.to_string())?;
+    hooks::parse(text).map_err(|not| not.to_string())
+}
+
+/// As `features/hooks` reads it.
+fn given(files: &Files, hook: &Hook, number: u32) -> serde_json::Value {
+    json!({
+        "number": number,
+        "source": "",
+        "when": hook.when.name(),
+        "matcher": hook.matcher,
+        "command": hook.command,
+        "args": hook.args,
+        "seconds": hook.seconds,
+        "blocks": hook.blocks_on_failure,
+        "root": files.session_dir.join(COPY),
+        "data": files.session_dir.join(DATA),
+    })
+}
+
+fn shown(hook: &Hook, number: u32) -> plugins::Hook {
+    plugins::Hook {
+        number,
+        when: match hook.when {
+            When::SessionStart => plugins::When::SessionStart,
+            When::UserPromptSubmit => plugins::When::UserPromptSubmit,
+            When::PreToolUse => plugins::When::PreToolUse,
+            When::PostToolUse => plugins::When::PostToolUse,
+            When::Stop => plugins::When::Stop,
+        },
+        matcher: hook.matcher.as_deref().map(Text::new),
+        command: Text::new(&hook.shown()),
+        seconds: hook.seconds,
+        blocks_on_failure: hook.blocks_on_failure,
+    }
+}
+
+/// Nobody who types can guess it. The code inside can read it, and can stop hooks anyway.
+fn secret() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    let random = SystemRandom::new().fill(&mut bytes);
+    random.map_err(|_| io::Error::other("no random numbers"))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Without a record the user's own are on.
+fn record(kept: &Path) -> Result<Record, String> {
+    let file = kept.join(RECORD);
+    let problem = |why: &str| format!("{}을 읽을 수 없어 껐습니다: {why}", file.display());
+    match small_text(&file, MAX_RECORD) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Record::default()),
+        Err(error) => Err(problem(&error.to_string())),
+        Ok(text) => serde_json::from_str(&text).map_err(|error| problem(&error.to_string())),
+    }
+}
+
+/// Names what other tools would run here. It is read like the file panel reads, so a link leads
+/// nowhere.
+fn of_the_folder(files: &Files) -> Vec<Text> {
+    let there =
+        |(path, _): &&(&str, bool)| fs::symlink_metadata(files.workspace.join(path)).is_ok();
+    let there: Vec<_> = OTHERS.iter().filter(there).collect();
+    let until = Instant::now() + LOOK_TIME;
+    let names = |path: &str| {
+        let Some(path) = FilePath::new(path) else {
+            return true;
+        };
+        // Of one that cannot be read nobody knows, so it is named.
+        let read = files.states(&[path], MAX_SETTINGS, until);
+        match read.ok().and_then(|mut states| states.pop()) {
+            Some(Ok(Some((_, bytes)))) => String::from_utf8_lossy(&bytes).contains("\"hooks\""),
+            _ => true,
+        }
+    };
+    let named = there
+        .iter()
+        .filter(|(path, settings)| !settings || names(path));
+    named.map(|(path, _)| Text::new(path)).collect()
+}
+
+impl Hooks {
+    /// For the words of the session process to the extension. `None` if no hook runs here.
+    pub fn secret(&self) -> Option<&str> {
+        self.secret.as_deref()
+    }
+
+    /// Does what was asked, and returns how it then is. `Err` is a sentence for the user.
+    pub fn answer(&self, asked: &Manage) -> Result<Plugins, String> {
+        let _lock = lock_record(&self.kept).map_err(unsaved)?;
+        if let Manage::Turn(whose, on) = asked {
+            if *whose != Whose::Mine {
+                return Err("그런 플러그인이 없습니다".to_owned());
+            }
+            self.turn(!on).map_err(unsaved)?;
+        }
+        let mut shown = self.shown.clone();
+        let read = record(&self.kept).map(|record| record.mine_off);
+        // Another session may have turned them. What is shown is what goes on here.
+        self.tell(read.clone().unwrap_or(true)).map_err(unsaved)?;
+        let off = read?;
+        for plugin in &mut shown.each {
+            if off {
+                plugin.turned = Turned::Off;
+            } else if self.was_off {
+                plugin.turned = Turned::Next;
+            }
+        }
+        Ok(shown)
+    }
+
+    /// Tells the extension.
+    fn tell(&self, off: bool) -> io::Result<()> {
+        if self.secret.is_none() {
+            return Ok(());
+        }
+        let list: &[u8] = if off { b"[\"\"]" } else { b"[]" };
+        replace(&self.session_dir.join(OFF), list)
+    }
+
+    fn turn(&self, off: bool) -> io::Result<()> {
+        // First here: hooks that go on although they are off are worse than the other way round.
+        self.tell(off)?;
+        let record = serde_json::to_vec(&Record { mine_off: off })?;
+        replace(&self.kept.join(RECORD), &record)
+    }
+}
+
+fn unsaved(error: io::Error) -> String {
+    format!("저장하지 못했습니다: {error}")
+}
+
+/// Guards `plugins.json` check-and-replace across sessions without following symlinks.
+fn lock_record(kept: &Path) -> io::Result<File> {
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(O_NOFOLLOW)
+        .open(kept.join(RECORD_LOCK))?;
+    let (_nobody, waits) = mpsc::sync_channel::<()>(0);
+    for _ in 0..LOCK_TRIES {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(TryLockError::WouldBlock) => drop(waits.recv_timeout(LOCK_WAIT)),
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::WouldBlock,
+        "다른 세션이 플러그인 기록을 바꾸고 있습니다",
+    ))
+}
+
+/// The whole file at once, synced along with its parent directory.
+fn replace(file: &Path, content: &[u8]) -> io::Result<()> {
+    replace_on_disk(file, &mut &*content)
+}
+
+#[cfg(test)]
+mod egm_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    #[test]
+    fn cp29_symlinked_hooks_dir_writable_by_others_is_refused() {
+        let root = std::env::temp_dir().join(format!("pc-hooks-perm-{}", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        let kept = root.join("kept");
+        let target = root.join("target");
+        fs::create_dir_all(&kept).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o777)).unwrap();
+        fs::write(
+            target.join(LIST),
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}"#,
+        )
+        .unwrap();
+        let link = kept.join(OWN);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let real = mine(&link, &[]).unwrap();
+        let refused = own_hook_dir(&real, &kept).unwrap_err();
+        assert!(refused.contains("다른 사용자가 쓸 수 있는"), "{refused}");
+        // Group-writable (0o775) is also refused.
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o775)).unwrap();
+        assert!(own_hook_dir(&real, &kept).is_err());
+        // Owner-only writable (0o755) is accepted.
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(own_hook_dir(&real, &kept).is_ok());
+        drop(fs::remove_dir_all(&root));
+    }
+
+    #[test]
+    fn cp29_record_lock_rejects_symlink_and_is_private() {
+        let root = std::env::temp_dir().join(format!("pc-hooks-lock-{}", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        fs::create_dir_all(&root).unwrap();
+        let lock = lock_record(&root).unwrap();
+        let mode = fs::metadata(root.join(RECORD_LOCK)).unwrap().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        // A second handle sees WouldBlock while the lock is held.
+        let other = OpenOptions::new()
+            .write(true)
+            .open(root.join(RECORD_LOCK))
+            .unwrap();
+        assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
+        drop(other);
+        drop(lock);
+        // Replacing the lock file with a symlink is refused by O_NOFOLLOW.
+        fs::remove_file(root.join(RECORD_LOCK)).unwrap();
+        let decoy = root.join("decoy");
+        fs::write(&decoy, b"").unwrap();
+        std::os::unix::fs::symlink(&decoy, root.join(RECORD_LOCK)).unwrap();
+        assert!(lock_record(&root).is_err());
+        drop(fs::remove_dir_all(&root));
+    }
+}
