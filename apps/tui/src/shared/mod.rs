@@ -1,6 +1,7 @@
 //! What every page uses. Knows no page.
 
 pub(crate) mod aim;
+pub(crate) mod consent;
 pub(crate) mod draft;
 pub(crate) mod keys;
 pub(crate) mod menu;
@@ -20,6 +21,10 @@ pub(crate) enum Place {
     Sessions,
     /// A new session in the folder of this one.
     New,
+    /// The same, with a folder of its own.
+    Apart,
+    /// The command that merges the branch of this one, for the clipboard.
+    Merge,
     /// The question whether to end the session.
     End,
     /// Looking for words in the conversation.

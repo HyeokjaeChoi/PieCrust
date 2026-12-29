@@ -166,6 +166,8 @@ fn make(
             choice: earlier.choice,
             approvals: 0,
             from,
+            // They share it, as they would share the user's own.
+            apart: earlier.apart,
         },
     )?;
     Ok(asked.id.clone())

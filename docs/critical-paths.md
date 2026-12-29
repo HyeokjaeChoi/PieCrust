@@ -22,7 +22,7 @@
 | CP-10 | 비신뢰 내용이 화면을 위장하지 못하고, 신뢰 프로세스의 I/O를 일으키지 못한다 | 보지 못한 것을 승인한다. 네트워크 정책을 우회한다 | 변환 함수 단위. 이미지와 링크가 든 기록을 재생하고 시험 서버의 접속이 0인지 확인 | property | M2b TUI, M5 GUI |
 | CP-11 | 같은 기록을 재생하면 두 UI가 승인의 모든 필드를 실제로 그리고 같은 명령을 보낸다. 한 세션의 세션 프로세스는 하나다. UI가 둘이면 먼저 온 유효한 답만 효력이 있고 둘 다 같은 결과를 보인다. 다시 붙은 UI의 상태는 계속 붙어 있던 UI와 같다. 재시작 전의 답은 새 요청에 효력이 없다 | UI마다 다른 진실, 이중 답 | TUI buffer와 GUI 접근성 트리에서 필드마다 확인. client 둘을 붙이는 component 테스트. 잠금 테스트 | 임의 시점에 끊는 property, 두 답의 경합을 Quint로 | M2a 연결과 잠금, M3 두 답, M5 두 UI |
 | CP-12 | 한 사이클이 UI마다 끝까지 돈다 | 제품을 쓸 수 없다 | 실제 바이너리와 pi, 가짜 모델 서버와 git 서버 e2e | 예약된 실제 모델 시험 | M2b 대화, M3 TUI 승인, M5 GUI |
-| CP-13 | 승인은 화면에 그려진 뒤의 새 입력으로만 된다. 그 전에 쌓인 입력은 버린다. 승인 키는 다른 dialog와 겹치지 않고 GUI의 기본 포커스는 "거부"다. 필드를 다 못 보이면 승인을 받지 않는다 | 다른 질문에 누른 키가 승인이 된다 | 승인이 뜨는 frame에 키를 넣는 테스트, 작은 화면 테스트 | property | M3 TUI, M5 GUI |
+| CP-13 | 승인은 화면에 그려진 뒤의 새 입력으로만 된다. 그 전에 쌓인 입력은 버린다. 언제 입력했는지는 앱이 처리한 때가 아니라 누른 때로 정하고, 누른 때를 알 수 없게 화면이 멈춰 있었으면 새로 그린 뒤 시간을 다시 센다. 승인 키는 다른 dialog와 겹치지 않고 GUI의 기본 포커스는 "거부"다. 필드를 다 못 보이면 승인을 받지 않는다. TUI에서 무엇을 켜거나, 돈을 쓰거나, 잃게 하는 다른 키도 그 내용이 보이고 읽을 시간이 지난 뒤에 누른 것만 받는다 | 다른 질문에 누른 키가 승인이 된다 | 승인이 뜨는 frame에 키를 넣는 테스트, 작은 화면 테스트 | property | M3 TUI, M5 GUI |
 | CP-14 | 호스트 명령은 호스트의 `PATH`에서 찾은 프로그램만 실행하고 샌드박스가 쓸 수 있는 곳의 것은 실행하지 않는다. 인수는 바뀌지 않는다. `git`과, 뿌리에서 부르는 `gh`, `hub`, `glab`은 이름으로 거부한다. 다른 프로그램이 git을 부르는 것은 막지 않는다. 샌드박스가 만든 링크로 밖에 이어지는 인수는 진짜 경로를 보인다(완전하지 않다). 환경에 키와 token이 없고, 입력과 터미널이 없고, 출력은 상한 안이다 | 에이전트가 쓴 프로그램이 사용자 권한으로 돈다 | 워크스페이스와 `PATH`에 같은 이름의 probe. 공백, 따옴표, 역슬래시, 빈 문자열, 한글 인수. 환경과 `/dev/tty` 확인. `.git/commondir`로 fsmonitor를 심은 워크스페이스에서 빈 디렉터리로 git을 부르는 probe를 돌리고 표식이 없는지 본다 | 해석과 찾기 판정의 property, mutant 0 | M3 macOS, M4 나머지 OS |
 | CP-15 **(새로 더함, 소유자 승인 전)** | 실행 환경 패널은 샌드박스 밖에서 확인한 값만 보인다. 보이는 권한은 지금 강제되는 정책과 같고, 이 세션에서 승인한 host는 따로 보인다. 비밀, 그것이 있는 자리, PieCrust 자신의 폴더는 보이지 않는다. 버전을 알려고 프로그램을 돌리지 않는다 | 열려 있는 것을 닫혔다고 믿는다. 비밀의 자리가 드러난다 | 진짜 세션의 정책과 패널을 비교 | 정책 접근자의 mutant 0 | M7 |
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델과 추론 강도는 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token은 pi의 값 그대로다. 비용은 CP-26이다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
@@ -32,9 +32,11 @@
 | CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
 | CP-21 **(새로 더함, 소유자 승인 전)** | 갈라내기와 되돌리기는 사용자의 파일, commit, 대화를 잃지 않는다. 앞 세션은 그대로 남고, 새 세션의 모델은 고른 메시지부터를 모른다. 파일은 사용자가 본 목록에서 고른 것만, 본 그대로일 때만 바뀐다. 에이전트의 편집 도구가 고치지 않은 파일은 처음에 골라 두지 않는다. 바꾸기 전에 돌아가는 길이 디스크에 있고, 30일 동안 남는다. 도중에 멈추면(kill, 가득 찬 디스크) 다음 시작이 무엇이 되돌아갔고 무엇이 아닌지 말하고, 그 상태에서도 취소할 수 있다 | 사용자의 일이 사라진다. 되돌렸다고 믿는다 | 진짜 세션을 단계마다 `kill -9`, 작은 디스크, 그 사이 바뀐 파일, 이상한 이름, 옆 세션 | 고르는 규칙의 property, mutant 0(`policy::points`) | M7 |
 | CP-22 **(새로 더함, 소유자 승인 전)** | 원격 MCP 서버의 로그인은 사용자가 누를 때만 시작하고, 브라우저는 로그인하는 곳과 token을 받는 곳, 다르면 결과를 받는 곳까지 보인 뒤 한 번 더 누를 때만 열린다. 그 로그인에 온 답만 받는다. token은 그 주소의 서버에만, refresh token은 그것을 준 로그인 서버에만 간다. 갱신은 모든 세션에서 한 번에 하나다. 로그아웃하면 이 컴퓨터에 남는 것이 없다 | 안의 코드나 다른 프로그램이 사용자의 이름으로 로그인한다. 다른 서비스의 token이 서버에 간다. 갱신이 겹쳐 로그인이 끊긴다 | loopback의 가짜 로그인 서버와 메모리의 가짜 저장소로 틀린 답, 바꿔치기, redirect, 안쪽 주소, 동시 갱신, 단계 사이의 죽음을 만든다. 진짜 로그인 서버와 진짜 Keychain은 시험하지 않는다 | parser의 놓친 mutant 0 | M7 |
+| CP-23 **(새로 더함, 소유자 승인 전)** | 사용자의 터미널은 에이전트와 같은 규칙의 둘째 샌드박스에서 돈다. 규칙은 자기 장치의 `file-ioctl` 하나만 더 있고, 어떤 터미널도 이름으로 열지 못한다. 셸이 쓴 바이트는 샌드박스 밖에서 격자로 바뀌어, 자기 칸 밖의 화면을 바꾸지 못하고 사용자의 진짜 터미널에 닿지 않는다. 친 키는 순서대로 한 번만 들어간다. **빈틈:** 안의 프로그램은 비밀번호를 묻는 척할 수 있다. 늘 보이는 줄로 말한다([ADR 0016](adr/0016-terminal.md)) | 안의 프로그램이 사용자의 다른 터미널에 명령을 밀어 넣는다. 가짜 승인 화면을 그린다 | 진짜 셸로 다른 터미널을 열고 글자를 밀어 넣는다. 아무 바이트나 넣는 property. 진짜 pi 옆의 셸 | 에이전트가 할 수 있는 일과의 짝 시험 | M7 |
 | CP-25 **(새로 더함, 소유자 승인 전)** | macOS의 샌드박스 안에서는 아무도 듣지 못한다. 안의 서버는 proxy의 표로만 밖에서 보이고, 표의 이름은 진짜 loopback으로 이어지지 않는다. 예외는 하나다: 안에서 부른, 정책의 `loopback_ports`에 있는 port. 사용자가 확인하기 전에는 밖에 내주지 않고, 내준 주소는 그 이름으로 부를 때만 답하며, 닫거나 세션이 끝나면 없다. 표가 가득 차도 pi는 LLM에 닿는다 | 페이지가 사용자의 로컬 서비스에 닿는다. 안의 코드가 승인 없이 사용자의 브라우저로 나간다 | 안의 서버와 같은 port에 덫을 놓고 표의 이름으로 부른다. 진짜 pi와 샌드박스에서 Node 서버를 띄운다 | 정책에 적은 port와 옆 port의 짝 시험 | M7 |
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 웹 검색이 읽는 결과의 길이는 문서에 없어서 넉넉히 잡을 뿐이고, 그보다 긴 검색 하나는 한도를 조금 넘을 수 있다([ADR 0020](adr/0020-web-search.md)). 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
 | CP-27 **(새로 더함, 소유자 승인 전)** | 웹 검색은 사용자가 그 세션에서 켰을 때만, 켤 때 화면에 적힌 회사로만 나간다. 안에서 정하는 것은 검색어뿐이고, 나간 검색어는 모두 밖에 남아 화면에 보인다. 안에서 고른 주소를 열라는 요청은 없다. 횟수와 비용 한도에 든다([ADR 0020](adr/0020-web-search.md)). **빈틈:** 검색어에 담긴 비밀은 막지 못하고, 켤 때 그렇게 말한다. 검색어가 주소일 수 있고, 검색하는 회사가 그것을 열지 않는다고 적은 문서는 없다 | 모르는 사이에 폴더의 내용이 나간다. 검색을 핑계로 아무 서버에나 닿는다 | 켜기 전, 끈 뒤, 다른 필드, 긴 글. 가짜 API에 도착한 것과 목록을 비교 | 검색어 property, mutant 0 | M7 |
+| CP-28 **(새로 더함, 소유자 승인 전)** | ACP로 붙은 편집기에서는 아무것도 승인되지 않는다. 무엇을 보내도 같고, 승인을 기다린다는 말과 답이 없어 거절됐다는 말은 편집기에 보인다. 편집기가 주는 파일 기능, 터미널, MCP 서버는 쓰지 않는다. 편집기가 보낸 내용은 첨부 파일의 규칙을 지나고, `file:` 주소가 닫힌 파일이면 들어가지 않는다. stdout에는 프로토콜만 나가고, 안에서 온 글은 그림이나 HTML 태그로 그려지지 않는다. 편집기가 죽어도 도는 일은 끝까지 돈다. **빈틈:** 사용자의 권한으로 도는 악의적인 편집기는 막지 못한다. `file:`이 아닌 주소에서 닫힌 파일을 찾는 것과 PieCrust의 줄에 다는 표시는 도움일 뿐이다([ADR 0017](adr/0017-editors-over-acp.md)) | 편집기의 설정이 사용자 대신 승인한다. 샌드박스가 막은 파일이 안으로 들어간다 | 가짜 편집기를 pipe로 이어 진짜 세션 프로세스, 샌드박스, pi로 돌린다. 허락하는 답을 꾸며 보내고, 깨진 줄과 너무 긴 줄을 보내고, 도중에 죽이고, 둘을 붙인다 | 심은 버그를 시험이 잡는다 | M7 |
 | CP-29 **(새로 더함, 소유자 승인 전)** | 훅과 플러그인은 pi와 같은 샌드박스 안에서만 돌고, 사용자가 자기 폴더에 두었거나 이름, 온 곳, 명령을 보고 켠 바로 그 내용만 돈다. 저장소의 훅은 돌지 않는다. 훅은 승인에 답하지 못하고, 정책을 넓히지 못하고, 밖의 경고를 지우지 못한다. 훅의 말은 PieCrust의 말이나 사용자의 말로 그려지지 않는다. 훅은 안전장치가 아니고 화면이 그렇게 말한다([ADR 0018](adr/0018-hooks-and-plugins.md)) | 저장소를 여는 것만으로 남의 명령이 돈다. 에이전트가 다음 세션에 남는다. 훅의 허락으로 묻지 않은 일이 나간다 | 진짜 pi와 가짜 모델로 저장소의 설정, 안에서의 쓰기, 읽기, 네트워크, `allow`를 준 뒤의 승인을 본다. parser 단위와 property | parser의 놓친 mutant 0 | M7 |
 | CP-30 **(새로 더함, 소유자 승인 전)** | 세션의 내용은 사용자가 그 세션에서 **마지막으로 고른** 모델의 제공사에만 간다. 고른 때부터 그렇고, pi가 아직 받아들이지 않았거나 실패했어도 앞의 제공사로 새 요청이 나가지 않는다. 키를 읽는 동안에는 아무 데도 가지 않는다. 이미 오고 있는 답은 끝까지 온다. pi나 안의 코드가 하는 말은 아무것도 열지 않는다. 갈라내거나 다시 연 세션도 사용자가 마지막으로 고른 모델로 가고, 그 모델이 표에 없어졌으면 고를 때까지 아무 데도 가지 않는다. 키는 표에 적힌 자기 제공사의 host와 경로에만 붙고, 그 제공사의 모델에만 쓴다. 표에 없는 모델과 모르는 필드는 나가지 않는다([ADR 0019](adr/0019-model-makers.md)). | 고르지 않은 회사로 코드가 나간다. 키가 다른 회사로 간다 | 제공사마다 표식 키를 심고 도착한 요청을 비교. 거짓말하는 pi, 고른 모델을 받아들이지 않는 pi, 안에서 고친 세션 파일. 진짜 pi와 가짜 서버로 표의 모델 전부 | mutant 0 | M7 |
 
@@ -80,9 +82,10 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 
 M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`의 시험은 약속대로 전화하는 가짜 서버를 쓴다. `session`의 시험은 진짜 샌드박스에서 Node 서버를 띄우고, 같은 port에 밖의 덫을 놓는다. macOS에서는 Node에 끼운 파일이, Linux와 WSL2에서는 `piecrust-inside`가 전화하므로 두 OS에서 저마다 돈다. 끼운 파일의 나머지 경우는 `packages/pi-extension/test/serve.test.ts`가 본다. 화면의 시험은 경고 없이, 또는 늦게 온 답으로 브라우저가 열리는지 본다(CP-25). 안에서 온 글이 목록을 꾸미지 못하고(CP-10), 내준 서버를 찾아 닫을 수 있다(CP-12).
 
+M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `sandbox`의 시험은 진짜 셸을 진짜 장치에 띄워 다른 터미널을 노리고, 같은 일을 에이전트의 샌드박스와 샌드박스 밖에서도 해 본다. `boundary::terminal`의 시험은 격자와 키의 번호를 본다. 조립한 세션에서는 진짜 pi 옆에서 셸을 돌린다. 끝난 것은 이름 있는 pipe로 안다.
 M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. `assembly`의 테스트는 진짜 pi와 안의 도구로 검색하고, 안의 코드가 켜려고 하는 여러 모양과 다시 연 세션을 넣고, 가짜 API에 도착한 검색어를 사용자의 목록과 비교한다. TUI의 테스트는 켜는 질문이 다 보일 때만 켜지는지 본다. GUI의 스위치는 아직 없다.
 
-M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`).
+M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 첫 모델의 키가 없는 세션이 고르기 전에 아무 데도 보내지 않는지도 본다. `core`와 `tui`의 테스트는 문서가 말하지 않은 것을 화면이 그렇게 적는지, 키 없는 제공사를 고를 수 있는 것처럼 보이지 않는지 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`).
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -643,6 +646,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_open_session_looks_like_the_others` | linux |
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | macos |
 | CP-12 | `cp12_gui_part_of_the_conversation_is_missing` | linux |
+| CP-12 | `cp12_gui_news_is_said_in_the_colour_of_a_warning` | all |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | macos |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens` | linux |
 | CP-12 | `cp12_gui_place_found_is_lost_while_a_panel_opens_in_a_wide_window` | macos |
@@ -729,6 +733,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_two_uis_of_one_session_differ_or_one_cannot_end_it` | macos |
 | CP-12 | `cp12_two_uis_of_one_session_differ_or_one_cannot_end_it` | linux |
 | CP-13 | `cp13_answer_counts_for_a_question_that_nobody_has_read` | all |
+| CP-13 | `cp13_key_that_waited_for_a_ui_answers_what_nobody_has_read` | all |
 | CP-11 | `cp11_answer_is_for_another_question_or_goes_twice` | all |
 | CP-11 | `cp11_unknown_results_are_not_told_or_shout_for_ever` | all |
 | CP-11 | `cp11_two_commands_look_the_same` | all |
@@ -739,7 +744,12 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-11 | `cp11_gui_press_for_the_session_that_is_left_answers_its_question` | linux |
 | CP-11 | `cp11_approval_leaves_out_something_that_was_asked_for` | all |
 | CP-10 | `cp10_command_draws_what_only_piecrust_may` | all |
+| CP-13 | `cp13_key_that_waited_makes_a_pause_before_the_next_one` | all |
 | CP-13 | `cp13_key_that_was_pressed_before_the_question_answers_it` | all |
+| CP-13 | `cp13_tui_card_is_seen_before_it_was_written` | all |
+| CP-13 | `cp13_tui_input_that_waited_looks_like_a_new_one` | all |
+| CP-13 | `cp13_tui_key_that_waited_for_a_screen_that_stood_still_answers` | all |
+| CP-13 | `cp13_tui_loop_hears_a_key_as_if_it_was_pressed_only_then` | all |
 | CP-13 | `cp13_approval_counts_before_its_end_was_on_the_screen` | all |
 | CP-13 | `cp13_writing_or_a_key_of_another_page_answers_a_question` | all |
 | CP-13 | `cp13_refusing_and_stopping_leaves_the_work_or_the_question` | all |
@@ -748,6 +758,9 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-11 | `cp11_gui_approval_leaves_out_something_that_was_asked_for` | linux |
 | CP-13 | `cp13_gui_key_or_press_from_before_the_question_answers_it` | macos |
 | CP-13 | `cp13_gui_key_or_press_from_before_the_question_answers_it` | linux |
+| CP-13 | `cp13_gui_press_that_waited_for_a_window_that_stood_still_answers` | all |
+| CP-13 | `cp13_gui_window_that_stood_still_counts_the_time` | all |
+| CP-13 | `cp13_gui_frame_of_the_question_before_shows_the_next_one` | all |
 | CP-13 | `cp13_gui_approval_counts_before_its_end_was_on_the_screen` | macos |
 | CP-13 | `cp13_gui_approval_counts_before_its_end_was_on_the_screen` | linux |
 | CP-13 | `cp13_gui_enter_or_a_shortcut_approves` | macos |
@@ -1144,6 +1157,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-08 | `cp08_turn_without_any_ui_never_ends` | linux |
 | CP-08 | `cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again` | macos |
 | CP-08 | `cp08_stopped_ui_keeps_its_turn_running_or_starts_the_session_again` | linux |
+| CP-08 | `cp08_ui_that_answers_is_cut_while_its_prompt_waits` | macos |
+| CP-08 | `cp08_ui_that_answers_is_cut_while_its_prompt_waits` | linux |
 | CP-09 | `cp09_session_that_continues_waits_for_the_harness_before_it` | all |
 | CP-09 | `cp09_diff_without_an_end_holds_up_the_session` | macos |
 | CP-09 | `cp09_diff_without_an_end_holds_up_the_session` | linux |
@@ -1397,6 +1412,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-04 | `cp04_deletion_follows_a_link_out_of_the_session` | linux |
 | CP-04 | `cp04_session_is_deleted_without_saying_what_is_lost` | all |
 | CP-04 | `cp04_question_whether_to_delete_comes_over_something_else` | all |
+| CP-04 | `cp04_keys_from_before_the_question_delete_a_session` | all |
 | CP-04 | `cp04_gui_session_is_deleted_without_saying_what_is_lost` | all |
 | CP-04 | `cp04_gui_question_whether_to_delete_comes_over_something_else` | all |
 | CP-04 | `cp04_gui_refused_deletion_goes_unnoticed` | all |
@@ -1477,7 +1493,9 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_model_is_told_another_name_than_that_of_its_commits` | macos |
 | CP-12 | `cp12_model_is_told_another_name_than_that_of_its_commits` | linux |
 | CP-12 | `cp12_changed_instructions_are_not_announced` | all |
+| CP-12 | `cp12_size_of_a_file_is_said_in_another_form_than_elsewhere` | all |
 | CP-12 | `cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing` | all |
+| CP-19 | `cp19_key_from_before_a_plan_answers_it` | all |
 | CP-12 | `cp12_instructions_are_not_shown_as_the_model_got_them` | all |
 | CP-12 | `cp12_gui_plan_or_list_of_steps_is_not_shown_or_its_buttons_do_another_thing` | all |
 | CP-12 | `cp12_gui_command_for_plan_mode_does_not_switch_it` | all |
@@ -1490,6 +1508,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-08 | `cp08_words_of_the_user_are_taken_for_the_stop_of_a_job` | all |
 | CP-14 | `cp14_job_from_inside_is_shown_as_a_host_command` | all |
 | CP-08 | `cp08_stop_of_a_job_hits_another_one` | all |
+| CP-08 | `cp08_mark_goes_to_another_job_by_itself` | all |
 | CP-08 | `cp08_stop_of_a_host_command_is_not_the_stop_of_the_run` | all |
 | CP-12 | `cp12_end_of_a_job_goes_unnoticed` | all |
 | CP-12 | `cp12_page_of_jobs_shows_what_is_no_longer_so` | all |
@@ -1549,6 +1568,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_comment_is_sent_for_other_lines` | all |
 | CP-12 | `cp12_changed_hunk_stays_seen` | all |
 | CP-12 | `cp12_discard_in_the_tui_names_another_hunk` | all |
+| CP-12 | `cp12_key_from_before_a_hunk_discards_it` | all |
 | CP-12 | `cp12_comment_in_the_tui_quotes_other_lines` | all |
 | CP-12 | `cp12_seen_hunk_in_the_tui_writes_something` | all |
 | CP-12 | `cp12_gui_discard_names_another_file_or_cannot_be_undone` | all |
@@ -1570,6 +1590,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-17 | `cp17_tui_proposals_put_away_block_the_later_ones` | all |
 | CP-17 | `cp17_tui_note_names_another_session_than_its_own` | all |
 | CP-17 | `cp17_tui_time_before_a_key_counts_runs_under_a_card` | all |
+| CP-17 | `cp17_tui_key_that_waited_for_a_screen_that_stood_still_counts` | all |
 | CP-17 | `cp17_gui_kept_text_is_not_what_was_shown` | all |
 | CP-17 | `cp17_gui_click_after_the_list_moved_keeps_another_proposal` | all |
 | CP-17 | `cp17_gui_note_is_forgotten_without_a_press` | all |
@@ -1577,6 +1598,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-17 | `cp17_gui_proposal_is_kept_before_all_of_it_was_on_the_screen` | all |
 | CP-17 | `cp17_gui_proposals_put_away_block_the_later_ones` | all |
 | CP-17 | `cp17_gui_time_before_a_press_counts_runs_under_another_page` | all |
+| CP-17 | `cp17_gui_press_that_waited_for_a_window_that_stood_still_counts` | all |
 | CP-17 | `cp17_two_sessions_lose_an_entry` | macos |
 | CP-17 | `cp17_two_sessions_lose_an_entry` | linux |
 | CP-17 | `cp17_note_waits_without_end_for_another_writer` | macos |
@@ -1742,9 +1764,15 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-13 | `cp13_gui_code_font_is_not_ours_or_breaks_its_columns` | macos |
 | CP-13 | `cp13_gui_code_font_is_not_ours_or_breaks_its_columns` | linux |
 | CP-13 | `cp13_gui_menu_of_the_rail_stays_over_an_approval` | all |
+| CP-11 | `cp11_gui_approval_shows_an_empty_box_for_a_sign` | all |
+| CP-11 | `cp11_gui_values_that_cannot_be_drawn_look_alike` | all |
+| CP-11 | `cp11_gui_words_under_a_value_are_taken_for_a_part_of_it` | all |
+| CP-11 | `cp11_gui_words_under_a_value_are_those_of_the_question_before` | all |
+| CP-11 | `cp11_gui_path_in_a_warning_that_cannot_be_drawn_looks_like_another` | all |
 | CP-12 | `cp12_gui_theme_or_status_line_is_not_what_was_chosen` | all |
 | CP-12 | `cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy` | all |
 | CP-12 | `cp12_gui_command_of_a_remedy_has_nothing_that_copies_it` | all |
+| CP-12 | `cp12_gui_command_of_a_key_that_is_missing_later_cannot_be_copied` | all |
 | CP-12 | `cp12_gui_command_of_a_missing_key_cannot_be_copied_or_is_lost_among_prose` | all |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | macos |
 | CP-05 | `cp05_doctor_calls_the_sandbox_well_where_no_session_can_start` | linux |
@@ -1827,6 +1855,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_message_comes_back_with_the_list_of_its_files` | all |
 | CP-21 | `cp21_killed_restore_loses_a_file` | macos |
 | CP-21 | `cp21_killed_restore_loses_a_file` | linux |
+| CP-21 | `cp21_writer_changes_the_next_file_after_its_session_was_killed` | macos |
+| CP-21 | `cp21_writer_changes_the_next_file_after_its_session_was_killed` | linux |
 | CP-21 | `cp21_first_prompt_is_taken_for_one_of_an_earlier_process` | macos |
 | CP-21 | `cp21_first_prompt_is_taken_for_one_of_an_earlier_process` | linux |
 | CP-21 | `cp21_message_shows_the_files_of_another_run` | macos |
@@ -1837,8 +1867,12 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_file_of_a_long_edit_is_not_known` | linux |
 | CP-21 | `cp21_undo_takes_a_change_of_the_user_along` | macos |
 | CP-21 | `cp21_undo_takes_a_change_of_the_user_along` | linux |
-| CP-21 | `cp21_killed_undo_loses_a_file_or_its_way_back` | macos |
-| CP-21 | `cp21_killed_undo_loses_a_file_or_its_way_back` | linux |
+| CP-21 | `cp21_undo_killed_before_a_file_loses_one_or_its_way_back` | macos |
+| CP-21 | `cp21_undo_killed_before_a_file_loses_one_or_its_way_back` | linux |
+| CP-21 | `cp21_undo_killed_half_way_loses_a_file_or_its_way_back` | macos |
+| CP-21 | `cp21_undo_killed_half_way_loses_a_file_or_its_way_back` | linux |
+| CP-21 | `cp21_undo_killed_after_the_files_loses_one_or_its_way_back` | macos |
+| CP-21 | `cp21_undo_killed_after_the_files_loses_one_or_its_way_back` | linux |
 | CP-21 | `cp21_half_an_undo_is_told_as_a_whole_one` | macos |
 | CP-21 | `cp21_half_an_undo_is_told_as_a_whole_one` | linux |
 | CP-21 | `cp21_undo_overwrites_what_changed_since_it_was_shown` | macos |
@@ -1849,6 +1883,10 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_file_with_an_odd_name_is_lost_or_not_put_back` | linux |
 | CP-21 | `cp21_slow_recording_holds_up_the_run_or_is_not_said` | macos |
 | CP-21 | `cp21_slow_recording_holds_up_the_run_or_is_not_said` | linux |
+| CP-08 | `cp08_refused_prompt_holds_up_what_its_ui_says_next` | macos |
+| CP-08 | `cp08_refused_prompt_holds_up_what_its_ui_says_next` | linux |
+| CP-21 | `cp21_refused_prompt_ends_the_recording_of_a_later_run` | macos |
+| CP-21 | `cp21_refused_prompt_ends_the_recording_of_a_later_run` | linux |
 | CP-21 | `cp21_way_back_goes_early_or_unsaid` | macos |
 | CP-21 | `cp21_way_back_goes_early_or_unsaid` | linux |
 | CP-21 | `cp21_full_disk_loses_a_file` | macos |
@@ -1909,6 +1947,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_refused_restore_is_not_seen_or_ends_the_session` | all |
 | CP-21 | `cp21_ways_back_are_missing_or_shown_when_there_are_none` | all |
 | CP-21 | `cp21_way_back_undoes_another_or_does_not_restart_its_own_session` | all |
+| CP-21 | `cp21_enter_from_before_the_list_puts_files_back` | all |
 | CP-21 | `cp21_row_says_what_was_done_and_not_what_will_happen` | all |
 | CP-21 | `cp21_yes_deletes_files_without_saying_so` | all |
 | CP-21 | `cp21_way_back_is_not_offered_where_it_was_said` | all |
@@ -1971,6 +2010,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-25 | `cp25_list_of_servers_floods_a_ui` | linux |
 | CP-25 | `cp25_server_of_another_session_is_still_listed` | all |
 | CP-25 | `cp25_server_is_offered_without_the_users_word` | all |
+| CP-25 | `cp25_yes_from_before_the_warning_opens_a_server` | all |
 | CP-25 | `cp25_gui_server_is_offered_without_the_users_word` | all |
 | CP-10 | `cp10_page_of_servers_disguises_itself` | all |
 | CP-10 | `cp10_gui_page_of_servers_disguises_itself` | all |
@@ -1990,6 +2030,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_scroll_area_or_title_is_a_stop_of_the_keyboard_in_the_later_panels_of_a_wide_window` | all |
 | CP-12 | `cp12_gui_panel_opened_by_its_key_takes_the_keyboard_to_what_is_not_chosen` | all |
 | CP-12 | `cp12_gui_card_cuts_its_buttons_or_cannot_be_read_to_its_end_by_keys` | all |
+| CP-12 | `cp12_gui_help_ends_between_two_rows_as_if_it_were_whole` | all |
 | CP-12 | `cp12_gui_tooltip_of_a_button_above_the_code_covers_it` | all |
 | CP-12 | `cp12_gui_tooltip_of_a_hunk_button_covers_the_counted_lines` | all |
 | CP-12 | `cp12_hint_for_a_server_is_missing_or_stays` | all |
@@ -2013,6 +2054,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_skill_of_the_workspace_works_without_a_yes_or_after_it_changed` | linux |
 | CP-12 | `cp12_changed_skill_is_turned_off_without_a_word` | all |
 | CP-12 | `cp12_skill_of_the_workspace_cannot_be_confirmed_after_reading_it` | all |
+| CP-12 | `cp12_skill_is_turned_on_by_a_key_from_before_it` | all |
 | CP-12 | `cp12_menu_hides_who_wrote_a_command_or_review_is_not_sent` | all |
 | CP-12 | `cp12_gui_skill_of_the_workspace_cannot_be_confirmed_after_reading_it` | all |
 | CP-12 | `cp12_gui_menu_hides_who_wrote_a_command_or_review_is_not_sent` | all |
@@ -2081,6 +2123,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_panel_of_the_rail_cannot_be_reached_or_closed_in_a_usual_window` | all |
 | CP-12 | `cp12_gui_icon_moves_under_the_pointer_when_another_panel_opens` | all |
 | CP-12 | `cp12_gui_sign_of_a_panel_in_the_menu_is_not_seen` | all |
+| CP-12 | `cp12_gui_state_of_a_row_in_the_menu_of_the_rail_moves_its_shortcut` | all |
 | CP-12 | `cp12_gui_menu_of_the_rail_leaves_the_smallest_window` | all |
 | CP-26 | `cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch` | all |
 | CP-26 | `cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation` | all |
@@ -2092,6 +2135,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-26 | `cp26_gui_costs_panel_does_not_fit_a_narrow_window` | all |
 | CP-26 | `cp26_cost_panel_leaves_out_a_line_a_note_or_a_switch` | all |
 | CP-26 | `cp26_enter_sends_another_order_than_that_of_the_picked_line` | all |
+| CP-26 | `cp26_enter_from_before_the_panel_costs_more` | all |
 | CP-26 | `cp26_panel_shows_an_old_state_or_the_mark_moves_to_another_choice` | all |
 | CP-26 | `cp26_typed_limit_is_lost_or_sent_without_being_an_amount` | all |
 | CP-26 | `cp26_damaged_record_hides_what_is_wrong_or_a_way_out` | all |
@@ -2154,6 +2198,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-26 | `cp26_some_order_of_requests_and_answers_passes_the_limit` | all |
 | CP-26 | `cp26_spending_differs_from_the_specification_on_a_recorded_run` | all |
 | CP-26 | `cp26_price_is_not_the_documented_one` | all |
+| CP-26 | `cp26_work_that_is_bound_to_one_country_has_the_usual_price` | all |
+| CP-26 | `cp26_answer_from_one_country_is_taken_for_one_from_anywhere` | all |
 | CP-26 | `cp26_long_request_to_haiku_costs_as_much_as_a_short_one` | all |
 | CP-26 | `cp26_part_of_a_millionth_is_not_counted` | all |
 | CP-26 | `cp26_fast_mode_costs_what_the_same_model_costs_without_it` | all |
@@ -2237,8 +2283,9 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-06 | `cp06_oauth_secret_is_in_an_error` | all |
 | CP-22 | `cp22_follower_waits_for_nothing` | all |
 | CP-22 | `cp22_gui_sign_in_opens_without_the_users_word` | all |
-| CP-22 | `cp22_gui_yes_is_in_sight_before_what_speaks_against_it` | all |
+| CP-22 | `cp22_gui_yes_counts_before_what_speaks_against_it_was_in_sight` | all |
 | CP-22 | `cp22_sign_in_opens_without_the_users_word` | all |
+| CP-22 | `cp22_yes_from_before_the_card_opens_a_sign_in` | all |
 | CP-06 | `cp06_sign_in_is_an_argument_or_a_file_of_its_own` | linux |
 | CP-22 | `cp22_card_leaves_out_where_something_goes` | all |
 | CP-06 | `cp06_oauth_secret_is_shown_or_seen_inside` | macos |
@@ -2256,10 +2303,79 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-22 | `cp22_token_that_cannot_be_used_is_kept` | all |
 | CP-22 | `cp22_kept_sign_in_is_read_as_another` | all |
 | CP-22 | `cp22_old_token_comes_back_after_a_refresh` | all |
-| CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | macos |
-| CP-21 | `cp21_undo_differs_from_a_model_that_keeps_every_copy` | linux |
-| CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | macos |
-| CP-21 | `cp21_kill_leaves_what_a_model_that_keeps_every_copy_does_not_have` | linux |
+| CP-21 | `cp21_first_undos_differ_from_a_model_that_keeps_every_copy` | macos |
+| CP-21 | `cp21_first_undos_differ_from_a_model_that_keeps_every_copy` | linux |
+| CP-21 | `cp21_second_undos_differ_from_a_model_that_keeps_every_copy` | macos |
+| CP-21 | `cp21_second_undos_differ_from_a_model_that_keeps_every_copy` | linux |
+| CP-21 | `cp21_third_undos_differ_from_a_model_that_keeps_every_copy` | macos |
+| CP-21 | `cp21_third_undos_differ_from_a_model_that_keeps_every_copy` | linux |
+| CP-21 | `cp21_first_kills_leave_what_a_model_that_keeps_every_copy_does_not_have` | macos |
+| CP-21 | `cp21_first_kills_leave_what_a_model_that_keeps_every_copy_does_not_have` | linux |
+| CP-21 | `cp21_second_kills_leave_what_a_model_that_keeps_every_copy_does_not_have` | macos |
+| CP-21 | `cp21_second_kills_leave_what_a_model_that_keeps_every_copy_does_not_have` | linux |
+| CP-01 | `cp01_push_from_the_terminal_is_sent_without_a_yes` | macos |
+| CP-01 | `cp01_push_from_the_terminal_is_sent_without_a_yes` | linux |
+| CP-04 | `cp04_agent_reads_the_terminal_of_the_user` | macos |
+| CP-04 | `cp04_agent_reads_the_terminal_of_the_user` | linux |
+| CP-04 | `cp04_commit_of_the_terminal_is_lost_when_it_closes` | macos |
+| CP-04 | `cp04_commit_of_the_terminal_is_lost_when_it_closes` | linux |
+| CP-04 | `cp04_next_shell_waits_for_commits_or_the_end_of_the_session_does_not` | macos |
+| CP-04 | `cp04_next_shell_waits_for_commits_or_the_end_of_the_session_does_not` | linux |
+| CP-08 | `cp08_terminal_outlives_its_session` | macos |
+| CP-08 | `cp08_terminal_outlives_its_session` | linux |
+| CP-12 | `cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked` | macos |
+| CP-12 | `cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked` | linux |
+| CP-13 | `cp13_key_for_the_terminal_answers_an_approval` | all |
+| CP-13 | `cp13_key_for_the_terminal_that_waited_answers_an_approval` | all |
+| CP-13 | `cp13_gui_key_for_the_terminal_that_waited_answers_an_approval` | all |
+| CP-13 | `cp13_pause_from_before_a_question_was_read_makes_it_hear_a_shell` | all |
+| CP-13 | `cp13_held_key_for_the_terminal_approves` | all |
+| CP-13 | `cp13_held_key_is_taken_for_a_new_one` | all |
+| CP-23 | `cp23_any_output_draws_outside_its_place` | macos |
+| CP-23 | `cp23_any_output_draws_outside_its_place` | linux |
+| CP-23 | `cp23_key_does_nothing_because_a_script_started_the_session` | macos |
+| CP-23 | `cp23_key_does_nothing_because_a_script_started_the_session` | linux |
+| CP-23 | `cp23_key_ends_the_watcher` | macos |
+| CP-23 | `cp23_key_ends_the_watcher` | linux |
+| CP-23 | `cp23_key_has_other_bytes_than_in_a_terminal` | all |
+| CP-23 | `cp23_key_is_lost_or_sent_twice_by_the_ui` | all |
+| CP-23 | `cp23_key_is_typed_twice_or_out_of_order_or_at_another_shell` | macos |
+| CP-23 | `cp23_key_is_typed_twice_or_out_of_order_or_at_another_shell` | linux |
+| CP-23 | `cp23_key_of_the_terminal_does_something_in_the_ui` | all |
+| CP-23 | `cp23_paste_presses_a_key_or_is_cut` | all |
+| CP-23 | `cp23_shell_of_a_terminal_cannot_use_it` | macos |
+| CP-23 | `cp23_shell_of_a_terminal_cannot_use_it` | linux |
+| CP-23 | `cp23_state_of_the_terminal_is_not_told` | all |
+| CP-23 | `cp23_survivor_opens_the_next_terminal_of_the_same_name` | macos |
+| CP-23 | `cp23_survivor_opens_the_next_terminal_of_the_same_name` | linux |
+| CP-23 | `cp23_terminal_answers_what_nobody_asked` | macos |
+| CP-23 | `cp23_terminal_answers_what_nobody_asked` | linux |
+| CP-23 | `cp23_terminal_draws_outside_its_place` | all |
+| CP-23 | `cp23_terminal_goes_back_further_than_it_has` | macos |
+| CP-23 | `cp23_terminal_goes_back_further_than_it_has` | linux |
+| CP-23 | `cp23_terminal_has_more_rights_than_the_agent` | macos |
+| CP-23 | `cp23_terminal_has_more_rights_than_the_agent` | linux |
+| CP-23 | `cp23_terminal_reaches_another_terminal` | macos |
+| CP-23 | `cp23_terminal_reaches_another_terminal` | linux |
+| CP-23 | `cp23_terminal_shows_a_colour_of_an_approval` | macos |
+| CP-23 | `cp23_terminal_shows_a_colour_of_an_approval` | linux |
+| CP-23 | `cp23_terminal_shows_an_older_screen_or_stands_still` | all |
+| CP-23 | `cp23_terminal_opens_more_than_its_own_device` | macos |
+| CP-23 | `cp23_answer_waits_for_all_that_a_program_repeats` | macos |
+| CP-23 | `cp23_answer_waits_for_all_that_a_program_repeats` | linux |
+| CP-23 | `cp23_piece_has_more_than_a_few_bytes` | macos |
+| CP-23 | `cp23_piece_has_more_than_a_few_bytes` | linux |
+| CP-23 | `cp23_end_waits_for_what_a_program_repeats` | macos |
+| CP-23 | `cp23_end_waits_for_what_a_program_repeats` | linux |
+| CP-23 | `cp23_broken_shell_takes_the_next_one_along` | macos |
+| CP-23 | `cp23_broken_shell_takes_the_next_one_along` | linux |
+| CP-23 | `cp23_sign_in_a_cell_ends_the_line` | macos |
+| CP-23 | `cp23_sign_in_a_cell_ends_the_line` | linux |
+| CP-23 | `cp23_string_without_an_end_fills_the_memory` | macos |
+| CP-23 | `cp23_string_without_an_end_fills_the_memory` | linux |
+| CP-23 | `cp23_key_is_lost_while_older_lines_are_looked_at` | all |
+| CP-21 | `cp21_terminal_writes_while_files_are_put_back` | macos |
+| CP-21 | `cp21_terminal_writes_while_files_are_put_back` | linux |
 | CP-04 | `cp04_undo_brings_back_a_repository_that_runs_a_program` | macos |
 | CP-04 | `cp04_undo_brings_back_a_repository_that_runs_a_program` | linux |
 | CP-04 | `cp04_name_leads_out_of_an_open_folder` | macos |
@@ -2316,6 +2432,19 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-27 | `cp27_damaged_list_is_taken_for_an_empty_one` | linux |
 | CP-27 | `cp27_list_that_cannot_be_written_is_not_seen` | macos |
 | CP-27 | `cp27_list_that_cannot_be_written_is_not_seen` | linux |
+| CP-12 | `cp12_gui_composed_hangul_is_typed_twice_or_lost` | all |
+| CP-12 | `cp12_gui_conversation_jumps_when_the_sheet_of_the_terminal_moves` | all |
+| CP-12 | `cp12_gui_copied_rows_of_the_terminal_are_not_what_is_shown` | all |
+| CP-12 | `cp12_gui_sentence_of_the_terminal_is_cut_or_takes_the_room_of_the_shell` | all |
+| CP-12 | `cp12_gui_terminal_ends_a_shell_unasked` | all |
+| CP-12 | `cp12_gui_terminal_leaves_nothing_of_the_conversation` | all |
+| CP-12 | `cp12_gui_terminal_opens_a_shell_unasked` | all |
+| CP-13 | `cp13_gui_sheet_of_the_terminal_covers_an_approval` | all |
+| CP-23 | `cp23_gui_colour_of_the_terminal_is_hard_to_read_or_one_of_an_approval` | all |
+| CP-23 | `cp23_gui_inverse_run_of_the_terminal_cannot_be_read` | all |
+| CP-23 | `cp23_gui_key_of_the_terminal_does_something_in_the_ui` | all |
+| CP-23 | `cp23_gui_sign_of_the_terminal_is_wider_than_its_cells` | all |
+| CP-23 | `cp23_gui_state_of_the_terminal_is_not_told` | all |
 | CP-26 | `cp26_branched_session_allows_more_answers_that_were_cut_off` | macos |
 | CP-26 | `cp26_branched_session_allows_more_answers_that_were_cut_off` | linux |
 | CP-21 | `cp21_large_folder_is_recorded_or_not_said` | macos |
@@ -2350,6 +2479,9 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-27 | `cp27_state_searches_without_the_user_or_in_the_next_process` | all |
 | CP-27 | `cp27_search_is_on_without_the_users_word_or_all_that_it_means` | all |
 | CP-27 | `cp27_question_about_the_search_stays_when_it_means_nothing` | all |
+| CP-27 | `cp27_yes_from_before_the_question_turns_the_search_on` | all |
+| CP-27 | `cp27_yes_that_waited_for_a_screen_that_stood_still_turns_the_search_on` | all |
+| CP-27 | `cp27_yes_right_after_an_approval_turns_the_search_on` | all |
 | CP-27 | `cp27_headless_run_searches_unasked_or_does_not_say_who_gets_the_words` | all |
 | CP-27 | `cp27_headless_run_begins_before_its_search_is_on` | all |
 | CP-30 | `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after` | macos |
@@ -2366,6 +2498,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_turn_that_runs_stops_when_the_user_changes_the_maker` | linux |
 | CP-30 | `cp30_choice_that_is_not_written_down_changes_the_model` | macos |
 | CP-30 | `cp30_choice_that_is_not_written_down_changes_the_model` | linux |
+| CP-30 | `cp30_another_model_comes_under_the_mark` | all |
 | CP-30 | `cp30_choice_without_a_key_changes_the_model_or_says_nothing` | macos |
 | CP-30 | `cp30_choice_without_a_key_changes_the_model_or_says_nothing` | linux |
 | CP-30 | `cp30_branch_goes_on_with_another_model_than_the_chosen_one` | macos |
@@ -2374,6 +2507,72 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone` | linux |
 | CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | macos |
 | CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | linux |
+| CP-28 | `cp28_broken_line_is_taken_for_a_request_or_ends_the_connection` | all |
+| CP-28 | `cp28_line_without_an_end_fills_the_memory_or_hides_the_next_one` | all |
+| CP-28 | `cp28_message_takes_more_than_one_line` | all |
+| CP-28 | `cp28_session_opens_in_the_home_or_where_no_folder_is` | all |
+| CP-28 | `cp28_time_of_a_session_is_not_the_one_that_was_kept` | all |
+| CP-28 | `cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name` | macos |
+| CP-28 | `cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name` | linux |
+| CP-28 | `cp28_name_of_a_file_puts_words_into_the_prompt_of_the_editor` | macos |
+| CP-28 | `cp28_name_of_a_file_puts_words_into_the_prompt_of_the_editor` | linux |
+| CP-28 | `cp28_content_from_the_editor_goes_around_the_rules_for_attached_files` | macos |
+| CP-28 | `cp28_content_from_the_editor_goes_around_the_rules_for_attached_files` | linux |
+| CP-28 | `cp28_editor_misses_or_repeats_what_the_session_says` | macos |
+| CP-28 | `cp28_editor_misses_or_repeats_what_the_session_says` | linux |
+| CP-28 | `cp28_call_that_waits_for_an_approval_looks_like_one_that_runs` | macos |
+| CP-28 | `cp28_call_that_waits_for_an_approval_looks_like_one_that_runs` | linux |
+| CP-28 | `cp28_model_names_a_file_outside_the_workspace_to_the_editor` | macos |
+| CP-28 | `cp28_model_names_a_file_outside_the_workspace_to_the_editor` | linux |
+| CP-28 | `cp28_words_from_inside_stand_as_a_line_of_piecrust` | macos |
+| CP-28 | `cp28_words_from_inside_stand_as_a_line_of_piecrust` | linux |
+| CP-28 | `cp28_editor_shows_another_mode_model_or_plan_than_the_session_has` | macos |
+| CP-28 | `cp28_editor_shows_another_mode_model_or_plan_than_the_session_has` | linux |
+| CP-28 | `cp28_editor_does_not_hear_that_nobody_answered` | macos |
+| CP-28 | `cp28_editor_does_not_hear_that_nobody_answered` | linux |
+| CP-28 | `cp28_prompt_ends_in_another_way_than_its_run` | macos |
+| CP-28 | `cp28_prompt_ends_in_another_way_than_its_run` | linux |
+| CP-28 | `cp28_editor_opens_or_asks_without_a_limit` | macos |
+| CP-28 | `cp28_editor_opens_or_asks_without_a_limit` | linux |
+| CP-28 | `cp28_editor_does_not_get_the_conversation_it_has_opened` | macos |
+| CP-28 | `cp28_editor_does_not_get_the_conversation_it_has_opened` | linux |
+| CP-28 | `cp28_editor_approves_something` | macos |
+| CP-28 | `cp28_editor_approves_something` | linux |
+| CP-28 | `cp28_broken_or_hostile_editor_gets_more_than_an_error` | macos |
+| CP-28 | `cp28_broken_or_hostile_editor_gets_more_than_an_error` | linux |
+| CP-28 | `cp28_work_stops_or_is_lost_with_the_editor` | macos |
+| CP-28 | `cp28_work_stops_or_is_lost_with_the_editor` | linux |
+| CP-28 | `cp28_two_editors_in_one_session_show_different_conversations` | macos |
+| CP-28 | `cp28_two_editors_in_one_session_show_different_conversations` | linux |
+| CP-28 | `cp28_choice_or_file_of_the_editor_does_not_reach_the_model` | macos |
+| CP-28 | `cp28_choice_or_file_of_the_editor_does_not_reach_the_model` | linux |
+| CP-28 | `cp28_text_from_inside_has_the_sign_of_piecrust` | macos |
+| CP-28 | `cp28_text_from_inside_has_the_sign_of_piecrust` | linux |
+| CP-28 | `cp28_denied_file_comes_in_under_another_scheme` | macos |
+| CP-28 | `cp28_denied_file_comes_in_under_another_scheme` | linux |
+| CP-28 | `cp28_place_that_does_not_answer_holds_the_editor` | all |
+| CP-28 | `cp28_editor_draws_an_image_a_tag_or_a_character_from_inside` | all |
+| CP-28 | `cp28_code_from_inside_gets_marks_that_nobody_wrote` | all |
+| CP-28 | `cp28_fence_that_was_left_open_turns_the_next_message_round` | all |
+| CP-28 | `cp28_words_from_inside_leave_the_code_that_they_stand_in` | all |
+| CP-28 | `cp28_image_or_tag_loads_from_some_place_in_a_text` | all |
+| CP-28 | `cp28_changed_text_loads_something` | all |
+| CP-28 | `cp28_link_of_the_workspace_leads_the_editor_out` | macos |
+| CP-28 | `cp28_link_of_the_workspace_leads_the_editor_out` | linux |
+| CP-28 | `cp28_harmless_address_is_refused_as_a_closed_file` | macos |
+| CP-28 | `cp28_harmless_address_is_refused_as_a_closed_file` | linux |
+| CP-28 | `cp28_text_from_inside_is_drawn_as_an_image_or_a_tag` | macos |
+| CP-28 | `cp28_text_from_inside_is_drawn_as_an_image_or_a_tag` | linux |
+| CP-28 | `cp28_message_stands_in_the_code_of_the_one_before` | macos |
+| CP-28 | `cp28_message_stands_in_the_code_of_the_one_before` | linux |
+| CP-28 | `cp28_folder_that_does_not_answer_holds_the_editor` | macos |
+| CP-28 | `cp28_folder_that_does_not_answer_holds_the_editor` | linux |
+| CP-28 | `cp28_run_that_failed_without_a_connection_looks_whole` | macos |
+| CP-28 | `cp28_run_that_failed_without_a_connection_looks_whole` | linux |
+| CP-28 | `cp28_question_of_the_model_waits_or_is_answered_for_another_screen` | macos |
+| CP-28 | `cp28_question_of_the_model_waits_or_is_answered_for_another_screen` | linux |
+| CP-28 | `cp28_work_of_a_session_that_the_editor_has_closed_goes_on` | macos |
+| CP-28 | `cp28_work_of_a_session_that_the_editor_has_closed_goes_on` | linux |
 | CP-29 | `cp29_field_of_a_hook_is_read_as_another` | all |
 | CP-29 | `cp29_unused_part_of_a_hook_is_not_named` | all |
 | CP-29 | `cp29_hooks_beyond_the_limit_are_used_or_not_named` | all |
@@ -2408,3 +2607,68 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-08 | `cp08_hook_outlives_a_stopped_run` | linux |
 | CP-12 | `cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it` | macos |
 | CP-12 | `cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it` | linux |
+| CP-30 | `cp30_change_of_maker_is_not_said` | macos |
+| CP-30 | `cp30_change_of_maker_is_not_said` | linux |
+| CP-30 | `cp30_headless_run_begins_with_a_model_that_only_pi_has_chosen` | all |
+| CP-30 | `cp30_session_without_its_first_key_does_not_open_or_sends_unasked` | macos |
+| CP-30 | `cp30_session_without_its_first_key_does_not_open_or_sends_unasked` | linux |
+| CP-30 | `cp30_conversation_without_its_key_does_not_open_or_sends_unasked` | macos |
+| CP-30 | `cp30_conversation_without_its_key_does_not_open_or_sends_unasked` | linux |
+| CP-30 | `cp30_key_page_says_what_no_document_says` | all |
+| CP-30 | `cp30_maker_without_a_key_looks_usable` | all |
+| CP-04 | `cp04_folder_of_its_own_runs_what_the_repository_names` | macos |
+| CP-04 | `cp04_folder_of_its_own_runs_what_the_repository_names` | linux |
+| CP-04 | `cp04_session_in_a_folder_of_its_own_changes_the_users_or_another_branch` | macos |
+| CP-04 | `cp04_session_in_a_folder_of_its_own_changes_the_users_or_another_branch` | linux |
+| CP-07 | `cp07_what_the_policy_denies_is_open_in_a_folder_of_its_own` | macos |
+| CP-07 | `cp07_what_the_policy_denies_is_open_in_a_folder_of_its_own` | linux |
+| CP-21 | `cp21_folder_of_its_own_goes_with_more_than_the_user_was_told` | macos |
+| CP-21 | `cp21_folder_of_its_own_goes_with_more_than_the_user_was_told` | linux |
+| CP-21 | `cp21_folder_of_its_own_is_left_half_made_or_goes_with_work_in_it` | macos |
+| CP-21 | `cp21_folder_of_its_own_is_left_half_made_or_goes_with_work_in_it` | linux |
+| CP-21 | `cp21_removal_of_a_folder_that_is_killed_leaves_half_of_it` | macos |
+| CP-21 | `cp21_removal_of_a_folder_that_is_killed_leaves_half_of_it` | linux |
+| CP-05 | `cp05_folder_of_its_own_is_made_of_what_is_no_whole_repository` | macos |
+| CP-05 | `cp05_folder_of_its_own_is_made_of_what_is_no_whole_repository` | linux |
+| CP-12 | `cp12_yes_to_a_skill_counts_for_another_content_in_a_folder_of_its_own` | macos |
+| CP-12 | `cp12_yes_to_a_skill_counts_for_another_content_in_a_folder_of_its_own` | linux |
+| CP-04 | `cp04_what_the_policy_denies_is_open_in_a_folder_of_its_own` | all |
+| CP-07 | `cp07_what_the_policy_denies_later_is_open_in_a_folder_that_is_there` | macos |
+| CP-07 | `cp07_what_the_policy_denies_later_is_open_in_a_folder_that_is_there` | linux |
+| CP-21 | `cp21_git_that_outlives_a_killed_start_leaves_a_folder_behind` | macos |
+| CP-21 | `cp21_git_that_outlives_a_killed_start_leaves_a_folder_behind` | linux |
+| CP-12 | `cp12_folder_of_its_own_is_not_offered_or_starts_in_the_users_folder` | all |
+| CP-12 | `cp12_merge_command_is_not_copied_or_nothing_is_said_without_a_branch` | all |
+| CP-21 | `cp21_branch_that_a_shell_reads_as_more_than_a_name_is_copied` | all |
+| CP-12 | `cp12_branch_of_the_session_is_not_seen_beside_its_folder` | all |
+| CP-12 | `cp12_list_of_sessions_does_not_tell_the_branch_of_one` | all |
+| CP-21 | `cp21_folder_of_its_own_is_deleted_without_saying_what_goes_with_it` | all |
+| CP-12 | `cp12_branch_of_the_last_session_is_shown_for_one_of_another_build` | all |
+| CP-21 | `cp21_two_deletions_at_once_take_a_folder_along_unsaid` | macos |
+| CP-21 | `cp21_two_deletions_at_once_take_a_folder_along_unsaid` | linux |
+| CP-21 | `cp21_commit_on_no_branch_goes_with_the_folder` | macos |
+| CP-21 | `cp21_commit_on_no_branch_goes_with_the_folder` | linux |
+| CP-21 | `cp21_file_that_the_sandbox_closes_goes_uncounted` | macos |
+| CP-21 | `cp21_file_that_the_sandbox_closes_goes_uncounted` | linux |
+| CP-21 | `cp21_folder_that_git_is_to_keep_goes` | macos |
+| CP-21 | `cp21_folder_that_git_is_to_keep_goes` | linux |
+| CP-21 | `cp21_work_in_a_submodule_goes_with_the_folder_unsaid` | macos |
+| CP-21 | `cp21_work_in_a_submodule_goes_with_the_folder_unsaid` | linux |
+| CP-21 | `cp21_folder_with_a_name_in_parts_never_goes` | macos |
+| CP-21 | `cp21_folder_with_a_name_in_parts_never_goes` | linux |
+| CP-21 | `cp21_what_became_of_a_folder_is_not_said_when_the_answer_is_another` | macos |
+| CP-21 | `cp21_what_became_of_a_folder_is_not_said_when_the_answer_is_another` | linux |
+| CP-21 | `cp21_staged_change_goes_with_the_folder_uncounted` | macos |
+| CP-21 | `cp21_staged_change_goes_with_the_folder_uncounted` | linux |
+| CP-21 | `cp21_folder_whose_repository_is_gone_stays_unsaid` | macos |
+| CP-21 | `cp21_folder_whose_repository_is_gone_stays_unsaid` | linux |
+| CP-21 | `cp21_folder_that_cannot_be_opened_counts_as_empty` | macos |
+| CP-21 | `cp21_folder_that_cannot_be_opened_counts_as_empty` | linux |
+| CP-21 | `cp21_two_folders_are_taken_for_one` | macos |
+| CP-21 | `cp21_two_folders_are_taken_for_one` | linux |
+| CP-21 | `cp21_more_than_was_told_goes_with_the_folder` | macos |
+| CP-21 | `cp21_more_than_was_told_goes_with_the_folder` | linux |
+| CP-21 | `cp21_one_repository_in_the_folder_goes_for_another` | macos |
+| CP-21 | `cp21_one_repository_in_the_folder_goes_for_another` | linux |
+| CP-21 | `cp21_change_that_git_has_put_aside_goes_with_the_folder_unsaid` | macos |
+| CP-21 | `cp21_change_that_git_has_put_aside_goes_with_the_folder_unsaid` | linux |

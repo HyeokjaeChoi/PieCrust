@@ -66,6 +66,29 @@ pub struct Weighed {
     /// not be counted: there may be some.
     pub commits: Option<u32>,
     pub ways_back: Lost,
+    /// The session has a folder of its own that goes too: no other session works there, and git
+    /// would lose nothing else of the user's with it.
+    pub folder: Option<LostFolder>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LostFolder {
+    /// Files that are not as the last commit of its branch has them, in it or staged, without
+    /// those that git ignores. `None` if not everything in it could be looked at: then nothing is
+    /// known of `repositories` either.
+    pub changes: Option<u32>,
+    /// Repositories of their own in it, such as submodules that were checked out. Their settings
+    /// may name programs, so nobody has looked into them: there may be work in each.
+    pub repositories: u32,
+    /// Tells these repositories, and the state of their files, from any others.
+    pub stamp: u64,
+    /// A rebase, a merge or a cherry-pick was begun and not finished. git may have put changes
+    /// aside for it.
+    pub is_unfinished: bool,
+    /// The repository that it belongs to is gone or cannot be read, so nobody knows whether a
+    /// branch has its commits.
+    pub is_cut_off: bool,
 }
 
 /// Without a way back.
@@ -74,6 +97,7 @@ impl From<Option<u32>> for Weighed {
         Self {
             commits,
             ways_back: Lost::default(),
+            folder: None,
         }
     }
 }

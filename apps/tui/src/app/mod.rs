@@ -10,16 +10,17 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use crossterm::event::{Event as Input, KeyEvent};
+use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::attach::{Folders, Picked, pick};
 use piecrust_client::branching::{self, Prompt};
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::plugins;
+use piecrust_client::terminal::TerminalAsk;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
-    Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Servers,
-    SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, Weighed, bound,
+    Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Pause,
+    Servers, SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, Weighed, bound,
     mcp_follow, rebind, review::Review,
 };
 use piecrust_core::status::{Order, Report};
@@ -34,6 +35,7 @@ use crate::pages::branch;
 use crate::pages::chat::{About, Chat};
 use crate::pages::doctor;
 use crate::pages::sessions::Sessions;
+use crate::shared::consent::Consent;
 use crate::shared::menu::{Does, Entry, Overlay, Shown};
 use crate::shared::text::{
     indent, paint, paint_clipped, paint_hints, paint_path, paint_right, row, width, wrap,
@@ -42,7 +44,7 @@ use crate::shared::{Change, Place, Reply, keys, theme};
 
 pub use terminal::run;
 #[cfg(test)]
-pub(crate) use terminal::{Message, drive};
+pub(crate) use terminal::{Message, drive, read_inputs};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -58,6 +60,7 @@ const HEARD_AGAIN: Duration = Duration::from_millis(200);
 
 /// What was asked of the page that branches, until the answer is there.
 struct Pending {
+    ask: Asked,
     /// The message of a branch. `None` while files that were put back are being undone.
     prompt: Option<Prompt>,
     /// Files are put back, which the next start of a session does.
@@ -121,6 +124,11 @@ pub(crate) struct App {
     /// before this UI came.
     now: Instant,
     busy_since: Option<Instant>,
+    /// The last key, wherever it went, on a clock that counts from `began`.
+    pause: Pause<(KeyCode, KeyModifiers)>,
+    began: Instant,
+    /// When the key was pressed that comes now, if that is not now.
+    pressed: Option<Instant>,
     /// When the overlay last moved on by itself.
     moved: Instant,
     /// `NO_COLOR` is not set.
@@ -173,6 +181,9 @@ impl App {
             leaving: false,
             now: Instant::now(),
             busy_since: None,
+            pause: Pause::default(),
+            began: Instant::now(),
+            pressed: None,
             moved: Instant::now(),
             colour,
             settings: Settings::default(),
@@ -334,6 +345,14 @@ impl App {
         }
     }
 
+    /// Whether a key agrees to what is on the screen, on a page where one does.
+    fn consent(&mut self) -> Option<&mut Consent> {
+        if self.page == Page::Ask {
+            return Some(&mut self.ask.consent);
+        }
+        self.over()?.consent()
+    }
+
     /// Asks for what the overlay shows, or tells it why nobody can be asked.
     fn look(&mut self) {
         let asks = self.over().map(|over| over.asks());
@@ -344,16 +363,32 @@ impl App {
 
     fn look_for(&mut self, ask: Asked) {
         if let Err(why) = self.desk.send(Command::Ask(ask.clone())) {
-            self.found(Found::failed(&ask, Text::new(why)));
+            self.found(&ask, Found::failed(&ask, Text::new(why)));
         }
     }
 
-    pub(crate) fn found(&mut self, found: Found) {
+    /// Sends what the overlay on the screen has to ask.
+    fn send_wanted(&mut self) {
+        let asks = self.over().map(|over| over.wants());
+        for ask in asks.unwrap_or_default() {
+            self.look_for(ask);
+        }
+    }
+
+    pub(crate) fn found(&mut self, ask: &Asked, found: Found) {
         if let Found::Files(files) = &found
             && self.chat.waits_for_files()
         {
             self.chat.files_arrived(files.clone());
             self.changed = true;
+        }
+        if let Found::Terminal(closed) = &found
+            && *ask == Asked::Terminal(TerminalAsk::Close)
+        {
+            match closed {
+                Ok(_) => self.say("터미널을 끝냈습니다"),
+                Err(why) => self.tell(Told::Problem(why.clone())),
+            }
         }
         if let Found::Branch(answer) | Found::TakeBack(answer) = &found
             && let Some(pending) = self.pending.take()
@@ -361,8 +396,8 @@ impl App {
             self.started(answer, pending);
         }
         if let Some(over) = self.over() {
-            over.arrived(found);
-            self.changed = true;
+            let news = over.answered(ask, found);
+            self.changed |= news;
         }
     }
 
@@ -451,6 +486,18 @@ impl App {
         // Not under a card, which is all that is there.
         if !self.approval.is_open() {
             self.chat.words_seen();
+            if let Some(over) = self.over()
+                && over.written()
+            {
+                self.changed = true;
+            }
+            let now = self.now;
+            if let Some(consent) = self.consent() {
+                if !consent.born() {
+                    consent.tick(now);
+                }
+                consent.written();
+            }
         }
     }
 
@@ -467,8 +514,8 @@ impl App {
     }
 
     /// When the screen changes by itself: with each second of work, and when an approval can be
-    /// given.
-    pub(crate) fn next_change(&self) -> Option<Instant> {
+    /// given. A yes begins to count then, so the loop wants a turn whatever changes.
+    pub(crate) fn next_change(&mut self) -> Option<Instant> {
         let busy = self.chat.is_dictating() || self.chat.is_reading();
         let heard = busy.then(|| self.now + HEARD_AGAIN);
         if self.approval.is_open() {
@@ -479,7 +526,11 @@ impl App {
         let second = since
             .zip(self.seconds())
             .map(|(since, seconds)| since + Duration::from_secs(seconds + 1));
-        self.moves_at().into_iter().chain(heard).chain(second).min()
+        let over = self.over.as_ref().filter(|_| self.page == Page::Over);
+        let opens = over.and_then(|(_, over)| over.opens_at());
+        let agrees = self.consent().and_then(|consent| consent.opens_at());
+        let moves = self.moves_at().into_iter().chain(opens).chain(agrees);
+        moves.chain(heard).chain(second).min()
     }
 
     pub(crate) fn tick(&mut self, now: Instant) {
@@ -487,10 +538,18 @@ impl App {
         self.now = now;
         let card = self.approval.is_open();
         if let Some(over) = self.over() {
-            over.tick(now);
+            let again = over.tick(now);
             if card {
                 over.covered();
             }
+            self.changed |= again;
+        }
+        if let Some(consent) = self.consent() {
+            let again = consent.tick(now);
+            if card {
+                consent.gone();
+            }
+            self.changed |= again;
         }
         self.changed |= self.page == Page::Chat && self.seconds() != before;
         if self.moves_at().is_some_and(|at| now >= at) {
@@ -533,9 +592,12 @@ impl App {
         self.sessions.failed();
         self.busy_since = None;
         self.looks_around = false;
+        if let Some((_, over)) = &mut self.over {
+            over.anew();
+        }
         if let Some(pending) = &self.pending {
-            let why = Text::new(pending.unanswered());
-            self.found(Found::Branch(Err(why)));
+            let (ask, why) = (pending.ask.clone(), Text::new(pending.unanswered()));
+            self.found(&ask, Found::failed(&ask, why));
         }
         if self.page == Page::Ask {
             self.page = Page::Chat;
@@ -588,7 +650,7 @@ impl App {
                     self.to_open = Some(address.clone());
                 }
                 let next = mcp_follow(&found);
-                self.found(found);
+                self.found(&ask, found);
                 if let Some(next) = next {
                     self.look_for(next);
                 }
@@ -699,6 +761,7 @@ impl App {
         if servers {
             self.show_servers();
         }
+        self.send_wanted();
         self.read_aloud();
     }
 
@@ -730,6 +793,9 @@ impl App {
         self.told.take_if(|told| !matches!(told, Told::Left(_)));
         self.approval.forget();
         self.chat.attached();
+        if let Some((_, over)) = &mut self.over {
+            over.anew();
+        }
         self.chat.reset_reading(&self.session);
         if let Some((id, prompt, files)) = self.brings.take()
             && self.desk.id() == Some(&id)
@@ -863,9 +929,11 @@ impl App {
                 self.obey(reply);
             }
             Input::Paste(pasted) if self.page == Page::Over => {
-                if let Some((_, over)) = &mut self.over {
-                    over.paste(&pasted);
-                    self.changed = true;
+                // Not into a shell that a card covers.
+                let asked = self.approval.is_open();
+                if let Some(over) = self.over().filter(|over| !(asked && over.takes_all())) {
+                    let reply = over.paste(&pasted);
+                    self.obey(reply);
                 }
             }
             Input::Resize(..) => self.changed = true,
@@ -876,22 +944,48 @@ impl App {
         if let Some(ask) = self.chat.asks() {
             self.look_for(ask);
         }
+        self.send_wanted();
+    }
+
+    /// The next input came then or later. It may have waited for this loop, and more of them with it.
+    pub(crate) fn input_at(&mut self, at: Instant, input: Input) {
+        self.pressed = Some(at);
+        self.input(input);
     }
 
     fn key(&mut self, key: &KeyEvent) {
+        let at = self.pressed.take().unwrap_or(self.now);
+        let [since, until] =
+            [at, at.max(self.now)].map(|time| time.saturating_duration_since(self.began));
+        let paused = self.pause.press((key.code, key.modifiers), since, until);
         self.changed |= self.note.take().is_some();
         let leaving = std::mem::take(&mut self.leaving);
         let busy = self.is_busy();
+        // It takes every key but the two that mean the same everywhere.
+        let asked = self.approval.is_open();
+        let mut at_a_shell = false;
+        if let Some(over) = self.over().filter(|over| over.takes_all()) {
+            if !asked {
+                let reply = over.key(key);
+                return self.obey(reply);
+            }
+            at_a_shell = true;
+        }
         // Reading stops first, and the run goes on. A card gets its key all the same.
         if (keys::ESCAPE.is(key) || keys::INTERRUPT.is(key)) && self.chat.hush() {
             self.changed = true;
-            if !self.approval.is_open() {
+            if !asked {
                 return;
             }
         }
-        // It takes every key but the two that mean the same everywhere.
-        let asked = self.approval.is_open();
-        if asked && !keys::INTERRUPT.is(key) && !keys::REPAINT.is(key) && !self.asked(key) {
+        // Whoever types at a shell has not read the card yet, and a no or a stop counts at once.
+        if at_a_shell && let Err(why) = self.approval.is_meant(key, paused, at) {
+            if let Some(why) = why {
+                self.say(why);
+            }
+            return;
+        }
+        if asked && !keys::INTERRUPT.is(key) && !keys::REPAINT.is(key) && !self.asked(key, at) {
             return;
         }
         if keys::INTERRUPT.is(key) {
@@ -967,6 +1061,9 @@ impl App {
         {
             return self.run(entry);
         }
+        if let Some(consent) = self.consent() {
+            consent.pressed(at);
+        }
         let reply = match self.page {
             Page::Chat if keys::SHOW_APPROVAL.is(key) && self.approval.waits() => {
                 self.approval.show();
@@ -974,18 +1071,19 @@ impl App {
             }
             Page::Chat => self.chat.key(key, &self.session),
             Page::Sessions => self.sessions.key(key),
-            Page::Over => self.over_key(key),
+            Page::Over => self.over_key(key, at),
             Page::Ask => return self.answer(key),
         };
         self.obey(reply);
     }
 
-    fn over_key(&mut self, key: &KeyEvent) -> Reply {
+    fn over_key(&mut self, key: &KeyEvent, at: Instant) -> Reply {
         let Some((entry, over)) = &mut self.over else {
             return Reply::Leave;
         };
         let own = keys::of(entry.names[1], entry.key);
         let closes = keys::ESCAPE.is(key) || own.is_some_and(|own| own.is(key));
+        over.pressed(at);
         match over.key(key) {
             Reply::Nothing if closes => Reply::Leave,
             reply => reply,
@@ -993,8 +1091,8 @@ impl App {
     }
 
     /// A key on the page of an approval. Returns whether it is for the page below.
-    fn asked(&mut self, key: &KeyEvent) -> bool {
-        match self.approval.key(key) {
+    fn asked(&mut self, key: &KeyEvent, at: Instant) -> bool {
+        match self.approval.key(key, at) {
             Did::Nothing => {}
             Did::Redraw => self.changed = true,
             Did::Say(note) => self.say(note),
@@ -1033,6 +1131,7 @@ impl App {
         let answer = self.ask.key(key);
         match (answer, self.ask.question.clone()) {
             (Answer::Nothing, _) => return,
+            (Answer::Say(note), _) => return self.say(note),
             (Answer::Redraw, _) => {}
             (Answer::No, Question::End) => self.page = Page::Chat,
             (Answer::No, Question::Delete { .. }) => self.page = Page::Sessions,
@@ -1117,6 +1216,10 @@ impl App {
                 if let Some((_, over)) = &mut self.over {
                     over.given(&self.put_away);
                 }
+                // A page that was kept has been away.
+                if let Some(consent) = self.consent() {
+                    consent.gone();
+                }
                 let lists = self.over().is_some_and(|over| {
                     over.tick(now);
                     over.lists()
@@ -1159,6 +1262,12 @@ impl App {
                 self.sent(sent);
                 return;
             }
+            Place::Apart => {
+                let sent = self.desk.open_apart();
+                self.sent(sent);
+                return;
+            }
+            Place::Merge => return self.copy_merge(),
             Place::Doctor => return self.run(&doctor::ENTRY),
             Place::Find => {
                 self.chat.find("");
@@ -1193,6 +1302,19 @@ impl App {
         self.changed = true;
     }
 
+    /// The command goes into a shell, so only a branch of the form that `PieCrust` makes does.
+    fn copy_merge(&mut self) {
+        let Some(branch) = self.desk.branch().map(Text::as_str) else {
+            return self.say("이 세션은 전용 폴더를 쓰지 않습니다");
+        };
+        let own = |id: &str| id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+        if !branch.strip_prefix("piecrust/").is_some_and(own) {
+            return self.say("PieCrust가 만든 브랜치 이름이 아니어서 복사하지 않았습니다");
+        }
+        let command = format!("git merge {branch}");
+        self.obey(Reply::Copy(command));
+    }
+
     fn list_page(&mut self) -> Page {
         self.sessions.closed();
         if !self.list() {
@@ -1219,7 +1341,7 @@ impl App {
             Reply::Send(Command::Open(open)) => {
                 self.looks_for = match &open {
                     Open::Existing(id) => Some(id.clone()).zip(self.sessions.words()),
-                    Open::New(_) | Open::Last(_) => None,
+                    Open::New(_) | Open::Apart(_) | Open::Last(_) => None,
                 };
                 let sent = self.desk.open(open);
                 self.sent(sent);
@@ -1335,18 +1457,18 @@ impl App {
             Reply::Branch(prompt, files) => {
                 let with_files = files.is_some();
                 let asked = branching::branch(prompt.before, files);
-                let pending = Pending {
+                self.request(Pending {
+                    ask: Asked::Branch(asked),
                     prompt: Some(prompt),
                     files: with_files,
-                };
-                self.request(pending, Asked::Branch(asked));
+                });
             }
             Reply::TakeBack(run, files) => {
-                let pending = Pending {
+                self.request(Pending {
+                    ask: Asked::TakeBack { run, files },
                     prompt: None,
                     files: true,
-                };
-                self.request(pending, Asked::TakeBack { run, files });
+                });
             }
             Reply::Change(change) => {
                 let problem = self.change(change);
@@ -1367,8 +1489,9 @@ impl App {
     }
 
     /// A second press while the first is on its way sends nothing.
-    fn request(&mut self, pending: Pending, ask: Asked) {
+    fn request(&mut self, pending: Pending) {
         if self.pending.is_none() {
+            let ask = pending.ask.clone();
             self.pending = Some(pending);
             self.look_for(ask);
         }
@@ -1469,6 +1592,8 @@ impl App {
             self.draw_footer(buffer, row(area, usize::from(below - area.y)));
         }
         self.paint_theme(buffer);
+        // A page may have learned its size.
+        self.send_wanted();
     }
 
     /// The last thing on a frame. `NO_COLOR` counts for more than a theme.
@@ -1578,10 +1703,21 @@ impl App {
             ..area
         };
         let place = indent(between, x - area.x + theme::HINT_GAP);
-        if self.page == Page::Chat {
-            paint_path(buffer, place, &about, theme::QUIET);
-        } else {
+        if self.page != Page::Chat {
             paint_clipped(buffer, place, &about, theme::QUIET);
+        } else if let Some(branch) = self.desk.branch() {
+            // The branch stays, and the path before it is shortened.
+            let after = format!(" · {}", branch.as_str());
+            let left = usize::from(place.width).saturating_sub(width(&after));
+            if left == 0 {
+                paint_clipped(buffer, place, branch.as_str(), theme::QUIET);
+            } else {
+                let width = u16::try_from(left).unwrap_or(u16::MAX);
+                let x = paint_path(buffer, Rect { width, ..place }, &about, theme::QUIET);
+                paint(buffer, indent(place, x - place.x), &after, theme::QUIET);
+            }
+        } else {
+            paint_path(buffer, place, &about, theme::QUIET);
         }
     }
 
@@ -1613,8 +1749,9 @@ impl App {
             Page::Over => {
                 let over = self.over.as_ref();
                 let mut hints = over.map_or_else(Vec::new, |(_, over)| over.hints());
-                // A page may use it for something else first.
-                if !hints.iter().any(|hint| hint.codes == keys::ESCAPE.codes) {
+                // Unless the page has a use for Esc just now.
+                let takes_all = over.is_some_and(|(_, over)| over.takes_all());
+                if !takes_all && !hints.iter().any(|hint| hint.codes == keys::ESCAPE.codes) {
                     hints.push(keys::ESCAPE.to("돌아가기"));
                 }
                 // The way back always shows: where not all fit, others go, from the end.

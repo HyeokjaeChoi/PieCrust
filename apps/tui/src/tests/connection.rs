@@ -98,7 +98,7 @@ fn cp12_prompt_that_comes_back_is_lost_or_replaces_what_was_written() {
 fn cp11_session_of_another_build_is_restarted_without_a_yes() {
     let mut ui = Ui::begin(80, 24, Some(Open::Existing(id(1))));
     ui.update(Update::OtherBuild);
-    ui.shows("다시 시작하면 실행 중인 작업과 에이전트가");
+    ui.shows("다시 시작하면 실행 중인 작업과 터미널");
     // A key that is held down agrees to nothing.
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::ListSessions]);
@@ -106,6 +106,7 @@ fn cp11_session_of_another_build_is_restarted_without_a_yes() {
     ui.enter("새 부탁");
     ui.shows("다른 빌드의 PieCrust가");
     assert_eq!(ui.sent(), []);
+    ui.wait();
     ui.key(KeyCode::Down, NONE);
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::Restart]);
@@ -123,6 +124,7 @@ fn cp12_session_ends_without_a_yes_or_cannot_be_ended() {
     ui.key(KeyCode::Esc, NONE);
     assert_eq!(ui.sent(), []);
     ui.enter("/종료");
+    ui.wait();
     ui.key(KeyCode::Down, NONE);
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::End]);

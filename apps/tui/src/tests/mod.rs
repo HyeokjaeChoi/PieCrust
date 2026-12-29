@@ -12,6 +12,7 @@ mod files;
 mod guidance;
 mod input;
 mod jobs;
+mod makers;
 mod memory;
 mod other_pages;
 mod plugins;
@@ -20,19 +21,25 @@ mod review;
 mod search;
 mod sessions;
 mod settings;
+mod terminal;
 #[cfg(unix)]
 mod voice;
 
+use std::time::Instant;
+
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
+use piecrust_client::memory::HOLD;
 use piecrust_client::{Command, Open, Update};
 use piecrust_core::{Event, Session};
 use piecrust_testkit::replay::{Links, attached, desk, id};
 use piecrust_testkit::{CountingAllocator, fixtures};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::buffer::Cell;
 use ratatui::layout::Position;
 
 use crate::app::App;
+use crate::shared::theme;
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -46,6 +53,8 @@ struct Ui {
     links: Links,
     /// Prompts that were answered.
     answers: u64,
+    /// The last time that the app was told.
+    now: Instant,
 }
 
 impl Ui {
@@ -57,6 +66,7 @@ impl Ui {
             terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
             links,
             answers: 0,
+            now: Instant::now(),
         };
         ui.draw();
         ui
@@ -95,6 +105,63 @@ impl Ui {
     fn draw(&mut self) {
         self.terminal.draw(|frame| self.app.draw(frame)).unwrap();
         self.app.written();
+    }
+
+    /// Takes the turns until then that the app has asked for, as the loop does.
+    fn at(&mut self, now: Instant) {
+        while let Some(turn) = self.app.next_change().filter(|turn| *turn < now) {
+            self.turn(turn);
+        }
+        self.turn(now);
+        self.now = now;
+    }
+
+    /// Until a key agrees to what is on the screen.
+    fn wait(&mut self) {
+        let now = self.now;
+        self.at(now);
+        self.at(now + HOLD);
+    }
+
+    /// Presses a key that agrees to what came onto the screen just now, at every time that is too
+    /// early for it. Leaves the app at the first time that is not.
+    fn press_too_early(&mut self, code: KeyCode) {
+        // Its hint is quiet for as long, and comes up by itself.
+        let quiet = self.bright_hints();
+        let shown = self.now;
+        let half = shown + HOLD / 2;
+        self.at(shown);
+        // In one go with the key that brought it.
+        self.pressed(shown, code, NONE);
+        self.at(half);
+        self.pressed(half, code, NONE);
+        self.at(shown + HOLD);
+        // The app comes to it only when another one would count.
+        self.pressed(half, code, NONE);
+        assert_eq!(self.sent(), [], "{code:?}");
+        assert_eq!(self.app.take_to_open(), None, "{code:?}");
+        assert!(self.bright_hints() > quiet, "{}", self.screen());
+    }
+
+    /// Cells of the keys at the bottom that are not dimmed.
+    fn bright_hints(&self) -> usize {
+        let buffer = self.terminal.backend().buffer();
+        let last = buffer.content.rchunks(buffer.area.width.into()).next();
+        let bright = |cell: &&Cell| Some(cell.fg) == theme::ACCENT.fg;
+        last.unwrap_or_default().iter().filter(bright).count()
+    }
+
+    fn turn(&mut self, now: Instant) {
+        self.app.tick(now);
+        if self.app.needs_frame() {
+            self.draw();
+        }
+    }
+
+    /// The terminal has read this key at that time.
+    fn pressed(&mut self, at: Instant, code: KeyCode, modifiers: KeyModifiers) {
+        let key = KeyEvent::new(code, modifiers);
+        self.app.input_at(at, Input::Key(key));
     }
 
     fn resize(&mut self, width: u16, height: u16) {

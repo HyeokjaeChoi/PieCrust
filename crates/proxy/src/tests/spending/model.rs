@@ -161,6 +161,17 @@ impl Request {
 
     /// Read and written tokens of the input, and those of the answer. `None` without a price.
     fn cost(&self, model: &str, read: u64, written: u64, answer: u64) -> Option<u64> {
+        Some(self.usual(model, read, written, answer)?.div_ceil(1_000))
+    }
+
+    /// The same as long as the API has not said that it has the usual price. Then it may be a tenth
+    /// more.
+    fn unsaid(&self, model: &str, written: u64, answer: u64) -> Option<u64> {
+        let usual = self.usual(model, 0, written, answer)?;
+        Some((usual * 11).div_ceil(10_000))
+    }
+
+    fn usual(&self, model: &str, read: u64, written: u64, answer: u64) -> Option<u64> {
         let [read_costs, written_costs, answer_costs] = price(model)?;
         let times = if self.fast && model == self.asked() {
             2
@@ -168,7 +179,7 @@ impl Request {
             1
         };
         let sum = read * read_costs + written * written_costs + answer * answer_costs;
-        Some((sum * times).div_ceil(1_000))
+        Some(sum * times)
     }
 
     /// If each of them answers as long as it may before it refuses, and the next one reads that too
@@ -177,7 +188,7 @@ impl Request {
         let each = self.chain.iter().zip(0..);
         each.map(|((model, input), before)| {
             let input = input + other(before * self.max_tokens);
-            self.cost(model, 0, input, self.max_tokens)
+            self.unsaid(model, input, self.max_tokens)
         })
         .sum()
     }
@@ -465,7 +476,7 @@ impl Model {
         let before = |by: usize| {
             let before = request.chain[..by].iter();
             before
-                .map(|(model, input)| request.cost(model, 0, *input, 0))
+                .map(|(model, input)| request.unsaid(model, *input, 0))
                 .sum::<Option<u64>>()
         };
         let mut by = None;
@@ -522,7 +533,7 @@ impl Model {
                         Some(_) => {
                             request.cost(model, INPUT, 0, answer.max(BEGUN.min(request.max_tokens)))
                         }
-                        None => request.cost(model, 0, *input, answer),
+                        None => request.unsaid(model, *input, answer),
                     };
                     Some(before(at)? + answers?)
                 };
@@ -834,7 +845,7 @@ impl<'a> Both<'a> {
         let before = self.account();
         let usage = |(input, output): (u64, u64)| {
             format!(
-                r#"{{"input_tokens":{input},"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":{output}}}"#
+                r#"{{"input_tokens":{input},"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":{output},"inference_geo":"global"}}"#
             )
         };
         if request.arrives {
