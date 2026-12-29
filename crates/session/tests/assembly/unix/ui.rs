@@ -60,12 +60,7 @@ impl Home {
     }
 
     /// And this long without an answer to a ping.
-    ///
-    /// The session does not read the answer while it takes a prompt, and that waits for the files.
-    /// For a prompt that is taken the product waits much shorter for them than for a UI. So nothing
-    /// waits for them here.
     pub(crate) fn silence(&self, time: Duration) -> Tried {
-        self.recording(Duration::ZERO)?;
         self.write("world.silence", &time.as_millis().to_string())
     }
 
@@ -92,11 +87,21 @@ impl Home {
     }
 
     /// A session process that is a child of the test, so that the test can wait for its end.
-    #[expect(clippy::disallowed_methods, reason = "starts a real session process")]
     pub(crate) fn serve(&self, id: &SessionId, new: bool) -> Tried<Child> {
+        self.start_process(id, new, &[])
+    }
+
+    /// The same for a new session, with these arguments at the end.
+    pub(crate) fn serve_with(&self, id: &SessionId, more: &[&str]) -> Tried<Child> {
+        self.start_process(id, true, more)
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "starts a real session process")]
+    fn start_process(&self, id: &SessionId, new: bool, more: &[&str]) -> Tried<Child> {
         Program::new(&self.config.program)
             .args(["serve", id.as_str()])
             .args(new.then(|| self.place.path("ws")))
+            .args(more)
             .env("HOME", &self.config.home)
             .stdin(Stdio::null())
             .spawn()

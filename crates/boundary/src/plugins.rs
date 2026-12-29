@@ -698,7 +698,7 @@ mod tests {
             on: true,
         };
         let shown = held(&new).shown(Some(&entry), Some(&old)).expect("shown");
-        let changed: Vec<_> = shown
+        let changed = shown
             .files
             .iter()
             .map(|file| (file.path.as_str(), file.changed.as_ref().map(Text::as_str)));
@@ -728,7 +728,7 @@ mod tests {
         assert_eq!(update.same, 1);
         let gone: Vec<&str> = update.gone.iter().map(Text::as_str).collect();
         let expected = [
-            "훅 일을 끝낼 때 \"old\"",
+            "훅 일을 끝낼 때 · 60초까지 \"old\"",
             "MCP 서버 a \"a\"",
             "파일 \"bin/\\u{1}\"",
             "파일 \"bin/gone\"",

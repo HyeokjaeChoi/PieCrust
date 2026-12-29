@@ -1,13 +1,15 @@
 //! A question about the session. The answer that changes nothing is picked at first, so that a key
-//! that was held down agrees to nothing. The approvals of the agent are not asked here.
+//! that was held down agrees to nothing, and the other one counts only for who has had the question
+//! in sight. The approvals of the agent are not asked here.
 
 use std::borrow::Cow;
 
 use crossterm::event::KeyEvent;
-use piecrust_client::{SessionId, Weighed, what_goes};
+use piecrust_client::{SessionId, Weighed, Yes, what_goes};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
+use crate::shared::consent::Consent;
 use crate::shared::keys::Key;
 use crate::shared::scroll::Scroll;
 use crate::shared::text::{indent, paint, paint_clipped, row, wrap};
@@ -30,6 +32,7 @@ pub(super) enum Question {
 pub(super) enum Answer {
     Yes,
     No,
+    Say(&'static str),
     /// It moved the mark.
     Redraw,
     Nothing,
@@ -40,6 +43,9 @@ pub(super) struct Ask {
     yes: bool,
     /// Of the words, where they are longer than the screen.
     scroll: Scroll,
+    /// Their end was on a frame.
+    read: bool,
+    pub(super) consent: Consent,
 }
 
 impl Ask {
@@ -48,6 +54,8 @@ impl Ask {
             question,
             yes: false,
             scroll: Scroll::default(),
+            read: false,
+            consent: Consent::default(),
         }
     }
 
@@ -57,7 +65,9 @@ impl Ask {
         let hints = [
             keys::UP.to("위"),
             keys::DOWN.to("아래"),
-            keys::ENTER.to("고르기"),
+            keys::ENTER
+                .to("고르기")
+                .once(!self.yes || self.consent.counts()),
             keys::ESCAPE.to("그대로 두기"),
         ];
         more.into_iter().chain(hints).collect()
@@ -75,7 +85,12 @@ impl Ask {
         } else if keys::DOWN.is(key) {
             true
         } else if keys::ENTER.is(key) {
-            return if self.yes { Answer::Yes } else { Answer::No };
+            return match self.consent.given() {
+                _ if !self.yes => Answer::No,
+                Yes::Counts => Answer::Yes,
+                Yes::Unread => Answer::Say("PgDn으로 끝까지 읽은 뒤에 고르세요"),
+                _ => Answer::Nothing,
+            };
         } else if keys::ESCAPE.is(key) {
             return Answer::No;
         } else {
@@ -100,13 +115,13 @@ impl Ask {
             ),
             Question::End => (
                 "이 세션을 끝낼까요?".into(),
-                "실행 중인 작업과 에이전트가 띄운 서버가 바로 끝납니다. 대화는 남아서 목록에서 이어서 할 수 있습니다.".into(),
+                "실행 중인 작업과 터미널, 에이전트가 띄운 서버가 바로 끝납니다. 대화는 남아서 목록에서 이어서 할 수 있습니다.".into(),
                 "계속 두기",
                 "세션 종료",
             ),
             Question::Restart => (
                 "다른 빌드의 PieCrust가 이 세션을 돌리고 있습니다".into(),
-                "이 화면에는 보여 줄 수 없습니다. 다시 시작하면 실행 중인 작업과 에이전트가 띄운 서버가 끝나고, 대화는 이어집니다.".into(),
+                "이 화면에는 보여 줄 수 없습니다. 다시 시작하면 실행 중인 작업과 터미널, 에이전트가 띄운 서버가 끝나고, 대화는 이어집니다.".into(),
                 "그대로 두기",
                 "세션을 끝내고 다시 시작",
             ),
@@ -125,6 +140,8 @@ impl Ask {
             (0, height.saturating_sub(3))
         };
         self.scroll.fit(rows.len(), room);
+        self.read |= room > 0 && self.scroll.hint().is_none();
+        self.consent.drawn(self.read);
         let buffer = frame.buffer_mut();
         let place = |at| indent(row(area, at), theme::INDENT);
         paint_clipped(buffer, place(top), &title, theme::STRONG);

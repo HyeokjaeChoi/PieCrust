@@ -109,7 +109,7 @@ impl Installing {
         let there = self.opened.iter().position(|(other, _)| other == path);
         let ask = if let Some(there) = there {
             // Only the text of the file as it was shown, or why it was not. Nothing was asked of it.
-            let _ = self.opened.remove(there);
+            drop(self.opened.remove(there));
             None
         } else {
             candidate.files.iter().find(|file| file.path == *path)?;

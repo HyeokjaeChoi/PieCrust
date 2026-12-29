@@ -6,10 +6,11 @@
 //! run commands, and the agent could change them for the next session.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use piecrust_core::{FilePath, Text};
@@ -26,13 +27,17 @@ use crate::plugins::{
     self, Brought, COPIES, Content, Entry, Held, RECORD, Record, Taken, alone, record,
 };
 use crate::skills::{Part, copy, mine, own_files};
-use crate::start::{private_file, replace_on_disk};
+use crate::start::{O_NOFOLLOW, private_file, replace_on_disk};
 
 /// The user's own folder, below the folder of what stays, and the list in it.
 const OWN: &str = "hooks";
 const LIST: &str = "hooks.json";
 /// Their name as a source of hooks. A plugin has one of its own.
 const MINE: &str = "";
+/// Guards `plugins.json` across sessions.
+const RECORD_LOCK: &str = "plugins.lock";
+const LOCK_TRIES: usize = 100;
+const LOCK_WAIT: Duration = Duration::from_millis(20);
 /// Below the session directory: the copy, what the extension runs, and what of that is off.
 const COPY: &str = "ro/own";
 const GIVEN: &str = "ro/hooks.json";
@@ -168,7 +173,10 @@ impl Hooks {
             return Ok(Vec::new());
         }
         let mut unused = Vec::new();
-        let read = mine(&folder, &self.writable).and_then(|real| own_files(&real, &mut unused));
+        let read = mine(&folder, &self.writable).and_then(|real| {
+            own_hook_dir(&real, &self.kept)?;
+            own_files(&real, &mut unused)
+        });
         let read = read.and_then(|parts| Ok((understood(&parts)?, parts)));
         let mut own = Plugin::new(Whose::Mine);
         own.turned = Turned::Unusable;
@@ -213,8 +221,8 @@ impl Hooks {
     ) -> io::Result<Vec<Brought>> {
         let mut all = Vec::new();
         for (name, entry) in &record.plugins {
-            let mut shown = self.read(name, entry);
-            if let Ok((content, plugin)) = &mut shown
+            let (content, mut plugin) = self.read(name, entry);
+            if let Some(content) = &content
                 && entry.on
             {
                 let hooks = &content.plugin.hooks;
@@ -249,7 +257,6 @@ impl Hooks {
                     }
                 }
             }
-            let plugin = shown.map_or_else(|plugin| plugin, |(_, plugin)| plugin);
             let key = (name.clone(), entry.hash.clone());
             self.state().seen.insert(key, plugin);
         }
@@ -266,18 +273,21 @@ impl Hooks {
     }
 
     /// An installed plugin, or what is shown in its place if it cannot be used.
-    fn read(&self, name: &str, entry: &Entry) -> Result<(Content, Plugin), Plugin> {
+    fn read(&self, name: &str, entry: &Entry) -> (Option<Content>, Plugin) {
         match plugins::installed(&self.kept, name, entry, &self.writable) {
             Ok(content) => {
                 let shown = content.shown(&entry.from, Turned::Off);
-                Ok((content, shown))
+                (Some(content), shown)
             }
-            Err(why) => Err(Plugin {
-                turned: Turned::Unusable,
-                from: Some(Text::new(&entry.from)),
-                unused: vec![Text::new(&why)],
-                ..Plugin::new(Whose::Plugin(Text::new(name)))
-            }),
+            Err(why) => (
+                None,
+                Plugin {
+                    turned: Turned::Unusable,
+                    from: Some(Text::new(&entry.from)),
+                    unused: vec![Text::new(&why)],
+                    ..Plugin::new(Whose::Plugin(Text::new(name)))
+                },
+            ),
         }
     }
 
@@ -289,6 +299,20 @@ impl Hooks {
 fn nothing(path: &Path) -> bool {
     let there = fs::symlink_metadata(path);
     there.is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+}
+
+/// Ensures the canonicalized hooks folder belongs to the same user as `kept` and cannot be
+/// written by group or others (e.g. a symlink pointing into a world-writable folder).
+fn own_hook_dir(real: &Path, kept: &Path) -> Result<(), String> {
+    let owner = fs::metadata(kept).map_err(|error| error.to_string())?.uid();
+    let found = fs::metadata(real).map_err(|error| error.to_string())?;
+    if found.uid() != owner {
+        return Err("내 훅 폴더가 현재 사용자의 것이 아닙니다".to_owned());
+    }
+    if found.mode() & 0o022 != 0 {
+        return Err("다른 사용자가 쓸 수 있는 훅 폴더는 쓰지 않습니다".to_owned());
+    }
+    Ok(())
 }
 
 fn understood(parts: &[Part]) -> Result<hooks::Hooks, String> {
@@ -376,13 +400,21 @@ impl Hooks {
 
     /// Does what was asked, and returns how it then is. `Err` is a sentence for the user.
     pub fn answer(&self, asked: &Manage) -> Result<Plugins, String> {
+        let _lock = lock_record(&self.kept).map_err(unsaved)?;
         let mut state = self.state();
         let done = self.manage(asked, &mut state);
         let read = record(&self.kept);
         // Another session may have turned them. What is shown is what goes on here.
         let off = self.off(read.as_ref().ok(), &state);
-        self.tell(&off).map_err(unsaved)?;
-        let record = read.map_err(|why| self.damaged(&why))?;
+        let told = self.tell(&off);
+        let record = match (read, told) {
+            (Ok(record), Ok(())) => record,
+            (Ok(_), Err(error)) => return Err(unsaved(error)),
+            (Err(why), Ok(())) => return Err(self.damaged(&why)),
+            (Err(why), Err(error)) => {
+                return Err(format!("{} ({})", self.damaged(&why), unsaved(error)));
+            }
+        };
         done?;
         let mut shown = self.shown.clone();
         for own in &mut shown.each {
@@ -420,7 +452,10 @@ impl Hooks {
                 }
                 // Off counts at once and whatever becomes of the record, on only once it is saved.
                 if !on {
+                    // Fail-closed for this session before touching the record or clearing only_now.
                     state.only_now.insert(name.to_owned());
+                    let off = self.off(readable.as_ref().ok(), state);
+                    self.tell(&off).map_err(unsaved)?;
                 }
                 let turned = plugins::change(&self.kept, |record| {
                     if name == MINE {
@@ -497,10 +532,11 @@ impl Hooks {
 
     fn plugin(&self, name: &str, entry: &Entry, state: &mut State) -> Plugin {
         let key = (name.to_owned(), entry.hash.clone());
-        let mut plugin = state.seen.get(&key).cloned().unwrap_or_else(|| {
-            let read = self.read(name, entry);
-            read.map_or_else(|plugin| plugin, |(_, plugin)| plugin)
-        });
+        let mut plugin = state
+            .seen
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| self.read(name, entry).1);
         state.seen.insert(key, plugin.clone());
         if plugin.turned == Turned::Unusable {
             return plugin;
@@ -549,6 +585,90 @@ fn unsaved(error: io::Error) -> String {
     format!("저장하지 못했습니다: {error}")
 }
 
+/// Guards `plugins.json` check-and-replace across sessions without following symlinks.
+fn lock_record(kept: &Path) -> io::Result<File> {
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(O_NOFOLLOW)
+        .open(kept.join(RECORD_LOCK))?;
+    let (_nobody, waits) = mpsc::sync_channel::<()>(0);
+    for _ in 0..LOCK_TRIES {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(TryLockError::WouldBlock) => drop(waits.recv_timeout(LOCK_WAIT)),
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::WouldBlock,
+        "다른 세션이 플러그인 기록을 바꾸고 있습니다",
+    ))
+}
+
+#[cfg(test)]
+mod egm_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    #[test]
+    fn cp29_symlinked_hooks_dir_writable_by_others_is_refused() {
+        let root = std::env::temp_dir().join(format!("pc-hooks-perm-{}", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        let kept = root.join("kept");
+        let target = root.join("target");
+        fs::create_dir_all(&kept).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o777)).unwrap();
+        fs::write(
+            target.join(LIST),
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}"#,
+        )
+        .unwrap();
+        let link = kept.join(OWN);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let real = mine(&link, &[]).unwrap();
+        let refused = own_hook_dir(&real, &kept).unwrap_err();
+        assert!(refused.contains("다른 사용자가 쓸 수 있는"), "{refused}");
+        // Group-writable (0o775) is also refused.
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o775)).unwrap();
+        assert!(own_hook_dir(&real, &kept).is_err());
+        // Owner-only writable (0o755) is accepted.
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(own_hook_dir(&real, &kept).is_ok());
+        drop(fs::remove_dir_all(&root));
+    }
+
+    #[test]
+    fn cp29_record_lock_rejects_symlink_and_is_private() {
+        let root = std::env::temp_dir().join(format!("pc-hooks-lock-{}", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        fs::create_dir_all(&root).unwrap();
+        let lock = lock_record(&root).unwrap();
+        let mode = fs::metadata(root.join(RECORD_LOCK)).unwrap().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        // A second handle sees WouldBlock while the lock is held.
+        let other = OpenOptions::new()
+            .write(true)
+            .open(root.join(RECORD_LOCK))
+            .unwrap();
+        assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
+        drop(other);
+        drop(lock);
+        // Replacing the lock file with a symlink is refused by O_NOFOLLOW.
+        fs::remove_file(root.join(RECORD_LOCK)).unwrap();
+        let decoy = root.join("decoy");
+        fs::write(&decoy, b"").unwrap();
+        std::os::unix::fs::symlink(&decoy, root.join(RECORD_LOCK)).unwrap();
+        assert!(lock_record(&root).is_err());
+        drop(fs::remove_dir_all(&root));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Barrier;
@@ -566,16 +686,24 @@ mod tests {
             let name = format!("pc-hooks-{name}-{}", std::process::id());
             let folder = std::env::temp_dir().join(name);
             fs::create_dir_all(folder.join("ro")).unwrap();
-            let mine = Plugin {
-                whose: Whose::Mine,
-                turned: Turned::On,
-                hooks: Vec::new(),
-                unused: Vec::new(),
+            let mut mine = Plugin::new(Whose::Mine);
+            mine.turned = Turned::On;
+            let files = Files {
+                commits: None,
+                workspace: folder.clone(),
+                session_dir: folder.clone(),
+                denied: Vec::new(),
+                developer_dir: folder.clone(),
+                helper: folder.clone(),
+                copies: None,
+                confirmed: folder.clone(),
             };
             let hooks = Hooks {
                 kept: folder.clone(),
                 record: Text::new(RECORD),
-                session_dir: folder.clone(),
+                files,
+                writable: Vec::new(),
+                home: folder.clone(),
                 shown: Plugins {
                     each: vec![mine],
                     ..Plugins::default()
@@ -583,7 +711,8 @@ mod tests {
                 was_off: false,
                 at_start: None,
                 secret: Some(String::new()),
-                only_now: Arc::default(),
+                given: BTreeMap::new(),
+                state: Arc::default(),
             };
             Self(folder, hooks)
         }
@@ -604,6 +733,16 @@ mod tests {
         /// Whether they are on or off cannot be saved while there is a folder in the way.
         fn blocked(&self, blocked: bool) {
             let way = self.0.join(RECORD).with_extension("new");
+            if blocked {
+                fs::create_dir(way).unwrap();
+            } else {
+                fs::remove_dir(way).unwrap();
+            }
+        }
+
+        /// Whether the extension can be told cannot be written while there is a folder in the way.
+        fn tell_blocked(&self, blocked: bool) {
+            let way = self.0.join(OFF).with_extension("new");
             if blocked {
                 fs::create_dir(way).unwrap();
             } else {
@@ -667,5 +806,29 @@ mod tests {
             assert!(answers.0.is_ok() && answers.1.is_ok(), "{answers:?}");
             assert_eq!(fs::read(place.0.join(OFF)).unwrap(), b"[\"\"]");
         }
+    }
+
+    #[test]
+    fn cp29_tell_failure_does_not_save_off_or_clear_only_now() {
+        let place = Place::new("tell_fail");
+        assert_eq!(place.after(&ON), (Ok(Turned::On), true));
+        place.tell_blocked(true);
+        let err = place.1.answer(&OFF_NOW).unwrap_err();
+        assert!(err.starts_with("저장하지 못했습니다"), "{err}");
+        // Record was not flipped to off behind a failed tell.
+        assert!(!record(&place.0).unwrap().mine_off);
+        // Once tell works again, only_now is still true (fail-closed for this session).
+        place.tell_blocked(false);
+        assert_eq!(place.after(&Manage::List), (Ok(Turned::OnlyNow), false));
+    }
+
+    #[test]
+    fn cp29_damaged_record_error_is_kept_when_tell_fails() {
+        let place = Place::new("damaged_tell");
+        fs::write(place.0.join(RECORD), b"{broken").unwrap();
+        place.tell_blocked(true);
+        let err = place.1.answer(&Manage::List).unwrap_err();
+        assert!(err.contains("읽을 수 없습니다"), "{err}");
+        assert!(err.contains("저장하지 못했습니다"), "{err}");
     }
 }

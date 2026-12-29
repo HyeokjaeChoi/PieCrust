@@ -311,7 +311,7 @@ fn sign_in(name: &str, server: &Remote) -> Option<(SignIn, Option<(&'static str,
             shown.begins = None;
         }
         Some(Step::Ready(ready)) => {
-            state = Some(("브라우저에서 로그인하기를 기다리는 중", Tone::Plain));
+            state = Some(("로그인을 아직 마치지 않음", Tone::Plain));
             shown.begins = None;
             shown.card = Some(card(name, server, ready));
         }

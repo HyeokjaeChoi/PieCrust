@@ -36,6 +36,7 @@ pub(super) fn watch(
         Ok(program) => program,
         Err(error) => return End::NotStarted(error.raw_os_error().unwrap_or(libc::EIO)),
     };
+    super::begun(line);
     let leader = program.id();
 
     let (died, events) = sync_channel(2);

@@ -9,7 +9,7 @@ use crossterm::event::KeyEvent;
 use piecrust_client::plugins::{
     Manage, NO_GUARD, NO_HOOKS, NOT_USED, OF_THE_FOLDER, Plugin, Plugins, Runs, Whose,
 };
-use piecrust_client::{Ask, Command, Found};
+use piecrust_client::{Ask, Command, Found, Yes};
 use piecrust_core::{Session, Source, Sourced, Text, quoted};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -17,6 +17,7 @@ use ratatui::style::Style;
 
 use install::Reading;
 
+use crate::shared::consent::Consent;
 use crate::shared::draft::Draft;
 use crate::shared::keys::Key;
 use crate::shared::menu::{Does, Entry, Overlay};
@@ -63,6 +64,7 @@ struct Page {
     /// The first time that the app told, and how long after it the last one was.
     born: Option<Instant>,
     now: Duration,
+    consent: Consent,
 }
 
 /// One paragraph: what it says, how, how many columns in, and which of them it is a part of.
@@ -148,6 +150,7 @@ impl Page {
         match next.map(|next| next.whose.clone()) {
             Some(next) => {
                 (self.picked, self.follows, self.span) = (Some(next), true, None);
+                self.consent.gone();
                 Reply::Redraw
             }
             // Before the first one and behind the last one there is text, too.
@@ -216,23 +219,31 @@ impl Overlay for Page {
             }
         }
         self.found = Some(found);
+        self.consent.gone();
     }
 
-    fn paste(&mut self, pasted: &str) {
+    fn paste(&mut self, pasted: &str) -> Reply {
         if let Doing::Names(folder) = &mut self.does {
             folder.insert_line(pasted);
+            return Reply::Redraw;
         }
+        Reply::Nothing
     }
 
-    fn tick(&mut self, now: Instant) {
+    fn tick(&mut self, now: Instant) -> bool {
         let born = *self.born.get_or_insert(now);
         self.now = now.saturating_duration_since(born);
+        self.consent.tick(now)
     }
 
     fn covered(&mut self) {
         if let Doing::Reads(reading) = &mut self.does {
             reading.installing.on_screen(self.now, false);
         }
+    }
+
+    fn consent(&mut self) -> Option<&mut Consent> {
+        Some(&mut self.consent)
     }
 
     /// How each went says it for itself.
@@ -248,7 +259,12 @@ impl Overlay for Page {
             Doing::Removes(_) => return vec![keys::ENTER.to("지우기"), keys::ESCAPE.to("취소")],
         }
         let mut hints = Vec::new();
-        hints.extend(self.space().map(|(does, _)| keys::TOGGLE.to(does)));
+        hints.extend(self.space().map(|(does, asked)| {
+            let enables = matches!(asked, Manage::Turn(_, true));
+            keys::TOGGLE
+                .to(does)
+                .once(!enables || self.consent.counts())
+        }));
         if let Some((_, from)) = self.installed() {
             hints.extend(from.map(|_| keys::READ_AGAIN));
             hints.push(keys::DISCARD.to("지우기"));
@@ -309,7 +325,13 @@ impl Overlay for Page {
         }
         if space {
             return match self.space() {
-                Some((_, asked)) => Reply::Send(Command::Ask(Ask::Plugins(asked))),
+                Some((_, asked)) => {
+                    if matches!(asked, Manage::Turn(_, true)) && self.consent.given() != Yes::Counts
+                    {
+                        return Reply::Nothing;
+                    }
+                    Reply::Send(Command::Ask(Ask::Plugins(asked)))
+                }
                 None => Reply::Nothing,
             };
         }
@@ -365,8 +387,10 @@ impl Overlay for Page {
                 rows.push((line.get(start..end).unwrap_or_default(), *style, *deep, *of));
             });
         }
-        self.scroll
-            .fit(rows.len(), usize::from(area.height).saturating_sub(top));
+        let height = usize::from(area.height).saturating_sub(top);
+        self.scroll.fit(rows.len(), height);
+        let offers_enable = matches!(self.space(), Some((_, Manage::Turn(_, true))));
+        self.consent.drawn(offers_enable && rows.len() <= height);
         let picked = Some(self.picked());
         let is = |(.., of): &(&str, Style, u16, Option<usize>)| *of == picked;
         self.span = rows.iter().position(is).zip(rows.iter().rposition(is));

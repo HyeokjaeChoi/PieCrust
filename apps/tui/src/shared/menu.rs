@@ -9,6 +9,7 @@ use piecrust_core::{Session, Source};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
+use super::consent::Consent;
 use super::keys::Key;
 use super::{Place, Reply};
 
@@ -68,7 +69,9 @@ pub(crate) trait Overlay {
         false
     }
 
-    fn paste(&mut self, _pasted: &str) {}
+    fn paste(&mut self, _pasted: &str) -> Reply {
+        Reply::Nothing
+    }
 
     /// The settings as they are now, when it opens and after each [`Reply::Change`].
     fn configure(&mut self, _shown: Shown) {}
@@ -83,6 +86,26 @@ pub(crate) trait Overlay {
     /// An answer to [`asks`](Self::asks), or to what it had sent after a key.
     fn arrived(&mut self, _found: Found) {}
 
+    /// [`arrived`](Self::arrived), for a page that needs the question. Returns whether the page
+    /// changed, so that an answer without news draws no frame.
+    fn answered(&mut self, _ask: &Ask, found: Found) -> bool {
+        self.arrived(found);
+        true
+    }
+
+    /// What it has to ask after a key, an answer or a frame. The app takes it then.
+    fn wants(&mut self) -> Vec<Ask> {
+        Vec::new()
+    }
+
+    /// The session came anew, or the link to it was lost: what was asked before gets no answer.
+    fn anew(&mut self) {}
+
+    /// Whether every key is for it, also those that mean the same everywhere else.
+    fn takes_all(&self) -> bool {
+        false
+    }
+
     /// The proposals of notes that the user has put away in this session, when it opens.
     fn given(&mut self, _put_away: &BTreeSet<String>) {}
 
@@ -94,11 +117,33 @@ pub(crate) trait Overlay {
     /// The list that was asked for.
     fn listed(&mut self, _sessions: &[SessionEntry]) {}
 
-    /// The time, before each key and frame. For a page where a key counts only after a while.
-    fn tick(&mut self, _now: Instant) {}
+    /// The time, before each key and frame. For a page where a key counts only after a while, as
+    /// the next ones are. Returns whether it has to be drawn again.
+    fn tick(&mut self, _now: Instant) -> bool {
+        false
+    }
+
+    /// When a key begins to count. It wants a turn then.
+    fn opens_at(&self) -> Option<Instant> {
+        None
+    }
+
+    /// Its last frame has reached the terminal. Returns whether it has to be drawn again.
+    fn written(&mut self) -> bool {
+        false
+    }
+
+    /// When the key that comes next was pressed.
+    fn pressed(&mut self, _at: Instant) {}
 
     /// The card of an approval lies over it.
     fn covered(&mut self) {}
+
+    /// For a page where a key turns something on, costs money or loses something. The app keeps
+    /// it up to date.
+    fn consent(&mut self) -> Option<&mut Consent> {
+        None
+    }
 
     /// The servers of the session: when it opens, and whenever they may have changed.
     fn servers(&mut self, _servers: &Servers) {}

@@ -208,7 +208,7 @@ fn account<S: 'static>(
     });
     let shows = now.card.clone().map(|card| {
         press(
-            "로그인하는 곳 보기",
+            "로그인 계속",
             Box::new(move || Request::SignIn(Box::new(card.clone()))),
         )
     });

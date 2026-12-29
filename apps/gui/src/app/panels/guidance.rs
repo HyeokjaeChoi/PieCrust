@@ -11,6 +11,7 @@ pub(super) use crate::pages::guidance::Page;
 use crate::pages::guidance::{self, Tab};
 use crate::pages::{memory, plugins};
 use crate::shared::kit::{BOOK, Tx, col};
+use crate::shared::sight::Sight;
 use crate::shared::{Port, Request};
 
 pub(super) const PANEL: Panel = Panel {
@@ -42,7 +43,7 @@ pub(super) const PANEL: Panel = Panel {
             Tab::Notes => {
                 let title = |id: &SessionId| {
                     let title = app.sessions.title(id.as_str());
-                    let title = title.map(|title| match title {
+                    let title = title.as_deref().map(|title| match title {
                         "" => "제목 없는 세션",
                         title => title,
                     });
@@ -128,11 +129,15 @@ impl App {
 
     /// Runs with every turn of the window: the buttons of the notes wait after the list moved.
     pub(super) fn tick_memory(&mut self, now: f64, tx: &mut Tx) -> bool {
+        fn sight(app: &mut App) -> &mut Sight {
+            &mut app.beside.memory.sight
+        }
         let built = self.layout.shows(&PANEL) && self.beside.guidance.tab == Tab::Notes;
         let over = self.approval.is_open() || self.dialog.is_some();
         let covered = over || self.panel_covered();
         let session = self.chat.session();
-        self.beside.memory.tick(now, built, covered, session, tx)
+        let memory = &mut self.beside.memory;
+        memory.tick(now, built, covered, session, sight, tx)
     }
 
     /// Runs with every turn of the window: the yes to a plugin waits for its end to be in sight.

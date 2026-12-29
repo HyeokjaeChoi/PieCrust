@@ -25,6 +25,9 @@ pub(super) struct Reading {
     follows: bool,
     /// The mark was on the screen when last drawn.
     marked: bool,
+    /// Whether the last draw showed the end, and how many error rows sat above it.
+    at_end: bool,
+    above: usize,
 }
 
 impl Reading {
@@ -136,6 +139,10 @@ impl Reading {
         let top = above + 1;
         let height = usize::from(area.height).saturating_sub(top);
         self.scroll.fit(rows.len(), height);
+        if self.at_end && above > self.above && !rows.is_empty() {
+            self.scroll.show(rows.len() - 1);
+        }
+        self.above = above;
         if std::mem::take(&mut self.follows) && self.picked.is_some() {
             let is = |(it, ..): &(&Paragraph, &str, bool)| it.path == self.picked;
             if let Some(at) = rows.iter().position(is) {
@@ -161,6 +168,7 @@ impl Reading {
             last = Some(at);
         }
         let end = last.is_some() && self.scroll.hint().is_none();
+        self.at_end = end;
         self.installing.on_screen(now, end);
     }
 }

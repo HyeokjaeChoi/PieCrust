@@ -97,6 +97,12 @@ fn cp29_tui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way() {
         ui.update(plugins(found));
         ui.shows(state);
         ui.shows(if on { "켜기" } else { "끄기" });
+        if on {
+            // Immediate Space on frame 1 must NOT enable hooks (CP-13 consent hold).
+            ui.key(KeyCode::Char(' '), NONE);
+            assert_eq!(ui.sent(), []);
+            ui.wait();
+        }
         ui.key(KeyCode::Char(' '), NONE);
         let turn = Manage::Turn(Whose::Mine, on);
         assert_eq!(ui.sent(), [Command::Ask(Ask::Plugins(turn))]);
@@ -109,6 +115,16 @@ fn cp29_tui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way() {
     assert!(!ui.screen().contains("Space"), "{}", ui.screen());
     ui.key(KeyCode::Char(' '), NONE);
     assert_eq!(ui.sent(), []);
+    // When the command list overflows the viewport, Space cannot enable hooks.
+    let mut short = Ui::new(80, 10);
+    short.command("/plugins");
+    short.sent();
+    let mut off = fixtures::plugins();
+    off.each[0].turned = Turned::Off;
+    short.update(plugins(off));
+    short.wait();
+    short.key(KeyCode::Char(' '), NONE);
+    assert_eq!(short.sent(), []);
     // How they stand after an error is not shown before it is read again.
     let failed = Found::Plugins(Err(Text::new("저장하지 못했습니다")));
     ui.update(Update::Found(Ask::Plugins(Manage::List), failed));
@@ -224,7 +240,11 @@ fn cp29_tui_plugin_is_turned_on_before_it_was_shown_whole() {
     let failed = Found::Plugins(Err(Text::new("디스크가 가득 찼습니다")));
     ui.update(Update::Found(Ask::Plugins(Manage::List), failed));
     ui.shows("디스크가 가득 찼습니다");
-    ui.shows("만든 사람을 믿을 때만");
+    let seen = ui.screen();
+    assert!(
+        squashed(&seen).contains(&squashed("만든 사람을 믿을 때만")),
+        "{seen}"
+    );
     pass(&mut ui, &mut now, 1);
     ui.key(KeyCode::Char('s'), NONE);
     assert_eq!(ui.sent(), [yes()]);

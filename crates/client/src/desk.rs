@@ -43,6 +43,8 @@ pub struct Desk {
     again: Option<Open>,
     /// Where a new session starts: beside the last one, or where the UI was started.
     folder: Option<PathBuf>,
+    /// If the session has a folder of its own.
+    branch: Option<Text>,
     /// The session was made by this UI.
     new: bool,
     /// The run that was asked to stop.
@@ -54,11 +56,14 @@ type Sent = Result<(), &'static str>;
 impl Desk {
     pub fn new(mut dial: Dial, open: Option<Open>) -> Self {
         let folder = match &open {
-            Some(Open::New(folder) | Open::Last(folder)) => Some(folder.clone()),
+            Some(Open::New(folder) | Open::Apart(folder) | Open::Last(folder)) => {
+                Some(folder.clone())
+            }
             _ => here(),
         };
         Self {
             folder,
+            branch: None,
             commands: dial(open.clone()),
             dial,
             state: opening(open.as_ref()),
@@ -90,17 +95,32 @@ impl Desk {
         Some(Text::new(&folder.to_string_lossy()))
     }
 
+    /// The branch that the session has to itself, if it has a folder of its own.
+    pub fn branch(&self) -> Option<&Text> {
+        self.branch.as_ref()
+    }
+
+    /// Merges that branch, for the user to run. It goes into a shell, so there is one only for a
+    /// branch of the form that `PieCrust` makes.
+    pub fn merge_command(&self) -> Option<String> {
+        let branch = self.branch.as_ref()?.as_str();
+        let id = branch.strip_prefix("piecrust/")?;
+        let own = id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+        own.then(|| format!("git merge {branch}"))
+    }
+
     /// Whether the session began with this UI.
     pub fn is_new(&self) -> bool {
         self.new
     }
 
-    /// Whether another session runs in this workspace. Two agents in one folder undo each other's
-    /// work.
+    /// Whether another session runs in this workspace, or in the folder that this session has. Two
+    /// agents in one folder undo each other's work.
     pub fn has_neighbour(&self, entries: &[SessionEntry], workspace: &Text) -> bool {
         entries.iter().any(|entry| {
             entry.running
-                && entry.workspace == *workspace
+                && entry.branch == self.branch
+                && (self.branch.is_some() || entry.workspace == *workspace)
                 && Some(entry.id.as_str()) != self.id.as_deref()
         })
     }
@@ -111,9 +131,10 @@ impl Desk {
             Update::Attached { id, folder, .. } => {
                 // The link attaches by itself again when the UI was slow.
                 if self.id.as_ref() != Some(id) {
-                    self.new = matches!(self.opening, Some(Open::New(_)));
+                    self.new = matches!(self.opening, Some(Open::New(_) | Open::Apart(_)));
                 }
-                self.folder = Some(folder.workspace.clone());
+                self.folder = Some(folder.chosen.clone());
+                self.branch.clone_from(&folder.branch);
                 self.id = Some(id.clone());
                 self.again = Some(Open::Existing(id.clone()));
                 self.arrived(State::Attached);
@@ -124,6 +145,8 @@ impl Desk {
                     Some(Open::Existing(id)) => Some(id.clone()),
                     _ => None,
                 };
+                // It is not said.
+                self.branch = None;
                 self.arrived(State::OtherBuild);
             }
             Update::Problem(_) if self.state != State::Opening => {
@@ -244,6 +267,14 @@ impl Desk {
     pub fn open_new(&mut self) -> Sent {
         match self.folder.clone() {
             Some(folder) => self.open(Open::New(folder)),
+            None => Err("새 세션은 프로젝트 폴더에서 실행했을 때 시작할 수 있습니다"),
+        }
+    }
+
+    /// The same, with a folder of its own.
+    pub fn open_apart(&mut self) -> Sent {
+        match self.folder.clone() {
+            Some(folder) => self.open(Open::Apart(folder)),
             None => Err("새 세션은 프로젝트 폴더에서 실행했을 때 시작할 수 있습니다"),
         }
     }
@@ -411,6 +442,20 @@ mod tests {
         assert!(desk.deleted("a").is_some_and(|sent| sent.is_ok()));
         assert!(desk.deleted("a").is_none(), "another one is on its way");
         assert_eq!(sent(&dialled), [Command::Open(Open::New("/work".into()))]);
+    }
+
+    #[test]
+    fn cp12_branch_of_the_last_session_is_shown_for_one_of_another_build() {
+        let (mut desk, _) = desk(Some(existing("a")));
+        let mut one = attached("a");
+        if let Update::Attached { folder, .. } = &mut one {
+            folder.branch = Some(Text::new("piecrust/1a2b3c4d"));
+        }
+        desk.take(&one);
+        assert!(desk.branch().is_some());
+        desk.open(existing("b")).unwrap();
+        desk.take(&Update::OtherBuild);
+        assert_eq!(desk.branch(), None);
     }
 
     #[test]

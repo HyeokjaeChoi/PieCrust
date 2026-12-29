@@ -5,6 +5,7 @@
 //! size.
 
 use piecrust_policy::cost::{FAST, all_stand_ins};
+use piecrust_policy::makers::{self, MAKERS, Maker};
 use piecrust_policy::search;
 use serde::{Deserialize, Serialize};
 
@@ -336,6 +337,17 @@ impl Status {
             "모델에 다시 묻는 중 {}/{}",
             retry.attempt, retry.most
         ))
+    }
+
+    /// What can be chosen, by the company that gets the conversation then. The harness is told only
+    /// of makers whose key is there, so one without models has none. If code inside says something
+    /// else, a choice still opens nothing without the key.
+    pub fn by_maker(&self) -> Vec<(&'static Maker, Vec<&Model>)> {
+        let of = |maker: &'static Maker| {
+            let is_its = |model: &&Model| makers::of(model.id.as_str()) == Some(maker);
+            (maker, self.models.iter().filter(is_its).collect())
+        };
+        MAKERS.into_iter().map(of).collect()
     }
 
     /// Whether the harness can be told this.

@@ -12,6 +12,7 @@ fn of<'a>(files: &'a [(&'a str, String)]) -> Files<'a> {
     files.map(|(path, text)| (*path, text.as_bytes())).collect()
 }
 
+#[expect(clippy::expect_used, reason = "a test may panic")]
 fn found(files: &[(&str, String)]) -> Plugin {
     read(&of(files), "of-the-folder").expect("a plugin")
 }
@@ -147,6 +148,21 @@ fn cp29_place_that_a_manifest_names_is_read_otherwise_than_meant() {
         [("y", "\"1\"".to_owned()), ("x", "\"third\"".to_owned())]
     );
     assert_eq!(plugin.unused, [""; 0]);
+
+    // A manifest pointing at the plugin root finds skills directly below it.
+    let root_skills = with(json!({"skills": "."}), &["a/SKILL.md"]);
+    assert_eq!(skills(&root_skills), [("a", "a")]);
+    assert_eq!(root_skills.unused, [""; 0]);
+
+    // Declaring `.mcp.json` again does not read or report its bad server twice.
+    let dup = found(&[
+        (
+            MANIFEST,
+            json!({"name": "p", "mcpServers": "./.mcp.json"}).to_string(),
+        ),
+        (".mcp.json", json!({"a": {"command": ""}}).to_string()),
+    ]);
+    assert_eq!(dup.unused.len(), 1, "{:?}", dup.unused);
 }
 
 #[test]
@@ -293,13 +309,29 @@ fn cp29_server_of_a_plugin_is_used_otherwise_than_shown() {
             "https://a.example/mcp",
         ),
         ("a", json!({"command": "x", "url": "https://a"}), "mcp.toml"),
-        ("a", json!({"command": "x", "env": {"KEY": "1"}}), "env"),
-        ("a", json!({"command": "x", "env": 1}), "env"),
+        (
+            "a",
+            json!({"command": "x", "env": {"KEY": "1"}}),
+            "환경 변수(env)",
+        ),
+        ("a", json!({"command": "x", "env": 1}), "환경 변수(env)"),
         ("a", json!({"command": "x", "cwd": "/"}), "cwd"),
-        ("a", json!({"command": "x", "type": "http"}), "type"),
-        ("a", json!({"command": ""}), "command"),
-        ("a", json!({"command": "x", "args": "y"}), "args"),
-        ("a", json!({"command": "x", "args": [1]}), "args"),
+        (
+            "a",
+            json!({"command": "x", "type": "http"}),
+            "칸의 값이 틀렸습니다",
+        ),
+        ("a", json!({"command": ""}), "칸의 값이 틀렸습니다"),
+        (
+            "a",
+            json!({"command": "x", "args": "y"}),
+            "칸의 값이 틀렸습니다",
+        ),
+        (
+            "a",
+            json!({"command": "x", "args": [1]}),
+            "칸의 값이 틀렸습니다",
+        ),
         ("a", json!({"args": ["x"]}), "command"),
         ("a", json!(1), "command"),
         ("a", json!({"command": "~/x"}), "~"),

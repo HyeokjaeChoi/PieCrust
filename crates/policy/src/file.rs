@@ -39,7 +39,7 @@ use crate::path::{Access, PathDenial, PathError, PathFlavor, PathRules, Resolved
 ///
 /// It comes from the policy file and from nowhere else. After that only
 /// [`approve_host`](Self::approve_host) widens it, and nothing here outlives the session.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Policy {
     paths: PathRules,
     hosts: HostRules,
@@ -233,6 +233,15 @@ impl Policy {
             repositories,
             loopback_ports,
         })
+    }
+
+    /// For a session whose files lie in `to`, another folder of the repository whose own folder is
+    /// `from`: the policy was written for that one. Both paths are resolved.
+    ///
+    /// What is denied in `from` is denied at the same place in `to` as well, and stays denied where
+    /// it was. What is listed in `from` is not opened any more: the session has its own copy.
+    pub fn moved(&mut self, from: &str, to: &str) -> Result<(), PathError> {
+        self.paths.moved(from, to)
     }
 
     /// Decides one access to a path that the caller has resolved: absolute, and with no

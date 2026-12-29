@@ -419,7 +419,7 @@ fn cover(root: &ResolvedPath, path: &ResolvedPath) -> Cover {
 }
 
 /// The path lists of one policy. All paths in it share one flavor.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct PathRules {
     pub(crate) flavor: PathFlavor,
     /// Includes the writable paths.
@@ -442,6 +442,27 @@ impl PathRules {
             writable,
             denied,
         }
+    }
+
+    pub(crate) fn moved(&mut self, from: &str, to: &str) -> Result<(), PathError> {
+        let from = ResolvedPath::parse(self.flavor, from)?;
+        let to = ResolvedPath::parse(self.flavor, to)?;
+        for listed in [&mut self.readable, &mut self.writable] {
+            listed.retain(|path| !path.is_under(&from));
+        }
+        let mut there = BTreeSet::new();
+        for denied in &self.denied {
+            if from.is_under(denied) {
+                there.insert(to.clone());
+            } else if denied.is_under(&from) {
+                let mut path = to.clone();
+                let rest = denied.names.iter().skip(from.names.len());
+                path.names.extend(rest.cloned());
+                there.insert(ResolvedPath::parse(self.flavor, &path.to_string())?);
+            }
+        }
+        self.denied.append(&mut there);
+        Ok(())
     }
 
     pub(crate) fn check(&self, resolved: &str, access: Access) -> Result<(), PathDenial> {

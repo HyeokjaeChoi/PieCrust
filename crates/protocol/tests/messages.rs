@@ -30,6 +30,7 @@ use piecrust_protocol::plugins::{
 use piecrust_protocol::points::{At, Effect, Listed, Look, Mark, Restore, WayBack, WaysBack};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_protocol::servers::Server;
+use piecrust_protocol::terminal::{BOLD, COLORS, INVERSE, Modes, Run, Screen, TerminalAsk};
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
     MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, WebSearch, encode,
@@ -397,6 +398,30 @@ fn session() -> Session {
     let session = after(&events);
     assert_ne!(session.queue().waiting().count(), 0);
     session
+}
+
+fn screen() -> Screen {
+    let run = Run {
+        text: Text::new("가"),
+        wide: true,
+        ink: COLORS,
+        paper: 1,
+        style: BOLD | INVERSE,
+    };
+    Screen {
+        version: 7,
+        shell: 2,
+        typed: 9,
+        columns: 80,
+        rows: vec![vec![run], Vec::new()],
+        cursor: Some((1, 0)),
+        modes: Modes {
+            arrows: true,
+            paste: true,
+        },
+        back: 3,
+        ended: Some(130),
+    }
 }
 
 /// Every place of a server, and every state of a remote one and of its token.
@@ -991,6 +1016,21 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Ask(Ask::McpFollow(4)),
         ToSession::Ask(Ask::McpSignIn(Text::new("e"))),
         ToSession::Ask(Ask::McpSignOut(Text::new("e"))),
+        ToSession::Ask(Ask::Terminal(TerminalAsk::Open {
+            rows: 24,
+            columns: 80,
+        })),
+        ToSession::Ask(Ask::Terminal(TerminalAsk::Size {
+            rows: 60,
+            columns: 200,
+        })),
+        ToSession::Ask(Ask::Terminal(TerminalAsk::Close)),
+        ToSession::Ask(Ask::Terminal(TerminalAsk::Look { seen: 7, back: 3 })),
+        ToSession::Ask(Ask::Terminal(TerminalAsk::Type {
+            shell: 2,
+            at: 9,
+            keys: b"\x1b[A".to_vec(),
+        })),
         ToSession::Ask(Ask::Offer(5173)),
         ToSession::Ask(Ask::Withdraw(5173)),
         ToSession::Ask(Ask::Skill(Text::new("s"), true)),
@@ -1075,6 +1115,12 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(failed(asked));
     to_ui.push(found(Ask::Mcp, Found::Mcp(Ok(Box::new(servers())))));
     to_ui.push(failed(Ask::Mcp));
+    let asked = Ask::Terminal(TerminalAsk::Look { seen: 0, back: 0 });
+    for screen in [screen(), Screen::default()] {
+        let screen = Found::Terminal(Ok(Box::new(screen)));
+        to_ui.push(found(asked.clone(), screen));
+    }
+    to_ui.push(failed(asked));
     to_ui.extend(points());
     to_ui.extend(served());
     let asked = Ask::Plugins(Manage::List);
@@ -1097,6 +1143,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Instructions | Ask::Commands) => {}
             ToSession::Ask(Ask::Review(_) | Ask::Branch(_) | Ask::Skill(..) | Ask::Memory(_)) => {}
             ToSession::Ask(Ask::Points(_) | Ask::WaysBack | Ask::TakeBack { .. }) => {}
+            ToSession::Ask(Ask::Terminal(_)) => {}
             ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_) | Ask::Plugins(_)) => {}
             ToSession::Ask(Ask::PluginFolder(_) | Ask::PluginFile { .. }) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
@@ -1113,6 +1160,7 @@ fn cp11_message_changes_without_a_new_version() {
                 Found::Instructions(_) | Found::Commands(_) => {}
                 Found::Review(_) | Found::Branch(_) | Found::Memory(_) => {}
                 Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
+                Found::Terminal(_) => {}
                 Found::Offered(..) | Found::Withdrawn(..) | Found::Plugins(_) => {}
                 Found::PluginFolder(_) | Found::PluginFile(..) => {}
             },

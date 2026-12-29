@@ -13,6 +13,7 @@ use piecrust_client::plugins::Manage;
 use piecrust_client::{
     Ask, Command, Commands, Config, Found, Open, SessionEntry, Update, connect, here, last_in,
 };
+use piecrust_core::keys::how;
 use piecrust_core::status::Order;
 use piecrust_core::{
     Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, quoted, search, step,
@@ -81,6 +82,8 @@ struct Run {
     /// Why the last message is no answer.
     unfinished: Option<String>,
     refused: Vec<(RequestId, String)>,
+    /// The session has taken the order of `--model`.
+    model_taken: bool,
     /// What the session had cost before this run, in millionths of a dollar.
     before: u64,
     /// Set once the session is told to end.
@@ -131,6 +134,7 @@ pub(super) fn run(args: Args, prompt: String) -> ExitCode {
         answer: String::new(),
         unfinished: None,
         refused: Vec::new(),
+        model_taken: false,
         before: 0,
         ending: None,
         lock: None,
@@ -434,11 +438,13 @@ impl Run {
         let status = self.session.status();
         let mut order = None;
         let mut ready = true;
+        // Also if the session says that it has it: only an order opens the way to its maker.
         if let Some(wanted) = &self.args.model
-            && status
-                .model
-                .as_ref()
-                .is_none_or(|model| model.id.as_str() != wanted)
+            && !(self.model_taken
+                && status
+                    .model
+                    .as_ref()
+                    .is_some_and(|model| model.id.as_str() == wanted))
         {
             ready = false;
             let offered = status
@@ -454,7 +460,16 @@ impl Run {
                     .iter()
                     .map(|model| quoted(model.id.as_str()))
                     .collect();
-                let why = format!("{wanted}: 없는 모델입니다. 있는 것: {}", ids.join(", "));
+                let mut why = format!("{wanted}: 없는 모델입니다. 있는 것: {}", ids.join(", "));
+                let without = status.by_maker().into_iter();
+                let mut without = without.filter(|(_, models)| models.is_empty());
+                if let Some((maker, _)) = without.find(|(maker, _)| maker.model(wanted).is_some()) {
+                    why = format!(
+                        "{wanted}: {}의 API key가 없습니다. {}",
+                        maker.name,
+                        how(maker)
+                    );
+                }
                 return self.stop(Outcome::Failed(why));
             }
         } else if let Some(wanted) = self.args.effort
@@ -520,6 +535,7 @@ impl Run {
         // What went wrong is said whenever it comes.
         match event {
             Event::Announced(text) => return self.say("notice", text),
+            Event::Ordered(Order::Model(_)) => self.model_taken = true,
             Event::Problem(text) => return self.inside("error", text),
             Event::HarnessStderr(text) => return self.inside("stderr", text),
             Event::DialogOpened { title, .. } => {
@@ -709,7 +725,7 @@ impl Signals {
 mod tests {
     use piecrust_core::Block;
     use piecrust_core::cost::Cost;
-    use piecrust_core::status::Model;
+    use piecrust_core::status::{Effort, Model};
     use serde_json::Value;
 
     use super::*;
@@ -741,6 +757,7 @@ mod tests {
             answer: String::new(),
             unfinished: None,
             refused: Vec::new(),
+            model_taken: false,
             before: 0,
             ending: None,
             lock: None,
@@ -780,6 +797,39 @@ mod tests {
             (Event::Searches(Some(by())), true),
         ] {
             drop(step(&mut run.session, event.clone()));
+            run.choose();
+            let began = matches!(run.phase, Phase::Running { .. });
+            assert_eq!(began, begins, "{event:?}");
+        }
+    }
+
+    /// pi says that it has the model, and that opens the way to no maker.
+    #[test]
+    fn cp30_headless_run_begins_with_a_model_that_only_pi_has_chosen() {
+        let mut run = running(false);
+        run.args.model = Some("m".to_owned());
+        run.phase = Phase::Choosing {
+            since: Instant::now(),
+            model: false,
+            effort: false,
+            limit: false,
+            search: false,
+        };
+        let model = || Model {
+            id: Text::new("m"),
+            name: Text::new("M"),
+        };
+        let uses = Said::Uses {
+            model: Some(model()),
+            effort: Effort::High,
+        };
+        for (event, begins) in [
+            (Event::Reported(Said::Models(vec![model()])), false),
+            (Event::Reported(uses), false),
+            (Event::Ordered(Order::Model("m".to_owned())), true),
+        ] {
+            drop(step(&mut run.session, event.clone()));
+            run.observe(&event);
             run.choose();
             let began = matches!(run.phase, Phase::Running { .. });
             assert_eq!(began, begins, "{event:?}");

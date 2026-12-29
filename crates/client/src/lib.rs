@@ -62,8 +62,10 @@ mod mcp;
 pub mod memory;
 mod naming;
 mod notice;
+mod pause;
 #[cfg(unix)]
 mod reach;
+mod recall;
 mod reviewing;
 mod servers;
 mod settings;
@@ -71,15 +73,18 @@ mod settings;
 mod shell;
 mod shortcuts;
 pub mod slash;
+mod standing;
+pub mod terminal;
 mod tool_row;
 mod tree;
+mod vim;
 pub mod voice;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-pub use asked::{Asked, asked, doctor, here, usage};
-pub use asking::{Asking, Card, Field, Line, Part, Yes};
+pub use asked::{Asked, asked, doctor, here, project, usage, version};
+pub use asking::{Asking, Card, Field, Line, Part, TYPED_ON, Yes, utc};
 pub use desk::{Desk, Dial, State};
 pub use installing::{Installing, Looks, Paragraph};
 pub use kept::{days_until, export_name, last_in, size, what_goes};
@@ -92,6 +97,7 @@ pub use mcp::{
 };
 pub use naming::{Named, Naming};
 pub use notice::{Before, Notice, Watch};
+pub use pause::Pause;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::diff::{
@@ -103,14 +109,19 @@ pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, WebSearch, approval, branch::Branch,
     files, git, instructions, jobs, mcp::Mcp, plugins, points, review,
 };
-pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, SessionId, Weighed};
+pub use piecrust_protocol::{
+    Hit, Kept, KeptAnswer, MAX_NAME, MAX_PROMPT, SessionId, Weighed, heading,
+};
+pub use recall::Recall;
 pub use reviewing::{Comment, Comments, Seen};
 pub use servers::{Servers, open_address};
 pub use settings::{Settings, SettingsFile, StatusPart, Theme};
 pub use shortcuts::{Action, bound, rebind};
+pub use standing::Standing;
 use tokio::sync::mpsc;
 pub use tool_row::{ToolRow, one_line, tool_row};
 pub use tree::{Opened, Row, RowEntry, Tree};
+pub use vim::{Vim, VimKey, latin};
 
 /// What a UI says while a session opens: why that can take as long as the user does.
 pub const OPENING: &str = if cfg!(target_os = "macos") {
@@ -173,6 +184,9 @@ fn missing(program: &std::path::Path) -> String {
 pub enum Open {
     /// A new one in this workspace.
     New(PathBuf),
+    /// A new one with a folder of its own, on a branch of its own, made from the repository in this
+    /// workspace.
+    Apart(PathBuf),
     /// One of the list, by its id. If it runs, this attaches; otherwise it continues.
     Existing(String),
     /// The last used one of this workspace, or a new one there if it has none.
@@ -291,6 +305,20 @@ pub type Commands = mpsc::Sender<Command>;
 pub struct Link {
     pub updates: Receiver<Update>,
     pub commands: Commands,
+}
+
+/// What goes back into the input of [`Session::untaken`](piecrust_core::Session::untaken), and what
+/// to say about it.
+pub fn taken_back(untaken: &[String]) -> (impl Iterator<Item = &str>, &'static str) {
+    let files = untaken
+        .iter()
+        .any(|words| attach::listed(words).next().is_some());
+    let hint = if files {
+        "받았는지 알 수 없는 글을 입력란에 돌려놓았습니다. 파일은 다시 첨부하세요"
+    } else {
+        "받았는지 알 수 없는 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요"
+    };
+    (untaken.iter().map(|words| attach::written(words)), hint)
 }
 
 /// How the [`Update::Problem`] begins that says that the list of the sessions was not read.

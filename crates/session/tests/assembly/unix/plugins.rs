@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use piecrust_core::status::CommandOrigin;
 use piecrust_core::{Item, Text, Turn};
-use piecrust_protocol::plugins::{Candidate, Manage, Plugin, Plugins, Shown, Turned, Whose};
+use piecrust_protocol::plugins::{Candidate, Manage, Plugin, Plugins, Turned, Whose};
 use piecrust_protocol::{Ask, Found};
 use serde_json::json;
 
@@ -169,6 +169,7 @@ pub(crate) fn cp29_plugin_is_run_while_it_is_installed() -> Tried {
         let session = open.turn().await?;
         same("hooks", &*hooked(&place), "ONE\n")?;
         let expected = [
+            ("mcp", CommandOrigin::Harness),
             ("skill:look", CommandOrigin::Plugin),
             ("tidy", CommandOrigin::Plugin),
         ];
@@ -306,14 +307,15 @@ pub(crate) fn cp29_changed_plugin_is_loaded_without_a_yes() -> Tried {
         }),
         ("record", |place, _| {
             let record = fs::read_to_string(place.path("plugins.json"))?;
-            let at = record.find("\"hash\":\"").unwrap_or_default() + 8;
-            let other = if record.as_bytes().get(at) == Some(&b'0') {
-                "1"
-            } else {
-                "0"
-            };
-            let changed = format!("{}{other}{}", &record[..at], &record[at + 1..]);
-            fs::write(place.path("plugins.json"), changed)
+            let at = record.find("\"hash\":\"").map(|i| i + 8).ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "missing hash")
+            })?;
+            let mut bytes = record.into_bytes();
+            let byte = bytes.get_mut(at).ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "short hash")
+            })?;
+            *byte = if *byte == b'0' { b'1' } else { b'0' };
+            fs::write(place.path("plugins.json"), bytes)
         }),
     ];
     for (name, change) in changes {
@@ -484,6 +486,7 @@ pub(crate) fn cp29_plugin_takes_the_place_of_what_the_user_has() -> Tried {
         same("place", &*servers[0].place, "로컬")?;
         let session = open.turn().await?;
         let expected = [
+            ("mcp", CommandOrigin::Harness),
             ("skill:look", CommandOrigin::MySkill),
             ("tidy", CommandOrigin::MyCommand),
         ];

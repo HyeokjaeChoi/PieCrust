@@ -1,21 +1,29 @@
 //! The files as they were before a message, put back by the session that is branched there. A
 //! file of the user's that is lost here is the worst that can happen.
 
+use std::collections::BTreeSet;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::process::Child;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use piecrust_client::attach::Upload;
 use piecrust_client::{Command, Kept, KeptAnswer, Open, Update};
-use piecrust_core::{FilePath, ItemId};
+use piecrust_core::{FilePath, ItemId, Turn};
 use piecrust_protocol::branch::Branch;
 use piecrust_protocol::points::{At, Effect, Look, Mark, Restore, WAY_BACK, WaysBack};
 use piecrust_protocol::{Ask, Found, SessionId, Weighed};
 use piecrust_testkit::{Block, Reply};
 use serde_json::{Value, json};
 
+use super::attach::large;
 use super::branch::mine;
-use super::fixture::{PATIENCE, Root, Tried, bash, check, done, outside, said, same};
+use super::fixture::{
+    PATIENCE, Root, Tried, bash, check, done, entries, outside, said, same, until_free,
+};
+use super::terminal::User;
 use super::ui::{Home, Ui, told as refusals, words};
 
 /// The model asks for this content in a file, with the tool for that.
@@ -296,8 +304,83 @@ fn left(home: &Home) -> Tried<Vec<String>> {
     Ok(names.filter(|name| name.starts_with(".piecrust")).collect())
 }
 
-pub(crate) fn cp21_killed_undo_loses_a_file_or_its_way_back() -> Tried {
-    const COUNT: usize = 300;
+/// The files that a killed undo puts back.
+const COUNT: usize = 300;
+
+/// Whether an undo has come this far, in the session that it leads to.
+type Reached = fn(&Home, &SessionId) -> bool;
+
+/// Whether the way back from this session is written down.
+fn noted(home: &Home, id: &SessionId) -> bool {
+    let noted = |(_, runs): (_, Value)| {
+        let runs = runs["runs"].as_array().cloned().unwrap_or_default();
+        runs.iter()
+            .any(|run| run["session"] == id.as_str() && !run["back"].is_null())
+    };
+    home.runs().is_ok_and(noted)
+}
+
+pub(crate) fn cp21_undo_killed_before_a_file_loses_one_or_its_way_back() -> Tried {
+    killed_undos([
+        ("at the start", |_, _| true),
+        ("before the first file", noted),
+    ])
+    .map(drop)
+}
+
+pub(crate) fn cp21_undo_killed_half_way_loses_a_file_or_its_way_back() -> Tried {
+    let half = killed_undos([
+        ("after the first", |home, _| old(home, COUNT) != Ok(0)),
+        ("half way", |home, _| {
+            old(home, COUNT).is_ok_and(|old| old >= COUNT / 2)
+        }),
+    ])?;
+    check(half > 0, "no kill came half way", half)
+}
+
+pub(crate) fn cp21_undo_killed_after_the_files_loses_one_or_its_way_back() -> Tried {
+    killed_undos([
+        ("after the last", |home, _| old(home, COUNT) == Ok(COUNT)),
+        ("when it is told", |home, id| {
+            home.folder(id).join("restored.json").exists()
+        }),
+    ])
+    .map(drop)
+}
+
+/// Kills this process, and returns when nothing runs any more that it had started. The writer of
+/// the files is such a process: it ends a little later and tells nobody.
+fn kill_with_all(mut process: Child) -> Tried {
+    let root = Path::new("/");
+    let id = process.id().to_string();
+    // A stopped process starts nothing that would be missed below.
+    outside("/bin/kill", &["-STOP", &id], root)?;
+    let mut known = BTreeSet::from([id]);
+    let mut running = || -> Tried<bool> {
+        let all = outside("/bin/ps", &["-axo", "pid=,ppid=,stat="], root)?;
+        let rows = all.lines().map(|row| row.split_whitespace().collect());
+        let rows: Vec<Vec<&str>> = rows.collect();
+        let mut before = 0;
+        while before < known.len() {
+            before = known.len();
+            let started = rows.iter().filter(|row| known.contains(row[1]));
+            let started: Vec<String> = started.map(|row| row[0].to_owned()).collect();
+            known.extend(started);
+        }
+        // What has ended and waits to be asked how is not running.
+        let mut there = rows.iter().filter(|row| known.contains(row[0]));
+        Ok(there.any(|row| !row[2].starts_with('Z')))
+    };
+    running()?;
+    process.kill().map_err(said)?;
+    process.wait().map_err(said)?;
+    let end = Instant::now() + PATIENCE;
+    until_free(end, "something of the killed session", || Ok(!running()?))
+}
+
+/// Each step kills the process that puts the files back as soon as it has come this far. Returns
+/// how many of the kills came half way.
+fn killed_undos(steps: [(&str, Reached); 2]) -> Tried<usize> {
     let root = Root::new()?;
     let script = [bash("for f in f*; do printf new > $f; done"), done()];
     let home = Home::new(&root, script)?;
@@ -309,28 +392,6 @@ pub(crate) fn cp21_killed_undo_loses_a_file_or_its_way_back() -> Tried {
     let earlier: SessionId = ui.id.parse().map_err(said)?;
     let message = first(&ui)?;
 
-    // Each kills the process that puts the files back as soon as it has come this far.
-    type Reached = fn(&Home, &SessionId) -> bool;
-    let runs = |home: &Home, id: &SessionId| {
-        let noted = |(_, runs): (_, Value)| {
-            let runs = runs["runs"].as_array().cloned().unwrap_or_default();
-            runs.iter()
-                .any(|run| run["session"] == id.as_str() && !run["back"].is_null())
-        };
-        home.runs().is_ok_and(noted)
-    };
-    let steps: [(&str, Reached); 6] = [
-        ("at the start", |_, _| true),
-        ("before the first file", runs),
-        ("after the first", |home, _| old(home, COUNT) != Ok(0)),
-        ("half way", |home, _| {
-            old(home, COUNT).is_ok_and(|old| old >= COUNT / 2)
-        }),
-        ("after the last", |home, _| old(home, COUNT) == Ok(COUNT)),
-        ("when it is told", |home, id| {
-            home.folder(id).join("restored.json").exists()
-        }),
-    ];
     let mut half = 0;
     for (at, (step, reached)) in steps.into_iter().enumerate() {
         let look = ui.look(At::Message(message))?;
@@ -339,18 +400,14 @@ pub(crate) fn cp21_killed_undo_loses_a_file_or_its_way_back() -> Tried {
         let branch = ui.branch_with(number, message, all(&look))?;
         ui.end()?;
         home.wait_for_the_end(&ui.id)?;
-        let mut process = home.serve(&branch, false)?;
+        let process = home.serve(&branch, false)?;
         let until = Instant::now() + PATIENCE;
         while !reached(&home, &branch) {
             check(Instant::now() < until, "never", step)?;
         }
-        process.kill().map_err(said)?;
-        process.wait().map_err(said)?;
-        // The writer ends with the file that it was at, and tells nobody.
-        #[expect(clippy::disallowed_methods, reason = "nothing says when")]
-        thread::sleep(Duration::from_millis(300));
+        kill_with_all(process)?;
         let count = old(&home, COUNT).map_err(|why| format!("{step}: {why}"))?;
-        let noted = runs(&home, &branch);
+        let noted = noted(&home, &branch);
         half += usize::from(0 < count && count < COUNT);
 
         ui = home.open(Open::Existing(branch.to_string()))?;
@@ -386,8 +443,8 @@ pub(crate) fn cp21_killed_undo_loses_a_file_or_its_way_back() -> Tried {
         ui = home.go(ui, &back)?;
         same(step, old(&home, COUNT)?, 0)?;
     }
-    check(half > 0, "no kill came half way", half)?;
-    ui.end()
+    ui.end()?;
+    Ok(half)
 }
 
 /// The states that a killed process can leave, made by hand, so that none of them depends on
@@ -529,6 +586,83 @@ pub(crate) fn cp21_undo_overwrites_what_changed_since_it_was_shown() -> Tried {
     ui.end()
 }
 
+/// Writes a line after the other to this file, and does not end with the shell.
+fn goes_on_writing(home: &Home, ui: Ui, path: &str) -> Tried<Ui> {
+    let mut user = User::at(ui)?;
+    user.types(&format!(
+        "(trap '' HUP TERM INT; n=0; while :; do n=$((n+1)); echo $n >> {path}; done) & echo up"
+    ))?;
+    user.shows("up")?;
+    let until = Instant::now() + PATIENCE;
+    while !home.get(path).ends_with('\n') && Instant::now() < until {
+        thread::yield_now();
+    }
+    Ok(user.ui)
+}
+
+/// How many lines the program has written. None is missing.
+fn lines_of(home: &Home, path: &str) -> Tried<usize> {
+    let text = home.get(path);
+    let lines: Vec<&str> = text.lines().collect();
+    for (at, line) in lines.iter().enumerate() {
+        same(path, *line, (at + 1).to_string().as_str())?;
+    }
+    check(!lines.is_empty(), "nothing was written", path)?;
+    Ok(lines.len())
+}
+
+/// The files are put back when the session has ended whose terminal wrote to them, and that program
+/// has ended with it. What it wrote is there, or can be got back.
+pub(crate) fn cp21_terminal_writes_while_files_are_put_back() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [writes("a", ""), writes("b", "agent"), done()])?;
+    for path in ["a", "b"] {
+        home.put(path, "before")?;
+    }
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    ui.ways_back()?;
+    let earlier: SessionId = ui.id.parse().map_err(said)?;
+    let message = first(&ui)?;
+
+    // It writes to a file that is to be put back: nothing is, and that is said.
+    let look = ui.look(At::Message(message))?;
+    ui = goes_on_writing(&home, ui, "a")?;
+    let branch = ui.branch_with(7, message, all(&look))?;
+    let asked = lines_of(&home, "a")?;
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+    let left = lines_of(&home, "a")?;
+    check(asked < left, "it did not go on", (asked, left))?;
+    ui = home.open(Open::Existing(branch.to_string()))?;
+    tells(&ui, "파일을 되돌리지 않았습니다. 그 사이 파일이 바뀌어")?;
+    same("a", lines_of(&home, "a")?, left)?;
+    home.holds(&[("b", "agent")])?;
+
+    // To one that is not, also while the files are looked at: that one keeps every line, and the
+    // others are put back.
+    ui = home.go(ui, &earlier)?;
+    ui = goes_on_writing(&home, ui, "own")?;
+    let look = ui.look(At::Message(message))?;
+    let branch = ui.branch_with(8, message, choose(&look, |path, _| path != "own"))?;
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+    let own = lines_of(&home, "own")?;
+    ui = home.open(Open::Existing(branch.to_string()))?;
+    tells(&ui, "파일 2개를 되돌렸습니다")?;
+    home.holds(&[("a", "before"), ("b", "before")])?;
+
+    // What the user agreed to lose is not lost either.
+    let way = ui.ways_back()?.ways.first().copied().ok_or("no way back")?;
+    let look = ui.look(At::Restore(way.run))?;
+    let to = ui.take_back(way.run, choose(&look, |path, _| path != "own"))?;
+    let mut ui = home.go(ui, &to)?;
+    same("a", lines_of(&home, "a")?, left)?;
+    same("own", lines_of(&home, "own")?, own)?;
+    home.holds(&[("b", "agent")])?;
+    ui.end()
+}
+
 /// A workspace on a disk of its own without room for the files. What happens when it is full in the
 /// middle of a file is tested where the writer is. On Linux only root makes a small disk.
 #[cfg(target_os = "macos")]
@@ -606,7 +740,7 @@ pub(crate) fn cp21_undo_beside_another_session_changes_its_files() -> Tried {
     let mut other = home.open(home.new_session())?;
     other.send(Command::Submit("the other one".to_owned()))?;
     other.until(|session| !mine(session).is_empty())?;
-    other.until_turn(piecrust_core::Turn::Idle)?;
+    other.until_turn(Turn::Idle)?;
 
     // It is named.
     let refused = ui.look(At::Message(message));
@@ -769,16 +903,16 @@ pub(crate) fn cp04_undo_brings_back_a_repository_that_runs_a_program() -> Tried 
                     fs::rename(path, ws.join("x/HEAD")).map_err(said)?;
                 }
             }
-            let key = home.place.path("world.keys");
+            let approvals = home.kept(&branch.to_string(), "approvals");
             if refused {
                 // The files are back by then, and nobody may start a session here again.
-                fs::write(&key, "").map_err(said)?;
+                fs::write(&approvals, "nobody\nwrote this\n").map_err(said)?;
                 let refusal = refusals(home.config.clone(), Open::Existing(branch.to_string()))?;
                 let refusal = refusal.concat();
-                check(refusal.contains("항목이 없습니다"), "not refused", &refusal)?;
+                check(refusal.contains("승인 기록"), "not refused", &refusal)?;
                 check(refusal.contains("x/HEAD"), "not told", &refusal)?;
                 check(!ran()?, "the program runs after a refusal", what)?;
-                fs::remove_file(&key).map_err(said)?;
+                fs::remove_file(&approvals).map_err(said)?;
             }
             let mut ui = home.open(Open::Existing(branch.to_string()))?;
             ui.end()?;
@@ -943,6 +1077,128 @@ pub(crate) fn cp21_slow_recording_holds_up_the_run_or_is_not_said() -> Tried {
     let message = first(&ui)?;
     let refused = ui.look(At::Message(message)).err().unwrap_or_default();
     check(refused.starts_with("그때는"), "why", &refused)?;
+    ui.end()
+}
+
+/// After a first one, a prompt with this has more images than a request may carry, and is refused.
+fn with_image(name: &str) -> Command {
+    Command::Attach {
+        text: name.to_owned(),
+        steers: false,
+        files: vec![Upload::new(format!("{name}.png"), &large(1))],
+    }
+}
+
+fn until_returned(ui: &mut Ui) -> Tried {
+    while !matches!(ui.next()?, Update::Returned(_)) {}
+    Ok(())
+}
+
+impl Home {
+    /// Another program takes the files until this is dropped.
+    fn taking(&self) -> Tried<fs::File> {
+        let lock = self.runs()?.0.with_file_name("points.lock");
+        let lock = fs::File::open(lock).map_err(said)?;
+        lock.lock().map_err(said)?;
+        Ok(lock)
+    }
+}
+
+/// The files after the refused prompt cannot be taken for a minute. The next one goes on without.
+pub(crate) fn cp08_refused_prompt_holds_up_what_its_ui_says_next() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), done()])?;
+    let mut ui = home.open(home.new_session())?;
+    ui.send(with_image("first"))?;
+    ui.until_turn(Turn::Waiting)?;
+    ui.until_turn(Turn::Idle)?;
+    ui.ways_back()?;
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+
+    home.recording(Duration::ZERO)?;
+    let mut ui = home.open(Open::Existing(ui.id))?;
+    let taking = home.taking()?;
+    ui.send(with_image("second"))?;
+    until_returned(&mut ui)?;
+    ui.turn()?;
+    drop(taking);
+    ui.end()
+}
+
+/// The next prompt already waits when one is refused, or comes at once. Its run is the agent's.
+pub(crate) fn cp21_refused_prompt_ends_the_recording_of_a_later_run() -> Tried {
+    for from_another_ui in [false, true] {
+        let root = Root::new()?;
+        // Long enough to take the files again, if somebody does.
+        let script = [done(), bash("sleep 3"), writes("a", "agent"), done()];
+        let home = Home::new(&root, script)?;
+        home.put("a", "before")?;
+        let mut ui = home.open(home.new_session())?;
+        ui.send(with_image("first"))?;
+        ui.until_turn(Turn::Waiting)?;
+        ui.until_turn(Turn::Idle)?;
+        ui.ways_back()?;
+        let mut other = home.open(Open::Existing(ui.id.clone()))?;
+
+        let taking = home.taking()?;
+        ui.send(with_image("second"))?;
+        // It waits for the files once its image is kept.
+        until_free(Instant::now() + PATIENCE, "the image is not kept", || {
+            let directories = entries(home.places.running())?;
+            let mut images = directories
+                .iter()
+                .map(|directory| directory.join("ro/attached/2/second.png"));
+            Ok(images.any(|image| image.exists()))
+        })?;
+        let next = if from_another_ui { &mut other } else { &mut ui };
+        next.send(Command::Submit("go on".to_owned()))?;
+        drop(taking);
+        until_returned(&mut ui)?;
+        ui.until(|session| mine(session).len() == 2)?;
+        ui.until_turn(Turn::Idle)?;
+
+        let message = mine(&ui.session).get(1).copied().ok_or("no message")?;
+        let look = ui.look(At::Message(message))?;
+        same("listed", listed(&look), vec![("a", Effect::Changes, '+')])?;
+        ui.end()?;
+    }
+    Ok(())
+}
+
+/// What the user changes between a prompt that was refused and the next one is the user's.
+pub(crate) fn cp21_change_after_a_refused_prompt_counts_as_the_agents() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), writes("a", "agent"), done()])?;
+    home.put("a", "before")?;
+    home.put("b", "before")?;
+    let mut ui = home.open(home.new_session())?;
+    ui.send(with_image("first"))?;
+    ui.until_turn(Turn::Waiting)?;
+    ui.until_turn(Turn::Idle)?;
+    ui.ways_back()?;
+    ui.send(with_image("second"))?;
+    until_returned(&mut ui)?;
+    let end = Instant::now() + PATIENCE;
+    until_free(
+        end,
+        "the files after the refused prompt are not taken",
+        || {
+            let (_, runs) = home.runs()?;
+            let runs = runs["runs"].as_array().ok_or("no runs")?;
+            Ok(runs.len() == 2 && runs.iter().all(|run| run["ended"].is_u64()))
+        },
+    )?;
+    home.put("b", "user")?;
+    ui.turn()?;
+
+    let message = mine(&ui.session).first().copied().ok_or("no message")?;
+    let look = ui.look(At::Message(message))?;
+    let agents: Vec<_> = listed(&look)
+        .into_iter()
+        .filter_map(|(path, _, mark)| (mark == '+').then_some(path))
+        .collect();
+    same("what is the agent's", agents, vec!["a"])?;
     ui.end()
 }
 

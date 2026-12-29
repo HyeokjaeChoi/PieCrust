@@ -69,7 +69,9 @@ pub mod plugins;
 pub mod points;
 pub mod review;
 pub mod servers;
+pub mod terminal;
 
+use std::borrow::Cow;
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};
 
@@ -80,7 +82,7 @@ use serde::{Deserialize, Serialize};
 pub use ask::{Ask, Changes, Found};
 pub use environment::{Environment, Section, WebSearch};
 pub use frame::{Broken, Incoming, MAX_FRAME, encode};
-pub use kept::{Hit, Kept, KeptAnswer, MAX_KEPT, MAX_NAME, Weighed};
+pub use kept::{Hit, Kept, KeptAnswer, LostFolder, MAX_KEPT, MAX_NAME, Weighed};
 pub use places::{MAX_SOCKET_PATH, NotAnId, POLICY_FILE, Places, SessionId};
 
 /// Raise it with every change to a message.
@@ -100,6 +102,20 @@ pub const MAX_TO_UI: usize = 64 << 20;
 /// The exit code of a session process that found the session's lock taken. Another process runs
 /// the session, or somebody asked at that moment whether one does.
 pub const TAKEN: u8 = 75;
+
+/// A number of bytes, for the user.
+#[must_use]
+pub fn size(bytes: u64) -> String {
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+    match bytes {
+        0..1000 => format!("{bytes}바이트"),
+        1000..1024 => format!("1,{:03}바이트", bytes - 1000),
+        1024..MIB => format!("{} KiB", bytes >> 10),
+        MIB..GIB => format!("{:.1} MiB", bytes as f64 / MIB as f64),
+        _ => format!("{:.1} GiB", bytes as f64 / GIB as f64),
+    }
+}
 
 /// Who speaks. It never changes, so that two versions can still tell each other apart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,7 +217,10 @@ pub struct Attached {
 #[serde(deny_unknown_fields)]
 pub struct SessionEntry {
     pub id: SessionId,
+    /// The folder that the user chose.
     pub workspace: Text,
+    /// If the session has a folder of its own: the branch that this one is on.
+    pub branch: Option<Text>,
     /// What the user calls it. See [`title`](Self::title).
     pub name: Option<Text>,
     /// The beginning of it. Empty before the first prompt.
@@ -217,30 +236,45 @@ pub struct SessionEntry {
 impl SessionEntry {
     /// The name that the user gave, or a title taken from the first prompt without asking a
     /// model. Empty if there is neither.
-    pub fn title(&self) -> &str {
+    pub fn title(&self) -> Cow<'_, str> {
         match &self.name {
-            Some(name) => name.as_str(),
-            None => heading(self.first_prompt.as_str()),
+            Some(name) => Cow::Borrowed(name.as_str()),
+            None => Cow::Owned(heading(self.first_prompt.as_str())),
         }
     }
 }
 
 /// Characters before the end of a sentence may end a title. Without it `1. ` of a list would.
 const SHORTEST_SENTENCE: usize = 10;
+/// Characters that a title has at most, before the mark of what was left out.
+const LONGEST_TITLE: usize = 60;
 
-/// The first line of a prompt that has words, without the marks of Markdown before them, up to
-/// the end of its first sentence.
-fn heading(prompt: &str) -> &str {
-    let mut lines = prompt.lines().map(|line| {
+/// A title for a prompt, without asking a model: the text comes from the user, and nothing more
+/// is sent anywhere. It is the first line with words that is not in a pasted block, without the
+/// marks of Markdown before it and the folders of a path, up to the end of its first sentence, and
+/// cut at a word.
+pub fn heading(prompt: &str) -> String {
+    let mut fenced = false;
+    let lines = prompt.lines().filter_map(|line| {
         let line = line.trim();
-        // What is behind a fence names a language.
-        if line.starts_with("```") {
-            return "";
+        // What opens and closes on one line is a line like any other.
+        if line.starts_with("```") && line.matches("```").count() == 1 {
+            fenced = !fenced;
+            return None;
         }
-        line.trim_start_matches(['#', '>', '-', '*', ' '])
+        let words = line.trim_start_matches(['#', '>', '-', '*', ' ']);
+        let has_words = words.chars().any(char::is_alphanumeric);
+        has_words.then_some((fenced, words))
     });
-    let line = lines.find(|line| line.chars().any(char::is_alphanumeric));
-    let line = line.unwrap_or("");
+    let mut lines = lines.peekable();
+    let first = lines.peek().copied();
+    // A block that was not closed, or a prompt that is only a block, still gets a title.
+    let line = lines
+        .find(|(fenced, _)| !fenced)
+        .or(first)
+        .map(|(_, line)| line);
+    let words: Vec<&str> = line.unwrap_or("").split_whitespace().map(named).collect();
+    let line = words.join(" ");
     let mut ends = line.char_indices().enumerate().filter(|(at, (byte, c))| {
         let next = line.get(byte + c.len_utf8()..);
         let ends =
@@ -251,8 +285,34 @@ fn heading(prompt: &str) -> &str {
         // A question stays one.
         byte + if matches!(c, '?' | '!') { 1 } else { 0 }
     });
-    let title = line.get(..end.unwrap_or(line.len())).unwrap_or(line);
-    title.strip_suffix(['.', '。']).unwrap_or(title)
+    let title = line.get(..end.unwrap_or(line.len())).unwrap_or(&line);
+    let title = title.strip_suffix(['.', '。']).unwrap_or(title);
+    let Some((cut, _)) = title.char_indices().nth(LONGEST_TITLE) else {
+        return title.to_owned();
+    };
+    let head = title.get(..cut).unwrap_or(title);
+    // A blank right behind the head ends a word too.
+    let whole = title.get(cut..).is_some_and(|rest| rest.starts_with(' '));
+    let at_word = (!whole).then(|| head.rsplit_once(' ')).flatten();
+    format!("{}…", at_word.map_or(head, |(words, _)| words).trim_end())
+}
+
+/// A word of a title: of a path or an address only its last name.
+fn named(word: &str) -> &str {
+    let path = word.strip_prefix('@').unwrap_or(word);
+    let slashes = path.matches(['/', '\\']).count();
+    let rooted = ["/", "~/", "./", "../"]
+        .iter()
+        .any(|start| path.starts_with(start));
+    let last = path.trim_end_matches(['/', '\\']);
+    let last = last.rsplit(['/', '\\']).next().unwrap_or(last);
+    // `TUI/GUI` is no path. One slash makes one only before the name of a file.
+    let is_path = slashes >= 2 || rooted && slashes >= 1 || slashes == 1 && last.contains('.');
+    if is_path && !last.is_empty() {
+        last
+    } else {
+        word
+    }
 }
 
 /// The secret that a UI must show. It lies in a file that no sandbox can read.
@@ -330,12 +390,36 @@ mod tests {
                 "이 저장소의 시험을 모두 돌려 줘",
                 "이 저장소의 시험을 모두 돌려 줘",
             ),
+            // Pasted blocks say nothing, and of a path only the name does.
+            (
+                "```\nerror: at line 3\n```\n이 오류를 고쳐 줘",
+                "이 오류를 고쳐 줘",
+            ),
+            ("```\nls -la\n```", "ls -la"),
+            ("```x``` 를 설명해 줘", "```x``` 를 설명해 줘"),
+            (
+                "@crates/boundary/src/start.rs를 읽어 줘",
+                "start.rs를 읽어 줘",
+            ),
+            ("/Users/someone/work/notes.md 정리", "notes.md 정리"),
+            ("src/main.rs 고쳐 줘", "main.rs 고쳐 줘"),
+            (
+                "TUI/GUI 둘 다, and/or 하나만",
+                "TUI/GUI 둘 다, and/or 하나만",
+            ),
+            // Cut at a word, and in the middle of one only if it is all there is.
+            (
+                "세션 목록에서 제목이 너무 길면 화면이 지저분해 보이니까 낱말 단위로 잘라서 보여 주고 나머지는 말줄임표로 표시해 줘",
+                "세션 목록에서 제목이 너무 길면 화면이 지저분해 보이니까 낱말 단위로 잘라서 보여 주고 나머지는 말줄임표로…",
+            ),
         ] {
             assert_eq!(heading(prompt), title, "{prompt:?}");
         }
+        assert_eq!(heading(&"가".repeat(70)), format!("{}…", "가".repeat(60)));
         let entry = SessionEntry {
             id: SessionId::new(1),
             workspace: Text::new("/work"),
+            branch: None,
             name: Some(Text::new("## 내가 지은 이름. 그대로")),
             first_prompt: Text::new("다른 말"),
             last_used: 0,
