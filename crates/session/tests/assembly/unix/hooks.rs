@@ -271,7 +271,7 @@ pub(crate) fn cp29_agent_writes_a_hook_for_later() -> Tried {
         same(
             "state",
             (own.turned, own.hooks.len(), own.unused.len()),
-            (Turned::Off, 0, 1),
+            (Turned::Unusable, 0, 1),
         )?;
         open.end().await.map(drop)
     })
@@ -356,7 +356,7 @@ pub(crate) fn cp29_field_of_a_hook_is_lost_on_its_way() -> Tried {
 pub(crate) fn cp29_panel_shows_another_state_than_the_hooks_have() -> Tried {
     let root = Root::new()?;
     let calls = || [bash("true"), done()];
-    let script = [calls(), calls(), calls(), calls()];
+    let script = [calls(), calls(), calls(), calls(), calls()];
     let place = Place::new(&root, "a", script.into_iter().flatten())?;
     install(&place, &[("PreToolUse", "echo ran >> ran")])?;
     let ran = || {
@@ -366,7 +366,18 @@ pub(crate) fn cp29_panel_shows_another_state_than_the_hooks_have() -> Tried {
     let state = |shown: &Plugins| shown.each.first().map(|own| own.turned);
     let record = place.path("plugins.json");
     on_runtime(async {
+        let says_at_start = |open: &Open| {
+            let ours = |item: &Item| match item {
+                Item::Announcement(text) => text.as_str().contains("plugins.json을 읽을 수"),
+                _ => false,
+            };
+            let session = open.handle.session();
+            let session = session.borrow();
+            let items = session.transcript().iter();
+            items.filter(|(_, item)| ours(item)).count()
+        };
         let first = place.open().await?;
+        same("without a record", says_at_start(&first), 0)?;
         let second = place.open().await?;
         manage(&first, Manage::Turn(Whose::Mine, false)).await?;
         let shown = manage(&second, Manage::List).await?;
@@ -381,20 +392,55 @@ pub(crate) fn cp29_panel_shows_another_state_than_the_hooks_have() -> Tried {
 
         // It may say that they are off.
         fs::write(&record, "{oops").map_err(said)?;
-        let why = manage(&second, Manage::List).await;
-        check(
-            why.is_err_and(|why| why.contains("껐습니다")),
-            "no word",
-            "",
-        )?;
+        // The user mends it: nothing that they press writes over what it says.
+        let damaged = async |open: &Open| {
+            let turn = |on| Manage::Turn(Whose::Mine, on);
+            for asked in [Manage::List, turn(true), turn(false), Manage::List] {
+                let why = manage(open, asked).await.err().unwrap_or_default();
+                let file = why.contains("plugins.json을 읽을 수 없습니다: ");
+                let all =
+                    file && why.contains("at line 1 ") && why.contains("하나도 쓰지 않습니다");
+                check(all, "the words", &why)?;
+                let now = fs::read_to_string(&record).map_err(said)?;
+                same("the damaged record", now, "{oops".to_owned())?;
+            }
+            Tried::Ok(())
+        };
+        // Before anything is pressed that turns them off.
+        let shown = manage(&second, Manage::List).await;
+        check(shown.is_err(), "damaged", &shown)?;
         second.turn().await?;
         same("runs", ran(), 1)?;
+        damaged(&second).await?;
+        let shown = manage(&first, Manage::List).await;
+        check(shown.is_err(), "damaged for the first", &shown)?;
+        fs::write(&record, "{}").map_err(said)?;
+        let shown = manage(&first, Manage::List).await?;
+        same("mended", state(&shown), Some(Turned::On))?;
+        fs::write(&record, "{oops").map_err(said)?;
         first.end().await?;
         second.end().await?;
 
+        fs::write(&record, r#"{"mine_off":true}"#).map_err(said)?;
         let open = place.open().await?;
+        same("a record that says off", says_at_start(&open), 0)?;
+        open.end().await?;
+        fs::write(&record, "").map_err(said)?;
+        let open = place.open().await?;
+        same("an empty record", says_at_start(&open), 1)?;
+        open.turn().await?;
+        same("runs after an empty record", ran(), 1)?;
+        let shown = manage(&open, Manage::List).await;
+        check(shown.is_err(), "an empty record", &shown)?;
+        open.end().await?;
+        fs::write(&record, "{oops").map_err(said)?;
+
+        let open = place.open().await?;
+        same("the word at the start", says_at_start(&open), 1)?;
         open.turn().await?;
         same("runs after a damaged record", ran(), 1)?;
+        damaged(&open).await?;
+        fs::write(&record, "{}").map_err(said)?;
         let shown = manage(&open, Manage::Turn(Whose::Mine, true)).await?;
         same("on", state(&shown), Some(Turned::Next))?;
         open.end().await.map(drop)
@@ -407,6 +453,12 @@ pub(crate) fn cp29_panel_shows_another_state_than_the_hooks_have() -> Tried {
             let shown = manage(&open, Manage::List).await?;
             let why = shown.each.first().map(|own| &own.unused);
             check(why.is_some_and(|why| !why.is_empty()), what, &shown)?;
+            same(what, state(&shown), Some(Turned::Unusable))?;
+            // Turning it changes nothing, and does not look as if it did.
+            for on in [false, true] {
+                let shown = manage(&open, Manage::Turn(Whose::Mine, on)).await?;
+                same(what, state(&shown), Some(Turned::Unusable))?;
+            }
             open.end().await.map(drop)
         })
     };

@@ -96,6 +96,14 @@ fn cp29_tui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way() {
         let turn = Manage::Turn(Whose::Mine, on);
         assert_eq!(ui.sent(), [Command::Ask(Ask::Plugins(turn))]);
     }
+    // What cannot be used is not offered to be turned on.
+    let mut found = fixtures::plugins();
+    found.each[0].turned = Turned::Unusable;
+    ui.update(plugins(found));
+    ui.shows("쓸 수 없어 돌지 않습니다");
+    assert!(!ui.screen().contains("Space"), "{}", ui.screen());
+    ui.key(KeyCode::Char(' '), NONE);
+    assert_eq!(ui.sent(), []);
     // When the command list overflows the viewport, Space cannot enable hooks.
     let mut short = Ui::new(80, 10);
     short.command("/plugins");
@@ -106,9 +114,14 @@ fn cp29_tui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way() {
     short.wait();
     short.key(KeyCode::Char(' '), NONE);
     assert_eq!(short.sent(), []);
+    // How they stand after an error is not shown before it is read again.
     let failed = Found::Plugins(Err(Text::new("저장하지 못했습니다")));
     ui.update(Update::Found(Ask::Plugins(Manage::List), failed));
     ui.shows("저장하지 못했습니다");
+    ui.shows("Space 다시 읽기");
+    ui.key(KeyCode::Char(' '), NONE);
+    let again = Command::Ask(Ask::Plugins(Manage::List));
+    assert_eq!(ui.sent(), [again]);
 }
 
 #[test]

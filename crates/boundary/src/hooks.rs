@@ -65,11 +65,15 @@ struct Record {
 pub struct Hooks {
     /// The folder of what stays.
     kept: PathBuf,
+    /// The path of the record as the user knows it.
+    record: Text,
     session_dir: PathBuf,
     /// As they were when the session began.
     shown: Plugins,
     /// The user had turned them off before it began.
     was_off: bool,
+    /// What the user hears at the start, if a damaged record keeps their hooks from running.
+    at_start: Option<String>,
     /// What marks a word of the session process to the extension, if hooks run in this session.
     secret: Option<String>,
     /// The user turned them off and that is not saved. It is held as long as an answer is made:
@@ -87,6 +91,7 @@ pub(crate) fn gather(
 ) -> io::Result<Hooks> {
     let mut hooks = Hooks {
         kept: kept.to_owned(),
+        record: from_home(&kept.join(RECORD), home),
         session_dir: files.session_dir.clone(),
         shown: Plugins {
             file: from_home(&kept.join(OWN).join(LIST), home),
@@ -94,6 +99,7 @@ pub(crate) fn gather(
             of_the_folder: of_the_folder(files),
         },
         was_off: false,
+        at_start: None,
         secret: None,
         only_now: Arc::default(),
     };
@@ -110,7 +116,7 @@ pub(crate) fn gather(
     let read = read.and_then(|parts| Ok((understood(&parts)?, parts)));
     let mut unused: Vec<Text> = unused.iter().map(|note| Text::new(note)).collect();
     let mut found = Vec::new();
-    let mut turned = Turned::Off;
+    let mut turned = Turned::Unusable;
     match read {
         Err(why) => unused.push(Text::new(&why)),
         Ok((list, parts)) => {
@@ -122,13 +128,19 @@ pub(crate) fn gather(
                     turned = Turned::On;
                     if let Some(why) = copy(&files.session_dir.join(COPY).join(OWN), &parts)? {
                         unused.push(Text::new(&why));
-                        turned = Turned::Off;
+                        turned = Turned::Unusable;
                     }
                 }
-                Ok(_) => hooks.was_off = true,
-                Err(why) => {
+                read => {
                     hooks.was_off = true;
-                    unused.push(Text::new(&why));
+                    turned = Turned::Off;
+                    if read.is_err() && !found.is_empty() {
+                        let file = hooks.record.as_str();
+                        hooks.at_start = Some(format!(
+                            "이 세션에서는 훅이 돌지 않습니다: {file}을 읽을 수 없습니다. 까닭은 \
+                             '지침과 기억'의 '훅' 탭이나 /플러그인에서 볼 수 있습니다."
+                        ));
+                    }
                 }
             }
         }
@@ -223,14 +235,13 @@ fn secret() -> io::Result<String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Without a record the user's own are on.
-fn record(kept: &Path) -> Result<Record, String> {
-    let file = kept.join(RECORD);
-    let problem = |why: &str| format!("{}을 읽을 수 없어 껐습니다: {why}", file.display());
-    match small_text(&file, MAX_RECORD) {
+/// Without a record the user's own are on. An empty one is damaged: it may be what a lost write
+/// left of a record that says off.
+fn record(kept: &Path) -> io::Result<Record> {
+    match small_text(&kept.join(RECORD), MAX_RECORD) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Record::default()),
-        Err(error) => Err(problem(&error.to_string())),
-        Ok(text) => serde_json::from_str(&text).map_err(|error| problem(&error.to_string())),
+        Err(error) => Err(error),
+        Ok(text) => Ok(serde_json::from_str(&text)?),
     }
 }
 
@@ -259,6 +270,11 @@ fn of_the_folder(files: &Files) -> Vec<Text> {
 }
 
 impl Hooks {
+    /// What PieCrust says of them at the start of the session.
+    pub fn at_start(&self) -> Option<&str> {
+        self.at_start.as_deref()
+    }
+
     /// For the words of the session process to the extension. `None` if no hook runs here.
     pub fn secret(&self) -> Option<&str> {
         self.secret.as_deref()
@@ -273,21 +289,43 @@ impl Hooks {
             if *whose != Whose::Mine {
                 return Err("그런 플러그인이 없습니다".to_owned());
             }
-            // Off counts at once and whatever becomes of the record, on only once it is saved.
-            *only_now |= !on;
-            match self.save(!on) {
-                Ok(()) => *only_now = false,
-                Err(error) if *on => return Err(unsaved(error)),
-                Err(_) => {}
+            if !on {
+                // Fail-closed for this session before touching the record or clearing only_now.
+                *only_now = true;
+                self.tell(true).map_err(unsaved)?;
+            }
+            // A damaged record is the user's to mend. Written anew it would lose what it says.
+            if record(&self.kept).is_ok() {
+                match self.save(!on) {
+                    Ok(()) => *only_now = false,
+                    Err(error) if *on => return Err(unsaved(error)),
+                    Err(_) => {}
+                }
             }
         }
         let mut shown = self.shown.clone();
         let read = record(&self.kept).map(|record| record.mine_off);
         // Another session may have turned them. What is shown is what goes on here.
-        let off = *only_now || read.clone().unwrap_or(true);
-        self.tell(off).map_err(unsaved)?;
-        let off = read?;
+        let off = *only_now || *read.as_ref().unwrap_or(&true);
+        let told = self.tell(off);
+        let off = match (read, told) {
+            (Ok(off), Ok(())) => off,
+            (Ok(_), Err(error)) => return Err(unsaved(error)),
+            (Err(why), told) => {
+                let file = self.record.as_str();
+                let base = format!(
+                    "{file}을 읽을 수 없습니다: {why}. 고칠 때까지 훅과 플러그인을 하나도 쓰지 않습니다"
+                );
+                return Err(match told {
+                    Ok(()) => base,
+                    Err(error) => format!("{base} ({})", unsaved(error)),
+                });
+            }
+        };
         for plugin in &mut shown.each {
+            if plugin.turned == Turned::Unusable {
+                continue;
+            }
             if off {
                 plugin.turned = Turned::Off;
             } else if *only_now {
@@ -432,12 +470,14 @@ mod tests {
             };
             let hooks = Hooks {
                 kept: folder.clone(),
+                record: Text::new(RECORD),
                 session_dir: folder.clone(),
                 shown: Plugins {
                     each: vec![mine],
                     ..Plugins::default()
                 },
                 was_off: false,
+                at_start: None,
                 secret: Some(String::new()),
                 only_now: Arc::default(),
             };
@@ -460,6 +500,16 @@ mod tests {
         /// Whether they are on or off cannot be saved while there is a folder in the way.
         fn blocked(&self, blocked: bool) {
             let way = self.0.join(RECORD).with_extension("new");
+            if blocked {
+                fs::create_dir(way).unwrap();
+            } else {
+                fs::remove_dir(way).unwrap();
+            }
+        }
+
+        /// Whether the extension can be told cannot be written while there is a folder in the way.
+        fn tell_blocked(&self, blocked: bool) {
+            let way = self.0.join(OFF).with_extension("new");
             if blocked {
                 fs::create_dir(way).unwrap();
             } else {
@@ -523,5 +573,29 @@ mod tests {
             assert!(answers.0.is_ok() && answers.1.is_ok(), "{answers:?}");
             assert_eq!(fs::read(place.0.join(OFF)).unwrap(), b"[\"\"]");
         }
+    }
+
+    #[test]
+    fn cp29_tell_failure_does_not_save_off_or_clear_only_now() {
+        let place = Place::new("tell_fail");
+        assert_eq!(place.after(&ON), (Ok(Turned::On), true));
+        place.tell_blocked(true);
+        let err = place.1.answer(&OFF_NOW).unwrap_err();
+        assert!(err.starts_with("저장하지 못했습니다"), "{err}");
+        // Record was not flipped to off behind a failed tell.
+        assert!(!record(&place.0).unwrap().mine_off);
+        // Once tell works again, only_now is still true (fail-closed for this session).
+        place.tell_blocked(false);
+        assert_eq!(place.after(&Manage::List), (Ok(Turned::OnlyNow), false));
+    }
+
+    #[test]
+    fn cp29_damaged_record_error_is_kept_when_tell_fails() {
+        let place = Place::new("damaged_tell");
+        fs::write(place.0.join(RECORD), b"{broken").unwrap();
+        place.tell_blocked(true);
+        let err = place.1.answer(&Manage::List).unwrap_err();
+        assert!(err.contains("읽을 수 없습니다"), "{err}");
+        assert!(err.contains("저장하지 못했습니다"), "{err}");
     }
 }

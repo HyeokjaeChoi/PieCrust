@@ -155,6 +155,10 @@ pub struct Hooks(Infallible);
 
 #[cfg(not(unix))]
 impl Hooks {
+    pub fn at_start(&self) -> Option<&str> {
+        match self.0 {}
+    }
+
     pub fn secret(&self) -> Option<&str> {
         match self.0 {}
     }

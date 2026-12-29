@@ -2627,6 +2627,11 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-29 | `cp29_tui_words_of_a_hook_look_like_piecrust` | all |
 | CP-29 | `cp29_tui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way` | all |
 | CP-12 | `cp12_tui_message_that_a_hook_refused_is_lost_or_said_to_have_waited` | all |
+| CP-29 | `cp29_gui_words_of_a_hook_look_like_piecrust` | all |
+| CP-29 | `cp29_gui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way` | all |
+| CP-29 | `cp29_headless_run_does_not_say_that_no_hook_runs` | macos |
+| CP-29 | `cp29_headless_run_does_not_say_that_no_hook_runs` | linux |
+| CP-12 | `cp12_gui_message_that_a_hook_refused_is_lost_or_said_to_have_waited` | all |
 | CP-12 | `cp12_words_of_a_hook_look_like_words_of_the_user` | macos |
 | CP-12 | `cp12_words_of_a_hook_look_like_words_of_the_user` | linux |
 | CP-08 | `cp08_hook_outlives_a_stopped_run` | macos |

@@ -454,6 +454,8 @@ fn begin(
     // Each process compares with the one before it, so this is said once for a change.
     let changed = started.instructions().announcement();
     let no_memory = started.no_memory.clone().filter(|line| !known(line));
+    // At every start: what an earlier one said may have changed since.
+    let no_hooks = started.hooks().at_start().map(str::to_owned);
     // As long as it is so.
     let no_model = started
         .model
@@ -558,6 +560,7 @@ fn begin(
         .chain(changed)
         .chain(no_memory)
         .chain(no_model)
+        .chain(no_hooks)
         .chain(model.and_then(|model| cost.warning(model)));
     running.explain_all(at_start.chain(earlier));
     let runtime = tokio::runtime::Handle::current();

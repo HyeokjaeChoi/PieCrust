@@ -37,4 +37,5 @@
 - 보이는 명령이 도는 명령이고, 쓰지 않는 것은 이름이 나온다: `cp29_shown_command_is_not_the_one_that_runs`, `cp29_field_of_a_hook_is_lost_on_its_way`, `cp29_unused_part_of_a_hook_is_not_named`
 - 훅의 말과 사용자의 말은 섞이지 않고, 보내지 않은 말은 돌아온다: `cp12_words_of_a_hook_look_like_words_of_the_user`, `cp12_words_that_a_hook_refused_or_a_stop_held_are_lost`
 - 중단은 훅도 끝낸다: `cp08_hook_outlives_a_stopped_run`
+- 켜고 끈 기록이 깨져 훅이 돌지 않으면 세션을 시작할 때 말한다: `cp29_panel_shows_another_state_than_the_hooks_have`, `cp29_headless_run_does_not_say_that_no_hook_runs`
 - 설치한 플러그인의 사본과 해시: 플러그인을 만드는 PR에서 더한다.
