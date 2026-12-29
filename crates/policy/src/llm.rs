@@ -242,20 +242,14 @@ fn has_aside(json: &Json<'_>) -> bool {
     let last = messages.items().iter().rfind(
         |message| matches!(message.member("role"), Some(Json::Text(role)) if role == "user"),
     );
-    let Some(content) = last.and_then(|message| message.member("content")) else {
+    let Some(Json::List(parts)) = last.and_then(|message| message.member("content")) else {
         return false;
     };
-    match content {
-        Json::Text(text) => text.starts_with(MARK),
-        Json::List(parts) => match parts.as_slice() {
-            [part] => {
-                matches!(part.member("type"), Some(Json::Text(kind)) if kind == "text")
-                    && matches!(part.member("text"), Some(Json::Text(text)) if text.starts_with(MARK))
-            }
-            _ => false,
-        },
-        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Object(_) => false,
-    }
+    let [part] = parts.as_slice() else {
+        return false;
+    };
+    matches!(part.member("type"), Some(Json::Text(kind)) if kind == "text")
+        && matches!(part.member("text"), Some(Json::Text(text)) if text.starts_with(MARK))
 }
 
 /// Writes the request without its last bracket and without what is not its to say. The second

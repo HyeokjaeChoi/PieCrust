@@ -21,7 +21,10 @@ function load(parts: Part[], stopReason = "stop") {
   const waits = new Promise<void>((resolve) => (answers = resolve));
   const streamSimple = (_model: unknown, { messages }: Request, { signal }: Request) => {
     requests.push({ messages, signal });
-    const stopped = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+    const stopped = new Promise<void>((resolve) => {
+      if (signal.aborted) resolve();
+      else signal.addEventListener("abort", () => resolve());
+    });
     const until = Promise.race([waits, stopped]);
     return {
       async *[Symbol.asyncIterator]() {
@@ -32,7 +35,10 @@ function load(parts: Part[], stopReason = "stop") {
     };
   };
   // Nothing else of pi is there: whatever would add to the conversation throws.
-  aside({ on: (name: string, handler: Handler) => handlers.set(name, handler) } as unknown as ExtensionAPI);
+  aside(
+    { on: (name: string, handler: Handler) => handlers.set(name, handler) } as unknown as ExtensionAPI,
+    (messages) => [...messages] as unknown as ReturnType<typeof import("@earendil-works/pi-coding-agent").convertToLlm>,
+  );
   const ctx = {
     model: {},
     thinkingLevel: "off",
@@ -108,6 +114,8 @@ test("the stop of one side question stops another", async () => {
   const second = "18446744073709551615";
   pi.input(put(first, "x"));
   pi.input(put(second, "y"));
+  // Wait until both requests have started before stopping the first one.
+  while (pi.requests.length < 2) await new Promise(setImmediate);
   assert.deepEqual(pi.input(`/piecrust-aside-stop ${first}`), { action: "handled" });
   assert.equal((await pi.over(first)).state, "failed");
   assert.deepEqual(

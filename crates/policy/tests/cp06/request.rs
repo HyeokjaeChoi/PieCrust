@@ -762,3 +762,51 @@ fn cp06_name_in_a_refusal_carries_hostile_text() {
     );
     assert_eq!(refused(r#"{"\ud55c\uae00":1}"#), field("??"));
 }
+
+#[test]
+fn cp32_side_question_marker_is_misclassified() {
+    use piecrust_policy::cost::Rules;
+    use piecrust_policy::llm::check as check_llm;
+    use piecrust_policy::makers::ANTHROPIC;
+
+    let is_aside = |messages: &str| {
+        let body = format!(
+            r#"{{"model":"claude-opus-5-5","messages":{messages},"max_tokens":1,"stream":true}}"#
+        );
+        let request = Request {
+            method: "POST",
+            target: TARGET,
+            headers: HEADERS,
+            body: body.as_bytes(),
+        };
+        check_llm(&ANTHROPIC, &request, &Rules::default())
+            .unwrap()
+            .is_aside()
+    };
+
+    // Single-element content array with a text block.
+    assert!(is_aside(
+        r#"[{"role":"user","content":[{"type":"text","text":"[PieCrust side question] why?"}]}]"#
+    ));
+    // Kills `&&` -> `||` in `has_aside` (type is "text", marker does not match).
+    assert!(!is_aside(
+        r#"[{"role":"user","content":[{"type":"text","text":"ordinary"}]}]"#
+    ));
+    // Single-element non-text block.
+    assert!(!is_aside(
+        r#"[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw=="}}]}]"#
+    ));
+    // Two-element content array must not match.
+    assert!(!is_aside(
+        r#"[{"role":"user","content":[{"type":"text","text":"[PieCrust side question] why?"},{"type":"text","text":"more"}]}]"#
+    ));
+    // No user message is false; a trailing assistant message still inspects the last user message;
+    // a later user message overrides an earlier side question.
+    assert!(!is_aside(r#"[]"#));
+    assert!(is_aside(
+        r#"[{"role":"user","content":[{"type":"text","text":"[PieCrust side question] why?"}]},{"role":"assistant","content":[{"type":"text","text":"hi"}]}]"#
+    ));
+    assert!(!is_aside(
+        r#"[{"role":"user","content":[{"type":"text","text":"[PieCrust side question] why?"}]},{"role":"user","content":[{"type":"text","text":"next"}]}]"#
+    ));
+}

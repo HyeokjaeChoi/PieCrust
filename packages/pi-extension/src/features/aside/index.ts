@@ -1,5 +1,13 @@
-import { convertToLlm } from "@earendil-works/pi-coding-agent";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, convertToLlm as ConvertToLlm } from "@earendil-works/pi-coding-agent";
+
+type RawMessages = Parameters<typeof ConvertToLlm>[0];
+type LlmMessages = ReturnType<typeof ConvertToLlm>;
+type Convert = (messages: RawMessages) => LlmMessages | Promise<LlmMessages>;
+
+const loadConvert: Convert = async (messages) => {
+  const { convertToLlm } = await import("@earendil-works/pi-coding-agent");
+  return convertToLlm(messages);
+};
 
 const PUT = /^\/piecrust-aside (\{.*\})$/;
 const STOP = /^\/piecrust-aside-stop (\d+)$/;
@@ -37,7 +45,7 @@ function short(text: string): string {
  * The session process alone sends the two commands, and shows only answers to questions that the
  * user has put.
  */
-export function aside(pi: ExtensionAPI): void {
+export function aside(pi: ExtensionAPI, convert: Convert = loadConvert): void {
   const open = new Map<string, AbortController>();
 
   async function answer(id: string, question: string, ctx: ExtensionContext, signal: AbortSignal): Promise<void> {
@@ -48,7 +56,8 @@ export function aside(pi: ExtensionAPI): void {
     say("answers");
     try {
       if (!ctx.model) throw new Error("No model is chosen.");
-      const messages = convertToLlm(ctx.sessionManager.buildSessionProjection().messages);
+      const messages = await convert(ctx.sessionManager.buildSessionProjection().messages);
+      if (signal.aborted) throw new Error("aborted");
       messages.push({ role: "user", content: ABOUT + question, timestamp: Date.now() });
       const level = ctx.thinkingLevel;
       const stream = ctx.modelRegistry.streamSimple(
