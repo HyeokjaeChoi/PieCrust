@@ -499,16 +499,51 @@ fn cp12_gui_command_of_a_missing_key_cannot_be_copied_or_is_lost_among_prose() {
     }
 }
 
+/// The user chose a model of another maker in an open session.
+#[test]
+fn cp12_gui_command_of_a_key_that_is_missing_later_cannot_be_copied() {
+    let command = "security add-generic-password -s PieCrust -a minimax-api-key -T \"\" -w";
+    let why = format!(
+        "MiniMax의 API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n{command}\n까닭: 항목이 없습니다."
+    );
+    let mut ui = Ui::after(USUAL, [Event::Announced(why.clone())]);
+    let clipboard = clipboard::memory();
+    ui.window.use_clipboard(&clipboard);
+    assert!(
+        ui.shows("PieCrust 알림") && !ui.shows("까닭"),
+        "{:#?}",
+        ui.texts()
+    );
+    ui.click("button", "명령 복사");
+    assert_eq!(clipboard.text().unwrap().as_str(), command);
+    ui.click("button", "자세히");
+    assert!(ui.shows("까닭"), "{:#?}", ui.texts());
+    // The same words from anyone else are words.
+    for events in [
+        fixtures::prompt(&why),
+        vec![Event::HarnessStderr(why.clone())],
+    ] {
+        let ui = Ui::after(USUAL, events);
+        assert!(ui.shows("까닭"), "{:#?}", ui.texts());
+        assert!(!ui.names("button").contains(&"명령 복사".into()));
+    }
+}
+
 #[test]
 fn cp12_gui_what_explains_a_missing_key_is_cut_off() {
-    let why = "Anthropic의 API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n\
+    let missing = "Anthropic의 API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n\
         security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
         까닭: Keychain에 항목이 없습니다.\n\
         명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\
-        -T를 비워 두면 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.\n\
-        전에 넣은 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: \
-        security delete-generic-password -s PieCrust -a anthropic-api-key";
-    for size in [USUAL, SMALL] {
+        -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.";
+    let refused = "Anthropic의 API key를 읽지 못했습니다: Keychain이 거부했습니다. 허용하지 않았다면 \
+        다시 시도할 때 허용하세요. 다시 넣으려면 터미널에서 이 명령을 실행하세요.\n\
+        security delete-generic-password -s PieCrust -a anthropic-api-key && \
+        security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
+        명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\
+        -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.";
+    let of = |size| [(size, missing), (size, refused)];
+    for (size, why) in [USUAL, SMALL].into_iter().flat_map(of) {
         let mut ui = Ui::begin(size, false, Some(Open::New("/work".into())));
         ui.update(Update::Problem(Text::new(why)));
         ui.lose_link();
@@ -530,7 +565,7 @@ fn cp12_gui_what_explains_a_missing_key_is_cut_off() {
             .iter()
             .find(|element| {
                 let text = element.text.as_deref();
-                text.is_some_and(|text| text.starts_with("까닭"))
+                text.is_some_and(|text| text.contains("입력한 글자는"))
             })
             .unwrap();
         // The ground of the line that opens reaches out on both sides of its words, and what
@@ -562,10 +597,14 @@ fn cp12_gui_what_explains_a_missing_key_is_cut_off() {
             "{size:?}: {command:?} beside {copy:?}"
         );
         let bottom = |rect: [f32; 4]| rect[1] + rect[3];
-        // All of it in the usual window. The smallest one has room for some lines, and the rest
-        // scrolls.
+        // All of it in the usual window. The smallest one has room for some lines, or for two
+        // under the longer command, and the rest scrolls.
         let seen = bottom(shown.rect).min(bottom(rest.rect)) - rest.rect[1];
-        let wanted = if size == USUAL { rest.rect[3] } else { 100.0 };
+        let wanted = match size {
+            USUAL => rest.rect[3],
+            _ if why == missing => 100.0,
+            _ => 44.0,
+        };
         assert!(
             seen + 0.5 >= wanted,
             "{size:?}: {:?} in {:?}",
@@ -602,4 +641,61 @@ fn cp12_gui_command_of_a_remedy_has_nothing_that_copies_it() {
     ui.update(Update::Diagnosis(vec![check("그 파일을 옮기세요")]));
     let names = ui.names("button");
     assert!(!names.iter().any(|name| name.contains("복사")), "{names:?}");
+}
+
+#[test]
+fn cp12_gui_help_ends_between_two_rows_as_if_it_were_whole() {
+    // Heights a quarter of a row apart, so that no height is right by chance.
+    let apart = |height: f32| [0.0, 7.0, 14.0, 21.0].map(|more| height + more);
+    let small = apart(SMALL.1).map(|height| (SMALL.0, height));
+    let usual = apart(USUAL.1).map(|height| (USUAL.0, height));
+    // The last: every row fits and the lines under them do not.
+    let tall = apart(818.0).map(|height| (USUAL.0, height));
+    let sizes = small.into_iter().chain(usual).chain(tall);
+    // The first height at which all of it fits.
+    for size in sizes.chain([(480.0, 360.0), (USUAL.0, 878.0)]) {
+        let mut ui = Ui::after(size, []);
+        ui.choose("도움말과 단축키");
+        let elements = ui.window.elements();
+        let view = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some("dialog body"))
+            .unwrap()
+            .rect;
+        let edge = view[1] + view[3];
+        let at = |words: &str| {
+            let found = elements
+                .iter()
+                .find(|element| element.text.as_deref() == Some(words));
+            found.unwrap().rect
+        };
+        let column = at("보내기")[0];
+        let rows: Vec<[f32; 4]> = elements
+            .iter()
+            .filter(|element| element.text.is_some() && element.rect[0] == column)
+            .map(|element| element.rect)
+            .collect();
+        let under = elements
+            .iter()
+            .find(|element| {
+                let text = element.text.as_deref();
+                text.is_some_and(|text| text.starts_with("작업 중에 창을 닫으면"))
+            })
+            .unwrap()
+            .rect;
+        if size.1 == 878.0 {
+            // Where all of it fits, nothing is cut.
+            assert!(under[1] + under[3] <= edge, "{under:?}, edge {edge}");
+            continue;
+        }
+        let whole = rows.iter().filter(|row| row[1] + row[3] <= edge).count();
+        let cut = rows
+            .iter()
+            .any(|row| row[1] + 5.0 < edge && edge < row[1] + row[3] - 5.0);
+        assert!(
+            cut && whole >= 1,
+            "{size:?}: edge {edge}, view {view:?}, rows {:?}",
+            &rows[rows.len().saturating_sub(16)..]
+        );
+    }
 }

@@ -104,6 +104,18 @@ impl Recorder {
         }
     }
 
+    /// Takes the files after a prompt that [`before`](Self::before) let through and nobody took,
+    /// beside everything else: what its UI says next must not wait. Nobody else gets the lock
+    /// meanwhile, else this could end what a later prompt has begun.
+    pub(crate) fn end_held(&self, mut going: OwnedMutexGuard<Going>) {
+        let points = self.points.clone();
+        drop(spawn_blocking(move || {
+            if let Some((_, begun)) = going.take() {
+                drop(points.end(begun, AFTER));
+            }
+        }));
+    }
+
     pub(crate) fn look(&self, at: At, session: &Session) -> Result<Look, String> {
         let transcript = session.transcript();
         let messages: Vec<ItemId> = transcript

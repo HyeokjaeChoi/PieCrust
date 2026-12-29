@@ -22,9 +22,10 @@ use super::spending::{OTHER, UNPRICED};
 use crate::spending::Open;
 use crate::{Account, News, Spending};
 
-/// What 1 in the specification costs: 2,000 tokens that the model writes. That takes it 8 seconds,
-/// so an answer that is cut off here at once costs what the API has said of it.
-const UNIT: u64 = 40_000;
+/// What 1 in the specification costs: 2,000 tokens that the model writes, at the price that holds as
+/// long as the API does not say another one. That takes it 8 seconds, so an answer that is cut off
+/// here at once costs what the API has said of it.
+const UNIT: u64 = 44_000;
 const TOKENS: u64 = 2_000;
 const OWN: &str = "claude-opus-5-5";
 
@@ -257,8 +258,9 @@ fn standing(account: &Account) -> String {
 
 /// A request that may cost exactly this. The API has counted no other one that begins like it.
 fn body(id: &str, model: &str, needs: u64) -> String {
-    // 1,600 tokens of input at the most, for 5 each, and the rest for an answer at 20 each.
-    let max_tokens = (needs * UNIT).saturating_sub(8_000) / 20;
+    // 1,600 tokens of input at the most, which cost as much as 400 of the answer, and the rest for
+    // an answer.
+    let max_tokens = (needs * TOKENS).saturating_sub(400);
     let max_tokens = max_tokens.max(1_000);
     let with = |text: &str| {
         format!(

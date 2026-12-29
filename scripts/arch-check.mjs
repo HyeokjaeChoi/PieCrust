@@ -30,10 +30,12 @@ const CRATES = {
     dev: ['rcgen', 'proptest'],
   },
   'piecrust-sandbox': { deps: ['piecrust-policy', 'libc', 'rustix'], dev: [] },
-  'piecrust-gui': { deps: ['piecrust-client', 'piecrust-core', 'rune', 'rune-kit', 'rune-markdown', 'rune-notify', 'serde_json'], dev: ['piecrust-testkit'] },
+  'piecrust-gui': { deps: ['piecrust-client', 'piecrust-core', 'ring', 'rune', 'rune-font', 'rune-kit', 'rune-markdown', 'rune-notify', 'serde_json'], dev: ['piecrust-testkit'] },
+  'piecrust-acp': { deps: ['piecrust-client', 'piecrust-core', 'serde_json'], dev: ['proptest'] },
   'piecrust-headless': { deps: ['piecrust-client', 'piecrust-core', 'serde_json', 'signal-hook'], dev: [] },
   'piecrust-tui': {
     deps: [
+      'piecrust-acp',
       'piecrust-client',
       'piecrust-core',
       'piecrust-headless',
@@ -58,8 +60,9 @@ const CRATES = {
       'tokio',
       'security-framework',
       'ring',
+      'vt100',
     ],
-    dev: ['piecrust-proxy', 'piecrust-testkit'],
+    dev: ['piecrust-proxy', 'piecrust-testkit', 'proptest'],
   },
   'piecrust-session': {
     deps: ['piecrust-boundary', 'piecrust-core', 'piecrust-pi', 'piecrust-protocol', 'serde_json', 'tokio'],
@@ -71,7 +74,7 @@ const CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index';
 const RUNE = /^git\+https:\/\/github\.com\/anomalyco\/rune\?rev=[0-9a-f]{40}$/;
 const fromRune = new Set();
 // A UI only draws. These decide, hold keys, start processes or speak to the harness.
-const UIS = ['piecrust-gui', 'piecrust-headless', 'piecrust-tui'];
+const UIS = ['piecrust-acp', 'piecrust-gui', 'piecrust-headless', 'piecrust-tui'];
 const TRUSTED = ['piecrust-boundary', 'piecrust-pi', 'piecrust-proxy', 'piecrust-sandbox', 'piecrust-session'];
 
 const errors = [];

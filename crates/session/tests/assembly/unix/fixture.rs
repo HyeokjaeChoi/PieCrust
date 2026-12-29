@@ -252,6 +252,7 @@ impl Place {
         Ok(Start {
             session: SessionId::new(1),
             workspace: self.path("ws"),
+            apart: None,
             state_dir: self.path("s"),
             instructions: self.path("own-AGENTS.md"),
             // One for each session, like the product.

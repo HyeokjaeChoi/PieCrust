@@ -6,7 +6,7 @@ use piecrust_client::{Action, Command, slash};
 use crate::app::help;
 use crate::pages::{
     branch, browser, cost, diff, doctor, environment, files, git, guidance, jobs, mcp, memory,
-    model, settings, todo,
+    model, settings, terminal, todo,
 };
 use crate::shared::menu::{Does, Entry};
 use crate::shared::{Place, keys};
@@ -21,6 +21,8 @@ pub(crate) const MENU: &[Entry] = &[
     files::ENTRY,
     git::ENTRY,
     jobs::ENTRY,
+    terminal::ENTRY,
+    terminal::CLOSE,
     todo::ENTRY,
     todo::PLAN,
     guidance::ENTRY,
@@ -67,6 +69,18 @@ pub(crate) const MENU: &[Entry] = &[
         key: None,
         about: "이 폴더에서 새 세션",
         does: Does::Go(Place::New),
+    },
+    Entry {
+        names: ["전용 폴더", "worktree"],
+        key: None,
+        about: "이 저장소의 전용 폴더에서 새 세션",
+        does: Does::Go(Place::Apart),
+    },
+    Entry {
+        names: ["합치기 명령", "merge"],
+        key: None,
+        about: "전용 폴더의 브랜치를 합치는 git 명령 복사",
+        does: Does::Go(Place::Merge),
     },
     Entry {
         names: ["종료", "end"],
