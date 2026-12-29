@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use piecrust_boundary::apart::{self, Apart};
 use piecrust_boundary::doctor::Examined;
 use piecrust_boundary::index::{self, About, Held};
 use piecrust_boundary::{Choice, HasLlmKey, Left, Programs, Refusal, Start, Started, kept};
@@ -32,7 +33,8 @@ const SEARCH_TIME: Duration = Duration::from_secs(10);
 
 /// Runs `piecrust-session` with these arguments:
 ///
-/// - `serve <id> <workspace>` runs a new session, and `serve <id>` one from the list. It returns
+/// - `serve <id> <workspace>` runs a new session, and `serve <id>` one from the list. With
+///   `--apart` at the end the new one gets a folder of its own, made from the workspace. It returns
 ///   when the session is over. An error is for the UI that started the process, which reads it
 ///   from stderr. INT, TERM and HUP end the session as a UI would.
 /// - `--list` prints the sessions as a JSON list of
@@ -46,20 +48,22 @@ pub fn run(
     world: impl FnOnce() -> Result<World, String> + Send + 'static,
 ) -> Result<ExitCode, String> {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    let (id, workspace) = match *arguments {
+    let (id, new) = match *arguments {
         ["--list"] => return list(places).map(|()| ExitCode::SUCCESS),
         ["--kept"] => return do_with_kept(places, world).map(|()| ExitCode::SUCCESS),
         ["serve", id] => (id, None),
-        ["serve", id, workspace] => (id, Some(Path::new(workspace))),
+        ["serve", id, workspace] => (id, Some((Path::new(workspace), false))),
+        ["serve", id, workspace, "--apart"] => (id, Some((Path::new(workspace), true))),
         _ => {
-            let usage = "usage: piecrust-session serve <id> [<workspace>] | --list | --kept";
+            let usage = "usage: piecrust-session serve <id> [<workspace> [--apart]] | --list | \
+                         --kept";
             return Err(usage.to_owned());
         }
     };
     let id = id
         .parse()
         .map_err(|_| format!("{id}: 세션 ID가 아닙니다"))?;
-    serve(places, &id, workspace, world)
+    serve(places, &id, new, world)
 }
 
 /// A path is no longer.
@@ -140,12 +144,12 @@ fn from_home(file: &str) -> String {
 fn serve(
     places: &Places,
     id: &SessionId,
-    workspace: Option<&Path>,
+    new: Option<(&Path, bool)>,
     world: impl FnOnce() -> Result<World, String> + Send + 'static,
 ) -> Result<ExitCode, String> {
     let refused = |refusal: Refusal| refusal.to_string();
     let unknown = || format!("{id}: 그런 세션이 없습니다");
-    if workspace.is_none() && !places.lock(id).exists() {
+    if new.is_none() && !places.lock(id).exists() {
         return Err(unknown());
     }
     let socket = places.socket(id);
@@ -155,9 +159,10 @@ fn serve(
     let Some(held) = index::hold(places, id).map_err(refused)? else {
         return Ok(ExitCode::from(TAKEN));
     };
-    let about = match (held.about(), workspace) {
+    let wants_folder = new.is_some_and(|(_, apart)| apart);
+    let mut about = match (held.about(), new) {
         (Some(about), _) => about,
-        (None, Some(workspace)) => About {
+        (None, Some((workspace, _))) => About {
             workspace: fs::canonicalize(workspace)
                 .map_err(|error| format!("{}: {error}", workspace.display()))?,
             first_prompt: String::new(),
@@ -166,6 +171,7 @@ fn serve(
             choice: Choice::default(),
             approvals: 0,
             from: None,
+            apart: None,
         },
         (None, None) => return Err(unknown()),
     };
@@ -191,7 +197,7 @@ fn serve(
             .map_err(|error| format!("{}: {error}", socket.display()))?;
         let held = Arc::new(held);
         let begun = tokio::select! {
-            started = start(places, id, &held, &about, world) => started?,
+            started = start(places, id, &held, &mut about, wants_folder, world) => started?,
             // What the start holds goes with it. The next one removes what this process cannot.
             () = &mut stop => return Err("세션이 시작되기 전에 멈췄습니다".to_owned()),
         };
@@ -226,8 +232,34 @@ async fn start(
     places: &Places,
     id: &SessionId,
     held: &Arc<Held>,
-    about: &About,
+    about: &mut About,
+    wants_folder: bool,
     world: impl FnOnce() -> Result<World, String> + Send + 'static,
+) -> Result<Begun, String> {
+    let world = spawn_blocking(world)
+        .await
+        .map_err(|error| error.to_string())??;
+    let (of_places, known) = (places.clone(), world.programs.clone());
+    let finish = move || kept::finish_deletions(&of_places, || Ok(known.clone()));
+    let finished = spawn_blocking(finish).await;
+    let mut earlier = finished.map_err(|error| error.to_string())?;
+    let begun = start_in(places, id, held, about, wants_folder, world, &mut earlier).await;
+    begun.map_err(|refused| {
+        // Nobody else knows of the commits that are out by now, or of a folder that stays.
+        earlier.insert(0, refused);
+        earlier.join("\n")
+    })
+}
+
+/// `earlier` is what there is to tell the user, also if the session does not start.
+async fn start_in(
+    places: &Places,
+    id: &SessionId,
+    held: &Arc<Held>,
+    about: &mut About,
+    wants_folder: bool,
+    world: World,
+    earlier: &mut Vec<String>,
 ) -> Result<Begun, String> {
     let World {
         programs,
@@ -241,27 +273,43 @@ async fn start(
         unattended,
         silence,
         recording,
-    } = spawn_blocking(world)
-        .await
-        .map_err(|error| error.to_string())??;
-    let of_places = places.clone();
-    let finished = spawn_blocking(move || kept::finish_deletions(&of_places)).await;
-    let mut earlier = finished.map_err(|error| error.to_string())?;
+    } = world;
     if let Some(left) = about.directory.clone() {
         let (held, programs) = (Arc::clone(held), programs.clone());
         let run_dir = places.running().to_owned();
         let recovered = spawn_blocking(move || held.recover(&run_dir, &left, &programs)).await;
         let recovered = recovered.map_err(|error| error.to_string())?;
         let recovered = recovered.map_err(|refusal| refusal.to_string())?;
-        earlier.extend(recovered.iter().flat_map(Left::lines));
+        let lines: Vec<String> = recovered.iter().flat_map(Left::lines).collect();
         if recovered.iter().any(|left| left.not_removed.is_some()) {
-            return Err(earlier.join("\n"));
+            return Err(lines.join("\n"));
         }
+        earlier.extend(lines);
+    }
+    if about.apart.is_none() {
+        let (places, workspace) = (places.clone(), about.workspace.clone());
+        let free = spawn_blocking(move || apart::is_free(&places, &workspace)).await;
+        free.map_err(|error| error.to_string()).flatten()?;
+    }
+    let folder = Folder {
+        places: places.clone(),
+        held: Arc::clone(held),
+        programs: programs.clone(),
+    };
+    if about
+        .apart
+        .as_ref()
+        .map_or(wants_folder, |apart| !apart.made)
+    {
+        let (folder, id, wanted) = (folder.clone(), id.clone(), about.clone());
+        let made = spawn_blocking(move || folder.make(&id, wanted)).await;
+        *about = made.map_err(|error| error.to_string()).flatten()?;
     }
     let start = Start {
         session: id.clone(),
         workspace: about.workspace.clone(),
-        state_dir: places.policy(&about.workspace),
+        apart: about.apart.clone(),
+        state_dir: places.policy(about.chosen()),
         instructions: places.kept().join("AGENTS.md"),
         journal: held.approvals(),
         run_dir: places.running().to_owned(),
@@ -279,19 +327,73 @@ async fn start(
         outside,
     };
     let started = piecrust_boundary::start(start).await;
-    let started = started.map_err(|refused| {
-        // Nobody else knows of the commits that are out by now.
-        let mut lines = vec![refused.to_string()];
-        lines.extend(earlier.iter().cloned());
-        lines.join("\n")
-    })?;
+    let mut unfinished = about.apart.as_mut().filter(|apart| !apart.made);
+    if let (Err(_), Some(apart)) = (&started, &unfinished) {
+        let (apart, workspace) = ((*apart).clone(), about.workspace.clone());
+        // What it cannot remove goes at a later start.
+        let unmake = move || folder.unmake(&workspace, &apart);
+        drop(spawn_blocking(unmake).await);
+    }
+    let started = started.map_err(|refused| refused.to_string())?;
+    if let Some(apart) = &mut unfinished {
+        apart.made = true;
+        earlier.push(format!(
+            "전용 폴더에서 일합니다. 커밋은 브랜치 {}에 쌓입니다. 원래 폴더에서 커밋하지 않은 \
+             변경과 git이 무시하는 파일은 여기에 없습니다.",
+            apart.branch
+        ));
+        // Before anybody works there: the next start removes a folder that is not finished.
+        let written = held.write_about_on_disk(about);
+        written.map_err(|error| format!("세션을 저장하지 못했습니다: {error}"))?;
+    }
     Ok(Begun {
         started,
         unattended,
         silence,
         recording,
-        earlier,
+        earlier: std::mem::take(earlier),
     })
+}
+
+/// For a session that is to have a folder of its own. See [`apart`].
+#[derive(Clone)]
+struct Folder {
+    places: Places,
+    held: Arc<Held>,
+    programs: Programs,
+}
+
+impl Folder {
+    /// Makes it, without the files, for the session that `about` describes.
+    fn make(&self, id: &SessionId, mut about: About) -> Result<About, String> {
+        let refused = |why: String| Refusal::Apart(why).to_string();
+        if about.apart.is_none() {
+            let planned = apart::plan(&self.places, id, &about.workspace, &self.programs);
+            let (folder, apart) = planned.map_err(refused)?;
+            about.workspace = folder;
+            about.apart = Some(apart);
+            // First, so that whoever finds what a killed process has left knows whose it is.
+            let written = self.held.write_about_on_disk(&about);
+            written.map_err(|error| refused(error.to_string()))?;
+        }
+        if let Some(apart) = &about.apart {
+            let lock = self.held.lock();
+            let made = apart::make(&self.places, &about.workspace, apart, &self.programs, lock);
+            made.inspect_err(|_| self.unmake(&about.workspace, apart))
+                .map_err(refused)?;
+        }
+        Ok(about)
+    }
+
+    fn unmake(&self, workspace: &Path, apart: &Apart) {
+        drop(apart::unmake(
+            &self.places,
+            workspace,
+            apart,
+            &self.programs,
+            self.held.lock(),
+        ));
+    }
 }
 
 /// Runs the session until it is over and everything of it is kept. `stop` ends it.

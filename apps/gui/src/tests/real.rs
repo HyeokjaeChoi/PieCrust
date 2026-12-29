@@ -345,7 +345,7 @@ fn cp12_two_uis_of_one_session_differ_or_one_cannot_end_it() -> Tried {
     // The terminal ends it, and the window can go on with it.
     shell.write("/종료\r");
     shell.until_shows("이 세션을 끝낼까요?");
-    shell.write("\u{1b}[B\r");
+    shell.agree("세션 종료");
     shell.until_shows("끝난 세션입니다");
     ui.until_shows("끝난 세션입니다");
     shell.write("\u{4}");
