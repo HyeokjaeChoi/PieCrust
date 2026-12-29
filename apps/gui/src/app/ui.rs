@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use piecrust_client::{MAX_NAME, OFFER_WARNING, SignInCard, what_goes};
+use piecrust_client::{MAX_NAME, OFFER_WARNING, SignInCard, State, what_goes};
 
 use super::choices::{self, words};
 use super::panels::{self, Panel, Place, Side};
@@ -11,9 +11,10 @@ use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, SQUARES,
-    ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, col, danger,
-    dialog_pops, dot, el, field, grip, icon_button, keycaps, kit, label, mark, panel, paragraph,
-    primary, row, scrolling, scrolls, side_row, signed, waiting_item, waits_for_another,
+    ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, col,
+    copy_button, danger, dialog_pops, dot, el, field, grip, icon_button, keycaps, kit, label, mark,
+    panel, paragraph, primary, row, scrolling, scrolls, side_row, signed, waiting_item,
+    waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -475,6 +476,9 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
         k.bg.basement.rest
     };
     let placed = folder.is_some();
+    // A folder of its own is on a branch. It is shown when the folder is.
+    let attached = app.desk.state() == State::Attached;
+    let branch = app.desk.branch().filter(|_| attached);
     let head = bar(inset)
         .children(alone.then(|| openers(app, k, lies)).into_iter().flatten())
         .children(alone.then(|| new.build(k)));
@@ -484,15 +488,23 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
             let column = theme::MEASURE + 2.0 * S4;
             let edge = S2 + S4 + ((app.layout.page() - 2.0 * S2 - column) / 2.0).max(0.0);
             let before = if alone { S1 } else { edge - inset };
-            // The title has its room first, and the folder what is left.
+            // The title has its room first, and the folder what is left. A branch and its button
+            // stay in sight, so the folder gives way to them.
+            let folder = match branch {
+                Some(_) => folder.shrink_by(theme::FIRST),
+                None => folder.w(0.0).grow(1.0),
+            };
             head.child(
                 row()
+                    .w(0.0)
                     .grow(1.0)
                     .min_w(0.0)
                     .gap(S2)
                     .center_y()
                     .children(title.map(|title| title.shrink().min_w(0.0).pl(before)))
-                    .child(folder.w(0.0).grow(1.0)),
+                    .child(folder)
+                    .children(branch.map(|name| chat::branch(name, k)))
+                    .children(branch.and_then(|_| merge(app, k))),
             )
         }
         None => head
@@ -519,6 +531,17 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
         .w_full()
         .min_h(0.0)
         .child(view.grow(1.0))
+}
+
+/// Copies the command that merges the branch of the session. There is none for a name that a
+/// shell would read as more than a name.
+fn merge(app: &App, k: &Kit) -> Option<El> {
+    let command = app.desk.merge_command()?;
+    let copied = app.copied.what() == Some(&*command);
+    let button = copy_button(k, "합치기 명령 복사", copied)
+        .press_on_return(true)
+        .on_press(move |app: &mut App, tx: &mut Tx| app.copied.copy(command.clone(), tx));
+    Some(button.build(k).key("merge"))
 }
 
 /// The name that the list has for it, or what was asked first.
