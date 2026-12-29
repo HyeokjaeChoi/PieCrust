@@ -100,6 +100,15 @@ impl Desk {
         self.branch.as_ref()
     }
 
+    /// Merges that branch, for the user to run. It goes into a shell, so there is one only for a
+    /// branch of the form that `PieCrust` makes.
+    pub fn merge_command(&self) -> Option<String> {
+        let branch = self.branch.as_ref()?.as_str();
+        let id = branch.strip_prefix("piecrust/")?;
+        let own = id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+        own.then(|| format!("git merge {branch}"))
+    }
+
     /// Whether the session began with this UI.
     pub fn is_new(&self) -> bool {
         self.new

@@ -551,11 +551,14 @@ fn begin(
     running.show_costs();
     let damaged = running.session.borrow().cost().problem().map(str::to_owned);
     let earlier = started.earlier.iter().flat_map(Left::lines).chain(damaged);
+    let cost = running.session.borrow().cost().clone();
+    let model = running.chosen.first();
     let at_start = about_git
         .into_iter()
         .chain(changed)
         .chain(no_memory)
-        .chain(no_model);
+        .chain(no_model)
+        .chain(model.and_then(|model| cost.warning(model)));
     running.explain_all(at_start.chain(earlier));
     let runtime = tokio::runtime::Handle::current();
     let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));
@@ -976,6 +979,10 @@ impl Loop {
                     if let Some(costs) = &self.costs {
                         costs.order(&order);
                     }
+                    if matches!(order, Order::Limit(_) | Order::Model(_)) {
+                        self.show_costs();
+                        self.warn();
+                    }
                     let told = self.step(Event::Ordered(order.clone()));
                     if let Order::Plan(false) = order {
                         self.plan(started, false).await;
@@ -1058,6 +1065,15 @@ impl Loop {
         drop(self.step(Event::Searches(on.then(|| search::BY.name.to_owned()))));
         if on {
             started.search(true);
+        }
+    }
+
+    /// Says it if the limit may stop each request to the model that is used from now on.
+    fn warn(&mut self) {
+        let model = self.model.as_deref();
+        let warning = model.and_then(|model| self.session.borrow().cost().warning(model));
+        if let Some(warning) = warning {
+            self.explain(warning);
         }
     }
 

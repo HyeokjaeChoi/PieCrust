@@ -19,8 +19,8 @@ use piecrust_client::terminal::TerminalAsk;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Pause,
-    Servers, SessionEntry, SessionId, Settings, SettingsFile, State, Update, Watch, Weighed, bound,
-    mcp_follow, rebind, review::Review,
+    Servers, SessionEntry, SessionId, Settings, SettingsFile, State, Update, VimKey, Watch,
+    Weighed, bound, mcp_follow, rebind, review::Review,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Source, Text, Turn, step};
@@ -209,6 +209,7 @@ impl App {
         self.settings = file.read();
         self.file = Some(file);
         self.bind();
+        self.chat.set_vim(self.settings.vim);
     }
 
     /// The keys as the settings have them.
@@ -231,6 +232,7 @@ impl App {
         let apply = |settings: &mut Settings| match change {
             Change::Theme(theme) => settings.theme = theme,
             Change::Notify(notify) => settings.notify = notify,
+            Change::Vim(vim) => settings.vim = vim,
             Change::Status(part, shows) => {
                 if shows {
                     settings.status.insert(part);
@@ -262,6 +264,7 @@ impl App {
             Err(problem) => Some(problem),
         };
         self.bind();
+        self.chat.set_vim(self.settings.vim);
         // The terminal has the colours of the other theme on every cell.
         self.changed = true;
         problem
@@ -1029,7 +1032,11 @@ impl App {
         }
         if self.page == Page::Chat && !self.chat.is_picking() {
             if keys::ESCAPE.is(key) {
-                if !self.chat.close_menu(&self.session) && (busy || self.told.take().is_none()) {
+                // What is on top goes first, then vim leaves insert mode. Only then the run stops.
+                if !self.chat.close_menu(&self.session)
+                    && !self.chat.vim_key(VimKey::Esc, &self.session)
+                    && (busy || self.told.take().is_none())
+                {
                     self.stop();
                 }
                 self.changed = true;
@@ -1300,16 +1307,13 @@ impl App {
         self.changed = true;
     }
 
-    /// The command goes into a shell, so only a branch of the form that `PieCrust` makes does.
     fn copy_merge(&mut self) {
-        let Some(branch) = self.desk.branch().map(Text::as_str) else {
+        if self.desk.branch().is_none() {
             return self.say("이 세션은 전용 폴더를 쓰지 않습니다");
-        };
-        let own = |id: &str| id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
-        if !branch.strip_prefix("piecrust/").is_some_and(own) {
-            return self.say("PieCrust가 만든 브랜치 이름이 아니어서 복사하지 않았습니다");
         }
-        let command = format!("git merge {branch}");
+        let Some(command) = self.desk.merge_command() else {
+            return self.say("PieCrust가 만든 브랜치 이름이 아니어서 복사하지 않았습니다");
+        };
         self.obey(Reply::Copy(command));
     }
 

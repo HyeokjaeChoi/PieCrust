@@ -1,5 +1,6 @@
 //! The start and the end of a session.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
@@ -53,8 +54,8 @@ use crate::skills;
 use crate::terminal::{Terminal, shell};
 use crate::versions::versions;
 use crate::{
-    Attachments, Files, GIT_ACCOUNT, LlmKey, NotStarted, POLICY_FILE, Programs, Refusal, Servers,
-    Start, Surroundings, WithoutGit, servers, shim,
+    Attachments, Files, GIT_ACCOUNT, HasLlmKey, LlmKey, NotStarted, POLICY_FILE, Programs, Refusal,
+    Servers, Start, Surroundings, WithoutGit, servers, shim,
 };
 use crate::{instructions, points};
 #[cfg(target_os = "macos")]
@@ -251,6 +252,16 @@ impl Drop for Ending {
 /// before the runtime and any other thread.
 pub fn harden() -> Result<(), Refusal> {
     piecrust_sandbox::harden_process().map_err(|error| Refusal::Process(error.to_string()))
+}
+
+/// What [`has_llm_key`] says of each maker. All are asked at once: where the credential store does
+/// not answer, each takes until its time is up.
+pub(crate) fn who_has_keys(has: &HasLlmKey) -> Vec<(&'static Maker, Option<bool>)> {
+    thread::scope(|scope| {
+        let asked = makers::MAKERS.map(|maker| (maker, scope.spawn(move || has(maker))));
+        let said = asked.map(|(maker, has)| (maker, has.join().ok().flatten()));
+        said.into()
+    })
 }
 
 /// Whether the user has put the key of this maker into the Keychain, `None` if nobody can say. Only
@@ -674,12 +685,15 @@ async fn begin(
     // A conversation can be read without any key, and its model be chosen again when there is one.
     let begins = refused.is_none() || goes_on;
     let offered = part(move || {
-        let offered = |&other: &&'static Maker| match Some(other) == maker {
-            true => begins,
-            // Without any key, a new session would begin for nothing.
-            false => has_llm_key(other).unwrap_or(begins),
+        let offered = |(other, has): (&'static Maker, Option<bool>)| {
+            let offered = match Some(other) == maker {
+                true => begins,
+                // Without any key, a new session would begin for nothing.
+                false => has.unwrap_or(begins),
+            };
+            offered.then_some(other)
         };
-        let offered = makers::MAKERS.into_iter().filter(offered);
+        let offered = who_has_keys(&has_llm_key).into_iter().filter_map(offered);
         Ok(offered.collect::<Vec<&Maker>>())
     });
     let mut offered = offered.await?;
@@ -766,9 +780,13 @@ async fn begin(
     // process of this user can list.
     let settings = |problem: io::Error| directory_problem(session_dir, problem);
     let token = proxy.token().expose_secret();
+    let mut for_pi: BTreeMap<String, serde_json::Map<String, serde_json::Value>> =
+        serde_json::from_str(makers::FOR_PI).map_err(|error| settings(error.into()))?;
     let provider = |maker: &Maker| {
-        let provider = json!({ "baseUrl": proxy.base_url_of(maker), "apiKey": token });
-        (maker.id.to_owned(), provider)
+        let mut provider = for_pi.remove(maker.id).unwrap_or_default();
+        provider.insert("baseUrl".to_owned(), json!(proxy.base_url_of(maker)));
+        provider.insert("apiKey".to_owned(), json!(token));
+        (maker.id.to_owned(), provider.into())
     };
     let providers: serde_json::Map<_, _> = offered.into_iter().map(provider).collect();
     let models = json!({ "providers": providers }).to_string();

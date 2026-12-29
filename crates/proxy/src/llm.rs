@@ -14,10 +14,10 @@ use hyper::header::{
     TRANSFER_ENCODING, USER_AGENT,
 };
 use hyper::http::response::Parts;
-use hyper::{Request, Response, StatusCode};
+use hyper::{Request, Response, StatusCode, Uri};
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::llm::{self, Refusal, Upstream};
-use piecrust_policy::makers::{self, Maker, NOT_CHOSEN};
+use piecrust_policy::makers::{self, Maker, NOT_CHOSEN, Way};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::timeout;
@@ -74,6 +74,11 @@ impl Models {
 
 /// Before the name of a maker in the path of a request.
 pub(crate) const PREFIX: &str = "/llm/";
+
+/// The maker whose API a request asks for.
+pub(crate) fn maker(uri: &Uri) -> Option<&'static Maker> {
+    makers::at(uri.path_and_query()?.as_str().strip_prefix(PREFIX)?)
+}
 
 /// The makers that the user has chosen a model of in this session, with their keys, and the one that
 /// the conversation goes to now. Every clone is the same one.
@@ -196,15 +201,7 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
     if head.uri.scheme().is_some() || head.uri.authority().is_some() {
         return Err(not_found());
     }
-    let target = head
-        .uri
-        .path_and_query()
-        .map_or("", |target| target.as_str());
-    // What stands between the two is a name of the table, or this is no target at all.
-    let named = target
-        .strip_prefix(PREFIX)
-        .and_then(|rest| makers::named(rest.strip_suffix(llm::TARGET)?));
-    let maker = named.ok_or_else(not_found)?;
+    let maker = maker(&head.uri).ok_or_else(not_found)?;
     chosen(shared, maker)?;
 
     // One length, in digits. hyper has dropped a length that came with a transfer
@@ -262,7 +259,7 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
         maker,
         &llm::Request {
             method: head.method.as_str(),
-            target: llm::TARGET,
+            target: maker.way.target(),
             headers: &headers,
             body: &body,
         },
@@ -338,7 +335,9 @@ pub(crate) async fn ready(
     // What comes back is passed on as it is, so it must not be compressed.
     headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
     headers.insert(USER_AGENT, HeaderValue::from_static("piecrust"));
-    headers.insert("anthropic-version", HeaderValue::from_static(llm::VERSION));
+    if matches!(maker.way, Way::Messages { .. }) {
+        headers.insert("anthropic-version", HeaderValue::from_static(llm::VERSION));
+    }
     if !betas.is_empty() {
         let betas = HeaderValue::from_str(&betas.join(",")).map_err(|_| unreachable())?;
         headers.insert("anthropic-beta", betas);

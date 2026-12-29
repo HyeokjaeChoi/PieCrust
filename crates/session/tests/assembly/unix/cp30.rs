@@ -21,6 +21,7 @@ use super::ui::{Home, Ui, told, words};
 
 const CLAUDE: &str = "claude-sonnet-5-5";
 const OTHER: &str = "MiniMax-M4";
+const STEP: &str = "step-5";
 const REFUSED: &str = "MiniMax에 보내려는 요청을 막았습니다";
 const FROM_HERE: &str = "여기부터 MiniMax의 모델입니다";
 /// And of a maker that the user has chosen before.
@@ -275,20 +276,23 @@ while read -r line; do :; done"#
     ui.end()
 }
 
+/// The real pi, which hears of no command with these words.
+fn keep_from_pi(root: &Root, home: &Home, words: &str) -> Tried {
+    let kept = format!(r#"grep --line-buffered -v '{words}' | "${{0%/*}}/real" "$@""#);
+    let node = harness(root, &kept)?;
+    let own = std::env::current_exe().map_err(said)?;
+    let real = piecrust_session::programs(own, Vec::new())?.node;
+    fs::copy(real.join("bin/node"), node.join("bin/real")).map_err(said)?;
+    home.node(&node)
+}
+
 /// The real pi with the choice kept from it, which is all that a slow or a failed one is. What it
 /// asks for by itself is refused like a prompt.
 pub(crate) fn cp30_refused_request_shows_a_raw_error_or_is_sent_again() -> Tried {
     let first = || to("api.anthropic.com", "sk-MARKER-anthropic");
     let root = Root::new()?;
     let home = home(&root, [done(), done(), done()])?;
-    let node = harness(
-        &root,
-        r#"grep --line-buffered -v '"type":"set_model"' | "${0%/*}/real" "$@""#,
-    )?;
-    let own = std::env::current_exe().map_err(said)?;
-    let real = piecrust_session::programs(own, Vec::new())?.node;
-    fs::copy(real.join("bin/node"), node.join("bin/real")).map_err(said)?;
-    home.node(&node)?;
+    keep_from_pi(&root, &home, "set_model")?;
     let mut ui = home.open(home.new_session())?;
     ui.until(|session| model(session) == CLAUDE)?;
     // Enough that it can be summarized later.
@@ -324,6 +328,37 @@ pub(crate) fn cp30_refused_request_shows_a_raw_error_or_is_sent_again() -> Tried
     let record = fs::read_to_string(home.kept(&ui.id, "record.jsonl")).map_err(said)?;
     let failed = record.matches(r#""stopReason":"error""#).count();
     same("prompts that pi has sent in vain", failed, 1)
+}
+
+/// pi has a client for each kind of API, and each puts the refusal into words of its own.
+pub(crate) fn cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again() -> Tried {
+    let kinds = [(STEP, "StepFun")];
+    let root = Root::new()?;
+    let home = Home::new(&root, kinds.map(|_| done()))?;
+    home.write("world.keys", "anthropic stepfun")?;
+    keep_from_pi(&root, &home, "set_model.*claude")?;
+    let mut ui = home.open(home.new_session())?;
+    for (at, (chosen, maker)) in kinds.into_iter().enumerate() {
+        choose(&mut ui, chosen)?;
+        ui.turn()?;
+        let before = words(&ui.session).len();
+        send_choice(&mut ui, CLAUDE)?;
+        ui.turn()?;
+        ui.until(|session| left(session) == at + 1)?;
+        same("requests", went(&home).len(), at + 1)?;
+        let words = words(&ui.session);
+        let new: Vec<&str> = words.iter().skip(before).map(String::as_str).collect();
+        let [_, "> go on", refused] = new[..] else {
+            return Err(format!("not one line for {chosen}: {new:#?}"));
+        };
+        let who = format!("{maker}에 보내려던");
+        check(refused.contains(&who), "what the user reads", refused)?;
+    }
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+    let record = fs::read_to_string(home.kept(&ui.id, "record.jsonl")).map_err(said)?;
+    let failed = record.matches(r#""stopReason":"error""#).count();
+    same("prompts that pi has sent in vain", failed, kinds.len())
 }
 
 /// pi takes the new model for the next request of the same turn.
@@ -502,6 +537,46 @@ pub(crate) fn cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone()
     expected.push(to("api.anthropic.com", "sk-MARKER-anthropic"));
     same("after the choice", went(&home), expected)?;
     again.end()
+}
+
+/// A maker with another API than Claude's, of which one model is not known to pi, and which does not
+/// say that the maximum bounds what the model thinks.
+pub(crate) fn cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted() -> Tried {
+    // 65,536 tokens at $2.70 for a million, which is held for each request.
+    const LEAST: u64 = 176_948;
+    let root = Root::new()?;
+    let home = Home::new(&root, [bash("echo MARKER-of-the-tool"), done()])?;
+    home.write("world.keys", "anthropic stepfun")?;
+    let mut ui = home.open(home.new_session())?;
+    let warned = |session: &Session, words: &str| {
+        let mut lines = announced(session).into_iter();
+        lines.any(|line| line.starts_with("Step 5의 ") && line.contains(words))
+    };
+    ui.send(Command::Order(Order::Limit(Some(LEAST))))?;
+    ui.until(|session| session.cost().limit.is_some())?;
+    check(!warned(&ui.session, ""), "Claude", announced(&ui.session))?;
+    choose(&mut ui, STEP)?;
+    ui.until(|session| warned(session, "지금은 요청을 보내지 못합니다"))?;
+    ui.submit("go on")?;
+    ui.until(|session| session.turn() == Turn::Idle && session.cost().over)?;
+    same("requests past the limit", went(&home), vec![])?;
+
+    ui.send(Command::Order(Order::Limit(Some(10 * LEAST))))?;
+    ui.until(|session| warned(session, "그보다 적으면"))?;
+    ui.turn()?;
+    ui.until(|session| session.cost().held == 0 && session.cost().spent > 0)?;
+    let expected = vec![to("api.stepfun.ai", "Bearer sk-MARKER-stepfun"); 2];
+    same("requests", went(&home), expected)?;
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    same("the path", &*request.path, "/v1/chat/completions")?;
+    same("the model", &request.body["model"], &STEP.into())?;
+    let conversation = request.body["messages"].to_string();
+    let result = conversation.contains("MARKER-of-the-tool\\n");
+    check(result, "the result of the tool", &conversation)?;
+    // Of each of the two 10 tokens in and 20 out, at $1.00 and $2.70 for a million.
+    same("the cost", ui.session.cost().spent, 2 * (10 + 54))?;
+    same("guesses", ui.session.cost().guessed, 0)?;
+    ui.end()
 }
 
 /// Who gets the conversation from here on, which a user reads again later.

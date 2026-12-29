@@ -3,7 +3,7 @@ use std::rc::Rc;
 use piecrust_client::attach::{listed, written};
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
-use piecrust_client::{Command, OPENING, State, size, tool_row};
+use piecrust_client::{Command, OPENING, State, VimKey, latin, size, tool_row};
 use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
 
 use super::aim;
@@ -867,6 +867,7 @@ fn composer<S: 'static>(
         .on_press(move |_: &mut S, tx: &mut Tx| choose(port, tx))
         .build(k);
     let empty = match (chat.seat.state, chat.session.turn()) {
+        (State::Attached, _) if chat.is_commanding() => "i를 누르면 입력합니다",
         _ if chat.seat.opening => "세션이 열리면 보낼 수 있습니다",
         (State::Lost, _) => "Enter를 누르면 다시 연결합니다",
         (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
@@ -883,6 +884,8 @@ fn composer<S: 'static>(
     };
     let input = TextArea::new(&chat.draft)
         .label("메시지")
+        // Also keeps the input method out: a command of vim is one key.
+        .read_only(chat.is_commanding())
         // The caret of an empty input stands where the first letter begins. The toolkit has no
         // room for these words alone, so a thin space is part of them.
         .placeholder(format!("\u{2009}{empty}"))
@@ -900,6 +903,13 @@ fn composer<S: 'static>(
             if key.key == Key::Enter && !breaks && (port.get)(state).holds_enter() {
                 return true;
             }
+            let plain = !key.mods.cmd && !key.mods.ctrl && !key.mods.alt && !key.mods.shift;
+            if plain
+                && matches!(key.key, Key::Up | Key::Down)
+                && (port.get_mut)(state).recall_key(key.key == Key::Up)
+            {
+                return true;
+            }
             if menu_key(state, port, key, tx) {
                 return true;
             }
@@ -915,6 +925,9 @@ fn composer<S: 'static>(
                 send(state, port, true, tx);
                 return true;
             }
+            if (port.get)(state).is_commanding() && command_key(state, port, key, tx) {
+                return true;
+            }
             let chat = (port.get)(state);
             if key.key != Key::Escape {
                 return false;
@@ -923,8 +936,10 @@ fn composer<S: 'static>(
             if chat.draft.is_composing() {
                 return chat.is_busy();
             }
-            // A recording goes first, and the run goes on.
-            if (port.get_mut)(state).drop_dictation() {
+            // A recording goes first, and the run goes on. Then vim leaves insert mode, and only
+            // from normal mode Esc stops the run.
+            if (port.get_mut)(state).drop_dictation() || (port.get_mut)(state).vim_key(VimKey::Esc)
+            {
                 return true;
             }
             (port.ask)(state, Request::Stop, tx);
@@ -1358,6 +1373,36 @@ fn take<S: 'static>(state: &mut S, port: Port<S, Chat>, at: usize, tx: &mut Tx) 
     true
 }
 
+/// The keys of the input in the normal mode of vim, where the field itself takes none of them.
+fn command_key<S>(state: &mut S, port: Port<S, Chat>, key: &KeyEvent, tx: &mut Tx) -> bool {
+    if key.mods.cmd || key.mods.ctrl || key.mods.alt {
+        return false;
+    }
+    let chat = (port.get_mut)(state);
+    match &key.key {
+        Key::Text(typed) => {
+            for c in typed.chars() {
+                // What vim does not take is the number of a choice.
+                if !chat.vim_key(VimKey::Char(latin(c, key.mods.shift))) {
+                    chat.draft.insert(c.encode_utf8(&mut [0; 4]));
+                }
+            }
+        }
+        // There Backspace only moves, and Delete cuts as `x` does.
+        Key::Backspace => {
+            chat.vim_key(VimKey::Char('h'));
+        }
+        Key::Delete => {
+            chat.vim_key(VimKey::Char('x'));
+        }
+        // A field that is read does not submit by itself.
+        Key::Enter if !key.mods.shift => send(state, port, false, tx),
+        Key::Enter => {}
+        _ => return false,
+    }
+    true
+}
+
 /// While a menu above the input is open, some keys of the input are for it.
 fn menu_key<S>(state: &mut S, port: Port<S, Chat>, key: &KeyEvent, tx: &mut Tx) -> bool {
     let chat = (port.get_mut)(state);
@@ -1578,6 +1623,18 @@ fn status<S: 'static>(
         .center_y()
         // A panel or a turn changes it in one step: nothing in it fades or glides.
         .instant_changes()
+        // The mode of vim stands first, in both modes.
+        .children(chat.vim.as_ref().map(|vim| {
+            let color = if vim.is_normal() {
+                k.fg.accent
+            } else {
+                k.fg.muted
+            };
+            row()
+                .role("status")
+                .live_region(LiveRegion::Polite)
+                .child(tag(vim.mode(), theme::SMALL_STRONG, color).pr(S3))
+        }))
         .child(
             row()
                 .role("status")
@@ -1604,8 +1661,14 @@ fn place(chat: &Chat, shown: bool, narrow: bool, k: &Kit) -> El {
     let (parent, name) = place.split_at_checked(cut).unwrap_or(("", place));
     let parent = if narrow { "" } else { parent };
     row()
-        .child(path(parent, theme::SMALL, k.fg.subtle))
+        .child(path(parent, theme::SMALL, k.fg.subtle).shrink_by(theme::FIRST))
         .child(label(folder(name), theme::SMALL, k.fg.subtle))
+}
+
+/// The branch of a folder of its own, as the bar shows it after that folder. Longer names are
+/// shortened like folder names so they cannot push the rest of the bar out.
+pub(crate) fn branch(name: &Text, k: &Kit) -> El {
+    tag(folder(name.as_str()), theme::SMALL, k.fg.subtle)
 }
 
 /// What the bar says about where the agent works. `None` while neither that nor a conversation is

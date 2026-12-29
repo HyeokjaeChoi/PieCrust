@@ -112,6 +112,7 @@ mod tests {
                 ("모델 학습", terms.training),
                 ("약관의 제한", terms.limits),
             ] {
+                let words = words.or(Some("문서에서 찾지 못함"));
                 assert_eq!(text(maker, title).as_deref(), words, "{}", maker.id);
             }
             let to = text(maker, "받는 곳").unwrap();
