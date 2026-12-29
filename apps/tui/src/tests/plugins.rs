@@ -89,10 +89,26 @@ fn cp29_tui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way() {
         ui.update(plugins(found));
         ui.shows(state);
         ui.shows(if on { "켜기" } else { "끄기" });
+        if on {
+            // Immediate Space on frame 1 must NOT enable hooks (CP-13 consent hold).
+            ui.key(KeyCode::Char(' '), NONE);
+            assert_eq!(ui.sent(), []);
+            ui.wait();
+        }
         ui.key(KeyCode::Char(' '), NONE);
         let turn = Manage::Turn(Whose::Mine, on);
         assert_eq!(ui.sent(), [Command::Ask(Ask::Plugins(turn))]);
     }
+    // When the command list overflows the viewport, Space cannot enable hooks.
+    let mut short = Ui::new(80, 10);
+    short.command("/plugins");
+    short.sent();
+    let mut off = fixtures::plugins();
+    off.each[0].turned = Turned::Off;
+    short.update(plugins(off));
+    short.wait();
+    short.key(KeyCode::Char(' '), NONE);
+    assert_eq!(short.sent(), []);
     let failed = Found::Plugins(Err(Text::new("저장하지 못했습니다")));
     ui.update(Update::Found(Ask::Plugins(Manage::List), failed));
     ui.shows("저장하지 못했습니다");
