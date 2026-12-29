@@ -253,7 +253,9 @@ fn rewrite(
     let mut comma = "";
     let not_its_own: &[&str] = match maker.way {
         Way::Responses => &["store"],
-        Way::Messages { .. } | Way::Chat { .. } | Way::Mistral => &["fallbacks", "stream_options"],
+        Way::Messages { .. } | Way::Chat { .. } | Way::Mistral { .. } => {
+            &["fallbacks", "stream_options"]
+        }
     };
     for (name, value) in json
         .members()

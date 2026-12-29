@@ -325,7 +325,7 @@ async fn cp30_chat_request_leaves_as_one_for_claude() {
         let sent = match maker.way {
             Way::Chat { .. } => format!(r#"{body},"stream_options":{{"include_usage":true}}}}"#),
             Way::Mistral { .. } => format!("{body}}}"),
-            Way::Messages { .. } => unreachable!(),
+            Way::Messages { .. } | Way::Responses => unreachable!(),
         };
         let mut lines: Vec<&str> = seen.head.split("\r\n").collect();
         lines.retain(|line| !line.is_empty());
