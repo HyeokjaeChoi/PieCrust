@@ -333,6 +333,7 @@ fn down(ui: &mut Ui, times: usize) {
 
 /// Enter on the list of files, and the files of the branch that it asked for.
 fn confirm(ui: &mut Ui) -> (Ask, Option<Vec<String>>) {
+    ui.wait();
     let ask = enter(ui);
     let Ask::Branch(branch) = &ask else {
         panic!("{ask:?}");
@@ -548,6 +549,7 @@ fn cp21_way_back_undoes_another_or_does_not_restart_its_own_session() {
         assert_eq!(ask, Ask::Points(At::Restore(4)));
         list(ui, &ask, Ok(fixtures::look()));
         assert!(says(ui, "파일 3개를 되돌리기 전으로"), "{}", ui.screen());
+        ui.wait();
         ui.key(KeyCode::Enter, NONE);
         let sent = ui.sent();
         match sent.as_slice() {
@@ -634,6 +636,7 @@ fn cp21_delete_question_hides_what_is_lost_or_its_answers() {
             bytes: Some(3 << 20),
             until,
         },
+        folder: None,
     };
     ui.update(Update::Kept(Kept::Weigh(of), KeptAnswer::Weighed(weighed)));
     let answers = |ui: &Ui| {
@@ -642,6 +645,17 @@ fn cp21_delete_question_hides_what_is_lost_or_its_answers() {
         assert!(screen.contains("세션 지우기"), "{screen}");
     };
     answers(&ui);
+    // Nobody says yes to what is still below the screen.
+    ui.wait();
+    ui.sent();
+    ui.key(KeyCode::Down, NONE);
+    ui.key(KeyCode::Enter, NONE);
+    assert!(
+        says(&ui, "PgDn으로 끝까지 읽은 뒤에 고르세요"),
+        "{}",
+        ui.screen()
+    );
+    assert_eq!(ui.sent(), []);
     // All of it can be read, and it says that there is more.
     let mut read = squashed(&ui.screen());
     assert!(ui.screen().contains("PgDn"), "{}", ui.screen());
@@ -657,6 +671,13 @@ fn cp21_delete_question_hides_what_is_lost_or_its_answers() {
     ] {
         assert!(read.contains(&squashed(said)), "{said}:\n{}", ui.screen());
     }
+    ui.wait();
+    ui.key(KeyCode::Enter, NONE);
+    let sent = ui.sent();
+    assert!(
+        matches!(&sent[..], [Command::Kept(Kept::Delete { .. })]),
+        "{sent:?}"
+    );
 }
 
 #[test]
@@ -750,4 +771,40 @@ fn cp21_new_session_without_files_does_not_say_that_it_opened() {
     answer(&mut ui, ask, Ok(7));
     ui.update(attached(7, "~/work", Session::default()));
     assert!(!says(&ui, OPENED), "{}", ui.screen());
+}
+
+/// The list comes by itself, under an Enter that was meant for the page before it.
+#[test]
+fn cp21_enter_from_before_the_list_puts_files_back() {
+    let mut ui = files(80, 24);
+    ui.press_too_early(KeyCode::Enter);
+    let (_, sent) = confirm(&mut ui);
+    assert_eq!(sent.unwrap(), CHOSEN);
+
+    let mut ui = way();
+    let ask = ask_files(&mut ui, KeyCode::Enter);
+    list(&mut ui, &ask, Ok(fixtures::look()));
+    ui.press_too_early(KeyCode::Enter);
+    ui.key(KeyCode::Enter, NONE);
+    let sent = ui.sent();
+    assert!(
+        matches!(&sent[..], [Command::Ask(Ask::TakeBack { run: 4, .. })]),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn issue_208_branch_files_same_batch_toggle_and_enter_sends_nothing() {
+    use crossterm::event::{Event as Input, KeyEvent};
+
+    let mut ui = files(80, 24);
+    ui.wait();
+    for code in [KeyCode::Down, KeyCode::Char(' '), KeyCode::Enter] {
+        ui.app.input(Input::Key(KeyEvent::new(code, NONE)));
+    }
+    ui.draw();
+    assert_eq!(ui.sent(), []);
+    ui.wait();
+    let (_, sent) = confirm(&mut ui);
+    assert_eq!(sent.unwrap(), ["src/parser.rs", "tests/windows.txt"]);
 }

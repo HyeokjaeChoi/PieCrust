@@ -8,6 +8,8 @@
 
 **추정이다.** 가격은 코드에 있고 어느 날의 문서인지 화면에 적는다. 쓴 금액은 금액으로 저장하므로 새 버전의 가격이 지난 금액을 바꾸지 않는다. 가격을 모르는 모델은 한도가 있으면 보내지 않고, 없으면 몇 번이었는지 센다.
 
+**계정의 설정이 값을 바꾸는 것은 비싼 쪽으로 센다.** Anthropic은 처리를 미국으로 묶은 workspace에서 Claude 4.6부터의 token을 1.1배로 받는다([문서](https://platform.claude.com/docs/en/manage-claude/data-residency)). 요청에는 그것이 보이지 않고 답의 `usage.inference_geo`만 말한다. 그래서 언제나 1.1배로 잡아 두고, 답이 `global`이라고 말한 때만 보통 값으로 바꾼다.
+
 **둘 다 꺼진 채로 시작한다.** pi 1.10.0은 Fable의 요청에 `fallbacks`를 스스로 넣지만, 이제 사용자가 고르지 않으면 나가지 않는다. 거부로 끝나면 화면이 어디서 고르는지 말한다. 대신 답하는 것은 모델의 안전 검사가 거부할 때뿐이고, 바쁘거나 오류가 날 때는 아니다. API가 그렇게 정했다([문서](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/server-side-fallback)).
 
 **보내지 않은 것은 언제나 말한다.** 안의 코드는 없는 모델의 이름을 얼마든지 부를 수 있고, 그것은 돈이 들지 않는다. 그래서 알림은 종류마다 따로 센다. 종류마다 여덟까지 알리고, 넘으면 더 있다고 한 번 말한다. 한도 때문에 보내지 않았다는 말은 다른 종류에 밀려나지 않는다. 그 상태는 작은 요청이 나갔다고 지워지지 않고, 사용자가 글을 쓰거나 비용 패널에서 무엇을 바꿀 때 지워진다. 고르지 않은 모델에 나간 요청도 말한다. 고른 모델은 세션이 시작한 모델과 사용자가 고른 모델이고, pi가 스스로 말한 모델은 세지 않는다. 도는 요청이 나머지를 잡아 두어 보내지 못한 것도 한 번 말한다. pi는 몇 번 다시 해 보고 멈추므로, 말하지 않으면 왜 답이 없는지 알 수 없다.
@@ -46,6 +48,7 @@
 - 빠른 모드와 대신 답할 모델은 사용자가 고른 것만 나간다: `cp26_code_inside_turns_fast_mode_on`, `cp26_request_names_the_models_that_may_answer_instead`, `cp26_fast_mode_or_another_model_runs_without_the_choice_of_the_user`
 - 보내기 전에 잡아 두고 디스크에 적으며, 함께 도는 요청도 넘지 못하고, `max_tokens`를 줄인다: `cp26_request_is_sent_before_its_cost_is_written_down`, `cp26_requests_beside_each_other_pass_the_limit_together`, `cp26_answer_may_get_longer_than_the_limit_pays`
 - 답이 끝나면 `usage`로 바꾼다: `cp26_usage_of_an_answer_is_not_read`, `cp26_answer_that_the_session_ends_with_is_lost`
+- 처리를 한 나라로 묶은 값으로 잡아 두고, 답이 아니라고 할 때만 보통 값으로 센다: `cp26_work_that_is_bound_to_one_country_has_the_usual_price`, `cp26_answer_from_one_country_is_taken_for_one_from_anywhere`
 - 추정이라고 말하고, 쓴 금액은 금액으로 저장한다: `cp26_estimate_looks_like_a_bill_or_leaves_something_out`, `cp26_new_version_changes_what_was_spent`
 - 가격을 모르는 모델은 한도가 있으면 보내지 않는다: `cp26_model_without_a_price_runs_under_a_limit`
 - 거부로 끝나면 어디서 고르는지 말한다: `cp26_refusal_does_not_say_where_to_choose_another_model`

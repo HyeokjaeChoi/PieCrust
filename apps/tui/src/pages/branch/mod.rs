@@ -14,6 +14,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 
 use self::files::{Files, Of};
+use crate::shared::consent::Consent;
 use crate::shared::keys::Key;
 use crate::shared::menu::{Does, Entry, Overlay};
 use crate::shared::scroll::Scroll;
@@ -166,6 +167,10 @@ impl Overlay for Page {
 
     fn ask(&self) -> Option<Ask> {
         Some(Ask::WaysBack)
+    }
+
+    fn consent(&mut self) -> Option<&mut Consent> {
+        self.files.as_mut().map(|files| &mut files.consent)
     }
 
     /// How far down the list of files the mark is.

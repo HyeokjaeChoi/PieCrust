@@ -81,6 +81,7 @@ use piecrust_boundary::{
     McpToken, NotBrought, Notes, Outside, Programs, Refusal, Servers, Settle, SignIns, Started,
     Surroundings, Terminal, UserEnvironment, WithoutGit, not_chosen,
 };
+use piecrust_core::makers::{self, Maker};
 use piecrust_core::status::{Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, search, step};
 use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with};
@@ -157,7 +158,8 @@ pub struct World {
 pub const UNATTENDED: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// How long a UI may leave a ping without an answer. There is one ping in this time, so a UI that
-/// is stopped counts as somebody who watches for at most twice as long.
+/// is stopped counts as somebody who watches for at most twice as long. The time in which a prompt
+/// waits for the files does not count: nobody reads an answer then.
 ///
 /// The thread of the UI that answers does nothing else for long. A UI that was cut attaches again
 /// by itself when it runs, if the session has not ended meanwhile.
@@ -265,10 +267,9 @@ impl Handle {
             Err(_) => Ok(()),
         };
         #[cfg(unix)]
-        if let (Some(recorder), true, Err(_)) = (&self.recorder, going.is_some(), &sent) {
-            drop(going);
+        if let (Some(recorder), Some(going), Err(_)) = (&self.recorder, going, &sent) {
             // No run follows.
-            recorder.end(u64::MAX).await;
+            recorder.end_held(going);
         }
         sent
     }
@@ -545,11 +546,14 @@ fn begin(
     running.show_costs();
     let damaged = running.session.borrow().cost().problem().map(str::to_owned);
     let earlier = started.earlier.iter().flat_map(Left::lines).chain(damaged);
+    let cost = running.session.borrow().cost().clone();
+    let model = running.chosen.first();
     let at_start = about_git
         .into_iter()
         .chain(changed)
         .chain(no_memory)
-        .chain(no_model);
+        .chain(no_model)
+        .chain(model.and_then(|model| cost.warning(model)));
     running.explain_all(at_start.chain(earlier));
     let runtime = tokio::runtime::Handle::current();
     let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));
@@ -942,8 +946,13 @@ impl Loop {
                             continue;
                         }
                         self.chosen.insert(model.clone());
-                        self.model = Some(model.clone());
+                        let before = self.model.replace(model.clone());
                         self.decide(started);
+                        let before = before.as_deref().and_then(makers::of);
+                        let maker = makers::of(model).filter(|maker| before != Some(*maker));
+                        if let Some(maker) = maker {
+                            self.explain(goes_to(maker));
+                        }
                     }
                     if let Order::Search(by) = &order {
                         let opens = by.as_ref().and_then(|_| started.opening_search());
@@ -964,6 +973,10 @@ impl Loop {
                     }
                     if let Some(costs) = &self.costs {
                         costs.order(&order);
+                    }
+                    if matches!(order, Order::Limit(_) | Order::Model(_)) {
+                        self.show_costs();
+                        self.warn();
                     }
                     let told = self.step(Event::Ordered(order.clone()));
                     if let Order::Plan(false) = order {
@@ -1047,6 +1060,15 @@ impl Loop {
         drop(self.step(Event::Searches(on.then(|| search::BY.name.to_owned()))));
         if on {
             started.search(true);
+        }
+    }
+
+    /// Says it if the limit may stop each request to the model that is used from now on.
+    fn warn(&mut self) {
+        let model = self.model.as_deref();
+        let warning = model.and_then(|model| self.session.borrow().cost().warning(model));
+        if let Some(warning) = warning {
+            self.explain(warning);
         }
     }
 
@@ -1176,6 +1198,13 @@ fn then(
             Err(refusal) => failed(refusal.to_string()),
         }
     })
+}
+
+fn goes_to(maker: &Maker) -> String {
+    format!(
+        "여기부터 {}의 모델입니다. 다음 요청부터 지금까지의 대화도 함께 그 회사로 갑니다.",
+        maker.name
+    )
 }
 
 /// Waits until the key of a maker is read, and for ever if none is asked for.

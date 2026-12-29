@@ -14,10 +14,10 @@ use std::time::{Duration, Instant};
 use piecrust_policy::display::quoted;
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::KEY_SERVICE;
 use crate::oauth::Vault;
 use crate::repository::answer;
 use crate::start::{O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK};
+use piecrust_core::keys::SERVICE as KEY_SERVICE;
 
 /// How long the Secret Service gets. It may ask the user for a password. D-Bus gives up on a
 /// service that does not start after 25 seconds, and says better what is wrong.

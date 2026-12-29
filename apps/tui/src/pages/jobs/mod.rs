@@ -50,6 +50,9 @@ struct Page {
     /// The jobs as last drawn, and whether each runs.
     drawn: Vec<(Id, bool)>,
     picked: Option<Id>,
+    /// One was picked before. If that is gone, no other one is until the user moves the mark: a
+    /// key stops it at once.
+    began: bool,
     /// All of the picked one, and nothing else.
     open: bool,
     scroll: Scroll,
@@ -318,12 +321,12 @@ impl Overlay for Page {
         if self.open {
             hints.push(keys::ENTER.to("목록"));
             hints.extend(self.scroll.hint());
-        } else if self.picked.is_some() {
-            hints.push(keys::ENTER.to("전체"));
+        } else if self.drawn.is_empty() {
+            hints.extend(self.scroll.hint());
+        } else {
+            hints.extend(self.picked.map(|_| keys::ENTER.to("전체")));
             hints.push(keys::UP.to("위"));
             hints.push(keys::DOWN.to("아래"));
-        } else {
-            hints.extend(self.scroll.hint());
         }
         hints
     }
@@ -344,15 +347,18 @@ impl Overlay for Page {
             };
         }
         let up = keys::UP.is(key);
-        if self.open || self.picked.is_none() || !up && !keys::DOWN.is(key) {
+        if self.open || self.drawn.is_empty() || !up && !keys::DOWN.is(key) {
             return self.scroll.key(key);
         }
         let at = self
             .drawn
             .iter()
             .position(|(id, _)| Some(*id) == self.picked);
-        let at = at.unwrap_or_default();
-        let next = if up { at.saturating_sub(1) } else { at + 1 };
+        let next = match at {
+            None => 0,
+            Some(at) if up => at.saturating_sub(1),
+            Some(at) => at + 1,
+        };
         let next = self.drawn.get(next).map(|(id, _)| *id);
         let moved = next.is_some() && next != self.picked;
         self.picked = next.or(self.picked);
@@ -379,9 +385,11 @@ impl Overlay for Page {
             .chain(explorers)
             .chain(commands.into_iter().flat_map(host));
         self.drawn = all.map(|(id, job)| (id, job.runs())).collect();
-        if !self.drawn.iter().any(|(id, _)| Some(*id) == self.picked) {
+        if !self.began {
             self.picked = self.drawn.first().map(|(id, _)| *id);
-            self.open = false;
+            self.began = self.picked.is_some();
+        } else if !self.drawn.iter().any(|(id, _)| Some(*id) == self.picked) {
+            (self.picked, self.open) = (None, false);
         }
 
         let lines = if self.open {

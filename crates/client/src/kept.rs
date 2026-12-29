@@ -13,6 +13,38 @@ use crate::{SessionEntry, Weighed};
 /// What goes with a deleted session, the irreplaceable first. `weighed` is the answer of
 /// [`Weighed`](crate::KeptAnswer::Weighed).
 pub fn what_goes(weighed: &Weighed) -> String {
+    let folder = weighed.folder.map_or_else(String::new, |folder| {
+        let files = match folder.changes {
+            Some(0) => {
+                "커밋하지 않은 파일은 없고, git이 무시하는 파일은 함께 사라집니다.".to_owned()
+            }
+            Some(count) => format!(
+                "커밋하지 않은 파일 {count}개와 git이 무시하는 파일이 함께 사라집니다. 남기려면 \
+                 세션을 다시 열어 커밋하세요."
+            ),
+            None => "커밋하지 않은 파일은 세지 못했습니다. 있을 수 있고, git이 무시하는 파일이나 \
+                     안에 있는 다른 git 저장소와 함께 사라집니다."
+                .to_owned(),
+        };
+        let repositories = match folder.repositories {
+            0 => String::new(),
+            count => format!(
+                " 안에 있는 다른 git 저장소 {count}개(submodule 포함)도 사라집니다. 거기에 남은 \
+                 변경이나 커밋이 있는지는 확인하지 않았습니다."
+            ),
+        };
+        let unfinished = if folder.is_unfinished {
+            " 끝나지 않은 rebase나 merge가 있고, git이 거기에 치워 둔 변경도 사라집니다."
+        } else {
+            ""
+        };
+        let branch = if folder.is_cut_off {
+            "원래 저장소를 열 수 없어, 어느 브랜치에도 없는 커밋이 있는지 확인하지 못했습니다."
+        } else {
+            "커밋이 있는 브랜치는 남습니다."
+        };
+        format!("전용 폴더도 지웁니다. {files}{repositories}{unfinished} {branch}\n")
+    });
     let lost = match weighed.commits {
         Some(0) => String::new(),
         Some(count) => format!(
@@ -31,10 +63,19 @@ pub fn what_goes(weighed: &Weighed) -> String {
             days_until(until, SystemTime::now()),
         ),
     };
+    // A folder of its own goes as a whole, and the one that the user chose is not the workspace.
+    let (stays, renamed) = if weighed.folder.is_some() {
+        ("원래 폴더", "")
+    } else {
+        (
+            "작업 폴더",
+            " 세션이 작업 폴더에 새로 만든 git 저장소가 있으면 git이 알아보지 못하게 이름을 바꾸고 \
+             알려 드립니다.",
+        )
+    };
     format!(
-        "{lost}{back}대화, 세션의 git 폴더, 승인 기록이 지워지고 되돌릴 수 없습니다. 작업 폴더의 파일과 \
-         사용자 저장소의 기록은 그대로입니다. 세션이 작업 폴더에 새로 만든 git 저장소가 있으면 git이 \
-         알아보지 못하게 이름을 바꾸고 알려 드립니다."
+        "{folder}{lost}{back}대화, 세션의 git 폴더, 승인 기록이 지워지고 되돌릴 수 없습니다. {stays}의 \
+         파일과 사용자 저장소의 기록은 그대로입니다.{renamed}"
     )
 }
 
@@ -75,7 +116,57 @@ pub fn export_name(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use piecrust_protocol::LostFolder;
+
     use super::*;
+
+    #[test]
+    fn cp21_folder_of_its_own_is_deleted_without_saying_what_goes_with_it() {
+        for (changes, said) in [
+            (Some(0), "커밋하지 않은 파일은 없고"),
+            (Some(3), "커밋하지 않은 파일 3개"),
+            (None, "세지 못했습니다"),
+        ] {
+            let mut weighed = Weighed::from(Some(0));
+            weighed.folder = Some(LostFolder {
+                changes,
+                ..LostFolder::default()
+            });
+            let text = what_goes(&weighed);
+            assert!(text.starts_with("전용 폴더도 지웁니다"), "{text}");
+            for said in [
+                said,
+                "무시하는 파일",
+                "브랜치는 남습니다",
+                "원래 폴더의 파일",
+            ] {
+                assert!(text.contains(said), "{said}: {text}");
+            }
+            assert!(!text.contains("작업 폴더"), "{text}");
+        }
+        let mut weighed = Weighed::from(Some(0));
+        weighed.folder = Some(LostFolder {
+            changes: Some(0),
+            repositories: 2,
+            is_unfinished: true,
+            is_cut_off: true,
+            ..LostFolder::default()
+        });
+        let text = what_goes(&weighed);
+        for said in [
+            "다른 git 저장소 2개",
+            "끝나지 않은 rebase",
+            "원래 저장소를 열 수 없어",
+        ] {
+            assert!(text.contains(said), "{said}: {text}");
+        }
+        assert!(!text.contains("브랜치는 남습니다"), "{text}");
+        let text = what_goes(&Some(0).into());
+        assert!(
+            !text.contains("전용 폴더") && text.contains("작업 폴더의 파일"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn cp04_name_of_an_export_leads_out_of_its_folder() {

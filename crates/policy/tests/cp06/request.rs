@@ -711,8 +711,8 @@ fn cp06_conversation_about_forbidden_things_is_refused() {
 #[test]
 fn cp06_refusal_does_not_say_what_was_refused() {
     for (refusal, says) in [
-        (Refusal::Method, "POST /v1/messages?beta=true"),
-        (Refusal::Target, "POST /v1/messages?beta=true"),
+        (Refusal::Method, "only a POST"),
+        (Refusal::Target, "what pi asks the API of a company for"),
         (Refusal::Header("anthropic-version"), "anthropic-version"),
         (
             Refusal::Beta("web-fetch-2025-09-10".to_owned()),
@@ -729,6 +729,8 @@ fn cp06_refusal_does_not_say_what_was_refused() {
         ),
         (Refusal::Type("document".to_owned()), "type 'document'"),
         (Refusal::Kind("tools".to_owned()), "field 'tools'"),
+        (Refusal::Model("gpt-1".to_owned()), "no model 'gpt-1'"),
+        (Refusal::Maximum("max_tokens"), "field 'max_tokens'"),
     ] {
         let message = refusal.to_string();
         assert!(message.contains(says), "{message}");

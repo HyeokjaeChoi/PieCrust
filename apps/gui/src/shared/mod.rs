@@ -2,6 +2,7 @@
 
 pub(crate) mod kit;
 pub(crate) mod panel;
+pub(crate) mod sight;
 
 use kit::Tx;
 use piecrust_client::approval::Answer;
@@ -122,6 +123,8 @@ pub(crate) enum Request {
 pub(crate) enum Change {
     Theme(Theme),
     Notify(bool),
+    /// Whether the input takes the keys of vim.
+    Vim(bool),
     /// Whether the status line shows this part.
     Status(StatusPart, bool),
     /// The next shortcut is for this action, or for none.

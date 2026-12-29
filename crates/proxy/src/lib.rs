@@ -188,7 +188,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use piecrust_policy::Policy;
 use piecrust_policy::git::Advertised;
-use piecrust_policy::makers::Maker;
+use piecrust_policy::makers::{ANTHROPIC, Maker};
 use piecrust_policy::mcp::{AllowedCall, McpCall, Name, Remote};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::io::AsyncWriteExt;
@@ -886,11 +886,15 @@ async fn route(
         place.map_err(|_| git::text(StatusCode::SERVICE_UNAVAILABLE, busy))?;
         return git::forward(shared, request).await;
     }
-    let given = sole(request.headers(), "x-api-key");
+    // pi has a client for each kind of API, and not each sends its key like the one for Claude.
+    let (name, start) =
+        llm::maker(request.uri()).map_or(ANTHROPIC.key, |maker| maker.way.key_from_pi());
+    let given = sole(request.headers(), name);
+    let given = given.and_then(|given| given.strip_prefix(start.as_bytes()));
     if !given.is_some_and(|given| same(given, shared.token.expose_secret().as_bytes())) {
         return Err(refusal(
             StatusCode::UNAUTHORIZED,
-            "PieCrust needs the session token as x-api-key",
+            &format!("PieCrust needs the session token as {name}"),
         ));
     }
     if request.uri() == host_command::TARGET {

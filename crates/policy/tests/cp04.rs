@@ -3,7 +3,8 @@
 //! Expected values are constants, never output of the crate.
 
 use piecrust_policy::display::quoted;
-use piecrust_policy::path::commit_touches_closed;
+use piecrust_policy::path::{Access, PathDenial, PathFlavor, commit_touches_closed};
+use piecrust_policy::{Policy, PolicyError};
 
 #[test]
 fn cp04_commit_of_a_closed_file_is_taken_for_an_open_one() {
@@ -71,4 +72,60 @@ fn cp04_name_goes_on_as_if_piecrust_was_speaking() {
     ] {
         assert_eq!(quoted(name), shown);
     }
+}
+
+#[test]
+fn cp04_what_the_policy_denies_is_open_in_a_folder_of_its_own() {
+    let moved = |text: &str, from: &str, to: &str| -> Result<Policy, PolicyError> {
+        let mut policy = Policy::parse(text, PathFlavor::MacOs, |path| Some(path.to_owned()))?;
+        policy.moved(from, to).unwrap();
+        Ok(policy)
+    };
+    let policy = moved(
+        r#"
+        read_paths = ["/work", "/tools"]
+        write_paths = ["/work/app/out", "/cache"]
+        denied_paths = ["/work/app/keys", "/Work/App/deep/er/live.pem", "/work/apple", "/cache/key"]
+        "#,
+        "/work/app",
+        "/own/app-1",
+    );
+    let policy = policy.unwrap();
+    let denied = policy.denied_paths().iter().map(ToString::to_string);
+    assert_eq!(
+        denied.collect::<Vec<_>>(),
+        [
+            // The cover knows other spellings of a name, so this is in the folder too.
+            "/Work/App/deep/er/live.pem",
+            "/cache/key",
+            "/own/app-1/deep/er/live.pem",
+            "/own/app-1/keys",
+            "/work/app/keys",
+            "/work/apple",
+        ]
+    );
+    // The folder around the first one was opened by the user, and stays closed where it was.
+    let denied = Err(PathDenial::Denied);
+    assert_eq!(policy.check_path("/work/app/keys/id", Access::Read), denied);
+    assert_eq!(policy.check_path("/work/app/main.rs", Access::Read), Ok(()));
+    // The copy has its own of what the policy opened in the first one.
+    let not_listed = Err(PathDenial::NotListed);
+    assert_eq!(
+        policy.check_path("/work/app/out/a", Access::Write),
+        not_listed
+    );
+    assert_eq!(policy.check_path("/cache/a", Access::Write), Ok(()));
+
+    // Closed as a whole, so the copy is too.
+    let whole = moved(r#"denied_paths = ["/work"]"#, "/work/app", "/own/app-1").unwrap();
+    assert_eq!(whole.check_path("/own/app-1/a", Access::Read), denied);
+    // A path that no rule could be made of is an error and not left out.
+    let text = r#"denied_paths = ["/work/app/keys"]"#;
+    let mut policy = Policy::parse(text, PathFlavor::MacOs, |path| Some(path.into())).unwrap();
+    assert!(policy.moved("/work/app", "own").is_err());
+    assert!(
+        policy
+            .moved("/work/app", &format!("/{}", "a/".repeat(2045) + "a"))
+            .is_err()
+    );
 }

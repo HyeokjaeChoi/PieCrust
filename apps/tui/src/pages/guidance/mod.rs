@@ -3,12 +3,13 @@
 
 use crossterm::event::KeyEvent;
 use piecrust_client::instructions::{Change, Instructions, Skill};
-use piecrust_client::{Ask, Command, Found};
+use piecrust_client::{Ask, Command, Found, Yes};
 use piecrust_core::{Session, Source, Sourced, Text};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+use crate::shared::consent::Consent;
 use crate::shared::keys::Key;
 use crate::shared::menu::{Does, Entry, Overlay};
 use crate::shared::scroll::Scroll;
@@ -40,6 +41,8 @@ struct Page {
     picked: Option<usize>,
     /// The next drawing brings the picked one onto the screen.
     jump: bool,
+    /// To the picked one.
+    consent: Consent,
 }
 
 impl Page {
@@ -154,7 +157,13 @@ impl Overlay for Page {
     fn arrived(&mut self, found: Found) {
         if let Found::Instructions(found) = found {
             self.found = Some(found);
+            // Another one may be in the place of the picked one, or in its file.
+            self.consent.gone();
         }
+    }
+
+    fn consent(&mut self) -> Option<&mut Consent> {
+        Some(&mut self.consent)
     }
 
     fn source(&self) -> Option<Source> {
@@ -163,8 +172,8 @@ impl Overlay for Page {
 
     fn hints(&self) -> Vec<Key> {
         let mut hints = Vec::new();
-        if let Some((_, words, _)) = self.picked() {
-            hints.push(keys::TOGGLE.to(words));
+        if let Some((_, words, on)) = self.picked() {
+            hints.push(keys::TOGGLE.to(words).once(!on || self.consent.counts()));
             hints.push(keys::MENTION.to("다음 스킬"));
         } else if !self.offered().is_empty() {
             hints.push(keys::MENTION.to("스킬 고르기"));
@@ -177,6 +186,9 @@ impl Overlay for Page {
         if let Some((skill, _, on)) = self.picked()
             && keys::TOGGLE.is(key)
         {
+            if on && self.consent.given() != Yes::Counts {
+                return Reply::Nothing;
+            }
             let asked = Ask::Skill(skill.name.clone(), on);
             return Reply::Send(Command::Ask(asked));
         }
@@ -184,6 +196,7 @@ impl Overlay for Page {
         if offered > 0 && keys::MENTION.is(key) {
             self.picked = Some(self.picked.map_or(0, |at| (at + 1) % offered));
             self.jump = true;
+            self.consent.gone();
             return Reply::Redraw;
         }
         self.scroll.key(key)
@@ -191,6 +204,7 @@ impl Overlay for Page {
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, _session: &Session) {
         let area = indent(area, theme::INDENT);
+        self.consent.drawn(true);
         let (lines, picked) = self.lines();
         let mut rows = Vec::new();
         let mut picked_row = None;
