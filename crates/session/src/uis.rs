@@ -143,6 +143,15 @@ impl Served {
                 drop(self.held.write_about(&self.about));
             }
             Some(_) = self.others.join_next() => {}
+            () = async {
+                match &mut self.saving {
+                    Some(save) => drop(save.await),
+                    None => pending().await,
+                }
+            } => {
+                self.saving = None;
+                self.keep_view(&session.borrow());
+            }
             // The door is closed and nobody is left.
             else => pending().await,
         }
@@ -250,7 +259,11 @@ impl Served {
             self.about.choice = choice;
             drop(self.held.write_about(&self.about));
         }
-        // One that is skipped here is made up for by the next one, or by the end.
+        self.keep_view(session);
+    }
+
+    fn keep_view(&mut self, session: &Session) {
+        // One that is skipped here is made up for when the write in flight ends, or by the end.
         let saving = self.saving.as_ref().is_some_and(|save| !save.is_finished());
         let unsure = session.is_unsure();
         let idle = session.turn() == Turn::Idle;
