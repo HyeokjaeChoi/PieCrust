@@ -651,8 +651,14 @@ fn issue_206_tui_loses_the_words_that_pi_never_took() {
     ui.write("다른 글");
     ui.events(died());
     let screen = ui.screen();
-    assert!(screen.contains("▸ 다른 글") && !screen.contains(hint), "{screen}");
-    assert!(screen.contains("다시 보내지 않았습니다") && screen.contains("고쳐 줘"), "{screen}");
+    assert!(
+        screen.contains("▸ 다른 글") && !screen.contains(hint),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("다시 보내지 않았습니다") && screen.contains("고쳐 줘"),
+        "{screen}"
+    );
 
     // The session is opened again, and then the link comes back.
     let mut session = Session::default();

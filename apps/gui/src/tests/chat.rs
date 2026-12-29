@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use piecrust_client::attach::ATTACHED_MARK;
-use piecrust_core::{Block, step};
 use piecrust_core::status::Order;
+use piecrust_core::{Block, step};
 
 use super::sessions::{answered, new_session_arrives, press_on_message, requested, three_prompts};
 use super::*;
