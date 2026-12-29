@@ -948,10 +948,21 @@ fn issue_206_gui_loses_the_words_that_pi_never_took() {
     let mut ui = Ui::with(USUAL, false, session.clone());
     assert_eq!(ui.window.state.draft(), "고쳐 줘");
     assert!(ui.shows(hint), "{:?}", ui.texts());
-    ui.update(attached(9, "~/work", session));
+    ui.update(attached(9, "~/work", session.clone()));
     assert_eq!(ui.window.state.draft(), "고쳐 줘");
     drop(ui.sent());
     ui.click("textbox", "메시지");
     ui.press(Key::Enter);
     assert_eq!(ui.sent(), [Command::Submit("고쳐 줘".into())]);
+
+    // The user clears the input and the same session attaches again: it does not come back twice.
+    let mut ui = Ui::with(USUAL, false, session.clone());
+    assert_eq!(ui.window.state.draft(), "고쳐 줘");
+    ui.click("textbox", "메시지");
+    for _ in 0.."고쳐 줘".chars().count() {
+        ui.press(Key::Backspace);
+    }
+    assert_eq!(ui.window.state.draft(), "");
+    ui.update(attached(9, "~/work", session));
+    assert_eq!(ui.window.state.draft(), "");
 }
