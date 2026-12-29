@@ -61,7 +61,7 @@ impl Home {
         match link.updates.recv_timeout(PATIENCE).map_err(said)? {
             Update::Sessions(entries) => Ok(entries
                 .iter()
-                .map(|entry| (entry.id.to_string(), entry.title().to_owned()))
+                .map(|entry| (entry.id.to_string(), entry.title().into_owned()))
                 .collect()),
             other => Err(format!("no list but {other:?}")),
         }

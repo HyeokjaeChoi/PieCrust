@@ -41,6 +41,50 @@ fn cp26_price_is_misread() {
     }
 }
 
+/// The user learns it from a refusal, or is warned of what cannot happen.
+#[test]
+fn cp26_model_that_the_limit_may_block_is_chosen_without_a_word() {
+    // $4.40 for a million tokens, and 131,072 of them in the longest answer.
+    let least = 576_717;
+    let limited = |left: u64| Cost {
+        limit: Some(1_000_000 + left),
+        spent: 1_000_000,
+        ..Cost::default()
+    };
+    let warned = |left| limited(left).warning("glm-5.4").unwrap();
+    for (left, now) in [
+        (0, "지금은 요청을 보내지 못합니다"),
+        (least, "지금은 요청을 보내지 못합니다"),
+        (
+            least + 1,
+            "보내는 대화의 비용을 더해 잡아 둡니다. 남은 금액 $0.58가 그보다 적으면",
+        ),
+    ] {
+        let warning = warned(left);
+        assert!(warning.contains(now), "{left}: {warning}");
+        assert!(warning.starts_with("GLM-5.4의 ") && warning.contains("$0.58"));
+    }
+    assert_eq!(
+        Cost::default().warning("glm-5.4"),
+        None,
+        "there is no limit"
+    );
+    let images = "이미지가 든 대화를 보내지 않습니다";
+    assert!(warned(0).contains(images));
+    let of_images = limited(0).warning("kimi-k3").unwrap();
+    assert!(of_images.starts_with("Kimi K3의 ") && of_images.ends_with(&format!("{images}.")));
+    assert!(!of_images.contains("답의 길이"));
+    assert!(
+        limited(0)
+            .warning("deepseek-flash")
+            .unwrap()
+            .contains("답의 길이를 제한하면 생각의 길이도 제한되는지")
+    );
+    for bounded in [OPUS, "qwen3.8-flash", "nobody-knows-it", ""] {
+        assert_eq!(limited(0).warning(bounded), None, "{bounded}");
+    }
+}
+
 #[test]
 fn cp26_estimate_looks_like_a_bill_or_leaves_something_out() {
     assert_eq!(Cost::SOURCE, Source::Outside);

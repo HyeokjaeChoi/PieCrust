@@ -64,6 +64,7 @@ mod notice;
 mod pause;
 #[cfg(unix)]
 mod reach;
+mod recall;
 mod reviewing;
 mod servers;
 mod settings;
@@ -75,6 +76,7 @@ mod standing;
 pub mod terminal;
 mod tool_row;
 mod tree;
+mod vim;
 pub mod voice;
 
 use std::path::PathBuf;
@@ -105,7 +107,10 @@ pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, WebSearch, approval, branch::Branch,
     files, git, instructions, jobs, mcp::Mcp, points, review,
 };
-pub use piecrust_protocol::{Hit, Kept, KeptAnswer, MAX_NAME, MAX_PROMPT, SessionId, Weighed};
+pub use piecrust_protocol::{
+    Hit, Kept, KeptAnswer, MAX_NAME, MAX_PROMPT, SessionId, Weighed, heading,
+};
+pub use recall::Recall;
 pub use reviewing::{Comment, Comments, Seen};
 pub use servers::{Servers, open_address};
 pub use settings::{Settings, SettingsFile, StatusPart, Theme};
@@ -114,6 +119,7 @@ pub use standing::Standing;
 use tokio::sync::mpsc;
 pub use tool_row::{ToolRow, one_line, tool_row};
 pub use tree::{Opened, Row, RowEntry, Tree};
+pub use vim::{Vim, VimKey, latin};
 
 /// What a UI says while a session opens: why that can take as long as the user does.
 pub const OPENING: &str = if cfg!(target_os = "macos") {

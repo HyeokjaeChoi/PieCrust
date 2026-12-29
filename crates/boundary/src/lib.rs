@@ -182,7 +182,7 @@ pub type LlmKey = Arc<dyn Fn(&'static Maker) -> Result<SecretString, Refusal> + 
 
 /// Whether the user has a key for the API of a maker, `None` if nobody can say. The key is not
 /// read.
-pub type HasLlmKey = Box<dyn Fn(&'static Maker) -> Option<bool> + Send>;
+pub type HasLlmKey = Box<dyn Fn(&'static Maker) -> Option<bool> + Send + Sync>;
 
 /// What one session starts from.
 pub struct Start {

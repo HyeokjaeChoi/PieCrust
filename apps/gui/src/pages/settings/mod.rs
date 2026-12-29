@@ -82,6 +82,13 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, wide: bool, k: &Rc<Kit>, ask: 
         "창이 앞에 없을 때 알림",
         Change::Notify(!settings.notify),
     );
+    let vim = switch(settings.vim, "vim 방식", Change::Vim(!settings.vim));
+    let modes = paragraph(
+        "입력란에 일반 모드와 입력 모드가 생깁니다. Esc는 먼저 일반 모드로 가고, 일반 모드에서 \
+         작업을 중단합니다.",
+        theme::NOTE,
+        k.fg.muted,
+    );
     let told = paragraph(
         "승인과 질문을 기다릴 때, 작업이 끝나거나 실패했을 때 알립니다. 알림에는 대화와 명령이 \
          담기지 않습니다.",
@@ -168,6 +175,7 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, wide: bool, k: &Rc<Kit>, ask: 
         .w_full()
         .gap(theme::SECTION)
         .child(part(k, wide, ("화면", theme::SEGMENTED), [themes]))
+        .child(part(k, wide, ("입력", theme::SETTING_ROW), [vim, modes]))
         .child(part(k, wide, ("알림", theme::SETTING_ROW), [notify, told]))
         .child(part(k, wide, ("상태 줄", theme::SETTING_ROW), status))
         .child(part(k, wide, ("단축키", theme::SETTING_ROW), [shortcuts]))

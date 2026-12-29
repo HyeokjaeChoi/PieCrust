@@ -306,7 +306,8 @@ async fn cp06_key_is_used_on_another_path_or_method() {
         .await;
         assert_eq!(
             message,
-            "PieCrust refused this request: only POST /v1/messages?beta=true is forwarded"
+            "PieCrust refused this request: only a POST of what pi asks the API of a company for is \
+             forwarded"
         );
     }
 }
