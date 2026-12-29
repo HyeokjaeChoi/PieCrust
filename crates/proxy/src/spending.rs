@@ -3,6 +3,7 @@
 //! `piecrust_policy::cost` decides. This holds its ledger for the requests that run beside each
 //! other, has each change written down, and tells the owner of the proxy.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::io;
 use std::mem::{Discriminant, discriminant, take};
@@ -128,8 +129,8 @@ struct Now {
     busy: Option<u64>,
     /// When the user stopped the work the last time.
     stopped: Option<Instant>,
-    /// When the user dropped open side questions, and how many of them have not yet settled.
-    stopped_aside: Option<(Instant, usize)>,
+    /// When the user dropped open side questions, oldest first.
+    stopped_aside: VecDeque<Instant>,
     told: Vec<News>,
 }
 
@@ -160,7 +161,7 @@ impl Spending {
             over: false,
             busy: None,
             stopped: None,
-            stopped_aside: None,
+            stopped_aside: VecDeque::new(),
             told: Vec::new(),
         };
         let spending = Self(Arc::new(Shared {
@@ -203,15 +204,12 @@ impl Spending {
     }
 
     /// The user has dropped an open side question. Only one side-question request that began
-    /// before this may settle as stopped by the user.
+    /// before this and actually breaks off may settle as stopped by the user.
     pub fn stopped_aside(&self) {
         let mut now = self.now();
-        let at = Instant::now();
-        let left = match now.stopped_aside {
-            Some((prev, left)) if prev.elapsed() < self.0.stopping => left,
-            _ => 0,
-        };
-        now.stopped_aside = Some((at, left.saturating_add(1)));
+        let stopping = self.0.stopping;
+        now.stopped_aside.retain(|at| at.elapsed() < stopping);
+        now.stopped_aside.push_back(Instant::now());
     }
 
     /// Waits until the requests of a proxy that was dropped are settled, and writes down what they
@@ -459,25 +457,6 @@ impl Drop for Open {
             spending.tell(&mut now, News::Asked(shown(&asked)));
         }
         if let Some(sent) = self.sent.filter(|_| !self.free) {
-            // One that was sent later is not what the user has stopped. A main-run abort does not
-            // mark unrelated side questions as stopped by the user, and vice versa.
-            let by_user = if self.aside {
-                match &mut now.stopped_aside {
-                    Some((stopped, left))
-                        if sent < *stopped
-                            && stopped.elapsed() < spending.0.stopping
-                            && *left > 0 =>
-                    {
-                        *left -= 1;
-                        true
-                    }
-                    _ => false,
-                }
-            } else {
-                now.stopped.is_some_and(|stopped| {
-                    sent < stopped && stopped.elapsed() < spending.0.stopping
-                })
-            };
             if let Some(by) = self.meter.answered() {
                 let other = !same(&asked, by);
                 let (asked, by) = (shown(&asked), shown(by));
@@ -493,7 +472,24 @@ impl Drop for Open {
                 spending.tell(&mut now, News::Refused { model, chosen });
             }
             end = self.said.take().unwrap_or_else(|| {
-                let end = take(&mut self.meter).end_of(self.whole, sent.elapsed(), by_user);
+                // One that was sent later is not what the user has stopped. A main-run abort does
+                // not mark unrelated side questions as stopped by the user, and vice versa.
+                let main_stopped = !self.aside
+                    && now.stopped.is_some_and(|stopped| {
+                        sent < stopped && stopped.elapsed() < spending.0.stopping
+                    });
+                let mut end =
+                    take(&mut self.meter).end_of(self.whole, sent.elapsed(), main_stopped);
+                if self.aside
+                    && let End::Cut { by_user, .. } = &mut end
+                {
+                    let stopping = spending.0.stopping;
+                    now.stopped_aside.retain(|at| at.elapsed() < stopping);
+                    if let Some(index) = now.stopped_aside.iter().position(|at| sent < *at) {
+                        now.stopped_aside.remove(index);
+                        *by_user = true;
+                    }
+                }
                 if end == End::Unsaid {
                     spending.tell(&mut now, News::Unsaid(shown(&asked)));
                 }

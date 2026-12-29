@@ -60,3 +60,4 @@
 - 확장(`packages/pi-extension/test/goal-and-aside.test.ts`, 4개): `goal_report`와 `/piecrust-aside` 동작.
 - 필수 테스트 목록은 [critical path](../critical-paths.md)의 CP-31과 CP-32 줄에 있다.
 - 첫 출시 전까지 `PROTOCOL`은 5를 유지한다(메시지 fixture는 `messages/v5-*.jsonl`에서 재생성).
+- 사용자가 멈춘 곁질문은 proxy가 본문의 표식(`[PieCrust side question]`)으로 가려 한 번의 멈춤마다 끊긴 요청 하나에만 `by_user`를 인정한다(실제 멈춤 없이 공짜 절단을 만들 수 없으며, 같은 접두어로 시작하는 일반 프롬프트는 곁질문으로 오분류될 수 있다).

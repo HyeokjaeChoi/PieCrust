@@ -247,10 +247,13 @@ fn has_aside(json: &Json<'_>) -> bool {
     };
     match content {
         Json::Text(text) => text.starts_with(MARK),
-        Json::List(parts) => parts.iter().any(|part| {
-            matches!(part.member("type"), Some(Json::Text(kind)) if kind == "text")
-                && matches!(part.member("text"), Some(Json::Text(text)) if text.starts_with(MARK))
-        }),
+        Json::List(parts) => match parts.as_slice() {
+            [part] => {
+                matches!(part.member("type"), Some(Json::Text(kind)) if kind == "text")
+                    && matches!(part.member("text"), Some(Json::Text(text)) if text.starts_with(MARK))
+            }
+            _ => false,
+        },
         Json::Null | Json::Bool(_) | Json::Number(_) | Json::Object(_) => false,
     }
 }

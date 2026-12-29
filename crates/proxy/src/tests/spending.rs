@@ -749,12 +749,21 @@ fn cp32_stopped_aside_marks_the_main_run() {
     let mut first = admit(&spending).unwrap();
     first.mark_aside();
     first.sent();
+    let mut completed = admit(&spending).unwrap();
+    completed.mark_aside();
+    completed.sent();
     let mut second = admit(&spending).unwrap();
     second.mark_aside();
     second.sent();
-    let most = spending.account().borrow().held / 2;
+    let most = spending.account().borrow().held / 3;
     tick();
     spending.stopped_aside();
+    // A side question that finishes normally must not eat the dropped question's token.
+    completed.feed(
+        br#"{"type":"message","model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":1}}"#,
+    );
+    completed.whole();
+    drop(completed);
     let before = spending.account().borrow().spent;
     drop(first);
     assert_ne!(spending.account().borrow().spent - before, most);
