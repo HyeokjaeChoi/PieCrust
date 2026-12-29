@@ -35,13 +35,6 @@ impl Ui {
         self.update(Update::Approval(Event::Asked(question.clone())));
     }
 
-    fn at(&mut self, now: Instant) {
-        self.app.tick(now);
-        if self.app.needs_frame() {
-            self.draw();
-        }
-    }
-
     fn is_asking(&self) -> bool {
         self.rows()[0].starts_with(" PieCrust 승인")
     }
@@ -168,6 +161,40 @@ fn cp13_key_that_was_pressed_before_the_question_answers_it() {
     ui.at(shown + 3 * SECOND);
     ui.ctrl('y');
     assert_eq!(ui.sent(), [answer(&command, Answer::Approve)]);
+}
+
+/// The key has waited for the loop. If the whole program stood still, not even its time is known.
+#[test]
+fn cp13_tui_key_that_waited_for_a_screen_that_stood_still_answers() {
+    let (yes, no) = (KeyCode::Char('y'), KeyCode::Char('n'));
+    for question in questions() {
+        let hold = question.hold;
+        let shown = Instant::now() + 9 * SECOND;
+        let ask = || {
+            let mut ui = Ui::new(80, 60);
+            ui.app.tick(shown);
+            ui.asks(&question);
+            ui
+        };
+        let mut ui = ask();
+        ui.app.tick(shown + hold + SECOND / 10);
+        ui.pressed(shown - SECOND / 10, no, CTRL);
+        ui.pressed(shown + hold / 2, yes, CTRL);
+        assert_eq!(ui.sent(), [], "{question:?}");
+        ui.pressed(shown + hold, yes, CTRL);
+        assert_eq!(ui.sent(), [answer(&question, Answer::Approve)]);
+
+        let mut ui = ask();
+        let awake = shown + 9 * SECOND;
+        ui.turn(awake);
+        ui.pressed(awake, yes, CTRL);
+        ui.at(awake + hold / 2);
+        ui.pressed(awake + hold / 2, yes, CTRL);
+        assert_eq!(ui.sent(), [], "{question:?}");
+        ui.at(awake + hold);
+        ui.pressed(awake + hold, yes, CTRL);
+        assert_eq!(ui.sent(), [answer(&question, Answer::Approve)]);
+    }
 }
 
 #[test]

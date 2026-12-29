@@ -265,13 +265,13 @@ fn cp13_key_for_the_terminal_answers_an_approval() {
 
     // Later too it goes on with what was typed, and says so. After a pause it answers, and still
     // nothing goes to the shell under the card.
-    ui.app.tick(start + 5 * SECOND);
+    ui.at(start + 5 * SECOND);
     ui.write("a");
     ui.paste("b");
     ui.ctrl('y');
     assert_eq!(ui.sent(), []);
     shows(&ui, TYPED_ON);
-    ui.app.tick(start + 8 * SECOND);
+    ui.at(start + 8 * SECOND);
     ui.ctrl('y');
     assert_eq!(ui.sent(), [answer(&push, Answer::Approve)]);
     ui.update(Update::Approval(Event::Approved(push.id)));
@@ -308,7 +308,7 @@ fn cp13_held_key_for_the_terminal_approves() {
             if at - begun > 20 * SECOND {
                 break;
             }
-            ui.app.tick(at);
+            ui.at(at);
             ui.ctrl(*letter);
             if !asked && at - begun >= SECOND {
                 asked = true;
@@ -324,16 +324,38 @@ fn cp13_held_key_for_the_terminal_approves() {
         // Whoever has let go reads on with a key that is held, and answers with one of its own.
         at += 3 * SECOND;
         for _ in 0..30 {
-            ui.app.tick(at);
+            ui.at(at);
             ui.key(KeyCode::Down, NONE);
             at += milliseconds(33);
         }
         ui.ctrl('n');
         assert_eq!(ui.sent(), [], "{every:?}");
         at += 3 * SECOND;
-        ui.app.tick(at);
+        ui.at(at);
         ui.ctrl('n');
         assert_eq!(ui.sent(), [answer(&push, Answer::Deny)], "{every:?}");
+    }
+}
+
+/// The loop may come to a key long after it was read, and by then a no would count.
+#[test]
+fn cp13_key_for_the_terminal_that_waited_answers_an_approval() {
+    let [(push, _), ..] = fixtures::questions();
+    for letter in ['n', 'x'] {
+        let mut ui = running(screen(1, &["$ "]));
+        let shown = Instant::now() + SECOND;
+        ui.app.tick(shown);
+        ui.update(Update::Approval(Event::Asked(push.clone())));
+        ui.at(shown + 5 * SECOND);
+        drop(ui.sent());
+        ui.pressed(shown + push.hold / 2, KeyCode::Char(letter), CTRL);
+        assert_eq!(ui.sent(), [], "{letter}");
+        // Nothing says how long that one had waited, so this one may have followed at once.
+        ui.pressed(shown + 5 * SECOND, KeyCode::Char(letter), CTRL);
+        assert_eq!(ui.sent(), [], "{letter}");
+        ui.at(shown + 8 * SECOND);
+        ui.pressed(shown + 8 * SECOND, KeyCode::Char(letter), CTRL);
+        assert_eq!(ui.sent()[..1], [answer(&push, Answer::Deny)], "{letter}");
     }
 }
 

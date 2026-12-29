@@ -31,7 +31,7 @@ pub(crate) const COMPACT: Entry = Entry {
     does: Does::Send(|| Command::Order(Order::Compact)),
 };
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum Choice {
     Order(Order),
     /// It has no key.
@@ -44,8 +44,12 @@ struct Page {
     choices: Vec<Choice>,
     /// The maker that is shown in place of the list.
     about: Option<&'static Maker>,
-    /// The one that Enter chooses. At first the model in use.
-    picked: Option<usize>,
+    /// The one that Enter chooses. At first the model in use. By what it is, so that a list that
+    /// changed does not put another one under the mark.
+    picked: Option<Choice>,
+    /// One was picked before. If that is gone and no model is in use, no other one is picked until
+    /// the user moves the mark.
+    began: bool,
     scroll: Scroll,
 }
 
@@ -141,6 +145,12 @@ fn rows(status: &Status, fast: &[Text], narrow: bool) -> (Vec<Row>, Vec<Choice>)
 }
 
 impl Page {
+    /// Where the mark is.
+    fn place(&self) -> Option<usize> {
+        let picked = self.picked.as_ref()?;
+        self.choices.iter().position(|choice| choice == picked)
+    }
+
     fn draw_about(&mut self, frame: &mut Frame, area: Rect, maker: &Maker) {
         let area = indent(area, theme::INDENT);
         let parts = maker_keys::page(maker);
@@ -182,7 +192,7 @@ impl Overlay for Page {
             let own = [keys::ENTER.to("명령 복사"), keys::ESCAPE.to("목록으로")];
             return own.into_iter().chain(self.scroll.hint()).collect();
         }
-        let does = match self.picked.and_then(|picked| self.choices.get(picked)) {
+        let does = match self.place().and_then(|picked| self.choices.get(picked)) {
             None => return Vec::new(),
             Some(Choice::Order(_)) => "고르기",
             Some(Choice::About(_)) => "API key 넣는 법",
@@ -205,11 +215,12 @@ impl Overlay for Page {
             }
             return self.scroll.key(key);
         }
-        let Some(picked) = self.picked else {
-            return Reply::Nothing;
-        };
+        let at = self.place();
         let next = if keys::ENTER.is(key) {
-            return match self.choices.get(picked).cloned() {
+            if at.is_none() {
+                return Reply::Nothing;
+            }
+            return match self.picked.clone() {
                 None => Reply::Nothing,
                 Some(Choice::Order(order)) => Reply::Send(Command::Order(order)),
                 Some(Choice::About(maker)) => {
@@ -218,14 +229,18 @@ impl Overlay for Page {
                 }
             };
         } else if keys::UP.is(key) {
-            picked.saturating_sub(1)
+            at.map_or(0, |at| at.saturating_sub(1))
         } else if keys::DOWN.is(key) {
-            (picked + 1).min(self.choices.len().saturating_sub(1))
+            at.map_or(0, |at| (at + 1).min(self.choices.len().saturating_sub(1)))
         } else {
             return Reply::Nothing;
         };
-        self.picked = Some(next);
-        Reply::redraw_if(next != picked)
+        let picked = self.choices.get(next).cloned();
+        let moved = picked.is_some() && picked != self.picked;
+        if moved {
+            self.picked = picked;
+        }
+        Reply::redraw_if(moved)
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
@@ -236,19 +251,29 @@ impl Overlay for Page {
         let (rows, choices) = rows(session.status(), &session.cost().fast, narrow);
         self.choices = choices;
         let used = rows.iter().find(|row| row.used).and_then(|row| row.choice);
-        let last = self.choices.len().checked_sub(1);
-        self.picked = last.map(|last| self.picked.or(used).unwrap_or_default().min(last));
+        let used_model = session
+            .status()
+            .model
+            .as_ref()
+            .map(|model| Choice::Order(Order::Model(model.id.as_str().to_owned())));
+        if !self.began {
+            self.picked = self.choices.get(used.unwrap_or_default()).cloned();
+            self.began = self.picked.is_some();
+        } else if self.place().is_none() {
+            self.picked = used_model.filter(|choice| self.choices.contains(choice));
+        }
+        let picked = self.place();
         // The first row stays empty, as in the other lists.
         let at = rows
             .iter()
-            .position(|row| row.choice.is_some() && row.choice == self.picked);
+            .position(|row| row.choice.is_some() && row.choice == picked);
         self.scroll
             .fit(rows.len(), usize::from(area.height).saturating_sub(1));
         self.scroll.show(at.unwrap_or_default());
         let buffer = frame.buffer_mut();
         for (at, line) in self.scroll.shown(&rows) {
             let place = row(area, at + 1);
-            if line.choice.is_some() && line.choice == self.picked {
+            if line.choice.is_some() && line.choice == picked {
                 paint(buffer, place, theme::PICKED, theme::ACCENT);
             }
             let place = indent(place, theme::INDENT);

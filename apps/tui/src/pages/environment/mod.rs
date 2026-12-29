@@ -5,7 +5,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossterm::event::KeyEvent;
-use piecrust_client::{Ask, Command, Environment, Found};
+use piecrust_client::{Ask, Command, Environment, Found, Yes};
 use piecrust_core::cost::Switch;
 use piecrust_core::{Session, Source, Sourced, Text, search};
 use ratatui::Frame;
@@ -13,6 +13,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+use crate::shared::consent::Consent;
 use crate::shared::keys::Key;
 use crate::shared::menu::{Does, Entry, Overlay};
 use crate::shared::scroll::Scroll;
@@ -27,10 +28,9 @@ pub(crate) const ENTRY: Entry = Entry {
 };
 
 /// What the user reads before the search is on.
+#[derive(Default)]
 struct Confirm {
-    /// Whether the last frame showed all of it. Nothing before the first one, so that a key that
-    /// was typed before it agrees to nothing.
-    whole: Option<bool>,
+    consent: Consent,
 }
 
 #[derive(Default)]
@@ -86,7 +86,8 @@ impl Confirm {
         let at = paint_wrapped(buffer, place, 1, "웹 검색을 켤까요?", theme::STRONG);
         let end = paint_wrapped(buffer, place, at + 1, about, theme::PLAIN);
         // A wide character has no room in one column.
-        self.whole = Some(place.width >= 2 && end <= usize::from(area.height));
+        let whole = place.width >= 2 && end <= usize::from(area.height);
+        self.consent.drawn(whole);
     }
 }
 
@@ -107,13 +108,18 @@ impl Overlay for Page {
         }
     }
 
+    fn consent(&mut self) -> Option<&mut Consent> {
+        self.confirm.as_mut().map(|confirm| &mut confirm.consent)
+    }
+
     fn source(&self) -> Option<Source> {
         matches!(self.found, Some(Ok(_))).then_some(Environment::SOURCE)
     }
 
     fn hints(&self) -> Vec<Key> {
-        if self.confirm.is_some() {
-            return vec![keys::YES.to("켜기"), keys::ESCAPE.to("취소")];
+        if let Some(confirm) = &self.confirm {
+            let yes = keys::YES.to("켜기").once(confirm.consent.counts());
+            return vec![yes, keys::ESCAPE.to("취소")];
         }
         let switch = self.switch.as_ref();
         let switch = switch.map(|switch| match switch.on {
@@ -134,7 +140,7 @@ impl Overlay for Page {
             if switch.on {
                 return Reply::Send(Command::Order(switch.order.clone()));
             }
-            self.confirm = Some(Confirm { whole: None });
+            self.confirm = Some(Confirm::default());
             return Reply::Redraw;
         };
         if keys::ESCAPE.is(key) {
@@ -142,12 +148,12 @@ impl Overlay for Page {
             return Reply::Redraw;
         }
         // Nothing else means anything here, Enter least of all.
-        match confirm.whole {
-            Some(true) if keys::YES.is(key) => {
+        match confirm.consent.given() {
+            Yes::Counts if keys::YES.is(key) => {
                 self.confirm = None;
                 Reply::Switch(switch.order.clone())
             }
-            Some(false) if keys::YES.is(key) => Reply::Say("창을 키워야 켜집니다"),
+            Yes::Unread if keys::YES.is(key) => Reply::Say("창을 키워야 켜집니다"),
             _ => Reply::Nothing,
         }
     }
