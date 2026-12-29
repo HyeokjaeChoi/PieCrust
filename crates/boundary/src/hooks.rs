@@ -129,11 +129,8 @@ pub(crate) fn gather(
         given: BTreeMap::new(),
         state: Arc::default(),
     };
-    // Nobody changes a copy while it is read. Without plugins there is nothing to wait for.
-    let _alone = match record(kept) {
-        Ok(record) if !record.plugins.is_empty() => Some(alone(kept)?),
-        _ => None,
-    };
+    // Nobody changes a copy or the record while both are read.
+    let _alone = alone(kept)?;
     let record = record(kept);
     let mut run = hooks.own(record.as_ref().ok())?;
     let own = hooks.shown.each.iter().any(|own| !own.hooks.is_empty());
@@ -400,6 +397,20 @@ impl Hooks {
 
     /// Does what was asked, and returns how it then is. `Err` is a sentence for the user.
     pub fn answer(&self, asked: &Manage) -> Result<Plugins, String> {
+        // Fail-closed for this session before waiting on the record lock.
+        if let Manage::Turn(whose, false) = asked {
+            let name = match whose {
+                Whose::Mine => MINE,
+                Whose::Plugin(name) => name.as_str(),
+            };
+            if name == MINE || self.given.contains_key(name) {
+                let mut state = self.state();
+                state.only_now.insert(name.to_owned());
+                let read = record(&self.kept).ok();
+                let off = self.off(read.as_ref(), &state);
+                drop(self.tell(&off));
+            }
+        }
         let _lock = lock_record(&self.kept).map_err(unsaved)?;
         let mut state = self.state();
         let done = self.manage(asked, &mut state);
@@ -489,8 +500,8 @@ impl Hooks {
                 }
             }
             Manage::Remove(name) => {
-                state.removed.insert(name.as_str().to_owned());
                 plugins::remove(&self.kept, name.as_str()).map_err(unsaved)?;
+                state.removed.insert(name.as_str().to_owned());
             }
         }
         Ok(())

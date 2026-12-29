@@ -88,6 +88,14 @@ pub(crate) fn change(
     change: impl FnOnce(&mut Record) -> io::Result<()>,
 ) -> io::Result<()> {
     let _alone = alone(kept)?;
+    change_locked(kept, change)
+}
+
+/// Changes the record while the caller holds [`alone`].
+fn change_locked(
+    kept: &Path,
+    change: impl FnOnce(&mut Record) -> io::Result<()>,
+) -> io::Result<()> {
     let mut record = record(kept)?;
     change(&mut record)?;
     let text = serde_json::to_vec(&record)?;
@@ -501,7 +509,8 @@ impl Held {
         let Self { from, content } = self;
         let name = &content.plugin.name;
         let copies = kept.join(COPIES).join(name.as_str());
-        change(kept, |record| {
+        let _alone = alone(kept)?;
+        change_locked(kept, |record| {
             let there = record.plugins.get(name.as_str());
             match there {
                 Some(there) if there.from != *from => {
@@ -539,7 +548,8 @@ impl Held {
 
 /// Forgets it, and deletes the copy.
 pub(crate) fn remove(kept: &Path, name: &str) -> io::Result<()> {
-    change(kept, |record| {
+    let _alone = alone(kept)?;
+    change_locked(kept, |record| {
         record.plugins.remove(name);
         Ok(())
     })?;

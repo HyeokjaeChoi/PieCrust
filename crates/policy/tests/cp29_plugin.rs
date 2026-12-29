@@ -163,6 +163,53 @@ fn cp29_place_that_a_manifest_names_is_read_otherwise_than_meant() {
         (".mcp.json", json!({"a": {"command": ""}}).to_string()),
     ]);
     assert_eq!(dup.unused.len(), 1, "{:?}", dup.unused);
+
+    // Unknown top-level keys in hook files and server files (and non-object mcpServers) are named.
+    let bad_hook = found(&[
+        (MANIFEST, json!({"name": "p"}).to_string()),
+        (
+            "hooks/hooks.json",
+            json!({"extra": 1, "hooks": hook("a")}).to_string(),
+        ),
+    ]);
+    assert!(
+        bad_hook.unused.iter().any(|why| why.contains("\"extra\"")),
+        "{:?}",
+        bad_hook.unused
+    );
+    let bad_srv = found(&[
+        (MANIFEST, json!({"name": "p"}).to_string()),
+        (".mcp.json", json!({"mcpServers": []}).to_string()),
+    ]);
+    assert!(
+        bad_srv
+            .unused
+            .iter()
+            .any(|why| why.contains("JSON 객체가 아닙니다")),
+        "{:?}",
+        bad_srv.unused
+    );
+    let sibling_srv = found(&[
+        (MANIFEST, json!({"name": "p"}).to_string()),
+        (
+            ".mcp.json",
+            json!({"mcpServers": {"a": {"command": "x"}}, "extra": 1}).to_string(),
+        ),
+    ]);
+    assert!(
+        sibling_srv
+            .unused
+            .iter()
+            .any(|why| why.contains("\"extra\"")),
+        "{:?}",
+        sibling_srv.unused
+    );
+    let net = with(json!({"network": {"allow": ["example.com"]}}), &[]);
+    assert!(
+        net.unused.iter().any(|why| why.contains("network")),
+        "{:?}",
+        net.unused
+    );
 }
 
 #[test]

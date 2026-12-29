@@ -164,8 +164,8 @@ impl Installing {
         Some(Ask::Plugins(yes))
     }
 
-    /// The answer to a yes, or to a question for the list that came in between. Gives whether
-    /// there is nothing to read any more. What was read stays after a yes that changed nothing.
+    /// The answer to a [`Manage::Install`] request. Gives whether there is nothing to read any
+    /// more. What was read stays after a yes that changed nothing.
     pub fn answered(&mut self, why: Option<&Text>) -> bool {
         if !std::mem::take(&mut self.sent) {
             return false;

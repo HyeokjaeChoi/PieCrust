@@ -204,22 +204,24 @@ impl Overlay for Page {
         Some(Ask::Plugins(Manage::List))
     }
 
-    fn arrived(&mut self, found: Found) {
+    fn answered(&mut self, ask: &Ask, found: Found) -> bool {
         let found = match &mut self.does {
             Doing::Reads(reading) => reading.installing.arrived(found),
             _ => Some(found),
         };
         let Some(Found::Plugins(found)) = found else {
-            return;
+            return true;
         };
-        if let Doing::Reads(reading) = &mut self.does {
+        if matches!(ask, Ask::Plugins(Manage::Install { .. }))
+            && let Doing::Reads(reading) = &mut self.does
             // What did not work is said there, too.
-            if reading.installing.answered(found.as_ref().err()) {
-                self.does = Doing::Nothing;
-            }
+            && reading.installing.answered(found.as_ref().err())
+        {
+            self.does = Doing::Nothing;
         }
         self.found = Some(found);
         self.consent.gone();
+        true
     }
 
     fn paste(&mut self, pasted: &str) -> Reply {

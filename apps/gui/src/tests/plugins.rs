@@ -315,15 +315,25 @@ fn cp29_gui_plugin_is_turned_on_before_it_was_shown_whole() {
     assert!(!ui.offers());
     ui.try_yes();
     assert_eq!(ui.sent(), []);
+    // An in-flight list reply must not close the reading view.
+    ui.update(plugins(fixtures::plugins()));
+    assert!(ui.shows("믿을 때만"));
     // What did not work is said above what was read.
+    let yes_ask = Ask::Plugins(Manage::Install {
+        from: Text::new(FROM),
+        hash: fixtures::candidate().hash,
+    });
     let failed = Found::Plugins(Err(Text::new("디스크가 가득 찼습니다")));
-    ui.update(Update::Found(LIST, failed));
+    ui.update(Update::Found(yes_ask.clone(), failed));
     assert!(ui.shows("디스크가 가득 찼습니다") && ui.shows("믿을 때만"));
     ui.roll(To::End);
     ui.seconds(2);
     ui.click("button", INSTALL);
     assert_eq!(ui.sent(), [yes()]);
-    ui.update(plugins(fixtures::plugins()));
+    ui.update(Update::Found(
+        yes_ask,
+        Found::Plugins(Ok(Box::new(fixtures::plugins()))),
+    ));
     assert!(ui.shows("PieCrust/hooks/hooks.json"));
     assert!(!ui.names("button").contains(&INSTALL.to_owned()));
 }

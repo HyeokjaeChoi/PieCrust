@@ -38,7 +38,6 @@ const ONLY_WORDS: &[&str] = &[
     "license",
     "metadata",
     "name",
-    "network",
     "privacyPolicyUrl",
     "repository",
     "supportUrl",
@@ -483,6 +482,13 @@ impl Reader<'_> {
     fn hook_file(&mut self, path: &str) {
         let text = self.files.get(path).and_then(|bytes| text_of(bytes));
         let list = text.and_then(|text| json(text).ok());
+        if let Some(Json::Object(fields)) = &list {
+            for (field, _) in fields {
+                if !matches!(field.as_str(), "hooks" | "description" | "$schema") {
+                    self.leave(path, format!("{} 칸을 따르지 못합니다", quoted(field)));
+                }
+            }
+        }
         let events = list.as_ref().and_then(|list| list.member("hooks"));
         let added = events.ok_or(NotHooks).and_then(|it| self.hooks.add(it));
         if let Err(why) = added {
@@ -529,9 +535,21 @@ impl Reader<'_> {
     fn server_file(&mut self, path: &str) {
         let text = self.files.get(path).and_then(|bytes| text_of(bytes));
         match text.and_then(|text| json(text).ok()) {
-            Some(list @ Json::Object(_)) => {
-                let wrapped = list.member("mcpServers");
-                self.server_list(wrapped.unwrap_or(&list));
+            Some(ref list @ Json::Object(ref fields)) => {
+                if let Some(wrapped) = list.member("mcpServers") {
+                    if !matches!(wrapped, Json::Object(_)) {
+                        self.leave(path, "mcpServers가 JSON 객체가 아닙니다");
+                        return;
+                    }
+                    for (field, _) in fields {
+                        if field != "mcpServers" {
+                            self.leave(path, format!("{} 칸을 따르지 못합니다", quoted(field)));
+                        }
+                    }
+                    self.server_list(wrapped);
+                } else {
+                    self.server_list(list);
+                }
             }
             _ => self.leave(path, "MCP 서버의 목록이 없거나 JSON 객체가 아닙니다"),
         }

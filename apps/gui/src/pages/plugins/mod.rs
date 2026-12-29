@@ -28,7 +28,7 @@ pub(crate) struct Page {
 }
 
 impl Page {
-    pub(crate) fn arrived(&mut self, found: Found) {
+    pub(crate) fn arrived(&mut self, ask: &Ask, found: Found) {
         let found = match &mut self.reading {
             Some(reading) => reading.arrived(found),
             None => Some(found),
@@ -37,12 +37,14 @@ impl Page {
         let Some(Found::Plugins(found)) = found else {
             return;
         };
-        let answered = self.reading.as_mut().is_some_and(|reading| {
-            // What did not work is said over what was read.
-            reading.installing.answered(found.as_ref().err())
-        });
-        if answered {
-            self.reading = None;
+        if matches!(ask, Ask::Plugins(Manage::Install { .. })) {
+            let answered = self.reading.as_mut().is_some_and(|reading| {
+                // What did not work is said over what was read.
+                reading.installing.answered(found.as_ref().err())
+            });
+            if answered {
+                self.reading = None;
+            }
         }
         self.found = Some(found);
     }

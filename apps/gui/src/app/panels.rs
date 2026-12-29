@@ -172,7 +172,7 @@ impl Beside {
             Found::Memory(found) => self.memory.arrived(found),
             Found::Mcp(found) => self.mcp.found = Some(found),
             found @ (Found::Plugins(_) | Found::PluginFolder(_) | Found::PluginFile(..)) => {
-                self.plugins.arrived(found);
+                self.plugins.arrived(ask, found);
             }
             found @ Found::Terminal(_) => self.terminal.arrived(ask, found),
             Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}

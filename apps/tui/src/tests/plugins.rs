@@ -237,8 +237,18 @@ fn cp29_tui_plugin_is_turned_on_before_it_was_shown_whole() {
     // A second press is not a second yes, and what did not work is said over what was read.
     ui.key(KeyCode::Char('s'), NONE);
     assert_eq!(ui.sent(), []);
+    // An in-flight list reply must not close the reading view.
+    ui.update(plugins(fixtures::plugins()));
+    let seen = ui.screen();
+    assert!(
+        squashed(&seen).contains(&squashed("만든 사람을 믿을 때만")),
+        "{seen}"
+    );
+    let Command::Ask(yes_ask) = yes() else {
+        panic!("expected Ask");
+    };
     let failed = Found::Plugins(Err(Text::new("디스크가 가득 찼습니다")));
-    ui.update(Update::Found(Ask::Plugins(Manage::List), failed));
+    ui.update(Update::Found(yes_ask.clone(), failed));
     ui.shows("디스크가 가득 찼습니다");
     let seen = ui.screen();
     assert!(
@@ -248,7 +258,10 @@ fn cp29_tui_plugin_is_turned_on_before_it_was_shown_whole() {
     pass(&mut ui, &mut now, 1);
     ui.key(KeyCode::Char('s'), NONE);
     assert_eq!(ui.sent(), [yes()]);
-    ui.update(plugins(fixtures::plugins()));
+    ui.update(Update::Found(
+        yes_ask,
+        Found::Plugins(Ok(Box::new(fixtures::plugins()))),
+    ));
     ui.shows("PieCrust/hooks/hooks.json");
 }
 
