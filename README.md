@@ -6,7 +6,7 @@
 
 ## 빌드
 
-필요한 것: [rustup](https://rustup.rs), Node 24 이상, Bash(Windows는 Git Bash), [cargo-nextest](https://nexte.st), [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). cargo-deny는 CI와 같은 버전이어야 하고, 없거나 다르면 `gate.sh full`이 설치 명령을 알려 준다.
+**PieCrust를 쓰기만 하려면 이 절은 건너뛰고 [실행](#실행)을 본다.** 아래는 고치는 사람의 것이다. 필요한 것: [rustup](https://rustup.rs), Node 24 이상, Bash(Windows는 Git Bash), [cargo-nextest](https://nexte.st), [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). cargo-deny는 CI와 같은 버전이어야 하고, 없거나 다르면 `gate.sh full`이 설치 명령을 알려 준다.
 
 ```sh
 rustup toolchain install                       # rust-toolchain.toml의 버전
@@ -28,9 +28,10 @@ scripts/gate.sh full
 
 ## 실행
 
-[rustup](https://rustup.rs)과 Node 24 이상이 필요하다. 시스템마다 더 필요한 것과 API key를 넣는 법은 아래에 있다. 그다음은 모두 같다. 저장소에서 빌드하고, 프로젝트 폴더에서 화면을 부른다.
+[rustup](https://rustup.rs), Node 24 이상, git이 필요하다. Node 25부터는 `corepack`이 들어 있지 않으므로 `npm install -g corepack`을 먼저 한다. macOS는 Xcode Command Line Tools(`xcode-select --install`)도 필요하다. 시스템마다 더 필요한 것과 API key를 넣는 법은 아래에 있다. 그다음은 모두 같다. 저장소를 clone해 그 안에서 빌드하고, 프로젝트 폴더에서 화면을 부른다.
 
 ```sh
+rustup toolchain install                                  # rust-toolchain.toml의 버전
 corepack enable; pnpm install --frozen-lockfile --prod   # pi
 cargo build --workspace --release
 scripts/build-voice.sh target/release    # 받아쓰기(macOS 26 이상, Swift 컴파일러)
@@ -38,6 +39,8 @@ cd <프로젝트 폴더>
 <이 저장소>/target/release/piecrust        # 터미널
 <이 저장소>/target/release/piecrust-gui    # 창
 ```
+
+시작하지 않거나 이상하면 그 폴더에서 `<이 저장소>/target/release/piecrust doctor`를 부른다. 까닭과 고치는 법을 알려 준다. 문제를 알릴 때는 `piecrust --version`의 출력(빌드한 commit, 프로토콜 번호, pi와 rune의 버전)을 함께 적는다.
 
 폴더에서 그냥 부르거나 경로를 주면 거기서 새 세션을 시작한다. `--resume`은 세션 목록을, `--resume <ID>`는 그 세션을 연다. `--continue`(`-c`)는 이 폴더에서 마지막으로 쓴 세션을 이어서 연다. 대화는 `/내보내기`로 Markdown 파일에 저장하고, `/가져오기`로 Claude Code나 Codex의 세션 파일에서 가져온다. 바이너리를 옮길 때는 옆의 `piecrust-session`과 `piecrust-inside`도 함께 옮긴다. `node`는 화면을 시작한 셸의 `PATH`에서 찾는다.
 
@@ -48,6 +51,10 @@ cd <프로젝트 폴더>
 모델은 터미널 화면의 `/모델`에서 제공사별로 고른다. API key가 없는 제공사를 고르면 누가 무엇을 받는지와 API key를 넣는 명령이 나온다. 대화는 세션에서 고른 모델의 제공사에만 간다([ADR 0019](docs/adr/0019-model-makers.md)).
 
 화면을 닫아도 도는 작업은 끝까지 돈다. 쉬는 세션은 마지막 화면이 닫히면 끝나고, 에이전트가 띄운 서버도 그때 끝난다. 대화는 남아서 다시 열면 이어진다.
+
+### 권하는 API key
+
+PieCrust만 쓰는 Anthropic API key를 따로 만들고 [Claude Console](https://console.anthropic.com)에서 지출 한도를 건다. 문제가 생기면 그 key만 지우면 된다. key는 샌드박스에 들어가지 않고 세션 프로세스만 읽는다. 다만 샌드박스 안의 코드는 그 key로 모델 요청을 **보낼 수는** 있고, 그 비용은 사용자에게 청구된다.
 
 ### macOS
 
@@ -166,6 +173,62 @@ PieCrust 폴더(macOS는 `~/Library/Application Support/PieCrust`, Linux는 `~/.
 
 `/review`(`/검토`)는 이 세션이 바꾼 것을 살펴보게 하고, `/init`(`/지침 초안`)은 `AGENTS.md`를 제안하게 한다.
 
+## 승인
+
+push, 정책에 없는 도메인, 호스트 명령은 에이전트가 부탁하면 화면이 묻는다. **승인은 화면에 나온 그 일 한 번에 대한 것이다.** 묻는 글은 에이전트가 고른 값이 들어 있으므로 끝까지 읽는다. 30분 동안 답이 없으면 거절이다. 승인을 끄는 설정과 "항상 허용"은 없다.
+
+도메인을 승인하면 그 host의 443 port가 **그 세션이 끝날 때까지** 열린다. 그동안 샌드박스 안의 어떤 프로그램이든 거기에 자기가 읽을 수 있는 것을 보낼 수 있고, 다시 묻지 않는다. 자기 token을 가진 코드는 그 host에 push도 할 수 있다.
+
+## 정책 파일
+
+아무것도 적지 않으면 에이전트는 git 저장소를 fetch하거나 push하지 못하고, 이 컴퓨터의 port에 닿지 못하고, 다른 도메인은 열기 전에 묻는다. 작업 폴더마다 `policy.toml`을 하나 둘 수 있다. PieCrust가 만들어 주지 않는다. 작업 폴더에서 다음을 부르면 그 파일을 둘 폴더가 생기고 경로가 나온다.
+
+```sh
+base="$HOME/Library/Application Support/PieCrust"     # macOS
+# base="$HOME/.local/share/piecrust"                  # Linux, WSL2
+dir="$base/workspaces/$(pwd -P | sed 's/%/%25/g; s,/,%2F,g; s/:/%3A/g')"
+(umask 077; mkdir -p "$dir"); echo "$dir/policy.toml"
+```
+
+```toml
+git_repositories = ['github.com/owner/name']   # fetch와 push를 할 저장소. github.com만 된다
+domains = ['crates.io', '*.crates.io']         # 묻지 않고 열 도메인
+denied_domains = []                            # 묻지 않고 거부할 도메인
+loopback_ports = [5432]                        # 직접 닿게 할 이 컴퓨터의 port
+read_paths = []                                # 더 읽게 할 곳(절대 경로)
+write_paths = []                               # 더 쓰게 할 곳(절대 경로)
+denied_paths = []                              # 닫을 곳(절대 경로)
+```
+
+필요 없는 줄은 지운다. 문자열은 작은따옴표로 쓰고, 경로는 symlink를 거치지 않는 실제 경로를 적는다. 모르는 key나 잘못된 값이 있으면 세션이 시작하지 않고 까닭을 알린다. 파일은 세션을 시작할 때 한 번 읽으므로 고친 뒤에는 세션을 다시 연다. 지금 열린 것은 화면의 `/환경`에서 본다.
+
+## push와 GitHub token
+
+에이전트는 안에서 평소처럼 `git push`를 하고, PieCrust가 그 요청을 붙잡아 화면에서 묻는다. token은 샌드박스에 들어가지 않는다. 받는 것은 `git_repositories`에 적은 저장소의 **branch 하나를 만들거나 옮기는 push**뿐이다. 삭제, tag, branch 여럿은 묻지 않고 거부한다.
+
+승인의 뜻은 다음과 같다.
+
+- **PieCrust는 commit의 내용을 확인하지 않는다.** 승인하기 전에 내 저장소에서 `git log`와 `git diff`로 본다.
+- **있는 branch를 옮기는 push는 기존 commit을 없앨 수 있다.** 강제 push는 보통 push와 구별할 수 없다. 지켜야 할 branch는 GitHub의 branch protection으로 지킨다.
+- **보이는 commit과 상관없는 데이터도 함께 올라갈 수 있고**, GitHub가 push를 거부한 뒤에도 원격에 남을 수 있다.
+- **`.github/workflows`를 바꾼 commit은 push만으로 저장소의 secret을 가진 workflow를 돌릴 수 있다.**
+- 결과를 모르는 push는 다시 보내지 않는다. GitHub에서 직접 확인한다.
+
+token은 [fine-grained token](https://github.com/settings/personal-access-tokens/new)을 권한다. **Repository access**는 정책에 적은 저장소만, **Permissions**는 Contents의 Read and write만 주고 **Workflows는 주지 않으며**, 만료일을 둔다. Workflows 권한이 없으면 GitHub가 workflow 파일을 바꾼 push를 거부한다고 문서에 적혀 있다(직접 시험하지는 않았다). `gh auth token`의 token은 보통 모든 저장소에 쓸 수 있으므로 쓰지 않는다. token이 없으면 fetch와 push가 모두 실패한다. 명령이 token을 묻는다.
+
+```sh
+security add-generic-password -s PieCrust -a github-token -T "" -w              # macOS
+secret-tool store --label=PieCrust service PieCrust account github-token        # Linux, WSL2
+```
+
+## 컨테이너 port
+
+안의 테스트가 Docker의 데이터베이스 같은 것을 써야 하면 컨테이너는 밖에서 띄우고(직접, 또는 승인한 호스트 명령으로) 그 port를 정책 파일의 `loopback_ports`에 적는다. 번호를 하나씩 적고 범위는 적지 못한다.
+
+- **컨테이너의 port는 `127.0.0.1`에만 묶는다.** `docker run -p 127.0.0.1:5432:5432`처럼 쓴다. `-p 5432:5432`는 네트워크의 다른 컴퓨터에도 열린다.
+- **그 port에 무엇이 떠 있든 샌드박스가 직접 닿는다.** proxy와 도메인 정책을 거치지 않고 묻지도 않는다.
+- **닿는 컨테이너에 바깥 네트워크가 있으면 안의 코드가 그것을 거쳐 밖으로 나갈 수 있다.** 안에 든 것이 새도 되는 시험용 데이터만 둔다.
+
 ## 호스트 명령
 
 에이전트는 `docker`나 `xcrun simctl`처럼 샌드박스 안에서 안 되는 프로그램을 밖에서 돌려 달라고 부탁할 수 있다. **부탁마다 묻는다.** 같은 명령도 다시 묻는다.
@@ -199,6 +262,18 @@ PieCrust 폴더(macOS는 `~/Library/Application Support/PieCrust`, Linux는 `~/.
 - 셸은 내 설정 파일을 읽지 않는다. macOS는 `zsh`, Linux와 WSL2는 `bash`다.
 - **macOS에서는 `/dev/tty`를 여는 프로그램(`top`, `script`)과 port를 듣는 프로그램이 되지 않는다.** 서버는 에이전트에게 띄우게 한다.
 - 화면은 200칸과 60줄까지, 지난 줄은 1,000줄까지다. 색은 16색이고 마우스는 프로그램에 가지 않는다.
+
+## 남는 위험
+
+샌드박스와 승인이 막지 못하는 것이다. 이것을 받아들일 수 없는 컴퓨터나 저장소에서는 쓰지 않는다.
+
+- **호스트 명령 한 번을 승인하면 계정 전체를 넘겨줄 수 있다.** 에이전트가 쓴 compose 파일이나 빌드 스크립트가 홈 폴더를 읽어 밖으로 보낼 수 있고, PieCrust에 닿아 그 뒤의 요청을 스스로 승인할 수도 있다. 자주 묻는다고 읽지 않고 누르지 않는다.
+- **화면과 세션 프로세스는 샌드박스 밖에서 사용자 권한으로 돈다.** 글꼴, Markdown, GPU 코드의 메모리 결함이 공격당하면 사용자의 파일에 닿을 수 있다. GUI가 쓰는 [rune](https://github.com/anomalyco/rune)은 아직 릴리스가 없는 새 라이브러리다.
+- **에이전트가 읽을 수 있는 것은 LLM 제공자에게 간다.** 워크스페이스의 파일과 git에 들어간 적이 있는 내용이 모두 그렇다.
+- **워크스페이스에 덫이 남을 수 있다.** 에이전트가 고친 `Makefile`, 스크립트, 편집기 설정은 나중에 내가 돌리면 내 권한으로 돈다. 돌리기 전에 `git diff`를 본다.
+- **열어 준 곳을 거쳐 나가는 것은 막지 못한다.** 허용하거나 승인한 도메인, `loopback_ports`, 켠 웹 검색이 그렇다.
+- **macOS의 샌드박스는 Apple이 deprecated로 적은 `sandbox-exec`에 기댄다.** macOS를 올린 뒤에 막아야 할 것을 못 막으면 세션이 시작하지 않는다.
+- **WSL2는 CI만 시험했다.** 위의 Windows 절을 본다.
 
 ## 저장소 설정 (소유자)
 

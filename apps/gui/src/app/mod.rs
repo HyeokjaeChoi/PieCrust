@@ -7,6 +7,7 @@ mod inbox;
 mod panels;
 mod ui;
 
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -37,8 +38,8 @@ use crate::pages::sessions::{self, Sessions};
 use crate::pages::terminal;
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
-    AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Ime, Key, KeyEvent, MenuState,
-    Spring, Steps, TextEdit, Tx, Window, on_click, speak_korean,
+    AppSpec, Copied, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Ime, Key, KeyEvent,
+    MenuState, Spring, Steps, TextEdit, Tx, Window, on_click, speak_korean,
 };
 use crate::shared::{Change, Port, Request, Seat, panel};
 
@@ -88,6 +89,8 @@ pub(crate) struct App {
     brings: Option<(SessionId, Prompt, bool)>,
     /// The place opens if files can be put back, though there is no message to branch before.
     looks_back: bool,
+    /// The button beside the branch of the session.
+    copied: Copied,
 }
 
 enum Dialog {
@@ -229,8 +232,10 @@ fn window(
         branching: None,
         brings: None,
         looks_back: false,
+        copied: Copied::default(),
     };
     app.chat.status = app.choices.settings.status.clone();
+    app.chat.set_vim(app.choices.settings.vim);
     app.listens(voice);
     app.follow_desk();
     if app.desk.state() == State::Choosing {
@@ -317,6 +322,7 @@ impl App {
         }
         changed |= panels::tick(self, now, tx);
         changed |= self.choices.steps.copied.tick(now);
+        changed |= self.copied.tick(now);
         if let Some(ask) = self.chat.asks() {
             changed = true;
             self.look(ask);
@@ -668,7 +674,7 @@ impl App {
         let title = self.sessions.title(id.as_str()).unwrap_or_default();
         let options = FileDialogOptions {
             title: "대화 내보내기".to_owned(),
-            file_name: Some(export_name(title)),
+            file_name: Some(export_name(&title)),
             message: Some(format!("새 파일로만 저장합니다. {SECRETS}")),
             ..FileDialogOptions::default()
         };
@@ -724,7 +730,7 @@ impl App {
             Request::Stop => self.stop(),
             Request::StopJob(id) => self.stop_job(jobs::stop(id)),
             Request::StopExplorer(id) => self.stop_job(jobs::stop_explorer(id)),
-            Request::New if self.desk.folder().is_none() => self.pick_folder(tx),
+            Request::New if self.desk.folder().is_none() => self.pick_folder(Open::New, tx),
             Request::New => {
                 let sent = self.desk.open_new();
                 self.sent(sent);
@@ -740,7 +746,7 @@ impl App {
             Request::Name(id) => {
                 let title = self.sessions.title(id.as_str()).unwrap_or_default();
                 let mut name = TextEdit::new(title);
-                name.set_selection(0, title.len());
+                name.set_selection(0, name.text.len());
                 self.dialog = Some(Dialog::Name(id, Box::new(name)));
             }
             Request::Export(id) => self.export(id, tx),
@@ -810,14 +816,24 @@ impl App {
         self.follow_desk();
     }
 
+    /// A new session with a folder of its own, made from where this one would start.
+    fn new_apart(&mut self, tx: &mut Tx) {
+        if self.desk.folder().is_none() {
+            return self.pick_folder(Open::Apart, tx);
+        }
+        let sent = self.desk.open_apart();
+        self.sent(sent);
+        self.follow_desk();
+    }
+
     /// A new session in a folder that the user picks. An app that was started from Finder is in
     /// none.
-    fn pick_folder(&mut self, tx: &mut Tx) {
+    fn pick_folder(&mut self, open: fn(PathBuf) -> Open, tx: &mut Tx) {
         let mut options = FileDialogOptions::new().confirm_label("이 폴더에서 시작");
         options.message = Some("에이전트가 일할 폴더를 고르세요".to_owned());
-        tx.open_folder(options, |app: &mut App, picked, _| match picked {
+        tx.open_folder(options, move |app: &mut App, picked, _| match picked {
             Ok(Some(folder)) => {
-                let sent = app.desk.open(Open::New(folder));
+                let sent = app.desk.open(open(folder));
                 app.sent(sent);
                 app.follow_desk();
             }
@@ -1151,6 +1167,7 @@ impl App {
         }
         self.choices.change(change);
         self.chat.status = self.choices.settings.status.clone();
+        self.chat.set_vim(self.choices.settings.vim);
         self.chat
             .commands(commands::all(self.layout.panels, &self.choices));
         tx.set_color_scheme(self.choices.scheme());
