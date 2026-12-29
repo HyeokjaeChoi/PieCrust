@@ -281,9 +281,13 @@ pub enum WithoutGit {
     OldGit(String),
 }
 
+impl WithoutGit {
+    pub(crate) const PREFIX: &str = "이 세션에서는 git을 쓸 수 없습니다: ";
+}
+
 impl fmt::Display for WithoutGit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("이 세션에서는 git을 쓸 수 없습니다: ")?;
+        f.write_str(Self::PREFIX)?;
         match self {
             Self::NotTheRoot => f.write_str(
                 "폴더가 git 저장소의 뿌리가 아닙니다. 뿌리에서 시작하거나 여기서 먼저 `git init`을 \

@@ -69,6 +69,7 @@ pub mod plugins;
 pub mod points;
 pub mod review;
 pub mod servers;
+pub mod terminal;
 
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};
@@ -80,7 +81,7 @@ use serde::{Deserialize, Serialize};
 pub use ask::{Ask, Changes, Found};
 pub use environment::{Environment, Section, WebSearch};
 pub use frame::{Broken, Incoming, MAX_FRAME, encode};
-pub use kept::{Hit, Kept, KeptAnswer, MAX_KEPT, MAX_NAME, Weighed};
+pub use kept::{Hit, Kept, KeptAnswer, LostFolder, MAX_KEPT, MAX_NAME, Weighed};
 pub use places::{MAX_SOCKET_PATH, NotAnId, POLICY_FILE, Places, SessionId};
 
 /// Raise it with every change to a message.
@@ -100,6 +101,20 @@ pub const MAX_TO_UI: usize = 64 << 20;
 /// The exit code of a session process that found the session's lock taken. Another process runs
 /// the session, or somebody asked at that moment whether one does.
 pub const TAKEN: u8 = 75;
+
+/// A number of bytes, for the user.
+#[must_use]
+pub fn size(bytes: u64) -> String {
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+    match bytes {
+        0..1000 => format!("{bytes}바이트"),
+        1000..1024 => format!("1,{:03}바이트", bytes - 1000),
+        1024..MIB => format!("{} KiB", bytes >> 10),
+        MIB..GIB => format!("{:.1} MiB", bytes as f64 / MIB as f64),
+        _ => format!("{:.1} GiB", bytes as f64 / GIB as f64),
+    }
+}
 
 /// Who speaks. It never changes, so that two versions can still tell each other apart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,7 +216,10 @@ pub struct Attached {
 #[serde(deny_unknown_fields)]
 pub struct SessionEntry {
     pub id: SessionId,
+    /// The folder that the user chose.
     pub workspace: Text,
+    /// If the session has a folder of its own: the branch that this one is on.
+    pub branch: Option<Text>,
     /// What the user calls it. See [`title`](Self::title).
     pub name: Option<Text>,
     /// The beginning of it. Empty before the first prompt.
@@ -336,6 +354,7 @@ mod tests {
         let entry = SessionEntry {
             id: SessionId::new(1),
             workspace: Text::new("/work"),
+            branch: None,
             name: Some(Text::new("## 내가 지은 이름. 그대로")),
             first_prompt: Text::new("다른 말"),
             last_used: 0,

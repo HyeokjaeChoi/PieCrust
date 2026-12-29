@@ -479,7 +479,7 @@ Ubuntu와 macOS의 `rust`는 `gate.sh full beside-jobs K/N`으로 테스트를 �
 
 - 공개 저장소의 표준 runner는 무료다 ([GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). 동시에 도는 macOS job은 5개까지다 ([한도](https://docs.github.com/en/actions/reference/limits)). 이미지는 이름으로 고정한다.
 - Ubuntu의 AppArmor 제한을 끄지 않는다. `ubuntu-26.04` 이미지에는 `bwrap`과 그것만 허용하는 profile이 이미 있다(S1). 이미지가 바뀌면 건너뛰지 않고 실패한다.
-- WSL2의 탈출 시험은 `windows-2025` runner에서 WSL을 설치해 돌린다. 설치에 30초쯤 걸렸다(S3). Windows 네이티브 job은 시작을 거부하는지만 본다.
+- WSL2의 탈출 시험은 `windows-2025` runner에서 WSL을 설치해 돌린다. 설치에 30초쯤 걸렸다(S3). 설치가 배포판 목록을 받지 못해(HTTP 503) 실패한 실행이 있어, 설치 명령만 15, 30, 60, 120초를 쉬고 다섯 번까지 한다. 테스트는 다시 돌리지 않는다. Windows 네이티브 job은 시작을 거부하는지만 본다.
 - `pull_request`에 branch 조건을 두지 않는다. `main`이 아닌 branch 위에 쌓은 PR에서도 CI가 돌아야 한다(6.3절).
 - 모든 workflow는 `permissions: contents: read`, SHA로 고정한 action, `persist-credentials: false`, 제한 시간, PR별 이전 실행 취소, cargo의 `--locked`를 쓴다.
 - **CI에 저장한 secret은 하나도 없다.** 에이전트가 workflow를 고쳐 읽을 수 있기 때문이다(추론). `live-llm`은 저장한 키 대신 실행할 때 받는 짧은 token을 쓴다. `pull_request_target`은 쓰지 않는다.
@@ -890,7 +890,7 @@ UI 없이 도는 시간의 상한(M2a), 승인 화면의 문구와 CP-13의 지�
 
 M7이 푼 것은 8.10절에 있다. 아래는 그대로 뺀다.
 
-- ACP. 하네스 레이어의 기능은 M7의 목록에 있는 것만 만든다.
+- 하네스 레이어의 기능은 M7의 목록에 있는 것만 만든다. ACP는 M7에서 넣었다([ADR 0017](adr/0017-editors-over-acp.md)).
 - 터미널, 서브에이전트, MCP의 OAuth 로그인. 소유자가 아직 정하지 않았다. 웹 미리보기는 내장 브라우저로 넣기로 했다([설계](design-browser.md)).
 - 승인을 끄는 모드, "항상 허용" 단추, 대화형 호스트 명령.
 - 세션 중 쓰기 경로나 loopback port 추가. GitHub 밖의 git 원격. LLM API의 서버 도구. 검색만은 밖에서 만든 요청으로 한다([ADR 0020](adr/0020-web-search.md)). proxy를 거친 GitHub API, Git LFS, tag, branch 삭제.

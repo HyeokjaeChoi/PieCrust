@@ -55,6 +55,7 @@ fn cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing() {
     let off = Command::Order(Order::Plan(false));
     ui.key(KeyCode::Char(' '), NONE);
     assert_eq!(ui.sent(), std::slice::from_ref(&off));
+    ui.wait();
     ui.key(KeyCode::Backspace, NONE);
     assert_eq!(ui.sent(), [Command::Order(Order::RefusePlan)]);
     // Taken as it is: the mode goes off before the model hears of it.
@@ -64,6 +65,7 @@ fn cp12_plan_or_list_of_steps_is_not_shown_or_its_keys_do_another_thing() {
 
     let mut ui = Ui::planning();
     ui.command("/할 일");
+    ui.wait();
     ui.key(KeyCode::Tab, NONE);
     assert_eq!(ui.sent(), std::slice::from_ref(&off));
     let screen = ui.screen();
@@ -112,7 +114,7 @@ fn cp12_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
         "\"release-notes\" · 내 스킬",
         "\"deploy\" · 이 폴더의 스킬",
         "`scripts/ship.sh`를 돌린다.",
-        "\"assets/logo.png\" · 내용을 보일 수 없음, 48213바이트",
+        "\"assets/logo.png\" · 내용을 보일 수 없음, 47 KiB",
         "\"scripts/old.sh\" · 글이 아닌 바이트 1개",
         "# caf\\xe9",
         "\"scripts/ship.sh\" · 실행 파일",
@@ -135,6 +137,7 @@ fn cp12_skill_of_the_workspace_cannot_be_confirmed_after_reading_it() {
     assert!(after[0].contains("꺼짐"), "{screen}");
     let unseen = "내용을 보일 수 없는 파일 1개도 함께 켜집니다: \"assets/logo.png\"";
     assert!(after[1].contains(unseen), "{screen}");
+    ui.wait();
     ui.key(KeyCode::Char(' '), NONE);
     let yes = Ask::Skill(Text::new("deploy"), true);
     assert_eq!(ui.sent(), [Command::Ask(yes)]);
@@ -217,4 +220,50 @@ fn cp10_file_of_a_skill_speaks_for_piecrust() {
             assert!(row.starts_with("    "), "{row:?}:\n{}", ui.screen());
         }
     }
+}
+
+/// The agent proposes when it likes, also another plan while the user reads one.
+#[test]
+fn cp19_key_from_before_a_plan_answers_it() {
+    let off = Command::Order(Order::Plan(false));
+    let go = Command::Submit("제안한 계획대로 진행해 주세요.".into());
+    let refused = Command::Order(Order::RefusePlan);
+    let keys = [
+        (KeyCode::Enter, vec![off.clone(), go]),
+        (KeyCode::Backspace, vec![refused]),
+        (KeyCode::Tab, vec![off]),
+    ];
+    for (code, sends) in keys {
+        let mut ui = Ui::planning();
+        ui.command("/할 일");
+        ui.press_too_early(code);
+        let other = Report::Note {
+            key: "plan".into(),
+            text: Some("모두 지웁니다.".into()),
+        };
+        ui.events([Event::Reported(other)]);
+        assert!(ui.screen().contains("모두 지웁니다."), "{}", ui.screen());
+        ui.press_too_early(code);
+        ui.key(code, NONE);
+        assert_eq!(ui.sent(), sends);
+    }
+}
+
+#[test]
+fn cp12_skill_is_turned_on_by_a_key_from_before_it() {
+    let space = KeyCode::Char(' ');
+    let yes = [Command::Ask(Ask::Skill(Text::new("deploy"), true))];
+    let mut ui = panel(80, 60, |_| {});
+    ui.sent();
+    ui.wait();
+    ui.key(KeyCode::Tab, NONE);
+    ui.press_too_early(space);
+    // Another list comes when a run is over.
+    let mut other = fixtures::instructions();
+    other.skills.retain(|skill| skill.name.as_str() == "deploy");
+    let found = Found::Instructions(Ok(Box::new(other)));
+    ui.update(Update::Found(Ask::Instructions, found));
+    ui.press_too_early(space);
+    ui.key(space, NONE);
+    assert_eq!(ui.sent(), yes);
 }

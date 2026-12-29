@@ -24,7 +24,9 @@ pub use inside::inside;
 pub(crate) use inside::{State, state};
 pub use remove::remove;
 pub(crate) use start::unguessable;
-pub use start::{Cleared, Running, check, clear, harden_process, refusal_without};
+pub use start::{
+    Cleared, Running, check, clear, clear_for_terminal, harden_process, refusal_without,
+};
 
 /// One part of the sandbox. The probe must notice the loss of each.
 #[doc(hidden)]

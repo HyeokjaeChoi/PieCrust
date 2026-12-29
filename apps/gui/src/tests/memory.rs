@@ -109,6 +109,25 @@ fn cp17_gui_click_after_the_list_moved_keeps_another_proposal() {
     assert_eq!(ui.asked(), [Remember::Keep(fixtures::PROPOSALS[1].into())]);
 }
 
+#[test]
+fn cp17_gui_press_that_waited_for_a_window_that_stood_still_counts() {
+    let proposal = "짧은 제안";
+    let mut ui = Ui::noting(WIDE, &[proposal]);
+    for (name, notes) in [("저장", Memory::default()), ("숨기기", fixtures::memory())] {
+        // The list moves.
+        ui.notes_now(Ok(notes));
+        let name = format!("{name}: {proposal}");
+        ui.click_waits("button", &name);
+        ui.stood(Duration::from_secs(3));
+    }
+    assert_eq!(ui.asked(), []);
+    let save = format!("저장: {proposal}");
+    assert!(ui.names("button").contains(&save));
+    ui.click_waits("button", &save);
+    ui.stood(Duration::from_secs(1));
+    assert_eq!(ui.asked(), [Remember::Keep(proposal.into())]);
+}
+
 /// In a narrow window the page of the sessions lies over the notes.
 #[test]
 fn cp17_gui_time_before_a_press_counts_runs_under_another_page() {
@@ -280,4 +299,32 @@ fn cp17_gui_key_of_the_notes_opens_something_else() {
         ui.press(Key::Enter);
         assert!(ui.shows("저장한 기억"));
     }
+}
+
+#[test]
+fn issue_208_gui_memory_arrival_and_put_away_reset_hold() {
+    let mut ui = Ui::noting(WIDE, &fixtures::PROPOSALS);
+    let second = fixtures::PROPOSALS[1].lines().next().unwrap();
+    let save = format!("저장: {second}");
+    // Queue an Ok(Memory) update and click immediately before any tick has laid out the new list.
+    let mut fewer = fixtures::memory();
+    fewer.entries.remove(0);
+    let update = Update::Found(LIST, Found::Memory(Ok(fewer)));
+    ui.updates.try_send(Some(update)).unwrap();
+    ui.window.click_by_role("button", &save);
+    ui.frame(PresentedOutcome::Presented(None));
+    assert_eq!(ui.asked(), []);
+    ui.seconds(2);
+    ui.click("button", &save);
+    assert_eq!(ui.asked(), [Remember::Keep(fixtures::PROPOSALS[1].into())]);
+
+    // Putting away a proposal resets the hold before the next click in the same turn.
+    let mut ui = Ui::noting(WIDE, &["첫 제안", "둘째 제안"]);
+    ui.window.click_by_role("button", "숨기기: 첫 제안");
+    ui.window.click_by_role("button", "저장: 둘째 제안");
+    ui.frame(PresentedOutcome::Presented(None));
+    assert_eq!(ui.asked(), []);
+    ui.seconds(2);
+    ui.click("button", "저장: 둘째 제안");
+    assert_eq!(ui.asked(), [Remember::Keep("둘째 제안".into())]);
 }

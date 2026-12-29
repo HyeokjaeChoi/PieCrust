@@ -11,6 +11,7 @@
 //! Both systems use this. What differs is the path under which the host's objects are seen
 //! inside, which [`alternates`] knows.
 
+use std::ffi::OsStr;
 use std::fmt::Display;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -25,6 +26,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use piecrust_policy::Policy;
 use piecrust_policy::display::quoted;
+use piecrust_policy::path::commit_touches_closed;
 
 use crate::commits::WithoutGit;
 use crate::start::alternates;
@@ -388,6 +390,40 @@ impl Host {
         answer(command, input, self.until).map_err(problem)
     }
 
+    /// The same git without the programs that `other`, a worktree of this repository, names for the
+    /// content of files: also a look for changes runs them.
+    pub(crate) fn run_without_filters(
+        &self,
+        other: &Self,
+        arguments: &[&str],
+        input: Stdio,
+    ) -> Result<Answer, String> {
+        let filters = "^filter\\..*\\.(clean|smudge|process|required)$";
+        let ask = ["config", "--null", "--name-only", "--get-regexp", filters];
+        let named = other.run(&ask)?;
+        // Without any it answers nothing, with exit code 1.
+        if !matches!(named.code, Some(0 | 1)) {
+            return Err(problem(named.said));
+        }
+        self.stays()?;
+        let mut command = command(&self.program, Path::new("/"), &self.git_dir, arguments);
+        let names = named.stdout.split(|byte| *byte == 0);
+        let mut count = 0;
+        for name in names.filter(|name| !name.is_empty()) {
+            let value = if name.ends_with(b".required") {
+                "false"
+            } else {
+                ""
+            };
+            command
+                .env(format!("GIT_CONFIG_KEY_{count}"), OsStr::from_bytes(name))
+                .env(format!("GIT_CONFIG_VALUE_{count}"), value);
+            count += 1;
+        }
+        command.env("GIT_CONFIG_COUNT", count.to_string());
+        answer(command, input, self.until).map_err(problem)
+    }
+
     /// The same git, for an answer that may be long or come late and is not needed then.
     pub(crate) fn run_within(
         &self,
@@ -497,7 +533,7 @@ impl Host {
                 if line.is_empty() || line.starts_with(b"#") {
                     continue;
                 }
-                let named = store.join(std::ffi::OsStr::from_bytes(line));
+                let named = store.join(OsStr::from_bytes(line));
                 // git leaves out a store that is not there.
                 if let Ok(named) = fs::canonicalize(named)
                     && !stores.contains(&named)
@@ -524,7 +560,7 @@ impl Host {
             .split(|byte| *byte == 0)
             .filter(|entry| entry.starts_with(b"160000 "))
             .filter_map(|entry| entry.splitn(2, |byte| *byte == b'\t').nth(1))
-            .map(|path| workspace.join(std::ffi::OsStr::from_bytes(path)))
+            .map(|path| workspace.join(OsStr::from_bytes(path)))
             // A link on the way would lead to another place than the rules are for.
             .filter(|path| fs::canonicalize(path).is_ok_and(|resolved| resolved == *path))
             .map(|path| path.join(".git"))
@@ -557,13 +593,8 @@ impl Host {
         policy: &Policy,
     ) -> Result<(), Unusable> {
         let settings = self.settings()?;
-        let told = |name: &str| {
-            let mut told = settings.iter().filter(|(key, _)| key == name);
-            told.next_back().map(|(_, value)| value.as_str())
-        };
-        if told("core.sparsecheckout").is_some_and(|value| value == "true") {
-            return Err(Unusable::Without(WithoutGit::Sparse));
-        }
+        whole(&settings)?;
+        let told = |name: &str| last(&settings, name);
         let short = self
             .branch
             .as_ref()
@@ -651,6 +682,45 @@ impl Host {
             _ => {}
         }
         read(&["read-tree", start])
+    }
+
+    /// Marks the files that the sandbox closes in the index of this git directory: they are not in
+    /// the folder that was made for a session, and git is not to take that for a removal. `denied`
+    /// is relative to the workspace. `list` is a file that nothing inside writes. Returns the names
+    /// of the others and then theirs, as git takes them from stdin with `-z`.
+    pub(crate) fn leave_closed(
+        &self,
+        directory: &Path,
+        denied: &[String],
+        list: &Path,
+    ) -> Result<(Vec<u8>, Vec<u8>), String> {
+        let run = |arguments: &[&str], input| {
+            let answer = self.run_elsewhere(Path::new("/"), directory, arguments, input)?;
+            match answer.code {
+                Some(0) => Ok(answer.stdout),
+                _ => Err(problem(answer.said)),
+            }
+        };
+        let files = run(&["ls-files", "-z"], Stdio::null())?;
+        let names = files.split_inclusive(|byte| *byte == 0);
+        let (closed, open): (Vec<&[u8]>, Vec<&[u8]>) = names.partition(|name| {
+            let name = name.strip_suffix(b"\0").unwrap_or(name);
+            commit_touches_closed(&String::from_utf8_lossy(name), denied)
+        });
+        let (closed, open) = (closed.concat(), open.concat());
+        if closed.is_empty() {
+            return Ok((open, closed));
+        }
+        write(list, &closed)?;
+        let input = File::open(list).map_err(at(list))?;
+        let mark = ["update-index", "--skip-worktree", "-z", "--stdin"];
+        keeping_time(&directory.join("index"), || run(&mark, input.into()))?;
+        fs::remove_file(list).map_err(at(list))?;
+        Ok((open, closed))
+    }
+
+    pub(crate) fn is_of_the_same(&self, other: &Self) -> bool {
+        self.common == other.common
     }
 
     /// The settings that a session may know something of: names in lower case where git does
@@ -752,7 +822,7 @@ impl Host {
         developer_dir: &Path,
         field: impl Fn(&str) -> Option<Vec<u8>>,
     ) -> Option<Self> {
-        let path = |name| Some(PathBuf::from(std::ffi::OsStr::from_bytes(&field(name)?)));
+        let path = |name| Some(PathBuf::from(OsStr::from_bytes(&field(name)?)));
         let text = |name| String::from_utf8(field(name)?).ok();
         Some(Self {
             program: git_of(developer_dir),
@@ -766,6 +836,19 @@ impl Host {
             start: text("start"),
             until: Instant::now(),
         })
+    }
+}
+
+/// What git goes by if a setting is there twice.
+fn last<'a>(settings: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    let told = settings.iter().rfind(|(key, _)| key == name);
+    told.map(|(_, value)| value.as_str())
+}
+
+fn whole(settings: &[(String, String)]) -> Result<(), Unusable> {
+    match last(settings, "core.sparsecheckout") {
+        Some("true") => Err(Unusable::Without(WithoutGit::Sparse)),
+        _ => Ok(()),
     }
 }
 

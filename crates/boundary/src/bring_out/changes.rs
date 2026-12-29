@@ -417,9 +417,13 @@ pub(crate) fn closed(denied: &[String]) -> Vec<String> {
     .map(str::to_owned)
     .into();
     for path in denied {
-        closed.push(format!(":(top,exclude,icase,literal){path}"));
+        closed.push(closed_one(path));
     }
     closed
+}
+
+pub(crate) fn closed_one(path: &str) -> String {
+    format!(":(top,exclude,icase,literal){path}")
 }
 
 /// Runs a git that may be stopped, and keeps what it has written until then.

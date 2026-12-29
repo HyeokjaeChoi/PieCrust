@@ -70,6 +70,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
+#[cfg(unix)]
+pub mod apart;
 pub mod approvals;
 #[cfg(unix)]
 mod attach;
@@ -119,6 +121,8 @@ mod shim;
 mod skills;
 #[cfg(unix)]
 mod start;
+#[cfg(unix)]
+mod terminal;
 #[cfg(not(unix))]
 mod unsupported;
 #[cfg(unix)]
@@ -148,6 +152,7 @@ pub use mcp::MCP_FILE;
 pub use memory::Notes;
 #[cfg(unix)]
 pub use oauth::sign_ins;
+use piecrust_core::keys;
 use piecrust_core::status::Effort;
 use piecrust_policy::PolicyError;
 use piecrust_policy::makers::Maker;
@@ -163,10 +168,12 @@ pub use versions::node_version;
 
 #[cfg(unix)]
 pub use start::{Started, git_token, harden, has_llm_key, llm_key, mcp_token, start};
+#[cfg(unix)]
+pub use terminal::Terminal;
 #[cfg(not(unix))]
 pub use unsupported::{
-    Attachments, Commits, Files, Hooks, Notes, Servers, Started, git_token, harden, llm_key,
-    mcp_token, start,
+    Attachments, Commits, Files, Hooks, Notes, Servers, Started, Terminal, git_token, harden,
+    llm_key, mcp_token, start,
 };
 
 /// The name of the policy file in [`Start::state_dir`].
@@ -186,8 +193,12 @@ pub struct Start {
     /// The questions to the user name it, and an answer counts only if it does too.
     pub session: SessionId,
     pub workspace: PathBuf,
+    /// If that folder was made for this session. Its files are put there if they are not yet.
+    #[cfg(unix)]
+    pub apart: Option<apart::Apart>,
     /// PieCrust's own files, where nothing inside a sandbox may reach: the policy file. A push that waits lies here too, in a file without a name.
-    /// Made if it is not there.
+    /// Made if it is not there. Of a folder that was made for a session, the one of the folder that
+    /// the user chose.
     pub state_dir: PathBuf,
     /// The instructions of the user for every session, a file outside every workspace. No file is
     /// none.
@@ -318,6 +329,8 @@ pub enum Refusal {
     },
     Proxy(String),
     Sandbox(piecrust_sandbox::Refusal),
+    /// The session was to have a folder of its own, and has none. Holds why.
+    Apart(String),
     /// The sandbox was whole and pi did not start in it.
     Harness(String),
     /// The disk or the system did not answer in time.
@@ -334,16 +347,16 @@ impl fmt::Display for Refusal {
                 f,
                 "{}의 API key가 없습니다. 터미널에서 이 명령을 실행하세요.\n{}\n까닭: {problem}.\n{}",
                 maker.name,
-                put_key(maker),
-                about_key(maker)
+                keys::command(maker),
+                keys::about(maker)
             ),
             Self::Key { maker, problem } => write!(
                 f,
                 "{}의 API key를 읽지 못했습니다: {problem}. 허용하지 않았다면 다시 시도할 때 \
                  허용하세요. 다시 넣으려면 터미널에서 이 명령을 실행하세요.\n{}\n{}",
                 maker.name,
-                put_key(maker),
-                about_key(maker)
+                keys::command_again(maker),
+                keys::about(maker)
             ),
             Self::Policy { file, error } => write!(
                 f,
@@ -403,6 +416,7 @@ impl fmt::Display for Refusal {
             ),
             Self::Proxy(problem) => write!(f, "proxy가 시작되지 않았습니다: {problem}"),
             Self::Sandbox(refusal) => fmt::Display::fmt(refusal, f),
+            Self::Apart(problem) => write!(f, "전용 폴더를 만들지 못했습니다: {problem}"),
             Self::Harness(problem) => write!(f, "pi가 시작되지 않았습니다: {problem}"),
             Self::TooSlow => write!(
                 f,
@@ -440,50 +454,7 @@ impl From<Refusal> for NotStarted {
     }
 }
 
-/// Where the LLM keys and the git token lie in the credential store.
-const KEY_SERVICE: &str = "PieCrust";
-
-/// How the user puts the key of this maker there, in a line of its own.
-#[cfg(not(target_os = "linux"))]
-fn put_key(maker: &Maker) -> String {
-    let account = maker.account();
-    format!("security add-generic-password -s {KEY_SERVICE} -a {account} -T \"\" -w")
-}
-
-/// What to know about it.
-#[cfg(not(target_os = "linux"))]
-fn about_key(maker: &Maker) -> String {
-    format!(
-        "명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n-T를 \
-         비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.\n전에 넣은 \
-         항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security delete-generic-password -s \
-         {KEY_SERVICE} -a {}",
-        maker.account()
-    )
-}
-
-/// How the user puts the key of this maker there, in a line of its own.
-#[cfg(target_os = "linux")]
-fn put_key(maker: &Maker) -> String {
-    let account = maker.account();
-    format!("secret-tool store --label={KEY_SERVICE} service {KEY_SERVICE} account {account}")
-}
-
-/// What to know about it.
-#[cfg(target_os = "linux")]
-fn about_key(maker: &Maker) -> String {
-    format!(
-        "명령이 key를 물으면 붙여 넣으세요. 이 시스템의 Secret Service에 들어갑니다.\nsecret-tool이나 \
-         Secret Service가 없으면 Ubuntu에서는: sudo apt install libsecret-tools gnome-keyring\nSecret \
-         Service를 둘 수 없는 시스템이면 파일에 넣으세요. 이 명령은 입력을 기다리고, 입력한 것을 \
-         화면에 보이지 않습니다:\n(umask 077; mkdir -p ~/.local/share/piecrust; read -rs key; echo \
-         \"$key\" > ~/.local/share/piecrust/{})\n그러면 key가 평문으로 남습니다. 세션 밖에서 실행하는 \
-         모든 프로그램이 읽을 수 있고 백업에도 들어갑니다. 이 파일은 답하는 Secret Service가 없을 \
-         때만 씁니다",
-        maker.account()
-    )
-}
-
+/// The entry of the git token, beside those of the LLM keys.
 #[cfg(unix)]
 const GIT_ACCOUNT: &str = "github-token";
 
@@ -529,7 +500,15 @@ mod tests {
             let unread = Refusal::Key { maker, problem }.to_string();
             assert!(missing.starts_with(&format!("{}의 API key가 없습니다", maker.name)));
             assert!(unread.starts_with(&format!("{}의 API key를 읽지 못했습니다", maker.name)));
-            for advice in [missing, unread] {
+            // `security` puts none where an old one is.
+            let old = if cfg!(target_os = "linux") {
+                String::new()
+            } else {
+                format!("security delete-generic-password -s PieCrust -a {account} && ")
+            };
+            let again = format!("\n{old}{}", command.trim_start());
+            assert!(!missing.contains("delete"), "{missing}");
+            for (advice, command) in [(missing, command), (unread, again)] {
                 assert!(advice.contains(&command), "{advice}");
                 assert!(advice.contains("a reason"), "{advice}");
                 for other in MAKERS.into_iter().filter(|other| *other != maker) {

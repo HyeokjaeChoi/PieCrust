@@ -38,7 +38,8 @@ const WAITING: usize = 256;
 const LAST_FRAME: Duration = Duration::from_secs(1);
 
 pub(crate) enum Message {
-    Input(Input),
+    /// And when it came.
+    Input(Instant, Input),
     Update(Box<Update>),
     /// The link has ended.
     Lost,
@@ -89,13 +90,8 @@ pub fn run(
 
     let to_loop = sender.clone();
     thread::spawn(move || {
-        while let Ok(input) = crossterm::event::read() {
-            if to_loop.send(Message::Input(input)).is_err() {
-                return;
-            }
-        }
-        // The terminal is gone. If the loop is too, nobody is left to tell.
-        drop(to_loop.send(Message::Stop(1)));
+        let waits = || crossterm::event::poll(Duration::ZERO);
+        read_inputs(waits, crossterm::event::read, &to_loop);
     });
     let to_loop = sender.clone();
     let dial = move |open| {
@@ -139,6 +135,29 @@ pub fn run(
     status
 }
 
+/// Reads until the terminal is gone or the loop is.
+pub(crate) fn read_inputs(
+    waits: impl Fn() -> io::Result<bool>,
+    read: impl Fn() -> io::Result<Input>,
+    to_loop: &SyncSender<Message>,
+) {
+    let mut at = Instant::now();
+    while let Ok(waited) = waits()
+        && let Ok(input) = read()
+    {
+        // Sending may have waited for the loop, and nothing says when that came which has waited for
+        // this thread meanwhile. It was after the last one that did not.
+        if !waited {
+            at = Instant::now();
+        }
+        if to_loop.send(Message::Input(at, input)).is_err() {
+            return;
+        }
+    }
+    // The terminal is gone. If the loop is too, nobody is left to tell.
+    drop(to_loop.send(Message::Stop(1)));
+}
+
 /// The loop. Returns when the app is done or a message says so.
 pub(crate) fn drive(
     app: &mut App,
@@ -175,8 +194,10 @@ pub(crate) fn drive(
         };
         app.tick(Instant::now());
         for message in first.into_iter().chain(messages.try_iter().take(WAITING)) {
+            // The ones before may have taken long, and a frame may have been written since.
+            app.tick(Instant::now());
             match message {
-                Message::Input(input) => app.input(input),
+                Message::Input(at, input) => app.input_at(at, input),
                 Message::Update(update) => app.update(*update),
                 Message::Lost => app.link_lost(),
                 Message::Written => {
