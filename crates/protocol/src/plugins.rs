@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use piecrust_core::{Session, Source, Sourced, Text};
+use piecrust_core::{Event, PromptAnswer, Session, Source, Sourced, Text};
 use serde::{Deserialize, Serialize};
 
 /// The name of the note.
@@ -17,8 +17,21 @@ pub const NO_GUARD: &str = "훅은 편의를 위한 것입니다. 샌드박스 �
     기대지 마세요. 막는 일은 정책과 승인이 합니다.";
 /// Before the names in [`Plugins::of_the_folder`].
 pub const OF_THE_FOLDER: &str = "이 폴더에 다른 도구의 훅이 있습니다. PieCrust는 돌리지 않습니다";
-/// Under what [`Turned::Next`] says of one.
-pub const FROM_THE_NEXT: &str = "다음 세션부터 켜집니다";
+/// Under the name of the file when there are none of the user's own.
+pub const NO_HOOKS: &str = "내 훅이 없습니다. 이 파일에 적으면 다음 세션부터 돕니다.";
+/// Before what of one is not used.
+pub const NOT_USED: &str = "쓰지 않는 것";
+
+/// What a UI says when it puts these words of the user back into the input. Why a hook refused
+/// them stands in the conversation, as words of that hook.
+pub fn came_back(because: &Event) -> &'static str {
+    match because {
+        Event::PromptAnswered(_, PromptAnswer::Handled) => {
+            "보내지 않은 메시지를 입력란에 돌려놓았습니다"
+        }
+        _ => "대기 중이던 메시지를 입력란에 돌려놓았습니다",
+    }
+}
 
 /// What the user does with them. Each may come twice with the same outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +47,8 @@ pub enum Manage {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plugins {
+    /// Where the list of the user's own hooks is, or would be.
+    pub file: Text,
     /// The user's own first. Without a file of hooks there is no entry.
     pub each: Vec<Plugin>,
     /// Files of other tools in the workspace that hold hooks. Only their names are looked at.
@@ -53,6 +68,22 @@ pub struct Plugin {
     pub hooks: Vec<Hook>,
     /// What of it is not used, one sentence each with the reason.
     pub unused: Vec<Text>,
+}
+
+impl Plugin {
+    /// How it stands, what turning it over is called, and whether that turns it on.
+    pub fn offer(&self) -> (&'static str, &'static str, bool) {
+        match self.turned {
+            Turned::On => ("켜짐", "끄기", false),
+            Turned::Off => ("꺼짐", "켜기", true),
+            Turned::Next => ("꺼짐 · 다음 세션부터 켜집니다", "끄기", false),
+            Turned::OnlyNow => (
+                "꺼짐 · 저장하지 못해 이 세션에서만 꺼져 있습니다",
+                "켜기",
+                true,
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +109,8 @@ pub enum Turned {
     Off,
     /// Off in this session, on in the next.
     Next,
+    /// The user turned it off, but that could not be saved.
+    OnlyNow,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +127,21 @@ pub struct Hook {
     pub seconds: u16,
     /// If it fails, what it was asked about does not happen.
     pub blocks_on_failure: bool,
+}
+
+impl Hook {
+    /// When it runs, for what, and what holds of it. The command goes below.
+    pub fn title(&self) -> String {
+        let mut title = self.when.words().to_owned();
+        if let Some(matcher) = &self.matcher {
+            title.push_str(&format!(" · {}", matcher.as_str()));
+        }
+        title.push_str(&format!(" · {}초까지", self.seconds));
+        if self.blocks_on_failure {
+            title.push_str(" · 실패하면 막습니다");
+        }
+        title
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -271,7 +319,42 @@ mod tests {
         for (when, word) in words {
             assert!(when.words().contains(word), "{when:?}");
         }
+        let answered = |answer| came_back(&Event::PromptAnswered(1, answer));
+        assert!(answered(PromptAnswer::Handled).starts_with("보내지 않은 메시지"));
+        assert!(answered(PromptAnswer::Queued).starts_with("대기 중이던 메시지"));
         assert_eq!(Whose::Mine.name(), "내 훅");
         assert_eq!(Whose::Plugin(Text::new("p")).name(), "p");
+        let mut hook = Hook {
+            number: 0,
+            when: When::Stop,
+            matcher: None,
+            command: Text::new("x"),
+            seconds: 5,
+            blocks_on_failure: false,
+        };
+        assert_eq!(hook.title(), "일을 끝낼 때 · 5초까지");
+        hook.matcher = Some(Text::new("Bash"));
+        hook.blocks_on_failure = true;
+        let title = "일을 끝낼 때 · Bash · 5초까지 · 실패하면 막습니다";
+        assert_eq!(hook.title(), title);
+        let turned = [
+            (Turned::On, "켜짐", false),
+            (Turned::Off, "꺼짐", true),
+            (Turned::Next, "다음 세션", false),
+            (Turned::OnlyNow, "저장하지 못해 이 세션에서만", true),
+        ];
+        for (turned, word, on) in turned {
+            let whose = Whose::Mine;
+            let (hooks, unused) = (Vec::new(), Vec::new());
+            let plugin = Plugin {
+                whose,
+                turned,
+                hooks,
+                unused,
+            };
+            let (state, does, turns_on) = plugin.offer();
+            assert!(state.contains(word), "{state}");
+            assert_eq!((does == "켜기", turns_on), (on, on), "{turned:?}");
+        }
     }
 }

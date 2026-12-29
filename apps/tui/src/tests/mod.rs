@@ -15,6 +15,7 @@ mod jobs;
 mod makers;
 mod memory;
 mod other_pages;
+mod plugins;
 mod redraw;
 mod review;
 mod search;

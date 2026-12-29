@@ -15,6 +15,7 @@ use piecrust_client::approval::Event as Decision;
 use piecrust_client::attach::{Folders, Picked, pick};
 use piecrust_client::branching::{self, Prompt};
 use piecrust_client::jobs::{self, Inside};
+use piecrust_client::plugins;
 use piecrust_client::terminal::TerminalAsk;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
@@ -679,6 +680,7 @@ impl App {
                 let tells_of_jobs = matches!(&event, Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE);
                 let jobs_before = tells_of_jobs.then(|| Inside::read(&self.session));
                 let back = self.session.queue().returned_by(&event);
+                let came_back = plugins::came_back(&event);
                 let before = self.watch.before(&self.session, &event);
                 let had_untaken = !self.session.untaken().is_empty();
                 // Only the session process carries out effects.
@@ -690,7 +692,7 @@ impl App {
                     self.chat.returned(message);
                 }
                 if !back.is_empty() {
-                    self.tell(Told::Hint("대기 중이던 메시지를 입력란에 돌려놓았습니다"));
+                    self.tell(Told::Hint(came_back));
                     self.changed = true;
                 }
                 if !had_untaken {
