@@ -99,6 +99,7 @@ tests! {
         cp21_slow_recording_holds_up_the_run_or_is_not_said
         cp08_refused_prompt_holds_up_what_its_ui_says_next
         cp21_refused_prompt_ends_the_recording_of_a_later_run
+        cp21_change_after_a_refused_prompt_counts_as_the_agents
         cp21_large_folder_is_recorded_or_not_said
         cp21_file_that_was_closed_comes_back_older_than_it_was
         cp21_way_back_goes_early_or_unsaid;
@@ -373,6 +374,7 @@ tests! {
         cp11_connection_without_the_token_is_answered
         cp11_prompts_without_end_stop_the_session
         cp11_prompts_that_come_back_hold_the_link
+        issue_206_prompt_is_lost_or_looks_unsent_after_a_kill
         cp11_start_that_fails_gives_no_reason
         cp11_list_shows_another_session_than_there_is;
     memory:

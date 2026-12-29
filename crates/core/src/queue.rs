@@ -116,9 +116,10 @@ impl Queue {
     }
 
     /// The words that this event is about to take out of the queue without a run for them. A UI
-    /// asks before it applies the event, and puts them back into its input.
+    /// asks before it applies the event, and puts them back into its input. When the harness ends,
+    /// they are in [`Session::untaken`](crate::Session::untaken).
     pub fn returned_by(&self, event: &Event) -> Vec<String> {
-        let empties = matches!(event, Event::Abort | Event::Unqueue | Event::HarnessExited);
+        let empties = matches!(event, Event::Abort | Event::Unqueue);
         let waiting = self.waiting().filter(|_| empties);
         waiting.map(|message| message.text.clone()).collect()
     }
@@ -148,6 +149,7 @@ mod tests {
             Event::Submit("first".into()),
             Event::PromptAnswered(0, PromptAnswer::Started),
             Event::RunStarted,
+            Event::UserMessage("first".into()),
         ];
         for event in started.into_iter().chain(events) {
             step(&mut session, event);
@@ -179,9 +181,12 @@ mod tests {
         step(&mut session, held(0, 1));
         assert_eq!(waiting(&session), [("later", false)]);
         for event in [Event::Abort, Event::Unqueue, Event::HarnessExited] {
-            assert_eq!(session.queue().returned_by(&event), ["later"], "{event:?}");
+            // Those of a harness that is gone stand in the session.
+            let mut back = session.queue().returned_by(&event);
             let mut session = session.clone();
-            step(&mut session, event);
+            step(&mut session, event.clone());
+            back.extend_from_slice(session.untaken());
+            assert_eq!(back, ["later"], "{event:?}");
             assert_eq!(waiting(&session), []);
         }
         let settled = Event::RunSettled;

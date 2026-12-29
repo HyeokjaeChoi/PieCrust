@@ -6,7 +6,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use piecrust_client::review::Review;
 use piecrust_client::{Ask, Command, Open, Update};
 use piecrust_core::status::Order;
-use piecrust_core::{Event, PromptAnswer, Session};
+use piecrust_core::{Event, PromptAnswer, Session, step};
 use piecrust_testkit::fixtures;
 use piecrust_testkit::replay::{attached, id};
 
@@ -631,4 +631,53 @@ fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     attach(&mut ui, &format!("{path}/missing"));
     assert!(ui.screen().contains("파일을 읽을 수 없습니다"));
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn issue_206_tui_loses_the_words_that_pi_never_took() {
+    let hint = "받았는지 알 수 없는 글을 입력란에 돌려놓았습니다";
+    let sent = || Event::Submit("고쳐 줘".into());
+    let died = || [Event::Abort, Event::HarnessExited];
+    let back = |ui: &Ui| ui.screen().contains("▸ 고쳐 줘") && ui.screen().contains(hint);
+
+    let mut ui = Ui::after(100, 24, [sent()]);
+    assert!(!back(&ui), "{}", ui.screen());
+    ui.events(died());
+    assert!(back(&ui), "{}", ui.screen());
+    assert_eq!(ui.sent(), []);
+
+    // Something else is in the input: they stand in the conversation.
+    let mut ui = Ui::after(100, 24, [sent()]);
+    ui.write("다른 글");
+    ui.events(died());
+    let screen = ui.screen();
+    assert!(
+        screen.contains("▸ 다른 글") && !screen.contains(hint),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("다시 보내지 않았습니다") && screen.contains("고쳐 줘"),
+        "{screen}"
+    );
+
+    // The session is opened again, and then the link comes back.
+    let mut session = Session::default();
+    drop(step(&mut session, sent()));
+    let session = session.resumed();
+    let mut ui = Ui::with(100, 24, session.clone());
+    assert!(back(&ui), "{}", ui.screen());
+    ui.update(attached(1, "~/work", session.clone()));
+    assert!(ui.screen().contains("▸ 고쳐 줘"), "{}", ui.screen());
+    assert_eq!(ui.sent(), []);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), submitted("고쳐 줘"));
+
+    // The user clears the input and the same session attaches again: it does not come back twice.
+    let mut ui = Ui::with(100, 24, session.clone());
+    assert!(back(&ui), "{}", ui.screen());
+    ui.key(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(!ui.screen().contains("▸ 고쳐 줘"), "{}", ui.screen());
+    ui.update(attached(1, "~/work", session));
+    assert!(!ui.screen().contains("▸ 고쳐 줘"), "{}", ui.screen());
+    assert_eq!(ui.sent(), []);
 }
