@@ -49,7 +49,11 @@ fn goes_on(session: &mut Session) -> Option<(u64, String)> {
 
 /// Begins the next run and goes through it with these events.
 fn run(session: &mut Session, events: impl IntoIterator<Item = Event>) {
-    let (number, text) = goes_on(session).expect("no run begins");
+    let next = goes_on(session);
+    assert!(next.is_some(), "no run begins");
+    let Some((number, text)) = next else {
+        return;
+    };
     let started = Event::PromptAnswered(number, PromptAnswer::Started);
     for event in [started, Event::RunStarted, Event::UserMessage(text)] {
         step(session, event);

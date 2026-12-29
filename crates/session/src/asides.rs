@@ -12,7 +12,7 @@ use piecrust_protocol::aside::{
     Aside, AsideAsk, Asides, MAX_ANSWER, MAX_QUESTION, MOST_KEPT, MOST_OPEN, State,
 };
 use tokio::sync::watch;
-use tokio::time::sleep;
+use tokio::time::timeout;
 
 /// How long pi has to take a question. It answers at once that it did.
 const TAKES: Duration = Duration::from_secs(10);
@@ -80,9 +80,20 @@ impl Side {
             true
         });
         let side = self.clone();
+        let mut watch = side.all.subscribe();
         drop(tokio::spawn(async move {
-            sleep(side.takes).await;
-            side.end(id, |state| *state == State::Asked, NOT_TAKEN);
+            let left_asked = timeout(
+                side.takes,
+                watch.wait_for(|all| {
+                    let mut all = all.all.iter();
+                    all.find(|aside| aside.id == id)
+                        .is_none_or(|aside| aside.state != State::Asked)
+                }),
+            )
+            .await;
+            if left_asked.is_err() {
+                side.end(id, |state| *state == State::Asked, NOT_TAKEN);
+            }
         }));
         Ok(aside::put(id, question))
     }

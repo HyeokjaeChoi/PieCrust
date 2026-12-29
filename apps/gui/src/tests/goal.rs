@@ -18,8 +18,7 @@ const UNCHECKED: &str = "확인한 것은 아닙니다";
 const WRONG: &str = "실행 횟수는 1에서 100까지의 숫자로 적으세요";
 const NO_LIMIT: &str = "비용 한도가 없습니다";
 /// The goal of [`fixtures::goal_session`].
-const TEXT: &str =
-    "파서 테스트를 모두 통과시켜 줘. 끝나면 cargo clippy에도 경고가 없어야 해.";
+const TEXT: &str = "파서 테스트를 모두 통과시켜 줘. 끝나면 cargo clippy에도 경고가 없어야 해.";
 
 fn session(events: impl IntoIterator<Item = Event>) -> Session {
     let mut session = Session::default();
@@ -189,7 +188,10 @@ fn cp31_gui_new_goal_is_not_shown_or_its_words_stay_in_the_form() {
     assert_eq!(ui.sent(), [Command::Order(Order::EndGoal)]);
     ui.events([Event::Ordered(Order::EndGoal)]);
     ui.click("button", NEW);
-    assert_eq!((value(&ui, FIELD), value(&ui, RUNS)), (String::new(), "20".into()));
+    assert_eq!(
+        (value(&ui, FIELD), value(&ui, RUNS)),
+        (String::new(), "20".into())
+    );
 }
 
 #[test]

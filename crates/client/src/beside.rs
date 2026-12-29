@@ -129,7 +129,10 @@ mod tests {
         assert_eq!(next, (Some(follow(3)), false));
         // An older answer comes later.
         beside.arrived(&LOOK, &asides(2, &[State::Asked]));
-        assert_eq!(beside.all().unwrap()[0].state, State::Answers);
+        assert_eq!(
+            beside.all().and_then(|all| all.first()).map(|a| &a.state),
+            Some(&State::Answers)
+        );
         let next = beside.arrived(&follow(3), &asides(4, &[State::Done]));
         assert_eq!(next, (None, true));
         assert_eq!(

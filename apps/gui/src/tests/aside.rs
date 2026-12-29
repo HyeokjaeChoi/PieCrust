@@ -24,15 +24,16 @@ fn asked(sent: &[Command]) -> (Ask, String) {
         }
         _ => None,
     });
-    let put = puts.next().unwrap_or_else(|| panic!("no question in {sent:?}"));
+    let put = puts
+        .next()
+        .unwrap_or_else(|| panic!("no question in {sent:?}"));
     assert_eq!(puts.next(), None, "{sent:?}");
     put
 }
 
 fn questions(sent: &[Command]) -> usize {
-    let put = |command: &&Command| {
-        matches!(command, Command::Ask(Ask::Aside(AsideAsk::Put { .. })))
-    };
+    let put =
+        |command: &&Command| matches!(command, Command::Ask(Ask::Aside(AsideAsk::Put { .. })));
     sent.iter().filter(put).count()
 }
 
@@ -99,7 +100,10 @@ fn cp32_gui_written_question_is_not_asked_or_asked_with_other_words() {
         assert_eq!(sent[0], look());
         assert_eq!(asked(&sent).1, "지금 뭐 해?");
         assert!(ui.names("region").iter().any(|name| name == PANEL));
-        assert_eq!((value(&ui, "메시지"), value(&ui, FIELD)), Default::default());
+        assert_eq!(
+            (value(&ui, "메시지"), value(&ui, FIELD)),
+            Default::default()
+        );
     }
     // The command alone asks nothing, and the keyboard is in the field.
     let mut ui = Ui::new(WIDE);
