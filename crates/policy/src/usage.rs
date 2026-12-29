@@ -167,26 +167,42 @@ impl Meter {
             "response.incomplete",
             "response.failed",
         ];
-        // Most lines are pieces of text and need no more than this.
-        let told = |word: &&str| data.contains(*word);
-        if !["response.created", "\"error\""].iter().any(told) && !LAST.iter().any(told) {
-            return;
-        }
         let Ok(event) = parse(data.trim()) else {
             return;
         };
         let tag = text(event.member("type")).unwrap_or_default();
         self.failed |= ["error", "response.failed"].contains(&tag);
-        let Some(response) = event.member("response") else {
+        let last = LAST.contains(&tag);
+        let Some(response) = event
+            .member("response")
+            .filter(|value| matches!(value, Json::Object(_)))
+        else {
+            if tag == "response.failed" && self.counted.is_some() {
+                self.counted = None;
+                self.begun = None;
+                self.poisoned = true;
+            }
             return;
         };
         let model = text(response.member("model")).map(str::to_owned);
         self.model = model.or_else(|| self.model.take());
-        let tokens = response.member("usage").and_then(in_responses);
-        if let Some(tokens) = tokens.filter(|_| LAST.contains(&tag)) {
-            let model = self.model.clone().unwrap_or_default();
-            self.counted = Some(vec![(model, tokens)]);
+        if !last {
+            return;
         }
+        let Some(usage) = response
+            .member("usage")
+            .filter(|value| !matches!(value, Json::Null))
+        else {
+            return;
+        };
+        let Some(tokens) = in_responses(usage) else {
+            self.counted = None;
+            self.begun = None;
+            self.poisoned = true;
+            return;
+        };
+        let model = self.model.clone().unwrap_or_default();
+        self.counted = Some(vec![(model, tokens)]);
     }
 
     /// The counts of `message_delta` are those of the whole answer. The last one has a reason.
@@ -302,7 +318,11 @@ fn part(value: Option<&Json<'_>>) -> Option<u64> {
 /// The same for the Responses kind. If it does not say what was written to the cache, all of the rest
 /// may have been.
 fn in_responses(usage: &Json<'_>) -> Option<Tokens> {
-    let details = usage.member("input_tokens_details");
+    let details = match usage.member("input_tokens_details") {
+        None | Some(Json::Null) => None,
+        Some(value @ Json::Object(_)) => Some(value),
+        Some(_) => return None,
+    };
     let detail = |name: &str| details.and_then(|details| details.member(name));
     let prompt = usage.member("input_tokens")?.count()?;
     let read = part(detail("cached_tokens"))?;

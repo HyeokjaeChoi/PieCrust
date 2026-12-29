@@ -600,6 +600,11 @@ pub(crate) fn cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_t
         same("the path", &*request.path, "/v1/responses")?;
         same("the model", &request.body["model"], &ASTRA.into())?;
         same("store", &request.body["store"], &false.into())?;
+        same(
+            "service_tier",
+            &request.body["service_tier"],
+            &"default".into(),
+        )?;
     }
     let request = home.place.model.requests().pop().ok_or("no request")?;
     let conversation = request.body["input"].to_string();

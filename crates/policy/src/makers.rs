@@ -311,7 +311,7 @@ pub static XAI: Maker = Maker {
     models: &[Model {
         image: None,
         window: 1 << 19,
-        longest: 500_000,
+        longest: 1 << 19,
         long: Some((199_999, price(4_000, 4_000, 1_000, 12_000))),
         ..model("grok-4.7", "Grok 4.7", price(2_000, 2_000, 500, 6_000))
     }],

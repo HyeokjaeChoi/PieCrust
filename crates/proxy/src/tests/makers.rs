@@ -5,8 +5,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::makers::{
-    ALIBABA, ANTHROPIC, DEEPSEEK, MINIMAX, MISTRAL, MOONSHOT, STEPFUN, SUBQUADRATIC, UPSTAGE, Way,
-    XIAOMI, ZAI,
+    ALIBABA, ANTHROPIC, DEEPSEEK, META, MINIMAX, MISTRAL, MOONSHOT, OPENAI, STEPFUN, SUBQUADRATIC,
+    UPSTAGE, Way, XAI, XIAOMI, ZAI,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -432,4 +432,132 @@ async fn cp06_chat_request_without_the_session_token_gets_the_key_used() {
     // And that header does not stand for the one of pi's client for Claude.
     assert_eq!(world.chat_status(TARGET, BODY).await, 401);
     assert!(requests.try_recv().is_err());
+}
+
+/// Every maker with an API of the Responses kind: its own host, path, header, `store: false`,
+/// `service_tier: "default"` only on OpenAI, settled cost, and 400/404/401 refusals.
+#[tokio::test]
+async fn cp30_responses_request_leaves_with_store_false_and_service_tier_on_openai() {
+    let makers = [&OPENAI, &XAI, &META];
+    for (index, maker) in makers.into_iter().enumerate() {
+        let model = &maker.models[0];
+        let authority = Authority::new();
+        let (first, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
+            event: response.completed\n\
+            data: {{\"type\":\"response.completed\",\"sequence_number\":1,\
+            \"response\":{{\"id\":\"r\",\"model\":\"{}\",\"output\":[],\
+            \"usage\":{{\"input_tokens\":100000,\"output_tokens\":10000,\"total_tokens\":110000,\
+            \"input_tokens_details\":{{\"cached_tokens\":50000}}}}}}}}\n\n",
+            model.id
+        )
+        .leak();
+        let (second, mut other_requests) = llm(authority.server(maker.host), answer).await;
+        let mut fake = outside(&authority, first);
+        let ip = IpAddr::V4(Ipv4Addr::new(47, 252, 72, 210 + index as u8));
+        fake.names.insert(format!("{}.", maker.host), vec![ip]);
+        let address = SocketAddr::new(ip, 443);
+        fake.routes.insert(address, second);
+        let world = World::new("", fake).await;
+        world.makers.open(maker, OTHER_KEY.into()).unwrap();
+        world.makers.choose(Some(maker));
+
+        let body = format!(
+            r#"{{"model":"{}","input":[{{"role":"user","content":"hi"}}],"stream":true,"max_output_tokens":10"#,
+            model.id
+        );
+        let target = format!("POST /llm/{}{}", maker.id, maker.way.target());
+        assert_eq!(
+            world.chat_status(&target, &format!("{body}}}")).await,
+            200,
+            "{}",
+            maker.id
+        );
+        let seen = other_requests.try_recv().unwrap();
+        let sent = if *maker == OPENAI {
+            format!(r#"{body},"store":false,"service_tier":"default"}}"#)
+        } else {
+            format!(r#"{body},"store":false}}"#)
+        };
+        let mut lines: Vec<&str> = seen.head.split("\r\n").collect();
+        lines.retain(|line| !line.is_empty());
+        assert_eq!(
+            lines.remove(0),
+            format!("POST {} HTTP/1.1", maker.target),
+            "{}",
+            maker.id
+        );
+        lines.sort_unstable();
+        assert_eq!(
+            lines,
+            [
+                "accept-encoding: identity",
+                "accept: application/json",
+                "authorization: Bearer sk-api-MARKER-OF-THE-OTHER-KEY",
+                &format!("content-length: {}", sent.len()),
+                "content-type: application/json",
+                &format!("host: {}", maker.host),
+                "user-agent: piecrust",
+            ],
+            "{}",
+            maker.id
+        );
+        assert_eq!(seen.body, sent.as_bytes(), "{}", maker.id);
+        assert!(requests.try_recv().is_err(), "{}", maker.id);
+        // 50k cache write (unspecified write falls back to rest), 50k cache read, 10k output.
+        let spent =
+            (50_000 * model.price.write + 50_000 * model.price.read + 10_000 * model.price.output)
+                / 1_000;
+        let account = world.settled().await;
+        assert_eq!((account.spent, account.guessed), (spent, 0), "{}", maker.id);
+
+        // Missing or swapped max field, or `store: true`, is refused before dialing.
+        let without = body.replace(r#","max_output_tokens":10"#, "}");
+        assert_eq!(
+            world.chat_status(&target, &without).await,
+            400,
+            "{}",
+            maker.id
+        );
+        for other_field in ["max_tokens", "max_completion_tokens"] {
+            let swapped = body.replace("max_output_tokens", other_field) + "}";
+            assert_eq!(
+                world.chat_status(&target, &swapped).await,
+                400,
+                "{}: {other_field}",
+                maker.id
+            );
+        }
+        let stored = format!(r#"{body},"store":true}}"#);
+        assert_eq!(
+            world.chat_status(&target, &stored).await,
+            400,
+            "{}",
+            maker.id
+        );
+        let wrong = format!("POST /llm/{}/v1/messages?beta=true", maker.id);
+        assert_eq!(
+            world.status(&wrong, &format!("{body}}}")).await,
+            404,
+            "{}",
+            maker.id
+        );
+        // Wrong or missing session token is rejected with 401.
+        let mut bad = world.chat(format!("{body}}}").len());
+        bad.retain(|(name, _)| *name != "authorization");
+        bad.push(("authorization", format!("Bearer {OTHER_KEY}")));
+        let request = render(&target, &bad, &format!("{body}}}"));
+        assert_eq!(
+            world.exchange(&request).await.error().0,
+            401,
+            "{}",
+            maker.id
+        );
+        assert!(
+            requests.try_recv().is_err() && other_requests.try_recv().is_err(),
+            "{}",
+            maker.id
+        );
+    }
 }

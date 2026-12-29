@@ -156,6 +156,7 @@ fn cp30_responses_request_that_pi_sends_is_refused() {
     let mut models = 0;
     for model in responding() {
         let body = everything(model.id);
+        assert!(!maker(model.id).way.begins(), "{}", model.id);
         let (sent, _) = send(&mut Ledger::default(), &body).expect(model.id);
         // The same, but for what is written here.
         let mut expected = body;
@@ -421,8 +422,8 @@ fn cp26_responses_request_without_a_maximum_is_sent() {
     let body = small(GROK);
     let (_, held) = send(&mut Ledger::default(), &body).expect("there is no limit");
     let needs = held.amount();
-    assert!((3_000_000..3_100_000).contains(&needs), "{needs}");
-    assert_eq!(known(GROK).and_then(Model::least), Some(3_000_000));
+    assert!((3_145_728..3_250_000).contains(&needs), "{needs}");
+    assert_eq!(known(GROK).and_then(Model::least), Some(3_145_728));
     let left = needs - 1;
     let why = send(&mut limited(left), &body).expect_err("it was sent");
     assert_eq!(why, Not::Sent(NotSent::Limit { needs, left }));
@@ -560,7 +561,7 @@ fn cp26_picture_costs_more_than_was_held_for_it_at_a_responses_maker() {
     // Nobody says how much one can be, so it may be all that the model can read.
     for (model, tokens, input) in [
         (SOL, 1_050_000, 5_000),
-        (GROK, 500_000, 4_000),
+        (GROK, 1 << 19, 4_000),
         (SPARK, 1 << 20, 1_250),
     ] {
         let most = tokens * input / 1_000;
@@ -699,8 +700,6 @@ fn cp26_usage_of_responses_is_read_wrong() {
     // Nobody has said what it cost.
     for text in [
         stream("response.completed", &whole(&json!(null))),
-        stream("response.completed", &whole(&json!({"input_tokens": 1}))),
-        stream("response.completed", &whole(&json!({"output_tokens": 1}))),
         stream("response.in_progress", &whole(&usage)),
         event(
             "response.in_progress",
@@ -721,6 +720,14 @@ fn cp26_usage_of_responses_is_read_wrong() {
         };
         assert_eq!((by.as_deref(), begun), (Some(SOL), None));
         assert_eq!((after, by_user), (AFTER, false));
+    }
+    // Incomplete terminal usage poisons the meter even if the stream is cut off.
+    for text in [
+        stream("response.completed", &whole(&json!({"input_tokens": 1}))),
+        stream("response.completed", &whole(&json!({"output_tokens": 1}))),
+    ] {
+        assert_eq!(read(&text), End::Unsaid, "{text}");
+        assert_eq!(read_to(&text, false), End::Unsaid, "{text}");
     }
     // It gave up in the middle.
     let created = json!({"model": SOL, "usage": null, "error": null});
@@ -787,6 +794,10 @@ fn cp26_count_of_responses_that_is_missing_or_in_another_form_is_taken_for_nothi
         ),
         ("input_tokens_details", json!({"cached_tokens": "30"})),
         ("input_tokens_details", json!({"cache_write_tokens": "50"})),
+        ("input_tokens_details", json!("bad")),
+        ("input_tokens_details", json!([30])),
+        ("input_tokens_details", json!(30)),
+        ("input_tokens_details", json!(true)),
     ] {
         let mut other = whole.clone();
         other[name] = value;
@@ -797,4 +808,37 @@ fn cp26_count_of_responses_that_is_missing_or_in_another_form_is_taken_for_nothi
     nothing["input_tokens"] = json!(1);
     nothing["total_tokens"] = json!(1);
     assert_eq!(ends(&nothing), counted(0, 1, 0, 0));
+
+    // A malformed terminal usage poisons both earlier and later valid counts, including when the
+    // event name is JSON-escaped or a subsequent `response.failed` drops `response`.
+    let good = json!({"id": "r", "model": SOL, "output": [], "usage": whole});
+    let bad = json!({"id": "r", "model": SOL, "output": [], "usage": {"input_tokens": "bad"}});
+    let escaped_bad = format!(
+        "event: response.completed\ndata: {{\"type\":\"response.\\u0063ompleted\",\"response\":{bad}}}\n\n"
+    );
+    let good_ev = event("response.completed", &good);
+    let bad_ev = event("response.completed", &bad);
+    for (label, text) in [
+        ("bad after good", good_ev.clone() + &bad_ev),
+        ("good after bad", bad_ev + &good_ev),
+        (
+            "bad incomplete after good",
+            good_ev.clone() + &event("response.incomplete", &bad),
+        ),
+        (
+            "bad failed after good",
+            good_ev.clone() + &event("response.failed", &bad),
+        ),
+        ("escaped bad after good", good_ev.clone() + &escaped_bad),
+        (
+            "failed without response after good",
+            good_ev.clone() + &event("response.failed", &json!(null)),
+        ),
+        (
+            "failed with missing response after good",
+            good_ev + "event: response.failed\ndata: {\"type\":\"response.failed\"}\n\n",
+        ),
+    ] {
+        assert_eq!(read(&text), End::Unsaid, "{label}");
+    }
 }
