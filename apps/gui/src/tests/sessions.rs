@@ -906,7 +906,7 @@ fn cp12_gui_branch_of_the_session_is_not_seen_beside_its_folder() {
     let branch = found(&ui, BRANCH).unwrap().rect;
     let gap = branch[0] - (name[0] + name[2]);
     assert!(
-        gap >= 0.0 && gap <= theme::S2 + 1.0,
+        (0.0..=theme::S2 + 1.0).contains(&gap),
         "folder {name:?} branch {branch:?} gap {gap}"
     );
 }
