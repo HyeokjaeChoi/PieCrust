@@ -28,6 +28,18 @@ pub fn usage(name: &str) -> String {
     )
 }
 
+/// What this build of a UI is made of.
+pub fn version(name: &str) -> String {
+    format!(
+        "{name} {}\ncommit {}\nprotocol {}\npi {}\nrune {}",
+        env!("CARGO_PKG_VERSION"),
+        env!("PIECRUST_COMMIT"),
+        piecrust_protocol::PROTOCOL,
+        env!("PIECRUST_PI"),
+        env!("PIECRUST_RUNE"),
+    )
+}
+
 /// Reads the arguments of this process. An error is a sentence for the user.
 pub fn asked() -> Result<Asked, String> {
     let folder = std::env::current_dir();
@@ -98,6 +110,22 @@ pub fn here() -> Option<PathBuf> {
     is_project(&folder, std::env::home_dir().as_deref()).then_some(folder)
 }
 
+/// The same for a folder that another program names, by its path on the disk. The error is a
+/// sentence for the user.
+pub fn project(folder: &Path) -> Result<PathBuf, String> {
+    let shown = folder.display();
+    if !folder.is_absolute() {
+        return Err(format!("{shown}: 절대 경로가 아닙니다"));
+    }
+    let real = folder.canonicalize().ok().filter(|folder| folder.is_dir());
+    let real = real.ok_or_else(|| format!("{shown}: 그런 폴더가 없습니다"))?;
+    if !is_project(&real, std::env::home_dir().as_deref()) {
+        let why = "홈 폴더와 최상위 폴더에서는 시작하지 않습니다";
+        return Err(format!("{shown}: {why}"));
+    }
+    Ok(real)
+}
+
 /// Finder starts a window in `/`. An agent in the home would reach everything there.
 fn is_project(folder: &Path, home: Option<&Path>) -> bool {
     folder.parent().is_some() && !home.is_some_and(|home| same(folder, home))
@@ -109,7 +137,78 @@ fn same(a: &Path, b: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    mod built {
+        include!("../commit.rs");
+
+        #[test]
+        fn issue_204_release_build_does_not_say_which_commit_it_is() {
+            let folder = std::env::temp_dir().join(format!("piecrust-204-{}", std::process::id()));
+            if folder.exists() {
+                std::fs::remove_dir_all(&folder).unwrap();
+            }
+            std::fs::create_dir_all(&folder).unwrap();
+            let err = git(&folder, &["rev-parse", "HEAD"]).unwrap_err();
+            assert!(err.contains("git exited with"), "{err}");
+            let ok = |arguments: &[&str]| {
+                let result = git(&folder, arguments);
+                assert!(
+                    result
+                        .as_ref()
+                        .err()
+                        .is_none_or(|msg| msg == "git returned empty output"),
+                    "{arguments:?} failed: {result:?}"
+                );
+            };
+            ok(&["init", "-q"]);
+            ok(&["checkout", "-q", "-b", "nested/packed"]);
+            ok(&[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@localhost",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=none",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "x",
+            ]);
+            let commit = git(&folder, &["rev-parse", "HEAD"]).unwrap();
+            assert_eq!(commit.len(), 40);
+            // Packing removes the loose ref and its nested directory; watch_paths must still
+            // watch the closest existing parent directory (refs/heads) inside .git.
+            ok(&["pack-refs", "--all", "--prune"]);
+            let loose = folder.join(".git/refs/heads/nested/packed");
+            assert!(!loose.exists());
+            let watched = watch_paths(&folder);
+            let heads = folder.join(".git/refs/heads");
+            assert!(
+                watched.iter().any(|path| {
+                    std::fs::canonicalize(path).ok() == std::fs::canonicalize(&heads).ok()
+                }),
+                "expected refs/heads in {watched:?}"
+            );
+            std::fs::remove_dir_all(&folder).unwrap();
+        }
+    }
+
     use super::*;
+
+    #[test]
+    fn cp28_session_opens_in_the_home_or_where_no_folder_is() {
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(project(&here), Ok(here.canonicalize().unwrap()));
+        assert_eq!(project(&here.join("src/..")), project(&here));
+        let home = std::env::home_dir().unwrap();
+        let root = here.ancestors().last().unwrap();
+        let file = here.join("Cargo.toml");
+        for wrong in [Path::new("src"), &here.join("none"), &file, &home, root] {
+            assert!(project(wrong).is_err(), "{wrong:?}");
+        }
+    }
 
     #[test]
     fn cp12_folder_or_session_that_was_named_is_not_the_one_that_opens() {

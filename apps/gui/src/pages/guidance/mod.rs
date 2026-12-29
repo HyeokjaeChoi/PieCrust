@@ -7,10 +7,22 @@ use piecrust_core::{Sourced, Text, quoted};
 
 use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S2, S4};
-use crate::shared::kit::{El, Kit, Tx, boxed, button, col, meanwhile, paragraph, row, tag};
+use crate::shared::kit::{
+    El, Kit, SegmentedControl, Tx, boxed, button, col, meanwhile, paragraph, row, still, tag,
+};
 use crate::shared::panel::{self, Top, details, panel, source_mark};
 
 pub(crate) const NAME: &str = "지침과 기억";
+/// The names of the tabs of the panel, in the order of [`Tab`].
+const TABS: [&str; 3] = ["지침", "기억", "훅"];
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Tab {
+    #[default]
+    Instructions,
+    Notes,
+    Hooks,
+}
 
 #[derive(Default)]
 pub(crate) struct Page {
@@ -18,6 +30,8 @@ pub(crate) struct Page {
     pub(crate) found: Option<Result<Box<Instructions>, Text>>,
     /// The explanation is open.
     details: bool,
+    /// The tab in sight, if the panel is.
+    pub(crate) tab: Tab,
 }
 
 impl Page {
@@ -26,13 +40,29 @@ impl Page {
     }
 }
 
-/// To the tab that is chosen, which is the one stop of the two.
+/// To the tab that is chosen, which is the one stop of all of them.
 pub(crate) fn focus(tx: &mut Tx) {
     if tx.by_keys() {
         tx.focus_next_in(panel::TABS, true);
     } else {
         panel::focus(None, tx);
     }
+}
+
+pub(crate) fn tabs<S: 'static>(shown: Tab, k: &Kit, pick: fn(&mut S, Tab, &mut Tx)) -> El {
+    let tabs = SegmentedControl::new(&TABS, Some(shown as usize))
+        .label(NAME)
+        .as_tabs()
+        .fit()
+        .scrolls(false)
+        .on_pick(move |state: &mut S, at, tx: &mut Tx| {
+            let each = [Tab::Instructions, Tab::Notes, Tab::Hooks];
+            if let Some(&tab) = each.get(at) {
+                pick(state, tab, tx);
+            }
+        })
+        .build(&still(k));
+    row().key(panel::TABS).w_full().px(S4).py(S2).child(tabs)
 }
 
 /// What the panel tells back about its instructions.
@@ -62,10 +92,10 @@ pub(crate) fn view<S: 'static>(
         covers,
     };
     let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
-    let name = if other.is_some() {
-        "기억의 내용"
-    } else {
-        "지침의 내용"
+    let name = match page.tab {
+        Tab::Instructions => "지침의 내용",
+        Tab::Notes => "기억의 내용",
+        Tab::Hooks => "훅의 내용",
     };
     let content = other.unwrap_or_else(|| match &page.found {
         None => vec![meanwhile(note("지침을 읽는 중입니다"))],

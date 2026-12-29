@@ -275,7 +275,8 @@ fn entry<S: 'static>(
         return el();
     };
     let title = Some(entry.title()).filter(|title| !title.is_empty());
-    let title = title.unwrap_or("(빈 대화)");
+    let title = title.unwrap_or_else(|| "(빈 대화)".into());
+    let title = title.as_ref();
     let hit = sessions.hit(&entry.id);
     let words = hit.map(|(words, _)| words);
     let line = hit.and_then(|(words, line)| match line {

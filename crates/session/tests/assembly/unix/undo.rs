@@ -903,16 +903,16 @@ pub(crate) fn cp04_undo_brings_back_a_repository_that_runs_a_program() -> Tried 
                     fs::rename(path, ws.join("x/HEAD")).map_err(said)?;
                 }
             }
-            let key = home.place.path("world.keys");
+            let approvals = home.kept(&branch.to_string(), "approvals");
             if refused {
                 // The files are back by then, and nobody may start a session here again.
-                fs::write(&key, "").map_err(said)?;
+                fs::write(&approvals, "nobody\nwrote this\n").map_err(said)?;
                 let refusal = refusals(home.config.clone(), Open::Existing(branch.to_string()))?;
                 let refusal = refusal.concat();
-                check(refusal.contains("항목이 없습니다"), "not refused", &refusal)?;
+                check(refusal.contains("승인 기록"), "not refused", &refusal)?;
                 check(refusal.contains("x/HEAD"), "not told", &refusal)?;
                 check(!ran()?, "the program runs after a refusal", what)?;
-                fs::remove_file(&key).map_err(said)?;
+                fs::remove_file(&approvals).map_err(said)?;
             }
             let mut ui = home.open(Open::Existing(branch.to_string()))?;
             ui.end()?;
@@ -1168,6 +1168,42 @@ pub(crate) fn cp21_refused_prompt_ends_the_recording_of_a_later_run() -> Tried {
         ui.end()?;
     }
     Ok(())
+}
+
+/// What the user changes between a prompt that was refused and the next one is the user's.
+pub(crate) fn cp21_change_after_a_refused_prompt_counts_as_the_agents() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), writes("a", "agent"), done()])?;
+    home.put("a", "before")?;
+    home.put("b", "before")?;
+    let mut ui = home.open(home.new_session())?;
+    ui.send(with_image("first"))?;
+    ui.until_turn(Turn::Waiting)?;
+    ui.until_turn(Turn::Idle)?;
+    ui.ways_back()?;
+    ui.send(with_image("second"))?;
+    until_returned(&mut ui)?;
+    let end = Instant::now() + PATIENCE;
+    until_free(
+        end,
+        "the files after the refused prompt are not taken",
+        || {
+            let (_, runs) = home.runs()?;
+            let runs = runs["runs"].as_array().ok_or("no runs")?;
+            Ok(runs.len() == 2 && runs.iter().all(|run| run["ended"].is_u64()))
+        },
+    )?;
+    home.put("b", "user")?;
+    ui.turn()?;
+
+    let message = mine(&ui.session).first().copied().ok_or("no message")?;
+    let look = ui.look(At::Message(message))?;
+    let agents: Vec<_> = listed(&look)
+        .into_iter()
+        .filter_map(|(path, _, mark)| (mark == '+').then_some(path))
+        .collect();
+    same("what is the agent's", agents, vec!["a"])?;
+    ui.end()
 }
 
 /// Another program takes the files from within a run on. The files after that run and the next

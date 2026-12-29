@@ -1,3 +1,4 @@
+mod apart;
 mod approvals;
 mod attach;
 mod branch;
@@ -23,6 +24,7 @@ mod fixture;
 mod git;
 mod git_panel;
 mod guidance;
+mod hooks;
 mod host_command;
 mod jobs;
 mod kept;
@@ -55,6 +57,29 @@ macro_rules! tests {
 }
 
 tests! {
+    apart:
+        cp04_folder_of_its_own_runs_what_the_repository_names
+        cp04_session_in_a_folder_of_its_own_changes_the_users_or_another_branch
+        cp07_what_the_policy_denies_is_open_in_a_folder_of_its_own
+        cp07_what_the_policy_denies_later_is_open_in_a_folder_that_is_there
+        cp21_folder_of_its_own_goes_with_more_than_the_user_was_told
+        cp21_folder_of_its_own_is_left_half_made_or_goes_with_work_in_it
+        cp21_git_that_outlives_a_killed_start_leaves_a_folder_behind
+        cp21_removal_of_a_folder_that_is_killed_leaves_half_of_it
+        cp21_two_deletions_at_once_take_a_folder_along_unsaid
+        cp21_commit_on_no_branch_goes_with_the_folder
+        cp21_file_that_the_sandbox_closes_goes_uncounted
+        cp21_folder_that_git_is_to_keep_goes
+        cp21_work_in_a_submodule_goes_with_the_folder_unsaid
+        cp21_one_repository_in_the_folder_goes_for_another
+        cp21_change_that_git_has_put_aside_goes_with_the_folder_unsaid
+        cp21_folder_with_a_name_in_parts_never_goes
+        cp21_what_became_of_a_folder_is_not_said_when_the_answer_is_another
+        cp21_staged_change_goes_with_the_folder_uncounted
+        cp21_folder_whose_repository_is_gone_stays_unsaid
+        cp21_folder_that_cannot_be_opened_counts_as_empty
+        cp05_folder_of_its_own_is_made_of_what_is_no_whole_repository
+        cp12_yes_to_a_skill_counts_for_another_content_in_a_folder_of_its_own;
     branch:
         cp21_model_hears_what_was_cut_off
         cp21_branch_changes_the_earlier_session
@@ -75,6 +100,7 @@ tests! {
         cp21_slow_recording_holds_up_the_run_or_is_not_said
         cp08_refused_prompt_holds_up_what_its_ui_says_next
         cp21_refused_prompt_ends_the_recording_of_a_later_run
+        cp21_change_after_a_refused_prompt_counts_as_the_agents
         cp08_prompt_that_waits_for_the_files_holds_up_the_end
         cp21_large_folder_is_recorded_or_not_said
         cp21_file_that_was_closed_comes_back_older_than_it_was
@@ -166,6 +192,17 @@ tests! {
         cp12_yes_counts_for_a_file_that_the_user_was_not_shown
         cp04_skill_that_the_agent_wrote_counts_as_the_users_own
         #[cfg(target_os = "macos")] cp05_confirmed_skill_that_cannot_be_copied_stops_every_start;
+    hooks:
+        cp29_hook_of_the_repository_runs
+        cp29_hook_runs_outside_the_sandbox
+        cp29_hook_answers_an_approval
+        cp29_agent_writes_a_hook_for_later
+        cp29_turned_off_hook_runs_again
+        cp29_field_of_a_hook_is_lost_on_its_way
+        cp29_panel_shows_another_state_than_the_hooks_have
+        cp12_words_of_a_hook_look_like_words_of_the_user
+        cp08_hook_outlives_a_stopped_run
+        cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it;
     cp16:
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown
@@ -198,11 +235,16 @@ tests! {
         cp30_conversation_goes_to_the_maker_before_the_choice_while_pi_has_not_taken_it
         cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read
         cp30_refused_request_shows_a_raw_error_or_is_sent_again
+        cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again
         cp30_turn_that_runs_stops_when_the_user_changes_the_maker
         cp30_choice_that_is_not_written_down_changes_the_model
         cp30_choice_without_a_key_changes_the_model_or_says_nothing
         cp30_branch_goes_on_with_another_model_than_the_chosen_one
-        cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone;
+        cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone
+        cp30_conversation_without_its_key_does_not_open_or_sends_unasked
+        cp30_change_of_maker_is_not_said
+        cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted
+        cp30_session_without_its_first_key_does_not_open_or_sends_unasked;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token
@@ -345,6 +387,7 @@ tests! {
         cp11_connection_without_the_token_is_answered
         cp11_prompts_without_end_stop_the_session
         cp11_prompts_that_come_back_hold_the_link
+        issue_206_prompt_is_lost_or_looks_unsent_after_a_kill
         cp11_start_that_fails_gives_no_reason
         cp11_list_shows_another_session_than_there_is;
     memory:

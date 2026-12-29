@@ -63,6 +63,9 @@ pub fn link(commands: usize) -> (Link, FarEnd) {
     (Link { updates, commands }, far)
 }
 
+/// The folder of its own that the session of `apart` works in.
+const APART: &str = "~/.piecrust-work/parser-1a2b3c4d";
+
 /// The kind of thing that PieCrust itself says at the end of a turn, on several lines.
 const ANNOUNCED: &str = "에이전트의 커밋 2개를 저장소로 꺼냈습니다.\n\
     abc1234 파서가 Windows 줄바꿈을 남기지 않게 한다\n\
@@ -89,7 +92,7 @@ const NO_KEY: &str = "Anthropic의 API key가 없습니다. 터미널에서 이 
     security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
     까닭: Keychain에 항목이 없습니다.\n\
     명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\
-    -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다";
+    -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.";
 
 /// The line of the session about this, as it words it.
 fn settled(what: &What, ending: &Ending) -> String {
@@ -130,6 +133,15 @@ pub fn attached(number: u64, workspace: &str, session: Session) -> Update {
     }
 }
 
+/// The same, for a session in a folder of its own that was made from `~/work/parser`.
+fn apart(mut update: Update) -> Update {
+    if let Update::Attached { folder, .. } = &mut update {
+        folder.chosen = "~/work/parser".into();
+        folder.branch = Some(Text::new("piecrust/1a2b3c4d"));
+    }
+    update
+}
+
 /// A line in the list of sessions, with the id that [`id`] makes of the number.
 #[expect(clippy::expect_used, reason = "16 digits are an id")]
 pub fn entry(
@@ -143,6 +155,7 @@ pub fn entry(
     SessionEntry {
         id: id(number).parse().expect("16 digits"),
         workspace: Text::new(workspace),
+        branch: None,
         name: None,
         first_prompt: Text::new(prompt),
         last_used: now.map_or(0, |now| now.as_secs()) - minutes * 60,
@@ -176,7 +189,8 @@ impl Replay {
     /// `build` (it runs in a process of another build), `approval` (it asks one question after
     /// the other), `servers` (a `short` with three servers: 5173 runs without an address, 3000
     /// runs and is offered, 8080 stopped; an offer of 5173 fails, so that no browser opens),
-    /// `terminal` (a shell with a prompt) or `terminal-ended` (its shell has ended).
+    /// `terminal` (a shell with a prompt), `terminal-ended` (its shell has ended) or `apart` (a
+    /// `short` in a folder of its own, on a branch).
     pub fn new(name: &str) -> io::Result<Self> {
         let (name, address) = name.split_once(' ').unwrap_or((name, ""));
         let replay = Self {
@@ -192,7 +206,7 @@ impl Replay {
 
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
-            "short" | "servers" | "untouched" | "account" => fixtures::short_session(),
+            "short" | "servers" | "untouched" | "account" | "apart" => fixtures::short_session(),
             "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
@@ -381,7 +395,9 @@ impl Process {
             ("build", _) => self.tell(Update::OtherBuild)?,
             (_, Some(_)) => {
                 let events = replay.events().unwrap_or_default();
-                self.attach(1, "~/work/parser", events)?;
+                let apart = replay.name == "apart";
+                let workspace = if apart { APART } else { "~/work/parser" };
+                self.attach(1, workspace, events)?;
             }
         }
         // After the session: a new one has no servers.
@@ -419,7 +435,12 @@ impl Process {
         self.answer.clear();
         self.queued.clear();
         self.said.clear();
-        self.tell(attached(number, workspace, session))
+        let update = attached(number, workspace, session);
+        self.tell(if workspace == APART {
+            apart(update)
+        } else {
+            update
+        })
     }
 
     fn event(&mut self, event: Event) -> Sent<Vec<Effect>> {
@@ -554,7 +575,7 @@ impl Process {
                     let answer = self.keep(&kept);
                     self.tell(Update::Kept(kept, answer))?;
                 }
-                Ok(Command::Open(Open::New(workspace))) => {
+                Ok(Command::Open(Open::New(workspace) | Open::Apart(workspace))) => {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
                 }
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
@@ -618,7 +639,7 @@ impl Process {
                 let has = |entry: &&SessionEntry| {
                     words
                         .as_ref()
-                        .is_some_and(|words| words.are_in(entry.title()))
+                        .is_some_and(|words| words.are_in(&entry.title()))
                 };
                 let hit = |entry: &SessionEntry| Hit {
                     id: entry.id.clone(),
@@ -920,6 +941,7 @@ pub fn found(ask: &Ask) -> Found {
             Ok(format!("http://p-0000000000000000.localhost:{port}/")),
         ),
         Ask::Withdraw(port) => Found::Withdrawn(*port, Ok(())),
+        Ask::Plugins(_) => Found::Plugins(Ok(Box::new(fixtures::plugins()))),
     }
 }
 

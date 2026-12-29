@@ -8,13 +8,14 @@ fn cp12_session_has_another_title_than_its_name() {
         let entry = SessionEntry {
             id: "0000000000000001".parse().unwrap(),
             workspace: Text::new("/work"),
+            branch: None,
             last_used: 0,
             first_prompt: Text::new(prompt),
             name: name.map(Text::new),
             running: false,
             approvals: 0,
         };
-        entry.title().to_owned()
+        entry.title().into_owned()
     };
     assert_eq!(titled(Some("이름"), "첫 메시지"), "이름");
     assert_eq!(titled(None, "\n  \n첫 줄\n둘째 줄"), "첫 줄");

@@ -138,7 +138,7 @@ impl Sessions {
             return;
         };
         let mut file = Draft::default();
-        file.insert_line(&format!("~/{}", export_name(entry.title())));
+        file.insert_line(&format!("~/{}", export_name(&entry.title())));
         self.does = Does::Export(file);
     }
 
@@ -507,8 +507,8 @@ impl Sessions {
 
 fn title(entry: &SessionEntry) -> String {
     match entry.title() {
-        "" => "(빈 대화)".to_owned(),
-        title => title.to_owned(),
+        title if title.is_empty() => "(빈 대화)".to_owned(),
+        title => title.into_owned(),
     }
 }
 
@@ -540,5 +540,9 @@ fn draw_state(buffer: &mut Buffer, area: Rect, entry: &SessionEntry, open: bool,
     }
     let about = format!(" · {age} · ");
     x = paint(buffer, rest(x), &about, theme::QUIET);
+    if let Some(branch) = &entry.branch {
+        x = paint(buffer, rest(x), branch.as_str(), theme::QUIET);
+        x = paint(buffer, rest(x), " · ", theme::QUIET);
+    }
     paint_path(buffer, rest(x), entry.workspace.as_str(), theme::QUIET);
 }

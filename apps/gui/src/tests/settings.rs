@@ -535,13 +535,13 @@ fn cp12_gui_what_explains_a_missing_key_is_cut_off() {
         security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
         까닭: Keychain에 항목이 없습니다.\n\
         명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\
-        -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다";
+        -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.";
     let refused = "Anthropic의 API key를 읽지 못했습니다: Keychain이 거부했습니다. 허용하지 않았다면 \
         다시 시도할 때 허용하세요. 다시 넣으려면 터미널에서 이 명령을 실행하세요.\n\
         security delete-generic-password -s PieCrust -a anthropic-api-key && \
         security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
         명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\
-        -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다";
+        -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.";
     let of = |size| [(size, missing), (size, refused)];
     for (size, why) in [USUAL, SMALL].into_iter().flat_map(of) {
         let mut ui = Ui::begin(size, false, Some(Open::New("/work".into())));

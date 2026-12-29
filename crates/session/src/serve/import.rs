@@ -57,6 +57,7 @@ pub(crate) fn import(places: &Places, workspace: &str, file: &str) -> Result<Ses
         choice: Choice::default(),
         approvals: 0,
         from: None,
+        apart: None,
     };
     keep(&held, &mut record.as_bytes(), &session, &[], None, &about)?;
     Ok(id)

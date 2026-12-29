@@ -15,6 +15,7 @@ piecrust-protocol = { version = "0.0.0", path = "../protocol" }
 serde_json = "1.0.157"
 # The time of day where the user is, which std does not know.
 time = { version = "0.3.55", default-features = false, features = ["local-offset"] }
+# What vim moves over is a character as a person sees it.
 # The commands of a UI, from its threads into the loop below. A closed channel gives back what it
 # did not take, which that of std does not.
 tokio = { version = "1.54.2", default-features = false, features = ["sync"] }
