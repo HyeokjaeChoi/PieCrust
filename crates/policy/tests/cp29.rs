@@ -102,6 +102,12 @@ fn cp29_unused_part_of_a_hook_is_not_named() {
             Why::NotShown,
         ),
         (
+            "PreToolUse",
+            json!({"matcher": "Edit\nWrite"}),
+            json!({}),
+            Why::NotShown,
+        ),
+        (
             "SessionStart",
             json!({"matcher": "clear | compact"}),
             json!({}),
@@ -254,6 +260,20 @@ fn cp29_hooks_beyond_the_limit_are_used_or_not_named() {
     assert_eq!(found.hooks.len(), MAX_HOOKS);
     assert_eq!(found.unused.len(), 1);
     assert_eq!(found.unused[0].why, Why::TooMany);
+
+    // Unknown top-level fields count toward MAX_HOOKS and cannot push past the cap.
+    let mut map = serde_json::Map::new();
+    for i in 0..=MAX_HOOKS {
+        map.insert(format!("extra_{i}"), json!(1));
+    }
+    map.insert(
+        "hooks".to_owned(),
+        json!({"Stop": [{"hooks": [{"type": "command", "command": "x"}]}]}),
+    );
+    let found = parse(&Value::Object(map).to_string()).unwrap();
+    assert_eq!(found.hooks, []);
+    assert_eq!(found.unused.len(), MAX_HOOKS + 1);
+    assert_eq!(found.unused[MAX_HOOKS].why, Why::TooMany);
 }
 
 #[test]

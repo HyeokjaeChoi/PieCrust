@@ -165,6 +165,10 @@ pub fn parse(text: &str) -> Result<Hooks, NotHooks> {
     let mut found = Hooks::default();
     for (field, _) in fields {
         if !matches!(field.as_str(), "hooks" | "description" | "$schema") {
+            if found.hooks.len() + found.unused.len() >= MAX_HOOKS {
+                found.leave(field, None, Why::TooMany);
+                return Ok(found);
+            }
             found.leave(field, None, Why::Field(field.clone()));
         }
     }
@@ -173,8 +177,9 @@ pub fn parse(text: &str) -> Result<Hooks, NotHooks> {
             return Err(NotHooks);
         };
         for group in groups {
-            for one in read_group(event, group) {
-                if found.hooks.len() + found.unused.len() == MAX_HOOKS {
+            let left = MAX_HOOKS.saturating_sub(found.hooks.len() + found.unused.len());
+            for one in read_group(event, group, left.saturating_add(1)) {
+                if found.hooks.len() + found.unused.len() >= MAX_HOOKS {
                     found.leave(event, None, Why::TooMany);
                     return Ok(found);
                 }
@@ -204,8 +209,9 @@ impl Unused {
     }
 }
 
-/// Every hook of the group, used or not. What is wrong with the group is wrong with each of them.
-fn read_group(event: &str, group: &Json<'_>) -> Vec<Result<Hook, Unused>> {
+/// Every hook of the group, used or not, up to `limit`. What is wrong with the group is wrong
+/// with each of them.
+fn read_group(event: &str, group: &Json<'_>, limit: usize) -> Vec<Result<Hook, Unused>> {
     let hooks = group.member("hooks").map_or(&[][..], Json::items);
     let of_group = matcher(event, group);
     if hooks.is_empty() {
@@ -219,7 +225,7 @@ fn read_group(event: &str, group: &Json<'_>) -> Vec<Result<Hook, Unused>> {
             .and_then(|(when, matcher)| read_hook(when, matcher, hook))
             .map_err(|why| Unused::new(event, command, why))
     };
-    hooks.iter().map(read).collect()
+    hooks.iter().take(limit).map(read).collect()
 }
 
 fn matcher(event: &str, group: &Json<'_>) -> Result<(When, Option<String>), Why> {
@@ -237,7 +243,9 @@ fn matcher(event: &str, group: &Json<'_>) -> Result<(When, Option<String>), Why>
     match (when, matcher) {
         // Claude Code reads none there either.
         (When::UserPromptSubmit | When::Stop, _) | (_, None) => Ok((when, None)),
-        (_, Some(matcher)) if shows(matcher).is_none() => Err(Why::NotShown),
+        (_, Some(matcher)) if matcher.contains('\n') || shows(matcher).is_none() => {
+            Err(Why::NotShown)
+        }
         (When::SessionStart, Some(matcher)) if never_starts(matcher) => Err(Why::NeverMatches),
         (_, Some(matcher)) => Ok((when, Some(matcher.to_owned()))),
     }
