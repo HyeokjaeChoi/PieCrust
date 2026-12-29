@@ -402,7 +402,7 @@ impl<W: Write> Agent<W> {
                     json!({
                         "sessionId": entry.id.to_string(),
                         "cwd": entry.workspace.as_str(),
-                        "title": harmless(&theirs(entry.title())),
+                        "title": harmless(&theirs(&entry.title())),
                         "updatedAt": utc(entry.last_used),
                     })
                 });
