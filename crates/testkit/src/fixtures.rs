@@ -967,6 +967,22 @@ pub fn status() -> Vec<Event> {
         .collect()
 }
 
+/// The models that pi says it has once the key of `MiniMax` is there too.
+pub fn two_makers() -> Event {
+    let models = [
+        ("claude-haiku-4-5", "Claude Haiku 4.5"),
+        ("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+        ("claude-opus-5-5", "Claude Opus 5.5"),
+        ("MiniMax-M4", "MiniMax M4"),
+        ("MiniMax-M3.1-Flash", "MiniMax M3.1 Flash"),
+    ];
+    let models = models.map(|(id, name)| Model {
+        id: Text::new(id),
+        name: Text::new(name),
+    });
+    Event::Reported(Report::Models(models.to_vec()))
+}
+
 /// What a session has cost with a limit, a fast model and another model that has answered.
 pub fn costs() -> Cost {
     let texts = |ids: &[&str]| ids.iter().map(|id| Text::new(id)).collect();

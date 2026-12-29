@@ -13,7 +13,7 @@ use crate::shared::kit::{
     TextStyle, Tx, button, col, disclosure, el, faint_button, icon_button, interface_words, label,
     lines_field, meanwhile, paragraph, path, row, side_row, tag, unfolding,
 };
-use crate::shared::kit::{SEEN, TO_INPUT, TRASH, UNDO};
+use crate::shared::kit::{SEEN, TO_INPUT, TRASH, UNDO, syntax_theme};
 use crate::shared::panel::{self, Summary, Top, panel, source_mark};
 
 pub(crate) const NAME: &str = "바뀐 내용";
@@ -109,6 +109,7 @@ pub(crate) fn view<S: 'static>(
         .header_height(theme::BAR)
         .labels(|label| korean(&label))
         .look(look(k))
+        .syntax_theme(syntax_theme(k))
         // The list marks it.
         .on_visible_file(|_, _| ())
         .build(state, &interface_words(k))

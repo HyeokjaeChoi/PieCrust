@@ -30,11 +30,14 @@ use piecrust_client::{
     Servers, SessionEntry, SessionId, SettingsFile, SignInCard, State, Update, Watch, Weighed,
     export_name, mcp_follow,
 };
+use piecrust_core::cost::Switch;
+use piecrust_core::makers::Maker;
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
 use crate::pages::chat::{self, Chat};
+use crate::pages::environment;
 use crate::pages::sessions::{self, Sessions};
 use crate::pages::terminal;
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
@@ -103,9 +106,12 @@ enum Dialog {
     /// Asks before the server on this port is opened to the user's own browser. A yes counts from
     /// this time of the window's clock on.
     Offer(u16, f64),
-    /// Asks before the user's own browser opens the page of this card. A yes counts as above, and
-    /// not before the end of the card was in sight. `None` until it is known whether it is.
-    SignIn(Box<SignInCard>, f64, Option<bool>),
+    /// Asks before the user's own browser opens the page of this card.
+    SignIn(Box<SignInCard>, Yes),
+    /// Asks before the web search is turned on, with the switch whose words are shown.
+    Search(Box<Switch>, Yes),
+    /// What becomes of what a maker gets, and how to put its key in.
+    Key(&'static Maker),
     Shortcuts,
     Ask(Question),
     /// The name that this session gets, as it is typed.
@@ -114,6 +120,26 @@ enum Dialog {
     Branch(Box<Place>),
     Settings,
     Doctor,
+}
+
+/// When the yes of a dialog counts: as [`App::after_a_double_click`] says, and not before the end
+/// of what it is about was in sight.
+#[derive(Clone, Copy)]
+struct Yes {
+    from: f64,
+    /// Whether all was in sight once. `None` until it is known whether it is.
+    read: Option<bool>,
+}
+
+impl Yes {
+    fn new(tx: &mut Tx) -> Self {
+        let from = App::after_a_double_click(tx);
+        Self { from, read: None }
+    }
+
+    fn counts(self, tx: &Tx) -> bool {
+        self.read == Some(true) && tx.clock() >= self.from
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -179,6 +205,8 @@ fn show_window(
     // Before the window runs, so that a click that starts it is heard too.
     let clicked = inbox.clicks();
     on_click(move |click| clicked(click.id));
+    // On this thread the window draws, so code is coloured beside it from here on.
+    piecrust_colour::work_beside(inbox.wakes());
     window(inbox, desk, layout, voice, choices).run();
     let _ended = ended.recv_timeout(LAST_COMMANDS);
 }
@@ -298,6 +326,7 @@ impl App {
         }) {
             tx.animated();
         }
+        changed |= piecrust_colour::here().take();
         self.follow_desk();
         if let Some(session) = self.inbox.take_click() {
             changed = true;
@@ -395,7 +424,13 @@ impl App {
         self.looks_around = false;
         if matches!(
             self.dialog,
-            Some(Dialog::Ask(_) | Dialog::Branch(_) | Dialog::Offer(..) | Dialog::SignIn(..))
+            Some(
+                Dialog::Ask(_)
+                    | Dialog::Branch(_)
+                    | Dialog::Offer(..)
+                    | Dialog::SignIn(..)
+                    | Dialog::Search(..)
+            )
         ) {
             self.dialog = None;
         }
@@ -533,6 +568,14 @@ impl App {
                 // It was waited for, so it fades in where it was asked for.
                 tx.animated();
             }
+        }
+        // The switch that the question was asked with is not there any more: somebody else turned
+        // it on, or the session takes no order. Another session or an approval that came up has
+        // dropped the question above, and the keyboard stays with them.
+        let moot = matches!(&self.dialog, Some(Dialog::Search(asked, _))
+            if environment::switch(self.chat.session()).as_ref() != Some(asked.as_ref()));
+        if moot {
+            self.close_dialog(tx);
         }
     }
 
@@ -759,10 +802,11 @@ impl App {
             Request::Export(id) => self.export(id, tx),
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
             Request::Browse(port) => self.browse(port, tx),
-            Request::SignIn(card) => {
-                let from = Self::after_a_double_click(tx);
-                self.dialog = Some(Dialog::SignIn(card, from, None));
-            }
+            Request::SignIn(card) => self.dialog = Some(Dialog::SignIn(card, Yes::new(tx))),
+            Request::Key(maker) => self.dialog = Some(Dialog::Key(maker)),
+            // Off is sent at once, and on is asked first.
+            Request::Search(switch) if switch.on => self.send(Command::Order(switch.order), tx),
+            Request::Search(switch) => self.dialog = Some(Dialog::Search(switch, Yes::new(tx))),
             Request::Look(ask) => drop(self.look(ask)),
             Request::Mention(file) => {
                 self.chat.mention(&file);
@@ -906,12 +950,12 @@ impl App {
     /// Something of what the open dialog says lies below, or nothing any more. Returns whether that
     /// changes what it shows. What was read once stays read.
     fn dialog_goes_on(&mut self, more: bool) -> bool {
-        let Some(Dialog::SignIn(_, _, read)) = &mut self.dialog else {
+        let Some(Dialog::SignIn(_, yes) | Dialog::Search(_, yes)) = &mut self.dialog else {
             return false;
         };
-        let before = *read;
-        *read = Some(before == Some(true) || !more);
-        *read != before
+        let before = yes.read;
+        yes.read = Some(before == Some(true) || !more);
+        yes.read != before
     }
 
     /// The user has seen the whole card and said yes.
@@ -920,16 +964,29 @@ impl App {
         reason = "only for the user's own press, and only what the card was about"
     )]
     fn open_sign_in(&mut self, tx: &mut Tx) {
-        let Some(Dialog::SignIn(card, from, Some(true))) = &self.dialog else {
+        let Some(Dialog::SignIn(card, yes)) = &self.dialog else {
             return;
         };
-        if tx.clock() < *from {
+        if !yes.counts(tx) {
             return;
         }
         let page = card.page.clone();
         self.close_dialog(tx);
         let failed = tx.open_url(&page).is_err();
         self.beside.mcp.unopened = failed.then_some(page);
+    }
+
+    /// The user has read what the search means and said yes.
+    fn turn_search_on(&mut self, tx: &mut Tx) {
+        let Some(Dialog::Search(asked, yes)) = &self.dialog else {
+            return;
+        };
+        if !yes.counts(tx) {
+            return;
+        }
+        let order = asked.order.clone();
+        self.close_dialog(tx);
+        self.send(Command::Order(order), tx);
     }
 
     /// The user has read the warning and said yes.
@@ -1094,6 +1151,16 @@ impl App {
             Some(
                 Dialog::Offer(..) | Dialog::SignIn(..) | Dialog::Ask(Question::RemovePlugin(_)),
             ) => panel::focus(None, tx),
+            // Back to the switch, if its panel is still there.
+            Some(Dialog::Search(..))
+                if let Some(panel) = self.layout.of_id("environment")
+                    && self.layout.shows(panel) =>
+            {
+                match environment::switch(self.chat.session()) {
+                    Some(_) => tx.focus(environment::SWITCH, tx.by_keys()),
+                    None => panel::focus(None, tx),
+                }
+            }
             _ => chat::focus(tx),
         }
     }

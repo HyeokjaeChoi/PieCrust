@@ -2,20 +2,22 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 
 use piecrust_client::{MAX_NAME, OFFER_WARNING, SignInCard, State, what_goes};
-use piecrust_core::quoted;
+use piecrust_core::cost::Switch;
+use piecrust_core::makers::Maker;
+use piecrust_core::{keys, quoted};
 
 use super::choices::{self, words};
 use super::panels::{self, Panel, Place, Side};
-use super::{App, Dialog, Question, branch};
+use super::{App, Dialog, Question, Yes, branch};
 use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, SQUARES,
-    ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, col,
-    copy_button, danger, dialog_pops, dot, el, field, grip, icon_button, keycaps, kit, label, mark,
-    panel, paragraph, primary, row, scrolling, scrolls, side_row, signed, waiting_item,
-    waits_for_another,
+    Button, Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, SQUARES,
+    ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, coded, col,
+    copy_button, copyable, danger, dialog_pops, dot, el, field, grip, icon_button, keycaps, kit,
+    label, mark, panel, paragraph, primary, row, scrolling, scrolls, side_row, signed, tag,
+    waiting_item, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -106,7 +108,9 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     match &app.dialog {
         Some(Dialog::Link(address)) => ask_about(address, k, &mut layers),
         Some(Dialog::Offer(port, _)) => offer(*port, k, &mut layers),
-        Some(Dialog::SignIn(card, _, read)) => sign_in(card, *read, k, &mut layers),
+        Some(Dialog::SignIn(card, yes)) => sign_in(card, *yes, k, &mut layers),
+        Some(Dialog::Search(asked, yes)) => ask_to_search(asked, *yes, k, &mut layers),
+        Some(Dialog::Key(maker)) => key_page(app, maker, k, &mut layers),
         Some(Dialog::Shortcuts) => shortcuts(app, height, k, &mut layers),
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
@@ -711,11 +715,10 @@ fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
     framed(card, k, content, buttons, layers);
 }
 
-/// Where the user signs in at an MCP server, and who gets what of it.
-fn sign_in(card: &SignInCard, read: Option<bool>, k: &Kit, layers: &mut Vec<El>) {
-    let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 열 수 있습니다";
-    let more = (read == Some(false)).then(|| paragraph(more, theme::NOTE, k.fg.muted).w_full());
-    // Where the card is higher than the window, both stay in sight, and the yes waits for the end.
+/// The answers of a question whose yes counts only once all of it was in sight, and until then
+/// `more`. Where the card is higher than the window, both stay in sight.
+fn answers(yes: Yes, more: &str, to_yes: Button, k: &Kit) -> Vec<El> {
+    let more = (yes.read == Some(false)).then(|| paragraph(more, theme::NOTE, k.fg.muted).w_full());
     // Their keys hold the keyboard at the no when the words before them go.
     let answers = [
         button("취소", k)
@@ -723,13 +726,26 @@ fn sign_in(card: &SignInCard, read: Option<bool>, k: &Kit, layers: &mut Vec<El>)
             .build(k)
             .key("no")
             .autofocus(),
-        button("브라우저에서 열기", k)
-            .aria_disabled(read != Some(true))
-            .on_press(App::open_sign_in)
+        to_yes
+            .aria_disabled(yes.read != Some(true))
             .build(k)
             .key("yes"),
     ];
-    let buttons = more.into_iter().chain(answers).collect();
+    more.into_iter().chain(answers).collect()
+}
+
+fn asking(name: &str, title: &str) -> Card {
+    Card::alert(name, title)
+        .width(theme::DIALOG)
+        .close_button(false)
+        .on_close_tx(close)
+}
+
+/// Where the user signs in at an MCP server, and who gets what of it.
+fn sign_in(card: &SignInCard, yes: Yes, k: &Kit, layers: &mut Vec<El>) {
+    let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 열 수 있습니다";
+    let to_yes = button("브라우저에서 열기", k).on_press(App::open_sign_in);
+    let buttons = answers(yes, more, to_yes, k);
     let lines = card.lines.iter().map(|(what, says)| {
         col()
             .w_full()
@@ -745,11 +761,82 @@ fn sign_in(card: &SignInCard, read: Option<bool>, k: &Kit, layers: &mut Vec<El>)
         .child(paragraph(server, theme::BODY_STRONG, k.fg.neutral))
         .child(col().w_full().gap(S2).children(lines))
         .child(col().w_full().gap(S2).children(notes));
-    let card = Card::alert("sign-in", SignInCard::QUESTION)
+    framed(
+        asking("sign-in", SignInCard::QUESTION),
+        k,
+        content,
+        buttons,
+        layers,
+    );
+}
+
+/// The user's only yes to every search of the session, so all that it means stands before it, and
+/// Enter does not give it.
+fn ask_to_search(asked: &Switch, yes: Yes, k: &Kit, layers: &mut Vec<El>) {
+    let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 켤 수 있습니다";
+    let to_yes = button("켜기", k)
+        .press_on_return(false)
+        .on_press(App::turn_search_on);
+    let buttons = answers(yes, more, to_yes, k);
+    let content = paragraph(asked.about.as_str(), theme::BODY, k.fg.neutral).w_full();
+    let title = format!("{}을 켤까요?", asked.name);
+    framed(asking("search", &title), k, content, buttons, layers);
+}
+
+/// Who gets what is sent with the key of this maker, and how to put it in. There is no field:
+/// no key goes through this window.
+fn key_page(app: &App, maker: &'static Maker, k: &Kit, layers: &mut Vec<El>) {
+    let mut parts = keys::page(maker);
+    let put = parts.pop();
+    let fact = |(title, words): (&str, String)| {
+        let title = row()
+            .w(theme::TERM)
+            // Level with the first line of the words.
+            .h(theme::BODY.line_height)
+            .center_y()
+            .child(tag(title, theme::SMALL, k.fg.muted));
+        row()
+            .w_full()
+            .gap(S3)
+            .items_start()
+            .child(title)
+            .child(paragraph(words, theme::BODY, k.fg.neutral).grow(1.0))
+    };
+    let facts = col().w_full().gap(S2).children(parts.into_iter().map(fact));
+    let put = put.map(|(title, words)| {
+        let command = keys::command(maker);
+        // All of the text in its order, with the command in a box where it stands.
+        let (before, after) = words.split_once(&command).unwrap_or((words.as_str(), ""));
+        let lines = |text: &str| {
+            let lines = text.split('\n').filter(|line| !line.is_empty());
+            let lines = lines.map(|line| coded(line, theme::BODY, k.fg.neutral));
+            lines.collect::<Vec<El>>()
+        };
+        col()
+            .w_full()
+            .pt(S4)
+            .gap(S2)
+            .child(
+                tag(title, theme::UI_STRONG, k.fg.neutral)
+                    .role("heading")
+                    .level(2),
+            )
+            .children(lines(before))
+            .child(copyable(
+                k,
+                &command,
+                &app.choices.steps,
+                |app: &mut App| &mut app.choices.steps,
+            ))
+            .children(lines(after))
+    });
+    let card = Card::new("key", format!("{}의 API key", maker.name))
         .width(theme::DIALOG)
         .close_button(false)
         .on_close_tx(close);
-    framed(card, k, content, buttons, layers);
+    let content = col().w_full().child(facts).children(put);
+    let done = button("닫기", k).on_press(close).build(k).autofocus();
+    framed(card, k, content, vec![done], layers);
 }
 
 /// A question before something ends or goes. The answer that changes nothing has the keyboard, so that Enter
