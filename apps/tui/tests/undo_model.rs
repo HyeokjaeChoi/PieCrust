@@ -729,6 +729,7 @@ impl World<'_> {
         // The command may have been stopped before it took the empty folder away.
         drop(fs::remove_dir(workspace.join("d")));
 
+        let run = self.model.runs.len();
         self.model.runs.push(Run {
             session: self.model.current,
             before,
@@ -738,9 +739,24 @@ impl World<'_> {
         });
         let here = self.model.here();
         here.fresh = false;
-        here.lost.push(here.messages.len());
         self.count("kill in a turn");
-        self.start(self.model.current)
+        self.start(self.model.current)?;
+        // A kill after pi reported the user's message may keep it without an answer.
+        let kept_turn = self
+            .ui
+            .as_ref()
+            .is_some_and(|ui| ui.conversation().last() == Some(&(text.clone(), None)));
+        let here = self.model.here();
+        if kept_turn {
+            here.messages.push(Message {
+                run,
+                text,
+                answer: None,
+            });
+        } else {
+            here.lost.push(here.messages.len());
+        }
+        Ok(())
     }
 
     /// None if it is refused.

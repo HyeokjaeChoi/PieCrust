@@ -253,9 +253,13 @@ impl Served {
         // One that is skipped here is made up for by the next one, or by the end.
         let saving = self.saving.as_ref().is_some_and(|save| !save.is_finished());
         let unsure = session.is_unsure();
-        let due = self.unsaved && session.turn() == Turn::Idle || unsure != self.unsure;
+        let idle = session.turn() == Turn::Idle;
+        let due = self.unsaved && idle || unsure != self.unsure;
         if due && !saving {
-            self.unsaved = false;
+            // Only the view at rest has the finished turn; a save in between leaves it due.
+            if idle {
+                self.unsaved = false;
+            }
             self.unsure = unsure;
             self.write_about();
             self.saving = Some(self.save(session.clone()));

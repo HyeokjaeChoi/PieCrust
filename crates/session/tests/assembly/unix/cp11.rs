@@ -170,7 +170,13 @@ fn until_kept(home: &Home, id: &str) -> Tried {
     let lock = home.places.lock(&id.parse().map_err(said)?);
     let view = lock.with_file_name("view.json");
     let patience = Instant::now() + PATIENCE;
-    while !view.exists() {
+    let at_rest = || -> bool {
+        let Ok(bytes) = fs::read(&view) else {
+            return false;
+        };
+        serde_json::from_slice::<Session>(&bytes).is_ok_and(|session| session.turn() == Turn::Idle)
+    };
+    while !at_rest() {
         check(Instant::now() < patience, "no view", &view)?;
         thread::yield_now();
     }
