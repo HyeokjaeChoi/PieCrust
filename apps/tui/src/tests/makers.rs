@@ -67,7 +67,9 @@ fn cp30_maker_without_a_key_looks_usable() {
     ui.events([Event::Reported(Report::Models(models))]);
     let title = format!("MiniMax 모델 ({untried})");
     assert!(ui.screen().contains(&title), "{}", ui.screen());
-    assert!(!ui.screen().contains("API key가 없는"), "{}", ui.screen());
+    let screen = ui.screen();
+    let (_, without) = screen.split_once("API key가 없는 제공사").unwrap();
+    assert!(!without.contains("MiniMax"), "{screen}");
     // Its old row is gone, so the mark returns to the model in use rather than another item.
     assert!(ui.find("▌ Claude Sonnet 4.6").is_some(), "{}", ui.screen());
     while ui.find("▌ MiniMax M4").is_none() {
