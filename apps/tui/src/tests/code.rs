@@ -148,21 +148,50 @@ fn budget_colours_of_the_largest_diff_take_too_long_or_fill_memory() {
     assert!(live < 16 << 20, "{live} bytes are live");
 }
 
-/// A lexer that gives up on hostile code does it by a panic that is caught. The hook hears of it
-/// all the same.
+/// Unexpected panics on the colour thread (outside lexing) or elsewhere still stop the terminal UI.
 #[test]
 fn cp10_lexer_that_gives_up_ends_the_terminal_ui() {
     let (sender, messages) = sync_channel(2);
     restore_on_panic(sender);
     let panics = |name: &str| {
         let thread = thread::Builder::new().name(name.into());
-        let caught = || panic::catch_unwind(|| panic!("a trap")).is_err();
+        let caught = || panic::catch_unwind(|| panic!("unexpected panic")).is_err();
         assert!(thread.spawn(caught).unwrap().join().unwrap());
         messages.try_recv().is_ok()
     };
     let of_colours = panics(piecrust_colour::THREAD);
     let of_another = panics("another");
     drop(panic::take_hook());
-    assert!(!of_colours, "the loop is told to stop");
+    assert!(
+        of_colours,
+        "an unexpected panic on the colour thread goes unheard"
+    );
     assert!(of_another, "a panic elsewhere goes unheard");
+}
+
+#[test]
+fn cp12_restyle_rejects_invalid_or_mid_utf8_ranges_without_underflow() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::Style;
+
+    use crate::shared::text::restyle;
+
+    let area = Rect::new(0, 0, 20, 1);
+    let mut buffer = Buffer::empty(area);
+    let text = "let 값 = 1;";
+    let style = Style::default().fg(Color::Magenta);
+    let (hi, lo) = (5, 3);
+    for bad in [hi..lo, 4..6, 6..10] {
+        restyle(&mut buffer, area, text, 0..text.len(), bad, style);
+    }
+    // Mid-UTF-8 shown.start and out-of-bounds shown.end must also never panic or underflow.
+    restyle(&mut buffer, area, text, 5..text.len(), 0..text.len(), style);
+    restyle(&mut buffer, area, text, 0..99, 0..99, style);
+    for x in 0..area.width {
+        assert_eq!(buffer[(x, 0)].fg, Color::Reset);
+    }
+    // A valid span past shown.end clamps safely to the visible window.
+    restyle(&mut buffer, area, text, 0..text.len(), 0..99, style);
+    assert_eq!(buffer[(0, 0)].fg, Color::Magenta);
 }

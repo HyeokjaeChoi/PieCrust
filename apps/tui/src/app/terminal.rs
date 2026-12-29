@@ -358,8 +358,8 @@ pub(crate) fn restore_on_panic(sender: SyncSender<Message>) {
     let print = panic::take_hook();
     let the_loop = thread::current().id();
     panic::set_hook(Box::new(move |info| {
-        // Caught where it happens: the screen goes on, and the code stays plain.
-        if thread::current().name() == Some(piecrust_colour::THREAD) {
+        // Caught inside `piecrust_colour::colour`: the screen goes on, and the code stays plain.
+        if piecrust_colour::is_lexing() {
             return;
         }
         restore();

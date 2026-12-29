@@ -166,9 +166,9 @@ pub(crate) fn restyle(
         u16::try_from(columns).unwrap_or(u16::MAX)
     };
     let (first, end) = (part.start.max(shown.start), part.end.min(shown.end));
-    if first < end {
+    if first < end && text.get(first..end).is_some() {
         let place = indent(area, columns(first));
-        let width = place.width.min(columns(end) - columns(first));
+        let width = place.width.min(columns(end).saturating_sub(columns(first)));
         buffer.set_style(Rect { width, ..place }, style);
     }
 }

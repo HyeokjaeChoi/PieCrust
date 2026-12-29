@@ -43,6 +43,22 @@ pub(crate) fn syntax_theme(k: &Kit) -> SyntaxTheme {
         })
 }
 
+fn valid_spans<T>(
+    code: &str,
+    spans: impl IntoIterator<Item = (Range<usize>, Ink)>,
+    mut paint: impl FnMut(Ink) -> Option<T>,
+) -> Vec<(Range<usize>, T)> {
+    spans
+        .into_iter()
+        .filter_map(|(range, of)| {
+            if range.is_empty() || code.get(range.clone()).is_none() {
+                return None;
+            }
+            Some((range, paint(of)?))
+        })
+        .collect()
+}
+
 /// For the code blocks of a document. A block that has no colours yet is plain.
 pub(crate) fn highlighter(k: &Kit) -> Highlighter {
     let inks = INKS.map(|one| (one, ink(k, one)));
@@ -54,11 +70,10 @@ pub(crate) fn highlighter(k: &Kit) -> Highlighter {
         let Some(spans) = lang.and_then(|lang| colourer.get(lang, code)) else {
             return Vec::new();
         };
-        let paint = |(range, of): &(Range<usize>, Ink)| {
-            let color = inks.iter().find(|(one, _)| one == of)?.1;
-            Some((range.clone(), Paint::Color(color)))
-        };
-        spans.iter().filter_map(paint).collect()
+        let paint = |of| inks.iter().find(|(one, _)| *one == of).map(|(_, c)| *c);
+        valid_spans(code, spans.iter().cloned(), |of| {
+            paint(of).map(Paint::Color)
+        })
     })
     .key(came)
 }
@@ -79,9 +94,7 @@ impl DiffHighlightProvider for Provider {
         let pending = spans.is_none();
         let runs = spans.unwrap_or_default().into_iter();
         ProvidedHighlights {
-            runs: runs
-                .map(|(range, of)| (range, Paint::Kind(kind(of))))
-                .collect(),
+            runs: valid_spans(text, runs, |of| Some(Paint::Kind(kind(of)))),
             pending,
         }
     }
@@ -198,5 +211,21 @@ mod tests {
         );
         assert!(block.highlight(Some("text"), "let a = 1;").is_empty());
         assert!(block.highlight(None, "let a = 1;").is_empty());
+    }
+
+    #[test]
+    fn cp12_gui_rejects_invalid_or_mid_utf8_colour_ranges() {
+        let code = "let 값 = 1;";
+        let (hi, lo) = (5, 3);
+        let bad = [
+            (0..0, Ink::Keyword),
+            (hi..lo, Ink::Keyword),
+            (4..6, Ink::Literal), // inside 3-byte UTF-8 '값' (bytes 4..7)
+            (0..99, Ink::Comment),
+            (0..3, Ink::Keyword),
+            (4..7, Ink::Literal),
+        ];
+        let kept = valid_spans(code, bad, |of| Some(kind(of)));
+        assert_eq!(kept, vec![(0..3, Syntax::Keyword), (4..7, Syntax::String)]);
     }
 }

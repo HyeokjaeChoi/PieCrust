@@ -4,10 +4,12 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher;
 use std::ops::Range;
+use std::panic::{self, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
@@ -26,11 +28,40 @@ const WAITING: usize = 64;
 /// What is kept at most, before all of it is coloured again.
 const MAX_KEPT: usize = 2048;
 const MAX_KEPT_SPANS: usize = 1 << 19;
-/// The name of the thread that colours. A lexer that gives up panics there, which is caught and
-/// leaves the code plain: a hook for panics must not take that for the end of the program.
+/// The name of the thread that colours. A lexer that gives up panics there, which is caught inside
+/// [`colour`] and leaves the code plain: check [`is_lexing`] in a panic hook so that a trap does
+/// not end the program while unexpected panics elsewhere on the thread still do.
 pub const THREAD: &str = "colour";
 /// Room for a lexer that goes deep with what is nested.
 const STACK: usize = 16 << 20;
+
+thread_local! {
+    static LEXING: Cell<bool> = const { Cell::new(false) };
+}
+
+struct LexGuard(bool);
+
+impl LexGuard {
+    fn enter() -> Self {
+        Self(LEXING.replace(true))
+    }
+}
+
+impl Drop for LexGuard {
+    fn drop(&mut self) {
+        LEXING.set(self.0);
+    }
+}
+
+/// Whether this thread is inside a caught lexer call whose panic must not stop a UI.
+pub fn is_lexing() -> bool {
+    LEXING.get()
+}
+
+fn caught<T: Default>(work: impl FnOnce() -> T) -> T {
+    let _guard = LexGuard::enter();
+    panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or_default()
+}
 
 /// What a span of code is. Three, so that the lines that were added and removed stay what one
 /// sees first.
@@ -86,7 +117,7 @@ pub fn colour(lang: Lang, code: &str) -> Spans {
     if !fits(code) {
         return Spans::new();
     }
-    let tokens = Highlighter::new().highlight(lang, code).into_iter();
+    let tokens = caught(|| Highlighter::new().highlight(lang, code)).into_iter();
     let span = |(range, token): (Range<usize>, Token)| {
         let ink = ink(token)?;
         // The lexer takes the space behind a word along.
@@ -107,28 +138,32 @@ pub fn within(spans: &Spans, line: Range<usize>) -> impl Iterator<Item = (Range<
         })
 }
 
+/// Per-instance randomized hash paired with language and byte length.
+type Key = (u64, Lang, usize);
+
 /// Colours code beside the loop of a UI, and keeps what it has coloured.
 pub struct Colourer {
+    state: RandomState,
     kept: RefCell<Kept>,
     /// Without one it colours at once: for tests and pictures.
     worker: Option<Worker>,
 }
 
 struct Worker {
-    jobs: SyncSender<(u64, Lang, String)>,
-    done: Receiver<(u64, Spans)>,
+    jobs: SyncSender<(Key, Lang, String)>,
+    done: Receiver<(Key, Spans)>,
 }
 
 #[derive(Default)]
 struct Kept {
     /// Nothing while the thread works on it.
-    colours: HashMap<u64, Option<Rc<Spans>>>,
+    colours: HashMap<Key, Option<Rc<Spans>>>,
     spans: usize,
     came: u64,
 }
 
 impl Kept {
-    fn keep(&mut self, key: u64, colours: Option<Rc<Spans>>) {
+    fn keep(&mut self, key: Key, colours: Option<Rc<Spans>>) {
         if self.colours.len() >= MAX_KEPT || self.spans >= MAX_KEPT_SPANS {
             self.colours.clear();
             self.spans = 0;
@@ -142,6 +177,7 @@ impl Default for Colourer {
     /// Colours at once.
     fn default() -> Self {
         Self {
+            state: RandomState::new(),
             kept: RefCell::default(),
             worker: None,
         }
@@ -152,11 +188,19 @@ impl Colourer {
     /// Colours on a thread, which calls `wake` when there is something to [`take`](Self::take).
     /// Without a thread the code stays plain.
     pub fn beside(wake: impl Fn() + Send + 'static) -> Self {
-        let (jobs, waiting) = sync_channel::<(u64, Lang, String)>(WAITING);
+        Self::beside_with(wake, colour)
+    }
+
+    fn beside_with(
+        wake: impl Fn() + Send + 'static,
+        run: impl Fn(Lang, &str) -> Spans + Send + 'static,
+    ) -> Self {
+        let (jobs, waiting) = sync_channel::<(Key, Lang, String)>(WAITING);
         let (answers, done) = sync_channel(WAITING);
         let work = move || {
             for (key, lang, code) in waiting {
-                if answers.send((key, colour(lang, &code))).is_err() {
+                let spans = caught(|| run(lang, &code));
+                if answers.send((key, spans)).is_err() {
                     return;
                 }
                 wake();
@@ -166,6 +210,7 @@ impl Colourer {
         // A thread that did not start leaves its channel closed, and nothing is asked of it.
         drop(builder.stack_size(STACK).spawn(work));
         Self {
+            state: RandomState::new(),
             kept: RefCell::default(),
             worker: Some(Worker { jobs, done }),
         }
@@ -173,12 +218,10 @@ impl Colourer {
 
     /// The colours of `code`, or nothing while they are on their way. What does not fit has none.
     pub fn get(&self, lang: Lang, code: &str) -> Option<Rc<Spans>> {
-        if code.len() > MAX_BYTES {
+        if !fits(code) {
             return Some(Rc::default());
         }
-        let mut hasher = DefaultHasher::new();
-        (lang, code).hash(&mut hasher);
-        let key = hasher.finish();
+        let key = (self.state.hash_one((lang, code)), lang, code.len());
         let mut kept = self.kept.borrow_mut();
         if let Some(colours) = kept.colours.get(&key) {
             return colours.clone();

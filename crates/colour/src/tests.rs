@@ -214,3 +214,60 @@ fn cp12_big_file_of_a_diff_is_coloured_without_end() {
         "a third hunk of 120 KB goes past {MAX_BYTES}"
     );
 }
+
+#[test]
+fn cp12_caught_lexer_panic_leaves_code_plain_and_keeps_worker_alive() {
+    assert!(!is_lexing());
+    let plain: Spans = caught(|| {
+        assert!(is_lexing());
+        panic!("simulated lexer trap");
+    });
+    assert!(plain.is_empty());
+    assert!(!is_lexing());
+
+    let (woken, wake) = sync_channel(4);
+    let colourer = Colourer::beside_with(
+        move || {
+            let _gone = woken.send(());
+        },
+        |_lang, code| {
+            assert!(is_lexing());
+            if code == "trap" {
+                panic!("simulated worker lexer trap");
+            }
+            vec![(0..3, Ink::Keyword)]
+        },
+    );
+    let rust = of_tag("rs").unwrap();
+    assert_eq!(colourer.get(rust, "trap"), None);
+    wake.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(colourer.take());
+    assert_eq!(*colourer.get(rust, "trap").unwrap(), []);
+
+    // Worker survived the trap and continues answering subsequent jobs.
+    assert_eq!(colourer.get(rust, "let a = 1;"), None);
+    wake.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(colourer.take());
+    assert_eq!(
+        *colourer.get(rust, "let a = 1;").unwrap(),
+        [(0..3, Ink::Keyword)]
+    );
+}
+
+#[test]
+fn cp12_hostile_code_does_not_wake_worker() {
+    let (woken, wake) = sync_channel(4);
+    let colourer = Colourer::beside(move || {
+        let _gone = woken.send(());
+    });
+    let rust = of_tag("rs").unwrap();
+    let long_line = format!("let a = \"{}\";", "x".repeat(MAX_LINE));
+    let many_bytes = "let a = 1;\n".repeat(MAX_BYTES / 11 + 1);
+    let control = "let a = 1; \u{1b}[31m";
+    let no_text = String::from_utf8_lossy(b"let a = 1; \xff");
+    for code in [&long_line, &many_bytes, control, &no_text] {
+        assert_eq!(*colourer.get(rust, code).unwrap(), []);
+    }
+    assert!(wake.try_recv().is_err());
+    assert_eq!(colourer.came(), 0);
+}
