@@ -1,6 +1,6 @@
 # 다른 회사의 모델은 프로토콜 넷으로 받고, 사용자가 고른 제공사에만 보낸다
 
-소유자가 2026-12-26에 정했다: Artificial Analysis에 나오는 주요 모델 제공사를 모두 연결할 수 있게 한다. 제공사 23곳 가운데 **15곳은 직접, 8곳은 OpenRouter의 키 하나로** 연결한다. 문서에서 본 것과 출처는 [M7 모델 제공사](../evidence/m7-model-makers.md)에 있다. 지금 있는 것은 `만드는 순서`의 1까지다: Anthropic과 MiniMax. 나머지는 설계다.
+소유자가 2026-12-26에 정했다: Artificial Analysis에 나오는 주요 모델 제공사를 모두 연결할 수 있게 한다. 제공사 23곳 가운데 **15곳은 직접, 8곳은 OpenRouter의 키 하나로** 연결한다. 문서에서 본 것과 출처는 [M7 모델 제공사](../evidence/m7-model-makers.md)에 있다. 지금 있는 것은 `만드는 순서`의 1과 2다: Anthropic과 MiniMax, 그리고 TUI와 headless의 화면. GUI의 화면과 나머지는 설계다.
 
 경계는 그대로다. pi는 안에서 가짜 키로 proxy를 부르고, proxy가 요청을 해석해 새로 만들고 진짜 키를 붙인다([ADR 0007](0007-credentials.md)). 늘어나는 것은 **밖에 있는 표 하나**(`policy::makers`)와 프로토콜마다 하나씩인 본문 검사다.
 
@@ -51,16 +51,16 @@
 
 - 있는 저장소에 제공사마다 항목 하나를 둔다: `<제공사>-api-key`. Anthropic의 항목은 이름이 같으니 그대로다.
 - **넣는 방법도 지금 것이다.** 화면이 명령을 보여 주고 사용자가 자기 터미널에서 실행한다. 키는 UI도 세션 프로세스의 통로도 지나지 않으므로 거기서 샐 일이 없다. 내장 터미널은 샌드박스 안이니 거기에 넣지 말라고 적는다.
-- 세션 프로세스는 있는지만 먼저 보고, 제공사를 열 때 그 키 하나를 읽는다. macOS는 그때 사용자에게 묻는다. 읽지 못하면 모델은 그대로이고 까닭을 말한다. pi에는 키가 있는 제공사만 알리고, 모르면 알린다. Anthropic의 키가 없어도 된다. 시작할 모델의 키가 없으면 키가 있는 제공사에서 고르게 한다(2의 화면이 한다. 그때까지는 시작하지 않고 넣는 방법을 말한다).
+- 세션 프로세스는 있는지만 먼저 보고, 제공사를 열 때 그 키 하나를 읽는다. macOS는 그때 사용자에게 묻는다. 읽지 못하면 모델은 그대로이고 까닭을 말한다. pi에는 키가 있는 제공사만 알리고, 모르면 알린다. Anthropic의 키가 없어도 된다. 시작할 모델의 키가 없으면 아무 제공사도 열지 않은 채 시작하고, 어느 키가 없는지와 넣는 방법을 말하고, 키가 있는 제공사에서 고르라고 한다. 그때까지 나가는 요청은 없다. 어느 제공사의 키도 없으면 새 세션은 시작하지 않고 넣는 방법을 말한다. 저장소가 답하지 않거나 사용자가 읽기를 허락하지 않은 것은 키가 없는 것이 아니다. 읽지 못했다고 말한다.
 - 키를 넣는 화면에는 회사, host, 어느 나라에서 처리하는지, 얼마나 두는지, 학습에 쓰는지, 약관에서 걸리는 것을 적는다. **공식 문서가 말한 것만** 출처와 날짜를 붙여 옮기고, 없으면 "문서에서 찾지 못함"이라고 쓴다.
 
 ## 제공사를 바꾸면
 
-pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구의 답만 새 모델에 보낸다(코드에서 확인했다). proxy는 고치지 않는다. 대화 **전체**가 새 제공사로 가고 cache도 처음부터다. 고르는 줄에 제공사의 이름이 있으므로 다시 묻지 않고, 바꾼 자리에 "여기부터 OpenAI. 지금까지의 대화가 함께 갔습니다"를 남긴다.
+pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구의 답만 새 모델에 보낸다(코드에서 확인했다). proxy는 고치지 않는다. 대화 **전체**가 새 제공사로 가고 cache도 처음부터다. 고르는 줄에 제공사의 이름이 있으므로 다시 묻지 않고, 바꾼 자리에 "여기부터 OpenAI의 모델입니다. 다음 요청부터 지금까지의 대화도 함께 그 회사로 갑니다"를 남긴다.
 
 고른 때부터 앞의 제공사로는 새 요청이 나가지 않는다. pi는 `set_model`과 prompt를 함께 처리하고 `set_model`이 실패할 수도 있으므로, pi의 확인을 기다리지 않고 proxy가 거부한다. 그래서 고른 것은 pi에게 말하기 전에 밖에 적고, 갈라내기는 앞서 고른 것이 정해진 뒤에 한다. 도는 turn은 멈추지 않는다. pi는 같은 turn의 다음 요청부터 새 모델을 쓴다(1.10.0에서 확인했다). 바꾸는 순간에 막 나가려던 요청만 거부될 수 있고, 그러면 화면이 까닭과 할 일을 한 줄로 말한다. pi는 그 거부를 받고 다시 시도하지 않는다. 이미 오고 있는 답은 끝까지 온다. pi가 스스로 하는 요약에도 같은 규칙이 든다.
 
-이어서 여는 세션의 모델은 pi의 말이 아니라 밖에 적어 둔 것으로 연다. pi의 기록은 갈라낸 대화에서 다른 모델로 끝날 수 있어서, 시작할 때 pi에게 고른 모델을 말한다. 그 제공사의 키가 없어졌으면 세션은 열리고, 어느 키가 없는지 말하고, 넣거나 다른 모델을 고를 때까지 아무것도 보내지 않는다(2에서 한다. 그때까지는 시작하지 않고 어느 키가 없는지와 넣는 방법을 말한다). 고른 모델이 표에 없어졌으면 다른 제공사의 모델로 바꾸지 않는다. 세션은 열리고, 옛 이름을 보이고, 고를 때까지 아무것도 보내지 않는다.
+이어서 여는 세션의 모델은 pi의 말이 아니라 밖에 적어 둔 것으로 연다. pi의 기록은 갈라낸 대화에서 다른 모델로 끝날 수 있어서, 시작할 때 pi에게 고른 모델을 말한다. 그 제공사의 키가 없어졌으면 세션은 열리고, 지난 대화를 읽을 수 있고, 키를 넣고 그 모델을 다시 고르거나 다른 모델을 고를 때까지 아무것도 보내지 않는다. 다시 고를 수 있게 그 제공사는 키가 없어도 pi에 알린다. 어느 제공사의 키도 없을 때도 같다. 고른 모델이 표에 없어졌으면 다른 제공사의 모델로 바꾸지 않는다. 세션은 열리고, 옛 이름을 보이고, 고를 때까지 아무것도 보내지 않는다.
 
 ## 비용 한도
 
@@ -81,7 +81,7 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 
 ## 화면
 
-모델을 고르는 자리는 제공사로 묶는다. 목록은 pi의 말이 아니라 표와 키가 있는지로 만든다. 키가 없는 제공사는 맨 아래에 흐리게 모으고, 고르면 키를 넣는 화면이 열린다. 진짜 키로 한 번도 해 보지 않은 제공사에는 `확인 전`이 붙는다. `doctor`는 있는 키의 제공사를 적는다.
+모델을 고르는 자리는 제공사로 묶는다. pi에는 키가 있는 제공사만 알리므로, pi가 말한 모델 가운데 표에 있는 것이 목록이고 모델이 하나도 없는 제공사는 키가 없는 곳이다. 이름과 제공사는 표에서 온다. 안의 코드가 목록을 바꾸면 제공사가 빠지거나 키 없는 곳이 끼어들 수 있지만, 골라도 키가 없으면 열리지 않는다. 키가 없는 제공사는 맨 아래에 흐리게 모으고, 고르면 키를 넣는 화면이 열린다. 넣은 뒤에는 세션을 다시 열어야 목록에 나온다. 진짜 키로 한 번도 해 보지 않은 제공사에는 `진짜 key로 확인하기 전`이 붙는다. `doctor`는 있는 키의 제공사를 적는다.
 
 ## Considered Options
 
@@ -96,7 +96,7 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 
 - 앱을 만들면서 `api.openai.com` 들을 허용해 쓰던 사람은 샌드박스 안에서 더는 부를 수 없다. 시험은 승인받은 호스트 명령으로 한다. 지금 Anthropic의 API가 그렇다.
 - 표는 낡는다. 가격과 모델은 버전마다 사람이 문서와 맞춘다. 표에 없는 새 모델은 쓸 수 없다.
-- `확인 전`을 떼려면 그 제공사의 키로 한 번 돌려 봐야 한다. 시험은 가짜 서버까지만 본다.
+- `진짜 key로 확인하기 전`을 떼려면 그 제공사의 키로 한 번 돌려 봐야 한다. 시험은 가짜 서버까지만 본다.
 - 빠른 모드와 대신 답할 모델은 Anthropic에만 있다.
 
 ## Critical path 제안
@@ -110,14 +110,14 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 | PR | 파일 | 시험 (모두 새것) | 심을 오류 | 함께 할 수 있나 |
 |---|---|---|---|---|
 | **1. 표와 길** (L). MiniMax로 둘째 제공사를 연다 | `policy/src/{makers,tunnel,cost}.rs`, `policy/src/llm/{mod,anthropic}.rs`, `proxy/src/{llm,spending}.rs`, `boundary/src/{start,secret,doctor}.rs`, `testkit` | `cp30_key_goes_to_the_host_of_another_maker`, `cp30_code_inside_reaches_a_maker_that_the_user_did_not_choose`, `cp30_tunnel_to_a_maker_is_opened`, `cp30_model_from_outside_the_table_is_sent`, `cp30_session_opens_the_maker_that_pi_names` | 연 제공사를 보지 않기. 키를 제공사로 찾지 않기. 터널에서 첫 host만 보기 | 먼저 |
-| **2. 화면** (L) | `core/src/{status,session}.rs`, `pi/src/{status,rpc}.rs`, `protocol`(번호 올림), `session/src/uis.rs`, TUI `pages/model`, GUI `pages/chat/harness.rs`, 키 화면 둘, headless | `cp30_maker_without_a_key_looks_usable`, `cp30_change_of_maker_is_not_said`, `cp30_key_page_says_what_no_document_says` | 바꾼 자리의 글을 빼기. 없는 말을 "학습하지 않음"으로 그리기 | 1 뒤, 3~5와 함께 |
+| **2. 화면** (L). **만들었다.** GUI의 것만 새 디자인을 합친 뒤다 | `policy/src/makers.rs`, `core/src/{keys,status}.rs`, `boundary/src/start.rs`, `session/src/lib.rs`, TUI `pages/model`, headless, GUI `pages/chat/harness.rs` | `cp30_maker_without_a_key_looks_usable`, `cp30_change_of_maker_is_not_said`, `cp30_key_page_says_what_no_document_says` | 바꾼 자리의 글을 빼기. 없는 말을 "학습하지 않음"으로 그리기 | 1 뒤, 3~5와 함께 |
 | **3. Chat** (L). 아홉 제공사 | `policy/src/llm/chat.rs`, `policy/src/usage.rs`, `makers.rs`의 줄, `testkit/src/chat.rs`, 기록한 요청 | `cp30_chat_request_lets_the_maker_reach_out`, `cp30_chat_request_that_pi_sends_is_refused`, `cp26_usage_of_chat_is_read_wrong`, `cp26_thinking_outside_the_maximum_passes_the_limit` | `tools`의 `type`을 보지 않기. 이미지의 `https:`를 받기. cache token을 두 번 세기. `include_usage`를 빼기 | 1 뒤, 4, 5와 함께 |
 | **4. Responses** (M). OpenAI, xAI, Meta | `policy/src/llm/responses.rs`, `testkit/src/responses.rs` | `cp30_responses_request_lets_the_maker_reach_out`, `cp30_answer_is_stored_at_the_maker`, `cp30_tool_inside_the_conversation_is_not_read`, `cp26_usage_of_responses_is_read_wrong` | `store`가 없으면 받기. `additional_tools`를 보지 않기. 긴 입력의 값을 빼기 | 3, 5와 함께 |
 | **5. Google** (M) | `policy/src/llm/google.rs`, `testkit/src/google.rs` | `cp30_google_request_lets_the_maker_reach_out`, `cp30_path_names_a_model_outside_the_table`, `cp26_thinking_of_google_is_left_out` | 경로의 글을 그대로 보내기. 생각 token을 빼기 | 3, 4와 함께 |
 | **6. OpenRouter** (M). 여덟 제공사 | `makers.rs`, `llm/chat.rs` | `cp30_router_sends_the_conversation_to_another_company`, `cp30_router_costs_more_than_the_table`, `cp30_router_searches_because_the_account_does` | `only`나 `max_price`를 빼기. 안의 `provider`를 살리기 | 3 뒤 |
 | **7. 직접 적은 주소** (M) | `boundary/src/makers.rs`, `makers.rs`, `proxy/src/llm.rs` | `cp30_own_address_leads_into_the_local_network`, `cp30_own_address_is_added_from_inside`, `cp26_own_model_without_a_price_counts_as_free` | 풀린 주소를 보지 않기. 빈 값을 0으로 읽기 | 2, 3 뒤 |
 
-3, 4, 5는 새 파일이 다르고 `makers.rs`와 `usage.rs`에 줄을 더할 뿐이다. 세 개를 함께 만들고 하나씩 합친다. 2가 `PROTOCOL`을 올리므로 그 번호를 쓰는 다른 작업과 순서를 맞춘다. 새 의존성은 없다. 각 PR은 자기가 더한 규칙의 시험을 `docs/critical-paths.md`와 아래 `검사`에 옮긴다.
+3, 4, 5는 새 파일이 다르고 `makers.rs`와 `usage.rs`에 줄을 더할 뿐이다. 세 개를 함께 만들고 하나씩 합친다. UI 프로토콜은 바뀌지 않는다. 새 의존성은 없다. 각 PR은 자기가 더한 규칙의 시험을 `docs/critical-paths.md`와 아래 `검사`에 옮긴다.
 
 ## 검사
 
@@ -126,7 +126,8 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 - 키는 자기 host와 자기 모델에만: `cp30_key_of_a_maker_goes_to_a_host_that_is_not_its_own`, `cp30_key_goes_to_the_host_of_another_maker`, `cp27_search_goes_out_with_the_key_of_another_maker`.
 - 키는 고를 때 하나만 읽고, 읽지 못하면 모델이 그대로다: `cp30_choice_without_a_key_changes_the_model_or_says_nothing`, `cp30_key_that_is_none_opens_a_maker`.
 - 표에 없는 모델과 남의 기능은 나가지 않는다: `cp30_model_from_outside_the_table_is_sent`, `cp30_feature_of_another_maker_is_asked_for`. 화면의 이름은 표의 것이다: `cp30_model_goes_by_the_name_of_another_one`.
+- 키가 없는 제공사는 그렇게 보이고, 넣기 전에 누가 무엇을 받는지 읽는다: `cp30_maker_without_a_key_looks_usable`, `cp30_key_page_says_what_no_document_says`. 첫 모델의 키가 없으면 고를 때까지 아무 데도 보내지 않는다: `cp30_session_without_its_first_key_does_not_open_or_sends_unasked`. 하던 대화의 키가 없어지거나 저장소가 답하지 않아도 대화를 읽고, 키가 돌아오면 이어 간다: `cp30_conversation_without_its_key_does_not_open_or_sends_unasked`. 바꾼 자리에 누가 받는지 적는다: `cp30_change_of_maker_is_not_said`.
 - 터널은 열리지 않는다: `cp30_tunnel_to_a_maker_is_opened`.
 - 표의 모델이 모두 통과한다: `cp16_model_in_the_menu_sends_what_the_proxy_refuses`. 가격은 문서의 것이다: `cp26_price_is_not_the_documented_one`.
-- 검사 없음: `만드는 순서`의 2부터 7. 아직 구현이 없다. 만들 시험은 위 표에 있다.
+- 검사 없음: GUI의 화면과 `만드는 순서`의 3부터 7. 아직 구현이 없다. 만들 시험은 위 표에 있다.
 - 검사 없음: 각 제공사의 API가 문서대로 하는지와 가격이 문서와 같은지. 진짜 키로만 안다.

@@ -61,6 +61,8 @@ struct Page {
     /// The first time that the app told, and how long after it the last one was.
     born: Option<Instant>,
     now: Duration,
+    /// When the key was pressed that comes next.
+    pressed: Duration,
 }
 
 struct Line {
@@ -180,6 +182,7 @@ impl Page {
         });
         (self.picked, self.follows, self.span) = (next.cloned(), true, None);
         self.put_away.insert(text.as_str().to_owned());
+        self.steady.away();
         Reply::PutAway(text.as_str().to_owned())
     }
 
@@ -204,6 +207,11 @@ impl Page {
             (self.picked, self.follows, self.span) = (next, true, None);
         }
         Reply::redraw_if(moved)
+    }
+
+    /// The time of the page.
+    fn since_born(&mut self, at: Instant) -> Duration {
+        at.saturating_duration_since(*self.born.get_or_insert(at))
     }
 
     fn send(&mut self, asked: Remember) -> Reply {
@@ -232,7 +240,10 @@ impl Overlay for Page {
                 // A line above the list moves it.
                 self.steady.away();
             }
-            found => self.found = Some(found),
+            found => {
+                self.found = Some(found);
+                self.steady.away();
+            }
         }
     }
 
@@ -248,18 +259,33 @@ impl Overlay for Page {
         let titled = |entry: &SessionEntry| {
             let title = entry.title();
             let title = if title.is_empty() {
-                "제목 없는 세션"
+                "제목 없는 세션".into()
             } else {
                 title
             };
-            (entry.id.clone(), title.to_owned())
+            (entry.id.clone(), title.into_owned())
         };
         self.titles = Some(sessions.iter().map(titled).collect());
     }
 
-    fn tick(&mut self, now: Instant) {
-        let born = *self.born.get_or_insert(now);
-        self.now = now.saturating_duration_since(born);
+    fn tick(&mut self, now: Instant) -> bool {
+        let before = self.steady.still(self.now);
+        self.now = self.since_born(now);
+        let stood = self.steady.stood_still(self.now);
+        stood || self.steady.still(self.now) != before
+    }
+
+    fn opens_at(&self) -> Option<Instant> {
+        let at = self.steady.opens_at().filter(|at| *at > self.now)?;
+        Some(self.born? + at)
+    }
+
+    fn written(&mut self) -> bool {
+        self.steady.on_screen(self.now)
+    }
+
+    fn pressed(&mut self, at: Instant) {
+        self.pressed = self.since_born(at);
     }
 
     fn covered(&mut self) {
@@ -273,15 +299,17 @@ impl Overlay for Page {
 
     fn hints(&self) -> Vec<Key> {
         let mut hints = Vec::new();
-        if self.picked_new().is_some() {
-            hints.push(keys::KEEP_NOTE);
+        let still = self.steady.still(self.now);
+        if let Some(text) = self.picked_new() {
+            let keeps = self.steady.keeps(self.now, text.as_str());
+            hints.push(keys::KEEP_NOTE.once(keeps == Yes::Counts));
         }
         if matches!(self.picked, Some(Pick::Proposed(_))) {
-            hints.push(keys::DISCARD.to("숨기기"));
+            hints.push(keys::DISCARD.to("숨기기").once(still));
         }
         if self.picked_kept().is_some() {
-            hints.push(keys::DISCARD.to("지우기"));
-            hints.push(keys::FORGET_SESSION);
+            hints.push(keys::DISCARD.to("지우기").once(still));
+            hints.push(keys::FORGET_SESSION.once(still));
         }
         if !self.drawn.is_empty() {
             hints.push(keys::UP.to("위"));
@@ -300,7 +328,7 @@ impl Overlay for Page {
             let Some(text) = self.picked_new().cloned() else {
                 return Reply::Nothing;
             };
-            return match self.steady.keeps(self.now, text.as_str()) {
+            return match self.steady.keeps(self.pressed, text.as_str()) {
                 Yes::Counts => self.send(Remember::Keep(text.as_str().to_owned())),
                 Yes::Unread => Reply::Say(UNREAD),
                 _ => Reply::Nothing,
@@ -309,7 +337,7 @@ impl Overlay for Page {
         if keys::DISCARD.is(key)
             && let Some(Pick::Proposed(text)) = self.picked.clone()
         {
-            return if self.steady.still(self.now) {
+            return if self.steady.still(self.pressed) {
                 self.put_away(text)
             } else {
                 Reply::Nothing
@@ -320,7 +348,7 @@ impl Overlay for Page {
             let Some((text, session)) = self.picked_kept() else {
                 return Reply::Nothing;
             };
-            if !self.steady.still(self.now) {
+            if !self.steady.still(self.pressed) {
                 return Reply::Nothing;
             }
             return self.send(if one {
@@ -339,8 +367,7 @@ impl Overlay for Page {
         let memory = self.memory().unwrap_or(&nothing);
         let proposals = memory::proposals(session, memory, &self.put_away);
         let found = self.found.as_ref().and_then(|found| found.as_ref().ok());
-        self.steady
-            .look(self.now, found.unwrap_or(&nothing), &proposals);
+        self.steady.look(found.unwrap_or(&nothing), &proposals);
         let lines = self.lines(&proposals);
         self.drawn.clear();
         for of in lines.iter().filter_map(|line| line.of.as_ref()) {

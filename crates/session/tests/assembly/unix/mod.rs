@@ -1,3 +1,4 @@
+mod apart;
 mod approvals;
 mod attach;
 mod branch;
@@ -55,6 +56,29 @@ macro_rules! tests {
 }
 
 tests! {
+    apart:
+        cp04_folder_of_its_own_runs_what_the_repository_names
+        cp04_session_in_a_folder_of_its_own_changes_the_users_or_another_branch
+        cp07_what_the_policy_denies_is_open_in_a_folder_of_its_own
+        cp07_what_the_policy_denies_later_is_open_in_a_folder_that_is_there
+        cp21_folder_of_its_own_goes_with_more_than_the_user_was_told
+        cp21_folder_of_its_own_is_left_half_made_or_goes_with_work_in_it
+        cp21_git_that_outlives_a_killed_start_leaves_a_folder_behind
+        cp21_removal_of_a_folder_that_is_killed_leaves_half_of_it
+        cp21_two_deletions_at_once_take_a_folder_along_unsaid
+        cp21_commit_on_no_branch_goes_with_the_folder
+        cp21_file_that_the_sandbox_closes_goes_uncounted
+        cp21_folder_that_git_is_to_keep_goes
+        cp21_work_in_a_submodule_goes_with_the_folder_unsaid
+        cp21_one_repository_in_the_folder_goes_for_another
+        cp21_change_that_git_has_put_aside_goes_with_the_folder_unsaid
+        cp21_folder_with_a_name_in_parts_never_goes
+        cp21_what_became_of_a_folder_is_not_said_when_the_answer_is_another
+        cp21_staged_change_goes_with_the_folder_uncounted
+        cp21_folder_whose_repository_is_gone_stays_unsaid
+        cp21_folder_that_cannot_be_opened_counts_as_empty
+        cp05_folder_of_its_own_is_made_of_what_is_no_whole_repository
+        cp12_yes_to_a_skill_counts_for_another_content_in_a_folder_of_its_own;
     branch:
         cp21_model_hears_what_was_cut_off
         cp21_branch_changes_the_earlier_session
@@ -202,7 +226,10 @@ tests! {
         cp30_choice_that_is_not_written_down_changes_the_model
         cp30_choice_without_a_key_changes_the_model_or_says_nothing
         cp30_branch_goes_on_with_another_model_than_the_chosen_one
-        cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone;
+        cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone
+        cp30_conversation_without_its_key_does_not_open_or_sends_unasked
+        cp30_change_of_maker_is_not_said
+        cp30_session_without_its_first_key_does_not_open_or_sends_unasked;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token

@@ -78,7 +78,7 @@ fn cp26_estimate_looks_like_a_bill_or_leaves_something_out() {
     assert_eq!(open, ["약 $0.00 (추정)", "한도 없음"]);
     // The day of the prices is in it, and where a limit for all of the account is set.
     let note = Cost::note();
-    for word in ["2026-12-25", "추정", "다를 수", "Claude Console"] {
+    for word in ["2026-12-25", "추정", "다를 수", "각 제공사의"] {
         assert!(note.contains(word), "{note}");
     }
 }

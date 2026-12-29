@@ -2,13 +2,13 @@ use piecrust_policy::cost::{End, Kept, Ledger, NotSent, Tokens};
 use piecrust_policy::search::{Query, hold, read};
 use serde_json::{Value, json};
 
-use crate::{DOLLAR, NOW, Not, OPUS, limited, request, send};
+use crate::{DOLLAR, NOW, Not, OPUS, bound, limited, request, send};
 
 /// 10 dollars for 1,000.
 const SEARCH: u64 = 10_000;
 /// The search, 100,000 tokens into the cache for 12.5 cents a million, and ten answers of 2,048 for
 /// 50 cents a million.
-const MOST: u64 = SEARCH + 12_500 + 10_240;
+const MOST: u64 = SEARCH + bound(12_500 + 10_240);
 
 fn answer(usage: &Value) -> End {
     let query = Query::parse(br#"{"query":"a"}"#).expect("a query");
@@ -23,13 +23,16 @@ fn cp26_cost_of_a_search_is_left_out() {
     let searches = |count: u64| json!({"web_search_requests": count});
     // 6,039 tokens at 10 cents a million and 931 at 50: 603.9 and 465.5 millionths.
     let example = json!({"input_tokens": 6_039, "output_tokens": 931,
-        "server_tool_use": searches(1)});
+        "inference_geo": "global", "server_tool_use": searches(1)});
+    let mut bound = example.clone();
+    bound["inference_geo"] = json!("us");
     let twice = json!({"input_tokens": 0, "output_tokens": 0, "server_tool_use": searches(2)});
     let silent = json!({"input_tokens": 0, "output_tokens": 0});
     // Its results are there, so it was paid.
     let denied = json!({"input_tokens": 0, "output_tokens": 0, "server_tool_use": searches(0)});
     for (usage, expected, guessed) in [
         (&example, SEARCH + 1_070, 0),
+        (&bound, SEARCH + 1_177, 0),
         (&twice, 2 * SEARCH, 0),
         (&silent, SEARCH, 0),
         (&denied, SEARCH, 0),

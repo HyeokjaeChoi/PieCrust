@@ -71,6 +71,18 @@ pub(crate) const MENU: &[Entry] = &[
         does: Does::Go(Place::New),
     },
     Entry {
+        names: ["전용 폴더", "worktree"],
+        key: None,
+        about: "이 저장소의 전용 폴더에서 새 세션",
+        does: Does::Go(Place::Apart),
+    },
+    Entry {
+        names: ["합치기 명령", "merge"],
+        key: None,
+        about: "전용 폴더의 브랜치를 합치는 git 명령 복사",
+        does: Does::Go(Place::Merge),
+    },
+    Entry {
         names: ["종료", "end"],
         key: None,
         about: "세션 끝내기",

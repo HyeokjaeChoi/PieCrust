@@ -1,5 +1,5 @@
 //! What the user chose for both UIs: one file in PieCrust's folder, which no sandbox reaches. It
-//! says how things look and how they are called. Nothing in it can switch off the sandbox or an
+//! says how things look, how they are called and how the input is typed into. Nothing in it can switch off the sandbox or an
 //! approval. What only one build knows stays in the file.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -101,6 +101,8 @@ pub struct Settings {
     pub theme: Theme,
     /// Whether to tell the user of what waits while the UI is not in front.
     pub notify: bool,
+    /// Whether the input takes the keys of vim.
+    pub vim: bool,
     pub status: BTreeSet<StatusPart>,
     /// The keys that the user changed in this UI, action to chord. [`rebind`](crate::rebind) and
     /// [`bound`](crate::bound) say what of it counts.
@@ -112,6 +114,7 @@ impl Default for Settings {
         Self {
             theme: Theme::System,
             notify: true,
+            vim: false,
             status: [StatusPart::Model, StatusPart::Effort, StatusPart::Context].into(),
             keys: BTreeMap::new(),
         }
@@ -128,6 +131,9 @@ impl Settings {
         }
         if let Some(notify) = file.get("notify").and_then(Value::as_bool) {
             settings.notify = notify;
+        }
+        if let Some(vim) = file.get("vim").and_then(Value::as_bool) {
+            settings.vim = vim;
         }
         if let Some(shown) = file.get("status").and_then(Value::as_array) {
             let shows = |part: &StatusPart| shown.iter().any(|id| id.as_str() == Some(part.id()));
@@ -194,6 +200,9 @@ impl SettingsFile {
         }
         if after.notify != before.notify {
             file.insert("notify".into(), after.notify.into());
+        }
+        if after.vim != before.vim {
+            file.insert("vim".into(), after.vim.into());
         }
         if after.status != before.status {
             let shown: Vec<&str> = after.status.iter().map(|part| part.id()).collect();
@@ -267,6 +276,10 @@ mod tests {
         assert!(text.contains("solarized") && text.contains("sandbox") && text.contains("alt+t"));
         assert_eq!(tui.read().theme, Theme::System);
         assert!(!tui.read().notify);
+        // Vim is off until the user turns it on, and then for both UIs.
+        assert!(!gui.read().vim);
+        gui.change(|s| s.vim = true).unwrap();
+        assert!(tui.read().vim);
         fs::write(&path, "{ \"theme\": ").unwrap();
         assert!(tui.change(|s| s.notify = true).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "{ \"theme\": ");

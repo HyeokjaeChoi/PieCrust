@@ -6,7 +6,7 @@
 use crossterm::event::KeyEvent;
 use piecrust_client::{
     Ask, COMMAND_NOTE, Command, Found, MISSING_TOOLS, Mcp, McpServer, NO_SERVERS, NOT_READ,
-    SCHEMA_NOTE, SIGN_OUT, SignIn, SignInCard, Tone, mcp_servers,
+    SCHEMA_NOTE, SIGN_OUT, SignIn, SignInCard, Tone, Yes, mcp_servers,
 };
 use piecrust_core::status::Status;
 use piecrust_core::{Session, Source, Text};
@@ -15,6 +15,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+use crate::shared::consent::Consent;
 use crate::shared::keys::Key;
 use crate::shared::menu::{Does, Entry, Overlay};
 use crate::shared::scroll::Scroll;
@@ -44,9 +45,7 @@ struct Page {
 /// The card, before its page opens.
 struct Confirm {
     card: SignInCard,
-    /// Whether the last frame showed all of it. Nothing before the first one, so that a key that
-    /// was typed before it agrees to nothing.
-    whole: Option<bool>,
+    consent: Consent,
 }
 
 impl Confirm {
@@ -64,7 +63,8 @@ impl Confirm {
             at = paint_wrapped(buffer, place, at, note, theme::PLAIN);
         }
         // A wide character has no room in one column.
-        self.whole = Some(place.width >= 4 && at <= usize::from(area.height));
+        let whole = place.width >= 4 && at <= usize::from(area.height);
+        self.consent.drawn(whole);
     }
 }
 
@@ -133,7 +133,8 @@ impl Page {
         let server = Text::new(name);
         if keys::ENTER.is(key) {
             if let Some(card) = now.card.clone() {
-                self.confirm = Some(Confirm { card, whole: None });
+                let consent = Consent::default();
+                self.confirm = Some(Confirm { card, consent });
                 return Some(Reply::Redraw);
             }
             now.begins?;
@@ -205,14 +206,19 @@ impl Overlay for Page {
         }
     }
 
+    fn consent(&mut self) -> Option<&mut Consent> {
+        self.confirm.as_mut().map(|confirm| &mut confirm.consent)
+    }
+
     /// Each server says it for itself.
     fn source(&self) -> Option<Source> {
         None
     }
 
     fn hints(&self) -> Vec<Key> {
-        if self.confirm.is_some() {
-            return vec![keys::YES, keys::ESCAPE.to("취소")];
+        if let Some(confirm) = &self.confirm {
+            let yes = keys::YES.once(confirm.consent.counts());
+            return vec![yes, keys::ESCAPE.to("취소")];
         }
         let mut hints = Vec::new();
         if let Some((_, now)) = self.account() {
@@ -239,15 +245,15 @@ impl Overlay for Page {
             return Reply::Redraw;
         }
         // Nothing else means anything here, Enter least of all.
-        match confirm.whole {
-            Some(true) if keys::YES.is(key) => {
+        match confirm.consent.given() {
+            Yes::Counts if keys::YES.is(key) => {
                 let page = confirm.card.page.clone();
                 self.opened = Some(page.clone());
                 self.confirm = None;
                 Reply::Open(page)
             }
             // One short row: it is read on the narrow screen that brought it.
-            Some(false) if keys::YES.is(key) => Reply::Say("창을 키워야 열립니다"),
+            Yes::Unread if keys::YES.is(key) => Reply::Say("창을 키워야 열립니다"),
             _ => Reply::Nothing,
         }
     }
