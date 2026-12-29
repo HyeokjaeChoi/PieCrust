@@ -9,7 +9,7 @@
 **PieCrust를 쓰기만 하려면 이 절은 건너뛰고 [실행](#실행)을 본다.** 아래는 고치는 사람의 것이다. 필요한 것: [rustup](https://rustup.rs), Node 24 이상, Bash(Windows는 Git Bash), [cargo-nextest](https://nexte.st), [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). cargo-deny는 CI와 같은 버전이어야 하고, 없거나 다르면 `gate.sh full`이 설치 명령을 알려 준다.
 
 ```sh
-rustup toolchain install                       # rust-toolchain.toml의 버전
+rustup toolchain install 1.100.1                # rust-toolchain.toml의 버전
 cargo install --locked cargo-nextest@0.9.154
 corepack enable; pnpm install --frozen-lockfile --filter @piecrust/pi-extension   # pi와 TypeScript
 git config core.hooksPath .githooks            # commit과 push 전에 게이트를 돌린다
@@ -31,7 +31,7 @@ scripts/gate.sh full
 [rustup](https://rustup.rs), Node 24 이상, git이 필요하다. Node 25부터는 `corepack`이 들어 있지 않으므로 `npm install -g corepack`을 먼저 한다. macOS는 Xcode Command Line Tools(`xcode-select --install`)도 필요하다. 시스템마다 더 필요한 것과 API key를 넣는 법은 아래에 있다. 그다음은 모두 같다. 저장소를 clone해 그 안에서 빌드하고, 프로젝트 폴더에서 화면을 부른다.
 
 ```sh
-rustup toolchain install                                  # rust-toolchain.toml의 버전
+rustup toolchain install 1.100.1                           # rust-toolchain.toml의 버전
 corepack enable; pnpm install --frozen-lockfile --prod   # pi
 cargo build --workspace --release
 scripts/build-voice.sh target/release    # 받아쓰기(macOS 26 이상, Swift 컴파일러)

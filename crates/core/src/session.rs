@@ -18,6 +18,8 @@ const MAX_CALL: usize = 1 << 10;
 
 /// What the prompt that ends one job inside begins with.
 pub const STOP_JOB: &str = "/piecrust-job-stop ";
+/// Stands before words that did not come into the conversation.
+const UNTAKEN: &str = "에이전트가 이 메시지를 받았는지 알 수 없습니다. 다시 보내지 않았습니다.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
@@ -226,6 +228,11 @@ pub struct Session {
     /// The item of the command of the user that runs. There is one at a time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shell: Option<ItemId>,
+    /// The prompt that is to begin a run, with its number, until the conversation has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    begins: Option<(u64, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    untaken: Vec<String>,
 }
 
 impl Session {
@@ -300,6 +307,18 @@ impl Session {
         &self.queue
     }
 
+    /// The words that had not come into the conversation when the harness stopped or ended, until
+    /// the user sends something else. They stand there too, marked. Nobody sends them again by
+    /// itself: the harness may have taken them, and only its word for it was lost.
+    pub fn untaken(&self) -> &[String] {
+        &self.untaken
+    }
+
+    /// Whether a prompt is to begin a run and is not in the conversation yet.
+    pub fn is_unsure(&self) -> bool {
+        self.begins.is_some()
+    }
+
     /// The question that waits for the user. There is one only while a run waits for it.
     pub fn question(&self) -> Option<&Asked> {
         self.question.as_ref()
@@ -353,12 +372,14 @@ impl Session {
     pub fn resumed(mut self) -> Self {
         self.cut_open_items();
         self.cut_shell();
+        self.give_back();
         let mut status = Status::default();
         status.put(PLAN, self.proposal().map(Text::as_str));
         Self {
             transcript: self.transcript,
             plans: self.plans,
             status,
+            untaken: self.untaken,
             ..Self::default()
         }
     }
@@ -372,6 +393,8 @@ impl Session {
         };
         let mut before = self.clone();
         before.transcript.cut_from(message);
+        (before.queue, before.begins) = Default::default();
+        before.untaken.clear();
         let mut before = before.resumed();
         before.status = Status::default();
         Some(before)
@@ -410,7 +433,7 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
             session.cut_open_items();
             session.cut_shell();
             session.status.rest();
-            session.queue = Queue::default();
+            session.give_back();
         }
         Event::Announced(text) => session.say(Item::Announcement(Text::new(&text))),
         Event::Costs(cost) => session.cost = cost,
@@ -444,7 +467,11 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
             session.come_to_rest();
             return vec![Effect::Ask(Question::Usage)];
         }
-        Event::UserMessage(text) => session.say(Item::User(Text::new(&text))),
+        Event::UserMessage(text) => {
+            // The harness reports it before the model gets it, and the one that begins a run first.
+            session.begins = None;
+            session.say(Item::User(Text::new(&text)));
+        }
         Event::MessageStarted => session.cut_blocks(),
         Event::BlockStarted { block, content } => session.open_block(block, content),
         Event::BlockGrew { block, text } => session.edit_block(block, |item| match item {
@@ -534,12 +561,17 @@ impl Session {
             return Vec::new();
         }
         let number = self.queue.sent(&text, steers, self.turn != Turn::Idle);
-        if self.turn == Turn::Idle {
+        let begins = self.turn == Turn::Idle;
+        if begins {
             self.turn = Turn::Waiting;
         }
         // This is the answer to it. The stop of a job is none: the extension takes it.
         if !text.starts_with(STOP_JOB) {
             self.status.put(PLAN, None);
+            self.untaken.clear();
+            if begins {
+                self.begins = Some((number, text.clone()));
+            }
         }
         vec![if steers {
             Effect::SendSteer(number, text)
@@ -643,7 +675,10 @@ impl Session {
                     self.turn = Turn::Running;
                 }
             }
-            PromptAnswer::Queued | PromptAnswer::Handled => {}
+            // It is in the queue from now on, or was a command that is done.
+            PromptAnswer::Queued | PromptAnswer::Handled => {
+                self.begins.take_if(|(begins, _)| *begins == number);
+            }
             PromptAnswer::Refused(reason) => self.say(Item::Problem(Text::new(&reason))),
         }
         self.come_to_rest();
@@ -661,6 +696,24 @@ impl Session {
             self.turn = Turn::Idle;
             self.run += 1;
             self.status.rest();
+            let begins = self.begins.take();
+            self.say_untaken(begins.map(|(_, words)| words));
+        }
+    }
+
+    /// The harness is gone, and with it what it held.
+    fn give_back(&mut self) {
+        let begins = self.begins.take().map(|(_, words)| words);
+        let waiting: Vec<String> = self.queue.waiting().map(|one| one.text.clone()).collect();
+        self.queue = Queue::default();
+        self.say_untaken(begins.into_iter().chain(waiting));
+    }
+
+    fn say_untaken(&mut self, words: impl IntoIterator<Item = String>) {
+        for words in words {
+            let line = format!("{UNTAKEN}\n{words}");
+            self.say(Item::Announcement(Text::new(&line)));
+            self.untaken.push(words);
         }
     }
 

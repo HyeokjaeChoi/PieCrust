@@ -8,7 +8,9 @@ use piecrust_client::plugins;
 use piecrust_client::points::WAY_BACK;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
-use piecrust_client::{Ask, Command, Naming, Recall, State, StatusPart, Vim, VimKey, heading};
+use piecrust_client::{
+    Ask, Command, Naming, Recall, State, StatusPart, Vim, VimKey, heading, taken_back,
+};
 use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn, USER_SHELL, step};
 
 use super::call::{Part, parts};
@@ -138,6 +140,8 @@ impl Chat {
         } else {
             std::mem::take(&mut self.folder)
         };
+        // One that this window has seen already has been in the input.
+        let is_new = session.untaken() != self.session.untaken();
         *self = Self {
             voice: self.voice.take(),
             seat: self.seat,
@@ -161,10 +165,27 @@ impl Chat {
             ..Self::default()
         };
         self.follow();
+        if is_new {
+            self.take_untaken();
+        }
         if let Some(why) = left {
             self.pictures.clear();
             self.tell(Text::new(&why));
         }
+    }
+
+    /// The words that the harness never took go back into the input, or only stand in the
+    /// conversation if something else is there.
+    fn take_untaken(&mut self) {
+        if self.session.untaken().is_empty() || self.has_draft() {
+            return;
+        }
+        let untaken = self.session.untaken().to_vec();
+        let (words, hint) = taken_back(&untaken);
+        for words in words {
+            self.returned(words);
+        }
+        self.report(hint);
     }
 
     /// The window is there, and wakes when a picture is ready.
@@ -536,12 +557,16 @@ impl Chat {
     pub(crate) fn apply(&mut self, event: Event) {
         let back = self.session.queue().returned_by(&event);
         let came_back = plugins::came_back(&event);
+        let had_untaken = !self.session.untaken().is_empty();
         step(&mut self.session, event);
         for message in &back {
             self.returned(message);
         }
         if !back.is_empty() {
             self.report(came_back);
+        }
+        if !had_untaken {
+            self.take_untaken();
         }
         self.follow_question();
         self.follow();
