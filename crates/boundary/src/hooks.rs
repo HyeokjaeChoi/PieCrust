@@ -5,10 +5,11 @@
 //! Hooks that a repository brings are never read, only named: whoever wrote the repository would
 //! run commands, and the agent could change them for the next session.
 
-use std::fs;
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use piecrust_core::{FilePath, Text};
@@ -21,13 +22,17 @@ use serde_json::json;
 use crate::files::Files;
 use crate::mcp::from_home;
 use crate::skills::{Part, copy, mine, own_files};
-use crate::start::{private_file, small_text};
+use crate::start::{O_NOFOLLOW, private_file, replace_on_disk, small_text};
 
 /// The user's own folder, below the folder of what stays, and the list in it.
 const OWN: &str = "hooks";
 const LIST: &str = "hooks.json";
-/// What the user has turned off, in the folder of what stays.
+/// What the user has turned off, in the folder of what stays, and the lock that guards it across
+/// sessions.
 const RECORD: &str = "plugins.json";
+const RECORD_LOCK: &str = "plugins.lock";
+const LOCK_TRIES: usize = 100;
+const LOCK_WAIT: Duration = Duration::from_millis(20);
 const MAX_RECORD: u64 = 64 << 10;
 /// Below the session directory: the copy, what the extension runs, and what of that is off.
 const COPY: &str = "ro/own";
@@ -104,7 +109,10 @@ pub(crate) fn gather(
         return Ok(hooks);
     }
     let mut unused = Vec::new();
-    let read = mine(&folder, writable).and_then(|real| own_files(&real, &mut unused));
+    let read = mine(&folder, writable).and_then(|real| {
+        own_hook_dir(&real, kept)?;
+        own_files(&real, &mut unused)
+    });
     let read = read.and_then(|parts| Ok((understood(&parts)?, parts)));
     let mut unused: Vec<Text> = unused.iter().map(|note| Text::new(note)).collect();
     let mut found = Vec::new();
@@ -163,6 +171,20 @@ pub(crate) fn gather(
 fn nothing(path: &Path) -> bool {
     let there = fs::symlink_metadata(path);
     there.is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+}
+
+/// Ensures the canonicalized hooks folder belongs to the same user as `kept` and cannot be
+/// written by group or others (e.g. a symlink pointing into a world-writable folder).
+fn own_hook_dir(real: &Path, kept: &Path) -> Result<(), String> {
+    let owner = fs::metadata(kept).map_err(|error| error.to_string())?.uid();
+    let found = fs::metadata(real).map_err(|error| error.to_string())?;
+    if found.uid() != owner {
+        return Err("내 훅 폴더가 현재 사용자의 것이 아닙니다".to_owned());
+    }
+    if found.mode() & 0o022 != 0 {
+        return Err("다른 사용자가 쓸 수 있는 훅 폴더는 쓰지 않습니다".to_owned());
+    }
+    Ok(())
 }
 
 fn understood(parts: &[Part]) -> Result<hooks::Hooks, String> {
@@ -262,12 +284,16 @@ impl Hooks {
     pub fn answer(&self, asked: &Manage) -> Result<Plugins, String> {
         let only_now = self.only_now.lock();
         let mut only_now = only_now.unwrap_or_else(PoisonError::into_inner);
+        let _lock = lock_record(&self.kept).map_err(unsaved)?;
         if let Manage::Turn(whose, on) = asked {
             if *whose != Whose::Mine {
                 return Err("그런 플러그인이 없습니다".to_owned());
             }
-            // Off counts at once and whatever becomes of the record, on only once it is saved.
-            *only_now |= !on;
+            if !on {
+                // Fail-closed for this session before touching the record or clearing only_now.
+                *only_now = true;
+                self.tell(true).map_err(unsaved)?;
+            }
             // A damaged record is the user's to mend. Written anew it would lose what it says.
             if record(&self.kept).is_ok() {
                 match self.save(!on) {
@@ -281,13 +307,21 @@ impl Hooks {
         let read = record(&self.kept).map(|record| record.mine_off);
         // Another session may have turned them. What is shown is what goes on here.
         let off = *only_now || *read.as_ref().unwrap_or(&true);
-        self.tell(off).map_err(unsaved)?;
-        let off = read.map_err(|why| {
-            let file = self.record.as_str();
-            format!(
-                "{file}을 읽을 수 없습니다: {why}. 고칠 때까지 훅과 플러그인을 하나도 쓰지 않습니다"
-            )
-        })?;
+        let told = self.tell(off);
+        let off = match (read, told) {
+            (Ok(off), Ok(())) => off,
+            (Ok(_), Err(error)) => return Err(unsaved(error)),
+            (Err(why), told) => {
+                let file = self.record.as_str();
+                let base = format!(
+                    "{file}을 읽을 수 없습니다: {why}. 고칠 때까지 훅과 플러그인을 하나도 쓰지 않습니다"
+                );
+                return Err(match told {
+                    Ok(()) => base,
+                    Err(error) => format!("{base} ({})", unsaved(error)),
+                });
+            }
+        };
         for plugin in &mut shown.each {
             if plugin.turned == Turned::Unusable {
                 continue;
@@ -322,18 +356,93 @@ fn unsaved(error: io::Error) -> String {
     format!("저장하지 못했습니다: {error}")
 }
 
-/// The whole file at once.
-fn replace(file: &Path, content: &[u8]) -> io::Result<()> {
-    let new = file.with_extension("new");
-    match fs::remove_file(&new) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
+/// Guards `plugins.json` check-and-replace across sessions without following symlinks.
+fn lock_record(kept: &Path) -> io::Result<File> {
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(O_NOFOLLOW)
+        .open(kept.join(RECORD_LOCK))?;
+    let (_nobody, waits) = mpsc::sync_channel::<()>(0);
+    for _ in 0..LOCK_TRIES {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(TryLockError::WouldBlock) => drop(waits.recv_timeout(LOCK_WAIT)),
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
     }
-    let mut written = private_file(&new)?;
-    io::Write::write_all(&mut written, content)?;
-    // A computer that stops after the next line must not lose what the file says.
-    written.sync_all()?;
-    fs::rename(new, file)
+    Err(io::Error::new(
+        io::ErrorKind::WouldBlock,
+        "다른 세션이 플러그인 기록을 바꾸고 있습니다",
+    ))
+}
+
+/// The whole file at once, synced along with its parent directory.
+fn replace(file: &Path, content: &[u8]) -> io::Result<()> {
+    replace_on_disk(file, &mut &*content)
+}
+
+#[cfg(test)]
+mod egm_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    #[test]
+    fn cp29_symlinked_hooks_dir_writable_by_others_is_refused() {
+        let root = std::env::temp_dir().join(format!("pc-hooks-perm-{}", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        let kept = root.join("kept");
+        let target = root.join("target");
+        fs::create_dir_all(&kept).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o777)).unwrap();
+        fs::write(
+            target.join(LIST),
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}"#,
+        )
+        .unwrap();
+        let link = kept.join(OWN);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let real = mine(&link, &[]).unwrap();
+        let refused = own_hook_dir(&real, &kept).unwrap_err();
+        assert!(refused.contains("다른 사용자가 쓸 수 있는"), "{refused}");
+        // Group-writable (0o775) is also refused.
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o775)).unwrap();
+        assert!(own_hook_dir(&real, &kept).is_err());
+        // Owner-only writable (0o755) is accepted.
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(own_hook_dir(&real, &kept).is_ok());
+        drop(fs::remove_dir_all(&root));
+    }
+
+    #[test]
+    fn cp29_record_lock_rejects_symlink_and_is_private() {
+        let root = std::env::temp_dir().join(format!("pc-hooks-lock-{}", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        fs::create_dir_all(&root).unwrap();
+        let lock = lock_record(&root).unwrap();
+        let mode = fs::metadata(root.join(RECORD_LOCK)).unwrap().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        // A second handle sees WouldBlock while the lock is held.
+        let other = OpenOptions::new()
+            .write(true)
+            .open(root.join(RECORD_LOCK))
+            .unwrap();
+        assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
+        drop(other);
+        drop(lock);
+        // Replacing the lock file with a symlink is refused by O_NOFOLLOW.
+        fs::remove_file(root.join(RECORD_LOCK)).unwrap();
+        let decoy = root.join("decoy");
+        fs::write(&decoy, b"").unwrap();
+        std::os::unix::fs::symlink(&decoy, root.join(RECORD_LOCK)).unwrap();
+        assert!(lock_record(&root).is_err());
+        drop(fs::remove_dir_all(&root));
+    }
 }
 
 #[cfg(test)]
@@ -397,6 +506,16 @@ mod tests {
                 fs::remove_dir(way).unwrap();
             }
         }
+
+        /// Whether the extension can be told cannot be written while there is a folder in the way.
+        fn tell_blocked(&self, blocked: bool) {
+            let way = self.0.join(OFF).with_extension("new");
+            if blocked {
+                fs::create_dir(way).unwrap();
+            } else {
+                fs::remove_dir(way).unwrap();
+            }
+        }
     }
 
     impl Drop for Place {
@@ -454,5 +573,29 @@ mod tests {
             assert!(answers.0.is_ok() && answers.1.is_ok(), "{answers:?}");
             assert_eq!(fs::read(place.0.join(OFF)).unwrap(), b"[\"\"]");
         }
+    }
+
+    #[test]
+    fn cp29_tell_failure_does_not_save_off_or_clear_only_now() {
+        let place = Place::new("tell_fail");
+        assert_eq!(place.after(&ON), (Ok(Turned::On), true));
+        place.tell_blocked(true);
+        let err = place.1.answer(&OFF_NOW).unwrap_err();
+        assert!(err.starts_with("저장하지 못했습니다"), "{err}");
+        // Record was not flipped to off behind a failed tell.
+        assert!(!record(&place.0).unwrap().mine_off);
+        // Once tell works again, only_now is still true (fail-closed for this session).
+        place.tell_blocked(false);
+        assert_eq!(place.after(&Manage::List), (Ok(Turned::OnlyNow), false));
+    }
+
+    #[test]
+    fn cp29_damaged_record_error_is_kept_when_tell_fails() {
+        let place = Place::new("damaged_tell");
+        fs::write(place.0.join(RECORD), b"{broken").unwrap();
+        place.tell_blocked(true);
+        let err = place.1.answer(&Manage::List).unwrap_err();
+        assert!(err.contains("읽을 수 없습니다"), "{err}");
+        assert!(err.contains("저장하지 못했습니다"), "{err}");
     }
 }

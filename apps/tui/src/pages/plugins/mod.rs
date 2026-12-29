@@ -4,12 +4,13 @@ use crossterm::event::KeyEvent;
 use piecrust_client::plugins::{
     Manage, NO_GUARD, NO_HOOKS, NOT_USED, OF_THE_FOLDER, Plugin, Plugins, Runs,
 };
-use piecrust_client::{Ask, Command, Found};
+use piecrust_client::{Ask, Command, Found, Yes};
 use piecrust_core::{Session, Source, Sourced, Text};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+use crate::shared::consent::Consent;
 use crate::shared::keys::Key;
 use crate::shared::menu::{Does, Entry, Overlay};
 use crate::shared::scroll::Scroll;
@@ -27,6 +28,7 @@ pub(crate) const ENTRY: Entry = Entry {
 struct Page {
     found: Option<Result<Box<Plugins>, Text>>,
     scroll: Scroll,
+    consent: Consent,
 }
 
 /// One paragraph: what it says, how, and how many columns in.
@@ -111,7 +113,12 @@ impl Overlay for Page {
     fn arrived(&mut self, found: Found) {
         if let Found::Plugins(found) = found {
             self.found = Some(found);
+            self.consent.gone();
         }
+    }
+
+    fn consent(&mut self) -> Option<&mut Consent> {
+        Some(&mut self.consent)
     }
 
     /// How each went says it for itself.
@@ -120,7 +127,12 @@ impl Overlay for Page {
     }
 
     fn hints(&self) -> Vec<Key> {
-        let offer = self.space().map(|(does, _)| keys::TOGGLE.to(does));
+        let offer = self.space().map(|(does, asked)| {
+            let enables = matches!(asked, Manage::Turn(_, true));
+            keys::TOGGLE
+                .to(does)
+                .once(!enables || self.consent.counts())
+        });
         offer.into_iter().chain(self.scroll.hint()).collect()
     }
 
@@ -128,6 +140,9 @@ impl Overlay for Page {
         if let Some((_, asked)) = self.space()
             && keys::TOGGLE.is(key)
         {
+            if matches!(asked, Manage::Turn(_, true)) && self.consent.given() != Yes::Counts {
+                return Reply::Nothing;
+            }
             return Reply::Send(Command::Ask(Ask::Plugins(asked)));
         }
         self.scroll.key(key)
@@ -144,8 +159,10 @@ impl Overlay for Page {
             });
         }
         // The first row stays empty, as in the other lists.
-        self.scroll
-            .fit(rows.len(), usize::from(area.height).saturating_sub(1));
+        let height = usize::from(area.height).saturating_sub(1);
+        self.scroll.fit(rows.len(), height);
+        let offers_enable = matches!(self.space(), Some((_, Manage::Turn(_, true))));
+        self.consent.drawn(offers_enable && rows.len() <= height);
         for (at, (line, style, deep)) in self.scroll.shown(&rows) {
             let place = indent(row(area, at + 1), *deep);
             paint(frame.buffer_mut(), place, line, *style);
