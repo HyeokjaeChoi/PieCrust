@@ -619,7 +619,7 @@ impl Process {
                 let has = |entry: &&SessionEntry| {
                     words
                         .as_ref()
-                        .is_some_and(|words| words.are_in(entry.title()))
+                        .is_some_and(|words| words.are_in(&entry.title()))
                 };
                 let hit = |entry: &SessionEntry| Hit {
                     id: entry.id.clone(),

@@ -451,7 +451,7 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
     let folder = chat::headed(&app.chat, narrow_row, k);
     // Or else the list beside it says which session this is.
     let title = (alone || folder.is_some()).then(|| {
-        let name = title(app).unwrap_or("새 세션").to_owned();
+        let name = title(app).unwrap_or_else(|| "새 세션".to_owned());
         label(name, theme::PANEL_TITLE, k.fg.neutral)
             .role("heading")
             .level(1)
@@ -522,9 +522,10 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
 }
 
 /// The name that the list has for it, or what was asked first.
-fn title(app: &App) -> Option<&str> {
+fn title(app: &App) -> Option<String> {
     let named = app.desk.id().and_then(|id| app.sessions.title(id));
-    named.filter(|name| !name.is_empty()).or(app.chat.title())
+    let named = named.filter(|name| !name.is_empty());
+    named.or_else(|| app.chat.title())
 }
 
 /// What is needed now and then, and what ends something, out of the way of what is needed often.

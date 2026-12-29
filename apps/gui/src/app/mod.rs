@@ -231,6 +231,7 @@ fn window(
         looks_back: false,
     };
     app.chat.status = app.choices.settings.status.clone();
+    app.chat.set_vim(app.choices.settings.vim);
     app.listens(voice);
     app.follow_desk();
     if app.desk.state() == State::Choosing {
@@ -668,7 +669,7 @@ impl App {
         let title = self.sessions.title(id.as_str()).unwrap_or_default();
         let options = FileDialogOptions {
             title: "대화 내보내기".to_owned(),
-            file_name: Some(export_name(title)),
+            file_name: Some(export_name(&title)),
             message: Some(format!("새 파일로만 저장합니다. {SECRETS}")),
             ..FileDialogOptions::default()
         };
@@ -740,7 +741,7 @@ impl App {
             Request::Name(id) => {
                 let title = self.sessions.title(id.as_str()).unwrap_or_default();
                 let mut name = TextEdit::new(title);
-                name.set_selection(0, title.len());
+                name.set_selection(0, name.text.len());
                 self.dialog = Some(Dialog::Name(id, Box::new(name)));
             }
             Request::Export(id) => self.export(id, tx),
@@ -1151,6 +1152,7 @@ impl App {
         }
         self.choices.change(change);
         self.chat.status = self.choices.settings.status.clone();
+        self.chat.set_vim(self.choices.settings.vim);
         self.chat
             .commands(commands::all(self.layout.panels, &self.choices));
         tx.set_color_scheme(self.choices.scheme());
