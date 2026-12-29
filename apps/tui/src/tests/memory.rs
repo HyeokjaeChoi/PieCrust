@@ -1,8 +1,8 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crossterm::event::KeyCode;
 use piecrust_client::approval::Event;
-use piecrust_client::memory::{Memory, Remember};
+use piecrust_client::memory::{HOLD, Memory, Remember};
 use piecrust_client::{Ask, Command, Found, SessionEntry, SessionId, Update};
 use piecrust_core::Text;
 use piecrust_testkit::{fixtures, replay};
@@ -26,21 +26,20 @@ struct Page {
 impl Page {
     fn open(height: u16, proposals: &[&str]) -> Self {
         let mut ui = Ui::after(80, height, fixtures::remembering(proposals));
+        let now = Instant::now();
+        ui.at(now);
         ui.command("/기억");
         assert_eq!(ui.sent(), [Command::ListSessions, asked(Remember::List)]);
         ui.update(Update::Found(
             Ask::Memory(Remember::List),
             replay::found(&Ask::Memory(Remember::List)),
         ));
-        Self {
-            ui,
-            now: Instant::now(),
-        }
+        Self { ui, now }
     }
 
     fn wait(&mut self) {
-        self.now += Duration::from_secs(1);
-        self.ui.app.tick(self.now);
+        self.now += HOLD;
+        self.ui.at(self.now);
     }
 
     /// Presses the key, and gives what was sent.
@@ -115,6 +114,42 @@ fn cp17_tui_key_keeps_or_forgets_what_is_not_picked() {
     page.down(1);
     let keep = asked(Remember::Keep(fixtures::PROPOSALS[1].into()));
     assert_eq!(page.key(KeyCode::Char('ㄴ')), [keep]);
+}
+
+/// The key has waited for the loop. If the whole program stood still, not even its time is known.
+#[test]
+fn cp17_tui_key_that_waited_for_a_screen_that_stood_still_counts() {
+    let open = || {
+        let mut page = Page::open(60, &["짧은 제안"]);
+        page.down(3);
+        page
+    };
+    let (save, away) = (KeyCode::Char('s'), KeyCode::Delete);
+    let keep = [asked(Remember::Keep("짧은 제안".into()))];
+    let mut page = open();
+    let shown = page.now;
+    page.ui.app.tick(shown + HOLD + HOLD / 10);
+    page.ui.pressed(shown + HOLD / 2, save, NONE);
+    page.ui.pressed(shown + HOLD / 2, away, NONE);
+    page.ui.draw();
+    assert!(page.ui.screen().contains("짧은 제안"));
+    assert_eq!(page.ui.sent(), []);
+    page.ui.pressed(shown + HOLD, save, NONE);
+    assert_eq!(page.ui.sent(), keep);
+
+    let mut page = open();
+    let awake = page.now + 9 * HOLD;
+    page.ui.turn(awake);
+    page.ui.pressed(awake, save, NONE);
+    page.ui.at(awake + HOLD / 2);
+    page.ui.pressed(awake + HOLD / 2, save, NONE);
+    assert_eq!(page.ui.sent(), []);
+    let quiet = page.ui.bright_hints();
+    page.ui.at(awake + HOLD);
+    let both = quiet + "sDelete".len();
+    assert_eq!(page.ui.bright_hints(), both, "{}", page.ui.screen());
+    page.ui.pressed(awake + HOLD, save, NONE);
+    assert_eq!(page.ui.sent(), keep);
 }
 
 #[test]
@@ -250,4 +285,62 @@ fn cp17_tui_note_names_another_session_than_its_own() {
     let (titled, _) = page.ui.find("· 파서 고치기").unwrap();
     let (gone, _) = page.ui.find("· 지워진 세션").unwrap();
     assert!(titled < gone, "{screen}");
+}
+
+#[test]
+fn issue_208_memory_put_away_and_arrival_reset_hold() {
+    use crossterm::event::{Event as Input, KeyEvent};
+
+    // Same-batch Delete (put away) + s (keep next proposal) must not keep the next proposal.
+    let mut page = Page::open(60, &["첫 제안", "둘째 제안"]);
+    page.down(3);
+    page.wait();
+    page.ui
+        .app
+        .input(Input::Key(KeyEvent::new(KeyCode::Delete, NONE)));
+    page.ui
+        .app
+        .input(Input::Key(KeyEvent::new(KeyCode::Char('s'), NONE)));
+    page.ui.draw();
+    assert_eq!(page.ui.sent(), []);
+
+    // An Ok(Memory) arrival in the same batch before redraw must also reset the hold.
+    let mut page = Page::open(60, &["짧은 제안"]);
+    page.down(3);
+    page.wait();
+    let mut fewer = fixtures::memory();
+    fewer.entries.pop();
+    page.ui.app.update(notes(fewer));
+    page.ui
+        .app
+        .input(Input::Key(KeyEvent::new(KeyCode::Char('s'), NONE)));
+    page.ui.draw();
+    assert_eq!(page.ui.sent(), []);
+    page.wait();
+    assert_eq!(
+        page.key(KeyCode::Char('s')),
+        [asked(Remember::Keep("짧은 제안".into()))]
+    );
+}
+
+#[test]
+fn issue_208_memory_written_requests_redraw_for_save_hint() {
+    let lines: Vec<String> = (0..40).map(|at| format!("{at}번 줄")).collect();
+    let long = lines.join("\n");
+    let mut page = Page::open(16, &[&long]);
+    page.down(3);
+    page.wait();
+    let mut saw_redraw = false;
+    for _ in 0..8 {
+        page.ui.key(KeyCode::PageDown, NONE);
+        if page.ui.screen().contains("39번 줄") && !saw_redraw {
+            // `app.written()` marks the proposal read while `still` is already true, requesting a redraw.
+            assert!(page.ui.app.needs_frame(), "{}", page.ui.screen());
+            let dimmed = page.ui.bright_hints();
+            page.ui.draw();
+            assert_eq!(page.ui.bright_hints(), dimmed + 1, "{}", page.ui.screen());
+            saw_redraw = true;
+        }
+    }
+    assert!(saw_redraw, "{}", page.ui.screen());
 }
