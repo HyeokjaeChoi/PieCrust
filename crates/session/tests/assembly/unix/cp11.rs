@@ -16,7 +16,9 @@ use piecrust_testkit::{Block, Reply};
 use super::cp08::harness;
 use super::fixture::{
     NO_GIT, PATIENCE, Root, Tried, bash, check, done, entries, named_pipe, outside, said, same,
+    until_free,
 };
+use super::served::signal;
 use super::ui::{Home, Played, Raw, Ui, hello, list, told, words};
 
 /// The first start of a user who has stored no key. The reason comes through the session process.
@@ -168,7 +170,13 @@ fn until_kept(home: &Home, id: &str) -> Tried {
     let lock = home.places.lock(&id.parse().map_err(said)?);
     let view = lock.with_file_name("view.json");
     let patience = Instant::now() + PATIENCE;
-    while !view.exists() {
+    let at_rest = || -> bool {
+        let Ok(bytes) = fs::read(&view) else {
+            return false;
+        };
+        serde_json::from_slice::<Session>(&bytes).is_ok_and(|session| session.turn() == Turn::Idle)
+    };
+    while !at_rest() {
         check(Instant::now() < patience, "no view", &view)?;
         thread::yield_now();
     }
@@ -1015,4 +1023,50 @@ pub(crate) fn cp11_list_shows_another_session_than_there_is() -> Tried {
     link.commands.try_send(open).map_err(said)?;
     let mut ui = Ui::attached(link)?;
     ui.end()
+}
+
+/// The session process is killed while nobody knows yet whether pi took the prompt, and right after
+/// pi has taken it.
+pub(crate) fn issue_206_prompt_is_lost_or_looks_unsent_after_a_kill() -> Tried {
+    let took = r#"started
+        echo '{"type":"agent_start"}'
+        echo '{"type":"message_end","message":{"role":"user","content":"고쳐 줘"}}'"#;
+    for (script, taken) in [("", false), (took, true)] {
+        let root = Root::new()?;
+        let home = Home::new(&root, [])?;
+        let hangs = format!("read -r prompt\n{script}\nexec sleep 1000");
+        home.node(&harness(&root, &hangs)?)?;
+        let id = SessionId::new(4);
+        let existing = || Open::Existing(id.to_string());
+        let mut process = home.serve(&id, true)?;
+        let ui = home.open(existing())?;
+        ui.send(Command::Submit("고쳐 줘".into()))?;
+        let view = home.kept(id.as_str(), "view.json");
+        let kept = || -> Option<Session> { serde_json::from_slice(&fs::read(&view).ok()?).ok() };
+        until_free(Instant::now() + PATIENCE, "the prompt on the disk", || {
+            let is_user = |(_, item): (_, &Item)| matches!(item, Item::User(_));
+            let said = |session: &Session| session.transcript().iter().any(is_user);
+            Ok(kept()
+                .is_some_and(|session| session.is_unsure() != taken && said(&session) == taken))
+        })?;
+        signal(&mut process, "-KILL")?;
+        drop(ui);
+
+        // Twice: it is told once.
+        for _ in 0..2 {
+            let mut ui = home.open(existing())?;
+            let untaken = if taken { vec![] } else { vec!["고쳐 줘"] };
+            same(
+                "untaken",
+                ui.session.untaken().iter().map(String::as_str).collect(),
+                untaken,
+            )?;
+            let said = words(&ui.session);
+            let prompts = said.iter().filter(|line| line.contains("고쳐 줘"));
+            let prompts: Vec<_> = prompts.map(|line| line.starts_with('>')).collect();
+            same("in the conversation", prompts, vec![taken])?;
+            ui.end()?;
+        }
+    }
+    Ok(())
 }
