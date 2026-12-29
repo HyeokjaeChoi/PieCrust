@@ -836,9 +836,12 @@ fn cp26_count_of_responses_that_is_missing_or_in_another_form_is_taken_for_nothi
         ),
         (
             "failed with missing response after good",
-            good_ev + "event: response.failed\ndata: {\"type\":\"response.failed\"}\n\n",
+            good_ev.clone() + "event: response.failed\ndata: {\"type\":\"response.failed\"}\n\n",
         ),
     ] {
         assert_eq!(read(&text), End::Unsaid, "{label}");
     }
+    // A non-failure event without a `response` object does not discard a valid count.
+    let keepalive = good_ev + "event: keepalive\ndata: {\"type\":\"keepalive\"}\n\n";
+    assert_eq!(read(&keepalive), counted(20, 50, 30, 20));
 }
