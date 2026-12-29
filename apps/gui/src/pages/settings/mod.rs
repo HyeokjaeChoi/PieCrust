@@ -6,9 +6,9 @@ use piecrust_client::{Check, Health, Settings, StatusPart, Theme};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    El, Kit, SegmentedControl, Steps, Switch, Tx, WARNING, button, col, commanded, copyable,
-    failed, glyphs, keycaps, label, mark, meanwhile, paragraph, quiet, row, still, tag, unfolding,
-    waits_for_another,
+    El, Kit, SegmentedControl, Steps, Tx, WARNING, button, col, commanded, copyable, failed,
+    glyphs, keycaps, label, mark, meanwhile, paragraph, quiet, row, still, switch_row, tag,
+    unfolding, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -73,29 +73,21 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, wide: bool, k: &Rc<Kit>, ask: 
             }
         })
         .build(&still(k));
-    // The words at the left and the switch at the right edge, and all of the row presses it.
     let switch = |on: bool, words: &str, then: Change| {
         let name = label(words, theme::UI, k.fg.neutral).a11y_hidden();
-        Switch::new(on)
-            .key(words.to_owned())
-            .label(words)
-            .hide_label()
-            .on_toggle_tx(change(ask, then))
-            .build(k)
-            .w_full()
-            .h(theme::SETTING_ROW)
-            .justify_end()
-            .child(
-                row()
-                    .pin(Some(0.0), Some(0.0), None, Some(0.0))
-                    .center_y()
-                    .child(name),
-            )
+        switch_row(k, on, words, words, name, change(ask, then))
     };
     let notify = switch(
         settings.notify,
         "창이 앞에 없을 때 알림",
         Change::Notify(!settings.notify),
+    );
+    let vim = switch(settings.vim, "vim 방식", Change::Vim(!settings.vim));
+    let modes = paragraph(
+        "입력란에 일반 모드와 입력 모드가 생깁니다. Esc는 먼저 일반 모드로 가고, 일반 모드에서 \
+         작업을 중단합니다.",
+        theme::NOTE,
+        k.fg.muted,
     );
     let told = paragraph(
         "승인과 질문을 기다릴 때, 작업이 끝나거나 실패했을 때 알립니다. 알림에는 대화와 명령이 \
@@ -183,6 +175,7 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, wide: bool, k: &Rc<Kit>, ask: 
         .w_full()
         .gap(theme::SECTION)
         .child(part(k, wide, ("화면", theme::SEGMENTED), [themes]))
+        .child(part(k, wide, ("입력", theme::SETTING_ROW), [vim, modes]))
         .child(part(k, wide, ("알림", theme::SETTING_ROW), [notify, told]))
         .child(part(k, wide, ("상태 줄", theme::SETTING_ROW), status))
         .child(part(k, wide, ("단축키", theme::SETTING_ROW), [shortcuts]))

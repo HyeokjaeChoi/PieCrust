@@ -65,6 +65,7 @@ fn cp26_enter_sends_another_order_than_that_of_the_picked_line() {
     let cost = fixtures::costs();
     let mut ui = open(100, 60, cost.clone());
     assert_eq!(ui.sent(), []);
+    ui.wait();
     let orders = std::iter::once(Order::Limit(None)).chain(orders(&cost));
     let mut last = None;
     for order in orders {
@@ -87,6 +88,7 @@ fn cp26_panel_shows_an_old_state_or_the_mark_moves_to_another_choice() {
         ..cost.clone()
     };
     let mut ui = open(80, 40, cost.clone());
+    ui.wait();
     ui.key(KeyCode::Down, NONE);
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), limit(None));
@@ -102,6 +104,7 @@ fn cp26_panel_shows_an_old_state_or_the_mark_moves_to_another_choice() {
     ui.key(KeyCode::Esc, NONE);
 
     // The mark stays on its switch while the choice above it comes and goes.
+    ui.wait();
     ui.key(KeyCode::Down, NONE);
     let first = Command::Order(orders(&cost).remove(0));
     for cost in [none, cost.clone()] {
@@ -188,6 +191,7 @@ fn cp26_damaged_record_hides_what_is_wrong_or_a_way_out() {
     ui.key(KeyCode::Esc, NONE);
     ui.key(KeyCode::Down, NONE);
     assert!(ui.screen().contains("▌ 한도 없이"), "{}", ui.screen());
+    ui.wait();
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), limit(None));
 }
@@ -315,6 +319,7 @@ fn cp26_tui_switch_for_advice_says_no_price_or_sends_another_order() {
     let about = off.groups()[2].switches[0].about.clone();
     assert!(about.contains("Opus 5.5에게 약 $"), "{about}");
     let mut ui = open(100, 60, off);
+    ui.wait();
     let shown = format!("{NAME} 꺼짐 {about}");
     assert!(said(&ui).contains(&shown), "{}", ui.screen());
     // Both choices about the limit stand above the switches.
@@ -324,8 +329,51 @@ fn cp26_tui_switch_for_advice_says_no_price_or_sends_another_order() {
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::Order(Order::Advice(true))]);
     ui.events([Event::Costs(on)]);
+    ui.wait();
     let shown = format!("{NAME} 켜짐");
     assert!(said(&ui).contains(&shown), "{}", ui.screen());
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), [Command::Order(Order::Advice(false))]);
+}
+
+#[test]
+fn cp26_enter_from_before_the_panel_costs_more() {
+    let cost = fixtures::costs();
+    let mut ui = open(100, 60, cost.clone());
+    ui.key(KeyCode::Down, NONE);
+    ui.press_too_early(KeyCode::Enter);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), limit(None));
+    // A second Enter does not undo the first: the switch does the opposite by now.
+    ui.key(KeyCode::Down, NONE);
+    let first = orders(&cost).remove(0);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Order(first.clone())]);
+    let mut other = cost;
+    let Order::Fast { model, on: true } = &first else {
+        panic!("{first:?}");
+    };
+    other.fast.push(Text::new(model));
+    let opposite = orders(&other).remove(0);
+    assert_ne!(first, opposite);
+    ui.events([Event::Costs(other)]);
+    ui.press_too_early(KeyCode::Enter);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Order(opposite)]);
+}
+
+#[test]
+fn issue_208_cost_same_batch_down_and_enter_sends_nothing() {
+    use crossterm::event::{Event as Input, KeyEvent};
+
+    let cost = fixtures::costs();
+    let mut ui = open(100, 60, cost);
+    ui.wait();
+    ui.app.input(Input::Key(KeyEvent::new(KeyCode::Down, NONE)));
+    ui.app
+        .input(Input::Key(KeyEvent::new(KeyCode::Enter, NONE)));
+    ui.draw();
+    assert_eq!(ui.sent(), []);
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), limit(None));
 }

@@ -7,6 +7,7 @@ mod inbox;
 mod panels;
 mod ui;
 
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -28,17 +29,20 @@ use piecrust_client::{
     Servers, SessionEntry, SessionId, SettingsFile, SignInCard, State, Update, Watch, Weighed,
     export_name, mcp_follow,
 };
+use piecrust_core::cost::Switch;
+use piecrust_core::makers::Maker;
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
 use crate::pages::chat::{self, Chat};
+use crate::pages::environment;
 use crate::pages::sessions::{self, Sessions};
 use crate::pages::terminal;
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
 use crate::shared::kit::{
-    AppSpec, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Ime, Key, KeyEvent, MenuState,
-    Spring, Steps, TextEdit, Tx, Window, on_click, speak_korean,
+    AppSpec, Copied, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Ime, Key, KeyEvent,
+    MenuState, Spring, Steps, TextEdit, Tx, Window, on_click, speak_korean,
 };
 use crate::shared::{Change, Port, Request, Seat, panel};
 
@@ -88,6 +92,8 @@ pub(crate) struct App {
     brings: Option<(SessionId, Prompt, bool)>,
     /// The place opens if files can be put back, though there is no message to branch before.
     looks_back: bool,
+    /// The button beside the branch of the session.
+    copied: Copied,
 }
 
 enum Dialog {
@@ -96,9 +102,12 @@ enum Dialog {
     /// Asks before the server on this port is opened to the user's own browser. A yes counts from
     /// this time of the window's clock on.
     Offer(u16, f64),
-    /// Asks before the user's own browser opens the page of this card. A yes counts as above, and
-    /// not before the end of the card was in sight. `None` until it is known whether it is.
-    SignIn(Box<SignInCard>, f64, Option<bool>),
+    /// Asks before the user's own browser opens the page of this card.
+    SignIn(Box<SignInCard>, Yes),
+    /// Asks before the web search is turned on, with the switch whose words are shown.
+    Search(Box<Switch>, Yes),
+    /// What becomes of what a maker gets, and how to put its key in.
+    Key(&'static Maker),
     Shortcuts,
     Ask(Question),
     /// The name that this session gets, as it is typed.
@@ -107,6 +116,26 @@ enum Dialog {
     Branch(Box<Place>),
     Settings,
     Doctor,
+}
+
+/// When the yes of a dialog counts: as [`App::after_a_double_click`] says, and not before the end
+/// of what it is about was in sight.
+#[derive(Clone, Copy)]
+struct Yes {
+    from: f64,
+    /// Whether all was in sight once. `None` until it is known whether it is.
+    read: Option<bool>,
+}
+
+impl Yes {
+    fn new(tx: &mut Tx) -> Self {
+        let from = App::after_a_double_click(tx);
+        Self { from, read: None }
+    }
+
+    fn counts(self, tx: &Tx) -> bool {
+        self.read == Some(true) && tx.clock() >= self.from
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -229,8 +258,10 @@ fn window(
         branching: None,
         brings: None,
         looks_back: false,
+        copied: Copied::default(),
     };
     app.chat.status = app.choices.settings.status.clone();
+    app.chat.set_vim(app.choices.settings.vim);
     app.listens(voice);
     app.follow_desk();
     if app.desk.state() == State::Choosing {
@@ -317,6 +348,7 @@ impl App {
         }
         changed |= panels::tick(self, now, tx);
         changed |= self.choices.steps.copied.tick(now);
+        changed |= self.copied.tick(now);
         if let Some(ask) = self.chat.asks() {
             changed = true;
             self.look(ask);
@@ -382,7 +414,13 @@ impl App {
         self.looks_around = false;
         if matches!(
             self.dialog,
-            Some(Dialog::Ask(_) | Dialog::Branch(_) | Dialog::Offer(..) | Dialog::SignIn(..))
+            Some(
+                Dialog::Ask(_)
+                    | Dialog::Branch(_)
+                    | Dialog::Offer(..)
+                    | Dialog::SignIn(..)
+                    | Dialog::Search(..)
+            )
         ) {
             self.dialog = None;
         }
@@ -520,6 +558,14 @@ impl App {
                 // It was waited for, so it fades in where it was asked for.
                 tx.animated();
             }
+        }
+        // The switch that the question was asked with is not there any more: somebody else turned
+        // it on, or the session takes no order. Another session or an approval that came up has
+        // dropped the question above, and the keyboard stays with them.
+        let moot = matches!(&self.dialog, Some(Dialog::Search(asked, _))
+            if environment::switch(self.chat.session()).as_ref() != Some(asked.as_ref()));
+        if moot {
+            self.close_dialog(tx);
         }
     }
 
@@ -668,7 +714,7 @@ impl App {
         let title = self.sessions.title(id.as_str()).unwrap_or_default();
         let options = FileDialogOptions {
             title: "대화 내보내기".to_owned(),
-            file_name: Some(export_name(title)),
+            file_name: Some(export_name(&title)),
             message: Some(format!("새 파일로만 저장합니다. {SECRETS}")),
             ..FileDialogOptions::default()
         };
@@ -724,7 +770,7 @@ impl App {
             Request::Stop => self.stop(),
             Request::StopJob(id) => self.stop_job(jobs::stop(id)),
             Request::StopExplorer(id) => self.stop_job(jobs::stop_explorer(id)),
-            Request::New if self.desk.folder().is_none() => self.pick_folder(tx),
+            Request::New if self.desk.folder().is_none() => self.pick_folder(Open::New, tx),
             Request::New => {
                 let sent = self.desk.open_new();
                 self.sent(sent);
@@ -740,16 +786,17 @@ impl App {
             Request::Name(id) => {
                 let title = self.sessions.title(id.as_str()).unwrap_or_default();
                 let mut name = TextEdit::new(title);
-                name.set_selection(0, title.len());
+                name.set_selection(0, name.text.len());
                 self.dialog = Some(Dialog::Name(id, Box::new(name)));
             }
             Request::Export(id) => self.export(id, tx),
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
             Request::Browse(port) => self.browse(port, tx),
-            Request::SignIn(card) => {
-                let from = Self::after_a_double_click(tx);
-                self.dialog = Some(Dialog::SignIn(card, from, None));
-            }
+            Request::SignIn(card) => self.dialog = Some(Dialog::SignIn(card, Yes::new(tx))),
+            Request::Key(maker) => self.dialog = Some(Dialog::Key(maker)),
+            // Off is sent at once, and on is asked first.
+            Request::Search(switch) if switch.on => self.send(Command::Order(switch.order), tx),
+            Request::Search(switch) => self.dialog = Some(Dialog::Search(switch, Yes::new(tx))),
             Request::Look(ask) => drop(self.look(ask)),
             Request::Mention(file) => {
                 self.chat.mention(&file);
@@ -793,10 +840,10 @@ impl App {
                 }
             }
             Request::Answer(answer) => {
-                self.decide(answer);
+                self.decide(answer, tx);
             }
             Request::RefuseAndStop => {
-                if self.decide(Answer::Deny) && self.chat.is_busy() {
+                if self.decide(Answer::Deny, tx) && self.chat.is_busy() {
                     self.stop();
                 }
             }
@@ -810,14 +857,24 @@ impl App {
         self.follow_desk();
     }
 
+    /// A new session with a folder of its own, made from where this one would start.
+    fn new_apart(&mut self, tx: &mut Tx) {
+        if self.desk.folder().is_none() {
+            return self.pick_folder(Open::Apart, tx);
+        }
+        let sent = self.desk.open_apart();
+        self.sent(sent);
+        self.follow_desk();
+    }
+
     /// A new session in a folder that the user picks. An app that was started from Finder is in
     /// none.
-    fn pick_folder(&mut self, tx: &mut Tx) {
+    fn pick_folder(&mut self, open: fn(PathBuf) -> Open, tx: &mut Tx) {
         let mut options = FileDialogOptions::new().confirm_label("이 폴더에서 시작");
         options.message = Some("에이전트가 일할 폴더를 고르세요".to_owned());
-        tx.open_folder(options, |app: &mut App, picked, _| match picked {
+        tx.open_folder(options, move |app: &mut App, picked, _| match picked {
             Ok(Some(folder)) => {
-                let sent = app.desk.open(Open::New(folder));
+                let sent = app.desk.open(open(folder));
                 app.sent(sent);
                 app.follow_desk();
             }
@@ -858,12 +915,12 @@ impl App {
     /// Something of what the open dialog says lies below, or nothing any more. Returns whether that
     /// changes what it shows. What was read once stays read.
     fn dialog_goes_on(&mut self, more: bool) -> bool {
-        let Some(Dialog::SignIn(_, _, read)) = &mut self.dialog else {
+        let Some(Dialog::SignIn(_, yes) | Dialog::Search(_, yes)) = &mut self.dialog else {
             return false;
         };
-        let before = *read;
-        *read = Some(before == Some(true) || !more);
-        *read != before
+        let before = yes.read;
+        yes.read = Some(before == Some(true) || !more);
+        yes.read != before
     }
 
     /// The user has seen the whole card and said yes.
@@ -872,16 +929,29 @@ impl App {
         reason = "only for the user's own press, and only what the card was about"
     )]
     fn open_sign_in(&mut self, tx: &mut Tx) {
-        let Some(Dialog::SignIn(card, from, Some(true))) = &self.dialog else {
+        let Some(Dialog::SignIn(card, yes)) = &self.dialog else {
             return;
         };
-        if tx.clock() < *from {
+        if !yes.counts(tx) {
             return;
         }
         let page = card.page.clone();
         self.close_dialog(tx);
         let failed = tx.open_url(&page).is_err();
         self.beside.mcp.unopened = failed.then_some(page);
+    }
+
+    /// The user has read what the search means and said yes.
+    fn turn_search_on(&mut self, tx: &mut Tx) {
+        let Some(Dialog::Search(asked, yes)) = &self.dialog else {
+            return;
+        };
+        if !yes.counts(tx) {
+            return;
+        }
+        let order = asked.order.clone();
+        self.close_dialog(tx);
+        self.send(Command::Order(order), tx);
     }
 
     /// The user has read the warning and said yes.
@@ -921,8 +991,8 @@ impl App {
     }
 
     /// Returns whether the answer is on its way.
-    fn decide(&mut self, answer: Answer) -> bool {
-        let Some(command) = self.approval.answer(answer) else {
+    fn decide(&mut self, answer: Answer, tx: &Tx) -> bool {
+        let Some(command) = self.approval.answer(answer, tx) else {
             return false;
         };
         let sent = self.desk.send(command);
@@ -957,7 +1027,7 @@ impl App {
             Command::Open(open) => {
                 self.looks_for = match &open {
                     Open::Existing(id) => Some(id.clone()).zip(self.sessions.words(id)),
-                    Open::New(_) | Open::Last(_) => None,
+                    Open::New(_) | Open::Apart(_) | Open::Last(_) => None,
                 };
                 self.desk.open(open)
             }
@@ -1041,6 +1111,16 @@ impl App {
             }
             // Its panel may cover the conversation, and a second Enter shall not land in the input.
             Some(Dialog::Offer(..) | Dialog::SignIn(..)) => panel::focus(None, tx),
+            // Back to the switch, if its panel is still there.
+            Some(Dialog::Search(..))
+                if let Some(panel) = self.layout.of_id("environment")
+                    && self.layout.shows(panel) =>
+            {
+                match environment::switch(self.chat.session()) {
+                    Some(_) => tx.focus(environment::SWITCH, tx.by_keys()),
+                    None => panel::focus(None, tx),
+                }
+            }
             _ => chat::focus(tx),
         }
     }
@@ -1151,6 +1231,7 @@ impl App {
         }
         self.choices.change(change);
         self.chat.status = self.choices.settings.status.clone();
+        self.chat.set_vim(self.choices.settings.vim);
         self.chat
             .commands(commands::all(self.layout.panels, &self.choices));
         tx.set_color_scheme(self.choices.scheme());
@@ -1230,9 +1311,9 @@ impl App {
     /// Esc stops the reading first, wherever the keyboard is but at a shell. A card gets it all
     /// the same, once somebody can have seen it.
     fn hushed(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
-        let at = self.pressed_at(tx);
-        let paused = self.pause.press(Some(key.clone()), at);
-        if self.approval.drops(&key.key, paused) {
+        let at = self.since_first_key(tx);
+        let paused = self.pause.press(Some(key.clone()), at, at);
+        if self.approval.drops(&key.key, paused, tx) {
             return true;
         }
         if self.strays {
@@ -1250,15 +1331,16 @@ impl App {
     fn ime(&mut self, event: &Ime, tx: &mut Tx) -> bool {
         // The keys that it takes are told of nowhere else.
         if matches!(event, Ime::Preedit(..) | Ime::Commit(_)) {
-            let at = self.pressed_at(tx);
-            self.pause.press(None, at);
+            let at = self.since_first_key(tx);
+            self.pause.press(None, at, at);
         }
         panels::ime(self, event)
     }
 
-    /// When the key was pressed that a handler has now. Behind a slow frame many wait, each with its
-    /// own time. A window without a display has only the clock of its frames.
-    fn pressed_at(&mut self, tx: &Tx) -> Duration {
+    /// When the key was pressed that a handler has now, to tell a pause between two of them: only
+    /// the times of the system are exact enough. Behind a slow frame many wait, each with its own
+    /// time. A window without a display has only the clock of its frames.
+    fn since_first_key(&mut self, tx: &Tx) -> Duration {
         match tx.input_time() {
             Some(at) => at.saturating_duration_since(*self.first_key.get_or_insert(at)),
             None => Duration::try_from_secs_f64(tx.clock()).unwrap_or_default(),

@@ -38,8 +38,18 @@ pub(crate) fn write(denied: &[String]) -> Option<ExitCode> {
     let mut asked = Vec::new();
     io::stdin().lock().read_to_end(&mut asked).ok()?;
     let root = std::env::current_dir().ok()?;
-    let mut rest = asked.as_slice();
-    let mut to = io::stdout().lock();
+    change_all(denied, &root, &asked, &mut io::stdout().lock())
+}
+
+/// Each answer is sent before the next file is changed. If nobody reads it, whoever asked is gone,
+/// and nothing more is changed.
+fn change_all(
+    denied: &[String],
+    root: &Path,
+    asked: &[u8],
+    to: &mut impl Write,
+) -> Option<ExitCode> {
+    let mut rest = asked;
     while !rest.is_empty() {
         let end = rest.iter().position(|byte| *byte == 0)?;
         let (path, states) = rest.split_at_checked(end)?;
@@ -50,18 +60,18 @@ pub(crate) fn write(denied: &[String]) -> Option<ExitCode> {
         let done = if cfg!(target_os = "linux") && closed_name(path, denied) {
             Err(Why::Closed(Some(libc::EPERM)))
         } else {
-            put(&root, path, &expected, &new, &|_| ())
+            put(root, path, &expected, &new, &|_| ())
         };
         if done.is_ok() && expected.is_some() && new.is_none() {
-            remove_emptied(&root, path);
+            remove_emptied(root, path);
         }
         let answer = match done {
             Ok(()) => "+\0".to_owned(),
             Err(why) => format!("!{}\0", why.said()),
         };
         to.write_all(answer.as_bytes()).ok()?;
+        to.flush().ok()?;
     }
-    to.flush().ok()?;
     Some(ExitCode::SUCCESS)
 }
 
@@ -434,6 +444,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cp21_writer_changes_the_next_file_after_its_session_was_killed() {
+        let _alone = WORKING_DIRECTORY.lock();
+        let place = Place::new();
+        let paths = ["a/b/first", "a/b/second", "a/b/third"];
+        let mut asked = Vec::new();
+        for path in paths {
+            place.write(path, "old");
+            asked.extend(crate::encode_change(path, &file("old"), &file("new")));
+        }
+        // Buffered as the output of a program is.
+        let (reader, writer) = io::pipe().unwrap();
+        drop(reader);
+        let mut to = io::LineWriter::new(writer);
+        assert!(change_all(&[], &place.ws(), &asked, &mut to).is_none());
+        let now = paths.map(|path| place.read(path).unwrap());
+        assert_eq!(now, ["new", "old", "old"]);
     }
 
     /// The name of the test that runs again as the program that is killed, and where.

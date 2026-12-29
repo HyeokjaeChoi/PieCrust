@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use piecrust_client::{Command, slash};
+use piecrust_client::{Command, Open, slash};
 use piecrust_core::status::Order;
 
 use super::choices::{Choices, words};
@@ -22,7 +22,7 @@ struct Entry {
 const COMMANDS: &[Entry] = &[
     Entry {
         names: ["모델", "model"],
-        does: |app, _| app.chat.choose_model(),
+        does: |app, tx| app.chat.choose_model(tx),
     },
     Entry {
         names: ["대화 압축", "compact"],
@@ -53,7 +53,11 @@ const COMMANDS: &[Entry] = &[
     },
     Entry {
         names: ["다른 폴더에서 새 세션", "folder"],
-        does: |app, tx| app.pick_folder(tx),
+        does: |app, tx| app.pick_folder(Open::New, tx),
+    },
+    Entry {
+        names: ["전용 폴더에서 새 세션", "worktree"],
+        does: App::new_apart,
     },
     Entry {
         names: ["대화 내보내기", "export"],

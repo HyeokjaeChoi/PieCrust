@@ -122,6 +122,10 @@ impl Handle {
                 self.servers.withdraw(*port);
                 Found::Withdrawn(*port, Ok(()))
             }
+            Ask::Plugins(asked) => {
+                let (hooks, asked) = (self.hooks.clone(), asked.clone());
+                Found::Plugins(beside(move || hooks.answer(&asked).map(Box::new)).await)
+            }
         }
     }
 }

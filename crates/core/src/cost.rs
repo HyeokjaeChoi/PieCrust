@@ -93,6 +93,40 @@ impl Cost {
         }
     }
 
+    /// What the user reads who has a limit and chooses this model, if that may come as a surprise.
+    pub fn warning(&self, id: &str) -> Option<String> {
+        let left = self.limit?.saturating_sub(self.spent);
+        let model = known(id)?;
+        let answers = model.least().map(|least| {
+            let now = match left > least {
+                true => format!(
+                    "남은 금액 {}가 그보다 적으면 요청을 보내지 않습니다.",
+                    dollars(left)
+                ),
+                false => format!(
+                    "남은 금액이 {}라서 지금은 요청을 보내지 못합니다. 한도를 올리거나 다른 모델을 \
+                     고르세요.",
+                    dollars(left)
+                ),
+            };
+            format!(
+                "{}의 문서에는 답의 길이를 제한하면 생각의 길이도 제한되는지 나와 있지 않습니다. \
+                 그래서 요청마다 가장 긴 답의 비용 {}에 보내는 대화의 비용을 더해 잡아 둡니다. {now}",
+                model.name,
+                dollars(least)
+            )
+        });
+        let images = model.image.is_none().then(|| {
+            format!(
+                "{}의 문서에는 이미지 한 장의 비용이 많아야 얼마인지 나와 있지 않습니다. 그래서 한도가 \
+                 있는 동안 이미지가 든 대화를 보내지 않습니다.",
+                model.name
+            )
+        });
+        let lines: Vec<String> = answers.into_iter().chain(images).collect();
+        (!lines.is_empty()).then(|| lines.join(" "))
+    }
+
     /// How it stands, one fact on each line.
     pub fn lines(&self) -> Vec<String> {
         if self.damaged {
@@ -194,8 +228,8 @@ impl Cost {
     pub fn note() -> String {
         format!(
             "{PRICES_OF} API 문서의 가격으로 샌드박스 밖에서 셈한 추정이고, 청구액과 다를 수 \
-             있습니다. 한도는 세션 전체의 금액입니다. 계정 전체의 한도는 Claude Console에서 \
-             정하세요."
+             있습니다. 한도는 세션 전체의 금액입니다. 계정 전체의 한도는 각 제공사의 \
+             콘솔에서 정하세요."
         )
     }
 }

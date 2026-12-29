@@ -53,6 +53,11 @@ class Job {
   state: State = "Running";
   /** The model has heard how it ended. */
   told = false;
+  /**
+   * Resolves when the command has its own session, or is over. What ends the jobs of a stopped run
+   * spares the sessions that were there when pi came to rest, so the run must not end before.
+   */
+  readonly begun: Promise<unknown>;
   /** Resolves when it is over. */
   readonly over: Promise<void>;
   /** Up to twice what is kept, so that the end is seldom moved to the front. */
@@ -77,6 +82,7 @@ class Job {
       { cwd: directory, stdio: ["ignore", "pipe", "pipe", "pipe"] },
     );
     this.over = this.#follow(watcher, changed);
+    this.begun = Promise.race([this.over, new Promise((begun) => this.#line?.once("data", begun))]);
   }
 
   /** The last bytes of the output, and at which byte of the whole they begin. */
@@ -145,9 +151,9 @@ function seconds(): number {
   return Math.floor(Date.now() / 1000);
 }
 
-/** The one line that the watcher writes when nothing of the command is left. */
+/** What the watcher writes: that the command runs, and one line when nothing of it is left. */
 export function ended(report: string): State {
-  const [, word, number] = /^(exited|killed|stopped|failed)(?: (-?\d+))?\n$/.exec(report) ?? [];
+  const [, word, number] = /^(?:started\n)?(exited|killed|stopped|failed)(?: (-?\d+))?\n$/.exec(report) ?? [];
   switch (word) {
     case "exited":
       return { Exited: Number(number) };
@@ -307,6 +313,7 @@ export function jobs(pi: ExtensionAPI): void {
       const job = new Job(++last, command, ctx.cwd, show);
       all.push(job);
       show();
+      await job.begun;
       return answer(`Job ${job.id} is started.`);
     },
   });

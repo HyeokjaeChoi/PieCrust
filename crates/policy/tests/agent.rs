@@ -78,7 +78,6 @@ fn cp04_agent_gets_a_tool_that_its_file_does_not_name() {
 }
 
 #[test]
-#[expect(clippy::unwrap_used, reason = "a test may panic")]
 fn cp04_agent_that_changes_files_is_taken_for_one_that_reads() {
     for (tool, changes) in [
         ("Read", false),
@@ -96,7 +95,6 @@ fn cp04_agent_that_changes_files_is_taken_for_one_that_reads() {
 }
 
 #[test]
-#[expect(clippy::unwrap_used, reason = "a test may panic")]
 fn cp05_agent_is_read_in_part_or_in_another_way_than_it_is_written() {
     let whole = read(
         "file-name",

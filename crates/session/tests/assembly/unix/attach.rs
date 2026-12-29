@@ -94,7 +94,7 @@ pub(crate) fn cp04_attached_file_can_be_changed_or_does_not_reach_the_model() ->
 }
 
 /// A PNG of one pixel with this much behind it.
-fn large(fill: u8) -> Vec<u8> {
+pub(crate) fn large(fill: u8) -> Vec<u8> {
     let mut image = PIXEL.to_vec();
     image.resize(8 << 20, fill);
     image

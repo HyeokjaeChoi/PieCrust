@@ -62,4 +62,12 @@
 
 ## 검사
 
-만들면서 채운다.
+- 정책과 형식(`crates/policy`): `cp04_agent_gets_a_tool_that_its_file_does_not_name`, `cp04_agent_that_changes_files_is_taken_for_one_that_reads`, `cp05_agent_is_read_in_part_or_in_another_way_than_it_is_written`, `cp30_advice_comes_from_another_maker_or_from_a_weaker_model`
+- 비용·상태(`crates/core`): `cp26_advice_is_offered_without_its_price_or_as_if_it_were_on`
+- 프로토콜(`crates/protocol`): `cp10_agent_or_advice_is_shown_as_an_explorer_or_speaks_for_piecrust`, `cp11_message_changes_without_a_new_version` (`PROTOCOL = 5`, `v5-to-ui.jsonl` 갱신)
+- 경계(`crates/boundary`, Unix): `cp04_agent_of_the_user_comes_from_where_the_agent_writes`, `cp05_agent_over_a_limit_or_unreadable_is_given_in_part_or_without_a_word`, `cp30_list_for_the_extension_names_a_model_of_another_maker`
+- 전체 세션(실제 pi·샌드박스, `crates/session/tests/assembly/unix/`): `cp04_agent_of_the_user_gets_more_than_its_file_says_or_one_of_the_folder_is_used`, `cp08_agent_that_changes_files_outlives_a_stop_or_its_session`, `cp16_cost_of_an_agent_or_of_advice_is_left_out`, `cp19_agent_changes_a_file_while_the_session_only_plans_in_a_child`, `cp21_undo_leaves_out_what_an_agent_of_the_user_changed`, `cp30_advice_is_asked_unbidden_or_gets_the_conversation` (pi 1.10.0이 실행 중 켜고 끈 도구를 `system` 메시지의 `tool_addition`/`tool_removal`로 보내는 것을 확인)
+- 확장(`packages/pi-extension/test/explore.test.ts`): 도구·모델·혼자 실행·계획 모드·조언 스위치 및 한도·`explore_note.json` 일치 검사 포함 70/70 통과
+- UI(`apps/gui`, `apps/tui`): `cp08_gui_own_agent_or_advice_cannot_be_stopped`, `cp08_tui_own_agent_or_advice_cannot_be_stopped`, `cp10_tui_description_of_an_own_agent_speaks_for_piecrust`, `cp12_gui_own_agent_or_advice_is_shown_as_an_explorer`, `cp12_gui_section_of_own_agents_is_there_without_one`, `cp12_gui_tools_of_an_own_agent_are_not_shown`, `cp12_tui_own_agent_or_advice_is_shown_as_an_explorer`, `cp12_tui_section_of_own_agents_is_there_without_one`, `cp12_tui_tools_of_an_own_agent_are_not_shown`, `cp26_gui_switch_for_advice_says_no_price_or_sends_another_order`, `cp26_tui_switch_for_advice_says_no_price_or_sends_another_order`
+- 팀(J4): 아직 코드 없음(소유자 결정 대기)
+- 아직 하지 않은 것: Linux 실행 확인(CI에서 실행), Rust 쪽 결함 주입(fault injection) 재검토

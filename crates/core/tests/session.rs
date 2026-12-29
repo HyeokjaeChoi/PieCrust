@@ -42,6 +42,13 @@ fn running() -> Vec<Event> {
     ]
 }
 
+/// The same, and the harness has reported the message.
+fn taken() -> impl Iterator<Item = Event> {
+    running()
+        .into_iter()
+        .chain([Event::UserMessage("go".into())])
+}
+
 /// The items as text, one per line, so that a test can state all of them.
 fn lines(session: &Session) -> Vec<String> {
     let line = |item: &Item| match item {
@@ -231,7 +238,7 @@ fn cp09_turn_with_a_tool_is_misread() {
 
 #[test]
 fn cp09_interrupted_message_looks_complete_or_stays_open() {
-    let mut session = after(running());
+    let mut session = after(taken());
     let blocks = || vec![answer("one"), answer("tw")];
     for event in [
         Event::MessageStarted,
@@ -274,6 +281,7 @@ fn cp09_interrupted_message_looks_complete_or_stays_open() {
     assert_eq!(
         lines(&session),
         [
+            "user go",
             "answer Complete one",
             "answer Cut tw",
             "answer Cut x",
@@ -286,7 +294,7 @@ fn cp09_interrupted_message_looks_complete_or_stays_open() {
 
 #[test]
 fn cp09_session_that_continues_waits_for_the_harness_before_it() {
-    let mut session = after(running());
+    let mut session = after(taken());
     for event in [
         Event::MessageStarted,
         Event::BlockStarted {
@@ -303,7 +311,7 @@ fn cp09_session_that_continues_waits_for_the_harness_before_it() {
     }
     let mut session = session.resumed();
     assert_eq!(session.turn(), Turn::Idle);
-    let before = ["answer Cut half", "tool Cut bash {} -> "];
+    let before = ["user go", "answer Cut half", "tool Cut bash {} -> "];
     assert_eq!(lines(&session), before);
 
     // Neither the prompt nor the abort from before counts, and nothing reopens the items.
@@ -643,7 +651,7 @@ fn cp16_order_reaches_the_harness_that_it_does_not_offer() {
 
 #[test]
 fn cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped() {
-    let mut session = after(running());
+    let mut session = after(taken());
     // It would end the run.
     assert_eq!(order(&mut session, Order::Compact), []);
     step(&mut session, Event::RunSettled);
@@ -669,7 +677,10 @@ fn cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped() {
     );
     assert_eq!(
         lines(&session),
-        ["notice 앞의 대화를 요약해 줄였습니다. 전 48.2k 토큰, 지금 약 6.1k"]
+        [
+            "user go",
+            "notice 앞의 대화를 요약해 줄였습니다. 전 48.2k 토큰, 지금 약 6.1k"
+        ]
     );
     assert!(session.takes_prompts() && !session.works());
     assert_eq!(session.status().work(), None);
@@ -679,7 +690,7 @@ fn cp16_prompt_is_lost_in_a_compaction_or_the_compaction_cannot_be_stopped() {
     report(&mut session, failed);
     // The answer to the command says it again.
     report(&mut session, Report::Compacted(Compacted::Stopped));
-    assert_eq!(lines(&session)[1..], ["problem too small"]);
+    assert_eq!(lines(&session)[2..], ["problem too small"]);
     assert!(session.takes_prompts());
 
     // The harness never says that it is over.
@@ -1129,4 +1140,99 @@ fn cp21_branch_keeps_the_ids_after_a_forgotten_beginning() {
             .iter()
             .take_while(|(id, _)| *id != last))
     );
+}
+
+#[test]
+fn issue_206_words_that_the_harness_never_took_are_lost_or_look_sent() {
+    let sent = || after([Event::Submit("고쳐 줘".into())]);
+    let marked = "announcement 에이전트가 이 메시지를 받았는지 알 수 없습니다. 다시 보내지 않았습니다.\n고쳐 줘";
+    let started = || Event::PromptAnswered(0, PromptAnswer::Started);
+    // The harness dies, before or after its answer. The user stops it first or not. It comes to
+    // rest without the message. It refuses.
+    let ends = [
+        vec![Event::HarnessExited],
+        vec![Event::Abort, Event::HarnessExited],
+        vec![
+            Event::Abort,
+            started(),
+            Event::AbortConfirmed,
+            Event::AbortConfirmed,
+        ],
+        vec![started(), Event::HarnessExited],
+        vec![started(), Event::RunStarted, Event::RunSettled],
+        vec![Event::PromptAnswered(0, PromptAnswer::Refused("no".into()))],
+    ];
+    for end in ends {
+        let mut session = sent();
+        assert!(session.is_unsure());
+        for event in end.clone() {
+            // They stand in one place: a UI has nothing to take out of the queue too.
+            assert!(session.queue().returned_by(&event).is_empty(), "{end:?}");
+            assert_eq!(session.untaken(), [""; 0], "{end:?}");
+            step(&mut session, event);
+        }
+        for session in [&session, &session.clone().resumed()] {
+            assert_eq!(session.untaken(), ["고쳐 줘"], "{end:?}");
+            assert!(!session.is_unsure(), "{end:?}");
+            let marks = lines(session).iter().filter(|line| *line == marked).count();
+            assert_eq!(marks, 1, "{end:?}");
+        }
+    }
+    // The session process was killed.
+    let mut again = sent().resumed();
+    assert_eq!(
+        (again.untaken(), lines(&again)),
+        (&["고쳐 줘".to_owned()][..], vec![marked.to_owned()])
+    );
+    // What the user sends then takes its place, and nothing sends it again.
+    let sends = step(&mut again, Event::Submit("다시".into()));
+    assert_eq!(sends, [Effect::SendPrompt(0, "다시".into())]);
+    assert_eq!(again.untaken(), [""; 0]);
+}
+
+#[test]
+fn issue_206_words_that_the_harness_took_look_unsent() {
+    let said = |text: &str| Event::UserMessage(text.into());
+    let heard = || {
+        let mut session = after([Event::Submit("고쳐 줘".into())]);
+        // Its message came, and the answer to the prompt did not.
+        for event in [Event::RunStarted, said("고쳐 줘")] {
+            step(&mut session, event);
+        }
+        session
+    };
+    for end in [None, Some(Event::HarnessExited)] {
+        let mut session = heard();
+        assert!(!session.is_unsure());
+        if let Some(event) = end.clone() {
+            step(&mut session, event);
+        }
+        let session = session.resumed();
+        assert_eq!(session.untaken(), [""; 0], "{end:?}");
+        assert_eq!(lines(&session), ["user 고쳐 줘"], "{end:?}");
+    }
+    // A command of the harness is done when it is answered, and so is the stop of a job, which are
+    // no words of the user.
+    let mut session = after([Event::Submit("/name x".into())]);
+    step(
+        &mut session,
+        Event::PromptAnswered(0, PromptAnswer::Handled),
+    );
+    assert_eq!((session.turn(), session.untaken()), (Turn::Idle, &[][..]));
+    let mut session = after([Event::Submit("/piecrust-job-stop 1".into())]);
+    step(&mut session, Event::HarnessExited);
+    assert_eq!((session.untaken(), lines(&session)), (&[][..], vec![]));
+}
+
+#[test]
+fn issue_206_words_that_waited_are_lost_when_the_session_ends() {
+    let mut session = after(running());
+    step(&mut session, Event::UserMessage("go".into()));
+    step(&mut session, Event::Submit("테스트도".into()));
+    step(&mut session, Event::PromptAnswered(1, PromptAnswer::Queued));
+    // The session process was killed, or pi.
+    assert_eq!(session.clone().resumed().untaken(), ["테스트도"]);
+    step(&mut session, Event::HarnessExited);
+    assert_eq!(session.untaken(), ["테스트도"]);
+    assert_eq!(session.queue().waiting().count(), 0);
 }

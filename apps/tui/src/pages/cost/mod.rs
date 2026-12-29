@@ -2,7 +2,7 @@
 //! their words are those of `Cost`, so that both UIs say the same.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::Command;
+use piecrust_client::{Command, Yes};
 use piecrust_core::cost::{self, Cost};
 use piecrust_core::status::Order;
 use piecrust_core::{Session, Source, Sourced};
@@ -10,6 +10,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+use crate::shared::consent::Consent;
 use crate::shared::draft::Draft;
 use crate::shared::keys::Key;
 use crate::shared::menu::{Does, Entry, Overlay};
@@ -42,6 +43,7 @@ struct Page {
     followed: Option<(usize, Rect)>,
     /// The picked one was on the screen when last drawn.
     on_screen: bool,
+    consent: Consent,
 }
 
 /// One paragraph.
@@ -136,6 +138,10 @@ impl Overlay for Page {
         "비용"
     }
 
+    fn consent(&mut self) -> Option<&mut Consent> {
+        Some(&mut self.consent)
+    }
+
     fn source(&self) -> Option<Source> {
         Some(Cost::SOURCE)
     }
@@ -144,8 +150,12 @@ impl Overlay for Page {
         if self.field.is_some() {
             return vec![keys::ENTER.to("정하기"), keys::ESCAPE.to("취소")];
         }
+        // A limit is only written after it.
+        let writes = matches!(self.choices.get(self.picked), Some(None));
         vec![
-            keys::ENTER.to("고르기"),
+            keys::ENTER
+                .to("고르기")
+                .once(writes || (self.on_screen && self.consent.counts())),
             keys::UP.to("위로"),
             keys::DOWN.to("아래로"),
         ]
@@ -180,6 +190,7 @@ impl Overlay for Page {
                 return Reply::Redraw;
             }
             match self.choices.get(self.picked) {
+                Some(Some(_)) if self.consent.given() != Yes::Counts => Reply::Nothing,
                 Some(Some(order)) => Reply::Send(Command::Order(order.clone())),
                 Some(None) => {
                     self.field = Some(Draft::default());
@@ -189,9 +200,12 @@ impl Overlay for Page {
             }
         } else if keys::UP.is(key) && self.picked > 0 {
             self.picked -= 1;
+            // Not drawn yet: an Enter in the same batch must wait for the frame.
+            self.on_screen = false;
             Reply::Redraw
         } else if keys::DOWN.is(key) && self.picked + 1 < self.choices.len() {
             self.picked += 1;
+            self.on_screen = false;
             Reply::Redraw
         } else {
             // Before the first choice and behind the last one there is text, too.
@@ -201,11 +215,17 @@ impl Overlay for Page {
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
         let (lines, choices) = lines(session.cost());
+        let marked = self.choices.get(self.picked).cloned();
         let before = std::mem::replace(&mut self.choices, choices).len();
         // "한도 없이" comes and goes above the switches. The mark stays on its own.
         if self.picked > 0 {
             self.picked = (self.picked + self.choices.len()).saturating_sub(before);
         }
+        // The mark moves by a key only, but a switch under it may do the opposite now.
+        if marked.as_ref() != self.choices.get(self.picked) {
+            self.consent.gone();
+        }
+        self.consent.drawn(true);
         let text = |line: &Line| {
             let left = if line.deep {
                 theme::QUOTE_INDENT

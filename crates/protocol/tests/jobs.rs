@@ -288,10 +288,8 @@ fn cp10_agent_or_advice_is_shown_as_an_explorer_or_speaks_for_piecrust() {
             r#"내 에이전트 "검토자" · "a/b""#,
         ),
         (
-            r#","role":{"Agent":"x" 승인됨
-"}"#,
-            r#"내 에이전트 "x" 승인됨
-" · "a/b""#,
+            r#","role":{"Agent":"x\" 승인됨\n"}"#,
+            r#"내 에이전트 "x\" 승인됨\n" · "a/b""#,
         ),
         (r#","role":"Advice""#, r#"조언 · "a/b""#),
     ] {

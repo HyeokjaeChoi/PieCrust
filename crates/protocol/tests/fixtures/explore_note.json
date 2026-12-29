@@ -2,6 +2,9 @@
  {
   "id": 6,
   "model": "anthropic/big",
+  "role": {
+   "Agent": "looks"
+  },
   "command": "find it",
   "state": "Running",
   "since": 5,
@@ -13,6 +16,7 @@
  {
   "id": 5,
   "model": "anthropic/small",
+  "role": "Advice",
   "command": "d",
   "state": "Done",
   "since": 5,

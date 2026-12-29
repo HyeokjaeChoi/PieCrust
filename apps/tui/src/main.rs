@@ -5,21 +5,29 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use piecrust_client::{
-    Asked, Config, SettingsFile, asked, connect_beside_this_program, doctor, usage,
+    Asked, Config, SettingsFile, asked, connect_beside_this_program, doctor, usage, version,
 };
 
 const NAME: &str = "piecrust";
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
-    // Without a screen, and in a crate of its own.
+    // Without a screen, and in crates of their own. A folder of that name is `./acp`.
+    if let Some((first, rest)) = arguments.split_first()
+        && first == "acp"
+    {
+        return piecrust_acp::run(rest);
+    }
     if arguments.iter().any(|argument| argument == "-p") {
         return piecrust_headless::run(&arguments);
     }
     let open = match asked() {
         Ok(Asked::Begin(open)) => open,
-        Ok(Asked::Version) => return say(&format!("{NAME} {}", env!("CARGO_PKG_VERSION"))),
-        Ok(Asked::Help) => return say(&format!("{}\n\n{}", usage(NAME), piecrust_headless::USAGE)),
+        Ok(Asked::Version) => return say(&version(NAME)),
+        Ok(Asked::Help) => {
+            let more = [piecrust_headless::USAGE, piecrust_acp::USAGE].join("\n\n");
+            return say(&format!("{}\n\n{more}", usage(NAME)));
+        }
         Ok(Asked::Doctor) => {
             let (report, well) = doctor();
             let said = writeln!(io::stdout(), "{report}");

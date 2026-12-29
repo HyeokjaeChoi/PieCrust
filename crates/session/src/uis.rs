@@ -62,6 +62,8 @@ pub(crate) struct Served {
     about: About,
     /// Something happened that the kept view does not have.
     unsaved: bool,
+    /// Whether the kept view has a prompt of which nobody knows yet whether pi took it.
+    unsure: bool,
     /// Writes the view. There is one at a time.
     saving: Option<JoinHandle<io::Result<()>>>,
     /// For the tasks of the UIs. It also keeps the loop from ending for lack of handles.
@@ -107,6 +109,7 @@ impl Served {
             id,
             about,
             unsaved: false,
+            unsure: false,
             saving: None,
             waiting: handle.approvals().waiting(),
             handle,
@@ -140,6 +143,15 @@ impl Served {
                 drop(self.held.write_about(&self.about));
             }
             Some(_) = self.others.join_next() => {}
+            () = async {
+                match &mut self.saving {
+                    Some(save) => drop(save.await),
+                    None => pending().await,
+                }
+            } => {
+                self.saving = None;
+                self.keep_view(&session.borrow());
+            }
             // The door is closed and nobody is left.
             else => pending().await,
         }
@@ -229,7 +241,8 @@ impl Served {
     }
 
     /// Keeps the view whenever the session comes to rest, so that a killed process loses only
-    /// what the last run showed. The next process begins with the model of this one, unless only
+    /// what the last run showed, and before and after pi takes a prompt, so that its words are not
+    /// lost and one that was taken does not look unsent. The next process begins with the model of this one, unless only
     /// pi says that it is that.
     pub(crate) fn keep(&mut self, session: &Session, chosen: Option<&str>) {
         let status = session.status();
@@ -246,10 +259,21 @@ impl Served {
             self.about.choice = choice;
             drop(self.held.write_about(&self.about));
         }
-        // One that is skipped here is made up for by the next one, or by the end.
+        self.keep_view(session);
+    }
+
+    fn keep_view(&mut self, session: &Session) {
+        // One that is skipped here is made up for when the write in flight ends, or by the end.
         let saving = self.saving.as_ref().is_some_and(|save| !save.is_finished());
-        if self.unsaved && session.turn() == Turn::Idle && !saving {
-            self.unsaved = false;
+        let unsure = session.is_unsure();
+        let idle = session.turn() == Turn::Idle;
+        let due = self.unsaved && idle || unsure != self.unsure;
+        if due && !saving {
+            // Only the view at rest has the finished turn; a save in between leaves it due.
+            if idle {
+                self.unsaved = false;
+            }
+            self.unsure = unsure;
             self.write_about();
             self.saving = Some(self.save(session.clone()));
         }
@@ -448,6 +472,8 @@ async fn converse(
     let (back_in, mut back) = mpsc::channel(1);
     let (asked_in, mut asked) = mpsc::channel(1);
     let (ping, pong) = (Notify::new(), Notify::new());
+    // While a prompt waits for the files to be taken, nobody reads what the UI says.
+    let (busy, mut waits) = watch::channel(false);
     let reading = async {
         let mut incoming = Incoming::new(MAX_TO_SESSION);
         let mut left = Vec::new();
@@ -496,10 +522,12 @@ async fn converse(
                     steers,
                     files,
                 } => {
+                    busy.send_replace(true);
                     let taken = match () {
                         () if text.len() > MAX_PROMPT => Err(text),
                         () => handle.attach(text, steers, files).await,
                     };
+                    busy.send_replace(false);
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()
                     {
@@ -511,11 +539,13 @@ async fn converse(
                     let (ToSession::Submit(text) | ToSession::Steer(text)) = message else {
                         continue;
                     };
+                    busy.send_replace(true);
                     let taken = match () {
                         () if text.len() > MAX_PROMPT => Err(text),
                         () if steers => handle.steer(text).await,
                         () => handle.submit(text).await,
                     };
+                    busy.send_replace(false);
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()
                     {
@@ -584,8 +614,12 @@ async fn converse(
         loop {
             due.tick().await;
             ping.notify_one();
-            if timeout(silence, pong.notified()).await.is_err() {
-                return;
+            while timeout(silence, pong.notified()).await.is_err() {
+                // `reading` is looked at first, so what came before has been read if it is free.
+                if !*waits.borrow() {
+                    return;
+                }
+                drop(waits.wait_for(|waits| !waits).await);
             }
         }
     };

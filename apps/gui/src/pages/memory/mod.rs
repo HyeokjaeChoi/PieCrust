@@ -14,22 +14,19 @@ use piecrust_core::{Session, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    El, Kit, LiveRegion, SegmentedControl, TRASH, Tx, boxed, button, col, icon_button, label,
-    meanwhile, paragraph, quiet, raised, row, still, tag,
+    El, Kit, LiveRegion, TRASH, Tx, boxed, button, col, icon_button, label, meanwhile, paragraph,
+    quiet, raised, row, tag,
 };
 use crate::shared::panel::{details, source_mark};
-use crate::shared::{Port, Request, panel};
+use crate::shared::sight::{Sight, pressed_at};
+use crate::shared::{Port, Request};
 
-/// The names of the two tabs of the panel.
-const TABS: [&str; 2] = ["지침", "기억"];
 const ALL: &str = "이 세션에서 온 것 모두 지우기";
 /// Added to the time of a wake, so that the hold is over when it comes.
 const AFTER: f64 = 0.001;
 
 #[derive(Default)]
 pub(crate) struct Page {
-    /// The tab of the notes is the one in sight, if the panel is.
-    pub(crate) shown: bool,
     /// All the notes, as last read.
     found: Option<Result<Memory, Text>>,
     /// Why what was asked last did not happen. The notes stay on the screen.
@@ -38,6 +35,7 @@ pub(crate) struct Page {
     forgets: bool,
     forgot: bool,
     steady: Steady,
+    pub(crate) sight: Sight,
     /// The explanation is open.
     details: bool,
     /// The proposals that the user has put away.
@@ -58,10 +56,14 @@ impl Page {
             found => self.found = Some(found),
         }
         self.forgot |= forgot;
-        // A line above the list moves it.
-        if forgot || self.problem.is_some() {
-            self.steady.away();
-        }
+        // New notes or a line above the list moves it.
+        self.moves();
+    }
+
+    /// Until the list is on the screen as it is then, no press means it.
+    fn moves(&mut self) {
+        self.steady.away();
+        self.sight.lose();
     }
 
     fn memory(&self) -> Option<&Memory> {
@@ -73,18 +75,19 @@ impl Page {
     }
 
     /// Runs with every turn of the window. `built` is whether the notes are in the window at all,
-    /// `covered` whether something stands over them. Returns whether the buttons are another way
-    /// now.
-    pub(crate) fn tick(
+    /// `covered` whether something stands over them. `sight` finds this page again. Returns whether
+    /// the buttons are another way now.
+    pub(crate) fn tick<S: 'static>(
         &mut self,
         now: f64,
         built: bool,
         covered: bool,
         session: &Session,
+        sight: impl Fn(&mut S) -> &mut Sight + 'static,
         tx: &mut Tx,
     ) -> bool {
         self.now = Duration::try_from_secs_f64(now).unwrap_or_default();
-        let mut read = false;
+        let mut again = self.steady.stood_still(self.now);
         if !built {
             self.boxes.clear();
         }
@@ -93,7 +96,9 @@ impl Page {
             let found = self.found.as_ref().and_then(|found| found.as_ref().ok());
             let memory = found.unwrap_or(&nothing);
             let proposals = memory::proposals(session, memory, &self.put_away);
-            self.steady.look(self.now, memory, &proposals);
+            if self.steady.look(memory, &proposals) || again {
+                self.sight.lose();
+            }
             for proposal in &proposals.shown {
                 let text = proposal.text.as_str();
                 let Some(&[_, y, width, height]) = self.boxes.get(text) else {
@@ -105,31 +110,34 @@ impl Page {
                 if to > from {
                     let part = from as usize..to.ceil() as usize;
                     let layout = [height as usize, width as usize];
-                    read |= self.steady.seen(text, part, layout);
+                    self.steady.seen(text, part, layout);
                 }
             }
+            if self.sight.turn(now, tx, sight) {
+                again |= self.steady.on_screen(self.now);
+            }
         } else {
-            self.steady.away();
+            self.moves();
         }
         if let Some(at) = self.steady.opens_at().filter(|at| *at > self.now) {
             tx.wake_at(at.as_secs_f64() + AFTER);
         }
         let open = self.steady.still(self.now);
-        std::mem::replace(&mut self.open, open) != open || read
+        std::mem::replace(&mut self.open, open) != open || again
     }
 
-    /// What a button does, unless the list has just moved under it.
-    fn pressed(&mut self, asked: Remember) -> Option<Request> {
+    /// What a button does that was pressed `at` this time, unless the list had just moved under it.
+    fn pressed(&mut self, asked: Remember, at: Duration) -> Option<Request> {
         let counts = match &asked {
-            Remember::Keep(text) => self.steady.keeps(self.now, text) == Yes::Counts,
-            _ => self.steady.still(self.now),
+            Remember::Keep(text) => self.steady.keeps(at, text) == Yes::Counts,
+            _ => self.steady.still(at),
         };
         if !counts {
             return None;
         }
         // The line above the list goes now, so the list moves up before any answer.
         if self.problem.is_some() || self.forgot {
-            self.steady.away();
+            self.moves();
         }
         self.problem = None;
         self.forgot = false;
@@ -137,30 +145,13 @@ impl Page {
         Some(Request::Look(Ask::Memory(asked)))
     }
 
-    /// Takes a proposal out of the way, unless the list has just moved under the button.
-    fn put_away(&mut self, text: &str) {
-        if self.steady.still(self.now) {
+    /// Takes a proposal out of the way, unless the list had just moved under the button.
+    fn put_away(&mut self, text: &str, at: Duration) {
+        if self.steady.still(at) {
             self.put_away.insert(text.to_owned());
+            self.moves();
         }
     }
-}
-
-pub(crate) fn tabs<S: 'static>(shown: bool, k: &Kit, port: Port<S, Page>) -> El {
-    let tabs = SegmentedControl::new(&TABS, Some(usize::from(shown)))
-        .label("지침과 기억")
-        .as_tabs()
-        .fit()
-        .scrolls(false)
-        .on_pick(move |state: &mut S, at, tx: &mut Tx| {
-            let page = (port.get_mut)(state);
-            page.shown = at == 1;
-            if page.shown {
-                (port.ask)(state, Request::Look(Ask::Memory(Remember::List)), tx);
-                (port.ask)(state, Request::List, tx);
-            }
-        })
-        .build(&still(k));
-    row().key(panel::TABS).w_full().px(S4).py(S2).child(tabs)
 }
 
 /// What stands in the body of the panel. `title` names the session of a kept note, once the list
@@ -257,7 +248,7 @@ fn exact(text: &Text, k: &Kit) -> El {
 
 fn press<S: 'static>(asked: Remember, port: Port<S, Page>) -> impl Fn(&mut S, &mut Tx) + 'static {
     move |state: &mut S, tx: &mut Tx| {
-        if let Some(request) = (port.get_mut)(state).pressed(asked.clone()) {
+        if let Some(request) = (port.get_mut)(state).pressed(asked.clone(), pressed_at(tx)) {
             (port.ask)(state, request, tx);
         }
     }
@@ -317,8 +308,11 @@ fn offered<S: 'static>(
     };
     let name = format!("숨기기: {}", first_line(&proposal.text));
     let text = proposal.text.as_str().to_owned();
-    let away = quiet(k, k.bg.default, name, "숨기기".to_owned())
-        .on_press(move |state: &mut S, _: &mut Tx| (port.get_mut)(state).put_away(&text));
+    let away = quiet(k, k.bg.default, name, "숨기기".to_owned()).on_press(
+        move |state: &mut S, tx: &mut Tx| {
+            (port.get_mut)(state).put_away(&text, pressed_at(tx));
+        },
+    );
     let unread =
         (!proposal.kept && !read).then(|| paragraph(memory::UNREAD, theme::NOTE, k.fg.muted));
     let text = proposal.text.as_str().to_owned();

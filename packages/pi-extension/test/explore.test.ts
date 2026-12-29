@@ -373,8 +373,8 @@ test("the note is what the session process reads", () => {
     { id: 2, model: "x\ny", command: "a\nb", state: "Stopped" as const, until: 5, output: output("") },
     { id: 3, model: "anthropic/small", command: "b", state: "Failed" as const, until: 5, output: output("overloaded") },
     { id: 4, model: "anthropic/small", command: "c", state: "Limit" as const, until: 605, output: output("so far") },
-    { id: 5, model: "anthropic/small", command: "d", state: "Done" as const, until: 70, output: output("read a\nfound") },
-    { id: 6, model: "anthropic/big", command: "find it", state: "Running" as const, until: undefined, output: output("read src") },
+    { id: 5, model: "anthropic/small", role: "Advice" as const, command: "d", state: "Done" as const, until: 70, output: output("read a\nfound") },
+    { id: 6, model: "anthropic/big", role: { Agent: "looks" }, command: "find it", state: "Running" as const, until: undefined, output: output("read src") },
   ].map((one) => ({ since: 5, ...one }));
   const fixture = new URL("../../../crates/protocol/tests/fixtures/explore_note.json", import.meta.url);
   assert.equal(told(["rg"], explorers), readFileSync(fixture, "utf8").trimEnd());

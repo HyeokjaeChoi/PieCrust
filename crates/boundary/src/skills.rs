@@ -239,7 +239,7 @@ fn hash(parts: &[Part]) -> String {
 /// Writes a skill to `to`, or says why that failed and leaves nothing there. The system may take
 /// no path as long as one in there, and that must not stop the session. An error if a part stays:
 /// pi would take it for a skill.
-fn copy(to: &Path, parts: &[Part]) -> io::Result<Option<Why>> {
+pub(crate) fn copy(to: &Path, parts: &[Part]) -> io::Result<Option<Why>> {
     let Err(error) = write(to, parts) else {
         return Ok(None);
     };
@@ -345,10 +345,8 @@ fn own_skills(
             if skills.len() == MOST_SKILLS {
                 return Err(format!("스킬은 {MOST_SKILLS}개까지만 줍니다"));
             }
-            let mut parts = Vec::new();
             let mut notes = Vec::new();
-            let skill = enter(&real).map_err(unread)?;
-            walk(&skill, "", MOST_DEPTH, &mut parts, &mut notes)?;
+            let mut parts = own_files(&real, &mut notes)?;
             checked(&mut parts)?;
             left_out.extend(notes.iter().map(|note| named(&name, note)));
             Ok(parts)
@@ -359,6 +357,19 @@ fn own_skills(
         }
     }
     skills
+}
+
+/// The files of a folder of the user's own, within the limits of a skill. `notes` gets what
+/// is not among them.
+pub(crate) fn own_files(real: &Path, notes: &mut Vec<String>) -> Result<Vec<Part>, Why> {
+    let mut parts = Vec::new();
+    let folder = enter(real).map_err(unread)?;
+    walk(&folder, "", MOST_DEPTH, &mut parts, notes)?;
+    let all: usize = parts.iter().map(|part| part.bytes.len()).sum();
+    if all > MOST_BYTES {
+        return Err(too_large());
+    }
+    Ok(parts)
 }
 
 fn named(skill: &str, why: &str) -> Text {

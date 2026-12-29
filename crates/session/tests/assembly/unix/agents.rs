@@ -22,11 +22,18 @@ const LOOKS: &str = "MARKER-LOOKS";
 const FIXES: &str = "MARKER-FIXES";
 
 /// One that reads and names a model, and one that changes files.
-fn agents(place: &Place) -> Tried {
-    fs::create_dir(place.path("agents")).map_err(said)?;
+fn agents(kept: &std::path::Path) -> Tried {
+    use std::os::unix::fs::DirBuilderExt as _;
+    fs::create_dir_all(kept).map_err(said)?;
+    let folder = kept.join("agents");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&folder)
+        .map_err(said)?;
+    fs::set_permissions(kept, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(said)?;
     let write = |name: &str, head: &str, body: &str| {
         let text = format!("---\ndescription: about {name}\n{head}\n---\n{body}\n");
-        fs::write(place.path(&format!("agents/{name}.md")), text).map_err(said)
+        fs::write(folder.join(format!("{name}.md")), text).map_err(said)
     };
     write(
         "looks",
@@ -51,7 +58,7 @@ fn requests(place: &Place) -> Vec<Value> {
     all.map(|request| request.body).collect()
 }
 
-/// The tools that a request offers.
+/// The tools that a request offers as declared in the top-level array.
 fn tools(request: &Value) -> Vec<&str> {
     let tools = request["tools"].as_array();
     let mut names: Vec<&str> = tools
@@ -65,12 +72,39 @@ fn tools(request: &Value) -> Vec<&str> {
     names
 }
 
+/// The tools active on the last request after replaying mid-conversation additions/removals
+/// (pi 1.10.0 keeps the top-level `tools` array stable for prompt caching).
+fn offered_tools(request: &Value) -> std::collections::BTreeSet<String> {
+    let mut active: std::collections::BTreeSet<String> =
+        tools(request).into_iter().map(str::to_owned).collect();
+    let messages = request["messages"].as_array().into_iter().flatten();
+    for message in messages.filter(|message| message["role"] == "system") {
+        let blocks = message["content"].as_array().into_iter().flatten();
+        for block in blocks {
+            match block["type"].as_str() {
+                Some("tool_addition") => {
+                    if let Some(name) = block["tool"]["definition"]["name"].as_str() {
+                        active.insert(name.to_owned());
+                    }
+                }
+                Some("tool_removal") => {
+                    if let Some(name) = block["tool"]["name"].as_str() {
+                        active.remove(name);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    active
+}
+
 pub(crate) fn cp04_agent_of_the_user_gets_more_than_its_file_says_or_one_of_the_folder_is_used()
 -> Tried {
     let root = Root::new()?;
     let script = [run("looks", "find it"), found("it is there"), done()];
     let place = Place::new(&root, "a", script)?;
-    agents(&place)?;
+    agents(&place.path(""))?;
     fs::write(place.path("own-AGENTS.md"), "MARKER-OWN\n").map_err(said)?;
     let theirs = place.path("ws/.claude/agents");
     fs::create_dir_all(&theirs).map_err(said)?;
@@ -151,7 +185,7 @@ pub(crate) fn cp08_agent_that_changes_files_outlives_a_stop_or_its_session() -> 
         reads("two"),
     ];
     let home = Home::new(&root, script)?;
-    agents(&home.place)?;
+    agents(home.places.kept())?;
     pipes(&home.place, &["one", "two"])?;
     let mut ui = home.open(home.new_session())?;
     ui.submit("go on")?;
@@ -189,7 +223,7 @@ pub(crate) fn cp19_agent_changes_a_file_while_the_session_only_plans_in_a_child(
         done(),
     ];
     let home = Home::new(&root, script)?;
-    agents(&home.place)?;
+    agents(home.places.kept())?;
     let mut ui = home.open(home.new_session())?;
     ui.send(Command::Order(Order::Plan(true)))?;
     ui.until(|session| session.plans())?;
@@ -227,7 +261,7 @@ pub(crate) fn cp16_cost_of_an_agent_or_of_advice_is_left_out() -> Tried {
         done(),
     ];
     let home = Home::new(&root, script)?;
-    agents(&home.place)?;
+    agents(home.places.kept())?;
     fs::write(home.place.path("ws/src.rs"), "fn main() {}").map_err(said)?;
     let mut ui = home.open(home.new_session())?;
     ui.send(Command::Order(Order::Advice(true)))?;
@@ -272,7 +306,7 @@ pub(crate) fn cp30_advice_is_asked_unbidden_or_gets_the_conversation() -> Tried 
         let requests = requests(&home.place);
         requests
             .last()
-            .is_some_and(|last| tools(last).contains(&"advice"))
+            .is_some_and(|last| offered_tools(last).contains("advice"))
     };
     let mut ui = home.open(home.new_session())?;
     ui.submit("MARKER-SECRET")?;

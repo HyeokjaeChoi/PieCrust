@@ -1,5 +1,6 @@
 //! The start and the end of a session.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
@@ -30,12 +31,12 @@ use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
-#[cfg(target_os = "macos")]
-use crate::KEY_SERVICE;
+use crate::apart::{self, Apart};
 use crate::approvals::{self, Approvals, BringOut, Driver, Unasked};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::costs::{Costs, costs};
+use crate::hooks::{self, Hooks};
 use crate::host_command::Commands;
 use crate::index::{COSTS, SEARCHES};
 use crate::mcp::{MCP_FILE, Mcp, mcp_account};
@@ -53,15 +54,17 @@ use crate::skills;
 use crate::terminal::{Terminal, shell};
 use crate::versions::versions;
 use crate::{
-    Attachments, Files, GIT_ACCOUNT, LlmKey, NotStarted, POLICY_FILE, Programs, Refusal, Servers,
-    Start, Surroundings, WithoutGit, servers, shim,
+    Attachments, Files, GIT_ACCOUNT, HasLlmKey, LlmKey, NotStarted, POLICY_FILE, Programs, Refusal,
+    Servers, Start, Surroundings, WithoutGit, servers, shim,
 };
 use crate::{agents, instructions, points};
+#[cfg(target_os = "macos")]
+use piecrust_core::keys::SERVICE as KEY_SERVICE;
 
 /// A policy file is a few lines. This is far beyond any, and keeps a wrong file out of memory.
 const MAX_POLICY_FILE: u64 = 1 << 20;
 /// The files that tie a worktree to its repository hold one path each.
-const MAX_GIT_LINK: u64 = 4096;
+pub(crate) const MAX_GIT_LINK: u64 = 4096;
 /// How long each part of a start may take. All of it takes some 200 ms. Longer than the probe gets,
 /// which says better what is wrong.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -132,8 +135,16 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/features/explore/index.ts"),
     ),
     (
+        "features/explore/roles.ts",
+        include_str!("../../../packages/pi-extension/src/features/explore/roles.ts"),
+    ),
+    (
         "features/explore/child.ts",
         include_str!("../../../packages/pi-extension/src/features/explore/child.ts"),
+    ),
+    (
+        "features/hooks/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/hooks/index.ts"),
     ),
 ];
 const EXTENSION: &str = "ro/extension";
@@ -188,6 +199,7 @@ pub struct Started {
     points: Option<Points>,
     instructions: Instructions,
     notes: Notes,
+    hooks: Hooks,
     attachments: Attachments,
     terminal: Terminal,
     servers: Servers,
@@ -250,6 +262,16 @@ impl Drop for Ending {
 /// before the runtime and any other thread.
 pub fn harden() -> Result<(), Refusal> {
     piecrust_sandbox::harden_process().map_err(|error| Refusal::Process(error.to_string()))
+}
+
+/// What [`has_llm_key`] says of each maker. All are asked at once: where the credential store does
+/// not answer, each takes until its time is up.
+pub(crate) fn who_has_keys(has: &HasLlmKey) -> Vec<(&'static Maker, Option<bool>)> {
+    thread::scope(|scope| {
+        let asked = makers::MAKERS.map(|maker| (maker, scope.spawn(move || has(maker))));
+        let said = asked.map(|(maker, has)| (maker, has.join().ok().flatten()));
+        said.into()
+    })
 }
 
 /// Whether the user has put the key of this maker into the Keychain, `None` if nobody can say. Only
@@ -447,6 +469,7 @@ async fn begin(
     let Start {
         session,
         workspace,
+        apart,
         state_dir,
         instructions: own_instructions,
         journal,
@@ -480,13 +503,14 @@ async fn begin(
     let node = node_dir.join("bin/node");
     let home = environment.home.clone();
     let (prepared, left) =
-        part(move || prepare(&workspace, &state_dir, &run_dir, &own, programs)).await?;
+        part(move || prepare(&workspace, &apart, &state_dir, &run_dir, &own, programs)).await?;
     let Prepared {
         policy,
         mut inputs,
         own,
         mut directory,
         servers,
+        apart,
     } = prepared;
     // A command whose session process and watcher were killed may still work in the workspace.
     #[cfg(target_os = "linux")]
@@ -511,38 +535,55 @@ async fn begin(
     .map_err(|error| directory_problem(&inputs.workspace, error))?;
     let kept = record.clone();
     let cli = pi_cli.clone();
-    let (policy, mut inputs, commits, uses_lfs, commands, asked, programs) = part(move || {
-        if let Some(record) = &kept {
-            continue_record(record, &inputs.session_dir)?;
-        }
-        let git = git_of(&inputs.developer_dir);
-        let author = commands.author(&git, own.as_deref());
-        let excludes = commands.excludes(&git, own.as_deref());
-        let commits = match own {
-            None => {
-                // The sandbox keeps the name taken. What is there before the look at the
-                // repositories counts as the user's, also if they run `git init` meanwhile.
-                #[cfg(target_os = "linux")]
-                make_directory(&inputs.git_dir)
-                    .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
-                Err(WithoutGit::NotTheRoot)
-            }
-            Some(own) => own_git(&own, &mut inputs, &policy)?,
-        };
-        let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
-        let git = commits.as_ref().ok().map(Commits::git_version);
-        let programs = versions(&node_dir, &cli, git);
-        Ok((
-            policy,
-            inputs,
-            commits,
-            uses_lfs,
-            commands,
-            (author, excludes),
-            programs,
-        ))
-    })
-    .await?;
+    let of_folder = own.clone();
+    let is_apart = apart.is_some();
+    let (goes_on, policy, mut inputs, commits, uses_lfs, commands, asked, programs) =
+        part(move || {
+            let goes_on = match &kept {
+                Some(record) => continue_record(record, &inputs.session_dir)?,
+                None => false,
+            };
+            let git = git_of(&inputs.developer_dir);
+            let author = commands.author(&git, own.as_deref());
+            let excludes = commands.excludes(&git, own.as_deref());
+            let commits = match own {
+                None => {
+                    // The sandbox keeps the name taken. What is there before the look at the
+                    // repositories counts as the user's, also if they run `git init` meanwhile.
+                    #[cfg(target_os = "linux")]
+                    make_directory(&inputs.git_dir)
+                        .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
+                    Err(WithoutGit::NotTheRoot)
+                }
+                Some(own) => own_git(&own, &mut inputs, &policy, is_apart)?,
+            };
+            let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
+            let git = commits.as_ref().ok().map(Commits::git_version);
+            let programs = versions(&node_dir, &cli, git);
+            Ok((
+                goes_on,
+                policy,
+                inputs,
+                commits,
+                uses_lfs,
+                commands,
+                (author, excludes),
+                programs,
+            ))
+        })
+        .await?;
+    let policy = if apart.as_ref().is_some_and(|apart| !apart.made) {
+        let commits = commits.as_ref();
+        commits.map_err(|why| Refusal::Apart(why.to_string()))?;
+        let inputs = inputs.clone();
+        let fill = move || apart::fill(inputs, &policy, of_folder.as_deref()).map(|()| policy);
+        // Not as long as the other parts: it may write thousands of files.
+        let filled = spawn_blocking(fill).await;
+        let filled = filled.map_err(|error| error.to_string()).flatten();
+        filled.map_err(Refusal::Apart)?
+    } else {
+        policy
+    };
     let notes = Notes {
         state_dir: inputs.state_dir.clone(),
         session: own_id,
@@ -563,10 +604,14 @@ async fn begin(
         let of_host = commits.as_ref().ok().map(Commits::excludes);
         Points {
             files: files.clone(),
-            places,
             session: session.clone(),
-            folder: inputs.state_dir.join(points::FOLDER),
+            folder: match apart {
+                // Those of another folder are ways back to other files.
+                Some(_) => places.policy(&inputs.workspace).join(points::FOLDER),
+                None => inputs.state_dir.join(points::FOLDER),
+            },
             excludes: excludes.into_iter().chain(of_host).collect(),
+            places,
         }
     });
     let mut remembered = false;
@@ -643,25 +688,46 @@ async fn begin(
         llm_key,
     };
     // Without a limit here: a person may have to answer.
-    if let Some(maker) = maker {
-        opened.open(maker).await?;
-    }
-    // One that was chosen before an update may be no longer in the table. No other takes its place:
-    // that would send the conversation to a maker that the user has not chosen.
-    let model = match maker {
-        Some(_) => Ok(model),
-        None => Err(format!(
+    let refused = match maker {
+        Some(maker) => opened.open(maker).await.err(),
+        None => None,
+    };
+    // A conversation can be read without any key, and its model be chosen again when there is one.
+    let begins = refused.is_none() || goes_on;
+    let offered = part(move || {
+        let offered = |(other, has): (&'static Maker, Option<bool>)| {
+            let offered = match Some(other) == maker {
+                true => begins,
+                // Without any key, a new session would begin for nothing.
+                false => has.unwrap_or(begins),
+            };
+            offered.then_some(other)
+        };
+        let offered = who_has_keys(&has_llm_key).into_iter().filter_map(offered);
+        Ok(offered.collect::<Vec<&Maker>>())
+    });
+    let mut offered = offered.await?;
+    // No other maker takes the place of one that cannot be opened, or that has no such model any more
+    // after an update: that would send the conversation where the user has not chosen it to go.
+    let model = match refused {
+        Some(refusal) if offered.is_empty() => return Err(refusal),
+        Some(refusal) if goes_on => Err(format!(
+            "{refusal}\n그 뒤 이 세션의 모델({})을 다시 고르거나, 다른 모델을 고르세요",
+            shown(&model)
+        )),
+        Some(refusal) => Err(format!(
+            "{refusal}\n그 뒤 세션을 다시 열거나, 다른 모델을 고르세요"
+        )),
+        None if maker.is_none() => Err(format!(
             "이 세션에서 고른 모델이 이 버전의 모델 목록에 없습니다: {}",
             shown(&model)
         )),
+        None => Ok(model),
     };
-    let offered = part(move || {
-        let offered =
-            |&other: &&'static Maker| Some(other) == maker || has_llm_key(other) != Some(false);
-        let offered = makers::MAKERS.into_iter().filter(offered);
-        Ok(offered.collect::<Vec<&Maker>>())
-    });
-    let offered = offered.await?;
+    // pi does not start without a model. No maker is opened by this.
+    if offered.is_empty() {
+        offered.extend(makers::of(MODEL));
+    }
     let remote = servers.remote();
     let remote: Vec<_> = remote
         .map(|(name, remote)| (name.clone(), remote.clone()))
@@ -700,7 +766,7 @@ async fn begin(
         file: inputs.state_dir.join(MCP_FILE),
         servers: Arc::new(servers),
         remote: proxy.mcp(),
-        home,
+        home: home.clone(),
     };
     let surroundings = Surroundings {
         sandbox: SANDBOX,
@@ -724,9 +790,13 @@ async fn begin(
     // process of this user can list.
     let settings = |problem: io::Error| directory_problem(session_dir, problem);
     let token = proxy.token().expose_secret();
+    let mut for_pi: BTreeMap<String, serde_json::Map<String, serde_json::Value>> =
+        serde_json::from_str(makers::FOR_PI).map_err(|error| settings(error.into()))?;
     let provider = |maker: &Maker| {
-        let provider = json!({ "baseUrl": proxy.base_url_of(maker), "apiKey": token });
-        (maker.id.to_owned(), provider)
+        let mut provider = for_pi.remove(maker.id).unwrap_or_default();
+        provider.insert("baseUrl".to_owned(), json!(proxy.base_url_of(maker)));
+        provider.insert("apiKey".to_owned(), json!(token));
+        (maker.id.to_owned(), provider.into())
     };
     let providers: serde_json::Map<_, _> = offered.into_iter().map(provider).collect();
     let models = json!({ "providers": providers }).to_string();
@@ -761,7 +831,7 @@ async fn begin(
     let problem = |error| directory_problem(session_dir, error);
     let writable = surroundings.writable().map_err(Refusal::Harness)?;
     let of_notes = inputs.state_dir.clone();
-    let (instructions, prompt, skill_arguments, no_memory) = part(move || {
+    let (instructions, prompt, skill_arguments, no_memory, hooks) = part(move || {
         let (mut instructions, mut prompt) = instructions::gather(
             &of_files,
             &own_instructions,
@@ -778,12 +848,13 @@ async fn begin(
             Err(error) => return Ok(Err(error)),
         };
         let found = skills::gather(&of_files, &kept_folder, &of_files.confirmed, &writable);
-        Ok(found.map(|found| {
+        let hooks = hooks::gather(&of_files, &kept_folder, &writable, &home);
+        Ok(found.and_then(|found| {
             instructions.skills = found.skills;
             instructions.left_out.extend(found.left_out);
             instructions.agents = agents.agents;
             instructions.left_out.extend(agents.left_out);
-            (instructions, prompt, found.arguments, notes.err())
+            Ok((instructions, prompt, found.arguments, notes.err(), hooks?))
         }))
     })
     .await?
@@ -917,6 +988,7 @@ async fn begin(
         model,
         chosen,
         notes,
+        hooks,
         earlier: Vec::new(),
     })
 }
@@ -965,6 +1037,7 @@ struct Prepared {
     own: Option<PathBuf>,
     directory: Directory,
     servers: mcp::Servers,
+    apart: Option<Apart>,
 }
 
 /// What a start does up to the probe, with an empty workspace, no policy and no proxy. Leaves
@@ -987,7 +1060,7 @@ fn probe_in(base: &Path, kept: &Path, run_dir: &Path, programs: Programs) -> Res
     };
     let state = base.join("state");
     // What dead sessions have left stays for the next start of a session.
-    let (prepared, _left) = prepare(&workspace, &state, run_dir, &own, programs)?;
+    let (prepared, _left) = prepare(&workspace, &None, &state, run_dir, &own, programs)?;
     let Prepared {
         policy,
         mut inputs,
@@ -997,12 +1070,16 @@ fn probe_in(base: &Path, kept: &Path, run_dir: &Path, programs: Programs) -> Res
     #[cfg(target_os = "linux")]
     make_directory(&inputs.git_dir)
         .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
-    let unheard = |error: io::Error| Refusal::Proxy(error.to_string());
-    let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(unheard)?;
-    let port = proxy.local_addr().map_err(unheard)?.port();
-    inputs.proxy_port = NonZeroU16::new(port).unwrap_or(NonZeroU16::MIN);
+    let _proxy = no_proxy(&mut inputs).map_err(|error| Refusal::Proxy(error.to_string()))?;
     let cleared = piecrust_sandbox::clear(&inputs, &policy);
     cleared.map(drop).map_err(Refusal::Sandbox)
+}
+
+/// For a sandbox without a proxy: nobody answers at the port as long as this is held.
+pub(crate) fn no_proxy(inputs: &mut Inputs) -> io::Result<TcpListener> {
+    let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    inputs.proxy_port = NonZeroU16::new(proxy.local_addr()?.port()).unwrap_or(NonZeroU16::MIN);
+    Ok(proxy)
 }
 
 /// What nothing inside may reach, beside the directories that every session has.
@@ -1015,13 +1092,14 @@ struct Own {
 /// sessions have left.
 fn prepare(
     workspace: &Path,
+    apart: &Option<Apart>,
     state_dir: &Path,
     run_dir: &Path,
     own_files: &Own,
     programs: Programs,
 ) -> Result<(Prepared, Vec<Directory>), Refusal> {
     let state_dir = own_directory(state_dir)?;
-    let policy = read_policy(&state_dir)?;
+    let mut policy = read_policy(&state_dir)?;
     let servers = read_servers(&state_dir)?;
     let closed = Err(HostDenial::DeniedByPolicy);
     if let Some((name, remote)) = servers
@@ -1038,6 +1116,14 @@ fn prepare(
     let unresolved =
         |_| Refusal::Sandbox(piecrust_sandbox::Refusal::Unresolved(workspace.to_owned()));
     let workspace = fs::canonicalize(workspace).map_err(unresolved)?;
+    if let Some(apart) = apart {
+        let moved = apart.policy_in(&workspace, &mut policy);
+        moved.map_err(Refusal::Apart)?;
+        #[cfg(target_os = "linux")]
+        if !apart.made {
+            apart.cover(&workspace, &policy).map_err(Refusal::Apart)?;
+        }
+    }
     let (own, git_dir) = match git_dir(&workspace)? {
         Some((own, common)) => (Some(own), common),
         None => (None, workspace.join(".git")),
@@ -1075,6 +1161,7 @@ fn prepare(
         own,
         directory,
         servers,
+        apart: apart.clone(),
     };
     Ok((prepared, left))
 }
@@ -1109,14 +1196,15 @@ pub(crate) fn sweep(
     Ok(left.into_iter().map(sweep).collect())
 }
 
-/// Puts what is kept of a conversation into the directory of the session that continues it.
-fn continue_record(record: &Path, session_dir: &Path) -> Result<(), Refusal> {
+/// Puts what is kept of a conversation into the directory of the session that continues it, and
+/// says whether there was one.
+fn continue_record(record: &Path, session_dir: &Path) -> Result<bool, Refusal> {
     let kept = match fs::File::open(record) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         kept => kept,
     };
     kept.and_then(|mut kept| io::copy(&mut kept, &mut private_file(&session_dir.join(RECORD))?))
-        .map(drop)
+        .map(|_| true)
         .map_err(|error| directory_problem(record, error))
 }
 
@@ -1126,6 +1214,7 @@ fn own_git(
     own: &Path,
     inputs: &mut Inputs,
     policy: &Policy,
+    is_apart: bool,
 ) -> Result<Result<Commits, WithoutGit>, Refusal> {
     let git_dir = inputs.git_dir.clone();
     let mut make = || {
@@ -1135,6 +1224,10 @@ fn own_git(
         let stores = host.stores(policy)?;
         let session = inputs.session_dir.join(PRIVATE);
         host.private(&session, &alternates(&git_dir, &stores), policy)?;
+        if is_apart {
+            let list = inputs.session_dir.join("ro/closed");
+            host.leave_closed(&session, &denied_in(&inputs.workspace, policy), &list)?;
+        }
         inputs.submodules = host.submodules(&inputs.workspace)?;
 
         let word = |path: &Path| {
@@ -1306,6 +1399,11 @@ impl Started {
     /// The terminal of the user. Nothing runs there until somebody opens it.
     pub fn terminal(&self) -> Terminal {
         self.terminal.clone()
+    }
+
+    /// The hooks that run in the sandbox.
+    pub fn hooks(&self) -> Hooks {
+        self.hooks.clone()
     }
 
     /// `None` if the maker of this model is open already. Else what opens it, once the user has
@@ -1614,7 +1712,7 @@ pub(crate) fn read_policy(state_dir: &Path) -> Result<Policy, Refusal> {
 ///
 /// `.git` is part of the workspace, so a link is not followed: it could name any repository of
 /// the user, and the session's commits go into the one that is returned here.
-fn git_dir(workspace: &Path) -> Result<Option<(PathBuf, PathBuf)>, Refusal> {
+pub(crate) fn git_dir(workspace: &Path) -> Result<Option<(PathBuf, PathBuf)>, Refusal> {
     let dot_git = workspace.join(".git");
     let found = match fs::symlink_metadata(&dot_git) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -1630,7 +1728,7 @@ fn git_dir(workspace: &Path) -> Result<Option<(PathBuf, PathBuf)>, Refusal> {
     found.map(Some).ok_or(Refusal::Git(dot_git))
 }
 
-fn is_empty(directory: &Path) -> bool {
+pub(crate) fn is_empty(directory: &Path) -> bool {
     fs::read_dir(directory).is_ok_and(|mut entries| entries.next().is_none())
 }
 
