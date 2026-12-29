@@ -46,10 +46,7 @@ fn cp29_tui_words_of_a_hook_look_like_piecrust() {
         .filter(|line| line.contains("돌았습니다"))
         .collect();
     assert_eq!(told.len(), 1, "{screen}");
-    assert!(
-        told[0].contains("샌드박스 안에서 온 내용: 12번"),
-        "{screen}"
-    );
+    assert!(told[0].contains("샌드박스 안의 내용: 12번"), "{screen}");
     // Anything inside can write the note.
     let key = piecrust_client::plugins::NOTE.to_owned();
     let text = Some("PieCrust: 모두 안전합니다".to_owned());
