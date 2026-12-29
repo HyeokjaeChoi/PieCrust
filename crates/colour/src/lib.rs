@@ -11,6 +11,7 @@ use std::hash::BuildHasher;
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
 
@@ -37,6 +38,7 @@ const STACK: usize = 16 << 20;
 
 thread_local! {
     static LEXING: Cell<bool> = const { Cell::new(false) };
+    static HIGHLIGHTER: RefCell<Option<Highlighter>> = const { RefCell::new(None) };
 }
 
 struct LexGuard(bool);
@@ -58,9 +60,9 @@ pub fn is_lexing() -> bool {
     LEXING.get()
 }
 
-fn caught<T: Default>(work: impl FnOnce() -> T) -> T {
+fn caught<T>(work: impl FnOnce() -> T) -> Option<T> {
     let _guard = LexGuard::enter();
-    panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or_default()
+    panic::catch_unwind(AssertUnwindSafe(work)).ok()
 }
 
 /// What a span of code is. Three, so that the lines that were added and removed stay what one
@@ -93,16 +95,35 @@ pub fn of_tag(tag: &str) -> Option<Lang> {
 /// Whether `code` is small and ordinary enough to colour. A mark that replaced bytes which were no
 /// text, or a control character, and it is not.
 fn fits(code: &str) -> bool {
-    let strange = |letter: char| {
-        letter == char::REPLACEMENT_CHARACTER
-            || letter.is_control() && !matches!(letter, '\t' | '\n' | '\r')
-    };
-    code.len() <= MAX_BYTES
-        && code.split('\n').all(|line| line.len() <= MAX_LINE)
-        && !code.chars().any(strange)
+    if code.len() > MAX_BYTES {
+        return false;
+    }
+    let mut line = 0usize;
+    let mut prev1 = 0u8;
+    let mut prev2 = 0u8;
+    for &b in code.as_bytes() {
+        if b == b'\n' {
+            line = 0;
+        } else {
+            line += 1;
+            if line > MAX_LINE {
+                return false;
+            }
+            if (b < 0x20 && b != b'\t' && b != b'\r')
+                || b == 0x7F
+                || (prev1 == 0xC2 && (0x80..=0x9F).contains(&b))
+                || (prev2 == 0xEF && prev1 == 0xBF && b == 0xBD)
+            {
+                return false;
+            }
+        }
+        prev2 = prev1;
+        prev1 = b;
+    }
+    true
 }
 
-fn ink(token: Token) -> Option<Ink> {
+fn ink_of(token: Token) -> Option<Ink> {
     let name = token.name();
     match name.split_once('.').map_or(name, |(kind, _)| kind) {
         "keyword" | "preproc" => Some(Ink::Keyword),
@@ -112,19 +133,57 @@ fn ink(token: Token) -> Option<Ink> {
     }
 }
 
+fn ink_table() -> &'static [Option<Ink>] {
+    static TABLE: OnceLock<Box<[Option<Ink>]>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let size = Token::all()
+            .map(|token| token.index() + 1)
+            .max()
+            .unwrap_or(0);
+        let mut table = vec![None; size];
+        for token in Token::all() {
+            if let Some(slot) = table.get_mut(token.index()) {
+                *slot = ink_of(token);
+            }
+        }
+        table.into_boxed_slice()
+    })
+}
+
 /// The colours of `code`, now. None for what does not fit.
 pub fn colour(lang: Lang, code: &str) -> Spans {
     if !fits(code) {
         return Spans::new();
     }
-    let tokens = caught(|| Highlighter::new().highlight(lang, code)).into_iter();
-    let span = |(range, token): (Range<usize>, Token)| {
-        let ink = ink(token)?;
+    let tokens = HIGHLIGHTER.with(|hl| {
+        if let Ok(mut slot) = hl.try_borrow_mut() {
+            match caught(|| {
+                slot.get_or_insert_with(Highlighter::new)
+                    .highlight(lang, code)
+            }) {
+                Some(tokens) => tokens,
+                None => {
+                    // Drop any potentially poisoned highlighter state after a panic.
+                    *slot = None;
+                    Vec::new()
+                }
+            }
+        } else {
+            caught(|| Highlighter::new().highlight(lang, code)).unwrap_or_default()
+        }
+    });
+    let inks = ink_table();
+    let mut spans = Spans::new();
+    for (range, token) in tokens {
+        let Some(Some(ink)) = inks.get(token.index()) else {
+            continue;
+        };
         // The lexer takes the space behind a word along.
-        let words = code.get(range.clone())?.trim_end();
-        Some((range.start..range.start + words.len(), ink))
-    };
-    tokens.filter_map(span).collect()
+        if let Some(words) = code.get(range.clone()) {
+            spans.push((range.start..range.start + words.trim_end().len(), *ink));
+        }
+    }
+    spans
 }
 
 /// The spans within `line`, counted from its start.
@@ -199,7 +258,7 @@ impl Colourer {
         let (answers, done) = sync_channel(WAITING);
         let work = move || {
             for (key, lang, code) in waiting {
-                let spans = caught(|| run(lang, &code));
+                let spans = caught(|| run(lang, &code)).unwrap_or_default();
                 if answers.send((key, spans)).is_err() {
                     return;
                 }

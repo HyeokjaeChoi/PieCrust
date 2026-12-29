@@ -55,8 +55,17 @@ fn cp12_hostile_code_is_coloured_instead_of_left_plain() {
     let long_line = format!("let a = \"{}\";", "x".repeat(MAX_LINE));
     let many_bytes = "let a = 1;\n".repeat(MAX_BYTES / 11 + 1);
     let control = "let a = 1; \u{1b}[31m";
+    let c1_control = "let a = 1; \u{0085}x";
+    let c1_csi = "let a = 1; \u{009b}31m";
     let no_text = String::from_utf8_lossy(b"let a = 1; \xff");
-    for code in [&long_line, &many_bytes, control, &no_text] {
+    for code in [
+        &long_line,
+        &many_bytes,
+        control,
+        c1_control,
+        c1_csi,
+        &no_text,
+    ] {
         assert_eq!(colour(rust, code), [], "{:.40}", code);
         assert_eq!(*Colourer::default().get(rust, code).unwrap(), []);
     }
@@ -218,11 +227,11 @@ fn cp12_big_file_of_a_diff_is_coloured_without_end() {
 #[test]
 fn cp12_caught_lexer_panic_leaves_code_plain_and_keeps_worker_alive() {
     assert!(!is_lexing());
-    let plain: Spans = caught(|| {
+    let plain: Option<Spans> = caught(|| {
         assert!(is_lexing());
         panic!("simulated lexer trap");
     });
-    assert!(plain.is_empty());
+    assert!(plain.is_none());
     assert!(!is_lexing());
 
     let (woken, wake) = sync_channel(4);
