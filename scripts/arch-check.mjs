@@ -30,13 +30,15 @@ const CRATES = {
     dev: ['rcgen', 'proptest'],
   },
   'piecrust-sandbox': { deps: ['piecrust-policy', 'libc', 'rustix'], dev: [] },
-  'piecrust-gui': { deps: ['piecrust-client', 'piecrust-core', 'ring', 'rune', 'rune-font', 'rune-kit', 'rune-markdown', 'rune-notify', 'serde_json'], dev: ['piecrust-testkit'] },
+  'piecrust-colour': { deps: ['rune-highlights'], dev: [] },
+  'piecrust-gui': { deps: ['piecrust-client', 'piecrust-colour', 'piecrust-core', 'ring', 'rune', 'rune-font', 'rune-kit', 'rune-markdown', 'rune-notify', 'serde_json'], dev: ['piecrust-testkit'] },
   'piecrust-acp': { deps: ['piecrust-client', 'piecrust-core', 'serde_json'], dev: ['proptest'] },
   'piecrust-headless': { deps: ['piecrust-client', 'piecrust-core', 'serde_json', 'signal-hook'], dev: [] },
   'piecrust-tui': {
     deps: [
       'piecrust-acp',
       'piecrust-client',
+      'piecrust-colour',
       'piecrust-core',
       'piecrust-headless',
       'ratatui',

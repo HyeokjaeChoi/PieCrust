@@ -1,0 +1,16 @@
+[package]
+name = "piecrust-colour"
+description = "Colours for the code that a UI shows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The lexers that rune draws code with, without unsafe code or C. The revision of the other rune
+# crates.
+rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "770d5997031ed8b092f0b4903035e06f94d26528", version = "0.0.1" }
+
+[lints]
+workspace = true

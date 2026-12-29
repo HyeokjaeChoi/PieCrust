@@ -880,6 +880,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "piecrust-colour"
+version = "0.0.0"
+dependencies = [
+ "rune-highlights",
+]
+
+[[package]]
 name = "piecrust-core"
 version = "0.0.0"
 dependencies = [
@@ -893,6 +900,7 @@ name = "piecrust-gui"
 version = "0.0.0"
 dependencies = [
  "piecrust-client",
+ "piecrust-colour",
  "piecrust-core",
  "piecrust-testkit",
  "ring",
@@ -1012,6 +1020,7 @@ dependencies = [
  "crossterm",
  "piecrust-acp",
  "piecrust-client",
+ "piecrust-colour",
  "piecrust-core",
  "piecrust-headless",
  "piecrust-testkit",
@@ -1447,6 +1456,19 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=770d5997031ed8b092f0b4903035e06f94d26528#770d5997031ed8b092f0b4903035e06f94d26528"
 dependencies = [
  "rune",
+]
+
+[[package]]
+name = "rune-highlights"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=770d5997031ed8b092f0b4903035e06f94d26528#770d5997031ed8b092f0b4903035e06f94d26528"
+dependencies = [
+ "js-sys",
+ "procwatch",
+ "rune-core",
+ "rune-unicode",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
