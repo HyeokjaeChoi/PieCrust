@@ -15,7 +15,7 @@ use crate::shared::{Change, Place, Reply, keys, theme};
 pub(crate) const ENTRY: Entry = Entry {
     names: ["설정", "settings"],
     key: None,
-    about: "테마, 알림, 상태 줄, 단축키",
+    about: "테마, vim, 알림, 상태 줄, 단축키",
     does: Does::Open(|| Box::<Page>::default()),
 };
 
@@ -26,6 +26,7 @@ const NAMES: u16 = 26;
 #[derive(Clone, Copy)]
 enum Choice {
     Theme,
+    Vim,
     Notify,
     Status(StatusPart),
     /// The place of a slash command in [`Shown::keys`].
@@ -56,6 +57,8 @@ fn rows(shown: &Shown) -> Vec<(Option<Choice>, String, String)> {
     let mut rows = vec![
         heading("화면"),
         choice(Choice::Theme, "테마", settings.theme.words()),
+        heading("입력"),
+        choice(Choice::Vim, "vim 방식", on(settings.vim)),
         heading("알림"),
         choice(Choice::Notify, "터미널이 앞에 없을 때", on(settings.notify)),
         heading("상태 줄"),
@@ -104,6 +107,7 @@ impl Page {
                 themes.find(|theme| *theme == settings.theme);
                 Change::Theme(themes.next().unwrap_or_default())
             }
+            Choice::Vim => Change::Vim(!settings.vim),
             Choice::Notify => Change::Notify(!settings.notify),
             Choice::Status(part) => Change::Status(part, !settings.status.contains(&part)),
             Choice::Key(_) => {

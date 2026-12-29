@@ -77,13 +77,14 @@ use std::time::Duration;
 
 use piecrust_boundary::approvals::{Approvals, Unasked};
 use piecrust_boundary::{
-    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, HasLlmKey, Left, LlmKey,
+    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, HasLlmKey, Hooks, Left, LlmKey,
     McpToken, NotBrought, Notes, Outside, Programs, Refusal, Servers, Settle, SignIns, Started,
     Surroundings, Terminal, UserEnvironment, WithoutGit, not_chosen,
 };
+use piecrust_core::makers::{self, Maker};
 use piecrust_core::status::{self, CommandOrigin, Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, search, step};
-use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with, reconnect};
+use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with, reconnect, to_extension};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
 #[cfg(unix)]
@@ -207,6 +208,7 @@ pub struct Handle {
     attachments: Attachments,
     terminal: Terminal,
     servers: Servers,
+    hooks: Hooks,
     commands: mpsc::Sender<Command>,
     session: watch::Receiver<Session>,
 }
@@ -266,10 +268,9 @@ impl Handle {
             Err(_) => Ok(()),
         };
         #[cfg(unix)]
-        if let (Some(recorder), true, Err(_)) = (&self.recorder, going.is_some(), &sent) {
-            drop(going);
+        if let (Some(recorder), Some(going), Err(_)) = (&self.recorder, going, &sent) {
             // No run follows.
-            recorder.end(u64::MAX).await;
+            recorder.end_held(going);
         }
         sent
     }
@@ -400,6 +401,8 @@ struct Loop {
     commands: mpsc::Receiver<Command>,
     records: mpsc::Receiver<Records>,
     to_harness: mpsc::Sender<Vec<u8>>,
+    /// What makes a word of ours one for the extension, if hooks run in this session.
+    hooks: Option<String>,
     /// What the last abort ends.
     aborted: Settle,
     /// Set when pi has come to rest, until the sandbox has settled.
@@ -453,6 +456,8 @@ fn begin(
     // Each process compares with the one before it, so this is said once for a change.
     let changed = started.instructions().announcement();
     let no_memory = started.no_memory.clone().filter(|line| !known(line));
+    // At every start: what an earlier one said may have changed since.
+    let no_hooks = started.hooks().at_start().map(str::to_owned);
     // As long as it is so.
     let no_model = started
         .model
@@ -511,6 +516,7 @@ fn begin(
         attachments: started.attachments(),
         terminal: started.terminal(),
         servers: started.servers(),
+        hooks: started.hooks(),
         commands: commands_in,
         session: seen,
     };
@@ -533,6 +539,7 @@ fn begin(
         commands,
         records,
         to_harness,
+        hooks: started.hooks().secret().map(str::to_owned),
         aborted: Settle::New,
         rested: None,
         bringing: None,
@@ -548,11 +555,15 @@ fn begin(
     running.show_costs();
     let damaged = running.session.borrow().cost().problem().map(str::to_owned);
     let earlier = started.earlier.iter().flat_map(Left::lines).chain(damaged);
+    let cost = running.session.borrow().cost().clone();
+    let model = running.chosen.first();
     let at_start = about_git
         .into_iter()
         .chain(changed)
         .chain(no_memory)
-        .chain(no_model);
+        .chain(no_model)
+        .chain(no_hooks)
+        .chain(model.and_then(|model| cost.warning(model)));
     running.explain_all(at_start.chain(earlier));
     let runtime = tokio::runtime::Handle::current();
     let ended = spawn_blocking(move || runtime.block_on(running.run(started, said)));
@@ -951,8 +962,13 @@ impl Loop {
                             continue;
                         }
                         self.chosen.insert(model.clone());
-                        self.model = Some(model.clone());
+                        let before = self.model.replace(model.clone());
                         self.decide(started);
+                        let before = before.as_deref().and_then(makers::of);
+                        let maker = makers::of(model).filter(|maker| before != Some(*maker));
+                        if let Some(maker) = maker {
+                            self.explain(goes_to(maker));
+                        }
                     }
                     if let Order::Search(by) = &order {
                         let opens = by.as_ref().and_then(|_| started.opening_search());
@@ -973,6 +989,10 @@ impl Loop {
                     }
                     if let Some(costs) = &self.costs {
                         costs.order(&order);
+                    }
+                    if matches!(order, Order::Limit(_) | Order::Model(_)) {
+                        self.show_costs();
+                        self.warn();
                     }
                     let told = self.step(Event::Ordered(order.clone()));
                     if let Order::Plan(false) = order {
@@ -1076,6 +1096,15 @@ impl Loop {
         }
     }
 
+    /// Says it if the limit may stop each request to the model that is used from now on.
+    fn warn(&mut self) {
+        let model = self.model.as_deref();
+        let warning = model.and_then(|model| self.session.borrow().cost().warning(model));
+        if let Some(warning) = warning {
+            self.explain(warning);
+        }
+    }
+
     /// Shows how the costs stand now, if that is something new.
     fn show_costs(&mut self) {
         if let Some(cost) = self.costs.as_mut().map(Costs::now)
@@ -1113,10 +1142,14 @@ impl Loop {
         // Of the prompt in this very step, if one is.
         let images = std::mem::take(&mut self.images);
         let (aborted, rested) = (self.aborted, &mut self.rested);
+        let hooks = self.hooks.as_deref();
         let mut change = |session: &mut Session, events: Vec<Event>| {
             for event in events {
                 let (before, ran) = (session.turn(), session.shell_runs());
                 for effect in step(session, event) {
+                    if let Some(secret) = hooks {
+                        told.extend(release_hooks(&effect, secret));
+                    }
                     told.extend(encode_with(&effect, &images));
                 }
                 // Here, because the next event may say that pi runs again. A command of the
@@ -1171,6 +1204,18 @@ impl Loop {
     }
 }
 
+/// pi confirms an abort while a hook still looks at a message, and runs it when the hook is done.
+/// It has no signal for most hooks. So the extension hears of what lets go of messages, and
+/// answers for those that a hook has. `features/hooks` reads these lines.
+fn release_hooks(effect: &Effect, secret: &str) -> Vec<u8> {
+    let word = match effect {
+        Effect::SendAbort => "stop",
+        Effect::SendUnqueue => "back",
+        _ => return Vec::new(),
+    };
+    to_extension(&format!("/piecrust-hooks-{word} {secret}"))
+}
+
 /// Waits for the next thing to tell about the costs.
 async fn told(costs: &mut Option<Costs>) -> CostNews {
     match costs {
@@ -1202,6 +1247,13 @@ fn then(
             Err(refusal) => failed(refusal.to_string()),
         }
     })
+}
+
+fn goes_to(maker: &Maker) -> String {
+    format!(
+        "여기부터 {}의 모델입니다. 다음 요청부터 지금까지의 대화도 함께 그 회사로 갑니다.",
+        maker.name
+    )
 }
 
 /// Waits until the key of a maker is read, and for ever if none is asked for.

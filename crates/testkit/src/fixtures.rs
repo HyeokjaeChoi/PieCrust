@@ -18,6 +18,7 @@ use piecrust_protocol::mcp::{
     Tool,
 };
 use piecrust_protocol::memory::{Memory, Note};
+use piecrust_protocol::plugins::{self, Hook, Plugin, Plugins, Turned, When, Whose};
 use piecrust_protocol::points::{Effect, Listed, Look, Mark, WayBack, WaysBack};
 use piecrust_protocol::terminal::{BOLD, Run, Screen};
 use piecrust_protocol::{Changes, Environment, SessionId, WebSearch};
@@ -949,15 +950,35 @@ pub fn status() -> Vec<Event> {
             ),
         ]),
     ];
-    let notes = mcp_notes().map(|(key, text)| Report::Note {
-        key: key.to_owned(),
-        text: Some(text.to_owned()),
-    });
+    let hooks = [(plugins::NOTE, HOOKS_NOTE)];
+    let notes = mcp_notes()
+        .into_iter()
+        .chain(hooks)
+        .map(|(key, text)| Report::Note {
+            key: key.to_owned(),
+            text: Some(text.to_owned()),
+        });
     reports
         .into_iter()
         .chain(notes)
         .map(Event::Reported)
         .collect()
+}
+
+/// The models that pi says it has once the key of `MiniMax` is there too.
+pub fn two_makers() -> Event {
+    let models = [
+        ("claude-haiku-4-5", "Claude Haiku 4.5"),
+        ("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+        ("claude-opus-5-5", "Claude Opus 5.5"),
+        ("MiniMax-M4", "MiniMax M4"),
+        ("MiniMax-M3.1-Flash", "MiniMax M3.1 Flash"),
+    ];
+    let models = models.map(|(id, name)| Model {
+        id: Text::new(id),
+        name: Text::new(name),
+    });
+    Event::Reported(Report::Models(models.to_vec()))
 }
 
 /// What a session has cost with a limit, a fast model and another model that has answered.
@@ -1117,6 +1138,41 @@ pub fn mcp() -> Mcp {
         version: 0,
     }
 }
+
+/// Hooks of the user's own, one of which has not run, and a file of another tool.
+pub fn plugins() -> Plugins {
+    let hook = |number, when, matcher: Option<&str>, command: &str| Hook {
+        number,
+        when,
+        matcher: matcher.map(Text::new),
+        command: Text::new(command),
+        seconds: 60,
+        blocks_on_failure: number == 1,
+    };
+    let test = "cd \"$CLAUDE_PROJECT_DIR\"\ncargo nextest run --workspace";
+    Plugins {
+        file: Text::new("~/Library/Application Support/PieCrust/hooks/hooks.json"),
+        each: vec![Plugin {
+            whose: Whose::Mine,
+            turned: Turned::On,
+            hooks: vec![
+                hook(
+                    0,
+                    When::PostToolUse,
+                    Some("Edit|Write"),
+                    "\"${CLAUDE_PLUGIN_ROOT}/hooks/fmt.sh\"",
+                ),
+                hook(1, When::Stop, None, test),
+            ],
+            unused: vec![Text::new("\"SessionEnd\": PieCrust에 없는 때입니다")],
+        }],
+        of_the_folder: vec![Text::new(".codex/hooks.json")],
+    }
+}
+
+/// What the extension reports of the hooks of [`plugins`].
+const HOOKS_NOTE: &str =
+    r#"{"0":{"times":12,"millis":230,"last":"done","dropped":0,"rests":false}}"#;
 
 /// A server where the user signs in, and how that stands.
 fn account(token: Token, sign_in: SignIn) -> Mcp {

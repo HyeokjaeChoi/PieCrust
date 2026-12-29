@@ -7,10 +7,12 @@ use std::time::Duration;
 
 use crate::cost::{End, Tokens};
 use crate::llm::{Json, parse};
-use crate::makers;
+use crate::makers::{self, Way};
 
-/// Bytes of a line that is read. Those that carry usage are far shorter.
+/// Bytes of a line that is read. Those of Claude's API that carry usage are far shorter.
 const LINE: usize = 64 << 10;
+/// With the usage of the other APIs there can be a whole input of a tool.
+const LONG_LINE: usize = 8 << 20;
 
 /// Reads the answer as it passes.
 #[derive(Debug, Default)]
@@ -20,11 +22,16 @@ pub struct Meter {
     skips: bool,
     /// The API has given up in the middle of the answer.
     failed: bool,
-    /// Whether the first event says what was read, as [`Maker`](makers::Maker) has it.
-    begins: bool,
+    /// It has said why the answer ends here.
+    ended: bool,
+    /// A present `usage` could not be read, so no earlier count is trusted.
+    poisoned: bool,
+    way: Option<Way>,
     /// Who answers, and what the API has said of the input.
     model: Option<String>,
     begun: Option<Tokens>,
+    /// [`Tokens::everywhere`], as the first event says it.
+    everywhere: bool,
     counted: Option<Vec<(String, Tokens)>>,
     refused: bool,
 }
@@ -33,8 +40,7 @@ impl Meter {
     /// For the answer of this model.
     pub fn of(model: &str) -> Self {
         Self {
-            // One without a row has no price either.
-            begins: makers::of(model).is_none_or(|maker| maker.begins),
+            way: makers::of(model).map(|maker| maker.way),
             ..Self::default()
         }
     }
@@ -56,7 +62,11 @@ impl Meter {
     }
 
     fn keep(&mut self, part: &[u8]) {
-        self.skips |= self.line.len() + part.len() > LINE;
+        let most = match self.way {
+            Some(Way::Chat { .. } | Way::Mistral { .. }) => LONG_LINE,
+            Some(Way::Messages { .. }) | None => LINE,
+        };
+        self.skips |= self.line.len() + part.len() > most;
         if !self.skips {
             self.line.extend_from_slice(part);
         }
@@ -69,6 +79,10 @@ impl Meter {
         let Ok(data) = std::str::from_utf8(data) else {
             return;
         };
+        match self.way {
+            Some(Way::Chat { .. } | Way::Mistral { .. }) => return self.piece(data),
+            Some(Way::Messages { .. }) | None => {}
+        }
         // Most lines are pieces of text and need no more than this.
         if !["message_start", "message_delta", "fallback", "error"]
             .iter()
@@ -84,8 +98,12 @@ impl Meter {
                 let message = event.member("message");
                 let model = message.and_then(|message| text(message.member("model")));
                 self.model = model.map(str::to_owned);
-                let begun = message.and_then(|message| tokens(message.member("usage")?));
-                self.begun = begun.filter(|begun| self.begins && begun.prompt() > 0);
+                let usage = message.and_then(|message| message.member("usage"));
+                self.everywhere = usage.and_then(everywhere).unwrap_or_default();
+                let begun = usage.and_then(|usage| tokens(usage, self.everywhere));
+                // One without a row has no price either.
+                let begins = !matches!(self.way, Some(Way::Messages { begins: false, .. }));
+                self.begun = begun.filter(|begun| begins && begun.prompt() > 0);
             }
             // Another model goes on where the first one stopped.
             Some(Json::Text(tag)) if tag == "content_block_start" => {
@@ -102,6 +120,44 @@ impl Meter {
         }
     }
 
+    /// One piece of an answer of the Chat kind. The usage comes with the last one or after it, and
+    /// from some makers with every one.
+    fn piece(&mut self, data: &str) {
+        let Ok(piece) = parse(data.trim()) else {
+            return;
+        };
+        self.failed |= matches!(piece.member("error"), Some(Json::Object(_) | Json::Text(_)));
+        if self.model.is_none() {
+            self.model = text(piece.member("model")).map(str::to_owned);
+        }
+        let choices = piece.member("choices").map_or(&[][..], Json::items);
+        let reasons = choices.iter().map(|choice| choice.member("finish_reason"));
+        self.ended |= reasons.filter_map(text).any(|reason| !reason.is_empty());
+        fn present<'a, 'b>(value: Option<&'a Json<'b>>) -> Option<&'a Json<'b>> {
+            value.filter(|usage| !matches!(usage, Json::Null))
+        }
+        let usage = present(piece.member("usage")).or_else(|| {
+            choices
+                .iter()
+                .find_map(|choice| present(choice.member("usage")))
+        });
+        let Some(usage) = usage else {
+            return;
+        };
+        let Some(tokens) = in_chat(usage) else {
+            self.counted = None;
+            self.begun = None;
+            self.poisoned = true;
+            return;
+        };
+        if self.ended {
+            let model = self.model.clone().unwrap_or_default();
+            self.counted = Some(vec![(model, tokens)]);
+        } else if self.way.is_some_and(|way| way.begins()) {
+            self.begun = Some(tokens);
+        }
+    }
+
     /// The counts of `message_delta` are those of the whole answer. The last one has a reason.
     fn end(&mut self, event: &Json<'_>) {
         let reason = event.member("delta").and_then(|delta| {
@@ -113,20 +169,22 @@ impl Meter {
         };
         let model = self.model.as_deref().unwrap_or_default();
         self.refused = reason == "refusal";
+        let everywhere = everywhere(usage).unwrap_or(self.everywhere);
         // Every attempt, also of the models that refused before another one answered.
         let attempts = usage.member("iterations").map_or(&[][..], Json::items);
         let attempts: Option<Vec<_>> = attempts
             .iter()
             .map(|attempt| {
                 let by = text(attempt.member("model")).unwrap_or(model);
-                Some((by.to_owned(), tokens(attempt)?))
+                Some((by.to_owned(), tokens(attempt, everywhere)?))
             })
             .collect();
         let Some(mut attempts) = attempts else {
             return;
         };
         if attempts.is_empty() {
-            let Some(tokens) = tokens(usage).or_else(|| again(usage, self.begun?)) else {
+            let Some(tokens) = tokens(usage, everywhere).or_else(|| again(usage, self.begun?))
+            else {
                 return;
             };
             attempts.push((model.to_owned(), tokens));
@@ -151,6 +209,9 @@ impl Meter {
 
     /// `whole` says that the answer came to its end, `after` is the time since the request was sent.
     pub fn end_of(self, whole: bool, after: Duration, by_user: bool) -> End {
+        if self.poisoned {
+            return End::Unsaid;
+        }
         match self.counted {
             Some(attempts) => End::Counted(attempts),
             // It was written to its end, and what it cost is not there or in another form. Or it
@@ -173,21 +234,58 @@ pub(crate) fn text<'a>(value: Option<&'a Json<'_>>) -> Option<&'a str> {
     }
 }
 
+/// What was read from the cache is part of the prompt here. Of the rest nobody says whether it was
+/// written to the cache, and that never costs less. What the model has thought is part of the
+/// completion, and if a maker counts it beside that, the total still has it.
+fn in_chat(usage: &Json<'_>) -> Option<Tokens> {
+    let details = match usage.member("prompt_tokens_details") {
+        None | Some(Json::Null) => None,
+        Some(value @ Json::Object(_)) => Some(value),
+        Some(_) => return None,
+    };
+    let prompt = usage.member("prompt_tokens")?.count()?;
+    let read = part(details.and_then(|details| details.member("cached_tokens")))?
+        .max(part(usage.member("prompt_cache_hit_tokens"))?)
+        .max(part(usage.member("cached_tokens"))?);
+    let completion = usage.member("completion_tokens")?.count()?;
+    let beside = usage.member("total_tokens")?.count()?.checked_sub(prompt)?;
+    Some(Tokens {
+        input: 0,
+        write: prompt.checked_sub(read)?,
+        read,
+        output: completion.max(beside),
+        searches: 0,
+        everywhere: false,
+    })
+    .filter(|tokens| tokens.prompt() > 0)
+}
+
+/// One that is left out or `null` is none.
+fn part(value: Option<&Json<'_>>) -> Option<u64> {
+    match value {
+        None | Some(Json::Null) => Some(0),
+        Some(value) => value.count(),
+    }
+}
+
+/// [`Tokens::everywhere`], or `None` if nothing is said of it.
+fn everywhere(usage: &Json<'_>) -> Option<bool> {
+    let place = usage.member("inference_geo")?;
+    (!matches!(place, Json::Null)).then(|| text(Some(place)) == Some("global"))
+}
+
 /// Only with all four counts. Those of the cache may be `null`, which is none. The LLM route lets no
 /// search through, and [`search`](crate::search) counts its own.
-fn tokens(usage: &Json<'_>) -> Option<Tokens> {
+fn tokens(usage: &Json<'_>, by_default: bool) -> Option<Tokens> {
     let count = |name: &str| usage.member(name)?.count();
-    let cached = |name: &str| {
-        let value = usage.member(name)?;
-        let none = matches!(value, Json::Null);
-        value.count().or(none.then_some(0))
-    };
+    let cached = |name: &str| part(Some(usage.member(name)?));
     Some(Tokens {
         input: count("input_tokens")?,
         write: cached("cache_creation_input_tokens")?,
         read: cached("cache_read_input_tokens")?,
         output: count("output_tokens")?,
         searches: 0,
+        everywhere: everywhere(usage).unwrap_or(by_default),
     })
 }
 
@@ -210,5 +308,6 @@ fn again(usage: &Json<'_>, begun: Tokens) -> Option<Tokens> {
         read: count("cache_read_input_tokens", begun.read)?,
         output: usage.member("output_tokens")?.count()?,
         searches: 0,
+        everywhere: everywhere(usage).unwrap_or(begun.everywhere),
     })
 }

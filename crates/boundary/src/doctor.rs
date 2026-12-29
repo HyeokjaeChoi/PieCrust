@@ -10,11 +10,11 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use piecrust_core::Text;
-use piecrust_policy::makers::{ANTHROPIC, MAKERS};
+use piecrust_policy::makers::ANTHROPIC;
 use piecrust_protocol::doctor::{Check, Health};
 
 use crate::repository::{answer, git_of, new_enough};
-use crate::start::{own_policy, probe};
+use crate::start::{own_policy, probe, who_has_keys};
 use crate::versions::versions;
 use crate::{HasLlmKey, Programs, Refusal};
 
@@ -84,11 +84,11 @@ pub fn doctor(examined: Examined<'_>) -> Vec<Check> {
 
 /// One key is enough. No value is read.
 fn keys(has_llm_key: &HasLlmKey) -> Check {
-    let has = MAKERS.map(|maker| (maker.name, has_llm_key(maker)));
+    let has = who_has_keys(has_llm_key);
     let there: Vec<&str> = has
         .iter()
         .filter(|(_, has)| *has == Some(true))
-        .map(|(name, _)| *name)
+        .map(|(maker, _)| maker.name)
         .collect();
     if !there.is_empty() {
         let said = format!("{}: 있습니다. 값은 읽지 않았습니다", there.join(", "));
@@ -185,6 +185,9 @@ fn policy(state_dir: &Path) -> Check {
 #[cfg(test)]
 mod tests {
     use std::hash::{BuildHasher, RandomState};
+    use std::sync::{Arc, Condvar, Mutex};
+
+    use piecrust_policy::makers::{MAKERS, MINIMAX};
 
     use super::*;
 
@@ -213,5 +216,28 @@ mod tests {
             .iter()
             .find(|check| check.name.as_str() == "샌드박스");
         assert_eq!(sandbox.map(|check| check.health), Some(Health::Fail));
+    }
+
+    /// A store that does not answer takes its whole time for each, and no session would start.
+    #[test]
+    fn cp30_silent_credential_store_is_asked_for_one_maker_after_the_other() {
+        let waiting = Arc::new((Mutex::new(0), Condvar::new()));
+        let all = MAKERS.len();
+        let has: HasLlmKey = Box::new(move |maker| {
+            let (count, more) = &*waiting;
+            let mut count = count.lock().ok()?;
+            *count += 1;
+            more.notify_all();
+            let patience = Duration::from_secs(20);
+            let few = more.wait_timeout_while(count, patience, |count| *count < all);
+            assert!(!few.ok()?.1.timed_out(), "not all at once");
+            (*maker != ANTHROPIC).then_some(*maker == MINIMAX)
+        });
+        let said = who_has_keys(&has);
+        let expected = MAKERS.map(|maker| match maker.id {
+            "anthropic" => (maker, None),
+            id => (maker, Some(id == "minimax")),
+        });
+        assert_eq!(said, expected);
     }
 }

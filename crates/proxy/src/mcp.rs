@@ -214,10 +214,12 @@ impl Servers {
             if let Some(server) = self.all.values().find(late) {
                 return server.name.clone();
             }
-            match &mut changes {
-                Some(now) if now.changed().await.is_ok() => {}
+            let Some(now) = &mut changes else {
                 // The proxy is gone.
-                _ => return pending().await,
+                return pending().await;
+            };
+            if now.changed().await.is_err() {
+                return pending().await;
             }
         }
     }

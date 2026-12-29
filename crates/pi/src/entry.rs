@@ -82,7 +82,7 @@ fn user(message: &RawValue) -> Option<EntryKind> {
         return None;
     }
     // What this does not take is no event either.
-    let text = content_text(message.content, "message").ok()?;
+    let text = content_text(message.content, false, "message").ok()?;
     let parts = message.content.map(RawValue::get);
     let parts: Vec<Part<'_>> = parts
         .and_then(|parts| serde_json::from_str(parts).ok())
@@ -119,6 +119,12 @@ mod tests {
         let parts = r#"[{"type":"text","text":"one"},{"type":"image","data":"AAAA","mimeType":"image/png"},{"type":"text","text":"two"},{"type":"image","data":"BB","mimeType":"image/png"}]"#;
         for (content, text, images) in [
             (parts, "one\n[image]\ntwo\n[image]", 6),
+            // The words of a hook are no words of the user, and nothing gives them back.
+            (
+                r#"[{"type":"text","text":"see"},{"type":"text","text":"[Hook x] add","hook":"x"}]"#,
+                "see",
+                0,
+            ),
             (r#""plain""#, "plain", 0),
             (r#""cut \ud83d""#, "cut \u{fffd}", 0),
         ] {

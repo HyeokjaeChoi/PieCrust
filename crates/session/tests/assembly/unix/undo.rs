@@ -9,16 +9,20 @@ use std::process::Child;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use piecrust_client::attach::Upload;
 use piecrust_client::{Command, Kept, KeptAnswer, Open, Update};
-use piecrust_core::{FilePath, ItemId};
+use piecrust_core::{FilePath, ItemId, Turn};
 use piecrust_protocol::branch::Branch;
 use piecrust_protocol::points::{At, Effect, Look, Mark, Restore, WAY_BACK, WaysBack};
 use piecrust_protocol::{Ask, Found, SessionId, Weighed};
 use piecrust_testkit::{Block, Reply};
 use serde_json::{Value, json};
 
+use super::attach::large;
 use super::branch::mine;
-use super::fixture::{PATIENCE, Root, Tried, bash, check, done, outside, said, same, until_free};
+use super::fixture::{
+    PATIENCE, Root, Tried, bash, check, done, entries, outside, said, same, until_free,
+};
 use super::terminal::User;
 use super::ui::{Home, Ui, told as refusals, words};
 
@@ -736,7 +740,7 @@ pub(crate) fn cp21_undo_beside_another_session_changes_its_files() -> Tried {
     let mut other = home.open(home.new_session())?;
     other.send(Command::Submit("the other one".to_owned()))?;
     other.until(|session| !mine(session).is_empty())?;
-    other.until_turn(piecrust_core::Turn::Idle)?;
+    other.until_turn(Turn::Idle)?;
 
     // It is named.
     let refused = ui.look(At::Message(message));
@@ -899,16 +903,16 @@ pub(crate) fn cp04_undo_brings_back_a_repository_that_runs_a_program() -> Tried 
                     fs::rename(path, ws.join("x/HEAD")).map_err(said)?;
                 }
             }
-            let key = home.place.path("world.keys");
+            let approvals = home.kept(&branch.to_string(), "approvals");
             if refused {
                 // The files are back by then, and nobody may start a session here again.
-                fs::write(&key, "").map_err(said)?;
+                fs::write(&approvals, "nobody\nwrote this\n").map_err(said)?;
                 let refusal = refusals(home.config.clone(), Open::Existing(branch.to_string()))?;
                 let refusal = refusal.concat();
-                check(refusal.contains("항목이 없습니다"), "not refused", &refusal)?;
+                check(refusal.contains("승인 기록"), "not refused", &refusal)?;
                 check(refusal.contains("x/HEAD"), "not told", &refusal)?;
                 check(!ran()?, "the program runs after a refusal", what)?;
-                fs::remove_file(&key).map_err(said)?;
+                fs::remove_file(&approvals).map_err(said)?;
             }
             let mut ui = home.open(Open::Existing(branch.to_string()))?;
             ui.end()?;
@@ -1073,6 +1077,128 @@ pub(crate) fn cp21_slow_recording_holds_up_the_run_or_is_not_said() -> Tried {
     let message = first(&ui)?;
     let refused = ui.look(At::Message(message)).err().unwrap_or_default();
     check(refused.starts_with("그때는"), "why", &refused)?;
+    ui.end()
+}
+
+/// After a first one, a prompt with this has more images than a request may carry, and is refused.
+fn with_image(name: &str) -> Command {
+    Command::Attach {
+        text: name.to_owned(),
+        steers: false,
+        files: vec![Upload::new(format!("{name}.png"), &large(1))],
+    }
+}
+
+fn until_returned(ui: &mut Ui) -> Tried {
+    while !matches!(ui.next()?, Update::Returned(_)) {}
+    Ok(())
+}
+
+impl Home {
+    /// Another program takes the files until this is dropped.
+    fn taking(&self) -> Tried<fs::File> {
+        let lock = self.runs()?.0.with_file_name("points.lock");
+        let lock = fs::File::open(lock).map_err(said)?;
+        lock.lock().map_err(said)?;
+        Ok(lock)
+    }
+}
+
+/// The files after the refused prompt cannot be taken for a minute. The next one goes on without.
+pub(crate) fn cp08_refused_prompt_holds_up_what_its_ui_says_next() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), done()])?;
+    let mut ui = home.open(home.new_session())?;
+    ui.send(with_image("first"))?;
+    ui.until_turn(Turn::Waiting)?;
+    ui.until_turn(Turn::Idle)?;
+    ui.ways_back()?;
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+
+    home.recording(Duration::ZERO)?;
+    let mut ui = home.open(Open::Existing(ui.id))?;
+    let taking = home.taking()?;
+    ui.send(with_image("second"))?;
+    until_returned(&mut ui)?;
+    ui.turn()?;
+    drop(taking);
+    ui.end()
+}
+
+/// The next prompt already waits when one is refused, or comes at once. Its run is the agent's.
+pub(crate) fn cp21_refused_prompt_ends_the_recording_of_a_later_run() -> Tried {
+    for from_another_ui in [false, true] {
+        let root = Root::new()?;
+        // Long enough to take the files again, if somebody does.
+        let script = [done(), bash("sleep 3"), writes("a", "agent"), done()];
+        let home = Home::new(&root, script)?;
+        home.put("a", "before")?;
+        let mut ui = home.open(home.new_session())?;
+        ui.send(with_image("first"))?;
+        ui.until_turn(Turn::Waiting)?;
+        ui.until_turn(Turn::Idle)?;
+        ui.ways_back()?;
+        let mut other = home.open(Open::Existing(ui.id.clone()))?;
+
+        let taking = home.taking()?;
+        ui.send(with_image("second"))?;
+        // It waits for the files once its image is kept.
+        until_free(Instant::now() + PATIENCE, "the image is not kept", || {
+            let directories = entries(home.places.running())?;
+            let mut images = directories
+                .iter()
+                .map(|directory| directory.join("ro/attached/2/second.png"));
+            Ok(images.any(|image| image.exists()))
+        })?;
+        let next = if from_another_ui { &mut other } else { &mut ui };
+        next.send(Command::Submit("go on".to_owned()))?;
+        drop(taking);
+        until_returned(&mut ui)?;
+        ui.until(|session| mine(session).len() == 2)?;
+        ui.until_turn(Turn::Idle)?;
+
+        let message = mine(&ui.session).get(1).copied().ok_or("no message")?;
+        let look = ui.look(At::Message(message))?;
+        same("listed", listed(&look), vec![("a", Effect::Changes, '+')])?;
+        ui.end()?;
+    }
+    Ok(())
+}
+
+/// What the user changes between a prompt that was refused and the next one is the user's.
+pub(crate) fn cp21_change_after_a_refused_prompt_counts_as_the_agents() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), writes("a", "agent"), done()])?;
+    home.put("a", "before")?;
+    home.put("b", "before")?;
+    let mut ui = home.open(home.new_session())?;
+    ui.send(with_image("first"))?;
+    ui.until_turn(Turn::Waiting)?;
+    ui.until_turn(Turn::Idle)?;
+    ui.ways_back()?;
+    ui.send(with_image("second"))?;
+    until_returned(&mut ui)?;
+    let end = Instant::now() + PATIENCE;
+    until_free(
+        end,
+        "the files after the refused prompt are not taken",
+        || {
+            let (_, runs) = home.runs()?;
+            let runs = runs["runs"].as_array().ok_or("no runs")?;
+            Ok(runs.len() == 2 && runs.iter().all(|run| run["ended"].is_u64()))
+        },
+    )?;
+    home.put("b", "user")?;
+    ui.turn()?;
+
+    let message = mine(&ui.session).first().copied().ok_or("no message")?;
+    let look = ui.look(At::Message(message))?;
+    let agents: Vec<_> = listed(&look)
+        .into_iter()
+        .filter_map(|(path, _, mark)| (mark == '+').then_some(path))
+        .collect();
+    same("what is the agent's", agents, vec!["a"])?;
     ui.end()
 }
 

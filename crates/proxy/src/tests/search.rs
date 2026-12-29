@@ -31,12 +31,12 @@ const REQUEST: &str = r#"{"model":"claude-haiku-5-5","max_tokens":2048,"thinking
 /// The search costs a cent, 1,000 tokens at 10 cents a million, and 100 at 50.
 const COST: u64 = 10_000 + 100 + 50;
 /// What is held for one, as `cp26` in the policy has it.
-const MOST: u64 = 32_740;
+const MOST: u64 = 35_014;
 
 /// What the API answers if it has searched for `asked`.
 fn answer(asked: &str) -> &'static str {
     let body = format!(
-        r#"{{"type":"message","model":"claude-haiku-5-5","content":[{{"type":"server_tool_use","id":"s","name":"web_search","input":{{"query":"{asked}"}}}},{{"type":"web_search_tool_result","tool_use_id":"s","content":[{{"type":"web_search_result","url":"https://tokio.rs/","title":"Tokio","encrypted_content":"SEALED"}}]}},{{"type":"text","text":"It is out."}}],"stop_reason":"end_turn","usage":{{"input_tokens":1000,"output_tokens":100,"server_tool_use":{{"web_search_requests":1}}}}}}"#
+        r#"{{"type":"message","model":"claude-haiku-5-5","content":[{{"type":"server_tool_use","id":"s","name":"web_search","input":{{"query":"{asked}"}}}},{{"type":"web_search_tool_result","tool_use_id":"s","content":[{{"type":"web_search_result","url":"https://tokio.rs/","title":"Tokio","encrypted_content":"SEALED"}}]}},{{"type":"text","text":"It is out."}}],"stop_reason":"end_turn","usage":{{"inference_geo":"global","input_tokens":1000,"output_tokens":100,"server_tool_use":{{"web_search_requests":1}}}}}}"#
     );
     head("200 OK", &body)
 }

@@ -2,11 +2,14 @@
 
 pub(crate) mod kit;
 pub(crate) mod panel;
+pub(crate) mod sight;
 
 use kit::Tx;
 use piecrust_client::approval::Answer;
 use piecrust_client::{Ask, Command, SessionId, SignInCard, State, StatusPart, Theme, slash};
 use piecrust_core::ItemId;
+use piecrust_core::cost::Switch;
+use piecrust_core::makers::Maker;
 
 /// What a page needs to know of the link to the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +96,10 @@ pub(crate) enum Request {
     Browse(u16),
     /// The user wants to see where they sign in at an MCP server.
     SignIn(Box<SignInCard>),
+    /// What the user reads of a maker whose key is not there.
+    Key(&'static Maker),
+    /// The switch of the web search was pressed, as it stood then. Off is sent, on is asked first.
+    Search(Box<Switch>),
     /// Something for the panel that asks. If nobody can be asked, the panel hears why.
     Look(Ask),
     /// Puts the words for a file into the message that is being written, and goes there.
@@ -122,6 +129,8 @@ pub(crate) enum Request {
 pub(crate) enum Change {
     Theme(Theme),
     Notify(bool),
+    /// Whether the input takes the keys of vim.
+    Vim(bool),
     /// Whether the status line shows this part.
     Status(StatusPart, bool),
     /// The next shortcut is for this action, or for none.

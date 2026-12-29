@@ -318,7 +318,7 @@ pub(crate) fn cp06_oauth_secret_is_shown_or_seen_inside() -> Tried {
             redeemed.and_then(|form| form.split_once("code_verifier=")?.1.split('&').next());
         let verifier = verifier.ok_or("no verifier")?;
         same("the verifier", verifier.len(), 64)?;
-        for secret in [&*given.access, &*given.refresh, code, verifier] {
+        for secret in [&*given.access, &*given.refresh, FakeMcp::CODE, verifier] {
             for (what, text) in &seen {
                 check(
                     !text.contains(secret),
@@ -349,9 +349,10 @@ pub(crate) fn issue_207_tools_come_only_with_the_next_session_after_the_sign_in(
     let server = FakeMcp::with_account("mcp.example.com", given).map_err(said)?;
     let lists = || {
         let requests = server.requests();
-        let lists = requests
-            .iter()
-            .filter(|request| said(&request.body).contains("tools/list"));
+        // Signing in probes without a token to find the login server.
+        let lists = requests.iter().filter(|request| {
+            request.header("authorization").is_some() && said(&request.body).contains("tools/list")
+        });
         lists.count()
     };
     on_runtime(async {
@@ -360,6 +361,7 @@ pub(crate) fn issue_207_tools_come_only_with_the_next_session_after_the_sign_in(
         open.submit("go on").await?;
         open.until(Turn::Idle).await?;
         open.handle.order(Order::Plan(true)).await;
+        until(&open, "the plan mode", Session::plans).await?;
         let (mcp, _) = signs_in(&open).await?;
         let notes = account(&mcp)?.notes;
         let later = notes.iter().any(|note| note.contains("다음 세션부터"));
@@ -371,15 +373,21 @@ pub(crate) fn issue_207_tools_come_only_with_the_next_session_after_the_sign_in(
         let asked = place.model.requests().len();
 
         open.handle.order(Order::Plan(false)).await;
-        let says =
-            |item: &Item| matches!(item, Item::Notice(text) if text.as_str().contains("linear"));
+        let says = |item: &Item| {
+            matches!(
+                item,
+                Item::Notice(text)
+                    if text.as_str().contains("Reconnected") && text.as_str().contains("linear")
+            )
+        };
         let session = until(&open, "that pi has the tools", |session| {
             session.transcript().iter().any(|(_, item)| says(item))
         });
         let session = session.await?;
         let mcp = panel(&open, Ask::Mcp).await?;
         let notes = account(&mcp)?.notes;
-        check(notes.is_empty(), "nothing comes later", &notes)?;
+        let later = notes.iter().any(|note| note.contains("다음 세션부터"));
+        check(!later, "nothing comes later", &notes)?;
         let prompts = |(_, item): &(_, &Item)| matches!(item, Item::User(_));
         let prompts = session.transcript().iter().filter(prompts).count();
         same("prompts", prompts, 2)?;
