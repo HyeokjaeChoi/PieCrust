@@ -30,7 +30,7 @@ mod voice;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{SyncSender, sync_channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use piecrust_client::review::Review;
 use piecrust_client::{Ask, Changes, Command, Found, Open, SessionEntry, SettingsFile, Update};
@@ -193,6 +193,23 @@ impl Ui {
         self.window.pointer_move(x, y);
         self.window.pointer_down(x, y);
         self.window.pointer_up(x, y);
+    }
+
+    /// What waits for the window was pressed as long ago.
+    fn pressed(&mut self, ago: Duration) {
+        let core = self.window.core_mut();
+        let at = Instant::now().checked_sub(ago).unwrap();
+        for mut waiting in std::mem::take(&mut core.frame.queue) {
+            waiting.at = Some(at);
+            core.frame.queue.push_queued(waiting);
+        }
+    }
+
+    /// The window has stood still for as long, and what waits for it was pressed before that.
+    fn stood(&mut self, still: Duration) {
+        self.pressed(still);
+        self.window.frame(still.as_secs_f64());
+        self.frame(PresentedOutcome::Presented(None));
     }
 
     fn press(&mut self, key: Key) {

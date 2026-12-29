@@ -1,6 +1,7 @@
 //! What every page uses. Knows no page.
 
 pub(crate) mod aim;
+pub(crate) mod consent;
 pub(crate) mod draft;
 pub(crate) mod keys;
 pub(crate) mod menu;

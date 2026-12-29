@@ -794,10 +794,10 @@ impl App {
                 }
             }
             Request::Answer(answer) => {
-                self.decide(answer);
+                self.decide(answer, tx);
             }
             Request::RefuseAndStop => {
-                if self.decide(Answer::Deny) && self.chat.is_busy() {
+                if self.decide(Answer::Deny, tx) && self.chat.is_busy() {
                     self.stop();
                 }
             }
@@ -922,8 +922,8 @@ impl App {
     }
 
     /// Returns whether the answer is on its way.
-    fn decide(&mut self, answer: Answer) -> bool {
-        let Some(command) = self.approval.answer(answer) else {
+    fn decide(&mut self, answer: Answer, tx: &Tx) -> bool {
+        let Some(command) = self.approval.answer(answer, tx) else {
             return false;
         };
         let sent = self.desk.send(command);
@@ -1232,9 +1232,9 @@ impl App {
     /// Esc stops the reading first, wherever the keyboard is but at a shell. A card gets it all
     /// the same, once somebody can have seen it.
     fn hushed(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
-        let at = self.pressed_at(tx);
-        let paused = self.pause.press(Some(key.clone()), at);
-        if self.approval.drops(&key.key, paused) {
+        let at = self.since_first_key(tx);
+        let paused = self.pause.press(Some(key.clone()), at, at);
+        if self.approval.drops(&key.key, paused, tx) {
             return true;
         }
         if self.strays {
@@ -1252,15 +1252,16 @@ impl App {
     fn ime(&mut self, event: &Ime, tx: &mut Tx) -> bool {
         // The keys that it takes are told of nowhere else.
         if matches!(event, Ime::Preedit(..) | Ime::Commit(_)) {
-            let at = self.pressed_at(tx);
-            self.pause.press(None, at);
+            let at = self.since_first_key(tx);
+            self.pause.press(None, at, at);
         }
         panels::ime(self, event)
     }
 
-    /// When the key was pressed that a handler has now. Behind a slow frame many wait, each with its
-    /// own time. A window without a display has only the clock of its frames.
-    fn pressed_at(&mut self, tx: &Tx) -> Duration {
+    /// When the key was pressed that a handler has now, to tell a pause between two of them: only
+    /// the times of the system are exact enough. Behind a slow frame many wait, each with its own
+    /// time. A window without a display has only the clock of its frames.
+    fn since_first_key(&mut self, tx: &Tx) -> Duration {
         match tx.input_time() {
             Some(at) => at.saturating_duration_since(*self.first_key.get_or_insert(at)),
             None => Duration::try_from_secs_f64(tx.clock()).unwrap_or_default(),

@@ -276,8 +276,9 @@ pub(crate) fn cp12_terminal_types_draws_or_ends_otherwise_than_the_user_asked() 
 }
 
 pub(crate) fn cp08_terminal_outlives_its_session() -> Tried {
-    // Ended, and killed. Both times with output that nobody has read yet.
-    for ends in [true, false] {
+    // Ended, killed, and at rest when its last UI leaves. Each time with output that nobody has
+    // read yet.
+    for how in ["ended", "killed", "left"] {
         let root = Root::new()?;
         let home = Home::new(&root, [])?;
         pipes(&home)?;
@@ -285,10 +286,10 @@ pub(crate) fn cp08_terminal_outlives_its_session() -> Tried {
         let mut process = home.serve(&id, true)?;
         let mut user = User::at(home.open(Open::Existing(id.to_string()))?)?;
         let alive = floods(&home, &mut user, "yes flood")?;
-        if ends {
-            user.ui.end()?;
-        } else {
-            process.kill().map_err(said)?; // SIGKILL
+        match how {
+            "ended" => user.ui.end()?,
+            "killed" => process.kill().map_err(said)?, // SIGKILL
+            _ => drop(user.ui),
         }
         process.wait().map_err(said)?;
         same("alive", &*on_runtime(hear(alive))?, "")?;

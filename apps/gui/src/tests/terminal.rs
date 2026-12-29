@@ -936,6 +936,33 @@ fn cp23_gui_inverse_run_of_the_terminal_cannot_be_read() {
     assert_eq!(x.unwrap().fill, k.fg.neutral);
 }
 
+/// The window may come to a key long after it was pressed, and by then a no would count.
+#[test]
+fn cp13_gui_key_for_the_terminal_that_waited_answers_an_approval() {
+    let [(push, _), ..] = fixtures::questions();
+    let (mut ui, _) = running(USUAL, screen(1, &["$ "]));
+    ui.asks(&push);
+    ui.seconds(4);
+    drop(ui.sent());
+    let press = |ui: &mut Ui, key: Key, ago: Duration| {
+        let mods = Mods::NONE;
+        ui.window.key(KeyEvent { key, mods });
+        ui.pressed(ago);
+        ui.shortly();
+        ui.sent()
+    };
+    press(&mut ui, Key::Text("l".into()), Duration::from_secs(10));
+    // "거부" has the keyboard.
+    let early = Duration::from_secs(4) - push.hold / 2;
+    assert_eq!(press(&mut ui, Key::Enter, early), []);
+    let no = Command::Answer {
+        id: push.id.clone(),
+        unknown: push.unknown,
+        answer: Answer::Deny,
+    };
+    assert_eq!(press(&mut ui, Key::Enter, Duration::ZERO), [no]);
+}
+
 #[test]
 fn cp13_key_for_the_terminal_answers_an_approval() {
     let [(push, _), (host, _), ..] = fixtures::questions();

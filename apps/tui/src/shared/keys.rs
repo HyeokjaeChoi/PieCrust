@@ -23,6 +23,8 @@ pub(crate) struct Key {
     pub(crate) codes: &'static [(KeyCode, KeyModifiers)],
     /// The slash command, in English, if the user may give it another key. Empty if not.
     id: &'static str,
+    /// It does not count yet, so its hint is quiet.
+    pub(crate) waits: bool,
 }
 
 impl Key {
@@ -33,6 +35,14 @@ impl Key {
     /// The same key where it means something else.
     pub(crate) const fn to(&self, meaning: &'static str) -> Self {
         Self { meaning, ..*self }
+    }
+
+    /// The same key, which counts only once this is so.
+    pub(crate) const fn once(self, counts: bool) -> Self {
+        Self {
+            waits: !counts,
+            ..self
+        }
     }
 
     /// As the user has it. One that they took away is empty.
@@ -174,6 +184,7 @@ const fn key(
         meaning,
         codes,
         id: "",
+        waits: false,
     }
 }
 

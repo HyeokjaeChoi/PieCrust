@@ -58,6 +58,7 @@ fn cp04_session_is_deleted_without_saying_what_is_lost() {
     ui.update(weighed(3, Some(0)));
     assert!(!ui.screen().contains("commit"), "{}", ui.screen());
     let agree = |ui: &mut Ui, told| {
+        ui.wait();
         ui.key(KeyCode::Down, NONE);
         ui.key(KeyCode::Enter, NONE);
         let kept = Kept::Delete {
@@ -360,6 +361,21 @@ fn cp12_tui_session_cannot_be_exported_or_imported_by_the_menu() {
     ui.update(Update::Kept(kept, KeptAnswer::Imported(of(7))));
     let open = Command::Open(Open::Existing(id(7)));
     assert!(ui.sent().contains(&open), "{}", ui.screen());
+}
+
+/// The question comes by itself, while the user goes through the list with the same keys.
+#[test]
+fn cp04_keys_from_before_the_question_delete_a_session() {
+    let mut ui = delete(3);
+    ui.update(weighed(3, Some(2)));
+    ui.key(KeyCode::Down, NONE);
+    ui.press_too_early(KeyCode::Enter);
+    ui.key(KeyCode::Enter, NONE);
+    let kept = Kept::Delete {
+        id: of(3),
+        told: Some(2).into(),
+    };
+    assert_eq!(ui.sent(), [Command::Kept(kept)]);
 }
 
 /// Attached to a session with a folder of its own, on this branch.

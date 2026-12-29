@@ -68,10 +68,45 @@ fn cp30_maker_without_a_key_looks_usable() {
     let title = format!("MiniMax 모델 ({untried})");
     assert!(ui.screen().contains(&title), "{}", ui.screen());
     assert!(!ui.screen().contains("API key가 없는"), "{}", ui.screen());
+    // Its old row is gone, so the mark returns to the model in use rather than another item.
+    assert!(ui.find("▌ Claude Sonnet 4.6").is_some(), "{}", ui.screen());
     while ui.find("▌ MiniMax M4").is_none() {
-        ui.key(KeyCode::Up, NONE);
+        ui.key(KeyCode::Down, NONE);
     }
     ui.key(KeyCode::Enter, NONE);
     let order = Order::Model("MiniMax-M4".into());
     assert_eq!(ui.sent(), [Command::Order(order)]);
+}
+
+#[test]
+fn issue_208_model_list_without_used_model_clears_mark_instead_of_jumping() {
+    let mut ui = Ui::after(80, 60, fixtures::status());
+    ui.command("/모델");
+    ui.key(KeyCode::Down, NONE);
+    let opus = ui.find("▌ Claude Opus 5.5");
+    assert!(opus.is_some(), "{}", ui.screen());
+    let model = |id: &str, name: &str| Model {
+        id: Text::new(id),
+        name: Text::new(name),
+    };
+    // Reported model in use is gone and the picked model is gone too.
+    let models = vec![model("MiniMax-M4", "MiniMax M4")];
+    ui.events([
+        Event::Reported(Report::Uses {
+            model: None,
+            effort: piecrust_core::status::Effort::Medium,
+        }),
+        Event::Reported(Report::Models(models)),
+    ]);
+    assert!(!ui.screen().contains('▌'), "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), []);
+    // Moving explicitly picks the first item again.
+    ui.key(KeyCode::Down, NONE);
+    assert!(ui.find("▌ MiniMax M4").is_some(), "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(
+        ui.sent(),
+        [Command::Order(Order::Model("MiniMax-M4".into()))]
+    );
 }

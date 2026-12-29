@@ -560,6 +560,7 @@ fn cp22_sign_in_opens_without_the_users_word() {
     assert_eq!(ui.app.take_to_open(), None);
     ui.key(KeyCode::Enter, NONE);
     // The same again changes nothing.
+    ui.wait();
     ui.update(mcp(fixtures::mcp_sign_in()));
     ui.write("y");
     assert_eq!(ui.app.take_to_open().as_deref(), Some(page));
@@ -597,4 +598,38 @@ fn cp22_sign_in_opens_without_the_users_word() {
     assert_eq!(ui.sent(), []);
     ui.write("d");
     assert_eq!(ui.sent(), [Command::Ask(Ask::McpSignOut(name()))]);
+}
+
+#[test]
+fn cp22_yes_from_before_the_card_opens_a_sign_in() {
+    let mut ui = Ui::new(80, 24);
+    ui.command("/mcp");
+    let mcp = Box::new(fixtures::mcp_sign_in());
+    ui.update(Update::Found(Ask::Mcp, Found::Mcp(Ok(mcp))));
+    ui.sent();
+    ui.key(KeyCode::Enter, NONE);
+    ui.press_too_early(KeyCode::Char('y'));
+    ui.key(KeyCode::Char('y'), NONE);
+    let page = "https://login.example.com/authorize?state=0123456789abcdef";
+    assert_eq!(ui.app.take_to_open().as_deref(), Some(page));
+}
+
+/// The list comes from inside, and what the user writes goes to the maker of the chosen model.
+#[test]
+fn cp30_another_model_comes_under_the_mark() {
+    let mut ui = Ui::after(80, 24, fixtures::status());
+    ui.command("/모델");
+    ui.key(KeyCode::Down, NONE);
+    let mut models = session_after(fixtures::status()).status().models.clone();
+    models.rotate_left(1);
+    ui.events([Event::Reported(Report::Models(models.clone()))]);
+    ui.key(KeyCode::Enter, NONE);
+    let opus = Order::Model("claude-opus-5-5".into());
+    assert_eq!(ui.sent(), [Command::Order(opus)]);
+    // It is gone, and the mark is on the one in use again.
+    models.retain(|model| model.id.as_str() != "claude-opus-5-5");
+    ui.events([Event::Reported(Report::Models(models))]);
+    ui.key(KeyCode::Enter, NONE);
+    let sonnet = Order::Model("claude-sonnet-4-6".into());
+    assert_eq!(ui.sent(), [Command::Order(sonnet)]);
 }

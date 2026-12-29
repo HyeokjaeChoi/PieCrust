@@ -98,6 +98,22 @@ pub fn here() -> Option<PathBuf> {
     is_project(&folder, std::env::home_dir().as_deref()).then_some(folder)
 }
 
+/// The same for a folder that another program names, by its path on the disk. The error is a
+/// sentence for the user.
+pub fn project(folder: &Path) -> Result<PathBuf, String> {
+    let shown = folder.display();
+    if !folder.is_absolute() {
+        return Err(format!("{shown}: 절대 경로가 아닙니다"));
+    }
+    let real = folder.canonicalize().ok().filter(|folder| folder.is_dir());
+    let real = real.ok_or_else(|| format!("{shown}: 그런 폴더가 없습니다"))?;
+    if !is_project(&real, std::env::home_dir().as_deref()) {
+        let why = "홈 폴더와 최상위 폴더에서는 시작하지 않습니다";
+        return Err(format!("{shown}: {why}"));
+    }
+    Ok(real)
+}
+
 /// Finder starts a window in `/`. An agent in the home would reach everything there.
 fn is_project(folder: &Path, home: Option<&Path>) -> bool {
     folder.parent().is_some() && !home.is_some_and(|home| same(folder, home))
@@ -110,6 +126,19 @@ fn same(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cp28_session_opens_in_the_home_or_where_no_folder_is() {
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(project(&here), Ok(here.canonicalize().unwrap()));
+        assert_eq!(project(&here.join("src/..")), project(&here));
+        let home = std::env::home_dir().unwrap();
+        let root = here.ancestors().last().unwrap();
+        let file = here.join("Cargo.toml");
+        for wrong in [Path::new("src"), &here.join("none"), &file, &home, root] {
+            assert!(project(wrong).is_err(), "{wrong:?}");
+        }
+    }
 
     #[test]
     fn cp12_folder_or_session_that_was_named_is_not_the_one_that_opens() {
