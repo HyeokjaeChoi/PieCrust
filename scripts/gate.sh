@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The one entry point for the gates. Usage: gate.sh fast | check | full | rules | format <file>
+# The one entry point for the gates. Usage: gate.sh fast | check | full | rules | notices | format <file>
 # `full beside-jobs` is for the CI job `rust`: the jobs `harness` and `deps` check the types and the
 # dependencies there, so it does not. `full beside-jobs K/N` is part K of N of that job: every part
 # runs its share of the tests, and part 1 also does what runs once.
@@ -19,6 +19,19 @@ leave_gui_out() {
 }
 
 rules() { scripts/check-repo-rules.sh; }
+
+# Every part of others in the app, one on a line, with what it says of its licence. The list is of
+# the app for macOS, wherever this runs. It needs pi as installed.
+notices() {
+  cargo metadata --format-version 1 --locked --filter-platform aarch64-apple-darwin |
+    node scripts/notices.mjs --inventory .
+}
+notices_current() {
+  notices | diff THIRD-PARTY.txt - || {
+    echo "gate: THIRD-PARTY.txt is out of date. Run: scripts/gate.sh notices" >&2
+    exit 1
+  }
+}
 
 fmt() { cargo fmt --all --check; }
 
@@ -135,6 +148,7 @@ case "${1:-}" in
     if $once; then
       fmt
       arch
+      $on_windows || notices_current
       if [ -z "${2:-}" ]; then
         cargo deny --locked check bans licenses sources
         node --test scripts/*.test.mjs .claude/hooks/*.test.mjs
@@ -151,6 +165,11 @@ case "${1:-}" in
     cargo nextest run "${what[@]}" --locked ${slice[@]+"${slice[@]}"}
     if $once; then cargo test --doc "${what[@]}" --locked; fi
     ;;
+  notices)
+    . scripts/toolchain.sh
+    notices >THIRD-PARTY.txt.new
+    mv THIRD-PARTY.txt.new THIRD-PARTY.txt
+    ;;
   format)
     case "$2" in
       *.rs)
@@ -160,7 +179,7 @@ case "${1:-}" in
     esac
     ;;
   *)
-    echo "usage: gate.sh fast | check | full | rules | format <file>" >&2
+    echo "usage: gate.sh fast | check | full | rules | notices | format <file>" >&2
     exit 2
     ;;
 esac
