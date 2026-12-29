@@ -178,9 +178,15 @@ fn cp12_line_of_a_diff_is_coloured_without_the_lines_of_its_side() {
     let colourer = Colourer::default();
     let of = |after, number, text| diffed.line(&colourer, (0, after, number), text).unwrap();
     // The comment goes on in each side for itself.
-    assert_eq!(of(false, 2, "old */ let a = 1;")[0], (0..6, Ink::Comment));
+    assert_eq!(
+        of(false, 2, "old */ let a = 1;").first(),
+        Some(&(0..6, Ink::Comment))
+    );
     assert_eq!(of(true, 2, "new"), [(0..3, Ink::Comment)]);
-    assert_eq!(of(true, 3, "*/ let b = 2;")[0], (0..2, Ink::Comment));
+    assert_eq!(
+        of(true, 3, "*/ let b = 2;").first(),
+        Some(&(0..2, Ink::Comment))
+    );
     assert!(of(true, 3, "*/ let b = 2;").contains(&(3..6, Ink::Keyword)));
     // A line that stays is the same from either side.
     assert_eq!(of(true, 1, "/* 시작"), of(false, 1, "/* 시작"));

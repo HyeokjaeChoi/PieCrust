@@ -175,18 +175,18 @@ mod tests {
     #[test]
     fn cp12_gui_code_of_a_diff_or_a_block_is_left_plain() {
         let colours = diff_colours(&parse(DIFF));
-        let kinds = |side, line, text| {
+        let kinds = |side, line, text: &'static str| {
             let found = colours.line_highlights(0, LineRef::new(side, line), text);
             assert!(!found.pending);
             found
                 .runs
                 .into_iter()
-                .map(|(range, paint)| (&text[range], paint))
+                .map(|(range, paint)| (text.get(range), paint))
         };
-        let keyword = ("let", Paint::Kind(Syntax::Keyword));
+        let keyword = (Some("let"), Paint::Kind(Syntax::Keyword));
         assert!(kinds(Side::New, 1, "let kept = 1;").any(|run| run == keyword));
         assert!(kinds(Side::Old, 2, "let gone = 2;").any(|run| run == keyword));
-        let string = ("\"3\"", Paint::Kind(Syntax::String));
+        let string = (Some("\"3\""), Paint::Kind(Syntax::String));
         assert!(kinds(Side::New, 2, "let come = \"3\";").any(|run| run == string));
 
         let k = build(&KitEnv::new(false));
