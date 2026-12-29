@@ -237,6 +237,15 @@ pub(crate) fn cp19_agent_changes_a_file_while_the_session_only_plans_in_a_child(
             && messages.contains("what you would change")
     });
     check(refused, "the child was not told", requests.len())?;
+    let child = requests
+        .iter()
+        .find(|request| request["system"].to_string().contains(FIXES))
+        .ok_or("no request from child fixes")?;
+    check(
+        !tools(child).contains(&"web_search"),
+        "web_search offered to fixes without declaring it",
+        tools(child),
+    )?;
 
     ui.send(Command::Order(Order::Plan(false)))?;
     ui.until(|session| !session.plans())?;

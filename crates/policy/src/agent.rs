@@ -108,7 +108,11 @@ pub fn read(file: &str, text: &str) -> Result<Agent, String> {
     let name = name.filter(|name| !name.is_empty());
     let name = name.unwrap_or_else(|| file.to_owned());
     let plain = |letter: char| letter.is_alphanumeric() || matches!(letter, '-' | '_');
-    if name.is_empty() || name.chars().count() > MOST_NAME || !name.chars().all(plain) {
+    if name.is_empty()
+        || name.chars().count() > MOST_NAME
+        || !name.chars().all(plain)
+        || crate::display::DisplayText::verbatim(&name).is_none()
+    {
         return Err(format!(
             "이름은 글자, 숫자, `-`, `_`로 {MOST_NAME}자까지 적어 주세요"
         ));

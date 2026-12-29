@@ -138,6 +138,8 @@ fn cp05_agent_is_read_in_part_or_in_another_way_than_it_is_written() {
         ("description: d\nname: two words", "이름"),
         ("description: d\nname: a/b", "이름"),
         ("description: d\nname: a\u{202e}b", "이름"),
+        ("description: d\nname: a\u{3164}b", "이름"),
+        ("description: d\nname: a\u{ffa0}b", "이름"),
         ("description: d\nmodel: opus", "opus"),
         ("description: d\nmodel: claude-opus-9", "claude-opus-9"),
         // The name of one maker before the model of another.

@@ -37,8 +37,25 @@ type Given = { agents: Agent[]; advisors: Record<string, string> };
 export const RO = fileURLToPath(new URL("../../../", import.meta.url));
 
 export function given(ro: string): Given {
+  const empty: Given = { agents: [], advisors: {} };
   const list = join(ro, "agents.json");
-  return existsSync(list) ? (JSON.parse(readFileSync(list, "utf8")) as Given) : { agents: [], advisors: {} };
+  if (!existsSync(list)) return empty;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(list, "utf8"));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return empty;
+    const { agents, advisors } = parsed as { agents?: unknown; advisors?: unknown };
+    if (
+      !Array.isArray(agents) ||
+      typeof advisors !== "object" ||
+      advisors === null ||
+      Array.isArray(advisors)
+    ) {
+      return empty;
+    }
+    return { agents: agents as Agent[], advisors: advisors as Record<string, string> };
+  } catch {
+    return empty;
+  }
 }
 
 const EXPLORER = `You are an explorer: you look something up for another model. Find what the task \
