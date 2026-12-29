@@ -85,7 +85,7 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `sandbox`의 시험은 진짜 셸을 진짜 장치에 띄워 다른 터미널을 노리고, 같은 일을 에이전트의 샌드박스와 샌드박스 밖에서도 해 본다. `boundary::terminal`의 시험은 격자와 키의 번호를 본다. 조립한 세션에서는 진짜 pi 옆에서 셸을 돌린다. 끝난 것은 이름 있는 pipe로 안다.
 M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. `assembly`의 테스트는 진짜 pi와 안의 도구로 검색하고, 안의 코드가 켜려고 하는 여러 모양과 다시 연 세션을 넣고, 가짜 API에 도착한 검색어를 사용자의 목록과 비교한다. TUI의 테스트는 켜는 질문이 다 보일 때만 켜지는지 본다. GUI의 스위치는 아직 없다.
 
-M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 첫 모델의 키가 없는 세션이 고르기 전에 아무 데도 보내지 않는지도 본다. `core`와 `tui`의 테스트는 문서가 말하지 않은 것을 화면이 그렇게 적는지, 키 없는 제공사를 고를 수 있는 것처럼 보이지 않는지 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`).
+M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 첫 모델의 키가 없는 세션이 고르기 전에 아무 데도 보내지 않는지도 본다. `core`와 `tui`의 테스트는 문서가 말하지 않은 것을 화면이 그렇게 적는지, 키 없는 제공사를 고를 수 있는 것처럼 보이지 않는지 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`). Chat 프로토콜의 아홉 제공사는 `policy/tests/chat.rs`가 본다: 제공사가 스스로 찾거나 여는 도구와 주소가 어느 자리에서든 거부되는지, 답의 길이를 묶는 필드가 없으면 나가지 않는지, `usage`의 여러 모양을 바르게 세는지.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -517,6 +517,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-06 | `cp06_body_size_limit_is_off_by_one` | all |
 | CP-06 | `cp06_body_as_pi_writes_it_is_changed_on_the_way` | all |
 | CP-06 | `cp06_request_without_the_session_token_gets_the_key_used` | all |
+| CP-06 | `cp06_chat_request_without_the_session_token_gets_the_key_used` | all |
 | CP-06 | `cp06_request_for_another_host_or_from_a_web_page_is_served` | all |
 | CP-06 | `cp06_key_is_used_on_another_path_or_method` | all |
 | CP-06 | `cp06_refused_body_reaches_the_llm` | all |
@@ -720,6 +721,10 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_session_ends_without_a_yes_or_cannot_be_ended` | linux |
 | CP-12 | `cp12_gui_new_session_cannot_be_started_or_starts_elsewhere` | macos |
 | CP-12 | `cp12_gui_new_session_cannot_be_started_or_starts_elsewhere` | linux |
+| CP-12 | `cp12_gui_folder_of_its_own_is_not_offered_or_starts_in_another_folder` | all |
+| CP-12 | `cp12_gui_folder_of_its_own_is_started_without_a_folder_of_the_user` | all |
+| CP-12 | `cp12_gui_branch_of_the_session_is_not_seen_beside_its_folder` | all |
+| CP-12 | `cp12_gui_merge_command_is_not_copied_or_only_by_the_pointer` | all |
 | CP-12 | `cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation` | macos |
 | CP-12 | `cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation` | linux |
 | CP-10 | `cp10_gui_text_of_the_agent_passes_for_piecrusts_own` | macos |
@@ -1937,6 +1942,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_gui_undo_dialog_gives_the_keyboard_to_more_than_leaving` | all |
 | CP-21 | `cp21_gui_list_ends_between_two_rows_as_if_it_were_whole` | all |
 | CP-21 | `cp21_gui_new_session_does_not_say_that_it_opened` | all |
+| CP-21 | `cp21_gui_branch_that_a_shell_reads_as_more_than_a_name_can_be_copied` | all |
+| CP-21 | `cp21_gui_folder_of_its_own_is_deleted_without_saying_what_goes_with_it` | all |
 | CP-21 | `cp21_file_that_the_user_did_not_choose_is_put_back` | all |
 | CP-21 | `cp21_file_that_stays_can_be_chosen` | all |
 | CP-21 | `cp21_old_session_is_not_ended_before_the_new_one_opens` | all |
@@ -2423,6 +2430,15 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-27 | `cp27_request_without_the_token_searches` | all |
 | CP-26 | `cp26_search_is_not_counted_where_it_runs` | all |
 | CP-26 | `cp26_failed_search_costs_too_little_or_too_much` | all |
+| CP-26 | `cp26_chat_request_without_a_maximum_is_sent` | all |
+| CP-26 | `cp26_thinking_outside_the_maximum_passes_the_limit` | all |
+| CP-26 | `cp26_picture_costs_more_than_was_held_for_it` | all |
+| CP-26 | `cp26_price_of_a_chat_maker_is_not_the_documented_one` | all |
+| CP-26 | `cp26_chat_model_reads_more_than_the_table_says` | all |
+| CP-26 | `cp26_count_of_another_effort_is_taken_for_this_one` | all |
+| CP-26 | `cp26_usage_of_chat_is_read_wrong` | all |
+| CP-26 | `cp26_count_of_chat_that_is_missing_or_in_another_form_is_taken_for_nothing` | all |
+| CP-26 | `cp26_model_that_the_limit_may_block_is_chosen_without_a_word` | all |
 | CP-27 | `cp27_search_that_runs_lets_another_one_begin_or_none_after_it` | all |
 | CP-27 | `cp27_search_without_an_answer_never_ends` | all |
 | CP-27 | `cp27_unreachable_api_leaves_a_search_in_the_list` | all |
@@ -2455,6 +2471,12 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_model_from_outside_the_table_is_sent` | all |
 | CP-30 | `cp30_feature_of_another_maker_is_asked_for` | all |
 | CP-30 | `cp30_tunnel_to_a_maker_is_opened` | all |
+| CP-30 | `cp30_request_target_leads_to_another_maker` | all |
+| CP-30 | `cp30_token_of_the_session_is_looked_for_in_another_header` | all |
+| CP-30 | `cp30_pi_is_told_of_models_that_the_table_does_not_have` | all |
+| CP-30 | `cp30_chat_request_that_pi_sends_is_refused` | all |
+| CP-30 | `cp30_chat_request_lets_the_maker_reach_out` | all |
+| CP-30 | `cp30_chat_request_leaves_as_one_for_claude` | all |
 | CP-30 | `cp30_model_goes_by_the_name_of_another_one` | all |
 | CP-30 | `cp30_key_goes_to_the_host_of_another_maker` | all |
 | CP-30 | `cp30_sign_in_at_a_server_is_taken_for_the_key_of_a_maker_or_the_other_way_round` | all |
@@ -2493,7 +2515,9 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read` | macos |
 | CP-30 | `cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read` | linux |
 | CP-30 | `cp30_refused_request_shows_a_raw_error_or_is_sent_again` | macos |
+| CP-30 | `cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again` | macos |
 | CP-30 | `cp30_refused_request_shows_a_raw_error_or_is_sent_again` | linux |
+| CP-30 | `cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again` | linux |
 | CP-30 | `cp30_turn_that_runs_stops_when_the_user_changes_the_maker` | macos |
 | CP-30 | `cp30_turn_that_runs_stops_when_the_user_changes_the_maker` | linux |
 | CP-30 | `cp30_choice_that_is_not_written_down_changes_the_model` | macos |
@@ -2609,12 +2633,16 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it` | linux |
 | CP-30 | `cp30_change_of_maker_is_not_said` | macos |
 | CP-30 | `cp30_change_of_maker_is_not_said` | linux |
+| CP-30 | `cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted` | macos |
+| CP-30 | `cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted` | linux |
 | CP-30 | `cp30_headless_run_begins_with_a_model_that_only_pi_has_chosen` | all |
 | CP-30 | `cp30_session_without_its_first_key_does_not_open_or_sends_unasked` | macos |
 | CP-30 | `cp30_session_without_its_first_key_does_not_open_or_sends_unasked` | linux |
 | CP-30 | `cp30_conversation_without_its_key_does_not_open_or_sends_unasked` | macos |
 | CP-30 | `cp30_conversation_without_its_key_does_not_open_or_sends_unasked` | linux |
 | CP-30 | `cp30_key_page_says_what_no_document_says` | all |
+| CP-30 | `cp30_silent_credential_store_is_asked_for_one_maker_after_the_other` | macos |
+| CP-30 | `cp30_silent_credential_store_is_asked_for_one_maker_after_the_other` | linux |
 | CP-30 | `cp30_maker_without_a_key_looks_usable` | all |
 | CP-04 | `cp04_folder_of_its_own_runs_what_the_repository_names` | macos |
 | CP-04 | `cp04_folder_of_its_own_runs_what_the_repository_names` | linux |
@@ -2672,3 +2700,16 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_one_repository_in_the_folder_goes_for_another` | linux |
 | CP-21 | `cp21_change_that_git_has_put_aside_goes_with_the_folder_unsaid` | macos |
 | CP-21 | `cp21_change_that_git_has_put_aside_goes_with_the_folder_unsaid` | linux |
+| CP-12 | `cp12_key_of_normal_mode_moves_or_cuts_the_wrong_text` | all |
+| CP-12 | `cp12_escape_is_taken_from_the_ui_in_normal_mode` | all |
+| CP-12 | `cp12_command_is_lost_with_a_korean_input_source` | all |
+| CP-12 | `cp12_vim_is_on_unasked_or_its_mode_is_not_seen` | all |
+| CP-12 | `cp12_command_of_vim_writes_into_the_input_or_loses_it` | all |
+| CP-12 | `cp12_escape_stops_the_run_from_insert_mode` | all |
+| CP-12 | `cp12_gui_vim_is_on_unasked_or_its_mode_is_not_seen` | all |
+| CP-12 | `cp12_gui_command_of_vim_writes_into_the_input_or_loses_it` | all |
+| CP-12 | `cp12_gui_korean_composition_is_broken_by_vim` | all |
+| CP-12 | `cp12_gui_escape_stops_the_run_from_insert_mode` | all |
+| CP-12 | `cp12_gui_earlier_prompt_does_not_come_back_or_replaces_what_was_written` | all |
+| CP-13 | `cp13_vim_takes_or_changes_the_key_of_an_answer` | all |
+| CP-13 | `cp13_gui_vim_takes_or_changes_the_key_of_an_answer` | all |

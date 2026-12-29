@@ -22,6 +22,7 @@ mod search;
 mod sessions;
 mod settings;
 mod terminal;
+mod vim;
 #[cfg(unix)]
 mod voice;
 

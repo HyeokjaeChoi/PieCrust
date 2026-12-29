@@ -74,4 +74,5 @@
 - 남긴 폴더의 이야기는 삭제가 다시 묻거나 시작이 거부되어도 사라지지 않는다: `cp21_what_became_of_a_folder_is_not_said_when_the_answer_is_another`
 - 풀어 쓴 이름의 폴더에서도 지워지고, Linux에서 두 꼴을 하나로 보지 않는다: `cp21_folder_with_a_name_in_parts_never_goes`, `cp21_two_folders_are_taken_for_one`
 - 온전한 저장소가 아니면 만들지 않고 까닭을 말한다: `cp05_folder_of_its_own_is_made_of_what_is_no_whole_repository`
+- 데스크톱 화면에서 전용 폴더를 고르면 원래 폴더 기준으로 시작하고(없으면 폴더를 묻는다), branch와 복사 단추가 대화 바에 보이며 좁은 창에서도 잘리지 않는다. 셸이 이름 이상으로 읽는 branch에는 복사 단추가 없고, 지우기 대화상자가 사라질 것을 말하며 Enter로 지우지 않는다: `cp12_gui_folder_of_its_own_is_not_offered_or_starts_in_another_folder`, `cp12_gui_folder_of_its_own_is_started_without_a_folder_of_the_user`, `cp12_gui_branch_of_the_session_is_not_seen_beside_its_folder`, `cp12_gui_merge_command_is_not_copied_or_only_by_the_pointer`, `cp21_gui_branch_that_a_shell_reads_as_more_than_a_name_can_be_copied`, `cp21_gui_folder_of_its_own_is_deleted_without_saying_what_goes_with_it`
 - 검사 없음: 자리 부족으로 거부하는 것, Git LFS, 전원이 꺼질 때. 시험은 프로세스를 죽일 뿐이다.

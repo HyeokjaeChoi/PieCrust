@@ -114,7 +114,7 @@ fn make(
     let earlier = index::about(places, own).ok_or("이 세션의 정보를 읽지 못했습니다")?;
     let listed = index::list(places).map_err(|refusal| refusal.to_string())?;
     let title = listed.iter().find(|entry| entry.id == *own);
-    let title = title.map_or("", |entry| entry.title());
+    let title = title.map(|entry| entry.title()).unwrap_or_default();
     let stays = view.transcript().iter().find_map(|(_, item)| match item {
         Item::User(text) => Some(text),
         _ => None,
@@ -157,7 +157,7 @@ fn make(
         &mut file.take(cut),
         &view,
         &record.images(found),
-        Some(&name(title)),
+        Some(&name(&title)),
         &About {
             workspace: earlier.workspace,
             first_prompt,

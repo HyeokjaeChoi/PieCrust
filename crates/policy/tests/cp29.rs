@@ -274,6 +274,22 @@ fn cp29_hooks_beyond_the_limit_are_used_or_not_named() {
     assert_eq!(found.hooks, []);
     assert_eq!(found.unused.len(), MAX_HOOKS + 1);
     assert_eq!(found.unused[MAX_HOOKS].why, Why::TooMany);
+
+    // Both hooks and unused entries add (never multiply) against MAX_HOOKS when capping the next group.
+    let mut mixed = serde_json::Map::new();
+    for i in 0..10 {
+        mixed.insert(format!("extra_{i}"), json!(1));
+    }
+    let first_group = vec![json!({"type": "command", "command": "a"}); 10];
+    let second_group = vec![json!({"type": "command", "command": "b"}); 50];
+    mixed.insert(
+        "hooks".to_owned(),
+        json!({"Stop": [{"hooks": first_group}, {"hooks": second_group}]}),
+    );
+    let found = parse(&Value::Object(mixed).to_string()).unwrap();
+    assert_eq!(found.hooks.len(), MAX_HOOKS - 10);
+    assert_eq!(found.unused.len(), 11);
+    assert_eq!(found.unused[10].why, Why::TooMany);
 }
 
 #[test]

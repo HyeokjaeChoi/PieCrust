@@ -30,6 +30,15 @@ impl Draft {
         &self.text
     }
 
+    pub(crate) fn cursor(&self) -> usize {
+        self.cursor
+    }
+
+    /// A text that was made of this one, with the cursor between two of its characters.
+    pub(crate) fn set(&mut self, text: String, cursor: usize) {
+        (self.text, self.cursor) = (text, cursor);
+    }
+
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
     }

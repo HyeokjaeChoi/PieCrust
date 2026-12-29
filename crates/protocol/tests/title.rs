@@ -15,7 +15,7 @@ fn cp12_session_has_another_title_than_its_name() {
             running: false,
             approvals: 0,
         };
-        entry.title().to_owned()
+        entry.title().into_owned()
     };
     assert_eq!(titled(Some("이름"), "첫 메시지"), "이름");
     assert_eq!(titled(None, "\n  \n첫 줄\n둘째 줄"), "첫 줄");

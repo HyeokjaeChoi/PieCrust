@@ -63,6 +63,9 @@ pub fn link(commands: usize) -> (Link, FarEnd) {
     (Link { updates, commands }, far)
 }
 
+/// The folder of its own that the session of `apart` works in.
+const APART: &str = "~/.piecrust-work/parser-1a2b3c4d";
+
 /// The kind of thing that PieCrust itself says at the end of a turn, on several lines.
 const ANNOUNCED: &str = "에이전트의 커밋 2개를 저장소로 꺼냈습니다.\n\
     abc1234 파서가 Windows 줄바꿈을 남기지 않게 한다\n\
@@ -130,6 +133,15 @@ pub fn attached(number: u64, workspace: &str, session: Session) -> Update {
     }
 }
 
+/// The same, for a session in a folder of its own that was made from `~/work/parser`.
+fn apart(mut update: Update) -> Update {
+    if let Update::Attached { folder, .. } = &mut update {
+        folder.chosen = "~/work/parser".into();
+        folder.branch = Some(Text::new("piecrust/1a2b3c4d"));
+    }
+    update
+}
+
 /// A line in the list of sessions, with the id that [`id`] makes of the number.
 #[expect(clippy::expect_used, reason = "16 digits are an id")]
 pub fn entry(
@@ -177,7 +189,8 @@ impl Replay {
     /// `build` (it runs in a process of another build), `approval` (it asks one question after
     /// the other), `servers` (a `short` with three servers: 5173 runs without an address, 3000
     /// runs and is offered, 8080 stopped; an offer of 5173 fails, so that no browser opens),
-    /// `terminal` (a shell with a prompt) or `terminal-ended` (its shell has ended).
+    /// `terminal` (a shell with a prompt), `terminal-ended` (its shell has ended) or `apart` (a
+    /// `short` in a folder of its own, on a branch).
     pub fn new(name: &str) -> io::Result<Self> {
         let (name, address) = name.split_once(' ').unwrap_or((name, ""));
         let replay = Self {
@@ -193,7 +206,7 @@ impl Replay {
 
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
-            "short" | "servers" | "untouched" | "account" => fixtures::short_session(),
+            "short" | "servers" | "untouched" | "account" | "apart" => fixtures::short_session(),
             "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
@@ -382,7 +395,9 @@ impl Process {
             ("build", _) => self.tell(Update::OtherBuild)?,
             (_, Some(_)) => {
                 let events = replay.events().unwrap_or_default();
-                self.attach(1, "~/work/parser", events)?;
+                let apart = replay.name == "apart";
+                let workspace = if apart { APART } else { "~/work/parser" };
+                self.attach(1, workspace, events)?;
             }
         }
         // After the session: a new one has no servers.
@@ -420,7 +435,12 @@ impl Process {
         self.answer.clear();
         self.queued.clear();
         self.said.clear();
-        self.tell(attached(number, workspace, session))
+        let update = attached(number, workspace, session);
+        self.tell(if workspace == APART {
+            apart(update)
+        } else {
+            update
+        })
     }
 
     fn event(&mut self, event: Event) -> Sent<Vec<Effect>> {
@@ -619,7 +639,7 @@ impl Process {
                 let has = |entry: &&SessionEntry| {
                     words
                         .as_ref()
-                        .is_some_and(|words| words.are_in(entry.title()))
+                        .is_some_and(|words| words.are_in(&entry.title()))
                 };
                 let hit = |entry: &SessionEntry| Hit {
                     id: entry.id.clone(),

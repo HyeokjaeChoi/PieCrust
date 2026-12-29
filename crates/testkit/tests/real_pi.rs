@@ -22,7 +22,7 @@ use piecrust_core::{Effect, Event, Item, Session, Turn, step};
 use piecrust_pi::{Decoder, encode};
 use piecrust_policy::cost::Rules;
 use piecrust_policy::llm;
-use piecrust_policy::makers::{self, MAKERS};
+use piecrust_policy::makers::{self, FOR_PI, MAKERS, Way};
 use piecrust_testkit::{Block, FakeAnthropic, Reply};
 use serde_json::{Value, json};
 
@@ -83,9 +83,12 @@ impl Pi {
         for dir in ["home", "tmp", "work", "agent/prompts"] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
-        let provider = json!({"baseUrl": model.base_url(), "apiKey": "dummy"});
-        let providers = MAKERS.map(|maker| (maker.id.to_owned(), provider.clone()));
-        let providers = serde_json::Map::from_iter(providers);
+        // As the session writes it.
+        let mut providers: Value = serde_json::from_str(FOR_PI).unwrap();
+        for maker in MAKERS {
+            providers[maker.id]["baseUrl"] = json!(model.base_url());
+            providers[maker.id]["apiKey"] = json!("dummy");
+        }
         let models = json!({ "providers": providers }).to_string();
         fs::write(root.join("agent/models.json"), models).unwrap();
         fs::write(
@@ -514,7 +517,17 @@ fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
     drop(pi);
     for maker in MAKERS {
         let offered = |id: &str| models.iter().any(|offered| offered == id);
-        assert!(maker.models.iter().any(|model| offered(model.id)));
+        match maker.way {
+            // Those that pi does not offer may answer.
+            Way::Messages { .. } => assert!(maker.models.iter().any(|model| offered(model.id))),
+            Way::Chat { .. } | Way::Mistral { .. } => {
+                assert!(
+                    maker.models.iter().all(|model| offered(model.id)),
+                    "{}",
+                    maker.id
+                );
+            }
+        }
     }
 
     let next = models.iter().cycle().skip(1);
@@ -540,9 +553,21 @@ fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
                         };
                         let decided = llm::check(maker.unwrap(), &request, &Rules::default());
                         assert_eq!(decided.err(), None, "{id}");
-                        sent += &body;
+                        if body.contains(&format!(r#""model":"{id}""#)) {
+                            sent += &body;
+                        }
                     }
-                    for part in ["redacted_thinking", "image", "is_error", "late"] {
+                    let maker = makers::of(id).unwrap();
+                    let parts: &[&str] = match maker.way {
+                        Way::Messages { .. } => &["redacted_thinking", "image", "is_error", "late"],
+                        // One without images must not be sent any: the proxy would refuse it.
+                        Way::Chat { .. } | Way::Mistral { .. } => {
+                            let pictures = maker.model(id).unwrap().image != Some(0);
+                            assert_eq!(sent.contains("\"data:image/png;base64,"), pictures, "{id}");
+                            &["tool_call_id", "late"]
+                        }
+                    };
+                    for part in parts {
                         assert!(sent.contains(&format!("\"{part}\"")), "{id}: {part}");
                     }
                 });
