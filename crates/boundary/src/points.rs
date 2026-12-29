@@ -201,6 +201,7 @@ struct Taking<'a> {
 #[derive(Debug)]
 pub struct Begun {
     message: ItemId,
+    goes_on: bool,
     began: u64,
     /// The id of the run, or why it is not noted yet.
     noted: Result<u64, String>,
@@ -378,7 +379,8 @@ impl Points {
                 taking.begin((message, goes_on), began, from)
             });
         Begun {
-            message: (message, goes_on),
+            message,
+            goes_on,
             began,
             noted,
         }
@@ -393,7 +395,7 @@ impl Points {
         let id = match begun.noted {
             Ok(id) => id,
             // Somebody else had the lock then.
-            Err(why) => taking.begin(begun.message, begun.began, Err(why))?,
+            Err(why) => taking.begin((begun.message, begun.goes_on), begun.began, Err(why))?,
         };
         let mut runs = taking.runs.runs.iter_mut();
         if let Some(run) = runs.find(|run| run.id == id && run.session == self.session) {
@@ -1341,6 +1343,7 @@ impl Taking<'_> {
             id,
             session: self.points.session.clone(),
             message: None,
+            goes_on: false,
             from: Some(from),
             to: None,
             began: now(),
@@ -1712,6 +1715,7 @@ mod tests {
             id: number,
             session: session.clone(),
             message: Some(id(message)),
+            goes_on: false,
             from: Some(Point {
                 tree: number.to_string(),
                 not_taken: Vec::new(),

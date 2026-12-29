@@ -31,7 +31,21 @@ fn session(events: impl IntoIterator<Item = Event>) -> Session {
 
 /// A wide window over this session.
 fn over(events: impl IntoIterator<Item = Event>) -> Ui {
-    Ui::with(WIDE, false, session(events))
+    let session = session(events);
+    let running = session.turn() == piecrust_core::Turn::Running;
+    let mut ui = Ui::begin(WIDE, false, Some(Open::Existing(id(9))));
+    ui.update(attached(9, "~/work", session));
+    let expected: &[Command] = if running {
+        &[
+            Command::Ask(Ask::Changes),
+            Command::Ask(Ask::Commands),
+            Command::ListSessions,
+        ]
+    } else {
+        &[Command::ListSessions]
+    };
+    assert_eq!(ui.sent(), expected);
+    ui
 }
 
 /// The same with the panel open.

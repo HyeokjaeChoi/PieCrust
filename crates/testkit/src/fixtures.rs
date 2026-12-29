@@ -7,9 +7,7 @@ use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wro
 use piecrust_client::jobs::{Commands, EXPLORERS, Job, NOTE, State};
 use piecrust_core::cost::Cost;
 use piecrust_core::status::{Command, CommandOrigin, Context, Effort, Model, Order, Report, Usage};
-use piecrust_core::{
-    Block, Effect, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, step,
-};
+use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, step};
 use piecrust_protocol::aside::{Aside, Asides, State as Answered};
 use piecrust_protocol::diff::shown;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
@@ -375,7 +373,7 @@ pub fn goal_session(runs: usize, says: Option<&str>) -> Vec<Event> {
         let effects = step(&mut session, Event::GoalNext);
         events.push(Event::GoalNext);
         let sent = effects.into_iter().find_map(|effect| match effect {
-            Effect::SendPrompt(number, text) => Some((number, text)),
+            piecrust_core::Effect::SendPrompt(number, text) => Some((number, text)),
             _ => None,
         });
         let Some((number, text)) = sent else {

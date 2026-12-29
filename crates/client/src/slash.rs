@@ -127,18 +127,22 @@ fn named<'a, T: Own>(own: &'a [T], name: &str) -> Option<&'a T> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Meaning<'a, T> {
+pub enum Meaning<'own, 'words, T> {
     /// For the harness, which knows the command if it begins with one.
     Prompt,
-    Own(&'a T),
+    Own(&'own T),
     /// With what follows the name.
-    With(&'a T, &'a str),
+    With(&'own T, &'words str),
     /// The harness would send it to the model as it is.
     Unknown,
 }
 
 /// What a whole message asks for.
-pub fn meaning<'a, T: Own>(written: &str, own: &'a [T], session: &Session) -> Meaning<'a, T> {
+pub fn meaning<'own, 'words, T: Own>(
+    written: &'words str,
+    own: &'own [T],
+    session: &Session,
+) -> Meaning<'own, 'words, T> {
     let Some(whole) = written.trim_end().strip_prefix('/') else {
         return Meaning::Prompt;
     };

@@ -259,9 +259,12 @@ mod tests {
         assert_eq!(all(&side), []);
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn cp32_question_that_pi_did_not_take_waits_for_ever() {
-        let side = Side::default();
+        let side = Side {
+            takes: Duration::from_millis(20),
+            ..Side::default()
+        };
         put(&side, 1).unwrap();
         put(&side, 2).unwrap();
         says(&side, 2, "answers", "x");

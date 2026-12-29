@@ -59,7 +59,7 @@ fn on_the_chat(ui: &Ui) -> bool {
 fn cp31_goal_begins_without_the_enter_of_the_user_on_the_number() {
     // The command alone, then a paste that ends a line.
     let mut ui = open(80, 24, []);
-    assert!(ui.screen().contains("▌ 목표: "), "{}", ui.screen());
+    assert!(ui.screen().contains("▌ 목표:"), "{}", ui.screen());
     ui.paste(&format!("{WORDS}\n"));
     assert_eq!(ui.sent(), []);
     ui.key(KeyCode::Enter, NONE);
@@ -122,7 +122,7 @@ fn cp31_wrong_number_or_goal_is_sent_or_lost() {
     ui.paste(&"a".repeat(4097));
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.rows().pop().unwrap(), "목표는 4 KiB까지입니다");
-    assert!(ui.screen().contains("▌ 목표: "), "{}", ui.screen());
+    assert!(ui.screen().contains("▌ 목표:"), "{}", ui.screen());
     assert_eq!(ui.sent(), []);
 
     // Too long behind the command: the second step does not send it either.
@@ -180,7 +180,7 @@ fn cp31_choice_sends_another_order_than_it_says() {
     command(&mut ui, "/목표");
     ui.key(KeyCode::Down, NONE);
     ui.key(KeyCode::Enter, NONE);
-    assert!(ui.screen().contains("▌ 목표: "), "{}", ui.screen());
+    assert!(ui.screen().contains("▌ 목표:"), "{}", ui.screen());
     // Back to the goal, and only then out.
     ui.key(KeyCode::Esc, NONE);
     says(&ui, "▌ 새 목표 정하기");

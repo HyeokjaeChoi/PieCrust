@@ -244,9 +244,8 @@ impl Overlay for Page {
     }
 
     fn anew(&mut self) {
-        // What was told came over the link before.
+        // What was told came over the link before. The app asks for the list again on attach.
         (self.all, self.problem, self.picked) = (None, None, None);
-        self.wanted.push(Ask::Aside(AsideAsk::Look));
     }
 
     fn paste(&mut self, pasted: &str) -> Reply {

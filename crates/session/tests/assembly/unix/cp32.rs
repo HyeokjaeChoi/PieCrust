@@ -174,7 +174,13 @@ pub(crate) fn cp32_stop_of_a_run_or_of_a_side_question_hits_the_other() -> Tried
     put(&mut ui, 1, QUESTION)?;
     ui.until(|session| session.cost().held > 0)?;
     ui.submit("go on")?;
-    ui.until(|session| session.turn() == Turn::Running && session.transcript().iter().count() > 1)?;
+    ui.until(|session| {
+        let streaming = session
+            .transcript()
+            .iter()
+            .any(|(_, item)| matches!(item, piecrust_core::Item::Answer(..)) && item.is_open());
+        session.turn() == Turn::Running && streaming
+    })?;
     ui.send(Command::Abort(ui.session.run()))?;
     ui.until_turn(Turn::Idle)?;
     let now = side(&mut ui)?;

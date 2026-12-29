@@ -53,4 +53,9 @@
 
 ## 검사
 
-시험은 만들면서 더한다. 계획한 이름은 [critical path](../critical-paths.md)의 CP-31과 CP-32에 맞춘다.
+- 상태 전이 단위와 property(`crates/core/tests/goal.rs`, 15개): 실행 수 상한, 이어 가는 메시지의 목표 포함과 사용자 입력 분리, 중단과 목표 종료, 에이전트 말의 취급("확인한 것은 아닙니다"), 사용자 메시지 앞의 우선순위, 오류/비용 한도/곁질문 경합/계획 모드/다시 열기/갈라내기.
+- 세션과 client 단위(`crates/session/src/asides.rs`, `crates/client/src/beside.rs`): 안쪽 코드의 위조 무시, 중복·상한·길이 절단, 멈춤, 응답 없는 pi 시간 초과, 압축·종료 시 거부, 거절된 질문의 문구 유지.
+- 조립 시험(`crates/session/tests/assembly/unix/cp31.rs` 7개, `cp32.rs` 4개, macOS·Linux): 진짜 pi와 샌드박스, 가짜 모델 서버로 실행 수, 갈라내기와 파일 되돌리기, 에이전트의 `goal_report`, 실행 도중·사이의 중단, UI 이탈과 다시 열기, 곁질문이 대화·기록·다음 요청에 섞이지 않는 것, 도구 실행 차단, 비용 한도 경합과 기다림, 실행과 곁질문 중단의 독립성.
+- 두 UI(`apps/tui/src/tests/{goal,aside}.rs` 16개, `apps/gui/src/tests/{goal,aside}.rs` 21개, `voice.rs` 1개): 사용자의 Enter나 단추 없이 시작하지 않는 것, 붙여 넣기·받아쓰기·`/goal` 뒤의 글이 입력란만 채우는 것, 에이전트의 말과 오류의 출처 표시, 거절된 질문의 문구 유지, 계획 모드·비용 한도·실행 중 표시.
+- 확장(`packages/pi-extension/test/goal-and-aside.test.ts`, 4개): `goal_report`와 `/piecrust-aside` 동작.
+- 필수 테스트 목록은 [critical path](../critical-paths.md)의 CP-31과 CP-32 줄에 있다.

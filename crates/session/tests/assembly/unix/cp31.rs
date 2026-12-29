@@ -36,11 +36,16 @@ fn reports(state: &str, why: &str) -> Reply {
     Reply::Message(vec![Block::tool("goal_report", input)])
 }
 
-/// Which runs of the goal the requests to the model were for, by the last message in each.
+/// Which runs of the goal the requests to the model were for, by the last user message in each.
 fn runs(home: &Home) -> Vec<Option<u32>> {
     let run = |body: &Value| {
-        let last = body["messages"].as_array()?.last()?;
-        let texts = last["content"].as_array()?.iter();
+        let messages = body["messages"].as_array()?;
+        let last = messages.iter().rfind(|message| message["role"] == "user")?;
+        let content = &last["content"];
+        if let Some(text) = content.as_str() {
+            return Some(goal::read(text)?.0);
+        }
+        let texts = content.as_array()?.iter();
         let mut read = texts.filter_map(|part| Some(goal::read(part["text"].as_str()?)?.0));
         read.next_back()
     };
@@ -118,8 +123,11 @@ pub(crate) fn cp31_goal_goes_on_after_a_stop() -> Tried {
     let mut ui = home.open(home.new_session())?;
     ui.send(goal(9))?;
     ui.until(|session| {
-        let goal = session.goal().map(Goal::runs);
-        goal == Some(2) && session.turn() == Turn::Running
+        let streaming = session
+            .transcript()
+            .iter()
+            .any(|(_, item)| matches!(item, Item::Answer(..)) && item.is_open());
+        session.goal().map(Goal::runs) == Some(2) && streaming
     })?;
     // The number of a run that is over: the user has pressed between the two.
     ui.send(Command::Abort(0))?;
@@ -137,7 +145,7 @@ pub(crate) fn cp31_goal_goes_on_without_a_ui_or_in_the_next_process() -> Tried {
     let home = Home::new(&root, [bash("cat pipe"), done(), done(), done()])?;
     let pipe = home.place.path("ws/pipe");
     named_pipe(&pipe)?;
-    let mut ui = home.open(home.new_session())?;
+    let ui = home.open(home.new_session())?;
     ui.send(goal(9))?;
     // Returns when the command of the first run reads.
     let mut holds = OpenOptions::new().write(true).open(&pipe).map_err(said)?;
@@ -196,8 +204,8 @@ fn crowded(root: &Root) -> Tried<(Home, Ui)> {
     let mut ui = home.open(home.new_session())?;
     put(&mut ui, 1, "why?")?;
     ui.until(|session| session.cost().held > 0)?;
-    // Enough for the side question, and too little for anything beside it.
-    let limit = ui.session.cost().held + 1_000;
+    // Enough for either request alone, and too little for both together.
+    let limit = ui.session.cost().held * 2;
     ui.send(Command::Order(Order::Limit(Some(limit))))?;
     ui.until(|session| session.cost().limit == Some(limit))?;
     ui.send(goal(2))?;
