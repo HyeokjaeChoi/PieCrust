@@ -38,9 +38,9 @@ function short(text: string): string {
  * user has put.
  */
 export function aside(pi: ExtensionAPI): void {
-  const open = new Map<number, AbortController>();
+  const open = new Map<string, AbortController>();
 
-  async function answer(id: number, question: string, ctx: ExtensionContext, signal: AbortSignal): Promise<void> {
+  async function answer(id: string, question: string, ctx: ExtensionContext, signal: AbortSignal): Promise<void> {
     let text = "";
     const say = (state: State, why = ""): void => {
       ctx.ui.setStatus("aside", JSON.stringify({ id, state, answer: short(text), why }));
@@ -82,12 +82,21 @@ export function aside(pi: ExtensionAPI): void {
   pi.on("input", ({ text }, ctx) => {
     const [, stops] = STOP.exec(text) ?? [];
     if (stops !== undefined) {
-      open.get(Number(stops))?.abort();
+      open.get(stops)?.abort();
       return { action: "handled" };
     }
     const [, put] = PUT.exec(text) ?? [];
     if (put === undefined) return undefined;
-    const { id, question } = JSON.parse(put) as { id: number; question: string };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(put);
+    } catch {
+      return { action: "handled" };
+    }
+    if (typeof parsed !== "object" || parsed === null) return { action: "handled" };
+    const { id, question } = parsed as { id?: unknown; question?: unknown };
+    if (typeof id !== "string" || typeof question !== "string") return { action: "handled" };
+    if (open.has(id)) return { action: "handled" };
     const stop = new AbortController();
     open.set(id, stop);
     // Beside the run that goes on: nobody waits for it.

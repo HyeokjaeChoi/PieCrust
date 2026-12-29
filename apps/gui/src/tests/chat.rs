@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use piecrust_client::attach::ATTACHED_MARK;
-use piecrust_core::Block;
 use piecrust_core::status::Order;
+use piecrust_core::{Block, step};
 
 use super::sessions::{answered, new_session_arrives, press_on_message, requested, three_prompts};
 use super::*;
@@ -187,6 +187,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "기억",
         "새 세션",
         "다른 폴더에서 새 세션",
+        "전용 폴더에서 새 세션",
         "대화 내보내기",
         "대화 가져오기",
         "세션 끝내기",
@@ -921,4 +922,50 @@ fn cp12_gui_news_is_said_in_the_colour_of_a_warning() {
         "없는 명령이라 보내지 않았습니다. /를 쓰면 명령이 보입니다",
     );
     assert_eq!(unknown, Some(k.fg.warning));
+}
+
+#[test]
+fn issue_206_gui_loses_the_words_that_pi_never_took() {
+    let hint = "받았는지 알 수 없는 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요";
+    let sent = || Event::Submit("고쳐 줘".into());
+    let died = || [Event::Abort, Event::HarnessExited];
+
+    let mut ui = Ui::after(USUAL, [sent()]);
+    assert_eq!(ui.window.state.draft(), "");
+    ui.events(died());
+    assert_eq!(ui.window.state.draft(), "고쳐 줘");
+    assert!(ui.shows(hint), "{:?}", ui.texts());
+
+    // Something else is in the input: they stand in the conversation.
+    let mut ui = Ui::after(USUAL, [sent()]);
+    ui.click("textbox", "메시지");
+    ui.write("다른 글");
+    ui.events(died());
+    assert_eq!(ui.window.state.draft(), "다른 글");
+    assert!(ui.shows("고쳐 줘") && !ui.shows(hint), "{:?}", ui.texts());
+
+    // The session is opened again, and then the link comes back.
+    let mut session = Session::default();
+    drop(step(&mut session, sent()));
+    let session = session.resumed();
+    let mut ui = Ui::with(USUAL, false, session.clone());
+    assert_eq!(ui.window.state.draft(), "고쳐 줘");
+    assert!(ui.shows(hint), "{:?}", ui.texts());
+    ui.update(attached(9, "~/work", session.clone()));
+    assert_eq!(ui.window.state.draft(), "고쳐 줘");
+    drop(ui.sent());
+    ui.click("textbox", "메시지");
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Submit("고쳐 줘".into())]);
+
+    // The user clears the input and the same session attaches again: it does not come back twice.
+    let mut ui = Ui::with(USUAL, false, session.clone());
+    assert_eq!(ui.window.state.draft(), "고쳐 줘");
+    ui.click("textbox", "메시지");
+    for _ in 0.."고쳐 줘".chars().count() {
+        ui.press(Key::Backspace);
+    }
+    assert_eq!(ui.window.state.draft(), "");
+    ui.update(attached(9, "~/work", session));
+    assert_eq!(ui.window.state.draft(), "");
 }

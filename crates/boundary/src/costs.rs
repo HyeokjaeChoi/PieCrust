@@ -108,6 +108,11 @@ impl Costs {
     pub fn stopped(&self) {
         self.spending.stopped();
     }
+
+    /// The user has dropped an open side question.
+    pub fn stopped_aside(&self) {
+        self.spending.stopped_aside();
+    }
 }
 
 fn line(news: &News) -> String {

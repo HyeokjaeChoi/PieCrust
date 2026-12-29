@@ -4,6 +4,7 @@ import { aside } from "./features/aside/index.ts";
 import { askUser } from "./features/ask-user/index.ts";
 import { explore } from "./features/explore/index.ts";
 import { goal } from "./features/goal/index.ts";
+import { hooks } from "./features/hooks/index.ts";
 import { hostCommand } from "./features/host-command/index.ts";
 import { jobs } from "./features/jobs/index.ts";
 import { mcpTools } from "./features/mcp-tools/index.ts";
@@ -34,4 +35,6 @@ export default async function piecrust(pi: ExtensionAPI): Promise<void> {
   aside(pi);
   explore(pi);
   await mcpTools(pi);
+  // The last: what the others have refused or taken is no matter of a hook.
+  hooks(pi);
 }

@@ -40,6 +40,9 @@ impl Page {
 
     /// Words that were not asked, behind what is written by now.
     fn back(&mut self, question: &str) {
+        if question.trim().is_empty() {
+            return;
+        }
         let written = match self.field.text.as_str() {
             "" => question.to_owned(),
             written => format!("{written}\n{question}"),

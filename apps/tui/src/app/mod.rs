@@ -16,12 +16,13 @@ use piecrust_client::attach::{Folders, Picked, pick};
 use piecrust_client::beside::{self, Beside};
 use piecrust_client::branching::{self, Prompt};
 use piecrust_client::jobs::{self, Inside};
+use piecrust_client::plugins;
 use piecrust_client::terminal::TerminalAsk;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Pause,
     Servers, SessionEntry, SessionId, Settings, SettingsFile, State, Update, VimKey, Watch,
-    Weighed, bound, mcp_follow, rebind, review::Review,
+    Weighed, bound, mcp_follow, rebind, review::Review, taken_back,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Source, Text, Turn, step};
@@ -704,7 +705,9 @@ impl App {
                 let tells_of_jobs = matches!(&event, Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE);
                 let jobs_before = tells_of_jobs.then(|| Inside::read(&self.session));
                 let back = self.session.queue().returned_by(&event);
+                let came_back = plugins::came_back(&event);
                 let before = self.watch.before(&self.session, &event);
+                let had_untaken = !self.session.untaken().is_empty();
                 // Only the session process carries out effects.
                 step(&mut self.session, event);
                 if let Some(notice) = self.watch.after(before, &self.session) {
@@ -714,8 +717,11 @@ impl App {
                     self.chat.returned(message);
                 }
                 if !back.is_empty() {
-                    self.tell(Told::Hint("대기 중이던 메시지를 입력란에 돌려놓았습니다"));
+                    self.tell(Told::Hint(came_back));
                     self.changed = true;
+                }
+                if !had_untaken {
+                    self.take_untaken();
                 }
                 match (was_busy, self.is_busy()) {
                     (false, true) => self.busy_since = Some(self.now),
@@ -793,7 +799,7 @@ impl App {
 
     fn show(&mut self, workspace: Text, session: Session) {
         self.workspace = workspace;
-        self.session = session;
+        let before = std::mem::replace(&mut self.session, session);
         // What was written about another session stays behind.
         if self.kept_for.as_deref() != self.desk.id() {
             self.kept_for = self.desk.id().map(str::to_owned);
@@ -844,6 +850,10 @@ impl App {
                 }
             }
         }
+        // One that this screen has seen already has been in the input.
+        if self.session.untaken() != before.untaken() {
+            self.take_untaken();
+        }
         if let Some((id, words)) = self.looks_for.take()
             && self.desk.id() == Some(&id)
         {
@@ -853,6 +863,20 @@ impl App {
             self.page = Page::Chat;
         }
         self.look();
+        self.changed = true;
+    }
+
+    /// The words that the harness never took go back into the input, or only stand in the
+    /// conversation if something else is there.
+    fn take_untaken(&mut self) {
+        if self.session.untaken().is_empty() || self.chat.has_draft() {
+            return;
+        }
+        let (words, hint) = taken_back(self.session.untaken());
+        for words in words {
+            self.chat.returned(words);
+        }
+        self.tell(Told::Hint(hint));
         self.changed = true;
     }
 
@@ -1338,16 +1362,13 @@ impl App {
         self.changed = true;
     }
 
-    /// The command goes into a shell, so only a branch of the form that `PieCrust` makes does.
     fn copy_merge(&mut self) {
-        let Some(branch) = self.desk.branch().map(Text::as_str) else {
+        if self.desk.branch().is_none() {
             return self.say("이 세션은 전용 폴더를 쓰지 않습니다");
-        };
-        let own = |id: &str| id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
-        if !branch.strip_prefix("piecrust/").is_some_and(own) {
-            return self.say("PieCrust가 만든 브랜치 이름이 아니어서 복사하지 않았습니다");
         }
-        let command = format!("git merge {branch}");
+        let Some(command) = self.desk.merge_command() else {
+            return self.say("PieCrust가 만든 브랜치 이름이 아니어서 복사하지 않았습니다");
+        };
         self.obey(Reply::Copy(command));
     }
 

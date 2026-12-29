@@ -274,6 +274,7 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
             &format!("PieCrust refused this request: {other}"),
         ),
     })?;
+    let aside = checked.is_aside();
     let spending = shared.spending.clone();
     let admitted = spawn_blocking(move || spending.admit(checked)).await;
     let lost = |_| {
@@ -282,7 +283,7 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
             "PieCrust could not count the request",
         )
     };
-    let (upstream, open) = admitted.map_err(lost)?.map_err(|why| {
+    let (upstream, mut open) = admitted.map_err(lost)?.map_err(|why| {
         let status = match why {
             NotSent::Busy { .. } => StatusCode::TOO_MANY_REQUESTS,
             NotSent::Limit { .. }
@@ -293,6 +294,9 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
         };
         refusal(status, &format!("PieCrust refused this request: {why}"))
     })?;
+    if aside {
+        open.mark_aside();
+    }
     send(shared, maker, upstream, open).await
 }
 

@@ -106,7 +106,7 @@ pub use piecrust_protocol::doctor::{Check, Health};
 pub use piecrust_protocol::servers::{MAX_SERVERS, OFFER_WARNING, Server, could_not_listen};
 pub use piecrust_protocol::{
     Ask, Changes, Environment, Found, Section, SessionEntry, WebSearch, approval, aside,
-    branch::Branch, files, git, instructions, jobs, mcp::Mcp, points, review,
+    branch::Branch, files, git, instructions, jobs, mcp::Mcp, plugins, points, review,
 };
 pub use piecrust_protocol::{
     Hit, Kept, KeptAnswer, MAX_NAME, MAX_PROMPT, SessionId, Weighed, heading,
@@ -304,6 +304,20 @@ pub type Commands = mpsc::Sender<Command>;
 pub struct Link {
     pub updates: Receiver<Update>,
     pub commands: Commands,
+}
+
+/// What goes back into the input of [`Session::untaken`](piecrust_core::Session::untaken), and what
+/// to say about it.
+pub fn taken_back(untaken: &[String]) -> (impl Iterator<Item = &str>, &'static str) {
+    let files = untaken
+        .iter()
+        .any(|words| attach::listed(words).next().is_some());
+    let hint = if files {
+        "받았는지 알 수 없는 글을 입력란에 돌려놓았습니다. 파일은 다시 첨부하세요"
+    } else {
+        "받았는지 알 수 없는 글을 입력란에 돌려놓았습니다. 확인하고 다시 보내세요"
+    };
+    (untaken.iter().map(|words| attach::written(words)), hint)
 }
 
 /// How the [`Update::Problem`] begins that says that the list of the sessions was not read.

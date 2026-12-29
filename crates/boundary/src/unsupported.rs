@@ -24,7 +24,7 @@ use crate::{
     Brought, Costs, Left, NotBrought, NotStarted, Refusal, Start, Surroundings, WithoutGit,
 };
 #[cfg(unix)]
-use crate::{Commits, Files, Notes, Servers, Terminal};
+use crate::{Commits, Files, Hooks, Notes, Servers, Terminal};
 
 /// Never made on this system.
 #[derive(Debug, Clone)]
@@ -149,6 +149,29 @@ impl Servers {
 }
 
 /// Never made on this system.
+#[cfg(not(unix))]
+#[derive(Debug, Clone)]
+pub struct Hooks(Infallible);
+
+#[cfg(not(unix))]
+impl Hooks {
+    pub fn at_start(&self) -> Option<&str> {
+        match self.0 {}
+    }
+
+    pub fn secret(&self) -> Option<&str> {
+        match self.0 {}
+    }
+
+    pub fn answer(
+        &self,
+        _asked: &piecrust_protocol::plugins::Manage,
+    ) -> Result<piecrust_protocol::plugins::Plugins, String> {
+        match self.0 {}
+    }
+}
+
+/// Never made on this system.
 #[derive(Debug)]
 pub struct Started {
     pub stdin: Option<ChildStdin>,
@@ -256,6 +279,10 @@ impl Started {
     }
 
     pub fn servers(&self) -> Servers {
+        match self.never {}
+    }
+
+    pub fn hooks(&self) -> Hooks {
         match self.never {}
     }
 

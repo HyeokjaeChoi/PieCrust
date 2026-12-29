@@ -37,6 +37,7 @@
 | CP-26 **(새로 더함, 소유자 승인 전)** | 세션의 비용은 샌드박스 밖에서 API의 `usage`로 세고, 사용자가 정한 한도를 넘을 수 있는 요청은 보내지 않는다. 요청의 최악의 값을 보내기 전에 잡아 두고 디스크에 적으므로 함께 도는 요청도, 죽었다 다시 연 세션도 넘지 못한다. 안의 코드가 LLM 경로를 직접 불러도 같다. 한도 때문에 보내지 않은 것은 언제나 알리고, 안의 코드가 다른 요청으로 그 알림을 덮거나 지울 수 없다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 나가고, 누가 답했는지 보인다. 기록이 손상되거나 쓸 수 없으면 사용자가 정할 때까지 한도가 있는 것으로 다룬다. **빈틈:** 연결이 끊긴 뒤에도 API가 끝까지 쓰고 받는지는 문서에 없다. 끊긴 답의 값은 걸린 시간으로 어림하고, 사용자가 멈추지 않은 것은 한 시간에 셋까지만 그렇게 한다. 넷째부터는 잡아 둔 값을 모두 쓴 것으로 센다. 웹 검색이 읽는 결과의 길이는 문서에 없어서 넉넉히 잡을 뿐이고, 그보다 긴 검색 하나는 한도를 조금 넘을 수 있다([ADR 0020](adr/0020-web-search.md)). 화면은 모두 추정이라고 말한다([ADR 0015](adr/0015-cost-limit.md)) | 자리를 비운 사이에 모르는 돈이 나간다. 고르지 않은 비싼 모델이나 빠른 모드로 청구된다 | 요청과 답의 순서 property. ADR만 보고 만든 단순한 model과 함께 돌리는 사건의 순서 property. proxy 단위. 진짜 pi와 가짜 모델로 한도, 다시 열기, 안의 코드의 직접 요청 | 놓친 mutant 0 | M7 |
 | CP-27 **(새로 더함, 소유자 승인 전)** | 웹 검색은 사용자가 그 세션에서 켰을 때만, 켤 때 화면에 적힌 회사로만 나간다. 안에서 정하는 것은 검색어뿐이고, 나간 검색어는 모두 밖에 남아 화면에 보인다. 안에서 고른 주소를 열라는 요청은 없다. 횟수와 비용 한도에 든다([ADR 0020](adr/0020-web-search.md)). **빈틈:** 검색어에 담긴 비밀은 막지 못하고, 켤 때 그렇게 말한다. 검색어가 주소일 수 있고, 검색하는 회사가 그것을 열지 않는다고 적은 문서는 없다 | 모르는 사이에 폴더의 내용이 나간다. 검색을 핑계로 아무 서버에나 닿는다 | 켜기 전, 끈 뒤, 다른 필드, 긴 글. 가짜 API에 도착한 것과 목록을 비교 | 검색어 property, mutant 0 | M7 |
 | CP-28 **(새로 더함, 소유자 승인 전)** | ACP로 붙은 편집기에서는 아무것도 승인되지 않는다. 무엇을 보내도 같고, 승인을 기다린다는 말과 답이 없어 거절됐다는 말은 편집기에 보인다. 편집기가 주는 파일 기능, 터미널, MCP 서버는 쓰지 않는다. 편집기가 보낸 내용은 첨부 파일의 규칙을 지나고, `file:` 주소가 닫힌 파일이면 들어가지 않는다. stdout에는 프로토콜만 나가고, 안에서 온 글은 그림이나 HTML 태그로 그려지지 않는다. 편집기가 죽어도 도는 일은 끝까지 돈다. **빈틈:** 사용자의 권한으로 도는 악의적인 편집기는 막지 못한다. `file:`이 아닌 주소에서 닫힌 파일을 찾는 것과 PieCrust의 줄에 다는 표시는 도움일 뿐이다([ADR 0017](adr/0017-editors-over-acp.md)) | 편집기의 설정이 사용자 대신 승인한다. 샌드박스가 막은 파일이 안으로 들어간다 | 가짜 편집기를 pipe로 이어 진짜 세션 프로세스, 샌드박스, pi로 돌린다. 허락하는 답을 꾸며 보내고, 깨진 줄과 너무 긴 줄을 보내고, 도중에 죽이고, 둘을 붙인다 | 심은 버그를 시험이 잡는다 | M7 |
+| CP-29 **(새로 더함, 소유자 승인 전)** | 훅과 플러그인은 pi와 같은 샌드박스 안에서만 돌고, 사용자가 자기 폴더에 두었거나 이름, 온 곳, 명령을 보고 켠 바로 그 내용만 돈다. 저장소의 훅은 돌지 않는다. 훅은 승인에 답하지 못하고, 정책을 넓히지 못하고, 밖의 경고를 지우지 못한다. 훅의 말은 PieCrust의 말이나 사용자의 말로 그려지지 않는다. 훅은 안전장치가 아니고 화면이 그렇게 말한다([ADR 0018](adr/0018-hooks-and-plugins.md)) | 저장소를 여는 것만으로 남의 명령이 돈다. 에이전트가 다음 세션에 남는다. 훅의 허락으로 묻지 않은 일이 나간다 | 진짜 pi와 가짜 모델로 저장소의 설정, 안에서의 쓰기, 읽기, 네트워크, `allow`를 준 뒤의 승인을 본다. parser 단위와 property | parser의 놓친 mutant 0 | M7 |
 | CP-30 **(새로 더함, 소유자 승인 전)** | 세션의 내용은 사용자가 그 세션에서 **마지막으로 고른** 모델의 제공사에만 간다. 고른 때부터 그렇고, pi가 아직 받아들이지 않았거나 실패했어도 앞의 제공사로 새 요청이 나가지 않는다. 키를 읽는 동안에는 아무 데도 가지 않는다. 이미 오고 있는 답은 끝까지 온다. pi나 안의 코드가 하는 말은 아무것도 열지 않는다. 갈라내거나 다시 연 세션도 사용자가 마지막으로 고른 모델로 가고, 그 모델이 표에 없어졌으면 고를 때까지 아무 데도 가지 않는다. 키는 표에 적힌 자기 제공사의 host와 경로에만 붙고, 그 제공사의 모델에만 쓴다. 표에 없는 모델과 모르는 필드는 나가지 않는다([ADR 0019](adr/0019-model-makers.md)). | 고르지 않은 회사로 코드가 나간다. 키가 다른 회사로 간다 | 제공사마다 표식 키를 심고 도착한 요청을 비교. 거짓말하는 pi, 고른 모델을 받아들이지 않는 pi, 안에서 고친 세션 파일. 진짜 pi와 가짜 서버로 표의 모델 전부 | mutant 0 | M7 |
 | CP-31 **(새로 더함, 소유자 승인 전)** | 목표는 사용자만 UI에서 정한다. 다음 실행을 보낼지는 샌드박스 밖에서 정하고, 사용자가 정한 실행의 수를 넘지 않는다. 중단은 실행과 실행 사이에도 목표를 끝낸다. 붙은 UI가 없거나, 계획 모드거나, 비용 한도에 닿았거나, 모델이 오류로 끝났거나, 세션을 다시 열었으면 새 실행을 시작하지 않는다. 이어 가는 실행은 승인을 대신하지 않고, 묻지 않고 나가는 MCP 호출의 수를 다시 채우지 않는다. 이루었다는 것은 에이전트의 말로만 보인다([ADR 0022](adr/0022-goal-and-side-question.md)). **빈틈:** 실행 하나의 길이는 묶지 않는다 | 자리를 비운 사이에 끝없이 돌고 돈을 쓴다. 멈췄다고 믿는다. 이루지 않은 것을 이루었다고 믿는다 | 상태 순서의 단위와 property. 진짜 pi와 가짜 모델로 한 바퀴, 중단, UI가 떠난 때, 다시 열기 | 놓친 mutant 0 | M7 |
 | CP-32 **(새로 더함, 소유자 승인 전)** | 곁질문은 사용자만 UI에서 하고, 고른 모델에 비용 한도 안에서 나간다. 질문과 답은 대화, pi의 기록, 저장하는 대화, 다음 요청에 들어가지 않는다. 모델이 도구를 불러도 실행하지 않는다. 도는 실행을 멈추거나 바꾸지 않는다([ADR 0022](adr/0022-goal-and-side-question.md)). **빈틈:** pi의 기록에 남기지 않는 것은 안의 확장이 지킨다 | 곁에서 물은 말이 일의 방향을 바꾸거나 기록에 남는다. 세지 않은 돈이 나간다 | 진짜 pi와 가짜 모델로 실행 도중에 묻고, 도착한 요청과 디스크의 기록을 본다 | 놓친 mutant 0 | M7 |
@@ -722,6 +723,10 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_session_ends_without_a_yes_or_cannot_be_ended` | linux |
 | CP-12 | `cp12_gui_new_session_cannot_be_started_or_starts_elsewhere` | macos |
 | CP-12 | `cp12_gui_new_session_cannot_be_started_or_starts_elsewhere` | linux |
+| CP-12 | `cp12_gui_folder_of_its_own_is_not_offered_or_starts_in_another_folder` | all |
+| CP-12 | `cp12_gui_folder_of_its_own_is_started_without_a_folder_of_the_user` | all |
+| CP-12 | `cp12_gui_branch_of_the_session_is_not_seen_beside_its_folder` | all |
+| CP-12 | `cp12_gui_merge_command_is_not_copied_or_only_by_the_pointer` | all |
 | CP-12 | `cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation` | macos |
 | CP-12 | `cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation` | linux |
 | CP-10 | `cp10_gui_text_of_the_agent_passes_for_piecrusts_own` | macos |
@@ -1889,6 +1894,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-08 | `cp08_refused_prompt_holds_up_what_its_ui_says_next` | linux |
 | CP-21 | `cp21_refused_prompt_ends_the_recording_of_a_later_run` | macos |
 | CP-21 | `cp21_refused_prompt_ends_the_recording_of_a_later_run` | linux |
+| CP-21 | `cp21_change_after_a_refused_prompt_counts_as_the_agents` | macos |
+| CP-21 | `cp21_change_after_a_refused_prompt_counts_as_the_agents` | linux |
 | CP-21 | `cp21_way_back_goes_early_or_unsaid` | macos |
 | CP-21 | `cp21_way_back_goes_early_or_unsaid` | linux |
 | CP-21 | `cp21_full_disk_loses_a_file` | macos |
@@ -1939,6 +1946,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_gui_undo_dialog_gives_the_keyboard_to_more_than_leaving` | all |
 | CP-21 | `cp21_gui_list_ends_between_two_rows_as_if_it_were_whole` | all |
 | CP-21 | `cp21_gui_new_session_does_not_say_that_it_opened` | all |
+| CP-21 | `cp21_gui_branch_that_a_shell_reads_as_more_than_a_name_can_be_copied` | all |
+| CP-21 | `cp21_gui_folder_of_its_own_is_deleted_without_saying_what_goes_with_it` | all |
 | CP-21 | `cp21_file_that_the_user_did_not_choose_is_put_back` | all |
 | CP-21 | `cp21_file_that_stays_can_be_chosen` | all |
 | CP-21 | `cp21_old_session_is_not_ended_before_the_new_one_opens` | all |
@@ -2607,6 +2616,12 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-31 | `cp31_gui_no_word_of_a_cost_limit_where_a_goal_is_set` | all |
 | CP-31 | `cp31_gui_line_above_the_input_does_not_open_the_goal` | all |
 | CP-32 | `cp32_gui_words_that_were_heard_ask_a_side_question_or_begin_a_goal` | all |
+| CP-32 | `cp32_side_question_id_loses_digits_in_json` | all |
+| CP-32 | `cp32_stopped_aside_marks_the_main_run` | all |
+| CP-32 | `cp32_side_question_with_full_u64_id_answers_and_stops` | macos |
+| CP-32 | `cp32_side_question_with_full_u64_id_answers_and_stops` | linux |
+| CP-31 | `cp31_continuation_run_refills_unasked_mcp_calls` | macos |
+| CP-31 | `cp31_continuation_run_refills_unasked_mcp_calls` | linux |
 | CP-28 | `cp28_broken_line_is_taken_for_a_request_or_ends_the_connection` | all |
 | CP-28 | `cp28_line_without_an_end_fills_the_memory_or_hides_the_next_one` | all |
 | CP-28 | `cp28_message_takes_more_than_one_line` | all |
@@ -2673,6 +2688,45 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-28 | `cp28_question_of_the_model_waits_or_is_answered_for_another_screen` | linux |
 | CP-28 | `cp28_work_of_a_session_that_the_editor_has_closed_goes_on` | macos |
 | CP-28 | `cp28_work_of_a_session_that_the_editor_has_closed_goes_on` | linux |
+| CP-29 | `cp29_field_of_a_hook_is_read_as_another` | all |
+| CP-29 | `cp29_unused_part_of_a_hook_is_not_named` | all |
+| CP-29 | `cp29_hooks_beyond_the_limit_are_used_or_not_named` | all |
+| CP-29 | `cp29_file_that_is_no_list_of_hooks_is_guessed_at` | all |
+| CP-29 | `cp29_shown_command_is_not_the_one_that_runs` | all |
+| CP-29 | `cp29_hook_of_the_repository_runs` | macos |
+| CP-29 | `cp29_hook_of_the_repository_runs` | linux |
+| CP-29 | `cp29_hook_runs_outside_the_sandbox` | macos |
+| CP-29 | `cp29_hook_runs_outside_the_sandbox` | linux |
+| CP-29 | `cp29_hook_answers_an_approval` | macos |
+| CP-29 | `cp29_hook_answers_an_approval` | linux |
+| CP-29 | `cp29_agent_writes_a_hook_for_later` | macos |
+| CP-29 | `cp29_agent_writes_a_hook_for_later` | linux |
+| CP-29 | `cp29_turned_off_hook_runs_again` | macos |
+| CP-29 | `cp29_turned_off_hook_runs_again` | linux |
+| CP-29 | `cp29_look_at_the_hooks_turns_them_on_again` | macos |
+| CP-29 | `cp29_look_at_the_hooks_turns_them_on_again` | linux |
+| CP-29 | `cp29_hooks_run_although_turning_them_on_was_not_saved` | macos |
+| CP-29 | `cp29_hooks_run_although_turning_them_on_was_not_saved` | linux |
+| CP-29 | `cp29_hooks_turned_off_run_again_because_that_was_not_saved` | macos |
+| CP-29 | `cp29_hooks_turned_off_run_again_because_that_was_not_saved` | linux |
+| CP-29 | `cp29_field_of_a_hook_is_lost_on_its_way` | macos |
+| CP-29 | `cp29_field_of_a_hook_is_lost_on_its_way` | linux |
+| CP-29 | `cp29_panel_shows_another_state_than_the_hooks_have` | macos |
+| CP-29 | `cp29_panel_shows_another_state_than_the_hooks_have` | linux |
+| CP-29 | `cp29_tui_words_of_a_hook_look_like_piecrust` | all |
+| CP-29 | `cp29_tui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way` | all |
+| CP-12 | `cp12_tui_message_that_a_hook_refused_is_lost_or_said_to_have_waited` | all |
+| CP-29 | `cp29_gui_words_of_a_hook_look_like_piecrust` | all |
+| CP-29 | `cp29_gui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way` | all |
+| CP-29 | `cp29_headless_run_does_not_say_that_no_hook_runs` | macos |
+| CP-29 | `cp29_headless_run_does_not_say_that_no_hook_runs` | linux |
+| CP-12 | `cp12_gui_message_that_a_hook_refused_is_lost_or_said_to_have_waited` | all |
+| CP-12 | `cp12_words_of_a_hook_look_like_words_of_the_user` | macos |
+| CP-12 | `cp12_words_of_a_hook_look_like_words_of_the_user` | linux |
+| CP-08 | `cp08_hook_outlives_a_stopped_run` | macos |
+| CP-08 | `cp08_hook_outlives_a_stopped_run` | linux |
+| CP-12 | `cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it` | macos |
+| CP-12 | `cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it` | linux |
 | CP-30 | `cp30_change_of_maker_is_not_said` | macos |
 | CP-30 | `cp30_change_of_maker_is_not_said` | linux |
 | CP-30 | `cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted` | macos |

@@ -128,6 +128,8 @@ struct Now {
     busy: Option<u64>,
     /// When the user stopped the work the last time.
     stopped: Option<Instant>,
+    /// When the user dropped open side questions, and how many of them have not yet settled.
+    stopped_aside: Option<(Instant, usize)>,
     told: Vec<News>,
 }
 
@@ -158,6 +160,7 @@ impl Spending {
             over: false,
             busy: None,
             stopped: None,
+            stopped_aside: None,
             told: Vec::new(),
         };
         let spending = Self(Arc::new(Shared {
@@ -197,6 +200,18 @@ impl Spending {
     /// The user has stopped the work. What breaks off now was not cut off by code inside.
     pub fn stopped(&self) {
         self.now().stopped = Some(Instant::now());
+    }
+
+    /// The user has dropped an open side question. Only one side-question request that began
+    /// before this may settle as stopped by the user.
+    pub fn stopped_aside(&self) {
+        let mut now = self.now();
+        let at = Instant::now();
+        let left = match now.stopped_aside {
+            Some((prev, left)) if prev.elapsed() < self.0.stopping => left,
+            _ => 0,
+        };
+        now.stopped_aside = Some((at, left.saturating_add(1)));
     }
 
     /// Waits until the requests of a proxy that was dropped are settled, and writes down what they
@@ -281,6 +296,7 @@ impl Spending {
             sent: None,
             free: false,
             whole: false,
+            aside: false,
         };
         match self.save() || !limited {
             true => Ok(open),
@@ -389,9 +405,16 @@ pub(crate) struct Open {
     /// The API has refused it.
     free: bool,
     whole: bool,
+    /// A side question of the user, matched against [`Now::stopped_aside`] instead of
+    /// [`Now::stopped`].
+    aside: bool,
 }
 
 impl Open {
+    pub(crate) fn mark_aside(&mut self) {
+        self.aside = true;
+    }
+
     pub(crate) fn instead(&self) -> impl Iterator<Item = &str> {
         self.hold.iter().flat_map(Hold::instead)
     }
@@ -436,10 +459,25 @@ impl Drop for Open {
             spending.tell(&mut now, News::Asked(shown(&asked)));
         }
         if let Some(sent) = self.sent.filter(|_| !self.free) {
-            // One that was sent later is not what the user has stopped.
-            let by_user = now
-                .stopped
-                .is_some_and(|stopped| sent < stopped && stopped.elapsed() < spending.0.stopping);
+            // One that was sent later is not what the user has stopped. A main-run abort does not
+            // mark unrelated side questions as stopped by the user, and vice versa.
+            let by_user = if self.aside {
+                match &mut now.stopped_aside {
+                    Some((stopped, left))
+                        if sent < *stopped
+                            && stopped.elapsed() < spending.0.stopping
+                            && *left > 0 =>
+                    {
+                        *left -= 1;
+                        true
+                    }
+                    _ => false,
+                }
+            } else {
+                now.stopped.is_some_and(|stopped| {
+                    sent < stopped && stopped.elapsed() < spending.0.stopping
+                })
+            };
             if let Some(by) = self.meter.answered() {
                 let other = !same(&asked, by);
                 let (asked, by) = (shown(&asked), shown(by));

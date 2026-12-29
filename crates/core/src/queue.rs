@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::goal;
-use crate::session::{Event, STOP_JOB};
+use crate::session::{Event, PromptAnswer, STOP_JOB};
 
 /// Messages that can wait at once. Each of them is kept and sent to every UI.
 const MOST: usize = 16;
@@ -123,18 +123,34 @@ impl Queue {
     }
 
     /// The words that this event is about to take out of the queue without a run for them. A UI
-    /// asks before it applies the event, and puts them back into its input.
+    /// asks before it applies the event, and puts them back into its input. When the harness ends,
+    /// they are in [`Session::untaken`](crate::Session::untaken).
     pub fn returned_by(&self, event: &Event) -> Vec<String> {
-        let empties = matches!(event, Event::Abort | Event::Unqueue | Event::HarnessExited);
-        let waiting = self.waiting().filter(|_| empties);
-        waiting.map(|message| message.text.clone()).collect()
+        let goes = |(number, (message, place)): &(&u64, &(Waiting, Place))| {
+            let returned = if matches!(event, Event::Abort | Event::Unqueue) {
+                matches!(place, Place::SentInRun | Place::Held)
+            } else if let Event::PromptAnswered(answered, PromptAnswer::Handled) = event {
+                // A hook has refused it, or was stopped while it looked at it.
+                *number == answered && matches!(place, Place::Sent | Place::SentInRun)
+            } else {
+                false
+            };
+            returned && !message.is_ours()
+        };
+        let returned = self.messages.iter().filter(goes);
+        returned
+            .map(|(_, (message, _))| message.text.clone())
+            .collect()
     }
 
-    /// The queue is emptied. Answers to what was sent before may still come.
+    /// The queue is emptied. Answers to what was sent before may still come, and one that was to
+    /// begin a run is not taken back: its answer says whether the harness has taken it up.
     pub(crate) fn clear(&mut self) {
         self.messages.retain(|_, (_, place)| *place != Place::Held);
         for (_, place) in self.messages.values_mut() {
-            *place = Place::Gone;
+            if *place == Place::SentInRun {
+                *place = Place::Gone;
+            }
         }
     }
 }
@@ -142,7 +158,7 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{PromptAnswer, Session, step};
+    use crate::{Session, Turn, step};
 
     fn waiting(session: &Session) -> Vec<(&str, bool)> {
         let waiting = session.queue().waiting();
@@ -155,6 +171,7 @@ mod tests {
             Event::Submit("first".into()),
             Event::PromptAnswered(0, PromptAnswer::Started),
             Event::RunStarted,
+            Event::UserMessage("first".into()),
         ];
         for event in started.into_iter().chain(events) {
             step(&mut session, event);
@@ -186,9 +203,12 @@ mod tests {
         step(&mut session, held(0, 1));
         assert_eq!(waiting(&session), [("later", false)]);
         for event in [Event::Abort, Event::Unqueue, Event::HarnessExited] {
-            assert_eq!(session.queue().returned_by(&event), ["later"], "{event:?}");
+            // Those of a harness that is gone stand in the session.
+            let mut back = session.queue().returned_by(&event);
             let mut session = session.clone();
-            step(&mut session, event);
+            step(&mut session, event.clone());
+            back.extend_from_slice(session.untaken());
+            assert_eq!(back, ["later"], "{event:?}");
             assert_eq!(waiting(&session), []);
         }
         let settled = Event::RunSettled;
@@ -202,6 +222,60 @@ mod tests {
             let session = run([Event::Submit("x".into()), Event::PromptAnswered(1, answer)]);
             assert_eq!(waiting(&session), []);
         }
+    }
+
+    #[test]
+    fn cp12_words_that_a_hook_refused_or_a_stop_held_are_lost() {
+        let handled = |number| Event::PromptAnswered(number, PromptAnswer::Handled);
+        let after = |events: &[Event]| {
+            let mut session = Session::default();
+            for event in events {
+                step(&mut session, event.clone());
+            }
+            session
+        };
+        let none = [""; 0];
+        let refused = |events: &[Event]| {
+            let mut session = after(events);
+            let back = session.queue().returned_by(&handled(0));
+            step(&mut session, handled(0));
+            assert_eq!(session.queue().returned_by(&handled(0)), none);
+            (back, session.turn())
+        };
+        let first = Event::Submit("first".into());
+        let back = (vec!["first".to_owned()], Turn::Idle);
+        assert_eq!(refused(std::slice::from_ref(&first)), back);
+        // It was with a hook when the user stopped, and nothing but its answer brings it back.
+        let stopped = [first.clone(), Event::Abort, Event::AbortConfirmed];
+        assert_eq!(refused(&stopped), back);
+        assert_eq!(refused(&[first.clone(), Event::Unqueue]), back);
+        let session = after(std::slice::from_ref(&first));
+        assert_eq!(session.queue().returned_by(&Event::Abort), none);
+        // Those behind it are back at the stop, and not once more.
+        let two = [first.clone(), Event::Steer("second".into())];
+        let session = after(&two);
+        assert_eq!(session.queue().returned_by(&Event::Abort), ["second"]);
+        assert_eq!(session.queue().returned_by(&handled(1)), ["second"]);
+        let session = after(&[&two[..], &[Event::Abort]].concat());
+        assert_eq!(session.queue().returned_by(&handled(1)), none);
+        // Nobody answers any more: #225 moves them to `Session::untaken`.
+        let exited = Event::HarnessExited;
+        assert_eq!(session.queue().returned_by(&exited), none);
+        let mut single = after(std::slice::from_ref(&first));
+        step(&mut single, exited.clone());
+        assert_eq!(single.untaken(), ["first"]);
+        assert_eq!(single.queue().returned_by(&handled(0)), none);
+        let mut session = after(&two);
+        assert_eq!(session.queue().returned_by(&exited), none);
+        step(&mut session, exited.clone());
+        assert_eq!(session.untaken(), ["first", "second"]);
+        assert_eq!(session.queue().returned_by(&exited), none);
+        // One that the harness has taken up is in the conversation, and a stop of a job is no word.
+        let session = run([]);
+        assert_eq!(session.queue().returned_by(&handled(0)), none);
+        let session = after(&[Event::Submit(format!("{STOP_JOB}1"))]);
+        assert_eq!(session.queue().returned_by(&handled(0)), none);
+        assert_eq!(session.queue().returned_by(&exited), none);
     }
 
     #[test]

@@ -242,3 +242,76 @@ pub(crate) fn cp31_stop_between_two_runs_is_lost() -> Tried {
     same("requests", asked(&home).len(), 2)?;
     ui.end()
 }
+
+pub(crate) fn cp31_continuation_run_refills_unasked_mcp_calls() -> Tried {
+    use piecrust_testkit::{FakeMcp, Fate};
+    const ADDRESS: [u8; 4] = [93, 184, 216, 34];
+    const SERVERS: &str = "[servers.linear]\nurl = 'https://mcp.example.com/mcp'\ntoken = true\n\
+                           allow = ['get_issue']\n";
+    let call_n = |count: usize| {
+        format!(
+            r#"node -e '
+            const {{ url, headers }} = JSON.parse(require("fs").readFileSync(
+              process.env.PI_CODING_AGENT_DIR + "/mcp.json")).mcpServers.linear;
+            (async () => {{
+              let last = "";
+              for (let i = 0; i < {count}; i++) {{
+                const body = JSON.stringify({{ jsonrpc: "2.0", id: i + 1, method: "tools/call",
+                  params: {{ name: "get_issue", arguments: {{ id: i }} }} }});
+                const got = await fetch(url, {{ method: "POST", body, headers:
+                  {{ ...headers, "content-type": "application/json" }} }});
+                last = got.status + ":" + await got.text();
+              }}
+              console.log(last);
+            }})()'"#
+        )
+    };
+    let root = Root::new()?;
+    let script = [bash(&call_n(100)), done(), bash(&call_n(1)), done()];
+    let server = FakeMcp::start("mcp.example.com", false, |_| Fate::Answered).map_err(said)?;
+    let place = super::fixture::Place::new(&root, "a", script)?;
+    place.private("s")?;
+    std::fs::write(place.path("s/mcp.toml"), SERVERS).map_err(said)?;
+    let mut world = place.world();
+    world
+        .names
+        .insert("mcp.example.com.".to_owned(), vec![ADDRESS.into()]);
+    world.routes.insert((ADDRESS, 443).into(), server.address());
+    let mut inputs = place.inputs()?;
+    inputs.outside = world.into();
+    super::fixture::on_runtime(async {
+        let open = place.open_with(inputs).await?;
+        // Watch before ordering so the session knows a caller observes the goal.
+        let mut watch = open.handle.session();
+        let text = TEXT.to_owned();
+        open.handle.order(Order::Goal { text, runs: 2 }).await;
+        let waited = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            watch.wait_for(|session| over(session).is_some()),
+        )
+        .await
+        .map(|res| res.map(|session| session.clone()));
+        let session = match waited {
+            Ok(session) => session.map_err(said)?,
+            Err(_) => {
+                let now = watch.borrow().clone();
+                return Err(format!(
+                    "timed out (server calls: {}): {now:#?}",
+                    server.calls().len()
+                ));
+            }
+        };
+        same("why", over(&session), Some(Over::Runs))?;
+        same("server calls", server.calls().len(), 100)?;
+        let found = super::fixture::outputs(&session);
+        let [_, second] = &*found else {
+            return Err(format!("expected 2 tool outputs: {found:?}"));
+        };
+        check(
+            second.contains("PieCrust did not send the call"),
+            "101st call was not refused",
+            second,
+        )?;
+        open.end().await.map(drop)
+    })
+}

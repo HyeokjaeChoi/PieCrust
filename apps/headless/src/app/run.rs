@@ -9,8 +9,9 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use piecrust_client::approval::{self, Answer, Question, RequestId, What};
+use piecrust_client::plugins::Manage;
 use piecrust_client::{
-    Command, Commands, Config, Open, SessionEntry, Update, connect, here, last_in,
+    Ask, Command, Commands, Config, Found, Open, SessionEntry, Update, connect, here, last_in,
 };
 use piecrust_core::keys::how;
 use piecrust_core::status::Order;
@@ -248,6 +249,9 @@ impl Run {
                 }
                 _ => self.say("problem", sentence.as_str()),
             },
+            Update::Found(Ask::Plugins(_), Found::Plugins(Err(why))) => {
+                self.say("notice", why.as_str());
+            }
             Update::Approval(_)
             | Update::Found(..)
             | Update::Servers(_)
@@ -372,6 +376,9 @@ impl Run {
             for line in said {
                 self.say("notice", &line);
             }
+        } else {
+            // Old lines do not say whether the hooks run now.
+            self.send(Command::Ask(Ask::Plugins(Manage::List)));
         }
         // The mode of the conversation stays, and no run without a screen ends it.
         if self.session.plans() {
@@ -584,6 +591,10 @@ impl Run {
                 let why = format!("에이전트가 글을 받지 않았습니다: {}", quoted(why));
                 self.unfinished = Some(why);
             }
+            Event::PromptAnswered(_, PromptAnswer::Handled) => {
+                let why = "훅이 글을 막아 에이전트에게 가지 않았습니다".to_owned();
+                self.unfinished = Some(why);
+            }
             _ => {}
         }
     }
@@ -758,6 +769,13 @@ mod tests {
     fn events(said: &[String]) -> Vec<Value> {
         let lines = said.iter().map(|line| serde_json::from_str(line).unwrap());
         lines.collect()
+    }
+
+    #[test]
+    fn cp12_message_that_a_hook_refused_ends_as_an_answer() {
+        let mut run = running(false);
+        run.observe(&Event::PromptAnswered(0, PromptAnswer::Handled));
+        assert!(run.unfinished.unwrap().contains("훅"));
     }
 
     #[test]

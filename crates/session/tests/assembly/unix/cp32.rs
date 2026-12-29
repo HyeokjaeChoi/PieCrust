@@ -195,3 +195,30 @@ pub(crate) fn cp32_stop_of_a_run_or_of_a_side_question_hits_the_other() -> Tried
     ui.turn()?;
     ui.end()
 }
+
+pub(crate) fn cp32_side_question_with_full_u64_id_answers_and_stops() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [says(ANSWER), says(ANSWER), done()])?;
+    let mut ui = home.open(home.new_session())?;
+    let real_id = match piecrust_client::beside::Beside::put(QUESTION) {
+        Some(Ask::Aside(AsideAsk::Put { id, .. })) => id,
+        other => return Err(format!("unexpected ask: {other:?}")),
+    };
+    put(&mut ui, real_id, QUESTION)?;
+    same(
+        "real id answer",
+        over(&mut ui, real_id)?,
+        (State::Done, ANSWER.to_owned()),
+    )?;
+
+    put(&mut ui, u64::MAX, QUESTION)?;
+    same(
+        "max id answer",
+        over(&mut ui, u64::MAX)?,
+        (State::Done, ANSWER.to_owned()),
+    )?;
+    ui.until(|session| session.cost().held == 0)?;
+    same("requests", asked(&home).len(), 2)?;
+    ui.turn()?;
+    ui.end()
+}

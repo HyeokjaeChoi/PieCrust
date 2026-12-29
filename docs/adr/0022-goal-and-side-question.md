@@ -59,3 +59,4 @@
 - 두 UI(`apps/tui/src/tests/{goal,aside}.rs` 16개, `apps/gui/src/tests/{goal,aside}.rs` 21개, `voice.rs` 1개): `cp31_goal_begins_without_the_enter_of_the_user_on_the_number`, `cp32_question_is_asked_without_the_enter_of_the_user`, `cp31_gui_goal_begins_without_a_press_of_the_user`, `cp32_gui_side_question_is_asked_without_a_press_of_the_user`, `cp32_gui_words_that_were_heard_ask_a_side_question_or_begin_a_goal`.
 - 확장(`packages/pi-extension/test/goal-and-aside.test.ts`, 4개): `goal_report`와 `/piecrust-aside` 동작.
 - 필수 테스트 목록은 [critical path](../critical-paths.md)의 CP-31과 CP-32 줄에 있다.
+- 첫 출시 전까지 `PROTOCOL`은 5를 유지한다(메시지 fixture는 `messages/v5-*.jsonl`에서 재생성).

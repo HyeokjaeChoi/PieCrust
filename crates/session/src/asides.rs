@@ -201,7 +201,7 @@ mod tests {
 
     fn says(side: &Side, id: u64, state: &str, answer: &str) {
         side.said(&format!(
-            r#"{{"id":{id},"state":"{state}","answer":"{answer}","why":"no"}}"#
+            r#"{{"id":"{id}","state":"{state}","answer":"{answer}","why":"no"}}"#
         ));
     }
 

@@ -107,6 +107,9 @@ pub(crate) const STATUS_ROW: f32 = 32.0;
 /// letters of the folder that it names.
 pub(crate) const ROOMY: f32 = 480.0;
 pub(crate) const FOLDER: usize = 24;
+/// How much sooner than what is beside it something gives up its room: all of it goes before the
+/// other loses any that could be seen.
+pub(crate) const FIRST: f32 = 1e6;
 /// A button in a row of small words.
 pub(crate) const QUIET: f32 = 24.0;
 pub(crate) const ICON: f32 = 16.0;

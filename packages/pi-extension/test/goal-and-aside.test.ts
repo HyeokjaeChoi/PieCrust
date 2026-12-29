@@ -7,7 +7,7 @@ import { aside } from "../src/features/aside/index.ts";
 import { goal } from "../src/features/goal/index.ts";
 
 type Handler = (event: { text: string }, ctx: unknown) => { action: string } | undefined;
-type Shown = { id: number; state: string; answer: string; why: string };
+type Shown = { id: string; state: string; answer: string; why: string };
 type Request = { messages: { role: string; content: string }[]; signal: AbortSignal };
 type Part = { type: string; text?: string };
 
@@ -49,7 +49,7 @@ function load(parts: Part[], stopReason = "stop") {
     conversation,
     answers,
     input: (text: string) => handlers.get("input")?.({ text }, ctx),
-    over: async (id: number): Promise<Shown> => {
+    over: async (id: string): Promise<Shown> => {
       for (;;) {
         const last = shown.findLast((one) => one.id === id && one.state !== "answers");
         if (last) return last;
@@ -59,16 +59,24 @@ function load(parts: Part[], stopReason = "stop") {
   };
 }
 
-const put = (id: number, question: string): string => `/piecrust-aside ${JSON.stringify({ id, question })}`;
+const put = (id: string, question: string): string => `/piecrust-aside ${JSON.stringify({ id, question })}`;
 
 test("a side question gets into the conversation, or a message of the user is taken for one", async () => {
   const pi = load([{ type: "text", text: "ten" }]);
-  for (const text of ["why?", "/piecrust-asides", `see ${put(1, "x")}`, `${put(1, "x")}\nand more`]) {
+  for (const text of ["why?", "/piecrust-asides", `see ${put("1", "x")}`, `${put("1", "x")}\nand more`]) {
     assert.equal(pi.input(text), undefined, text);
   }
-  assert.deepEqual(pi.input(put(4, "how\nmany?")), { action: "handled" });
+  // Malformed payloads and non-string ids are ignored without throwing.
+  assert.deepEqual(pi.input("/piecrust-aside {not-json}"), { action: "handled" });
+  assert.deepEqual(pi.input('/piecrust-aside {"id":1,"question":"x"}'), { action: "handled" });
+  assert.equal(pi.requests.length, 0);
+
+  const maxId = "18446744073709551615";
+  assert.deepEqual(pi.input(put(maxId, "how\nmany?")), { action: "handled" });
+  // A duplicate open id does not replace the running one.
+  assert.deepEqual(pi.input(put(maxId, "other")), { action: "handled" });
   pi.answers();
-  assert.deepEqual(await pi.over(4), { id: 4, state: "done", answer: "ten", why: "" });
+  assert.deepEqual(await pi.over(maxId), { id: maxId, state: "done", answer: "ten", why: "" });
   assert.equal(pi.requests.length, 1);
   const [before, asked] = pi.requests[0]?.messages ?? [];
   assert.equal(before?.content, "before");
@@ -79,9 +87,9 @@ test("a side question gets into the conversation, or a message of the user is ta
 test("an answer that is cut, too long, empty or refused looks like a whole one", async () => {
   const over = async (parts: Part[], stopReason?: string): Promise<Shown> => {
     const pi = load(parts, stopReason);
-    pi.input(put(1, "x"));
+    pi.input(put("1", "x"));
     pi.answers();
-    return pi.over(1);
+    return pi.over("1");
   };
   assert.equal((await over([{ type: "text", text: "half" }], "length")).state, "cut");
   const long = await over([{ type: "text", text: "가".repeat(6000) }]);
@@ -96,16 +104,18 @@ test("an answer that is cut, too long, empty or refused looks like a whole one",
 
 test("the stop of one side question stops another", async () => {
   const pi = load([{ type: "text", text: "ten" }]);
-  pi.input(put(1, "x"));
-  pi.input(put(2, "y"));
-  assert.deepEqual(pi.input("/piecrust-aside-stop 1"), { action: "handled" });
-  assert.equal((await pi.over(1)).state, "failed");
+  const first = "18446744073709551614";
+  const second = "18446744073709551615";
+  pi.input(put(first, "x"));
+  pi.input(put(second, "y"));
+  assert.deepEqual(pi.input(`/piecrust-aside-stop ${first}`), { action: "handled" });
+  assert.equal((await pi.over(first)).state, "failed");
   assert.deepEqual(
     pi.requests.map(({ signal }) => signal.aborted),
     [true, false],
   );
   pi.answers();
-  assert.equal((await pi.over(2)).state, "done");
+  assert.equal((await pi.over(second)).state, "done");
 });
 
 test("the run goes on after the agent has said that the goal is reached", async () => {

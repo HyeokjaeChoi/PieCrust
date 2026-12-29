@@ -78,14 +78,14 @@ use std::time::Duration;
 
 use piecrust_boundary::approvals::{Approvals, Unasked};
 use piecrust_boundary::{
-    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, HasLlmKey, Left, LlmKey,
+    Attachments, Brought, CostNews, Costs, Ended, Files, GitToken, HasLlmKey, Hooks, Left, LlmKey,
     McpToken, NotBrought, Notes, Outside, Programs, Refusal, Servers, Settle, SignIns, Started,
     Surroundings, Terminal, UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::makers::{self, Maker};
 use piecrust_core::status::{Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, goal, search, step};
-use piecrust_pi::{Decoder, Image, Rejected, aside, encode, encode_with};
+use piecrust_pi::{Decoder, Image, Rejected, aside, encode, encode_with, to_extension};
 use piecrust_protocol::aside::AsideAsk;
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
@@ -215,6 +215,7 @@ pub struct Handle {
     attachments: Attachments,
     terminal: Terminal,
     servers: Servers,
+    hooks: Hooks,
     commands: mpsc::Sender<Command>,
     coming: Coming,
     side: Side,
@@ -442,6 +443,8 @@ struct Loop {
     commands: mpsc::Receiver<Command>,
     records: mpsc::Receiver<Records>,
     to_harness: mpsc::Sender<Vec<u8>>,
+    /// What makes a word of ours one for the extension, if hooks run in this session.
+    hooks: Option<String>,
     /// What the last abort ends.
     aborted: Settle,
     /// Set when pi has come to rest, until the sandbox has settled.
@@ -495,6 +498,8 @@ fn begin(
     // Each process compares with the one before it, so this is said once for a change.
     let changed = started.instructions().announcement();
     let no_memory = started.no_memory.clone().filter(|line| !known(line));
+    // At every start: what an earlier one said may have changed since.
+    let no_hooks = started.hooks().at_start().map(str::to_owned);
     // As long as it is so.
     let no_model = started
         .model
@@ -555,6 +560,7 @@ fn begin(
         attachments: started.attachments(),
         terminal: started.terminal(),
         servers: started.servers(),
+        hooks: started.hooks(),
         commands: commands_in,
         coming: Coming(Arc::new(coming_in)),
         side: side.clone(),
@@ -582,6 +588,7 @@ fn begin(
         commands,
         records,
         to_harness,
+        hooks: started.hooks().secret().map(str::to_owned),
         aborted: Settle::New,
         rested: None,
         bringing: None,
@@ -604,6 +611,7 @@ fn begin(
         .chain(changed)
         .chain(no_memory)
         .chain(no_model)
+        .chain(no_hooks)
         .chain(model.and_then(|model| cost.warning(model)));
     running.explain_all(at_start.chain(earlier));
     let runtime = tokio::runtime::Handle::current();
@@ -948,8 +956,18 @@ impl Loop {
                         continue;
                     }
                     let asked = self.side.asked(&ask, &self.session.borrow());
-                    if let (true, Ok(_), Some(costs)) = (puts, &asked, &self.costs) {
-                        costs.asked_again();
+                    if matches!(&asked, Ok(told) if !told.is_empty())
+                        && let Some(costs) = &self.costs
+                    {
+                        if puts {
+                            // Do not clear over/busy that a running goal still has to inspect.
+                            if !self.session.borrow().goal().is_some_and(goal::Goal::goes) {
+                                costs.asked_again();
+                                self.show_costs();
+                            }
+                        } else {
+                            costs.stopped_aside();
+                        }
                     }
                     let (told, asked) = match asked {
                         Ok(told) => (told, Ok(())),
@@ -1265,10 +1283,14 @@ impl Loop {
         // Of the prompt in this very step, if one is.
         let images = std::mem::take(&mut self.images);
         let (aborted, rested) = (self.aborted, &mut self.rested);
+        let hooks = self.hooks.as_deref();
         let mut change = |session: &mut Session, events: Vec<Event>| {
             for event in events {
                 let (before, ran) = (session.turn(), session.shell_runs());
                 for effect in step(session, event) {
+                    if let Some(secret) = hooks {
+                        told.extend(release_hooks(&effect, secret));
+                    }
                     told.extend(encode_with(&effect, &images));
                 }
                 // Here, because the next event may say that pi runs again. A command of the
@@ -1321,6 +1343,18 @@ impl Loop {
         }
         told
     }
+}
+
+/// pi confirms an abort while a hook still looks at a message, and runs it when the hook is done.
+/// It has no signal for most hooks. So the extension hears of what lets go of messages, and
+/// answers for those that a hook has. `features/hooks` reads these lines.
+fn release_hooks(effect: &Effect, secret: &str) -> Vec<u8> {
+    let word = match effect {
+        Effect::SendAbort => "stop",
+        Effect::SendUnqueue => "back",
+        _ => return Vec::new(),
+    };
+    to_extension(&format!("/piecrust-hooks-{word} {secret}"))
 }
 
 /// Waits for the next thing to tell about the costs.
