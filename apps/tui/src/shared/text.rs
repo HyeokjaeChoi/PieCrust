@@ -226,7 +226,12 @@ pub(crate) fn paint_hints(buffer: &mut Buffer, area: Rect, hints: &[Key]) -> u16
             width: area.right().saturating_sub(x),
             ..area
         };
-        x = paint(buffer, rest(x), hint.label, theme::ACCENT) + 1;
+        let style = if hint.waits {
+            theme::QUIET
+        } else {
+            theme::ACCENT
+        };
+        x = paint(buffer, rest(x), hint.label, style) + 1;
         x = paint(buffer, rest(x), hint.meaning, theme::QUIET) + theme::HINT_GAP;
     }
     x

@@ -1,13 +1,14 @@
 //! Plan mode, the plan that the model proposes, and its list of what is to do.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::Command;
+use piecrust_client::{Command, Yes};
 use piecrust_core::status::{Order, Step};
 use piecrust_core::{Session, Source};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+use crate::shared::consent::Consent;
 use crate::shared::keys::{self, Key};
 use crate::shared::menu::{Does, Entry, Overlay};
 use crate::shared::scroll::Scroll;
@@ -38,6 +39,8 @@ struct Page {
     proposal: Option<String>,
     steps: usize,
     scroll: Scroll,
+    /// To the proposal, which comes and changes by itself.
+    consent: Consent,
 }
 
 fn lines(session: &Session) -> Vec<(String, Style)> {
@@ -84,6 +87,10 @@ impl Overlay for Page {
         "할 일"
     }
 
+    fn consent(&mut self) -> Option<&mut Consent> {
+        Some(&mut self.consent)
+    }
+
     fn source(&self) -> Option<Source> {
         (self.proposal.is_some() || self.steps > 0).then_some(Source::Inside)
     }
@@ -91,11 +98,12 @@ impl Overlay for Page {
     fn hints(&self) -> Vec<Key> {
         let mut hints = Vec::new();
         if self.proposal.is_some() {
-            hints.extend([
+            let ours = [
                 keys::ENTER.to("계획 받고 진행"),
                 keys::MENTION.to("고치기"),
                 keys::BACKSPACE.to("계획 버리기"),
-            ]);
+            ];
+            hints.extend(ours.map(|key| key.once(self.consent.counts())));
         }
         hints.push(keys::TOGGLE.to(if self.plans {
             "계획 모드 끄기"
@@ -111,6 +119,11 @@ impl Overlay for Page {
             return Reply::Send(Command::Order(Order::Plan(!self.plans)));
         }
         if let Some(proposal) = &self.proposal {
+            let ours = [keys::ENTER, keys::MENTION, keys::BACKSPACE];
+            let is_ours = ours.iter().any(|ours| ours.is(key));
+            if is_ours && self.consent.given() != Yes::Counts {
+                return Reply::Nothing;
+            }
             if keys::ENTER.is(key) {
                 return Reply::Proceed(ACCEPT);
             }
@@ -126,7 +139,12 @@ impl Overlay for Page {
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
         self.plans = session.plans();
-        self.proposal = session.proposal().map(|plan| plan.as_str().to_owned());
+        let proposal = session.proposal().map(|plan| plan.as_str().to_owned());
+        if proposal != self.proposal {
+            self.proposal = proposal;
+            self.consent.gone();
+        }
+        self.consent.drawn(true);
         self.steps = session.status().todo().len();
         let area = indent(area, theme::INDENT);
         let lines = lines(session);

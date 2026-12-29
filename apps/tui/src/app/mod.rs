@@ -34,6 +34,7 @@ use crate::pages::branch;
 use crate::pages::chat::{About, Chat};
 use crate::pages::doctor;
 use crate::pages::sessions::Sessions;
+use crate::shared::consent::Consent;
 use crate::shared::menu::{Does, Entry, Overlay, Shown};
 use crate::shared::text::{
     indent, paint, paint_clipped, paint_hints, paint_path, paint_right, row, width, wrap,
@@ -42,7 +43,7 @@ use crate::shared::{Change, Place, Reply, keys, theme};
 
 pub use terminal::run;
 #[cfg(test)]
-pub(crate) use terminal::{Message, drive};
+pub(crate) use terminal::{Message, drive, read_inputs};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -343,6 +344,14 @@ impl App {
         }
     }
 
+    /// Whether a key agrees to what is on the screen, on a page where one does.
+    fn consent(&mut self) -> Option<&mut Consent> {
+        if self.page == Page::Ask {
+            return Some(&mut self.ask.consent);
+        }
+        self.over()?.consent()
+    }
+
     /// Asks for what the overlay shows, or tells it why nobody can be asked.
     fn look(&mut self) {
         let asks = self.over().map(|over| over.asks());
@@ -476,6 +485,18 @@ impl App {
         // Not under a card, which is all that is there.
         if !self.approval.is_open() {
             self.chat.words_seen();
+            if let Some(over) = self.over()
+                && over.written()
+            {
+                self.changed = true;
+            }
+            let now = self.now;
+            if let Some(consent) = self.consent() {
+                if !consent.born() {
+                    consent.tick(now);
+                }
+                consent.written();
+            }
         }
     }
 
@@ -492,8 +513,8 @@ impl App {
     }
 
     /// When the screen changes by itself: with each second of work, and when an approval can be
-    /// given.
-    pub(crate) fn next_change(&self) -> Option<Instant> {
+    /// given. A yes begins to count then, so the loop wants a turn whatever changes.
+    pub(crate) fn next_change(&mut self) -> Option<Instant> {
         let busy = self.chat.is_dictating() || self.chat.is_reading();
         let heard = busy.then(|| self.now + HEARD_AGAIN);
         if self.approval.is_open() {
@@ -504,7 +525,11 @@ impl App {
         let second = since
             .zip(self.seconds())
             .map(|(since, seconds)| since + Duration::from_secs(seconds + 1));
-        self.moves_at().into_iter().chain(heard).chain(second).min()
+        let over = self.over.as_ref().filter(|_| self.page == Page::Over);
+        let opens = over.and_then(|(_, over)| over.opens_at());
+        let agrees = self.consent().and_then(|consent| consent.opens_at());
+        let moves = self.moves_at().into_iter().chain(opens).chain(agrees);
+        moves.chain(heard).chain(second).min()
     }
 
     pub(crate) fn tick(&mut self, now: Instant) {
@@ -512,10 +537,18 @@ impl App {
         self.now = now;
         let card = self.approval.is_open();
         if let Some(over) = self.over() {
-            over.tick(now);
+            let again = over.tick(now);
             if card {
                 over.covered();
             }
+            self.changed |= again;
+        }
+        if let Some(consent) = self.consent() {
+            let again = consent.tick(now);
+            if card {
+                consent.gone();
+            }
+            self.changed |= again;
         }
         self.changed |= self.page == Page::Chat && self.seconds() != before;
         if self.moves_at().is_some_and(|at| now >= at) {
@@ -912,7 +945,7 @@ impl App {
         self.send_wanted();
     }
 
-    /// The next input came then. It may have waited for this loop, and more of them with it.
+    /// The next input came then or later. It may have waited for this loop, and more of them with it.
     pub(crate) fn input_at(&mut self, at: Instant, input: Input) {
         self.pressed = Some(at);
         self.input(input);
@@ -920,8 +953,9 @@ impl App {
 
     fn key(&mut self, key: &KeyEvent) {
         let at = self.pressed.take().unwrap_or(self.now);
-        let at = at.saturating_duration_since(self.began);
-        let paused = self.pause.press((key.code, key.modifiers), at);
+        let [since, until] =
+            [at, at.max(self.now)].map(|time| time.saturating_duration_since(self.began));
+        let paused = self.pause.press((key.code, key.modifiers), since, until);
         self.changed |= self.note.take().is_some();
         let leaving = std::mem::take(&mut self.leaving);
         let busy = self.is_busy();
@@ -943,13 +977,13 @@ impl App {
             }
         }
         // Whoever types at a shell has not read the card yet, and a no or a stop counts at once.
-        if at_a_shell && let Err(why) = self.approval.is_meant(key, paused) {
+        if at_a_shell && let Err(why) = self.approval.is_meant(key, paused, at) {
             if let Some(why) = why {
                 self.say(why);
             }
             return;
         }
-        if asked && !keys::INTERRUPT.is(key) && !keys::REPAINT.is(key) && !self.asked(key) {
+        if asked && !keys::INTERRUPT.is(key) && !keys::REPAINT.is(key) && !self.asked(key, at) {
             return;
         }
         if keys::INTERRUPT.is(key) {
@@ -1025,6 +1059,9 @@ impl App {
         {
             return self.run(entry);
         }
+        if let Some(consent) = self.consent() {
+            consent.pressed(at);
+        }
         let reply = match self.page {
             Page::Chat if keys::SHOW_APPROVAL.is(key) && self.approval.waits() => {
                 self.approval.show();
@@ -1032,18 +1069,19 @@ impl App {
             }
             Page::Chat => self.chat.key(key, &self.session),
             Page::Sessions => self.sessions.key(key),
-            Page::Over => self.over_key(key),
+            Page::Over => self.over_key(key, at),
             Page::Ask => return self.answer(key),
         };
         self.obey(reply);
     }
 
-    fn over_key(&mut self, key: &KeyEvent) -> Reply {
+    fn over_key(&mut self, key: &KeyEvent, at: Instant) -> Reply {
         let Some((entry, over)) = &mut self.over else {
             return Reply::Leave;
         };
         let own = keys::of(entry.names[1], entry.key);
         let closes = keys::ESCAPE.is(key) || own.is_some_and(|own| own.is(key));
+        over.pressed(at);
         match over.key(key) {
             Reply::Nothing if closes => Reply::Leave,
             reply => reply,
@@ -1051,8 +1089,8 @@ impl App {
     }
 
     /// A key on the page of an approval. Returns whether it is for the page below.
-    fn asked(&mut self, key: &KeyEvent) -> bool {
-        match self.approval.key(key) {
+    fn asked(&mut self, key: &KeyEvent, at: Instant) -> bool {
+        match self.approval.key(key, at) {
             Did::Nothing => {}
             Did::Redraw => self.changed = true,
             Did::Say(note) => self.say(note),
@@ -1091,6 +1129,7 @@ impl App {
         let answer = self.ask.key(key);
         match (answer, self.ask.question.clone()) {
             (Answer::Nothing, _) => return,
+            (Answer::Say(note), _) => return self.say(note),
             (Answer::Redraw, _) => {}
             (Answer::No, Question::End) => self.page = Page::Chat,
             (Answer::No, Question::Delete { .. }) => self.page = Page::Sessions,
@@ -1174,6 +1213,10 @@ impl App {
                 let now = self.now;
                 if let Some((_, over)) = &mut self.over {
                     over.given(&self.put_away);
+                }
+                // A page that was kept has been away.
+                if let Some(consent) = self.consent() {
+                    consent.gone();
                 }
                 let lists = self.over().is_some_and(|over| {
                     over.tick(now);

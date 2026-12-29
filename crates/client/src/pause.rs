@@ -23,14 +23,15 @@ impl<K> Default for Pause<K> {
 }
 
 impl<K: PartialEq> Pause<K> {
-    /// Call it with every key that is pressed, and with the time of the press. Returns whether the
-    /// keys have paused before this one, so that it was meant for what is on the screen now.
-    pub fn press(&mut self, key: K, now: Duration) -> bool {
-        let paused = self.0.as_ref().is_none_or(|(last, at)| {
+    /// Call it with every key that is pressed. It was pressed `at` that time or later, and not after
+    /// `until`: what had to wait does not say more. Returns whether the keys have surely paused
+    /// before this one, so that it was meant for what is on the screen now.
+    pub fn press(&mut self, key: K, at: Duration, until: Duration) -> bool {
+        let paused = self.0.as_ref().is_none_or(|(last, before)| {
             let pause = if *last == key { HELD } else { PAUSE };
-            now.saturating_sub(*at) >= pause
+            at.saturating_sub(*before) >= pause
         });
-        self.0 = Some((key, now));
+        self.0 = Some((key, until));
         paused
     }
 }
@@ -42,7 +43,10 @@ mod tests {
     #[test]
     fn cp13_held_key_is_taken_for_a_new_one() {
         let mut pause = Pause::default();
-        let mut press = |key, at| pause.press(key, Duration::from_millis(at));
+        let mut press = |key, at| {
+            let at = Duration::from_millis(at);
+            pause.press(key, at, at)
+        };
         assert!(press('a', 0));
         assert!(!press('b', 499));
         assert!(press('c', 999));
@@ -55,5 +59,19 @@ mod tests {
         assert!(press('d', 40_299));
         // A clock that goes back is no pause.
         assert!(!press('e', 0));
+    }
+
+    /// What had to wait looks older than it may be, and the next one follows it at once.
+    #[test]
+    fn cp13_key_that_waited_makes_a_pause_before_the_next_one() {
+        let mut pause = Pause::default();
+        let mut press = |key, at, until| {
+            let [at, until] = [at, until].map(Duration::from_millis);
+            pause.press(key, at, until)
+        };
+        assert!(press('a', 5000, 9900));
+        assert!(!press('b', 10_000, 10_000));
+        assert!(!press('c', 10_499, 10_499));
+        assert!(press('d', 10_999, 10_999));
     }
 }
