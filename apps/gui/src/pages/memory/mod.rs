@@ -14,23 +14,19 @@ use piecrust_core::{Session, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    El, Kit, LiveRegion, SegmentedControl, TRASH, Tx, boxed, button, col, icon_button, label,
-    meanwhile, paragraph, quiet, raised, row, still, tag,
+    El, Kit, LiveRegion, TRASH, Tx, boxed, button, col, icon_button, label, meanwhile, paragraph,
+    quiet, raised, row, tag,
 };
 use crate::shared::panel::{details, source_mark};
 use crate::shared::sight::{Sight, pressed_at};
-use crate::shared::{Port, Request, panel};
+use crate::shared::{Port, Request};
 
-/// The names of the two tabs of the panel.
-const TABS: [&str; 2] = ["지침", "기억"];
 const ALL: &str = "이 세션에서 온 것 모두 지우기";
 /// Added to the time of a wake, so that the hold is over when it comes.
 const AFTER: f64 = 0.001;
 
 #[derive(Default)]
 pub(crate) struct Page {
-    /// The tab of the notes is the one in sight, if the panel is.
-    pub(crate) shown: bool,
     /// All the notes, as last read.
     found: Option<Result<Memory, Text>>,
     /// Why what was asked last did not happen. The notes stay on the screen.
@@ -156,24 +152,6 @@ impl Page {
             self.moves();
         }
     }
-}
-
-pub(crate) fn tabs<S: 'static>(shown: bool, k: &Kit, port: Port<S, Page>) -> El {
-    let tabs = SegmentedControl::new(&TABS, Some(usize::from(shown)))
-        .label("지침과 기억")
-        .as_tabs()
-        .fit()
-        .scrolls(false)
-        .on_pick(move |state: &mut S, at, tx: &mut Tx| {
-            let page = (port.get_mut)(state);
-            page.shown = at == 1;
-            if page.shown {
-                (port.ask)(state, Request::Look(Ask::Memory(Remember::List)), tx);
-                (port.ask)(state, Request::List, tx);
-            }
-        })
-        .build(&still(k));
-    row().key(panel::TABS).w_full().px(S4).py(S2).child(tabs)
 }
 
 /// What stands in the body of the panel. `title` names the session of a kept note, once the list

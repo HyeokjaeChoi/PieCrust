@@ -24,6 +24,7 @@ mod fixture;
 mod git;
 mod git_panel;
 mod guidance;
+mod hooks;
 mod host_command;
 mod jobs;
 mod kept;
@@ -99,6 +100,7 @@ tests! {
         cp21_slow_recording_holds_up_the_run_or_is_not_said
         cp08_refused_prompt_holds_up_what_its_ui_says_next
         cp21_refused_prompt_ends_the_recording_of_a_later_run
+        cp21_change_after_a_refused_prompt_counts_as_the_agents
         cp21_large_folder_is_recorded_or_not_said
         cp21_file_that_was_closed_comes_back_older_than_it_was
         cp21_way_back_goes_early_or_unsaid;
@@ -189,6 +191,17 @@ tests! {
         cp12_yes_counts_for_a_file_that_the_user_was_not_shown
         cp04_skill_that_the_agent_wrote_counts_as_the_users_own
         #[cfg(target_os = "macos")] cp05_confirmed_skill_that_cannot_be_copied_stops_every_start;
+    hooks:
+        cp29_hook_of_the_repository_runs
+        cp29_hook_runs_outside_the_sandbox
+        cp29_hook_answers_an_approval
+        cp29_agent_writes_a_hook_for_later
+        cp29_turned_off_hook_runs_again
+        cp29_field_of_a_hook_is_lost_on_its_way
+        cp29_panel_shows_another_state_than_the_hooks_have
+        cp12_words_of_a_hook_look_like_words_of_the_user
+        cp08_hook_outlives_a_stopped_run
+        cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it;
     cp16:
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown
@@ -373,6 +386,7 @@ tests! {
         cp11_connection_without_the_token_is_answered
         cp11_prompts_without_end_stop_the_session
         cp11_prompts_that_come_back_hold_the_link
+        issue_206_prompt_is_lost_or_looks_unsent_after_a_kill
         cp11_start_that_fails_gives_no_reason
         cp11_list_shows_another_session_than_there_is;
     memory:

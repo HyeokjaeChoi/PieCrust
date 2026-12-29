@@ -60,7 +60,7 @@ async fn up(root: &Root) -> Tried<File> {
 
 /// Whether a process holds the named pipe at this moment. If one does, there is nothing to read
 /// yet, and otherwise nothing at all.
-fn held(pipe: PathBuf) -> Tried<bool> {
+pub(crate) fn held(pipe: PathBuf) -> Tried<bool> {
     let read = OpenOptions::new()
         .read(true)
         .custom_flags(O_NONBLOCK)

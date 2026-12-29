@@ -52,7 +52,7 @@ jobs:
           COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
         run: |
           git config --global --add safe.directory "$PWD"
-          rustup toolchain install
+          rustup toolchain install 1.100.1
           corepack enable; pnpm install --frozen-lockfile --prod
           cargo build --workspace --release
           scripts/build-voice.sh target/release
@@ -74,7 +74,7 @@ jobs:
         env:
           COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
         run: |
-          rustup toolchain install
+          rustup toolchain install 1.100.1
           corepack enable; pnpm install --frozen-lockfile --prod
           cargo build --workspace --release
           scripts/build-voice.sh target/release
@@ -128,7 +128,7 @@ jobs:
           wsl -d Ubuntu-26.04 -u dev -- bash -eux -s <<'EOF'
           cd ~/piecrust
           export PATH="/opt/node/bin:$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-          rustup toolchain install </dev/null
+          rustup toolchain install 1.100.1 </dev/null
           # root has enabled corepack above.
           pnpm install --frozen-lockfile --prod </dev/null
           cargo build --workspace --release </dev/null

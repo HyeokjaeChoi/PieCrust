@@ -36,6 +36,7 @@ use crate::approvals::{self, Approvals, BringOut, Driver, Unasked};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::costs::{Costs, costs};
+use crate::hooks::{self, Hooks};
 use crate::host_command::Commands;
 use crate::index::{COSTS, SEARCHES};
 use crate::mcp::{MCP_FILE, Mcp, mcp_account};
@@ -133,6 +134,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         "features/explore/index.ts",
         include_str!("../../../packages/pi-extension/src/features/explore/index.ts"),
     ),
+    (
+        "features/hooks/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/hooks/index.ts"),
+    ),
 ];
 const EXTENSION: &str = "ro/extension";
 /// There while the session only plans. The extension looks for it, and nothing inside can make or
@@ -184,6 +189,7 @@ pub struct Started {
     points: Option<Points>,
     instructions: Instructions,
     notes: Notes,
+    hooks: Hooks,
     attachments: Attachments,
     terminal: Terminal,
     servers: Servers,
@@ -750,7 +756,7 @@ async fn begin(
         file: inputs.state_dir.join(MCP_FILE),
         servers: Arc::new(servers),
         remote: proxy.mcp(),
-        home,
+        home: home.clone(),
     };
     let surroundings = Surroundings {
         sandbox: SANDBOX,
@@ -815,7 +821,7 @@ async fn begin(
     let problem = |error| directory_problem(session_dir, error);
     let writable = surroundings.writable().map_err(Refusal::Harness)?;
     let of_notes = inputs.state_dir.clone();
-    let (instructions, prompt, skill_arguments, no_memory) = part(move || {
+    let (instructions, prompt, skill_arguments, no_memory, hooks) = part(move || {
         let (mut instructions, mut prompt) = instructions::gather(
             &of_files,
             &own_instructions,
@@ -828,10 +834,11 @@ async fn begin(
         let notes = memory::prompt(&of_notes);
         prompt.push_str(notes.as_deref().unwrap_or_default());
         let found = skills::gather(&of_files, &kept_folder, &of_files.confirmed, &writable);
-        Ok(found.map(|found| {
+        let hooks = hooks::gather(&of_files, &kept_folder, &writable, &home);
+        Ok(found.and_then(|found| {
             instructions.skills = found.skills;
             instructions.left_out.extend(found.left_out);
-            (instructions, prompt, found.arguments, notes.err())
+            Ok((instructions, prompt, found.arguments, notes.err(), hooks?))
         }))
     })
     .await?
@@ -965,6 +972,7 @@ async fn begin(
         model,
         chosen,
         notes,
+        hooks,
         earlier: Vec::new(),
     })
 }
@@ -1363,6 +1371,11 @@ impl Started {
     /// The terminal of the user. Nothing runs there until somebody opens it.
     pub fn terminal(&self) -> Terminal {
         self.terminal.clone()
+    }
+
+    /// The hooks that run in the sandbox.
+    pub fn hooks(&self) -> Hooks {
+        self.hooks.clone()
     }
 
     /// `None` if the maker of this model is open already. Else what opens it, once the user has
