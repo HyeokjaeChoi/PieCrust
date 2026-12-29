@@ -696,7 +696,7 @@ impl Points {
                     .is_some_and(|about| about.workspace == self.files.workspace)
         };
         let entry = entries.into_iter().find(here)?;
-        Some(entry.title().to_owned())
+        Some(entry.title().into_owned())
     }
 }
 

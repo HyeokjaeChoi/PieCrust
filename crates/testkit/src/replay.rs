@@ -90,7 +90,7 @@ const NO_KEY: &str = "Anthropic의 API key가 없습니다. 터미널에서 이 
     security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
     까닭: Keychain에 항목이 없습니다.\n\
     명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\
-    -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다";
+    -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.";
 
 /// The line of the session about this, as it words it.
 fn settled(what: &What, ending: &Ending) -> String {
@@ -144,6 +144,7 @@ pub fn entry(
     SessionEntry {
         id: id(number).parse().expect("16 digits"),
         workspace: Text::new(workspace),
+        branch: None,
         name: None,
         first_prompt: Text::new(prompt),
         last_used: now.map_or(0, |now| now.as_secs()) - minutes * 60,
@@ -560,7 +561,7 @@ impl Process {
                     let answer = self.keep(&kept);
                     self.tell(Update::Kept(kept, answer))?;
                 }
-                Ok(Command::Open(Open::New(workspace))) => {
+                Ok(Command::Open(Open::New(workspace) | Open::Apart(workspace))) => {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
                 }
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
@@ -624,7 +625,7 @@ impl Process {
                 let has = |entry: &&SessionEntry| {
                     words
                         .as_ref()
-                        .is_some_and(|words| words.are_in(entry.title()))
+                        .is_some_and(|words| words.are_in(&entry.title()))
                 };
                 let hit = |entry: &SessionEntry| Hit {
                     id: entry.id.clone(),

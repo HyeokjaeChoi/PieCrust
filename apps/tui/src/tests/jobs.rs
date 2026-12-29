@@ -10,6 +10,7 @@ use piecrust_core::{Event, PromptAnswer, Session, Text};
 use piecrust_testkit::fixtures;
 
 use super::{NONE, Ui};
+use crate::shared::theme;
 
 /// The note of the extension with these jobs: number, command and state.
 fn told(jobs: &[(u32, &str, &str)]) -> Event {
@@ -368,4 +369,28 @@ fn cp08_tui_stop_of_an_explorer_hits_another_one_or_a_job() {
         "{}",
         ui.screen()
     );
+}
+
+/// The list comes from inside, and the key stops at once.
+#[test]
+fn cp08_mark_goes_to_another_job_by_itself() {
+    let mut ui = Ui::new(80, 40);
+    ui.events([told(&[(2, "two", RUNS), (1, "one", RUNS)])]);
+    open(&mut ui);
+    ui.sent();
+    // In the list and in the whole of one.
+    for whole in [false, true] {
+        ui.events([told(&[(2, "two", RUNS), (1, "one", RUNS)])]);
+        ui.key(KeyCode::Up, NONE);
+        if whole {
+            ui.key(KeyCode::Enter, NONE);
+        }
+        ui.events([told(&[(1, "one", RUNS)])]);
+        assert!(!ui.screen().contains(theme::PICKED), "{}", ui.screen());
+        ui.write("x");
+        assert_eq!(ui.sent(), []);
+    }
+    ui.key(KeyCode::Down, NONE);
+    ui.write("x");
+    assert_eq!(ui.sent(), [Command::Submit(jobs::stop(1))]);
 }

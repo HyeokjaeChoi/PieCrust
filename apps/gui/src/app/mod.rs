@@ -231,6 +231,7 @@ fn window(
         looks_back: false,
     };
     app.chat.status = app.choices.settings.status.clone();
+    app.chat.set_vim(app.choices.settings.vim);
     app.listens(voice);
     app.follow_desk();
     if app.desk.state() == State::Choosing {
@@ -673,7 +674,7 @@ impl App {
         let title = self.sessions.title(id.as_str()).unwrap_or_default();
         let options = FileDialogOptions {
             title: "대화 내보내기".to_owned(),
-            file_name: Some(export_name(title)),
+            file_name: Some(export_name(&title)),
             message: Some(format!("새 파일로만 저장합니다. {SECRETS}")),
             ..FileDialogOptions::default()
         };
@@ -746,7 +747,7 @@ impl App {
             Request::Name(id) => {
                 let title = self.sessions.title(id.as_str()).unwrap_or_default();
                 let mut name = TextEdit::new(title);
-                name.set_selection(0, title.len());
+                name.set_selection(0, name.text.len());
                 self.dialog = Some(Dialog::Name(id, Box::new(name)));
             }
             Request::Export(id) => self.export(id, tx),
@@ -799,10 +800,10 @@ impl App {
                 }
             }
             Request::Answer(answer) => {
-                self.decide(answer);
+                self.decide(answer, tx);
             }
             Request::RefuseAndStop => {
-                if self.decide(Answer::Deny) && self.chat.is_busy() {
+                if self.decide(Answer::Deny, tx) && self.chat.is_busy() {
                     self.stop();
                 }
             }
@@ -927,8 +928,8 @@ impl App {
     }
 
     /// Returns whether the answer is on its way.
-    fn decide(&mut self, answer: Answer) -> bool {
-        let Some(command) = self.approval.answer(answer) else {
+    fn decide(&mut self, answer: Answer, tx: &Tx) -> bool {
+        let Some(command) = self.approval.answer(answer, tx) else {
             return false;
         };
         let sent = self.desk.send(command);
@@ -963,7 +964,7 @@ impl App {
             Command::Open(open) => {
                 self.looks_for = match &open {
                     Open::Existing(id) => Some(id.clone()).zip(self.sessions.words(id)),
-                    Open::New(_) | Open::Last(_) => None,
+                    Open::New(_) | Open::Apart(_) | Open::Last(_) => None,
                 };
                 self.desk.open(open)
             }
@@ -1157,6 +1158,7 @@ impl App {
         }
         self.choices.change(change);
         self.chat.status = self.choices.settings.status.clone();
+        self.chat.set_vim(self.choices.settings.vim);
         self.chat
             .commands(commands::all(self.layout.panels, &self.choices));
         tx.set_color_scheme(self.choices.scheme());
@@ -1236,9 +1238,9 @@ impl App {
     /// Esc stops the reading first, wherever the keyboard is but at a shell. A card gets it all
     /// the same, once somebody can have seen it.
     fn hushed(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
-        let at = self.pressed_at(tx);
-        let paused = self.pause.press(Some(key.clone()), at);
-        if self.approval.drops(&key.key, paused) {
+        let at = self.since_first_key(tx);
+        let paused = self.pause.press(Some(key.clone()), at, at);
+        if self.approval.drops(&key.key, paused, tx) {
             return true;
         }
         if self.strays {
@@ -1256,15 +1258,16 @@ impl App {
     fn ime(&mut self, event: &Ime, tx: &mut Tx) -> bool {
         // The keys that it takes are told of nowhere else.
         if matches!(event, Ime::Preedit(..) | Ime::Commit(_)) {
-            let at = self.pressed_at(tx);
-            self.pause.press(None, at);
+            let at = self.since_first_key(tx);
+            self.pause.press(None, at, at);
         }
         panels::ime(self, event)
     }
 
-    /// When the key was pressed that a handler has now. Behind a slow frame many wait, each with its
-    /// own time. A window without a display has only the clock of its frames.
-    fn pressed_at(&mut self, tx: &Tx) -> Duration {
+    /// When the key was pressed that a handler has now, to tell a pause between two of them: only
+    /// the times of the system are exact enough. Behind a slow frame many wait, each with its own
+    /// time. A window without a display has only the clock of its frames.
+    fn since_first_key(&mut self, tx: &Tx) -> Duration {
         match tx.input_time() {
             Some(at) => at.saturating_duration_since(*self.first_key.get_or_insert(at)),
             None => Duration::try_from_secs_f64(tx.clock()).unwrap_or_default(),

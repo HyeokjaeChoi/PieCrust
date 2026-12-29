@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use piecrust_client::{
     Asked, Config, LayoutFile, SettingsFile, asked, connect_beside_this_program, doctor, usage,
+    version,
 };
 
 const NAME: &str = "piecrust-gui";
@@ -20,7 +21,7 @@ fn main() -> ExitCode {
             piecrust_gui::run(connect_beside_this_program, open, layout, settings);
             return ExitCode::SUCCESS;
         }
-        Ok(Asked::Version) => format!("{NAME} {}", env!("CARGO_PKG_VERSION")),
+        Ok(Asked::Version) => version(NAME),
         Ok(Asked::Help) => usage(NAME),
         Ok(Asked::Doctor) => {
             let (report, well) = doctor();

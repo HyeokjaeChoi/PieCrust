@@ -36,6 +36,15 @@ impl Ui {
         thread::park_timeout(Duration::from_millis(300));
     }
 
+    /// Turns of the loop until nothing is read aloud any more.
+    fn hears_out(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.app.next_change().is_some() {
+            assert!(Instant::now() < deadline, "it reads on: {}", self.screen());
+            self.pass(Duration::from_millis(10));
+        }
+    }
+
     /// Turns of the loop for this long.
     fn pass(&mut self, time: Duration) {
         let end = Instant::now() + time;
@@ -277,6 +286,8 @@ fn issue_107_words_that_no_press_ended_are_not_sent() {
             .iter()
             .any(|sent| matches!(sent, Command::Submit(_)))
     );
+    // The card was announced aloud. While that goes on, Ctrl+C stops it and leaves the words.
+    ui.hears_out();
     // With other words in the input, the press sends nothing either.
     ui.ctrl('c');
     // Until then Enter is held: the words came by themselves.

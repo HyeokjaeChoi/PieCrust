@@ -28,10 +28,11 @@ use piecrust_protocol::{Places, SessionEntry, SessionId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::apart::Apart;
 use crate::costs::hand_on;
 use crate::points::{RESTORE, RESTORED, restored};
 use crate::run_dir::Directory;
-use crate::start::{directory_problem, own_directory, replace, small_text, sweep};
+use crate::start::{directory_problem, own_directory, replace, replace_on_disk, small_text, sweep};
 use crate::{Choice, Left, Programs, Refusal, Stays};
 
 /// A path and the beginning of a prompt.
@@ -72,6 +73,17 @@ pub struct About {
     /// The session and the message of the user that this one was branched before.
     #[serde(default)]
     pub from: Option<(SessionId, ItemId)>,
+    /// If `workspace` is a folder that was made for this session.
+    #[serde(default)]
+    pub apart: Option<Apart>,
+}
+
+impl About {
+    /// The folder that the user chose. Its policy file is the one that counts.
+    pub fn chosen(&self) -> &Path {
+        let apart = self.apart.as_ref();
+        apart.map_or(&self.workspace, |apart| &apart.origin)
+    }
 }
 
 /// A session that this process has to itself until it drops this.
@@ -79,7 +91,7 @@ pub struct About {
 pub struct Held {
     directory: PathBuf,
     /// Closing it gives the lock back.
-    _lock: File,
+    lock: File,
 }
 
 /// Every session that was given a prompt or still runs, the last used first.
@@ -91,20 +103,23 @@ pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
     };
     // A session that cannot be read is left out. It must not hide the others.
     let entry = |id: SessionId| {
+        let about: About = read(&sessions.join(id.as_str()).join(ABOUT), MAX_ABOUT)?;
+        let workspace = Text::new(&about.chosen().to_string_lossy());
         let About {
-            workspace,
             first_prompt,
             last_used,
             approvals,
+            apart,
             ..
-        } = read(&sessions.join(id.as_str()).join(ABOUT), MAX_ABOUT)?;
+        } = about;
         let name = small_text(&sessions.join(id.as_str()).join(NAME), MAX_NAME);
         let running = is_running(places, &id);
         // ponytail: what a session without a prompt leaves is hidden and stays on the disk, some
         // hundred bytes each. Remove it here, under its lock, if that ever adds up.
         (running || !first_prompt.is_empty()).then(|| SessionEntry {
             id,
-            workspace: Text::new(&workspace.to_string_lossy()),
+            workspace,
+            branch: apart.map(|apart| Text::new(&apart.branch)),
             name: name.ok().map(|name| Text::new(&name)),
             first_prompt: Text::new(&first_prompt),
             last_used,
@@ -156,7 +171,7 @@ pub fn hold(places: &Places, id: &SessionId) -> Result<Option<Held>, Refusal> {
     match file.try_lock() {
         Ok(()) => Ok(Some(Held {
             directory,
-            _lock: file,
+            lock: file,
         })),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(error)) => Err(problem(error)),
@@ -169,8 +184,19 @@ impl Held {
         about_in(&self.directory)
     }
 
+    /// Whoever has it open keeps the session from everybody else.
+    pub fn lock(&self) -> &File {
+        &self.lock
+    }
+
     pub fn write_about(&self, about: &About) -> io::Result<()> {
         self.write(ABOUT, about)
+    }
+
+    /// As [`write_about`](Self::write_about), and a power failure does not bring the older one back.
+    pub fn write_about_on_disk(&self, about: &About) -> io::Result<()> {
+        let json = serde_json::to_vec(about)?;
+        replace_on_disk(&self.directory.join(ABOUT), &mut &*json)
     }
 
     /// The images that the model of the session has: their copies and their bytes in base64.

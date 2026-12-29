@@ -169,11 +169,11 @@ impl Sessions {
 
     /// The first prompt or the name of the user. Empty if there is neither, nothing if the list
     /// does not have the session.
-    pub(crate) fn title(&self, id: &str) -> Option<&str> {
+    pub(crate) fn title(&self, id: &str) -> Option<String> {
         let mut entries = self.entries.iter().flatten();
         entries
             .find(|entry| entry.id.as_str() == id)
-            .map(SessionEntry::title)
+            .map(|entry| entry.title().into_owned())
     }
 
     pub(crate) fn close_menu(&mut self) {

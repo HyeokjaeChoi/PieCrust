@@ -5,13 +5,14 @@
 //! first, and only a key that Enter does not give agrees to it.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::{Ask, Command, Found, MAX_SERVERS, OFFER_WARNING, Server, Servers};
+use piecrust_client::{Ask, Command, Found, MAX_SERVERS, OFFER_WARNING, Server, Servers, Yes};
 use piecrust_core::{Session, Source, Text};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+use crate::shared::consent::Consent;
 use crate::shared::keys::Key;
 use crate::shared::menu::{Does, Entry, Overlay};
 use crate::shared::scroll::Scroll;
@@ -28,9 +29,7 @@ pub(crate) const ENTRY: Entry = Entry {
 /// The warning, for the server on this port.
 struct Confirm {
     port: u16,
-    /// Whether the last frame showed all of it. Nothing before the first one, so that a key that
-    /// was typed before it agrees to nothing.
-    whole: Option<bool>,
+    consent: Consent,
 }
 
 #[derive(Default)]
@@ -77,7 +76,8 @@ impl Page {
             if let Some(address) = &server.address {
                 return Reply::Open(address.clone());
             }
-            self.confirm = Some(Confirm { port, whole: None });
+            let consent = Consent::default();
+            self.confirm = Some(Confirm { port, consent });
             Reply::Redraw
         } else if keys::WITHDRAW.is(key) && server.address.is_some() {
             self.why = None;
@@ -175,7 +175,8 @@ impl Confirm {
         let at = paint_wrapped(buffer, place, at, &server, theme::PLAIN);
         let end = paint_wrapped(buffer, place, at + 1, OFFER_WARNING, theme::PLAIN);
         // A wide character has no room in one column.
-        self.whole = Some(place.width >= 2 && end <= usize::from(area.height));
+        let whole = place.width >= 2 && end <= usize::from(area.height);
+        self.consent.drawn(whole);
     }
 }
 
@@ -212,13 +213,18 @@ impl Overlay for Page {
         self.confirm.take_if(|confirm| !runs(confirm.port));
     }
 
+    fn consent(&mut self) -> Option<&mut Consent> {
+        self.confirm.as_mut().map(|confirm| &mut confirm.consent)
+    }
+
     fn source(&self) -> Option<Source> {
         (!self.list.is_empty()).then_some(Source::Inside)
     }
 
     fn hints(&self) -> Vec<Key> {
-        if self.confirm.is_some() {
-            return vec![keys::YES, keys::ESCAPE.to("취소")];
+        if let Some(confirm) = &self.confirm {
+            let yes = keys::YES.once(confirm.consent.counts());
+            return vec![yes, keys::ESCAPE.to("취소")];
         }
         let Some(server) = self.list.get(self.at) else {
             return Vec::new();
@@ -243,7 +249,7 @@ impl Overlay for Page {
     }
 
     fn key(&mut self, key: &KeyEvent) -> Reply {
-        let Some(&Confirm { port, whole }) = self.confirm.as_ref() else {
+        let Some(Confirm { port, consent }) = &self.confirm else {
             return self.press_on_list(key);
         };
         if keys::ESCAPE.is(key) {
@@ -251,13 +257,14 @@ impl Overlay for Page {
             return Reply::Redraw;
         }
         // Nothing else means anything here, Enter least of all.
-        match whole {
-            Some(true) if keys::YES.is(key) => {
+        match consent.given() {
+            Yes::Counts if keys::YES.is(key) => {
+                let offer = Ask::Offer(*port);
                 self.confirm = None;
-                Reply::Send(Command::Ask(Ask::Offer(port)))
+                Reply::Send(Command::Ask(offer))
             }
             // One short row: it is read on the narrow screen that brought it.
-            Some(false) if keys::YES.is(key) => Reply::Say("창을 키워야 열립니다"),
+            Yes::Unread if keys::YES.is(key) => Reply::Say("창을 키워야 열립니다"),
             _ => Reply::Nothing,
         }
     }

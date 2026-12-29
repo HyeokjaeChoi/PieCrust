@@ -454,6 +454,8 @@ async fn converse(
     let (back_in, mut back) = mpsc::channel(1);
     let (asked_in, mut asked) = mpsc::channel(1);
     let (ping, pong) = (Notify::new(), Notify::new());
+    // While a prompt waits for the files to be taken, nobody reads what the UI says.
+    let (busy, mut waits) = watch::channel(false);
     let reading = async {
         let mut incoming = Incoming::new(MAX_TO_SESSION);
         let mut left = Vec::new();
@@ -502,10 +504,12 @@ async fn converse(
                     steers,
                     files,
                 } => {
+                    busy.send_replace(true);
                     let taken = match () {
                         () if text.len() > MAX_PROMPT => Err(text),
                         () => handle.attach(text, steers, files).await,
                     };
+                    busy.send_replace(false);
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()
                     {
@@ -517,11 +521,13 @@ async fn converse(
                     let (ToSession::Submit(text) | ToSession::Steer(text)) = message else {
                         continue;
                     };
+                    busy.send_replace(true);
                     let taken = match () {
                         () if text.len() > MAX_PROMPT => Err(text),
                         () if steers => handle.steer(text).await,
                         () => handle.submit(text).await,
                     };
+                    busy.send_replace(false);
                     if let Err(text) = taken
                         && back_in.send(ToUi::Returned(text)).await.is_err()
                     {
@@ -590,8 +596,12 @@ async fn converse(
         loop {
             due.tick().await;
             ping.notify_one();
-            if timeout(silence, pong.notified()).await.is_err() {
-                return;
+            while timeout(silence, pong.notified()).await.is_err() {
+                // `reading` is looked at first, so what came before has been read if it is free.
+                if !*waits.borrow() {
+                    return;
+                }
+                drop(waits.wait_for(|waits| !waits).await);
             }
         }
     };

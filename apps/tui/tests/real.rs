@@ -25,7 +25,6 @@ const CTRL_HOME: &str = "\u{1b}[1;5H";
 const PAGE_DOWN: &str = "\u{1b}[6~";
 const CTRL_S: &str = "\u{13}";
 const CTRL_T: &str = "\u{14}";
-const DOWN: &str = "\u{1b}[B";
 
 fn bash(command: &str) -> Reply {
     let input = format!("{{\"command\":\"{command}\"}}");
@@ -57,7 +56,7 @@ fn start_in(
 fn end(mut shell: Shell) {
     shell.write("/종료\r");
     shell.until_shows("이 세션을 끝낼까요?");
-    shell.write(&format!("{DOWN}\r"));
+    shell.agree("세션 종료");
     shell.until_shows("끝난 세션입니다");
     shell.write(CTRL_D);
     assert_eq!(shell.ended().0, "0");
@@ -123,13 +122,7 @@ fn cp12_user_cannot_work_with_the_agent_in_the_terminal() -> Tried {
 /// Answers the question on the screen when it takes a yes. A key that comes with the first frame
 /// is not for it.
 fn answer(shell: &mut Shell, key: &str) {
-    let counts = |screen: &vt100::Screen| {
-        let rows: Vec<String> = screen.rows(0, 80).collect();
-        let at = rows.iter().position(|row| row.starts_with("  Ctrl+Y"));
-        // The label is no longer dim.
-        at.is_some_and(|at| !screen.cell(u16::try_from(at).unwrap(), 2).unwrap().dim())
-    };
-    shell.until("the yes opens", counts);
+    shell.until_bright("Ctrl+Y");
     shell.write(key);
 }
 
@@ -287,7 +280,7 @@ fn cp11_new_build_cannot_open_the_session_of_the_old_one() -> Tried {
     shell.until_shows("Enter를 누르면 다시 시작할지 묻습니다");
     shell.write("\r");
     shell.until_shows("이 세션을 돌리고 있습니다");
-    shell.write(&format!("{DOWN}\r"));
+    shell.agree("세션을 끝내고 다시 시작");
     shell.until_shows("▸ 질문");
     shell.write("또 질문\r");
     shell.until_shows("새 빌드의 답");
@@ -336,8 +329,17 @@ fn cp12_reason_why_no_session_starts_is_not_said() -> Tried {
         "{raw}"
     );
     let (status, raw) = said(&["--version"])?;
-    let version = concat!("piecrust ", env!("CARGO_PKG_VERSION"));
-    assert!(status == "0" && raw.contains(version), "{raw}");
+    assert!(status == "0", "{raw}");
+    // What the build was made of.
+    for line in [
+        concat!("piecrust ", env!("CARGO_PKG_VERSION")),
+        "commit not recorded in a debug build",
+        "protocol ",
+        "pi 1.10.0",
+        "rune 770d5997031ed8b092f0b4903035e06f94d26528",
+    ] {
+        assert!(raw.contains(line), "{line}: {raw}");
+    }
     fs::remove_file(home.path().join("bin/piecrust-session"))?;
     let (status, raw) = said(&[])?;
     assert!(status == "1" && raw.contains("piecrust-session"), "{raw}");

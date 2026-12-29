@@ -84,6 +84,7 @@ fn cp25_server_is_offered_without_the_users_word() {
     assert_eq!(ui.opened(), None);
 
     ui.key(KeyCode::Enter, NONE);
+    ui.wait();
     ui.write("y");
     assert_eq!(ui.sent(), offer);
     ui.write("y");
@@ -105,6 +106,7 @@ fn cp25_server_is_offered_without_the_users_word() {
         ] {
             ui.servers(one.clone());
             ui.key(KeyCode::Enter, NONE);
+            ui.wait();
             // As a Korean input source sends the same key.
             ui.write("ㅛ");
             assert!(ui.sent().contains(&offer[0]));
@@ -135,6 +137,7 @@ fn cp25_server_is_offered_without_the_users_word() {
         ui.screen()
     );
     ui.resize(80, 24);
+    ui.wait();
     ui.write("y");
     assert_eq!(ui.sent(), offer);
 }
@@ -245,4 +248,15 @@ fn cp10_page_of_servers_disguises_itself() {
         assert_eq!(ui.sent(), []);
         assert_eq!(ui.opened(), None);
     }
+}
+
+#[test]
+fn cp25_yes_from_before_the_warning_opens_a_server() {
+    let mut ui = Ui::new(80, 24);
+    ui.servers([server(5173, true, None)]);
+    ui.open_servers();
+    ui.key(KeyCode::Enter, NONE);
+    ui.press_too_early(KeyCode::Char('y'));
+    ui.key(KeyCode::Char('y'), NONE);
+    assert_eq!(ui.sent(), [Command::Ask(Ask::Offer(5173))]);
 }

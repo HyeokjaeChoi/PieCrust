@@ -38,6 +38,9 @@ const CUT_TIME: Duration = Duration::from_secs(60 * 60);
 /// What the API asks for one web search, in billionths of a dollar: 10 dollars for 1,000. The tokens of
 /// the results come on top. One that fails costs nothing.
 const SEARCH: u64 = 10_000_000;
+/// Tokens cost this many times as much, over this, where the settings of the user's account bind the
+/// work to one country. No request says so, only the answer.
+const BOUND: (u64, u64) = (11, 10);
 /// Beginnings of conversations whose number of tokens is remembered.
 const COUNTED: usize = 64;
 
@@ -66,10 +69,24 @@ pub struct Model {
     pub id: &'static str,
     pub name: &'static str,
     pub price: Price,
-    /// The most tokens that one image has. `None` if its maker does not say.
+    /// The most tokens that one image has, 0 for a model that gets none. `None` if its maker does not
+    /// say.
     pub image: Option<u64>,
     /// The most tokens that it can read.
     pub window: u64,
+    /// The longest answer, if the documents do not say that the number in the request bounds what
+    /// the model thinks too. Otherwise 0.
+    pub longest: u64,
+    /// Whether the user's account can bind its work to one country, for more money.
+    pub binds: bool,
+}
+
+impl Model {
+    /// What is held for each request, however short it is, if nothing in it bounds the answer.
+    pub fn least(&self) -> Option<u64> {
+        let answer = self.longest.saturating_mul(self.price.output);
+        (answer > 0).then(|| answer.div_ceil(1_000))
+    }
 }
 
 pub(crate) const fn model(id: &'static str, name: &'static str, price: Price) -> Model {
@@ -79,63 +96,73 @@ pub(crate) const fn model(id: &'static str, name: &'static str, price: Price) ->
         price,
         image: Some(IMAGE),
         window: u64::MAX,
+        longest: 0,
+        binds: false,
+    }
+}
+
+/// One of Anthropic since 4.6.
+const fn binds(id: &'static str, name: &'static str, price: Price) -> Model {
+    Model {
+        binds: true,
+        ..model(id, name, price)
     }
 }
 
 /// Those of Anthropic that pi offers, and those that may answer.
 pub const MODELS: [Model; 19] = [
-    model(
+    binds(
         "claude-fable-5-2",
         "Fable 5.2",
         price(8_000, 10_000, 200, 40_000),
     ),
-    model(
+    binds(
         "claude-mythos-5-2",
         "Mythos 5.2",
         price(8_000, 10_000, 200, 40_000),
     ),
-    model(
+    binds(
         "claude-fable-5-1",
         "Fable 5.1",
         price(10_000, 12_500, 250, 50_000),
     ),
-    model(
+    binds(
         "claude-mythos-5-1",
         "Mythos 5.1",
         price(10_000, 12_500, 250, 50_000),
     ),
-    model(
+    binds(
         "claude-fable-5",
         "Fable 5",
         price(10_000, 12_500, 1_000, 50_000),
     ),
-    model(
+    binds(
         "claude-mythos-5",
         "Mythos 5",
         price(10_000, 12_500, 1_000, 50_000),
     ),
-    model(
+    binds(
         "claude-opus-5-6",
         "Opus 5.6",
         price(4_000, 5_000, 200, 20_000),
     ),
-    model(
+    binds(
         "claude-opus-5-5",
         "Opus 5.5",
         price(4_000, 5_000, 200, 20_000),
     ),
-    model("claude-opus-5", "Opus 5", price(5_000, 6_250, 500, 25_000)),
-    model(
+    binds("claude-opus-5", "Opus 5", price(5_000, 6_250, 500, 25_000)),
+    binds(
         "claude-opus-4-8",
         "Opus 4.8",
         price(5_000, 6_250, 500, 25_000),
     ),
-    model(
+    binds(
         "claude-opus-4-7",
         "Opus 4.7",
         price(5_000, 6_250, 500, 25_000),
     ),
-    model(
+    binds(
         "claude-opus-4-6",
         "Opus 4.6",
         price(5_000, 6_250, 500, 25_000),
@@ -145,27 +172,27 @@ pub const MODELS: [Model; 19] = [
         "Opus 4.5",
         price(5_000, 6_250, 500, 25_000),
     ),
-    model(
+    binds(
         "claude-sonnet-5-6",
         "Sonnet 5.6",
         price(2_000, 2_500, 100, 10_000),
     ),
-    model(
+    binds(
         "claude-sonnet-5-5",
         "Sonnet 5.5",
         price(2_000, 2_500, 100, 10_000),
     ),
-    model(
+    binds(
         "claude-sonnet-5",
         "Sonnet 5",
         price(2_000, 2_500, 200, 10_000),
     ),
-    model(
+    binds(
         "claude-sonnet-4-6",
         "Sonnet 4.6",
         price(3_000, 3_750, 300, 15_000),
     ),
-    model("claude-haiku-5-5", "Haiku 5.5", price(100, 125, 10, 500)),
+    binds("claude-haiku-5-5", "Haiku 5.5", price(100, 125, 10, 500)),
     model(
         "claude-haiku-4-5",
         "Haiku 4.5",
@@ -225,6 +252,9 @@ pub struct Tokens {
     pub output: u64,
     /// Web searches that the model has made in the API.
     pub searches: u64,
+    /// The API says that it worked wherever it had room, which has the usual price. As long as it has
+    /// not said so, the higher one counts.
+    pub everywhere: bool,
 }
 
 impl Tokens {
@@ -250,11 +280,15 @@ fn cost(model: &str, fast: bool, tokens: &Tokens) -> Option<u64> {
         (tokens.read, price.read),
         (tokens.output, price.output),
     ];
-    let searches = tokens.searches.saturating_mul(SEARCH);
-    let billionths = parts.iter().fold(searches, |sum, (tokens, price)| {
+    let billionths = parts.iter().fold(0_u64, |sum, (tokens, price)| {
         sum.saturating_add(tokens.saturating_mul(price * times))
     });
-    Some(billionths.div_ceil(1_000))
+    let billionths = match known.binds && !tokens.everywhere {
+        true => billionths.saturating_mul(BOUND.0).div_ceil(BOUND.1),
+        false => billionths,
+    };
+    let searches = tokens.searches.saturating_mul(SEARCH);
+    Some(billionths.saturating_add(searches).div_ceil(1_000))
 }
 
 /// What the user chose for the requests of a session. Nothing inside can say it, and what a
@@ -665,7 +699,10 @@ impl Ledger {
         let known = match &end {
             End::Free | End::Unsaid => None,
             End::Counted(attempts) => attempts.first().map(|(model, tokens)| (model, tokens)),
-            End::Cut { by, begun, .. } => by.as_ref().zip(begun.as_ref()),
+            End::Cut { by, begun, .. } => {
+                let begins = makers::of(hold.asked()).is_some_and(|maker| maker.way.begins());
+                begins.then_some(by.as_ref().zip(begun.as_ref())).flatten()
+            }
         };
         if let (Some((model, tokens)), Some(mark)) = (known, hold.mark)
             && same(model, hold.asked())
