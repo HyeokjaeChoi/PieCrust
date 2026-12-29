@@ -1,0 +1,138 @@
+name: Fresh clone
+
+# The build that README.md describes, from a clone, with no cache and with no more than it names.
+# scripts/fresh-clone.test.mjs holds that each command and package of the README is run here.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fresh-clone-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The runners and a container have little disk.
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # A bare Ubuntu: the runner itself has many packages and would hide one that the README lacks.
+  # A container cannot start the sandbox, so this shows the build and no more.
+  linux:
+    runs-on: ubuntu-26.04
+    container:
+      image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    timeout-minutes: 60
+    steps:
+      # The packages of the README. ca-certificates and xz-utils are on every desktop, and
+      # rustup.rs, which the README names, comes as the package rustup.
+      - name: Install what the README names
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends bubblewrap git build-essential curl \
+            libfontconfig1 libxkbcommon-x11-0 libwayland-client0 \
+            libvulkan1 mesa-vulkan-drivers \
+            libsecret-tools gnome-keyring \
+            ca-certificates xz-utils rustup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.1
+      - name: Build as the README says
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
+        run: |
+          git config --global --add safe.directory "$PWD"
+          rustup toolchain install
+          corepack enable; pnpm install --frozen-lockfile --prod
+          cargo build --workspace --release
+          scripts/build-voice.sh target/release
+          target/release/piecrust --version | grep -x "commit $(git rev-parse HEAD)"
+          target/release/piecrust-gui --version
+
+  # The tools of Xcode are on the runner, so this cannot show that the README lacks them.
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.1
+      - name: Build as the README says
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
+        run: |
+          rustup toolchain install
+          corepack enable; pnpm install --frozen-lockfile --prod
+          cargo build --workspace --release
+          scripts/build-voice.sh target/release
+          target/release/piecrust --version | grep -x "commit $(git rev-parse HEAD)"
+          target/release/piecrust-gui --version
+      - name: Make the app
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
+        run: scripts/bundle-macos.sh
+
+  # Windows means a WSL2 distribution: a native build starts no session.
+  wsl:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      WSL_UTF8: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # wsl reads the list of distributions from raw.githubusercontent.com, which has answered 503.
+      - name: Install WSL and the distribution
+        run: |
+          for pause in 15 30 60 120 0; do
+            wsl --install -d Ubuntu-26.04 --no-launch --web-download && exit 0
+            status=$?
+            if [ "$pause" != 0 ]; then sleep "$pause"; fi
+          done
+          exit "$status"
+      - name: Install what the README names
+        run: |
+          wsl -d Ubuntu-26.04 -u root -- bash -eux -s <<'EOF'
+          apt-get update -qq </dev/null
+          apt-get install -y -qq --no-install-recommends bubblewrap git build-essential curl \
+            libfontconfig1 libxkbcommon-x11-0 libwayland-client0 \
+            libvulkan1 mesa-vulkan-drivers \
+            libsecret-tools gnome-keyring \
+            ca-certificates xz-utils rustup </dev/null
+          useradd -m -s /bin/bash dev
+          # A clone with its own .git, where a file has an owner and a mode.
+          git -c safe.directory='*' clone --no-hardlinks . /home/dev/piecrust
+          chown -R dev: /home/dev/piecrust
+          cd /opt
+          curl -fsSLo node.tar.xz https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-x64.tar.xz
+          echo "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6  node.tar.xz" | sha256sum -c
+          mkdir node && tar -xJf node.tar.xz -C node --strip-components=1
+          node/bin/node node/bin/corepack enable
+          EOF
+      - name: Build as the README says
+        run: |
+          wsl -d Ubuntu-26.04 -u dev -- bash -eux -s <<'EOF'
+          cd ~/piecrust
+          export PATH="/opt/node/bin:$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+          rustup toolchain install </dev/null
+          # root has enabled corepack above.
+          pnpm install --frozen-lockfile --prod </dev/null
+          cargo build --workspace --release </dev/null
+          scripts/build-voice.sh target/release </dev/null
+          target/release/piecrust --version | grep -x "commit $(git rev-parse HEAD)"
+          target/release/piecrust-gui --version
+          EOF

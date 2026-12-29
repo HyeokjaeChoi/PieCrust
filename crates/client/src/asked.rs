@@ -28,6 +28,18 @@ pub fn usage(name: &str) -> String {
     )
 }
 
+/// What this build of a UI is made of.
+pub fn version(name: &str) -> String {
+    format!(
+        "{name} {}\ncommit {}\nprotocol {}\npi {}\nrune {}",
+        env!("CARGO_PKG_VERSION"),
+        env!("PIECRUST_COMMIT"),
+        piecrust_protocol::PROTOCOL,
+        env!("PIECRUST_PI"),
+        env!("PIECRUST_RUNE"),
+    )
+}
+
 /// Reads the arguments of this process. An error is a sentence for the user.
 pub fn asked() -> Result<Asked, String> {
     let folder = std::env::current_dir();
@@ -125,6 +137,64 @@ fn same(a: &Path, b: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    mod built {
+        include!("../commit.rs");
+
+        #[test]
+        fn issue_204_release_build_does_not_say_which_commit_it_is() {
+            let folder = std::env::temp_dir().join(format!("piecrust-204-{}", std::process::id()));
+            if folder.exists() {
+                std::fs::remove_dir_all(&folder).unwrap();
+            }
+            std::fs::create_dir_all(&folder).unwrap();
+            let err = git(&folder, &["rev-parse", "HEAD"]).unwrap_err();
+            assert!(err.contains("git exited with"), "{err}");
+            let ok = |arguments: &[&str]| {
+                let result = git(&folder, arguments);
+                assert!(
+                    result
+                        .as_ref()
+                        .err()
+                        .is_none_or(|msg| msg == "git returned empty output"),
+                    "{arguments:?} failed: {result:?}"
+                );
+            };
+            ok(&["init", "-q"]);
+            ok(&["checkout", "-q", "-b", "nested/packed"]);
+            ok(&[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@localhost",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=none",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "x",
+            ]);
+            let commit = git(&folder, &["rev-parse", "HEAD"]).unwrap();
+            assert_eq!(commit.len(), 40);
+            // Packing removes the loose ref and its nested directory; watch_paths must still
+            // watch the closest existing parent directory (refs/heads) inside .git.
+            ok(&["pack-refs", "--all", "--prune"]);
+            let loose = folder.join(".git/refs/heads/nested/packed");
+            assert!(!loose.exists());
+            let watched = watch_paths(&folder);
+            let heads = folder.join(".git/refs/heads");
+            assert!(
+                watched.iter().any(|path| {
+                    std::fs::canonicalize(path).ok() == std::fs::canonicalize(&heads).ok()
+                }),
+                "expected refs/heads in {watched:?}"
+            );
+            std::fs::remove_dir_all(&folder).unwrap();
+        }
+    }
+
     use super::*;
 
     #[test]
