@@ -90,6 +90,8 @@ mod files;
 mod hooks;
 pub mod host_command;
 #[cfg(unix)]
+mod images;
+#[cfg(unix)]
 pub mod index;
 #[cfg(unix)]
 mod instructions;

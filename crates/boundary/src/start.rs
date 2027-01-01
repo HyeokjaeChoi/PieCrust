@@ -40,7 +40,8 @@ use crate::commits::{Brought, Left, NotBrought};
 use crate::costs::{Costs, costs};
 use crate::hooks::{self, Hooks};
 use crate::host_command::Commands;
-use crate::index::{COSTS, SEARCHES};
+use crate::images::images;
+use crate::index::{COSTS, PICTURES, SEARCHES};
 use crate::mcp::{MCP_FILE, Mcp, mcp_account};
 use crate::memory::{self, Notes};
 use crate::points::Points;
@@ -496,6 +497,7 @@ async fn begin(
     let copies = kept.map(|session| session.join("discarded"));
     let cost_record = kept.map(|session| session.join(COSTS));
     let search_record = kept.map(|session| session.join(SEARCHES));
+    let image_record = kept.map(|session| session.join(PICTURES));
     let own_id = session.clone();
 
     let own = Own {
@@ -738,8 +740,11 @@ async fn begin(
         .collect();
     // They keep their ports until there is a better one, so that it is not one of theirs.
     let mut set_aside = Vec::new();
-    let ((spending, costs), search) =
-        part(move || Ok((costs(cost_record), search(search_record)))).await?;
+    let ((spending, costs), search, images) = part(move || {
+        let (search, images) = (search(search_record), images(image_record));
+        Ok((costs(cost_record), search, images))
+    })
+    .await?;
     let proxy = loop {
         let config = Config {
             makers: opened.makers.clone(),
@@ -752,6 +757,7 @@ async fn begin(
             questions: questions.clone(),
             spending: spending.clone(),
             search: search.clone(),
+            images: images.clone(),
             outside: outside.clone(),
         };
         let proxy = Proxy::start(config)

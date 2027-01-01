@@ -290,6 +290,7 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
             NotSent::Limit { .. }
             | NotSent::Unpriced
             | NotSent::Image
+            | NotSent::Estimated
             | NotSent::Damaged
             | NotSent::NotKept => StatusCode::FORBIDDEN,
         };

@@ -594,6 +594,7 @@ fn reason(why: NotSent) -> &'static str {
         NotSent::Image => "image",
         NotSent::Damaged => "damaged",
         NotSent::NotKept => "not kept",
+        NotSent::Estimated => "estimated",
     }
 }
 
