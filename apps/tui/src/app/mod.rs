@@ -8,11 +8,13 @@ mod terminal;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use piecrust_client::approval::Event as Decision;
-use piecrust_client::attach::{Folders, Picked, pick};
+use piecrust_client::attach::{Folders, Picked};
+use piecrust_client::beside::{self, Beside};
 use piecrust_client::branching::{self, Prompt};
 use piecrust_client::browser::Browser;
 use piecrust_client::jobs::{self, Inside};
@@ -32,10 +34,10 @@ use ratatui::layout::Rect;
 
 use crate::app::approval::{Approval, Did};
 use crate::app::ask::{Answer, Ask, Question};
-use crate::pages::branch;
-use crate::pages::chat::{About, Chat};
+use crate::pages::chat::{About, Chat, attached_path};
 use crate::pages::doctor;
 use crate::pages::sessions::Sessions;
+use crate::pages::{aside, branch};
 use crate::shared::consent::Consent;
 use crate::shared::menu::{Does, Entry, Overlay, Shown};
 use crate::shared::text::{
@@ -132,6 +134,8 @@ pub(crate) struct App {
     began: Instant,
     /// When the key was pressed that comes now, if that is not now.
     pressed: Option<Instant>,
+    /// When the last key was pressed: the one that names a file.
+    named: Instant,
     /// When the overlay last moved on by itself.
     moved: Instant,
     /// `NO_COLOR` is not set.
@@ -154,6 +158,7 @@ pub(crate) struct App {
     servers: Servers,
     /// The browser of the panel, without its pictures: a terminal does not watch it.
     browser: Browser,
+    beside: Beside,
     /// The port that the user said yes to, until the answer comes.
     offering: Option<u16>,
     /// For the user's own browser. The loop opens it: the app alone opens nothing.
@@ -189,6 +194,7 @@ impl App {
             pause: Pause::default(),
             began: Instant::now(),
             pressed: None,
+            named: Instant::now(),
             moved: Instant::now(),
             colour,
             settings: Settings::default(),
@@ -201,6 +207,7 @@ impl App {
             copied: None,
             servers: Servers::default(),
             browser: Browser::default(),
+            beside: Beside::default(),
             offering: None,
             to_open: None,
             done: false,
@@ -399,6 +406,13 @@ impl App {
                 Err(why) => self.tell(Told::Problem(why.clone())),
             }
         }
+        let (next, answered) = self.beside.arrived(ask, &found);
+        if matches!(found, Found::Asides(_)) {
+            self.show_beside(answered);
+        }
+        if let Some(next) = next {
+            self.look_for(next);
+        }
         if let Found::Branch(answer) | Found::TakeBack(answer) = &found
             && let Some(pending) = self.pending.take()
         {
@@ -481,6 +495,21 @@ impl App {
         }
     }
 
+    /// `answered`: an answer is there that was not before.
+    fn show_beside(&mut self, answered: bool) {
+        match &mut self.over {
+            Some((own, over)) if self.page == Page::Over => {
+                over.beside(&self.beside);
+                if answered && own.names != aside::ENTRY.names {
+                    self.say(beside::ANSWERED);
+                }
+            }
+            _ if answered => self.say(beside::ANSWERED),
+            _ => {}
+        }
+        self.changed = true;
+    }
+
     pub(crate) fn take_repaint(&mut self) -> bool {
         std::mem::take(&mut self.repaint)
     }
@@ -496,6 +525,10 @@ impl App {
         // Not under a card, which is all that is there.
         if !self.approval.is_open() {
             self.chat.words_seen();
+            if self.page == Page::Chat {
+                let now = self.since_began(self.now);
+                self.chat.files_written(now);
+            }
             if let Some(over) = self.over()
                 && over.written()
             {
@@ -539,7 +572,12 @@ impl App {
         let over = self.over.as_ref().filter(|_| self.page == Page::Over);
         let opens = over.and_then(|(_, over)| over.opens_at());
         let agrees = self.consent().and_then(|consent| consent.opens_at());
+        let files = (self.page == Page::Chat)
+            .then(|| self.chat.files_change_at(self.since_began(self.now)))
+            .flatten()
+            .map(|at| self.began + at);
         let moves = self.moves_at().into_iter().chain(opens).chain(agrees);
+        let moves = moves.chain(files);
         moves.chain(heard).chain(second).min()
     }
 
@@ -566,6 +604,9 @@ impl App {
             (self.moved, self.changed) = (now, true);
         }
         self.changed |= self.approval.tick(now);
+        self.read_done();
+        let covered = self.page != Page::Chat || self.approval.is_open();
+        self.changed |= self.chat.turn_files(self.since_began(now), covered);
         if self.page != Page::Chat {
             self.chat.cover_dictation();
         }
@@ -640,7 +681,7 @@ impl App {
                 // Files were judged by the folder they were picked for, and another one does not
                 // get them unasked.
                 let other = folder != self.folder;
-                let left = other.then(|| self.chat.tray.leave()).flatten();
+                let left = other.then(|| self.chat.leave_files()).flatten();
                 self.folder = folder;
                 self.show(workspace, *session);
                 if let Some(why) = left {
@@ -811,6 +852,8 @@ impl App {
         self.forget_offer();
         self.browser = Browser::default();
         self.show_servers();
+        // What it knew came over the link before.
+        self.beside = Beside::default();
         self.told.take_if(|told| !matches!(told, Told::Left(_)));
         self.approval.forget();
         self.chat.attached();
@@ -994,6 +1037,7 @@ impl App {
 
     fn key(&mut self, key: &KeyEvent) {
         let at = self.pressed.take().unwrap_or(self.now);
+        self.named = at;
         let [since, until] =
             [at, at.max(self.now)].map(|time| time.saturating_duration_since(self.began));
         let paused = self.pause.press((key.code, key.modifiers), since, until);
@@ -1102,7 +1146,7 @@ impl App {
             && !writes
             && let Some(entry) = menu::by_key(key)
         {
-            return self.run(entry);
+            return self.run(entry, "");
         }
         if let Some(consent) = self.consent() {
             consent.pressed(at);
@@ -1217,10 +1261,17 @@ impl App {
         self.sent(sent)
     }
 
-    /// Text of the workspace becomes its path in the input. Anything else waits above it.
+    /// The loop is there, and wakes when a file is read.
+    pub(crate) fn wakes(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.chat.reader.wakes(wake);
+    }
+
+    /// Text of the workspace becomes its path in the input. Anything else waits above it. The file
+    /// is only handed over here, and comes in [`read_done`](Self::read_done).
     fn attach(&mut self, path: &str) {
         self.changed = true;
         if path == "-" {
+            self.chat.reader.cancel_all();
             self.chat.tray.clear();
             return self.chat.clear_draft();
         }
@@ -1228,58 +1279,99 @@ impl App {
             (Some(rest), Some(home)) => home.join(rest),
             _ => PathBuf::from(path),
         };
-        match pick(&path, &self.folder) {
-            Ok(Picked::Mention(file)) => {
-                self.chat.clear_draft();
-                self.chat.mention(&file);
-            }
-            Ok(Picked::File(file)) => match self.chat.tray.add(file) {
-                Ok(()) => self.chat.clear_draft(),
-                Err(why) => self.tell(Told::Problem(Text::new(&why))),
-            },
-            Err(why) => self.tell(Told::Problem(Text::new(&why))),
+        let words = self.chat.written().to_owned();
+        let named = self.since_began(self.named);
+        self.chat.reader.read(&path, words, &self.folder, named);
+        self.chat.clear_draft();
+        self.read_done();
+    }
+
+    /// Takes in what has been read.
+    fn read_done(&mut self) {
+        for done in self.chat.reader.take() {
+            self.changed = true;
+            let why = match done.picked {
+                Ok(Picked::Mention(file)) => {
+                    self.chat.mention(&file);
+                    continue;
+                }
+                Ok(Picked::File(file)) => match self.chat.tray.add_named(file, done.named) {
+                    Ok(()) => continue,
+                    Err(why) => why,
+                },
+                Err(why) => why,
+            };
+            // The command stands in the input again, so that the path can be corrected. Not over
+            // what was written meanwhile: then the message names the path.
+            let why = if self.chat.has_draft() {
+                let path = attached_path(&done.words).unwrap_or_default();
+                format!("{path}: {why}")
+            } else {
+                self.chat.returned(&done.words);
+                why
+            };
+            self.tell(Told::Problem(Text::new(&why)));
         }
     }
 
-    fn run(&mut self, entry: &'static Entry) {
+    fn since_began(&self, at: Instant) -> Duration {
+        at.saturating_duration_since(self.began)
+    }
+
+    /// Whether a file that was named has not come yet.
+    #[cfg(test)]
+    pub(crate) fn waits_for_reads(&self) -> bool {
+        !self.chat.reader.waiting().is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reads_with(&mut self, read: piecrust_client::attach::ReadFile) {
+        self.chat.reader.reads_with(read);
+    }
+
+    fn run(&mut self, entry: &'static Entry, words: &str) {
         match entry.does {
             Does::Go(place) => self.go(place),
             Does::Send(command) => self.obey(Reply::Send(command())),
             Does::Write(words) => self.obey(Reply::Write(words)),
-            Does::Open(overlay) => {
-                if let Some(last) = self.over.take_if(|(_, over)| over.stays()) {
-                    self.kept = Some(last);
-                }
-                let kept = self.kept.take_if(|(own, _)| own.names == entry.names);
-                let mut over = kept.map_or_else(overlay, |(_, over)| over);
-                over.servers(&self.servers);
-                over.browser(&self.browser);
-                self.over = Some((entry, over));
-                self.page = Page::Over;
-                let now = self.now;
-                if let Some((_, over)) = &mut self.over {
-                    over.given(&self.put_away);
-                }
-                // A page that was kept has been away.
-                if let Some(consent) = self.consent() {
-                    consent.gone();
-                }
-                let lists = self.over().is_some_and(|over| {
-                    over.tick(now);
-                    over.lists()
-                });
-                // Nobody to ask: the page shows what it has without the names.
-                if lists {
-                    self.desk.send(Command::ListSessions).ok();
-                }
-                self.look();
-                self.configure(None);
-                if self.over().is_some_and(|over| over.diagnoses()) {
-                    self.diagnose();
-                }
-                self.changed = true;
-            }
+            Does::Open(overlay) => self.lay_over(entry, overlay),
+            Does::Begin(overlay) => self.lay_over(entry, || overlay(words)),
         }
+    }
+
+    fn lay_over(&mut self, entry: &'static Entry, overlay: impl FnOnce() -> Box<dyn Overlay>) {
+        if let Some(last) = self.over.take_if(|(_, over)| over.stays()) {
+            self.kept = Some(last);
+        }
+        let kept = self.kept.take_if(|(own, _)| own.names == entry.names);
+        let mut over = kept.map_or_else(overlay, |(_, over)| over);
+        over.servers(&self.servers);
+        over.browser(&self.browser);
+        over.beside(&self.beside);
+        self.over = Some((entry, over));
+        self.page = Page::Over;
+        let now = self.now;
+        if let Some((_, over)) = &mut self.over {
+            over.given(&self.put_away);
+        }
+        // A page that was kept has been away.
+        if let Some(consent) = self.consent() {
+            consent.gone();
+        }
+        let lists = self.over().is_some_and(|over| {
+            over.tick(now);
+            over.lists()
+        });
+        // Nobody to ask: the page shows what it has without the names.
+        if lists {
+            self.desk.send(Command::ListSessions).ok();
+        }
+        self.look();
+        self.configure(None);
+        if self.over().is_some_and(|over| over.diagnoses()) {
+            self.diagnose();
+        }
+        self.changed = true;
     }
 
     fn go(&mut self, place: Place) {
@@ -1312,7 +1404,7 @@ impl App {
                 return;
             }
             Place::Merge => return self.copy_merge(),
-            Place::Doctor => return self.run(&doctor::ENTRY),
+            Place::Doctor => return self.run(&doctor::ENTRY, ""),
             Place::Find => {
                 self.chat.find("");
                 Page::Chat
@@ -1438,7 +1530,11 @@ impl App {
             Reply::Go(place) => self.go(place),
             Reply::Run(entry) => {
                 self.chat.clear_draft();
-                self.run(entry);
+                self.run(entry, "");
+            }
+            Reply::Begin(entry, words) => {
+                self.chat.clear_draft();
+                self.run(entry, &words);
             }
             Reply::Copy(text) => {
                 self.copied = Some(text);

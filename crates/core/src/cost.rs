@@ -4,8 +4,9 @@
 //! comes from inside, and all of it is an estimate.
 
 use piecrust_policy::cost::{
-    FAST, FAST_TIMES, MODELS, PRICES_OF, Price, all_stand_ins, known, stand_ins,
+    FAST, FAST_TIMES, MODELS, Model, PRICES_OF, Price, all_stand_ins, known, stand_ins,
 };
+use piecrust_policy::makers::{MAKERS, advisor};
 use serde::{Deserialize, Serialize};
 
 use crate::source::{Source, Sourced};
@@ -28,6 +29,9 @@ pub struct Cost {
     pub fast: Vec<Text>,
     /// Those that may answer when another one refuses.
     pub fallbacks: Vec<Text>,
+    /// The agent may ask a stronger model for advice.
+    #[serde(default)]
+    pub advice: bool,
     /// The model that was asked last, and the one that answered.
     pub last: Option<(Text, Text)>,
     /// Since the user did something last, a request was not sent because it may have cost more than
@@ -87,6 +91,11 @@ impl Cost {
             ),
             (false, false, false, false) => None,
         }
+    }
+
+    /// Whether the user has to do something before the next request can be sent.
+    pub(crate) fn holds_back(&self) -> bool {
+        self.over || self.damaged || (self.unkept && self.limit.is_some())
     }
 
     /// What the user reads who has a limit and chooses this model, if that may come as a surprise.
@@ -156,7 +165,7 @@ impl Cost {
     }
 
     /// What can be turned on, and what that costs.
-    pub fn groups(&self) -> [Group; 2] {
+    pub fn groups(&self) -> [Group; 3] {
         let on = |chosen: &[Text], id: &str| chosen.iter().any(|other| other.as_str() == id);
         let fast = FAST.iter().map(|id| {
             let on = on(&self.fast, id);
@@ -204,6 +213,19 @@ impl Cost {
                     .to_owned(),
                 switches: fallbacks.collect(),
             },
+            Group {
+                title: "조언",
+                note: "에이전트가 어려운 질문 하나를 같은 회사의 더 센 모델에게 물을 수 있습니다. \
+                       메시지 하나에 세 번까지이고, 에이전트가 고른 글과 파일만 갑니다. 끄면 \
+                       에이전트에게 이 도구가 없습니다."
+                    .to_owned(),
+                switches: vec![Switch {
+                    name: "더 센 모델에게 조언받기".to_owned(),
+                    about: advice(),
+                    on: self.advice,
+                    order: Order::Advice(!self.advice),
+                }],
+            },
         ]
     }
 
@@ -215,6 +237,37 @@ impl Cost {
              콘솔에서 정하세요."
         )
     }
+}
+
+/// Tokens of a question with some files, and of an answer that was thought about: an example.
+const QUESTION: u64 = 20_000;
+const ANSWER: u64 = 4_000;
+
+/// Who is asked for advice, and what one question costs then.
+fn advice() -> String {
+    let models = || MAKERS.iter().flat_map(|maker| maker.models);
+    let asked = models().filter_map(|asked| {
+        let by = |model: &&Model| advisor(model.id) == Some(asked);
+        let mut by: Vec<_> = models()
+            .filter(by)
+            .map(|model| family(model.name))
+            .collect();
+        by.dedup();
+        let price = &asked.price;
+        let costs = QUESTION * price.input + ANSWER * price.output;
+        let costs = dollars(costs.div_ceil(1_000));
+        (!by.is_empty()).then(|| format!("{}: {}에게 약 {costs}.", by.join(", "), asked.name))
+    });
+    let asked: Vec<_> = asked.collect();
+    format!(
+        "질문 하나의 비용(글과 파일 {QUESTION} 토큰, 답 {ANSWER} 토큰일 때): {} 비용 한도에 들어갑니다.",
+        asked.join(" ")
+    )
+}
+
+/// The name without its version.
+fn family(name: &str) -> &str {
+    name.rsplit_once(' ').map_or(name, |(family, _)| family)
 }
 
 /// Beside a model that runs in fast mode.

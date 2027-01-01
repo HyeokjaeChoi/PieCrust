@@ -54,12 +54,27 @@ pub(super) const PANEL: Panel = Panel {
                 Some(memory::view(&app.beside.memory, session, title, k, port))
             }
             Tab::Hooks => {
-                let found = app.beside.plugins.as_ref();
-                Some(plugins::view(found, app.chat.session(), k, App::ask))
+                let port: Port<App, plugins::Page> = Port {
+                    get: |app| &app.beside.plugins,
+                    get_mut: |app| &mut app.beside.plugins,
+                    ask: App::ask,
+                };
+                let session = app.chat.session();
+                Some(plugins::view(&app.beside.plugins, session, k, port))
             }
         };
-        let tabs = guidance::tabs(guidance.tab, k, pick);
-        let laid = |app: &mut App, rect| app.beside.memory.body_at(rect);
+        let problem = match guidance.tab {
+            Tab::Hooks => plugins::problem(&app.beside.plugins, k),
+            Tab::Instructions | Tab::Notes => None,
+        };
+        let tabs = col()
+            .w_full()
+            .child(guidance::tabs(guidance.tab, k, pick))
+            .children(problem);
+        let laid = |app: &mut App, rect| {
+            app.guidance_body = rect;
+            app.beside.memory.body_at(rect);
+        };
         let calls = guidance::Calls {
             ask: App::ask,
             flip: |app: &mut App| app.beside.guidance.flip(),
@@ -123,5 +138,14 @@ impl App {
         let session = self.chat.session();
         let memory = &mut self.beside.memory;
         memory.tick(now, built, covered, session, sight, tx)
+    }
+
+    /// Runs with every turn of the window: the yes to a plugin waits for its end to be in sight.
+    pub(super) fn tick_plugins(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let built = self.layout.shows(&PANEL) && self.beside.guidance.tab == Tab::Hooks;
+        let over = self.approval.is_open() || self.dialog.is_some() || self.menu.is_open();
+        let covered = over || self.panel_covered();
+        let body = self.guidance_body;
+        self.beside.plugins.tick(now, built, covered, body, tx)
     }
 }

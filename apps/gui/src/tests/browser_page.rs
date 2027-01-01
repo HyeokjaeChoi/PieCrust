@@ -192,7 +192,7 @@ impl Ui {
         found.map(|element| element.rect)
     }
 
-    fn taken(&mut self, taken: Taken) {
+    fn page_taken(&mut self, taken: Taken) {
         self.update(Update::Taken(taken));
     }
 
@@ -1401,7 +1401,7 @@ fn cp24_gui_page_puts_words_into_the_conversation_by_itself() {
 
     // A picked element, behind what was written, with its picture.
     let element = taken("html > body > button", PAGE_JPEG);
-    ui.taken(element.clone());
+    ui.page_taken(element.clone());
     let draft = format!("먼저 쓴 글\n{}", element.quoted());
     assert_eq!(ui.window.state.draft(), draft);
     assert!(ui.shows("요소.jpg"), "{:#?}", ui.texts());
@@ -1429,7 +1429,7 @@ fn cp24_gui_page_puts_words_into_the_conversation_by_itself() {
     let element = taken(&hostile, "");
     assert!(element.element.as_str().len() >= 2048);
     let mut ui = Ui::browsing(WIDE, &running());
-    ui.taken(element.clone());
+    ui.page_taken(element.clone());
     let draft = ui.window.state.draft().to_owned();
     assert_eq!(draft, element.quoted());
     assert!(!draft.contains(['\u{202e}', '\u{2066}']), "{draft:?}");
@@ -1443,7 +1443,7 @@ fn cp24_gui_page_puts_words_into_the_conversation_by_itself() {
     let mut ui = Ui::browsing(WIDE, &running());
     ui.click("textbox", "메시지");
     ui.write("!ls");
-    ui.taken(element.clone());
+    ui.page_taken(element.clone());
     ui.sends_nothing();
     let both = format!("{}\n!ls", element.quoted());
     assert_eq!(ui.enters(), (both, Vec::new()));
@@ -1456,7 +1456,7 @@ fn cp24_gui_page_puts_words_into_the_conversation_by_itself() {
         sent.iter()
             .any(|command| matches!(command, Command::Open(_)))
     );
-    ui.taken(taken("div", PAGE_JPEG));
+    ui.page_taken(taken("div", PAGE_JPEG));
     ui.update(attached(10, "~/work", Session::default()));
     assert_eq!(ui.window.state.draft(), "");
     assert!(!ui.shows("요소.jpg"), "{:#?}", ui.texts());
@@ -1468,7 +1468,7 @@ fn cp24_gui_page_puts_words_into_the_conversation_by_itself() {
         let mut ui = Ui::browsing(WIDE, &running());
         let written = "a".repeat(written);
         ui.update(Update::Returned(written.clone()));
-        ui.taken(element.clone());
+        ui.page_taken(element.clone());
         let draft = ui.window.state.draft();
         if goes {
             assert_eq!(draft.len(), 256 << 10);
@@ -1481,7 +1481,7 @@ fn cp24_gui_page_puts_words_into_the_conversation_by_itself() {
     // Where the panel lies over the input it says that something went in, until the user does
     // something in the browser again. A move of the pointer is not that.
     let mut ui = Ui::browsing(SMALL, &browser);
-    ui.taken(taken("div", ""));
+    ui.page_taken(taken("div", ""));
     assert!(ui.shows(TAKEN_IN), "{:#?}", ui.texts());
     let (x, y) = ui.middle();
     ui.window.pointer_move(x, y);
@@ -1503,7 +1503,7 @@ fn cp24_gui_page_puts_words_into_the_conversation_by_itself() {
     ui.window.pointer_move(x, y);
     ui.window.pointer_down(x, y);
     ui.settle();
-    ui.taken(taken("div", ""));
+    ui.page_taken(taken("div", ""));
     ui.window.pointer_up(x, y);
     ui.settle();
     assert!(ui.shows(TAKEN_IN), "{:#?}", ui.texts());
@@ -1540,7 +1540,7 @@ fn cp24_gui_picture_in_the_draft_is_another_than_the_one_on_the_screen() {
     assert!(ui.shows("첨부는 8개까지입니다"), "{:#?}", ui.texts());
     ui.click("button", "닫기");
     let element = taken("div", &again(&jpeg));
-    ui.taken(element.clone());
+    ui.page_taken(element.clone());
     assert_eq!(ui.window.state.draft(), element.quoted());
     assert!(ui.shows("첨부는 8개까지입니다"), "{:#?}", ui.texts());
     let (_, files) = ui.enters();
@@ -1560,7 +1560,7 @@ fn cp24_gui_picture_in_the_draft_is_another_than_the_one_on_the_screen() {
     shot(&mut ui);
     assert!(ui.shows("첨부는 8개까지입니다"), "{:#?}", ui.texts());
     assert!(!ui.shows(TAKEN_IN), "{:#?}", ui.texts());
-    ui.taken(taken("div", &again(&jpeg)));
+    ui.page_taken(taken("div", &again(&jpeg)));
     assert!(ui.shows("첨부는 8개까지입니다"), "{:#?}", ui.texts());
     assert!(ui.shows(TAKEN_IN), "{:#?}", ui.texts());
 }

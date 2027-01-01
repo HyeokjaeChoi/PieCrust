@@ -221,6 +221,9 @@ pub(super) struct State {
     /// How many windows of pages are gone, which a test has no other way to know.
     #[cfg(test)]
     pub(super) gone: usize,
+    /// For a test: windows of pages of which we have not heard yet.
+    #[cfg(test)]
+    untold: Option<Vec<Window>>,
     /// New ones that came before Chrome said which one is ours.
     windows: Vec<Window>,
     /// The frames that Chrome keeps apart because they are of another site, at any depth: the tab
@@ -928,6 +931,13 @@ impl State {
             self.windows.push(window);
             return Ok(());
         }
+        #[cfg(test)]
+        if !window.opener.is_empty()
+            && let Some(untold) = &mut self.untold
+        {
+            untold.push(window);
+            return Ok(());
+        }
         let opener = |tab: &&mut Tab| tab.target == window.opener;
         if let Some(tab) = self.tabs.iter_mut().find(opener) {
             tab.leaving.push(window.session.clone());
@@ -940,6 +950,26 @@ impl State {
         let go_on = "Runtime.runIfWaitingForDebugger";
         let go_on = orders.order(Some(&window.session), go_on, json!({}));
         go_on.map(drop)
+    }
+
+    /// From now on Chrome is as late with its word of a new window as it likes.
+    #[cfg(test)]
+    pub(super) fn hold_back_windows(&mut self) {
+        self.untold = Some(Vec::new());
+    }
+
+    #[cfg(test)]
+    pub(super) fn held_back(&self) -> usize {
+        self.untold.as_ref().map_or(0, Vec::len)
+    }
+
+    /// The word of them comes now.
+    #[cfg(test)]
+    pub(super) fn hear_of_windows(&mut self) -> Result<(), Gone> {
+        for window in self.untold.take().unwrap_or_default() {
+            self.arrived(window)?;
+        }
+        Ok(())
     }
 
     /// Everything that a tab needs before its first page.

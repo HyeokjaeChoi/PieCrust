@@ -29,6 +29,9 @@ struct Record {
     guessed: u64,
     fast: Vec<String>,
     fallbacks: Vec<String>,
+    /// A record from before there was advice has none.
+    #[serde(default)]
+    advice: bool,
     /// In seconds since 1970. A record from before this was kept has none.
     #[serde(default)]
     cuts: Vec<u64>,
@@ -44,6 +47,7 @@ impl Record {
             guessed: kept.guessed,
             fast: names(&kept.choices.fast),
             fallbacks: names(&kept.choices.fallbacks),
+            advice: kept.choices.advice,
             cuts: kept.cuts.iter().map(Duration::as_secs).collect(),
         }
     }
@@ -55,10 +59,13 @@ impl Record {
             spent: self.spent,
             uncounted: self.uncounted,
             guessed: self.guessed,
-            choices: Choices::of(
-                self.fast.iter().map(String::as_str),
-                self.fallbacks.iter().map(String::as_str),
-            ),
+            choices: Choices {
+                advice: self.advice,
+                ..Choices::of(
+                    self.fast.iter().map(String::as_str),
+                    self.fallbacks.iter().map(String::as_str),
+                )
+            },
             cuts: self.cuts.iter().copied().map(Duration::from_secs).collect(),
         }
     }
@@ -162,6 +169,7 @@ mod tests {
         costs.order(&Order::Fast { model, on: true });
         let model = "claude-opus-4-8".to_owned();
         costs.order(&Order::Fallback { model, on: true });
+        costs.order(&Order::Advice(true));
         costs.order(&Order::Limit(Some(7)));
         let now = costs.now();
         assert_eq!(now.limit, Some(7));

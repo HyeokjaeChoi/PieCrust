@@ -142,6 +142,7 @@ The tab used for the check is closed and the agent is given a new tab. `Page.res
 - 우리가 부르는 `Page.navigate`는 `policy::browser::address`가 만든 주소만 받는다. Chrome은 우리가 시키면 `file:`과 `chrome:`도 연다. `address`는 이름과 비밀번호가 든 주소(`user:pass@`), 443이 아닌 바깥 port, 바깥의 IP 주소를 거절한다. listener도 뒤의 둘을 거절하므로 까닭을 먼저 말하는 것뿐이다.
 - When it tries to go somewhere that is not `http`, `https`, `about`, `blob` or `data`, the page being viewed is left as is and one line says so. A script in a world the page cannot touch blocks it in the `navigate` event. What does the blocking is the list above; the script only keeps an error screen from replacing the page.
 - New window: `Target.closeTarget` on the target attached while paused, immediately followed by `Runtime.runIfWaitingForDebugger`. Until that window is gone, Chrome answers that it delivered input to the page that opened it without delivering it. So input that arrives for that tab in the meantime is held, and when word comes that the window is gone (`Target.detachedFromTarget`), it goes through the same check again and is sent. The address comes from the parent's `Page.windowOpen`. If it was clicked in the user's tab (`userGesture`) and a UI is watching, a new tab is opened per the table above. Otherwise it is not opened and one line says so (also to the agent if it is the agent's tab).
+- Known limit: Chrome tells of the new window only after the page has asked for it. A press or key in the page that opens a window may be lost until Chrome has attached the new one. It never goes to another tab.
 
 ### 한계
 

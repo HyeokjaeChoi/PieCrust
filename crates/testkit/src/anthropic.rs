@@ -1,6 +1,7 @@
 //! A server that answers `POST /v1/messages` from a script, the makers with an API of the Chat
-//! kind at `/chat/completions` and those with one of the Responses kind at `/responses`, over real
-//! HTTP and SSE, and over TLS as the host of every maker when asked to.
+//! kind at `/chat/completions`, those with one of the Responses kind at `/responses` and Google at
+//! `:streamGenerateContent`, over real HTTP and SSE, and over TLS as the host of every maker when
+//! asked to.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -71,6 +72,19 @@ pub struct Request<Body = Value> {
     /// In order, names in lower case.
     pub headers: Vec<(String, String)>,
     pub body: Body,
+}
+
+impl Request {
+    /// The model that a request to the model is for. Google names it in the path, the others in
+    /// the body.
+    pub fn model(&self) -> &str {
+        let in_path = || {
+            let (_, after) = self.path.split_once("/models/")?;
+            Some(after.split_once(":streamGenerateContent")?.0)
+        };
+        let named = self.body["model"].as_str().or_else(in_path);
+        named.unwrap_or_default()
+    }
 }
 
 impl<Body> Request<Body> {
@@ -209,12 +223,10 @@ impl Shared {
         let path = path.unwrap_or(&request.path);
         let chats = path.ends_with("/chat/completions");
         let responds = path.ends_with("/responses");
-        let known =
-            request.method == "POST" && (chats || responds || path.starts_with("/v1/messages"));
-        let model = request.body["model"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
+        let generates = path.contains(":streamGenerateContent");
+        let known = request.method == "POST"
+            && (chats || responds || generates || path.starts_with("/v1/messages"));
+        let model = request.model().to_owned();
         let number = {
             let mut requests = lock(&self.requests);
             requests.push(request);
@@ -227,6 +239,7 @@ impl Shared {
             Some(Way::Mistral { .. }) if chats => Form::Mistral,
             _ if chats => Form::Chat,
             _ if responds => Form::Responses,
+            _ if generates => Form::Google,
             _ => Form::Messages,
         };
         let reply = lock(&self.script).pop_front();
@@ -237,6 +250,10 @@ impl Shared {
                 "api_error",
                 "the script has no more replies",
             ),
+            Some(Reply::Error(status, kind)) if form == Form::Google => {
+                let body = json!({"error": {"code": status, "message": kind, "status": kind}});
+                send(&mut client, &format!("{status} Error"), &body)
+            }
             Some(Reply::Error(status, kind)) => send_error(&mut client, status, kind, kind),
             Some(Reply::Message(blocks)) => {
                 Stream::open(&mut client, number, &model, form)?.message(&blocks)
@@ -272,7 +289,12 @@ impl Shared {
             Some(Reply::BreakOff(blocks, kind)) => {
                 let mut stream = Stream::open(&mut client, number, &model, form)?;
                 stream.blocks(&blocks)?;
-                stream.event("error", json!({"error": {"type": kind, "message": kind}}))?;
+                // Google's client takes an event for an error by the number in it.
+                let error = match form {
+                    Form::Google => json!({"code": 503, "message": kind, "status": kind}),
+                    _ => json!({"type": kind, "message": kind}),
+                };
+                stream.event("error", json!({ "error": error }))?;
                 stream.close()
             }
             Some(Reply::Hang(blocks)) => {
@@ -342,10 +364,11 @@ enum Form {
     /// It writes what the model thinks into the content.
     Mistral,
     Responses,
+    Google,
 }
 
-/// A chunked `text/event-stream` body with Anthropic's events, with pieces of the Chat kind, or
-/// with the events of the Responses kind.
+/// A chunked `text/event-stream` body with Anthropic's events, with pieces of the Chat kind, with
+/// the events of the Responses kind, or with Google's.
 struct Stream<'a, C> {
     client: &'a mut C,
     /// Makes the ids of this message unlike those of the others.
@@ -366,6 +389,9 @@ impl<'a, C: Write> Stream<'a, C> {
             form,
             model,
         };
+        if form == Form::Google {
+            return Ok(stream);
+        }
         if form == Form::Responses {
             let response = json!({
                 "id": format!("resp_fake_{number}"),
@@ -403,7 +429,7 @@ impl<'a, C: Write> Stream<'a, C> {
         }
         let name = match self.form {
             Form::Messages | Form::Responses => format!("event: {kind}\n"),
-            Form::Chat | Form::Mistral => String::new(),
+            Form::Chat | Form::Mistral | Form::Google => String::new(),
         };
         self.write(&format!("{name}data: {data}\n\n"))
     }
@@ -538,7 +564,50 @@ impl<'a, C: Write> Stream<'a, C> {
         Ok(())
     }
 
+    /// One event of Google's: what it has to say of the answer, and the usage so far.
+    fn generated(&mut self, candidate: Value, usage: Value) -> io::Result<()> {
+        let event = json!({
+            "candidates": [candidate],
+            "usageMetadata": usage,
+            "modelVersion": self.model,
+        });
+        self.write(&format!("data: {event}\n\n"))
+    }
+
+    /// Of an answer of Google's. A signature stands beside what it signs, and one of thinking that
+    /// only the API can read beside no text at all.
+    fn parts(&mut self, blocks: &[Block]) -> io::Result<()> {
+        for (index, block) in blocks.iter().enumerate() {
+            let parts = match block {
+                Block::Text(text) => text
+                    .split_inclusive(' ')
+                    .map(|word| json!({"text": word}))
+                    .collect(),
+                Block::Thinking(text) => vec![
+                    json!({"text": text, "thought": true}),
+                    json!({"text": "", "thought": true, "thoughtSignature": "c2ln"}),
+                ],
+                Block::Redacted => vec![json!({"text": "", "thoughtSignature": "c2VjcmV0"})],
+                Block::Tool { name, input } => {
+                    let id = format!("call_fake_{}_{index}", self.number);
+                    let args: Value = serde_json::from_str(input).unwrap_or_default();
+                    let call = json!({"name": name, "args": args, "id": id});
+                    vec![json!({"functionCall": call, "thoughtSignature": "c2ln"})]
+                }
+            };
+            for part in parts {
+                let content = json!({"role": "model", "parts": [part]});
+                let usage = json!({"promptTokenCount": 10, "totalTokenCount": 10});
+                self.generated(json!({ "content": content }), usage)?;
+            }
+        }
+        Ok(())
+    }
+
     fn blocks(&mut self, blocks: &[Block]) -> io::Result<()> {
+        if self.form == Form::Google {
+            return self.parts(blocks);
+        }
         if self.form == Form::Responses {
             return self.items(blocks);
         }
@@ -629,6 +698,22 @@ impl<'a, C: Write> Stream<'a, C> {
     }
 
     fn end(&mut self, reason: &str) -> io::Result<()> {
+        if self.form == Form::Google {
+            // A tool that is called ends an answer in no other way.
+            let reason = if reason == "refusal" {
+                "SAFETY"
+            } else {
+                "STOP"
+            };
+            let usage = json!({
+                "promptTokenCount": 10,
+                "candidatesTokenCount": 15,
+                "thoughtsTokenCount": 5,
+                "totalTokenCount": 30,
+            });
+            self.generated(json!({ "finishReason": reason }), usage)?;
+            return self.close();
+        }
         if self.form == Form::Responses {
             return self.last(reason);
         }

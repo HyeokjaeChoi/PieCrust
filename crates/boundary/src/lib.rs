@@ -71,6 +71,8 @@
 #![deny(clippy::indexing_slicing)]
 
 #[cfg(unix)]
+mod agents;
+#[cfg(unix)]
 pub mod apart;
 pub mod approvals;
 #[cfg(unix)]
@@ -103,6 +105,8 @@ mod mcp;
 mod memory;
 #[cfg(unix)]
 mod oauth;
+#[cfg(unix)]
+mod plugins;
 #[cfg(unix)]
 pub mod points;
 #[cfg(unix)]

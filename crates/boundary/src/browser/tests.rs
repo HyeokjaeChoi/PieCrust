@@ -1159,6 +1159,49 @@ async fn cp24_new_window_sends_a_request() {
     assert!(!seen.contains("/by-"), "{seen}");
 }
 
+/// The known limit: Chrome tells of a new window after the page has asked for it, and what is
+/// pressed in between is lost. It gets to no other tab, and not into the same one later.
+#[tokio::test]
+async fn cp24_input_before_chrome_tells_of_a_new_window_goes_to_another_tab() {
+    let page = "<title>-</title><style>button { position: absolute; left: 0; width: 200px; height: 40px }</style>
+<button style='top:0' onclick=\"window.open('/other')\">One</button>
+<button style='top:50px' onclick=\"document.title += 'two'\">Two</button>";
+    let other =
+        "<title>other</title><script>onmousedown = () => document.title = 'got it';</script>";
+    let pages = [("/", page), ("/other", other)];
+    let world = World::new("untold", "", &pages).await;
+    let mut ui = Ui::watching(&world, 800, 600);
+    ui.open("/", "-").await;
+    let (chrome, first) = (world.chrome(), ui.seen.shown.unwrap());
+    let held = chrome.change(|state| {
+        state.hold_back_windows();
+        Ok(())
+    });
+    assert!(held.is_ok());
+    ui.clicks(20, 20, 1);
+    ui.titled("other").await;
+    let until = tokio::time::Instant::now() + PATIENCE;
+    let stands = |state: &chrome::State| (state.held_back() == 1).then_some(());
+    chrome.wait(until, stands).await.expect("no window");
+    let new = ui.seen.shown.unwrap();
+    assert_ne!(new, first);
+
+    ui.back_to(first).await;
+    // Chrome answers it only when the window has gone on.
+    ui.clicks(20, 70, 1);
+    let told = chrome.change(chrome::State::hear_of_windows);
+    assert!(told.is_ok());
+    let answered = |state: &chrome::State| {
+        (state.gone == 1 && state.tab(first)?.down.unanswered == 0).then_some(())
+    };
+    chrome.wait(until, answered).await.expect("no answer");
+    // Once, and so the press from before never came.
+    ui.clicks(20, 70, 1);
+    ui.titled("-two").await;
+    ui.back_to(new).await;
+    ui.titled("other").await;
+}
+
 /// As long as a window that the page has opened stands, Chrome answers as if the page got the
 /// input, and gives it to nobody. On a slow machine that is so until long after the user is back.
 #[tokio::test]

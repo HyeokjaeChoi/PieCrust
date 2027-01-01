@@ -40,7 +40,7 @@ pub struct Maker {
     pub host: &'static str,
     /// Where the same API answers too. No tunnel leads there either.
     pub others: &'static [&'static str],
-    /// The one request target.
+    /// The one request target. Where it has [`MODEL`], the policy writes the id of a model.
     pub target: &'static str,
     /// The header of the key, and what comes before the key in it.
     pub key: (&'static str, &'static str),
@@ -75,7 +75,12 @@ pub enum Way {
     },
     /// The Responses API of OpenAI.
     Responses,
+    /// `generateContent` of Google, where the model stands in the path.
+    Google,
 }
+
+/// The place of the model in a request target.
+pub(crate) const MODEL: &str = "{model}";
 
 impl Way {
     /// What pi asks for behind the name of the maker.
@@ -85,6 +90,17 @@ impl Way {
             Self::Chat { .. } => "/chat/completions",
             Self::Mistral { .. } => "/v1/chat/completions",
             Self::Responses => "/responses",
+            Self::Google => "/models/{model}:streamGenerateContent?alt=sse",
+        }
+    }
+
+    /// The model that this target names, and nothing if pi does not ask such an API for that. Most
+    /// have it in the body, and then it is empty here.
+    pub(crate) fn asked<'a>(&self, target: &'a str) -> Option<&'a str> {
+        let known = self.target();
+        match known.split_once(MODEL) {
+            Some((start, end)) => target.strip_prefix(start)?.strip_suffix(end),
+            None => (target == known).then_some(""),
         }
     }
 
@@ -94,6 +110,7 @@ impl Way {
         match self {
             Self::Messages { .. } => ANTHROPIC.key,
             Self::Chat { .. } | Self::Mistral { .. } | Self::Responses => BEARER,
+            Self::Google => GOOGLE.key,
         }
     }
 
@@ -103,6 +120,7 @@ impl Way {
             Self::Chat { maximum, .. } => maximum,
             Self::Messages { .. } | Self::Mistral { .. } => "max_tokens",
             Self::Responses => "max_output_tokens",
+            Self::Google => "maxOutputTokens",
         }
     }
 
@@ -112,7 +130,7 @@ impl Way {
             Self::Messages { begins, .. }
             | Self::Chat { begins, .. }
             | Self::Mistral { begins } => begins,
-            Self::Responses => false,
+            Self::Responses | Self::Google => false,
         }
     }
 
@@ -121,6 +139,15 @@ impl Way {
         match self {
             Self::Messages { .. } | Self::Chat { .. } | Self::Mistral { .. } => "messages",
             Self::Responses => "input",
+            Self::Google => "contents",
+        }
+    }
+
+    /// Whether such an API keeps the conversation unless a request says that it must not.
+    pub(crate) fn keeps(&self) -> bool {
+        match self {
+            Self::Responses | Self::Google => true,
+            Self::Messages { .. } | Self::Chat { .. } | Self::Mistral { .. } => false,
         }
     }
 }
@@ -374,6 +401,65 @@ pub static META: Maker = Maker {
         read: "2026-12-26",
     },
 };
+
+/// Writing to the cache costs a quarter more from 2027-01-12 on, and is counted so already.
+pub static GOOGLE: Maker = Maker {
+    id: "google",
+    name: "Google",
+    family: "",
+    host: "generativelanguage.googleapis.com",
+    others: &[],
+    target: "/v1beta/models/{model}:streamGenerateContent?alt=sse",
+    key: ("x-goog-api-key", ""),
+    way: Way::Google,
+    models: &[
+        google(
+            "gemini-4-carbon",
+            "Gemini Carbon",
+            price(4_000, 5_000, 200, 20_000),
+        ),
+        google(
+            "gemini-4-neon",
+            "Gemini Neon",
+            price(3_000, 3_750, 150, 15_000),
+        ),
+        google(
+            "gemini-4-hydrogen",
+            "Gemini Hydrogen",
+            price(1_500, 1_875, 75, 7_500),
+        ),
+    ],
+    tried: false,
+    terms: Terms {
+        place: Some(
+            "처리하는 곳은 적혀 있지 않음. 기록은 Google의 시설이 있는 어느 나라에든 잠시 둘 수 있다고 함",
+        ),
+        kept: Some("남용을 살피려고 55일. 법이 요구하면 내놓을 수 있음"),
+        training: Some(
+            "돈을 내는 요청은 쓰지 않음. 무료 몫과 Contributor Tier의 것은 쓰고 사람이 읽을 수 있음",
+        ),
+        limits: Some(
+            "경쟁하는 모델을 만드는 데 쓸 수 없음. 일이나 사업에만, 18세 이상, 되는 나라에서만",
+        ),
+        sources: &[
+            "aistudio.google.com/docs/terms",
+            "aistudio.google.com/docs/usage-policies",
+            "aistudio.google.com/docs/logs-policy",
+            "aistudio.google.com/docs/available-regions",
+        ],
+        read: "2026-12-26",
+    },
+};
+
+const fn google(id: &'static str, name: &'static str, price: Price) -> Model {
+    Model {
+        // More than the 2,240 of the highest resolution. None can be asked for here, and then the
+        // documentation has 1,120 (aistudio.google.com/docs/media-resolution).
+        image: Some(2_500),
+        window: MILLION,
+        ..model(id, name, price)
+    }
+}
 
 /// These are the prices of the busy hours. At other times it takes half of them. That `max_tokens`
 /// bounds the thinking too is how its documents read, but no sentence says so alone and no real key
@@ -742,9 +828,10 @@ pub static SUBQUADRATIC: Maker = Maker {
 };
 
 /// No two of them have a model of the same name.
-pub static MAKERS: [&Maker; 14] = [
+pub static MAKERS: [&Maker; 15] = [
     &ANTHROPIC,
     &OPENAI,
+    &GOOGLE,
     &XAI,
     &META,
     &DEEPSEEK,
@@ -796,7 +883,10 @@ impl Maker {
 
 /// The maker that a request target names, and then nothing but what pi asks such an API for.
 pub fn at(target: &str) -> Option<&'static Maker> {
-    let asked = |maker: &&Maker| target.strip_prefix(maker.id) == Some(maker.way.target());
+    let asked = |maker: &&Maker| {
+        let behind = target.strip_prefix(maker.id);
+        behind.is_some_and(|target| maker.way.asked(target).is_some())
+    };
     MAKERS.into_iter().find(asked)
 }
 
@@ -810,6 +900,24 @@ pub fn of(model: &str) -> Option<&'static Maker> {
     MAKERS
         .into_iter()
         .find(|maker| maker.model(model).is_some())
+}
+
+/// Whom a weaker model of the same maker can ask for advice, the weaker ones first (ADR 0024). An
+/// older model can cost more than a newer one that is stronger, so they are named here, and the
+/// price only tells which of them are above the one that asks. Opus 5.6 is newer than Opus 5.5 and
+/// costs the same, but it is not in the list of pi 1.10.0: the user cannot choose it, and pi would
+/// ask it with the settings of another model. It takes the place of Opus 5.5 with a pi that has it.
+const ADVISORS: [&str; 3] = ["claude-opus-5-5", "claude-fable-5-2", "MiniMax-M4"];
+
+/// The model that gives advice to this one. It is of the same maker, so what goes there goes to
+/// nobody whom the user has not chosen. `None` if there is no stronger one.
+pub fn advisor(of: &str) -> Option<&'static Model> {
+    let maker = self::of(of)?;
+    let own = maker.model(of)?;
+    ADVISORS
+        .iter()
+        .filter_map(|id| maker.model(id))
+        .find(|advisor| advisor.price.output > own.price.output)
 }
 
 /// Whether this is the API of a maker, in any spelling that `Host` reads as its name, or that of a

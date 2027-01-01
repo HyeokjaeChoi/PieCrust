@@ -1,7 +1,11 @@
-//! Counts what the current thread allocates.
+//! Counts what the current thread allocates, and what all threads hold together.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::sync::atomic::{AtomicIsize, Ordering};
+
+/// Bytes that are allocated in the whole process.
+static HELD: AtomicIsize = AtomicIsize::new(0);
 
 thread_local! {
     static CALLS: Cell<usize> = const { Cell::new(0) };
@@ -34,10 +38,17 @@ impl CountingAllocator {
     pub fn live() -> isize {
         LIVE.get()
     }
+
+    /// Bytes that the whole process has allocated and not freed, whichever thread did it. What the
+    /// allocator itself keeps back for later does not count.
+    pub fn held() -> isize {
+        HELD.load(Ordering::Relaxed)
+    }
 }
 
 /// `try_with`, because a thread still frees memory while it ends.
 fn count(calls: usize, bytes: isize) {
+    HELD.fetch_add(bytes, Ordering::Relaxed);
     let _gone = CALLS.try_with(|count| count.set(count.get() + calls));
     let _gone = LIVE.try_with(|live| live.set(live.get() + bytes));
 }
