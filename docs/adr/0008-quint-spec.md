@@ -1,31 +1,31 @@
-# 승인 규약은 Quint로 명세하고 TLC로 검사한 뒤 Rust에 재생한다
+# The approval protocol is specified in Quint, checked with TLC, then replayed on Rust
 
-승인 상태기계는 틀리면 비신뢰 코드가 밖에서 행동하는 곳이다. 규약을 Quint로 쓰고, TLC로 정한 범위의 모든 상태를 검사하고, 명세가 만든 실행 순서를 실제 Rust `step`에 재생해 상태와 effect를 비교한다. 시험에서 명세에 심은 버그 7개와 Rust에 심은 버그 5개를 모두 잡았다([기록](../evidence/m0-s6-quint.md)).
+The approval state machine is where, if it is wrong, untrusted code acts outside. The protocol is written in Quint, TLC checks every state within set bounds, and the execution sequences that the specification produces are replayed on the real Rust `step` to compare states and effects. In testing, all 7 bugs planted in the specification and all 5 planted in Rust were caught ([record](../evidence/m0-s6-quint.md)).
 
-- **PR**: 요청 2, 대기 상한 2, UI 2, 충돌 1. 약 2만 상태이고 몇 초 걸린다. 명세가 바뀔 때와 매주 한 번은 요청 3으로 넓힌다.
-- **재생**: 이름 붙인 순서와 임의 순서를 저장소에 커밋한다. 그래서 `cargo test`와 mutation test에 Quint나 Java가 필요 없다. CI는 임의 순서 1,000개를 더 만들어 재생한다.
+- **PR**: 2 requests, a waiting limit of 2, 2 UIs, 1 conflict. About 20,000 states, taking a few seconds. When the specification changes and once a week it is widened to 3 requests.
+- **Replay**: named sequences and random sequences are committed to the repository. So `cargo test` and mutation testing need neither Quint nor Java. CI makes 1,000 more random sequences and replays them.
 
-M7에서 같은 방법으로 둘을 더했다. 각 명세의 머리글이 규칙과 거기 없는 것을 적는다.
+In M7 two more were added in the same way. The header of each specification states its rules and what is not in it.
 
-- **[비용 한도](../../specs/spending.qnt)**(ADR 0015): 돈과 알림의 순서. 요청 2, 모델 이름 3, 못 쓰는 디스크 1, 죽음 1이고, 매주 요청 3으로 넓힌다. 실행 순서는 `piecrust-proxy`의 실제 `Spending`에 재생한다. runtime 없이 부르면 모두 한 thread에서 차례로 일어난다.
-- **[되돌리기](../../specs/undo.qnt)**(ADR 0013): 파일을 바꾸는 단계, 그 앞에서 저장소를 적어 두는 순서, 그 사이에서 멈췄을 때. 파일 2, 확인 2, 멈춤 2. Rust에서는 순수한 `step`이 아니라 디스크에 쓰는 순서라서 **재생하지 않는다.** 명세는 설계만 보고, 코드는 프로세스를 죽이는 CP-21 테스트가 본다.
+- **[Cost limit](../../specs/spending.qnt)** (ADR 0015): money and the order of notices. 2 requests, 3 model names, 1 disk that cannot be written, 1 death, widened weekly to 3 requests. Execution sequences are replayed on the real `Spending` of `piecrust-proxy`. Called without a runtime, everything happens one after another on one thread.
+- **[Undo](../../specs/undo.qnt)** (ADR 0013): the step that changes files, the order of noting the repository before it, and stopping in between. 2 files, 2 confirmations, 2 stops. In Rust it is not a pure `step` but an order of writes to disk, so it is **not replayed.** The specification looks only at the design, and the code is checked by the CP-21 tests that kill the process.
 
 ## Considered Options
 
-- **Apalache**: Quint의 기본 검사기지만 이 명세에서는 심은 버그 대부분에서 시간이 초과됐다.
-- **quint-connect**: Rust 1.100.1에서 돌지만 이름 붙인 순서와 커밋한 파일을 재생하지 못한다. 약 140줄의 테스트로 대신한다.
-- **TLA+와 Stateright**: 소유자가 Quint를 골랐다.
+- **Apalache**: Quint's default checker, but on this specification it timed out on most planted bugs.
+- **quint-connect**: runs on Rust 1.100.1 but cannot replay named sequences and committed files. A test of about 140 lines replaces it.
+- **TLA+ and Stateright**: the owner chose Quint.
 
 ## Consequences
 
-- 완전한 검사는 명세에만, 정한 범위 안에서만 적용된다. Rust는 재생한 순서와 property test, mutation test로 확인한다.
-- Quint는 실행할 때 도구를 내려받고 digest를 확인하지 않는다. 우리 스크립트가 SHA-256으로 고정해 먼저 받는다.
-- 명세를 쓴 맥락과 다른 에이전트가 `piecrust-policy`의 상태기계를 쓴다. 시험용 Rust 코드는 옮겨 쓰지 않는다.
+- Complete checking applies only to the specification, and only within the set bounds. Rust is checked with replayed sequences, property tests and mutation tests.
+- Quint downloads tools when run and does not check their digest. Our script pins them by SHA-256 and fetches them first.
+- An agent other than the one whose context wrote the specification writes the state machine of `piecrust-policy`. The trial Rust code is not carried over.
 
-## 검사
+## Tests
 
-- Rust `step`이 커밋한 순서에서 명세와 같다: `cp02_step_differs_from_the_specification_on_a_recorded_run`
-- 비용 한도의 Rust가 커밋한 순서에서 명세와 같다: `cp26_spending_differs_from_the_specification_on_a_recorded_run`
-- 검사 없음: 되돌리기의 명세와 코드가 같은 것. 재생할 `step`이 없다. 코드는 [ADR 0013](0013-undo-opens-a-new-session.md)의 시험이 본다.
-- 검사 없음: TLC로 모든 상태를 보는 것, 임의 순서 1,000개. `cpNN_` 시험이 아니라 CI의 `spec` job과 `model-deep.yml`이 `scripts/spec-check.sh`, `scripts/spec-traces.mjs`로 한다.
-- 검사 없음: 명세를 쓴 에이전트와 코드를 쓴 에이전트가 다른 것. 기록으로만 남는다.
+- The Rust `step` equals the specification on the committed sequences: `cp02_step_differs_from_the_specification_on_a_recorded_run`
+- The Rust of the cost limit equals the specification on the committed sequences: `cp26_spending_differs_from_the_specification_on_a_recorded_run`
+- No test: that the specification and the code of undo agree. There is no `step` to replay. The code is checked by the tests of [ADR 0013](0013-undo-opens-a-new-session.md).
+- No test: TLC looking at every state, and the 1,000 random sequences. These are not `cpNN_` tests; CI's `spec` job and `model-deep.yml` do them with `scripts/spec-check.sh` and `scripts/spec-traces.mjs`.
+- No test: that the agent who wrote the specification and the agent who wrote the code are different. It remains only as a record.
