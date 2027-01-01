@@ -241,6 +241,7 @@ tests! {
         cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read
         cp30_refused_request_shows_a_raw_error_or_is_sent_again
         cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again
+        cp30_refusal_stands_above_its_prompt_or_is_held_back_from_inside
         cp30_turn_that_runs_stops_when_the_user_changes_the_maker
         cp30_choice_that_is_not_written_down_changes_the_model
         cp30_choice_without_a_key_changes_the_model_or_says_nothing
@@ -419,6 +420,7 @@ tests! {
     mcp_remote:
         cp06_mcp_token_is_seen_inside
         cp06_oauth_secret_is_shown_or_seen_inside
+        issue_207_tools_come_only_with_the_next_session_after_the_sign_in
         cp07_mcp_server_at_a_denied_host_is_reached
         cp08_mcp_call_waits_on_after_an_abort;
 }

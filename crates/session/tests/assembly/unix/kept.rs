@@ -284,6 +284,8 @@ pub(crate) fn cp11_deletion_that_is_killed_leaves_half_a_session() -> Tried {
     /// How far it gets before it is killed.
     enum At {
         Begin,
+        /// What the user was told is written down, and nothing is decided.
+        Noted,
         Renamed,
         Emptied,
     }
@@ -294,7 +296,11 @@ pub(crate) fn cp11_deletion_that_is_killed_leaves_half_a_session() -> Tried {
     let deleted = folder.with_extension("deleted");
     let mut cut = 0;
     let renamed = std::iter::repeat_with(|| At::Renamed).take(50);
-    for at in [At::Begin, At::Emptied].into_iter().chain(renamed) {
+    let notes = [folder.join("told"), folder.with_extension("told")];
+    for at in [At::Begin, At::Noted, At::Emptied]
+        .into_iter()
+        .chain(renamed)
+    {
         let left = home.made_up(&id)?;
         if matches!(at, At::Renamed) {
             // So that the middle lasts longer.
@@ -311,6 +317,7 @@ pub(crate) fn cp11_deletion_that_is_killed_leaves_half_a_session() -> Tried {
         })?;
         let there = || match at {
             At::Begin => true,
+            At::Noted => !folder.exists() || notes.iter().any(|note| note.exists()),
             At::Renamed => !folder.exists(),
             At::Emptied => !left.exists(),
         };
