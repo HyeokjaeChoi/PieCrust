@@ -357,6 +357,10 @@ impl App {
             self.look(ask);
         }
         changed |= self.chat.tick(now, tx);
+        let covered = self.approval.is_open() || self.is_covered();
+        changed |= self
+            .chat
+            .files(now, covered, tx, |app: &mut App| app.chat.sight());
         if let Some(request) = self.chat.send_heard(self.approval.is_open()) {
             changed = true;
             self.ask(request, tx);
@@ -1243,6 +1247,7 @@ impl App {
     fn window_is_in_front(&mut self, in_front: bool) {
         self.choices.in_front = in_front;
         self.approval.window_is_active(in_front);
+        self.chat.files_moved();
     }
 
     fn open_settings(&mut self) {
@@ -1431,6 +1436,11 @@ impl App {
             get_mut: |app| &mut app.approval,
             ask: Self::ask,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn chat(&mut self) -> &mut Chat {
+        &mut self.chat
     }
 
     #[cfg(test)]
