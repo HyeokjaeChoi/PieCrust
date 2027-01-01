@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, InputEvent, InputEventResult } from "@earendil-works/pi-coding-agent";
 
 import { cut, ended } from "../jobs/index.ts";
+import { GOES_ON_FOR_GOAL } from "../../shared/goal.ts";
 
 /** Bytes of the output of a hook, and characters of it that the model gets. */
 const OUTPUT = 1 << 20;
@@ -483,6 +484,9 @@ export function hooks(
     }
     if (event.source === "extension") return undefined;
     halted = false;
+    // PieCrust's own message, which lets a goal go on: no hook of the user is asked about it, and
+    // the count of times that a Stop hook lets the model go on is not begun anew.
+    if (GOES_ON_FOR_GOAL.test(event.text)) return undefined;
     const signals = [stop.signal, back.signal];
     // In the order in which they were sent. The pause lets pi take up the one before.
     const mine = before.then(() => breath()).then(() => take(event, ctx, signals));

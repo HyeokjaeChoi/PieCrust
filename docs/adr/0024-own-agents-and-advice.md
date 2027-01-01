@@ -24,7 +24,7 @@ None of the three creates a new right. An own agent and an adviser are, like an 
 - The tool is `advice`. The calling agent writes the question and its context, and picks the files it needs. The advising model has no tools and answers once. The conversation does not go along.
 - **Only a stronger model of the maker chosen now** is asked. A table outside (`policy::makers`) says which: Opus 5.5 for Haiku and Sonnet of Anthropic, Fable 5.2 for Opus, M4 for MiniMax M3.1 Flash. An older model can be dearer, so whom to ask is named, and the price only tells whether it is above the one that asks. **Why 5.5 and not Opus 5.6**: our price table has 5.6, but the list of pi 1.10.0 does not. The user cannot choose it, and pi calls a name that it does not know with the settings of another model. The name in the table changes when pi knows 5.6. If there is none stronger, that is the answer, and nobody is asked.
 - **No other maker is asked**, because code would go to a company that the user has not chosen. When the user changes the maker, advice comes from a model of that maker.
-- At most three times for one message of the user (kept by the extension). The line that a request went to a model that was not chosen comes from outside, as before.
+- At most three times for one message of the user (kept by the extension). The message that lets a goal go on is none of the user's. The line that a request went to a model that was not chosen comes from outside, as before.
 
 ## For both
 
@@ -61,7 +61,7 @@ A team in one folder has three problems without an answer today. The members ove
 - The table of advisers goes out of date. `policy::makers` changes with the models.
 - The switch does not stop code inside from calling a strong model without `advice`. Giving an explorer a strong model also works today. Either way the line about a model that was not chosen appears, and what stops it is the cost limit.
 
-## 검사
+## Tests
 
 - Policy and format (`crates/policy`): `cp04_agent_gets_a_tool_that_its_file_does_not_name`, `cp04_agent_that_changes_files_is_taken_for_one_that_reads`, `cp05_agent_is_read_in_part_or_in_another_way_than_it_is_written`, `cp30_advice_comes_from_another_maker_or_from_a_weaker_model`
 - Cost and state (`crates/core`): `cp26_advice_is_offered_without_its_price_or_as_if_it_were_on`

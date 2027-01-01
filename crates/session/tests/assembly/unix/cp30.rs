@@ -24,6 +24,7 @@ const CLAUDE: &str = "claude-sonnet-5-5";
 const OTHER: &str = "MiniMax-M4";
 const STEP: &str = "step-5";
 const ASTRA: &str = "gpt-6.3-astra";
+const CARBON: &str = "gemini-4-carbon";
 const REFUSED: &str = "MiniMax에 보내려는 요청을 막았습니다";
 const FROM_HERE: &str = "여기부터 MiniMax의 모델입니다";
 /// And of a maker that the user has chosen before.
@@ -52,7 +53,8 @@ fn home(root: &Root, script: impl IntoIterator<Item = Reply>) -> Tried<Home> {
 pub(crate) fn went(home: &Home) -> Vec<(String, String)> {
     let requests = home.place.model.requests().into_iter();
     let of = |request: piecrust_testkit::Request| {
-        let keys = ["x-api-key", "authorization"].map(|name| request.header(name));
+        let keys = ["x-api-key", "authorization", "x-goog-api-key"];
+        let keys = keys.map(|name| request.header(name));
         let host = request.header("host").unwrap_or_default().to_owned();
         (host, keys.into_iter().flatten().collect())
     };
@@ -332,12 +334,50 @@ pub(crate) fn cp30_refused_request_shows_a_raw_error_or_is_sent_again() -> Tried
     same("prompts that pi has sent in vain", failed, 1)
 }
 
+/// A request and the prompt that it was for leave the sandbox on two ways, and the prompt may take
+/// longer. A harness that never reports the prompt keeps the refusal from nobody.
+pub(crate) fn cp30_refusal_stands_above_its_prompt_or_is_held_back_from_inside() -> Tried {
+    let root = Root::new()?;
+    let home = home(&root, [])?;
+    let script = format!(
+        r#"read prompt
+{{ {PAST_PI}
+}} > first 2>&1
+sleep 0.5
+echo '{{"type":"message_end","message":{{"role":"user","content":"one"}}}}'
+started
+echo '{{"type":"agent_start"}}'
+echo '{{"type":"agent_settled","aborted":false}}'
+read prompt
+{{ {PAST_PI}
+}} > second 2>&1
+while read line; do :; done"#
+    );
+    home.node(&harness(&root, &script)?)?;
+    let mut ui = home.open(home.new_session())?;
+    let before = words(&ui.session).len();
+    ui.submit("one")?;
+    ui.until(|session| session.turn() == Turn::Idle && refusals(session) == 1)?;
+    let new = words(&ui.session).split_off(before);
+    let in_order =
+        matches!(&new[..], [prompt, line] if prompt == "> one" && line.contains(REFUSED));
+    check(in_order, "the refusal is not below its prompt", &new)?;
+
+    ui.submit("two")?;
+    ui.until(|session| refusals(session) == 2)?;
+    let all = words(&ui.session);
+    let hidden = !all.iter().any(|line| line == "> two");
+    check(hidden, "the harness has reported it", &all)?;
+    same("requests", went(&home), vec![])?;
+    ui.end()
+}
+
 /// pi has a client for each kind of API, and each puts the refusal into words of its own.
 pub(crate) fn cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again() -> Tried {
-    let kinds = [(STEP, "StepFun"), (ASTRA, "OpenAI")];
+    let kinds = [(STEP, "StepFun"), (ASTRA, "OpenAI"), (CARBON, "Google")];
     let root = Root::new()?;
     let home = Home::new(&root, kinds.map(|_| done()))?;
-    home.write("world.keys", "anthropic stepfun openai")?;
+    home.write("world.keys", "anthropic stepfun openai google")?;
     keep_from_pi(&root, &home, "set_model.*claude")?;
     let mut ui = home.open(home.new_session())?;
     for (at, (chosen, maker)) in kinds.into_iter().enumerate() {
@@ -613,6 +653,39 @@ pub(crate) fn cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_t
     }
     // Of each of the two 10 tokens in and 20 out, at $10.00 and $40.00 for a million.
     same("the cost", ui.session.cost().spent, 2 * (100 + 800))?;
+    same("guesses", ui.session.cost().guessed, 0)?;
+    ui.end()
+}
+
+/// Google keeps every request of a newer project unless it is told not to, and gets back what the
+/// model thought.
+pub(crate) fn cp30_conversation_with_google_breaks_off_or_is_stored_there() -> Tried {
+    let root = Root::new()?;
+    let thought = Reply::Message(vec![
+        Block::Thinking("a tool"),
+        Block::tool("bash", r#"{"command":"echo MARKER-of-the-tool"}"#),
+    ]);
+    let home = Home::new(&root, [thought, done()])?;
+    home.write("world.keys", "anthropic google")?;
+    let mut ui = home.open(home.new_session())?;
+    choose(&mut ui, CARBON)?;
+    ui.turn()?;
+    ui.until(|session| session.cost().held == 0 && session.cost().spent > 0)?;
+    let expected = vec![to("generativelanguage.googleapis.com", "sk-MARKER-google"); 2];
+    same("requests", went(&home), expected)?;
+    for request in home.place.model.requests() {
+        let path = "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse";
+        same("the path", &*request.path, path)?;
+        same("store", &request.body["store"], &false.into())?;
+    }
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    let conversation = request.body["contents"].to_string();
+    for part in ["MARKER-of-the-tool\\n", "\"thoughtSignature\":\"c2ln\""] {
+        check(conversation.contains(part), part, &conversation)?;
+    }
+    // Of each of the two 10 tokens in and 20 out, at $5.00 and $20.00 for a million: what goes in
+    // counts as written to the cache.
+    same("the cost", ui.session.cost().spent, 2 * (50 + 400))?;
     same("guesses", ui.session.cost().guessed, 0)?;
     ui.end()
 }

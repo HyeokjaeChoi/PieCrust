@@ -216,6 +216,17 @@ test("cp29_blocking_hook_with_unreadable_matcher_lets_through", watched, async (
   assert.equal((await pi.call())?.block, true);
 });
 
+test("cp31_hook_is_asked_about_the_message_that_lets_a_goal_go_on", watched, async () => {
+  const pi = new Pi([{ when: "UserPromptSubmit", blocks: true, command: `touch asked; ${no()}` }]);
+  const message = (run: number) => `[PieCrust goal, run ${run} of 12]\n\nmake the tests pass`;
+  for (const run of [2, 10]) assert.equal(await pi.input(message(run), { source: "rpc" }), undefined);
+  assert(!pi.has("asked"), "a hook was asked about a run that goes on");
+  // The first run carries what the user has just set, and a hook may refuse it.
+  assert.deepEqual(await pi.input(message(1), { source: "rpc" }), HANDLED);
+  // So is one that somebody wrote: crates/core puts a line break before it.
+  assert.deepEqual(await pi.input(`\n${message(2)}`, { source: "rpc" }), HANDLED);
+});
+
 test("cp29_stop_hook_never_ends", watched, async () => {
   const pi = new Pi([{ when: "Stop", command: `cat >> seen; echo >> seen; ${no("again")}` }]);
   const entry = { type: "custom_message", customType: "piecrust-hook", content: "[Hook mine] again", display: false };
@@ -585,13 +596,26 @@ test("cp29_hook_runs_for_the_wrong_tool", watched, async () => {
   }
 });
 
-test("cp29_slow_hook_rests_too_early_or_a_blocking_one_rests", watched, async () => {
-  const slow = `n=$(($(cat n 2>/dev/null)+1)); echo $n > n; [ $n = 3 ] && exit 0; exec sleep 1000`;
-  const guard = `echo >> m; [ $(wc -l < m) -gt 3 ] && exit 0; exec sleep 1000`;
+test("cp29_slow_hook_rests_too_early_or_a_blocking_one_rests", watched, async (t) => {
+  const slow = `n=$(($(cat n 2>/dev/null)+1)); echo $n > n; [ $n = 3 ] && exit 0; ${stays("asleep")}`;
+  const guard = `echo >> m; [ $(wc -l < m) -gt 3 ] && exit 0; ${stays("asleep")}`;
   const pi = new Pi([
-    { matcher: "bash", seconds: 1, command: slow },
-    { matcher: "read", seconds: 1, command: guard, blocks: true },
+    { matcher: "bash", seconds: 54, command: slow },
+    { matcher: "read", seconds: 54, command: guard, blocks: true },
   ]);
+  // The time of a hook is up once it sleeps, however long its shell took to start.
+  const later = setTimeout;
+  const asleep = join(pi.folder, "asleep");
+  t.mock.method(globalThis, "setTimeout", (run: () => void, time: number) => {
+    if (time !== 54_000) return later(run, time);
+    const looks = setInterval(() => {
+      if (!existsSync(asleep)) return;
+      clearInterval(looks);
+      rmSync(asleep);
+      run();
+    }, 5);
+    return looks;
+  });
   // Late, late, in time, late, late: never three in a row.
   for (let at = 0; at < 5; at++) await pi.call();
   assert.equal(pi.report(1).rests, false);

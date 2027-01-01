@@ -8,6 +8,7 @@
 use piecrust_core::{FilePath, Source, Sourced, Text};
 use serde::{Deserialize, Serialize};
 
+use crate::aside::{AsideAsk, Asides};
 use crate::branch::Branch;
 use crate::files::{File, Files, Folders};
 use crate::git::Git;
@@ -16,7 +17,7 @@ use crate::jobs::Commands;
 use crate::mcp::Mcp;
 use crate::memory::{Memory, Remember};
 use crate::parts::{Look as PartsLook, Made, Part, StartParts};
-use crate::plugins::{Manage, Plugins};
+use crate::plugins::{Candidate, Manage, Plugins};
 use crate::points::{At, Look, Restore, WaysBack};
 use crate::review::{Discarded, Review};
 use crate::terminal::{Screen, TerminalAsk};
@@ -72,15 +73,25 @@ pub enum Ask {
     Offer(u16),
     /// Ends that, and every connection that came of it.
     Withdraw(u16),
+    /// Asks the model beside the conversation, or shows the answers.
+    Aside(AsideAsk),
     /// The user's yes or no to a skill of the workspace, by its name, as
     /// [`Instructions`] shows it. Answered with [`Found::Instructions`].
     Skill(Text, bool),
-    /// Shows the user's hooks, or turns them on and off.
+    /// Shows the user's hooks and plugins, or changes something of them.
     Plugins(Manage),
     /// What it would mean now to start these parts as sessions of their own. It changes nothing.
     Parts(Vec<Part>),
     /// Makes those that are missing, which opening starts. Only the press of the user sends it.
     StartParts(Box<StartParts>),
+    /// What the folder at this path would bring as a plugin. It is read and kept until the next
+    /// one, and nothing of it runs. The path is absolute or begins with `~/`.
+    PluginFolder(String),
+    /// All of a file of what was read last, if it still has this hash.
+    PluginFile {
+        hash: Text,
+        path: Text,
+    },
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -112,9 +123,13 @@ pub enum Found {
     Offered(u16, Result<String, Text>),
     Withdrawn(u16, Result<(), Text>),
     /// All of them after what was asked, or why it did not happen.
+    Asides(Result<Asides, Text>),
     Plugins(Result<Box<Plugins>, Text>),
     Parts(Result<Box<PartsLook>, Text>),
     PartsStarted(Result<Box<Made>, Text>),
+    PluginFolder(Result<Box<Candidate>, Text>),
+    /// With an escape for what would not show.
+    PluginFile(Text, Result<Text, Text>),
 }
 
 impl Found {
@@ -143,9 +158,12 @@ impl Found {
             Ask::TakeBack { .. } => Self::TakeBack(Err(why)),
             Ask::Offer(port) => Self::Offered(*port, Err(why)),
             Ask::Withdraw(port) => Self::Withdrawn(*port, Err(why)),
+            Ask::Aside(_) => Self::Asides(Err(why)),
             Ask::Plugins(_) => Self::Plugins(Err(why)),
             Ask::Parts(_) => Self::Parts(Err(why)),
             Ask::StartParts(_) => Self::PartsStarted(Err(why)),
+            Ask::PluginFolder(_) => Self::PluginFolder(Err(why)),
+            Ask::PluginFile { path, .. } => Self::PluginFile(path.clone(), Err(why)),
         }
     }
 }

@@ -51,6 +51,7 @@
 //! ([`Item::Announcement`](piecrust_core::Item::Announcement)), which pi cannot make.
 #![forbid(unsafe_code)]
 
+mod asides;
 mod asks;
 mod attached;
 #[cfg(unix)]
@@ -82,17 +83,19 @@ use piecrust_boundary::{
     Surroundings, Terminal, UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::makers::{self, Maker};
-use piecrust_core::status::{Compacted, Order, Question, Report};
-use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, search, step};
-use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with, to_extension};
+use piecrust_core::status::{self, CommandOrigin, Compacted, Order, Question, Report};
+use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, goal, search, step};
+use piecrust_pi::{Decoder, Image, Rejected, aside, encode, encode_with, reconnect, to_extension};
+use piecrust_protocol::aside::AsideAsk;
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
 #[cfg(unix)]
 use piecrust_protocol::{Places, SessionId};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
+use asides::Side;
 use news::News;
 pub use programs::{environment, programs};
 #[cfg(unix)]
@@ -116,8 +119,13 @@ const WAITING_READS: usize = 1;
 const WAITING_WRITES: usize = 64;
 const NO_ROOM: &str = "pi가 지금 입력을 받지 않아 방금 고른 것을 전하지 못했습니다. 바뀐 것은 없습니다. \
     잠시 뒤에 다시 고르세요.";
+const NO_GOAL: &str = "목표를 정하지 않았습니다. 이미 가고 있는 목표가 있거나, 계획 모드이거나, 글이 \
+    너무 깁니다.";
 /// How long pi gets to confirm an abort. Measured, it takes some milliseconds.
 const STOP_PATIENCE: Duration = Duration::from_secs(5);
+/// How long a line about a request waits for the prompt that it was for. pi reports the prompt first,
+/// so it is on its way already, and code inside that never reports it holds no line back for longer.
+const PROMPT_PATIENCE: Duration = Duration::from_secs(5);
 /// How much of the end of pi's stderr is shown when pi ends by itself.
 const SHOWN_STDERR: usize = 4 << 10;
 /// Records of pi's that are logged as not understood. Hostile code can write any number.
@@ -184,6 +192,8 @@ enum Command {
     /// Names the run that it means.
     Abort(u64),
     Order(Order),
+    /// Puts a side question or ends one. The answer says why not.
+    Aside(AsideAsk, oneshot::Sender<Result<(), String>>),
     /// Asks to hear when every command before it is done, also a choice that waits for its key.
     #[cfg(unix)]
     Decided(oneshot::Sender<()>),
@@ -213,6 +223,8 @@ pub struct Handle {
     servers: Servers,
     hooks: Hooks,
     commands: mpsc::Sender<Command>,
+    coming: Coming,
+    side: Side,
     session: watch::Receiver<Session>,
 }
 
@@ -256,10 +268,12 @@ impl Handle {
         steers: bool,
         images: Vec<(String, Image)>,
     ) -> Result<(), String> {
+        // No run of a goal overtakes it from here on.
+        let _coming = self.coming.one();
         // Until the loop has it, no other prompt takes the files.
         #[cfg(unix)]
         let going = match &self.recorder {
-            Some(recorder) => recorder.before(&self.session).await,
+            Some(recorder) => recorder.before(&self.session, false).await,
             None => None,
         };
         let (answer, answered) = oneshot::channel();
@@ -341,6 +355,31 @@ impl Handle {
     }
 }
 
+/// Counts the prompts of the user that the loop does not have yet.
+#[derive(Debug, Clone)]
+struct Coming(Arc<watch::Sender<usize>>);
+
+struct OneComes(Coming);
+
+impl Coming {
+    fn one(&self) -> OneComes {
+        self.0.send_modify(|count| *count += 1);
+        OneComes(self.clone())
+    }
+}
+
+impl Drop for OneComes {
+    fn drop(&mut self) {
+        let Self(Coming(count)) = self;
+        count.send_modify(|count| *count -= 1);
+    }
+}
+
+#[cfg(unix)]
+type Held = points::Held;
+#[cfg(not(unix))]
+type Held = ();
+
 /// Why the loop is over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reason {
@@ -377,6 +416,10 @@ enum Next {
     NotOpened(String),
     /// The same for the web search.
     NotSearching(String),
+    /// The files are taken, or not in time, and the next run for the goal can begin.
+    GoalReady(Option<Held>),
+    /// A server whose tools pi has asked for before the user signed in at it.
+    Late(String),
 }
 
 /// Reads the key that an order of the user needs, and then gives the order again.
@@ -385,6 +428,9 @@ type Opening = Pin<Box<dyn Future<Output = Next> + Send>>;
 struct Loop {
     approvals: Approvals,
     costs: Option<Costs>,
+    /// Lines about requests that came before the prompt that they belong below, and until when they
+    /// wait for it.
+    early: Option<(Instant, Vec<String>)>,
     /// The model that the session began with, and those that the user has chosen since. What pi
     /// says of its model may come from code inside.
     chosen: BTreeSet<String>,
@@ -394,6 +440,12 @@ struct Loop {
     opening: Option<Opening>,
     /// The same for the switch of the web search.
     opening_search: Option<Opening>,
+    /// Takes the files before the next run for the goal.
+    readying: Option<Opening>,
+    /// The prompts that go before that run.
+    coming: watch::Receiver<usize>,
+    /// The side questions, which the session knows nothing of.
+    side: Side,
     /// Who waits until that is decided.
     undecided: Vec<oneshot::Sender<()>>,
     /// The UIs in other processes. `None` for a session that only its [`Handle`]s use.
@@ -503,6 +555,8 @@ fn begin(
     });
     #[cfg(not(unix))]
     drop(tell);
+    let (coming_in, coming) = watch::channel(0);
+    let side = Side::default();
     let handle = Handle {
         approvals: started.approvals.clone(),
         commits: started.commits().ok_or(none),
@@ -521,15 +575,21 @@ fn begin(
         servers: started.servers(),
         hooks: started.hooks(),
         commands: commands_in,
+        coming: Coming(Arc::new(coming_in)),
+        side: side.clone(),
         session: seen,
     };
     let mut running = Loop {
         approvals: started.approvals.clone(),
         costs: started.costs.take(),
+        early: None,
         chosen: started.model.clone().into_iter().collect(),
         model: started.model.clone().ok(),
         opening: None,
         opening_search: None,
+        readying: None,
+        coming,
+        side,
         undecided: Vec::new(),
         // The other one is closed.
         before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
@@ -588,10 +648,12 @@ impl Loop {
             () = started.way_out_lost() => Reason::WayOutLost,
             reason = self.until_over(&started, &mut news) => reason,
         };
+        self.explain_early();
 
         if let Some(served) = &mut self.served {
             served.close();
         }
+        self.side.close();
         // The one end of a session. It blocks for as long as the killing takes.
         self.records.close();
         let ending = spawn_blocking(move || started.end());
@@ -600,6 +662,9 @@ impl Loop {
             self.tell(commits);
         }
         let ended = ending.await;
+        // A next run of a goal that waits for the files is not asked any more, so it would keep
+        // its place before the recording below, and the session would never end.
+        self.readying = None;
         // Of a run that the end has cut short, and of one that is not done with it yet. The user
         // need not wait for that, and a prompt that holds it up gets its answer only below.
         #[cfg(unix)]
@@ -678,6 +743,22 @@ impl Loop {
         self.explain_all([text]);
     }
 
+    /// The same for a line about a request. The proxy and pi's output are two ways out of the
+    /// sandbox, so it may be here before the prompt that the request was for.
+    fn explain_request(&mut self, line: String) {
+        if self.session.borrow().is_unsure() {
+            let wait = || (Instant::now() + PROMPT_PATIENCE, Vec::new());
+            self.early.get_or_insert_with(wait).1.push(line);
+        } else {
+            self.explain(line);
+        }
+    }
+
+    fn explain_early(&mut self) {
+        let lines = self.early.take().map(|(_, lines)| lines);
+        self.explain_all(lines.unwrap_or_default());
+    }
+
     /// The same for several, in one message: a UI that is slow has room for few when the session
     /// ends.
     fn explain_all(&mut self, lines: impl IntoIterator<Item = String>) {
@@ -721,6 +802,7 @@ impl Loop {
     }
 
     async fn until_over(&mut self, started: &Started, news: &mut News) -> Reason {
+        let surroundings = started.surroundings();
         // Set when the session begins to stop, and never moved while it does.
         let mut stopping = None;
         // Working through one large record can take seconds. A command that has waited for that goes
@@ -729,6 +811,11 @@ impl Loop {
         loop {
             // Before the next command, and also after a choice that has come to nothing.
             self.decide(started);
+            self.further();
+            let is_over = |(until, _): &(Instant, _)| *until <= Instant::now();
+            if !self.session.borrow().is_unsure() || self.early.as_ref().is_some_and(is_over) {
+                self.explain_early();
+            }
             let turn = self.session.borrow().turn();
             stopping = match turn {
                 Turn::Stopping => stopping.or_else(|| Some(Instant::now() + STOP_PATIENCE)),
@@ -751,6 +838,7 @@ impl Loop {
                     }
                 }
             }
+            let asks_again = self.asks_again();
             let Self {
                 served,
                 session,
@@ -761,10 +849,19 @@ impl Loop {
                 told: point_news,
                 unasked,
                 costs,
+                early,
                 opening,
                 opening_search,
+                readying,
+                coming,
                 ..
             } = self;
+            let waited_enough = async {
+                match early {
+                    Some((until, _)) => sleep_until(*until).await,
+                    None => pending().await,
+                }
+            };
             let came_or_left = async {
                 match served {
                     Some(served) => served.change(session).await,
@@ -784,6 +881,7 @@ impl Loop {
                     // First, so that no flood keeps a UI out. A UI comes once and leaves once.
                     biased;
                     () = came_or_left => None,
+                    () = waited_enough => None,
                     // No order: neither a flood from inside nor one from a UI may hold up the
                     // other.
                     next = async {
@@ -798,15 +896,21 @@ impl Loop {
                             Some(lines) = point_news.recv() => Next::News(Some(lines)),
                             chosen = opened(opening) => chosen,
                             switched = opened(opening_search) => switched,
+                            ready = opened(readying) => ready,
+                            name = surroundings.sign_ins().late(), if asks_again => {
+                                Next::Late(name.to_string())
+                            }
                         }
                     } => Some(next),
+                    // One less may be the last that a goal waited for.
+                    Ok(()) = coming.changed() => None,
                 }
             };
             let next = match deadline {
                 Some(deadline) => timeout_at(deadline, next).await.ok().flatten(),
                 None => next.await,
             };
-            // A UI came or left, or it is time: both are looked at above.
+            // A UI came or left, or it is time for something: all of that is looked at above.
             let Some(next) = next else {
                 continue;
             };
@@ -827,9 +931,9 @@ impl Loop {
                 Next::Costs(news) => {
                     match news {
                         CostNews::Changed => self.show_costs(),
-                        CostNews::Line(line) => self.explain(line),
+                        CostNews::Line(line) => self.explain_request(line),
                         CostNews::Asked(model) if !self.chosen.contains(&model) => {
-                            self.explain(not_chosen(&model));
+                            self.explain_request(not_chosen(&model));
                         }
                         CostNews::Asked(_) => {}
                     }
@@ -849,14 +953,33 @@ impl Loop {
                     self.explain(format!("웹 검색을 켜지 못했습니다. {why}"));
                     continue;
                 }
+                Next::GoalReady(held) => {
+                    self.show_costs();
+                    let runs = self.session.borrow().goal_next() == Some(goal::Next::Run);
+                    if runs && self.is_clear() && self.is_watched() {
+                        // The files stay taken until the run has begun.
+                        let _taken = held;
+                        self.step(Event::GoalNext)
+                    } else {
+                        #[cfg(unix)]
+                        if let (Some(recorder), Some(held)) = (&self.recorder, held) {
+                            recorder.unused(held);
+                        }
+                        continue;
+                    }
+                }
+                Next::Late(server) => reconnect(&server),
                 Next::Command(Some(Command::Abort(run))) => {
                     // A command of the user is no run: stopping it leaves what runs have left.
-                    let (now, compacts) = {
+                    let (now, compacts, goes) = {
                         let session = self.session.borrow();
                         let compacts = session.status().compacting.is_some();
-                        (session.run(), compacts || session.shell_runs())
+                        let goes = session.goal().is_some_and(goal::Goal::goes);
+                        (session.run(), compacts || session.shell_runs(), goes)
                     };
                     match turn {
+                        // Whichever run of the goal the user has seen, no other may follow.
+                        Turn::Idle if goes => self.aborted = Settle::New,
                         // The run that it was for has ended by itself.
                         Turn::Idle if run != now => continue,
                         // The user means that and not what an earlier run left.
@@ -888,6 +1011,33 @@ impl Loop {
                 Next::Command(Some(Command::Decided(answer))) => {
                     self.undecided.push(answer);
                     continue;
+                }
+                Next::Command(Some(Command::Aside(ask, answer))) => {
+                    let puts = matches!(ask, AsideAsk::Put { .. });
+                    if puts && !self.has_room() {
+                        drop(answer.send(Err(NO_ROOM.to_owned())));
+                        continue;
+                    }
+                    let asked = self.side.asked(&ask, &self.session.borrow());
+                    if matches!(&asked, Ok(told) if !told.is_empty())
+                        && let Some(costs) = &self.costs
+                    {
+                        if puts {
+                            // Do not clear over/busy that a running goal still has to inspect.
+                            if !self.session.borrow().goal().is_some_and(goal::Goal::goes) {
+                                costs.asked_again();
+                                self.show_costs();
+                            }
+                        } else {
+                            costs.stopped_aside();
+                        }
+                    }
+                    let (told, asked) = match asked {
+                        Ok(told) => (told, Ok(())),
+                        Err(why) => (Vec::new(), Err(why)),
+                    };
+                    drop(answer.send(asked));
+                    told
                 }
                 Next::Command(Some(Command::Reply(id, answer))) => {
                     self.step(Event::Reply { id, answer })
@@ -936,7 +1086,14 @@ impl Loop {
                 }
                 Next::Command(Some(Command::Order(order))) => {
                     if !self.session.borrow().takes(&order) {
+                        if matches!(order, Order::Goal { .. }) {
+                            self.explain(NO_GOAL.to_owned());
+                        }
                         continue;
+                    }
+                    // One act of the user, like a prompt. The runs that follow from it are none.
+                    if matches!(order, Order::Goal { .. }) {
+                        self.approvals.prompted().await;
                     }
                     // pi is told nothing of the others, so they hold whether it reads or not: the
                     // plan mode, for example, and a lower limit.
@@ -1048,6 +1205,53 @@ impl Loop {
         }
     }
 
+    /// Ends the goal of the user, or gets its next run ready, once nothing else goes first.
+    fn further(&mut self) {
+        let rests = {
+            let session = self.session.borrow();
+            session.turn() == Turn::Idle && session.goal().is_some_and(goal::Goal::goes)
+        };
+        if !rests || self.readying.is_some() || !self.is_clear() {
+            return;
+        }
+        // Before anybody decides by them.
+        self.show_costs();
+        let next = self.session.borrow().goal_next();
+        match next {
+            // It tells pi nothing.
+            Some(goal::Next::End(_)) => drop(self.step(Event::GoalNext)),
+            Some(goal::Next::Run) if self.is_watched() => {
+                #[cfg(unix)]
+                let recorder = self.recorder.clone();
+                #[cfg(unix)]
+                let session = self.session.subscribe();
+                #[cfg(unix)]
+                let goes_on = session.borrow().goal().is_some_and(|goal| goal.runs() > 0);
+                self.readying = Some(Box::pin(async move {
+                    #[cfg(unix)]
+                    let held = match recorder {
+                        Some(recorder) => recorder.before(&session, goes_on).await,
+                        None => None,
+                    };
+                    #[cfg(not(unix))]
+                    let held = None;
+                    Next::GoalReady(held)
+                }));
+            }
+            Some(goal::Next::Run) | None => {}
+        }
+    }
+
+    /// Whether the user has sent nothing that the loop does not have yet.
+    fn is_clear(&mut self) -> bool {
+        *self.coming.borrow_and_update() == 0 && self.commands.is_empty()
+    }
+
+    /// Whoever holds only a [`Handle`] watches.
+    fn is_watched(&self) -> bool {
+        self.served.as_ref().is_none_or(Served::watched)
+    }
+
     /// So that a session that is opened again knows what its model already has.
     fn keep_sent(&self) {
         if let Some(served) = &self.served {
@@ -1059,6 +1263,23 @@ impl Loop {
     /// Whoever asks says so to the user where there is none.
     fn has_room(&self) -> bool {
         self.to_harness.capacity() > WAITING_WRITES / 2
+    }
+
+    /// Whether pi may ask a server for its tools again: while it has nothing to do, so that they do
+    /// not change under a run, and not while it plans. Without the command the words would go to
+    /// the model.
+    fn asks_again(&self) -> bool {
+        let session = self.session.borrow();
+        let (status, waits) = (session.status(), session.queue().waiting().next().is_some());
+        let is_mcp = |command: &status::Command| {
+            command.name.as_str() == "mcp" && command.origin == CommandOrigin::Harness
+        };
+        let rests = session.turn() == Turn::Idle && !session.shell_runs() && !waits;
+        rests
+            && status.compacting.is_none()
+            && !session.plans()
+            && status.commands.iter().any(is_mcp)
+            && self.has_room()
     }
 
     /// Stops the run. Before the screen says so, nothing that waits for an approval can start.
@@ -1133,6 +1354,15 @@ impl Loop {
             record.map_err(|rejected| log(logged, &rejected)).ok()
         };
         let events = records.decoded.into_iter().filter_map(understood);
+        // Before the state and every screen, which know nothing of a side question.
+        let side = &self.side;
+        let events = events.filter(|event| match event {
+            Event::Reported(Report::Note { key, text }) if key == aside::KEY => {
+                side.said(text.as_deref().unwrap_or_default());
+                false
+            }
+            _ => true,
+        });
         let events: Vec<Event> = events.collect();
         let compacted = |event: &Event| {
             matches!(

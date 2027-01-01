@@ -1,11 +1,11 @@
 //! One session that the editor has open: what waits for it, and what it is told.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use piecrust_client::approval::RequestId;
-use piecrust_client::attach::written;
+use piecrust_client::attach::{Folders, written};
 use piecrust_client::{Asking, Command, Commands, Update};
 use piecrust_core::status::{Effort, Order};
 use piecrust_core::{
@@ -32,8 +32,8 @@ pub(super) struct Talk {
     /// Empty before a new session is open.
     pub(super) id: String,
     commands: Commands,
-    /// Its folder on the disk.
-    workspace: PathBuf,
+    /// Where it works on the disk.
+    folders: Folders,
     session: Session,
     shown: Shown,
     asking: Asking,
@@ -138,7 +138,7 @@ impl Talk {
         Self {
             id,
             commands,
-            workspace: PathBuf::new(),
+            folders: Folders::default(),
             session: Session::default(),
             shown: Shown::default(),
             asking: Asking::default(),
@@ -188,7 +188,7 @@ impl Talk {
         }
         let place = Place {
             home,
-            workspace: &self.workspace,
+            folders: &self.folders,
         };
         let Prompt { text, files } = prompt::read(blocks, &place)?;
         let command = match files.is_empty() {
@@ -289,7 +289,7 @@ impl Talk {
                 ..
             } => {
                 let news = newest(&self.session) != newest(&session);
-                (self.id, self.workspace, self.session) = (id, folder.workspace, *session);
+                (self.id, self.folders, self.session) = (id, folder, *session);
                 // What ended meanwhile is not told as an event.
                 if let Some(running) = &mut self.running
                     && running.sent
@@ -408,7 +408,7 @@ impl Talk {
 
     /// Behind all that the session has said until now.
     fn say(&mut self, line: &str) {
-        self.shown.look(&self.session, &self.workspace);
+        self.shown.look(&self.session, &self.folders.workspace);
         self.shown.say(line);
     }
 
@@ -464,7 +464,7 @@ impl Talk {
     }
 
     fn tell<W: Write>(&mut self, out: &mut Out<W>) {
-        self.shown.look(&self.session, &self.workspace);
+        self.shown.look(&self.session, &self.folders.workspace);
         for update in self.shown.take() {
             out.update(&self.id, update);
         }

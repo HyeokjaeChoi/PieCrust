@@ -7,12 +7,14 @@
 //! An entry means that the panel works: there is no icon for one that is still to come.
 //! An approval is not a panel. It covers all of them.
 
+mod aside;
 mod browser;
 mod changes;
 mod cost;
 mod environment;
 mod files;
 mod git;
+mod goal;
 mod guidance;
 mod jobs;
 mod mcp;
@@ -25,13 +27,11 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use piecrust_client::plugins::Plugins;
 use piecrust_client::{Ask, Found, LayoutFile};
-use piecrust_core::Text;
 
 use super::App;
 use crate::pages::diff::Diff;
-use crate::pages::memory;
+use crate::pages::{memory, plugins};
 use crate::shared::kit::theme::{MEASURE, PAGE, RAIL, S5, TALK, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{El, Icon, Ime, KeyEvent, Kit, Sign, Tx, scrolls};
 use crate::shared::panel;
@@ -83,6 +83,8 @@ pub(super) static PANELS: &[Panel] = &[
     terminal::PANEL,
     browser::PANEL,
     todo::PANEL,
+    goal::PANEL,
+    aside::PANEL,
     guidance::PANEL,
     mcp::PANEL,
     cost::PANEL,
@@ -107,8 +109,9 @@ pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
     let runs = jobs::counts(app);
     let copied = app.beside.git.copied.tick(now);
     let moved = app.tick_memory(now, tx);
+    let counts = app.tick_plugins(now, tx);
     let went = terminal::tick(app, tx);
-    app.beside.jobs.tick(now, runs, tx) || copied || moved || went
+    app.beside.jobs.tick(now, runs, tx) || copied || moved || counts || went
 }
 
 /// Words of the input method that no field took.
@@ -125,18 +128,19 @@ pub(super) fn paste(app: &mut App, pasted: &str) {
 /// begins anew.
 #[derive(Default)]
 pub(super) struct Beside {
+    aside: aside::Page,
     pub(super) browser: browser::Page,
     changes: Diff,
     cost: cost::Page,
     environment: environment::Page,
     files: files::Page,
     git: git::Page,
+    goal: goal::Page,
     guidance: guidance::Page,
     jobs: jobs::Page,
     memory: memory::Page,
     pub(super) mcp: mcp::Page,
-    /// `None` until the first answer.
-    plugins: Option<Result<Box<Plugins>, Text>>,
+    pub(super) plugins: plugins::Page,
     pub(super) terminal: terminal::Page,
     todo: todo::Page,
 }
@@ -155,6 +159,11 @@ impl Beside {
         self.files.search()
     }
 
+    /// The session has a new goal.
+    pub(super) fn new_goal(&mut self) {
+        self.goal = goal::Page::default();
+    }
+
     pub(super) fn job_rows(&self) -> Option<(usize, usize)> {
         self.jobs.rows()
     }
@@ -162,6 +171,8 @@ impl Beside {
     /// Returns an address that the user asked to see in their own browser.
     pub(super) fn arrived(&mut self, ask: &Ask, found: Found) -> Option<(u16, String)> {
         match found {
+            // `App::aside_arrived` has the rest of it.
+            Found::Asides(_) => drop(self.aside.arrived(ask, &found)),
             Found::Changes(found) => self.changes.arrived(found),
             Found::Environment(found) => self.environment.found = Some(found),
             found @ (Found::Files(_) | Found::Folders(_) | Found::File(..)) => {
@@ -173,7 +184,9 @@ impl Beside {
             Found::Review(found) => self.changes.reviewed(found),
             Found::Memory(found) => self.memory.arrived(found),
             Found::Mcp(found) => self.mcp.found = Some(found),
-            Found::Plugins(found) => self.plugins = Some(found),
+            found @ (Found::Plugins(_) | Found::PluginFolder(_) | Found::PluginFile(..)) => {
+                self.plugins.arrived(ask, found);
+            }
             found @ Found::Terminal(_) => self.terminal.arrived(ask, found),
             Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
@@ -454,11 +467,11 @@ impl Layout {
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
     use super::{
-        Panel, Sign, browser, changes, cost, environment, files, git, guidance, jobs, mcp,
-        sessions, terminal, todo,
+        Panel, Sign, aside, browser, changes, cost, environment, files, git, goal, guidance, jobs,
+        mcp, sessions, terminal, todo,
     };
 
-    pub(crate) static PLANNED: [Panel; 12] = [
+    pub(crate) static PLANNED: [Panel; 14] = [
         sessions::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
@@ -473,6 +486,8 @@ pub(super) mod planned {
         terminal::PANEL,
         browser::PANEL,
         todo::PANEL,
+        goal::PANEL,
+        aside::PANEL,
         guidance::PANEL,
         Panel {
             sign: Some(|_| {

@@ -104,6 +104,8 @@ mod memory;
 #[cfg(unix)]
 mod oauth;
 #[cfg(unix)]
+mod plugins;
+#[cfg(unix)]
 pub mod points;
 #[cfg(unix)]
 pub mod repositories;

@@ -143,7 +143,7 @@ fn one<S: 'static>(
                 .role("heading")
                 .level(2),
         )
-        .child(tag(server.place, theme::SMALL, k.fg.muted))
+        .child(tag(server.place.as_str(), theme::SMALL, k.fg.muted))
         .child(row().grow(1.0))
         .children(mark);
     let code = |words: &String| paragraph(words.as_str(), theme::CODE, k.fg.neutral);

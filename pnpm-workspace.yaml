@@ -8,7 +8,7 @@ overrides:
   '@informalsystems/quint>@octokit/request': '-'
   # Quint unpacks its own downloads with tar 7, which has 22 known vulnerabilities. Ours come
   # from scripts/spec-setup.sh, so this only has to load.
-  '@informalsystems/quint>tar': 8.1.9
+  '@informalsystems/quint>tar': 8.2.1
 
 # Nothing published less than 7 days ago.
 minimumReleaseAge: 10080

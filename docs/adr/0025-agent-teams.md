@@ -40,7 +40,7 @@ If the text cannot be taken out on disk, or the model of the part cannot be used
 
 Both UIs show the same, in this order. The button counts only when all of it was on the screen.
 
-- For each part: the title, and **the exact text** as plain characters, without Markdown. Control and direction characters are made visible first, and what is shown after that is what is sent, byte for byte.
+- For each part: the title, and **the exact text** as plain characters, without Markdown. Control and direction characters are made visible first, and what is shown after that is what is sent, byte for byte. Only a text that looks like a message of PieCrust gets a line break in front, as any prompt does ([ADR 0022](0022-goal-and-side-question.md)).
 - The folder: a new own folder under `~/.piecrust-work/`, made from this folder at this commit. The exact name and the branch appear when the part is there.
 - The model and effort, which are those of the lead, and by name what goes along with them: fast mode, the model that answers after a refusal, advice.
 - The money: `파트마다 $1.25, 이 세션에 $1.25` ("$1.25 for each part, $1.25 for this session"). Without a limit: that each part costs without a limit, with the way to the cost panel.

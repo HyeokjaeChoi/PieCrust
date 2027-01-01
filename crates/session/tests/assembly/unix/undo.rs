@@ -27,7 +27,7 @@ use super::terminal::User;
 use super::ui::{Home, Ui, told as refusals, words};
 
 /// The model asks for this content in a file, with the tool for that.
-fn writes(path: &str, content: &str) -> Reply {
+pub(crate) fn writes(path: &str, content: &str) -> Reply {
     let input = json!({ "path": path, "content": content });
     Reply::Message(vec![Block::tool("write", input.to_string())])
 }
@@ -44,7 +44,7 @@ impl Ui {
         }
     }
 
-    fn look(&mut self, at: At) -> Tried<Look> {
+    pub(crate) fn look(&mut self, at: At) -> Tried<Look> {
         let look = self.found(Ask::Points(at), |found| match found {
             Found::Points(_, look) => Some(look),
             _ => None,
@@ -97,7 +97,7 @@ fn all(look: &Look) -> Restore {
     choose(look, |_, mark| !matches!(mark, Mark::Stays(_)))
 }
 
-fn listed(look: &Look) -> Vec<(&str, Effect, char)> {
+pub(crate) fn listed(look: &Look) -> Vec<(&str, Effect, char)> {
     let mark = |mark: &Mark| match mark {
         Mark::Chosen => '+',
         Mark::Offered(_) => '?',
@@ -1166,7 +1166,7 @@ impl Home {
     }
 
     /// Another program takes the files until this is dropped.
-    fn taking(&self) -> Tried<fs::File> {
+    pub(super) fn taking(&self) -> Tried<fs::File> {
         let lock = self.runs()?.0.with_file_name("points.lock");
         let lock = fs::File::open(lock).map_err(said)?;
         lock.lock().map_err(said)?;

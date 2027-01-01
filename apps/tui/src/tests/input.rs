@@ -343,6 +343,8 @@ fn cp12_key_that_help_names_does_something_else() {
         "터미널끄기",
         "할 일",
         "계획",
+        "목표",
+        "곁질문",
         "지침",
         "기억",
         "MCP 서버",
@@ -541,6 +543,7 @@ fn cp07_tui_attached_file_goes_to_another_workspace() {
     let attach = |ui: &mut Ui| {
         ui.write(&format!("/첨부 {path}/note.txt"));
         ui.key(KeyCode::Enter, NONE);
+        ui.read();
     };
     let mut ui = Ui::new(80, 24);
     there(&mut ui, 1, &work);
@@ -596,6 +599,7 @@ fn cp12_tui_attached_file_is_not_sent_or_cannot_be_taken_off() {
     let attach = |ui: &mut Ui, what: &str| {
         ui.write(&format!("/첨부 {what}"));
         ui.key(KeyCode::Enter, NONE);
+        ui.read_and_seen();
     };
     // As a terminal writes a dropped file.
     let dropped = if cfg!(unix) {

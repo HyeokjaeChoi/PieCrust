@@ -12,7 +12,7 @@ use piecrust_boundary::Files;
 use piecrust_boundary::index::{self, About};
 use piecrust_boundary::points::Points;
 use piecrust_core::cost::dollars;
-use piecrust_core::{Event, Item, Session, Text, Turn, step};
+use piecrust_core::{Event, Item, Session, Text, Turn, goal, step};
 use piecrust_pi::{EntryKind, MAX_LINE};
 use piecrust_protocol::branch::Branch;
 use piecrust_protocol::{MAX_NAME, Places, SessionId, attach};
@@ -256,8 +256,13 @@ fn read(file: &File) -> io::Result<Record> {
             number += 1;
             ids.insert(entry.id, number);
             match entry.kind {
+                // The screen shows the words of the user for the first run of a goal, and no
+                // message for the later ones.
+                EntryKind::User { text, .. }
+                    if goal::read(&text).is_some_and(|(run, _)| run != 1) => {}
                 EntryKind::User { text, images } => {
-                    record.texts.push(Text::new(&text));
+                    let words = goal::read(&text).map_or(text.as_str(), |(_, words)| words);
+                    record.texts.push(Text::new(words));
                     record.lines.push(Line {
                         at,
                         entry: number,

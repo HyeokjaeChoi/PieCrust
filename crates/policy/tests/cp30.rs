@@ -59,6 +59,13 @@ fn cp30_key_of_a_maker_goes_to_a_host_that_is_not_its_own() {
             "openai-api-key",
         ),
         (
+            "google",
+            "generativelanguage.googleapis.com",
+            "/v1beta/models/{model}:streamGenerateContent?alt=sse",
+            ("x-goog-api-key", ""),
+            "google-api-key",
+        ),
+        (
             "xai",
             "api.grok.com",
             "/v1/responses",
@@ -236,6 +243,7 @@ fn cp30_request_target_leads_to_another_maker() {
             "anthropic" | "minimax" => messages,
             "mistral" => "/v1/chat/completions",
             "openai" | "xai" | "meta" => "/responses",
+            "google" => "/models/gemini-4-neon:streamGenerateContent?alt=sse",
             _ => "/chat/completions",
         };
         assert_eq!(at(&format!("{}{target}", maker.id)), Some(maker));
@@ -265,6 +273,7 @@ fn cp30_token_of_the_session_is_looked_for_in_another_header() {
     for maker in MAKERS {
         let expected = match maker.id {
             "anthropic" | "minimax" => ("x-api-key", ""),
+            "google" => ("x-goog-api-key", ""),
             _ => ("authorization", "Bearer "),
         };
         assert_eq!(maker.way.key_from_pi(), expected, "{}", maker.id);
@@ -319,6 +328,7 @@ fn cp30_tunnel_to_a_maker_is_opened() {
         "api.anthropic.com",
         "api.openai.com",
         "eu.api.openai.com",
+        "generativelanguage.googleapis.com",
         "api.grok.com",
         "us.api.grok.com",
         "api.x.ai",
@@ -344,7 +354,7 @@ fn cp30_tunnel_to_a_maker_is_opened() {
     ];
     let listed = format!("domains = {hosts:?}");
     let wild = "domains = ['*.anthropic.com', '*.minimax.io', '*.aliyuncs.com', '*.mistral.ai', \
-                '*.openai.com', '*.grok.com', '*.x.ai', '*.meta.ai']";
+                '*.openai.com', '*.googleapis.com', '*.grok.com', '*.x.ai', '*.meta.ai']";
     // What the policy file can say, or as much of that as it takes.
     let policies: Vec<Policy> = [&*listed, wild, ""]
         .into_iter()
@@ -363,6 +373,7 @@ fn cp30_tunnel_to_a_maker_is_opened() {
             "platform.minimax.io",
             "docs.anthropic.com",
             "minimax.io",
+            "storage.googleapis.com",
             // It ends like a host of a maker and is not one of its regions.
             "myapi.meta.ai",
         ] {

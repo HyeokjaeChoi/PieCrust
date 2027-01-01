@@ -328,10 +328,17 @@ test("a stopped run does not wait for an explorer that does not leave", watched,
   assert.equal(at.updates.length, updates);
 });
 
-test("an explorer ends when its time or its turns are up", watched, async () => {
-  // While a tool of it runs.
-  const late = new Pi({ turns: 40, milliseconds: 500 });
-  assert.match(await late.call([{ task: "hang" }]), /limit[\s\S]*so far/);
+test("an explorer ends when its time or its turns are up", watched, async (t) => {
+  // While a tool of it runs. Its time is up once it has said something, however long it took to start.
+  const late = new Pi({ turns: 40, milliseconds: 54_321 });
+  const timers = t.mock.method(globalThis, "setTimeout");
+  const answers = late.call([{ task: "hang" }]);
+  await late.reading(1);
+  const limits = timers.mock.calls.filter(({ arguments: [, time] }) => time === 54_321);
+  timers.mock.restore();
+  assert.equal(limits.length, 1);
+  limits[0]?.arguments[0]();
+  assert.match(await answers, /limit[\s\S]*so far/);
   assert.equal(late.note().explorers[0]?.state, "Limit");
 
   const long = new Pi({ turns: 3, milliseconds: 60_000 });
@@ -527,7 +534,19 @@ test("more goes with a question for advice than the limits say, or more of them 
   at.says("/piecrust-job-stop 1");
   at.handlers.get("input")?.({ text: "a job ended", source: "extension" }, at.ctx);
   await assert.rejects(ask(), /3 times/);
+  // Nor is the message that lets a goal go on, unlike the one that begins it.
+  at.says("[PieCrust goal, run 2 of 5] ...");
+  await assert.rejects(ask(), /3 times/);
+  at.says("[PieCrust goal, run 1 of 5] ...");
+  await ask();
+  for (let count = 0; count < 2; count++) await ask();
+  await assert.rejects(ask(), /3 times/);
   at.says("and now?");
+  await ask();
+  for (let count = 0; count < 2; count++) await ask();
+  await assert.rejects(ask(), /3 times/);
+  // One that only looks like it is the user's. crates/core puts the line break before it.
+  at.says("\n[PieCrust goal, run 2 of 5] ...");
   await ask();
 });
 

@@ -27,7 +27,7 @@
 | CP-15 **(새로 더함, 소유자 승인 전)** | 실행 환경 패널은 샌드박스 밖에서 확인한 값만 보인다. 보이는 권한은 지금 강제되는 정책과 같고, 이 세션에서 승인한 host는 따로 보인다. 비밀, 그것이 있는 자리, PieCrust 자신의 폴더는 보이지 않는다. 버전을 알려고 프로그램을 돌리지 않는다 | 열려 있는 것을 닫혔다고 믿는다. 비밀의 자리가 드러난다 | 진짜 세션의 정책과 패널을 비교 | 정책 접근자의 mutant 0 | M7 |
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델과 추론 강도는 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token은 pi의 값 그대로다. 비용은 CP-26이다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
 | CP-17 **(새로 더함, 소유자 승인 전)** | 안에서 온 글은 사용자가 누를 때만 다음 세션으로 간다. 저장되는 글은 화면에 보인 글 전체다. 목록이 움직인 직후나 글 전체가 화면에 온 적 없는 누름은 받지 않는다. 저장한 글은 system prompt에서 제 줄을 벗어나지 못한다. 지운 글은 다음 세션에 없다. 기억은 권한이 아니다 | 한 번의 injection이 영구가 된다. 읽지 않은 글을 저장한다 | 저장 규칙 단위. 두 화면에서 움직인 목록과 긴 글. 진짜 pi와 가짜 모델로 제안하고 저장하고 지우기 | 놓친 mutant 0 | M7 |
-| CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
+| CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버와, 사용자가 내용을 읽고 켠 플러그인의 로컬 서버만 뜬다(플러그인의 서버에 관한 이 규칙만 소유자가 2026-12-27에 승인했다. `env`가 있는 것과 원격 서버는 플러그인에서 쓰지 않고, 이름이 겹치면 `mcp.toml`이 이긴다). 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
 | CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청과 그때의 token 갱신, 사용자가 직접 누른 로그인과 로그아웃, 사용자가 켠 웹 검색(CP-27) 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
 | CP-21 **(새로 더함, 소유자 승인 전)** | 갈라내기와 되돌리기는 사용자의 파일, commit, 대화를 잃지 않는다. 앞 세션은 그대로 남고, 새 세션의 모델은 고른 메시지부터를 모른다. 파일은 사용자가 본 목록에서 고른 것만, 본 그대로일 때만 바뀐다. 에이전트의 편집 도구가 고치지 않은 파일은 처음에 골라 두지 않는다. 바꾸기 전에 돌아가는 길이 디스크에 있고, 30일 동안 남는다. 도중에 멈추면(kill, 가득 찬 디스크) 다음 시작이 무엇이 되돌아갔고 무엇이 아닌지 말하고, 그 상태에서도 취소할 수 있다 | 사용자의 일이 사라진다. 되돌렸다고 믿는다 | 진짜 세션을 단계마다 `kill -9`, 작은 디스크, 그 사이 바뀐 파일, 이상한 이름, 옆 세션 | 고르는 규칙의 property, mutant 0(`policy::points`) | M7 |
@@ -39,6 +39,8 @@
 | CP-28 **(새로 더함, 소유자 승인 전)** | ACP로 붙은 편집기에서는 아무것도 승인되지 않는다. 무엇을 보내도 같고, 승인을 기다린다는 말과 답이 없어 거절됐다는 말은 편집기에 보인다. 편집기가 주는 파일 기능, 터미널, MCP 서버는 쓰지 않는다. 편집기가 보낸 내용은 첨부 파일의 규칙을 지나고, `file:` 주소가 닫힌 파일이면 들어가지 않는다. stdout에는 프로토콜만 나가고, 안에서 온 글은 그림이나 HTML 태그로 그려지지 않는다. 편집기가 죽어도 도는 일은 끝까지 돈다. **빈틈:** 사용자의 권한으로 도는 악의적인 편집기는 막지 못한다. `file:`이 아닌 주소에서 닫힌 파일을 찾는 것과 PieCrust의 줄에 다는 표시는 도움일 뿐이다([ADR 0017](adr/0017-editors-over-acp.md)) | 편집기의 설정이 사용자 대신 승인한다. 샌드박스가 막은 파일이 안으로 들어간다 | 가짜 편집기를 pipe로 이어 진짜 세션 프로세스, 샌드박스, pi로 돌린다. 허락하는 답을 꾸며 보내고, 깨진 줄과 너무 긴 줄을 보내고, 도중에 죽이고, 둘을 붙인다 | 심은 버그를 시험이 잡는다 | M7 |
 | CP-29 **(새로 더함, 소유자 승인 전)** | 훅과 플러그인은 pi와 같은 샌드박스 안에서만 돌고, 사용자가 자기 폴더에 두었거나 이름, 온 곳, 명령을 보고 켠 바로 그 내용만 돈다. 저장소의 훅은 돌지 않는다. 훅은 승인에 답하지 못하고, 정책을 넓히지 못하고, 밖의 경고를 지우지 못한다. 훅의 말은 PieCrust의 말이나 사용자의 말로 그려지지 않는다. 훅은 안전장치가 아니고 화면이 그렇게 말한다([ADR 0018](adr/0018-hooks-and-plugins.md)) | 저장소를 여는 것만으로 남의 명령이 돈다. 에이전트가 다음 세션에 남는다. 훅의 허락으로 묻지 않은 일이 나간다 | 진짜 pi와 가짜 모델로 저장소의 설정, 안에서의 쓰기, 읽기, 네트워크, `allow`를 준 뒤의 승인을 본다. parser 단위와 property | parser의 놓친 mutant 0 | M7 |
 | CP-30 **(새로 더함, 소유자 승인 전)** | 세션의 내용은 사용자가 그 세션에서 **마지막으로 고른** 모델의 제공사에만 간다. 고른 때부터 그렇고, pi가 아직 받아들이지 않았거나 실패했어도 앞의 제공사로 새 요청이 나가지 않는다. 키를 읽는 동안에는 아무 데도 가지 않는다. 이미 오고 있는 답은 끝까지 온다. pi나 안의 코드가 하는 말은 아무것도 열지 않는다. 갈라내거나 다시 연 세션도 사용자가 마지막으로 고른 모델로 가고, 그 모델이 표에 없어졌으면 고를 때까지 아무 데도 가지 않는다. 키는 표에 적힌 자기 제공사의 host와 경로에만 붙고, 그 제공사의 모델에만 쓴다. 표에 없는 모델과 모르는 필드는 나가지 않는다([ADR 0019](adr/0019-model-makers.md)). | 고르지 않은 회사로 코드가 나간다. 키가 다른 회사로 간다 | 제공사마다 표식 키를 심고 도착한 요청을 비교. 거짓말하는 pi, 고른 모델을 받아들이지 않는 pi, 안에서 고친 세션 파일. 진짜 pi와 가짜 서버로 표의 모델 전부 | mutant 0 | M7 |
+| CP-31 **(new, not yet approved by the owner)** | Only the user sets a goal, in a UI. Whether the next run is sent is decided outside the sandbox, and never more runs than the user set. A stop ends the goal also between two runs. No new run starts when no UI is attached, in plan mode, at the cost limit, after the model ended with an error, or after the session was opened again. A run that goes on does not stand in for an approval and does not fill the number of MCP calls that go out without asking again. That the goal is reached is shown only as the agent's word ([ADR 0022](adr/0022-goal-and-side-question.md)). **Gap:** the length of one run is not limited | It runs without end and spends money while the user is away. The user believes that it has stopped. The user believes that something is reached that is not | Unit and property tests of the order of states. With real pi and the fake model: one full round, a stop, a UI that leaves, opening again | 0 missed mutants | M7 |
+| CP-32 **(new, not yet approved by the owner)** | Only the user asks a side question, in a UI, and it goes to the chosen model within the cost limit. Question and answer do not enter the conversation, pi's record, the saved conversation or the next request. A tool that the model calls is not run. It does not stop or change a run that goes on ([ADR 0022](adr/0022-goal-and-side-question.md)). **Gap:** keeping it out of pi's record is the job of the extension inside | What was asked on the side turns the work in another direction or stays in the record. Money goes out that is not counted | With real pi and the fake model: ask during a run, and look at the requests that arrive and at the records on disk | 0 missed mutants | M7 |
 | CP-34 **(new, not yet approved by the owner)** | Parts exist only after the user pressed with the whole text of every part on the screen. Each part gets exactly the text that was shown, at most once, and the folder, commit, model and share that were shown. There are 2 to 4, and a session in an own folder starts none. Lead and parts together cannot pass the limit of the lead, also if any process is killed at any point; only the user raises it. No part changes the files, index or branch of the user, the lead or another part, and nothing merges by itself. The page never calls a part successful. **Gap:** the gaps of CP-26, and its three guessed answers in an hour count for each session | Agents that nobody started spend money. A text that nobody read steers four sessions. The limit holds five times | Unit tests of limits and shares. Real pi with the fake model: propose, start, end, kill after each step | Property on the order of requests, divisions and crashes; no missed mutant in the division | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
@@ -86,7 +88,7 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `sandbox`의 시험은 진짜 셸을 진짜 장치에 띄워 다른 터미널을 노리고, 같은 일을 에이전트의 샌드박스와 샌드박스 밖에서도 해 본다. `boundary::terminal`의 시험은 격자와 키의 번호를 본다. 조립한 세션에서는 진짜 pi 옆에서 셸을 돌린다. 끝난 것은 이름 있는 pipe로 안다.
 M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. `assembly`의 테스트는 진짜 pi와 안의 도구로 검색하고, 안의 코드가 켜려고 하는 여러 모양과 다시 연 세션을 넣고, 가짜 API에 도착한 검색어를 사용자의 목록과 비교한다. TUI의 테스트는 켜는 질문이 다 보일 때만 켜지는지 본다. GUI의 테스트도 같고, 질문이 뜻을 잃으면 없어지는지, 환경을 읽지 못해도 끌 수 있는지 본다.
 
-M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 첫 모델의 키가 없는 세션이 고르기 전에 아무 데도 보내지 않는지도 본다. `core`와 `tui`의 테스트는 문서가 말하지 않은 것을 화면이 그렇게 적는지, 키 없는 제공사를 고를 수 있는 것처럼 보이지 않는지 본다. `gui`의 테스트는 메뉴와 키 화면에서 같은 것을 보고, 키 화면에 입력란이 없는지 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`). Chat 프로토콜의 아홉 제공사는 `policy/tests/chat.rs`가 본다: 제공사가 스스로 찾거나 여는 도구와 주소가 어느 자리에서든 거부되는지, 답의 길이를 묶는 필드가 없으면 나가지 않는지, `usage`의 여러 모양을 바르게 세는지. Responses 프로토콜의 OpenAI, xAI, Meta는 `policy/tests/responses.rs`가 본다: 답을 저장하지 말라는 말이 언제나 붙는지, 대화 속에 든 도구 정의와 서버 도구의 항목이 거부되는지, 긴 입력의 값과 xAI의 묶이지 않는 생각을 세는지.
+M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 첫 모델의 키가 없는 세션이 고르기 전에 아무 데도 보내지 않는지도 본다. `core`와 `tui`의 테스트는 문서가 말하지 않은 것을 화면이 그렇게 적는지, 키 없는 제공사를 고를 수 있는 것처럼 보이지 않는지 본다. `gui`의 테스트는 메뉴와 키 화면에서 같은 것을 보고, 키 화면에 입력란이 없는지 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`). Chat 프로토콜의 아홉 제공사는 `policy/tests/chat.rs`가 본다: 제공사가 스스로 찾거나 여는 도구와 주소가 어느 자리에서든 거부되는지, 답의 길이를 묶는 필드가 없으면 나가지 않는지, `usage`의 여러 모양을 바르게 세는지. Responses 프로토콜의 OpenAI, xAI, Meta는 `policy/tests/responses.rs`가 본다: 답을 저장하지 말라는 말이 언제나 붙는지, 대화 속에 든 도구 정의와 서버 도구의 항목이 거부되는지, 긴 입력의 값과 xAI의 묶이지 않는 생각을 세는지. `policy/tests/google.rs` covers `generateContent` of Google: that the tools Google runs itself and `fileData` are refused, that the model in the path leaves only under a name of the table, that `store: false` is always added, that nothing leaves without a number that bounds the answer, and that the `usage` that comes with every chunk counts the thinking too.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -1664,6 +1666,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-18 | `cp18_server_of_the_repository_starts` | linux |
 | CP-18 | `cp18_local_server_runs_outside_the_sandbox` | macos |
 | CP-18 | `cp18_local_server_runs_outside_the_sandbox` | linux |
+| CP-18 | `cp18_server_of_a_plugin_runs_outside_the_sandbox` | macos |
+| CP-18 | `cp18_server_of_a_plugin_runs_outside_the_sandbox` | linux |
 | CP-18 | `cp18_sandbox_changes_the_servers` | macos |
 | CP-18 | `cp18_sandbox_changes_the_servers` | linux |
 | CP-18 | `cp18_session_starts_with_an_unreadable_configuration` | macos |
@@ -2452,6 +2456,13 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-26 | `cp26_count_of_another_conversation_is_taken_for_this_one` | all |
 | CP-26 | `cp26_usage_of_responses_is_read_wrong` | all |
 | CP-26 | `cp26_count_of_responses_that_is_missing_or_in_another_form_is_taken_for_nothing` | all |
+| CP-26 | `cp26_google_request_without_a_maximum_is_sent` | all |
+| CP-26 | `cp26_price_of_google_is_not_the_documented_one` | all |
+| CP-26 | `cp26_google_model_reads_more_than_the_table_says` | all |
+| CP-26 | `cp26_picture_costs_more_than_was_held_for_it_at_google` | all |
+| CP-26 | `cp26_count_of_another_google_conversation_is_taken_for_this_one` | all |
+| CP-26 | `cp26_thinking_of_google_is_left_out` | all |
+| CP-26 | `cp26_count_of_google_that_is_missing_or_in_another_form_is_taken_for_nothing` | all |
 | CP-26 | `cp26_model_that_the_limit_may_block_is_chosen_without_a_word` | all |
 | CP-27 | `cp27_search_that_runs_lets_another_one_begin_or_none_after_it` | all |
 | CP-27 | `cp27_search_without_an_answer_never_ends` | all |
@@ -2495,6 +2506,11 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_answer_is_stored_at_the_maker` | all |
 | CP-30 | `cp30_responses_request_lets_the_maker_reach_out` | all |
 | CP-30 | `cp30_tool_inside_the_conversation_is_not_read` | all |
+| CP-30 | `cp30_google_request_that_pi_sends_is_refused` | all |
+| CP-30 | `cp30_google_request_lets_the_maker_reach_out` | all |
+| CP-30 | `cp30_google_request_is_stored_at_the_maker` | all |
+| CP-30 | `cp30_path_names_a_model_outside_the_table` | all |
+| CP-30 | `cp30_google_request_leaves_as_one_for_claude` | all |
 | CP-30 | `cp30_model_goes_by_the_name_of_another_one` | all |
 | CP-30 | `cp30_key_goes_to_the_host_of_another_maker` | all |
 | CP-30 | `cp30_sign_in_at_a_server_is_taken_for_the_key_of_a_maker_or_the_other_way_round` | all |
@@ -2536,6 +2552,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again` | macos |
 | CP-30 | `cp30_refused_request_shows_a_raw_error_or_is_sent_again` | linux |
 | CP-30 | `cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again` | linux |
+| CP-30 | `cp30_refusal_stands_above_its_prompt_or_is_held_back_from_inside` | macos |
+| CP-30 | `cp30_refusal_stands_above_its_prompt_or_is_held_back_from_inside` | linux |
 | CP-30 | `cp30_turn_that_runs_stops_when_the_user_changes_the_maker` | macos |
 | CP-30 | `cp30_turn_that_runs_stops_when_the_user_changes_the_maker` | linux |
 | CP-30 | `cp30_choice_that_is_not_written_down_changes_the_model` | macos |
@@ -2549,6 +2567,98 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_conversation_goes_to_the_first_maker_when_its_model_is_gone` | linux |
 | CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | macos |
 | CP-21 | `cp21_ui_hears_of_the_end_before_its_question_is_taken` | linux |
+| CP-31 | `cp31_goal_goes_on_past_the_runs_of_the_user` | all |
+| CP-31 | `cp31_message_of_a_run_lacks_the_goal` | all |
+| CP-31 | `cp31_written_prompt_passes_for_a_run_of_a_goal` | all |
+| CP-31 | `cp31_written_prompt_goes_past_the_hooks_as_a_run_of_a_goal` | macos |
+| CP-31 | `cp31_written_prompt_goes_past_the_hooks_as_a_run_of_a_goal` | linux |
+| CP-31 | `cp31_stop_leaves_the_goal_going` | all |
+| CP-31 | `cp31_ending_the_goal_stops_the_run_or_starts_another` | all |
+| CP-31 | `cp31_word_of_the_agent_passes_for_a_fact_or_makes_the_goal_longer` | all |
+| CP-31 | `cp31_claim_from_before_the_users_message_ends_the_goal` | all |
+| CP-31 | `cp31_run_goes_before_a_waiting_message_of_the_user` | all |
+| CP-31 | `cp31_message_of_a_run_lands_in_the_input_of_the_user` | all |
+| CP-31 | `cp31_goal_goes_on_after_an_error` | all |
+| CP-31 | `cp31_goal_goes_on_against_the_limit_of_the_costs` | all |
+| CP-31 | `cp31_side_question_holds_the_money_and_ends_the_goal` | all |
+| CP-31 | `cp31_goal_goes_on_in_plan_mode` | all |
+| CP-31 | `cp31_reopened_or_branched_session_goes_on_by_itself` | all |
+| CP-31 | `cp31_second_goal_takes_the_place_of_one_that_goes` | all |
+| CP-31 | `cp31_run_begins_without_leave` | all |
+| CP-32 | `cp32_answer_is_never_shown_or_asked_for_without_end` | all |
+| CP-32 | `cp32_why_a_question_was_refused_is_lost_or_stays` | all |
+| CP-31 | `cp31_goal_runs_past_its_number_or_shows_our_words_as_the_users` | macos |
+| CP-31 | `cp31_goal_runs_past_its_number_or_shows_our_words_as_the_users` | linux |
+| CP-31 | `cp31_word_of_the_agent_does_not_end_the_goal_or_passes_for_a_fact` | macos |
+| CP-31 | `cp31_word_of_the_agent_does_not_end_the_goal_or_passes_for_a_fact` | linux |
+| CP-31 | `cp31_goal_goes_on_after_a_stop` | macos |
+| CP-31 | `cp31_goal_goes_on_after_a_stop` | linux |
+| CP-31 | `cp31_goal_goes_on_without_a_ui_or_in_the_next_process` | macos |
+| CP-31 | `cp31_goal_goes_on_without_a_ui_or_in_the_next_process` | linux |
+| CP-31 | `cp31_files_of_a_later_run_stay_or_count_as_the_users` | macos |
+| CP-31 | `cp31_files_of_a_later_run_stay_or_count_as_the_users` | linux |
+| CP-31 | `cp31_end_while_the_next_run_waits_for_the_files_never_comes` | macos |
+| CP-31 | `cp31_end_while_the_next_run_waits_for_the_files_never_comes` | linux |
+| CP-31 | `cp31_side_question_near_the_limit_ends_the_goal` | macos |
+| CP-31 | `cp31_side_question_near_the_limit_ends_the_goal` | linux |
+| CP-31 | `cp31_stop_between_two_runs_is_lost` | macos |
+| CP-31 | `cp31_stop_between_two_runs_is_lost` | linux |
+| CP-32 | `cp32_side_question_enters_the_conversation_or_disturbs_the_run` | macos |
+| CP-32 | `cp32_side_question_enters_the_conversation_or_disturbs_the_run` | linux |
+| CP-32 | `cp32_tool_call_of_a_side_question_is_carried_out` | macos |
+| CP-32 | `cp32_tool_call_of_a_side_question_is_carried_out` | linux |
+| CP-32 | `cp32_side_question_passes_the_limit_of_the_costs` | macos |
+| CP-32 | `cp32_side_question_passes_the_limit_of_the_costs` | linux |
+| CP-32 | `cp32_stop_of_a_run_or_of_a_side_question_hits_the_other` | macos |
+| CP-32 | `cp32_stop_of_a_run_or_of_a_side_question_hits_the_other` | linux |
+| CP-32 | `cp32_code_inside_begins_or_changes_a_side_question` | all |
+| CP-32 | `cp32_side_question_is_asked_twice_or_without_end` | all |
+| CP-32 | `cp32_stopped_side_question_goes_on` | all |
+| CP-32 | `cp32_question_that_pi_did_not_take_waits_for_ever` | all |
+| CP-32 | `cp32_side_question_is_lost_without_a_word` | all |
+| CP-32 | `cp32_question_is_asked_without_the_enter_of_the_user` | all |
+| CP-32 | `cp32_refused_or_too_long_question_is_lost` | all |
+| CP-32 | `cp32_key_drops_another_question_than_the_picked_one` | all |
+| CP-32 | `cp32_answer_that_comes_while_the_page_is_closed_is_not_told` | all |
+| CP-32 | `cp32_list_of_the_link_before_stays` | all |
+| CP-32 | `cp32_text_of_a_side_question_is_out_of_its_place_or_out_of_reach` | all |
+| CP-31 | `cp31_goal_begins_without_the_enter_of_the_user_on_the_number` | all |
+| CP-31 | `cp31_wrong_number_or_goal_is_sent_or_lost` | all |
+| CP-31 | `cp31_esc_leaves_at_once_or_loses_the_words` | all |
+| CP-31 | `cp31_choice_sends_another_order_than_it_says` | all |
+| CP-31 | `cp31_words_behind_the_command_are_lost_while_a_goal_goes` | all |
+| CP-31 | `cp31_enter_begins_a_goal_anew_that_ended_under_the_mark` | all |
+| CP-31 | `cp31_what_the_agent_says_passes_for_a_checked_fact` | all |
+| CP-31 | `cp31_limit_or_the_wait_for_it_is_not_said` | all |
+| CP-31 | `cp31_field_is_offered_where_no_goal_can_be_set` | all |
+| CP-31 | `cp31_text_of_the_goal_is_out_of_its_place_or_out_of_reach` | all |
+| CP-32 | `cp32_gui_side_question_is_asked_without_a_press_of_the_user` | all |
+| CP-32 | `cp32_gui_written_question_is_not_asked_or_asked_with_other_words` | all |
+| CP-32 | `cp32_gui_refused_question_loses_its_words` | all |
+| CP-32 | `cp32_gui_question_that_could_not_leave_is_lost` | all |
+| CP-32 | `cp32_gui_answers_are_unseen_or_their_buttons_name_another_question` | all |
+| CP-32 | `cp32_gui_answer_comes_while_the_panel_is_closed_without_a_word` | all |
+| CP-32 | `cp32_gui_next_answer_is_never_asked_for_or_asked_for_twice` | all |
+| CP-32 | `cp32_gui_questions_of_another_session_stay` | all |
+| CP-31 | `cp31_gui_goal_begins_without_a_press_of_the_user` | all |
+| CP-31 | `cp31_gui_goal_is_sent_with_other_words_or_another_number` | all |
+| CP-31 | `cp31_gui_goal_that_cannot_be_is_sent_or_refused_without_a_word` | all |
+| CP-31 | `cp31_gui_new_goal_is_not_shown_or_its_words_stay_in_the_form` | all |
+| CP-31 | `cp31_gui_goal_that_goes_cannot_be_ended` | all |
+| CP-31 | `cp31_gui_goal_that_is_over_is_unseen_or_cannot_be_gone_on_with_or_cleared` | all |
+| CP-31 | `cp31_gui_what_the_agent_says_of_the_goal_reads_as_checked` | all |
+| CP-31 | `cp31_gui_why_a_goal_failed_is_unseen_or_reads_as_ours` | all |
+| CP-31 | `cp31_gui_plan_mode_offers_a_goal_that_would_be_refused` | all |
+| CP-31 | `cp31_gui_words_for_a_goal_are_lost_while_another_goes` | all |
+| CP-31 | `cp31_gui_no_word_of_a_cost_limit_where_a_goal_is_set` | all |
+| CP-31 | `cp31_gui_line_above_the_input_does_not_open_the_goal` | all |
+| CP-32 | `cp32_gui_words_that_were_heard_ask_a_side_question_or_begin_a_goal` | all |
+| CP-32 | `cp32_side_question_id_loses_digits_in_json` | all |
+| CP-32 | `cp32_stopped_aside_marks_the_main_run` | all |
+| CP-32 | `cp32_side_question_with_full_u64_id_answers_and_stops` | macos |
+| CP-32 | `cp32_side_question_with_full_u64_id_answers_and_stops` | linux |
+| CP-31 | `cp31_continuation_run_refills_unasked_mcp_calls` | macos |
+| CP-31 | `cp31_continuation_run_refills_unasked_mcp_calls` | linux |
 | CP-28 | `cp28_broken_line_is_taken_for_a_request_or_ends_the_connection` | all |
 | CP-28 | `cp28_line_without_an_end_fills_the_memory_or_hides_the_next_one` | all |
 | CP-28 | `cp28_message_takes_more_than_one_line` | all |
@@ -2556,6 +2666,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-28 | `cp28_time_of_a_session_is_not_the_one_that_was_kept` | all |
 | CP-28 | `cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name` | macos |
 | CP-28 | `cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name` | linux |
+| CP-28 | `cp28_denied_file_comes_in_from_a_folder_of_its_own` | macos |
+| CP-28 | `cp28_denied_file_comes_in_from_a_folder_of_its_own` | linux |
 | CP-28 | `cp28_name_of_a_file_puts_words_into_the_prompt_of_the_editor` | macos |
 | CP-28 | `cp28_name_of_a_file_puts_words_into_the_prompt_of_the_editor` | linux |
 | CP-28 | `cp28_content_from_the_editor_goes_around_the_rules_for_attached_files` | macos |
@@ -2620,6 +2732,22 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-29 | `cp29_hooks_beyond_the_limit_are_used_or_not_named` | all |
 | CP-29 | `cp29_file_that_is_no_list_of_hooks_is_guessed_at` | all |
 | CP-29 | `cp29_shown_command_is_not_the_one_that_runs` | all |
+| CP-29 | `cp29_part_of_a_plugin_is_lost_or_found_elsewhere` | all |
+| CP-29 | `cp29_place_that_a_manifest_names_is_read_otherwise_than_meant` | all |
+| CP-29 | `cp29_path_of_a_plugin_leads_out_of_its_folder` | all |
+| CP-29 | `cp29_unused_part_of_a_plugin_is_not_named` | all |
+| CP-29 | `cp29_parts_of_a_plugin_that_are_not_used_have_no_end` | all |
+| CP-29 | `cp29_server_of_a_plugin_is_used_otherwise_than_shown` | all |
+| CP-29 | `cp29_folder_that_is_no_plugin_is_guessed_at` | all |
+| CP-29 | `cp29_plugin_of_another_format_is_read_as_this_one` | all |
+| CP-29 | `cp29_path_in_the_words_of_a_plugin_is_put_in_wrong` | all |
+| CP-29 | `cp29_plugin_means_a_file_that_is_not_its_own` | all |
+| CP-29 | `cp29_part_of_a_plugin_is_not_among_what_the_user_reads` | all |
+| CP-29 | `cp29_yes_to_a_plugin_counts_before_its_end_was_on_the_screen` | all |
+| CP-29 | `cp29_plugin_over_a_limit_is_used_in_part` | macos |
+| CP-29 | `cp29_plugin_over_a_limit_is_used_in_part` | linux |
+| CP-29 | `cp29_update_of_a_plugin_leaves_out_what_is_new` | macos |
+| CP-29 | `cp29_update_of_a_plugin_leaves_out_what_is_new` | linux |
 | CP-29 | `cp29_hook_of_the_repository_runs` | macos |
 | CP-29 | `cp29_hook_of_the_repository_runs` | linux |
 | CP-29 | `cp29_hook_runs_outside_the_sandbox` | macos |
@@ -2640,11 +2768,33 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-29 | `cp29_field_of_a_hook_is_lost_on_its_way` | linux |
 | CP-29 | `cp29_panel_shows_another_state_than_the_hooks_have` | macos |
 | CP-29 | `cp29_panel_shows_another_state_than_the_hooks_have` | linux |
+| CP-29 | `cp29_plugin_is_run_while_it_is_installed` | macos |
+| CP-29 | `cp29_plugin_is_run_while_it_is_installed` | linux |
+| CP-29 | `cp29_yes_to_one_content_turns_on_another` | macos |
+| CP-29 | `cp29_yes_to_one_content_turns_on_another` | linux |
+| CP-29 | `cp29_changed_plugin_is_loaded_without_a_yes` | macos |
+| CP-29 | `cp29_changed_plugin_is_loaded_without_a_yes` | linux |
+| CP-29 | `cp29_plugin_reads_through_a_link_or_out_of_its_folder` | macos |
+| CP-29 | `cp29_plugin_reads_through_a_link_or_out_of_its_folder` | linux |
+| CP-29 | `cp29_agent_changes_a_plugin` | macos |
+| CP-29 | `cp29_agent_changes_a_plugin` | linux |
+| CP-29 | `cp29_plugin_takes_the_place_of_what_the_user_has` | macos |
+| CP-29 | `cp29_plugin_takes_the_place_of_what_the_user_has` | linux |
+| CP-29 | `cp29_plugin_is_used_although_the_record_is_damaged` | macos |
+| CP-29 | `cp29_plugin_is_used_although_the_record_is_damaged` | linux |
 | CP-29 | `cp29_tui_words_of_a_hook_look_like_piecrust` | all |
 | CP-29 | `cp29_tui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way` | all |
+| CP-29 | `cp29_tui_plugin_is_turned_on_before_it_was_shown_whole` | all |
+| CP-29 | `cp29_tui_plugin_is_turned_on_without_a_yes` | all |
+| CP-29 | `cp29_tui_file_of_a_plugin_cannot_be_read` | all |
+| CP-29 | `cp29_tui_key_means_another_plugin_than_the_marked_one` | all |
 | CP-12 | `cp12_tui_message_that_a_hook_refused_is_lost_or_said_to_have_waited` | all |
 | CP-29 | `cp29_gui_words_of_a_hook_look_like_piecrust` | all |
 | CP-29 | `cp29_gui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way` | all |
+| CP-29 | `cp29_gui_plugin_is_turned_on_before_it_was_shown_whole` | all |
+| CP-29 | `cp29_gui_plugin_is_turned_on_without_a_yes` | all |
+| CP-29 | `cp29_gui_file_of_a_plugin_cannot_be_read` | all |
+| CP-29 | `cp29_gui_button_means_another_plugin_than_its_own` | all |
 | CP-29 | `cp29_headless_run_does_not_say_that_no_hook_runs` | macos |
 | CP-29 | `cp29_headless_run_does_not_say_that_no_hook_runs` | linux |
 | CP-12 | `cp12_gui_message_that_a_hook_refused_is_lost_or_said_to_have_waited` | all |
@@ -2661,6 +2811,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_headless_run_begins_with_a_model_that_only_pi_has_chosen` | all |
 | CP-30 | `cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_there` | macos |
 | CP-30 | `cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_there` | linux |
+| CP-30 | `cp30_conversation_with_google_breaks_off_or_is_stored_there` | macos |
+| CP-30 | `cp30_conversation_with_google_breaks_off_or_is_stored_there` | linux |
 | CP-30 | `cp30_session_without_its_first_key_does_not_open_or_sends_unasked` | macos |
 | CP-30 | `cp30_session_without_its_first_key_does_not_open_or_sends_unasked` | linux |
 | CP-30 | `cp30_conversation_without_its_key_does_not_open_or_sends_unasked` | macos |
@@ -2831,3 +2983,27 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-34 | `cp34_part_that_fails_takes_another_along` | linux |
 | CP-34 | `cp34_end_of_all_ends_another_session` | macos |
 | CP-34 | `cp34_end_of_all_ends_another_session` | linux |
+| CP-29 | `cp29_hook_of_a_plugin_does_not_hold_in_an_agent` | macos |
+| CP-29 | `cp29_hook_of_a_plugin_does_not_hold_in_an_agent` | linux |
+| CP-12 | `cp12_files_come_in_another_order_than_they_were_named_or_twice` | all |
+| CP-12 | `cp12_cancelled_file_comes_in_or_a_hanging_one_keeps_the_next_one_out` | all |
+| CP-12 | `cp12_hanging_reads_pile_up_threads_without_an_end` | all |
+| CP-07 | `cp07_picture_of_the_clipboard_comes_without_its_search_for_a_key` | all |
+| CP-12 | `cp12_read_goes_on_after_it_was_stopped` | all |
+| CP-07 | `cp07_secret_goes_with_a_yes_that_came_before_it_could_be_seen` | all |
+| CP-12 | `cp12_gui_window_stands_still_or_a_file_that_was_given_up_comes` | all |
+| CP-07 | `cp07_gui_prompt_goes_without_a_file_that_is_still_being_read` | all |
+| CP-07 | `cp07_gui_words_by_voice_go_without_a_file_that_is_still_being_read` | macos |
+| CP-07 | `cp07_gui_words_by_voice_go_without_a_file_that_is_still_being_read` | linux |
+| CP-07 | `cp07_gui_file_read_for_one_workspace_reaches_another_session` | all |
+| CP-07 | `cp07_gui_naming_a_slow_secret_twice_is_a_yes_to_it` | all |
+| CP-07 | `cp07_gui_press_that_was_meant_for_something_else_sends_a_secret` | all |
+| CP-10 | `cp10_gui_two_pictures_are_decoded_at_once_or_one_that_nobody_wants` | all |
+| CP-12 | `cp12_tui_keys_stand_still_or_a_file_that_was_given_up_comes` | all |
+| CP-12 | `cp12_tui_file_being_read_is_left_out_before_those_that_are_there` | all |
+| CP-07 | `cp07_tui_prompt_goes_without_a_file_that_is_still_being_read` | all |
+| CP-07 | `cp07_tui_words_by_voice_go_without_a_file_that_is_still_being_read` | macos |
+| CP-07 | `cp07_tui_words_by_voice_go_without_a_file_that_is_still_being_read` | linux |
+| CP-07 | `cp07_tui_file_read_for_one_workspace_reaches_another_session` | all |
+| CP-07 | `cp07_tui_naming_a_slow_secret_twice_is_a_yes_to_it` | all |
+| CP-12 | `cp12_tui_file_that_could_not_be_read_cannot_be_named_again` | all |

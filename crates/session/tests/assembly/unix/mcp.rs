@@ -15,22 +15,25 @@ use super::fixture::{
     output, said, same,
 };
 
-const SERVER: &str = include_str!("mcp_server.mjs");
+pub(crate) const SERVER: &str = include_str!("mcp_server.mjs");
 
 /// The model calls this tool.
-fn call(tool: &'static str) -> Reply {
+pub(crate) fn call(tool: &'static str) -> Reply {
     Reply::Message(vec![Block::tool(tool, "{}".to_owned())])
+}
+
+/// What runs the test server that lies in this file.
+pub(crate) fn server_command(file: &str) -> Tried<[String; 2]> {
+    let own = std::env::current_exe().map_err(said)?;
+    let node = piecrust_session::programs(own, Vec::new())?.node;
+    let node = node.join("bin/node").display().to_string();
+    Ok([node, file.to_owned()])
 }
 
 /// A line of `mcp.toml` that runs the test server with these arguments.
 fn server(place: &Place, name: &str, arguments: &[&str]) -> Tried<String> {
-    let own = std::env::current_exe().map_err(said)?;
-    let node = piecrust_session::programs(own, Vec::new())?.node;
     fs::write(place.path("ws/server.mjs"), SERVER).map_err(said)?;
-    let mut command = vec![
-        node.join("bin/node").display().to_string(),
-        place.text("ws/server.mjs"),
-    ];
+    let mut command = server_command(&place.text("ws/server.mjs"))?.to_vec();
     command.extend(arguments.iter().map(|&argument| argument.to_owned()));
     let parts: Vec<String> = command.iter().map(|part| format!("'{part}'")).collect();
     Ok(format!(
@@ -39,12 +42,12 @@ fn server(place: &Place, name: &str, arguments: &[&str]) -> Tried<String> {
     ))
 }
 
-fn write_servers(place: &Place, text: &str) -> Tried {
+pub(crate) fn write_servers(place: &Place, text: &str) -> Tried {
     place.private("s")?;
     fs::write(place.path("s/mcp.toml"), text).map_err(said)
 }
 
-async fn panel(open: &Open) -> Tried<Vec<McpServer>> {
+pub(crate) async fn panel(open: &Open) -> Tried<Vec<McpServer>> {
     let Found::Mcp(found) = open.handle.find(&Ask::Mcp).await else {
         return Err("not the servers".to_owned());
     };
@@ -53,7 +56,7 @@ async fn panel(open: &Open) -> Tried<Vec<McpServer>> {
 }
 
 /// Waits until the report from inside about `name` says this.
-async fn reported(open: &Open, name: &str, state: &str) -> Tried {
+pub(crate) async fn reported(open: &Open, name: &str, state: &str) -> Tried {
     let key = format!("piecrust.mcp.{name}");
     let state = format!("\"state\": \"{state}\"");
     let mut session = open.handle.session();

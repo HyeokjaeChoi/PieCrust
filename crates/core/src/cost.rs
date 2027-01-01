@@ -96,6 +96,11 @@ impl Cost {
         }
     }
 
+    /// Whether the user has to do something before the next request can be sent.
+    pub(crate) fn holds_back(&self) -> bool {
+        self.over || self.damaged || (self.unkept && self.limit.is_some())
+    }
+
     /// What the user reads who has a limit and chooses this model, if that may come as a surprise.
     pub fn warning(&self, id: &str) -> Option<String> {
         let left = self.limit?.saturating_sub(self.spent);
