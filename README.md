@@ -216,6 +216,8 @@ denied_paths = []                              # 닫을 곳(절대 경로)
 
 token은 [fine-grained token](https://github.com/settings/personal-access-tokens/new)을 권한다. **Repository access**는 정책에 적은 저장소만, **Permissions**는 Contents의 Read and write만 주고 **Workflows는 주지 않으며**, 만료일을 둔다. Workflows 권한이 없으면 GitHub가 workflow 파일을 바꾼 push를 거부한다고 문서에 적혀 있다(직접 시험하지는 않았다). `gh auth token`의 token은 보통 모든 저장소에 쓸 수 있으므로 쓰지 않는다. token이 없으면 fetch와 push가 모두 실패한다. 명령이 token을 묻는다.
 
+To open pull requests and see their CI in PieCrust, give the token three more permissions: **Pull requests: Read and write**, **Actions: Read-only** and **Commit statuses: Read-only**. [This link](https://github.com/settings/personal-access-tokens/new?name=PieCrust&contents=write&pull_requests=write&actions=read&statuses=read) fills them in. Pushes work without them. PieCrust sends these requests only when you press something, and code in the sandbox cannot cause one ([ADR 0023](docs/adr/0023-pull-requests.md)).
+
 ```sh
 security add-generic-password -s PieCrust -a github-token -T "" -w              # macOS
 secret-tool store --label=PieCrust service PieCrust account github-token        # Linux, WSL2

@@ -32,6 +32,7 @@ mod mcp;
 mod mcp_remote;
 mod memory;
 mod program;
+mod pull;
 mod push;
 mod question;
 mod review;
@@ -362,6 +363,9 @@ tests! {
         cp04_real_pi_command_of_the_user_runs_outside_or_is_not_told_to_the_model;
     question:
         cp09_real_pi_question_of_the_model_gets_no_answer_or_a_wrong_one;
+    pull:
+        cp33_pull_request_from_a_session_needs_no_push_or_is_not_told
+        cp33_lost_answer_reaches_the_user_as_a_refusal;
     push:
         cp02_push_without_anybody_to_ask_is_sent_or_waits
         cp03_session_starts_without_knowing_what_was_done

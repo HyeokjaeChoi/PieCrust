@@ -46,3 +46,7 @@
 {"Ask":{"Points":{"Restore":4}}}
 {"Ask":"WaysBack"}
 {"Ask":{"TakeBack":{"run":4,"files":{"then":"1","now":"2","files":["d/가"]}}}}
+{"Ask":{"Pull":{"Form":{"repository":{"shown":"github.com/o/n","dropped":0},"branch":{"shown":"fix","dropped":0}}}}}
+{"Ask":{"Pull":{"Open":{"form":"f","base":"main","title":"가","body":"a\nb","draft":true}}}}
+{"Ask":{"Pull":{"Checks":{"repository":{"shown":"github.com/o/n","dropped":0},"branch":{"shown":"fix","dropped":0},"pressed":true}}}}
+{"Ask":{"Pull":{"Log":{"repository":{"shown":"github.com/o/n","dropped":0},"branch":{"shown":"fix","dropped":0},"job":9}}}}

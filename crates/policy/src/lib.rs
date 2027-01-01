@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod memory;
 pub mod path;
 pub mod points;
+pub mod pull;
 pub mod push;
 pub mod recovery;
 pub mod search;

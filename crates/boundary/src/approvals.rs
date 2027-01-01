@@ -62,7 +62,7 @@ use piecrust_policy::domain::Host;
 use piecrust_policy::git::takes_pushes;
 use piecrust_policy::host_command::{self, HostCommand, Refusal, WayOut};
 use piecrust_policy::mcp::{AllowedCall, McpCall};
-use piecrust_policy::push::Outcome;
+use piecrust_policy::push::{self, Outcome};
 use piecrust_policy::recovery::{self, Listed};
 use piecrust_proxy::{
     CallEnd, Caller, Client, HeldCall, HeldPush, HostQuestion, Question as Request, Requester,
@@ -194,6 +194,7 @@ enum Command {
     Plan(bool, oneshot::Sender<()>),
     Pushes(oneshot::Sender<Result<Vec<Push>, String>>),
     Commands(oneshot::Sender<Result<jobs::Commands, String>>),
+    Finished(oneshot::Sender<Result<Vec<push::Push>, String>>),
 }
 
 impl Approvals {
@@ -281,6 +282,11 @@ impl Approvals {
     /// sentence for the user.
     pub async fn pushes(&self) -> Result<Vec<Push>, String> {
         self.look(Command::Pushes).await
+    }
+
+    /// Those of them that GitHub has carried out, as the user approved them.
+    pub(crate) async fn finished_pushes(&self) -> Result<Vec<push::Push>, String> {
+        self.look(Command::Finished).await
     }
 
     /// The same for host commands. How long one ran and what it wrote is known of those that this
@@ -533,6 +539,11 @@ async fn run(
                     let unknown = state.unknown().keys().copied().collect();
                     let journal = Arc::clone(&hands.journal);
                     spawn_blocking(move || tell.send(pushes(&journal, &unknown)));
+                    continue;
+                }
+                Command::Finished(tell) => {
+                    let journal = Arc::clone(&hands.journal);
+                    spawn_blocking(move || tell.send(finished_pushes(&journal)));
                     continue;
                 }
                 Command::Commands(tell) => {
@@ -1316,6 +1327,12 @@ fn pushes(
             },
         )
         .collect())
+}
+
+fn finished_pushes(journal: &Mutex<Journal>) -> Result<Vec<push::Push>, String> {
+    let mut found = listed(journal, recovery::pushes)?;
+    found.retain(|push| push.conclusion == Some(Conclusion::Ran(rules::Outcome::Succeeded)));
+    Ok(found.into_iter().map(|push| push.action).collect())
 }
 
 /// Nobody is asked. git hears the reason, or the tool that wanted the host.
