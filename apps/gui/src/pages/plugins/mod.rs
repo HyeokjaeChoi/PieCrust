@@ -37,14 +37,12 @@ impl Page {
         let Some(Found::Plugins(found)) = found else {
             return;
         };
-        if matches!(ask, Ask::Plugins(Manage::Install { .. })) {
-            let answered = self.reading.as_mut().is_some_and(|reading| {
-                // What did not work is said over what was read.
-                reading.installing.answered(found.as_ref().err())
-            });
-            if answered {
-                self.reading = None;
-            }
+        let answered = self.reading.as_mut().is_some_and(|reading| {
+            // What did not work is said over what was read.
+            reading.installing.answered(ask, found.as_ref().err())
+        });
+        if answered {
+            self.reading = None;
         }
         self.found = Some(found);
     }

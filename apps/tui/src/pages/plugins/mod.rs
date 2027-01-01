@@ -212,10 +212,9 @@ impl Overlay for Page {
         let Some(Found::Plugins(found)) = found else {
             return true;
         };
-        if matches!(ask, Ask::Plugins(Manage::Install { .. }))
-            && let Doing::Reads(reading) = &mut self.does
+        if let Doing::Reads(reading) = &mut self.does
             // What did not work is said there, too.
-            && reading.installing.answered(found.as_ref().err())
+            && reading.installing.answered(ask, found.as_ref().err())
         {
             self.does = Doing::Nothing;
         }

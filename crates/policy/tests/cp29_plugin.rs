@@ -1,7 +1,7 @@
 //! CP-29: of a plugin only what is understood is used, the rest is named, and nothing outside its
 //! folder is meant by it.
 
-use piecrust_policy::plugin::{Files, MAX_TEXT, NotPlugin, Paths, Plugin, filled, read};
+use piecrust_policy::plugin::{Files, MAX_LEFT, MAX_TEXT, NotPlugin, Paths, Plugin, filled, read};
 use proptest::{prop_assert, prop_assert_eq, proptest};
 use serde_json::{Value, json};
 
@@ -472,6 +472,26 @@ fn cp29_plugin_of_another_format_is_read_as_this_one() {
     both.push((MANIFEST, r#"{"name":"q"}"#.to_owned()));
     let plugin = found(&both);
     assert_eq!((plugin.name.as_str(), hooks(&plugin)), ("q", vec!["h"]));
+}
+
+/// A list of any length is no longer than what somebody reads, and says how much is not named.
+#[test]
+fn cp29_parts_of_a_plugin_that_are_not_used_have_no_end() {
+    let unused = |count: usize| {
+        let fields: Vec<String> = (0..count).map(|at| format!(r#""x{at}": 1"#)).collect();
+        let servers = format!(r#"{{"mcpServers": {{}}, {}}}"#, fields.join(", "));
+        found(&[
+            (MANIFEST, r#"{"name":"q"}"#.to_owned()),
+            (".mcp.json", servers),
+        ])
+        .unused
+    };
+    let whole = unused(MAX_LEFT);
+    assert_eq!(whole.len(), MAX_LEFT);
+    assert!(whole.iter().all(|why| why.contains("칸을 따르지 못합니다")));
+    let more = unused(MAX_LEFT + 44);
+    assert_eq!(more[..MAX_LEFT], whole);
+    assert_eq!(more[MAX_LEFT..], ["그 밖에 44개도 쓰지 않습니다"]);
 }
 
 #[test]

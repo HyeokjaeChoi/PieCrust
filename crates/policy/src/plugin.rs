@@ -22,6 +22,8 @@ pub const MAX_TEXT: usize = 64 << 10;
 const MAX_NAME: usize = 64;
 const MAX_VERSION: usize = 64;
 const MAX_PARTS: usize = 64;
+/// Parts that are not used and named one by one. Nobody reads more, and a list can have any number.
+pub const MAX_LEFT: usize = 256;
 
 /// What of the manifest changes nothing of what the plugin does.
 const ONLY_WORDS: &[&str] = &[
@@ -232,6 +234,7 @@ pub fn read(files: &Files<'_>, folder: &str) -> Result<Plugin, NotPlugin> {
             unused: Vec::new(),
         },
         hooks: Hooks::default(),
+        unnamed: 0,
     };
     let empty = Json::Object(Vec::new());
     let fields = manifest.as_ref().unwrap_or(&empty);
@@ -247,13 +250,19 @@ pub fn read(files: &Files<'_>, folder: &str) -> Result<Plugin, NotPlugin> {
         reader.servers(fields.member("mcpServers"));
         reader.leave_the_rest();
     }
+    let hooks = std::mem::take(&mut reader.hooks);
+    for unused in &hooks.unused {
+        reader.say(format!("훅 {unused}"));
+    }
     let Reader {
-        mut plugin, hooks, ..
+        mut plugin,
+        unnamed,
+        ..
     } = reader;
-    let left = hooks.unused.iter();
-    plugin
-        .unused
-        .extend(left.map(|unused| format!("훅 {unused}")));
+    if unnamed > 0 {
+        let more = format!("그 밖에 {unnamed}개도 쓰지 않습니다");
+        plugin.unused.push(more);
+    }
     plugin.hooks = hooks.hooks;
     let nothing = plugin.skills.is_empty()
         && plugin.commands.is_empty()
@@ -270,11 +279,22 @@ struct Reader<'a> {
     files: &'a Files<'a>,
     plugin: Plugin,
     hooks: Hooks,
+    /// What is not used beyond [`MAX_LEFT`].
+    unnamed: usize,
 }
 
 impl Reader<'_> {
     fn leave(&mut self, what: &str, why: impl fmt::Display) {
-        self.plugin.unused.push(format!("{}: {why}", quoted(what)));
+        self.say(format!("{}: {why}", quoted(what)));
+    }
+
+    /// Names one part that is not used, or counts it.
+    fn say(&mut self, sentence: String) {
+        if self.plugin.unused.len() < MAX_LEFT {
+            self.plugin.unused.push(sentence);
+        } else {
+            self.unnamed += 1;
+        }
     }
 
     fn version(&mut self, manifest: &Json<'_>) {
@@ -574,8 +594,7 @@ impl Reader<'_> {
     }
 
     fn leave_server(&mut self, name: &str, why: String) {
-        let sentence = format!("MCP 서버 {}: {why}", quoted(name));
-        self.plugin.unused.push(sentence);
+        self.say(format!("MCP 서버 {}: {why}", quoted(name)));
     }
 }
 

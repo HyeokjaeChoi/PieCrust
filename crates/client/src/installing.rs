@@ -51,8 +51,8 @@ pub struct Installing {
     /// Since when the end is on the screen.
     since: Option<Duration>,
     waits: bool,
-    /// A yes is on its way.
-    sent: bool,
+    /// The yes that is on its way.
+    sent: Option<Ask>,
 }
 
 impl Installing {
@@ -140,7 +140,7 @@ impl Installing {
     /// It counts only while the end is on the screen, so that the warning is, too.
     pub fn yes(&self, now: Duration) -> Yes {
         match self.opens_at() {
-            _ if self.sent => Yes::Answered,
+            _ if self.sent.is_some() => Yes::Answered,
             None => Yes::Unread,
             Some(at) if now < at => Yes::TooEarly,
             Some(_) => Yes::Counts,
@@ -156,18 +156,19 @@ impl Installing {
     pub fn install(&mut self, now: Duration) -> Option<Ask> {
         let counts = self.yes(now) == Yes::Counts;
         let candidate = self.candidate.as_ref().filter(|_| counts)?;
-        let yes = Manage::Install {
+        let yes = Ask::Plugins(Manage::Install {
             from: candidate.plugin.from.clone()?,
             hash: candidate.hash.clone(),
-        };
-        (self.sent, self.problem) = (true, None);
-        Some(Ask::Plugins(yes))
+        });
+        (self.sent, self.problem) = (Some(yes.clone()), None);
+        Some(yes)
     }
 
-    /// The answer to a [`Manage::Install`] request. Gives whether there is nothing to read any
-    /// more. What was read stays after a yes that changed nothing.
-    pub fn answered(&mut self, why: Option<&Text>) -> bool {
-        if !std::mem::take(&mut self.sent) {
+    /// The list of the plugins came as the answer to `ask`, or why there is none. Gives whether
+    /// there is nothing to read any more, which only the answer to the yes of this very folder can
+    /// say. What was read stays after a yes that changed nothing.
+    pub fn answered(&mut self, ask: &Ask, why: Option<&Text>) -> bool {
+        if self.sent.take_if(|sent| sent == ask).is_none() {
             return false;
         }
         self.problem = why.cloned();
@@ -431,12 +432,12 @@ mod tests {
             from: Text::new("/f-rom"),
             hash: Text::new("h-ash"),
         });
-        assert_eq!(installing.install(2 * HOLD), Some(yes));
+        assert_eq!(installing.install(2 * HOLD), Some(yes.clone()));
 
         // Once is enough, and a refusal leaves what was read.
         assert_eq!(installing.yes(late), Yes::Answered);
         assert_eq!(installing.install(late), None);
-        assert!(!installing.answered(Some(&Text::new("full"))));
+        assert!(!installing.answered(&yes, Some(&Text::new("full"))));
         assert_eq!(installing.problem(), Some("full"));
         assert_eq!(installing.install(late), None);
 
@@ -446,10 +447,21 @@ mod tests {
         assert_eq!(installing.yes(late), Yes::Unread);
         installing.on_screen(4 * HOLD, true);
         assert_eq!(installing.yes(4 * HOLD), Yes::TooEarly);
-        // The list of the plugins comes for other reasons, too.
-        assert!(!installing.answered(None));
+        assert!(!installing.answered(&yes, None));
         assert!(installing.install(5 * HOLD).is_some());
-        assert!(installing.answered(None));
+        // The list of the plugins comes for other reasons, too, and for a folder before this one.
+        let earlier = Ask::Plugins(Manage::Install {
+            from: Text::new("/f-rom"),
+            hash: Text::new("another"),
+        });
+        for other in [Ask::Plugins(Manage::List), earlier] {
+            for why in [None, Some(Text::new("no"))] {
+                assert!(!installing.answered(&other, why.as_ref()), "{other:?}");
+                assert_eq!(installing.yes(late), Yes::Answered);
+                assert_eq!(installing.problem(), None);
+            }
+        }
+        assert!(installing.answered(&yes, None));
 
         // Another folder is not read yet, and one that cannot be read is no plugin.
         installing.on_screen(5 * HOLD, true);

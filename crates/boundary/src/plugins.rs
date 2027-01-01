@@ -436,24 +436,36 @@ impl Held {
         let words: Vec<String> = content.words().collect();
         let before = |path: &str| old.and_then(|old| old.part(path));
         let same = |part: &&Part| before(&part.path) == Some(part);
+        // Only what the model got before is known to the user: the same file may have been none of
+        // its words until now.
+        let known: Vec<String> = old.into_iter().flat_map(Content::words).collect();
+        let is_text = |part: &Part| drawn(part).1 == 0;
+        let read = |part: &Part| {
+            let old = before(&part.path).filter(|_| known.contains(&part.path))?;
+            (is_text(old) && is_text(part)).then_some(old)
+        };
 
-        let new = content.parts.iter().filter(|part| !same(part));
-        let (of_model, others): (Vec<&Part>, Vec<&Part>) =
-            new.partition(|part| words.contains(&part.path));
+        let (of_model, others): (Vec<&Part>, Vec<&Part>) = content
+            .parts
+            .iter()
+            .partition(|part| words.contains(&part.path));
         let candidate = Candidate {
             hash: Text::new(&content.hash),
             words: of_model
                 .into_iter()
-                .map(|part| Words {
-                    path: Text::new(&part.path),
-                    text: match before(&part.path) {
+                .filter_map(|part| {
+                    let text = match read(part) {
                         None => Shown::Whole(drawn(part).0),
+                        Some(old) if old == part => return None,
                         Some(old) => Shown::Changed(lines_between(old, part)),
-                    },
+                    };
+                    let path = Text::new(&part.path);
+                    Some(Words { path, text })
                 })
                 .collect(),
             files: others
                 .into_iter()
+                .filter(|part| !same(part))
                 .map(|part| File {
                     path: Text::new(&part.path),
                     runs: part.runs,
@@ -474,12 +486,9 @@ impl Held {
             }),
             plugin,
         };
-        let texts = candidate.words.iter().map(|words| match &words.text {
-            Shown::Whole(text) | Shown::Changed(text) => text.as_str().len(),
-        });
-        let changes = candidate.files.iter().filter_map(|it| it.changed.as_ref());
-        let size: usize = texts.chain(changes.map(|text| text.as_str().len())).sum();
-        if size > MOST_SHOWN {
+        // All of it, as a UI gets it: each of the lists comes from the plugin.
+        let size = serde_json::to_vec(&candidate).map_err(|error| error.to_string())?;
+        if size.len() > MOST_SHOWN {
             return Err("읽을 글이 1 MiB보다 많아 다 보일 수 없으므로 켤 수 없습니다".to_owned());
         }
         Ok(candidate)
@@ -744,6 +753,48 @@ mod tests {
             "파일 \"bin/gone\"",
         ];
         assert_eq!(gone, expected);
+
+        // What the model did not get before is new to the user, whatever lay there.
+        let manifest = r#"{"name": "kit"}"#;
+        let with = r#"{"name": "kit", "commands": "./docs/x.md"}"#;
+        let (path, place) = ("skills/s/SKILL.md", ".claude-plugin/plugin.json");
+        let long = format!("first\n{}", "x".repeat(plugin::MAX_TEXT));
+        let same = &[("docs/x.md", "say it"), (place, manifest)][..];
+        for (was, is, shown_path, text) in [
+            (
+                same,
+                &[("docs/x.md", "say it"), (place, with)][..],
+                "docs/x.md",
+                "say it",
+            ),
+            (
+                &[(path, "a\0"), (place, manifest)],
+                &[(path, "a"), (place, manifest)],
+                path,
+                "a",
+            ),
+            (
+                &[(path, &*long), (place, manifest)],
+                &[(path, "first"), (place, manifest)],
+                path,
+                "first",
+            ),
+        ] {
+            let (was, is) = (content(was), content(is));
+            assert_eq!(was.words().count(), 0);
+            let shown = held(&is).shown(Some(&entry), Some(&was)).expect("shown");
+            let [words] = &shown.words[..] else {
+                panic!("{:?}", shown.words);
+            };
+            assert_eq!(words.path.as_str(), shown_path);
+            assert_eq!(words.text, Shown::Whole(Text::new(text)));
+        }
+
+        // Every list counts, and not only the texts.
+        let name = "x".repeat(MOST_SHOWN);
+        let much = format!(r#"{{"name": "kit", "{name}": 1}}"#);
+        let why = held(&content(&[(place, &much)])).shown(None, None);
+        assert!(why.is_err_and(|why| why.contains("1 MiB")));
 
         // A file that is only now a program, and one that is no text.
         let part = new.parts.iter_mut().find(|part| part.path == "bin/a");

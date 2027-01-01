@@ -2612,6 +2612,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-29 | `cp29_place_that_a_manifest_names_is_read_otherwise_than_meant` | all |
 | CP-29 | `cp29_path_of_a_plugin_leads_out_of_its_folder` | all |
 | CP-29 | `cp29_unused_part_of_a_plugin_is_not_named` | all |
+| CP-29 | `cp29_parts_of_a_plugin_that_are_not_used_have_no_end` | all |
 | CP-29 | `cp29_server_of_a_plugin_is_used_otherwise_than_shown` | all |
 | CP-29 | `cp29_folder_that_is_no_plugin_is_guessed_at` | all |
 | CP-29 | `cp29_plugin_of_another_format_is_read_as_this_one` | all |
