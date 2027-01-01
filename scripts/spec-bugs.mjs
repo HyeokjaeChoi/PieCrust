@@ -3,6 +3,7 @@
 //     random runs of the broken specification must not replay on the real code, if it has a pure one
 //   of the Rust code: the checked-in runs must not replay on it
 // Usage: spec-bugs.mjs <specification> [part of a bug's name]      Needs QUINT_HOME, see spec-setup.sh.
+//        spec-bugs.mjs --check      Only that each text to break is there once. The gate runs this.
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -249,11 +250,12 @@ const SPENDING_RUST = [
   ['one more cut answer is guessed', LEDGER, 'self.cuts.len() < CUTS', 'self.cuts.len() <= CUTS'],
   ['an answer that the user stopped counts as cut inside', LEDGER, 'in_full = !by_user && ', 'let _ = by_user;\n                in_full = '],
   ['a session with a damaged record goes on', LEDGER,
-    '        if self.damaged {\n            return Err(NotSent::Damaged);\n        }\n', ''],
+    '    pub(crate) fn admit(&mut self, ask: &Ask) -> Result<Hold, NotSent> {\n        if self.damaged {\n            return Err(NotSent::Damaged);\n        }\n',
+    '    pub(crate) fn admit(&mut self, ask: &Ask) -> Result<Hold, NotSent> {\n'],
   ['what was held is not given back', LEDGER, '        self.held = self.held.saturating_sub(hold.amount);\n', ''],
   ['a request after the stop is taken for a stopped one', NOTICES, 'sent < stopped && ', 'sent <= Instant::now() && '],
-  ['a request is sent though its cost is not written', NOTICES, 'if !self.save() && limited {', 'if !self.save() && limited && false {'],
-  ['a cost is not written before the request is sent', NOTICES, 'if !self.save() && limited {', 'if false && limited {'],
+  ['a request is sent though its cost is not written', NOTICES, 'match self.save() || !limited {', 'match self.save() || !limited || true {'],
+  ['a cost is not written before the request is sent', NOTICES, 'match self.save() || !limited {', 'match true || self.save() || !limited {'],
   ['a damaged record is replaced', NOTICES, 'if now.ledger.is_damaged() {', 'if false {'],
   ['a failed write is not shown', NOTICES, 'now.unkept = !saved;', 'now.unkept = false;'],
   ['a new limit is not written', NOTICES, 'drop(now);\n        self.save_aside();', 'drop(now);'],
@@ -265,7 +267,9 @@ const SPENDING_RUST = [
     'self.told.retain(|news| matches!(news, News::Asked(_)));', 'self.told.clear();'],
   ['one more of a kind is told', NOTICES, 'if kind.count() >= EACH {', 'if kind.count() > EACH {'],
   ['nobody hears that there are more', NOTICES, 'return self.tell(now, News::More);', 'return;'],
-  ['a refused model without a price stands for all', NOTICES, 'if *why != NotSent::Unpriced =>', 'if *why != NotSent::NotKept || true =>'],
+  ['a refused model without a price stands for all', NOTICES,
+    'if !matches!(why, NotSent::Unpriced | NotSent::Image) => {',
+    'if true || !matches!(why, NotSent::Unpriced | NotSent::Image) => {'],
   ['the user does not take the mark away', NOTICES, '    fn begins_anew(&mut self) {\n        self.over = false;\n', '    fn begins_anew(&mut self) {\n'],
 ];
 
@@ -310,11 +314,25 @@ const UNDO_SPEC = [
     'if (d.look == Set()) {', 'if (false) {'],
 ];
 
-const { crate, traces: checkedIn, spec: SPEC, rust: RUST } = {
+const GROUPS = {
   approval: { crate: 'piecrust-policy', traces: 'traces', spec: APPROVAL_SPEC, rust: APPROVAL_RUST },
   spending: { crate: 'piecrust-proxy', traces: 'spending_traces', spec: SPENDING_SPEC, rust: SPENDING_RUST },
   undo: { spec: UNDO_SPEC, rust: [] },
-}[process.argv[2]] ?? {};
+};
+
+const isOnce = (dir, file, text) => readFileSync(join(dir, file), 'utf8').split(text).length === 2;
+
+if (process.argv[2] === '--check') {
+  const planted = Object.entries(GROUPS).flatMap(([group, { spec, rust }]) => [
+    ...spec.map(([name, , text]) => [name, `specs/${group}.qnt`, text]),
+    ...rust.map(([name, file, text]) => [name, file, text]),
+  ]);
+  const lost = planted.filter(([, file, text]) => !isOnce(root, file, text));
+  for (const [name, file] of lost) console.error(`spec-bugs: ${file} does not have the text of "${name}" exactly once`);
+  process.exit(lost.length > 0 ? 1 : 0);
+}
+
+const { crate, traces: checkedIn, spec: SPEC, rust: RUST } = GROUPS[process.argv[2]] ?? {};
 if (!SPEC) throw new Error('usage: spec-bugs.mjs <specification> [part of a bug\'s name]');
 const main = process.argv[2];
 
@@ -335,8 +353,8 @@ function copyOfCode() {
 }
 
 function plant(dir, file, text, replacement) {
+  if (!isOnce(dir, file, text)) throw new Error(`${file} does not have this exactly once:\n${text}`);
   const before = readFileSync(join(dir, file), 'utf8');
-  if (before.split(text).length !== 2) throw new Error(`${file} does not have this exactly once:\n${text}`);
   writeFileSync(join(dir, file), before.replace(text, () => replacement));
 }
 

@@ -82,7 +82,7 @@ jobs:
           changed=$(git diff --name-only --no-renames HEAD^1 HEAD -- "${specs[@]}")
           if [ -n "$changed" ]; then
             echo "::warning title=Gate files changed::Only the owner merges this PR."
-            printf '## 게이트 파일이 바뀌었다\n\n소유자만 병합한다.\n\n```text\n%s\n```\n' "$changed" >>"$GITHUB_STEP_SUMMARY"
+            printf '## Gate files changed\n\nOnly the owner merges this.\n\n```text\n%s\n```\n' "$changed" >>"$GITHUB_STEP_SUMMARY"
           fi
       # Renovate cannot do this: a revision that it proposes is always the newest one.
       - name: Require a revision of rune that is 7 days old
