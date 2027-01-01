@@ -478,8 +478,13 @@ impl Tray {
     /// user named it at `named`. That is the time of the press, not of the end of the read.
     pub fn add_named(&mut self, attachment: Attachment, named: Duration) -> Result<(), String> {
         if let Some(at) = self.find(&attachment) {
-            if self.files[at].secret && self.seen[at].is_meant(named, SEEN) {
-                self.files[at].secret = false;
+            let meant = |seen: &Standing| seen.is_meant(named, SEEN);
+            let meant = self.seen.get(at).is_some_and(meant);
+            if meant
+                && let Some(file) = self.files.get_mut(at)
+                && file.secret
+            {
+                file.secret = false;
                 self.moved();
             }
             return Ok(());
@@ -505,8 +510,11 @@ impl Tray {
     /// The user's yes, by a press at `pressed`, to one that looks like a secret.
     pub fn allow(&mut self, at: usize, pressed: Duration) {
         let meant = |seen: &Standing| seen.is_meant(pressed, SEEN);
-        if self.seen.get(at).is_some_and(meant) && meant(&self.still) {
-            self.files[at].secret = false;
+        if self.seen.get(at).is_some_and(meant)
+            && meant(&self.still)
+            && let Some(file) = self.files.get_mut(at)
+        {
+            file.secret = false;
             self.moved();
         }
     }
@@ -619,8 +627,8 @@ impl Tray {
     pub fn returned(&mut self) {
         let sent = std::mem::take(&mut self.sent);
         for file in sent {
-            match self.find(&file) {
-                Some(at) => self.files[at].secret = false,
+            match self.find(&file).and_then(|at| self.files.get_mut(at)) {
+                Some(there) => there.secret = false,
                 // What was added meanwhile may have filled it. Then it has to be named again.
                 None => drop(self.add(file)),
             }

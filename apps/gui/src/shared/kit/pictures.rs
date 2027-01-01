@@ -150,3 +150,41 @@ pub(crate) fn thumbnail(picture: &Picture) -> Option<rune::El> {
             .pixels_fit(image.pixels(), SurfaceFit::Fill)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture that takes the decoder a while.
+    fn large(shade: u8) -> Arc<[u8]> {
+        let side = 3000;
+        let pixels: Vec<u8> = (0..side * side * 4)
+            .map(|at| (at % 251) as u8 ^ shade)
+            .collect();
+        rune::encode_png_rgba8(side, side, &pixels).unwrap().into()
+    }
+
+    #[test]
+    fn cp10_gui_two_pictures_are_decoded_at_once_or_one_that_nobody_wants() {
+        let pictures = Pictures::new(Arc::new(|| {}));
+        let [one, two, three] = [1, 2, 3].map(large);
+        let first = pictures.of(&one).unwrap();
+        assert!(first.has_begun());
+        // Taken off and added again while it is decoded: it is the same one.
+        drop(first);
+        let first = pictures.of(&one).unwrap();
+        assert!(first.has_begun());
+        let second = pictures.of(&two).unwrap();
+        assert!(!second.has_begun(), "two at once");
+        // One that nobody holds any more is never begun.
+        drop(second);
+        let third = pictures.of(&three).unwrap();
+        assert!(!third.has_begun(), "two at once");
+        first.wait().unwrap();
+        assert!(pictures.advance());
+        assert!(third.has_begun(), "the one that was dropped took its turn");
+        third.wait().unwrap();
+        // The same bytes are decoded once as long as a picture of them is held.
+        assert!(pictures.of(&Arc::from(&three[..])).unwrap().has_begun());
+    }
+}
