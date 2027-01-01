@@ -10,6 +10,7 @@ mod connection;
 mod costs;
 mod files;
 mod guidance;
+mod images;
 mod jobs;
 mod makers;
 mod memory;

@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use piecrust_client::{MAX_NAME, OFFER_WARNING, SignInCard, State, what_goes};
 use piecrust_core::cost::Switch;
+use piecrust_core::images::{self, Choice};
 use piecrust_core::keys;
 use piecrust_core::makers::Maker;
 
@@ -13,11 +14,11 @@ use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Button, Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, SQUARES,
-    ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, coded, col,
-    copy_button, copyable, danger, dialog_pops, dot, el, field, grip, icon_button, keycaps, kit,
-    label, mark, panel, paragraph, primary, row, scrolling, scrolls, side_row, signed, tag,
-    waiting_item, waits_for_another,
+    Button, Color, Cx, Dialog as Card, El, FocusGroupAxis, HelpSide, Kit, MORE, Menu, MenuItem,
+    Placement, RadioItem, SQUARES, ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card,
+    choosing_button, coded, col, copy_button, copyable, danger, dialog_pops, dot, el, field, grip,
+    icon_button, keycaps, kit, label, mark, panel, paragraph, primary, row, scrolling, scrolls,
+    side_row, signed, tag, waiting_item, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -110,6 +111,9 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         Some(Dialog::Offer(port, _)) => offer(*port, k, &mut layers),
         Some(Dialog::SignIn(card, yes)) => sign_in(card, *yes, k, &mut layers),
         Some(Dialog::Search(asked, yes)) => ask_to_search(asked, *yes, k, &mut layers),
+        Some(Dialog::Images(choices, picked, yes)) => {
+            ask_to_paint(choices, *picked, *yes, k, &mut layers);
+        }
         Some(Dialog::Key(maker)) => key_page(app, maker, k, &mut layers),
         Some(Dialog::Shortcuts) => shortcuts(app, height, k, &mut layers),
         Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
@@ -608,20 +612,22 @@ const DIALOG_BODY: &str = "dialog body";
 /// Every dialog: its title, then what is read, which scrolls with a fade and a bar where it is
 /// too long, and then its buttons, which are always in sight.
 pub(super) fn framed(card: Card, k: &Kit, content: El, buttons: Vec<El>, layers: &mut Vec<El>) {
-    framed_to(card, k, content, buttons, None, layers);
+    framed_to(card, k, content, buttons, (DIALOG_BODY, None), layers);
 }
 
-/// [`framed`], with no more than `most` of the content in view at once.
+/// [`framed`], with no more than `most` of the content in view at once. Under another `body` key
+/// the content is new: it begins at its top, and nobody has seen its end.
 fn framed_to(
     card: Card,
     k: &Kit,
     content: El,
     buttons: Vec<El>,
-    most: Option<f32>,
+    (body, most): (&str, Option<f32>),
     layers: &mut Vec<El>,
 ) {
+    let body = body.to_owned();
     let mut viewport = col()
-        .key(DIALOG_BODY)
+        .key(body.clone())
         .w_full()
         .shrink()
         .min_h(0.0)
@@ -638,8 +644,8 @@ fn framed_to(
         .body_padded(false)
         .child(scrolling(k, viewport))
         // Where no control wants them. A key that is being chosen as a shortcut is left alone.
-        .on_key(|app: &mut App, key, tx| {
-            app.choices.takes_key.is_none() && scrolls(key, DIALOG_BODY, tx)
+        .on_key(move |app: &mut App, key, tx| {
+            app.choices.takes_key.is_none() && scrolls(key, &body, tx)
         });
     match buttons.is_empty() {
         true => card.build(k, layers),
@@ -781,6 +787,67 @@ fn ask_to_search(asked: &Switch, yes: Yes, k: &Kit, layers: &mut Vec<El>) {
     let content = paragraph(asked.about.as_str(), theme::BODY, k.fg.neutral).w_full();
     let title = format!("{}을 켤까요?", asked.name);
     framed(asking("search", &title), k, content, buttons, layers);
+}
+
+/// The key of a company in the question about images.
+pub(super) fn painter(at: usize) -> String {
+    format!("painter {at}")
+}
+
+/// The user's only yes to every image of the session. They choose who makes them, and all that it
+/// means with that company stands below, before the yes. Enter does not give it.
+fn ask_to_paint(choices: &[Choice], picked: usize, yes: Yes, k: &Kit, layers: &mut Vec<El>) {
+    let Some(marked) = choices.get(picked) else {
+        return;
+    };
+    let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 켤 수 있습니다";
+    let to_yes = button("켜기", k)
+        .press_on_return(false)
+        .on_press(App::turn_images_on);
+    let buttons = answers(yes, more, to_yes, k);
+    let companies = choices.iter().enumerate().map(|(at, choice)| {
+        let maker = choice.by.maker;
+        if choice.has_key {
+            return RadioItem::new(maker.name, at == picked)
+                .key(painter(at))
+                .on_select_tx(move |app: &mut App, tx| app.mark_painter(at, tx))
+                .build(k)
+                .w_full()
+                .h(theme::SETTING_ROW)
+                .center_y();
+        }
+        let leads = "API key가 없습니다. 넣는 법 보기";
+        row()
+            .key(painter(at))
+            .role("button")
+            .label(format!("{}, {leads}", maker.name))
+            .focusable(true)
+            .press_on_return()
+            .w_full()
+            .h(theme::SETTING_ROW)
+            .gap(S2)
+            .center_y()
+            .radius(k.radius.md)
+            // Where the marks of the others are.
+            .child(el().w(theme::ICON))
+            .child(tag(maker.name, theme::UI, k.fg.subtle))
+            .child(label(leads, theme::SMALL, k.fg.muted))
+            .on_press(move |app: &mut App, tx: &mut Tx| app.ask(Request::Key(maker), tx))
+    });
+    let companies = col()
+        .role("radiogroup")
+        .label("그림을 만들 회사")
+        .w_full()
+        .focus_group()
+        .focus_group_axis(FocusGroupAxis::Vertical)
+        .children(companies);
+    let about = paragraph(marked.about.as_str(), theme::BODY, k.fg.neutral).w_full();
+    let content = col().w_full().gap(S3).child(companies).child(about);
+    let title = format!("{}를 켤까요?", images::NAME);
+    // Another company, other words: they are read from their top.
+    let body = format!("{DIALOG_BODY} {picked}");
+    let card = asking("images", &title);
+    framed_to(card, k, content, buttons, (&body, None), layers);
 }
 
 /// Who gets what is sent with the key of this maker, and how to put it in. There is no field:
@@ -1012,7 +1079,7 @@ fn shortcuts(app: &App, window: f32, k: &Kit, layers: &mut Vec<El>) {
         .pt(S2),
     );
     let most = help_most(window, &heights);
-    framed_to(card, k, content, Vec::new(), most, layers);
+    framed_to(card, k, content, Vec::new(), (DIALOG_BODY, most), layers);
 }
 
 fn settings_card(app: &App, k: &Rc<Kit>, layers: &mut Vec<El>) {

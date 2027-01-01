@@ -1,5 +1,6 @@
 use piecrust_client::files::Kind;
 use piecrust_client::{Ask, Found, RowEntry, Tree};
+use piecrust_core::FilePath;
 
 use crate::shared::kit::TextEdit;
 
@@ -39,13 +40,19 @@ impl Page {
         self.tree.file().is_some()
     }
 
+    /// Puts this file in the place of the one that is open. Returns what to ask the session.
+    pub(crate) fn open(&mut self, file: FilePath) -> Ask {
+        self.version += 1;
+        self.tree.open(file)
+    }
+
     /// What a press on a line does. Returns what to ask the session.
     pub(super) fn press(&mut self, entry: &RowEntry) -> Option<Ask> {
-        self.version += 1;
         if entry.kind == Kind::Folder {
+            self.version += 1;
             self.tree.toggle(&entry.path)
         } else {
-            Some(self.tree.open(entry.path.clone()))
+            Some(self.open(entry.path.clone()))
         }
     }
 

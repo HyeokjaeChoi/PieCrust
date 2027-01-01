@@ -11,6 +11,7 @@ mod connection;
 mod cost;
 mod files;
 mod guidance;
+mod images;
 mod input;
 mod jobs;
 mod makers;

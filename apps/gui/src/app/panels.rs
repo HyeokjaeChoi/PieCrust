@@ -129,7 +129,7 @@ pub(super) struct Beside {
     changes: Diff,
     cost: cost::Page,
     environment: environment::Page,
-    files: files::Page,
+    pub(super) files: files::Page,
     git: git::Page,
     guidance: guidance::Page,
     jobs: jobs::Page,
