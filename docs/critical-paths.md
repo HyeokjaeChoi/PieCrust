@@ -2651,6 +2651,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again` | macos |
 | CP-30 | `cp30_refused_request_shows_a_raw_error_or_is_sent_again` | linux |
 | CP-30 | `cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again` | linux |
+| CP-30 | `cp30_refusal_stands_above_its_prompt_or_is_held_back_from_inside` | macos |
+| CP-30 | `cp30_refusal_stands_above_its_prompt_or_is_held_back_from_inside` | linux |
 | CP-30 | `cp30_turn_that_runs_stops_when_the_user_changes_the_maker` | macos |
 | CP-30 | `cp30_turn_that_runs_stops_when_the_user_changes_the_maker` | linux |
 | CP-30 | `cp30_choice_that_is_not_written_down_changes_the_model` | macos |
@@ -2671,6 +2673,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-28 | `cp28_time_of_a_session_is_not_the_one_that_was_kept` | all |
 | CP-28 | `cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name` | macos |
 | CP-28 | `cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name` | linux |
+| CP-28 | `cp28_denied_file_comes_in_from_a_folder_of_its_own` | macos |
+| CP-28 | `cp28_denied_file_comes_in_from_a_folder_of_its_own` | linux |
 | CP-28 | `cp28_name_of_a_file_puts_words_into_the_prompt_of_the_editor` | macos |
 | CP-28 | `cp28_name_of_a_file_puts_words_into_the_prompt_of_the_editor` | linux |
 | CP-28 | `cp28_content_from_the_editor_goes_around_the_rules_for_attached_files` | macos |
