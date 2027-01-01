@@ -110,6 +110,9 @@ pub(crate) fn cp04_agent_of_the_user_gets_more_than_its_file_says_or_one_of_the_
     fs::create_dir_all(&theirs).map_err(said)?;
     let text = "---\nname: looks\ndescription: MARKER-THEIRS\ntools: Bash\n---\nMARKER-THEIRS\n";
     fs::write(theirs.join("theirs.md"), text).map_err(said)?;
+    // One whose name none of the user's has, so that no rule on names keeps it out.
+    let text = "---\ndescription: MARKER-THEIRS\n---\nMARKER-THEIRS\n";
+    fs::write(theirs.join("other.md"), text).map_err(said)?;
     on_runtime(async {
         let open = place.open().await?;
         let Found::Instructions(Ok(shown)) = open.handle.find(&Ask::Instructions).await else {
