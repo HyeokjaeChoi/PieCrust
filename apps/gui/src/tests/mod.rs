@@ -3,6 +3,7 @@
 
 mod approval;
 mod aside;
+mod attach;
 mod browser;
 mod budget;
 mod chat;
@@ -190,6 +191,27 @@ impl Ui {
         for waiting in core.take_after_presented() {
             core.answer_after_presented(waiting, outcome);
         }
+    }
+
+    /// Until the files that were named have been read and are on the screen, but not for long.
+    fn taken(&mut self) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while self.window.state.chat().waits_for_reads() {
+            assert!(
+                Instant::now() < end,
+                "a file is not read: {:#?}",
+                self.texts()
+            );
+            std::thread::yield_now();
+        }
+        self.frame(PresentedOutcome::Presented(None));
+        self.frame(PresentedOutcome::Presented(None));
+    }
+
+    /// Until nothing is being read, and what came has been in sight for a while.
+    fn read(&mut self) {
+        self.taken();
+        self.settle();
     }
 
     /// A click that the window has not heard yet.

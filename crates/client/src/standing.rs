@@ -8,7 +8,7 @@ use std::time::Duration;
 const LATE: Duration = Duration::from_millis(250);
 
 /// Every time is that of the UI's own clock.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Standing {
     /// Since when it is on the screen.
     since: Option<Duration>,

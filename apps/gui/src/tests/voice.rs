@@ -376,3 +376,25 @@ fn issue_107_gui_it_is_told_on_every_page() {
     ui.until("the announcement", |_| voice.said().contains("승인"));
     assert_eq!(voice.said(), "승인을 기다립니다\n");
 }
+
+#[test]
+fn cp07_gui_words_by_voice_go_without_a_file_that_is_still_being_read() {
+    let voice = FakeVoice::new("gui-attach", "이 파일을 봐");
+    let mut ui = Ui::new(USUAL);
+    ui.window.state.listens(Some(voice.dictation()));
+    ui.converse();
+    let (read, reads) = piecrust_testkit::HeldReads::new();
+    ui.window.state.chat().reads_with(read);
+    ui.window
+        .drop_files(vec!["note.txt".into()], Some((600.0, 300.0)));
+    ui.settle();
+    let lets = reads.begins("note.txt").unwrap();
+    ui.click("button", "말하기");
+    ui.listens();
+    ui.click("button", "말 끝내고 보내기");
+    ui.until("the words", |ui| ui.window.state.draft().contains("파일"));
+    ui.pass(Duration::from_millis(300));
+    assert_eq!(ui.sent(), []);
+    assert!(ui.shows("보내지 않았습니다"), "{:#?}", ui.texts());
+    drop(lets);
+}

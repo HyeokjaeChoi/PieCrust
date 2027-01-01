@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use piecrust_client::attach::{listed, written};
+use piecrust_client::attach::{Waiting, listed, written};
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
 use piecrust_client::{Command, OPENING, State, VimKey, latin, size, tool_row};
@@ -17,11 +17,12 @@ use crate::shared::kit::{
     FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, NEW_FROM, PAPERCLIP, Picture, Placement,
     PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
     card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
-    faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark, paragraph, path,
-    popping, pressable, prose, raised, row, scrolling, step_line, swapping, tag, thumbnail,
-    unfolding, waits_for_another,
+    faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark, meanwhile,
+    paragraph, path, popping, pressable, prose, raised, row, scrolling, step_line, swapping, tag,
+    thumbnail, unfolding, waits_for_another,
 };
 use crate::shared::panel::details;
+use crate::shared::sight::pressed_at;
 use crate::shared::{Port, Request};
 
 pub(super) const TRANSCRIPT: &str = "transcript";
@@ -82,7 +83,9 @@ pub(crate) fn view<S: 'static>(
         .key("chat")
         .role("main")
         .label("대화")
-        .on_drop_files(move |state: &mut S, paths, _| (port.get_mut)(state).attach_paths(paths))
+        .on_drop_files(move |state: &mut S, paths, tx: &mut Tx| {
+            (port.get_mut)(state).attach_paths(paths, pressed_at(tx));
+        })
         .w_full()
         .h_full()
         .min_h(0.0)
@@ -915,8 +918,9 @@ fn composer<S: 'static>(
             }
             // The field would paste the words only, and an image or a file not at all.
             if key.edit_command() == Some('v') {
+                let named = pressed_at(tx);
                 tx.read_clipboard(move |state: &mut S, content, _| {
-                    (port.get_mut)(state).pasted(content);
+                    (port.get_mut)(state).pasted(content, named);
                 });
                 return true;
             }
@@ -1085,7 +1089,7 @@ fn choose<S: 'static>(port: Port<S, Chat>, tx: &mut Tx) {
         move |state: &mut S, chosen, tx| {
             let chat = (port.get_mut)(state);
             match chosen {
-                Ok(Some(paths)) => chat.attach_paths(&paths),
+                Ok(Some(paths)) => chat.attach_paths(&paths, pressed_at(tx)),
                 Ok(None) => {}
                 Err(_) => chat.say("파일 선택 창을 열 수 없습니다. 파일을 끌어다 놓으세요"),
             }
@@ -1192,7 +1196,7 @@ fn attached<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El>
             let allow = format!("비밀로 보이지만 보내기: {}", name.as_str());
             icon_button(k, &glyphs::CHECK, &allow)
                 .on_press(move |state: &mut S, tx: &mut Tx| {
-                    (port.get_mut)(state).allow(at);
+                    (port.get_mut)(state).allow(at, pressed_at(tx));
                     focus(tx);
                 })
                 .build(k)
@@ -1223,8 +1227,40 @@ fn attached<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El>
             chip
         }
     });
-    let chips: Vec<El> = chips.collect();
+    let mut chips: Vec<El> = chips.collect();
+    chips.extend(
+        chat.reading()
+            .into_iter()
+            .map(|waiting| reading(k, port, waiting)),
+    );
     (!chips.is_empty()).then(|| row().w_full().flex_wrap().gap(S2).pb(S2).children(chips))
+}
+
+/// A file that is still being read, behind those that are there.
+fn reading<S: 'static>(k: &Kit, port: Port<S, Chat>, waiting: Waiting) -> El {
+    let name = Text::new(&waiting.name);
+    let words = format!("{} · 읽는 중", name.as_str());
+    let stop = format!("첨부 그만두기: {}", name.as_str());
+    let stop =
+        faint_button(k, &glyphs::CLOSE, &stop).on_press(move |state: &mut S, tx: &mut Tx| {
+            (port.get_mut)(state).stop_reading(waiting.id);
+            focus(tx);
+        });
+    let sign = el().size(theme::THUMBNAIL, theme::THUMBNAIL).center();
+    let chip = row()
+        .key(format!("reading {}", waiting.id))
+        .role("group")
+        .label(words.clone())
+        .max_w_full()
+        .h(theme::BUTTON)
+        .gap(S2)
+        .center_y()
+        .pl(S1)
+        .radius(k.radius.md)
+        .child(sign.child(dot(k.fg.accent)))
+        .child(tag(words, theme::SMALL, k.fg.muted))
+        .child(stop.build(k));
+    meanwhile(kit_card(k, chip))
 }
 
 fn send<S>(state: &mut S, port: Port<S, Chat>, steers: bool, tx: &mut Tx) {

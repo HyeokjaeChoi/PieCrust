@@ -670,7 +670,7 @@ pub(super) const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\
 
 /// A folder of its own with a picture of one black pixel and a text.
 #[expect(clippy::disallowed_methods, reason = "the test prepares files to name")]
-fn to_attach(name: &str) -> PathBuf {
+pub(super) fn to_attach(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("piecrust-gui-{}-{name}", std::process::id()));
     drop(std::fs::remove_dir_all(&folder));
     std::fs::create_dir_all(&folder).unwrap();
@@ -682,7 +682,7 @@ fn to_attach(name: &str) -> PathBuf {
 }
 
 /// Attached to a session whose workspace is there, beside the files of [`to_attach`].
-fn beside(folder: &std::path::Path) -> Ui {
+pub(super) fn beside(folder: &std::path::Path) -> Ui {
     let mut ui = Ui::new(USUAL);
     let work = folder.join("work").display().to_string();
     ui.update(attached(9, &work, Session::default()));
@@ -691,16 +691,16 @@ fn beside(folder: &std::path::Path) -> Ui {
 }
 
 #[expect(clippy::disallowed_methods, reason = "what the test prepared")]
-fn remove(folder: PathBuf) {
+pub(super) fn remove(folder: PathBuf) {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
-fn drops(ui: &mut Ui, files: &[PathBuf]) {
+pub(super) fn drops(ui: &mut Ui, files: &[PathBuf]) {
     ui.window.drop_files(files.to_vec(), Some((600.0, 300.0)));
-    ui.settle();
+    ui.read();
 }
 
-fn attached_names(command: &Command) -> Vec<&str> {
+pub(super) fn attached_names(command: &Command) -> Vec<&str> {
     match command {
         Command::Attach { files, .. } => files.iter().map(|file| file.name.as_str()).collect(),
         _ => Vec::new(),
@@ -772,7 +772,10 @@ fn cp12_gui_pasted_image_or_file_is_lost() {
     let mut ui = Ui::new(USUAL);
     let clipboard = clipboard::memory();
     ui.window.use_clipboard(&clipboard);
-    let paste = |ui: &mut Ui| ui.chord(Key::Command('v'), COMMAND);
+    let paste = |ui: &mut Ui| {
+        ui.chord(Key::Command('v'), COMMAND);
+        ui.read();
+    };
     let image = ClipboardImage::from_png(png).unwrap();
     clipboard.set_content(ClipboardContent::default().with_image(image));
     paste(&mut ui);
@@ -829,7 +832,7 @@ fn cp10_gui_small_picture_takes_huge_memory_to_decode() {
     };
     let why = |png| {
         let picture = pictures.of(&png).expect("small enough by its header");
-        picture.wait().expect_err("there are no pixels").to_string()
+        picture.wait().expect_err("there are no pixels")
     };
     let whole = why(cut(1, 0x2a9f_b75d));
     assert!(whole.contains("budget"), "decoded whole: {whole}");
