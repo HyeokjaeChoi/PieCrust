@@ -25,6 +25,9 @@ pub struct Cost {
     pub uncounted: u64,
     /// Answers that broke off, so that their cost is a guess.
     pub guessed: u64,
+    /// What the parts got of the limit that this session has started. It does not come back.
+    #[serde(default)]
+    pub given: u64,
     /// The models that run in fast mode.
     pub fast: Vec<Text>,
     /// Those that may answer when another one refuses.
@@ -96,6 +99,7 @@ impl Cost {
     /// What the user reads who has a limit and chooses this model, if that may come as a surprise.
     pub fn warning(&self, id: &str) -> Option<String> {
         let left = self.limit?.saturating_sub(self.spent);
+        let left = left.saturating_sub(self.given);
         let model = known(id)?;
         let answers = model.least().map(|least| {
             let now = match left > least {
@@ -139,10 +143,17 @@ impl Cost {
         lines.push(match self.limit {
             Some(limit) => {
                 let left = limit.saturating_sub(self.spent).saturating_sub(self.held);
+                let left = left.saturating_sub(self.given);
                 format!("한도 {}, 남은 금액 {}", dollars(limit), dollars(left))
             }
             None => "한도 없음".to_owned(),
         });
+        if self.given > 0 {
+            lines.push(format!(
+                "한도에서 파트에 나눠 준 금액 {}",
+                dollars(self.given)
+            ));
+        }
         if self.guessed > 0 {
             lines.push(format!("비용을 알 수 없어 어림한 답 {}개", self.guessed));
         }

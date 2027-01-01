@@ -64,6 +64,7 @@ pub mod jobs;
 mod kept;
 pub mod mcp;
 pub mod memory;
+pub mod parts;
 mod places;
 pub mod plugins;
 pub mod points;
@@ -231,6 +232,8 @@ pub struct SessionEntry {
     pub running: bool,
     /// Requests that wait for the user's approval.
     pub approvals: u32,
+    /// If another session has started it as a part of its work.
+    pub part: Option<parts::PartOf>,
 }
 
 impl SessionEntry {
@@ -425,6 +428,7 @@ mod tests {
             last_used: 0,
             running: false,
             approvals: 0,
+            part: None,
         };
         assert_eq!(entry.title(), "## 내가 지은 이름. 그대로");
     }

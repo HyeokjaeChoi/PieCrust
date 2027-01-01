@@ -23,6 +23,7 @@ use piecrust_protocol::instructions::{
 use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::mcp::{self, Mcp};
 use piecrust_protocol::memory::{Memory, Note, Remember};
+use piecrust_protocol::parts::{self, Made, Part, StartParts};
 use piecrust_protocol::plugins::{Hook, Manage, Plugin, Plugins, Turned, When, Whose};
 use piecrust_protocol::points::{At, Effect, Listed, Look, Mark, Restore, WayBack, WaysBack};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
@@ -1043,6 +1044,7 @@ fn cp11_message_changes_without_a_new_version() {
     ];
     to_session.extend(branches().map(ToSession::Ask));
     to_session.extend([Ask::WaysBack, take_back()].map(ToSession::Ask));
+    to_session.extend([asked_parts(), start_parts()].map(ToSession::Ask));
     let changes = |cut, hidden| {
         let changes = Changes {
             diff: Text::new("+가\n"),
@@ -1119,6 +1121,7 @@ fn cp11_message_changes_without_a_new_version() {
         Found::Plugins(Ok(Box::new(plugins()))),
     ));
     to_ui.push(failed(asked));
+    to_ui.extend(team());
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -1134,6 +1137,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Points(_) | Ask::WaysBack | Ask::TakeBack { .. }) => {}
             ToSession::Ask(Ask::Terminal(_)) => {}
             ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_) | Ask::Plugins(_)) => {}
+            ToSession::Ask(Ask::Parts(_) | Ask::StartParts(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -1150,6 +1154,7 @@ fn cp11_message_changes_without_a_new_version() {
                 Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
                 Found::Terminal(_) => {}
                 Found::Offered(..) | Found::Withdrawn(..) | Found::Plugins(_) => {}
+                Found::Parts(_) | Found::PartsStarted(_) => {}
             },
         }
     }
@@ -1177,6 +1182,47 @@ fn cp11_message_changes_without_a_new_version() {
     assert!(seen(
         |item| matches!(item, Item::Tool(tool) if item.is_open() && tool.output.as_str().is_empty())
     ));
+}
+
+fn proposed() -> Vec<Part> {
+    vec![Part::new("a", "b\nc"), Part::new("가", "d")]
+}
+
+fn parts_look() -> parts::Look {
+    parts::Look {
+        commit: Text::new("0123"),
+        uncommitted: Some(2),
+        model: Text::new("m"),
+        effort: Some(Effort::High),
+        fast: vec![Text::new("m")],
+        fallbacks: vec![Text::new("n")],
+        advice: true,
+        share: Some(1_250_000),
+        missing: vec![0, 1],
+    }
+}
+
+fn asked_parts() -> Ask {
+    Ask::Parts(proposed())
+}
+
+fn start_parts() -> Ask {
+    Ask::StartParts(Box::new(StartParts {
+        parts: proposed(),
+        shown: parts_look(),
+    }))
+}
+
+/// What comes back to who wants to start a team.
+fn team() -> Vec<ToUi> {
+    let started = |made| found(start_parts(), Found::PartsStarted(Ok(Box::new(made))));
+    vec![
+        found(asked_parts(), Found::Parts(Ok(Box::new(parts_look())))),
+        failed(asked_parts()),
+        started(Made::Sessions(vec![id(), SessionId::new(2)])),
+        started(Made::Changed(parts_look())),
+        failed(start_parts()),
+    ]
 }
 
 fn plugins() -> Plugins {

@@ -142,6 +142,8 @@ pub use bring_out::Commits;
 pub use commits::{
     Brought, Disarmed, Kept, Landed, Left, NotBrought, NotRemoved, Renamed, Stays, WithoutGit,
 };
+#[cfg(unix)]
+pub use costs::Division;
 pub use costs::{CostNews, Costs, not_chosen};
 pub use environment::Surroundings;
 #[cfg(unix)]

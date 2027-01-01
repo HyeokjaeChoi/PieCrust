@@ -64,6 +64,8 @@ pub(crate) struct Served {
     unsaved: bool,
     /// Whether the kept view has a prompt of which nobody knows yet whether pi took it.
     unsure: bool,
+    /// Sends the text of a part. Until the session has it, it is not idle.
+    task: Option<JoinHandle<()>>,
     /// Writes the view. There is one at a time.
     saving: Option<JoinHandle<io::Result<()>>>,
     /// For the tasks of the UIs. It also keeps the loop from ending for lack of handles.
@@ -110,6 +112,7 @@ impl Served {
             about,
             unsaved: false,
             unsure: false,
+            task: None,
             saving: None,
             waiting: handle.approvals().waiting(),
             handle,
@@ -125,6 +128,14 @@ impl Served {
             ending: false,
             held,
         }
+    }
+
+    /// Sends this as the first message, as a UI would.
+    pub(crate) fn begin_with(&mut self, task: String) {
+        let handle = self.handle.clone();
+        // It comes back only from a session that ends.
+        let send = async move { drop(handle.submit(task).await) };
+        self.task = Some(tokio::spawn(send));
     }
 
     /// Waits until a UI came or left or another number of requests waits, and does what follows
@@ -143,6 +154,12 @@ impl Served {
                 drop(self.held.write_about(&self.about));
             }
             Some(_) = self.others.join_next() => {}
+            () = async {
+                match &mut self.task {
+                    Some(task) => drop(task.await),
+                    None => pending().await,
+                }
+            } => self.task = None,
             () = async {
                 match &mut self.saving {
                     Some(save) => drop(save.await),
@@ -212,6 +229,7 @@ impl Served {
         }
         let patience = match turn {
             Turn::Waiting | Turn::Running | Turn::Stopping => self.unattended,
+            Turn::Idle if self.task.is_some() => self.unattended,
             Turn::Idle | Turn::Ended if self.awaited || self.cut => COMING_UI,
             Turn::Idle | Turn::Ended => Duration::ZERO,
         };
@@ -226,6 +244,10 @@ impl Served {
                 Event::Submit(text) => {
                     if self.about.first_prompt.is_empty() {
                         self.about.first_prompt = shown_prompt(text);
+                    }
+                    // The user has begun without it, so it would not be the first message.
+                    if let Some(part) = &mut self.about.part {
+                        part.task = None;
                     }
                     self.unsaved = true;
                     self.write_about();

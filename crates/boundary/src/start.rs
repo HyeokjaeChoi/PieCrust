@@ -35,7 +35,7 @@ use crate::apart::{self, Apart};
 use crate::approvals::{self, Approvals, BringOut, Driver, Unasked};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
 use crate::commits::{Brought, Left, NotBrought};
-use crate::costs::{Costs, costs};
+use crate::costs::{Costs, Division, costs};
 use crate::hooks::{self, Hooks};
 use crate::host_command::Commands;
 use crate::index::{COSTS, SEARCHES};
@@ -123,6 +123,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/features/remember/index.ts"),
     ),
     (
+        "features/parts/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/parts/index.ts"),
+    ),
+    (
         "features/jobs/index.ts",
         include_str!("../../../packages/pi-extension/src/features/jobs/index.ts"),
     ),
@@ -153,6 +157,8 @@ const EXTENSION: &str = "ro/extension";
 const PLANS: &str = "ro/plan";
 /// Likewise while the agent may ask a stronger model for advice.
 const ADVICE: &str = "ro/advice";
+/// Likewise in a session with a folder of its own, which starts no parts (ADR 0025).
+const APART: &str = "ro/apart";
 /// What the model is told beside the conversation, and where the note of it lies that the next
 /// session of the workspace compares with.
 const PROMPT: &str = "ro/instructions.md";
@@ -817,6 +823,9 @@ async fn begin(
         defaults.insert("defaultThinkingLevel".to_owned(), json!(effort));
     }
     settings_file("agent/settings.json", &defaults.to_string()).map_err(settings)?;
+    if is_apart {
+        settings_file(APART, "").map_err(settings)?;
+    }
     let (user, name) = author;
     let git_config = format!("{}{user}", proxy.git_config().expose_secret());
     settings_file("home/.gitconfig", &git_config).map_err(settings)?;
@@ -1443,6 +1452,11 @@ impl Started {
     /// already is answered.
     pub fn search(&self, on: bool) {
         self.search.switch(on);
+    }
+
+    /// For the parts that the session starts.
+    pub fn division(&self) -> Division {
+        Division(self.spending.clone())
     }
 
     /// The servers that run in the sandbox.

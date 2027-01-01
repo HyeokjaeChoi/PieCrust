@@ -39,6 +39,7 @@
 | CP-28 **(새로 더함, 소유자 승인 전)** | ACP로 붙은 편집기에서는 아무것도 승인되지 않는다. 무엇을 보내도 같고, 승인을 기다린다는 말과 답이 없어 거절됐다는 말은 편집기에 보인다. 편집기가 주는 파일 기능, 터미널, MCP 서버는 쓰지 않는다. 편집기가 보낸 내용은 첨부 파일의 규칙을 지나고, `file:` 주소가 닫힌 파일이면 들어가지 않는다. stdout에는 프로토콜만 나가고, 안에서 온 글은 그림이나 HTML 태그로 그려지지 않는다. 편집기가 죽어도 도는 일은 끝까지 돈다. **빈틈:** 사용자의 권한으로 도는 악의적인 편집기는 막지 못한다. `file:`이 아닌 주소에서 닫힌 파일을 찾는 것과 PieCrust의 줄에 다는 표시는 도움일 뿐이다([ADR 0017](adr/0017-editors-over-acp.md)) | 편집기의 설정이 사용자 대신 승인한다. 샌드박스가 막은 파일이 안으로 들어간다 | 가짜 편집기를 pipe로 이어 진짜 세션 프로세스, 샌드박스, pi로 돌린다. 허락하는 답을 꾸며 보내고, 깨진 줄과 너무 긴 줄을 보내고, 도중에 죽이고, 둘을 붙인다 | 심은 버그를 시험이 잡는다 | M7 |
 | CP-29 **(새로 더함, 소유자 승인 전)** | 훅과 플러그인은 pi와 같은 샌드박스 안에서만 돌고, 사용자가 자기 폴더에 두었거나 이름, 온 곳, 명령을 보고 켠 바로 그 내용만 돈다. 저장소의 훅은 돌지 않는다. 훅은 승인에 답하지 못하고, 정책을 넓히지 못하고, 밖의 경고를 지우지 못한다. 훅의 말은 PieCrust의 말이나 사용자의 말로 그려지지 않는다. 훅은 안전장치가 아니고 화면이 그렇게 말한다([ADR 0018](adr/0018-hooks-and-plugins.md)) | 저장소를 여는 것만으로 남의 명령이 돈다. 에이전트가 다음 세션에 남는다. 훅의 허락으로 묻지 않은 일이 나간다 | 진짜 pi와 가짜 모델로 저장소의 설정, 안에서의 쓰기, 읽기, 네트워크, `allow`를 준 뒤의 승인을 본다. parser 단위와 property | parser의 놓친 mutant 0 | M7 |
 | CP-30 **(새로 더함, 소유자 승인 전)** | 세션의 내용은 사용자가 그 세션에서 **마지막으로 고른** 모델의 제공사에만 간다. 고른 때부터 그렇고, pi가 아직 받아들이지 않았거나 실패했어도 앞의 제공사로 새 요청이 나가지 않는다. 키를 읽는 동안에는 아무 데도 가지 않는다. 이미 오고 있는 답은 끝까지 온다. pi나 안의 코드가 하는 말은 아무것도 열지 않는다. 갈라내거나 다시 연 세션도 사용자가 마지막으로 고른 모델로 가고, 그 모델이 표에 없어졌으면 고를 때까지 아무 데도 가지 않는다. 키는 표에 적힌 자기 제공사의 host와 경로에만 붙고, 그 제공사의 모델에만 쓴다. 표에 없는 모델과 모르는 필드는 나가지 않는다([ADR 0019](adr/0019-model-makers.md)). | 고르지 않은 회사로 코드가 나간다. 키가 다른 회사로 간다 | 제공사마다 표식 키를 심고 도착한 요청을 비교. 거짓말하는 pi, 고른 모델을 받아들이지 않는 pi, 안에서 고친 세션 파일. 진짜 pi와 가짜 서버로 표의 모델 전부 | mutant 0 | M7 |
+| CP-34 **(new, not yet approved by the owner)** | Parts exist only after the user pressed with the whole text of every part on the screen. Each part gets exactly the text that was shown, at most once, and the folder, commit, model and share that were shown. There are 2 to 4, and a session in an own folder starts none. Lead and parts together cannot pass the limit of the lead, also if any process is killed at any point; only the user raises it. No part changes the files, index or branch of the user, the lead or another part, and nothing merges by itself. The page never calls a part successful. **Gap:** the gaps of CP-26, and its three guessed answers in an hour count for each session | Agents that nobody started spend money. A text that nobody read steers four sessions. The limit holds five times | Unit tests of limits and shares. Real pi with the fake model: propose, start, end, kill after each step | Property on the order of requests, divisions and crashes; no missed mutant in the division | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -2782,3 +2783,49 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-26 | `cp26_tui_switch_for_advice_says_no_price_or_sends_another_order` | all |
 | CP-29 | `cp29_hook_of_the_user_does_not_hold_in_an_agent` | macos |
 | CP-29 | `cp29_hook_of_the_user_does_not_hold_in_an_agent` | linux |
+| CP-34 | `cp34_lead_and_parts_together_pass_the_limit` | all |
+| CP-34 | `cp34_request_uses_money_that_was_given_away` | all |
+| CP-34 | `cp34_damaged_record_is_divided` | all |
+| CP-34 | `cp34_killed_division_leaves_more_to_spend` | all |
+| CP-34 | `cp34_cost_panel_hides_what_was_given` | all |
+| CP-34 | `cp34_five_parts_or_one_are_checked_as_a_team` | all |
+| CP-34 | `cp34_part_would_get_another_text_than_the_shown_one` | all |
+| CP-34 | `cp34_another_proposal_is_taken_for_the_same_team` | all |
+| CP-34 | `cp34_start_that_means_something_else_looks_the_same` | all |
+| CP-34 | `cp34_shown_proposal_is_not_the_newest_that_can_be_started` | all |
+| CP-34 | `cp34_something_that_a_start_means_is_unsaid` | all |
+| CP-34 | `cp34_part_looks_successful_or_its_state_is_another` | all |
+| CP-34 | `cp34_session_of_another_lead_or_proposal_is_taken_for_a_part` | all |
+| CP-34 | `cp34_button_counts_before_all_of_it_was_on_the_screen` | all |
+| CP-34 | `cp34_proposal_starts_something_without_the_user` | macos |
+| CP-34 | `cp34_proposal_starts_something_without_the_user` | linux |
+| CP-34 | `cp34_part_gets_another_text_than_the_shown_one` | macos |
+| CP-34 | `cp34_part_gets_another_text_than_the_shown_one` | linux |
+| CP-34 | `cp34_five_parts_or_one_are_started` | macos |
+| CP-34 | `cp34_five_parts_or_one_are_started` | linux |
+| CP-34 | `cp34_part_starts_parts` | macos |
+| CP-34 | `cp34_part_starts_parts` | linux |
+| CP-34 | `cp34_parts_begin_at_different_commits` | macos |
+| CP-34 | `cp34_parts_begin_at_different_commits` | linux |
+| CP-34 | `cp34_two_presses_make_two_teams` | macos |
+| CP-34 | `cp34_two_presses_make_two_teams` | linux |
+| CP-34 | `cp34_killed_lead_makes_a_part_twice_or_never` | macos |
+| CP-34 | `cp34_killed_lead_makes_a_part_twice_or_never` | linux |
+| CP-34 | `cp34_task_is_sent_twice` | macos |
+| CP-34 | `cp34_task_is_sent_twice` | linux |
+| CP-34 | `cp34_part_ends_before_its_task_is_sent` | macos |
+| CP-34 | `cp34_part_ends_before_its_task_is_sent` | linux |
+| CP-34 | `cp34_part_runs_with_another_model_than_the_shown_one` | macos |
+| CP-34 | `cp34_part_runs_with_another_model_than_the_shown_one` | linux |
+| CP-34 | `cp34_part_has_an_approved_host_of_the_lead` | macos |
+| CP-34 | `cp34_part_has_an_approved_host_of_the_lead` | linux |
+| CP-34 | `cp34_part_changes_the_folder_or_branch_of_another` | macos |
+| CP-34 | `cp34_part_changes_the_folder_or_branch_of_another` | linux |
+| CP-34 | `cp34_uncommitted_files_are_unsaid` | macos |
+| CP-34 | `cp34_uncommitted_files_are_unsaid` | linux |
+| CP-34 | `cp34_team_starts_in_plan_mode` | macos |
+| CP-34 | `cp34_team_starts_in_plan_mode` | linux |
+| CP-34 | `cp34_part_that_fails_takes_another_along` | macos |
+| CP-34 | `cp34_part_that_fails_takes_another_along` | linux |
+| CP-34 | `cp34_end_of_all_ends_another_session` | macos |
+| CP-34 | `cp34_end_of_all_ends_another_session` | linux |

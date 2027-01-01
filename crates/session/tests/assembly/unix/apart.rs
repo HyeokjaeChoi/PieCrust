@@ -21,15 +21,15 @@ use super::fixture::{
 use super::served::signal;
 use super::ui::{Home, Ui, told, words};
 
-const GIT: &str = "git -c user.name=t -c user.email=t@example.com";
+pub(super) const GIT: &str = "git -c user.name=t -c user.email=t@example.com";
 
 impl Home {
     /// Runs a script of the user in the workspace. `$ROOT` is the home.
-    fn host(&self, script: &str) -> Tried<String> {
+    pub(super) fn host(&self, script: &str) -> Tried<String> {
         self.host_in(&self.place.path("ws"), script)
     }
 
-    fn host_in(&self, folder: &Path, script: &str) -> Tried<String> {
+    pub(super) fn host_in(&self, folder: &Path, script: &str) -> Tried<String> {
         let script = format!("ROOT='{}'\nset -e\n{script}", self.place.root.display());
         let said = outside("/bin/sh", &["-c", &script], folder)?;
         Ok(said.trim().to_owned())
@@ -40,7 +40,7 @@ impl Home {
     }
 
     /// The folders that sessions have to themselves.
-    fn folders(&self) -> Tried<Vec<PathBuf>> {
+    pub(super) fn folders(&self) -> Tried<Vec<PathBuf>> {
         match self.places.folders().exists() {
             true => entries(self.places.folders()),
             false => Ok(Vec::new()),
@@ -63,7 +63,7 @@ impl Home {
         about.is_ok_and(|about| about.contains("\"made\":true"))
     }
 
-    fn end(&self, ui: &mut Ui) -> Tried<SessionId> {
+    pub(super) fn end(&self, ui: &mut Ui) -> Tried<SessionId> {
         ui.end()?;
         self.wait_for_the_end(&ui.id)?;
         ui.id.parse().map_err(said)
@@ -83,7 +83,7 @@ impl Home {
 }
 
 /// The folder and the branch of this session.
-fn of(home: &Home, id: &str) -> Tried<(PathBuf, String)> {
+pub(super) fn of(home: &Home, id: &str) -> Tried<(PathBuf, String)> {
     let short = id.get(..8).ok_or("a short id")?;
     let name = format!("ws-{short}");
     let folder = home.folders()?;
@@ -106,13 +106,13 @@ fn files(count: u32) -> Option<LostFolder> {
 }
 
 /// A commit is on the branch of the user's repository a little after the turn.
-fn comes_out(ui: &mut Ui, branch: &str) -> Tried {
+pub(super) fn comes_out(ui: &mut Ui, branch: &str) -> Tried {
     let moved = format!("브랜치 \"{branch}\"를 세션의 커밋");
     ui.until(|session| announced(session).concat().contains(&moved))
 }
 
 /// A repository with one commit in the workspace.
-fn repository(script: impl IntoIterator<Item = Reply>) -> Tried<(Root, Home)> {
+pub(super) fn repository(script: impl IntoIterator<Item = Reply>) -> Tried<(Root, Home)> {
     let root = Root::new()?;
     let home = Home::new(&root, script)?;
     home.host(&format!(

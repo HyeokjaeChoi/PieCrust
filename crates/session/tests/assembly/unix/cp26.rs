@@ -17,19 +17,19 @@ use super::branch::mine;
 use super::fixture::{PATIENCE, Root, Tried, bash, check, done, output, said, same};
 use super::ui::{Home, Ui, words};
 
-const FABLE: &str = "claude-fable-5-2";
-const OPUS: &str = "claude-opus-5";
+pub(super) const FABLE: &str = "claude-fable-5-2";
+pub(super) const OPUS: &str = "claude-opus-5";
 const BETA: &str = "server-side-fallback-2026-07-01";
 /// In millionths of a dollar, and far more than any test here needs.
 const PLENTY: u64 = 50_000_000;
 
-fn model(session: &Session) -> &str {
+pub(super) fn model(session: &Session) -> &str {
     let model = session.status().model.as_ref();
     model.map_or("", |model| model.id.as_str())
 }
 
 /// What reached the model, in order.
-fn asked(home: &Home) -> Vec<Request> {
+pub(super) fn asked(home: &Home) -> Vec<Request> {
     let mut all = home.place.model.requests();
     all.retain(|request| request.path.starts_with("/v1/messages"));
     all
@@ -53,7 +53,7 @@ fn plain(request: &Request) -> Tried {
 }
 
 /// A new session in which this model is chosen.
-fn with_model(home: &Home, chosen: &str) -> Tried<Ui> {
+pub(super) fn with_model(home: &Home, chosen: &str) -> Tried<Ui> {
     let mut ui = home.open(home.new_session())?;
     ui.until(|session| !session.status().models.is_empty() && !model(session).is_empty())?;
     ui.send(Command::Order(Order::Model(chosen.into())))?;

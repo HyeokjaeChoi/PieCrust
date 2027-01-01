@@ -490,6 +490,8 @@ pub struct Kept {
     pub choices: Choices,
     /// When answers were cut off by something else than the user, of those that were guessed last.
     pub cuts: Vec<Duration>,
+    /// What other sessions got of the limit, each as a limit of its own. It does not come back.
+    pub given: u64,
 }
 
 #[derive(Debug, Default)]
@@ -504,7 +506,11 @@ pub struct Ledger {
     /// How many tokens the API has counted for what begins like this, the last one last.
     counted: VecDeque<(u64, u64)>,
     cuts: VecDeque<Duration>,
+    given: u64,
 }
+
+/// What a share of the limit is rounded down to.
+const CENT: u64 = 10_000;
 
 impl Ledger {
     pub fn new(kept: Kept) -> Self {
@@ -514,6 +520,7 @@ impl Ledger {
             uncounted: kept.uncounted,
             guessed: kept.guessed,
             cuts: kept.cuts.into(),
+            given: kept.given,
             rules: Rules {
                 choices: kept.choices,
                 ..Rules::default()
@@ -542,6 +549,7 @@ impl Ledger {
             guessed: self.guessed,
             choices: self.rules.choices.clone(),
             cuts: self.cuts.iter().copied().collect(),
+            given: self.given,
         }
     }
 
@@ -566,6 +574,53 @@ impl Ledger {
     pub fn set_limit(&mut self, limit: Option<u64>) {
         self.limit = limit;
         self.damaged = false;
+    }
+
+    /// Of the limit, without looking at what is held. `None` is no limit.
+    fn left(&self) -> Option<u64> {
+        let left = self.limit?.saturating_sub(self.spent);
+        Some(left.saturating_sub(self.given))
+    }
+
+    /// What this session and each of so many others get, if what is left is divided equally now.
+    /// `None` without a limit. Nobody gets less than a cent: then there is nothing to divide.
+    pub fn share(&self, others: u64) -> Result<Option<u64>, NotSent> {
+        if self.damaged {
+            return Err(NotSent::Damaged);
+        }
+        let Some(left) = self.left() else {
+            return Ok(None);
+        };
+        let left = left.saturating_sub(self.held);
+        let all = others.saturating_add(1);
+        match left / all / CENT * CENT {
+            0 => Err(NotSent::Limit {
+                needs: all.saturating_mul(CENT),
+                left,
+            }),
+            share => Ok(Some(share)),
+        }
+    }
+
+    /// Takes this much out of what is left, for the limit of another session.
+    pub fn give(&mut self, amount: u64) -> Result<(), NotSent> {
+        if self.damaged {
+            return Err(NotSent::Damaged);
+        }
+        if let Some(left) = self.left() {
+            let left = left.saturating_sub(self.held);
+            if amount > left {
+                let needs = amount;
+                return Err(NotSent::Limit { needs, left });
+            }
+        }
+        self.given = self.given.saturating_add(amount);
+        Ok(())
+    }
+
+    /// The other session was not made after all.
+    pub fn take_back(&mut self, amount: u64) {
+        self.given = self.given.saturating_sub(amount);
     }
 
     /// What the input can have at the most for the model that is asked, and whether an image in it
@@ -616,7 +671,7 @@ impl Ledger {
             searches: 0,
             mark: ask.parts.last().map(|part| part.mark),
         };
-        let Some(limit) = self.limit else {
+        let Some(left) = self.left() else {
             // What has no price is counted at once, for the same reason as the rest is held.
             match hold.most(ask.max_tokens) {
                 Some(amount) => hold.amount = amount,
@@ -625,7 +680,6 @@ impl Ledger {
             self.held = self.held.saturating_add(hold.amount);
             return Ok(hold);
         };
-        let left = limit.saturating_sub(self.spent);
         let free = left.saturating_sub(self.held);
         let least = LEAST.max(ask.budget.saturating_add(1_024));
         let least = least.min(ask.max_tokens);
@@ -678,8 +732,7 @@ impl Ledger {
             mark: None,
         };
         let needs = hold.most(output).ok_or(NotSent::Unpriced)?;
-        if let Some(limit) = self.limit {
-            let left = limit.saturating_sub(self.spent);
+        if let Some(left) = self.left() {
             if needs > left {
                 return Err(NotSent::Limit { needs, left });
             }

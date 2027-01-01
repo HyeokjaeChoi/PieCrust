@@ -19,7 +19,7 @@ use tokio::task::spawn_blocking;
 
 use crate::attach::Folders;
 use crate::reach::{Connection, Reach, Reached};
-use crate::{Command, Config, NOT_LISTED, Open, Update};
+use crate::{Command, Config, NOT_LISTED, Open, Update, parts};
 
 /// Bytes of the list of sessions, or of what a search found. An entry has some hundred.
 const MAX_ANSWER: u64 = 16 << 20;
@@ -297,8 +297,65 @@ impl Link {
                 });
                 Ok(())
             }
+            Command::OpenParts(ids) => {
+                self.aside(async move |reach, answers| {
+                    for id in ids {
+                        let opened = reach.open(Open::Existing(id.to_string())).await;
+                        // Dropping the connection leaves the session.
+                        let opened = opened.map(drop).map_err(|why| Text::new(&why));
+                        drop(answers.send(Update::PartOpened(id, opened)).await);
+                    }
+                });
+                Ok(())
+            }
+            Command::EndParts(lead) => {
+                self.aside(async move |reach, answers| {
+                    let listed = async |reach: &Reach| {
+                        let entries = list(reach.config()).await;
+                        entries.map_err(|problem| Update::Problem(Text::new(&problem)))
+                    };
+                    let entries = match listed(&reach).await {
+                        Ok(entries) => entries,
+                        Err(problem) => return drop(answers.send(problem).await),
+                    };
+                    for entry in parts::running(&entries, &lead) {
+                        if let Some(mut reached) = reach.again(&entry.id).await {
+                            reached.connection.send(&ToSession::End);
+                            reached.connection.closed().await;
+                        }
+                    }
+                    let now = listed(&reach).await;
+                    drop(
+                        answers
+                            .send(now.map_or_else(|it| it, Update::Sessions))
+                            .await,
+                    );
+                });
+                Ok(())
+            }
             Command::Open(open) => self.open(open).await,
         }
+    }
+
+    /// Does this on a thread of its own, while the link goes on. Not a task of this runtime, which
+    /// would wait for it at the end of the link.
+    fn aside<F: Future<Output = ()>>(
+        &self,
+        work: impl FnOnce(Reach, mpsc::Sender<Update>) -> F + Send + 'static,
+    ) {
+        let (config, answers) = (self.reach.config().clone(), self.answers_in.clone());
+        thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            match runtime {
+                Ok(runtime) => runtime.block_on(work(Reach::new(config), answers)),
+                Err(error) => {
+                    let problem = Update::Problem(Text::new(&error.to_string()));
+                    drop(answers.blocking_send(problem));
+                }
+            }
+        });
     }
 
     fn ask(&mut self, message: ToSession) {

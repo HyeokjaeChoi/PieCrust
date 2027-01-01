@@ -32,6 +32,7 @@ mod kept;
 mod mcp;
 mod mcp_remote;
 mod memory;
+mod parts;
 mod program;
 mod push;
 mod question;
@@ -85,6 +86,23 @@ tests! {
         cp21_model_hears_what_was_cut_off
         cp21_branch_changes_the_earlier_session
         cp21_branch_is_made_twice_or_half;
+    parts:
+        cp34_proposal_starts_something_without_the_user
+        cp34_part_gets_another_text_than_the_shown_one
+        cp34_five_parts_or_one_are_started
+        cp34_part_starts_parts
+        cp34_parts_begin_at_different_commits
+        cp34_two_presses_make_two_teams
+        cp34_killed_lead_makes_a_part_twice_or_never
+        cp34_task_is_sent_twice
+        cp34_part_ends_before_its_task_is_sent
+        cp34_part_runs_with_another_model_than_the_shown_one
+        cp34_part_has_an_approved_host_of_the_lead
+        cp34_part_changes_the_folder_or_branch_of_another
+        cp34_uncommitted_files_are_unsaid
+        cp34_team_starts_in_plan_mode
+        cp34_part_that_fails_takes_another_along
+        cp34_end_of_all_ends_another_session;
     undo:
         cp04_recording_of_files_runs_a_program
         cp04_undo_brings_back_a_repository_that_runs_a_program

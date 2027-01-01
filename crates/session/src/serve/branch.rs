@@ -168,12 +168,14 @@ fn make(
             from,
             // They share it, as they would share the user's own.
             apart: earlier.apart,
+            // It is the user's own, and no part of anybody's work.
+            part: None,
         },
     )?;
     Ok(asked.id.clone())
 }
 
-fn rests(session: &Session) -> bool {
+pub(super) fn rests(session: &Session) -> bool {
     session.turn() == Turn::Idle && !session.works()
 }
 

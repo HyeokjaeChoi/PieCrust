@@ -694,3 +694,26 @@ fn cp26_code_inside_hides_behind_a_user_who_has_stopped_the_work() {
     assert_eq!(in_full(PATIENCE, true), 5);
     assert_eq!(in_full(Duration::ZERO, false), 5);
 }
+
+/// What a part gets is on the disk before there is a part, and not out of the limit if it could
+/// not be written.
+#[test]
+fn cp34_killed_division_leaves_more_to_spend() {
+    let records = Records::default();
+    let (spending, _news) = Spending::new(Ledger::default(), records.keep());
+    spending.change(|ledger| ledger.set_limit(Some(DOLLAR)));
+    assert_eq!(spending.share(3), Ok(Some(DOLLAR / 4)));
+    for given in [DOLLAR / 4, DOLLAR / 2] {
+        assert_eq!(spending.give(DOLLAR / 4), Ok(()));
+        // The next process begins with this.
+        assert_eq!(records.last().map(|kept| kept.given), Some(given));
+        assert_eq!(spending.account().borrow().given, given);
+    }
+    records.full.store(true, Ordering::Relaxed);
+    assert_eq!(spending.give(DOLLAR / 4), Err(NotSent::NotKept));
+    assert_eq!(spending.account().borrow().given, DOLLAR / 2);
+    records.full.store(false, Ordering::Relaxed);
+    assert_eq!(spending.give(DOLLAR / 4), Ok(()));
+    spending.take_back(DOLLAR / 4);
+    assert_eq!(records.last().map(|kept| kept.given), Some(DOLLAR / 2));
+}

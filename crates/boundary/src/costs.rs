@@ -53,6 +53,7 @@ impl Costs {
             held: account.held,
             uncounted: account.uncounted,
             guessed: account.guessed,
+            given: account.given,
             fast: texts(&account.choices.fast),
             fallbacks: texts(&account.choices.fallbacks),
             advice: account.choices.advice,
@@ -108,6 +109,47 @@ impl Costs {
     /// The user has stopped the work. Call it before anything inside breaks off because of that.
     pub fn stopped(&self) {
         self.spending.stopped();
+    }
+}
+
+/// Divides the limit of a session between it and those that it starts (ADR 0025).
+#[cfg(unix)]
+#[derive(Debug, Clone)]
+pub struct Division(pub(crate) Spending);
+
+#[cfg(unix)]
+impl Division {
+    /// What this session and each of so many others get. `None` without a limit. An error is a
+    /// sentence for the user.
+    pub fn share(&self, others: u64) -> Result<Option<u64>, String> {
+        self.0.share(others).map_err(not_divided)
+    }
+
+    /// Takes this much out of the limit, on the disk too. Only then may the other session be made.
+    /// It blocks.
+    pub fn give(&self, amount: u64) -> Result<(), String> {
+        self.0.give(amount).map_err(not_divided)
+    }
+
+    /// The other session was not made after all. It blocks.
+    pub fn take_back(&self, amount: u64) {
+        self.0.take_back(amount);
+    }
+}
+
+#[cfg(unix)]
+fn not_divided(why: NotSent) -> String {
+    match why {
+        NotSent::Limit { left, .. } => format!(
+            "한도에 남은 금액 {}을 나눌 수 없습니다. 비용 패널에서 한도를 올리세요",
+            dollars(left)
+        ),
+        NotSent::Damaged => "비용 기록이 손상되어 한도를 나눌 수 없습니다. 비용 패널에서 한도를 \
+             새로 정하거나 한도 없이 계속하기를 고르세요"
+            .to_owned(),
+        _ => "비용을 디스크에 적지 못해 한도를 나누지 않았습니다. 디스크에 빈 곳이 있는지 \
+             확인하세요"
+            .to_owned(),
     }
 }
 

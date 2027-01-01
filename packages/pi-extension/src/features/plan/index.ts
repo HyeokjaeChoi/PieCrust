@@ -27,7 +27,7 @@ const ROOM = 15 << 10;
 
 /** Tools that change nothing, or only what this extension shows. */
 const READING = new Set([
-  ...["read", "grep", "find", "ls", "todo", "propose_plan"],
+  ...["read", "grep", "find", "ls", "todo", "propose_plan", "propose_parts"],
   ...["job_output", "job_list", "ask_user", "remember", "explore", "web_search"],
   // Its own plan mode holds for an agent, and one that gives advice has no tools.
   ...["run_agent", "advice"],

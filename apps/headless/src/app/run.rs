@@ -256,6 +256,7 @@ impl Run {
             | Update::Found(..)
             | Update::Servers(_)
             | Update::Kept(..)
+            | Update::PartOpened(..)
             | Update::Diagnosis(_) => {}
         }
     }

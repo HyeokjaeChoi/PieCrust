@@ -1,6 +1,6 @@
 # A team is two to four sessions, each in its own folder, that the user starts from a proposal
 
-> Design only, no code yet. The owner decided on 2026-12-27 that teams are included: the agent proposes 2 to 4 parts, the user approves, each part runs as a session in its own folder. The rest is proposed here. It takes the place of the section on teams in ADR 0024 (own agents).
+> Adopted with the recommended answers below. The owner decided on 2026-12-27 that teams are included: the agent proposes 2 to 4 parts, the user approves, each part runs as a session in its own folder. CP-34 is not yet approved by the owner. This takes the place of the section on teams in ADR 0024 (own agents).
 
 When a task falls into parts that do not need each other, the agent can propose to split it. The user reads every part and presses once. Each **part** is then an ordinary session in its own folder ([ADR 0021](0021-session-in-its-own-folder.md)) with the text of the part as its first message. The session that proposed is the **lead**. It only has a list of its parts; it does not steer them.
 
@@ -24,7 +24,7 @@ New are one tool, two questions to the session process (look, start), one number
 1. **The agent proposes.** The tool `propose_parts` takes 2 to 4 parts, each with a title (80 characters) and a text (8 KiB). It starts nothing and says so to the model. Its description asks for parts that do not touch the same files, a text that stands alone because a part does not know the conversation, and a commit at the end.
 2. **The UI reads the call from the conversation**, as with `remember`. A quiet line says that there is a proposal; no window opens by itself. Only the newest proposal counts. One that breaks a limit is not shown as a proposal at all.
 3. **The UI asks the session process** what a start would mean now: commit, number of uncommitted files, model, share of the limit. All of this comes from outside the sandbox.
-4. **The user presses `세션 N개 시작`** ("start N sessions"). The request carries the titles and texts as shown and the answer of step 3. The session process checks everything again. If the commit, the model, what goes along with it or the share is another one by now, it makes nothing and the page shows the new state.
+4. **The user presses `세션 N개 시작`** ("start N sessions"). The request carries the titles and texts as shown and the answer of step 3. The session process checks everything again. If the commit, the model, what goes along with it, the share or the parts that are still missing are others by now, it makes nothing and the page shows the new state.
 5. **The session process of the lead makes the parts as kept sessions**, none of them running, all from the same commit. Then the UI opens them one after another and leaves each. A UI starts session processes today, and that stays so ([ADR 0003](0003-session-process.md)).
 6. **The process of a part sends the text itself**, as the first message. It takes the text out of what is kept, on disk, before it sends it, so it goes out at most once. Until then a part without a UI does not count as idle, or it would end before it began.
 
@@ -33,6 +33,8 @@ Nothing inside can take step 4. The proxy has no path for it.
 If the UI dies after step 4, the parts that did not start stand in the list as `시작하지 않음` ("not started"), and opening one starts it. If the lead dies during step 5, pressing again makes only the parts that are missing. Each part keeps which lead and which proposal it comes from and its place in that proposal, so two UIs that press at once make one team.
 
 If the process of a part is killed between taking the text out and sending it, the part has not begun its task. It is not sent again by itself. The text is still in the conversation of the lead.
+
+If the text cannot be taken out on disk, or the model of the part cannot be used, it is not sent. The conversation of the part says so, and the next opening tries again. If the user writes something else first, the text is dropped: it would no longer be the first message.
 
 ## What the user reads
 
@@ -131,16 +133,17 @@ The recommended answer is used above. None of them widens what the sandbox, the 
 
 ## Order of work
 
-| PR | Files | Tests (all new) | Faults to plant |
-|---|---|---|---|
-| **1. Division of the limit** | `policy/src/cost.rs`, `proxy/src/spending.rs`, `boundary/src/costs/record.rs`, `boundary/src/index.rs`, `core/src/cost.rs`, the cost panel of both UIs (the line for `given`) | `cp34_lead_and_parts_together_pass_the_limit`, `cp34_request_uses_money_that_was_given_away`, `cp34_killed_division_leaves_more_to_spend`, `cp34_damaged_record_is_divided`, `cp34_cost_panel_hides_what_was_given` | Leave `given` out of what is left. Make the part before the write. Divide by the number of parts alone. Round up. Divide a damaged record |
-| **2. Making and starting** | `protocol/src/parts.rs`, `ask.rs`, `lib.rs`, messages; `session/src/serve/parts.rs`, `serve.rs`, `asks.rs`, `uis.rs`; `boundary/src/index.rs`, `start.rs`; `client/src/parts.rs`, `reach.rs`, `link.rs`; `pi-extension/src/features/parts/`, `features/plan/index.ts`; `GLOSSARY.md`, `docs/critical-paths.md` | `cp34_proposal_starts_something_without_the_user`, `cp34_part_gets_another_text_than_the_shown_one`, `cp34_five_parts_or_one_are_started`, `cp34_part_starts_parts`, `cp34_parts_begin_at_different_commits`, `cp34_two_presses_make_two_teams`, `cp34_killed_lead_makes_a_part_twice_or_never`, `cp34_task_is_sent_twice`, `cp34_part_ends_before_its_task_is_sent`, `cp34_part_runs_with_another_model_than_the_shown_one`, `cp34_part_has_an_approved_host_of_the_lead`, `cp34_part_changes_the_folder_or_branch_of_another`, `cp34_uncommitted_files_are_unsaid`, `cp34_team_starts_in_plan_mode`, `cp34_part_that_fails_takes_another_along`, `cp34_end_of_all_ends_another_session` | Skip the check of the own folder. Take the text out after sending. Let `/` through. Read HEAD for each part. Do not compare the shown state. Leave out the lock between two presses. Treat a part with its task as idle. End every session of the list |
-| **3. TUI** | `pages/parts`, `app/menu.rs` (`/나누기`, `/parts`), pictures | `cp34_tui_parts_start_before_all_of_them_were_on_the_screen`, `cp34_tui_ended_part_looks_successful`, `cp34_tui_waiting_approval_of_a_part_is_not_seen`, `cp10_tui_text_of_a_part_speaks_for_piecrust` | Count only the last part as read. Say "succeeded" for `끝남`. Do not read the list again. Draw the text as Markdown |
-| **4. GUI** | `pages/parts`, `app/panels.rs`, pictures in light, dark and narrow | `cp34_gui_parts_start_before_all_of_them_were_on_the_screen`, `cp34_gui_ended_part_looks_successful`, `cp34_gui_waiting_approval_of_a_part_is_not_seen`, `cp10_gui_text_of_a_part_speaks_for_piecrust` | The same |
+Two PRs: first the engine (division of the limit, proposing, making, starting and ending, with all that both UIs say in `client/src/parts.rs`), then the pages of both UIs. The line for `given` in the cost panel needs nothing of the UIs, because both draw the same lines.
 
-No new dependency. PR 1 waits for the own agents (ADR 0024), which change the same cost record. PR 2 also goes after the plugins, which change `start.rs`, `ask.rs` and the recorded messages; it needs nothing of what they do.
+The page of the UIs has these tests, each seen failing once: `cp34_tui_` and `cp34_gui_parts_start_before_all_of_them_were_on_the_screen`, `…_ended_part_looks_successful`, `…_waiting_approval_of_a_part_is_not_seen`, and `cp10_tui_` and `cp10_gui_text_of_a_part_speaks_for_piecrust`.
+
+No new dependency.
 
 ## 검사
 
-- 검사 없음: there is no code yet. The tests to write are in the table above.
+- The division: `cp34_lead_and_parts_together_pass_the_limit` (any order of requests, answers, divisions and kills), `cp34_request_uses_money_that_was_given_away`, `cp34_damaged_record_is_divided`, `cp34_killed_division_leaves_more_to_spend`, `cp34_cost_panel_hides_what_was_given`.
+- What may be proposed and what a start means: `cp34_five_parts_or_one_are_checked_as_a_team`, `cp34_part_would_get_another_text_than_the_shown_one`, `cp34_another_proposal_is_taken_for_the_same_team`, `cp34_start_that_means_something_else_looks_the_same`, and the tool itself in `packages/pi-extension/test/plan-and-todo.test.ts`.
+- What both UIs say: `cp34_shown_proposal_is_not_the_newest_that_can_be_started`, `cp34_something_that_a_start_means_is_unsaid`, `cp34_part_looks_successful_or_its_state_is_another`, `cp34_session_of_another_lead_or_proposal_is_taken_for_a_part`, `cp34_button_counts_before_all_of_it_was_on_the_screen`.
+- Whole sessions with the real pi and the fake model, in `crates/session/tests/assembly/unix/parts.rs`: every other `cp34_` row of `docs/critical-paths.md`.
 - 검사 없음: whether a proposed division is a good one. That is the model's work and the user's judgement.
+- 검사 없음: a lead that is killed at each single step of making a part. The test kills it once, as soon as the first part is there, and checks the sum of the limits.

@@ -291,3 +291,19 @@ fn cp26_fast_mode_is_shown_for_another_model_or_changed_by_the_order_alone() {
     step(&mut session, Event::HarnessExited);
     assert!(!session.takes(&Order::Limit(None)));
 }
+
+#[test]
+fn cp34_cost_panel_hides_what_was_given() {
+    let given = Cost {
+        given: 2_500_000,
+        ..cost()
+    };
+    let shown = given.lines().join("\n");
+    assert!(shown.contains("파트에 나눠 준 금액 $2.50"), "{shown}");
+    assert!(shown.contains("$1.27"), "what is left: {shown}");
+    assert!(!cost().lines().concat().contains("나눠 준"));
+    // The dearest answer of this model costs $0.58, which fits only without the parts.
+    let left = |given| Cost { given, ..cost() };
+    let blocked = |cost: Cost| cost.warning("glm-5.4").unwrap().contains("보내지 못합니다");
+    assert!(!blocked(left(0)) && blocked(left(3_500_000)));
+}

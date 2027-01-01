@@ -328,6 +328,7 @@ impl Model {
             held: self.held(),
             uncounted: self.uncounted(),
             guessed: guessed.count() as u64,
+            given: 0,
             choices: Choices::of(self.fast(), self.instead()),
             last: last.map(|(asked, by)| (asked.to_owned(), by.clone())),
             over: self.over(),

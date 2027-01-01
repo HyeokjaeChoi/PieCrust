@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 
 use piecrust_core::cost::Cost;
 use piecrust_core::{ItemId, Text};
+use piecrust_protocol::parts::PartOf;
 use piecrust_protocol::{Places, SessionEntry, SessionId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -76,6 +77,22 @@ pub struct About {
     /// If `workspace` is a folder that was made for this session.
     #[serde(default)]
     pub apart: Option<Apart>,
+    /// If another session has started it as a part of its work (ADR 0025).
+    #[serde(default)]
+    pub part: Option<Part>,
+}
+
+/// Which part of which proposal a session is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    pub lead: SessionId,
+    /// See [`key`](piecrust_protocol::parts::key).
+    pub proposal: String,
+    /// In the proposal, from 0.
+    pub place: u8,
+    /// The first message, until its process sends it. It goes from here first, on the disk, so that
+    /// it is sent at most once.
+    pub task: Option<String>,
 }
 
 impl About {
@@ -110,6 +127,7 @@ pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
             last_used,
             approvals,
             apart,
+            part,
             ..
         } = about;
         let name = small_text(&sessions.join(id.as_str()).join(NAME), MAX_NAME);
@@ -126,6 +144,12 @@ pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
             running,
             // What a process that was killed has left there waits for nobody.
             approvals: if running { approvals } else { 0 },
+            part: part.map(|part| PartOf {
+                lead: part.lead,
+                proposal: part.proposal,
+                place: part.place,
+                waits: part.task.is_some(),
+            }),
         })
     };
     let mut entries: Vec<SessionEntry> = found
@@ -231,7 +255,19 @@ impl Held {
     /// spent. Returns them. It fails if those of the other cannot be read.
     pub fn begin_costs(&self, places: &Places, from: &SessionId) -> io::Result<Cost> {
         let from = places.sessions().join(from.as_str()).join(COSTS);
-        hand_on(&from, self.directory.join(COSTS))
+        hand_on(&from, self.directory.join(COSTS), |limit| limit)
+    }
+
+    /// For a part that this session starts: the same choices, its share as the limit, and nothing
+    /// spent.
+    pub fn begin_share(
+        &self,
+        places: &Places,
+        from: &SessionId,
+        share: Option<u64>,
+    ) -> io::Result<Cost> {
+        let from = places.sessions().join(from.as_str()).join(COSTS);
+        hand_on(&from, self.directory.join(COSTS), |_| share)
     }
 
     /// For a new session, before the list has it. See [`kept::rename`](crate::kept::rename).
@@ -239,13 +275,10 @@ impl Held {
         crate::kept::write_name(&self.directory, name)
     }
 
-    /// Takes away what was written for a new session that could not be made.
+    /// Takes away what was written for a new session that could not be made. Nobody has opened it.
     pub fn unmake(&self) {
-        // It is written last, so only what was on its way to it can be there.
-        drop(fs::remove_file(
-            self.directory.join(ABOUT).with_extension("new"),
-        ));
-        for name in [RECORD, VIEW, IMAGES, NAME, COSTS, RESTORE] {
+        // First, because it puts the session into the list.
+        for name in [ABOUT, RECORD, VIEW, IMAGES, NAME, COSTS, RESTORE] {
             let file = self.directory.join(name);
             // With what `replace` had not renamed yet. Neither may be there.
             drop(fs::remove_file(file.with_extension("new")));

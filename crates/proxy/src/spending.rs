@@ -86,6 +86,8 @@ pub struct Account {
     pub uncounted: u64,
     /// Answers whose cost is a guess.
     pub guessed: u64,
+    /// What other sessions got of the limit.
+    pub given: u64,
     pub choices: Choices,
     /// The model that was asked last, and the one that answered.
     pub last: Option<(String, String)>,
@@ -185,6 +187,36 @@ impl Spending {
         self.show(&now);
         drop(now);
         self.save_aside();
+    }
+
+    /// What this session and each of so many others would get of the limit. See [`Ledger::share`].
+    pub fn share(&self, others: u64) -> Result<Option<u64>, NotSent> {
+        self.now().ledger.share(others)
+    }
+
+    /// Takes this much out of the limit for another session, and writes that down. Only then may
+    /// that one be made: a process that is killed in between has counted too much and not too
+    /// little. It blocks.
+    pub fn give(&self, amount: u64) -> Result<(), NotSent> {
+        let mut now = self.now();
+        now.ledger.give(amount)?;
+        self.show(&now);
+        drop(now);
+        if self.save() {
+            return Ok(());
+        }
+        self.take_back(amount);
+        Err(NotSent::NotKept)
+    }
+
+    /// The other session was not made after all. It blocks. If this cannot be written down, the
+    /// next process counts too much.
+    pub fn take_back(&self, amount: u64) {
+        let mut now = self.now();
+        now.ledger.take_back(amount);
+        self.show(&now);
+        drop(now);
+        self.save();
     }
 
     /// The user has said something, so what was told before may be told again.
@@ -364,6 +396,7 @@ impl Now {
             held: self.ledger.held(),
             uncounted: kept.uncounted,
             guessed: kept.guessed,
+            given: kept.given,
             choices: kept.choices,
             last: self.last.clone(),
             over: self.over,

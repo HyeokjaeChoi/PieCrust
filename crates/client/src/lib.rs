@@ -61,6 +61,7 @@ mod mcp;
 pub mod memory;
 mod naming;
 mod notice;
+pub mod parts;
 mod pause;
 #[cfg(unix)]
 mod reach;
@@ -227,6 +228,8 @@ pub enum Update {
     Kept(Kept, KeptAnswer),
     /// The answer to [`Command::Diagnose`].
     Diagnosis(Vec<Check>),
+    /// For each part of [`Command::OpenParts`], one after another: it runs now, or why not.
+    PartOpened(SessionId, Result<(), Text>),
     /// The session runs in a process of another build and cannot be shown. [`Command::Restart`]
     /// ends that process with everything that runs in it, and continues in a new one.
     OtherBuild,
@@ -287,6 +290,13 @@ pub enum Command {
     /// done, and the link goes on meanwhile. A deletion that has begun is not stopped by the end
     /// of the UI.
     Kept(Kept),
+    /// Opens each of these sessions and leaves it at once, so that it goes on by itself: the parts of
+    /// [`Made::Sessions`](parts::Made::Sessions), or those that did not start. The link and its
+    /// session stay as they are. [`Update::PartOpened`] comes for each.
+    OpenParts(Vec<SessionId>),
+    /// Ends every running part of the session with this id, and no other session, as
+    /// [`End`](Self::End) does. [`Update::Sessions`] says what runs afterwards.
+    EndParts(String),
     /// Leaves this session and shows another one. If that fails, this one stays.
     Open(Open),
     /// Looks what would stop a session in this folder, without a key being read.

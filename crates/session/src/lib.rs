@@ -201,6 +201,9 @@ pub struct Handle {
     /// Where a served session is kept, so that one can be branched from it.
     #[cfg(unix)]
     kept: Option<(Places, SessionId)>,
+    /// The same, so that it can start parts.
+    #[cfg(unix)]
+    team: Option<serve::Team>,
     #[cfg(unix)]
     recorder: Option<points::Recorder>,
     instructions: Arc<Instructions>,
@@ -507,6 +510,8 @@ fn begin(
         files: started.files(),
         #[cfg(unix)]
         kept: None,
+        #[cfg(unix)]
+        team: None,
         #[cfg(unix)]
         recorder: recorder.clone(),
         notes: started.notes(),

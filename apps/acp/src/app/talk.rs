@@ -327,6 +327,7 @@ impl Talk {
             | Update::Servers(_)
             | Update::Sessions(_)
             | Update::Kept(..)
+            | Update::PartOpened(..)
             | Update::Diagnosis(_) => {}
         }
         let waits = self.asking.card("").map(|card| {

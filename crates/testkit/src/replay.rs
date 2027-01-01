@@ -25,6 +25,7 @@ use piecrust_core::{
 };
 use piecrust_protocol::SessionId;
 use piecrust_protocol::memory::{Memory, Note, Remember};
+use piecrust_protocol::parts::{self, Made};
 use piecrust_protocol::points::{Look, WAY_BACK};
 use piecrust_protocol::terminal::{Screen, TerminalAsk};
 
@@ -163,6 +164,7 @@ pub fn entry(
         last_used: now.map_or(0, |now| now.as_secs()) - minutes * 60,
         running,
         approvals: 0,
+        part: None,
     }
 }
 
@@ -597,6 +599,12 @@ impl Process {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
                 }
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
+                Ok(Command::OpenParts(ids)) => {
+                    for id in ids {
+                        self.tell(Update::PartOpened(id, Ok(())))?;
+                    }
+                }
+                Ok(Command::EndParts(_)) => {}
                 Ok(Command::Diagnose(_)) if self.waits => {}
                 Ok(Command::Diagnose(_)) => self.tell(Update::Diagnosis(checks()))?,
                 Ok(Command::Open(Open::Last(_))) => self.open(&id(1))?,
@@ -964,6 +972,25 @@ pub fn found(ask: &Ask) -> Found {
         ),
         Ask::Withdraw(port) => Found::Withdrawn(*port, Ok(())),
         Ask::Plugins(_) => Found::Plugins(Ok(Box::new(fixtures::plugins()))),
+        Ask::Parts(parts) => Found::Parts(Ok(Box::new(parts_look(parts.len())))),
+        Ask::StartParts(asked) => {
+            let ids = (21..).map(SessionId::new).take(asked.parts.len());
+            Found::PartsStarted(Ok(Box::new(Made::Sessions(ids.collect()))))
+        }
+    }
+}
+
+/// What a start of so many parts means, none of which is there yet.
+fn parts_look(parts: usize) -> parts::Look {
+    parts::Look {
+        commit: Text::new("3f2a9c1d4e5b6a7f8091a2b3c4d5e6f708192a3b"),
+        uncommitted: Some(3),
+        model: Text::new("claude-opus-5-5"),
+        effort: Some(Effort::High),
+        advice: true,
+        share: Some(1_250_000),
+        missing: (0..).take(parts).collect(),
+        ..parts::Look::default()
     }
 }
 

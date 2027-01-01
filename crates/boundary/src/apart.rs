@@ -183,6 +183,17 @@ pub fn plan(
     origin: &Path,
     programs: &Programs,
 ) -> Result<(PathBuf, Apart), String> {
+    let mut planned = plan_all(places, std::slice::from_ref(id), origin, programs)?;
+    planned.pop().ok_or_else(String::new)
+}
+
+/// The same for several sessions. All of them begin at one commit, and there is room for all.
+pub fn plan_all(
+    places: &Places,
+    ids: &[SessionId],
+    origin: &Path,
+    programs: &Programs,
+) -> Result<Vec<(PathBuf, Apart)>, String> {
     let on_disk = |path: &Path| {
         fs::canonicalize(path).map_err(|error| format!("{}: {error}", path.display()))
     };
@@ -211,7 +222,8 @@ pub fn plan(
         .stdout
         .split(|byte| *byte == 0)
         .filter_map(size)
-        .sum();
+        .fold(0, u64::saturating_add)
+        .saturating_mul(ids.len() as u64);
     let home = folders.parent().unwrap_or(folders);
     if free_space(home).map_err(|error| error.to_string())? < bytes.saturating_add(SPARE) {
         return Err(format!(
@@ -220,7 +232,6 @@ pub fn plan(
         ));
     }
 
-    let short: String = id.as_str().chars().take(8).collect();
     // git on macOS writes the names that it is given in this form, and so does its list.
     let name = composed(&origin.file_name().unwrap_or_default().to_string_lossy());
     let plain = |c: char| match c {
@@ -229,20 +240,41 @@ pub fn plan(
         _ => '-',
     };
     let name: String = name.chars().take(MOST_NAME).map(plain).collect();
-    let folder = on_disk(home)?
-        .join(folders.file_name().unwrap_or_default())
-        .join(format!("{}-{short}", name.trim_start_matches(['.', '-'])));
-    let apart = Apart {
-        origin,
-        branch: format!("piecrust/{short}"),
-        start,
-        made: false,
+    let folders = on_disk(home)?.join(folders.file_name().unwrap_or_default());
+    let one = |id: &SessionId| {
+        let short: String = id.as_str().chars().take(8).collect();
+        let folder = folders.join(format!("{}-{short}", name.trim_start_matches(['.', '-'])));
+        let apart = Apart {
+            origin: origin.clone(),
+            branch: format!("piecrust/{short}"),
+            start: start.clone(),
+            made: false,
+        };
+        let taken = host.commit(&apart.reference())?.is_some() || folder.symlink_metadata().is_ok();
+        match taken {
+            true => Err("같은 이름의 폴더나 브랜치가 있습니다. 다시 하세요".to_owned()),
+            false => Ok((folder, apart)),
+        }
     };
-    let taken = host.commit(&apart.reference())?.is_some() || folder.symlink_metadata().is_ok();
-    match taken {
-        true => Err("같은 이름의 폴더나 브랜치가 있습니다. 다시 하세요".to_owned()),
-        false => Ok((folder, apart)),
-    }
+    ids.iter().map(one).collect()
+}
+
+/// How many files of the user's own folder are not as its last commit has them, without those that
+/// git ignores or the sandbox closes. `scratch` is a directory of ours.
+pub fn uncommitted(
+    places: &Places,
+    folder: &Path,
+    programs: &Programs,
+    scratch: &Path,
+) -> Result<u32, String> {
+    let host = host_of(folder, programs)?.ok_or("git 저장소가 아닙니다")?;
+    let policy = read_policy(&places.policy(folder)).map_err(|refusal| refusal.to_string())?;
+    let denied = denied_in(folder, &policy);
+    let stores = host.stores(&policy).map_err(unusable)?;
+    let until = Instant::now() + COUNTING;
+    let closed = (&*stores, &*denied);
+    let (files, _) = changed(&host, folder, closed, programs, scratch, false, until)?;
+    Ok(u32::try_from(files.len()).unwrap_or(u32::MAX))
 }
 
 /// Runs git with the lock of the session as its input. If this process is killed, git goes on and
@@ -598,12 +630,63 @@ fn look(
     // git goes on without a folder that it may not open, and its exit code does not tell. In the
     // sandbox it cannot tell a repository in the folder from any other files either.
     let (repositories, stamp) = repositories(folder, &host.git_dir.join("modules"), until)?;
+    let closed = (&*stores, &*denied);
+    let (mut files, left_out) = changed(&host, folder, closed, programs, scratch, all, until)?;
 
+    // What the sandbox closes was not put there, so what is there is somebody's. Ours is at most an
+    // empty cover.
+    let left_out: Vec<&Path> = left_out
+        .split(|byte| *byte == 0)
+        .filter(|name| !name.is_empty())
+        .map(|name| Path::new(OsStr::from_bytes(name)))
+        .collect();
+    let whole = denied.iter().map(Path::new);
+    let whole = whole.filter(|path| !left_out.iter().any(|name| name.starts_with(path)));
+    for closed in left_out.iter().copied().chain(whole) {
+        let path = folder.join(closed);
+        let is_somebodys = match path.symlink_metadata() {
+            Ok(about) if about.is_dir() => {
+                let mut inside = fs::read_dir(&path).map_err(at(&path))?;
+                inside.next().is_some()
+            }
+            Ok(about) => about.len() > 0,
+            Err(error) if is_not_there(&error) => false,
+            Err(error) => return Err(at(&path)(error)),
+        };
+        if is_somebodys {
+            files.insert(closed.as_os_str().as_bytes().to_vec());
+        }
+    }
+    let count = |many: usize| u32::try_from(many).unwrap_or(u32::MAX);
+    Ok(Inside {
+        lost: LostFolder {
+            changes: Some(count(files.len())),
+            repositories: count(repositories),
+            stamp,
+            is_unfinished: is_unfinished(&host.git_dir)?,
+            is_cut_off: false,
+        },
+        is_at_start: host.start.as_ref() == Some(&apart.start),
+    })
+}
+
+/// The files in the folder that are not as its last commit has them, and the names of those in the
+/// commit that the sandbox closes. git looks at the files in a sandbox, which opens `stores` and
+/// not what is `denied`.
+fn changed(
+    host: &Host,
+    folder: &Path,
+    (stores, denied): (&[PathBuf], &[String]),
+    programs: &Programs,
+    scratch: &Path,
+    all: bool,
+    until: Instant,
+) -> Result<(BTreeSet<Vec<u8>>, Vec<u8>), String> {
     let look = Look(scratch.join(LOOK));
     drop(fs::remove_dir_all(&look.0));
     make_folder(&look.0)?;
-    host.for_a_look(&look.0, &stores)?;
-    let (_, left_out) = host.leave_closed(&look.0, &denied, &look.0.join("closed"))?;
+    host.for_a_look(&look.0, stores)?;
+    let (_, left_out) = host.leave_closed(&look.0, denied, &look.0.join("closed"))?;
     let mut ask = vec!["ls-files", "-z", "-o", "-m", "-d"];
     ask.extend((!all).then_some("--exclude-standard"));
     ask.push("--");
@@ -614,10 +697,10 @@ fn look(
         git_dir: &look.0,
         work: Some(Work {
             root: folder,
-            denied: &denied,
+            denied,
             repositories: false,
         }),
-        stores: &stores,
+        stores,
         developer_dir: &programs.developer_dir,
         helper: &programs.helper,
     };
@@ -643,43 +726,8 @@ fn look(
     let names = names.chain(staged.stdout.split(|byte| *byte == 0));
     // One that ends like this is a repository, which is counted already.
     let is_file = |name: &&[u8]| !name.is_empty() && !name.ends_with(b"/");
-    let mut files: BTreeSet<&[u8]> = names.filter(is_file).collect();
-
-    // What the sandbox closes was not put there, so what is there is somebody's. Ours is at most an
-    // empty cover.
-    let left_out: Vec<&Path> = left_out
-        .split(|byte| *byte == 0)
-        .filter(|name| !name.is_empty())
-        .map(|name| Path::new(OsStr::from_bytes(name)))
-        .collect();
-    let whole = denied.iter().map(Path::new);
-    let whole = whole.filter(|path| !left_out.iter().any(|name| name.starts_with(path)));
-    for closed in left_out.iter().copied().chain(whole) {
-        let path = folder.join(closed);
-        let is_somebodys = match path.symlink_metadata() {
-            Ok(about) if about.is_dir() => {
-                let mut inside = fs::read_dir(&path).map_err(at(&path))?;
-                inside.next().is_some()
-            }
-            Ok(about) => about.len() > 0,
-            Err(error) if is_not_there(&error) => false,
-            Err(error) => return Err(at(&path)(error)),
-        };
-        if is_somebodys {
-            files.insert(closed.as_os_str().as_bytes());
-        }
-    }
-    let count = |many: usize| u32::try_from(many).unwrap_or(u32::MAX);
-    Ok(Inside {
-        lost: LostFolder {
-            changes: Some(count(files.len())),
-            repositories: count(repositories),
-            stamp,
-            is_unfinished: is_unfinished(&host.git_dir)?,
-            is_cut_off: false,
-        },
-        is_at_start: host.start.as_ref() == Some(&apart.start),
-    })
+    let files = names.filter(is_file).map(<[u8]>::to_vec).collect();
+    Ok((files, left_out))
 }
 
 /// Whether git has not finished something in this git directory, for which it may have put changes

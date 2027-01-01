@@ -83,3 +83,11 @@ _Avoid_: 서브에이전트, 커스텀 에이전트, 팀원
 **Advice** (`조언`):
 One hard question that the agent asks once of a stronger model of the maker chosen now. The adviser sees only the text and files that the agent picked for it, and has no tools.
 _Avoid_: 오라클, 어드바이저, 자문
+
+**Part** (`파트`):
+One of two to four sessions that the user starts from a proposal of the agent, each in an own folder and with a share of the cost limit. Its first message is the text that the user has read. Its result is a branch. PieCrust does not say whether the work succeeded.
+_Avoid_: 팀원, 워커, 서브에이전트
+
+**Lead**:
+The session whose agent proposed the parts and in which the user started them. It only has a list of them: it does not steer them, and nothing that they do reaches its agent. On the screen it is "이 세션".
+_Avoid_: 리더, 오케스트레이터, 부모

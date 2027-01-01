@@ -134,6 +134,15 @@ impl Steady {
             .collect();
         let shown = proposals.shown.iter();
         let proposed: Vec<Text> = shown.map(|proposal| proposal.text.clone()).collect();
+        self.draws(kept, proposed)
+    }
+
+    /// The same for a page that shows these texts and keeps none.
+    pub fn shows(&mut self, texts: Vec<Text>) -> bool {
+        self.draws(Vec::new(), texts)
+    }
+
+    fn draws(&mut self, kept: Vec<Text>, proposed: Vec<Text>) -> bool {
         let moved = kept != self.kept || proposed != self.proposed;
         if moved {
             self.shown.gone();

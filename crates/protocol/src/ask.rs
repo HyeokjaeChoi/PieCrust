@@ -15,6 +15,7 @@ use crate::instructions::Instructions;
 use crate::jobs::Commands;
 use crate::mcp::Mcp;
 use crate::memory::{Memory, Remember};
+use crate::parts::{Look as PartsLook, Made, Part, StartParts};
 use crate::plugins::{Manage, Plugins};
 use crate::points::{At, Look, Restore, WaysBack};
 use crate::review::{Discarded, Review};
@@ -76,6 +77,10 @@ pub enum Ask {
     Skill(Text, bool),
     /// Shows the user's hooks, or turns them on and off.
     Plugins(Manage),
+    /// What it would mean now to start these parts as sessions of their own. It changes nothing.
+    Parts(Vec<Part>),
+    /// Makes those that are missing, which opening starts. Only the press of the user sends it.
+    StartParts(Box<StartParts>),
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -108,6 +113,8 @@ pub enum Found {
     Withdrawn(u16, Result<(), Text>),
     /// All of them after what was asked, or why it did not happen.
     Plugins(Result<Box<Plugins>, Text>),
+    Parts(Result<Box<PartsLook>, Text>),
+    PartsStarted(Result<Box<Made>, Text>),
 }
 
 impl Found {
@@ -137,6 +144,8 @@ impl Found {
             Ask::Offer(port) => Self::Offered(*port, Err(why)),
             Ask::Withdraw(port) => Self::Withdrawn(*port, Err(why)),
             Ask::Plugins(_) => Self::Plugins(Err(why)),
+            Ask::Parts(_) => Self::Parts(Err(why)),
+            Ask::StartParts(_) => Self::PartsStarted(Err(why)),
         }
     }
 }
