@@ -154,7 +154,7 @@ fn in_its_way(maker: &Maker, model: &str) -> (String, Value) {
     let body = match maker.way {
         Way::Messages { .. } => json!({"model": model, "max_tokens": 1, "messages":
             [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]}),
-        Way::Chat { .. } | Way::Mistral => {
+        Way::Chat { .. } | Way::Mistral { .. } => {
             json!({"model": model, "messages": hi, maker.way.maximum(): 1, "stream": true})
         }
         Way::Responses => {
@@ -168,7 +168,7 @@ fn in_its_way(maker: &Maker, model: &str) -> (String, Value) {
     let target = match maker.way {
         Way::Messages { .. } => TARGET.to_owned(),
         Way::Google => format!("/models/{model}:streamGenerateContent?alt=sse"),
-        Way::Chat { .. } | Way::Mistral | Way::Responses => maker.way.target().to_owned(),
+        Way::Chat { .. } | Way::Mistral { .. } | Way::Responses => maker.way.target().to_owned(),
     };
     (target, body)
 }
