@@ -12,7 +12,7 @@ Read on 2027-01-01 in the official documents. No request was sent and no key was
 
 | Maker | Request that the proxy writes | Price of one image | Under a cost limit |
 |---|---|---|---|
-| xAI | `POST api.grok.com/v1/images/generations`: `grok-imagine-image-2.0`, `n: 1`, `quality: "low"`, `resolution: "1k"`, `response_format: "b64_json"` | $0.04, whatever the length of the prompt [x1] [x2] [x3] | Sent. $0.04 is held |
+| xAI | `POST api.grok.com/v1/images/generations`: `grok-imagine-image-2.0`, `n: 1`, `quality: "low"`, `resolution: "1k"`, `response_format: "b64_json"` | $0.04, whatever the length of the prompt [x1] [x2] [x3] | Sent. $0.05 is held, the fee for a blocked description |
 | OpenAI | `POST api.openai.com/v1/images/generations`: `gpt-image-2.6-flare`, `n: 1`, `quality: "medium"`, 1024 × 1024 or 1536 × 1024 either way, `output_format: "png"` | About $0.043 (square) or $0.034: $30 for a million image tokens, $5 for a million of text [o1]. The documents call the number of tokens **estimated** [o2] | **Not sent** |
 | Google | `POST generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent`: `responseModalities: ["IMAGE"]`, `imageSize: "1K"`, `thinkingLevel: "minimal"`, `store: false`, no tools | $0.0336, and $7.50 for a million tokens of thinking [g1]. Thinking cannot be turned off [g2] and no field caps what is billed [g3] | **Not sent** |
 
@@ -63,7 +63,7 @@ Read on 2027-01-01 in the official documents. No request was sent and no key was
 While the switch is on, in one session:
 
 - 30 descriptions of 2,000 characters go to the chosen company, with any secret of the workspace in them. They go nowhere else. The list shows each one. Nothing looks for secrets, for the reason in ADR 0020.
-- 30 images are paid for: $1.20 at xAI, about $1.30 at OpenAI, and at Google about $1 and thinking without a written maximum.
+- 30 images are paid for: $1.20 at xAI, or $1.50 if all are blocked, about $1.30 at OpenAI, and at Google about $1 and thinking without a written maximum.
 - Descriptions that break the rules of the maker go out under the user's key. **The maker may act against the account.** The page that turns it on says so.
 - Up to 300 MiB of new files come into the workspace. Code inside can do that anyway.
 

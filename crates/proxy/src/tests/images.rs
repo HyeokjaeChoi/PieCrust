@@ -276,7 +276,7 @@ async fn cp35_key_of_the_images_goes_to_another_host_or_opens_the_conversation()
     // The conversation and the web search are still closed to them.
     let mut headers = with(world.pi(BODY.len()), "x-api-key", &[]);
     headers.push(("authorization", format!("Bearer {}", world.token)));
-    let request = render("POST /llm/xai/v1/responses", &headers, BODY);
+    let request = render("POST /llm/xai/responses", &headers, BODY);
     assert_eq!(world.exchange(&request).await.status, 403);
     assert!(!world.makers.is_open(&makers::XAI) && !world.search.keys().is_open(&makers::XAI));
     // Without the key of this maker no other one is taken.
