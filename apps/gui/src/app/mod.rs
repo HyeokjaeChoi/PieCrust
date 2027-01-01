@@ -22,6 +22,7 @@ use piecrust_client::attach::Folders;
 use piecrust_client::branching::Prompt;
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::points::At;
+use piecrust_client::pull::PullFound;
 use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
@@ -37,6 +38,7 @@ use piecrust_core::{Event, SECRETS, Session, Text, Turn};
 use crate::features::approval::{self, Approval};
 use crate::pages::chat::{self, Chat};
 use crate::pages::environment;
+use crate::pages::pull;
 use crate::pages::sessions::{self, Sessions};
 use crate::pages::terminal;
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
@@ -409,6 +411,9 @@ impl App {
         self.sessions.failed();
         self.looks_around = false;
         self.looks_back = false;
+        if let Some(page) = &mut self.beside.pull {
+            page.state.lost();
+        }
         if let Some(asked) = self.branching.take() {
             self.chat.tell(asked.unanswered());
         }
@@ -496,6 +501,17 @@ impl App {
             }
             Update::Found(Ask::TakeBack { run, .. }, Found::TakeBack(answer)) => {
                 self.branched(At::Restore(run), None, answer);
+            }
+            // The user asked for it: it goes behind what is in the input, and they send it or
+            // not.
+            Update::Found(_, Found::Pull(PullFound::Log(Ok(log)))) => {
+                self.chat.returned(&log);
+                if self.layout.covers() {
+                    self.go_back(tx);
+                }
+                chat::focus(tx);
+                self.chat
+                    .report("로그를 입력란에 넣었습니다. 읽고 고친 뒤 보내세요");
             }
             Update::Found(_, Found::Points(at, look)) => self.files_arrived(at, look),
             Update::Found(_, Found::WaysBack(ways)) => self.ways_arrived(ways),
@@ -798,6 +814,13 @@ impl App {
             }
             Request::Export(id) => self.export(id, tx),
             Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
+            Request::Visit(page) => self.visit(&page, tx),
+            Request::Pull(repository, branch) => self.open_pull(repository, branch, tx),
+            Request::ClosePull => {
+                if let Some(page) = &mut self.beside.pull {
+                    page.shown = false;
+                }
+            }
             Request::Browse(port) => self.browse(port, tx),
             Request::SignIn(card) => self.dialog = Some(Dialog::SignIn(card, Yes::new(tx))),
             Request::Key(maker) => self.dialog = Some(Dialog::Key(maker)),
@@ -862,6 +885,33 @@ impl App {
             Request::Diagnose => self.diagnose(),
         }
         self.follow_desk();
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only for the user's own press, and only a page that the engine made of its own"
+    )]
+    fn visit(&mut self, page: &str, tx: &mut Tx) {
+        if tx.open_url(page).is_err() {
+            self.chat.say("이 주소는 열 수 없습니다");
+        }
+    }
+
+    /// The page of a pushed branch, as it was left, or a new one that asks for its form and CI.
+    fn open_pull(&mut self, repository: Text, branch: Text, tx: &mut Tx) {
+        panel::focus(None, tx);
+        if let Some(page) = &mut self.beside.pull
+            && page.is_of(&repository, &branch)
+        {
+            page.shown = true;
+            return;
+        }
+        let mut page = pull::Page::new(repository, branch);
+        let asks = page.state.opens();
+        self.beside.pull = Some(page);
+        for ask in asks {
+            self.look(Ask::Pull(ask));
+        }
     }
 
     /// A new session with a folder of its own, made from where this one would start.

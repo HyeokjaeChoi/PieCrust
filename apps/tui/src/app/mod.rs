@@ -17,6 +17,7 @@ use piecrust_client::attach::{Folders, Picked};
 use piecrust_client::branching::{self, Prompt};
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::plugins;
+use piecrust_client::pull::PullFound;
 use piecrust_client::terminal::TerminalAsk;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
@@ -35,6 +36,7 @@ use crate::app::ask::{Answer, Ask, Question};
 use crate::pages::branch;
 use crate::pages::chat::{About, Chat, attached_path};
 use crate::pages::doctor;
+use crate::pages::pull;
 use crate::pages::sessions::Sessions;
 use crate::shared::consent::Consent;
 use crate::shared::menu::{Does, Entry, Overlay, Shown};
@@ -404,9 +406,35 @@ impl App {
         {
             self.started(answer, pending);
         }
+        if let Found::Pull(answer) = &found {
+            self.pull_answered(answer);
+        }
         if let Some(over) = self.over() {
             let news = over.answered(ask, found);
             self.changed |= news;
+        }
+    }
+
+    /// What of an answer about a pull request concerns the user wherever they are.
+    fn pull_answered(&mut self, answer: &PullFound) {
+        let on_page = matches!(&self.over, Some((own, _)) if own.names == pull::ENTRY.names)
+            && self.page == Page::Over;
+        match answer {
+            // The user asked for it: it goes behind what is in the input, and they send it or not.
+            PullFound::Log(Ok(log)) => {
+                self.chat.returned(log);
+                self.tell(Told::Hint(
+                    "로그를 입력란에 넣었습니다. 읽고 고친 뒤 보내세요",
+                ));
+                if on_page {
+                    self.page = Page::Chat;
+                }
+                self.changed = true;
+            }
+            PullFound::Open(opening) if !on_page => {
+                self.tell(Told::Problem(Text::new(&opening.words())));
+            }
+            _ => {}
         }
     }
 
@@ -561,6 +589,10 @@ impl App {
                 over.covered();
             }
             self.changed |= again;
+        }
+        // A page that reads something again by itself, while it is there to be seen.
+        if !card {
+            self.send_wanted();
         }
         if let Some(consent) = self.consent() {
             let again = consent.tick(now);
@@ -799,8 +831,9 @@ impl App {
             self.kept = None;
             // What the page of branches has read is of the session before.
             let branches = branch::ENTRY.names;
-            self.over
-                .take_if(|(own, over)| over.stays() || own.names == branches);
+            self.over.take_if(|(own, over)| {
+                over.stays() || own.names == branches || own.names == pull::ENTRY.names
+            });
             if self.page == Page::Over && self.over.is_none() {
                 self.page = Page::Chat;
             }
@@ -1494,6 +1527,15 @@ impl App {
                 self.say("터미널에 복사를 요청했습니다");
             }
             Reply::Say(note) => self.say(note),
+            Reply::Pull(repository, branch) => {
+                self.over = Some((&pull::ENTRY, pull::open(repository, branch)));
+                self.page = Page::Over;
+                let now = self.now;
+                if let Some(over) = self.over() {
+                    over.tick(now);
+                }
+                self.changed = true;
+            }
             Reply::PutAway(text) => {
                 self.put_away.insert(text);
                 self.changed = true;

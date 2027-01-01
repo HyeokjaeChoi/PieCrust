@@ -125,4 +125,7 @@ There is no new dependency. No test connects to GitHub.
 - What reaches GitHub, and when: `cp33_code_inside_makes_a_request_to_the_api`, `cp33_lost_answer_opens_a_second_pull_request`, `cp33_branch_that_moved_is_sent_unsaid`, `cp33_reading_goes_on_past_the_limit_of_github`, `cp06_github_token_follows_a_redirect`.
 - The whole way with the real pi and sandbox: `cp33_pull_request_from_a_session_needs_no_push_or_is_not_told`.
 - No test: the rights of a real token, GitHub's refusal of a second PR for the same head and base, and the real redirect of a log. The owner checks them once with their own token.
-- No test: the screens. The commit that builds them brings their tests.
+- What both screens share: `cp33_proposed_text_is_not_the_newest_one_that_the_tool_took`, `cp33_words_that_are_sent_differ_from_what_was_shown`, `cp33_ci_is_read_again_by_itself_when_it_has_ended`.
+- The TUI: `cp33_pull_request_is_sent_before_all_of_it_was_shown`, `cp33_confirmation_that_was_edited_counts_as_read`, `cp33_hostile_words_reach_the_screen_or_are_sent`, `cp33_ci_is_read_while_nobody_looks`, `cp33_log_of_a_failed_job_is_sent_unread`.
+- The GUI: `cp33_gui_pull_request_is_sent_before_all_of_it_was_shown`, `cp33_gui_confirmation_that_was_edited_counts_as_read`, `cp33_gui_hostile_words_reach_the_screen_or_are_sent`, `cp33_gui_ci_is_read_while_nobody_looks`, `cp33_gui_log_of_a_failed_job_is_sent_unread`.
+- No test: whether the terminal of the TUI is itself hidden. The TUI cannot know it, so its CI is read while the page is open there.

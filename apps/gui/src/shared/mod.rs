@@ -7,9 +7,9 @@ pub(crate) mod sight;
 use kit::Tx;
 use piecrust_client::approval::Answer;
 use piecrust_client::{Ask, Command, SessionId, SignInCard, State, StatusPart, Theme, slash};
-use piecrust_core::ItemId;
 use piecrust_core::cost::Switch;
 use piecrust_core::makers::Maker;
+use piecrust_core::{ItemId, Text};
 
 /// What a page needs to know of the link to the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +92,12 @@ pub(crate) enum Request {
     Export(SessionId),
     /// Show the address, and open it only if the user says so.
     OpenLink(String),
+    /// A page of the repository on GitHub that the engine made, or a constant. It opens at once.
+    Visit(String),
+    /// The page of the pull request of this repository and branch, in the panel of the branches.
+    Pull(Text, Text),
+    /// Back to the page of the branches.
+    ClosePull,
     /// The user wants the server on this port of the sandbox in their own browser.
     Browse(u16),
     /// The user wants to see where they sign in at an MCP server.

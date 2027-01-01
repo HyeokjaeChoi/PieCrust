@@ -963,7 +963,7 @@ pub fn found(ask: &Ask) -> Found {
         ),
         Ask::Withdraw(port) => Found::Withdrawn(*port, Ok(())),
         Ask::Plugins(_) => Found::Plugins(Ok(Box::new(fixtures::plugins()))),
-        Ask::Pull(_) => Found::failed(ask, Text::new("replay에는 GitHub가 없습니다")),
+        Ask::Pull(ask) => Found::Pull(fixtures::pull(ask)),
     }
 }
 
