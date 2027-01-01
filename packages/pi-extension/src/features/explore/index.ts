@@ -7,6 +7,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 import { cut, ended, note } from "../jobs/index.ts";
 import { RO, advisor, agent, explorer, given, stronger, type Agent, type Role } from "./roles.ts";
+import { GOES_ON_FOR_GOAL } from "../../shared/goal.ts";
 
 /**
  * Models beside the one that the user talks to, each as a second pi inside the same sandbox:
@@ -331,7 +332,8 @@ export function explore(pi: ExtensionAPI, limits = LIMITS, ro = RO): void {
   pi.on("input", ({ text, source }) => {
     const [, id] = STOP.exec(text) ?? [];
     if (id === undefined) {
-      if (source !== "extension" && !text.startsWith("/piecrust-")) asked = 0;
+      const ofUser = source !== "extension" && !text.startsWith("/piecrust-") && !GOES_ON_FOR_GOAL.test(text);
+      if (ofUser) asked = 0;
       return;
     }
     all.find((one) => one.id === Number(id))?.stop("Stopped");

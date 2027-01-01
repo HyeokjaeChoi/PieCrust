@@ -24,7 +24,7 @@ None of the three creates a new right. An own agent and an adviser are, like an 
 - The tool is `advice`. The calling agent writes the question and its context, and picks the files it needs. The advising model has no tools and answers once. The conversation does not go along.
 - **Only a stronger model of the maker chosen now** is asked. A table outside (`policy::makers`) says which: Opus 5.5 for Haiku and Sonnet of Anthropic, Fable 5.2 for Opus, M4 for MiniMax M3.1 Flash. An older model can be dearer, so whom to ask is named, and the price only tells whether it is above the one that asks. **Why 5.5 and not Opus 5.6**: our price table has 5.6, but the list of pi 1.10.0 does not. The user cannot choose it, and pi calls a name that it does not know with the settings of another model. The name in the table changes when pi knows 5.6. If there is none stronger, that is the answer, and nobody is asked.
 - **No other maker is asked**, because code would go to a company that the user has not chosen. When the user changes the maker, advice comes from a model of that maker.
-- At most three times for one message of the user (kept by the extension). The line that a request went to a model that was not chosen comes from outside, as before.
+- At most three times for one message of the user (kept by the extension). The message that lets a goal go on is none of the user's. The line that a request went to a model that was not chosen comes from outside, as before.
 
 ## For both
 

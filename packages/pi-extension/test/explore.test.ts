@@ -534,6 +534,13 @@ test("more goes with a question for advice than the limits say, or more of them 
   at.says("/piecrust-job-stop 1");
   at.handlers.get("input")?.({ text: "a job ended", source: "extension" }, at.ctx);
   await assert.rejects(ask(), /3 times/);
+  // Nor is the message that lets a goal go on, unlike the one that begins it.
+  at.says("[PieCrust goal, run 2 of 5] ...");
+  await assert.rejects(ask(), /3 times/);
+  at.says("[PieCrust goal, run 1 of 5] ...");
+  await ask();
+  for (let count = 0; count < 2; count++) await ask();
+  await assert.rejects(ask(), /3 times/);
   at.says("and now?");
   await ask();
 });

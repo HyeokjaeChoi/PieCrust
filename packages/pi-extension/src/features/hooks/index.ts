@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, InputEvent, InputEventResult } from "@earendil-works/pi-coding-agent";
 
 import { cut, ended } from "../jobs/index.ts";
+import { GOES_ON_FOR_GOAL } from "../../shared/goal.ts";
 
 /** Bytes of the output of a hook, and characters of it that the model gets. */
 const OUTPUT = 1 << 20;
@@ -17,8 +18,6 @@ const TEXT = 10_000;
 const NOTICE = 2000;
 /** How often hooks let the model go on after one message of the user. */
 const GOES_ON = 5;
-/** As `crates/core` begins the message of a run of a goal after the first. */
-const GOES_ON_FOR_GOAL = /^\[PieCrust goal, run (?!1 of )\d+ of /;
 /** So often in a row a hook runs out of time before it is left alone. */
 const LATE = 3;
 /** How long the output may still come when the hook is over. */
