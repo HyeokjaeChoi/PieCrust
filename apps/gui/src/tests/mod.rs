@@ -2,6 +2,7 @@
 //! says what is there. Names say what is broken when a test fails.
 
 mod approval;
+mod aside;
 mod attach;
 mod browser;
 mod budget;
@@ -10,6 +11,7 @@ mod code;
 mod connection;
 mod costs;
 mod files;
+mod goal;
 mod guidance;
 mod jobs;
 mod makers;

@@ -50,6 +50,7 @@
 #![deny(clippy::indexing_slicing)]
 
 pub mod approval;
+pub mod aside;
 mod ask;
 pub mod attach;
 pub mod branch;

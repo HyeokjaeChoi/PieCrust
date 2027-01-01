@@ -7,18 +7,21 @@ use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wro
 use piecrust_client::jobs::{Commands, EXPLORERS, Job, NOTE, State};
 use piecrust_core::cost::Cost;
 use piecrust_core::status::{Command, CommandOrigin, Context, Effort, Model, Order, Report, Usage};
-use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
+use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, step};
+use piecrust_protocol::aside::{Aside, Asides, State as Answered};
 use piecrust_protocol::diff::shown;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::instructions::{
-    Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
+    Agent, Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
 };
 use piecrust_protocol::mcp::{
     Mcp, Place as ServerPlace, Ready, Remote, Server, SignIn, State as ServerState, Step, Token,
     Tool,
 };
 use piecrust_protocol::memory::{Memory, Note};
-use piecrust_protocol::plugins::{self, Hook, Plugin, Plugins, Turned, When, Whose};
+use piecrust_protocol::plugins::{
+    self, Candidate, Hook, Plugin, Plugins, Shown, Turned, When, Whose, Words,
+};
 use piecrust_protocol::points::{Effect, Listed, Look, Mark, WayBack, WaysBack};
 use piecrust_protocol::pull::{
     self, Actions, Checks, Form, Job as FailedJob, Opening, Pull, PullAsk, PullFound, Statuses,
@@ -359,6 +362,92 @@ pub fn remembering(texts: &[&str]) -> Vec<Event> {
     events
 }
 
+/// The session of [`short_session`], then this many runs for a goal of five. The last one goes on,
+/// or the agent says this of the goal in it.
+pub fn goal_session(runs: usize, says: Option<&str>) -> Vec<Event> {
+    let text = "파서 테스트를 모두 통과시켜 줘. 끝나면 cargo clippy에도 경고가 없어야 해.";
+    let mut events = short_session();
+    events.push(Event::Ordered(Order::Goal {
+        text: text.to_owned(),
+        runs: 5,
+    }));
+    let mut session = Session::default();
+    for event in events.clone() {
+        step(&mut session, event);
+    }
+    for run in 1..=runs {
+        let effects = step(&mut session, Event::GoalNext);
+        events.push(Event::GoalNext);
+        let sent = effects.into_iter().find_map(|effect| match effect {
+            piecrust_core::Effect::SendPrompt(number, text) => Some((number, text)),
+            _ => None,
+        });
+        let Some((number, text)) = sent else {
+            break;
+        };
+        let mut of_run = vec![
+            Event::PromptAnswered(number, PromptAnswer::Started),
+            Event::RunStarted,
+            Event::UserMessage(text),
+        ];
+        of_run.extend(message(&[Block::Answer(
+            "CRLF 테스트를 더했고 모두 통과합니다. 다음은 clippy입니다.".into(),
+        )]));
+        if run < runs {
+            of_run.push(Event::RunSettled);
+        } else if let Some(says) = says {
+            of_run.push(Event::Reported(Report::Note {
+                key: "goal".into(),
+                text: Some(says.into()),
+            }));
+            of_run.extend([Event::RunSettled, Event::GoalNext]);
+        }
+        for event in &of_run {
+            step(&mut session, event.clone());
+        }
+        events.extend(of_run);
+    }
+    events
+}
+
+/// What the agent says of the goal of [`goal_session`].
+pub const REACHED: &str = "reached\ncargo test -p parser: 4 passed\ncargo clippy: 경고 없음";
+pub const STUCK: &str = "stuck\nCRLF 파일의 예제가 없습니다. 하나를 저장소에 넣어 주세요.";
+
+/// A side question that is answered, one that is being answered, and one that is not.
+pub fn asides() -> Asides {
+    let aside = |id, question: &str, answer: &str, state| Aside {
+        id,
+        question: Text::new(question),
+        answer: Text::new(answer),
+        state,
+    };
+    let failed = "429: too many requests";
+    Asides {
+        version: 1,
+        all: vec![
+            aside(
+                1,
+                "retry_after는 초야, 밀리초야?",
+                "초입니다. `src/retry.rs`의 `retry_after`가 `Duration::from_secs`로 읽습니다.",
+                Answered::Done,
+            ),
+            aside(
+                2,
+                "이 상수는 어디서 왔어?",
+                "",
+                Answered::Failed(Text::new(failed)),
+            ),
+            aside(
+                3,
+                "지금까지 바꾼 파일은?",
+                "`src/retry.rs`와",
+                Answered::Answers,
+            ),
+        ],
+    }
+}
+
 /// The notes that the user keeps: one of this session and one of a session that is gone.
 pub fn memory() -> Memory {
     let note = |text: &str, session, kept| Note {
@@ -457,6 +546,20 @@ pub fn instructions() -> Instructions {
                 hash: Text::new("2"),
                 given: false,
                 trust: Trust::Off,
+            },
+        ],
+        agents: vec![
+            Agent {
+                name: Text::new("검토자"),
+                about: Text::new("바뀐 코드를 읽고 빠진 것을 찾는다."),
+                model: Some(Text::new("Claude Haiku 4.5")),
+                tools: ["read", "grep", "web_search"].map(Text::new).to_vec(),
+            },
+            Agent {
+                name: Text::new("테스트-고치기"),
+                about: Text::new("실패하는 테스트를 고치고 다시 돌린다."),
+                model: None,
+                tools: ["read", "bash", "edit"].map(Text::new).to_vec(),
             },
         ],
     }
@@ -838,13 +941,18 @@ pub fn jobs() -> Event {
 }
 
 /// The explorers, as the extension reports them: one that reads, one that has answered and one at
-/// its limit, on a machine without ripgrep.
+/// its limit, on a machine without ripgrep. With them an agent of the user's own that works and a
+/// question for advice.
 pub fn explorers() -> Event {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(0, |now| now.as_secs());
     let since = |ago: u64| now.saturating_sub(ago);
     let note = format!(
         r#"{{"missing":["rg"],"explorers":[
+        {{"id":5,"role":"Advice","model":"anthropic/claude-opus-5-5","command":"줄 끝 처리를 파서에서 할지 읽는 곳에서 할지 정해 줘","state":"Running","since":{},"until":null,
+        "output":[]}},
+        {{"id":4,"role":{{"Agent":"검토자"}},"model":"anthropic/claude-haiku-4-5","command":"줄 나누기를 바꾼 것을 검토해 줘","state":"Running","since":{},"until":null,
+        "output":["grep split(","read crates/parser/src/lines.rs"]}},
         {{"id":3,"model":"anthropic/claude-haiku-4-5","command":"parser의 오류를 사용자에게 보여 주는 곳을 모두 찾아 줘","state":"Running","since":{},"until":null,
         "output":["find **/*.rs","read crates/parser/src/error.rs"]}},
         {{"id":2,"model":"anthropic/claude-haiku-4-5","command":"시험 이름 규칙이 어디에 적혀 있는지 찾아 줘","state":"Done","since":{},"until":{},
@@ -852,6 +960,8 @@ pub fn explorers() -> Event {
         {{"id":1,"model":"anthropic/claude-sonnet-4-5","command":"모든 TODO를 모아 줘","state":"Limit","since":{},"until":{},
         "output":["read src/lib.rs","지금까지 7개를 찾았습니다.","40 turns · 182300 tokens · $0.6120"]}}
         ]}}"#,
+        since(8),
+        since(19),
         since(42),
         since(230),
         since(188),
@@ -1106,6 +1216,7 @@ pub fn mcp() -> Mcp {
     let server = |name: &str, place| Server {
         name: Text::new(name),
         place,
+        plugin: None,
     };
     let inside = |command: &[&str]| ServerPlace::Inside {
         command: command.iter().map(|part| Text::new(part)).collect(),
@@ -1145,7 +1256,7 @@ pub fn mcp() -> Mcp {
 /// Hooks of the user's own, one of which has not run, and a file of another tool.
 pub fn plugins() -> Plugins {
     let hook = |number, when, matcher: Option<&str>, command: &str| Hook {
-        number,
+        number: Some(number),
         when,
         matcher: matcher.map(Text::new),
         command: Text::new(command),
@@ -1155,21 +1266,80 @@ pub fn plugins() -> Plugins {
     let test = "cd \"$CLAUDE_PROJECT_DIR\"\ncargo nextest run --workspace";
     Plugins {
         file: Text::new("~/Library/Application Support/PieCrust/hooks/hooks.json"),
-        each: vec![Plugin {
-            whose: Whose::Mine,
-            turned: Turned::On,
-            hooks: vec![
-                hook(
-                    0,
-                    When::PostToolUse,
-                    Some("Edit|Write"),
-                    "\"${CLAUDE_PLUGIN_ROOT}/hooks/fmt.sh\"",
-                ),
-                hook(1, When::Stop, None, test),
-            ],
-            unused: vec![Text::new("\"SessionEnd\": PieCrust에 없는 때입니다")],
-        }],
+        each: vec![
+            Plugin {
+                turned: Turned::On,
+                hooks: vec![
+                    hook(
+                        0,
+                        When::PostToolUse,
+                        Some("Edit|Write"),
+                        "\"${CLAUDE_PLUGIN_ROOT}/hooks/fmt.sh\"",
+                    ),
+                    hook(1, When::Stop, None, test),
+                ],
+                unused: vec![Text::new("\"SessionEnd\": PieCrust에 없는 때입니다")],
+                ..Plugin::new(Whose::Mine)
+            },
+            candidate().plugin,
+        ],
         of_the_folder: vec![Text::new(".codex/hooks.json")],
+    }
+}
+
+/// What a folder would bring that is no plugin yet, with something of every kind.
+pub fn candidate() -> Candidate {
+    let texts = |all: &[&str]| all.iter().map(|text| Text::new(text)).collect();
+    let file = |path: &str, runs, size| plugins::File {
+        path: Text::new(path),
+        runs,
+        size,
+        changed: None,
+    };
+    let words = |path: &str, text: &str| Words {
+        path: Text::new(path),
+        text: Shown::Whole(Text::new(text)),
+    };
+    Candidate {
+        plugin: Plugin {
+            version: Some(Text::new("1.2.0")),
+            from: Some(Text::new("/Users/me/plugins/rust-kit")),
+            hooks: vec![Hook {
+                number: None,
+                when: When::PostToolUse,
+                matcher: Some(Text::new("Edit|Write")),
+                command: Text::new("\"${CLAUDE_PLUGIN_ROOT}/bin/fmt.sh\""),
+                seconds: 60,
+                blocks_on_failure: false,
+            }],
+            servers: vec![plugins::Server {
+                name: Text::new("crates"),
+                command: Text::new("\"node\" \"${CLAUDE_PLUGIN_ROOT}/server.mjs\""),
+            }],
+            skills: texts(&["review-rust"]),
+            commands: texts(&["tidy"]),
+            unused: texts(&["\"agents\": PieCrust가 쓰지 않는 종류입니다"]),
+            ..Plugin::new(Whose::Plugin(Text::new("rust-kit")))
+        },
+        hash: Text::new(&"5f".repeat(32)),
+        words: vec![
+            words(
+                "commands/tidy.md",
+                "cargo fmt을 돌리고 남은 경고를 고쳐라: $@",
+            ),
+            words(
+                "skills/review-rust/SKILL.md",
+                "---\nname: review-rust\ndescription: Rust 코드를 읽고 고칠 것을 찾는다\n---\n\
+                 오류를 삼키는 곳부터 본다.",
+            ),
+        ],
+        files: vec![
+            file(".claude-plugin/plugin.json", false, 64),
+            file("agents/reader.md", false, 812),
+            file("bin/fmt.sh", true, 27),
+            file("server.mjs", false, 5120),
+        ],
+        update: None,
     }
 }
 
@@ -1192,6 +1362,7 @@ fn account(token: Token, sign_in: SignIn) -> Mcp {
         servers: vec![Server {
             name: Text::new("notes"),
             place: ServerPlace::Remote(Box::new(server)),
+            plugin: None,
         }],
         not_read: Vec::new(),
         ..mcp()

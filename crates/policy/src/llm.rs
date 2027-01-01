@@ -81,6 +81,8 @@ pub struct Checked {
     /// Where in it the number is that bounds the answer.
     max_tokens: Range<usize>,
     ask: Ask,
+    /// Whether the last user message carries the side-question marker.
+    aside: bool,
 }
 
 /// What to send to the maker for an accepted request, besides [`VERSION`], the JSON content type and
@@ -221,6 +223,7 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
     }
 
     let (body, max_tokens, parts) = rewrite(maker, known, &json, model, rules, text.len());
+    let aside = has_aside(&json);
     let instead = stand_ins(model).iter().copied();
     let instead = instead.filter(|id| rules.choices.fallbacks.contains(id));
     Ok(Checked {
@@ -236,7 +239,36 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
             budget,
             parts,
         },
+        aside,
     })
+}
+
+/// Whether the last user message starts with the side-question marker written by `features/aside`.
+/// A maker gets its text as it is or as one part. The Responses kind calls the list `input`, and
+/// Google calls it `contents`, with the `parts` of a message.
+fn has_aside(json: &Json<'_>) -> bool {
+    const MARK: &str = "[PieCrust side question]";
+    let lists = ["messages", "input", "contents"];
+    let Some(messages) = lists.into_iter().find_map(|list| json.member(list)) else {
+        return false;
+    };
+    let last = messages.items().iter().rfind(
+        |message| matches!(message.member("role"), Some(Json::Text(role)) if role == "user"),
+    );
+    let content = last.and_then(|message| {
+        message
+            .member("content")
+            .or_else(|| message.member("parts"))
+    });
+    let text = match content {
+        // Of the parts of a message, only one of text has a `text`.
+        Some(Json::List(parts)) => match parts.as_slice() {
+            [part] => part.member("text"),
+            _ => None,
+        },
+        content => content,
+    };
+    matches!(text, Some(Json::Text(text)) if text.starts_with(MARK))
 }
 
 /// Writes the request without its last bracket and without what is not its to say. The second
@@ -443,6 +475,11 @@ impl Checked {
         shown(&self.ask.model)
     }
 
+    /// Whether the last user message carries the side-question marker.
+    pub fn is_aside(&self) -> bool {
+        self.aside
+    }
+
     /// Holds what the request can cost. What comes back is all that is sent.
     pub fn admit(self, ledger: &mut Ledger) -> Result<(Upstream, Hold), NotSent> {
         let model = self.model();
@@ -452,6 +489,7 @@ impl Checked {
             mut body,
             max_tokens,
             ask,
+            aside: _,
         } = self;
         let hold = ledger.admit(&ask)?;
         if hold.max_tokens < ask.max_tokens {

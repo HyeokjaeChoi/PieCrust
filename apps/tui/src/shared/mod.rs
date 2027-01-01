@@ -67,6 +67,8 @@ pub(crate) enum Reply {
     Pull(Text, Text),
     /// A slash command.
     Run(&'static Entry),
+    /// The same, with the words behind it.
+    Begin(&'static Entry, String),
     /// Text for the clipboard.
     Copy(String),
     /// An address for the user's own browser. **Only a key of the user may lead here.**

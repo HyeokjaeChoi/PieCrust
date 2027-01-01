@@ -2,6 +2,7 @@
 //! test fails. They look at words and places, not at colours and signs.
 
 mod approval;
+mod aside;
 mod attach;
 mod branch;
 mod browser;
@@ -11,6 +12,7 @@ mod code;
 mod connection;
 mod cost;
 mod files;
+mod goal;
 mod guidance;
 mod input;
 mod jobs;

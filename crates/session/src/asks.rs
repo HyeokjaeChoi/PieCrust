@@ -6,14 +6,18 @@ use std::time::Duration;
 use piecrust_core::Text;
 #[cfg(unix)]
 use piecrust_core::Turn;
+use piecrust_protocol::aside::{AsideAsk, Asides};
 use piecrust_protocol::{Ask, Found};
+use tokio::sync::oneshot;
 use tokio::task::spawn_blocking;
 
-use crate::Handle;
+use crate::{Command, Handle};
 
 /// How long the user waits for a look at the workspace or the repository, before it is cut.
 /// Bringing out commits waits for it too.
 const LOOK_TIME: Duration = Duration::from_secs(10);
+
+const OVER: &str = "세션이 끝났습니다";
 
 /// The same for some folders or one file. A disk that takes longer does not answer.
 const READ_TIME: Duration = Duration::from_secs(5);
@@ -114,6 +118,7 @@ impl Handle {
                 let read = beside(move || files.file(&wanted, READ_TIME)).await;
                 Found::File(path.clone(), read)
             }
+            Ask::Aside(asked) => Found::Asides(self.aside(asked).await),
             Ask::Offer(port) => {
                 let (servers, port) = (self.servers.clone(), *port);
                 Found::Offered(port, beside(move || servers.offer(port)).await)
@@ -127,11 +132,35 @@ impl Handle {
                 let (hooks, asked) = (self.hooks.clone(), asked.clone());
                 Found::Plugins(beside(move || hooks.answer(&asked).map(Box::new)).await)
             }
+            Ask::PluginFolder(place) => {
+                let (hooks, place) = (self.hooks.clone(), place.clone());
+                Found::PluginFolder(beside(move || hooks.folder(&place).map(Box::new)).await)
+            }
+            Ask::PluginFile { hash, path } => {
+                let (hooks, hash, wanted) = (self.hooks.clone(), hash.clone(), path.clone());
+                let read = beside(move || hooks.file(&hash, &wanted)).await;
+                Found::PluginFile(path.clone(), read)
+            }
         }
     }
 }
 
 impl Handle {
+    async fn aside(&self, asked: &AsideAsk) -> Result<Asides, Text> {
+        match asked {
+            AsideAsk::Look => {}
+            AsideAsk::Follow(version) => self.side.follow(*version).await,
+            AsideAsk::Put { .. } | AsideAsk::Drop(_) => {
+                let (answer, answered) = oneshot::channel();
+                let command = Command::Aside(asked.clone(), answer);
+                drop(self.commands.send(command).await);
+                let done = answered.await.unwrap_or_else(|_| Err(OVER.to_owned()));
+                done.map_err(|why| Text::new(&why))?;
+            }
+        }
+        Ok(self.side.now())
+    }
+
     async fn mcp(&self) -> Found {
         let surroundings = self.surroundings.clone();
         Found::Mcp(beside(move || Ok(Box::new(surroundings.mcp()))).await)

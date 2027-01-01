@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::wildcard_enum_match_arm)]
 
+pub mod agent;
 pub mod approval;
 pub mod cost;
 pub mod display;
@@ -16,6 +17,7 @@ pub mod makers;
 pub mod mcp;
 pub mod memory;
 pub mod path;
+pub mod plugin;
 pub mod points;
 pub mod pull;
 pub mod push;

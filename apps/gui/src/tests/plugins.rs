@@ -1,7 +1,9 @@
-//! The tab of the user's own hooks, and the words that a hook did not let go.
+//! The tab of the user's own hooks and the plugins, and the words that a hook did not let go.
 
+use piecrust_client::Installing;
+use piecrust_client::approval::Event as Approval;
 use piecrust_client::plugins::{
-    Manage, NO_GUARD, NO_HOOKS, NOT_USED, OF_THE_FOLDER, Plugins, Turned, Whose,
+    INSTALL, Manage, NO_GUARD, NO_HOOKS, NOT_USED, OF_THE_FOLDER, Plugins, Turned, Whose,
 };
 use piecrust_core::status::Report;
 use piecrust_core::{Source, Text};
@@ -153,4 +155,287 @@ fn cp12_gui_message_that_a_hook_refused_is_lost_or_said_to_have_waited() {
     ui.press(Key::Enter);
     let again = Command::Submit("비밀번호를 적어 줘".into());
     assert_eq!(ui.sent(), [again]);
+}
+
+const FROM: &str = "/Users/me/plugins/rust-kit";
+const PICK: &str = "폴더에서 설치";
+const LEAVE: &str = "그만두기";
+/// Longer than all that is read here.
+const TALL: (f32, f32) = (WIDE.0, 2600.0);
+
+fn asked(manage: Manage) -> Command {
+    Command::Ask(Ask::Plugins(manage))
+}
+
+fn folder(found: Result<(), &str>) -> Update {
+    let found = match found {
+        Ok(()) => Ok(Box::new(fixtures::candidate())),
+        Err(why) => Err(Text::new(why)),
+    };
+    Update::Found(Ask::PluginFolder(FROM.into()), Found::PluginFolder(found))
+}
+
+fn yes() -> Command {
+    asked(Manage::Install {
+        from: Text::new(FROM),
+        hash: fixtures::candidate().hash,
+    })
+}
+
+#[derive(Clone, Copy)]
+enum To {
+    Top,
+    End,
+}
+
+impl Ui {
+    /// The tab, and a folder that the user picks there with the dialog of the system.
+    fn picks(size: (f32, f32)) -> Self {
+        let mut ui = Self::new(size);
+        ui.hooks_tab();
+        ui.update(plugins(fixtures::plugins()));
+        ui.click("button", PICK);
+        ui.pick();
+        ui
+    }
+
+    fn pick(&mut self) {
+        let core = self.window.core_mut();
+        let (_, options) = core.file_dialog().expect("a dialog");
+        assert_eq!(options.confirm_label.as_deref(), Some("읽어 보기"));
+        self.window.resolve_file_dialog(Some(FROM.into())).unwrap();
+        self.settle();
+        assert_eq!(self.sent(), [Command::Ask(Ask::PluginFolder(FROM.into()))]);
+        assert!(self.shows("폴더를 읽는 중입니다"));
+    }
+
+    /// The wheel over the body of the panel, to one of its ends, and then only a tenth of a
+    /// second.
+    fn roll(&mut self, to: To) {
+        let (width, height) = self.size;
+        let by = match to {
+            To::Top => 20_000.0,
+            To::End => -20_000.0,
+        };
+        let core = self.window.core_mut();
+        core.wheel(width - 100.0, height - 100.0, by);
+        for _ in 0..6 {
+            self.frame(PresentedOutcome::Presented(None));
+        }
+    }
+
+    /// Whether the yes to what is read is there to be pressed.
+    fn offers(&self) -> bool {
+        let mut elements = self.window.elements().into_iter();
+        let found = elements.find(|element| {
+            element.role == "button" && element.accessible_name.as_deref() == Some(INSTALL)
+        });
+        !found.expect("the button").disabled
+    }
+
+    /// Presses the yes, wherever it is, if it can be pressed at all.
+    fn try_yes(&mut self) {
+        let _outside = self.window.try_click_by_role("button", INSTALL);
+        for _ in 0..3 {
+            self.frame(PresentedOutcome::Presented(None));
+        }
+    }
+}
+
+/// What the user reads of the candidate, as the shared rule writes it.
+fn written() -> Vec<String> {
+    let mut installing = Installing::default();
+    installing.look(FROM);
+    let found = Found::PluginFolder(Ok(Box::new(fixtures::candidate())));
+    installing.arrived(found);
+    let paragraphs = installing.paragraphs().iter();
+    paragraphs.map(|it| it.words.clone()).collect()
+}
+
+#[test]
+fn cp29_gui_plugin_is_turned_on_before_it_was_shown_whole() {
+    let mut ui = Ui::picks(SMALL);
+    ui.update(folder(Ok(())));
+    // All of it, in this order, and each as a text of its own.
+    let texts = ui.texts();
+    let mut rest = texts.iter();
+    for words in written() {
+        assert!(rest.any(|text| *text == words), "{words}: {texts:#?}");
+    }
+    ui.seconds(3);
+    assert!(!ui.offers());
+    ui.try_yes();
+    // Nor does a key press it that was not moved there.
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+
+    // Not in the very moment in which the end comes into sight.
+    ui.roll(To::End);
+    assert!(!ui.offers());
+    ui.seconds(2);
+    assert!(ui.offers());
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+    // The user has gone up again.
+    ui.roll(To::Top);
+    assert!(!ui.offers());
+    ui.roll(To::End);
+    assert!(!ui.offers());
+    ui.try_yes();
+    assert_eq!(ui.sent(), []);
+
+    // Under an approval.
+    ui.roll(To::End);
+    ui.seconds(2);
+    let [question, ..] = fixtures::questions().map(|(question, _)| question);
+    ui.asks(&question);
+    assert!(ui.is_asking() && !ui.offers());
+    ui.seconds(2);
+    assert!(!ui.offers());
+    ui.update(Update::Approval(Approval::Over));
+    drop(ui.sent());
+    ui.seconds(2);
+    assert!(ui.offers());
+
+    // Another tab, and back: the time before a yes counts begins anew.
+    ui.click("tab", "지침");
+    ui.seconds(2);
+    ui.click("tab", "훅");
+    drop(ui.sent());
+    ui.roll(To::Top);
+    assert!(!ui.offers());
+    ui.roll(To::End);
+    assert!(!ui.offers());
+    ui.seconds(2);
+    assert!(ui.offers());
+
+    ui.click("button", INSTALL);
+    assert_eq!(ui.sent(), [yes()]);
+    // Once is enough.
+    assert!(!ui.offers());
+    ui.try_yes();
+    assert_eq!(ui.sent(), []);
+    // An in-flight list reply must not close the reading view.
+    ui.update(plugins(fixtures::plugins()));
+    assert!(ui.shows("믿을 때만"));
+    // What did not work is said above what was read.
+    let yes_ask = Ask::Plugins(Manage::Install {
+        from: Text::new(FROM),
+        hash: fixtures::candidate().hash,
+    });
+    let failed = Found::Plugins(Err(Text::new("디스크가 가득 찼습니다")));
+    ui.update(Update::Found(yes_ask.clone(), failed));
+    assert!(ui.shows("디스크가 가득 찼습니다") && ui.shows("믿을 때만"));
+    ui.roll(To::End);
+    ui.seconds(2);
+    ui.click("button", INSTALL);
+    assert_eq!(ui.sent(), [yes()]);
+    ui.update(Update::Found(
+        yes_ask,
+        Found::Plugins(Ok(Box::new(fixtures::plugins()))),
+    ));
+    assert!(ui.shows("PieCrust/hooks/hooks.json"));
+    assert!(!ui.names("button").contains(&INSTALL.to_owned()));
+}
+
+/// Where the window has room for all of it, the end is in sight at once.
+#[test]
+fn cp29_gui_plugin_is_turned_on_without_a_yes() {
+    let mut ui = Ui::picks(TALL);
+    ui.update(folder(Ok(())));
+    ui.seconds(2);
+    assert!(ui.offers());
+    // Leaving means no, and what comes late opens nothing.
+    ui.click("button", LEAVE);
+    assert!(ui.shows("PieCrust/hooks/hooks.json"));
+    ui.update(folder(Ok(())));
+    assert!(!ui.names("button").contains(&INSTALL.to_owned()));
+    assert_eq!(ui.sent(), []);
+
+    // A folder that is no plugin leaves nothing to say yes to.
+    ui.click("button", PICK);
+    ui.pick();
+    ui.update(folder(Err("플러그인이 아닙니다")));
+    ui.seconds(2);
+    assert!(ui.shows("플러그인이 아닙니다"));
+    assert!(!ui.names("button").contains(&INSTALL.to_owned()));
+    ui.click("button", LEAVE);
+    assert!(!ui.shows("플러그인이 아닙니다"));
+    assert_eq!(ui.sent(), []);
+}
+
+#[test]
+fn cp29_gui_file_of_a_plugin_cannot_be_read() {
+    let mut ui = Ui::picks(TALL);
+    ui.update(folder(Ok(())));
+    let path = Text::new("bin/fmt.sh");
+    let ask = Ask::PluginFile {
+        hash: fixtures::candidate().hash,
+        path: path.clone(),
+    };
+    ui.click("button", "\"bin/fmt.sh\" 내용 보기");
+    assert_eq!(ui.sent(), [Command::Ask(ask.clone())]);
+    assert!(ui.shows("읽는 중입니다"));
+    let text = Ok(Text::new("#!/bin/sh\ncargo fmt --all"));
+    ui.update(Update::Found(
+        ask.clone(),
+        Found::PluginFile(path.clone(), text),
+    ));
+    assert!(
+        ui.texts()
+            .contains(&"#!/bin/sh\ncargo fmt --all".to_owned())
+    );
+    ui.click("button", "\"bin/fmt.sh\" 내용 숨기기");
+    assert_eq!(ui.sent(), []);
+    assert!(!ui.shows("cargo fmt --all"));
+    // Why it cannot be read is said in its place.
+    ui.click("button", "\"bin/fmt.sh\" 내용 보기");
+    assert_eq!(ui.sent(), [Command::Ask(ask.clone())]);
+    let why = Err(Text::new("글이 아닙니다"));
+    ui.update(Update::Found(ask, Found::PluginFile(path, why)));
+    assert!(ui.shows("글이 아닙니다"));
+}
+
+#[test]
+fn cp29_gui_button_means_another_plugin_than_its_own() {
+    let kit = || Whose::Plugin(Text::new("rust-kit"));
+    let mut ui = Ui::new(TALL);
+    ui.hooks_tab();
+    let mut found = fixtures::plugins();
+    found.each[1].turned = Turned::On;
+    ui.update(plugins(found.clone()));
+    for fact in found.each[1].facts() {
+        assert!(ui.texts().contains(&fact), "{fact}");
+    }
+    // The user's own hooks cannot be read again or deleted here.
+    let buttons = ui.names("button");
+    for none in ["내 훅 다시 읽기", "내 훅 지우기"] {
+        assert!(!buttons.contains(&none.to_owned()), "{buttons:?}");
+    }
+    ui.click("button", "rust-kit 끄기");
+    assert_eq!(ui.sent(), [asked(Manage::Turn(kit(), false))]);
+    // Another one comes before it.
+    let mut more = found.clone();
+    more.each[1].whose = Whose::Plugin(Text::new("another"));
+    more.each[1].from = Some(Text::new("/Users/me/plugins/another"));
+    more.each.push(found.each[1].clone());
+    ui.update(plugins(more));
+    ui.click("button", "rust-kit 끄기");
+    assert_eq!(ui.sent(), [asked(Manage::Turn(kit(), false))]);
+    ui.click("button", "rust-kit 다시 읽기");
+    assert_eq!(ui.sent(), [Command::Ask(Ask::PluginFolder(FROM.into()))]);
+    ui.click("button", LEAVE);
+
+    // Deleting asks first, and Enter keeps it.
+    ui.click("button", "rust-kit 지우기");
+    assert_eq!(ui.sent(), []);
+    assert!(ui.shows("\"rust-kit\" 플러그인을 지울까요?"));
+    assert!(ui.shows("온 폴더는 그대로 남습니다"));
+    ui.press(Key::Enter);
+    assert!(!ui.shows("플러그인을 지울까요?"));
+    assert_eq!(ui.sent(), []);
+    ui.click("button", "rust-kit 지우기");
+    ui.click("button", "지우기");
+    let gone = Manage::Remove(Text::new("rust-kit"));
+    assert_eq!(ui.sent(), [asked(gone)]);
 }
