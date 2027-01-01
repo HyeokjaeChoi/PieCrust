@@ -362,16 +362,16 @@ fn write_paths(places: &Places, workspace: &Path) -> Result<Vec<PathBuf>, String
 }
 
 /// The first of these files whose content stays outside: it looks like a secret by its name, or the
-/// policy of the workspace denies its path. For content that another program hands over, so
+/// policy of the session denies its path. For content that another program hands over, so
 /// nothing is read here. A link counts for what it leads to as well. `unclear` is the answer for a
 /// path that the policy cannot judge.
 pub fn closed_of<'a>(
     files: &'a [PathBuf],
     home: &Path,
-    workspace: &Path,
+    folders: &Folders,
     unclear: bool,
 ) -> Result<Option<&'a PathBuf>, String> {
-    let policy = policy(&Places::new(home), workspace)?;
+    let policy = policy_of(&Places::new(home), folders)?;
     let mut files = files.iter();
     Ok(files.find(|file| is_closed_by(&policy, file, unclear)))
 }
@@ -392,6 +392,22 @@ fn is_closed_by(policy: &Policy, file: &Path, unclear: bool) -> bool {
         Some(_) => false,
     };
     denied || secret_name(file) || real.is_some_and(secret_name)
+}
+
+/// The policy that the sandbox of the session keeps. It is that of the folder that the user chose,
+/// and what it denies there is denied at the same place of a folder that was made for the session.
+fn policy_of(places: &Places, folders: &Folders) -> Result<Policy, String> {
+    let mut policy = policy(places, &folders.chosen)?;
+    if folders.workspace != folders.chosen {
+        let real = |folder: &Path| {
+            let real = folder_place(folder).unwrap_or_else(|| folder.to_owned());
+            let text = real.to_str().map(str::to_owned);
+            text.ok_or_else(|| format!("{}: 이름이 UTF-8이 아닙니다", folder.display()))
+        };
+        let moved = policy.moved(&real(&folders.chosen)?, &real(&folders.workspace)?);
+        moved.map_err(|error| format!("{}: {error:?}", folders.workspace.display()))?;
+    }
+    Ok(policy)
 }
 
 fn policy(places: &Places, workspace: &Path) -> Result<Policy, String> {
@@ -694,7 +710,7 @@ mod tests {
         fs::write(places.join(POLICY_FILE), listed).unwrap();
         let judged = |file: &Path, unclear| {
             let files = [at.join("out/a"), file.into()];
-            let closed = closed_of(&files, &at, &work, unclear).unwrap();
+            let closed = closed_of(&files, &at, &work.clone().into(), unclear).unwrap();
             assert!(closed.is_none_or(|closed| closed == file), "{closed:?}");
             closed.is_some()
         };
@@ -734,7 +750,44 @@ mod tests {
             }
         }
         fs::write(places.join(POLICY_FILE), "broken").unwrap();
-        assert!(closed_of(&[work.join("a.rs")], &at, &work, false).is_err());
+        assert!(closed_of(&[work.join("a.rs")], &at, &work.into(), false).is_err());
+    }
+
+    /// The policy lies with the folder that the user chose, and closes the same places in the one
+    /// that was made for the session.
+    #[cfg(unix)]
+    #[test]
+    fn cp28_denied_file_comes_in_from_a_folder_of_its_own() {
+        let at = folder("closed-apart");
+        let (chosen, work) = (at.join("work"), at.join("apart"));
+        let outside = at.join("out/denied");
+        for made in [&outside, &chosen.join("closed"), &work.join("closed")] {
+            fs::create_dir_all(made).unwrap();
+        }
+        let policy = Places::new(&at).policy(&chosen);
+        fs::create_dir_all(&policy).unwrap();
+        let inside = chosen.join("closed");
+        let listed = format!(
+            "denied_paths = ['{}', '{}']",
+            outside.display(),
+            inside.display()
+        );
+        fs::write(policy.join(POLICY_FILE), listed).unwrap();
+        let branch = Text::new("piecrust/1");
+        let folders = Folders::new(&at, work.clone(), Some((chosen.clone(), branch)));
+        let closed = |file: PathBuf| {
+            let files = [file];
+            closed_of(&files, &at, &folders, false).unwrap().is_some()
+        };
+        for folder in [&outside, &inside, &work.join("closed")] {
+            assert!(closed(folder.join("a")), "{folder:?}");
+        }
+        for file in [work.join("a.rs"), chosen.join("a.rs"), at.join("out/a")] {
+            assert!(!closed(file.clone()), "{file:?}");
+        }
+        fs::write(policy.join(POLICY_FILE), "broken").unwrap();
+        assert!(closed_of(&[work.join("a.rs")], &at, &folders, false).is_err());
+        fs::remove_dir_all(at).unwrap();
     }
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";

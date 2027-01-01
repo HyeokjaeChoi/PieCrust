@@ -45,7 +45,9 @@ use crate::{Commits, Left, Programs, apart, points};
 const DELETED: &str = "deleted";
 /// Names the run directories of a session that is being deleted, one in each line.
 const RUN: &str = "left";
-/// What the user was told of the folder that goes with a session, if it does.
+/// What the user was told of the folder that goes with a session, if it does. It lies beside the
+/// session as `<id>.told`: written before the rename that decides, so that whoever goes on knows it,
+/// and not inside, where a deletion that is cut short before that would leave it in the session.
 const TOLD: &str = "told";
 /// Some bytes for each, and there are few.
 const MAX_RUN: u64 = 4096;
@@ -167,7 +169,8 @@ fn hold_folders(places: &Places, about: Option<&About>, wait: bool) -> io::Resul
 /// The step that decides. Returns the new place.
 fn mark_deleted(directory: &Path, told: Option<LostFolder>) -> io::Result<PathBuf> {
     let deleted = directory.with_extension(DELETED);
-    replace(&directory.join(TOLD), &mut &*serde_json::to_vec(&told)?)?;
+    let note = directory.with_extension(TOLD);
+    replace(&note, &mut &*serde_json::to_vec(&told)?)?;
     fs::rename(directory, &deleted)?;
     Ok(deleted)
 }
@@ -327,6 +330,7 @@ fn remove(
 ) -> Vec<String> {
     let mut all_gone = true;
     let mut lines = Vec::new();
+    let note = deleted.with_extension(TOLD);
     let until = Instant::now() + SWEEP_PATIENCE;
     // A directory's own note goes with the rest of it, so they are named first. A failure does no
     // harm here: nothing of them is gone yet, and what has found them still does.
@@ -363,7 +367,7 @@ fn remove(
             && all_gone
             && !has_another(places, id, &about.workspace)
         {
-            let told = small_text(&deleted.join(TOLD), MAX_RUN).ok();
+            let told = small_text(&note, MAX_RUN).ok();
             let told = told.and_then(|told| serde_json::from_str(&told).ok()?);
             let folder = (&*about.workspace, apart);
             let take_down =
@@ -376,6 +380,10 @@ fn remove(
                 }
             }
         }
+    }
+    if all_gone {
+        // First, because nobody would come back for it alone.
+        drop(fs::remove_file(note));
     }
     // Without it nobody would know whose the rest is.
     if !all_gone || fs::remove_dir_all(deleted).is_err() {

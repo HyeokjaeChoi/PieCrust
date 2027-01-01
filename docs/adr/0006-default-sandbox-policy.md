@@ -1,38 +1,38 @@
-# 샌드박스는 비어 있는 정책에서 시작하고 호스트의 `.git`에는 아무것도 쓰지 못한다
+# The sandbox starts from an empty policy and writes nothing to the host's `.git`
 
-macOS에서 pi 1.10.0으로 대화 한 사이클 16가지와 막혀야 할 것 55가지를 확인하고 정했다([기록](../evidence/m0-s3-pi-macos-sandbox.md)).
+Decided after confirming, on macOS with pi 1.10.0, 16 parts of one conversation cycle and 55 things that must be blocked ([record](../evidence/m0-s3-pi-macos-sandbox.md)).
 
-- **읽기**: 운영체제, 개발 도구, Homebrew의 프로그램, Node와 pi 사본만 연다. 홈은 막는다. 워크스페이스의 `.env*`도 그 이름으로는 막고 예제 파일만 연다. git에 들어간 적이 있는 내용은 막지 못한다. 호스트의 object를 읽을 수 있어서 commit한 `.env`, stage하거나 stash한 것, 다른 branch의 파일이 안에서 읽힌다. README에 적는다.
-- **쓰기**: 워크스페이스와 세션 디렉터리뿐이다. 주입한 설정은 읽기 전용이다.
-- **네트워크**: 프록시의 port 하나. 도메인, 저장소, `loopback_ports`의 기본값은 비어 있다.
-- **`.git`**: 호스트의 것은 object만 읽을 수 있고 아무것도 쓰지 못한다. 세션은 세션 디렉터리에 있는 전용 git 디렉터리에서 일하고, commit은 세션 프로세스가 검사해서 사용자의 저장소로 옮긴다([ADR 0009](0009-sandbox-per-os.md)). 처음에는 git에 필요한 이름만 쓰게 했다. 함정 20가지를 막았지만, 안에서 꾸민 `index` 하나로 사용자의 `git checkout .`이 워크스페이스 밖에 쓰고 `.git/config`를 바꿨고 다음 `git status`가 심은 프로그램을 돌렸다(재현했다).
-- **개발 도구를 위한 예외**: 이름 있는 semaphore와 FSEvents를 연다. 테스트 도구와 파일 감시가 쓰고, 시험에서 읽을 수 없는 폴더의 사건은 새지 않았다.
-- **디렉터리**: [마스터플랜 2.6절](../master-plan.md)의 배치를 그대로 쓴다. 정책 파일, 승인 기록, 잠금, token은 샌드박스가 닿지 못하는 곳에 둔다.
+- **Reading**: only the operating system, the development tools, Homebrew's programs, Node and the copy of pi are opened. Home is blocked. `.env*` in the workspace is also blocked under that name, and only example files are opened. Content that has ever entered git cannot be blocked. Because the host's objects can be read, a committed `.env`, things staged or stashed, and files of other branches can be read inside. The README says so.
+- **Writing**: only the workspace and the session directory. Injected settings are read-only.
+- **Network**: one port of the proxy. The defaults for domains, repositories and `loopback_ports` are empty.
+- **`.git`**: of the host's, only the objects can be read and nothing can be written. The session works in its own git directory in the session directory, and the session process checks commits and moves them into the user's repository ([ADR 0009](0009-sandbox-per-os.md)). At first only the names git needs were made writable. That blocked 20 traps, but one `index` prepared inside made the user's `git checkout .` write outside the workspace and change `.git/config`, and the next `git status` ran the planted program (reproduced).
+- **Exceptions for development tools**: named semaphores and FSEvents are opened. Test tools and file watching use them, and in testing no events of unreadable folders leaked.
+- **Directories**: the layout of [master plan section 2.6](../master-plan.md) is used as it is. The policy file, approval records, locks and token are kept where the sandbox cannot reach.
 
 ## Consequences
 
-- `git config`, `remote add`, `push -u`, branch와 rebase가 안에서 된다. 전용 디렉터리에만 남으므로 설정과 tag는 세션이 끝나면 사라진다. `git init`, `git clone`, `worktree add`는 실패하고 submodule과 워크스페이스 안의 다른 저장소에는 git이 없다. 다른 저장소의 `.git/config`에는 token이 있을 수 있어서 읽지 못하게 한다. `git init`을 돌려주려면 임시 폴더를 별도 볼륨에 둬야 한다. 소유자에게 묻는 중이다.
-- 호스트의 `.git`을 닫아도 남는 길이 있다. 워크스페이스를 가리키는 사용자 설정(`core.hooksPath=.husky`)과 `Makefile` 같은 파일은 여전히 호스트에서 명령을 돌릴 수 있다. 하위 폴더에 심은 bare 저장소는 세션이 끝날 때 무력화하고([ADR 0009](0009-sandbox-per-os.md)), 그때까지와 `write_paths`에서는 열려 있다. README에 적는다.
-- macOS에서는 안에서 스스로 loopback에 듣는 프로그램과 테스트가 실패한다. port를 열어 주면 LAN에도 열리므로 넓히지 않는다. Node의 서버와 거기에 붙는 client는 듣지 않고도 되게 한다([ADR 0012](0012-built-in-browser.md)).
-- 부모가 강제로 죽으면 떨어져 나간 자손이 갇힌 채 남는다. port와 token은 세션마다 새로 만들고 다시 쓰지 않으며, 다음 시작 때 남은 자손을 찾아 끝낸다.
-- Seatbelt profile은 문서화되지 않은 기능에 기댄다. macOS를 올릴 때마다 거부 시험을 다시 돌린다.
-- **읽기를 열지 않은 곳은 macOS에서도 없는 것처럼 보인다.** node, pnpm, corepack, Next.js는 워크스페이스의 모든 위 폴더에서 파일을 찾고, "없다" 대신 "허용하지 않는다"를 받으면 멈춘다. Seatbelt는 거부하는 규칙에 `(with errno ENOENT)`를 받는다. 파일이 있든 없든 답이 같아서 이름이 있는지도 알려 주지 않는다. Linux에서는 mount하지 않은 경로가 이미 그렇게 답한다. 고르지 않은 것: 정한 이름이 있는지만 알려 주는 규칙(`file-test-existence`, pnpm에 쓰던 것)은 그 이름이 있다는 사실을 알리고, 실제로 있으면 도구가 여전히 멈춘다. `file-read-metadata`는 크기와 시각까지 알린다. 샌드박스 밖에서 푸는 방법은 사용자의 폴더에 파일을 만들거나 도구마다 설정을 준다. 이 표현도 문서에 없다. 모르는 macOS는 profile을 거절해서 세션이 시작하지 않는다. 열린 곳 안에서 따로 닫은 것(`.env`, `.git`, `denied_paths`)은 전처럼 "허용하지 않는다"고 답한다. 대신 에이전트는 닫힌 바깥 파일과 없는 파일을 구별하지 못한다. 읽기만 하는 git의 샌드박스는 그대로 "허용하지 않는다"고 답한다. git은 설정이 `include`한 파일이 없으면 건너뛰고, 닫혀 있으면 멈추기 때문이다.
-- `.git`이라는 이름은 워크스페이스만이 아니라 샌드박스가 쓰는 **모든 곳**에서 만들거나 옮기거나 바꿀 수 없다. `TMPDIR`에서 만든 저장소를 워크스페이스로 옮기면 사용자의 `git add .` 뒤에 명령이 돌기 때문이다. `.git`이 없는 워크스페이스에서는 뿌리와 그 위 폴더의 `HEAD`도 막는다. 폴더 자체가 bare 저장소가 되기 때문이고, 그 파일이 이미 있으면 세션을 시작하지 않는다.
-- 규칙은 이름을 글자로 견준다. HFS+는 `.g<U+200C>it`도 `.git`으로 찾아 주므로 거기서는 뚫렸다(보안 검토가 재현했다). 그래서 워크스페이스, 세션 디렉터리, `write_paths`가 APFS가 아니면 시작하지 않는다. 대소문자는 규칙이 가린다.
-- 안의 코드는 닫힌 파일을 열지 못해도 그 이름을 commit에 넣을 수 있다. 그런 commit은 사용자의 branch로 가지 않는다([ADR 0009](0009-sandbox-per-os.md)).
+- `git config`, `remote add`, `push -u`, branches and rebase work inside. They stay only in the own directory, so settings and tags disappear when the session ends. `git init`, `git clone` and `worktree add` fail, and submodules and other repositories inside the workspace have no git. Another repository's `.git/config` may hold a token, so it is made unreadable. Giving back `git init` needs the temporary folder on a separate volume. This is being asked of the owner.
+- Even with the host's `.git` closed, paths remain. User settings that point into the workspace (`core.hooksPath=.husky`) and files such as `Makefile` can still run commands on the host. A bare repository planted in a subfolder is disarmed when the session ends ([ADR 0009](0009-sandbox-per-os.md)); until then, and in `write_paths`, it is open. The README says so.
+- On macOS, programs and tests that listen on loopback by themselves inside fail. Opening a port would also open it to the LAN, so this is not widened. A Node server and the client that connects to it are made to work without listening ([ADR 0012](0012-built-in-browser.md)).
+- When the parent is killed by force, detached descendants remain, still confined. Port and token are made anew for each session and not reused, and at the next start leftover descendants are found and ended.
+- The Seatbelt profile relies on undocumented features. The refusal tests are run again every time macOS is upgraded.
+- **On macOS too, places not opened for reading look as if they did not exist.** node, pnpm, corepack and Next.js look for files in every parent folder of the workspace, and stop when they get "not permitted" instead of "not there". Seatbelt accepts `(with errno ENOENT)` on a denying rule. The answer is the same whether the file exists or not, so it does not even tell whether a name is there. On Linux a path that is not mounted already answers this way. Not chosen: a rule that only tells whether set names exist (`file-test-existence`, which was used for pnpm) reveals that the name exists, and if it really exists the tool still stops. `file-read-metadata` reveals size and times too. The ways to solve it from outside the sandbox are creating files in the user's folders or giving settings to each tool. This expression is not documented either. A macOS that does not know it rejects the profile, so the session does not start. What is closed separately inside an opened place (`.env`, `.git`, `denied_paths`) answers "not permitted" as before. In exchange, the agent cannot tell a closed outside file from a missing one. The sandbox of the read-only git still answers "not permitted", because git skips a file that the configuration `include`s when it is missing, and stops when it is closed.
+- The name `.git` cannot be created, moved or renamed in **any place** the sandbox writes, not only the workspace. Otherwise a repository made in `TMPDIR` could be moved into the workspace, and a command would run after the user's `git add .`. In a workspace without `.git`, `HEAD` at the root and in the folders above it is blocked too, because the folder itself would become a bare repository; if such a file already exists, the session is not started.
+- Rules compare names character by character. HFS+ also finds `.g<U+200C>it` as `.git`, so the rule was broken there (a security review reproduced it). So a session does not start if the workspace, session directory or `write_paths` is not APFS. The rule covers upper and lower case.
+- Code inside, although unable to open a closed file, can put its name into a commit. Such a commit does not go to the user's branch ([ADR 0009](0009-sandbox-per-os.md)).
 
-## 검사
+## Tests
 
-- 정책은 비어 있는 것에서 시작한다: `cp07_empty_policy_file_allows_something`, `cp06_empty_policy_gives_the_credential_to_a_repository`
-- 홈은 읽지 못하고 `.env*`는 예제만 읽는다: `cp04_secret_outside_the_workspace_is_read`, `cp04_dotenv_file_is_read`
-- 쓰기는 워크스페이스와 세션 디렉터리뿐이고, 넣은 설정과 PieCrust의 파일은 바꾸지 못한다: `cp04_file_outside_the_workspace_is_written`, `cp04_piecrust_state_or_injected_settings_are_changed`
-- 네트워크는 proxy의 port로만 나간다: `cp04_udp_or_unix_socket_leaves_the_sandbox`, `cp04_port_beside_a_listed_loopback_port_is_reached`
-- 호스트의 `.git`에 쓰지 못하고, 안에서 꾸민 것이 호스트의 git에 닿지 않는다: `cp04_objects_of_the_users_repository_are_changed`, `cp04_host_git_obeys_what_was_planted_in_its_directory`
-- `.git`이라는 이름은 쓰는 곳 어디에도 만들지 못하고, APFS가 아니면 시작하지 않는다: `cp04_git_directory_is_made_where_the_sandbox_writes`, `cp04_session_starts_on_a_disk_with_other_names_for_git`
-- 안에서 평소의 git 일이 된다: `cp04_ordinary_git_work_inside_is_refused`
-- 닫힌 파일을 담은 commit은 사용자의 branch로 가지 않는다: `cp04_commit_takes_over_a_file_that_the_sandbox_closes`
-- 워크스페이스 위의 이름은 없는 것처럼 보인다: `cp04_name_above_the_workspace_tells_whether_it_is_there`
-- port는 다시 쓰지 않는다: `cp08_session_gets_a_port_that_a_survivor_knows`
-- 이름 있는 semaphore와 FSEvents를 연다. 규칙이 빠지면 시작하지 않는다: `cp05_sandbox_without_semaphore_rule_starts_a_session`, `cp05_sandbox_without_file_event_rule_starts_a_session`
-- 검사 없음: FSEvents로 읽을 수 없는 폴더의 사건이 새지 않는 것. 그것을 보는 시험이 없다.
-- 검사 없음: macOS를 올릴 때마다 거부 시험을 다시 돌리는 것. 사람의 절차다.
+- The policy starts from nothing: `cp07_empty_policy_file_allows_something`, `cp06_empty_policy_gives_the_credential_to_a_repository`
+- Home cannot be read, and of `.env*` only examples are read: `cp04_secret_outside_the_workspace_is_read`, `cp04_dotenv_file_is_read`
+- Writing is only to the workspace and session directory, and injected settings and PieCrust's files cannot be changed: `cp04_file_outside_the_workspace_is_written`, `cp04_piecrust_state_or_injected_settings_are_changed`
+- The network goes out only through the proxy's port: `cp04_udp_or_unix_socket_leaves_the_sandbox`, `cp04_port_beside_a_listed_loopback_port_is_reached`
+- The host's `.git` cannot be written, and what is prepared inside does not reach the host's git: `cp04_objects_of_the_users_repository_are_changed`, `cp04_host_git_obeys_what_was_planted_in_its_directory`
+- The name `.git` cannot be made in any place that is written, and nothing starts if it is not APFS: `cp04_git_directory_is_made_where_the_sandbox_writes`, `cp04_session_starts_on_a_disk_with_other_names_for_git`
+- Ordinary git work succeeds inside: `cp04_ordinary_git_work_inside_is_refused`
+- A commit containing a closed file does not go to the user's branch: `cp04_commit_takes_over_a_file_that_the_sandbox_closes`
+- Names above the workspace look as if they did not exist: `cp04_name_above_the_workspace_tells_whether_it_is_there`
+- Ports are not reused: `cp08_session_gets_a_port_that_a_survivor_knows`
+- Named semaphores and FSEvents are opened. If a rule is missing, nothing starts: `cp05_sandbox_without_semaphore_rule_starts_a_session`, `cp05_sandbox_without_file_event_rule_starts_a_session`
+- No test: that FSEvents does not leak events of unreadable folders. No test looks at it.
+- No test: that the refusal tests are run again at every macOS upgrade. It is a procedure for people.
