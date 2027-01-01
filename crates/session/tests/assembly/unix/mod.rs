@@ -51,6 +51,10 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use fixture::Tried;
+use piecrust_testkit::CountingAllocator;
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 type Test = (&'static str, fn() -> Tried);
 
