@@ -629,4 +629,7 @@ fn cp26_count_of_google_that_is_missing_or_in_another_form_is_taken_for_nothing(
         other[name] = json!(value);
         assert_eq!(ends(&other), End::Unsaid, "{name}: {other}");
     }
+    // No request has nothing in it.
+    let nothing = json!({"promptTokenCount": 0, "totalTokenCount": 0});
+    assert_eq!(ends(&nothing), End::Unsaid);
 }
