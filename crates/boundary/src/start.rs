@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use piecrust_policy::Policy;
 use piecrust_policy::cost::Model;
 use piecrust_policy::domain::HostDenial;
+use piecrust_policy::images::By as Painter;
 use piecrust_policy::llm::shown;
 use piecrust_policy::makers::{self, Maker, own};
 use piecrust_policy::mcp::{self, Address};
@@ -25,7 +26,7 @@ use piecrust_policy::path::PathFlavor;
 use piecrust_policy::search::By;
 use piecrust_protocol::instructions::Instructions;
 use piecrust_protocol::{MAX_MODELS_FILE, MODELS_FILE};
-use piecrust_proxy::{Config, Makers, Proxy, Search, Spending};
+use piecrust_proxy::{Config, Makers, Pictures, Proxy, Search, Spending};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -108,6 +109,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
     (
         "features/host-command/index.ts",
         include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
+    ),
+    (
+        "features/image/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/image/index.ts"),
     ),
     (
         "features/search/index.ts",
@@ -199,6 +204,7 @@ pub struct Started {
     spending: Spending,
     opened: Opened,
     search: Search,
+    images: Pictures,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -785,6 +791,7 @@ async fn begin(
         programs,
         models: proxy.models(),
         search: search.clone(),
+        images: images.clone(),
         mcp: mcp.clone(),
     };
     let servers = Servers {
@@ -980,6 +987,7 @@ async fn begin(
         spending,
         opened,
         search,
+        images,
         surroundings,
         files,
         points,
@@ -1363,12 +1371,14 @@ impl Started {
     }
 
     /// Whether the session only plans from now on. When this returns with `true`, no push, new
-    /// host or host command is asked about or starts any more: see [`Approvals::plan`].
+    /// host or host command is asked about or starts any more: see [`Approvals::plan`]. No
+    /// description of an image leaves any more either.
     ///
     /// That the agent changes no file is only what the extension sees to. The rules of the sandbox
     /// are fixed when it starts. Fails if the extension could not be told, and the rest holds
     /// all the same.
     pub async fn plan(&self, plans: bool) -> io::Result<()> {
+        self.images.plan(plans);
         self.approvals.plan(plans).await;
         let Some(directory) = self.directory() else {
             return Err(io::Error::other("세션이 끝났습니다"));
@@ -1468,6 +1478,26 @@ impl Started {
     /// does, and a search that has left already is answered.
     pub fn search(&self, by: Option<&'static By>) {
         self.search.switch(by);
+    }
+
+    /// The same for the images, with [`images`](Self::images).
+    pub fn opening_images(
+        &self,
+        by: &'static Painter,
+    ) -> Option<impl Future<Output = Result<(), Refusal>> + Send + use<>> {
+        let (images, opened) = (self.images.clone(), self.opened.clone());
+        (!images.keys().is_open(by.maker)).then_some(async move {
+            if images.is_lost() {
+                return Err(Refusal::Images);
+            }
+            opened.open_in(images.keys(), by.maker).await
+        })
+    }
+
+    /// Who makes images for the agent from now on. Only the user says so. With `None` nobody does,
+    /// and one that was asked for already still comes.
+    pub fn images(&self, by: Option<&'static Painter>) {
+        self.images.switch(by);
     }
 
     /// The servers that run in the sandbox.

@@ -6,6 +6,7 @@ use piecrust_policy::makers::NOT_CHOSEN;
 use serde::{Deserialize, Serialize};
 
 use crate::cost::Cost;
+use crate::images;
 use crate::question::Asked;
 use crate::queue::Queue;
 use crate::status::{Compacted, Compacting, Order, PLAN, Question, Report, Status, tokens};
@@ -67,6 +68,10 @@ pub enum Event {
     Searches(Option<String>),
     /// The same, but its key is still being read. No search leaves before that.
     SearchAwaits(String),
+    /// Who makes images for the agent from now on, by its name for the user, or nobody.
+    Images(Option<String>),
+    /// The same, but its key is still being read. No description leaves before that.
+    ImagesAwait(String),
     /// The end of what the harness wrote on its stderr.
     HarnessStderr(String),
 
@@ -221,6 +226,10 @@ pub struct Session {
     searches: Option<Text>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     search_waits: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    images: Option<Text>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    images_wait: bool,
     #[serde(default)]
     queue: Queue,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -279,26 +288,37 @@ impl Session {
         self.search_waits
     }
 
+    /// Who makes images for the agent, while the user lets it. It is known outside.
+    pub fn images(&self) -> Option<&Text> {
+        self.images.as_ref()
+    }
+
+    /// Whether the key of who makes them is still being read. The user can turn it off already.
+    pub fn images_wait(&self) -> bool {
+        self.images_wait
+    }
+
     /// The plan that waits for the user. It comes from inside.
     pub fn proposal(&self) -> Option<&Text> {
         self.status.note(PLAN).filter(|_| self.plans)
     }
 
-    /// Whether it plans, whether it searches the web, and what is to do, in one line. Nothing if
-    /// there is none of it.
+    /// Whether it plans, whether it searches the web and has images made, and what is to do, in one
+    /// line. Nothing if there is none of it.
     pub fn aim(&self) -> Option<String> {
         let plans = match self.proposal() {
             Some(_) => Some("계획 모드 · 제안한 계획이 기다립니다"),
             None => self.plans.then_some("계획 모드"),
         };
-        let searches = self.searches.as_ref();
-        let state = if self.search_waits {
-            "켜는 중"
-        } else {
-            "켜짐"
+        let switched = |name: &str, by: &Option<Text>, waits: bool| {
+            let state = if waits { "켜는 중" } else { "켜짐" };
+            let by = by.as_ref()?;
+            Some(format!("{name} {state} ({})", by.as_str()))
         };
-        let searches = searches.map(|by| format!("웹 검색 {state} ({})", by.as_str()));
-        let parts = plans.map(str::to_owned).into_iter().chain(searches);
+        let searches = switched("웹 검색", &self.searches, self.search_waits);
+        let images = switched(images::NAME, &self.images, self.images_wait);
+        let parts = plans.map(str::to_owned).into_iter();
+        let parts = parts.chain(searches).chain(images);
         let parts: Vec<String> = parts.chain(self.status.todo_line()).collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
@@ -359,7 +379,8 @@ impl Session {
             | Order::Fast { .. }
             | Order::Fallback { .. }
             | Order::Limit(_)
-            | Order::Search(_) => self.turn != Turn::Ended,
+            | Order::Search(_)
+            | Order::Images(_) => self.turn != Turn::Ended,
             Order::Plan(plans) => self.turn != Turn::Ended && *plans != self.plans,
             Order::RefusePlan => self.turn != Turn::Ended && self.plans,
         };
@@ -430,6 +451,7 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
         Event::HarnessExited => {
             session.turn = Turn::Ended;
             (session.searches, session.search_waits) = (None, false);
+            (session.images, session.images_wait) = (None, false);
             session.cut_open_items();
             session.cut_shell();
             session.status.rest();
@@ -442,6 +464,12 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
         }
         Event::SearchAwaits(by) => {
             (session.searches, session.search_waits) = (Some(Text::new(&by)), true);
+        }
+        Event::Images(by) => {
+            (session.images, session.images_wait) = (by.as_deref().map(Text::new), false);
+        }
+        Event::ImagesAwait(by) => {
+            (session.images, session.images_wait) = (Some(Text::new(&by)), true);
         }
         Event::HarnessStderr(text) => session.say(Item::HarnessStderr(Text::new(&text))),
         Event::PromptAnswered(number, answer) => {
@@ -612,9 +640,11 @@ impl Session {
                 return Vec::new();
             }
             // The session process does it, and says so with an event of its own.
-            Order::Fast { .. } | Order::Fallback { .. } | Order::Limit(_) | Order::Search(_) => {
-                return Vec::new();
-            }
+            Order::Fast { .. }
+            | Order::Fallback { .. }
+            | Order::Limit(_)
+            | Order::Search(_)
+            | Order::Images(_) => return Vec::new(),
             Order::Model(_) | Order::Effort(_) => {}
         }
         vec![Effect::Order(order)]

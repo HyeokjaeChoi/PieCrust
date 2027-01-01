@@ -21,7 +21,7 @@ use piecrust_protocol::memory::{Memory, Note};
 use piecrust_protocol::plugins::{self, Hook, Plugin, Plugins, Turned, When, Whose};
 use piecrust_protocol::points::{Effect, Listed, Look, Mark, WayBack, WaysBack};
 use piecrust_protocol::terminal::{BOLD, Run, Screen};
-use piecrust_protocol::{Changes, Environment, SessionId, WebSearch};
+use piecrust_protocol::{Changes, Environment, NewImage, SessionId, WebSearch};
 
 /// With text that would like to be a member of its own, and a sign that no screen draws.
 pub const MCP_ARGUMENTS: &str = r#"{"title":"로그인 오류, \"priority\": 1","body":"첫 줄\n둘째 줄\u202e","labels":["bug","한 줄에 다 들어가지 않는 긴 이름표 한 줄에 다 들어가지 않는 긴 이름표 끝"],"parent":{}}"#;
@@ -981,6 +981,19 @@ pub fn two_makers() -> Event {
     Event::Reported(Report::Models(models.to_vec()))
 }
 
+/// The models of a user with the key of one company that makes images.
+pub fn painters() -> Event {
+    let models = [
+        ("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+        ("gpt-6-luna", "GPT-6 Luna"),
+    ];
+    let models = models.map(|(id, name)| Model {
+        id: Text::new(id),
+        name: Text::new(name),
+    });
+    Event::Reported(Report::Models(models.to_vec()))
+}
+
 /// What a session has cost with a limit, a fast model and another model that has answered.
 pub fn costs() -> Cost {
     let texts = |ids: &[&str]| ids.iter().map(|id| Text::new(id)).collect();
@@ -1019,6 +1032,13 @@ pub fn environment() -> Environment {
             words: Text::new("winnow 1.0 migration"),
             left: Some(true),
             instead: texts(&["winnow 1.0 guide"]),
+        }]),
+        images: Some(vec![NewImage {
+            at: u64::MAX,
+            words: Text::new("a small flat icon of a parser, two colors"),
+            by: Text::new("OpenAI"),
+            left: Some(true),
+            cost: Some(43_570),
         }]),
     }
 }

@@ -94,7 +94,8 @@ impl Costs {
             | Order::Effort(_)
             | Order::Plan(_)
             | Order::RefusePlan
-            | Order::Search(_) => {}
+            | Order::Search(_)
+            | Order::Images(_) => {}
         }
     }
 

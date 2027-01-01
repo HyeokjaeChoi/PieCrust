@@ -17,6 +17,7 @@ mod cp25;
 mod cp26;
 mod cp27;
 mod cp30;
+mod cp35;
 mod doctor;
 mod explore;
 mod files;
@@ -250,6 +251,13 @@ tests! {
         cp30_conversation_over_a_router_goes_to_another_company
         cp30_session_without_its_first_key_does_not_open_or_sends_unasked
         cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked;
+    cp35:
+        cp35_code_inside_turns_the_images_on
+        cp35_switch_names_another_company_than_the_one_that_gets_the_words
+        cp35_next_session_makes_images_by_itself
+        cp35_image_is_made_in_plan_mode
+        cp35_image_replaces_a_file_or_is_paid_without_a_place
+        cp35_image_is_written_outside_the_workspace;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token

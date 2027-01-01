@@ -80,7 +80,7 @@ use piecrust_core::{Event, Session, Text};
 use serde::{Deserialize, Serialize};
 
 pub use ask::{Ask, Changes, Found};
-pub use environment::{Environment, Section, WebSearch};
+pub use environment::{Environment, NewImage, Section, WebSearch};
 pub use frame::{Broken, Incoming, MAX_FRAME, encode};
 pub use kept::{Hit, Kept, KeptAnswer, LostFolder, MAX_KEPT, MAX_NAME, Weighed};
 pub use places::{

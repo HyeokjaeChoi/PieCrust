@@ -21,7 +21,7 @@ use piecrust_core::cost::Cost;
 use piecrust_core::find::Words;
 use piecrust_core::status::{Compacted, Effort, Order, Report};
 use piecrust_core::{
-    Block, Effect, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, step,
+    Block, Effect, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, images, step,
 };
 use piecrust_protocol::SessionId;
 use piecrust_protocol::memory::{Memory, Note, Remember};
@@ -282,6 +282,8 @@ impl Replay {
             "makers" => vec![fixtures::two_makers()],
             "searching" => vec![Event::Searches(Some(SEARCHED_BY.into()))],
             "search-waits" => vec![Event::SearchAwaits(SEARCHED_BY.into())],
+            "picturing" => vec![fixtures::painters(), Event::Images(Some("OpenAI".into()))],
+            "painters" => vec![fixtures::painters()],
             _ => Vec::new(),
         }
     }
@@ -822,6 +824,10 @@ impl Process {
         }
         if let Order::Search(by) = &order {
             self.event(Event::Searches(by.as_ref().map(|_| SEARCHED_BY.into())))?;
+        }
+        if let Order::Images(by) = &order {
+            let by = by.as_deref().and_then(images::named);
+            self.event(Event::Images(by.map(|by| by.maker.name.to_owned())))?;
         }
         for effect in self.event(Event::Ordered(order))? {
             let status = self.session.status();

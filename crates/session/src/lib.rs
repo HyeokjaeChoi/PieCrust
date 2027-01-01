@@ -81,6 +81,7 @@ use piecrust_boundary::{
     McpToken, NotBrought, Notes, Outside, Programs, Refusal, Servers, Settle, SignIns, Started,
     Surroundings, Terminal, UserEnvironment, WithoutGit, not_chosen,
 };
+use piecrust_core::images;
 use piecrust_core::keys::OWN;
 use piecrust_core::makers::{self, Maker};
 use piecrust_core::search::{self, By};
@@ -376,6 +377,8 @@ enum Next {
     NotOpened(String),
     /// The same for the web search.
     NotSearching(String),
+    /// The same for the images.
+    NotPicturing(String),
 }
 
 /// Reads the key that an order of the user needs, and then gives the order again.
@@ -393,6 +396,8 @@ struct Loop {
     opening: Option<Opening>,
     /// The same for the switch of the web search.
     opening_search: Option<Opening>,
+    /// The same for that of the images.
+    opening_images: Option<Opening>,
     /// Who waits until that is decided.
     undecided: Vec<oneshot::Sender<()>>,
     /// The UIs in other processes. `None` for a session that only its [`Handle`]s use.
@@ -527,6 +532,7 @@ fn begin(
         model: started.model.clone().ok(),
         opening: None,
         opening_search: None,
+        opening_images: None,
         undecided: Vec::new(),
         // The other one is closed.
         before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
@@ -757,6 +763,7 @@ impl Loop {
                 costs,
                 opening,
                 opening_search,
+                opening_images,
                 ..
             } = self;
             let came_or_left = async {
@@ -792,6 +799,7 @@ impl Loop {
                             Some(lines) = point_news.recv() => Next::News(Some(lines)),
                             chosen = opened(opening) => chosen,
                             switched = opened(opening_search) => switched,
+                            switched = opened(opening_images) => switched,
                         }
                     } => Some(next),
                 }
@@ -841,6 +849,11 @@ impl Loop {
                 Next::NotSearching(why) => {
                     self.search(started, None);
                     self.explain(format!("웹 검색을 켜지 못했습니다. {why}"));
+                    continue;
+                }
+                Next::NotPicturing(why) => {
+                    self.picture(started, None);
+                    self.explain(format!("이미지 만들기를 켜지 못했습니다. {why}"));
                     continue;
                 }
                 Next::Command(Some(Command::Abort(run))) => {
@@ -987,6 +1000,22 @@ impl Loop {
                         }
                         continue;
                     }
+                    // It stays as it is when the model changes: the user has chosen this company
+                    // by its name.
+                    if let Order::Images(by) = &order {
+                        let by = by.as_deref().and_then(images::named);
+                        let opens = by.and_then(|by| started.opening_images(by));
+                        let opens = opens.map(|opens| then(opens, &order, Next::NotPicturing));
+                        self.opening_images = opens;
+                        if let Some(by) = by.filter(|_| self.opening_images.is_some()) {
+                            // Nor to the company that it was before.
+                            started.images(None);
+                            drop(self.step(Event::ImagesAwait(by.maker.name.to_owned())));
+                        } else {
+                            self.picture(started, by);
+                        }
+                        continue;
+                    }
                     // Before any screen says that it plans, and after all say that it does not.
                     if let Order::Plan(true) = order {
                         self.plan(started, true).await;
@@ -1080,6 +1109,17 @@ impl Loop {
         drop(self.step(Event::Searches(by.map(|by| by.maker.name.to_owned()))));
         if by.is_some() {
             started.search(by);
+        }
+    }
+
+    /// The same for the images.
+    fn picture(&mut self, started: &Started, by: Option<&'static images::By>) {
+        if by.is_none() {
+            started.images(None);
+        }
+        drop(self.step(Event::Images(by.map(|by| by.maker.name.to_owned()))));
+        if by.is_some() {
+            started.images(by);
         }
     }
 

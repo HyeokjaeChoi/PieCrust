@@ -8,9 +8,9 @@ use piecrust_policy::cost::{FAST, all_stand_ins};
 use piecrust_policy::makers::{self, Maker};
 use serde::{Deserialize, Serialize};
 
-use crate::search;
 use crate::source::{Source, Sourced};
 use crate::transcript::Text;
+use crate::{images, search};
 
 /// Models that can be offered, and bytes of the name or the id of one.
 const MAX_MODELS: usize = 96;
@@ -273,6 +273,9 @@ pub enum Order {
     /// Let the maker with this name search the web for the agent from now on, or nobody. The user
     /// has confirmed [`search::switch`](crate::search::switch).
     Search(Option<String>),
+    /// Let the maker with this name make images for the agent from now on, or nobody. The user has
+    /// confirmed what [`images::choices`](crate::images::choices) says of it.
+    Images(Option<String>),
 }
 
 /// What the harness tells only when it is asked. The answer is a [`Report`].
@@ -367,6 +370,10 @@ impl Status {
             Order::Search(by) => by.as_deref().is_none_or(|by| {
                 let now = search::by(self, self.maker());
                 now.is_some_and(|now| now.maker.id == by)
+            }),
+            Order::Images(by) => by.as_deref().is_none_or(|by| {
+                let by = images::named(by);
+                by.is_some_and(|by| images::has_key(self, by.maker))
             }),
         }
     }

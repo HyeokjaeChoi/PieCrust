@@ -4,6 +4,7 @@ import { askUser } from "./features/ask-user/index.ts";
 import { explore } from "./features/explore/index.ts";
 import { hooks } from "./features/hooks/index.ts";
 import { hostCommand } from "./features/host-command/index.ts";
+import { image } from "./features/image/index.ts";
 import { jobs } from "./features/jobs/index.ts";
 import { mcpTools } from "./features/mcp-tools/index.ts";
 import { plan } from "./features/plan/index.ts";
@@ -24,6 +25,7 @@ import { todo } from "./features/todo/index.ts";
 export default async function piecrust(pi: ExtensionAPI): Promise<void> {
   hostCommand(pi);
   search(pi);
+  image(pi);
   plan(pi);
   todo(pi);
   jobs(pi);
