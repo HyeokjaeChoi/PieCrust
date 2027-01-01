@@ -196,6 +196,7 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Port<S, Page>
 fn standing<S: 'static>(goal: &Goal, plans: bool, k: &Kit, port: Port<S, Page>) -> Vec<El> {
     let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
     let words = col()
+        .key("goal words")
         .w_full()
         .gap(S2)
         .child(paragraph(goal.text().as_str(), theme::UI, k.fg.neutral))
@@ -208,12 +209,15 @@ fn standing<S: 'static>(goal: &Goal, plans: bool, k: &Kit, port: Port<S, Page>) 
     );
 
     let ask = port.ask;
-    let order = |words: &str, order: Order| {
+    // Each button has a key of its own, so that what takes the place of another does not take the
+    // keyboard from it: a press that was meant to end the goal must not begin it anew.
+    let order = |words: &'static str, order: Order| {
         button(words, k)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 ask(state, Request::Send(Command::Order(order.clone())), tx);
             })
             .build(k)
+            .key(words)
     };
     let buttons = row().w_full().gap(S2).flex_wrap();
     let (buttons, below) = if goal.goes() {
@@ -237,13 +241,15 @@ fn standing<S: 'static>(goal: &Goal, plans: bool, k: &Kit, port: Port<S, Page>) 
             (page.anew, page.wrong) = (true, None);
             tx.focus(TEXT, tx.by_keys());
         });
+        // It stands last: a second click on where the goal was ended must not find it.
         let buttons = buttons
-            .child(go_on.build(k))
-            .child(new.build(k))
-            .child(order("치우기", Order::EndGoal));
+            .child(new.build(k).key("새 목표 정하기"))
+            .child(order("치우기", Order::EndGoal))
+            .child(go_on.build(k).key("이어 가기"));
         (buttons, "이어 가면 실행을 처음부터 다시 셉니다")
     };
-    content.push(col().w_full().gap(S2).child(buttons).child(note(below)));
+    let buttons = col().key("goal buttons").w_full().gap(S2).child(buttons);
+    content.push(buttons.child(note(below)));
     content
 }
 

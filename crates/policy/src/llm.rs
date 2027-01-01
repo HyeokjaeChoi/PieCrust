@@ -238,22 +238,25 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
 }
 
 /// Whether the last user message starts with the side-question marker written by `features/aside`.
+/// A maker gets its text as it is or as one part, and the Responses kind calls the list `input`.
 fn has_aside(json: &Json<'_>) -> bool {
     const MARK: &str = "[PieCrust side question]";
-    let Some(messages) = json.member("messages") else {
+    let Some(messages) = json.member("messages").or_else(|| json.member("input")) else {
         return false;
     };
     let last = messages.items().iter().rfind(
         |message| matches!(message.member("role"), Some(Json::Text(role)) if role == "user"),
     );
-    let Some(Json::List(parts)) = last.and_then(|message| message.member("content")) else {
-        return false;
+    let text = match last.and_then(|message| message.member("content")) {
+        Some(Json::List(parts)) => match parts.as_slice() {
+            [part] if matches!(part.member("type"), Some(Json::Text(kind)) if kind == "text" || kind == "input_text") => {
+                part.member("text")
+            }
+            _ => None,
+        },
+        content => content,
     };
-    let [part] = parts.as_slice() else {
-        return false;
-    };
-    matches!(part.member("type"), Some(Json::Text(kind)) if kind == "text")
-        && matches!(part.member("text"), Some(Json::Text(text)) if text.starts_with(MARK))
+    matches!(text, Some(Json::Text(text)) if text.starts_with(MARK))
 }
 
 /// Writes the request without its last bracket and without what is not its to say. The second

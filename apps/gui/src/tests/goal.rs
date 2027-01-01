@@ -331,3 +331,41 @@ fn cp31_gui_line_above_the_input_does_not_open_the_goal() {
         assert_eq!(ui.sent(), []);
     }
 }
+
+#[test]
+fn cp31_gui_second_click_of_a_double_click_begins_the_goal_anew() {
+    let mut ui = open(fixtures::goal_session(2, None));
+    let place = ui
+        .window
+        .core()
+        .find_click_point_by_role(None, "button", END);
+    let (x, y) = place.unwrap();
+    let click = |ui: &mut Ui| {
+        ui.window.pointer_move(x, y);
+        ui.window.pointer_down(x, y);
+        ui.window.pointer_up(x, y);
+        ui.settle();
+    };
+    click(&mut ui);
+    assert_eq!(ui.sent(), [Command::Order(Order::EndGoal)]);
+    ui.events([Event::Ordered(Order::EndGoal)]);
+    click(&mut ui);
+    assert_eq!(ui.sent(), []);
+}
+
+#[test]
+fn cp31_gui_enter_begins_a_goal_anew_that_ended_under_the_keyboard() {
+    let mut ui = open(fixtures::goal_session(2, None));
+    for _ in 0..40 {
+        if ui.keyboard() == END {
+            break;
+        }
+        ui.press(Key::Tab);
+    }
+    assert_eq!(ui.keyboard(), END);
+    ui.events([Event::Ordered(Order::EndGoal)]);
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+    // No other button has taken the keyboard over either: one would have opened the form.
+    assert!(!has_form(&ui), "{:#?}", ui.texts());
+}
