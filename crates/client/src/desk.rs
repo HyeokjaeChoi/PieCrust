@@ -163,6 +163,7 @@ impl Desk {
             | Update::Servers(_)
             | Update::Kept(..)
             | Update::Diagnosis(_)
+            | Update::PartOpened(..)
             | Update::Sessions(_) => {}
         }
     }

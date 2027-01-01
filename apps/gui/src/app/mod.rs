@@ -514,7 +514,7 @@ impl App {
                 }
             }
             // `servers` has them.
-            Update::Servers(_) => {}
+            Update::Servers(_) | Update::PartOpened(..) => {}
             Update::Sessions(entries) => self.listed(entries),
             Update::Kept(kept, answer) => self.kept(kept, answer),
             Update::Approval(event) => {

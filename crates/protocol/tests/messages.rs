@@ -23,7 +23,7 @@ use piecrust_protocol::instructions::{
 use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::mcp::{self, Mcp};
 use piecrust_protocol::memory::{Memory, Note, Remember};
-use piecrust_protocol::parts::{self, Made, Part, StartParts};
+use piecrust_protocol::parts::{self, Made, StartParts};
 use piecrust_protocol::plugins::{Hook, Manage, Plugin, Plugins, Turned, When, Whose};
 use piecrust_protocol::points::{At, Effect, Listed, Look, Mark, Restore, WayBack, WaysBack};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
@@ -214,6 +214,7 @@ fn cost() -> Cost {
         held: 2,
         uncounted: 3,
         guessed: 4,
+        given: 9,
         fast: vec![Text::new("m")],
         fallbacks: vec![Text::new("n")],
         advice: true,
@@ -1184,8 +1185,8 @@ fn cp11_message_changes_without_a_new_version() {
     ));
 }
 
-fn proposed() -> Vec<Part> {
-    vec![Part::new("a", "b\nc"), Part::new("가", "d")]
+fn proposed() -> Vec<parts::Part> {
+    vec![parts::Part::new("a", "b\nc"), parts::Part::new("가", "d")]
 }
 
 fn parts_look() -> parts::Look {

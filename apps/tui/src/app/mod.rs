@@ -665,7 +665,7 @@ impl App {
                 }
             }
             // `servers` has them.
-            Update::Servers(_) => {}
+            Update::Servers(_) | Update::PartOpened(..) => {}
             Update::Event(event) => {
                 // The run may have changed what is on the page, and so may what PieCrust did
                 // after it and tells of.
