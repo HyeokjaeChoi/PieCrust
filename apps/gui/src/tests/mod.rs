@@ -27,6 +27,7 @@ mod review;
 mod search;
 mod sessions;
 mod settings;
+mod standing;
 mod terminal;
 mod undo;
 mod untrusted;
