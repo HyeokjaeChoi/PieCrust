@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use piecrust_core::Text;
 use piecrust_core::cost::{Cost, dollars, name};
 use piecrust_core::status::Order;
-use piecrust_policy::cost::{Ledger, NotSent};
+use piecrust_policy::cost::{Ledger, NotSent, known};
+use piecrust_policy::llm::shown;
 use piecrust_proxy::{Account, News, Spending};
 use tokio::sync::{mpsc, watch};
 
@@ -38,7 +39,8 @@ pub fn not_chosen(model: &str) -> String {
     format!(
         "고르지 않은 모델 {}에 요청이 나갔습니다. 서브에이전트나 샌드박스 안의 코드가 보낸 것일 수 \
          있고, 비용에 들어갑니다.",
-        name(model)
+        // Code inside makes up names.
+        known(model).map_or_else(|| shown(model), |known| known.name.to_owned())
     )
 }
 
@@ -256,5 +258,6 @@ mod tests {
         );
         // A name of code inside is shown as it is, and it was made harmless before.
         assert!(not_chosen("gpt-x").contains("모델 gpt-x에 요청"));
+        assert!(not_chosen("a\u{1b}b").contains("모델 a?b에 요청"));
     }
 }

@@ -354,7 +354,7 @@ fn part(value: Option<&Json<'_>>) -> Option<u64> {
 
 /// The same for the Responses kind. If it does not say what was written to the cache, all of the rest
 /// may have been.
-fn in_responses(usage: &Json<'_>) -> Option<Tokens> {
+pub(crate) fn in_responses(usage: &Json<'_>) -> Option<Tokens> {
     let details = match usage.member("input_tokens_details") {
         None | Some(Json::Null) => None,
         Some(value @ Json::Object(_)) => Some(value),

@@ -149,6 +149,7 @@ fn filled(name: &str, k: &Kit, ground: Ground, ink: Color) -> Button {
         .is_increased_contrast()
         .then_some((1.0, k.stroke.contrast));
     Button::of(rune_kit::Button::new(name))
+        .named(name)
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Large)
         .skin_with(move |skin| {
@@ -412,7 +413,9 @@ pub(crate) fn icon_button(k: &Kit, sign: &'static Icon, name: &str) -> IconButto
 /// pointer.
 pub(crate) fn faint_button(k: &Kit, sign: &'static Icon, name: &str) -> IconButton {
     let (rest, over, ground) = (k.fg.subtle, k.fg.neutral, k.bg.neutral_weak);
-    icon_button(k, sign, name).skin_with(move |skin| inked(skin, rest, ground).icon_hover(over))
+    icon_button(k, sign, name)
+        .named(name)
+        .skin_with(move |skin| inked(skin, rest, ground).icon_hover(over))
 }
 
 /// The ground under the pointer is one that shows on the page and on the column at its side.
@@ -679,26 +682,25 @@ pub(crate) fn turning(sign: &'static Icon, ink: Color) -> El {
 pub(crate) fn swapping(sign: &'static Icon, name: &str, idle: bool, k: &Kit) -> IconButton {
     let (resting, ink) = (k.bg.neutral_weak.rest, k.fg.subtle);
     let (ground, on) = (k.bg.accent_solid, k.fg.on_accent);
-    IconButton::of(rune_kit::IconButton::from_el_with(move |ink| {
-        turning(sign, ink)
-    }))
-    .variant(IconButtonVariant::Contrast)
-    .control_size(ControlSize::ExtraLarge)
-    // A flat ground, as everything else has.
-    .skin_with(move |skin| {
-        let skin = skin.sheen(None).disabled_opacity(1.0).shadows(Vec::new());
-        if idle {
-            return skin.fill(resting).hover(resting).pressed(resting).icon(ink);
-        }
-        skin.fill(ground.rest)
-            .hover(ground.hover)
-            .pressed(ground.pressed)
-            .icon(on)
-    })
-    .aria_disabled(idle)
-    .press_on_return(true)
-    .label(name)
-    .help(name)
+    let button = rune_kit::IconButton::from_el_with(move |ink| turning(sign, ink));
+    IconButton::of(button)
+        .variant(IconButtonVariant::Contrast)
+        .control_size(ControlSize::ExtraLarge)
+        // A flat ground, as everything else has.
+        .skin_with(move |skin| {
+            let skin = skin.sheen(None).disabled_opacity(1.0).shadows(Vec::new());
+            if idle {
+                return skin.fill(resting).hover(resting).pressed(resting).icon(ink);
+            }
+            skin.fill(ground.rest)
+                .hover(ground.hover)
+                .pressed(ground.pressed)
+                .icon(on)
+        })
+        .aria_disabled(idle)
+        .press_on_return(true)
+        .label(name)
+        .help(name)
 }
 
 /// What a button just copied, for as long as it says so. One serves all buttons of a page.

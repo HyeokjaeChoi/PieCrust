@@ -259,7 +259,8 @@ tests! {
         cp27_next_session_searches_by_itself
         cp27_search_stays_on_while_pi_does_not_read
         cp27_key_that_comes_late_turns_the_search_on_again
-        cp27_switch_names_another_company_than_the_one_that_gets_the_words;
+        cp27_switch_names_another_company_than_the_one_that_gets_the_words
+        cp27_search_goes_on_over_a_company_that_the_user_did_not_read;
     cp30:
         cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after
         cp30_session_opens_the_maker_that_pi_names
@@ -278,7 +279,9 @@ tests! {
         cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted
         cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_there
         cp30_conversation_with_google_breaks_off_or_is_stored_there
-        cp30_session_without_its_first_key_does_not_open_or_sends_unasked;
+        cp30_conversation_over_a_router_goes_to_another_company
+        cp30_session_without_its_first_key_does_not_open_or_sends_unasked
+        cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked;
     cp31:
         cp31_goal_runs_past_its_number_or_shows_our_words_as_the_users
         cp31_word_of_the_agent_does_not_end_the_goal_or_passes_for_a_fact

@@ -506,9 +506,16 @@ impl Run {
         }
         // The option is the user's yes.
         if self.args.web_search && ready {
-            let switch = search::switch(self.session.searches().is_some());
-            ready = switch.on && !self.session.search_waits();
-            if !switch.on && !search_ordered {
+            if let Some(missing) = search::missing(&self.session) {
+                return self.stop(Outcome::Failed(missing));
+            }
+            let switch = search::switch(&self.session);
+            let on = switch.as_ref().is_some_and(|switch| switch.on);
+            ready = on && !self.session.search_waits();
+            if let Some(switch) = switch
+                && !on
+                && !search_ordered
+            {
                 self.say("notice", &switch.about);
                 order = Some(switch.order);
                 search_ordered = true;
@@ -933,6 +940,47 @@ mod tests {
         assert!(matches!(ends(false, false, failed()), Outcome::Failed(_)));
         // One that has its answer has waited for nothing.
         assert!(matches!(ends(true, true, Outcome::Done), Outcome::Done));
+    }
+
+    /// The option is a yes to a search that a key is needed for.
+    #[test]
+    fn cp27_headless_run_goes_on_without_the_search_that_was_asked_for() {
+        let asked = |model: &str| {
+            let mut run = running(false);
+            let models = vec![Model {
+                id: Text::new(model),
+                name: Text::new("m"),
+            }];
+            drop(step(
+                &mut run.session,
+                Event::Reported(Said::Models(models)),
+            ));
+            run.args.web_search = true;
+            run.phase = Phase::Choosing {
+                since: Instant::now(),
+                model: false,
+                effort: false,
+                limit: false,
+                search: false,
+            };
+            run.choose();
+            run
+        };
+        let run = asked("MiniMax-M4");
+        let why = "웹 검색에는 Anthropic이나 OpenAI의 API key가 있어야 합니다.";
+        let ended = &run.ending;
+        assert!(matches!(ended, Some((Outcome::Failed(said), _)) if said == why));
+        // With one of them it orders the search, says who gets the words, and waits.
+        for (model, gets) in [
+            ("claude-sonnet-5-5", "Brave Search 등)로 나갑니다"),
+            ("gpt-6-luna", "묻지 않고 OpenAI로 나갑니다"),
+        ] {
+            let run = asked(model);
+            assert!(run.ending.is_none());
+            assert!(matches!(run.phase, Phase::Choosing { search: true, .. }));
+            let said = run.report.said.borrow();
+            assert!(said.iter().any(|line| line.contains(gets)), "{said:?}");
+        }
     }
 
     #[test]

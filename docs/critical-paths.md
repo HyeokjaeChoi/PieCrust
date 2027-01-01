@@ -89,7 +89,7 @@ M7의 브라우저 2단계가 더한 것은 CP-24다. `boundary::browser::tests`
 M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `sandbox`의 시험은 진짜 셸을 진짜 장치에 띄워 다른 터미널을 노리고, 같은 일을 에이전트의 샌드박스와 샌드박스 밖에서도 해 본다. `boundary::terminal`의 시험은 격자와 키의 번호를 본다. 조립한 세션에서는 진짜 pi 옆에서 셸을 돌린다. 끝난 것은 이름 있는 pipe로 안다.
 M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. `assembly`의 테스트는 진짜 pi와 안의 도구로 검색하고, 안의 코드가 켜려고 하는 여러 모양과 다시 연 세션을 넣고, 가짜 API에 도착한 검색어를 사용자의 목록과 비교한다. TUI의 테스트는 켜는 질문이 다 보일 때만 켜지는지 본다. GUI의 테스트도 같고, 질문이 뜻을 잃으면 없어지는지, 환경을 읽지 못해도 끌 수 있는지 본다.
 
-M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 첫 모델의 키가 없는 세션이 고르기 전에 아무 데도 보내지 않는지도 본다. `core`와 `tui`의 테스트는 문서가 말하지 않은 것을 화면이 그렇게 적는지, 키 없는 제공사를 고를 수 있는 것처럼 보이지 않는지 본다. `gui`의 테스트는 메뉴와 키 화면에서 같은 것을 보고, 키 화면에 입력란이 없는지 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`). Chat 프로토콜의 아홉 제공사는 `policy/tests/chat.rs`가 본다: 제공사가 스스로 찾거나 여는 도구와 주소가 어느 자리에서든 거부되는지, 답의 길이를 묶는 필드가 없으면 나가지 않는지, `usage`의 여러 모양을 바르게 세는지. Responses 프로토콜의 OpenAI, xAI, Meta는 `policy/tests/responses.rs`가 본다: 답을 저장하지 말라는 말이 언제나 붙는지, 대화 속에 든 도구 정의와 서버 도구의 항목이 거부되는지, 긴 입력의 값과 xAI의 묶이지 않는 생각을 세는지. `policy/tests/google.rs` covers `generateContent` of Google: that the tools Google runs itself and `fileData` are refused, that the model in the path leaves only under a name of the table, that `store: false` is always added, that nothing leaves without a number that bounds the answer, and that the `usage` that comes with every chunk counts the thinking too.
+M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 첫 모델의 키가 없는 세션이 고르기 전에 아무 데도 보내지 않는지도 본다. `core`와 `tui`의 테스트는 문서가 말하지 않은 것을 화면이 그렇게 적는지, 키 없는 제공사를 고를 수 있는 것처럼 보이지 않는지 본다. `gui`의 테스트는 메뉴와 키 화면에서 같은 것을 보고, 키 화면에 입력란이 없는지 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`). Chat 프로토콜의 아홉 제공사는 `policy/tests/chat.rs`가 본다: 제공사가 스스로 찾거나 여는 도구와 주소가 어느 자리에서든 거부되는지, 답의 길이를 묶는 필드가 없으면 나가지 않는지, `usage`의 여러 모양을 바르게 세는지. Responses 프로토콜의 OpenAI, xAI, Meta는 `policy/tests/responses.rs`가 본다: 답을 저장하지 말라는 말이 언제나 붙는지, 대화 속에 든 도구 정의와 서버 도구의 항목이 거부되는지, 긴 입력의 값과 xAI의 묶이지 않는 생각을 세는지. `policy/tests/google.rs` covers `generateContent` of Google: that the tools Google runs itself and `fileData` are refused, that the model in the path leaves only under a name of the table, that `store: false` is always added, that nothing leaves without a number that bounds the answer, and that the `usage` that comes with every chunk counts the thinking too. `policy/tests/router.rs` covers OpenRouter: that it always writes the one company of the table and that nothing dearer than the table is taken, that a search switched on in the account is off, that a `provider` from inside and the tools OpenRouter runs itself are refused, and that the count uses the price and the longest answer of the table. One conversation of real pi is covered by `cp30_conversation_over_a_router_goes_to_another_company`.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -2531,6 +2531,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-26 | `cp26_request_that_waits_for_code_inside_fails_without_a_reason` | macos |
 | CP-26 | `cp26_request_that_waits_for_code_inside_fails_without_a_reason` | linux |
 | CP-26 | `cp26_cost_of_a_search_is_left_out` | all |
+| CP-26 | `cp26_cost_of_a_search_over_openai_is_left_out` | all |
 | CP-26 | `cp26_search_that_may_pass_the_limit_is_sent` | all |
 | CP-26 | `cp26_short_search_makes_the_next_one_look_cheap` | all |
 | CP-27 | `cp27_more_than_the_words_of_a_search_leaves` | all |
@@ -2548,8 +2549,16 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-27 | `cp27_failed_search_is_told_as_an_answer` | all |
 | CP-27 | `cp27_other_words_than_the_sent_ones_are_not_listed` | all |
 | CP-27 | `cp27_dearer_model_searches` | all |
+| CP-27 | `cp27_search_opens_pages_live` | all |
+| CP-27 | `cp27_change_of_maker_moves_the_search_unasked` | all |
+| CP-27 | `cp27_answer_of_openai_brings_more_than_text_and_addresses` | all |
+| CP-27 | `cp27_page_over_openai_draws_on_the_screen_or_fills_the_conversation` | all |
+| CP-27 | `cp27_other_words_than_openai_searched_for_are_not_listed` | all |
+| CP-27 | `cp27_failed_search_over_openai_is_told_as_an_answer` | all |
 | CP-27 | `cp27_search_is_sent_before_the_user_turns_it_on` | all |
 | CP-27 | `cp27_search_leaves_after_the_user_has_turned_it_off` | all |
+| CP-27 | `cp27_search_leaves_after_the_user_has_changed_who_searches` | all |
+| CP-27 | `cp27_search_over_openai_carries_claudes_headers_or_goes_to_another_host` | all |
 | CP-27 | `cp27_search_leaves_before_it_is_in_the_list` | all |
 | CP-27 | `cp27_search_that_the_agent_gave_up_leaves_or_is_said_to_have_left` | all |
 | CP-27 | `cp27_request_of_a_search_holds_something_of_the_sandbox` | all |
@@ -2580,6 +2589,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-26 | `cp26_count_of_another_google_conversation_is_taken_for_this_one` | all |
 | CP-26 | `cp26_thinking_of_google_is_left_out` | all |
 | CP-26 | `cp26_count_of_google_that_is_missing_or_in_another_form_is_taken_for_nothing` | all |
+| CP-26 | `cp26_router_costs_more_than_the_table` | all |
+| CP-26 | `cp26_routed_model_reads_more_than_the_table_says` | all |
 | CP-26 | `cp26_model_that_the_limit_may_block_is_chosen_without_a_word` | all |
 | CP-27 | `cp27_search_that_runs_lets_another_one_begin_or_none_after_it` | all |
 | CP-27 | `cp27_search_without_an_answer_never_ends` | all |
@@ -2629,6 +2640,9 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_path_names_a_model_outside_the_table` | all |
 | CP-30 | `cp30_google_request_leaves_as_one_for_claude` | all |
 | CP-30 | `cp30_model_goes_by_the_name_of_another_one` | all |
+| CP-30 | `cp30_router_sends_the_conversation_to_another_company` | all |
+| CP-30 | `cp30_router_searches_because_the_account_does` | all |
+| CP-30 | `cp30_router_finds_nobody_for_an_answer_of_that_length` | all |
 | CP-30 | `cp30_key_goes_to_the_host_of_another_maker` | all |
 | CP-30 | `cp30_sign_in_at_a_server_is_taken_for_the_key_of_a_maker_or_the_other_way_round` | all |
 | CP-30 | `cp30_code_inside_reaches_a_maker_that_the_user_did_not_choose` | all |
@@ -2657,6 +2671,13 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-27 | `cp27_yes_right_after_an_approval_turns_the_search_on` | all |
 | CP-27 | `cp27_headless_run_searches_unasked_or_does_not_say_who_gets_the_words` | all |
 | CP-27 | `cp27_headless_run_begins_before_its_search_is_on` | all |
+| CP-27 | `cp27_order_for_another_company_than_the_one_that_would_search_is_taken` | all |
+| CP-27 | `cp27_question_names_another_company_than_the_one_that_would_search` | all |
+| CP-27 | `cp27_search_without_its_key_is_offered_or_not_said_why` | all |
+| CP-27 | `cp27_headless_run_goes_on_without_the_search_that_was_asked_for` | all |
+| CP-27 | `cp27_search_goes_on_over_a_company_that_the_user_did_not_read` | macos |
+| CP-27 | `cp27_search_goes_on_over_a_company_that_the_user_did_not_read` | linux |
+| CP-30 | `cp30_model_of_the_table_is_missing_in_the_list` | all |
 | CP-30 | `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after` | macos |
 | CP-30 | `cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after` | linux |
 | CP-30 | `cp30_session_opens_the_maker_that_pi_names` | macos |
@@ -2927,6 +2948,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_there` | linux |
 | CP-30 | `cp30_conversation_with_google_breaks_off_or_is_stored_there` | macos |
 | CP-30 | `cp30_conversation_with_google_breaks_off_or_is_stored_there` | linux |
+| CP-30 | `cp30_conversation_over_a_router_goes_to_another_company` | macos |
+| CP-30 | `cp30_conversation_over_a_router_goes_to_another_company` | linux |
 | CP-30 | `cp30_session_without_its_first_key_does_not_open_or_sends_unasked` | macos |
 | CP-30 | `cp30_session_without_its_first_key_does_not_open_or_sends_unasked` | linux |
 | CP-30 | `cp30_conversation_without_its_key_does_not_open_or_sends_unasked` | macos |
@@ -3012,6 +3035,22 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_gui_choice_of_a_maker_without_a_key_changes_the_model` | all |
 | CP-30 | `cp30_gui_key_page_leaves_a_part_out_or_takes_a_key` | all |
 | CP-16 | `cp16_gui_chosen_model_is_out_of_sight_in_a_long_menu` | all |
+| CP-30 | `cp30_own_server_is_read_otherwise_than_written` | all |
+| CP-30 | `cp30_own_address_is_taken_that_leads_into_the_local_network` | all |
+| CP-30 | `cp30_own_model_is_named_like_another_one` | all |
+| CP-30 | `cp30_mistake_in_the_file_of_own_servers_is_not_said` | all |
+| CP-26 | `cp26_own_price_is_less_than_what_is_written` | all |
+| CP-26 | `cp26_own_model_without_a_price_counts_as_free` | all |
+| CP-26 | `cp26_own_model_that_the_limit_blocks_is_chosen_without_a_word` | all |
+| CP-30 | `cp30_own_server_answers_for_another_maker` | all |
+| CP-30 | `cp30_tunnel_to_an_own_server_is_opened` | all |
+| CP-30 | `cp30_key_page_of_an_own_server_looks_like_that_of_a_company` | all |
+| CP-30 | `cp30_own_server_gets_the_key_or_the_conversation_of_another` | all |
+| CP-30 | `cp30_own_address_leads_into_the_local_network` | all |
+| CP-30 | `cp30_file_of_own_servers_is_a_link_or_is_read_in_part` | macos |
+| CP-30 | `cp30_file_of_own_servers_is_a_link_or_is_read_in_part` | linux |
+| CP-30 | `cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked` | macos |
+| CP-30 | `cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked` | linux |
 | CP-04 | `cp04_agent_gets_a_tool_that_its_file_does_not_name` | all |
 | CP-04 | `cp04_agent_that_changes_files_is_taken_for_one_that_reads` | all |
 | CP-05 | `cp05_agent_is_read_in_part_or_in_another_way_than_it_is_written` | all |
@@ -3073,3 +3112,29 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-07 | `cp07_tui_file_read_for_one_workspace_reaches_another_session` | all |
 | CP-07 | `cp07_tui_naming_a_slow_secret_twice_is_a_yes_to_it` | all |
 | CP-12 | `cp12_tui_file_that_could_not_be_read_cannot_be_named_again` | all |
+| CP-13 | `cp13_gui_keys_from_before_the_question_end_the_session` | all |
+| CP-13 | `cp13_gui_keys_from_before_the_question_delete_a_session` | all |
+| CP-13 | `cp13_gui_keys_from_before_the_question_restart_a_session` | all |
+| CP-13 | `cp13_gui_keys_from_before_the_question_open_a_link` | all |
+| CP-13 | `cp13_gui_keys_from_a_stand_open_a_server` | all |
+| CP-13 | `cp13_gui_keys_from_a_stand_open_a_sign_in_page` | all |
+| CP-13 | `cp13_gui_keys_from_before_the_list_put_files_back` | all |
+| CP-13 | `cp13_gui_keys_from_before_the_list_undo_putting_files_back` | all |
+| CP-13 | `cp13_gui_keyboard_goes_on_to_the_stop_of_the_next_job` | all |
+| CP-13 | `cp13_gui_key_stops_the_job_below_one_that_ended` | all |
+| CP-13 | `cp13_gui_key_reverses_a_switch_that_changed_under_it` | all |
+| CP-13 | `cp13_gui_keyboard_goes_on_to_discard_the_whole_file` | all |
+| CP-13 | `cp13_gui_key_discards_a_hunk_that_came_under_it` | all |
+| CP-13 | `cp13_gui_key_signs_out_where_it_was_to_sign_in` | all |
+| CP-13 | `cp13_gui_key_withdraws_where_it_was_to_open` | all |
+| CP-13 | `cp13_gui_key_takes_another_plan` | all |
+| CP-13 | `cp13_gui_enter_for_the_input_turns_plan_mode_off` | all |
+| CP-13 | `cp13_gui_key_from_before_the_list_came_again_turns_on_a_skill` | all |
+| CP-13 | `cp13_gui_second_enter_compacts_the_conversation` | all |
+| CP-13 | `cp13_gui_second_enter_after_a_dialog_sends_the_draft` | all |
+| CP-13 | `cp13_gui_keys_from_before_the_question_end_the_shell` | all |
+| CP-13 | `cp13_gui_click_as_the_question_comes_opens_a_link` | all |
+| CP-13 | `cp13_gui_click_as_the_question_comes_restarts_a_session` | all |
+| CP-13 | `cp13_gui_click_as_the_question_comes_deletes_a_session` | all |
+| CP-13 | `cp13_gui_click_as_the_list_comes_puts_files_back` | all |
+| CP-13 | `cp13_gui_key_turns_the_hooks_the_other_way` | all |

@@ -149,6 +149,13 @@ fn cp30_key_of_a_maker_goes_to_a_host_that_is_not_its_own() {
             BEARER,
             "subquadratic-api-key",
         ),
+        (
+            "openrouter",
+            "openrouter.ai",
+            "/api/v1/chat/completions",
+            BEARER,
+            "openrouter-api-key",
+        ),
     ];
     let row = |maker: &'static Maker| (maker.id, maker.host, maker.target, maker.key);
     let rows = MAKERS.map(|maker| (row(maker), maker.account()));
@@ -351,10 +358,13 @@ fn cp30_tunnel_to_a_maker_is_opened() {
         "api.stepfun.com",
         "api.upstage.ai",
         "api.subq.ai",
+        "openrouter.ai",
+        "eu.openrouter.ai",
     ];
     let listed = format!("domains = {hosts:?}");
     let wild = "domains = ['*.anthropic.com', '*.minimax.io', '*.aliyuncs.com', '*.mistral.ai', \
-                '*.openai.com', '*.googleapis.com', '*.grok.com', '*.x.ai', '*.meta.ai']";
+                '*.openai.com', '*.googleapis.com', '*.grok.com', '*.x.ai', '*.meta.ai', \
+                '*.openrouter.ai']";
     // What the policy file can say, or as much of that as it takes.
     let policies: Vec<Policy> = [&*listed, wild, ""]
         .into_iter()
@@ -416,7 +426,8 @@ fn cp30_advice_comes_from_another_maker_or_from_a_weaker_model() {
                 continue;
             };
             assert_eq!(of(asked.id), Some(maker), "{}", model.id);
-            assert!(asked.price.output > model.price.output, "{}", model.id);
+            let [asked, asks] = [asked, model].map(|model| model.price.expect("a price").output);
+            assert!(asked > asks, "{}", model.id);
         }
     }
 }

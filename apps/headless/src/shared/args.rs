@@ -19,7 +19,8 @@ piecrust -p <글>       화면 없이 글 하나를 실행하고 답만 출력�
   --max-cost <달러>    이 실행의 비용 한도. 추정한 비용이 넘을 수 있는 요청은 보내지 않고 멈춥니다.
                        세션에 정해 둔 한도를 바꾸고, 실행이 끝나도 남습니다
   --web-search         이 실행에서 웹 검색을 켭니다. 에이전트가 정한 검색어가 묻지 않고 Anthropic과
-                       미국의 검색 회사로 나갑니다. 1,000번에 $10이 듭니다
+                       미국의 검색 회사로 나갑니다. OpenAI의 모델을 쓰거나 Anthropic의 키가
+                       없으면 OpenAI로 나갑니다. 1,000번에 $10이 듭니다
   --json               한 줄에 사건 하나씩 JSON으로 출력합니다
   종료 코드            0 끝남, 1 실패, 2 잘못된 인수, 3 거절한 것이 있음, 4 한도, 130/143 중단
 
@@ -247,7 +248,9 @@ mod tests {
         assert!(of(&["-p", "x", "--web-search"]).unwrap().web_search);
         let about = USAGE.split("--web-search").nth(1).unwrap();
         let about = about.split("--json").next().unwrap();
-        assert!(about.contains(search::BY.name), "{about}");
+        for by in search::SEARCHERS {
+            assert!(about.contains(by.maker.name), "{about}");
+        }
     }
 
     #[test]

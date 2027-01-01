@@ -140,7 +140,7 @@ impl Page {
             self.sight.lose();
         }
         if seen && self.browser.asks.is_some() && !self.chrome.fresh() {
-            if self.sight.turn(now, tx, sight) {
+            if self.sight.turn(now, tx, move |state| Some(sight(state))) {
                 self.standing.on_screen(at);
             }
             if let Some(opens) = self.standing.opens_at(HOLD).filter(|opens| *opens > at) {

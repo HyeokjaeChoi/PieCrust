@@ -845,3 +845,43 @@ fn cp26_count_of_responses_that_is_missing_or_in_another_form_is_taken_for_nothi
     let keepalive = good_ev + "event: keepalive\ndata: {\"type\":\"keepalive\"}\n\n";
     assert_eq!(read(&keepalive), counted(20, 50, 30, 20));
 }
+
+/// xAI takes a fee for a request that its rules block, whatever the request would cost.
+#[test]
+fn cp26_refused_request_at_xai_costs_nothing_and_goes_past_the_limit() {
+    let fee = 50_000;
+    for maker in MAKERS {
+        let takes = (maker.id == "xai").then_some(fee);
+        for status in [302, 400, 403, 413, 422] {
+            assert_eq!(
+                maker.fee_for_refusal(status),
+                takes,
+                "{} {status}",
+                maker.id
+            );
+        }
+        for status in [401, 402, 404, 429, 500, 599] {
+            assert_eq!(maker.fee_for_refusal(status), None, "{} {status}", maker.id);
+        }
+    }
+    let mut ledger = Ledger::default();
+    let (_, hold) = send(&mut ledger, &small(GROK)).expect("it is sent");
+    // The longest answer is held for it, which is more than the fee, so there is nothing to raise.
+    let needs = ledger.held();
+    assert!(needs >= fee, "{needs}");
+    ledger.settle(hold, End::Fee(fee), Duration::ZERO);
+    assert_eq!(
+        (ledger.spent(), ledger.kept().guessed, ledger.held()),
+        (fee, 1, 0)
+    );
+
+    // A limit with room for one such request has none for a second one after a refusal.
+    let mut ledger = limited(needs + fee - 1);
+    let (_, hold) = send(&mut ledger, &small(GROK)).expect("it is sent");
+    ledger.settle(hold, End::Fee(fee), Duration::ZERO);
+    let next = send(&mut ledger, &small(GROK)).map(drop);
+    assert!(
+        matches!(next, Err(Not::Sent(NotSent::Limit { .. }))),
+        "{next:?}"
+    );
+}

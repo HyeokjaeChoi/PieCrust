@@ -41,8 +41,7 @@ pub(crate) fn focus(tx: &mut Tx) {
 
 /// The switch of the web search, if the session takes its order.
 pub(crate) fn switch(session: &Session) -> Option<Switch> {
-    let switch = search::switch(session.searches().is_some());
-    session.takes(&switch.order).then_some(switch)
+    search::switch(session).filter(|switch| session.takes(&switch.order))
 }
 
 pub(crate) fn view<S: 'static>(
@@ -146,7 +145,8 @@ fn searching<S: 'static>(
             format!("켜는 중 · {}의 API key를 읽고 있습니다", by.as_str())
         }
         Some(by) => format!("켜져 있습니다 · {}", by.as_str()),
-        None => "꺼져 있습니다".to_owned(),
+        // Why there is no switch says more than that it is off.
+        None => search::missing(session).unwrap_or_else(|| "꺼져 있습니다".to_owned()),
     };
     // The state belongs to the switch, so it is closer to it than what was searched, and quieter.
     let switched =

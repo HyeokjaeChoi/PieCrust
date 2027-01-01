@@ -68,6 +68,8 @@ impl slash::Own for Own {
 
 /// What a page wants from the app.
 pub(crate) enum Request {
+    /// The keyboard moved by itself to something that a press would do.
+    Moved,
     Send(Command),
     /// One of its own commands, by its English name. It is written in the input.
     Run(&'static str),
