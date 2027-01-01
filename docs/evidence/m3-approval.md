@@ -1,150 +1,150 @@
-# M3 승인 규약: 명세, 상태기계, 기록
+# M3 approval protocol: specification, state machine, record
 
-2026-12-23. **TLC가 정한 범위의 모든 순서에서 불변식 24개와 진행 성질을 확인했다. 명세가 만든 실행을 production `step`에 재생하면 단계마다 상태가 같고 할 일의 집합이 같다. 양쪽에 심은 버그 61개를 모두 찾는다.** 모델 검사는 GitHub runner에서도 돈다. 2026-12-24에 도는 명령을 끝내는 규칙을 더했다(아래).
+2026-12-23. **TLC checked 24 invariants and the progress property in every order within the set bounds. Replaying the runs the specification makes against the production `step` gives the same state and the same set of things to do at every step. All 61 faults planted on both sides are found.** The model check also runs on GitHub runners. On 2026-12-24 the rule for ending a running command was added (below).
 
-이 문장이 말하지 않는 것이 셋 있다.
+There are three things this statement does not say.
 
-- 재생은 할 일을 집합으로 비교한다. 순서는 `Show`가 맨 뒤라는 것만 보고, 나머지 순서는 Rust 테스트가 본다.
-- 재생하는 요청은 push 하나, 명령 하나, 너무 큰 것 하나, host 셋이다. 내용의 여러 가지는 Rust 테스트가 본다.
-- 불변식과 버그는 우리가 떠올린 것만 덮는다. 처음의 17개가 모두 통과하는 버그 셋을 리뷰가 찾았다(아래).
+- The replay compares the things to do as a set. For the order it looks only at `Show` being last; Rust tests look at the rest of the order.
+- The replayed requests are one push, one command, one too large, and three hosts. Rust tests look at the variety of contents.
+- The invariants and faults cover only what we thought of. The review found three faults that all of the first 17 pass (below).
 
-코드는 `specs/`, `crates/policy/src/{approval,recovery}.rs`, `crates/boundary/src/journal.rs`에 있다. 규칙은 `specs/approval.qnt` 머리에 한국어로 있고 **소유자가 아직 승인하지 않았다.** 무엇이 디스크에 있어야 무엇을 하는지는 `journal.rs` 머리에 한 번만 적었다.
+The code is in `specs/`, `crates/policy/src/{approval,recovery}.rs` and `crates/boundary/src/journal.rs`. The rules are in Korean at the head of `specs/approval.qnt` and are **not yet approved by the owner.** What must be on the disk before what is done is written only once, at the head of `journal.rs`.
 
-## 모델 검사
+## Model checking
 
-Quint 0.35.0, TLC(Apalache 0.62.4에 든 것). 이 기계는 Apple M2 Pro 12코어, Java 26이고 다른 작업이 함께 돌았다. runner는 `ubuntu-26.04`, Java 21이다.
+Quint 0.35.0, TLC (the one inside Apalache 0.62.4). This machine is an Apple M2 Pro with 12 cores and Java 26, and other work was running alongside. The runner is `ubuntu-26.04` with Java 21.
 
-| 범위 (요청, 대기 상한, UI, 충돌) | 서로 다른 상태 | 이 기계의 TLC |
+| Bounds (requests, queue limit, UIs, crashes) | Distinct states | TLC on this machine |
 |---|---|---|
-| 2, 2, 2, 1 (`approval_small`, PR) | 68,356 | 18초 |
-| 3, 2, 2, 1 (`approval_large`, 주간) | 5,646,784 | 39분 36초 |
+| 2, 2, 2, 1 (`approval_small`, PR) | 68,356 | 18 seconds |
+| 3, 2, 2, 1 (`approval_large`, weekly) | 5,646,784 | 39 minutes 36 seconds |
 
-- 모두 끝까지 본 결과다. 남은 상태는 0이다. 큰 범위를 도는 동안 다른 작업이 기계를 가득 채웠다.
-- 리뷰를 반영한 뒤로는 이 기계에서만 돌렸다. 그 전의 명세는 49,308개와 3,506,920개였고 runner에서 19초와 25분 34초였다. 아래의 runner 시간도 그때 것이다.
-- 도달 확인 19개를 모두 찾았다. Quint는 못 찾아도 0으로 끝나므로 `spec-check.sh`가 이름을 하나씩 비교한다.
-- `everyRequestEnds`(타이머, 디스크, 실행기가 계속 답하면 모든 요청이 끝난다)는 작은 범위에서만 본다. 큰 범위에서는 돌리지 않았다.
-- S6의 19,664개보다 상태가 많은 까닭은 실패한 쓰기, 복구, 결과를 모르는 행동의 건수, 앞 질문이 끝난 까닭을 넣었기 때문이다.
+- Both are results of exploring to the end. 0 states were left. Other work filled the machine while the large bounds ran.
+- Since the review was applied it has run only on this machine. The specification before that had 49,308 and 3,506,920 states and took 19 seconds and 25 minutes 34 seconds on the runner. The runner times below are also from then.
+- All 19 reachability checks were found. Quint exits with 0 even when it does not find them, so `spec-check.sh` compares the names one by one.
+- `everyRequestEnds` (if the timer, disk and executor keep answering, every request ends) is looked at only in the small bounds. It was not run in the large bounds.
+- There are more states than the 19,664 of S6 because failed writes, recovery, the count of actions with unknown results and the reason the previous question ended were added.
 
-runner에서 걸린 시간. 이 branch에 잠시 trigger를 달아 돌렸고 지금은 지웠다.
+Time taken on the runner. A trigger was temporarily put on this branch for the runs and has now been removed.
 
-| 작업 | 시간 | 실행 |
+| Job | Time | Run |
 |---|---|---|
-| `spec` 전체 (PR) | 2분 41초, 3분 41초 | [51253822212](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51253822212), [51258505629](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505629) |
-| 그중 모델 검사 | 1분 28초 | |
-| 그중 임의 실행 1,000개를 만들고 재생하기 | 27초 | |
-| `spec`, 영향 없음 | 8초 | [51259884523](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51259884523) |
-| `model-deep`, 큰 범위 | 26분 34초 | [51253822406](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51253822406) |
-| `model-deep`, 새 seed의 실행 10,000개와 property 20,000회 | 4분 23초, 5분 20초 | [51253822406](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51253822406), [51258505769](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505769) |
-| `model-deep`, 심은 버그 40개 | 7분 41초 | [51258505769](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505769) |
-| `mutation-critical`, `policy` 전체, 나누기 전 | 40분 58초 | [51258505629](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505629) |
+| All of `spec` (PR) | 2 min 41 s, 3 min 41 s | [51253822212](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51253822212), [51258505629](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505629) |
+| Of which model checking | 1 min 28 s | |
+| Of which making and replaying 1,000 random runs | 27 s | |
+| `spec`, not affected | 8 s | [51259884523](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51259884523) |
+| `model-deep`, large bounds | 26 min 34 s | [51253822406](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51253822406) |
+| `model-deep`, 10,000 runs with a new seed and 20,000 property iterations | 4 min 23 s, 5 min 20 s | [51253822406](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51253822406), [51258505769](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505769) |
+| `model-deep`, 40 planted faults | 7 min 41 s | [51258505769](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505769) |
+| `mutation-critical`, all of `policy`, before splitting | 40 min 58 s | [51258505629](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505629) |
 
-`model-deep`의 첫 실행은 심은 버그 셋을 놓쳐 빨갰다(아래 표). 고친 뒤의 셋째 실행은 큰 범위, 버그 40개, 새 실행이 모두 초록이다: [51259884529](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51259884529). 리뷰를 반영한 명세와 코드는 이 workflow로 아직 돌리지 않았다.
+The first run of `model-deep` was red because it missed three planted faults (table below). The third run, after the fix, is green in the large bounds, the 40 faults and the new runs: [51259884529](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51259884529). The specification and code with the review applied have not yet been run with this workflow.
 
-macOS에서 만든 순서 파일과 Linux runner에서 만든 것은 바이트까지 같았다. 지금의 파일은 macOS에서만 만들어 보았다. PR마다 다시 만들어 비교한다.
+The order files made on macOS and on the Linux runner were equal to the byte. The current files were made only on macOS. Every PR makes them again and compares.
 
-## 심은 버그
+## Planted faults
 
-`scripts/spec-bugs.mjs`가 복사본에 버그를 하나씩 심는다. 명세 쪽 33개는 두 번 걸려야 한다: 이름을 정한 불변식을 TLC가 깨진 것으로 찾고, 그 명세로 만든 임의 실행 300개가 Rust에서 재생되지 않아야 한다. Rust 쪽 28개는 커밋된 순서 파일만으로 걸려야 한다. 불변식 24개와 진행 성질마다 그것을 깨는 버그가 하나 이상 있다. 이것이 보이는 것은 각 검사가 실패할 수 있다는 것이지, 검사가 충분하다는 것이 아니다.
+`scripts/spec-bugs.mjs` plants faults one at a time into a copy. The 33 on the specification side must be caught twice: TLC finds the named invariant broken, and the 300 random runs made from that specification do not replay in Rust. The 28 on the Rust side must be caught by the committed order files alone. Each of the 24 invariants and the progress property has at least one fault that breaks it. What this shows is that each check can fail, not that the checks are enough.
 
-처음부터 다 걸리지는 않았다. 고친 것:
+Not all were caught from the start. What was fixed:
 
-| 놓친 버그 | 까닭 | 고친 것 |
+| Missed fault | Why | What was fixed |
 |---|---|---|
-| 대기 상한보다 하나 더 받는다 | 환경이 요청 셋째의 저장을 막아서 `queueIsBounded`가 작은 범위에서 깨질 수 없었다 | 대기열이 찼을 때는 환경이 막지 않는다. 바른 명세의 상태 수는 그대로다 |
-| 만료가 승인을 뒤집는다 | 규칙 3에는 있고 불변식에는 없었다 | `firstAnswerDecides`가 끝난 까닭마다 답을 비교한다 |
-| 화면에 없는 요청의 답이 통한다 (Rust) | 커밋된 순서에 그런 답이 없었다 | `queueShowsOneAtATimeTest`가 숨은 요청에 답해 본다 |
-| 재시작이 승인된 host나 중단된 요청을 "모름"으로 읽는다 (Rust) | 커밋된 순서에 그런 충돌이 없었다 | 임의 실행 열 개를 충돌 때 디스크에 남은 것까지 보고 고른다 |
-| 숨은 요청의 거부가 통한다, 중단된 host 질문을 새 연결이 기다린다, 재시작이 중단된 요청을 "모름"으로 읽는다 (Rust) | 명세가 바뀌면서 임의 실행 열 개도 바뀌었다. 우연히 덮던 것이 빠졌다 | 셋을 이름 있는 실행에 넣었다. 고르는 운에 달리지 않는다 |
+| Accepts one more than the queue limit | The environment blocked saving the third request, so `queueIsBounded` could not break in the small bounds | When the queue is full the environment does not block. The number of states of the correct specification is unchanged |
+| Expiry overturns an approval | It was in rule 3 and not in the invariants | `firstAnswerDecides` compares the answer for each reason of ending |
+| An answer to a request not on screen takes effect (Rust) | The committed orders had no such answer | `queueShowsOneAtATimeTest` tries answering a hidden request |
+| A restart reads an approved host or an aborted request as "unknown" (Rust) | The committed orders had no such crash | Ten random runs are chosen by looking also at what was left on disk at the crash |
+| The denial of a hidden request takes effect; a new connection waits for an aborted host question; a restart reads an aborted request as "unknown" (Rust) | As the specification changed, the ten random runs changed too. What they had covered by chance dropped out | The three were put into named runs. They do not depend on the luck of the choice |
 
-## 리뷰가 찾은 것
+## What the review found
 
-다른 모델이 `3a1dfb7`을 검토했다. 두 번 실행하거나, 승인 없이 실행하거나, 저장한 것과 다른 것을 실행하는 순서는 없었다. 가장자리에서 열세 가지를 찾았고 이렇게 고쳤다.
+Another model reviewed `3a1dfb7`. There was no order that executes twice, executes without approval, or executes something other than what was saved. It found thirteen things at the edges, fixed as follows.
 
-| | 찾은 것 | 고친 것 |
+| | Found | Fixed |
 |---|---|---|
-| 1 | 요청하는 쪽이 화면의 질문을 바꿔치기할 수 있다 | 방금 뜬 질문은 1초, 호스트 명령은 2초 동안 승인을 받지 않는다(규칙 2, `Action::hold`). 앞 질문이 답 없이 끝났으면 다음 질문이 그 까닭을 싣는다 |
-| 2 | "안 했다"고 알린 것이 시작해도 불변식이 모두 통과한다 | `notRunIsTrue`, `recordsAreTrue`, `stoppedIsRecorded`와 그것을 깨는 버그 셋 |
-| 3 | 요청의 크기에 한도가 없고, 하나가 기록을 채운다 | 64 KiB를 넘으면 저장하지 않는다. 의도는 결과의 자리가 남을 때만 받는다. 가득 찬 기록도 "모름"의 목록을 준다 |
-| 4 | "모름" 표시가 답에 묶이지 않고, 철자를 바꾸면 사라진다 | 승인이 화면의 건수를 싣는다. 건수는 push와 명령의 질문마다 적는다 |
-| 5 | 수행한 쪽이 "모르겠다"고 말할 길이 없다 | `ActionFinished`의 `None` |
-| 6 | effect를 처리하는 도중에 `step`을 부르면 옛 질문이 화면에 남는다 | 그런 코드는 컴파일되지 않는다 |
-| 7 | 호출자가 틀릴 수 있는 인터페이스 다섯 곳 | `approve_host`는 `Approved<Host>`를 받는다. `Past`에 `Clone`이 없다. `Journal::open`이 `Approvals`를, `record`와 `repair`가 보고할 event를 돌려준다. `AbortTooLate`는 "이미 시작했다"이고 들은 쪽이 명령을 끝낸다 |
-| 8 | 다른 build가 쓴 온전한 마지막 줄을 잘라 낸다 | 체크섬이 맞으면 자르지 않고 열기를 거부한다 |
-| 9 | 나중에 손상된 마지막 줄은 끊긴 쓰기와 구별되지 않는다 | 고치지 못한다. 문서에 그대로 적었다 |
-| 10 | 디렉터리 없는 파일 이름이 열리지 않는다 | 열린다 |
-| 11 | 늦은 복구 보고가 나중의 실패를 가리고, 기록이 깨진 동안의 승인이 말없이 사라진다 | 복구에 번호가 있고 마지막 번호만 센다. 그런 승인에는 `CannotApprove`로 답한다 |
-| 12 | 잠금, 권한, symlink가 문서와 다르다 | symlink는 거부하고 권한은 열 때마다 0600으로 맞춘다. 잠금이 이름이 아니라 파일에 걸린다는 것은 문서에 적었다 |
-| 13 | 끝난 요청의 타이머, 제출 속도, 복구 시도가 한없이 는다 | 부르는 쪽의 의무로 `approval.rs`의 표에 적었다 |
+| 1 | The requester can swap the question on screen | A question that has just appeared takes no approval for 1 second, a host command for 2 seconds (rule 2, `Action::hold`). If the previous question ended without an answer, the next question carries the reason |
+| 2 | All invariants pass even if something reported as "not done" starts | `notRunIsTrue`, `recordsAreTrue`, `stoppedIsRecorded` and three faults that break them |
+| 3 | A request has no size limit, and one fills the record | Over 64 KiB it is not saved. An intent is accepted only when room for the result remains. A full record still gives the list of "unknown" |
+| 4 | The "unknown" mark is not bound to the answer, and disappears if the spelling is changed | An approval carries the count on screen. The count is written on every push and command question |
+| 5 | The side that executes has no way to say "I do not know" | `None` of `ActionFinished` |
+| 6 | Calling `step` while effects are being processed leaves an old question on screen | Such code does not compile |
+| 7 | Five places in the interface where the caller can be wrong | `approve_host` takes `Approved<Host>`. `Past` has no `Clone`. `Journal::open` returns `Approvals`, and `record` and `repair` return the event to report. `AbortTooLate` means "already started", and the side that hears it ends the command |
+| 8 | A complete last line written by another build is cut off | If the checksum matches it is not cut; opening is refused |
+| 9 | A last line damaged later cannot be told from an interrupted write | Cannot be fixed. Written as such in the document |
+| 10 | A file name without a directory does not open | It opens |
+| 11 | A late recovery report hides a later failure, and approvals given while the record is broken vanish silently | Recoveries are numbered and only the last number counts. Such an approval is answered with `CannotApprove` |
+| 12 | Locks, permissions and symlinks differ from the document | Symlinks are refused and the permission is set to 0600 at every open. That the lock is on the file, not on the name, is written in the document |
+| 13 | Timers of finished requests, submission rate and recovery attempts grow without bound | Written in the table of `approval.rs` as duties of the caller |
 
-## 도는 명령을 끝내는 규칙 (2026-12-24)
+## The rule for ending a running command (2026-12-24)
 
-호스트 명령을 만들며 규칙 5가 바뀌었다. 전에는 중단에 "이미 시작했다"고만 답하고, 명령을 끝내는 일은 명세 밖에 있었다.
+Rule 5 changed while host commands were being built. Before, an abort was only answered with "already started", and ending the command was outside the specification.
 
-- 도는 명령을 중단하거나 요청한 쪽이 떠나면 `step`이 `EndCommand`를 낸다. 끝난 명령은 `Cut`과 먼저 온 까닭으로 기록되고 알려진다. push에는 나오지 않는다.
-- 환경의 실행기는 끝내라는 말을 들은 명령만, 들은 까닭으로 `Cut`이라고 답할 수 있다. 말보다 먼저 끝났거나 모르겠다고 답하는 경우도 모두 본다.
-- 불변식 둘을 더했다. `leavingEndsTheRequest`는 떠난 쪽의 요청이나 명령이 계속되지 않는다는 것, `resultsAreTrue`는 알리고 적은 결과가 실행기가 말한 그대로라는 것이다. 중단은 있던 `abortIsAnswered`가 본다.
-- 버그 셋을 더했다: 떠난 뒤에도 명령이 돈다(명세와 Rust), 도중에 끝낸 명령을 실패로 적는다(명세).
-- 상태는 작은 범위에서 56,156개가 68,356개로, 큰 범위에서 4,184,032개가 5,646,784개로 늘었다. 새 부분을 따로 묶지 않았다.
-- `approval.rs`의 mutant 67개 중 47개를 잡았고 20개는 컴파일되지 않았다. 놓친 것은 없다.
+- When a running command is aborted or the requester leaves, `step` emits `EndCommand`. A command that ended is recorded and announced as `Cut` with the reason that came first. This does not apply to push.
+- The environment's executor can answer `Cut`, with the reason it was told, only for a command it was told to end. The cases where it ends before the word arrives or answers that it does not know are all looked at too.
+- Two invariants were added. `leavingEndsTheRequest` says that the request or command of the side that left does not continue; `resultsAreTrue` says that the result announced and written is exactly what the executor said. Abort is looked at by the existing `abortIsAnswered`.
+- Three faults were added: the command runs even after leaving (specification and Rust), a command ended midway is written as failed (specification).
+- The states grew from 56,156 to 68,356 in the small bounds and from 4,184,032 to 5,646,784 in the large bounds. The new part was not bounded separately.
+- Of the 67 mutants of `approval.rs`, 47 were caught and 20 do not compile. None was missed.
 
-## 상태기계와 기록
+## State machine and record
 
-- `policy`의 mutant: `approval`과 `recovery`에서 125개 중 97개를 잡았고 28개는 컴파일되지 않았다. crate 전체는 461개 중 408개를 잡았고 53개는 컴파일되지 않았다. **놓친 것은 없다.**
-- `journal`은 이 기계에서 mutation을 돌리지 않았다. 손으로 고른 버그 21개를 심었다. 처음에 넷을 놓쳤다. 셋(결과의 자리를 보지 않고 의도를 받음, 자리를 돌려주지 않음, 가득 찬 뒤 쓰기가 실패하면 결과를 받지 않음)은 테스트를 고쳐 이제 걸린다. **하나는 걸리지 않는다**: 새 파일을 만드는 순간의 권한이다. 곧바로 0600으로 맞추므로 그 사이의 순간만 다르고, 그것을 보는 테스트는 없다.
-- 세션 프로세스를 여섯 지점에서 `kill -9`했다. 수행은 0번이나 1번이고, 의도가 디스크에 있고 결과가 없으면 언제나 "결과 알 수 없음"이다.
-- 쓰는 도중의 `kill -9` 일곱 번 뒤에 보고된 기록이 모두 있고 ID가 겹치지 않는다.
-- 파일 크기 제한으로 쓰기를 절반에서 끊었다. 실패로 보고되고, 복구할 때까지 아무것도 덧붙이지 않는다.
+- Mutants of `policy`: in `approval` and `recovery`, 97 of 125 were caught and 28 do not compile. In the whole crate, 408 of 461 were caught and 53 do not compile. **None was missed.**
+- For `journal`, mutation was not run on this machine. 21 hand-picked faults were planted. At first four were missed. Three (accepting an intent without looking at the room for the result, not giving the room back, not accepting a result if a write fails after it is full) are now caught after the tests were fixed. **One is not caught**: the permission at the moment a new file is made. It is set to 0600 right away, so only the moment in between differs, and no test looks at it.
+- The session process was `kill -9`ed at six points. It executes 0 or 1 times, and if the intent is on disk with no result it is always "result unknown".
+- After seven `kill -9`s during writing, all reported records are there and no IDs collide.
+- A write was cut off halfway with a file size limit. It is reported as a failure, and nothing is appended until recovery.
 
-## `mutation-critical`을 나눈 것
+## Splitting `mutation-critical`
 
-테스트가 바뀌면 `policy` 전체를 돌리는데 한 작업으로 41분이 걸려 상한 60분에 가까웠다. 둘을 바꿨다.
+When tests change, all of `policy` is run, and as one job it took 41 minutes, close to the 60 minute limit. Two things were changed.
 
-- **열로 나눈다.** cargo-mutants의 `--shard`다. 몇으로 나눌지는 matrix의 항목 수에서 오므로 빠지는 부분이 생길 수 없다. 필수 검사는 그대로 `ci-required` 하나이고, 부분이 하나라도 실패하거나 취소되거나 건너뛰면 빨갛다.
-- **mutant마다 첫 실패에서 멈춘다.** 테스트 하나가 실패하면 이미 잡은 것이다. 같은 mutant 44개에서 판정이 모두 같고 299초가 161초가 됐다.
+- **Split into ten.** This is cargo-mutants' `--shard`. The number of parts comes from the number of matrix entries, so no part can be left out. The required check is still the single `ci-required`, which is red if any part fails, is cancelled or is skipped.
+- **Each mutant stops at the first failure.** If one test fails, it is already caught. On the same 44 mutants all verdicts were the same and 299 seconds became 161 seconds.
 
-| | mutant | 잡음 | 컴파일 안 됨 | 놓침 | 시간 | 실행 |
+| | mutant | caught | do not compile | missed | time | run |
 |---|---|---|---|---|---|---|
-| 한 작업 | 429 | 384 | 45 | 0 | 40분 58초 | [51258505629](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505629) |
-| 여섯 부분 | 72+72+72+71+71+71 = 429 | 384 | 45 | 0 | 3분 18초~5분 17초 | [51267069855](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51267069855) |
-| 열 부분 | 43씩 아홉 + 42 = 429 | 384 | 45 | 0 | 2분 10초~3분 25초 | [51303698259](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51303698259) |
+| One job | 429 | 384 | 45 | 0 | 40 min 58 s | [51258505629](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51258505629) |
+| Six parts | 72+72+72+71+71+71 = 429 | 384 | 45 | 0 | 3 min 18 s~5 min 17 s | [51267069855](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51267069855) |
+| Ten parts | nine of 43 + 42 = 429 | 384 | 45 | 0 | 2 min 10 s~3 min 25 s | [51303698259](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/51303698259) |
 
-여섯이 아니라 열인 까닭은 `policy::push`다. 이 기계에서 두 branch를 합쳐 재면 mutant가 856개이고 하나에 2.2배가 걸린다. 여섯이면 가장 긴 부분이 23분쯤, 열이면 15분쯤으로 **예상한다.** runner에서 합쳐서 돌려 보지는 않았다.
+The reason for ten and not six is `policy::push`. Measured with the two branches merged on this machine, there are 856 mutants and each takes 2.2 times as long. We **expect** the longest part to be about 23 minutes with six and about 15 minutes with ten. It was not run merged on the runner.
 
-테스트 없는 함수를 넣은 복사본에서는 mutant 5개를 하나씩 받은 다섯 부분이 실패하고, 받은 것이 없는 부분은 통과한다.
+In a copy with a function without tests added, the five parts that each got one of 5 mutants fail, and the parts that got none pass.
 
-## 계획과 명세가 정하지 않아서 고른 것
+## Choices made where the plan and specification do not decide
 
-애매하면 거부하는 쪽을 골랐다.
+Where it was ambiguous, the side that refuses was chosen.
 
-| 경우 | 고른 것 |
+| Case | Choice |
 |---|---|
-| 의도 쓰기 실패 | 그 요청은 끝난다. 화면에 "기록하지 못해 수행하지 않음"을 따로 알린다 |
-| 어떤 쓰기든 실패 | 다시 써질 때까지 승인을 받지 않고, 승인하려는 UI에 그렇게 답한다. 질문은 남고 거부와 만료는 된다. 부르는 쪽이 간격을 늘려 가며 복구를 되풀이한다 |
-| 결과 쓰기 실패 | 재시작을 기다리지 않고 바로 "결과 알 수 없음"이다 |
-| 의도를 쓰는 동안 중단되거나 요청자가 떠남 | 바로 끝났다고 알린다. 뒤늦게 의도가 써지면 "수행하지 않음"을 덧붙여 재시작이 모름으로 읽지 않게 한다 |
-| 결과를 모르는 것이 있음 | push와 명령의 질문마다 건수를 적는다. 질문이 떠 있는 동안 늘면 다시 그리고, 그 전에 보낸 승인은 세지 않는다. 거부는 센다 |
-| 건수가 바뀌어 다시 그린 질문 | 방금 뜬 질문으로 친다. 승인을 받지 않는 시간이 다시 시작한다 |
-| 앞 질문이 끝나고 빈 화면이 잠깐 있었음 | 그다음 질문에도 앞 질문이 끝난 까닭을 싣는다. 그러지 않으면 요청하는 쪽이 떠난 뒤에 제출하기만 해도 표시를 피한다 |
-| 요청 하나의 크기 | 필드의 바이트에 필드마다 하나를 더해 64 KiB. push는 몇백 바이트이고 Windows의 명령줄은 32,767자가 끝이다. 넘으면 질문이 뜨지 않고 요청한 쪽이 `TooLarge`를 받는다. 사용자는 에이전트의 출력에서 본다 |
-| 끝난 요청의 중단 | 답하지 않는다. 끝난 요청을 기억하면 안쪽 코드가 메모리를 채울 수 있다 |
-| 재시작해도 겹치지 않는 ID | 프로세스 번호와 순번. 번호는 기록에서 이어지고, 첫 ID가 나가기 전에 디스크에 있다 |
-| 읽을 수 없는 마지막 줄 | 체크섬이 틀리면 버린다. 끊긴 쓰기다. 체크섬이 맞거나 다른 자리면 세션을 열지 않는다 |
-| 도메인의 결과 | 적지 않는다. 목록이 상태 자체라 바로 끝나고 프로세스와 함께 사라진다. "모름"이 되지 않는다 |
-| 대기 상한, 기록의 최대 크기 | 16개, 64 MiB. 계획에 숫자가 없다. 가장 큰 요청 하나의 자리가 남지 않으면 가득 찬 것이다. 그때부터 승인도, 다시 열기도 거부한다 |
+| Writing the intent fails | That request ends. The screen is separately told that it was not executed because it could not be recorded |
+| Any write fails | No approval is taken until it can be written again, and a UI that tries to approve is answered so. The question stays, and denial and expiry work. The caller repeats recovery at growing intervals |
+| Writing the result fails | It is "result unknown" at once, without waiting for a restart |
+| Aborted or the requester leaves while the intent is being written | Announced as ended at once. If the intent gets written late, "not executed" is appended so that a restart does not read it as unknown |
+| There are things with unknown results | The count is written on every push and command question. If it grows while a question is up, it is redrawn, and an approval sent before that does not count. A denial counts |
+| A question redrawn because the count changed | Treated as a question that has just appeared. The time in which no approval is taken starts again |
+| The previous question ended and the screen was empty for a moment | The following question also carries the reason the previous one ended. Otherwise the requester avoids the mark just by submitting after leaving |
+| Size of one request | 64 KiB, counting the bytes of the fields plus one per field. A push is a few hundred bytes, and the Windows command line ends at 32,767 characters. Beyond that no question appears and the requester receives `TooLarge`. The user sees it in the agent's output |
+| Abort of a finished request | Not answered. Remembering finished requests would let the code inside fill memory |
+| IDs that do not collide across restarts | Process number and sequence number. The number continues from the record and is on disk before the first ID goes out |
+| An unreadable last line | If the checksum is wrong it is thrown away. It is an interrupted write. If the checksum matches or it is in another place, the session is not opened |
+| Result of a domain | Not written. The list is the state itself, so it finishes at once and disappears with the process. It does not become "unknown" |
+| Queue limit, maximum size of the record | 16, 64 MiB. The plan has no numbers. It is full if room for one largest request does not remain. From then on both approval and reopening are refused |
 
-## Quint의 의존성
+## Quint's dependencies
 
-`pnpm-workspace.yaml`이 Quint 0.35.0의 의존성 둘을 바꾼다. 신뢰 예외는 없다.
+`pnpm-workspace.yaml` changes two dependencies of Quint 0.35.0. There is no trust exception.
 
-- **`@octokit/request`를 뺀다.** 남겨 두면 `trustPolicy`가 설치를 막는다. Quint의 배포 파일 174개에 있는 `require`와 `import`는 모두 문자열 상수이고 그중에 이 package가 없다. 주석에 한 번 나올 뿐이다. `eval`과 `new Function`도 없다. 설치된 곳에 없으므로 부르면 바로 실패한다.
-- **`tar`를 8.1.9로 올린다.** Quint가 고른 7.5.24에는 알려진 취약점이 22개 있어 `deps`가 실패했다. Quint는 자기가 받은 파일을 풀 때만 쓰고, 그 파일은 `spec-setup.sh`가 SHA-256을 확인해 먼저 받는다.
+- **Remove `@octokit/request`.** If it stays, `trustPolicy` blocks the installation. The `require`s and `import`s in Quint's 174 distributed files are all string constants, and this package is not among them. It appears only once, in a comment. There is no `eval` or `new Function` either. It is not in the installed place, so calling it fails at once.
+- **Raise `tar` to 8.1.9.** The 7.5.24 that Quint picked has 22 known vulnerabilities, so `deps` failed. Quint uses it only to unpack files it downloaded itself, and `spec-setup.sh` downloads that file first and checks its SHA-256.
 
-## 확인하지 않은 것
+## Not checked
 
-- 정한 범위 밖의 순서. Rust는 재생한 순서와 property test만큼만이다.
-- 전원이 나가는 것과 `sync_all` 자체의 실패. `kill -9`는 운영체제의 cache를 지우지 않는다.
-- **화면의 규칙.** 승인을 받지 않는 1초와 2초, 그동안 누른 키를 버리는 것, 건수와 까닭을 그리는 것은 UI의 일이다. 여기에는 값과 필드만 있다. UI를 만드는 PR이 시험한다(CP-13).
-- **"모름"의 건수는 줄지 않는다.** 사용자가 확인했다고 말할 길이 없어, 한 번 생기면 그 세션의 모든 push와 명령 질문에 남는다. 늘 있는 경고는 읽지 않게 된다. 지우는 길을 둘지는 소유자가 정할 일이다.
-- 부르는 쪽이 할 일을 순서대로 하는지, 타이머를 버리고 제출 속도를 묶고 복구의 간격을 늘리는지. 세션을 만드는 PR이 시험해야 한다.
-- 기록 파일을 지우거나 앞으로 되돌리거나, 세션이 도는 동안 다른 파일로 바꾸면 ID가 다시 나온다. 파일은 샌드박스가 닿지 않는 곳에 있어야 한다(CP-04).
-- 한 워크스페이스의 세션 둘은 기록도 둘이다. 한쪽의 "모름"이 다른 쪽 질문에는 나오지 않는다.
+- Orders outside the set bounds. Rust is covered only as far as the replayed orders and property tests.
+- Power loss and failure of `sync_all` itself. `kill -9` does not clear the operating system's cache.
+- **The rules of the screen.** The 1 and 2 seconds in which no approval is taken, discarding keys pressed meanwhile, and drawing the count and reason are the UI's job. Here there are only the values and fields. The PR that builds the UI tests them (CP-13).
+- **The "unknown" count does not go down.** There is no way for the user to say they have checked, so once one appears it stays on every push and command question of that session. A warning that is always there stops being read. Whether to have a way to clear it is for the owner to decide.
+- Whether the caller does the things to do in order, discards timers, bounds the submission rate and lengthens the recovery interval. The PR that makes the session must test this.
+- If the record file is deleted or rolled back, or replaced with another file while the session runs, IDs come out again. The file must be where the sandbox cannot reach (CP-04).
+- Two sessions of one workspace have two records. One's "unknown" does not appear on the other's questions.
