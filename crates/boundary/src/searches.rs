@@ -102,7 +102,7 @@ mod tests {
     fn cp27_next_process_of_a_session_forgets_what_was_searched_or_searches_by_itself() {
         let file = record("again", None);
         for new in [search(None), search(Some(file.clone()))] {
-            assert!(new.listed().is_empty() && !new.is_on());
+            assert!(new.listed().is_empty() && new.on().is_none());
         }
         // The longest list that there can be.
         let words = "\"\u{10ffff}".repeat(150);
@@ -118,7 +118,7 @@ mod tests {
         let mode = fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         let again = search(Some(file));
-        assert!(again.listed() == all && !again.is_on());
+        assert!(again.listed() == all && again.on().is_none());
         // As it was written by this version.
         let file = record("kept", Some(KEPT));
         assert_eq!(listed(Some(&file)), Some(vec![searched("a", &["b"])]));

@@ -5,15 +5,18 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::makers::{
-    ALIBABA, ANTHROPIC, DEEPSEEK, META, MINIMAX, MISTRAL, MOONSHOT, OPENAI, STEPFUN, SUBQUADRATIC,
-    UPSTAGE, Way, XAI, XIAOMI, ZAI,
+    ALIBABA, ANTHROPIC, DEEPSEEK, GOOGLE, META, MINIMAX, MISTRAL, MOONSHOT, Maker, OPENAI, STEPFUN,
+    SUBQUADRATIC, UPSTAGE, Way, XAI, XIAOMI, ZAI, named, own,
 };
+use secrecy::SecretString;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use super::llm::{STREAM, chunk};
-use super::{Authority, BODY, KEY, OK, Reply, Seen, TARGET, World, llm, outside, render};
+use super::{
+    Authority, BODY, KEY, OK, Reply, Seen, TARGET, World, llm, outside, plain_llm, render,
+};
 use crate::{Account, News};
 
 const OTHER_KEY: &str = "sk-api-MARKER-OF-THE-OTHER-KEY";
@@ -66,6 +69,14 @@ impl World {
     async fn chat_status(&self, target: &str, body: &str) -> u16 {
         let request = render(target, &self.chat(body.len()), body);
         self.exchange(&request).await.status
+    }
+
+    /// The headers of Google's client.
+    fn google(&self, length: usize) -> Vec<(&'static str, String)> {
+        let mut headers = self.pi(length);
+        headers.retain(|(name, _)| !["x-api-key", "anthropic-version"].contains(name));
+        headers.push(("x-goog-api-key", self.token.clone()));
+        headers
     }
 }
 
@@ -325,7 +336,7 @@ async fn cp30_chat_request_leaves_as_one_for_claude() {
         let sent = match maker.way {
             Way::Chat { .. } => format!(r#"{body},"stream_options":{{"include_usage":true}}}}"#),
             Way::Mistral { .. } => format!("{body}}}"),
-            Way::Messages { .. } | Way::Responses => unreachable!(),
+            Way::Messages { .. } | Way::Responses | Way::Google => unreachable!(),
         };
         let mut lines: Vec<&str> = seen.head.split("\r\n").collect();
         lines.retain(|line| !line.is_empty());
@@ -353,9 +364,9 @@ async fn cp30_chat_request_leaves_as_one_for_claude() {
         assert_eq!(seen.body, sent.as_bytes(), "{}", maker.id);
         assert!(requests.try_recv().is_err(), "{}", maker.id);
         // 500k uncached input, 500k cache read, 100k output.
-        let spent = (500_000 * model.price.write
-            + 500_000 * model.price.read
-            + 100_000 * model.price.output)
+        let spent = (500_000 * model.price.unwrap().write
+            + 500_000 * model.price.unwrap().read
+            + 100_000 * model.price.unwrap().output)
             / 1_000;
         let account = world.settled().await;
         assert_eq!((account.spent, account.guessed), (spent, 0), "{}", maker.id);
@@ -389,6 +400,82 @@ async fn cp30_chat_request_leaves_as_one_for_claude() {
             maker.id
         );
     }
+}
+
+#[tokio::test]
+async fn cp30_google_request_leaves_as_one_for_claude() {
+    let authority = Authority::new();
+    let (first, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    let answer = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
+        data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":\
+        {\"promptTokenCount\":1000000,\"cachedContentTokenCount\":500000,\
+        \"candidatesTokenCount\":90000,\"thoughtsTokenCount\":10000,\
+        \"totalTokenCount\":1100000},\"modelVersion\":\"gemini-4-neon\"}\n\n";
+    let host = "generativelanguage.googleapis.com";
+    let (second, mut other_requests) = llm(authority.server(host), answer).await;
+    let mut fake = outside(&authority, first);
+    fake.names.insert(format!("{host}."), vec![OTHER_ADDRESS]);
+    let address = SocketAddr::new(OTHER_ADDRESS, 443);
+    fake.routes.insert(address, second);
+    let world = World::new("", fake).await;
+    world.makers.open(&GOOGLE, OTHER_KEY.into()).unwrap();
+    world.makers.choose(Some(&GOOGLE));
+
+    let body = r#"{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":10}"#;
+    let target = "POST /llm/google/models/gemini-4-neon:streamGenerateContent?alt=sse";
+    let whole = format!("{body}}}");
+    let request = render(target, &world.google(whole.len()), &whole);
+    assert_eq!(world.exchange(&request).await.status, 200);
+    let seen = other_requests.try_recv().unwrap();
+    let sent = format!(r#"{body},"store":false}}"#);
+    let mut lines: Vec<&str> = seen.head.split("\r\n").collect();
+    lines.retain(|line| !line.is_empty());
+    assert_eq!(
+        lines.remove(0),
+        "POST /v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse HTTP/1.1"
+    );
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            "accept-encoding: identity",
+            "accept: application/json",
+            &format!("content-length: {}", sent.len()),
+            "content-type: application/json",
+            "host: generativelanguage.googleapis.com",
+            "user-agent: piecrust",
+            "x-goog-api-key: sk-api-MARKER-OF-THE-OTHER-KEY",
+        ]
+    );
+    assert_eq!(seen.body, sent.as_bytes());
+    assert!(requests.try_recv().is_err());
+    // $3.75 for writing to the cache, $0.15 for reading from it and $15 for the answer, for a
+    // million tokens each, with the 10,000 of thought.
+    let spent = 1_875_000 + 75_000 + 1_500_000;
+    let account = world.settled().await;
+    assert_eq!((account.spent, account.guessed), (spent, 0));
+
+    // The token of the session counts in no other header than the one of Google's client.
+    let token = &world.token;
+    for headers in [
+        vec![],
+        vec![("x-api-key", token.clone())],
+        vec![("authorization", format!("Bearer {token}"))],
+        vec![("x-goog-api-key", format!("Bearer {token}"))],
+        vec![("x-goog-api-key", OTHER_KEY.to_owned())],
+    ] {
+        let mut all = world.google(whole.len());
+        all.retain(|(name, _)| *name != "x-goog-api-key");
+        all.extend(headers.clone());
+        let reply = world.exchange(&render(target, &all, &whole)).await;
+        let message = "PieCrust needs the session token as x-goog-api-key";
+        assert_eq!(
+            reply.error(),
+            (401, "authentication_error", message),
+            "{headers:?}"
+        );
+    }
+    assert!(requests.try_recv().is_err() && other_requests.try_recv().is_err());
 }
 
 /// pi's client for these sends its key, which is the token of the session, in another header.
@@ -506,9 +593,10 @@ async fn cp30_responses_request_leaves_with_store_false_and_service_tier_on_open
         assert_eq!(seen.body, sent.as_bytes(), "{}", maker.id);
         assert!(requests.try_recv().is_err(), "{}", maker.id);
         // 50k cache write (unspecified write falls back to rest), 50k cache read, 10k output.
-        let spent =
-            (50_000 * model.price.write + 50_000 * model.price.read + 10_000 * model.price.output)
-                / 1_000;
+        let spent = (50_000 * model.price.unwrap().write
+            + 50_000 * model.price.unwrap().read
+            + 10_000 * model.price.unwrap().output)
+            / 1_000;
         let account = world.settled().await;
         assert_eq!((account.spent, account.guessed), (spent, 0), "{}", maker.id);
 
@@ -560,4 +648,121 @@ async fn cp30_responses_request_leaves_with_store_false_and_service_tier_on_open
             maker.id
         );
     }
+}
+
+/// Two servers of the user's own, the same for every test here: one on this machine that takes no
+/// key, and one of their team.
+fn own_servers() -> [&'static Maker; 2] {
+    let file = "[servers.local]\nurl = 'http://127.0.0.1:11434/v1'\n\
+                [servers.local.models.small]\ncontext = 9000\nanswer = 100\n\
+                [servers.team]\nurl = 'https://llm.example.com/api'\nkey = true\n\
+                [servers.team.models.big]\ncontext = 9000\nanswer = 100\n";
+    own::add(file).unwrap();
+    ["own-local", "own-team"].map(|id| named(id).unwrap())
+}
+
+const TO_LOCAL: &str = "POST /llm/own-local/chat/completions";
+const TO_TEAM: &str = "POST /llm/own-team/chat/completions";
+
+fn own_body(model: &str) -> String {
+    format!(
+        r#"{{"model":"{model}","messages":[{{"role":"user","content":"hi"}}],"max_tokens":10}}"#
+    )
+}
+
+/// The first line of a request and its headers, sorted.
+fn lines(seen: &Seen) -> (&str, Vec<&str>) {
+    let mut lines = seen.head.split("\r\n").filter(|line| !line.is_empty());
+    let first = lines.next().unwrap();
+    let mut headers: Vec<&str> = lines.collect();
+    headers.sort_unstable();
+    (first, headers)
+}
+
+#[tokio::test]
+async fn cp30_own_server_gets_the_key_or_the_conversation_of_another() {
+    let [local, team] = own_servers();
+    let authority = Authority::new();
+    let (first, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    let (here, mut of_local) = plain_llm(OK).await;
+    let (there, mut of_team) = llm(authority.server("llm.example.com"), OK).await;
+    let mut fake = outside(&authority, first);
+    fake.names
+        .insert("llm.example.com.".to_owned(), vec![OTHER_ADDRESS]);
+    let written: SocketAddr = (Ipv4Addr::LOCALHOST, 11_434).into();
+    let team_address = SocketAddr::new(OTHER_ADDRESS, 443);
+    fake.routes.extend([(written, here), (team_address, there)]);
+    let mut world = World::new("", fake).await;
+
+    // Being in the file opens nothing. The user has to choose a model of it.
+    let (small, big) = (own_body("small"), own_body("big"));
+    assert_eq!(world.chat_status(TO_LOCAL, &small).await, 403);
+    assert_eq!(world.chat_status(TO_TEAM, &big).await, 403);
+    let refused = [local, team].map(|own| News::Closed {
+        maker: own.name,
+        left: false,
+    });
+    assert_eq!(world.news(), refused);
+    assert!(world.asked().is_empty() && world.dialed().is_empty());
+
+    world.makers.open(team, OTHER_KEY.into()).unwrap();
+    world.makers.open(local, SecretString::default()).unwrap();
+    world.makers.choose(Some(local));
+    assert_eq!(world.chat_status(TO_LOCAL, &small).await, 200);
+    let seen = of_local.try_recv().unwrap();
+    let length = format!("content-length: {}", small.len());
+    assert_eq!(
+        lines(&seen),
+        (
+            "POST /v1/chat/completions HTTP/1.1",
+            vec![
+                "accept-encoding: identity",
+                "accept: application/json",
+                &*length,
+                "content-type: application/json",
+                "host: 127.0.0.1:11434",
+                "user-agent: piecrust",
+            ]
+        )
+    );
+    assert_eq!(seen.body, small.as_bytes());
+    // No name was looked up for it.
+    assert!(world.asked().is_empty());
+    assert_eq!(world.dialed(), [written]);
+
+    // A model of one is not asked for at the other.
+    assert_eq!(world.chat_status(TO_LOCAL, &big).await, 400);
+    world.makers.choose(Some(team));
+    assert_eq!(world.chat_status(TO_TEAM, &big).await, 200);
+    let seen = of_team.try_recv().unwrap();
+    let (first, headers) = lines(&seen);
+    assert_eq!(first, "POST /api/chat/completions HTTP/1.1");
+    let key = format!("authorization: Bearer {OTHER_KEY}");
+    assert!(headers.contains(&&*key) && headers.contains(&"host: llm.example.com"));
+    assert_eq!(world.asked(), ["llm.example.com."]);
+    assert_eq!(world.dialed(), [written, team_address]);
+
+    assert_eq!(world.chat_status(TO_TEAM, &small).await, 400);
+    assert!(of_local.try_recv().is_err() && of_team.try_recv().is_err());
+    assert!(requests.try_recv().is_err());
+}
+
+/// A name that the user has written down may lead there today or later.
+#[tokio::test]
+async fn cp30_own_address_leads_into_the_local_network() {
+    let [_, team] = own_servers();
+    let authority = Authority::new();
+    let (there, mut of_team) = llm(authority.server("llm.example.com"), OK).await;
+    let inside: IpAddr = Ipv4Addr::new(192, 168, 0, 9).into();
+    let mut fake = outside(&authority, there);
+    fake.names
+        .insert("llm.example.com.".to_owned(), vec![inside]);
+    fake.routes.insert(SocketAddr::new(inside, 443), there);
+    let world = World::new("", fake).await;
+    world.makers.open(team, OTHER_KEY.into()).unwrap();
+    world.makers.choose(Some(team));
+    let body = own_body("big");
+    assert_eq!(world.chat_status(TO_TEAM, &body).await, 403);
+    assert_eq!(world.asked(), ["llm.example.com."]);
+    assert!(world.dialed().is_empty() && of_team.try_recv().is_err());
 }

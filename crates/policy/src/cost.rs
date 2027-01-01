@@ -68,7 +68,8 @@ pub(crate) const fn price(input: u64, write: u64, read: u64, output: u64) -> Pri
 pub struct Model {
     pub id: &'static str,
     pub name: &'static str,
-    pub price: Price,
+    /// `None` if the user has not written down what a model of their own server costs.
+    pub price: Option<Price>,
     /// The most tokens that one image has, 0 for a model that gets none. `None` if its maker does not
     /// say.
     pub image: Option<u64>,
@@ -81,12 +82,14 @@ pub struct Model {
     pub binds: bool,
     /// With more tokens of input than this, the whole request costs that.
     pub long: Option<(u64, Price)>,
+    /// Behind a router: the one place where it may be served, by the router's name for it.
+    pub server: Option<&'static str>,
 }
 
 impl Model {
     /// What is held for each request, however short it is, if nothing in it bounds the answer.
     pub fn least(&self) -> Option<u64> {
-        let answer = self.longest.saturating_mul(self.price.output);
+        let answer = self.longest.saturating_mul(self.price?.output);
         (answer > 0).then(|| answer.div_ceil(1_000))
     }
 }
@@ -95,12 +98,13 @@ pub(crate) const fn model(id: &'static str, name: &'static str, price: Price) ->
     Model {
         id,
         name,
-        price,
+        price: Some(price),
         image: Some(IMAGE),
         window: u64::MAX,
         longest: 0,
         binds: false,
         long: None,
+        server: None,
     }
 }
 
@@ -272,7 +276,7 @@ impl Tokens {
 fn cost(model: &str, fast: bool, tokens: &Tokens) -> Option<u64> {
     let known = known(model)?;
     let long = known.long.filter(|(most, _)| tokens.prompt() > *most);
-    let price = long.map_or(known.price, |(_, price)| price);
+    let price = long.map_or(known.price, |(_, price)| Some(price))?;
     let times = if fast { FAST_TIMES } else { 1 };
     let parts = [
         (tokens.input, price.input),

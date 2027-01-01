@@ -83,7 +83,9 @@ pub use ask::{Ask, Changes, Found};
 pub use environment::{Environment, Section, WebSearch};
 pub use frame::{Broken, Incoming, MAX_FRAME, encode};
 pub use kept::{Hit, Kept, KeptAnswer, LostFolder, MAX_KEPT, MAX_NAME, Weighed};
-pub use places::{MAX_SOCKET_PATH, NotAnId, POLICY_FILE, Places, SessionId};
+pub use places::{
+    MAX_MODELS_FILE, MAX_SOCKET_PATH, MODELS_FILE, NotAnId, POLICY_FILE, Places, SessionId,
+};
 
 /// Raise it with every change to a message.
 pub const PROTOCOL: u32 = 5;

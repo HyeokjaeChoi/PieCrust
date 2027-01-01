@@ -27,10 +27,11 @@ use std::hash::{BuildHasher, Hash, Hasher};
 use std::ops::Range;
 use std::str::Chars;
 
-use crate::cost::{Ask, Hold, Ledger, Model, NotSent, Part, Rules, stand_ins};
-use crate::makers::{Maker, OPENAI, Way};
+use crate::cost::{Ask, Hold, Ledger, Model, NotSent, Part, Price, Rules, price, stand_ins};
+use crate::makers::{self, Maker, OPENAI, Way};
 
 mod chat;
+mod google;
 mod responses;
 
 /// The request target of the Messages API, as pi sends it behind the name of a [`Maker`].
@@ -73,6 +74,7 @@ pub struct Request<'a> {
 /// the user pays for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checked {
+    target: String,
     betas: BTreeSet<&'static str>,
     /// The request written again from its parsed value, without its last bracket.
     body: String,
@@ -81,10 +83,12 @@ pub struct Checked {
     ask: Ask,
 }
 
-/// What to send to the maker for an accepted request, besides its target, [`VERSION`], the JSON
-/// content type and the key.
+/// What to send to the maker for an accepted request, besides [`VERSION`], the JSON content type and
+/// the key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Upstream {
+    /// The one of the maker, and in it no other word than the id of a model in the table.
+    pub target: String,
     /// `anthropic-beta` values, each taken from the list of what pi sends.
     pub betas: BTreeSet<&'static str>,
     /// The model that the request names, cut short and made safe as the names in a [`Refusal`].
@@ -157,9 +161,7 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
     if request.method != "POST" {
         return Err(Refusal::Method);
     }
-    if request.target != maker.way.target() {
-        return Err(Refusal::Target);
-    }
+    let in_target = maker.way.asked(request.target).ok_or(Refusal::Target)?;
     if !sole(request, "content-type")?.eq_ignore_ascii_case(b"application/json") {
         return Err(Refusal::Header("content-type"));
     }
@@ -172,6 +174,7 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
         }
         Way::Chat { .. } | Way::Mistral { .. } => (&chat::REQUEST, BTreeSet::new()),
         Way::Responses => (&responses::REQUEST, BTreeSet::new()),
+        Way::Google => (&google::REQUEST, BTreeSet::new()),
     };
     if request.body.len() > MAX_BODY {
         return Err(Refusal::TooLarge);
@@ -181,7 +184,7 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
     fits("body", shape, &json)?;
     let model = match json.member("model") {
         Some(Json::Text(model)) => model,
-        _ => "",
+        _ => in_target,
     };
     let known = maker.model(model);
     let known = known.ok_or_else(|| Refusal::Model(shown(model)))?;
@@ -196,7 +199,9 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
         known => Ok(known.flatten().unwrap_or_default()),
     };
     let bound = maker.way.maximum();
-    let mut most = count(bound, json.member(bound))?;
+    // Google has it in an object of its own.
+    let inner = json.member("generationConfig").unwrap_or(&json);
+    let mut most = count(bound, inner.member(bound))?;
     // The others take a request without it, and then nothing bounds what it costs.
     let of_another = |name: &&str| *name != bound && json.member(name).is_some();
     let twice = ["max_tokens", "max_completion_tokens"]
@@ -219,6 +224,7 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
     let instead = stand_ins(model).iter().copied();
     let instead = instead.filter(|id| rules.choices.fallbacks.contains(id));
     Ok(Checked {
+        target: maker.target.replace(makers::MODEL, known.id),
         betas,
         body,
         max_tokens,
@@ -252,7 +258,7 @@ fn rewrite(
     body.push('{');
     let mut comma = "";
     let not_its_own: &[&str] = match maker.way {
-        Way::Responses => &["store"],
+        Way::Responses | Way::Google => &["store"],
         Way::Messages { .. } | Way::Chat { .. } | Way::Mistral { .. } => {
             &["fallbacks", "stream_options"]
         }
@@ -287,13 +293,35 @@ fn rewrite(
                 body.push(']');
             }
             (name, value) if name == maker.way.maximum() => {
-                write(value, &mut body);
+                // A router finds nobody for an answer that is longer than the model gives.
+                match value.count().filter(|_| known.server.is_some()) {
+                    Some(most) => body.push_str(&most.min(known.longest).to_string()),
+                    None => write(value, &mut body),
+                }
                 max_tokens = start..body.len();
+            }
+            ("generationConfig", Json::Object(members)) => {
+                body.push('{');
+                let mut comma = "";
+                for (name, value) in members {
+                    body.push_str(comma);
+                    comma = ",";
+                    quote(name, &mut body);
+                    body.push(':');
+                    let start = body.len();
+                    write(value, &mut body);
+                    if name == maker.way.maximum() {
+                        max_tokens = start..body.len();
+                    } else {
+                        (name, Unmarked(value)).hash(&mut head);
+                    }
+                }
+                body.push('}');
             }
             // What the count of the tokens goes by, beside the model.
             (
                 "system" | "tools" | "thinking" | "reasoning_effort" | "enable_thinking"
-                | "reasoning",
+                | "reasoning" | "systemInstruction" | "toolConfig",
                 value,
             ) => {
                 write(value, &mut body);
@@ -308,12 +336,17 @@ fn rewrite(
         body.push_str(r#","stream_options":{"include_usage":true}"#);
     }
     // Without this the company keeps the conversation, for whoever has the key to read again.
-    if maker.way == Way::Responses {
+    if maker.way.keeps() {
         body.push_str(r#","store":false"#);
     }
     // Without this a setting of the user's project may choose a faster one, which costs more.
     if *maker == OPENAI {
         body.push_str(r#","service_tier":"default""#);
+    }
+    if let Some(server) = known.server {
+        // Nobody serves it for nothing, so it goes nowhere without a price.
+        let price = known.price.unwrap_or(price(0, 0, 0, 0));
+        route(server, &price, &mut body);
     }
     let mut part = Part {
         mark: head.finish(),
@@ -333,13 +366,39 @@ fn rewrite(
     (body, max_tokens, parts)
 }
 
+/// Writes who may serve a request that goes to a router: this one and no other, only while it keeps
+/// nothing for itself and costs no more than the table says. What the account of the user has turned
+/// on stays off, where a request can say so: a search, and a second model that reads along, would
+/// give the conversation to one more company, and a compression would leave parts of it out.
+fn route(server: &str, price: &Price, body: &mut String) {
+    let dollars = |thousandths: u64| format!("{}.{:03}", thousandths / 1_000, thousandths % 1_000);
+    body.push_str(r#","provider":{"only":["#);
+    quote(server, body);
+    body.push_str(r#"],"allow_fallbacks":false,"data_collection":"deny","max_price":{"prompt":"#);
+    quote(&dollars(price.input), body);
+    body.push_str(r#","completion":"#);
+    quote(&dollars(price.output), body);
+    body.push_str(r#"}},"service_tier":"default","plugins":["#);
+    let mut comma = "";
+    for plugin in ["web", "armor", "context-compression"] {
+        body.push_str(comma);
+        comma = ",";
+        body.push_str(r#"{"id":"#);
+        quote(plugin, body);
+        body.push_str(r#","enabled":false}"#);
+    }
+    body.push(']');
+}
+
 /// How many images a message has that the API sees as images, and how many bytes of base64 they
 /// are. Of the blocks that [`BLOCK`] lets through only an image has a source, and of those of the
-/// other APIs only an image has an `image_url`. What a tool gets as its input is text, whatever it
-/// looks like.
+/// other APIs only an image has an `image_url` or `inlineData`. What a tool gets as its input is
+/// text, whatever it looks like.
 fn images(message: &Json<'_>) -> (u64, usize) {
     let of = |block: &Json<'_>| {
-        let image = block.member("source").or_else(|| block.member("image_url"));
+        let image = ["source", "image_url", "inlineData"]
+            .iter()
+            .find_map(|name| block.member(name));
         let data = image.map(|image| {
             let data = image.member("data").or_else(|| image.member("url"));
             data.unwrap_or(image)
@@ -351,12 +410,13 @@ fn images(message: &Json<'_>) -> (u64, usize) {
         }
     };
     // What a tool has put out is an item of its own at the Responses API.
-    let blocks = message
-        .member("content")
-        .or_else(|| message.member("output"));
+    let blocks = ["content", "output", "parts"]
+        .iter()
+        .find_map(|name| message.member(name));
     let blocks = blocks.map_or(&[][..], Json::items);
     let inner = blocks.iter().flat_map(|block| {
-        let content = block.member("content");
+        let put_out = || block.member("functionResponse")?.member("parts");
+        let content = block.member("content").or_else(put_out);
         content.map_or(&[][..], Json::items)
     });
     blocks
@@ -420,6 +480,7 @@ impl Checked {
     pub fn admit(self, ledger: &mut Ledger) -> Result<(Upstream, Hold), NotSent> {
         let model = self.model();
         let Self {
+            target,
             mut betas,
             mut body,
             max_tokens,
@@ -444,6 +505,7 @@ impl Checked {
         }
         body.push('}');
         let upstream = Upstream {
+            target,
             betas,
             model,
             body: body.into_bytes(),

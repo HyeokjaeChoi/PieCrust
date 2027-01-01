@@ -96,6 +96,7 @@ pub use mcp::{
 pub use naming::{Named, Naming};
 pub use notice::{Before, Notice, Watch};
 pub use pause::Pause;
+use piecrust_core::makers::own;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
 pub use piecrust_protocol::diff::{
@@ -110,6 +111,7 @@ pub use piecrust_protocol::{
 pub use piecrust_protocol::{
     Hit, Kept, KeptAnswer, MAX_NAME, MAX_PROMPT, SessionId, Weighed, heading,
 };
+use piecrust_protocol::{MAX_MODELS_FILE, MODELS_FILE, Places};
 pub use recall::Recall;
 pub use reviewing::{Comment, Comments, Seen};
 pub use servers::{Servers, open_address};
@@ -158,10 +160,22 @@ impl Config {
             }
         };
         program("piecrust-inside")?;
-        Ok(Self {
-            program: program("piecrust-session")?,
-            home: std::env::home_dir().ok_or("이 사용자에게 홈 폴더가 없습니다")?,
-        })
+        let program = program("piecrust-session")?;
+        let home = std::env::home_dir().ok_or("이 사용자에게 홈 폴더가 없습니다")?;
+        add_own_servers(&Places::new(&home));
+        Ok(Self { program, home })
+    }
+}
+
+/// So that a UI has names and prices for the models of the user's own servers. It says nothing about
+/// a file that is wrong: the session process does, and does not start with it.
+pub fn add_own_servers(places: &Places) {
+    let file = places.kept().join(MODELS_FILE);
+    let found = file.metadata();
+    if found.is_ok_and(|found| found.is_file() && found.len() <= MAX_MODELS_FILE)
+        && let Ok(text) = std::fs::read_to_string(file)
+    {
+        drop(own::add(&text));
     }
 }
 
