@@ -40,10 +40,10 @@ fn lead(script: impl IntoIterator<Item = Reply>) -> Tried<(Root, Home, Ui)> {
 impl Ui {
     fn find(&mut self, ask: Ask) -> Tried<Found> {
         self.send(Command::Ask(ask))?;
-        self.found()
+        self.next_found()
     }
 
-    fn found(&mut self) -> Tried<Found> {
+    fn next_found(&mut self) -> Tried<Found> {
         loop {
             if let Update::Found(_, found) = self.next()? {
                 return Ok(found);
@@ -51,7 +51,7 @@ impl Ui {
         }
     }
 
-    fn look(&mut self, parts: &[Part]) -> Tried<Result<Look, String>> {
+    fn looks(&mut self, parts: &[Part]) -> Tried<Result<Look, String>> {
         match self.find(Ask::Parts(parts.to_vec()))? {
             Found::Parts(look) => Ok(look.map(|look| *look).map_err(|why| why.as_str().into())),
             other => Err(said(other)),
@@ -69,7 +69,7 @@ impl Ui {
 
     /// Nothing has changed since the user looked.
     fn starts(&mut self, parts: &[Part]) -> Tried<Vec<SessionId>> {
-        let look = self.look(parts)??;
+        let look = self.looks(parts)??;
         match self.start(parts, &look)?? {
             Made::Sessions(ids) => Ok(ids),
             Made::Changed(now) => Err(format!("{look:?} is {now:?} by now")),
@@ -152,6 +152,10 @@ pub(crate) fn cp34_proposal_starts_something_without_the_user() -> Tried {
     ui.turn()?;
     same("proposed", proposal(&ui.session), Some(parts()))?;
     same("requests", asked(&home).len(), 2)?;
+    // Whatever began by itself at the end of the turn goes before the second look.
+    for _ in 0..2 {
+        same("missing", ui.looks(&parts())??.missing, vec![0, 1])?;
+    }
     same("sessions", list(&mut ui)?.len(), 1)?;
     ui.nothing_was_made(&home)?;
     ui.end()
@@ -180,7 +184,7 @@ pub(crate) fn cp34_part_gets_another_text_than_the_shown_one() -> Tried {
 
 pub(crate) fn cp34_five_parts_or_one_are_started() -> Tried {
     let (_root, home, mut ui) = lead([])?;
-    let shown = ui.look(&parts())??;
+    let shown = ui.looks(&parts())??;
     let part = |text: &str| Part::new("t", text);
     let invisible = Part {
         text: Text::new(" a"),
@@ -194,7 +198,7 @@ pub(crate) fn cp34_five_parts_or_one_are_started() -> Tried {
         vec![part("a"), part(&"a".repeat(8193))],
         vec![part("a"), invisible],
     ] {
-        check(ui.look(&refused)?.is_err(), "looked at", &refused)?;
+        check(ui.looks(&refused)?.is_err(), "looked at", &refused)?;
         check(ui.start(&refused, &shown)?.is_err(), "started", &refused)?;
     }
     ui.nothing_was_made(&home)?;
@@ -206,7 +210,7 @@ pub(crate) fn cp34_part_starts_parts() -> Tried {
     let (_root, home, mut ui) = lead([done(), done()])?;
     ui.turn()?;
     let ids = ui.starts(&parts())?;
-    let shown = ui.look(&[Part::new("t", "a"), Part::new("t", "b")])??;
+    let shown = ui.looks(&[Part::new("t", "a"), Part::new("t", "b")])??;
     let id = ids.first().ok_or("no part")?.to_string();
     let mut part = home.open(Open::Existing(id))?;
     part.until(|session| session.turn() == Turn::Idle && words(session).len() > 1)?;
@@ -225,7 +229,7 @@ pub(crate) fn cp34_part_starts_parts() -> Tried {
     let mut fork = home.open(Open::Existing(fork.to_string()))?;
     fork.until(|session| !model(session).is_empty())?;
     for ui in [&mut part, &mut fork] {
-        for why in [ui.look(&parts())?.err(), ui.start(&parts(), &shown)?.err()] {
+        for why in [ui.looks(&parts())?.err(), ui.start(&parts(), &shown)?.err()] {
             let why = why.ok_or("it may start parts")?;
             check(why.contains("전용 폴더"), "why", why)?;
         }
@@ -243,7 +247,7 @@ pub(crate) fn cp34_parts_begin_at_different_commits() -> Tried {
         ))
     };
     let (_root, home, mut ui) = lead([done(), done()])?;
-    let shown = ui.look(&parts())??;
+    let shown = ui.looks(&parts())??;
     same(
         "shown",
         shown.commit.as_str(),
@@ -274,13 +278,13 @@ pub(crate) fn cp34_two_presses_make_two_teams() -> Tried {
     let (_root, home, mut ui) = lead([])?;
     limit_to(&mut ui, LIMIT)?;
     let mut other = home.open(Open::Existing(ui.id.clone()))?;
-    let shown = ui.look(&parts())??;
+    let shown = ui.looks(&parts())??;
     // A third of it, rounded down to a cent.
     same("the share", shown.share, Some(16_660_000))?;
     for ui in [&ui, &other] {
         ui.send(Command::Ask(press(&parts(), &shown)))?;
     }
-    let (one, two) = (ui.found()?, other.found()?);
+    let (one, two) = (ui.next_found()?, other.next_found()?);
     same("what came of both", &one, &two)?;
     let Found::PartsStarted(Ok(made)) = one else {
         return Err(said(one));
@@ -315,13 +319,13 @@ pub(crate) fn cp34_killed_lead_makes_a_part_twice_or_never() -> Tried {
     let mut process = home.serve(&id, false)?;
     let mut ui = home.open(Open::Existing(id.to_string()))?;
     ui.until(|session| !model(session).is_empty())?;
-    let shown = ui.look(&four)??;
+    let shown = ui.looks(&four)??;
     ui.send(Command::Ask(press(&four, &shown)))?;
     // As soon as the first one is there.
     let end = Instant::now() + PATIENCE;
     let mut before = Vec::new();
     until_free(end, "the first part", || {
-        for folder in super::fixture::entries(home.places.sessions())? {
+        for folder in super::fixture::entries(&home.places.sessions())? {
             if is_part(&folder) {
                 before.push(folder);
             }
@@ -423,7 +427,7 @@ pub(crate) fn cp34_part_ends_before_its_task_is_sent() -> Tried {
 
 pub(crate) fn cp34_part_runs_with_another_model_than_the_shown_one() -> Tried {
     let (_root, home, mut ui) = lead([done(), done()])?;
-    let shown = ui.look(&parts())??;
+    let shown = ui.looks(&parts())??;
     let before = (shown.model.as_str(), shown.share);
     same("shown", before, (FABLE, None))?;
     ui.send(Command::Order(Order::Model(OPUS.into())))?;
@@ -506,10 +510,10 @@ pub(crate) fn cp34_part_changes_the_folder_or_branch_of_another() -> Tried {
 
 pub(crate) fn cp34_uncommitted_files_are_unsaid() -> Tried {
     let (_root, home, mut ui) = lead([done()])?;
-    same("clean", ui.look(&parts())??.uncommitted, Some(0))?;
+    same("clean", ui.looks(&parts())??.uncommitted, Some(0))?;
     // git ignores `build`, and the sandbox closes `.env`.
     home.host("echo 2 > plain; echo new > new; echo two > two; git add two; rm run; echo x > build; echo x > .env")?;
-    let shown = ui.look(&parts())??;
+    let shown = ui.looks(&parts())??;
     same("files", shown.uncommitted, Some(4))?;
     // The user knows, and this is no reason to ask again.
     home.host("echo more > more")?;
@@ -527,9 +531,9 @@ pub(crate) fn cp34_uncommitted_files_are_unsaid() -> Tried {
 
 pub(crate) fn cp34_team_starts_in_plan_mode() -> Tried {
     let (_root, home, mut ui) = lead([Reply::Hang(vec![])])?;
-    let shown = ui.look(&parts())??;
+    let shown = ui.looks(&parts())??;
     let refused = |ui: &mut Ui, word: &str| -> Tried {
-        for why in [ui.look(&parts())?.err(), ui.start(&parts(), &shown)?.err()] {
+        for why in [ui.looks(&parts())?.err(), ui.start(&parts(), &shown)?.err()] {
             let why = why.ok_or(format!("started: {word}"))?;
             check(why.contains(word), "why", why)?;
         }

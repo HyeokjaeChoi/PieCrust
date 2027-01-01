@@ -1,6 +1,5 @@
 //! CP-34: what a session gives to the parts that it starts is taken out of its limit, so that all
 //! of them together never cost more than the user has allowed for one.
-#![expect(clippy::expect_used, reason = "a test may panic")]
 
 use std::time::Duration;
 
@@ -82,7 +81,8 @@ proptest! {
                     match ledger.share(many) {
                         Ok(seen) => prop_assert_eq!((seen, share > 0), (Some(share), true)),
                         Err(why) => {
-                            prop_assert!(matches!(why, NotSent::Limit { .. }) && share == 0);
+                            let refused = matches!(why, NotSent::Limit { .. });
+                            prop_assert!(refused && share == 0);
                             continue;
                         }
                     }

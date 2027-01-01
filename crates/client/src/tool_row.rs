@@ -32,6 +32,7 @@ pub fn tool_row(name: &str, input: &Text, half: bool) -> Option<ToolRow> {
         "edit" => "고치기",
         "write" => "쓰기",
         "remember" => "기억 제안",
+        "propose_parts" => "나누기 제안",
         "todo" => "할 일",
         "ask_user" => "질문",
         "propose_plan" => "계획",
@@ -75,6 +76,11 @@ pub fn tool_row(name: &str, input: &Text, half: bool) -> Option<ToolRow> {
         }
         "write" => row(string("path")?, true, ""),
         "remember" => row(string("text")?, false, ""),
+        "propose_parts" => {
+            let parts = call.get("parts")?.as_array()?.iter();
+            let titles: Option<Vec<&str>> = parts.map(|part| part.get("title")?.as_str()).collect();
+            row(&titles?.join(", "), false, "")
+        }
         "ask_user" => row(string("question")?, false, ""),
         "propose_plan" => row(string("plan")?, false, ""),
         _ => {
@@ -153,6 +159,11 @@ mod tests {
                 "remember",
                 r#"{"text":"첫 줄\n둘째 줄"}"#,
                 "기억 제안: 첫 줄 … ",
+            ),
+            (
+                "propose_parts",
+                r#"{"parts":[{"title":"가","text":"a"},{"title":"나","text":"b"}]}"#,
+                "나누기 제안: 가, 나 ",
             ),
             (
                 "todo",
