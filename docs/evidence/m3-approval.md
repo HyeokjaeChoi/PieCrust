@@ -8,7 +8,7 @@ There are three things this statement does not say.
 - The replayed requests are one push, one command, one too large, and three hosts. Rust tests look at the variety of contents.
 - The invariants and faults cover only what we thought of. The review found three faults that all of the first 17 pass (below).
 
-The code is in `specs/`, `crates/policy/src/{approval,recovery}.rs` and `crates/boundary/src/journal.rs`. The rules are in Korean at the head of `specs/approval.qnt` and are **not yet approved by the owner.** What must be on the disk before what is done is written only once, at the head of `journal.rs`.
+The code is in `specs/`, `crates/policy/src/{approval,recovery}.rs` and `crates/boundary/src/journal.rs`. The rules are at the head of `specs/approval.qnt` and are **not yet approved by the owner.** What must be on the disk before what is done is written only once, at the head of `journal.rs`.
 
 ## Model checking
 
