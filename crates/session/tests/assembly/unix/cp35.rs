@@ -6,7 +6,7 @@
 use std::fs;
 
 use piecrust_client::{Command, Open};
-use piecrust_core::makers::{ANTHROPIC, Maker, OPENAI, XAI};
+use piecrust_core::makers::{ANTHROPIC, GOOGLE, Maker, OPENAI, XAI};
 use piecrust_core::status::Order;
 use piecrust_core::{Session, Text, images};
 use piecrust_testkit::{Block, IMAGE, Reply};
@@ -39,7 +39,7 @@ fn makes(session: &Session) -> Option<&str> {
 
 fn with_keys(root: &Root, script: impl IntoIterator<Item = Reply>) -> Tried<Home> {
     let home = Home::new(root, script)?;
-    home.write("world.keys", "anthropic openai xai")?;
+    home.write("world.keys", "anthropic google openai xai")?;
     Ok(home)
 }
 
@@ -61,9 +61,17 @@ fn turn_on(ui: &mut Ui, by: &Maker) -> Tried {
 /// Each description that has reached an image API.
 fn arrived(home: &Home) -> Vec<String> {
     let requests = home.place.model.requests().into_iter();
-    let images = requests.filter(|request| request.path.ends_with("/images/generations"));
-    let words = images.map(|request| request.body["prompt"].as_str().map(str::to_owned));
-    words.map(Option::unwrap_or_default).collect()
+    let words = requests.filter_map(|request| {
+        let words = if request.path.ends_with("/images/generations") {
+            &request.body["prompt"]
+        } else if request.path.ends_with(":generateContent") {
+            &request.body["contents"][0]["parts"][0]["text"]
+        } else {
+            return None;
+        };
+        Some(words.as_str().unwrap_or("no words").to_owned())
+    });
+    words.collect()
 }
 
 /// What the user reads of them: the words, the company and the cost.
@@ -137,6 +145,9 @@ pub(crate) fn cp35_switch_names_another_company_than_the_one_that_gets_the_words
         image("hen", "a hen"),
         Reply::Image,
         done(),
+        image("cat", "a cat"),
+        Reply::Image,
+        done(),
     ];
     let home = with_keys(&root, script)?;
 
@@ -168,11 +179,14 @@ pub(crate) fn cp35_switch_names_another_company_than_the_one_that_gets_the_words
     check(home.place.path("ws/owl.png").exists(), "the second", ())?;
     turn_on(&mut ui, &OPENAI)?;
     ui.turn()?;
+    turn_on(&mut ui, &GOOGLE)?;
+    ui.turn()?;
 
     let to = |maker: &Maker, key: &str| (maker.host.to_owned(), key.to_owned());
     let claude = to(&ANTHROPIC, "sk-MARKER-anthropic");
     let astra = to(&OPENAI, "Bearer sk-MARKER-openai");
     let grok = to(&XAI, "Bearer sk-MARKER-xai");
+    let gemini = to(&GOOGLE, "sk-MARKER-google");
     let expected = vec![
         claude.clone(),
         grok.clone(),
@@ -182,20 +196,25 @@ pub(crate) fn cp35_switch_names_another_company_than_the_one_that_gets_the_words
         astra.clone(),
         astra.clone(),
         astra.clone(),
+        astra.clone(),
+        astra.clone(),
+        gemini,
         astra,
     ];
     same("requests", went(&home), expected)?;
-    let words = ["a red fox", "an owl", "a hen"].map(str::to_owned);
+    let words = ["a red fox", "an owl", "a hen", "a cat"].map(str::to_owned);
     same("images", arrived(&home), words.to_vec())?;
     let line = |words: &str, by: &Maker, cost| (words.to_owned(), by.name.to_owned(), Some(cost));
     let expected = vec![
         line("a red fox", &XAI, 40_000),
         line("an owl", &XAI, 40_000),
         line("a hen", &OPENAI, 43_570),
+        // With what it thought.
+        line("a cat", &GOOGLE, 36_630),
     ];
     same("the list", listed(&mut ui)?, expected)?;
     let spent = ui.session.cost().spent;
-    check(spent > 123_570, "costs", spent)?;
+    check(spent > 160_200, "costs", spent)?;
     ui.end()
 }
 

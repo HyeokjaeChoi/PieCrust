@@ -31,8 +31,8 @@ pub enum Reply {
     Instead(&'static str, Vec<Block>),
     /// Has searched the web for these words, and says what it found in one piece.
     Searched(&'static str),
-    /// Has made the image [`IMAGE`], and says what it has cost: four cents by xAI, and a little
-    /// more by `OpenAI`.
+    /// Has made the image [`IMAGE`], and says what it has cost: four cents by xAI, a little more
+    /// by `OpenAI`, and a little less by Google.
     Image,
     /// The model's safety check refuses before it answers anything.
     Refusal,
@@ -230,7 +230,7 @@ impl Shared {
         let chats = path.ends_with("/chat/completions");
         let responds = path.ends_with("/responses");
         let generates = path.contains(":streamGenerateContent");
-        let pictures = path.ends_with("/images/generations");
+        let pictures = path.ends_with("/images/generations") || path.ends_with(":generateContent");
         let known = request.method == "POST"
             && (chats || responds || generates || pictures || path.starts_with("/v1/messages"));
         let model = request.model().to_owned();
@@ -267,6 +267,20 @@ impl Shared {
             }
             Some(Reply::Instead(model, blocks)) => {
                 Stream::open(&mut client, number, model, form)?.message(&blocks)
+            }
+            // Google names the model in the path.
+            Some(Reply::Image) if model.is_empty() => {
+                let part = json!({"inlineData": {"mimeType": "image/png", "data": IMAGE}});
+                let body = json!({
+                    "candidates": [{"content": {"parts": [part]}, "finishReason": "STOP"}],
+                    "usageMetadata": {
+                        "promptTokenCount": 20,
+                        "thoughtsTokenCount": 400,
+                        "candidatesTokenCount": 1120,
+                        "totalTokenCount": 1540,
+                    },
+                });
+                send(&mut client, "200 OK", &body)
             }
             Some(Reply::Image) => {
                 let usage = if model.starts_with("grok") {

@@ -36,10 +36,10 @@ use std::fmt;
 use std::time::Duration;
 
 use crate::cost::{End, Hold, Ledger, NotSent};
-use crate::llm::{Json, parse, quote};
+use crate::llm::{Json, parse, quote, shown};
 use crate::makers::{self, Maker};
 use crate::switched::{self, Listed, Stop, Switched};
-use crate::usage::text;
+use crate::usage::{part, text};
 
 /// A maker whose API makes images and gives them back in the answer. The user chooses it by name
 /// before the first description leaves.
@@ -63,6 +63,7 @@ pub struct By {
 enum Form {
     Xai,
     OpenAi,
+    Google,
 }
 
 /// `medium` has no price in its documents, and `low` is what it takes by itself for a new image. A
@@ -88,7 +89,17 @@ pub static OPENAI: By = By {
     tried: false,
 };
 
-pub static PAINTERS: [&By; 2] = [&XAI, &OPENAI];
+/// Without what the model thinks. That cannot be turned off, and nothing bounds it.
+pub static GOOGLE: By = By {
+    maker: &makers::GOOGLE,
+    target: "/v1beta/models/gemini-nano-banana-3:generateContent",
+    form: Form::Google,
+    price: 33_600,
+    most: None,
+    tried: false,
+};
+
+pub static PAINTERS: [&By; 3] = [&XAI, &OPENAI, &GOOGLE];
 
 /// The one whose maker has this name.
 pub fn named(id: &str) -> Option<&'static By> {
@@ -103,9 +114,12 @@ pub const MAX_BODY: usize = 64 << 10;
 pub const MAX_IMAGE: usize = 10 << 20;
 const EACH_SESSION: usize = 30;
 
-/// Prices of OpenAI, in billionths of a dollar for a token.
+/// Prices of OpenAI and Google, in billionths of a dollar for a token.
 const OPENAI_TEXT: u64 = 5_000;
 const OPENAI_IMAGE: u64 = 30_000;
+const GOOGLE_INPUT: u64 = 1_500;
+const GOOGLE_TEXT: u64 = 7_500;
+const GOOGLE_IMAGE: u64 = 30_000;
 /// What xAI counts in, for each millionth of a dollar.
 const TICKS: u64 = 10_000;
 
@@ -230,6 +244,12 @@ impl Description {
                     r#"{{"model":"gpt-image-2.6-flare","n":1,"quality":"medium","size":"{size}","output_format":"png","prompt":"#
                 );
                 (start, "}")
+            }
+            Form::Google => {
+                let start = format!(
+                    r#"{{"store":false,"generationConfig":{{"responseModalities":["IMAGE"],"imageConfig":{{"aspectRatio":"{ratio}","imageSize":"1K"}},"thinkingConfig":{{"thinkingLevel":"minimal"}}}},"contents":[{{"role":"user","parts":[{{"text":"#
+                );
+                (start, "}]}]}")
             }
         };
         quote(&self.words, &mut body);
@@ -361,6 +381,10 @@ pub fn read(by: &By, answer: &[u8]) -> Made {
             let cost = answer.member("usage").and_then(of_openai);
             (in_data(&answer), cost)
         }
+        Form::Google => {
+            let cost = answer.member("usageMetadata").and_then(of_google);
+            (in_parts(&answer), cost)
+        }
     };
     Made {
         image: image.and_then(checked),
@@ -381,6 +405,26 @@ fn in_data<'a>(answer: &'a Json<'_>) -> Result<&'a str, String> {
     }
 }
 
+/// Of Google. What it drew while it was thinking is not the image.
+fn in_parts<'a>(answer: &'a Json<'_>) -> Result<&'a str, String> {
+    let candidate = answer.member("candidates").map_or(&[][..], Json::items);
+    let candidate = candidate.first();
+    let parts = candidate.and_then(|candidate| candidate.member("content")?.member("parts"));
+    let parts = parts.map_or(&[][..], Json::items).iter();
+    let mut data = parts
+        .filter(|part| !matches!(part.member("thought"), Some(Json::Bool(true))))
+        .filter_map(|part| text(part.member("inlineData")?.member("data")));
+    data.next().ok_or_else(|| {
+        let blocked = || answer.member("promptFeedback")?.member("blockReason");
+        let why = text(candidate.and_then(|candidate| candidate.member("finishReason")));
+        let why = why.or_else(|| text(blocked())).unwrap_or("no reason");
+        format!(
+            "the maker gives no image (`{}`). It may have blocked it",
+            shown(why)
+        )
+    })
+}
+
 /// In millionths of a dollar. An image without tokens, or from no words, is no count.
 fn of_openai(usage: &Json<'_>) -> Option<u64> {
     let input = usage.member("input_tokens")?.count()?;
@@ -392,6 +436,29 @@ fn of_openai(usage: &Json<'_>) -> Option<u64> {
     // What the documents give no price for costs as much as the dearest.
     let rest = (input - words).saturating_add(output);
     let cost = priced(&[(words, OPENAI_TEXT), (rest, OPENAI_IMAGE)]);
+    (input > 0 && output > 0).then_some(cost)
+}
+
+/// The same for Google, which counts what the model has thought beside the answer, and leaves out a
+/// number that is zero. The total has it all.
+fn of_google(usage: &Json<'_>) -> Option<u64> {
+    let more = |name: &str| part(usage.member(name));
+    let input = usage.member("promptTokenCount")?.count()?;
+    let input = input.checked_add(more("toolUsePromptTokenCount")?)?;
+    let thought = more("thoughtsTokenCount")?;
+    let total = usage.member("totalTokenCount")?.count()?;
+    let beside = total.checked_sub(input)?.checked_sub(thought)?;
+    let output = more("candidatesTokenCount")?.max(beside);
+    let details = usage.member("candidatesTokensDetails");
+    let details = details.map_or(&[][..], Json::items).iter();
+    let words = details.filter(|one| text(one.member("modality")) == Some("TEXT"));
+    let words = words.filter_map(|one| one.member("tokenCount")?.count());
+    let words = words.fold(0, u64::saturating_add).min(output);
+    let cost = priced(&[
+        (input, GOOGLE_INPUT),
+        (thought.saturating_add(words), GOOGLE_TEXT),
+        (output - words, GOOGLE_IMAGE),
+    ]);
     (input > 0 && output > 0).then_some(cost)
 }
 

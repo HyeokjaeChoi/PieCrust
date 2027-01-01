@@ -1,5 +1,5 @@
 use piecrust_policy::cost::{End, Kept, Ledger, NotSent};
-use piecrust_policy::images::{By, OPENAI, Pictured, XAI, read};
+use piecrust_policy::images::{By, GOOGLE, OPENAI, Pictured, XAI, read};
 use piecrust_policy::switched::Listed;
 use serde_json::{Value, json};
 
@@ -9,6 +9,8 @@ use crate::{DOLLAR, NOW, limited};
 const OF_XAI: u64 = 50_000;
 /// 1,449 tokens of an image for 30 dollars a million.
 const OF_OPENAI: u64 = 43_470;
+/// 1,120 tokens for 30 dollars a million, without what the model thinks.
+const OF_GOOGLE: u64 = 33_600;
 
 fn usage(by: &By, usage: &Value) -> End {
     let answer = json!({"data": [{"b64_json": "iVBORw0KGgoAAAANSUhEUgAA"}], "usage": usage});
@@ -24,6 +26,10 @@ fn cp26_image_without_an_upper_bound_is_sent_under_a_limit() {
         Some(NotSent::Estimated)
     );
     assert_eq!(refused(&OPENAI, &mut Ledger::default()), None);
+    assert_eq!(
+        refused(&GOOGLE, &mut limited(rich)),
+        Some(NotSent::Estimated)
+    );
     // The agent hears who could do it.
     assert!(NotSent::Estimated.to_string().contains("xAI"));
 
@@ -38,7 +44,7 @@ fn cp26_image_without_an_upper_bound_is_sent_under_a_limit() {
     ledger.settle(first, End::Free, NOW);
     assert_eq!((ledger.spent(), ledger.held()), (0, 0));
     assert_eq!(refused(&XAI, &mut ledger), None);
-    for by in [&XAI, &OPENAI] {
+    for by in [&XAI, &OPENAI, &GOOGLE] {
         let damaged = refused(by, &mut Ledger::damaged());
         assert_eq!(damaged, Some(NotSent::Damaged));
     }
@@ -108,5 +114,51 @@ fn cp26_cost_of_an_image_is_left_out_or_too_low() {
         assert_eq!(ledger.kept(), expected, "{said}");
         // The list says the same, or that nobody knows.
         assert_eq!(shown, (uncounted == 0).then_some(spent), "{said}");
+    }
+}
+
+/// Nothing bounds what the model of Google thinks, and that costs more than words do.
+#[test]
+fn cp26_thinking_of_an_image_is_left_out() {
+    let usage = |more: &Value| {
+        let mut usage = json!({"promptTokenCount": 20, "candidatesTokenCount": 1_120,
+            "totalTokenCount": 1_140});
+        let more = more.as_object().into_iter().flatten();
+        for (name, value) in more {
+            usage[name] = value.clone();
+        }
+        let answer = json!({"candidates": [], "usageMetadata": usage});
+        read(&GOOGLE, answer.to_string().as_bytes()).end
+    };
+    let text = |count: u64| json!([{"modality": "TEXT", "tokenCount": count}]);
+    for (more, cost) in [
+        // 20 at 1.5 dollars a million, and the image at 30.
+        (json!({}), Some(33_630)),
+        // And 400 at 7.5 for what it thought.
+        (
+            json!({"thoughtsTokenCount": 400, "totalTokenCount": 1_540}),
+            Some(36_630),
+        ),
+        // What only the total has costs as much as an image.
+        (json!({"totalTokenCount": 1_540}), Some(45_630)),
+        // 100 of them are words.
+        (json!({"candidatesTokensDetails": text(100)}), Some(31_380)),
+        (json!({"candidatesTokensDetails": text(9_999)}), Some(8_430)),
+        // No number, or numbers that do not fit, are no low ones.
+        (json!({"thoughtsTokenCount": "400"}), None),
+        // The total is not enough for it all, and that is no reason to leave something out.
+        (json!({"thoughtsTokenCount": 400}), Some(36_630)),
+        (json!({"totalTokenCount": null}), None),
+        (
+            json!({"promptTokenCount": 0, "totalTokenCount": 1_120}),
+            None,
+        ),
+        (
+            json!({"candidatesTokenCount": 0, "totalTokenCount": 20}),
+            None,
+        ),
+    ] {
+        let end = cost.map_or(End::Unsaid, End::Paid);
+        assert_eq!(usage(&more), end, "{more}");
     }
 }
