@@ -594,13 +594,26 @@ test("cp29_hook_runs_for_the_wrong_tool", watched, async () => {
   }
 });
 
-test("cp29_slow_hook_rests_too_early_or_a_blocking_one_rests", watched, async () => {
-  const slow = `n=$(($(cat n 2>/dev/null)+1)); echo $n > n; [ $n = 3 ] && exit 0; exec sleep 1000`;
-  const guard = `echo >> m; [ $(wc -l < m) -gt 3 ] && exit 0; exec sleep 1000`;
+test("cp29_slow_hook_rests_too_early_or_a_blocking_one_rests", watched, async (t) => {
+  const slow = `n=$(($(cat n 2>/dev/null)+1)); echo $n > n; [ $n = 3 ] && exit 0; ${stays("asleep")}`;
+  const guard = `echo >> m; [ $(wc -l < m) -gt 3 ] && exit 0; ${stays("asleep")}`;
   const pi = new Pi([
-    { matcher: "bash", seconds: 1, command: slow },
-    { matcher: "read", seconds: 1, command: guard, blocks: true },
+    { matcher: "bash", seconds: 54, command: slow },
+    { matcher: "read", seconds: 54, command: guard, blocks: true },
   ]);
+  // The time of a hook is up once it sleeps, however long its shell took to start.
+  const later = setTimeout;
+  const asleep = join(pi.folder, "asleep");
+  t.mock.method(globalThis, "setTimeout", (run: () => void, time: number) => {
+    if (time !== 54_000) return later(run, time);
+    const looks = setInterval(() => {
+      if (!existsSync(asleep)) return;
+      clearInterval(looks);
+      rmSync(asleep);
+      run();
+    }, 5);
+    return looks;
+  });
   // Late, late, in time, late, late: never three in a row.
   for (let at = 0; at < 5; at++) await pi.call();
   assert.equal(pi.report(1).rests, false);

@@ -242,6 +242,10 @@ impl Started {
         match self.never {}
     }
 
+    pub async fn advice(&self, _on: bool) -> io::Result<()> {
+        match self.never {}
+    }
+
     pub fn opening(&self, _model: &str) -> Option<std::future::Ready<Result<(), Refusal>>> {
         match self.never {}
     }

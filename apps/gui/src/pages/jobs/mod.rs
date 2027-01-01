@@ -1,4 +1,5 @@
-//! What the agent left running inside, its explorers, and the host commands that the user approved.
+//! What the agent left running inside, its explorers and agents, and the host commands that the
+//! user approved.
 //! What comes from places that are not trusted alike never shares a section.
 
 use std::cell::RefCell;
@@ -114,7 +115,7 @@ pub(crate) fn view<S: 'static>(
             jobs_inside(Inside::read(session), now, k, port),
         ),
         (
-            "탐색자",
+            "탐색자와 에이전트",
             Explorers::SOURCE,
             explorers(Explorers::read(session), now, k, port),
         ),
@@ -223,9 +224,7 @@ fn explorers<S: 'static>(
                     let request = move || Request::StopExplorer(id);
                     stop_button(&one.job, "탐색 멈추기", request, k, port)
                 });
-                listed(
-                    shown(&one.job, Some(&one.model), now, stop, k).key(format!("explorer {id}")),
-                )
+                listed(shown(&one.job, Some(&one.who), now, stop, k).key(format!("explorer {id}")))
             }));
         }
     }
@@ -297,9 +296,9 @@ fn stop_button<S: 'static>(
         .build(k)
 }
 
-/// The command, how it goes and the end of what it wrote. Of an explorer its task, and its model
+/// The command, how it goes and the end of what it wrote. Of an explorer its task, and who it is
 /// before how it goes.
-fn shown(job: &Job, model: Option<&Text>, now: u64, stop: Option<El>, k: &Kit) -> El {
+fn shown(job: &Job, who: Option<&Text>, now: u64, stop: Option<El>, k: &Kit) -> El {
     let color = if job.failed() {
         k.fg.critical
     } else if job.runs() {
@@ -326,8 +325,8 @@ fn shown(job: &Job, model: Option<&Text>, now: u64, stop: Option<El>, k: &Kit) -
     });
     // A running time counts on in the same words. Another state is new ones.
     let stands = job.standing(now);
-    let stands = match model {
-        Some(model) => format!("{} · {stands}", model.as_str()),
+    let stands = match who {
+        Some(who) => format!("{} · {stands}", who.as_str()),
         None => stands,
     };
     let words = paragraph(stands, theme::NOTE, color);

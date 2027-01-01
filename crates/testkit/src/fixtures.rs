@@ -12,7 +12,7 @@ use piecrust_protocol::aside::{Aside, Asides, State as Answered};
 use piecrust_protocol::diff::shown;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::instructions::{
-    Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
+    Agent, Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
 };
 use piecrust_protocol::mcp::{
     Mcp, Place as ServerPlace, Ready, Remote, Server, SignIn, State as ServerState, Step, Token,
@@ -545,6 +545,20 @@ pub fn instructions() -> Instructions {
                 trust: Trust::Off,
             },
         ],
+        agents: vec![
+            Agent {
+                name: Text::new("검토자"),
+                about: Text::new("바뀐 코드를 읽고 빠진 것을 찾는다."),
+                model: Some(Text::new("Claude Haiku 4.5")),
+                tools: ["read", "grep", "web_search"].map(Text::new).to_vec(),
+            },
+            Agent {
+                name: Text::new("테스트-고치기"),
+                about: Text::new("실패하는 테스트를 고치고 다시 돌린다."),
+                model: None,
+                tools: ["read", "bash", "edit"].map(Text::new).to_vec(),
+            },
+        ],
     }
 }
 
@@ -924,13 +938,18 @@ pub fn jobs() -> Event {
 }
 
 /// The explorers, as the extension reports them: one that reads, one that has answered and one at
-/// its limit, on a machine without ripgrep.
+/// its limit, on a machine without ripgrep. With them an agent of the user's own that works and a
+/// question for advice.
 pub fn explorers() -> Event {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(0, |now| now.as_secs());
     let since = |ago: u64| now.saturating_sub(ago);
     let note = format!(
         r#"{{"missing":["rg"],"explorers":[
+        {{"id":5,"role":"Advice","model":"anthropic/claude-opus-5-5","command":"줄 끝 처리를 파서에서 할지 읽는 곳에서 할지 정해 줘","state":"Running","since":{},"until":null,
+        "output":[]}},
+        {{"id":4,"role":{{"Agent":"검토자"}},"model":"anthropic/claude-haiku-4-5","command":"줄 나누기를 바꾼 것을 검토해 줘","state":"Running","since":{},"until":null,
+        "output":["grep split(","read crates/parser/src/lines.rs"]}},
         {{"id":3,"model":"anthropic/claude-haiku-4-5","command":"parser의 오류를 사용자에게 보여 주는 곳을 모두 찾아 줘","state":"Running","since":{},"until":null,
         "output":["find **/*.rs","read crates/parser/src/error.rs"]}},
         {{"id":2,"model":"anthropic/claude-haiku-4-5","command":"시험 이름 규칙이 어디에 적혀 있는지 찾아 줘","state":"Done","since":{},"until":{},
@@ -938,6 +957,8 @@ pub fn explorers() -> Event {
         {{"id":1,"model":"anthropic/claude-sonnet-4-5","command":"모든 TODO를 모아 줘","state":"Limit","since":{},"until":{},
         "output":["read src/lib.rs","지금까지 7개를 찾았습니다.","40 turns · 182300 tokens · $0.6120"]}}
         ]}}"#,
+        since(8),
+        since(19),
         since(42),
         since(230),
         since(188),

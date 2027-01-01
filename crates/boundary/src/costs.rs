@@ -55,6 +55,7 @@ impl Costs {
             guessed: account.guessed,
             fast: texts(&account.choices.fast),
             fallbacks: texts(&account.choices.fallbacks),
+            advice: account.choices.advice,
             last: last.map(|(asked, by)| (Text::new(asked), Text::new(by))),
             over: account.over,
             busy: account.busy,
@@ -87,6 +88,7 @@ impl Costs {
                 let change = |ledger: &mut Ledger| ledger.choices().switch_fallback(model, *on);
                 self.spending.change(change);
             }
+            Order::Advice(on) => self.spending.change(|ledger| ledger.choices().advice = *on),
             Order::Limit(limit) => self.spending.change(|ledger| ledger.set_limit(*limit)),
             // They make requests of their own.
             Order::Compact | Order::Goal { .. } => self.asked_again(),

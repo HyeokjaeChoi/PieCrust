@@ -266,8 +266,15 @@ function toolInput(toolName: string, input: Record<string, unknown>, directory: 
  *
  * `folder` is the one that only the session process writes. Register this last: what plan mode has
  * refused and what other features take for themselves is no matter of a hook.
+ *
+ * `toolsOnly` is for the child that runs an own agent (`explore/child.ts`): the hooks before and
+ * after a tool hold there as well, and those of a session, a message or an end do not.
  */
-export function hooks(pi: ExtensionAPI, folder = fileURLToPath(new URL("../../../", import.meta.url))): void {
+export function hooks(
+  pi: ExtensionAPI,
+  folder = fileURLToPath(new URL("../../../", import.meta.url)),
+  toolsOnly = false,
+): void {
   const list = join(folder, "hooks.json");
   if (!existsSync(list)) return;
   const { secret, hooks: all } = JSON.parse(readFileSync(list, "utf8")) as Given;
@@ -375,6 +382,37 @@ export function hooks(pi: ExtensionAPI, folder = fileURLToPath(new URL("../../..
       }
     };
 
+  pi.on("tool_call", safely(async (event, ctx) => {
+    const { toolName } = event;
+    const fields = {
+      tool_name: NAMES[toolName] ?? toolName,
+      tool_input: toolInput(toolName, event.input as Record<string, unknown>, ctx.cwd),
+      tool_use_id: event.toolCallId,
+    };
+    const said = await each("PreToolUse", [fields.tool_name, toolName], fields, ctx, [stop.signal, ctx.signal]);
+    if (said === "stopped") return { block: true, reason: "The user stopped the run." };
+    if (said.block) return { block: true, reason: fromHook(said.block.by, said.block.text) };
+    for (const { by, text } of said.add) notify(ctx, by, text, "info");
+    return undefined;
+  }));
+
+  pi.on("tool_result", safely(async (event, ctx) => {
+    const { toolName } = event;
+    const output = event.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+    const fields = {
+      tool_name: NAMES[toolName] ?? toolName,
+      tool_input: toolInput(toolName, event.input, ctx.cwd),
+      tool_use_id: event.toolCallId,
+      tool_response: { output, is_error: event.isError },
+    };
+    const said = await each("PostToolUse", [fields.tool_name, toolName], fields, ctx, [stop.signal, ctx.signal]);
+    if (said === "stopped" || said.add.length === 0) return undefined;
+    const add = said.add.map(({ by, text }) => ({ type: "text" as const, text: fromHook(by, text) }));
+    return { content: [...event.content, ...add] };
+  }));
+
+  if (toolsOnly) return;
+
   /** What the hooks at the start gave: the same text for the whole session. */
   let start: string | undefined;
   async function begin(ctx: ExtensionContext, signals: AbortSignal[]): Promise<boolean> {
@@ -478,35 +516,6 @@ export function hooks(pi: ExtensionAPI, folder = fileURLToPath(new URL("../../..
     if (found.length === 0 && !one?.add.length) return undefined;
     return { message: { ...message, content } };
   });
-
-  pi.on("tool_call", safely(async (event, ctx) => {
-    const { toolName } = event;
-    const fields = {
-      tool_name: NAMES[toolName] ?? toolName,
-      tool_input: toolInput(toolName, event.input as Record<string, unknown>, ctx.cwd),
-      tool_use_id: event.toolCallId,
-    };
-    const said = await each("PreToolUse", [fields.tool_name, toolName], fields, ctx, [stop.signal, ctx.signal]);
-    if (said === "stopped") return { block: true, reason: "The user stopped the run." };
-    if (said.block) return { block: true, reason: fromHook(said.block.by, said.block.text) };
-    for (const { by, text } of said.add) notify(ctx, by, text, "info");
-    return undefined;
-  }));
-
-  pi.on("tool_result", safely(async (event, ctx) => {
-    const { toolName } = event;
-    const output = event.content.map((part) => (part.type === "text" ? part.text : "")).join("");
-    const fields = {
-      tool_name: NAMES[toolName] ?? toolName,
-      tool_input: toolInput(toolName, event.input, ctx.cwd),
-      tool_use_id: event.toolCallId,
-      tool_response: { output, is_error: event.isError },
-    };
-    const said = await each("PostToolUse", [fields.tool_name, toolName], fields, ctx, [stop.signal, ctx.signal]);
-    if (said === "stopped" || said.add.length === 0) return undefined;
-    const add = said.add.map(({ by, text }) => ({ type: "text" as const, text: fromHook(by, text) }));
-    return { content: [...event.content, ...add] };
-  }));
 
   pi.on("agent_before_settle", safely(async (event, ctx) => {
     if (event.outcome !== "completed" || existsSync(join(folder, "plan"))) return undefined;

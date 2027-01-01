@@ -1,6 +1,6 @@
 //! Plan mode, the list of steps and the instructions.
 
-use piecrust_client::instructions::Part;
+use piecrust_client::instructions::{Agent, Part};
 use piecrust_client::slash;
 use piecrust_core::Text;
 use piecrust_core::status::{self, CommandOrigin, Order, Report};
@@ -252,5 +252,67 @@ fn cp10_gui_file_of_a_skill_speaks_for_piecrust() {
             assert_ne!(elements[at].role, "heading");
             assert!(button.unwrap() > at);
         }
+    }
+}
+
+#[test]
+fn cp12_gui_tools_of_an_own_agent_are_not_shown() {
+    // The widest and the narrowest, both high enough to build all of it.
+    for width in [WIDE.0, SMALL.0] {
+        let mut ui = Ui::new((width, 3000.0));
+        shortcut(&mut ui, 'i');
+        ui.update(Update::Found(Ask::Instructions, found(&Ask::Instructions)));
+        let texts = ui.texts();
+        let at = |words: &str| {
+            let found = texts.iter().rposition(|text| text == words);
+            found.unwrap_or_else(|| panic!("{width}: {words}: {texts:#?}"))
+        };
+        assert_eq!(texts.iter().filter(|text| *text == Agent::ABOUT).count(), 1);
+        let mut above = at(Agent::ABOUT);
+        for (name, rights, about) in [
+            (
+                "\"검토자\"",
+                "도구: read, grep, web_search · 모델: Claude Haiku 4.5",
+                "바뀐 코드를 읽고 빠진 것을 찾는다.",
+            ),
+            (
+                "\"테스트-고치기\"",
+                "도구: read, bash, edit · 모델: 부른 에이전트와 같음",
+                "실패하는 테스트를 고치고 다시 돌린다.",
+            ),
+        ] {
+            let title = at(name);
+            assert!(above < title, "{texts:#?}");
+            // Nothing stands between the name and what it can do.
+            assert_eq!((at(rights), at(about)), (title + 1, title + 2));
+            above = at(about);
+        }
+        assert!(above < at("\"release-notes\" · 내 스킬"), "{texts:#?}");
+        let elements = ui.window.elements();
+        let theirs = elements.iter().filter(|element| {
+            let text = element.text.as_deref().unwrap_or_default();
+            let text = text.replace(['\u{2060}', '\u{2066}', '\u{2069}'], "");
+            text.starts_with("도구: ") || text.ends_with("다시 돌린다.")
+        });
+        let theirs: Vec<_> = theirs.collect();
+        assert_eq!(theirs.len(), 3);
+        for element in theirs {
+            let [x, _, wide, _] = element.rect;
+            assert!(!element.text_cut && x + wide <= width, "{element:#?}");
+        }
+    }
+}
+
+#[test]
+fn cp12_gui_section_of_own_agents_is_there_without_one() {
+    let mut shown = fixtures::instructions();
+    shown.agents.clear();
+    let mut ui = Ui::new((WIDE.0, 3000.0));
+    shortcut(&mut ui, 'i');
+    let found = Found::Instructions(Ok(Box::new(shown)));
+    ui.update(Update::Found(Ask::Instructions, found));
+    assert!(ui.shows("PieCrust가 덧붙인 설명"));
+    for words in ["내 에이전트", "도구: ", "모델: "] {
+        assert!(!ui.shows(words), "{words}: {:#?}", ui.texts());
     }
 }
