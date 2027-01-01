@@ -2,7 +2,7 @@
 
 The approval state machine is where, if it is wrong, untrusted code acts outside. The protocol is written in Quint, TLC checks every state within set bounds, and the execution sequences that the specification produces are replayed on the real Rust `step` to compare states and effects. In testing, all 7 bugs planted in the specification and all 5 planted in Rust were caught ([record](../evidence/m0-s6-quint.md)).
 
-- **PR**: 2 requests, a waiting limit of 2, 2 UIs, 1 conflict. About 20,000 states, taking a few seconds. When the specification changes and once a week it is widened to 3 requests.
+- **PR**: 2 requests, a waiting limit of 2, 2 UIs, 1 crash. About 20,000 states, taking a few seconds. When the specification changes and once a week it is widened to 3 requests.
 - **Replay**: named sequences and random sequences are committed to the repository. So `cargo test` and mutation testing need neither Quint nor Java. CI makes 1,000 more random sequences and replays them.
 
 In M7 two more were added in the same way. The header of each specification states its rules and what is not in it.

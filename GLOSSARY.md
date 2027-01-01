@@ -15,7 +15,7 @@ PieCrust's own set of behavior put on top of the harness without changing it. It
 _Avoid_: plugin bundle, custom harness (`플러그인 묶음`, `커스텀 하네스`)
 
 **UI** (`UI`):
-A Rust front end that attaches to a session process. There are a TUI and a GUI. It only does rendering and input and holds no harness logic.
+A Rust program that attaches to a session process. There are a TUI and a GUI. It only does rendering and input and holds no harness logic.
 _Avoid_: client, front end (`클라이언트`, `프론트`)
 
 **session process** (`세션 프로세스`):
