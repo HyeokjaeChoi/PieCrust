@@ -59,6 +59,16 @@ pub fn first(session: &Session) -> usize {
     same.or_else(|| open(&|_| true)).unwrap_or_default()
 }
 
+/// Why nobody can make them, once it is known which keys there are.
+pub fn missing(session: &Session) -> Option<String> {
+    let choices = choices(session);
+    let none = !choices.is_empty() && choices.iter().all(|choice| !choice.has_key);
+    none.then(|| {
+        let names = PAINTERS.map(|by| by.maker.name).join(", ");
+        format!("{NAME}에는 {names} 중 한 곳의 API key가 있어야 합니다.")
+    })
+}
+
 /// Whether the harness lists models of this maker. It is told only of those whose key is there. If
 /// code inside says something else, nothing is made without the key.
 pub(crate) fn has_key(status: &Status, maker: &Maker) -> bool {

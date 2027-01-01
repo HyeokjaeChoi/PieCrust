@@ -30,6 +30,8 @@ fn cp26_image_without_an_upper_bound_is_sent_under_a_limit() {
         refused(&GOOGLE, &mut limited(rich)),
         Some(NotSent::Estimated)
     );
+    let hold = Pictured::hold(&GOOGLE, &mut Ledger::default()).expect("it may be sent");
+    assert_eq!(hold.amount(), OF_GOOGLE);
     // The agent hears who could do it.
     assert!(NotSent::Estimated.to_string().contains("xAI"));
 

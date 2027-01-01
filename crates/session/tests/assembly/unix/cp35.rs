@@ -272,25 +272,25 @@ ask /image '{"prompt":"after planning","shape":"square"}' > second; mv second go
         unread::until(&open, "on", is_on).await?;
         open.handle.order(Order::Plan(true)).await;
         unread::until(&open, "the plan mode", Session::plans).await?;
-        let planned = answer(&place, "planning", "planned")?;
+        let planned = answer(&place, "planning", "planned").await?;
         check(planned.contains("plan mode"), "planned", planned)?;
         same("requests", place.model.requests().len(), 0)?;
 
         // It was the plan mode, and nothing else.
         open.handle.order(Order::Plan(false)).await;
         unread::until(&open, "the end of it", |session| !session.plans()).await?;
-        let gone = answer(&place, "going", "gone")?;
+        let gone = answer(&place, "going", "gone").await?;
         check(gone.contains(IMAGE), "after planning", gone)?;
         open.end().await.map(drop)
     })
 }
 
 /// Tells the harness to go on, and reads what it gets.
-fn answer(place: &Place, go_on: &str, into: &str) -> Tried<String> {
+async fn answer(place: &Place, go_on: &str, into: &str) -> Tried<String> {
     fs::write(place.path("ws").join(go_on), "").map_err(said)?;
     let (file, end) = (place.path("ws").join(into), std::time::Instant::now());
     while !file.exists() && end.elapsed() < super::fixture::PATIENCE {
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     fs::read_to_string(file).map_err(said)
 }
