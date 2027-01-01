@@ -100,6 +100,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/shared/ask-proxy.ts"),
     ),
     (
+        "shared/goal.ts",
+        include_str!("../../../packages/pi-extension/src/shared/goal.ts"),
+    ),
+    (
         "features/aside/index.ts",
         include_str!("../../../packages/pi-extension/src/features/aside/index.ts"),
     ),
