@@ -299,7 +299,7 @@ fn work(state: &Mutex<State>, read: &Read, me: u64) {
 #[cfg(test)]
 mod tests {
     use std::io::Read as _;
-    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
     use std::time::Instant;
 
     use super::*;
@@ -307,14 +307,14 @@ mod tests {
     /// Reads that wait until the test lets them end, by the name of the file.
     struct Held {
         reader: Reader,
-        began: Receiver<(String, Sender<()>, Arc<AtomicBool>)>,
+        began: Receiver<(String, SyncSender<()>, Arc<AtomicBool>)>,
     }
 
     fn held() -> Held {
-        let (begins, began) = channel();
+        let (begins, began) = sync_channel(64);
         let begins = Mutex::new(begins);
         let read: Read = Arc::new(move |path: &Path, _: &Folders, stop: &AtomicBool| {
-            let (lets, waits) = channel::<()>();
+            let (lets, waits) = sync_channel::<()>(1);
             let flag = Arc::new(AtomicBool::new(false));
             let name = path.to_string_lossy().into_owned();
             let begins = begins.lock().unwrap().clone();
@@ -337,7 +337,7 @@ mod tests {
                 .read(Path::new(name), String::new(), &folders, Duration::ZERO);
         }
 
-        fn begins(&self, name: &str) -> (Sender<()>, Arc<AtomicBool>) {
+        fn begins(&self, name: &str) -> (SyncSender<()>, Arc<AtomicBool>) {
             let (began, lets, flag) = self.began.recv_timeout(Duration::from_secs(30)).unwrap();
             assert_eq!(began, name);
             (lets, flag)
@@ -391,8 +391,11 @@ mod tests {
         let (hangs, stopped) = held.begins("a");
         let ids: Vec<u64> = held.reader.waiting().iter().map(|it| it.id).collect();
         // One that waits is never begun.
-        held.reader.cancel(ids[1]);
-        held.reader.cancel(ids[0]);
+        let [first, second, _] = ids[..] else {
+            panic!("{ids:?}")
+        };
+        held.reader.cancel(second);
+        held.reader.cancel(first);
         held.begins("c").0.send(()).unwrap();
         assert_eq!(held.taken(1), [mention("c")]);
         // The one that hung comes to its end: it was told to stop, and nothing comes of it.
@@ -412,7 +415,7 @@ mod tests {
         for name in ["a", "b", "c", "d"] {
             held.read(name);
             hung.push(held.begins(name).0);
-            let id = held.reader.waiting()[0].id;
+            let id = held.reader.waiting().first().unwrap().id;
             held.reader.cancel(id);
         }
         held.read("e");
