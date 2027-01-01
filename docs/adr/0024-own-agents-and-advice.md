@@ -1,73 +1,72 @@
-# 내 에이전트와 조언은 탐색자와 같은 자리에서 돌고, 함께 고치는 팀은 세션으로 나눈다
+# Own agents and advice run where explorers run, and teams that write are split into sessions
 
-서브에이전트로는 읽기만 하는 탐색자가 있다. 여기에 셋을 정한다. **내 에이전트**는 사용자가 파일로 적어 둔 역할이고, **조언**은 어려운 질문 하나를 더 센 모델에게 한 번 묻는 것이다. **팀**, 곧 여럿이 동시에 고치는 것은 한 세션 안에 만들지 않는다.
+The one kind of subagent so far is the explorer, which only reads. This decides three more things. An **own agent** is a role that the user writes down in a file. **Advice** is one hard question asked once of a stronger model. A **team**, that is several agents changing things at the same time, is not built inside one session.
 
-셋 모두 새 권한을 만들지 않는다. 내 에이전트와 조언은 탐색자처럼 같은 샌드박스 안의 pi 하나이고, 같은 proxy와 같은 session token을 쓴다. 그래서 승인, 허용한 host, 고른 제공사([ADR 0019](0019-model-makers.md)), 비용 한도([ADR 0015](0015-cost-limit.md))가 밖에서 그대로 걸린다. 안의 코드는 지금도 이만큼 할 수 있다. 아래에서 "확장이 지킨다"고 적은 것은 정직한 모델만 묶는다.
+None of the three creates a new right. An own agent and an adviser are, like an explorer, one pi inside the same sandbox, using the same proxy and the same session token. So approvals, allowed hosts, the chosen maker ([ADR 0019](0019-model-makers.md)) and the cost limit ([ADR 0015](0015-cost-limit.md)) hold outside as before. Code inside can already do as much. What is said below to be "kept by the extension" binds only an honest model.
 
-## 내 에이전트
+## Own agents
 
-- **자리**: PieCrust 폴더의 `agents/<이름>.md`. 스킬처럼 세션을 시작할 때 밖에서 읽어 읽기 전용 복사본을 준다. 에이전트가 쓸 수 있는 곳을 가리키는 link는 주지 않는다. 고친 것은 다음 세션부터다.
-- **저장소의 것은 이름만 말한다.** `.claude/agents`와 `.agents/agents`의 파일은 쓰지 않고, 있다고 지침과 기억 패널이 말한다. 쓰려면 사용자가 읽고 자기 폴더에 복사한다.
-- **형식**은 Claude Code의 것을 읽는다: `name`, `description`, `model`, `tools`, `disallowedTools`와 그 아래의 지시. 밖에서 한 번 해석하고 패널이 그 결과를 보인다. 읽지 못한 값, 표에 없는 모델, 한도를 넘은 파일은 통째로 빼고 까닭을 말한다. 우리에게 없는 도구와 모르는 항목은 빼고 그렇다고 말한다. 빼는 것은 할 수 있는 일을 줄이기만 한다.
-- **도구**: `read`, `ls`, `grep`, `find`, `bash`, `edit`, `write`, `web_search` 가운데 적은 것만이다. **적지 않으면 읽는 넷이다.** 호스트 명령, MCP, 사용자에게 묻기, 기억 제안, 작업, 다른 에이전트를 부르는 것은 없다. 그래서 가지를 치지 못한다.
-- **고칠 수 있는 것은 혼자 돈다.** `bash`, `edit`, `write` 가운데 하나라도 있으면 그것이 끝날 때까지 부른 에이전트가 기다리고, 다른 탐색자나 에이전트가 함께 돌지 않는다(확장이 지킨다). 한 번에 하나만 고치므로 서로 덮지 않고, 되돌리기는 지금처럼 메시지 하나에서 바뀐 것을 모두 담는다. 부른 에이전트의 도구도 그동안 함께 돌지 않는다.
-- **계획 모드**는 자식에게도 걸린다. 도는 중에 켜도 같다. 밖의 거부는 원래 세션 전체의 것이다.
-- **모델**을 적지 않으면 부른 에이전트의 것이다. 적은 모델이 지금 고른 제공사의 것이 아니면 시작하지 않고 까닭을 말한다. 다른 모델로 조용히 바꾸지 않는다.
-- **쓰기 전에 보인다.** 지침과 기억 패널이 에이전트마다 도구와 모델을 처음부터 보인다.
-- 고친 것은 그 에이전트를 부른 메시지의 변경이다. 되돌리기가 함께 되돌린다.
-- 사용자의 지침, 폴더의 지침, 기억은 함께 받는다. 대화는 받지 않는다. 100턴 또는 30분이면 끝낸다.
+- **Where**: `agents/<name>.md` in the PieCrust folder. Like skills, they are read outside when the session begins, and the sandbox gets a read-only copy. A link that points to where the agent can write is not given. A change takes effect in the next session.
+- **Files of the repository are only named.** What is in `.claude/agents` and `.agents/agents` is not used, and the panel for instructions and memory says that it is there. To use one, the user reads it and copies it into their own folder.
+- **The format** is the one of Claude Code: `name`, `description`, `model`, `tools`, `disallowedTools` and the instructions below them. It is read once outside, and the panel shows the result. A file with a value that cannot be read, a model that is not in the table, or a size over the limit is left out whole, with the reason. A tool that we do not have and a key that we do not know are left out, and that is said. Leaving out only ever takes something away.
+- **Tools**: only those written down, out of `read`, `ls`, `grep`, `find`, `bash`, `edit`, `write`, `web_search`. **Without a `tools` line they are the four that read.** There are no host commands, MCP, questions to the user, memory proposals, jobs or calls to other agents. So an agent cannot branch out.
+- **One that can change things runs alone.** With any of `bash`, `edit` or `write`, the calling agent waits until it is done, and no other explorer or agent runs beside it (kept by the extension). Only one changes things at a time, so nothing is overwritten, and undo covers all that one message changed, as before. The tools of the calling agent do not run meanwhile either.
+- **Plan mode** holds for the child too, also when it is turned on while the child runs. The refusals outside are those of the whole session anyway.
+- **Without a model** it has the one of the calling agent. If the model written down is not of the maker chosen now, the agent does not start, and the reason is said. It is not quietly replaced by another model.
+- **Shown before use.** The panel for instructions and memory shows the tools and the model of each agent from the start.
+- What an agent changed belongs to the message that called it. Undo takes it back with the rest.
+- It gets the instructions of the user and of the folder, and the memory. It does not get the conversation. It ends after 100 turns or 30 minutes.
 
-## 조언
+## Advice
 
-- **꺼져 있다.** 빠른 모드처럼 사용자가 비용 패널에서 세션마다 켠다. 사용자가 고르지 않은 더 비싼 모델에 묻는 것이기 때문이다. 스위치 옆에 누구에게 묻고 질문 하나에 얼마쯤인지 쓴다. 꺼져 있는 동안 에이전트에게는 이 도구가 없다. 켠 것은 비용 기록에 남아 세션을 다시 열어도, 갈라내도 그대로다.
-- 도구 `advice`. 부르는 에이전트가 질문과 배경을 적고, 필요한 파일을 고른다. 조언하는 모델은 도구가 없고 답을 한 번 한다. 대화는 가지 않는다.
-- **지금 고른 제공사 안에서** 더 센 모델에게만 묻는다. 어느 모델인지는 밖의 표(`policy::makers`)가 정한다: Anthropic의 Haiku와 Sonnet은 Opus 5.5, Opus는 Fable 5.2, MiniMax M3.1 Flash는 M4다. 옛 모델이 더 비싸기도 해서 물을 모델은 이름으로 적고, 가격으로는 묻는 쪽보다 위인지만 본다. **Opus 5.6이 아니라 5.5인 까닭**: 우리 가격표에는 5.6이 있지만 pi 1.10.0의 목록에는 없다. 사용자도 고를 수 없고, pi는 모르는 이름을 다른 모델의 설정으로 부른다. 5.6을 아는 pi로 올릴 때 표의 이름을 바꾼다. 더 센 것이 없으면 그렇다고 답하고 묻지 않는다.
-- **다른 제공사에는 묻지 않는다.** 사용자가 고르지 않은 회사로 코드가 가기 때문이다. 제공사를 바꾸면 조언도 그 제공사의 모델로 바뀐다.
-- 사용자의 메시지 하나에 세 번까지다(확장이 지킨다). 고르지 않은 모델에 요청이 나갔다는 줄은 지금처럼 밖에서 나온다.
+- **Off.** Like fast mode, the user turns it on in the cost panel for each session, because it asks a dearer model that the user has not chosen. Beside the switch stands whom it asks and about what one question costs. While it is off the agent does not have the tool. The choice is kept in the cost record, so it stays when the session is opened again or branched.
+- The tool is `advice`. The calling agent writes the question and its context, and picks the files it needs. The advising model has no tools and answers once. The conversation does not go along.
+- **Only a stronger model of the maker chosen now** is asked. A table outside (`policy::makers`) says which: Opus 5.5 for Haiku and Sonnet of Anthropic, Fable 5.2 for Opus, M4 for MiniMax M3.1 Flash. An older model can be dearer, so whom to ask is named, and the price only tells whether it is above the one that asks. **Why 5.5 and not Opus 5.6**: our price table has 5.6, but the list of pi 1.10.0 does not. The user cannot choose it, and pi calls a name that it does not know with the settings of another model. The name in the table changes when pi knows 5.6. If there is none stronger, that is the answer, and nobody is asked.
+- **No other maker is asked**, because code would go to a company that the user has not chosen. When the user changes the maker, advice comes from a model of that maker.
+- At most three times for one message of the user (kept by the extension). The line that a request went to a model that was not chosen comes from outside, as before.
 
-## 함께
+## For both
 
-- 비용은 답마다 세고, 실패하거나 멈춘 것도 센다. 밖의 셈은 어느 쪽이 보냈는지 가리지 않고 센다.
-- 중단하면 모두 끝난다. 하나만 멈출 수도 있다. 세션이 끝나면 남는 것이 없다.
-- 탐색자, 에이전트, 조언을 모두 합쳐 한꺼번에 넷까지다.
-- 작업 패널에 종류, 이름, 모델, 한 일이 보인다. 모두 안에서 온 말이다. 승인 카드는 누가 물었는지 말하지 않는다. 안에서 온 이름은 꾸밀 수 있다.
+- Cost is counted for each answer, also of one that failed or was stopped. The count outside does not care who sent a request.
+- A stop ends all of them. One can also be stopped by itself. Nothing is left when the session ends.
+- Explorers, agents and advice together run at most four at once.
+- The jobs panel shows the kind, name, model and what was done. All of it is said from inside. An approval card does not say who asked: a name from inside can be made up.
 
-## 팀 (소유자가 정하기 전, 코드 없음)
+## Teams (no code until the owner has decided)
 
-**제안: 한 폴더에서 여럿이 동시에 고치는 팀은 만들지 않는다. 대신 에이전트가 일을 나누자고 제안하고, 사용자가 누르면 전용 폴더의 세션 여럿이 열린다.**
+**Proposal: no team that changes things at the same time in one folder. Instead the agent proposes a split of the work, and when the user presses, several sessions open, each in a folder of its own.**
 
-한 폴더 안의 팀에는 지금도 답이 없는 것이 셋 있다. 서로의 파일과 index를 덮는다. 되돌리기가 누구의 변경인지 가리지 못한다. 승인 카드가 누가 물었는지 말하지 못한다. 전용 폴더의 세션([ADR 0021](0021-session-in-its-own-folder.md))은 이 셋을 이미 푼다. 폴더, branch, 되돌리기, 승인 기록, 중단이 세션마다 따로다.
+A team in one folder has three problems without an answer today. The members overwrite each other's files and index. Undo cannot tell whose change is whose. An approval card cannot say who asked. Sessions in folders of their own ([ADR 0021](0021-session-in-its-own-folder.md)) already solve all three: folder, branch, undo, approval record and stop are separate for each.
 
-- 에이전트는 둘에서 넷의 제목과 첫 메시지를 **제안만** 한다. 기억처럼 글 전체가 보인 다음에 사용자가 누른다. 세션을 여는 것은 UI다. 안에서 세션을 열 길은 없다.
-- 한도가 있으면 남은 한도를 나눠 준다. 여러 세션이 저마다 전부를 갖지 않는다.
-- 얻지 못하는 것: 서로 말하기, 함께 보는 할 일 목록, 저절로 합치기. 합치는 것은 사용자다. 폴더마다 의존성을 다시 깐다.
-- 이것도 만들지 않으면, 사용자가 전용 폴더의 세션을 손으로 여럿 여는 것이 남는다. 잃는 것은 나누는 글을 에이전트가 써 주는 것뿐이다.
+- The agent only **proposes** two to four titles with their first messages. As with memory, the user sees the whole text and then presses. The UI opens the sessions. There is no way to open one from inside.
+- If there is a limit, what remains of it is shared out. Not every session gets all of it.
+- What is not gained: talking to each other, a common list of tasks, merging by itself. The user merges. Dependencies are installed again in each folder.
+- If this is not built either, the user can still open several sessions in folders of their own by hand. All that is lost is that the agent writes the split.
 
 ## Considered Options
 
-- **저장소의 에이전트를 스킬처럼 확인받고 쓰기**: 파일 하나라 내용으로 묶을 수는 있다. 지시에 모델과 도구까지 남이 정하게 되고, 복사 한 번이면 되는 일이라 먼저 만들지 않는다.
-- **내 에이전트에 읽는 도구만 주기**: 더 단순하다. 시험을 돌리거나 `git diff`를 보는 검토자를 만들 수 없다. 혼자 돌면 위의 세 문제가 없다.
-- **도구를 적지 않으면 모두 주기**(Claude Code): 적기를 잊은 파일이 고칠 수 있게 된다.
-- **대화 전체를 조언에 보내기**: 길고 비싸고, 무엇이 갔는지 부른 쪽도 모른다.
-- **조언을 다른 제공사에 받기**: 가장 다른 눈이다. 고른 제공사에만 간다는 규칙을 깬다. 한다면 사용자가 제공사마다 켜는 결정이 따로 필요하다.
-- **조언을 처음부터 켜 두기**: 사용자가 고르지 않은 더 비싼 모델에 돈이 나간다.
-- **조언할 모델을 에이전트가 고르기**: 탐색자는 그렇게 한다. 새 모델의 이름을 모르는 모델이 약한 쪽을 고를 수 있다.
+- **Use the agents of the repository after a confirmation, as with skills**: one file could be bound to its content. But others would then also set the instructions, the model and the tools, and copying once is enough, so it is not built first.
+- **Give own agents only the tools that read**: simpler. Then there is no reviewer that runs tests or looks at `git diff`. Running alone removes the three problems above.
+- **Give all tools when none is written** (Claude Code): a file that forgot the line could change things.
+- **Send the whole conversation with advice**: long and dear, and not even the caller knows what went.
+- **Take advice from another maker**: the most different pair of eyes. It breaks the rule that only the chosen maker is asked. It would need a separate decision, where the user turns it on for each maker.
+- **Advice on from the start**: money would go to a dearer model that the user has not chosen.
+- **The agent picks who advises**: explorers do that. A model that does not know the name of a new model could pick a weaker one.
 
 ## Consequences
 
-- 내 에이전트에 적은 글과 모델은 모든 폴더의 세션에 걸린다.
-- 고치는 에이전트가 도는 동안 배경 작업은 함께 돌 수 있다. 지금 에이전트와 작업 사이도 그렇다.
-- 조언하는 모델의 표는 낡는다. 모델이 바뀌면 `policy::makers`를 고친다.
-- 안의 코드가 `advice`를 거치지 않고 센 모델을 부르는 것은 스위치를 꺼도 막지 못한다. 탐색자에게 센 모델을 주는 것도 지금 된다. 어느 쪽이든 고르지 않은 모델에 요청이 나갔다는 줄이 나오고, 막는 것은 비용 한도다.
+- The text and the model of an own agent hold for the sessions of all folders.
+- Background jobs can run while an agent that changes things runs. That is so between the agent and its jobs today.
+- The table of advisers goes out of date. `policy::makers` changes with the models.
+- The switch does not stop code inside from calling a strong model without `advice`. Giving an explorer a strong model also works today. Either way the line about a model that was not chosen appears, and what stops it is the cost limit.
 
 ## 검사
 
-- 정책과 형식(`crates/policy`): `cp04_agent_gets_a_tool_that_its_file_does_not_name`, `cp04_agent_that_changes_files_is_taken_for_one_that_reads`, `cp05_agent_is_read_in_part_or_in_another_way_than_it_is_written`, `cp30_advice_comes_from_another_maker_or_from_a_weaker_model`
-- 비용·상태(`crates/core`): `cp26_advice_is_offered_without_its_price_or_as_if_it_were_on`
-- 프로토콜(`crates/protocol`): `cp10_agent_or_advice_is_shown_as_an_explorer_or_speaks_for_piecrust`, `cp11_message_changes_without_a_new_version` (`PROTOCOL = 5`, `v5-to-ui.jsonl` 갱신)
-- 경계(`crates/boundary`, Unix): `cp04_agent_of_the_user_comes_from_where_the_agent_writes`, `cp05_agent_over_a_limit_or_unreadable_is_given_in_part_or_without_a_word`, `cp30_list_for_the_extension_names_a_model_of_another_maker`
-- 전체 세션(실제 pi·샌드박스, `crates/session/tests/assembly/unix/`): `cp04_agent_of_the_user_gets_more_than_its_file_says_or_one_of_the_folder_is_used`, `cp08_agent_that_changes_files_outlives_a_stop_or_its_session`, `cp16_cost_of_an_agent_or_of_advice_is_left_out`, `cp19_agent_changes_a_file_while_the_session_only_plans_in_a_child`, `cp21_undo_leaves_out_what_an_agent_of_the_user_changed`, `cp30_advice_is_asked_unbidden_or_gets_the_conversation` (pi 1.10.0이 실행 중 켜고 끈 도구를 `system` 메시지의 `tool_addition`/`tool_removal`로 보내는 것을 확인)
-- 확장(`packages/pi-extension/test/explore.test.ts`): 도구·모델·혼자 실행·계획 모드·조언 스위치 및 한도·`explore_note.json` 일치 검사 포함 70/70 통과
-- UI(`apps/gui`, `apps/tui`): `cp08_gui_own_agent_or_advice_cannot_be_stopped`, `cp08_tui_own_agent_or_advice_cannot_be_stopped`, `cp10_tui_description_of_an_own_agent_speaks_for_piecrust`, `cp12_gui_own_agent_or_advice_is_shown_as_an_explorer`, `cp12_gui_section_of_own_agents_is_there_without_one`, `cp12_gui_tools_of_an_own_agent_are_not_shown`, `cp12_tui_own_agent_or_advice_is_shown_as_an_explorer`, `cp12_tui_section_of_own_agents_is_there_without_one`, `cp12_tui_tools_of_an_own_agent_are_not_shown`, `cp26_gui_switch_for_advice_says_no_price_or_sends_another_order`, `cp26_tui_switch_for_advice_says_no_price_or_sends_another_order`
-- 팀(J4): 아직 코드 없음(소유자 결정 대기)
-- 아직 하지 않은 것: Linux 실행 확인(CI에서 실행), Rust 쪽 결함 주입(fault injection) 재검토
+- Policy and format (`crates/policy`): `cp04_agent_gets_a_tool_that_its_file_does_not_name`, `cp04_agent_that_changes_files_is_taken_for_one_that_reads`, `cp05_agent_is_read_in_part_or_in_another_way_than_it_is_written`, `cp30_advice_comes_from_another_maker_or_from_a_weaker_model`
+- Cost and state (`crates/core`): `cp26_advice_is_offered_without_its_price_or_as_if_it_were_on`
+- Protocol (`crates/protocol`): `cp10_agent_or_advice_is_shown_as_an_explorer_or_speaks_for_piecrust`, `cp11_message_changes_without_a_new_version` (`PROTOCOL = 5`, `v5-to-ui.jsonl` updated)
+- Boundary (`crates/boundary`, Unix): `cp04_agent_of_the_user_comes_from_where_the_agent_writes`, `cp05_agent_over_a_limit_or_unreadable_is_given_in_part_or_without_a_word`, `cp30_list_for_the_extension_names_a_model_of_another_maker`
+- Whole session (real pi and sandbox, `crates/session/tests/assembly/unix/`): `cp04_agent_of_the_user_gets_more_than_its_file_says_or_one_of_the_folder_is_used`, `cp08_agent_that_changes_files_outlives_a_stop_or_its_session`, `cp16_cost_of_an_agent_or_of_advice_is_left_out`, `cp19_agent_changes_a_file_while_the_session_only_plans_in_a_child`, `cp21_undo_leaves_out_what_an_agent_of_the_user_changed`, `cp30_advice_is_asked_unbidden_or_gets_the_conversation` (confirms that pi 1.10.0 sends a tool turned on or off during a run as `tool_addition`/`tool_removal` in a `system` message)
+- Extension (`packages/pi-extension/test/explore.test.ts`): tools, model, running alone, plan mode, the switch and limit of advice, and agreement with `explore_note.json`
+- UI (`apps/gui`, `apps/tui`): `cp08_gui_own_agent_or_advice_cannot_be_stopped`, `cp08_tui_own_agent_or_advice_cannot_be_stopped`, `cp10_tui_description_of_an_own_agent_speaks_for_piecrust`, `cp12_gui_own_agent_or_advice_is_shown_as_an_explorer`, `cp12_gui_section_of_own_agents_is_there_without_one`, `cp12_gui_tools_of_an_own_agent_are_not_shown`, `cp12_tui_own_agent_or_advice_is_shown_as_an_explorer`, `cp12_tui_section_of_own_agents_is_there_without_one`, `cp12_tui_tools_of_an_own_agent_are_not_shown`, `cp26_gui_switch_for_advice_says_no_price_or_sends_another_order`, `cp26_tui_switch_for_advice_says_no_price_or_sends_another_order`
+- Teams: no code yet (waiting for the owner's decision)

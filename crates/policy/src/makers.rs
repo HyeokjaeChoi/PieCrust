@@ -15,7 +15,7 @@
 //! # Ok::<(), &str>(())
 //! ```
 
-use crate::cost::{MODELS, Model, model, price};
+use crate::cost::{MODELS, Model, Price, model, price};
 use crate::domain::Host;
 
 /// What the documents call a million tokens may be a little more.
@@ -73,6 +73,8 @@ pub enum Way {
         /// Whether an early usage chunk before `finish_reason` already says what was read.
         begins: bool,
     },
+    /// The Responses API of OpenAI.
+    Responses,
 }
 
 impl Way {
@@ -82,6 +84,7 @@ impl Way {
             Self::Messages { .. } => crate::llm::TARGET,
             Self::Chat { .. } => "/chat/completions",
             Self::Mistral { .. } => "/v1/chat/completions",
+            Self::Responses => "/responses",
         }
     }
 
@@ -90,7 +93,7 @@ impl Way {
     pub fn key_from_pi(&self) -> (&'static str, &'static str) {
         match self {
             Self::Messages { .. } => ANTHROPIC.key,
-            Self::Chat { .. } | Self::Mistral { .. } => BEARER,
+            Self::Chat { .. } | Self::Mistral { .. } | Self::Responses => BEARER,
         }
     }
 
@@ -99,6 +102,7 @@ impl Way {
         match self {
             Self::Chat { maximum, .. } => maximum,
             Self::Messages { .. } | Self::Mistral { .. } => "max_tokens",
+            Self::Responses => "max_output_tokens",
         }
     }
 
@@ -108,6 +112,15 @@ impl Way {
             Self::Messages { begins, .. }
             | Self::Chat { begins, .. }
             | Self::Mistral { begins } => begins,
+            Self::Responses => false,
+        }
+    }
+
+    /// The field that has the conversation.
+    pub(crate) fn conversation(&self) -> &'static str {
+        match self {
+            Self::Messages { .. } | Self::Chat { .. } | Self::Mistral { .. } => "messages",
+            Self::Responses => "input",
         }
     }
 }
@@ -213,6 +226,150 @@ pub static MINIMAX: Maker = Maker {
         sources: &[
             "platform.minimax.io/protocol/privacy-policy",
             "platform.minimax.io/protocol/terms-of-service",
+        ],
+        read: "2026-12-26",
+    },
+};
+
+/// The prices are those of its worldwide host at the usual speed, for which every request asks.
+/// Without `ttl` a write into its cache is for half an hour. An image has at most 30,000
+/// parts there, and for each of them it counts 1.2 tokens.
+pub static OPENAI: Maker = Maker {
+    id: "openai",
+    name: "OpenAI",
+    family: "",
+    host: "api.openai.com",
+    others: &[],
+    target: "/v1/responses",
+    key: BEARER,
+    way: Way::Responses,
+    models: &[
+        Model {
+            long: Some((272_000, price(16_000, 20_000, 800, 60_000))),
+            ..openai(
+                "gpt-6.3-astra",
+                "GPT-6.3 Astra",
+                price(8_000, 10_000, 400, 40_000),
+            )
+        },
+        Model {
+            long: Some((272_000, price(4_000, 5_000, 200, 15_000))),
+            ..openai(
+                "gpt-6.2-sol",
+                "GPT-6.2 Sol",
+                price(2_000, 2_500, 100, 10_000),
+            )
+        },
+        Model {
+            long: Some((272_000, price(2_000, 2_500, 100, 7_500))),
+            ..openai(
+                "gpt-6.1-terra",
+                "GPT-6.1 Terra",
+                price(1_000, 1_250, 50, 5_000),
+            )
+        },
+        Model {
+            long: Some((272_000, price(200, 250, 20, 750))),
+            ..openai("gpt-6-luna", "GPT-6 Luna", price(100, 125, 10, 500))
+        },
+    ],
+    tried: false,
+    terms: Terms {
+        place: None,
+        kept: Some("남용을 살피려고 30일까지. 법이나 안전 때문에 더 둘 수 있음"),
+        training: Some("동의하지 않으면 쓰지 않음"),
+        limits: Some("답을 경쟁하는 AI 모델을 만드는 데 쓸 수 없음"),
+        sources: &[
+            "developers.openai.com/api/docs/guides/your-data",
+            "openai.com/policies/services-agreement",
+        ],
+        read: "2026-12-26",
+    },
+};
+
+const fn openai(id: &'static str, name: &'static str, price: Price) -> Model {
+    Model {
+        // The documentation says how many parts one can have, and not what a part is for these models.
+        image: None,
+        window: 1_050_000,
+        ..model(id, name, price)
+    }
+}
+
+/// It calls itself SpaceXSI in its documents. `max_output_tokens` bounds what one sees of the answer,
+/// and not what the model thinks, and there is no longest answer but the window. The host is the
+/// worldwide one: that of the US costs a tenth more.
+pub static XAI: Maker = Maker {
+    id: "xai",
+    name: "xAI",
+    family: "",
+    host: "api.grok.com",
+    others: &["api.x.ai"],
+    target: "/v1/responses",
+    key: BEARER,
+    way: Way::Responses,
+    models: &[Model {
+        image: None,
+        window: 1 << 19,
+        longest: 1 << 19,
+        long: Some((199_999, price(4_000, 4_000, 1_000, 12_000))),
+        ..model("grok-4.7", "Grok 4.7", price(2_000, 2_000, 500, 6_000))
+    }],
+    tried: false,
+    terms: Terms {
+        place: Some("처리하는 곳을 정하지 않음. 요청마다 다를 수 있음"),
+        kept: Some("30일"),
+        training: Some("허락하지 않으면 쓰지 않음"),
+        limits: Some(
+            "답을 AI 모델을 학습시키는 데 쓸 수 없음. 경쟁하는 제품을 만드는 데도 쓸 수 없음",
+        ),
+        sources: &[
+            "docs.grok.com/developers/faq/security",
+            "x.ai/legal/terms-of-service-enterprise",
+            "x.ai/legal/acceptable-use-policy",
+        ],
+        read: "2026-12-26",
+    },
+};
+
+/// The models whose name ends with `-contributor` learned from what they got. They are gone from this
+/// API, and were never here.
+pub static META: Maker = Maker {
+    id: "meta",
+    name: "Meta",
+    family: "",
+    host: "api.meta.ai",
+    others: &[],
+    target: "/v1/responses",
+    key: BEARER,
+    way: Way::Responses,
+    models: &[
+        Model {
+            image: None,
+            window: MILLION,
+            ..model(
+                "muse-spark-1.3",
+                "Muse Spark 1.3",
+                price(1_250, 1_250, 150, 4_250),
+            )
+        },
+        Model {
+            image: None,
+            window: MILLION,
+            ..model("muse-ember-1.1", "Muse Ember 1.1", price(70, 70, 2, 350))
+        },
+    ],
+    tried: false,
+    terms: Terms {
+        place: None,
+        kept: Some("기간이 적혀 있지 않음. 서비스와 안전에 필요한 동안 둔다고 함"),
+        training: Some("쓰지 않음"),
+        limits: Some(
+            "답을 경쟁하는 모델이나 제품을 만드는 데 쓸 수 없음. 모델마다 쓸 수 있는 나라가 다름",
+        ),
+        sources: &[
+            "dev.meta.ai/legal/terms-of-service",
+            "dev.meta.ai/legal/geographic-use-policy",
         ],
         read: "2026-12-26",
     },
@@ -585,8 +742,11 @@ pub static SUBQUADRATIC: Maker = Maker {
 };
 
 /// No two of them have a model of the same name.
-pub static MAKERS: [&Maker; 11] = [
+pub static MAKERS: [&Maker; 14] = [
     &ANTHROPIC,
+    &OPENAI,
+    &XAI,
+    &META,
     &DEEPSEEK,
     &MOONSHOT,
     &MINIMAX,
@@ -670,10 +830,16 @@ pub fn advisor(of: &str) -> Option<&'static Model> {
         .find(|advisor| advisor.price.output > own.price.output)
 }
 
-/// Whether this is the API of a maker, in any spelling that `Host` reads as its name.
+/// Whether this is the API of a maker, in any spelling that `Host` reads as its name, or that of a
+/// region of it.
 pub(crate) fn has_api_at(host: &Host) -> bool {
     let host = host.to_string();
     let host = host.trim_end_matches('.');
-    let at = |maker: &&Maker| maker.host == host || maker.others.contains(&host);
-    MAKERS.iter().any(at)
+    let at = |api: &str| {
+        let before = host.strip_suffix(api);
+        before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
+    };
+    MAKERS
+        .iter()
+        .any(|maker| at(maker.host) || maker.others.iter().any(|other| at(other)))
 }

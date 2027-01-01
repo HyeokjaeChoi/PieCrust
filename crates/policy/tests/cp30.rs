@@ -52,6 +52,27 @@ fn cp30_key_of_a_maker_goes_to_a_host_that_is_not_its_own() {
             "anthropic-api-key",
         ),
         (
+            "openai",
+            "api.openai.com",
+            "/v1/responses",
+            BEARER,
+            "openai-api-key",
+        ),
+        (
+            "xai",
+            "api.grok.com",
+            "/v1/responses",
+            BEARER,
+            "xai-api-key",
+        ),
+        (
+            "meta",
+            "api.meta.ai",
+            "/v1/responses",
+            BEARER,
+            "meta-api-key",
+        ),
+        (
             "deepseek",
             "api.deepseek.com",
             "/chat/completions",
@@ -152,7 +173,6 @@ fn cp30_key_of_a_maker_goes_to_a_host_that_is_not_its_own() {
         "anthropi",
         "anthropicx",
         "api.anthropic.com",
-        "openai",
         "MiniMax",
     ] {
         assert_eq!(named(name), None, "{name}");
@@ -215,6 +235,7 @@ fn cp30_request_target_leads_to_another_maker() {
         let target = match maker.id {
             "anthropic" | "minimax" => messages,
             "mistral" => "/v1/chat/completions",
+            "openai" | "xai" | "meta" => "/responses",
             _ => "/chat/completions",
         };
         assert_eq!(at(&format!("{}{target}", maker.id)), Some(maker));
@@ -296,6 +317,12 @@ fn cp30_feature_of_another_maker_is_asked_for() {
 fn cp30_tunnel_to_a_maker_is_opened() {
     let hosts = [
         "api.anthropic.com",
+        "api.openai.com",
+        "eu.api.openai.com",
+        "api.grok.com",
+        "us.api.grok.com",
+        "api.x.ai",
+        "api.meta.ai",
         "api.minimax.io",
         "api-us.minimax.io",
         "api.deepseek.com",
@@ -316,7 +343,8 @@ fn cp30_tunnel_to_a_maker_is_opened() {
         "api.subq.ai",
     ];
     let listed = format!("domains = {hosts:?}");
-    let wild = "domains = ['*.anthropic.com', '*.minimax.io', '*.aliyuncs.com', '*.mistral.ai']";
+    let wild = "domains = ['*.anthropic.com', '*.minimax.io', '*.aliyuncs.com', '*.mistral.ai', \
+                '*.openai.com', '*.grok.com', '*.x.ai', '*.meta.ai']";
     // What the policy file can say, or as much of that as it takes.
     let policies: Vec<Policy> = [&*listed, wild, ""]
         .into_iter()
@@ -331,7 +359,13 @@ fn cp30_tunnel_to_a_maker_is_opened() {
             }
         }
         // The rest of a maker's names are like any other.
-        for host in ["platform.minimax.io", "docs.anthropic.com", "minimax.io"] {
+        for host in [
+            "platform.minimax.io",
+            "docs.anthropic.com",
+            "minimax.io",
+            // It ends like a host of a maker and is not one of its regions.
+            "myapi.meta.ai",
+        ] {
             let decided = target(policy, &format!("{host}:443"));
             assert_ne!(decided, Err(Denial::LlmHost), "{host}");
         }
