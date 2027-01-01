@@ -643,6 +643,10 @@ impl Desk {
         *self.changes.borrow()
     }
 
+    pub(super) fn changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
     fn changed(&self) {
         self.changes.send_modify(|version| *version += 1);
     }

@@ -85,16 +85,16 @@ use piecrust_core::images;
 use piecrust_core::keys::OWN;
 use piecrust_core::makers::{self, Maker};
 use piecrust_core::search::{self, By};
-use piecrust_core::status::{Compacted, Order, Question, Report};
+use piecrust_core::status::{self, CommandOrigin, Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, step};
-use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with, to_extension};
+use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with, reconnect, to_extension};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
 #[cfg(unix)]
 use piecrust_protocol::{Places, SessionId};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
 use news::News;
 pub use programs::{environment, programs};
@@ -121,6 +121,9 @@ const NO_ROOM: &str = "pi가 지금 입력을 받지 않아 방금 고른 것을
     잠시 뒤에 다시 고르세요.";
 /// How long pi gets to confirm an abort. Measured, it takes some milliseconds.
 const STOP_PATIENCE: Duration = Duration::from_secs(5);
+/// How long a line about a request waits for the prompt that it was for. pi reports the prompt first,
+/// so it is on its way already, and code inside that never reports it holds no line back for longer.
+const PROMPT_PATIENCE: Duration = Duration::from_secs(5);
 /// How much of the end of pi's stderr is shown when pi ends by itself.
 const SHOWN_STDERR: usize = 4 << 10;
 /// Records of pi's that are logged as not understood. Hostile code can write any number.
@@ -379,6 +382,8 @@ enum Next {
     NotSearching(String),
     /// The same for the images.
     NotPicturing(String),
+    /// A server whose tools pi has asked for before the user signed in at it.
+    Late(String),
 }
 
 /// Reads the key that an order of the user needs, and then gives the order again.
@@ -387,6 +392,9 @@ type Opening = Pin<Box<dyn Future<Output = Next> + Send>>;
 struct Loop {
     approvals: Approvals,
     costs: Option<Costs>,
+    /// Lines about requests that came before the prompt that they belong below, and until when they
+    /// wait for it.
+    early: Option<(Instant, Vec<String>)>,
     /// The model that the session began with, and those that the user has chosen since. What pi
     /// says of its model may come from code inside.
     chosen: BTreeSet<String>,
@@ -528,6 +536,7 @@ fn begin(
     let mut running = Loop {
         approvals: started.approvals.clone(),
         costs: started.costs.take(),
+        early: None,
         chosen: started.model.clone().into_iter().collect(),
         model: started.model.clone().ok(),
         opening: None,
@@ -588,6 +597,7 @@ impl Loop {
             () = started.way_out_lost() => Reason::WayOutLost,
             reason = self.until_over(&started, &mut news) => reason,
         };
+        self.explain_early();
 
         if let Some(served) = &mut self.served {
             served.close();
@@ -678,6 +688,22 @@ impl Loop {
         self.explain_all([text]);
     }
 
+    /// The same for a line about a request. The proxy and pi's output are two ways out of the
+    /// sandbox, so it may be here before the prompt that the request was for.
+    fn explain_request(&mut self, line: String) {
+        if self.session.borrow().is_unsure() {
+            let wait = || (Instant::now() + PROMPT_PATIENCE, Vec::new());
+            self.early.get_or_insert_with(wait).1.push(line);
+        } else {
+            self.explain(line);
+        }
+    }
+
+    fn explain_early(&mut self) {
+        let lines = self.early.take().map(|(_, lines)| lines);
+        self.explain_all(lines.unwrap_or_default());
+    }
+
     /// The same for several, in one message: a UI that is slow has room for few when the session
     /// ends.
     fn explain_all(&mut self, lines: impl IntoIterator<Item = String>) {
@@ -721,6 +747,7 @@ impl Loop {
     }
 
     async fn until_over(&mut self, started: &Started, news: &mut News) -> Reason {
+        let surroundings = started.surroundings();
         // Set when the session begins to stop, and never moved while it does.
         let mut stopping = None;
         // Working through one large record can take seconds. A command that has waited for that goes
@@ -729,6 +756,10 @@ impl Loop {
         loop {
             // Before the next command, and also after a choice that has come to nothing.
             self.decide(started);
+            let is_over = |(until, _): &(Instant, _)| *until <= Instant::now();
+            if !self.session.borrow().is_unsure() || self.early.as_ref().is_some_and(is_over) {
+                self.explain_early();
+            }
             let turn = self.session.borrow().turn();
             stopping = match turn {
                 Turn::Stopping => stopping.or_else(|| Some(Instant::now() + STOP_PATIENCE)),
@@ -751,6 +782,7 @@ impl Loop {
                     }
                 }
             }
+            let asks_again = self.asks_again();
             let Self {
                 served,
                 session,
@@ -761,11 +793,18 @@ impl Loop {
                 told: point_news,
                 unasked,
                 costs,
+                early,
                 opening,
                 opening_search,
                 opening_images,
                 ..
             } = self;
+            let waited_enough = async {
+                match early {
+                    Some((until, _)) => sleep_until(*until).await,
+                    None => pending().await,
+                }
+            };
             let came_or_left = async {
                 match served {
                     Some(served) => served.change(session).await,
@@ -785,6 +824,7 @@ impl Loop {
                     // First, so that no flood keeps a UI out. A UI comes once and leaves once.
                     biased;
                     () = came_or_left => None,
+                    () = waited_enough => None,
                     // No order: neither a flood from inside nor one from a UI may hold up the
                     // other.
                     next = async {
@@ -800,6 +840,9 @@ impl Loop {
                             chosen = opened(opening) => chosen,
                             switched = opened(opening_search) => switched,
                             switched = opened(opening_images) => switched,
+                            name = surroundings.sign_ins().late(), if asks_again => {
+                                Next::Late(name.to_string())
+                            }
                         }
                     } => Some(next),
                 }
@@ -808,7 +851,7 @@ impl Loop {
                 Some(deadline) => timeout_at(deadline, next).await.ok().flatten(),
                 None => next.await,
             };
-            // A UI came or left, or it is time: both are looked at above.
+            // A UI came or left, or it is time for something: all of that is looked at above.
             let Some(next) = next else {
                 continue;
             };
@@ -829,9 +872,9 @@ impl Loop {
                 Next::Costs(news) => {
                     match news {
                         CostNews::Changed => self.show_costs(),
-                        CostNews::Line(line) => self.explain(line),
+                        CostNews::Line(line) => self.explain_request(line),
                         CostNews::Asked(model) if !self.chosen.contains(&model) => {
-                            self.explain(not_chosen(&model));
+                            self.explain_request(not_chosen(&model));
                         }
                         CostNews::Asked(_) => {}
                     }
@@ -856,6 +899,7 @@ impl Loop {
                     self.explain(format!("이미지 만들기를 켜지 못했습니다. {why}"));
                     continue;
                 }
+                Next::Late(server) => reconnect(&server),
                 Next::Command(Some(Command::Abort(run))) => {
                     // A command of the user is no run: stopping it leaves what runs have left.
                     let (now, compacts) = {
@@ -1081,6 +1125,23 @@ impl Loop {
     /// Whoever asks says so to the user where there is none.
     fn has_room(&self) -> bool {
         self.to_harness.capacity() > WAITING_WRITES / 2
+    }
+
+    /// Whether pi may ask a server for its tools again: while it has nothing to do, so that they do
+    /// not change under a run, and not while it plans. Without the command the words would go to
+    /// the model.
+    fn asks_again(&self) -> bool {
+        let session = self.session.borrow();
+        let (status, waits) = (session.status(), session.queue().waiting().next().is_some());
+        let is_mcp = |command: &status::Command| {
+            command.name.as_str() == "mcp" && command.origin == CommandOrigin::Harness
+        };
+        let rests = session.turn() == Turn::Idle && !session.shell_runs() && !waits;
+        rests
+            && status.compacting.is_none()
+            && !session.plans()
+            && status.commands.iter().any(is_mcp)
+            && self.has_room()
     }
 
     /// Stops the run. Before the screen says so, nothing that waits for an approval can start.

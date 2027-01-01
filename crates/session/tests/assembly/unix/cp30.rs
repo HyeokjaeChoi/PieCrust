@@ -334,6 +334,44 @@ pub(crate) fn cp30_refused_request_shows_a_raw_error_or_is_sent_again() -> Tried
     same("prompts that pi has sent in vain", failed, 1)
 }
 
+/// A request and the prompt that it was for leave the sandbox on two ways, and the prompt may take
+/// longer. A harness that never reports the prompt keeps the refusal from nobody.
+pub(crate) fn cp30_refusal_stands_above_its_prompt_or_is_held_back_from_inside() -> Tried {
+    let root = Root::new()?;
+    let home = home(&root, [])?;
+    let script = format!(
+        r#"read prompt
+{{ {PAST_PI}
+}} > first 2>&1
+sleep 0.5
+echo '{{"type":"message_end","message":{{"role":"user","content":"one"}}}}'
+started
+echo '{{"type":"agent_start"}}'
+echo '{{"type":"agent_settled","aborted":false}}'
+read prompt
+{{ {PAST_PI}
+}} > second 2>&1
+while read line; do :; done"#
+    );
+    home.node(&harness(&root, &script)?)?;
+    let mut ui = home.open(home.new_session())?;
+    let before = words(&ui.session).len();
+    ui.submit("one")?;
+    ui.until(|session| session.turn() == Turn::Idle && refusals(session) == 1)?;
+    let new = words(&ui.session).split_off(before);
+    let in_order =
+        matches!(&new[..], [prompt, line] if prompt == "> one" && line.contains(REFUSED));
+    check(in_order, "the refusal is not below its prompt", &new)?;
+
+    ui.submit("two")?;
+    ui.until(|session| refusals(session) == 2)?;
+    let all = words(&ui.session);
+    let hidden = !all.iter().any(|line| line == "> two");
+    check(hidden, "the harness has reported it", &all)?;
+    same("requests", went(&home), vec![])?;
+    ui.end()
+}
+
 /// pi has a client for each kind of API, and each puts the refusal into words of its own.
 pub(crate) fn cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again() -> Tried {
     let kinds = [(STEP, "StepFun"), (ASTRA, "OpenAI"), (CARBON, "Google")];
