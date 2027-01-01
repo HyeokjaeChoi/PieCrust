@@ -521,6 +521,21 @@ async fn llm(acceptor: TlsAcceptor, answer: &'static str) -> (SocketAddr, mpsc::
     (tls_server(acceptor, serve).await, requests)
 }
 
+/// The same without TLS, like a server of the user's own on this machine.
+async fn plain_llm(answer: &'static str) -> (SocketAddr, mpsc::Receiver<Seen>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (seen, requests) = mpsc::channel(16);
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            seen.send(read_request(&mut stream).await).await.unwrap();
+            stream.write_all(answer.as_bytes()).await.unwrap();
+        }
+    });
+    (address, requests)
+}
+
 /// A proxy whose LLM API gives `answer`.
 async fn world_with_llm(answer: &'static str) -> (World, mpsc::Receiver<Seen>) {
     let authority = Authority::new();

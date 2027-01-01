@@ -12,7 +12,7 @@ use super::fixture::{Open, PATIENCE, Place, Root, Tried, check, on_runtime, said
 
 const MODEL: &str = "claude-opus-5-5";
 /// Says what can be chosen, and waits for a file without reading anything.
-const OFFERS: &str = r#"says() { printf '%s\n' "$1"; }
+pub(crate) const OFFERS: &str = r#"says() { printf '%s\n' "$1"; }
 wait_for() { until [ -e "$1" ]; do sleep 0.05; done; }
 # Reads up to the effort that `fill` sends, then one byte of the command after it, and says so.
 reads_one_byte_of_it() {

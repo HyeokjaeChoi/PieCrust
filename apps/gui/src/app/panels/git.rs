@@ -59,11 +59,11 @@ impl App {
     /// Runs with every turn of the window: the page of a pull request reads its CI again only
     /// while it can be seen, and its button waits until all was seen.
     pub(super) fn tick_pull(&mut self, now: f64, tx: &mut Tx) -> bool {
-        fn sight(app: &mut App) -> &mut Sight {
-            let page = app.beside.pull.as_mut().unwrap_or(&mut app.beside.no_pull);
-            &mut page.sight
+        fn sight(app: &mut App) -> Option<&mut Sight> {
+            app.beside.pull.as_mut().map(|page| &mut page.sight)
         }
-        let covered = self.approval.is_open() || self.dialog.is_some() || self.panel_covered();
+        let over = self.approval.is_open() || self.dialog.is_some() || self.menu.is_open();
+        let covered = over || self.panel_covered();
         let shows = self.layout.shows(&PANEL) && !covered && tx.window_visible();
         let Some(page) = &mut self.beside.pull else {
             return false;

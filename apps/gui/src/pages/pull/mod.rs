@@ -79,7 +79,7 @@ impl Page {
         &mut self,
         now: f64,
         visible: bool,
-        sight: impl Fn(&mut S) -> &mut Sight + 'static,
+        sight: impl Fn(&mut S) -> Option<&mut Sight> + 'static,
         tx: &mut Tx,
     ) -> (bool, Option<PullAsk>) {
         self.now = Duration::try_from_secs_f64(now).unwrap_or_default();

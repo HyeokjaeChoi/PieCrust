@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use piecrust_core::Text;
 use piecrust_policy::makers::ANTHROPIC;
+use piecrust_protocol::MODELS_FILE;
 use piecrust_protocol::doctor::{Check, Health};
 
 use crate::repository::{answer, git_of, new_enough};
@@ -34,6 +35,8 @@ pub struct Examined<'a> {
     pub programs: Result<Programs, String>,
     /// [`crate::has_llm_key`].
     pub has_llm_key: HasLlmKey,
+    /// What is wrong with the file of the user's own servers.
+    pub own_servers: Result<(), String>,
 }
 
 pub fn doctor(examined: Examined<'_>) -> Vec<Check> {
@@ -43,6 +46,7 @@ pub fn doctor(examined: Examined<'_>) -> Vec<Check> {
         state_dir,
         programs,
         has_llm_key,
+        own_servers,
     } = examined;
     let mut checks = vec![check(
         "PieCrust",
@@ -78,21 +82,28 @@ pub fn doctor(examined: Examined<'_>) -> Vec<Check> {
             ),
         },
     );
+    if let Err(problem) = own_servers {
+        checks.push(check(MODELS_FILE, Health::Fail, &problem, None));
+    }
     checks.push(keys(&has_llm_key));
     checks
 }
 
-/// One key is enough. No value is read.
+/// One key is enough, or a server that needs none. No value is read.
 fn keys(has_llm_key: &HasLlmKey) -> Check {
     let has = who_has_keys(has_llm_key);
-    let there: Vec<&str> = has
-        .iter()
-        .filter(|(_, has)| *has == Some(true))
-        .map(|(maker, _)| maker.name)
-        .collect();
-    if !there.is_empty() {
-        let said = format!("{}: 있습니다. 값은 읽지 않았습니다", there.join(", "));
-        return check("API key", Health::Ok, &said, None);
+    let there = |keyless| {
+        let there = has
+            .iter()
+            .filter(|(maker, has)| *has == Some(true) && maker.is_keyless() == keyless);
+        let names: Vec<&str> = there.map(|(maker, _)| maker.name).collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    };
+    let keys = there(false).map(|names| format!("{names}: 있습니다. 값은 읽지 않았습니다"));
+    let without = there(true).map(|names| format!("{names}: key 없이 씁니다"));
+    let said: Vec<String> = keys.into_iter().chain(without).collect();
+    if !said.is_empty() {
+        return check("API key", Health::Ok, &said.join(". "), None);
     }
     if has.iter().any(|(_, has)| has.is_none()) {
         return check("API key", Health::Warn, "있는지 확인하지 못했습니다", None);
@@ -210,6 +221,7 @@ mod tests {
             state_dir: None,
             programs: Ok(programs),
             has_llm_key: Box::new(|_| Some(true)),
+            own_servers: Ok(()),
         });
         drop(fs::remove_dir_all(&base));
         let sandbox = checks

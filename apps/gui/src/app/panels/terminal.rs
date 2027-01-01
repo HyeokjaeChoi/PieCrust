@@ -55,6 +55,12 @@ pub(super) fn tick(app: &mut App, tx: &mut Tx) -> bool {
         });
     }
     let in_sight = app.layout.shows(&PANEL);
+    if in_sight && !covered(app) && app.beside.terminal.ending {
+        app.beside
+            .terminal
+            .held
+            .turn(tx, |app: &mut App| Some(&mut app.beside.terminal.held));
+    }
     for ask in app.beside.terminal.asks(in_sight) {
         app.look(ask);
     }

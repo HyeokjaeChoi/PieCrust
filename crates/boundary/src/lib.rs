@@ -172,7 +172,9 @@ pub use servers::Servers;
 pub use versions::node_version;
 
 #[cfg(unix)]
-pub use start::{Started, git_token, harden, has_llm_key, llm_key, mcp_token, start};
+pub use start::{
+    Started, add_own_servers, git_token, harden, has_llm_key, llm_key, mcp_token, start,
+};
 #[cfg(unix)]
 pub use terminal::Terminal;
 #[cfg(not(unix))]
