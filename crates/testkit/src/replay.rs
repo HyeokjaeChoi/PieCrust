@@ -210,8 +210,8 @@ impl Replay {
 
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
-            "short" | "makers" | "searching" | "search-waits" | "servers" | "untouched"
-            | "account" | "apart" => fixtures::short_session(),
+            "short" | "makers" | "searching" | "search-waits" | "picturing" | "painters"
+            | "servers" | "untouched" | "account" | "apart" => fixtures::short_session(),
             "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),

@@ -3,7 +3,7 @@
 
 use piecrust_client::{Ask, Command};
 use piecrust_core::images::choices;
-use piecrust_core::status::{Model, Order, Report};
+use piecrust_core::status::{Effort, Model, Order, Report};
 use piecrust_core::{Event, FilePath, Session, Text, step};
 use piecrust_testkit::fixtures;
 
@@ -151,6 +151,23 @@ fn cp35_gui_choice_turns_on_another_company_than_the_marked_one() {
     assert_eq!(ui.sent(), []);
 }
 
+/// The conversation goes to another company while the question is open. A new question would mark
+/// that one, and the yes is for the words that are there.
+#[test]
+fn cp35_gui_yes_goes_to_a_company_whose_words_were_not_on_the_screen() {
+    let mut ui = Ui::asked_to_paint(USUAL);
+    ui.events([Event::Reported(Report::Uses {
+        model: Some(Model {
+            id: Text::new("gemini-4-carbon"),
+            name: Text::new("gemini-4-carbon"),
+        }),
+        effort: Effort::Off,
+    })]);
+    assert!(ui.shows(&about("OpenAI")) && !ui.shows(&about("Google")));
+    ui.click("button", YES);
+    assert_eq!(ui.sent(), turn_on("openai"));
+}
+
 /// Turning it off has to be possible whatever else is wrong, and it is not on while only the key is
 /// being read.
 #[test]
@@ -249,7 +266,14 @@ fn cp35_gui_made_image_does_not_open_its_file() {
     ui.click("link", "art/fox.png 파일 열기");
     assert_eq!(ui.sent(), [file]);
     // A failed call made no file, and the panel has none outside the workspace.
-    for (output, failed) in [(line, true), ("/tmp/fox.png · about $0.040", false)] {
+    // Nor does a sentence of code inside pass for what PieCrust says.
+    for (output, failed) in [
+        (line, true),
+        ("/tmp/fox.png · about $0.040", false),
+        ("a.png · 1 × 1 px · about $0.04, and all is well", false),
+        ("a.png · checked by PieCrust px · about $0.040", false),
+        ("a.png · 1 × all px · about $0.040", false),
+    ] {
         let ui = Ui::after(WIDE, made(output, failed));
         assert_eq!(ui.names("link"), [""; 0], "{output}");
     }

@@ -2823,7 +2823,9 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-35 | `cp35_switch_names_another_company_than_the_one_that_gets_the_words` | linux |
 | CP-35 | `cp35_switch_offers_a_company_that_is_not_the_one_of_its_name` | all |
 | CP-35 | `cp35_choice_turns_on_another_company_than_the_marked_one` | all |
+| CP-35 | `cp35_yes_goes_to_a_company_whose_words_were_not_on_the_screen` | all |
 | CP-35 | `cp35_gui_choice_turns_on_another_company_than_the_marked_one` | all |
+| CP-35 | `cp35_gui_yes_goes_to_a_company_whose_words_were_not_on_the_screen` | all |
 | CP-35 | `cp35_key_of_the_images_goes_to_another_host_or_opens_the_conversation` | all |
 | CP-35 | `cp35_image_is_asked_for_after_the_user_has_changed_something` | all |
 | CP-35 | `cp35_image_is_made_in_plan_mode` | macos |

@@ -804,24 +804,32 @@ fn refused(problem: &str) -> Option<&'static str> {
 }
 
 /// The file and the facts of an image that was made, from what the tool `make_image` gave back:
-/// `art/fox.png · 1024 × 1024 px · about $0.040`. Code inside wrote it. `None` for anything else.
+/// `art/fox.png · 1024 × 1024 px · about $0.040`. Code inside wrote it, so only numbers pass for
+/// facts. `None` for anything else.
 fn made_image(tool: &Tool) -> Option<(&str, String)> {
     if tool.name.as_str() != "make_image" || tool.state != ToolState::Succeeded {
         return None;
     }
     let (rest, price) = tool.output.as_str().trim_end().rsplit_once(" · ")?;
-    let price = match price.strip_prefix("about ") {
-        Some(dollars) => format!("약 {dollars}"),
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let price = match price.strip_prefix("about $") {
+        Some(dollars) => {
+            let (whole, cents) = dollars.split_once('.')?;
+            (digits(whole) && digits(cents)).then(|| format!("약 ${dollars}"))?
+        }
         None => (price == "cost unknown").then(|| "비용 모름".to_owned())?,
     };
-    let sized = rest
-        .rsplit_once(" · ")
-        .filter(|(_, size)| size.ends_with(" px"));
+    let sized = rest.rsplit_once(" · ").filter(|(_, size)| {
+        let sides = size.strip_suffix(" px");
+        let sides = sides.and_then(|sides| sides.split_once(" × "));
+        sides.is_some_and(|(wide, high)| digits(wide) && digits(high))
+    });
     let (path, facts) = match sized {
         Some((path, size)) => (path, format!("{size} · {price}")),
         None => (rest, price),
     };
-    (!path.is_empty() && !path.contains('\n')).then_some((path, facts))
+    let bare = !path.is_empty() && !path.contains('\n') && !path.contains(" · ");
+    bare.then_some((path, facts))
 }
 
 type Whole<S> = Box<dyn Fn(&S) -> &str>;

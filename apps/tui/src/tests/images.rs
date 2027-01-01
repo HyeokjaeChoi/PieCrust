@@ -1,10 +1,10 @@
 //! The switch of the images on the page of the environment.
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent};
-use piecrust_client::Command;
+use piecrust_client::{Command, Update};
 use piecrust_core::images::choices;
-use piecrust_core::status::Order;
-use piecrust_core::{Event, Session, step};
+use piecrust_core::status::{Effort, Model, Order, Report};
+use piecrust_core::{Event, Session, Text, step};
 use piecrust_testkit::fixtures;
 
 use super::search::listed;
@@ -102,6 +102,47 @@ fn cp35_images_are_on_without_the_users_word_or_all_that_it_means() {
     ui.wait();
     ui.write("y");
     assert_eq!(ui.sent(), []);
+}
+
+/// The offer changes between the last picture and the press: the yes is for the words on it.
+#[test]
+fn cp35_yes_goes_to_a_company_whose_words_were_not_on_the_screen() {
+    let gemini = Event::Reported(Report::Uses {
+        model: Some(Model {
+            id: Text::new("gemini-4-carbon"),
+            name: Text::new("gemini-4-carbon"),
+        }),
+        effort: Effort::Off,
+    });
+    // The conversation goes to Google now, and a new question would mark that.
+    for drawn in [false, true] {
+        let mut ui = asked_to_paint();
+        ui.wait();
+        ui.app.update(Update::Event(gemini.clone()));
+        if drawn {
+            ui.draw();
+            assert!(ui.has_whole(&about("OpenAI")), "{}", ui.screen());
+        }
+        ui.write("y");
+        assert_eq!(ui.sent(), turn_on("openai"), "{drawn}");
+    }
+    // OpenAI has no key any more, or there is one more company to choose from.
+    for models in [
+        &["gemini-4-carbon"][..],
+        &["grok-4.7", "gpt-6-luna", "gemini-4-carbon"],
+    ] {
+        let mut ui = asked_to_paint();
+        ui.wait();
+        ui.app.update(Update::Event(listed(models)));
+        // The session refuses it if the key is gone. It never goes to another one.
+        ui.write("y");
+        assert_eq!(ui.sent(), turn_on("openai"));
+        let mut ui = asked_to_paint();
+        ui.wait();
+        ui.events([listed(models)]);
+        ui.write("y");
+        assert_eq!(ui.sent(), []);
+    }
 }
 
 /// The words go to the company that the user has marked and read about.
