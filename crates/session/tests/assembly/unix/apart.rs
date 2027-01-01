@@ -472,12 +472,19 @@ pub(crate) fn cp21_git_that_outlives_a_killed_start_leaves_a_folder_behind() -> 
     let lock = lock.join(format!("{short}.lock"));
     fs::write(&lock, "").map_err(said)?;
     home.host("git config core.filesRefLockTimeout 60000")?;
+    // Of this test only: another run of it on the same machine has the same id.
+    let place = home.place.root.to_str().ok_or("not UTF-8")?;
     let adds = |at: Instant, wanted: bool| {
         let one = format!("ws-{short}");
         until_free(at + PATIENCE, "git worktree add", || {
             let all = processes()?;
             let mut all = all.lines();
-            Ok(all.any(|line| line.contains(" worktree add ") && line.contains(&one)) == wanted)
+            let is_it = |line: &str| {
+                [" worktree add ", &one, place]
+                    .iter()
+                    .all(|it| line.contains(it))
+            };
+            Ok(all.any(is_it) == wanted)
         })
     };
     let mut child = home.serve_with(&id, &["--apart"])?;
