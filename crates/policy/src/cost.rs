@@ -79,6 +79,8 @@ pub struct Model {
     pub longest: u64,
     /// Whether the user's account can bind its work to one country, for more money.
     pub binds: bool,
+    /// With more tokens of input than this, the whole request costs that.
+    pub long: Option<(u64, Price)>,
 }
 
 impl Model {
@@ -98,6 +100,7 @@ pub(crate) const fn model(id: &'static str, name: &'static str, price: Price) ->
         window: u64::MAX,
         longest: 0,
         binds: false,
+        long: None,
     }
 }
 
@@ -192,16 +195,16 @@ pub const MODELS: [Model; 19] = [
         "Sonnet 4.6",
         price(3_000, 3_750, 300, 15_000),
     ),
-    binds("claude-haiku-5-5", "Haiku 5.5", price(100, 125, 10, 500)),
+    Model {
+        long: Some((100_000, price(500, 625, 50, 2_500))),
+        ..binds("claude-haiku-5-5", "Haiku 5.5", price(100, 125, 10, 500))
+    },
     model(
         "claude-haiku-4-5",
         "Haiku 4.5",
         price(1_000, 1_250, 100, 5_000),
     ),
 ];
-
-/// Haiku 5.5 costs more for the whole request when its input is longer than this.
-const LONG: (&str, u64, Price) = ("claude-haiku-5-5", 100_000, price(500, 625, 50, 2_500));
 
 /// The models of pi that have fast mode, and how many times it costs what they cost otherwise.
 pub const FAST: [&str; 2] = ["claude-fable-5-2", "claude-opus-5-5"];
@@ -268,11 +271,8 @@ impl Tokens {
 /// `None` for a model without a price.
 fn cost(model: &str, fast: bool, tokens: &Tokens) -> Option<u64> {
     let known = known(model)?;
-    let (long, from, higher) = LONG;
-    let price = match known.id == long && tokens.prompt() > from {
-        true => higher,
-        false => known.price,
-    };
+    let long = known.long.filter(|(most, _)| tokens.prompt() > *most);
+    let price = long.map_or(known.price, |(_, price)| price);
     let times = if fast { FAST_TIMES } else { 1 };
     let parts = [
         (tokens.input, price.input),
