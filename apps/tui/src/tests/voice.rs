@@ -365,3 +365,23 @@ fn issue_107_an_approval_is_only_announced_and_another_session_is_not_read() {
     assert_eq!(ui.app.next_change(), None);
     assert!(ui.screen().contains("● 음성 대화"), "{}", ui.screen());
 }
+
+#[test]
+fn cp07_tui_words_by_voice_go_without_a_file_that_is_still_being_read() {
+    let voice = FakeVoice::new("tui-attach", "이 파일을 봐");
+    let mut ui = hearing(&voice, []);
+    ui.converse();
+    let (read, reads) = piecrust_testkit::HeldReads::new();
+    ui.app.reads_with(read);
+    ui.write("/첨부 note.txt");
+    ui.key(KeyCode::Enter, NONE);
+    let lets = reads.begins("note.txt").unwrap();
+    ui.dictate();
+    ui.listens();
+    ui.key(KeyCode::Enter, NONE);
+    ui.until("▸ 이 파일을 봐");
+    ui.pass(Duration::from_millis(300));
+    assert_eq!(ui.sent(), []);
+    assert!(ui.screen().contains("보내지 않았습니다"), "{}", ui.screen());
+    drop(lets);
+}
