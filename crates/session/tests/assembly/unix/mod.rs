@@ -246,6 +246,7 @@ tests! {
         cp30_conversation_without_its_key_does_not_open_or_sends_unasked
         cp30_change_of_maker_is_not_said
         cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted
+        cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_there
         cp30_session_without_its_first_key_does_not_open_or_sends_unasked;
     cp31:
         cp31_goal_runs_past_its_number_or_shows_our_words_as_the_users

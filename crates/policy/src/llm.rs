@@ -1,6 +1,7 @@
 //! One LLM request from the sandbox: forwarded only if it is made of what pi 1.10.0 sends.
 //!
-//! This is about the API of Anthropic. [`chat`] has what is different for the others.
+//! This is about the API of Anthropic. [`chat`] and [`responses`] have what is different for the
+//! others.
 //!
 //! The Anthropic API acts for its caller. Server tools and MCP connectors reach other
 //! hosts, and an image or document given by URL or file id is fetched for the caller.
@@ -27,9 +28,10 @@ use std::ops::Range;
 use std::str::Chars;
 
 use crate::cost::{Ask, Hold, Ledger, Model, NotSent, Part, Rules, stand_ins};
-use crate::makers::{Maker, Way};
+use crate::makers::{Maker, OPENAI, Way};
 
 mod chat;
+mod responses;
 
 /// The request target of the Messages API, as pi sends it behind the name of a [`Maker`].
 pub const TARGET: &str = "/v1/messages?beta=true";
@@ -171,6 +173,7 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
             (&REQUEST, betas(known, request)?)
         }
         Way::Chat { .. } | Way::Mistral { .. } => (&chat::REQUEST, BTreeSet::new()),
+        Way::Responses => (&responses::REQUEST, BTreeSet::new()),
     };
     if request.body.len() > MAX_BODY {
         return Err(Refusal::TooLarge);
@@ -184,7 +187,8 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
     };
     let known = maker.model(model);
     let known = known.ok_or_else(|| Refusal::Model(shown(model)))?;
-    let messages = json.member("messages").map_or(&[][..], Json::items);
+    let messages = json.member(maker.way.conversation());
+    let messages = messages.map_or(&[][..], Json::items);
     if known.image == Some(0) && messages.iter().any(|message| images(message).0 > 0) {
         return Err(Refusal::Type("image".to_owned()));
     }
@@ -195,7 +199,7 @@ pub fn check(maker: &Maker, request: &Request<'_>, rules: &Rules) -> Result<Chec
     };
     let bound = maker.way.maximum();
     let mut most = count(bound, json.member(bound))?;
-    // An API of the Chat kind takes a request without it, and then nothing bounds what it costs.
+    // The others take a request without it, and then nothing bounds what it costs.
     let of_another = |name: &&str| *name != bound && json.member(name).is_some();
     let twice = ["max_tokens", "max_completion_tokens"]
         .iter()
@@ -270,10 +274,16 @@ fn rewrite(
     let mut written = 0;
     body.push('{');
     let mut comma = "";
+    let not_its_own: &[&str] = match maker.way {
+        Way::Responses => &["store"],
+        Way::Messages { .. } | Way::Chat { .. } | Way::Mistral { .. } => {
+            &["fallbacks", "stream_options"]
+        }
+    };
     for (name, value) in json
         .members()
         .iter()
-        .filter(|(name, _)| name != "fallbacks" && name != "stream_options")
+        .filter(|(name, _)| !not_its_own.contains(&name.as_str()))
     {
         body.push_str(comma);
         comma = ",";
@@ -281,7 +291,7 @@ fn rewrite(
         body.push(':');
         let start = body.len();
         match (&**name, value) {
-            ("messages", Json::List(items)) => {
+            (name, Json::List(items)) if name == maker.way.conversation() => {
                 body.push('[');
                 let mut comma = "";
                 for item in items {
@@ -304,7 +314,11 @@ fn rewrite(
                 max_tokens = start..body.len();
             }
             // What the count of the tokens goes by, beside the model.
-            ("system" | "tools" | "thinking" | "reasoning_effort" | "enable_thinking", value) => {
+            (
+                "system" | "tools" | "thinking" | "reasoning_effort" | "enable_thinking"
+                | "reasoning",
+                value,
+            ) => {
                 write(value, &mut body);
                 (&**name, Unmarked(value)).hash(&mut head);
             }
@@ -315,6 +329,14 @@ fn rewrite(
     let streams = matches!(json.member("stream"), Some(Json::Bool(true)));
     if streams && matches!(maker.way, Way::Chat { .. }) {
         body.push_str(r#","stream_options":{"include_usage":true}"#);
+    }
+    // Without this the company keeps the conversation, for whoever has the key to read again.
+    if maker.way == Way::Responses {
+        body.push_str(r#","store":false"#);
+    }
+    // Without this a setting of the user's project may choose a faster one, which costs more.
+    if *maker == OPENAI {
+        body.push_str(r#","service_tier":"default""#);
     }
     let mut part = Part {
         mark: head.finish(),
@@ -335,8 +357,9 @@ fn rewrite(
 }
 
 /// How many images a message has that the API sees as images, and how many bytes of base64 they
-/// are. Of the blocks that [`BLOCK`] lets through only an image has a source, and of those of Chat
-/// only an image has an `image_url`. What a tool gets as its input is text, whatever it looks like.
+/// are. Of the blocks that [`BLOCK`] lets through only an image has a source, and of those of the
+/// other APIs only an image has an `image_url`. What a tool gets as its input is text, whatever it
+/// looks like.
 fn images(message: &Json<'_>) -> (u64, usize) {
     let of = |block: &Json<'_>| {
         let image = block.member("source").or_else(|| block.member("image_url"));
@@ -350,7 +373,11 @@ fn images(message: &Json<'_>) -> (u64, usize) {
             None => (0, 0),
         }
     };
-    let blocks = message.member("content").map_or(&[][..], Json::items);
+    // What a tool has put out is an item of its own at the Responses API.
+    let blocks = message
+        .member("content")
+        .or_else(|| message.member("output"));
+    let blocks = blocks.map_or(&[][..], Json::items);
     let inner = blocks.iter().flat_map(|block| {
         let content = block.member("content");
         content.map_or(&[][..], Json::items)
