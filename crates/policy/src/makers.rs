@@ -55,6 +55,9 @@ pub struct Maker {
     /// Set for a server that the user has written down, which is no company of this table.
     pub own: Option<Own>,
     pub terms: Terms,
+    /// In millionths of a dollar, what it takes for a request that its rules block, where its
+    /// documents name such a fee.
+    pub refusal_fee: Option<u64>,
 }
 
 /// What kind of API a maker has.
@@ -211,6 +214,7 @@ pub static ANTHROPIC: Maker = Maker {
     models: &MODELS,
     tried: true,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("보관은 미국, 처리는 여러 나라"),
         kept: Some(
@@ -262,6 +266,7 @@ pub static MINIMAX: Maker = Maker {
     ],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some(
             "보관은 미국. 처리를 다른 회사에 맡길 수 있고, 어느 나라에서 하는지는 문서에서 찾지 못함. \
@@ -322,6 +327,7 @@ pub static OPENAI: Maker = Maker {
     ],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: None,
         kept: Some("남용을 살피려고 30일까지. 법이나 안전 때문에 더 둘 수 있음"),
@@ -365,6 +371,8 @@ pub static XAI: Maker = Maker {
     }],
     tried: false,
     own: None,
+    // $0.05, of docs.grok.com/developers/pricing, read on 2027-01-02.
+    refusal_fee: Some(50_000),
     terms: Terms {
         place: Some("처리하는 곳을 정하지 않음. 요청마다 다를 수 있음"),
         kept: Some("30일"),
@@ -410,6 +418,7 @@ pub static META: Maker = Maker {
     ],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: None,
         kept: Some("기간이 적혀 있지 않음. 서비스와 안전에 필요한 동안 둔다고 함"),
@@ -454,6 +463,7 @@ pub static GOOGLE: Maker = Maker {
     ],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some(
             "처리하는 곳은 적혀 있지 않음. 기록은 Google의 시설이 있는 어느 나라에든 잠시 둘 수 있다고 함",
@@ -522,6 +532,7 @@ pub static DEEPSEEK: Maker = Maker {
     ],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("처리와 보관은 중국"),
         kept: None,
@@ -566,6 +577,7 @@ pub static MOONSHOT: Maker = Maker {
     ],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("사는 나라 밖의 서버일 수 있다고만 함"),
         kept: Some("기간이 적혀 있지 않음. 필요한 동안 둔다고 함"),
@@ -607,6 +619,7 @@ pub static ZAI: Maker = Maker {
     ],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("처리는 보통 싱가포르. 다른 나라의 계열사나 맡긴 회사로 갈 수 있음"),
         kept: Some("기간이 적혀 있지 않음. API를 제공하고 남용을 살피는 데 필요한 동안 둔다고 함"),
@@ -652,6 +665,7 @@ pub static ALIBABA: Maker = Maker {
     ],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some(
             "보관은 싱가포르, 처리는 여러 나라. 작업 공간의 범위가 Global이면 중국 본토도 들어감",
@@ -688,6 +702,7 @@ pub static MISTRAL: Maker = Maker {
     }],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: None,
         kept: None,
@@ -728,6 +743,7 @@ pub static XIAOMI: Maker = Maker {
     ],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("보관은 유럽과 싱가포르. 처리하는 곳은 찾지 못함. 회사는 싱가포르"),
         kept: Some("서비스가 끝나거나 요청하면 지운다고 함. 기간은 적혀 있지 않음"),
@@ -767,6 +783,7 @@ pub static STEPFUN: Maker = Maker {
     ],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("서버는 미국. 다른 나라의 계열사나 맡긴 회사로 갈 수 있음. 회사는 홍콩"),
         kept: Some("기간이 적혀 있지 않음. 필요한 동안 둔다고 함"),
@@ -800,6 +817,7 @@ pub static UPSTAGE: Maker = Maker {
     }],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("한국의 회사. 처리하는 곳은 찾지 못함"),
         kept: Some("넣은 것은 저장하지 않는다고 함. 서비스에 필요하고 따로 밝힌 때는 예외"),
@@ -847,6 +865,7 @@ pub static SUBQUADRATIC: Maker = Maker {
     ],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: None,
         kept: Some("60일 안에 지움. 약관을 어긴 것으로 걸리거나 법이 요구하면 더 둘 수 있음"),
@@ -960,6 +979,7 @@ pub static OPENROUTER: Maker = Maker {
     ],
     tried: false,
     own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some(
             "OpenRouter를 지나 모델마다 정해진 회사 하나로 감. 이름의 괄호가 그 회사이고, 괄호가 없으면 모델을 만든 회사. Baidu는 중국, Tencent는 싱가포르, Cohere는 캐나다, 나머지는 미국 회사",
@@ -1009,6 +1029,13 @@ pub static MAKERS: [&Maker; 16] = [
 pub const FOR_PI: &str = include_str!("makers/pi.json");
 
 impl Maker {
+    /// What a refusal with this status may cost. Which status a blocked request gets is not
+    /// documented, so only those count as free that say nothing of the request's content.
+    pub fn fee_for_refusal(&self, status: u16) -> Option<u64> {
+        self.refusal_fee
+            .filter(|_| !matches!(status, 401 | 402 | 404 | 429 | 500..=599))
+    }
+
     /// The name under which the user keeps its key. That of a server of the user's own has the whole
     /// address, so the key goes nowhere else after the user has changed the address in the file.
     pub fn account(&self) -> String {

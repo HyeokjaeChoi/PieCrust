@@ -74,7 +74,7 @@ pub static XAI: By = By {
     target: "/v1/images/generations",
     form: Form::Xai,
     price: 40_000,
-    most: Some(50_000),
+    most: makers::XAI.refusal_fee,
     tried: false,
 };
 
@@ -355,7 +355,7 @@ impl By {
     pub fn cost(&self, end: &End) -> Option<u64> {
         match end {
             End::Free => Some(0),
-            End::Paid(cost) => Some(*cost),
+            End::Paid(cost) | End::Fee(cost) => Some(*cost),
             End::Unsaid | End::Counted(_) | End::Cut { .. } => self.most,
         }
     }

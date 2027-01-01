@@ -722,7 +722,15 @@ pub(crate) fn cp30_conversation_over_a_router_goes_to_another_company() -> Tried
     // request rounded up.
     same("the cost", ui.session.cost().spent, 2 * 59)?;
     same("guesses", ui.session.cost().guessed, 0)?;
+    chosen_by_the_user(&ui.session)?;
     ui.end()
+}
+
+/// The name has a `/` or a `:`, and the user has chosen the model all the same.
+fn chosen_by_the_user(session: &Session) -> Tried {
+    let said = words(session);
+    let strange = said.iter().any(|line| line.contains("고르지 않은"));
+    check(!strange, "not chosen", &said)
 }
 
 /// Who gets the conversation from here on, which a user reads again later.
@@ -990,6 +998,7 @@ curl -sS --noproxy '*' -H "authorization: Bearer $(value apiKey)" -H 'content-ty
         "the conversation",
         &conversation,
     )?;
+    chosen_by_the_user(&again.session)?;
     // What the user wrote that it costs.
     same("not counted", again.session.cost().uncounted, 0)?;
     same("others", went(&home).len(), 2)?;
