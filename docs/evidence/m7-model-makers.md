@@ -81,7 +81,7 @@ OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 �
 | 제공사 | 모델과 값 (입력 / cache 읽기 / 출력) | 값이 달라지는 때 | 최대 출력에 생각이 드나 |
 |---|---|---|---|
 | OpenAI | `gpt-6.3-astra` 8/0.40/40, `gpt-6.2-sol` 2/0.10/10, `gpt-6.1-terra` 1/0.05/5, `gpt-6-luna` 0.10/0.01/0.50 [openai-pricing] | 입력이 272,000을 넘으면 요청 전체가 긴 입력의 값: astra 16/0.80/60, sol 4/0.20/15, terra 2/0.10/7.50, luna 0.20/0.02/0.75. cache 쓰기는 30분 1.25배, 12시간 2.5배. 지역을 정한 host는 10% 더(2026-03-05부터 나온 모델) [openai-residency]. 요청에 `service_tier`가 없으면 project의 설정을 따르고, 그것이 Fast면 더 비싸다 [openai-create] [openai-fast] | 예 [openai-reasoning] |
-| Google | `gemini-4-hydrogen` 1.50/0.075/7.50, `gemini-4-neon` 3/0.15/15 | 2027-01-12부터 cache 쓰기가 입력의 1.25배 [google-pricing] | 예 [google-thinking] |
+| Google | `gemini-4-carbon` 4/0.20/20, `gemini-4-neon` 3/0.15/15, `gemini-4-hydrogen` 1.50/0.075/7.50 | From 2027-01-12 a cache write costs 1.25 times the input. The prices of the table already count it so [google-pricing] | Yes [google-thinking] |
 | xAI | `grok-4.7` 2/0.50/6 [xai-pricing] | 입력이 200,000에 닿으면 요청 전체가 4/1/12. 미국 host는 10% 더 [xai-regions]. cache 쓰기의 값은 따로 없어 입력과 같게 센다 | 아니오. 보이는 답만 묶고 생각과 함수 호출은 묶지 않는다 [xai-resp] |
 | Meta | `muse-spark-1.3` 1.25/0.15/4.25, `muse-ember-1.1` 0.07/0.002/0.35 [meta-pricing] | 두 모델은 입력이 길어도 같은 값이다. cache 쓰기의 값은 따로 없어 입력과 같게 센다 | 예 [meta-resp] |
 | DeepSeek | `deepseek-flash` 0.30/0.006/1.20, `deepseek-v4-pro` 1.32/0.044/3.96 [deepseek-pricing] | 붐비는 시간의 값이다. 그 밖에는 절반 | 그렇게 읽히나 한 문장으로 적힌 곳이 없다. `max_tokens`의 기본값이 생각하지 않을 때 8K, 생각할 때 64K(`reasoning_effort: "max"`일 때 128K까지), 문서상 상한은 384K(`393_216`)다 [deepseek-chat]. 진짜 키로 확인하기 전까지 상한을 잡아 둔다 |
@@ -99,9 +99,11 @@ OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 �
 - MiniMax는 `usage`의 네 수(`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`)를 답의 끝에 모두 적는다. 첫 event의 `input_tokens`는 문서의 예에서 0이라 셈에 쓰지 않는다. Anthropic은 첫 event에 입력을 적고, 끝에는 바뀐 것만 적을 수 있다 [minimax-messages].
 - `usage`는 흐르는 답의 끝에 온다. Chat은 `stream_options.include_usage`를 넣어야 한다. cache는 `prompt_tokens_details.cached_tokens`가 보통이고 DeepSeek은 `prompt_cache_hit_tokens`, StepFun은 `usage.cached_tokens`다.
 - StepFun은 흐르는 답의 조각마다 `usage`를 넣고, 끝나지 않은 조각의 `finish_reason`은 빈 글이다 [step-chat]. Mistral은 말하지 않아도 끝에 넣는다 [mistral-chat]. Upstage의 답은 모델을 `solar-pro-4-260806`처럼 여섯 자리 날짜를 붙여 부른다 [upstage-chat].
-- 이미지 한 장의 가장 큰 token 수를 적은 곳은 Anthropic(4,784), DeepSeek(1,024) [deepseek-vision], Alibaba의 `qwen3.8-flash`(16,384) [qwen-vision]다. MiniMax의 약 5,000은 "rough"라고 적혀 있고 [minimax-anthropic], Xiaomi의 8,192는 "참고용"이라 [xiaomi-image] 가장 큰 수로 쓰지 않는다. 나머지는 찾지 못했다. `deepseek-v4-pro`와 `solar-pro-4`는 이미지를 받지 않는다.
+- 이미지 한 장의 가장 큰 token 수를 적은 곳은 Anthropic(4,784), DeepSeek(1,024) [deepseek-vision], Alibaba의 `qwen3.8-flash`(16,384) [qwen-vision]다. Google states one too (below). MiniMax의 약 5,000은 "rough"라고 적혀 있고 [minimax-anthropic], Xiaomi의 8,192는 "참고용"이라 [xiaomi-image] 가장 큰 수로 쓰지 않는다. 나머지는 찾지 못했다. `deepseek-v4-pro`와 `solar-pro-4`는 이미지를 받지 않는다.
 - OpenAI는 32×32 화소의 patch 수에 모델의 배수를 곱해 token으로 세고, 한 장이 30,000 patch를 넘으면 거부한다 [openai-images]. `detail`이 `high`이면 `gpt-6-astra`와 `gpt-5.6`에서 2,500 patch까지 줄이므로, 배수 1.2로 3,000 token이 가장 크다. 그런데 배수와 크기의 표에도, 그 회사의 계산기 [openai-calc]에도 **위의 네 모델은 이름이 없고**, 문서는 다른 모델의 한계가 다를 수 있다고 적는다. 네 모델의 쪽 [openai-models]에는 이미지를 받는다는 말만 있다. 그래서 한 장이 많아야 몇 token인지 모르는 것으로 본다. 2026-12-26에 다시 읽었다. 이름이 표에 오르면 `detail`을 `high`로 묶고 그 수를 쓴다.
 - xAI는 이미지 한 장의 크기(25 MiB)만 적고 token 수도, 세는 식도 적지 않는다 [xai-images]. 값의 쪽은 이미지 token이 있다고만 한다 [xai-pricing]. 2026-12-26에 다시 읽었다.
+- Google says that `mediaResolution` sets the "maximum number of tokens" that an image gets [google-media]. In Gemini 4 and 3 one image is LOW 280, MEDIUM 560, HIGH 1,120 and ULTRA_HIGH 2,240, which can be set only on a single part; unset it is 1,120. The table of recommendations calls 1,120 "Max Tokens", and the table of numbers calls them approximate. So **2,500** is held, more than the highest level. The proxy takes that field neither on the request nor on a part, so the inside cannot raise the level. The token document of the same company says that a large image counts 258 tokens per 768x768 tile, without naming a model [google-tokens]. The page that names the models was followed. Read again on 2026-12-26.
+- The `usage` of Google leaves out numbers that are zero. The total (`totalTokenCount`) is taken to be always there, and when another number is missing the count is never less than the total.
 - **pi의 가격표는 쓸 수 없다.** `gpt-5.6-sol`이 pi에는 4/0.40/20이고 문서에는 5/0.50/30이다. NVIDIA는 모두 0이다.
 
 ## 3. 제공사가 대신 밖에 접속하거나 저장하는 것
@@ -116,9 +118,11 @@ OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 �
 | 모델의 이름 | OpenAI `gpt-5-search-api`는 언제나 검색한다. OpenRouter의 `:online`, `@preset/…`, `openrouter/fusion`, `perplexity/…` |
 | 계정의 설정 | OpenRouter는 plugin을 계정 전체의 기본값으로 켤 수 있다. 요청에 `{"id": "web", "enabled": false}`를 넣으면 꺼지지만, 계정에서 "Prevent overrides"를 켰으면 꺼지지 않는다 [or-plugins] |
 
-pi 1.10.0이 스스로 보내는 것 가운데 위에 드는 것은 없다. `store: false`는 Responses에 언제나 넣는다.
+pi 1.10.0이 스스로 보내는 것 가운데 위에 드는 것은 없다. `store: false`는 Responses와 Google에 언제나 넣는다.
 
 OpenAI, xAI, Meta는 셋 다 `store`가 `false`가 아니면 답을 저장한다 [openai-create] [xai-compare] [meta-resp]. 그래서 proxy가 요청마다 `"store": false`를 직접 쓴다. pi가 요약을 부탁할 때 보내는 `prompt_cache_options`의 `explicit`은 표시한 자리만 cache에 쓰라는 말이고, 표시가 없으면 아무것도 쓰지 않는다 [openai-cache]. 표시하는 필드는 받지 않는다.
+
+Since 2026-10-26, a new Google project logs `generateContent` requests for 55 days by default. `store` on a request comes before the setting of the project [google-logs] [google-datasets]. So the proxy writes `"store": false` itself here too. The logging that watches for abuse is separate.
 
 ## 4. 데이터에 대해 문서가 하는 말
 
@@ -127,7 +131,7 @@ OpenAI, xAI, Meta는 셋 다 `store`가 `false`가 아니면 답을 저장한다
 | 제공사 | 문서의 말 |
 |---|---|
 | OpenAI | 동의하지 않으면 학습에 쓰지 않는다. 남용 감시 기록은 30일까지 [openai-yourdata] |
-| Google | 무료 몫에 넣은 것은 제품 개선에 쓰고 사람이 볼 수 있다. 돈을 내는 쪽은 아니다 [google-terms] |
+| Google | Paid use: what is put in and the answers are not used to improve products. They are kept 55 days to watch for abuse [google-usage]. Logs may be stored for a short time in any country where Google has facilities. In the free tier and the Contributor Tier, what is put in is used to improve products and people may read it. Only for work or business, age 18 or older, and only in supported countries; Korea is one [google-terms] [google-logs] [google-regions] |
 | xAI | 허락 없이 학습하지 않는다. 요청과 답을 30일 둔다. 처리하는 지역은 정해져 있지 않다 [xai-security] |
 | Meta | 사업용 서비스라고 한다. 이름이 `-contributor`로 끝나는 모델은 넣은 것을 학습에 쓴다. 모델마다 되는 나라가 다르다. Muse Wonder는 한국에서 되지 않는다 [meta-tos, meta-geo] |
 | DeepSeek | 중국에서 처리하고 둔다. 모델 개선에 쓰며 거부하는 설정이 있다. 앱과 API를 함께 다루는 처리방침의 말이고, API만의 규칙은 찾지 못했다 [deepseek-privacy] |
@@ -163,7 +167,7 @@ pi 1.10.0은 답에 든 `server_tool_use`와 `web_search_tool_result`를 읽지 
 
 - **API의 행동 전부.** 도구를 섞은 흐르는 답, 거부한 필드 없이도 도는지, `usage`의 모양은 키로 한 번씩 불러 봐야 안다.
 - 생각 token이 최대 출력에 드는지: Z.ai, Mistral, StepFun. DeepSeek은 그렇게 읽히지만 한 문장으로 적힌 곳이 없다.
-- 이미지 한 장이 가장 많을 때 몇 token인지: xAI, Meta, Moonshot, Z.ai, Mistral, StepFun, `qwen4-max`. OpenAI의 네 모델은 배수를 모른다. MiniMax와 Xiaomi는 어림이나 참고라고 적은 수만 있다.
+- 이미지 한 장이 가장 많을 때 몇 token인지: xAI, Meta, Moonshot, Z.ai, Mistral, StepFun, `qwen4-max`. OpenAI의 네 모델은 배수를 모른다. MiniMax, Xiaomi는 어림이나 참고라고 적은 수만 있다.
 - 끊긴 답은 1초에 250 token을 쓴다고 보고 어림한다. Claude의 수이고, 더 빠른 모델이 있을 수 있다.
 - 끊긴 답을 얼마로 받는지. 어느 제공사에서도 찾지 않았다.
 - Tencent의 자기 API, Amazon Nova의 자기 API, Alibaba의 cache 값.
@@ -176,7 +180,7 @@ pi 1.10.0은 답에 든 `server_tool_use`와 `web_search_tool_result`를 읽지 
 
 - Anthropic: [ant-geo](https://platform.claude.com/docs/en/manage-claude/data-residency), [ant-keep](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data), [ant-covered](https://support.claude.com/en/articles/15425695-covered-models), [ant-terms](https://www.anthropic.com/legal/commercial-terms), [ant-websearch](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool), [ant-pricing](https://platform.claude.com/docs/en/about-claude/pricing), [ant-subproc](https://trust.anthropic.com/subprocessors)
 - OpenAI: [openai-pricing](https://developers.openai.com/api/docs/pricing.md), [openai-create](https://developers.openai.com/api/reference/resources/responses/methods/create.md), [openai-reasoning](https://developers.openai.com/api/docs/guides/reasoning.md), [openai-websearch](https://developers.openai.com/api/docs/guides/tools-web-search.md), [openai-yourdata](https://developers.openai.com/api/docs/guides/your-data.md), [openai-residency](https://developers.openai.com/api/docs/guides/data-residency.md), [openai-fast](https://developers.openai.com/api/docs/guides/fast-mode.md), [openai-images](https://developers.openai.com/api/docs/guides/images-vision.md), [openai-calc](https://developers.openai.com/api/docs/guides/image-cost-calculator), [openai-models](https://developers.openai.com/api/docs/models/gpt-6.3-astra.md), [openai-cache](https://developers.openai.com/api/docs/guides/prompt-caching.md)
-- Google: [google-generate](https://aistudio.google.com/api-reference/generate-content/generate-content.md), [google-signatures](https://aistudio.google.com/docs/thought-signatures.md?generate-content=true), [google-openai](https://aistudio.google.com/docs/openai.md), [google-thinking](https://ai.google.dev/gemini-api/docs/thinking.md.txt), [google-interactions](https://ai.google.dev/gemini-api/docs/interactions.md.txt), [google-pricing](https://aistudio.google.com/docs/pricing.md), [google-terms](https://aistudio.google.com/docs/terms.md)
+- Google: [google-generate](https://aistudio.google.com/api-reference/generate-content/generate-content.md), [google-signatures](https://aistudio.google.com/docs/thought-signatures.md?generate-content=true), [google-openai](https://aistudio.google.com/docs/openai.md), [google-thinking](https://ai.google.dev/gemini-api/docs/thinking.md.txt), [google-interactions](https://ai.google.dev/gemini-api/docs/interactions.md.txt), [google-pricing](https://aistudio.google.com/docs/pricing.md), [google-terms](https://aistudio.google.com/docs/terms.md), [google-usage](https://aistudio.google.com/docs/usage-policies.md), [google-logs](https://aistudio.google.com/docs/logs-policy.md), [google-datasets](https://aistudio.google.com/docs/logs-datasets.md), [google-regions](https://aistudio.google.com/docs/available-regions.md), [google-media](https://aistudio.google.com/docs/media-resolution.md?generate-content=true), [google-tokens](https://aistudio.google.com/docs/tokens.md)
 - xAI: [xai-quick](https://docs.grok.com/developers/quickstart.md), [xai-regions](https://docs.grok.com/developers/advanced-api-usage/regions.md), [xai-pricing](https://docs.grok.com/developers/pricing.md), [xai-security](https://docs.grok.com/developers/faq/security.md), [xai-sdk](https://github.com/xai-org/xai-sdk-ts/blob/main/CHANGELOG.md), [xai-images](https://docs.grok.com/developers/model-capabilities/images/understanding.md), [xai-resp](https://docs.grok.com/developers/rest-api-reference/inference/responses.md), [xai-compare](https://docs.grok.com/developers/model-capabilities/text/comparison.md)
 - Meta: [meta-resp](https://dev.meta.ai/docs/protocols/responses.md), [meta-models](https://dev.meta.ai/docs/models.md), [meta-pricing](https://dev.meta.ai/docs/pricing-rate-limits.md), [meta-tos](https://dev.meta.ai/legal/terms-of-service), [meta-geo](https://dev.meta.ai/legal/geographic-use-policy)
 - DeepSeek: [deepseek-tools](https://api-docs.deepseek.com/guides/web_tools), [deepseek-pricing](https://api-docs.deepseek.com/quick_start/pricing/), [deepseek-thinking](https://api-docs.deepseek.com/guides/thinking_mode/), [deepseek-chat](https://api-docs.deepseek.com/api/create-chat-completion), [deepseek-privacy](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html), [deepseek-vision](https://api-docs.deepseek.com/guides/vision/)

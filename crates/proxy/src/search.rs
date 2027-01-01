@@ -166,7 +166,16 @@ async fn run(shared: &Shared, query: Query) -> Result<String, String> {
     let held = spawn_blocking(move || spending.admit_search()).await;
     let held = held.map_err(|_| not_sent("PieCrust could not count its cost"))?;
     let mut open = held.map_err(not_sent)?;
-    let request = llm::ready(shared, list.keys(), search::BY, &[].into(), query.request()).await;
+    let by = search::BY;
+    let request = llm::ready(
+        shared,
+        list.keys(),
+        by,
+        by.target,
+        &[].into(),
+        query.request(),
+    )
+    .await;
     let request = request.map_err(|_| not_sent("PieCrust could not reach the LLM API"))?;
 
     list.now().list(&query, clock());
