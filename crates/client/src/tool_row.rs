@@ -31,7 +31,7 @@ pub fn tool_row(name: &str, input: &Text, half: bool) -> Option<ToolRow> {
         "bash" => "실행",
         "edit" => "고치기",
         "write" => "쓰기",
-        "make_image" => "그림 만들기",
+        "make_image" => "이미지 만들기",
         "remember" => "기억 제안",
         "todo" => "할 일",
         "ask_user" => "질문",
@@ -153,7 +153,7 @@ mod tests {
             (
                 "make_image",
                 r#"{"path":"art/fox","prompt":"a fox","shape":"square"}"#,
-                "그림 만들기: art/fox| ",
+                "이미지 만들기: art/fox| ",
             ),
             (
                 "remember",

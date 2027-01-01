@@ -127,16 +127,15 @@ fn cp35_yes_goes_to_a_company_whose_words_were_not_on_the_screen() {
         assert_eq!(ui.sent(), turn_on("openai"), "{drawn}");
     }
     // OpenAI has no key any more, or there is one more company to choose from.
-    for models in [
-        &["gemini-4-carbon"][..],
-        &["grok-4.7", "gpt-6-luna", "gemini-4-carbon"],
-    ] {
+    let more = &["grok-4.7", "gpt-6-luna", "gemini-4-carbon"][..];
+    for (models, sent) in [(&["gemini-4-carbon"][..], false), (more, true)] {
         let mut ui = asked_to_paint();
         ui.wait();
         ui.app.update(Update::Event(listed(models)));
-        // The session refuses it if the key is gone. It never goes to another one.
+        // Without its key it is not sent at all. It never goes to another one.
         ui.write("y");
-        assert_eq!(ui.sent(), turn_on("openai"));
+        let to_openai = turn_on("openai");
+        assert_eq!(ui.sent(), to_openai.get(..usize::from(sent)).unwrap());
         let mut ui = asked_to_paint();
         ui.wait();
         ui.events([listed(models)]);

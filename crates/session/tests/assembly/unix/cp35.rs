@@ -254,10 +254,13 @@ pub(crate) fn cp35_next_session_makes_images_by_itself() -> Tried {
 pub(crate) fn cp35_image_is_made_in_plan_mode() -> Tried {
     let root = Root::new()?;
     let models = r#"says '{"type":"response","command":"get_available_models","success":true,"data":{"models":[{"id":"grok-4.7","name":"G","provider":"xai"}]}}'"#;
-    let asks = r#"wait_for planning
-ask /image '{"prompt":"while planning","shape":"square"}' > first; mv first planned
-wait_for going
-ask /image '{"prompt":"after planning","shape":"square"}' > second; mv second gone"#;
+    let asks = r#"asks() {
+    wait_for "$1-now"
+    ask /image "{\"prompt\":\"$1\",\"shape\":\"square\"}" > "$1"
+    says "{\"type\":\"extension_ui_request\",\"id\":\"$1\",\"method\":\"setStatus\",\"statusKey\":\"$1\",\"statusText\":\"asked\"}"
+}
+asks planning
+asks after"#;
     let script = format!("{}{models}\n{ASK}\n{asks}\nexec sleep 600", unread::OFFERS);
     let place = Place::new(&root, "a", [Reply::Image])?;
     let mut inputs = place.inputs()?;
@@ -272,27 +275,27 @@ ask /image '{"prompt":"after planning","shape":"square"}' > second; mv second go
         unread::until(&open, "on", is_on).await?;
         open.handle.order(Order::Plan(true)).await;
         unread::until(&open, "the plan mode", Session::plans).await?;
-        let planned = answer(&place, "planning", "planned").await?;
+        let planned = answer(&place, &open, "planning").await?;
         check(planned.contains("plan mode"), "planned", planned)?;
         same("requests", place.model.requests().len(), 0)?;
 
         // It was the plan mode, and nothing else.
         open.handle.order(Order::Plan(false)).await;
         unread::until(&open, "the end of it", |session| !session.plans()).await?;
-        let gone = answer(&place, "going", "gone").await?;
+        let gone = answer(&place, &open, "after").await?;
         check(gone.contains(IMAGE), "after planning", gone)?;
         open.end().await.map(drop)
     })
 }
 
-/// Tells the harness to go on, and reads what it gets.
-async fn answer(place: &Place, go_on: &str, into: &str) -> Tried<String> {
-    fs::write(place.path("ws").join(go_on), "").map_err(said)?;
-    let (file, end) = (place.path("ws").join(into), std::time::Instant::now());
-    while !file.exists() && end.elapsed() < super::fixture::PATIENCE {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    fs::read_to_string(file).map_err(said)
+/// Tells the harness to ask for an image with these words, and reads what it gets.
+async fn answer(place: &Place, open: &super::fixture::Open, words: &str) -> Tried<String> {
+    fs::write(place.path("ws").join(format!("{words}-now")), "").map_err(said)?;
+    unread::until(open, words, |session| {
+        session.status().note(words).is_some()
+    })
+    .await?;
+    fs::read_to_string(place.path("ws").join(words)).map_err(said)
 }
 
 pub(crate) fn cp35_image_replaces_a_file_or_is_paid_without_a_place() -> Tried {
