@@ -11,7 +11,7 @@ use piecrust_core::status::{
 use piecrust_core::{
     Block, Effect, Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
 };
-use piecrust_pi::{Decoder, MAX_LINE, Rejected, encode, to_extension};
+use piecrust_pi::{Decoder, MAX_LINE, Rejected, encode, reconnect, to_extension};
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
 use proptest::sample::{Index, select};
@@ -791,4 +791,21 @@ proptest! {
         }
         prop_assert_eq!(results, expected);
     }
+}
+
+#[test]
+fn issue_207_answer_to_the_reconnect_is_taken_for_one_to_a_prompt() {
+    let sent = String::from_utf8(reconnect("notes")).unwrap();
+    assert_eq!(
+        sent,
+        "{\"type\":\"prompt\",\"id\":\"reconnect\",\"message\":\"/mcp reconnect notes\"}\n"
+    );
+    let mut session = Session::default();
+    step(&mut session, Event::Submit("m0".into()));
+    let before = session.clone();
+    let refused =
+        r#"{"id":"reconnect","type":"response","command":"prompt","success":false,"error":"no"}"#;
+    let lines = [answered("\"reconnect\"", "handled"), refused.to_owned()];
+    assert_eq!(hear(&mut session, &lines), 0);
+    assert_eq!(session, before);
 }
