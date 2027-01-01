@@ -3,14 +3,14 @@ use std::rc::Rc;
 use piecrust_client::attach::{listed, written};
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::slash::Offer;
-use piecrust_client::{Command, OPENING, State, size, tool_row};
+use piecrust_client::{Command, OPENING, State, VimKey, latin, size, tool_row};
 use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
 
 use super::aim;
 use super::call::{Drawn, about};
 use super::find::{self, Part, To, marks};
 use super::harness;
-use super::model::{Chat, Fold, LONG_PROMPT, Taken, Unfolded};
+use super::model::{Chat, Fold, LONG_PROMPT, Taken, Tone, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
@@ -388,8 +388,17 @@ impl<S: 'static> Row<S> {
                         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Undo, tx));
                     row().pt(S1).child(undo.build(k))
                 });
-                let event = self.event(chat, id, None, "PieCrust 알림", text);
-                announcement(k, event.children(undo))
+                let event = |words| event(k, None, "PieCrust 알림", words);
+                // The missing key of another maker is said here. Words that are looked for are
+                // marked in the whole text.
+                let port = self.port;
+                let looked_for = !chat.found(id, Part::Text, 0, text.as_str()).is_empty();
+                let command = commanded(k, text.as_str(), &chat.steps, move |state: &mut S| {
+                    &mut (port.get_mut)(state).steps
+                });
+                let words = command.filter(|_| !looked_for);
+                let words = words.unwrap_or_else(|| self.words(chat, id, text));
+                announcement(k, event(words).children(undo))
             }
             Item::Problem(text) => {
                 let sign = (&glyphs::CIRCLE_X, k.fg.critical);
@@ -656,21 +665,12 @@ impl<S: 'static> Row<S> {
         name: &'static str,
         text: &Text,
     ) -> El {
-        let k = &*self.k;
-        let title = row()
-            .gap(S1)
-            .center_y()
-            .children(sign.map(|(sign, color)| mark(sign, color)))
-            .child(tag(name, theme::UI_STRONG, k.fg.neutral));
-        let text = paragraph(text.as_str(), theme::NOTE, k.fg.muted);
-        col()
-            .role("note")
-            .label(name)
-            .items_start()
-            .gap(S1)
-            .py(S2)
-            .child(title)
-            .child(self.marked(chat, id, Part::Text, text))
+        event(&self.k, sign, name, self.words(chat, id, text))
+    }
+
+    fn words(&self, chat: &Chat, id: ItemId, text: &Text) -> El {
+        let text = paragraph(text.as_str(), theme::NOTE, self.k.fg.muted);
+        self.marked(chat, id, Part::Text, text)
     }
 
     /// Everything that went into a tool and came out of it.
@@ -764,6 +764,23 @@ fn inside(content: El) -> El {
     content.w_full().pt(S1).pb(S3)
 }
 
+/// What is neither of the user nor of the model, under the name of what it is.
+fn event(k: &Kit, sign: Option<(&'static Icon, Color)>, name: &'static str, words: El) -> El {
+    let title = row()
+        .gap(S1)
+        .center_y()
+        .children(sign.map(|(sign, color)| mark(sign, color)))
+        .child(tag(name, theme::UI_STRONG, k.fg.neutral));
+    col()
+        .role("note")
+        .label(name)
+        .items_start()
+        .gap(S1)
+        .py(S2)
+        .child(title)
+        .child(words)
+}
+
 /// What PieCrust itself says. Its sign is in the margin, where nothing from the session is drawn.
 fn announcement(k: &Kit, event: El) -> El {
     let words = row()
@@ -849,23 +866,29 @@ fn composer<S: 'static>(
     let attach = icon_button(k, &PAPERCLIP, "파일 첨부")
         .on_press(move |_: &mut S, tx: &mut Tx| choose(port, tx))
         .build(k);
+    let empty = match (chat.seat.state, chat.session.turn()) {
+        (State::Attached, _) if chat.is_commanding() => "i를 누르면 입력합니다",
+        _ if chat.seat.opening => "세션이 열리면 보낼 수 있습니다",
+        (State::Lost, _) => "Enter를 누르면 다시 연결합니다",
+        (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
+        (State::Opening | State::Choosing, _) => "세션을 연 뒤에 보낼 수 있습니다",
+        _ if chat.answers().is_some() => "답을 직접 적고 Enter로 보낼 수도 있습니다",
+        // With less room than the longer words need, the button to send has them.
+        (_, Turn::Waiting | Turn::Running) if narrow => "메시지를 입력하세요",
+        (_, Turn::Waiting | Turn::Running) => WHILE_IT_WORKS,
+        (_, Turn::Stopping) => "멈추는 중입니다",
+        (_, Turn::Ended) => "끝난 세션입니다",
+        (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
+        (_, Turn::Idle) if narrow => "메시지를 입력하세요",
+        (_, Turn::Idle) => "메시지를 입력하고 Enter로 보내세요",
+    };
     let input = TextArea::new(&chat.draft)
         .label("메시지")
-        .placeholder(match (chat.seat.state, chat.session.turn()) {
-            _ if chat.seat.opening => "세션이 열리면 보낼 수 있습니다",
-            (State::Lost, _) => "Enter를 누르면 다시 연결합니다",
-            (State::OtherBuild, _) => "Enter를 누르면 다시 시작할지 묻습니다",
-            (State::Opening | State::Choosing, _) => "세션을 연 뒤에 보낼 수 있습니다",
-            _ if chat.answers().is_some() => "답을 직접 적고 Enter로 보낼 수도 있습니다",
-            // With less room than the longer words need, the button to send has them.
-            (_, Turn::Waiting | Turn::Running) if narrow => "메시지를 입력하세요",
-            (_, Turn::Waiting | Turn::Running) => WHILE_IT_WORKS,
-            (_, Turn::Stopping) => "멈추는 중입니다",
-            (_, Turn::Ended) => "끝난 세션입니다",
-            (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
-            (_, Turn::Idle) if narrow => "메시지를 입력하세요",
-            (_, Turn::Idle) => "메시지를 입력하고 Enter로 보내세요",
-        })
+        // Also keeps the input method out: a command of vim is one key.
+        .read_only(chat.is_commanding())
+        // The caret of an empty input stands where the first letter begins. The toolkit has no
+        // room for these words alone, so a thin space is part of them.
+        .placeholder(format!("\u{2009}{empty}"))
         .width(None)
         .auto_grow(theme::INPUT_ROWS.0, theme::INPUT_ROWS.1)
         .on_edit(move |state: &mut S| &mut get_mut(state).draft)
@@ -878,6 +901,13 @@ fn composer<S: 'static>(
             // command from them. Shift+Enter breaks the line; with ⌘ it sends.
             let breaks = key.mods.shift && !key.mods.cmd;
             if key.key == Key::Enter && !breaks && (port.get)(state).holds_enter() {
+                return true;
+            }
+            let plain = !key.mods.cmd && !key.mods.ctrl && !key.mods.alt && !key.mods.shift;
+            if plain
+                && matches!(key.key, Key::Up | Key::Down)
+                && (port.get_mut)(state).recall_key(key.key == Key::Up)
+            {
                 return true;
             }
             if menu_key(state, port, key, tx) {
@@ -895,6 +925,9 @@ fn composer<S: 'static>(
                 send(state, port, true, tx);
                 return true;
             }
+            if (port.get)(state).is_commanding() && command_key(state, port, key, tx) {
+                return true;
+            }
             let chat = (port.get)(state);
             if key.key != Key::Escape {
                 return false;
@@ -903,8 +936,10 @@ fn composer<S: 'static>(
             if chat.draft.is_composing() {
                 return chat.is_busy();
             }
-            // A recording goes first, and the run goes on.
-            if (port.get_mut)(state).drop_dictation() {
+            // A recording goes first, and the run goes on. Then vim leaves insert mode, and only
+            // from normal mode Esc stops the run.
+            if (port.get_mut)(state).drop_dictation() || (port.get_mut)(state).vim_key(VimKey::Esc)
+            {
                 return true;
             }
             (port.ask)(state, Request::Stop, tx);
@@ -1338,6 +1373,36 @@ fn take<S: 'static>(state: &mut S, port: Port<S, Chat>, at: usize, tx: &mut Tx) 
     true
 }
 
+/// The keys of the input in the normal mode of vim, where the field itself takes none of them.
+fn command_key<S>(state: &mut S, port: Port<S, Chat>, key: &KeyEvent, tx: &mut Tx) -> bool {
+    if key.mods.cmd || key.mods.ctrl || key.mods.alt {
+        return false;
+    }
+    let chat = (port.get_mut)(state);
+    match &key.key {
+        Key::Text(typed) => {
+            for c in typed.chars() {
+                // What vim does not take is the number of a choice.
+                if !chat.vim_key(VimKey::Char(latin(c, key.mods.shift))) {
+                    chat.draft.insert(c.encode_utf8(&mut [0; 4]));
+                }
+            }
+        }
+        // There Backspace only moves, and Delete cuts as `x` does.
+        Key::Backspace => {
+            chat.vim_key(VimKey::Char('h'));
+        }
+        Key::Delete => {
+            chat.vim_key(VimKey::Char('x'));
+        }
+        // A field that is read does not submit by itself.
+        Key::Enter if !key.mods.shift => send(state, port, false, tx),
+        Key::Enter => {}
+        _ => return false,
+    }
+    true
+}
+
 /// While a menu above the input is open, some keys of the input are for it.
 fn menu_key<S>(state: &mut S, port: Port<S, Chat>, key: &KeyEvent, tx: &mut Tx) -> bool {
     let chat = (port.get_mut)(state);
@@ -1542,7 +1607,8 @@ fn status<S: 'static>(
     let attached = chat.seat.state == State::Attached;
     let inside = attached && chat.session.turn() != Turn::Ended;
     let (words, color): (String, _) = match chat.note {
-        Some(note) => (note.into(), k.fg.warning),
+        Some((note, Tone::Problem)) => (note.into(), k.fg.warning),
+        Some((note, Tone::News)) => (note.into(), k.fg.subtle),
         None if chat.seat.state == State::Lost => (turn, k.fg.critical),
         None if chat.goes_on() => (turn, k.fg.accent),
         None => (turn, k.fg.subtle),
@@ -1557,6 +1623,18 @@ fn status<S: 'static>(
         .center_y()
         // A panel or a turn changes it in one step: nothing in it fades or glides.
         .instant_changes()
+        // The mode of vim stands first, in both modes.
+        .children(chat.vim.as_ref().map(|vim| {
+            let color = if vim.is_normal() {
+                k.fg.accent
+            } else {
+                k.fg.muted
+            };
+            row()
+                .role("status")
+                .live_region(LiveRegion::Polite)
+                .child(tag(vim.mode(), theme::SMALL_STRONG, color).pr(S3))
+        }))
         .child(
             row()
                 .role("status")
@@ -1583,8 +1661,14 @@ fn place(chat: &Chat, shown: bool, narrow: bool, k: &Kit) -> El {
     let (parent, name) = place.split_at_checked(cut).unwrap_or(("", place));
     let parent = if narrow { "" } else { parent };
     row()
-        .child(path(parent, theme::SMALL, k.fg.subtle))
+        .child(path(parent, theme::SMALL, k.fg.subtle).shrink_by(theme::FIRST))
         .child(label(folder(name), theme::SMALL, k.fg.subtle))
+}
+
+/// The branch of a folder of its own, as the bar shows it after that folder. Longer names are
+/// shortened like folder names so they cannot push the rest of the bar out.
+pub(crate) fn branch(name: &Text, k: &Kit) -> El {
+    tag(folder(name.as_str()), theme::SMALL, k.fg.subtle)
 }
 
 /// What the bar says about where the agent works. `None` while neither that nor a conversation is

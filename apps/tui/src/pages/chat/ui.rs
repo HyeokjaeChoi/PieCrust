@@ -13,6 +13,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::widgets::{Clear, Widget};
 
+use super::fences;
 use super::find::Find;
 use super::layout::{Part, Row};
 use super::model::{Chat, draft_width, goes_on};
@@ -77,7 +78,9 @@ impl Chat {
         if self.can_undo_dictation() {
             hints.push(keys::UNDO_DICTATION);
         }
-        if session.works() {
+        if self.vim.as_ref().is_some_and(|vim| !vim.is_normal()) {
+            hints.push(keys::ESCAPE.to("일반 모드"));
+        } else if session.works() {
             hints.push(keys::ESCAPE);
         }
         if self.has_draft() && goes_on(session) {
@@ -282,6 +285,16 @@ impl Chat {
             Turn::Ended => ("끝난 세션", theme::BAD),
         };
         let mut x = area.x;
+        // The mode of vim stands first, and is there in both.
+        if let Some(vim) = &self.vim {
+            let style = if vim.is_normal() {
+                theme::STRONG
+            } else {
+                theme::QUIET
+            };
+            let mode = format!(" {} ", vim.mode());
+            x = paint(buffer, indent(area, theme::INDENT), &mode, style);
+        }
         if !state.is_empty() {
             let state = match seconds {
                 Some(seconds @ 1..60) => format!(" {state} {seconds}초 "),
@@ -290,7 +303,8 @@ impl Chat {
                 }
                 Some(0) | None => format!(" {state} "),
             };
-            x = paint(buffer, indent(area, theme::INDENT), &state, style);
+            let from = (x - area.x).max(theme::INDENT);
+            x = paint(buffer, indent(area, from), &state, style);
         }
         let forgotten = session.transcript().forgotten();
         let note = if !self.follows_end() {
@@ -344,12 +358,21 @@ impl Chat {
             let find = self.find.as_ref();
             let picked = self.picked.or(find.and_then(Find::item)) == Some(shown.item);
             let words = find.and_then(|find| find.words.as_ref());
+            let code = match item {
+                Item::Answer(text, _) => fences::find(text.as_str()),
+                _ => Vec::new(),
+            };
             for at in shown.from..shown.to {
                 let Some(line) = self.shelf.rows(shown.item, item).get(at).copied() else {
                     break;
                 };
                 let place = row(area, y);
                 draw_row(buffer, place, item, &line, self.shelf.about(shown.item));
+                if line.part == Part::Body {
+                    let inner = indent(place, theme::INDENT);
+                    let text = part_text(item, line.part);
+                    fences::colour(buffer, inner, text, line.start..line.end, &code);
+                }
                 if let Some(words) = words {
                     mark_words(buffer, place, item, &line, words);
                 }

@@ -10,11 +10,12 @@ use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::thread;
 use std::time::Duration;
 
+use piecrust_core::Text;
 use piecrust_protocol::{
     Attached, Hello, Incoming, MAX_PROMPT, MAX_SOCKET_PATH, MAX_TO_UI, PROTOCOL, Places, SessionId,
     TAKEN, ToSession, ToUi, Token, build, encode,
@@ -25,6 +26,7 @@ use tokio::net::UnixStream;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout};
 
+use crate::attach::Folders;
 use crate::{Config, Open, missing, shell};
 
 /// Until a session process has answered. After that a UI waits for as long as the start takes: the
@@ -79,22 +81,26 @@ impl Reach {
     }
 
     /// The workspace of a session, as its process wrote it down, where no sandbox reaches, before
-    /// it answered.
-    pub(crate) fn folder(&self, id: &SessionId) -> Option<PathBuf> {
+    /// it answered. If that folder was made for the session, with what it was made from.
+    pub(crate) fn folder(&self, id: &SessionId) -> Option<Folders> {
         let mut about = String::new();
         let file = File::open(self.places.about(id)).ok()?;
         file.take(MAX_ABOUT).read_to_string(&mut about).ok()?;
         let about: serde_json::Value = serde_json::from_str(&about).ok()?;
-        Some(about.get("workspace")?.as_str()?.into())
+        let workspace = about.get("workspace")?.as_str()?.into();
+        let apart = about.get("apart").and_then(|apart| {
+            let of = |name: &str| apart.get(name)?.as_str();
+            Some((of("origin")?.into(), Text::new(of("branch")?)))
+        });
+        Some(Folders::new(&self.config.home, workspace, apart))
     }
 
     /// Attaches to the session, whose process is started if there is none.
     pub(crate) async fn open(&self, open: Open) -> Result<Reached, String> {
+        let new = || SessionId::new(RandomState::new().hash_one(0_u8));
         let (id, workspace) = match open {
-            Open::New(workspace) => {
-                let random = RandomState::new().hash_one(0_u8);
-                (SessionId::new(random), Some(workspace))
-            }
+            Open::New(workspace) => (new(), Some((workspace, false))),
+            Open::Apart(workspace) => (new(), Some((workspace, true))),
             Open::Existing(id) => {
                 let unknown = |_| format!("{id}: 그런 세션이 없습니다");
                 (id.parse().map_err(unknown)?, None)
@@ -117,7 +123,7 @@ impl Reach {
                     return Ok(reached);
                 }
             } else if child.is_none() {
-                child = Some(self.spawn(&id, workspace.as_deref())?);
+                child = Some(self.spawn(&id, workspace.as_ref())?);
             }
             if Instant::now() > deadline {
                 return Err("세션 프로세스가 응답하지 않습니다".to_owned());
@@ -238,16 +244,18 @@ impl Reach {
     fn spawn(
         &self,
         id: &SessionId,
-        workspace: Option<&Path>,
+        workspace: Option<&(PathBuf, bool)>,
     ) -> Result<oneshot::Receiver<Exit>, String> {
+        let apart = workspace.is_some_and(|(_, apart)| *apart);
         let workspace = workspace
-            .map(std::path::absolute)
+            .map(|(workspace, _)| std::path::absolute(workspace))
             .transpose()
             .map_err(|error| error.to_string())?;
         let mut child = std::process::Command::new(&self.config.program)
             .arg("serve")
             .arg(id.as_str())
             .args(&workspace)
+            .args(apart.then_some("--apart"))
             .env("HOME", &self.config.home)
             .envs(shell::path_for(&self.config.program).map(|path| ("PATH", path)))
             .current_dir("/")

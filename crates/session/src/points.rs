@@ -76,16 +76,17 @@ impl Recorder {
             }
             (session.run(), session.transcript().next_id())
         };
-        let (points, last) = (self.points.clone(), going.take());
+        let points = self.points.clone();
         let left = until.saturating_duration_since(Instant::now());
+        // It keeps the lock if its UI goes meanwhile, so the end of the session waits for it.
         let begun = spawn_blocking(move || {
-            if let Some((_, last)) = last {
+            if let Some((_, last)) = going.take() {
                 drop(points.end(last, left));
             }
-            points.begin(next, left)
+            *going = Some((run, points.begin(next, left)));
+            going
         });
-        *going = Some((run, begun.await.ok()?));
-        Some(going)
+        begun.await.ok()
     }
 
     /// Takes the files after every run before this one, beside everything else.
@@ -102,6 +103,18 @@ impl Recorder {
             // Without it nothing of the run counts as the agent's.
             drop(spawn_blocking(move || points.end(begun, AFTER)).await);
         }
+    }
+
+    /// Takes the files after a prompt that [`before`](Self::before) let through and nobody took,
+    /// beside everything else: what its UI says next must not wait. Nobody else gets the lock
+    /// meanwhile, else this could end what a later prompt has begun.
+    pub(crate) fn end_held(&self, mut going: OwnedMutexGuard<Going>) {
+        let points = self.points.clone();
+        drop(spawn_blocking(move || {
+            if let Some((_, begun)) = going.take() {
+                drop(points.end(begun, AFTER));
+            }
+        }));
     }
 
     pub(crate) fn look(&self, at: At, session: &Session) -> Result<Look, String> {

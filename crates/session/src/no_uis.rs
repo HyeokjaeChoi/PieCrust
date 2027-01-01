@@ -4,6 +4,7 @@ use std::io;
 
 use piecrust_core::{Event, Session, Turn};
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 /// Never made on this system.
@@ -42,7 +43,7 @@ impl Served {
         match *self {}
     }
 
-    pub(crate) async fn finish(self, _session: Session) {
+    pub(crate) async fn finish(self, _session: Session, _recorded: JoinHandle<()>) {
         match self {}
     }
 }

@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use piecrust_client::approval::{self, Answer, Ending, What};
+use piecrust_client::approval::{self, Answer, Ending, Question, What};
 use piecrust_client::attach::ATTACHED_MARK;
 use piecrust_client::browser::{
     Asks, Browser, Engine, Input, Mark, Mouse, Picture, Tab, Taken, ToBrowser, Watched,
@@ -36,6 +36,8 @@ use crate::fixtures;
 const PIECE_EVERY: Duration = Duration::from_millis(40);
 /// 0.6 s of them.
 const TICK_AFTER: u32 = 15;
+/// Who searches the web in the replay.
+const SEARCHED_BY: &str = "Anthropic";
 
 /// What a session process would hold of a link.
 pub struct FarEnd {
@@ -66,6 +68,9 @@ pub fn link(commands: usize) -> (Link, FarEnd) {
     (Link { updates, commands }, far)
 }
 
+/// The folder of its own that the session of `apart` works in.
+const APART: &str = "~/.piecrust-work/parser-1a2b3c4d";
+
 /// The kind of thing that PieCrust itself says at the end of a turn, on several lines.
 const ANNOUNCED: &str = "에이전트의 커밋 2개를 저장소로 꺼냈습니다.\n\
     abc1234 파서가 Windows 줄바꿈을 남기지 않게 한다\n\
@@ -92,26 +97,20 @@ const NO_KEY: &str = "Anthropic의 API key가 없습니다. 터미널에서 이 
     security add-generic-password -s PieCrust -a anthropic-api-key -T \"\" -w\n\
     까닭: Keychain에 항목이 없습니다.\n\
     명령이 key를 물으면 붙여 넣고 Enter를 누르세요. 입력한 글자는 보이지 않습니다.\n\
-    -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.\n\
-    전에 넣은 항목은 옛 허용 목록을 그대로 쓰니 먼저 지우세요: security delete-generic-password \
-    -s PieCrust -a anthropic-api-key";
+    -T를 비워 두면 `security`까지 모든 프로그램이 key를 읽기 전에 사용자에게 묻습니다.";
 
-/// The line of the session about the `number`th of [`fixtures::questions`], as it words it.
-fn settled(number: usize, ending: &Ending) -> Option<String> {
-    let (question, _) = fixtures::questions()
-        .into_iter()
-        .nth(number.checked_sub(1)?)?;
-    let what = question.what;
+/// The line of the session about this, as it words it.
+fn settled(what: &What, ending: &Ending) -> String {
     let (did, did_not) = match what {
         What::Push { .. } | What::McpCall { .. } => ("보냈습니다", "보내지 않았습니다"),
         What::Host(_) => ("이 세션이 끝날 때까지 열어 둡니다", "열지 않았습니다"),
         What::Command { .. } => ("실행했습니다", "실행하지 않았습니다"),
     };
     let what = what.in_short();
-    Some(match ending {
+    match ending {
         Ending::Refused => format!("거부함 · {what}. {did_not}."),
         _ => format!("승인함 · {what}. {did}."),
-    })
+    }
 }
 
 /// The links that a [`desk`] has made, and what each began with. The last one is in use.
@@ -139,6 +138,15 @@ pub fn attached(number: u64, workspace: &str, session: Session) -> Update {
     }
 }
 
+/// The same, for a session in a folder of its own that was made from `~/work/parser`.
+fn apart(mut update: Update) -> Update {
+    if let Update::Attached { folder, .. } = &mut update {
+        folder.chosen = "~/work/parser".into();
+        folder.branch = Some(Text::new("piecrust/1a2b3c4d"));
+    }
+    update
+}
+
 /// A line in the list of sessions, with the id that [`id`] makes of the number.
 #[expect(clippy::expect_used, reason = "16 digits are an id")]
 pub fn entry(
@@ -152,6 +160,7 @@ pub fn entry(
     SessionEntry {
         id: id(number).parse().expect("16 digits"),
         workspace: Text::new(workspace),
+        branch: None,
         name: None,
         first_prompt: Text::new(prompt),
         last_used: now.map_or(0, |now| now.as_secs()) - minutes * 60,
@@ -177,6 +186,8 @@ pub struct Replay {
 
 impl Replay {
     /// `ticking` (a `plan` with jobs, that moves on while it answers the first prompt), `short`,
+    /// `makers` (a `short` with models of two makers), `searching` and `search-waits` (a `short`
+    /// with the web search on, or its key still being read),
     /// `talk`, `review` (a `talk` with a short diff), `waits` (its diagnosis never comes), `plan`,
     /// `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
     /// `jobs`, `explore` (jobs and explorers), `costs`, `damaged` (the record of the costs),
@@ -188,7 +199,8 @@ impl Replay {
     /// server either), `starting`, `failed`, `elsewhere` or `approval`)
     /// or `servers` (a `short` with three servers: 5173 runs without an address, 3000
     /// runs and is offered, 8080 stopped; an offer of 5173 fails, so that no browser opens),
-    /// `terminal` (a shell with a prompt) or `terminal-ended` (its shell has ended).
+    /// `terminal` (a shell with a prompt), `terminal-ended` (its shell has ended) or `apart` (a
+    /// `short` in a folder of its own, on a branch).
     pub fn new(name: &str) -> io::Result<Self> {
         let (name, address) = name.split_once(' ').unwrap_or((name, ""));
         let replay = Self {
@@ -204,7 +216,8 @@ impl Replay {
 
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
-            "short" | "servers" | "untouched" | "account" => fixtures::short_session(),
+            "short" | "makers" | "searching" | "search-waits" | "servers" | "untouched"
+            | "account" | "apart" => fixtures::short_session(),
             "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
@@ -263,12 +276,21 @@ impl Replay {
                 events.extend([fixtures::jobs(), fixtures::explorers()]);
                 events
             }
+            "approval" | "letters" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
             "terminal" | "terminal-ended" => fixtures::short_session(),
-            "approval" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
             "browser" => fixtures::short_session(),
             "empty" | "first" | "connecting" | "refused" | "nokey" | "build" => Vec::new(),
             _ => return None,
         })
+    }
+
+    fn more(&self) -> Vec<Event> {
+        match self.name.as_str() {
+            "makers" => vec![fixtures::two_makers()],
+            "searching" => vec![Event::Searches(Some(SEARCHED_BY.into()))],
+            "search-waits" => vec![Event::SearchAwaits(SEARCHED_BY.into())],
+            _ => Vec::new(),
+        }
     }
 
     fn shell(&self) -> Option<Screen> {
@@ -324,6 +346,11 @@ impl Replay {
             refuses_offers: self.name == "servers",
             no_files: self.name == "untouched",
             signs_in: self.name == "account",
+            questions: match self.name.as_str() {
+                "letters" => fixtures::letters(),
+                _ => fixtures::questions().map(|(question, _)| question),
+            },
+            more: self.more(),
             branched: None,
         };
         let replay = self.clone();
@@ -366,6 +393,10 @@ struct Process {
     no_files: bool,
     /// The one MCP server is one where the user signs in.
     signs_in: bool,
+    /// Asked one after the other.
+    questions: [Question; 4],
+    /// What the harness and the session process say after all else.
+    more: Vec<Event>,
     /// The session that was branched off last, and how many files were put back for it.
     branched: Option<(String, Option<usize>)>,
 }
@@ -394,14 +425,16 @@ impl Process {
             ("build", _) => self.tell(Update::OtherBuild)?,
             (_, Some(_)) => {
                 let events = replay.events().unwrap_or_default();
-                self.attach(1, "~/work/parser", events)?;
+                let apart = replay.name == "apart";
+                let workspace = if apart { APART } else { "~/work/parser" };
+                self.attach(1, workspace, events)?;
             }
         }
         // After the session: a new one has no servers.
         if replay.name == "servers" {
             self.tell(Update::Servers(servers()))?;
         }
-        if replay.name == "approval" {
+        if matches!(replay.name.as_str(), "approval" | "letters") {
             self.ask(0)?;
         }
         self.serve(commands)
@@ -425,14 +458,20 @@ impl Process {
     fn attach(&mut self, number: u64, workspace: &str, events: Vec<Event>) -> Sent {
         let mut session = Session::default();
         self.answers = 0;
-        for event in events.into_iter().chain(fixtures::status()) {
+        let status = fixtures::status().into_iter().chain(self.more.clone());
+        for event in events.into_iter().chain(status) {
             step(&mut session, fixtures::numbered(&mut self.answers, event));
         }
         self.session = session.clone();
         self.answer.clear();
         self.queued.clear();
         self.said.clear();
-        self.tell(attached(number, workspace, session))
+        let update = attached(number, workspace, session);
+        self.tell(if workspace == APART {
+            apart(update)
+        } else {
+            update
+        })
     }
 
     fn event(&mut self, event: Event) -> Sent<Vec<Effect>> {
@@ -497,7 +536,8 @@ impl Process {
                         Answer::Deny => Ending::Refused,
                     };
                     let next = usize::try_from(id.number).unwrap_or_default();
-                    if let Some(said) = settled(next, &ending) {
+                    if let Some(question) = self.questions.get(next.wrapping_sub(1)) {
+                        let said = settled(&question.what, &ending);
                         self.event(Event::Announced(said))?;
                     }
                     self.tell(Update::Approval(approval::Event::Ended { id, ending }))?;
@@ -573,7 +613,7 @@ impl Process {
                     let answer = self.keep(&kept);
                     self.tell(Update::Kept(kept, answer))?;
                 }
-                Ok(Command::Open(Open::New(workspace))) => {
+                Ok(Command::Open(Open::New(workspace) | Open::Apart(workspace))) => {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
                 }
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
@@ -790,7 +830,7 @@ impl Process {
                 let has = |entry: &&SessionEntry| {
                     words
                         .as_ref()
-                        .is_some_and(|words| words.are_in(entry.title()))
+                        .is_some_and(|words| words.are_in(&entry.title()))
                 };
                 let hit = |entry: &SessionEntry| Hit {
                     id: entry.id.clone(),
@@ -953,6 +993,9 @@ impl Process {
             Order::Limit(limit) => (cost.limit, cost.damaged) = (*limit, false),
             _ => {}
         }
+        if let Order::Search(by) = &order {
+            self.event(Event::Searches(by.as_ref().map(|_| SEARCHED_BY.into())))?;
+        }
         for effect in self.event(Event::Ordered(order))? {
             let status = self.session.status();
             let report = match effect {
@@ -979,8 +1022,8 @@ impl Process {
     }
 
     fn ask(&self, at: usize) -> Sent {
-        match fixtures::questions().into_iter().nth(at) {
-            Some((question, _)) => self.tell(Update::Approval(approval::Event::Asked(question))),
+        match self.questions.get(at) {
+            Some(question) => self.tell(Update::Approval(approval::Event::Asked(question.clone()))),
             None => Ok(()),
         }
     }
@@ -1092,6 +1135,7 @@ pub fn found(ask: &Ask) -> Found {
             Ok(format!("http://p-0000000000000000.localhost:{port}/")),
         ),
         Ask::Withdraw(port) => Found::Withdrawn(*port, Ok(())),
+        Ask::Plugins(_) => Found::Plugins(Ok(Box::new(fixtures::plugins()))),
     }
 }
 

@@ -212,6 +212,7 @@ impl Choices {
         let apply = |settings: &mut Settings| match change {
             Change::Theme(theme) => settings.theme = theme,
             Change::Notify(notify) => settings.notify = notify,
+            Change::Vim(vim) => settings.vim = vim,
             Change::Status(part, true) => {
                 settings.status.insert(part);
             }

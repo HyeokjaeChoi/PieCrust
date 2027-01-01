@@ -4,15 +4,18 @@ use std::rc::Rc;
 
 use piecrust_client::attach::{Attachment, Folders, Picked, Tray, listed, pick, written};
 use piecrust_client::files::Files;
+use piecrust_client::plugins;
 use piecrust_client::points::WAY_BACK;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
-use piecrust_client::{Ask, Command, MAX_PROMPT, Naming, State, StatusPart};
+use piecrust_client::{
+    Ask, Command, MAX_PROMPT, Naming, Recall, State, StatusPart, Vim, VimKey, heading, taken_back,
+};
 use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn, USER_SHELL, step};
 
 use super::call::{Part, parts};
 use super::find::Find;
-use super::harness::Menus;
+use super::harness::{self, Menus};
 use crate::shared::kit::theme::FEW_STEPS;
 use crate::shared::kit::{ClipboardContent, Picture, Pictures, Steps, TextEdit, Tx, Waker, starts};
 use crate::shared::{Own, Request, Seat};
@@ -66,9 +69,14 @@ pub(crate) struct Chat {
     /// Where the conversation and the input lie in the window, as `[x, y, width, height]`.
     pub(super) laid: [[f32; 4]; 2],
     pub(super) draft: TextEdit,
+    /// Which earlier prompt is in the input, and its words as they were put there.
+    recall: Recall,
+    recalled: String,
+    /// The modes of vim, if the user turned them on.
+    pub(super) vim: Option<Vim>,
     pub(super) find: Option<Find>,
     /// Said under the input until the next key or answer.
-    pub(super) note: Option<&'static str>,
+    pub(super) note: Option<(&'static str, Tone)>,
     /// The problem whose button to try again was pressed. It does not press twice.
     retried: Option<ItemId>,
     /// Of the command that a problem of the start asks for.
@@ -133,6 +141,8 @@ impl Chat {
         } else {
             std::mem::take(&mut self.folder)
         };
+        // One that this window has seen already has been in the input.
+        let is_new = session.untaken() != self.session.untaken();
         *self = Self {
             voice: self.voice.take(),
             seat: self.seat,
@@ -142,6 +152,10 @@ impl Chat {
             attached: self.attached.wrapping_add(1),
             draft: std::mem::take(&mut self.draft),
             own: self.own.clone(),
+            vim: self.vim.take().map(|mut vim| {
+                vim.start_over();
+                vim
+            }),
             status: std::mem::take(&mut self.status),
             // What was about to be sent stays with the input.
             tray: std::mem::take(&mut self.tray),
@@ -152,10 +166,27 @@ impl Chat {
             ..Self::default()
         };
         self.follow();
+        if is_new {
+            self.take_untaken();
+        }
         if let Some(why) = left {
             self.pictures.clear();
             self.tell(Text::new(&why));
         }
+    }
+
+    /// The words that the harness never took go back into the input, or only stand in the
+    /// conversation if something else is there.
+    fn take_untaken(&mut self) {
+        if self.session.untaken().is_empty() || self.has_draft() {
+            return;
+        }
+        let untaken = self.session.untaken().to_vec();
+        let (words, hint) = taken_back(&untaken);
+        for words in words {
+            self.returned(words);
+        }
+        self.report(hint);
     }
 
     /// The window is there, and wakes when a picture is ready.
@@ -230,6 +261,85 @@ impl Chat {
         self.look_at_tray();
     }
 
+    /// As the settings say. A mode that is there stays.
+    pub(crate) fn set_vim(&mut self, on: bool) {
+        self.vim = on.then(|| self.vim.take().unwrap_or_default());
+    }
+
+    /// Whether the keys of the input are commands and write nothing.
+    pub(super) fn is_commanding(&self) -> bool {
+        self.vim.as_ref().is_some_and(Vim::is_normal)
+    }
+
+    /// Returns whether vim took the key.
+    pub(super) fn vim_key(&mut self, key: VimKey) -> bool {
+        let asked = self.session.question().is_some();
+        let Some(vim) = &mut self.vim else {
+            return false;
+        };
+        // While the input method composes, every key is for it.
+        if self.draft.is_composing() {
+            return false;
+        }
+        // A question is answered with its number in either mode.
+        if let VimKey::Char(c) = key
+            && vim.is_normal()
+            && asked
+            && c.is_ascii_digit()
+            && self.draft.text.bytes().all(|b| b.is_ascii_digit())
+        {
+            return false;
+        }
+        let (mut text, mut cursor) = (self.draft.text.clone(), self.draft.focus);
+        if !vim.key(key, &mut text, &mut cursor) {
+            return false;
+        }
+        if text != self.draft.text {
+            self.write_over(&text);
+        }
+        self.draft.set_caret(cursor);
+        true
+    }
+
+    fn write_over(&mut self, text: &str) {
+        self.draft.set_selection(0, self.draft.text.len());
+        self.draft.insert(text);
+    }
+
+    /// Up and down where the input has nowhere to go: the earlier prompts. Returns whether the
+    /// key was for them.
+    pub(super) fn recall_key(&mut self, older: bool) -> bool {
+        let (from, to) = self.draft.range();
+        if self.draft.is_composing() || from != to {
+            return false;
+        }
+        let text = &self.draft.text;
+        let last = text.chars().next_back().map_or(0, char::len_utf8);
+        // An earlier prompt that is as it was, with the caret at its end. Vim has it on the last
+        // character.
+        let browses = self.recall.goes_on() && *text == self.recalled && to + last >= text.len();
+        let at_edge = if older {
+            to == 0
+        } else {
+            self.recall.goes_on() && to == text.len()
+        };
+        // A menu has the arrows, unless the user is going through the prompts.
+        let listed = self.open_menu().is_some() || self.naming.open().is_some();
+        if !(browses || at_edge && !listed) {
+            return false;
+        }
+        let Some(next) = self.recall.step(&self.session, &self.draft.text, older) else {
+            return false;
+        };
+        self.write_over(&next);
+        self.draft.set_caret(self.draft.text.len());
+        self.recalled.clone_from(&self.draft.text);
+        self.close_menu();
+        self.follow_naming();
+        self.naming.close();
+        true
+    }
+
     pub(crate) fn session(&self) -> &Session {
         &self.session
     }
@@ -249,6 +359,7 @@ impl Chat {
 
     /// A prompt that the session did not take is in the input again, behind what is there.
     pub(crate) fn returned(&mut self, prompt: &str) {
+        self.recall.end();
         // A new `TextEdit` would lose the keyboard.
         self.draft.finish_composition();
         // Behind a `!` command the words would run as part of it.
@@ -422,15 +533,18 @@ impl Chat {
     }
 
     /// The first prompt names a session everywhere.
-    pub(crate) fn title(&self) -> Option<&str> {
+    pub(crate) fn title(&self) -> Option<String> {
         let transcript = self.session.transcript();
         let first = transcript.iter().find_map(|(_, item)| match item {
             Item::User(text) => Some(text.as_str()),
             _ => None,
         });
-        let first = written(first?);
-        let line = first.lines().find(|line| !line.trim().is_empty());
-        Some(line.unwrap_or("첨부 파일"))
+        let title = heading(written(first?));
+        Some(
+            Some(title)
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| "첨부 파일".to_owned()),
+        )
     }
 
     #[cfg(test)]
@@ -457,12 +571,17 @@ impl Chat {
     /// The effects belong to the session process, which carried them out.
     pub(crate) fn apply(&mut self, event: Event) {
         let back = self.session.queue().returned_by(&event);
+        let came_back = plugins::came_back(&event);
+        let had_untaken = !self.session.untaken().is_empty();
         step(&mut self.session, event);
         for message in &back {
             self.returned(message);
         }
         if !back.is_empty() {
-            self.say("대기 중이던 메시지를 입력란에 돌려놓았습니다");
+            self.report(came_back);
+        }
+        if !had_untaken {
+            self.take_untaken();
         }
         self.follow_question();
         self.follow();
@@ -666,6 +785,7 @@ impl Chat {
     /// The words of the input went as an answer. The files stay.
     pub(crate) fn answered(&mut self) {
         self.draft.clear();
+        self.start_over();
         self.note = None;
     }
 
@@ -739,9 +859,10 @@ impl Chat {
     }
 
     /// Nothing opens before the harness has said what there is.
-    pub(crate) fn choose_model(&mut self) {
+    pub(crate) fn choose_model(&mut self, tx: &mut Tx) {
         if self.session.status().model.is_some() {
             self.menus.model.open();
+            harness::reveal_chosen(tx);
         } else {
             self.say("모델을 아직 모릅니다");
         }
@@ -797,19 +918,19 @@ impl Chat {
     pub(super) fn submit(&mut self, steers: bool) -> Option<Request> {
         if let Some(command) = self.draft.text.strip_prefix('!') {
             let command = command.trim().to_owned();
-            self.note = self.no_shell(&command);
+            self.note = self.no_shell(&command).map(problem);
             return (self.note.is_none()).then_some(Request::Send(Command::Shell(command)));
         }
         match meaning(&self.draft.text, &self.own, &self.session) {
             Meaning::Prompt => {}
             Meaning::Own(own) => return Some(Request::Run(own.names[1])),
             Meaning::Unknown => {
-                self.note = Some("없는 명령이라 보내지 않았습니다. /를 쓰면 명령이 보입니다");
+                self.say("없는 명령이라 보내지 않았습니다. /를 쓰면 명령이 보입니다");
                 return None;
             }
         }
         // Without a session the desk of the app knows better why it cannot be sent.
-        self.note = match self.session.turn() {
+        let why = match self.session.turn() {
             Turn::Stopping => Some("멈추는 중입니다. 멈춘 뒤에 보낼 수 있습니다"),
             Turn::Ended => Some("끝난 세션입니다. 이어서 하기를 누르면 보낼 수 있습니다"),
             Turn::Idle if !self.session.takes_prompts() => {
@@ -817,6 +938,7 @@ impl Chat {
             }
             Turn::Idle | Turn::Waiting | Turn::Running => None,
         };
+        self.note = why.map(problem);
         let prompt = self.draft.text.as_str();
         let goes = matches!(self.session.turn(), Turn::Waiting | Turn::Running);
         let files = !self.tray.files().is_empty();
@@ -880,7 +1002,16 @@ impl Chat {
         self.tray.sent();
         self.pictures.clear();
         self.draft.clear();
+        self.start_over();
         self.note = None;
+    }
+
+    /// The message is gone, and the next one starts to be written.
+    fn start_over(&mut self) {
+        self.recall.end();
+        if let Some(vim) = &mut self.vim {
+            vim.start_over();
+        }
     }
 
     /// How much height the page takes beside the conversation itself, also where it has less.
@@ -889,9 +1020,26 @@ impl Chat {
         input + height - conversation
     }
 
-    pub(crate) fn say(&mut self, note: &'static str) {
-        self.note = Some(note);
+    /// Says what kept something from being done, or went wrong.
+    pub(crate) fn say(&mut self, why: &'static str) {
+        self.note = Some(problem(why));
     }
+
+    /// Says what went as it was meant, which is no warning.
+    pub(crate) fn report(&mut self, news: &'static str) {
+        self.note = Some((news, Tone::News));
+    }
+}
+
+/// How what the status line says for a moment is meant.
+#[derive(Clone, Copy)]
+pub(super) enum Tone {
+    Problem,
+    News,
+}
+
+fn problem(why: &'static str) -> (&'static str, Tone) {
+    (why, Tone::Problem)
 }
 
 /// What came of a choice in the menu of the commands.

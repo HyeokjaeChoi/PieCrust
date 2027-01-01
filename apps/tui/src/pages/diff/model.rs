@@ -2,9 +2,11 @@
 
 use crossterm::event::KeyEvent;
 use piecrust_client::{Changes, DiffKind as Kind, DiffRow as Line, diff_rows};
+use piecrust_colour::Diffed;
 use piecrust_core::Text;
 
 use super::review::Review;
+use crate::shared::consent::Consent;
 use crate::shared::text::width;
 use crate::shared::{Reply, keys};
 
@@ -16,6 +18,8 @@ pub(super) struct Diff {
     /// Nothing until it arrives. Then the diff, or why there is none.
     pub(super) found: Option<Result<Changes, Text>>,
     pub(super) lines: Vec<Line>,
+    /// The colours of the code in them.
+    pub(super) colours: Diffed,
     /// Positions in `lines`.
     pub(super) files: Vec<usize>,
     pub(super) added: usize,
@@ -24,6 +28,8 @@ pub(super) struct Diff {
     /// The line that the keys of a review are about.
     pub(super) cursor: usize,
     pub(super) review: Review,
+    /// To what a discard takes away. The lines change by themselves while the agent works.
+    pub(super) consent: Consent,
     /// Columns that are scrolled out on the left.
     pub(super) left: usize,
     pub(super) height: usize,
@@ -35,7 +41,7 @@ pub(super) struct Diff {
 impl Diff {
     /// Keeps the place if the page is already read.
     pub(super) fn show(&mut self, found: Result<Changes, Text>) {
-        let (top, left) = (self.top, self.left);
+        let (top, left, went) = (self.top, self.left, self.would_go());
         self.lines = found.as_ref().map(diff_rows).unwrap_or_default();
         let count = |kind| {
             let of_kind = |line: &&Line| line.kind == kind && !line.continued;
@@ -50,6 +56,9 @@ impl Diff {
         self.found = Some(found);
         self.read_again();
         self.cursor = self.cursor.min(self.lines.len().saturating_sub(1));
+        if self.would_go() != went {
+            self.consent.gone();
+        }
         self.top = top.min(self.last_top());
         self.left = left;
     }
@@ -124,7 +133,11 @@ impl Diff {
         let last_file = self.files.last().copied().unwrap_or(0);
         top = top.min(self.last_top().max(last_file));
         let moved = (top, left, cursor) != (self.top, self.left, self.cursor);
+        let cursor_moved = cursor != self.cursor;
         (self.top, self.left, self.cursor) = (top, left, cursor);
+        if cursor_moved {
+            self.consent.gone();
+        }
         Reply::redraw_if(moved)
     }
 

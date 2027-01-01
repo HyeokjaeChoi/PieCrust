@@ -145,18 +145,31 @@ pub(crate) fn mark(
     let before = text.get(..shown.start).unwrap_or_default();
     let start = before.rfind('\n').map_or(0, |at| at + 1);
     let line = from(text, start).split('\n').next().unwrap_or_default();
+    for found in words.find(line) {
+        let found = start + found.start..start + found.end;
+        restyle(buffer, area, text, shown.clone(), found, theme::FOUND);
+    }
+}
+
+/// Gives the bytes `part` of `text` a style, in a row that shows `shown` of it and has been
+/// painted.
+pub(crate) fn restyle(
+    buffer: &mut Buffer,
+    area: Rect,
+    text: &str,
+    shown: Range<usize>,
+    part: Range<usize>,
+    style: Style,
+) {
     let columns = |end| {
         let columns = width(text.get(shown.start..end).unwrap_or_default());
         u16::try_from(columns).unwrap_or(u16::MAX)
     };
-    for found in words.find(line) {
-        let first = (start + found.start).max(shown.start);
-        let end = (start + found.end).min(shown.end);
-        if first < end {
-            let place = indent(area, columns(first));
-            let width = place.width.min(columns(end) - columns(first));
-            buffer.set_style(Rect { width, ..place }, theme::FOUND);
-        }
+    let (first, end) = (part.start.max(shown.start), part.end.min(shown.end));
+    if first < end && text.get(first..end).is_some() {
+        let place = indent(area, columns(first));
+        let width = place.width.min(columns(end).saturating_sub(columns(first)));
+        buffer.set_style(Rect { width, ..place }, style);
     }
 }
 
@@ -226,7 +239,12 @@ pub(crate) fn paint_hints(buffer: &mut Buffer, area: Rect, hints: &[Key]) -> u16
             width: area.right().saturating_sub(x),
             ..area
         };
-        x = paint(buffer, rest(x), hint.label, theme::ACCENT) + 1;
+        let style = if hint.waits {
+            theme::QUIET
+        } else {
+            theme::ACCENT
+        };
+        x = paint(buffer, rest(x), hint.label, style) + 1;
         x = paint(buffer, rest(x), hint.meaning, theme::QUIET) + theme::HINT_GAP;
     }
     x

@@ -62,6 +62,8 @@ pub(crate) const ANSWER: f32 = 88.0;
 pub(crate) const APPROVAL_LEAST: f32 = 320.0;
 /// The names of the fields of an approval.
 pub(crate) const FIELD: f32 = 112.0;
+/// The short names of what is said of a maker, in small letters.
+pub(crate) const TERM: f32 = 72.0;
 /// The width of a shortcut in the list of them.
 pub(crate) const KEYS: f32 = 128.0;
 /// How far the button of the input reaches into the space around the text, so that a single line
@@ -114,6 +116,9 @@ pub(crate) const STATUS_ROW: f32 = 32.0;
 /// letters of the folder that it names.
 pub(crate) const ROOMY: f32 = 480.0;
 pub(crate) const FOLDER: usize = 24;
+/// How much sooner than what is beside it something gives up its room: all of it goes before the
+/// other loses any that could be seen.
+pub(crate) const FIRST: f32 = 1e6;
 /// A button in a row of small words.
 pub(crate) const QUIET: f32 = 24.0;
 pub(crate) const ICON: f32 = 16.0;

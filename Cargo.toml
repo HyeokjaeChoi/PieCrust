@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "apps/*"]
 # The window toolkit takes minutes to build. The gates name what they check.
-default-members = ["crates/*", "apps/headless", "apps/tui"]
+default-members = ["crates/*", "apps/acp", "apps/headless", "apps/tui"]
 
 [workspace.package]
 version = "0.0.0"
@@ -47,6 +47,8 @@ debug = false
 # The GUI tests draw every frame with these crates of the window toolkit, which take most of
 # their time when unoptimised. Debug assertions and overflow checks stay on.
 [profile.dev.package.rune-el]
+opt-level = 2
+[profile.dev.package.rune-highlights]
 opt-level = 2
 [profile.dev.package.rune-font]
 opt-level = 2

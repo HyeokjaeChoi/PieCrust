@@ -1,0 +1,252 @@
+//! Whose models can be chosen, and what the user reads of a maker without a key.
+
+use piecrust_client::Command;
+use piecrust_core::makers::{MAKERS, MINIMAX};
+use piecrust_core::status::{Effort, Model, Order, Report};
+use piecrust_core::{Event, Text, keys};
+use piecrust_testkit::fixtures;
+
+use super::pages::contrast;
+use super::{SMALL, USUAL, Ui};
+use crate::shared::kit::{Key, KeyEvent, KitEnv, Mods, clipboard, theme};
+
+const MODEL: &str = "모델, Claude Sonnet 4.6";
+const PAGE: &str = "MiniMax의 API key";
+
+impl Ui {
+    /// The page of the maker without a key, from the menu of the models.
+    fn open_key_page(&mut self) {
+        self.click("button", MODEL);
+        // By the keyboard, which reaches a row that a small window has no room for.
+        for _ in 0..40 {
+            if self.keyboard() == MINIMAX.name {
+                break;
+            }
+            self.press(Key::Down);
+        }
+        self.press(Key::Enter);
+        assert_eq!(self.names("dialog"), [PAGE]);
+    }
+}
+
+/// The names of the groups of the menu.
+fn headings(ui: &Ui) -> Vec<String> {
+    let mut names = ui.names("group");
+    names.retain(|name| !name.is_empty());
+    names
+}
+
+fn models(models: impl IntoIterator<Item = (String, String)>) -> Event {
+    let models = models.into_iter().map(|(id, name)| Model {
+        id: Text::new(&id),
+        name: Text::new(&name),
+    });
+    Event::Reported(Report::Models(models.collect()))
+}
+
+/// A model of a maker without a key would answer nothing, and a user who puts a key in without
+/// knowing who gets the conversation has not chosen that.
+#[test]
+fn cp30_gui_maker_without_a_key_looks_usable() {
+    let k = theme::build(&KitEnv::new(false));
+    let mut ui = Ui::new(USUAL);
+    ui.events(fixtures::status());
+    ui.click("button", MODEL);
+    let offered = ui.names("menuitemradio");
+    assert!(offered.contains(&"Claude Opus 5.5".into()), "{offered:?}");
+    // Every maker but the one of the models has no key.
+    let rest = MAKERS.iter().map(|maker| maker.name);
+    let rest: Vec<_> = rest.filter(|name| *name != "Anthropic").collect();
+    for name in &rest {
+        assert!(!offered.contains(&name.to_string()), "{offered:?}");
+    }
+    assert_eq!(ui.names("menuitem"), rest);
+    let without = format!("API key가 없는 제공사 {}곳", rest.len());
+    assert_eq!(headings(&ui), ["Anthropic", &without]);
+    assert!(!ui.shows(keys::UNTRIED));
+    // It can be chosen, and its ink is not that of a choice.
+    let elements = ui.window.elements();
+    let row = |role: &str, name: &str| {
+        let mut rows = elements.iter().filter(|element| {
+            element.role == role && element.accessible_name.as_deref() == Some(name)
+        });
+        rows.next().unwrap().clone()
+    };
+    let maker = row("menuitem", MINIMAX.name);
+    assert!(maker.focusable && !maker.disabled, "{maker:#?}");
+    let ink = |words: &str| {
+        let mut texts = elements
+            .iter()
+            .filter(|element| element.text.as_deref() == Some(words));
+        texts.next().unwrap().text_color.unwrap()
+    };
+    assert_eq!(ink(MINIMAX.name), k.fg.muted);
+    let chosen = ink("Claude Opus 5.5");
+    assert!(contrast(chosen, k.fg.muted) > 1.5, "{chosen:?}");
+
+    // With its key the maker has its models, says that nobody has tried it, and is not below.
+    ui.press(Key::Escape);
+    ui.events([models([
+        ("claude-sonnet-4-6".into(), "Claude Sonnet 4.6".into()),
+        ("MiniMax-M4".into(), "MiniMax M4".into()),
+        // A name that the code inside made up is not offered.
+        ("another-model".into(), "Another Model".into()),
+    ])]);
+    ui.click("button", MODEL);
+    let title = format!("MiniMax · {}", keys::UNTRIED);
+    assert_eq!(headings(&ui)[..2], ["Anthropic", &title]);
+    assert!(!ui.names("menuitem").contains(&MINIMAX.name.into()));
+    assert!(!ui.names("menuitemradio").contains(&"Another Model".into()));
+    ui.click("menuitemradio", "MiniMax M4");
+    let order = Order::Model("MiniMax-M4".into());
+    assert_eq!(ui.sent(), [Command::Order(order)]);
+}
+
+#[test]
+fn cp30_gui_choice_of_a_maker_without_a_key_changes_the_model() {
+    let mut ui = Ui::new(USUAL);
+    ui.events(fixtures::status());
+    ui.open_key_page();
+    assert_eq!(ui.sent(), []);
+    // The menu gives the keyboard back to its button, and the page shall have it.
+    assert_eq!(ui.keyboard(), "닫기");
+    for key in [Key::Enter, Key::Escape] {
+        ui.press(key);
+        assert_eq!(ui.names("dialog"), [""; 0]);
+        assert_eq!(ui.keyboard(), "메시지");
+        assert!(ui.names("button").contains(&MODEL.into()));
+        assert_eq!(ui.sent(), []);
+        ui.open_key_page();
+    }
+}
+
+/// It is what the user reads before they give a company their code, and no key goes through the
+/// window.
+#[test]
+fn cp30_gui_key_page_leaves_a_part_out_or_takes_a_key() {
+    let squashed = |text: &str| {
+        let text = text.split_whitespace().collect::<String>();
+        text.replace('`', "")
+    };
+    for size in [USUAL, SMALL, (360.0, 480.0)] {
+        let mut ui = Ui::new(size);
+        ui.events(fixtures::status());
+        // A narrow window has the models and the efforts in one menu.
+        let fields = ui.names("textbox");
+        ui.open_key_page();
+        let shown = squashed(&ui.texts().concat());
+        let mut above = 0.0;
+        for (title, words) in keys::page(&MINIMAX) {
+            let elements = ui.window.elements();
+            let head = elements
+                .iter()
+                .find(|element| element.text.as_deref() == Some(title));
+            let [_, y, _, _] = head.unwrap_or_else(|| panic!("{title}")).rect;
+            assert!(y > above, "{title}");
+            above = y;
+            for line in words.lines() {
+                assert!(shown.contains(&squashed(line)), "{title}: {line}");
+            }
+        }
+        assert_eq!(ui.names("textbox"), fields, "{size:?}");
+        assert_eq!(ui.names("link"), [""; 0]);
+        assert_eq!(ui.window.take_url_requests(), [""; 0]);
+        // It scrolls inside the card, and the way out stays in sight.
+        let [_, y, _, height] = ui.rect("닫기");
+        assert!(y > 0.0 && y + height <= size.1, "{size:?}");
+        let clipboard = clipboard::memory();
+        ui.window.use_clipboard(&clipboard);
+        // By the keyboard, which brings it into sight where the card is low.
+        for _ in 0..4 {
+            if ui.keyboard() == "명령 복사" {
+                break;
+            }
+            ui.press(Key::Tab);
+        }
+        ui.press(Key::Enter);
+        assert_eq!(
+            clipboard.text().map(|text| text.to_string()),
+            Some(keys::command(&MINIMAX)),
+            "{size:?}"
+        );
+    }
+}
+
+/// Many models of one maker, with the one at `chosen` in use.
+fn chosen_of(many: u32, chosen: u32) -> [Event; 3] {
+    let name = |day: u32| format!("Sonnet {day}");
+    let id = |day: u32| format!("claude-sonnet-4-6-202601{day:02}");
+    let listed = models((1..=many).map(|day| (id(day), name(day))));
+    let efforts = Event::Reported(Report::Efforts(vec![Effort::Medium, Effort::High]));
+    let uses = Event::Reported(Report::Uses {
+        model: Some(Model {
+            id: Text::new(&id(chosen)),
+            name: Text::new(&name(chosen)),
+        }),
+        effort: Effort::Medium,
+    });
+    [listed, efforts, uses]
+}
+
+impl Ui {
+    /// Where a row of the menu is, and how much of its height can be seen.
+    fn row(&self, name: &str) -> ([f32; 4], f32) {
+        let mut rows = self.window.elements().into_iter().filter(|element| {
+            element.role == "menuitemradio" && element.accessible_name.as_deref() == Some(name)
+        });
+        let row = rows.next().unwrap();
+        (row.rect, row.visible[3])
+    }
+}
+
+/// Whoever opens a long menu has to see what is chosen now.
+#[test]
+fn cp16_gui_chosen_model_is_out_of_sight_in_a_long_menu() {
+    const CHOSEN: &str = "Sonnet 31";
+    // By the pointer, by the keyboard on the button, and by the command.
+    let ways: [fn(&mut Ui); 3] = [
+        |ui| ui.window.click_by_role("button", "모델, Sonnet 31"),
+        |ui| {
+            ui.click("button", "모델, Sonnet 31");
+            ui.press(Key::Escape);
+            assert_eq!(ui.keyboard(), "모델, Sonnet 31");
+            ui.window.key(KeyEvent {
+                key: Key::Enter,
+                mods: Mods::NONE,
+            });
+        },
+        |ui| {
+            ui.write("/model");
+            ui.window.key(KeyEvent {
+                key: Key::Enter,
+                mods: Mods::NONE,
+            });
+        },
+    ];
+    for size in [SMALL, USUAL] {
+        for (nth, open) in ways.iter().enumerate() {
+            let mut ui = Ui::new(size);
+            ui.events(chosen_of(40, 31));
+            open(&mut ui);
+            // At once: nothing of the list moves on the screen after it has come.
+            ui.shortly();
+            let within = |ui: &Ui| ui.row(CHOSEN).0[1] - ui.row("Sonnet 30").0[1];
+            let ([_, y, _, height], seen) = ui.row(CHOSEN);
+            assert_eq!(seen, height, "{size:?}, way {nth}");
+            assert!(y >= 0.0 && y + height <= size.1, "{size:?}, way {nth}: {y}");
+            assert_eq!(within(&ui), height, "{size:?}, way {nth}");
+            let at = ui.row(CHOSEN).0;
+            ui.settle();
+            assert_eq!(ui.row(CHOSEN).0, at, "{size:?}, way {nth}");
+            assert_eq!(ui.keyboard(), CHOSEN, "{size:?}, way {nth}");
+            // The list is longer than the window, or this has shown nothing.
+            assert_eq!(ui.row("Sonnet 1").1, 0.0, "{size:?}, way {nth}");
+        }
+        // A list that fits stays where it is.
+        let mut ui = Ui::new(size);
+        ui.events(chosen_of(3, 3));
+        ui.click("button", "모델, Sonnet 3");
+        let ([_, _, _, height], seen) = ui.row("Sonnet 1");
+        assert_eq!(seen, height, "{size:?}");
+    }
+}

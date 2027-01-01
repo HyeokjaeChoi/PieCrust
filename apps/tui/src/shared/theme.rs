@@ -6,6 +6,7 @@
 //! it cannot pass for a mark of ours.
 
 use piecrust_client::Theme;
+use piecrust_colour::Ink;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
 
@@ -27,6 +28,14 @@ pub(crate) const BAD: Style = Style::new().fg(Color::Red).add_modifier(Modifier:
 pub(crate) const ADDED: Style = GOOD;
 pub(crate) const REMOVED: Style = BAD;
 pub(crate) const HUNK: Style = ACCENT;
+/// Code. Neither green nor red, which say what was added and removed.
+pub(crate) const fn code(ink: Ink) -> Style {
+    match ink {
+        Ink::Keyword => Style::new().fg(Color::Magenta),
+        Ink::Literal => ACCENT,
+        Ink::Comment => QUIET,
+    }
+}
 /// The line of the diff that the keys are about.
 pub(crate) const CURSOR: Style = Style::new().add_modifier(Modifier::UNDERLINED);
 
@@ -94,6 +103,8 @@ struct Palette {
     accent: u8,
     good: u8,
     bad: u8,
+    /// Keywords of code.
+    keyword: u8,
 }
 
 const LIGHT: Palette = Palette {
@@ -103,6 +114,7 @@ const LIGHT: Palette = Palette {
     accent: 24,
     good: 22,
     bad: 124,
+    keyword: 61,
 };
 const DARK: Palette = Palette {
     ground: 234,
@@ -111,6 +123,7 @@ const DARK: Palette = Palette {
     accent: 80,
     good: 114,
     bad: 210,
+    keyword: 146,
 };
 
 /// Paints every cell in the colours of the theme that the user chose. Dim becomes a colour, as
@@ -128,6 +141,7 @@ pub(crate) fn of(buffer: &mut Buffer, theme: Theme) {
             Color::Cyan => palette.accent,
             Color::Green => palette.good,
             Color::Red => palette.bad,
+            Color::Magenta => palette.keyword,
             _ if dim => palette.quiet,
             _ => palette.text,
         };
@@ -170,9 +184,10 @@ mod tests {
             Style::new().green(),
             Style::new().red(),
             Style::new().dim(),
+            code(Ink::Keyword),
         ];
         for theme in [Theme::Light, Theme::Dark] {
-            let mut buffer = Buffer::empty(Rect::new(0, 0, 5, 1));
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 6, 1));
             for (cell, style) in buffer.content.iter_mut().zip(styles) {
                 cell.set_style(style);
             }

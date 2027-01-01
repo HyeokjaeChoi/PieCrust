@@ -12,7 +12,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use piecrust_boundary::Ended;
-use piecrust_client::Open;
+use piecrust_client::{Open, Update};
 use piecrust_core::{Item, Session, Turn};
 use piecrust_protocol::SessionId;
 
@@ -60,7 +60,7 @@ async fn up(root: &Root) -> Tried<File> {
 
 /// Whether a process holds the named pipe at this moment. If one does, there is nothing to read
 /// yet, and otherwise nothing at all.
-fn held(pipe: PathBuf) -> Tried<bool> {
+pub(crate) fn held(pipe: PathBuf) -> Tried<bool> {
     let read = OpenOptions::new()
         .read(true)
         .custom_flags(O_NONBLOCK)
@@ -694,6 +694,34 @@ pub(crate) fn cp08_killed_ui_takes_its_turn_along() -> Tried {
     let late = home.open(id())?;
     stays.until_like(&late)?;
     stays.end()
+}
+
+/// Another program holds the lock of the files, so the second prompt waits for longer than a UI may
+/// leave a ping without an answer. This UI answers each.
+pub(crate) fn cp08_ui_that_answers_is_cut_while_its_prompt_waits() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), done()])?;
+    home.silence(Duration::from_secs(1))?;
+    home.recording(Duration::from_secs(3))?;
+    let go_on = || piecrust_client::Command::Submit("go on".to_owned());
+    let mut ui = home.open(home.new_session())?;
+    ui.send(go_on())?;
+    ui.until_turn(Turn::Running)?;
+    ui.until_turn(Turn::Idle)?;
+    let workspace = fs::canonicalize(home.place.path("ws")).map_err(said)?;
+    let lock = home.places.policy(&workspace).join("points/points.lock");
+    let lock = File::open(lock).map_err(said)?;
+    lock.lock().map_err(said)?;
+    ui.send(go_on())?;
+    while ui.session.turn() == Turn::Idle {
+        if let update @ (Update::Attached { .. } | Update::Returned(_)) = ui.next()? {
+            return Err(format!("the UI was cut: {update:?}"));
+        }
+    }
+    // The end waits for the lock too.
+    drop(lock);
+    ui.until_turn(Turn::Idle)?;
+    ui.end()
 }
 
 /// A UI that is stopped with ^Z keeps its connection. Nobody watches the turn with it.

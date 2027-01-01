@@ -30,6 +30,7 @@ for (const stream of [gate.stdout, gate.stderr]) stream.on('data', (d) => (outpu
 const seconds = Number(process.argv[2]);
 setTimeout(() => {
   if (posix) process.kill(-gate.pid, 'SIGKILL');
+  else if (gate.pid) spawnSync('taskkill', ['/pid', String(gate.pid), '/T', '/F'], { stdio: 'ignore' });
   block(`gate.sh check did not finish in ${seconds} s.\n${output}`);
 }, seconds * 1000);
 gate.on('close', (code) => {

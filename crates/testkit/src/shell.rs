@@ -111,6 +111,42 @@ impl Shell {
         self.until(text, |screen| screen.contents().contains(text));
     }
 
+    /// Whether the hint of this key is no longer dim: the key counts from then on.
+    fn is_bright(&self, key: &str) -> bool {
+        let screen = self.screen();
+        let (rows, columns) = screen.size();
+        let width = u16::try_from(key.len()).unwrap();
+        let last = columns.get() - width;
+        // The hints are the last row.
+        let rows = (0..rows.get()).rev();
+        let mut places = rows.flat_map(|row| (0..=last).map(move |at| (row, at)));
+        let hint =
+            places.find(|&(row, at)| screen.contents_between(row, at, row, at + width) == key);
+        hint.is_some_and(|(row, at)| !screen.cell(row, at).unwrap().dim())
+    }
+
+    pub fn until_bright(&mut self, key: &str) {
+        while !self.is_bright(key) {
+            self.read(key);
+        }
+    }
+
+    /// Goes from the no of a question down to this yes, and presses Enter once it counts.
+    pub fn agree(&mut self, yes: &str) {
+        self.write("\u{1b}[B");
+        let marked = format!("▌ {yes}");
+        self.until_shows(&marked);
+        // The hint may come after the mark, and an Enter between them does nothing.
+        let mut bright = false;
+        while self.text().contains(&marked) {
+            let before = std::mem::replace(&mut bright, self.is_bright("Enter"));
+            if bright && !before {
+                self.write("\r");
+            }
+            self.read(yes);
+        }
+    }
+
     fn read(&mut self, what: &str) {
         let Ok(bytes) = self.output.recv_timeout(PATIENCE) else {
             panic!("never: {what}\n{}", self.text());

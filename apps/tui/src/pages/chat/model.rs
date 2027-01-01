@@ -1,11 +1,11 @@
 //! Where the reader is in the conversation, and what the keys do.
 
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyEvent, KeyModifiers};
 use piecrust_client::attach::Tray;
 use piecrust_client::files::Files;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
-use piecrust_client::{Ask, Command, MAX_PROMPT, Naming};
+use piecrust_client::{Ask, Command, MAX_PROMPT, Naming, Recall, Vim, VimKey, latin};
 use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn};
 
 use super::find::Find;
@@ -68,8 +68,10 @@ pub(crate) struct Chat {
     /// The keys go to the words to look for.
     pub(super) find: Option<Find>,
     pub(super) shown: Vec<Shown>,
-    /// An earlier prompt is in the input, and this was there before.
-    recalled: Option<(ItemId, String)>,
+    /// Which earlier prompt is in the input.
+    recall: Recall,
+    /// The modes of vim, if the user turned them on.
+    pub(super) vim: Option<Vim>,
     pub(super) height: usize,
     /// Columns of the whole page. The transcript may have fewer.
     pub(super) width: usize,
@@ -116,6 +118,36 @@ impl Chat {
         }
     }
 
+    /// As the settings say. A mode that is there stays.
+    pub(crate) fn set_vim(&mut self, on: bool) {
+        self.vim = on.then(|| self.vim.take().unwrap_or_default());
+    }
+
+    /// Returns whether vim took the key.
+    pub(crate) fn vim_key(&mut self, key: VimKey, session: &Session) -> bool {
+        let Some(vim) = &mut self.vim else {
+            return false;
+        };
+        if self.picked.is_some() || self.find.is_some() {
+            return false;
+        }
+        // A question is answered with its number in either mode.
+        if let VimKey::Char(c) = key
+            && vim.is_normal()
+            && c.is_ascii_digit()
+            && session.question().is_some()
+            && self.draft.text().bytes().all(|b| b.is_ascii_digit())
+        {
+            return false;
+        }
+        let (mut text, mut cursor) = (self.draft.text().to_owned(), self.draft.cursor());
+        let taken = vim.key(key, &mut text, &mut cursor);
+        if taken {
+            self.draft.set(text, cursor);
+        }
+        taken
+    }
+
     pub(crate) fn has_command(&self) -> bool {
         self.draft.text().starts_with('/')
     }
@@ -128,6 +160,10 @@ impl Chat {
             voice: self.voice.take(),
             draft: std::mem::take(&mut self.draft),
             commands: self.commands,
+            vim: self.vim.take().map(|mut vim| {
+                vim.start_over();
+                vim
+            }),
             height: self.height,
             width: self.width,
             tray: std::mem::take(&mut self.tray),
@@ -372,7 +408,7 @@ impl Chat {
 
     /// A prompt that the session did not take is in the input again, behind what is there.
     pub(crate) fn returned(&mut self, prompt: &str) {
-        self.recalled = None;
+        self.recall.end();
         // Behind a `!` command the words would run as part of it.
         if self.draft.text().starts_with('!') && !prompt.starts_with('!') {
             let both = format!("{prompt}\n{}", self.draft.text());
@@ -403,8 +439,11 @@ impl Chat {
     }
 
     pub(crate) fn clear_draft(&mut self) {
-        self.recalled = None;
+        self.recall.end();
         self.draft.clear();
+        if let Some(vim) = &mut self.vim {
+            vim.start_over();
+        }
     }
 
     pub(crate) fn key(&mut self, key: &KeyEvent, session: &Session) -> Reply {
@@ -432,6 +471,23 @@ impl Chat {
         if let Some(reply) = self.menu_key(key, session) {
             return reply;
         }
+        if let Some(c) = keys::typed(key)
+            && self.vim_key(
+                VimKey::Char(latin(c, key.modifiers == KeyModifiers::SHIFT)),
+                session,
+            )
+        {
+            return Reply::Redraw;
+        }
+        // There Backspace only moves, and Delete cuts as `x` does.
+        for (binding, c) in [(keys::BACKSPACE, 'h'), (keys::DELETE, 'x')] {
+            if binding.is(key)
+                && self.vim.as_ref().is_some_and(Vim::is_normal)
+                && self.vim_key(VimKey::Char(c), session)
+            {
+                return Reply::Redraw;
+            }
+        }
         if keys::ENTER.is(key) {
             return self.submit(session, false);
         }
@@ -455,36 +511,9 @@ impl Chat {
 
     /// Puts the prompt before or after the recalled one into the input. After the last one comes
     /// what was being written.
-    // ponytail: takes the prompts from the transcript, so they are there after coming back to a
-    // session. A line of more than 4,096 characters returns broken in pieces, as it is shown.
     fn recall(&mut self, session: &Session, older: bool) -> bool {
-        let at = self.recalled.as_ref().map(|(id, _)| *id);
-        let mut prompts = session
-            .transcript()
-            .iter()
-            .filter_map(|(id, item)| match item {
-                Item::User(text) => Some((id, text)),
-                _ => None,
-            });
-        let next = if older {
-            prompts.rfind(|(id, _)| at.is_none_or(|at| *id < at))
-        } else {
-            prompts.find(|(id, _)| at.is_some_and(|at| *id > at))
-        };
-        if older && next.is_none() {
-            return false;
-        }
-        let written = self.recalled.take().map(|(_, written)| written);
-        match (next, written) {
-            (Some((id, text)), written) => {
-                let written = written.unwrap_or_else(|| self.draft.text().to_owned());
-                self.recalled = Some((id, written));
-                self.draft.replace(text.as_str());
-            }
-            (None, Some(written)) => self.draft.replace(&written),
-            (None, None) => return false,
-        }
-        true
+        let next = self.recall.step(session, self.draft.text(), older);
+        next.inspect(|text| self.draft.replace(text)).is_some()
     }
 
     /// The commands that fit what is written, and the one that Enter takes. Nothing while there

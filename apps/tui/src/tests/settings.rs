@@ -14,7 +14,7 @@ use crate::shared::text::width;
 
 impl Ui {
     /// Moves to the row of the settings that says this.
-    fn pick(&mut self, words: &str) {
+    pub(super) fn pick(&mut self, words: &str) {
         for direction in [KeyCode::Up, KeyCode::Down] {
             for _ in 0..30 {
                 let rows = self.rows();
@@ -63,6 +63,7 @@ impl Ui {
         self.events([
             Event::Submit("secret words".into()),
             Event::PromptAnswered(0, PromptAnswer::Started),
+            Event::UserMessage("secret words".into()),
             Event::RunSettled,
         ]);
     }

@@ -23,7 +23,12 @@ if [ "${1:-}" = tests ]; then
   esac
   found=$(tr -d '\r' | sed -E 's/.*(::| )//')
   required=$(sed -nE 's/^\| CP-[0-9]{2} \| `([a-z0-9_]+)` \| (all|'$os') \|$/\1/p' docs/critical-paths.md)
-  [ "${2:-}" != without-gui ] || required=$(find_lines -v '_gui_' <<<"$required")
+  if [ "${2:-}" = without-gui ]; then
+    # Those of the GUI are the ones that only its files define. One that no file defines stays.
+    tests_in() { git grep --untracked -hoE 'fn [a-z0-9_]+' -- "$@" | sort -u; }
+    of_gui=$(comm -23 <(tests_in 'apps/gui/*.rs') <(tests_in '*.rs' ':!apps/gui') | cut -d' ' -f2)
+    required=$(find_lines -vxF "$of_gui" <<<"$required")
+  fi
   [ -n "$required" ] || fail "docs/critical-paths.md requires no test on $os"
   # A row that does not parse would drop its test without a word.
   bad=$(find_lines -E '^\| CP-[0-9]+ \| *`' docs/critical-paths.md |
@@ -69,7 +74,7 @@ done
 # A crate's own clippy.toml replaces the root file, so it must repeat every root entry.
 entries=$(grep '^  { path = ' clippy.toml) || fail "clippy.toml has no entries"
 # The pure crates also ban files, processes and sockets there, and the apps files and sockets.
-for crate in crates/policy crates/core crates/pi crates/protocol apps/gui apps/headless apps/tui; do
+for crate in crates/policy crates/core crates/pi crates/protocol apps/acp apps/gui apps/headless apps/tui; do
   [ -f "$crate/clippy.toml" ] || fail "$crate/clippy.toml is missing"
 done
 for config in $(files '*clippy.toml'); do

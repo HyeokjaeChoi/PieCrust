@@ -2,8 +2,9 @@
 //! and marks a hunk as seen.
 
 use crossterm::event::KeyEvent;
-use piecrust_client::review::{Discarded, Review as Asked};
-use piecrust_client::{Ask, Changed, Command, Comments, DiffRow as Line, Seen, read_diff};
+use piecrust_client::review::{Discard, Discarded, Review as Asked};
+use piecrust_client::{Ask, Changed, Command, Comments, DiffRow as Line, Seen, Yes, read_diff};
+use piecrust_colour::{DiffLine, Diffed};
 use piecrust_core::Text;
 
 use super::model::Diff;
@@ -37,6 +38,7 @@ impl Diff {
     /// Takes over a diff that has arrived.
     pub(super) fn read_again(&mut self) {
         self.review.files = self.changes().map(read_diff).unwrap_or_default();
+        self.colours = colours(&self.review.files);
         self.review.comments.follow(&self.review.files);
         self.review.anchor = None;
     }
@@ -86,16 +88,19 @@ impl Diff {
         })
     }
 
+    /// What goes if the user discards what the cursor is on.
+    pub(super) fn would_go(&self) -> Option<Discard> {
+        let at = self.lines.get(self.cursor)?;
+        self.review.files.get(at.file?)?.discard(at.hunk)
+    }
+
     fn discard(&mut self) -> Reply {
-        let Some((at, file)) = self
-            .lines
-            .get(self.cursor)
-            .and_then(|at| Some((at, at.file?)))
-        else {
+        let line = self.lines.get(self.cursor);
+        if line.is_none_or(|line| line.file.is_none()) {
             return Reply::Nothing;
-        };
-        let file = self.review.files.get(file);
-        match file.and_then(|file| file.discard(at.hunk)) {
+        }
+        match self.would_go() {
+            Some(_) if self.consent.given() != Yes::Counts => Reply::Nothing,
             Some(discard) => asks(Asked::Discard(Box::new(discard))),
             None => Reply::Say("이 파일은 여기서 버릴 수 없습니다"),
         }
@@ -117,8 +122,11 @@ impl Diff {
         self.review.seen.toggle(file, hunk);
         if self.review.seen.has(file, hunk) {
             let next = self.hunks().find(|at| *at > self.cursor);
-            self.cursor = next.unwrap_or(self.cursor);
-            self.top = self.top.max(self.cursor.saturating_sub(self.height / 2));
+            if let Some(next) = next {
+                self.cursor = next;
+                self.top = self.top.max(self.cursor.saturating_sub(self.height / 2));
+                self.consent.gone();
+            }
         }
         Reply::Redraw
     }
@@ -185,4 +193,21 @@ impl Diff {
 
 fn asks(review: Asked) -> Reply {
     Reply::Send(Command::Ask(Ask::Review(review)))
+}
+
+/// Which code of these files to colour.
+fn colours(files: &[Changed]) -> Diffed {
+    let mut colours = Diffed::default();
+    for (at, file) in files.iter().enumerate() {
+        let hunks = file.hunks.iter().map(|part| {
+            part.lines.iter().map(|line| DiffLine {
+                sign: line.sign,
+                old: line.old,
+                new: line.new,
+                text: &line.text,
+            })
+        });
+        colours.file(at, &file.name, hunks);
+    }
+    colours
 }

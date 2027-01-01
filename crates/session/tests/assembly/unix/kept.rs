@@ -40,7 +40,7 @@ impl Home {
 
     /// The program itself, so that a test can kill it.
     #[expect(clippy::disallowed_methods, reason = "starts the real program")]
-    fn start_to(&self, kept: &Kept) -> Tried<Child> {
+    pub(super) fn start_to(&self, kept: &Kept) -> Tried<Child> {
         let mut child = Program::new(&self.config.program)
             .arg("--kept")
             .env("HOME", &self.config.home)
@@ -61,7 +61,7 @@ impl Home {
         match link.updates.recv_timeout(PATIENCE).map_err(said)? {
             Update::Sessions(entries) => Ok(entries
                 .iter()
-                .map(|entry| (entry.id.to_string(), entry.title().to_owned()))
+                .map(|entry| (entry.id.to_string(), entry.title().into_owned()))
                 .collect()),
             other => Err(format!("no list but {other:?}")),
         }

@@ -343,7 +343,7 @@ fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
 /// own browser goes there.
 #[test]
 fn cp22_gui_sign_in_opens_without_the_users_word() {
-    const SHOW: &str = "로그인하는 곳 보기";
+    const SHOW: &str = "로그인 계속";
     const YES: &str = "브라우저에서 열기";
     let mcp = |mcp: Mcp| Update::Found(Ask::Mcp, Found::Mcp(Ok(Box::new(mcp))));
     let asks = |ui: &Ui| {
@@ -389,6 +389,8 @@ fn cp22_gui_sign_in_opens_without_the_users_word() {
         // The same again changes nothing.
         ui.update(mcp(fixtures::mcp_sign_in()));
         assert!(asks(&ui));
+        ui.press(Key::End);
+        ui.settle();
         ui.click("button", YES);
         assert_eq!(ui.opened(), [page]);
         assert!(!asks(&ui));
@@ -410,22 +412,50 @@ fn cp22_gui_sign_in_opens_without_the_users_word() {
     }
 }
 
-/// Where the card is higher than the window, the yes is below all that is read.
+/// Where the card is higher than the window, both answers are in sight, and the yes waits.
 #[test]
-fn cp22_gui_yes_is_in_sight_before_what_speaks_against_it() {
+fn cp22_gui_yes_counts_before_what_speaks_against_it_was_in_sight() {
     const YES: &str = "브라우저에서 열기";
-    let mut ui = Ui::new((480.0, 360.0));
-    ui.write("/mcp");
-    ui.press(Key::Enter);
-    let mcp = Found::Mcp(Ok(Box::new(fixtures::mcp_sign_in())));
-    ui.update(Update::Found(Ask::Mcp, mcp));
-    ui.click("button", "로그인하는 곳 보기");
-    ui.settle();
-    assert!(ui.window.try_click_by_role("button", YES).is_err());
-    assert_eq!(ui.opened(), Vec::<String>::new());
-    for _ in 0..2 {
-        ui.press(Key::PageDown);
+    const MORE: &str = "아래에 내용이 더 있습니다";
+    for size in [(480.0, 360.0), SMALL, USUAL] {
+        let mut ui = Ui::new(size);
+        ui.write("/mcp");
+        ui.press(Key::Enter);
+        let mcp = Found::Mcp(Ok(Box::new(fixtures::mcp_sign_in())));
+        ui.update(Update::Found(Ask::Mcp, mcp));
+        ui.click("button", "로그인 계속");
+        ui.settle();
+        let before = ["취소", YES].map(|name| ui.rect(name));
+        for [_, y, _, height] in before {
+            assert!(y > 0.0 && y + height < size.1, "{size:?}");
+        }
+        // There is something to wait for only where not all is in sight.
+        if size == USUAL {
+            assert!(!ui.shows(MORE));
+        } else {
+            assert!(ui.shows(MORE), "{size:?}");
+            // At the end, Enter still agrees to nothing.
+            ui.press(Key::End);
+            ui.settle();
+            assert!(!ui.shows(MORE), "{size:?}");
+            ui.press(Key::Enter);
+            assert!(!ui.names("button").contains(&YES.into()), "{size:?}");
+            assert_eq!(ui.opened(), Vec::<String>::new());
+            // Each time it is asked, it has to be read.
+            ui.click("button", "로그인 계속");
+            ui.click("button", YES);
+            assert_eq!(ui.opened(), Vec::<String>::new());
+            assert!(ui.shows(MORE), "{size:?}");
+            ui.press(Key::End);
+            ui.settle();
+            assert!(!ui.shows(MORE), "{size:?}");
+            // What was read stays read.
+            ui.press(Key::Home);
+            ui.settle();
+            assert!(!ui.shows(MORE), "{size:?}");
+        }
+        assert_eq!(["취소", YES].map(|name| ui.rect(name)), before, "{size:?}");
+        ui.click("button", YES);
+        assert_eq!(ui.opened().len(), 1, "{size:?}");
     }
-    ui.click("button", YES);
-    assert_eq!(ui.opened().len(), 1);
 }

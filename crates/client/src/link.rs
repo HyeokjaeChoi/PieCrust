@@ -371,12 +371,9 @@ impl Link {
             }) => Update::Attached {
                 // Without the file the name for the screen is all there is. For most folders it is
                 // the same, and for the others `pick` says that it cannot find the folder.
-                folder: Folders::new(
-                    &self.reach.config().home,
-                    self.reach
-                        .folder(&id)
-                        .unwrap_or_else(|| workspace.as_str().into()),
-                ),
+                folder: self.reach.folder(&id).unwrap_or_else(|| {
+                    Folders::new(&self.reach.config().home, workspace.as_str().into(), None)
+                }),
                 id: id.to_string(),
                 workspace,
                 session: Box::new(session),
