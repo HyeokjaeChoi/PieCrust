@@ -264,7 +264,7 @@ fn advice() -> String {
             .map(|model| family(model.name))
             .collect();
         by.dedup();
-        let price = &asked.price;
+        let price = asked.price?;
         let costs = QUESTION * price.input + ANSWER * price.output;
         let costs = dollars(costs.div_ceil(1_000));
         (!by.is_empty()).then(|| format!("{}: {}에게 약 {costs}.", by.join(", "), asked.name))

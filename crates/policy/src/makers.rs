@@ -1112,11 +1112,12 @@ const ADVISORS: [&str; 3] = ["claude-opus-5-5", "claude-fable-5-2", "MiniMax-M4"
 /// nobody whom the user has not chosen. `None` if there is no stronger one.
 pub fn advisor(of: &str) -> Option<&'static Model> {
     let maker = self::of(of)?;
-    let own = maker.model(of)?;
+    // Of a model without a price nobody knows that another one is stronger.
+    let own = maker.model(of)?.price?;
     ADVISORS
         .iter()
         .filter_map(|id| maker.model(id))
-        .find(|advisor| advisor.price.output > own.price.output)
+        .find(|advisor| advisor.price.is_some_and(|price| price.output > own.output))
 }
 
 /// Whether this is the API of a maker, in any spelling that `Host` reads as its name, or that of a
