@@ -1,569 +1,569 @@
-# PieCrust v1 마스터플랜
+# PieCrust v1 master plan
 
-작성 2026-12-23. 독립 리뷰를 두 번 받아 반영했다. 소유자의 결정은 모두 정해졌고, 남은 소유자 일은 8절의 목록에 있다.
+Written 2026-12-23. It received two independent reviews, whose results are included. All of the owner's decisions are made, and the owner's remaining tasks are in the list in section 8.
 
-읽는 법: 링크가 붙은 문장은 확인된 사실이다. **(추론)** 은 사실에서 끌어낸 판단, **(미확인)** 은 돌려 보지 않은 것이다. **(로컬 확인)** 은 이 계획을 쓰거나 리뷰하며 macOS에서 작은 예제로 확인한 것이다. 표시가 없는 "한다", "둔다"는 이 계획의 결정이다. 용어는 [GLOSSARY.md](../GLOSSARY.md)를 따르고 하나를 더한다. **세션 프로세스**는 경계 관리자와 proxy, 세션 상태를 담은 PieCrust 프로세스다.
+How to read: a sentence with a link is a confirmed fact. **(inference)** is a judgment drawn from facts, **(unconfirmed)** is something not run. **(confirmed locally)** was confirmed with a small example on macOS while writing or reviewing this plan. An unmarked "does" or "keeps" is a decision of this plan. Terms follow [GLOSSARY.md](../GLOSSARY.md), with one added. The **session process** is the PieCrust process that holds the boundary manager, the proxy and the session state.
 
-## 1. v1의 범위와 소유자의 결정
+## 1. Scope of v1 and the owner's decisions
 
-**v1은 이것이다.** 샌드박스 안에서 도는 pi에 ratatui TUI와 rune GUI를 붙인다. 두 UI 모두에서 코딩 대화 한 사이클(프롬프트 → 스트리밍 응답 → 승인 → 수행 → 결과 표시)이 macOS, Linux, Windows에서 돈다. 세션 목록과 diff 화면이 두 UI에 있다. 사용자는 본인과 지인이고 소스에서 빌드한다.
+**This is v1.** A ratatui TUI and a rune GUI are attached to pi running inside a sandbox. In both UIs, one cycle of a coding conversation (prompt → streamed answer → approval → execution → result shown) works on macOS, Linux and Windows. Both UIs have a session list and a diff screen. The users are the owner and acquaintances, and they build from source.
 
-**v1은 이것이 아니다.** 자체 하네스, pi 포크, 다중 에이전트, 모델 라우팅, 설치 프로그램, 바이너리 배포는 하지 않는다. 하네스 레이어는 얹을 자리와 첫 기능 하나만 만든다.
+**This is not v1.** No harness of our own, no pi fork, no multiple agents, no model routing, no installer, no binary distribution. For the harness layer, only a place to put it and one first feature are made.
 
-**프로세스는 셋이다.** 하네스(pi)는 처음부터 UI와 다른 프로세스였다. D-2는 샌드박스 밖에서 UI와 경계 관리자를 나눈 것이다.
+**There are three processes.** The harness (pi) was a separate process from the UI from the start. D-2 divides the UI and the boundary manager outside the sandbox.
 
-| 프로세스 | 하는 일 | 샌드박스 |
+| Process | What it does | Sandbox |
 |---|---|---|
-| UI (TUI 또는 GUI) | 그리기와 입력 | 밖 |
-| 세션 프로세스 | 샌드박스 시작, 정책, 승인, proxy, 키, 승인된 호스트 명령 실행 | 밖 |
-| 하네스 | pi, 확장, MCP 서버, 에이전트가 실행하는 명령 | 안 |
+| UI (TUI or GUI) | drawing and input | outside |
+| Session process | starting the sandbox, policy, approvals, proxy, keys, running approved host commands | outside |
+| Harness | pi, extensions, MCP servers, commands that the agent runs | inside |
 
-**앞서 정해진 것.** 샌드박스 안쪽은 모두 신뢰하지 않는다 ([ADR 0001](adr/0001-whole-harness-in-sandbox.md)). pi는 npm 배포판을 정확한 버전으로 고정하고, pi RPC를 아는 Rust 모듈은 하나다 ([ADR 0002](adr/0002-pi-from-npm-as-harness.md)). 샌드박스 자체는 네 CI 이미지에서 됐다(S1, 8.1절). pi가 그 안에서 도는지는 S3이 본다 ([#14](https://github.com/HyeokjaeChoi/PieCrust/issues/14)).
+**Decided earlier.** Nothing inside the sandbox is trusted ([ADR 0001](adr/0001-whole-harness-in-sandbox.md)). pi is the npm release pinned to an exact version, and only one Rust module knows pi RPC ([ADR 0002](adr/0002-pi-from-npm-as-harness.md)). The sandbox itself worked on four CI images (S1, section 8.1). S3 checks whether pi runs inside it ([#14](https://github.com/HyeokjaeChoi/PieCrust/issues/14)).
 
-**소유자의 결정**
+**The owner's decisions**
 
-| # | 질문 | 결정 | 잃는 것 |
+| # | Question | Decision | What is lost |
 |---|---|---|---|
-| D-1 | "TLA+ 등"을 무엇으로 채우는가 | **Quint.** 명세를 모델 검사하고, 명세가 만든 실행 순서를 실제 Rust 상태기계에 재생한다 | 언어 하나를 더 관리한다. Rust 코드는 재생한 순서만 확인된다 (4.2절) |
-| D-2 | UI와 경계 관리자를 나누는가 | 나눈다. 세션마다 세션 프로세스 하나, TUI와 GUI는 거기 붙는 client. 상주 데몬은 없다 ([ADR 0003](adr/0003-session-process.md)) | 프로토콜, 인증, 수명 관리가 늘어난다 (2.6절) |
-| D-3 | 에이전트의 일을 어디서 하는가 | 하네스 전체는 안에서 돈다. 밖으로 나가는 일은 셋이고 하나씩 승인한다: proxy가 붙잡은 push 한 번, 이 세션 동안의 새 도메인, 호스트 명령 한 번(Docker, iOS 시뮬레이터 등, 기억하지 않는다) ([ADR 0004](adr/0004-boundary-crossings.md)) | **승인한 호스트 명령은 사용자 계정의 모든 권한으로 돈다.** 그 명령이 읽는 워크스페이스 파일까지 믿는 것이다 (2.7절). 매번 묻는 불편. 새 쓰기 경로와 loopback port는 정책 파일 편집과 재개 |
-| D-4 | 노력이 상한을 넘으면 | 멈추고 소유자에게 묻는다. **소유자 없이 줄이는 것은 없다.** 마일스톤별 상한은 소유자가 적은 때부터 적용한다 | 미리 정해 둔 축소 순서 |
-| D-5 | Windows 네이티브 격리가 M0에서 실패하면 | **실패했다. WSL2로 지원한다**([ADR 0009](adr/0009-sandbox-per-os.md)) | Windows 네이티브 GUI. 앱 전체가 Linux 빌드로 WSL 안에서 돌고 한글 입력 품질은 모른다 |
-| D-6 | 에이전트에게 별도 GitHub 계정을 주는가 | 주지 않는다. 대신 게이트 파일을 바꾸는 PR은 에이전트가 병합하지 않는다 | 이 규칙은 약속이지 강제가 아니다 (6.3절) |
-| D-7 | v1을 줄이는가 | 줄이지 않는다. 세션 목록(M2b, M5), diff 화면(M2b, M5), 예약된 실제 모델 시험(M2b), rune 업그레이드 PR 자동화(M5)를 모두 넣는다 | 마일스톤이 커진다 |
+| D-1 | What fills "TLA+ and the like" | **Quint.** The specification is model-checked, and the execution sequences it produces are replayed on the real Rust state machine | One more language to maintain. The Rust code is checked only on the replayed sequences (section 4.2) |
+| D-2 | Are the UI and the boundary manager divided | Yes. One session process per session, and the TUI and GUI are clients that attach to it. There is no resident daemon ([ADR 0003](adr/0003-session-process.md)) | More protocol, authentication and lifetime management (section 2.6) |
+| D-3 | Where is the agent's work done | The whole harness runs inside. Three things go out, each approved one by one: one push held by the proxy, a new domain for this session, one host command (Docker, iOS simulator and so on; not remembered) ([ADR 0004](adr/0004-boundary-crossings.md)) | **An approved host command runs with all the rights of the user's account.** It means trusting the workspace files that the command reads too (section 2.7). The nuisance of asking every time. A new write path or loopback port needs editing the policy file and resuming |
+| D-4 | When the effort exceeds its limit | Stop and ask the owner. **Nothing is cut without the owner.** The limit per milestone applies from when the owner writes it down | The order of cuts decided in advance |
+| D-5 | If native isolation on Windows fails in M0 | **It failed. Windows is supported through WSL2** ([ADR 0009](adr/0009-sandbox-per-os.md)) | A native Windows GUI. The whole app runs as the Linux build inside WSL, and the quality of Korean input is unknown |
+| D-6 | Is the agent given a separate GitHub account | No. Instead, agents do not merge a PR that changes gate files | This rule is a promise, not enforced (section 6.3) |
+| D-7 | Is v1 cut down | No. The session list (M2b, M5), the diff screen (M2b, M5), scheduled tests with a real model (M2b) and automation of rune upgrade PRs (M5) are all included | The milestones get bigger |
 
-FSD의 slice는 crate가 아니라 앱 crate 안의 모듈이다. 라이선스는 `MIT OR Apache-2.0`이다 ([MIT](../LICENSE-MIT), [Apache](../LICENSE-APACHE)).
+An FSD slice is not a crate but a module inside an app crate. The license is `MIT OR Apache-2.0` ([MIT](../LICENSE-MIT), [Apache](../LICENSE-APACHE)).
 
-**요구사항이 걸린 곳**
+**Where the requirements are met**
 
-| 소유자 요구 | 채우는 곳 | 완료를 증명하는 것 |
+| Owner's requirement | Where it is met | What proves it done |
 |---|---|---|
-| 1. 모노레포, 패키지 분리, feature 단위 모듈 | 2절 | `arch-check.mjs`와 Biome이 어긋난 의존을 실패시킨다 |
-| 2. 강한 로컬 게이트 | 5절 | `gate.sh`와 hook 자체의 시험 |
-| 3. 강한 CI/CD 게이트 | 6절 | 필수 check `ci-required`, 주간 새 clone 빌드. 게이트 자체를 바꾸는 PR은 소유자가 본다 |
-| 4. 쓸모없는 테스트 금지, critical path 우선 | 3절 | 필수 테스트 목록과 이름 규칙, mutation 결과 |
-| 5. mutation, TLA+ 계열 | 4절 | cargo-mutants, Quint 명세의 모델 검사와 재생 |
-| 6. 성능과 Rust다운 코드 | 7절 | lint 표, `unsafe` 허용 목록, 측정값으로 만든 예산 |
+| 1. Monorepo, separated packages, modules per feature | section 2 | `arch-check.mjs` and Biome fail a dependency that does not fit |
+| 2. Strong local gate | section 5 | tests of `gate.sh` and the hooks themselves |
+| 3. Strong CI/CD gate | section 6 | the required check `ci-required`, a weekly build from a new clone. The owner reads a PR that changes the gate itself |
+| 4. No useless tests, critical path first | section 3 | the list of required tests and the naming rule, mutation results |
+| 5. Mutation, TLA+ family | section 4 | cargo-mutants, model checking and replay of the Quint specification |
+| 6. Performance and idiomatic Rust | section 7 | the lint table, the list where `unsafe` is allowed, budgets made from measurements |
 
-## 2. 구조
+## 2. Structure
 
-### 2.1 디렉터리
+### 2.1 Directories
 
 ```text
 PieCrust/
-├── Cargo.toml                 # 가상 매니페스트: crates/*, apps/*
+├── Cargo.toml                 # virtual manifest: crates/*, apps/*
 ├── Cargo.lock  rust-toolchain.toml  rustfmt.toml  clippy.toml  deny.toml
 ├── package.json  pnpm-workspace.yaml  pnpm-lock.yaml  biome.json
 ├── .cargo/{config.toml, mutants.toml}      .config/nextest.toml
-├── crates/                    # UI를 모르는 부분. 일반 feature 모듈
-│   ├── policy/                #   path/ domain/ llm/ git/ push/ host_command/ launch/ approval/ recovery/ display/  순수
-│   ├── core/                  #   session/ transcript/ diff/ approval/              순수
-│   ├── pi/                    #   frame/ rpc/(비공개) translate/                    순수
-│   ├── protocol/              #   UI와 세션 프로세스의 메시지, 버전                  순수
-│   ├── sandbox/               #   macos/ linux/ windows/  (cfg 모듈)  process_tree/
+├── crates/                    # the parts that do not know the UI. ordinary feature modules
+│   ├── policy/                #   path/ domain/ llm/ git/ push/ host_command/ launch/ approval/ recovery/ display/  pure
+│   ├── core/                  #   session/ transcript/ diff/ approval/              pure
+│   ├── pi/                    #   frame/ rpc/(private) translate/                   pure
+│   ├── protocol/              #   messages between UI and session process, version  pure
+│   ├── sandbox/               #   macos/ linux/ windows/  (cfg modules)  process_tree/
 │   ├── proxy/                 #   llm/ domain/ git/ host_command/
 │   ├── boundary/              #   launch/ approvals/ journal/ host_command/ index/
-│   ├── session/               #   세션 프로세스. 실행 파일 piecrust-session
-│   ├── client/                #   두 앱이 함께 쓰는 연결과 세션 프로세스 시작
-│   └── testkit/               #   개발 전용: 가짜 모델 서버와 git 서버, probe, 할당 계수기
-├── apps/                      # 프론트엔드 레이어. Feature-Sliced Design
+│   ├── session/               #   the session process. executable piecrust-session
+│   ├── client/                #   connection and session process start shared by both apps
+│   └── testkit/               #   development only: fake model server and git server, probe, allocation counter
+├── apps/                      # front-end layers. Feature-Sliced Design
 │   ├── tui/src/{main.rs, app/, pages/, features/, shared/}      # ratatui
 │   └── gui/src/{main.rs, app/, pages/, features/, shared/}      # rune
 ├── packages/
-│   └── pi-extension/          # 하네스 레이어. TypeScript, 일반 feature 모듈
+│   └── pi-extension/          # harness layer. TypeScript, ordinary feature modules
 │       └── src/{index.ts, features/host-command/}
-├── specs/                     # Quint 명세: 승인 규약, 비용 한도, 되돌리기
+├── specs/                     # Quint specifications: approval protocol, cost limit, undo
 ├── scripts/                   # gate.sh  check-repo-rules.sh  arch-check.mjs  mutation-floor.mjs
 ├── .githooks/  .claude/  .github/workflows/
 └── docs/{master-plan.md, adr/, critical-paths.md, evidence/}
 ```
 
-디렉터리는 그 안에 들어갈 코드가 생기는 마일스톤에 만든다.
+A directory is created in the milestone in which code to go into it appears.
 
-### 2.2 crate와 패키지
+### 2.2 Crates and packages
 
-crate로 나누는 기준은 셋이다. 무언가를 못 보게 막아야 하거나, 위험한 의존성을 혼자 가져야 하거나, 따로 시험하고 mutate할 순수한 핵심일 때다. 나머지는 모듈이다.
+There are three reasons to make a separate crate: something must be kept from being seen, it must hold a dangerous dependency alone, or it is a pure core to be tested and mutated separately. The rest are modules.
 
-| 패키지 | 책임 | 허용된 내부 의존 | 혼자만 쓰는 외부 의존 | `unsafe` | async |
+| Package | Responsibility | Allowed internal dependencies | External dependencies used only here | `unsafe` | async |
 |---|---|---|---|---|---|
-| `piecrust-policy` | 모든 안전 판정: 경로, 도메인, LLM과 git과 호스트 명령 요청의 해석, 시작, 승인 상태기계, 충돌 뒤 복구, 표시용 변환 | 없음 | | 금지 | 금지 |
-| `piecrust-core` | 화면에 필요한 세션 상태: transcript, turn, diff, 대기 중인 승인의 사본(권한 없음) | `policy` | | 금지 | 금지 |
-| `piecrust-pi` | pi RPC 바이트와 core의 사건, 명령을 서로 바꾼다. I/O는 하지 않는다 | `core` | | 금지 | 금지 |
-| `piecrust-protocol` | UI와 세션 프로세스가 주고받는 타입과 버전 | `core` | | 금지 | 금지 |
-| `piecrust-sandbox` | 샌드박스와 승인된 호스트 명령을 띄우고 프로세스 트리를 끝낸다. 자기 프로세스를 강화한다 | `policy` | OS FFI crate | **허용** | |
-| `piecrust-proxy` | 도메인 허용 목록, LLM 키와 git 자격 증명, 승인을 기다리는 요청의 보류 | `policy` | HTTP, TLS client | 금지 | 허용 |
-| `piecrust-boundary` | 세션 시작, 승인, 승인 기록, 호스트 명령의 준비, 세션 색인 | `policy`, `sandbox`, `proxy` | | 금지 | 허용 |
-| `piecrust-session` | pi, core, boundary를 잇고 UI의 연결을 받는다 | `core`, `pi`, `protocol`, `boundary`, `policy`, `sandbox` | | 금지 | 허용 |
-| `piecrust-client` | 세션 프로세스를 찾거나 띄우고, 연결을 `std` 채널로 바꿔 앱에 준다 | `core`, `protocol` | | 금지 | 허용 |
-| `piecrust-tui` | 터미널 화면과 입력 | `core`, `client` | `ratatui`, `crossterm` | 금지 | 금지 |
-| `piecrust-gui` | GUI 화면과 입력 | `core`, `client` | `rune`, `rune-kit` | 금지 | 금지 |
-| `piecrust-testkit` | 테스트 도구. dev-dependency로만 쓴다 | 없음 | | 할당 계수기만 | 허용 |
-| `@piecrust/pi-extension` | 하네스 레이어. pi 버전을 고정하는 유일한 곳 | 없음 | pi | 해당 없음 | 해당 없음 |
+| `piecrust-policy` | every safety judgment: interpreting paths, domains, LLM, git and host command requests, launch, the approval state machine, recovery after a conflict, conversion for display | none | | forbidden | forbidden |
+| `piecrust-core` | session state that the screen needs: transcript, turn, diff, a copy of the pending approval (without authority) | `policy` | | forbidden | forbidden |
+| `piecrust-pi` | converts between pi RPC bytes and core's events and commands. Does no I/O | `core` | | forbidden | forbidden |
+| `piecrust-protocol` | types and version exchanged between the UI and the session process | `core` | | forbidden | forbidden |
+| `piecrust-sandbox` | starts the sandbox and approved host commands and ends the process tree. Hardens its own process | `policy` | OS FFI crate | **allowed** | |
+| `piecrust-proxy` | domain allow list, LLM key and git credentials, holding requests that wait for approval | `policy` | HTTP and TLS client | forbidden | allowed |
+| `piecrust-boundary` | session start, approvals, approval records, preparing host commands, session index | `policy`, `sandbox`, `proxy` | | forbidden | allowed |
+| `piecrust-session` | connects pi, core and boundary and accepts UI connections | `core`, `pi`, `protocol`, `boundary`, `policy`, `sandbox` | | forbidden | allowed |
+| `piecrust-client` | finds or starts the session process and hands the connection to the app as `std` channels | `core`, `protocol` | | forbidden | allowed |
+| `piecrust-tui` | terminal screen and input | `core`, `client` | `ratatui`, `crossterm` | forbidden | forbidden |
+| `piecrust-gui` | GUI screen and input | `core`, `client` | `rune`, `rune-kit` | forbidden | forbidden |
+| `piecrust-testkit` | test tools. Used only as a dev-dependency | none | | allocation counter only | allowed |
+| `@piecrust/pi-extension` | harness layer. The only place that pins the pi version | none | pi | not applicable | not applicable |
 
-- **UI 실행 파일은 `boundary`, `proxy`, `sandbox`, `session`, `pi`를 link하지 않는다.** `arch-check.mjs`가 간접 의존까지 확인한다.
-- `tokio`는 `proxy`, `boundary`, `session`, `client`, `testkit`이 쓴다. UI는 `std` 채널과 깨우기 신호로 바뀐 부분만 받는다. rune도 tokio 없이 그렇게 받을 수 있다 ([rune README](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/crates/rune/README.md)).
-- `policy`는 **이미 풀린 경로를 값으로 받는다.** symlink를 풀고 파일을 여는 일은 파일을 여는 crate가 한다. OS별 경로 규칙은 `cfg`가 아니라 `PathFlavor` 값으로 고른다. 그래서 Linux의 mutation이 세 OS의 규칙을 검사한다.
-- LLM 요청, push 요청의 앞부분(pkt-line), 호스트 명령 요청은 비신뢰 바이트다. 읽는 코드는 바이트를 넣으면 판정이 나오는 순수 함수로 `policy`에 두고 property test와 mutation의 대상으로 삼는다.
-- `sandbox`는 직접 구현하지 않고 OS의 도구를 띄우는 데서 출발한다: macOS `sandbox-exec`(Seatbelt), Linux `bwrap`과 seccomp ([#3](https://github.com/HyeokjaeChoi/PieCrust/issues/3)). Windows는 WSL2에서 Linux 빌드를 쓰고, 네이티브 빌드는 시작을 거부한다([ADR 0009](adr/0009-sandbox-per-os.md)). OS별 구현은 하나씩만 컴파일되므로 trait은 두지 않는다. `common`이나 `utils` crate는 만들지 않는다.
-- **샌드박스에서 proxy로 가는 길은 OS마다 다르다**(S1). macOS는 Seatbelt가 loopback port 하나만 연다. Linux는 network namespace라 호스트의 loopback이 보이지 않으므로 Unix socket 하나를 넣는다. Linux에서는 샌드박스 안의 첫 프로세스(`piecrust-inside`)가 loopback port를 그 통로로 잇는다.
-- Linux에서는 호스트의 `/`를 통째로 넣지 않고 필요한 디렉터리만 읽기 전용으로 넣는다. network namespace는 파일 경로에 있는 Unix socket을 막지 않아서, `/`를 읽기 전용으로 넣은 구성은 `/run/docker.sock`에 닿았다(S1).
+- **The UI executables do not link `boundary`, `proxy`, `sandbox`, `session` or `pi`.** `arch-check.mjs` checks indirect dependencies too.
+- `tokio` is used by `proxy`, `boundary`, `session`, `client` and `testkit`. A UI receives only the changed parts through `std` channels and a wake-up signal. rune can receive them that way without tokio too ([rune README](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/crates/rune/README.md)).
+- `policy` **receives already resolved paths as values.** Resolving symlinks and opening files is done by the crate that opens the file. Path rules per OS are chosen with a `PathFlavor` value, not with `cfg`. So mutation on Linux tests the rules of all three OSes.
+- The LLM request, the front part of the push request (pkt-line) and the host command request are untrusted bytes. The code that reads them lives in `policy` as pure functions, where bytes go in and a judgment comes out, and is the target of property tests and mutation.
+- `sandbox` does not implement it directly but starts from launching the OS's tool: macOS `sandbox-exec` (Seatbelt), Linux `bwrap` and seccomp ([#3](https://github.com/HyeokjaeChoi/PieCrust/issues/3)). Windows uses the Linux build on WSL2, and the native build refuses to start ([ADR 0009](adr/0009-sandbox-per-os.md)). Only one OS implementation is compiled at a time, so there is no trait. No `common` or `utils` crate is made.
+- **The way from the sandbox to the proxy differs per OS** (S1). On macOS, Seatbelt opens only one loopback port. Linux uses a network namespace, so the host's loopback is not visible, and one Unix socket is put in. On Linux, the first process inside the sandbox (`piecrust-inside`) joins a loopback port to that passage.
+- On Linux the host's `/` is not put in whole; only the needed directories are put in read-only. A network namespace does not block Unix sockets on file paths, and a setup that put `/` in read-only reached `/run/docker.sock` (S1).
 
-### 2.3 규칙과 강제 수단
+### 2.3 Rules and how they are enforced
 
-| 규칙 | 강제 수단 |
+| Rule | Means of enforcement |
 |---|---|
-| 표에 없는 내부 의존 금지. `testkit`은 dev-dependency로만 | `arch-check.mjs`의 허용 목록. `cargo metadata`에서 normal, build, dev 의존을 모두 읽는다 |
-| 외부 crate의 자리: `rune`, `ratatui`, HTTP client는 한 곳, `tokio`는 위에 적은 곳 | `arch-check.mjs`의 소유자 목록 |
-| 순수 crate(`policy`, `core`, `pi`, `protocol`)는 허용 목록에 있는 외부 crate만 쓴다 | `arch-check.mjs`. 금지 목록만으로는 `rand`나 `chrono`를 거친 비결정성을 못 막는다 |
-| 순수 crate는 파일, 네트워크, 프로세스, 시계를 쓰지 않는다 | crate별 `clippy.toml`의 `disallowed-methods`와 `disallowed-types`. 이 파일은 루트 파일을 **대체**하므로 루트 항목을 복사하고 `check-repo-rules.sh`가 빠진 항목을 찾는다. 이 파일만 바꾸면 cache가 낡은 통과를 내므로 `gate.sh`가 그 crate를 `cargo clean -p`로 비운다 |
-| 두 앱은 파일과 네트워크를 직접 열지 않는다 | 같은 방법. 막는 것은 `std::fs`와 `std::net`이고, 의존성이 하는 I/O는 CP-10 테스트가 본다 |
-| pi RPC 타입은 `piecrust-pi` 밖으로 나가지 않는다 | `pub(crate)`, `session`만 `pi`에 의존 |
-| 프로세스 생성은 두 곳에서만: `sandbox`(샌드박스, 승인된 호스트 명령과 그 감시 프로세스)와 `client`(세션 프로세스와 `--list`) | 루트 `clippy.toml`의 `disallowed-methods`. 두 crate는 이유를 적은 `#[expect]`로 연다 |
-| 호스트 명령을 띄우는 함수는 `Approved<HostCommand>`만 받는다 | 타입. 승인 모듈만 그 값을 만든다 |
-| `unsafe`는 `sandbox`와 `testkit`에서만 | 작업공간 `deny`, 나머지 crate의 `#![forbid(unsafe_code)]`, repo 규칙 |
-| UI에 닿는 비신뢰 글은 변환을 거친다 | `policy::display`만 만들 수 있는 `DisplayText` 타입. 프로토콜에서 읽을 때도 다시 거친다. 승인 필드는 변환하지 않고 거부한다(2.7절) |
-| slice 내부는 비공개 | rustc, `arch-check.mjs`(slice의 segment를 직접 import하거나 `pub(crate) mod`로 여는 것) |
-| 위 레이어와 옆 slice를 import하지 않는다 | `arch-check.mjs` |
-| 확장의 feature는 서로 import하지 않는다. pi 내부 경로 import 금지 | Biome `noRestrictedImports` |
-| git 의존은 허용한 출처의 `rev`만 | cargo-deny `sources` |
+| No internal dependency that is not in the table. `testkit` only as a dev-dependency | the allow list of `arch-check.mjs`. It reads normal, build and dev dependencies from `cargo metadata` |
+| Places of external crates: `rune`, `ratatui` and the HTTP client in one place, `tokio` in the places written above | the owner list of `arch-check.mjs` |
+| Pure crates (`policy`, `core`, `pi`, `protocol`) use only external crates on the allow list | `arch-check.mjs`. A deny list alone cannot block nondeterminism that comes through `rand` or `chrono` |
+| Pure crates do not use files, network, processes or the clock | `disallowed-methods` and `disallowed-types` of each crate's `clippy.toml`. This file **replaces** the root file, so the root entries are copied and `check-repo-rules.sh` finds missing ones. Changing only this file makes the cache give a stale pass, so `gate.sh` empties that crate with `cargo clean -p` |
+| The two apps do not open files or the network directly | the same way. What is blocked is `std::fs` and `std::net`; I/O done by dependencies is watched by the CP-10 tests |
+| pi RPC types do not leave `piecrust-pi` | `pub(crate)`, and only `session` depends on `pi` |
+| Processes are created in only two places: `sandbox` (the sandbox, approved host commands and their watcher process) and `client` (the session process and `--list`) | `disallowed-methods` in the root `clippy.toml`. The two crates open it with an `#[expect]` that states the reason |
+| The function that starts a host command takes only `Approved<HostCommand>` | types. Only the approval module makes that value |
+| `unsafe` only in `sandbox` and `testkit` | `deny` for the workspace, `#![forbid(unsafe_code)]` in the other crates, a repo rule |
+| Untrusted text that reaches the UI goes through conversion | the `DisplayText` type that only `policy::display` can make. It goes through again when read from the protocol. Approval fields are not converted but refused (section 2.7) |
+| Slice internals are private | rustc, `arch-check.mjs` (directly importing a slice's segment, or opening it with `pub(crate) mod`) |
+| A layer does not import the layer above or a neighboring slice | `arch-check.mjs` |
+| Features of the extension do not import each other. No importing pi's internal paths | Biome `noRestrictedImports` |
+| git dependencies only as a `rev` of an allowed source | cargo-deny `sources` |
 
-`arch-check.mjs`는 약 50줄짜리 Node 스크립트에서 출발한다. **검사한 파일이 0개면 실패한다.** 매크로가 만든 경로와 `#[path]`는 보지 못한다. 초안은 M1a 티켓에 붙인다.
+`arch-check.mjs` starts as a Node script of about 50 lines. **It fails if the number of files checked is 0.** It does not see paths made by macros or `#[path]`. A draft is attached to the M1a ticket.
 
-### 2.4 `tui`, `gui`, `pi-extension`의 모듈
+### 2.4 Modules of `tui`, `gui` and `pi-extension`
 
-FSD는 모든 레이어를 쓰지 않아도 된다 ([레이어](https://fsd.how/docs/reference/layers/)). Rust에 적용한 공개 사례는 찾지 못했고, 아래는 이 프로젝트의 변형이다.
+FSD does not have to use every layer ([layers](https://fsd.how/docs/reference/layers/)). We found no public example applied to Rust, and the following is this project's variant.
 
-| FSD | PieCrust에서 |
+| FSD | In PieCrust |
 |---|---|
-| 레이어 | 앱 crate의 최상위 모듈 `app`, `pages`, `features`, `shared`. `widgets`는 두 페이지가 같은 조각을 쓸 때 추가한다 |
-| slice, segment | `pages::{chat, sessions, diff}`, `features::approval`. 그 안의 비공개 모듈 `ui`, `model` |
-| public API | slice의 `mod.rs`가 `pub(crate) use`로 내보낸 것 |
-| `entities`, 업무 `model`, `shared/api` | 앱에 두지 않는다. 앞의 둘은 `piecrust-core`, 뒤는 `piecrust-client`의 handle이다 |
+| layers | the top modules `app`, `pages`, `features`, `shared` of an app crate. `widgets` is added when two pages use the same piece |
+| slice, segment | `pages::{chat, sessions, diff}`, `features::approval`. The private modules `ui`, `model` inside them |
+| public API | what a slice's `mod.rs` exports with `pub(crate) use` |
+| `entities`, business `model`, `shared/api` | not kept in the apps. The first two are `piecrust-core`, the last is the handle of `piecrust-client` |
 
-- 앱 slice의 `model`은 스크롤, 포커스, 쓰는 중인 입력 같은 화면 상태만 가진다. 키 분배와 overlay는 `app`이 맡는다. 승인은 어느 페이지 위에든 뜨므로 처음부터 feature다.
-- 두 UI는 `core`의 데이터를 함께 쓰고 위젯, 줄바꿈, 색, 키 배치는 함께 쓰지 않는다. 의존성 검사로 막는다.
-- `crates/`는 일반 feature 모듈이고, `approval`처럼 같은 일은 어디서나 같은 이름을 쓴다.
-- **세션 목록**은 `boundary::index`의 색인을 보여 준다: 세션 ID, 워크스페이스, 시각, 사용자가 쓴 첫 프롬프트의 앞부분. 샌드박스가 쓴 세션 파일은 목록을 만들려고 열지 않는다. 앱은 파일을 열지 않으므로 `piecrust-session --list`가 읽어 준다. 고르면 도는 세션에는 붙고 끝난 세션은 재개한다.
-- **남은 세션의 이름, 삭제, 검색** (M7)은 연결이 필요 없으므로 UI 프로토콜에 없다. UI마다 `client`가 `piecrust-session --kept`를 띄우고 요청 하나(`protocol::kept`)를 준다. 이름은 색인에, 곧 샌드박스 밖에 둔다. 삭제는 세션의 잠금을 쥐고 하므로 도는 세션은 거부하고, 폴더의 이름을 먼저 바꾼 뒤 지우므로 도중에 죽으면 다음 시작이 마저 지운다. 나오지 못한 commit은 갇힌 git으로 세어 먼저 말한다. 검색은 pi의 기록이 아니라 세션 프로세스가 샌드박스 밖에 남긴 대화(`view.json`)를 읽는다. 내용은 안쪽에서 온 것이라 믿지 않는다. 파일마다 크기에, 전체에 시간의 상한이 있고, 다 못 본 세션은 그 수를 말한다. 색인은 없다: 세션 400개, 168MB에서 0.2~1.6초였다(2026-12-24, 릴리스 빌드).
-- **diff 화면**의 내용은 샌드박스 안에서 나온다. pi의 edit 도구가 돌려주는 diff와 ([edit.ts](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/edit.ts)), pi RPC의 `bash`로 실행한 `git diff`다. `excludeFromContext`를 켜면 결과가 모델에 가지 않는다 ([rpc-commands.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc-commands.md)). 비신뢰 글이므로 승인의 근거로 보여 주지 않는다.
-- **하네스 레이어.** 새 기능은 `src/features/<이름>/`에 두고 등록 함수 하나만 내보낸다. `index.ts`만 그 함수를 부른다. [#11](https://github.com/HyeokjaeChoi/PieCrust/issues/11)의 권고안이다. 첫 기능은 모델에게 호스트 명령 도구를 주는 `host-command`다. 판정은 하지 않는다. 모델이 알아야 할 것은 pi의 `--append-system-prompt`로 넣는다: 허용된 저장소와 도메인, 승인을 기다리는 push에는 긴 timeout이 필요하다는 것, 실패하는 git 명령(2.7절), `gh`를 쓰는 법.
+- An app slice's `model` holds only screen state such as scroll, focus and input being written. Key dispatch and overlays belong to `app`. An approval appears on top of any page, so it is a feature from the start.
+- The two UIs share `core`'s data and do not share widgets, line wrapping, colors or key layouts. The dependency check blocks it.
+- `crates/` are ordinary feature modules, and the same thing, such as `approval`, has the same name everywhere.
+- **The session list** shows the index of `boundary::index`: session ID, workspace, time, the beginning of the first prompt the user wrote. Session files written by the sandbox are not opened to make the list. Apps do not open files, so `piecrust-session --list` reads it for them. Choosing one attaches to a running session and resumes an ended one.
+- **Renaming, deleting and searching kept sessions** (M7) need no connection, so they are not in the UI protocol. Each UI's `client` starts `piecrust-session --kept` and gives it one request (`protocol::kept`). The name is kept in the index, that is, outside the sandbox. Deleting is done while holding the session's lock, so a running session is refused, and the folder is renamed first and then removed, so if it dies in the middle the next start finishes removing it. Commits that could not come out are counted with the confined git and reported first. Search reads not pi's records but the conversation (`view.json`) that the session process left outside the sandbox. Its content comes from inside and is not trusted. There is a limit on size per file and on time for the whole, and sessions that were not fully looked through are reported with their number. There is no index: with 400 sessions and 168MB it took 0.2 to 1.6 seconds (2026-12-24, release build).
+- The content of the **diff screen** comes out of the sandbox. It is the diff that pi's edit tool returns ([edit.ts](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/edit.ts)) and `git diff` run with pi RPC's `bash`. With `excludeFromContext` on, the result does not go to the model ([rpc-commands.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc-commands.md)). It is untrusted text, so it is not shown as grounds for an approval.
+- **Harness layer.** A new feature goes in `src/features/<name>/` and exports only one registration function. Only `index.ts` calls that function. This is the recommendation of [#11](https://github.com/HyeokjaeChoi/PieCrust/issues/11). The first feature is `host-command`, which gives the model a host command tool. It does not judge. What the model must know is put in with pi's `--append-system-prompt`: the allowed repositories and domains, that a push waiting for approval needs a long timeout, the git commands that fail (section 2.7), how to use `gh`.
 
-**패널을 더하는 법** (M7). 갈래마다 자기 모듈을 두고, 함께 쓰는 파일에는 한 줄씩만 더한다. 자리는 셋이다.
+**How to add a panel** (M7). Each track keeps its own module and adds only one line each to shared files. There are three places.
 
-| 보일 것이 | 자리 | 더하는 줄 |
+| What is to be shown | Place | Lines to add |
 |---|---|---|
-| 밖에서 알아보거나 밖에서 할 일 (정책, git, 파일) | `protocol`에 타입 하나를 둔 모듈. 일은 `boundary`나 `session`의 모듈 | `Ask`와 `Found`의 variant, `Found::failed`와 `session/src/asks.rs`의 `find`에 갈래 하나씩 |
-| pi가 말해 주는 것 (모델, 비용, 압축) | `core/src/status.rs`의 `Report`, pi의 말은 `pi/src/status.rs` | `Report`의 variant, `Status::take`와 `pi`에 갈래 하나씩 |
-| 확장의 feature가 아는 것 (할 일, 안의 작업) | `src/features/<이름>/`이 `ctx.ui.setStatus(key, text)`로 말하고 화면이 `Status::note(key)`로 읽는다 | `index.ts`의 호출, `boundary/src/macos.rs`의 `EXTENSION_FILES` |
+| what is found out or done outside (policy, git, files) | a module in `protocol` with one type. The work is a module of `boundary` or `session` | one arm each in the variants of `Ask` and `Found`, `Found::failed` and `find` in `session/src/asks.rs` |
+| what pi says (model, cost, compaction) | `Report` in `core/src/status.rs`; pi's words in `pi/src/status.rs` | a variant of `Report`, one arm each in `Status::take` and `pi` |
+| what a feature of the extension knows (to-dos, jobs inside) | `src/features/<name>/` says it with `ctx.ui.setStatus(key, text)` and the screen reads it with `Status::note(key)` | the call in `index.ts`, `EXTENSION_FILES` in `boundary/src/macos.rs` |
 
-- `Ask`는 세션 loop 밖에서 돌므로 오래 걸려도 대화를 막지 않는다. 답을 만드는 동안 같은 것을 또 물으면 한 번 더 만든다. 메시지를 더하면 예제 파일(`protocol/messages/`)에도 줄을 더한다.
-- 화면에 보일 타입은 `core::Sourced`로 **어디서 온 값인지**를 적는다: 샌드박스 밖에서 확인한 것(`Outside`)이거나 안에서 온 것(`Inside`)이다. 안에서 온 것은 `Text`로 읽혀 길이가 제한되고 정리되며, 승인의 근거로 쓰지 않는다.
-- TUI: `pages/<이름>`이 `Overlay`를 구현하고 `ENTRY`를 내보낸다. `app/menu.rs`의 `MENU`에 한 줄. 이름, 명령, 키, 도움말이 거기서 나온다. 키는 Ctrl과 글자 하나이고 승인의 Ctrl+Y, Ctrl+N, Ctrl+X와 겹치면 시험이 실패한다.
-- GUI: `pages/<이름>`의 화면과, 그것을 앱에 잇는 `app/panels/<이름>.rs`의 `PANEL`. `app/panels.rs`의 `PANELS`, `Beside`, `Beside::arrived`에 한 줄씩. 머리줄과 출처 문장은 `shared/panel.rs`가 그린다.
-- 슬래시 메뉴에는 `MENU`와 `PANELS`에 있는 것이 저절로 나온다. 찾는 규칙은 두 UI가 `client::slash`를 함께 쓴다. GUI에서 패널이 아닌 명령은 `app/commands.rs`에 있다.
-- 승인은 어느 패널 위에든 뜨고 그동안 다른 키는 듣지 않는다.
+- `Ask` runs outside the session loop, so even a long one does not block the conversation. Asking the same thing again while the answer is being made makes it once more. When a message is added, a line is also added to the example files (`protocol/messages/`).
+- A type to be shown on screen states **where the value came from** with `core::Sourced`: confirmed outside the sandbox (`Outside`) or from inside (`Inside`). What came from inside is read as `Text`, so its length is limited and it is cleaned, and it is not used as grounds for an approval.
+- TUI: `pages/<name>` implements `Overlay` and exports `ENTRY`. One line in `MENU` of `app/menu.rs`. Name, command, key and help come from there. The key is Ctrl and one letter, and a test fails if it collides with the approval's Ctrl+Y, Ctrl+N or Ctrl+X.
+- GUI: the screen of `pages/<name>`, and the `PANEL` of `app/panels/<name>.rs` that connects it to the app. One line each in `PANELS` of `app/panels.rs`, `Beside` and `Beside::arrived`. The header line and source sentence are drawn by `shared/panel.rs`.
+- What is in `MENU` and `PANELS` appears in the slash menu by itself. Both UIs share `client::slash` for the search rules. In the GUI, commands that are not panels are in `app/commands.rs`.
+- An approval appears on top of any panel, and meanwhile no other key is heard.
 
-### 2.5 순수한 상태기계
+### 2.5 Pure state machines
 
-모든 판단은 부작용이 없는 동기 함수에 둔다.
+Every judgment is kept in synchronous functions without side effects.
 
 ```rust
-// piecrust-policy::approval : 권한을 가진 유일한 상태기계
+// piecrust-policy::approval : the only state machine that has authority
 pub fn step(state: &mut Approvals, event: ApprovalEvent) -> Vec<ApprovalEffect>;
-// piecrust-core : 화면 상태. 세션 프로세스와 각 UI가 같은 사건으로 같은 함수를 돌린다
+// piecrust-core : screen state. The session process and each UI run the same function with the same events
 pub fn step(state: &mut Session, event: Event) -> Vec<Effect>;
 ```
 
-- 상태는 bool과 `Option`의 묶음이 아니라 `enum`이다. 이미 끝난 요청에 늦게 온 답은 아무 일도 하지 않는다. UI가 둘일 때 먼저 온 답이 이기는 것도 이 규칙 하나로 된다.
-- 비동기 바깥층은 돌려받은 effect를 실행하기만 한다. 시작 판정과 복구 판정도 `policy`의 함수다. 바깥층은 관찰한 값을 넘기고 답을 따른다.
-- 요청 ID는 세션 프로세스가 만들고, 그 ID에 저장된 `Action`은 바뀌지 않는다. ID에는 프로세스가 뜰 때마다 새로 뽑는 값이 들어간다. 계수기만 쓰면 재시작 전의 요청에 보낸 늦은 답이 같은 번호의 새 요청을 승인할 수 있다. v1의 `Action`은 셋이다.
+- The state is an `enum`, not a bundle of bools and `Option`s. An answer that comes late to a request already finished does nothing. With two UIs, the first answer winning also follows from this one rule.
+- The asynchronous outer layer only executes the effects it gets back. The launch judgment and the recovery judgment are also functions of `policy`. The outer layer passes in observed values and follows the answer.
+- The session process makes request IDs, and the `Action` stored under an ID does not change. The ID includes a value drawn anew each time the process comes up. With only a counter, a late answer sent to a request from before a restart could approve a new request with the same number. v1 has three `Action`s.
 
-| `Action` | 저장하는 값 | 수행 | 승인의 범위 |
+| `Action` | Stored values | Execution | Scope of the approval |
 |---|---|---|---|
-| push | 저장소, branch, 이전 SHA, 새 SHA, 올리는 pack의 크기 | 이 값으로 새 요청을 쓰고 받은 pack을 붙여 보냄 | 한 번 |
-| 도메인 | host | 이 세션의 허용 목록에 더함 | 이 세션 |
-| 호스트 명령 | 찾아낸 프로그램의 절대 경로, 인수 목록, 작업 디렉터리(뿌리 또는 빈 디렉터리) | 샌드박스 밖에서 실행 | 한 번 |
+| push | repository, branch, previous SHA, new SHA, size of the pack being uploaded | writes a new request with these values and sends the received pack attached | once |
+| domain | host | adds it to this session's allow list | this session |
+| host command | absolute path of the found program, argument list, working directory (root or an empty directory) | runs it outside the sandbox | once |
 
-- 수행하는 함수는 `Approved<Action>`만 받는다. 승인 모듈만 만들 수 있고 복제할 수 없어 한 번만 쓰인다.
-- 상태는 순서가 정해진 자료구조만 쓴다. 명세의 상태와 비교하기 때문이다.
+- A function that executes takes only `Approved<Action>`. Only the approval module can make it, and it cannot be cloned, so it is used once.
+- The state uses only data structures with a fixed order, because it is compared with the state of the specification.
 
-### 2.6 프로세스와 신뢰 경계
+### 2.6 Processes and the trust boundary
 
 ```text
-신뢰함 (사용자 권한)
-  piecrust-tui ──┐  Unix socket 또는 named pipe, 사용자만
-  piecrust-gui ──┴─► piecrust-session (세션마다 하나)
-                      core 상태, boundary, policy, 승인 기록
-                      승인된 호스트 명령 ──► docker, xcrun ... (격리 없음)
-                      proxy: 세션 token 검사, 제공사마다 LLM 키, git 자격 증명, 도메인
-        │ stdin/stdout/stderr 모두 pipe              ▲ 네트워크: proxy, 정책에 적은 loopback port
-────────┼───────────────── 샌드박스 경계 ─────────────┼────────────
+trusted (user's rights)
+  piecrust-tui ──┐  Unix socket or named pipe, user only
+  piecrust-gui ──┴─► piecrust-session (one per session)
+                      core state, boundary, policy, approval records
+                      approved host commands ──► docker, xcrun ... (no isolation)
+                      proxy: checks the session token, LLM key per maker, git credentials, domains
+        │ stdin/stdout/stderr all pipes              ▲ network: proxy, loopback ports written in the policy
+────────┼───────────────── sandbox boundary ─────────┼────────────
         ▼                                             │
-신뢰 안 함: 세션당 샌드박스 하나
-  pi --mode rpc + pi-extension + 제3자 확장 + MCP 서버 + git을 포함한 명령
-  쓰기: 워크스페이스, 세션 기록    읽기 전용: 주입한 설정
+not trusted: one sandbox per session
+  pi --mode rpc + pi-extension + third-party extensions + MCP servers + commands including git
+  writes: workspace, session records    read-only: injected settings
 ```
 
-나누는 이유와 치르는 것은 [ADR 0003](adr/0003-session-process.md)에 있다. 줄바꿈과 스크롤은 전부 UI에 둔다.
+Why they are divided and what it costs is in [ADR 0003](adr/0003-session-process.md). Line wrapping and scrolling are all in the UI.
 
-**나눠도 막지 못하는 것.** UI는 여전히 샌드박스 밖에서 사용자 권한으로 돈다. 글꼴, Markdown, GPU 코드의 메모리 결함으로 장악되면 공격자는 사용자의 파일에 닿고 승인도 대신 누를 수 있다. 그래서 입력 크기 상한과 rune `default-features = false`를 쓰고, **비신뢰 내용이 UI의 I/O를 일으키지 않게 한다.** 이미지는 받아 오지 않고, 링크는 전체 주소를 확인받은 뒤 http(s)만 연다. M5에서 적대적 기록을 재생하다 GUI가 signal로 죽거나 GUI 의존성에 메모리 안전 취약점이 보고되면, UI를 가두는 문제를 연다.
+**What dividing still does not prevent.** The UI still runs outside the sandbox with the user's rights. If it is compromised through a memory defect in font, Markdown or GPU code, the attacker reaches the user's files and can press approvals in the user's place. So there are limits on input size and rune's `default-features = false`, and **untrusted content is kept from causing I/O in the UI.** Images are not fetched, and a link is opened only after its full address has been confirmed, and only http(s). If in M5 the GUI dies by a signal while replaying hostile records, or a memory safety vulnerability is reported in a GUI dependency, the matter of confining the UI is opened.
 
-**연결**
+**Connection**
 
-- **메시지.** 길이를 앞에 붙인 JSON이고 상한이 있다. UI가 붙으면 `Session` 전체를 여러 frame으로 나눠 보내고 그 뒤로 번호가 붙은 사건을 보낸다. UI는 같은 `core::step`으로 사본을 갱신하고, 번호가 비면 전체를 다시 받는다. 읽지 않는 UI는 상한에서, 멈춰서 1분 동안 답하지 않는 UI는 그때 연결을 끊는다. 끊긴 UI는 다시 돌 때 세션 프로세스가 있으면 스스로 붙고, 없으면 끝났다고 말한다.
-- **버전.** 인사 메시지에 프로토콜 번호와 빌드 ID(커밋, 수정 여부, `piecrust-session` 실행 파일의 hash)를 싣는다. 다르면 UI가 "세션을 끝내고 다시 시작"을 제안한다. 그러지 않으면 다시 빌드한 뒤에도 예전 경계 관리자가 조용히 돈다. 인사와 종료 메시지의 형식은 버전이 올라가도 바꾸지 않는다. 커밋된 예제 메시지와 비교하는 테스트가 번호를 안 올린 변경을 잡는다.
-- **인증.** socket은 사용자만 들어갈 수 있는 디렉터리에 두고 상대의 사용자 ID를 확인한다.
-- **샌드박스도 같은 사용자로 돈다.** 사용자 ID로는 구별되지 않는다. 샌드박스 규칙이 socket 연결을 막고, 별도로 같은 디렉터리의 임의 token을 내게 한다. Linux abstract socket은 쓰지 않는다.
+- **Messages.** JSON with the length in front, with a limit. When a UI attaches, the whole `Session` is sent split into several frames, followed by numbered events. The UI updates its copy with the same `core::step`, and if a number is missing it receives the whole again. A UI that does not read is disconnected at the limit, and a UI that has stopped and not answered for 1 minute is disconnected then. A disconnected UI, when it runs again, attaches by itself if there is a session process, and says it has ended if there is not.
+- **Version.** The greeting message carries the protocol number and build ID (commit, whether modified, hash of the `piecrust-session` executable). If they differ, the UI offers "end the session and start again". Otherwise the old boundary manager would quietly run even after a rebuild. The format of the greeting and end messages does not change even when the version goes up. A test comparing with committed example messages catches a change made without raising the number.
+- **Authentication.** The socket is put in a directory that only the user can enter, and the peer's user ID is checked.
+- **The sandbox runs as the same user too.** The user ID does not tell them apart. The sandbox rules block connecting to the socket, and in addition a random token from the same directory must be given. Linux abstract sockets are not used.
 
-**수명**
+**Lifetime**
 
-- UI가 자기 옆에 있는 `piecrust-session`을 UI와 떨어진 프로세스로 띄운다. 없으면 빌드 명령을 알려 주고 끝낸다. `cargo run -p piecrust-tui`는 그것을 빌드하지 않으므로(로컬 확인) README는 작업공간 전체를 먼저 빌드하게 한다.
-- **시작 순서**: 잠금, 남은 socket과 token 삭제, token 쓰기, bind, listen. client는 잠금이 잡혀 있을 때만 남은 파일을 믿는다. 잠금을 못 얻은 쪽은 socket이 생길 때까지 정한 시간만 기다려 붙는다. **끝나는 순서**: 새 연결을 먼저 닫고, 그 뒤에도 붙은 UI가 없으면 끝낸다. 그때 온 UI는 잠금이 풀리기를 기다려 새로 띄운다. 프로세스가 죽으면 잠금은 풀린다.
-- 잠금은 세션 단위다. 한 워크스페이스에 세션 둘을 열 수 있고 시작 화면이 그 사실을 알린다.
-- **마지막 UI가 떠나면** 진행 중인 turn은 끝까지 돌고 새 turn은 시작하지 않는다. 대기 중인 승인은 원래의 만료 시간까지 남아 돌아온 UI가 답할 수 있고, 만료되면 거부다. 둘 다 끝나면 세션 프로세스도 끝난다. UI 없이 도는 시간에 상한을 두고 넘으면 중단한다. "세션 종료"는 바로 중단하고 끝낸다.
-- **UI가 둘이면** 둘 다 같은 상태를 보고 프롬프트, 중단, 승인을 보낼 수 있다. 승인은 먼저 온 유효한 답이 이기고 두 UI가 결과를 보여 준다. 프롬프트는 세션 프로세스가 받은 순서로 처리하고, turn이 도는 중에 온 것은 pi의 `followUp`으로 줄을 세운다 ([rpc-commands.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc-commands.md)).
+- The UI starts the `piecrust-session` next to it as a process detached from the UI. If there is none, it tells the build command and ends. `cargo run -p piecrust-tui` does not build it (confirmed locally), so the README has the whole workspace built first.
+- **Start order**: lock, delete leftover socket and token, write token, bind, listen. A client trusts leftover files only while the lock is held. One that did not get the lock waits only a set time for the socket to appear and attaches. **End order**: new connections are closed first, and if no UI is attached even after that, it ends. A UI that comes then waits for the lock to be released and starts anew. When the process dies, the lock is released.
+- The lock is per session. Two sessions can be opened in one workspace, and the start screen says so.
+- **When the last UI leaves**, the turn in progress runs to the end and no new turn starts. A pending approval stays until its original expiry time and a returning UI can answer it; once expired, it is a refusal. When both are over, the session process ends too. There is a limit on time run without a UI, and beyond it the run is stopped. "End session" stops and ends at once.
+- **With two UIs**, both see the same state and can send prompts, stops and approvals. For approvals the first valid answer wins and both UIs show the result. Prompts are handled in the order the session process received them, and those that arrive while a turn runs are queued with pi's `followUp` ([rpc-commands.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc-commands.md)).
 
-**세션 프로세스가 지킬 것**
+**What the session process must keep**
 
-- **샌드박스의 환경.** 환경 변수는 상속하지 않고 허용 목록으로 만든다. 제어 터미널이나 console 없이 시작한다. stderr도 pipe로 받아 `policy::display`를 거친다.
-- **파일 위치.** 설정은 세션마다 새 디렉터리에 만들어 읽기 전용으로 보여 준다. 승인 기록, 색인, 잠금, 정책 파일은 샌드박스가 닿지 못하는 사용자 설정 위치에 둔다. socket과 token은 홈 바로 아래의 짧은 사용자 전용 디렉터리에 둔다. macOS는 socket 경로를 104바이트까지만 받아 설정 위치 아래의 긴 이름이 들어가지 않았다(로컬 확인). 시작할 때 길이를 검사한다. 샌드박스가 쓸 수 있는 곳의 파일은 handle 기준으로 열고 symlink를 따라가지 않는다.
-- **proxy.** pi가 가진 가짜 키는 세션마다 만든 임의의 token이다. 실행 인수가 아니라 주입한 설정 파일로 준다. proxy는 token과 `Host`를 확인하고, **원격으로 가는 요청을 새로 만든다.** 정해진 method와 경로, 허용 목록의 header만 옮기고 진짜 키를 붙인다. redirect는 따르지 않는다. 키를 훔치지 못해도 proxy로 키를 **쓰는** 것이 같은 피해를 내기 때문이다(추론).
-- **모델 제공사.** 누구에게 보낼 수 있는지는 밖의 표(`policy::makers`)가 정한다. 안에서는 `/llm/<제공사>/…`로 이름만 부르고, host, 경로, 키의 header는 표의 상수다. 사용자가 그 세션에서 모델을 고른 제공사만 열리고, 그때 그 제공사의 키만 읽는다. pi가 말하는 모델은 아무것도 열지 않는다([ADR 0019](adr/0019-model-makers.md)).
-- **LLM 요청의 본문.** Anthropic API는 요청자를 대신해 밖에 접속해 준다: web fetch 같은 서버 도구와 MCP connector ([도구 목록](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference)), URL로 준 이미지와 PDF ([이미지](https://platform.claude.com/docs/en/build-with-claude/vision), [PDF](https://platform.claude.com/docs/en/build-with-claude/pdf-support)). 그대로 두면 안쪽의 코드가 승인 없이 워크스페이스의 내용을 내보낸다. 그래서 `policy::llm`이 본문을 상한 안에서 한 번 해석하고 **pi가 실제로 보내는 최상위 필드, content block, source 종류, `anthropic-beta` 값만** 통과시킨다. 도구 정의는 사용자 정의만 받는다. 정의는 `tools`뿐 아니라 메시지 안의 `tool_addition`으로도 오고 ([문서](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)) pi도 그 길을 쓰므로 ([코드](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/api/anthropic-messages.ts)) 둘 다 본다. 중복된 키는 거부한다. 목록은 pi 1.10.0이 여섯 모델에서 보낸 요청을 기록해 만들었고([S4](evidence/m0-s4-approvals-push-llm.md)), pi를 올릴 때마다 다시 만든다. 모델은 표에 있는 이름만 받고, pi가 고르게 해 주는 모델이 모두 통과하는지는 실제 pi로 시험한다. **웹 검색은 이 길로 가지 않는다.** 사용자가 켠 세션에서만, 안에서 온 검색어 하나로 밖에서 새 요청을 만든다([ADR 0020](adr/0020-web-search.md)).
-- **자기 보호.** PieCrust 실행 파일이나 pi 사본이 워크스페이스 안에 있으면 시작을 거부한다. PieCrust를 고칠 때는 다른 clone에서 빌드한 것을 쓴다. core dump와 debugger 부착을 막고 주입용 환경 변수(`LD_*`, `DYLD_*`)를 지운다.
+- **The sandbox's environment.** Environment variables are not inherited but made from an allow list. It starts without a controlling terminal or console. stderr is also received through a pipe and goes through `policy::display`.
+- **File locations.** Settings are made in a new directory per session and shown read-only. Approval records, index, lock and policy file are kept in the user's settings location that the sandbox cannot reach. The socket and token are kept in a short user-only directory directly under home. macOS accepts socket paths of only up to 104 bytes, and a long name under the settings location did not fit (confirmed locally). The length is checked at start. Files in places the sandbox can write are opened relative to a handle, and symlinks are not followed.
+- **proxy.** The fake key that pi holds is a random token made per session. It is given not as a run argument but through an injected settings file. The proxy checks the token and `Host`, and **makes the request to the remote anew.** It carries over only the set method and path and the headers on the allow list, and attaches the real key. It does not follow redirects. This is because **using** the key through the proxy does the same harm even without stealing the key (inference).
+- **Model makers.** Who can be sent to is set by a table outside (`policy::makers`). Inside, one calls only a name as `/llm/<maker>/…`, and host, path and the key's header are constants of the table. Only a maker whose model the user chose in that session is opened, and only then is that maker's key read. The model that pi says opens nothing ([ADR 0019](adr/0019-model-makers.md)).
+- **The body of an LLM request.** The Anthropic API connects outside on the requester's behalf: server tools such as web fetch and the MCP connector ([tool list](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference)), images and PDFs given as URLs ([images](https://platform.claude.com/docs/en/build-with-claude/vision), [PDF](https://platform.claude.com/docs/en/build-with-claude/pdf-support)). Left as it is, code inside sends the workspace's content out without approval. So `policy::llm` interprets the body once within a limit and passes **only the top-level fields, content blocks, source kinds and `anthropic-beta` values that pi actually sends.** Only user-defined tool definitions are accepted. Definitions come not only in `tools` but also as `tool_addition` inside messages ([docs](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)), and pi uses that way too ([code](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/api/anthropic-messages.ts)), so both are looked at. Duplicate keys are refused. The list was made by recording the requests that pi 1.10.0 sent for six models ([S4](evidence/m0-s4-approvals-push-llm.md)), and is made again every time pi is upgraded. Only model names in the table are accepted, and whether every model that pi lets one choose passes is tested with the real pi. **Web search does not go this way.** Only in a session where the user turned it on, a new request is made outside with one search query that came from inside ([ADR 0020](adr/0020-web-search.md)).
+- **Self-protection.** Starting is refused if the PieCrust executable or the copy of pi is inside the workspace. When fixing PieCrust, one built from another clone is used. Core dumps and debugger attachment are blocked and environment variables used for injection (`LD_*`, `DYLD_*`) are removed.
 
-### 2.7 안에서 하는 일, 승인받고 밖으로 나가는 일
+### 2.7 What is done inside, and what goes out with approval
 
-왜 이 구성인가는 [ADR 0004](adr/0004-boundary-crossings.md)에 있다.
+Why it is set up this way is in [ADR 0004](adr/0004-boundary-crossings.md).
 
-**세 `Action`은 같은 길을 지난다.** 확장도 pi의 dialog가 아니라 proxy에 요청한다. dialog로 물으면 사용자가 중단해도 밖에서 알 수 없어 승인한 명령이 그대로 실행됐다([S4](evidence/m0-s4-approvals-push-llm.md)). 기다리는 동안 proxy는 1분마다 한 바이트를 보낸다. 그러지 않으면 Node가 302초에 포기한다. pi의 출력은 모두 위조될 수 있으므로 승인으로 받지 않는다. 안쪽의 요청이 proxy에 오면 세션 token을 확인하고, `policy`가 해석하고, ID와 `Action`을 저장하고, UI가 모든 필드를 자르지 않고 보여 준다. 승인되면 의도를 디스크에 기록한 뒤 수행한다. 거부, 만료, 해석 실패, 중단은 모두 수행하지 않는 쪽으로 끝난다. push와 호스트 명령은 요청한 쪽의 연결이 끊겨도 그렇다. 시작한 뒤 결과를 듣기 전에 죽으면 "결과 알 수 없음"이고 다시 하지 않는다. 같은 `Action`이 다시 요청되면 화면이 그 사실을 적는다. 화면에는 한 번에 하나만 뜨고 대기열이 차면 거부한다. 확장이 띄운 dialog와 구별되는 고정 표시와 "거부하고 세션 중지"가 있다.
+**The three `Action`s go the same way.** The extension also requests from the proxy, not through pi's dialog. Asking with a dialog, a stop by the user could not be known outside, and the approved command ran anyway ([S4](evidence/m0-s4-approvals-push-llm.md)). While waiting, the proxy sends one byte every minute. Otherwise Node gives up at 302 seconds. All of pi's output can be forged, so it is not accepted as an approval. When a request from inside reaches the proxy, the session token is checked, `policy` interprets it, the ID and `Action` are stored, and the UI shows every field without cutting. Once approved, the intent is recorded on disk and then executed. Refusal, expiry, interpretation failure and stop all end on the side of not executing. For push and host commands this also holds when the requester's connection is cut. If it dies after starting and before hearing the result, it is "result unknown" and is not done again. When the same `Action` is requested again, the screen says so. Only one is shown on screen at a time, and when the queue is full it is refused. There is a fixed mark that distinguishes it from a dialog raised by an extension, and "refuse and stop the session".
 
-**승인 필드는 고쳐서 보여 주지 않고 거부한다.** 표시용 변환이 값을 바꾸는 필드가 하나라도 있으면 해석 실패다. 그래야 본 것과 실행되는 것이 같다. 예외는 호스트 명령 인수의 줄바꿈 하나다. PR 본문에 필요하기 때문이고, 이어지는 줄에는 표시를 붙여 인수 둘로 보이지 않게 한다. 빈 문자열과 앞뒤 공백도 보이게 그린다. host는 ASCII 소문자로만 저장하고 보여 준다. 유사 글자를 쓴 도메인은 `xn--` 형태로 드러난다.
+**Approval fields are refused rather than altered for display.** If even one field would have its value changed by the conversion for display, interpretation fails. That way what is seen and what is executed are the same. The one exception is a line break in a host command argument. It is needed for PR bodies, and continuation lines are marked so that they do not look like two arguments. Empty strings and leading and trailing spaces are drawn visibly too. A host is stored and shown only in lowercase ASCII. A domain using look-alike letters shows up in its `xn--` form.
 
 **git push**
 
-1. 에이전트가 안에서 평소처럼 push한다. 주입한 git 설정이 허용된 저장소의 주소를 loopback proxy로 바꾼다. 설정을 지워도 직접 나가는 길은 샌드박스가 막는다. 안의 git은 세션 전용 디렉터리를 쓰고, `origin`과 upstream은 세션 프로세스가 정책의 저장소 목록에서 적는다. 호스트의 URL에는 token이 있을 수 있어서 옮기지 않는다. push를 화면에 보이기 전에 새 commit을 사용자의 저장소로 꺼낸다(2.7절 끝). 그래야 사용자가 승인 전에 `git log`와 `git diff`로 볼 수 있다.
-2. proxy는 **이 세션에 허용된 저장소**에만 자격 증명을 붙인다. fetch도 같다. 그러지 않으면 소유자의 다른 비공개 저장소를 읽을 수 있다. 서버가 fork끼리 object를 나눠 두면, git의 서버는 ID를 아는 요청에 이웃 저장소의 object도 내준다(로컬 확인). 그래서 원격의 답에서 이웃의 ID가 든 `.have` 줄을 빼고, fetch는 **이 세션에서 이 저장소가 알려 준 ID**만 요구할 수 있다. 저장소 목록은 정책 파일에 있고 세션 시작 때 읽으며, v1은 `github.com`만 받는다. 새 워크스페이스면 시작 화면이 묻는다. 워크스페이스의 git 설정은 비신뢰이므로 거기서 채우지 않는다.
-3. proxy는 경로 넷(`info/refs`의 두 service, `git-upload-pack`, `git-receive-pack`)만 받는다. push 요청의 앞부분에서 명령 목록만 상한 안에서 읽는다. branch 하나를 만들거나 옮기는 명령만 받고 삭제, tag, 명령 둘 이상, `push-options`와 `push-cert`, 목록에 없는 capability, 모르는 형식은 거부한다. 이름에 shell이 해석하는 글자가 든 branch도 거부한다. 큰 push 앞에 오는 빈 확인 요청 `0000`은 "명령 0개"로 따로 다룬다. pack은 받는 동안 머리글과 크기(2 GiB까지)를 보고, 끝의 checksum까지 맞아야 묻는다. 원격에는 아직 연결하지 않는다.
-4. 승인되면 원격으로 보낼 요청을 proxy가 새로 만든다. header는 고정 목록이고, 명령 목록은 **승인한 값으로 새로 쓰며**, 그 뒤에 크기를 센 바로 그 pack을 붙인다. 받은 그대로 넘기면 원격이 본문의 경계나 압축을 다르게 읽을 자리가 남는다. `Transfer-Encoding`은 `chunked` 하나만, gzip은 member 하나만 받는다. `chunked`와 함께 온 `Content-Length`는 HTTP 라이브러리가 먼저 버려서 거부할 수 없지만([기록](evidence/m3-push-proxy.md)), 본문은 한 번만 풀고 나가는 요청은 새로 만들므로 두 가지로 읽히지 않는다. 새 SHA의 object가 pack에 없으면 git의 서버는 이미 갖고 있을 때만 받는다. GitHub는 보지 않았다.
-5. 원격의 보고는 proxy가 읽어 성공, 거부, 알 수 없음 가운데 하나로 정한다. 정해진 모양의 보고만 성공이고, 원격이 사람에게 하는 말은 결과에 쓰지 않는다. git에는 그 결과를 git이 요구한 형식으로 새로 써 준다. **한 번 보낸 push는 다시 보내지 않는다.** 서버가 같은 push를 거부하는 것은 branch가 이전 SHA에 있지 않은 동안뿐이다. 되돌아오면 다시 수행한다(로컬 확인).
+1. The agent pushes inside as usual. The injected git settings change the addresses of allowed repositories to the loopback proxy. Even if the settings are removed, the sandbox blocks the way of going out directly. git inside uses a directory only for the session, and the session process writes `origin` and upstream from the policy's repository list. The host's URL may hold a token, so it is not carried over. Before showing the push on screen, new commits are taken out into the user's repository (end of section 2.7). Only then can the user look with `git log` and `git diff` before approving.
+2. The proxy attaches credentials only to **repositories allowed for this session**. The same for fetch. Otherwise the owner's other private repositories could be read. If the server stores objects shared between forks, git's server gives out objects of neighboring repositories too to a request that knows the ID (confirmed locally). So `.have` lines with neighbors' IDs are removed from the remote's answer, and a fetch can ask only for **IDs that this repository announced in this session**. The repository list is in the policy file and read at session start, and v1 accepts only `github.com`. For a new workspace the start screen asks. The workspace's git settings are untrusted, so it is not filled from them.
+3. The proxy accepts only four paths (the two services of `info/refs`, `git-upload-pack`, `git-receive-pack`). From the front of a push request it reads only the command list, within a limit. It accepts only a command that creates or moves one branch, and refuses deletion, tags, two or more commands, `push-options` and `push-cert`, capabilities not on the list and unknown formats. A branch with characters that a shell would interpret in its name is refused too. The empty check request `0000` that comes before a large push is handled separately as "0 commands". For the pack, the header and size (up to 2 GiB) are watched while receiving, and it asks only once the checksum at the end matches too. The remote is not connected yet.
+4. Once approved, the proxy makes the request to the remote anew. The headers are a fixed list, the command list is **written anew with the approved values**, and after it the very pack whose size was counted is attached. Passing on what was received as it is would leave room for the remote to read the body's boundaries or compression differently. `Transfer-Encoding` accepts only the single `chunked`, and gzip only a single member. A `Content-Length` that comes with `chunked` is discarded first by the HTTP library so it cannot be refused ([record](evidence/m3-push-proxy.md)), but the body is decoded only once and the outgoing request is made anew, so it is not read two ways. If the object of the new SHA is not in the pack, git's server accepts it only when it already has it. GitHub was not looked at.
+5. The proxy reads the remote's report and settles it as one of success, refusal or unknown. Only a report of the set shape is success, and what the remote says to people is not used for the result. For git, the result is written anew in the format git asked for. **A push once sent is not sent again.** The server refuses the same push only while the branch is not at the previous SHA. If it comes back, it is performed again (confirmed locally).
 
-**화면은 commit의 내용을 보증하지 않는다.** 저장소, branch, 이전 SHA는 원격이 강제하지만 새 SHA는 사람이 보고 판단할 수 없다. 그래서 화면에 늘 "PieCrust는 이 커밋의 내용을 확인하지 않았습니다"를 둔다. pack에는 이 commit과 상관없는 파일이나 기록도 들 수 있다. git의 서버는 push를 거부한 뒤에도 그것을 갖고 있다가 ID를 아는 요청에 내준다(로컬 확인). 그래서 크기 옆에 "이 커밋과 상관없는 데이터도 올라갈 수 있고, 거부된 뒤에도 원격에 남을 수 있습니다"를 둔다. `.github/workflows`를 바꾼 commit이면 push만으로 저장소의 secret을 쥔 workflow가 돌 수 있다(추론). git token은 저장소를 좁히고 **Workflows 권한을 뺀 것**을 권한다. 그런 push를 GitHub가 거부하는지는 S4에서 본다(미확인).
+**The screen does not vouch for the content of commits.** The remote enforces repository, branch and previous SHA, but a person cannot look at the new SHA and judge. So the screen always has `PieCrust는 이 커밋의 내용을 확인하지 않았습니다` ("PieCrust has not checked the content of this commit"). The pack may also hold files or history unrelated to this commit. git's server keeps them even after rejecting the push and gives them out to a request that knows the ID (confirmed locally). So next to the size there is `이 커밋과 상관없는 데이터도 올라갈 수 있고, 거부된 뒤에도 원격에 남을 수 있습니다` ("data unrelated to this commit may also be uploaded, and may stay on the remote even after rejection"). For a commit that changes `.github/workflows`, a push alone can run a workflow holding the repository's secrets (inference). For the git token we recommend one narrowed to repositories and **without the Workflows permission**. Whether GitHub rejects such a push is looked at in S4 (unconfirmed).
 
-**강제 push는 proxy가 알아낼 수 없다.** 보통 push와 요청의 모양이 같다(로컬 확인). 그래서 막는다고 약속하지 않는다. 있는 branch를 옮기는 push의 화면에는 언제나 "기존 커밋이 사라질 수 있습니다"를 첫 경고로 붙이고 이전 SHA를 기록한다. 지켜야 할 branch는 원격의 branch 보호로 지킨다. 관리자의 token은 설정에 따라 그 보호를 넘을 수 있다(미확인).
+**The proxy cannot detect a force push.** The request has the same shape as an ordinary push (confirmed locally). So we do not promise to block it. The screen of a push that moves an existing branch always has `기존 커밋이 사라질 수 있습니다` ("existing commits may disappear") as the first warning, and the previous SHA is recorded. A branch that must be protected is protected by branch protection on the remote. An administrator's token may get past that protection, depending on settings (unconfirmed).
 
-**fetch를 좁혀서 안 되는 것.** commit ID만 주는 fetch, branch나 tag의 끝이 아닌 commit에 고정한 submodule 가운데 일부, `--filter`를 쓰는 partial clone이다. partial clone은 새로 하면 전체를 받고, 이미 있는 것은 빠진 파일을 받지 못한다. git이 이유를 보여 준다.
+**What narrowing fetch makes impossible.** A fetch that gives only a commit ID, some submodules pinned to a commit that is not the tip of a branch or tag, and partial clone using `--filter`. A new partial clone receives everything, and an existing one cannot receive the missing files. git shows the reason.
 
-**확인한 것**([S4](evidence/m0-s4-approvals-push-llm.md)). 420초 붙잡았다가 승인한 push를 GitHub가 받았고, 로컬에서는 1800초까지 됐다. 원격에는 승인한 **뒤에** 연결한다. GitHub는 시작만 하고 멈춘 업로드를 10초에 끊는다. 거부는 HTTP 200에 git의 `ng` 응답으로 한다. 403은 이유가 사용자에게 보이지 않는다.
+**What was confirmed** ([S4](evidence/m0-s4-approvals-push-llm.md)). GitHub accepted a push that was held for 420 seconds and then approved, and locally up to 1800 seconds worked. The remote is connected **after** approval. GitHub cuts off an upload that only starts and then stops at 10 seconds. A refusal is done with HTTP 200 and git's `ng` response. With 403 the user does not see the reason.
 
-**호스트 명령**
+**Host commands**
 
-1. 요청은 프로그램 이름과 인수 목록이다. shell 문자열도, 프로그램 경로도 받지 않는다.
-2. 세션 프로세스가 **호스트의 `PATH`에서** 프로그램을 찾는다. 상대 경로, 빈 항목, 샌드박스가 쓸 수 있는 디렉터리는 건너뛰고, 찾은 파일의 실제 위치가 그런 곳이어도 거부한다. **실행은 찾은 경로로 한다.** symlink를 푼 경로로 실행하면 이름을 보고 동작을 고르는 프로그램(rustup의 `cargo`, OrbStack의 `docker`)이 깨진다([S7](evidence/m0-s7-host-commands.md)). 명령의 자식에게 주는 `PATH`도 이 걸러진 목록이다. rustup, asdf, mise의 shim은 다른 프로그램을 고를 수 있고, 워크스페이스의 `rust-toolchain.toml`이 안쪽의 프로그램을 가리키게 할 수도 있다. 이것은 막지 못한다. GUI를 Finder에서 띄우면 `PATH`에 `/usr/bin` 같은 네 곳뿐이므로 로그인 shell에서 한 번 읽어 온다(추론).
-3. 작업 디렉터리는 둘 중 하나다: 워크스페이스의 뿌리, 또는 세션 프로세스가 실행마다 샌드박스 밖에 새로 만드는 빈 디렉터리. 하위 디렉터리는 승인 뒤에 symlink로 바뀔 수 있어 받지 않는다.
-4. 화면은 찾은 경로, 그것이 다르면 실제 파일의 경로, 한 줄에 하나씩의 인수, 작업 디렉터리를 모두 보여 준다.
-5. 승인은 **저장된 그 `Action`의 실행 한 번**이다. 기억하지 않고 "항상 허용"은 없다.
-6. 허용 목록의 환경 변수, 빈 stdin, 제어 터미널 없음으로 띄운다. 출력은 상한에서 자르고 비신뢰 글로 다룬다. 자기 세션(`setsid`)에서 돌고 중단하거나 세션이 끝나면 함께 끝난다. process group 하나만 끝내면 `xcodebuild`의 스크립트가 남았으므로 그 세션의 모든 group에 신호를 보낸다.
+1. A request is a program name and a list of arguments. Neither a shell string nor a program path is accepted.
+2. The session process finds the program **in the host's `PATH`**. Relative paths, empty entries and directories that the sandbox can write are skipped, and it is refused even if the real location of the found file is such a place. **Execution uses the found path.** Running the path with symlinks resolved breaks programs that choose their behavior by looking at their name (rustup's `cargo`, OrbStack's `docker`) ([S7](evidence/m0-s7-host-commands.md)). The `PATH` given to the command's children is this filtered list too. Shims of rustup, asdf and mise can choose another program, and the workspace's `rust-toolchain.toml` can make them point to a program inside. This cannot be prevented. When the GUI is started from Finder, `PATH` has only four places such as `/usr/bin`, so it is read once from the login shell (inference).
+3. The working directory is one of two: the root of the workspace, or an empty directory that the session process newly makes outside the sandbox for each run. A subdirectory could be changed into a symlink after approval, so it is not accepted.
+4. The screen shows all of these: the found path, the path of the real file if it differs, the arguments one per line, the working directory.
+5. An approval is **one execution of that stored `Action`**. It is not remembered and there is no "always allow".
+6. It is started with environment variables from an allow list, empty stdin and no controlling terminal. Output is cut at a limit and treated as untrusted text. It runs in its own session (`setsid`) and ends together when stopped or when the session ends. Ending only one process group left `xcodebuild`'s script, so signals are sent to every group of that session.
 
-**승인의 뜻은 화면에 그대로 적는다.** "이 명령은 샌드박스 밖에서 사용자 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다." 명령줄만 읽어서는 안전을 알 수 없다. compose 파일은 홈을 mount할 수 있고 `xcodebuild`는 프로젝트의 스크립트를 실행한다.
+**What an approval means is written on the screen as it is.** `이 명령은 샌드박스 밖에서 사용자 계정의 모든 권한으로 실행됩니다. 이 명령이 읽는 워크스페이스 파일은 에이전트가 썼을 수 있고, 실행 중에도 바뀔 수 있습니다.` ("This command runs outside the sandbox with all the rights of your user account. The workspace files that this command reads may have been written by the agent, and may change while it runs.") Reading the command line alone does not tell whether it is safe. A compose file can mount home, and `xcodebuild` runs the project's scripts.
 
-- **Docker socket이나 시뮬레이터 서비스를 샌드박스에 열어 주지 않는다.** Docker도 믿는 사용자만 daemon을 다루게 하라고 적는다 ([문서](https://docs.docker.com/engine/security/)).
-- **중단이 닿지 않는 것이 있다.** 컨테이너와 시뮬레이터는 명령의 자식이 아니라서 명령을 끝내도 남는다. macOS에서는 스스로 `setsid`를 부른 프로세스도 남고, 감시 프로세스 자체가 `kill -9`로 죽으면 명령이 남는다. Linux에서는 둘 다 끝난다. 감시 프로세스가 죽었으면 세션 프로세스가, 그것도 죽었으면 다음 세션의 시작이 끝낸다. 다른 사용자로 도는 것(`sudo`)은 두 OS에서 남는다.
-- **`sh`나 `python`을 막는 목록은 두지 않는다.** 다른 프로그램을 거치면 우회되므로 경계가 되지 않는다.
-- **호스트의 git은 워크스페이스에서 돌리지 않는다.** 워크스페이스의 git 설정이 호스트에서 명령을 돌릴 수 있기 때문이다. `git`은 이름으로 거부하고 안에서 하라고 답한다. `gh`, `hub`, `glab`은 뿌리에서 요청하면 거부하고, 빈 디렉터리에서 `--repo`와 `--head`를 적어 다시 요청하라고 답한다. `gh pr create`는 인수를 다 줘도 작업 디렉터리에서 git을 부르지만, 빈 디렉터리에서는 git 없이 API 호출까지 간다(로컬 확인, gh 2.105.0). 이것은 안내이지 경계가 아니다. 승인한 빌드 스크립트도 git을 부를 수 있다.
+- **The Docker socket and simulator services are not opened to the sandbox.** Docker also writes that only trusted users should be allowed to control the daemon ([docs](https://docs.docker.com/engine/security/)).
+- **There are things that a stop does not reach.** Containers and simulators are not children of the command, so they remain when the command is ended. On macOS a process that called `setsid` itself also remains, and if the watcher process itself dies by `kill -9`, the command remains. On Linux both end. If the watcher process died, the session process ends it, and if that died too, the next session's start does. What runs as another user (`sudo`) remains on both OSes.
+- **There is no list that blocks `sh` or `python`.** It is bypassed by going through another program, so it is not a boundary.
+- **The host's git is not run in the workspace.** This is because the workspace's git settings can run commands on the host. `git` is refused by name and answered to do it inside. `gh`, `hub` and `glab` are refused when requested at the root, and answered to request again in an empty directory with `--repo` and `--head` written. `gh pr create` calls git in the working directory even when all arguments are given, but in an empty directory it goes through to the API call without git (confirmed locally, gh 2.105.0). This is guidance, not a boundary. An approved build script can call git too.
 
-**컨테이너의 port는 정책 파일에 미리 적는다.** 안쪽의 테스트가 Docker의 데이터베이스를 쓰게 하려는 것이다. 테스트까지 컨테이너에서 돌리면 에이전트의 코드가 샌드박스 밖에서 돌고 매번 승인을 묻게 된다.
+**Container ports are written in the policy file in advance.** This is so that tests inside can use a database in Docker. Running the tests in the container too would run the agent's code outside the sandbox and ask for approval every time.
 
-- 워크스페이스마다 `loopback_ports`에 번호를 하나씩 적는다. 범위는 받지 않고, 세션 프로세스가 듣는 port는 거부한다. 세션을 시작할 때 한 번 읽고, 바꾸려면 재개한다. 실행 중에 승인으로 여는 길은 없다.
-- 시작 화면이 저장소 목록과 함께 보여 준다. "이 세션의 샌드박스는 이 컴퓨터의 127.0.0.1:5432에 직접 접속합니다. 그 port에 무엇이 떠 있든 닿고, proxy와 도메인 정책을 거치지 않습니다."
-- macOS는 Seatbelt 규칙 한 줄이다(로컬 확인). Linux와 WSL2는 proxy와 같은 통로를 하나 더 두고 세션 프로세스가 그 port로 잇는다. 1024 이상이면 같은 번호를 쓴다(S3).
-- 닿는 컨테이너에 바깥 네트워크가 있으면 그것을 거쳐 나갈 수 있다. README에 이 사실과 "port는 `127.0.0.1`에만 묶는다"를 적는다.
+- For each workspace, numbers are written one by one in `loopback_ports`. Ranges are not accepted, and a port that a session process listens on is refused. It is read once at session start, and changing it needs a resume. There is no way to open one by approval during a run.
+- The start screen shows it together with the repository list. `이 세션의 샌드박스는 이 컴퓨터의 127.0.0.1:5432에 직접 접속합니다. 그 port에 무엇이 떠 있든 닿고, proxy와 도메인 정책을 거치지 않습니다.` ("This session's sandbox connects directly to 127.0.0.1:5432 on this computer. Whatever is running on that port is reached, without going through the proxy or the domain policy.")
+- On macOS it is one line of Seatbelt rule (confirmed locally). On Linux and WSL2 one more passage like the proxy's is made and the session process connects it to that port. If it is 1024 or above, the same number is used (S3).
+- If a reachable container has an outside network, one can go out through it. The README states this and "bind ports to `127.0.0.1` only".
 
-**도메인.** 허용되지 않은 host로 가는 연결을 proxy가 붙잡고 묻는다. 승인하면 그 host의 443 port가 이 세션 동안 열린다. **요청은 연결이 아니라 host에 묶인다.** 같은 host를 기다리는 연결은 요청 하나로 합치고, 연결이 끊겨도 요청은 남는다. pip은 15초면 끊으므로(로컬 확인) 그러지 않으면 사람의 답과 살아 있는 연결이 만나지 못한다. 승인 뒤의 재시도가 지나간다. 정책 파일이 거부한 host와 이 세션에서 이미 거부한 host는 묻지 않고 막는다. LLM host도 묻지 않고 막는다. 공격자의 키로 직접 붙는 통로가 되기 때문이다. proxy가 이름을 풀고, 사설이나 loopback 주소면 거부하고, 확인한 그 주소로 접속한다. 허용한 host를 거쳐 다른 곳으로 가는 것은 막지 못한다.
+**Domains.** The proxy holds a connection to a host that is not allowed and asks. If approved, port 443 of that host is open for this session. **A request is tied to a host, not a connection.** Connections waiting for the same host are merged into one request, and the request stays even if the connection is cut. pip cuts at 15 seconds (confirmed locally), so otherwise the person's answer and a live connection would never meet. The retry after approval passes. A host refused by the policy file and a host already refused in this session are blocked without asking. The LLM host is also blocked without asking, because it becomes a passage for connecting directly with an attacker's key. The proxy resolves the name, refuses a private or loopback address, and connects to that checked address. Going on elsewhere through an allowed host cannot be prevented.
 
-**워크스페이스에 남는 덫.** 사용자가 나중에 호스트에서 git이나 편집기를 쓰면 심어 둔 명령이 돌 수 있다. 지킬 것은 파일 이름이 아니라 **호스트의 git이 어느 설정과 hook을 읽는가**다. `.git/hooks`와 `.git/config`를 읽기 전용으로 두어도, `.git/commondir`을 쓰거나 `.git`을 통째로 바꾸면 호스트의 `git status`가 심은 명령을 실행했다(로컬 확인). 이름의 허용 목록으로도 모자랐다. 허용한 `index`의 내용만 꾸며도 사용자의 `git checkout .`이 워크스페이스 밖에 쓰고 심은 명령을 돌렸다. 그래서 **호스트의 `.git`은 세션이 전혀 쓰지 못하고**, 세션마다 전용 git 디렉터리를 준다([ADR 0009](adr/0009-sandbox-per-os.md)). commit은 세션 프로세스가 검사해서 꺼내고, 사용자의 branch는 앞으로만 옮긴다. 못 옮긴 것은 `refs/piecrust/<세션>/`에 보관하고 알린다. 사용자가 `git reset`으로 버린 commit은 되살리지 않고, 샌드박스가 닫은 파일의 이름을 단 commit은 옮기지 않고 보관한다. 하위 폴더에 심은 bare 저장소는 세션이 끝날 때 찾아 무력화한다. 남는 것은 그때까지의 bare 저장소와 `write_paths`에 심은 것, 워크스페이스를 가리키는 사용자의 git 설정, `Makefile`과 편집기 작업 같은 평범한 파일이다. README에 적는다.
+**Traps that remain in the workspace.** When the user later uses git or an editor on the host, a planted command may run. What must be protected is not file names but **which settings and hooks the host's git reads**. Even with `.git/hooks` and `.git/config` read-only, writing `.git/commondir` or replacing `.git` wholesale made the host's `git status` run a planted command (confirmed locally). An allow list of names was not enough either. Dressing up only the content of the allowed `index` made the user's `git checkout .` write outside the workspace and run a planted command. So **the session cannot write the host's `.git` at all**, and each session gets its own git directory ([ADR 0009](adr/0009-sandbox-per-os.md)). Commits are checked and taken out by the session process, and the user's branch is only moved forward. What could not be moved is kept in `refs/piecrust/<session>/` and reported. A commit the user threw away with `git reset` is not brought back, and a commit carrying the name of a file that the sandbox closed is not moved but kept. A bare repository planted in a subfolder is found and disarmed when the session ends. What remains is a bare repository until then and what was planted in `write_paths`, the user's git settings that point to the workspace, and ordinary files such as `Makefile` and editor tasks. The README states this.
 
-### 2.8 열린 충돌과 처리
+### 2.8 Open conflicts and how they are handled
 
-| 충돌 | 결정 | 확인할 가장 작은 시험과 대안 |
+| Conflict | Decision | Smallest test to confirm it, and the alternative |
 |---|---|---|
-| **Toolchain.** rune은 1.99.1을 고정했다 ([파일](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/rust-toolchain.toml)). rustc 1.100.0에서 테스트 194개가 실패한다는 이슈가 열려 있고 ([#6275](https://github.com/anomalyco/rune/issues/6275)) 원인은 모른다 | **1.100.1로 정했다** ([ADR 0005](adr/0005-rust-toolchain.md)). 작업공간 전체가 toolchain 하나를 쓴다 | S2에서 둘 다 통과했다. 나중에 되돌려야 하면 아래 표 |
-| **`node:test`와 vitest** | `node:test` ([Node 24](https://nodejs.org/docs/latest-v24.x/api/test.html)) | 4.4절 |
-| **pi와 7일 규칙.** 1.11.0은 2026-12-21T22:22:18Z에 배포됐다 ([npm](https://registry.npmjs.org/@earendil-works/pi-coding-agent)) | 2026-12-11에 배포된 1.10.0으로 시작한다. RPC, 설정, diff는 그 버전에서 다시 확인했다 | 1.11.0은 2026-12-28T22:22:18Z 뒤에 보통의 업그레이드 PR로 온다 |
+| **Toolchain.** rune pinned 1.99.1 ([file](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/rust-toolchain.toml)). An issue is open that 194 tests fail on rustc 1.100.0 ([#6275](https://github.com/anomalyco/rune/issues/6275)) and the cause is unknown | **Set to 1.100.1** ([ADR 0005](adr/0005-rust-toolchain.md)). The whole workspace uses one toolchain | Both passed in S2. If it has to be reverted later, see the table below |
+| **`node:test` and vitest** | `node:test` ([Node 24](https://nodejs.org/docs/latest-v24.x/api/test.html)) | section 4.4 |
+| **pi and the 7-day rule.** 1.11.0 was published 2026-12-21T22:22:18Z ([npm](https://registry.npmjs.org/@earendil-works/pi-coding-agent)) | Start with 1.10.0, published 2026-12-11. RPC, settings and diff were confirmed again on that version | 1.11.0 comes as an ordinary upgrade PR after 2026-12-28T22:22:18Z |
 
-1.99.1로 가면 1.100에만 있는 것을 이렇게 바꾼다: Cargo의 미사용 의존성 lint는 cargo-shear로, lint 상속 검사는 `arch-check.mjs`로, `registry.global-min-publish-age`는 "`Cargo.lock`은 Renovate PR로만"으로, `DropGuard`와 Windows `main_thread_handle`은 직접 쓴 작은 코드로.
+Going to 1.99.1 changes what exists only in 1.100 like this: Cargo's unused dependency lint to cargo-shear, the lint inheritance check to `arch-check.mjs`, `registry.global-min-publish-age` to "`Cargo.lock` only by Renovate PRs", `DropGuard` and Windows `main_thread_handle` to small hand-written code.
 
-- 1.100.0은 쓰지 않는다. 1.100.1이 타입 추론 회귀를 고쳤다 ([릴리스 노트](https://github.com/rust-lang/rust/blob/main/RELEASES.md)). 1.99.1을 쓰면 aarch64에서 `opt-level = 1`을 금지한다. 안전한 코드를 잘못 컴파일한다 ([rune Cargo.toml](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/Cargo.toml)).
-- `rust-toolchain.toml`은 rustup의 cargo만 읽는다. Homebrew의 cargo가 `PATH` 앞에 있으면 고정이 조용히 무시된다(로컬 확인). `rustup run <고정값> cargo`도 고정하지 못한다. `PATH` 앞의 Homebrew `rustc`와 clippy를 쓴다. `gate.sh`는 고정한 toolchain의 `bin`을 `PATH` 맨 앞에 두고 `rustc -V`가 다르면 멈춘다.
+- 1.100.0 is not used. 1.100.1 fixed a type inference regression ([release notes](https://github.com/rust-lang/rust/blob/main/RELEASES.md)). If 1.99.1 is used, `opt-level = 1` is forbidden on aarch64. It miscompiles safe code ([rune Cargo.toml](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/Cargo.toml)).
+- `rust-toolchain.toml` is read only by rustup's cargo. If Homebrew's cargo is earlier in `PATH`, the pin is silently ignored (confirmed locally). `rustup run <pinned value> cargo` does not pin either. It uses the Homebrew `rustc` and clippy earlier in `PATH`. `gate.sh` puts the pinned toolchain's `bin` at the front of `PATH` and stops if `rustc -V` differs.
 
 ## 3. Critical path
 
-### 3.1 표
+### 3.1 The table
 
-M1a에서 [`critical-paths.md`](critical-paths.md)로 옮겼다. 그 파일이 기준이다.
+It was moved to [`critical-paths.md`](critical-paths.md) in M1a. That file is the reference.
 
-### 3.2 테스트가 존재해도 되는 조건
+### 3.2 The conditions under which a test may exist
 
-네 가지를 모두 만족해야 한다. 하나라도 어기면 고치지 않고 지운다.
+All four must hold. A test that breaks even one is not fixed but deleted.
 
-1. **이유를 이름에 적는다.** `cp03_...`(critical path), `issue_123_...`(실제로 고친 버그), `budget_...`(7.4절의 성능 예산) 중 하나로 시작한다.
-2. **그 이유로 실패할 수 있다.** 빨간 상태를 본 적이 있거나 지키는 코드의 mutant를 죽인다.
-3. **기대값이 시험 대상 코드에서 나오지 않는다.** 상수, 명시한 성질, 실제 외부 시스템 중 하나다.
-4. **실패를 볼 수 있는 가장 싼 수준이다.** 임시 디렉터리와 가짜 시계를 쓰고 실제 네트워크를 쓰지 않는다.
+1. **The reason is written in the name.** It starts with one of `cp03_...` (critical path), `issue_123_...` (a bug that was really fixed) or `budget_...` (a performance budget of section 7.4).
+2. **It can fail for that reason.** It has been seen red, or it kills a mutant of the code it guards.
+3. **The expected value does not come from the code under test.** It is one of a constant, a stated property or a real external system.
+4. **It is at the cheapest level where the failure can be seen.** It uses temporary directories and fake clocks and does not use the real network.
 
-설정, 테마, 서식, 연결 코드에는 단위 테스트를 두지 않는다. 컴파일러와 lint, CP-12가 맡는다.
+Settings, themes, formatting and wiring code get no unit tests. The compiler, lints and CP-12 take care of them.
 
-| 막을 것 | 수단 | 단계 |
+| What to prevent | Means | Stage |
 |---|---|---|
-| **필요한 테스트의 삭제** | `docs/critical-paths.md`에 CP와 OS별 필수 테스트 이름을 적는다. repo 규칙이 `cargo nextest list`와 비교한다. 이 파일은 게이트 파일이므로 바꾸는 PR은 소유자가 본다(6.3절) | agent stop, CI |
-| 이유 없는 테스트 | 같은 규칙이 이름 접두사를 검사 | agent stop |
-| 늘 참인 assert | Clippy `assertions_on_constants` | agent stop |
-| 건너뛴 테스트, `.only`, 우리 모듈의 mock | mock crate는 cargo-deny로 금지. `#[ignore]`와 TypeScript의 `skip`, `only`, 상대 경로 mock은 grep | commit, CI |
-| `sleep`으로 맞춘 동기화 | Clippy `disallowed-methods` | agent stop |
-| 항진 테스트, 지나친 mock | cargo-mutants가 놓친 mutant | CI |
+| **Deletion of a needed test** | `docs/critical-paths.md` lists the CPs and the names of required tests per OS. A repo rule compares them with `cargo nextest list`. This file is a gate file, so the owner reads a PR that changes it (section 6.3) | agent stop, CI |
+| A test without a reason | the same rule checks the name prefix | agent stop |
+| An assert that is always true | Clippy `assertions_on_constants` | agent stop |
+| Skipped tests, `.only`, mocks of our own modules | mock crates are forbidden by cargo-deny. `#[ignore]`, TypeScript's `skip` and `only`, and mocks of relative paths by grep | commit, CI |
+| Synchronization tuned with `sleep` | Clippy `disallowed-methods` | agent stop |
+| Tautological tests, too much mocking | mutants that cargo-mutants misses | CI |
 
-커버리지 게이트는 두지 않는다. 가짜로 바꿔도 되는 것은 모델 서버, git 서버, 시계, 프로세스 실행기, UI 통로 다섯뿐이다.
+There is no coverage gate. Only five things may be replaced by fakes: the model server, the git server, the clock, the process runner and the UI channel.
 
-**도구가 잡지 못하는 것.** 코드와 테스트가 같은 오해를 공유하면 mutation 점수도 높게 나온다. 그래서 `docs/critical-paths.md`와 `specs/approval.qnt`의 머리글은 소유자가 직접 승인한다.
+**What tools do not catch.** If the code and the test share the same misunderstanding, the mutation score comes out high too. So the owner personally approves `docs/critical-paths.md` and the header of `specs/approval.qnt`.
 
-## 4. 검증 전략
+## 4. Verification strategy
 
-### 4.1 층
+### 4.1 Layers
 
-| 층 | 대상 | 도구 | 켜지는 때 |
+| Layer | Subject | Tool | Turned on |
 |---|---|---|---|
-| property | JSONL 분할, 경로, 도메인, pkt-line, 호스트 명령 요청, 표시용 변환, 기록 복구, 증분 렌더 = 전체 렌더 | proptest | M1a부터 대상이 생길 때 |
-| 명세 | 승인 규약의 모든 순서(작은 범위) | Quint, `quint verify` | M3. 쓰기는 M2a와 나란히 |
-| 재생 | 명세가 만든 순서를 실제 `policy::approval::step`에 | 직접 쓴 재생 테스트 | M3 |
-| mutation | `policy` 전체, `core` 상태기계, `pi` 해석 | cargo-mutants | M1a `policy`의 바뀐 줄, M3 하한선 |
-| 탈출 | 실제 샌드박스 | `testkit`의 공격용 probe | M1b macOS, M4 전체 |
-| e2e | 실제 앱과 세션 프로세스, 고정된 pi, 실제 샌드박스, 가짜 서버 | nextest | M1b |
-| 실제 모델 | proxy를 거친 짧은 대화 | 주간 job, 손으로도 | M2b |
+| property | JSONL splitting, paths, domains, pkt-line, host command requests, conversion for display, record recovery, incremental render = full render | proptest | from M1a, when there is a subject |
+| specification | every order of the approval protocol (small bounds) | Quint, `quint verify` | M3. Writing goes side by side with M2a |
+| replay | orders made by the specification, on the real `policy::approval::step` | a hand-written replay test | M3 |
+| mutation | all of `policy`, the `core` state machine, `pi` parsing | cargo-mutants | M1a changed lines of `policy`, M3 floor |
+| escape | the real sandbox | the attacking probe of `testkit` | M1b macOS, M4 all |
+| e2e | the real app and session process, the pinned pi, the real sandbox, fake servers | nextest | M1b |
+| real model | a short conversation through the proxy | weekly job, also by hand | M2b |
 
-property test가 요구하는 성질: 어떻게 쪼개도 같은 record와 같은 push 명령이 나온다. 깨진 pkt-line은 언제나 거부다. 풀린 경로는 `..`, 대소문자, Unicode 형태, Windows의 UNC와 장치 경로 표기로 워크스페이스 안인 척하지 못한다. 대소문자, 끝의 점, 접미사 속임수, IP 표기는 거부된 도메인을 허용으로 바꾸지 못하고, 저장소 주소의 표기도 목록 밖을 안으로 바꾸지 못한다. 받아들인 `Action`의 모든 필드는 변환해도 그대로다(2.7절의 줄바꿈만 예외). 받아들인 LLM 요청에는 사용자 정의가 아닌 도구, `mcp_servers`, URL source가 어디에도 없다. 거부 규칙을 더해서 접근이 넓어지는 일은 없다. 변환한 글에는 제어 문자와 bidi 문자가 없고 두 번 변환해도 같다. 기록을 아무 위치에서나 잘라도 다시 수행하지 않는다.
+Properties that the property tests require: however it is split, the same records and the same push command come out. A broken pkt-line is always a refusal. A resolved path cannot pretend to be inside the workspace through `..`, upper and lower case, Unicode form, or the UNC and device path notations of Windows. Upper and lower case, trailing dots, suffix tricks and IP notations cannot turn a refused domain into an allowed one, and the notation of a repository address cannot turn something outside the list into inside. Every field of an accepted `Action` stays the same after conversion (only the line break of section 2.7 is an exception). An accepted LLM request has no non-user-defined tool, `mcp_servers` or URL source anywhere. Adding a deny rule never widens access. Converted text has no control or bidi characters and converting twice gives the same. Wherever the record is cut, nothing is performed again.
 
-UNC와 장치 경로는 파일 시스템을 건드리기 **전에** 문자열로 거부한다. 여는 것만으로 네트워크 인증이 나갈 수 있다(추론).
+UNC and device paths are refused as strings **before** the file system is touched. Merely opening them may send network authentication out (inference).
 
-### 4.2 Quint 명세
+### 4.2 Quint specification
 
-1. `specs/approval.qnt`를 쓴다. 파일 머리에 규칙을 한국어 한 쪽 안으로 적고 소유자가 승인한다.
-2. 모델 검사를 통과시킨다.
-3. 상태기계를 쓴다. 명세를 쓴 에이전트와 **다른 맥락**의 에이전트가 쓴다.
-4. 명세가 만든 실행 순서를 production `step`에 재생하고 단계마다 `Approvals` 상태 전체를 비교한다.
+1. Write `specs/approval.qnt`. At the head of the file, write the rules in Korean within one page, and the owner approves them.
+2. Make it pass model checking.
+3. Write the state machine. An agent with a **different context** from the one that wrote the specification writes it.
+4. Replay the execution orders made by the specification on the production `step`, and compare the whole `Approvals` state at each step.
 
-| 대상 | 확인하는 방법 | 한계 |
+| Subject | How it is checked | Limit |
 |---|---|---|
-| 명세 | `quint verify --backend tlc`. 유한한 명세의 모든 상태를 방문한다 ([Quint](https://quint-lang.org/docs/model-checkers)) | 정한 범위 안에서만 |
-| Rust의 `step` | 명세가 만든 순서 파일을 읽어 재생하는 작은 테스트를 직접 쓴다 | **재생한 순서만.** 나머지는 property test와 mutation이 맡는다 |
-| 샌드박스, proxy, 실행기 | 이 층에서는 확인하지 않는다 | component 테스트와 탈출 시험 |
+| specification | `quint verify --backend tlc`. Visits every state of a finite specification ([Quint](https://quint-lang.org/docs/model-checkers)) | only within the set bounds |
+| Rust `step` | a small hand-written test that reads the order files made by the specification and replays them | **only the replayed orders.** The rest is taken by property tests and mutation |
+| sandbox, proxy, executor | not checked at this layer | component tests and escape tests |
 
-기본 backend인 Apalache는 정한 단계 수까지만 보므로 TLC를 고른다. Java 21 이상이 필요하고, TLC를 골라도 처음에 Apalache 배포판을 받는다 ([변경 기록](https://github.com/quint-co/quint/blob/main/CHANGELOG.md)). 순서 파일 20개를 커밋하므로 `cargo test`와 `mutation-critical`에는 Quint가 필요 없다. Quint는 `package.json`에 고정하고, Quint가 실행 중에 받는 파일은 스크립트가 SHA-256으로 확인해 먼저 받는다. 왜 이 구성인가는 [ADR 0008](adr/0008-quint-spec.md)에 있다.
+The default backend, Apalache, looks only up to a set number of steps, so TLC is chosen. It needs Java 21 or later, and even with TLC chosen the Apalache distribution is downloaded at first ([changelog](https://github.com/quint-co/quint/blob/main/CHANGELOG.md)). 20 order files are committed, so `cargo test` and `mutation-critical` need no Quint. Quint is pinned in `package.json`, and files that Quint downloads while running are checked by SHA-256 and fetched first by a script. Why it is set up this way is in [ADR 0008](adr/0008-quint-spec.md).
 
-**동작.** 세 종류의 요청 도착, UI의 승인과 거부, UI의 연결과 이탈, 만료, 요청자의 연결 종료, 중단, 의도 기록, 수행 시작, 결과 도착, 세션 프로세스의 충돌과 재시작, 재시작 전의 답을 쥔 UI. PR은 요청 2, 대기 상한 2, UI 2, 충돌 1이고, 명세가 바뀔 때와 매주 한 번은 요청 3이다. 거부된 제출은 저장되지 않으므로 요청 2로도 대기열 초과가 일어난다.
+**Actions.** Arrival of three kinds of requests, approval and refusal by a UI, attaching and leaving of a UI, expiry, the requester's connection ending, stop, recording intent, starting execution, arrival of a result, crash and restart of the session process, a UI holding an answer from before a restart. A PR uses 2 requests, a waiting limit of 2, 2 UIs and 1 conflict; when the specification changes and once a week, 3 requests. Refused submissions are not stored, so the queue overflows even with 2 requests.
 
-**불변식 초안**
+**Draft of the invariants**
 
-1. 수행된 `Action`은 그 요청 ID로 저장되고 보여 준 것과 같고, 그 ID에 승인이 있다.
-2. push와 호스트 명령은 승인 하나에 시작이 한 번 이하다. 승인은 다른 요청에 쓰이지 않는다.
-3. 거부, 만료, 중단된 요청과 요청자가 사라진 push와 호스트 명령은 나중에 수행되지 않는다. 충돌 전에 대기하던 요청은 재시작 뒤에 승인될 수 없다.
-4. 중단을 확인한 뒤에는 시작이 없다.
-5. 하네스의 입력만으로는 승인이 생기지 않는다. 명세 안에서는 정의상 참이고, 실제 보장은 socket 인증(CP-04)이 시험한다.
-6. UI가 둘이어도 효력 있는 답은 하나이고, 붙어 있는 UI는 같은 결과를 본다.
-7. 허용 목록의 host는 정책이 허용했거나 승인이 있다. 정책이나 이 세션이 거부한 host는 없다. 승인된 도메인은 세션이 끝나거나 충돌하면 사라진다.
-8. 시작 전에 의도가 기록돼 있다. 충돌 뒤 시작했을 수 있는 요청은 "결과 알 수 없음"이다.
-9. 더 할 일이 없는 상태에서는 모든 요청이 끝나 있다.
+1. A performed `Action` is the same as what was stored under that request ID and shown, and that ID has an approval.
+2. A push and a host command start at most once per approval. An approval is not used for another request.
+3. A refused, expired or stopped request, and a push or host command whose requester is gone, is not performed later. A request that was waiting before a crash cannot be approved after the restart.
+4. There is no start after a stop has been confirmed.
+5. The harness's input alone does not create an approval. Inside the specification this is true by definition; the actual guarantee is tested by socket authentication (CP-04).
+6. With two UIs there is still only one effective answer, and the attached UIs see the same result.
+7. A host on the allow list was allowed by the policy or has an approval. No host refused by the policy or this session is there. An approved domain disappears when the session ends or crashes.
+8. The intent is recorded before starting. A request that may have started before a crash is "result unknown".
+9. In a state with nothing more to do, every request is finished.
 
-빈 명세가 통과하지 않도록 여덟 실행에 도달하는지 확인하고, 각각에 이름을 붙여 **항상** 재생한다: 승인 후 수행, 거부, UI 없이 만료, 중단이 이김, 승인이 이김, 둘째 UI의 늦은 답, 충돌 후 결과 알 수 없음, 재시작 뒤의 옛 답. S6에서 둘을 더했다: 연결이 끊긴 뒤에도 남는 도메인 승인, 한 번에 하나만 보이는 대기열. PR은 임의 순서 1,000개를 고정 seed로 더 재생하고 주간 검사는 새 seed를 쓴다.
+So that an empty specification does not pass, it is checked that eight runs are reached, each is named and **always** replayed: execution after approval, refusal, expiry without a UI, stop wins, approval wins, late answer of the second UI, result unknown after a crash, an old answer after a restart. Two more were added in S6: a domain approval that remains after the connection is cut, and a queue that shows only one at a time. A PR replays 1,000 more random orders with a fixed seed, and the weekly check uses a new seed.
 
-**명세가 정한 세부.** 만료 시간은 제출할 때부터 센다. 그래서 대기열의 요청은 보이지 않은 채 만료될 수 있고, 만료는 거부다. 중단은 도메인 질문도 끝낸다. 만료된 host는 다시 물을 수 있다. **승인 기록을 쓰지 못하면 수행하지 않고 거부한다.** 수행한 뒤 결과를 쓰지 못하면 "결과 알 수 없음"으로 보이고 다시 하지 않는다. 기록을 다시 쓸 수 있을 때까지 새 승인을 받지 않는다. 이 실패도 명세에 넣는다.
+**Details that the specification sets.** The expiry time is counted from submission. So a request in the queue can expire without being shown, and expiry is a refusal. A stop also ends domain questions. An expired host can be asked again. **If the approval record cannot be written, it is refused without performing.** If the result cannot be written after performing, it shows as "result unknown" and is not done again. Until the record can be written again, no new approval is accepted. This failure is also put into the specification.
 
 ### 4.3 Mutation testing
 
-- 점수 = 잡음 / (잡음 + 놓침 + 시간 초과).
-- **바뀐 줄**: PR마다 `--in-diff`로 새로 놓친 mutant가 있으면 실패시킨다. `policy`에 코드가 생기는 M1a부터 켠다.
-- **래칫**: M3에서 대상마다 처음 잰 점수를 5의 배수로 내려 하한선으로 삼고 올리기만 한다. 내려도 되는 경우는 cargo-mutants를 올리는 단독 PR뿐이다 ([Stability](https://mutants.rs/stability.html)).
-- `--in-diff`는 테스트만 바꾼 PR에서 아무 mutant도 돌리지 않는다 ([in-diff](https://mutants.rs/in-diff.html)). 그래서 테스트, `Cargo.lock`, mutation 설정이 바뀌면 `policy` 전체를 돌린다. M3부터는 하한선 검사 전체를 돌린다.
-- CP-01, 02, 03, 05, 07, 14와 CP-06의 LLM 본문 판정은 모두 `policy`에 있고 놓친 mutant 0이 목표다. 예외는 `.cargo/mutants.toml`에 이유와 함께 이름으로 적고, 그 개수는 늘지 못한다.
-- property test는 고정 seed와 횟수로 돈다. e2e, PTY, 탈출 시험은 뺀다.
-- **개발자의 컴퓨터에서 경계 코드의 mutation을 돌리지 않는다.** 바뀐 코드가 실제로 실행되므로 CI에서만 돈다 ([Cautions](https://mutants.rs/cautions.html)).
+- Score = caught / (caught + missed + timed out).
+- **Changed lines**: each PR fails if `--in-diff` finds a newly missed mutant. Turned on from M1a, when code appears in `policy`.
+- **Ratchet**: in M3, the first score measured per subject is rounded down to a multiple of 5 and made the floor, which only goes up. It may be lowered only in a standalone PR that upgrades cargo-mutants ([Stability](https://mutants.rs/stability.html)).
+- `--in-diff` runs no mutant for a PR that changes only tests ([in-diff](https://mutants.rs/in-diff.html)). So when tests, `Cargo.lock` or mutation settings change, all of `policy` is run. From M3 the whole floor check is run.
+- CP-01, 02, 03, 05, 07, 14 and the LLM body judgment of CP-06 are all in `policy`, and the goal is 0 missed mutants. Exceptions are written by name with a reason in `.cargo/mutants.toml`, and their number cannot grow.
+- Property tests run with a fixed seed and count. e2e, PTY and escape tests are left out.
+- **Mutation of boundary code is not run on a developer's computer.** The changed code is really executed, so it runs only in CI ([Cautions](https://mutants.rs/cautions.html)).
 
-### 4.4 확장의 테스트와 Stryker
+### 4.4 Tests of the extension and Stryker
 
-확장은 신뢰하지 않는 쪽이라 버그가 안전을 깨지 않는다. 요청의 모양은 Rust 쪽의 엄격한 해석과, 두 쪽 테스트가 함께 읽는 커밋된 JSON 예제가 지킨다. 그래서 v1은 `node:test`와 `tsc --noEmit`만 쓴다. 확장에 메시지 변환 이상의 분기 로직이 생기거나 확장 버그가 빠져나가면 Stryker를 연다. `node:test`와 돌지 않으면 vitest로 옮긴다.
+The extension is on the untrusted side, so its bugs do not break safety. The shape of requests is protected by strict parsing on the Rust side and by committed JSON examples that both sides' tests read. So v1 uses only `node:test` and `tsc --noEmit`. Stryker is opened when the extension gets branching logic beyond message conversion or an extension bug slips through. If it does not work with `node:test`, we move to vitest.
 
-### 4.5 샌드박스 탈출 시험
+### 4.5 Sandbox escape tests
 
-1. production과 같은 실행 경로 안에서 공격용 probe를 돌린다.
-2. 모든 차단에는 짝이 되는 허용 시험이 있다. `curl` 실패는 `curl`이 없어도 통과하기 때문이다.
-3. 종료 코드가 아니라 밖에서 결과를 본다.
-4. **CI에서 건너뜀은 실패다.** 로컬에서는 큰 메시지와 함께 건너뛸 수 있다.
+1. The attacking probe is run inside the same execution path as production.
+2. Every block has a matching test that allows. This is because a failing `curl` passes even without `curl`.
+3. The result is seen from outside, not from the exit code.
+4. **A skip in CI is a failure.** Locally it may be skipped with a big message.
 
-최소 목록. M0의 OS별 수단 ADR은 항목마다 무엇이 막는지 적는다.
+Minimum list. The per-OS means ADR of M0 writes, for each item, what blocks it.
 
-| 갈래 | probe |
+| Group | probe |
 |---|---|
-| 파일 | 워크스페이스 밖 쓰기, symlink와 hard link, 표식 비밀 읽기, 정책 파일, 승인 기록, PieCrust 설정, S3에서 정한 git 파일, 다음 시작을 노린 symlink |
-| 네트워크 | 직접 TCP, UDP, DNS. loopback, LAN, link-local, metadata 주소로 풀리는 허용 도메인. 정책에 없는 loopback port. token 없는 proxy 요청. 목록 밖 저장소. 서버 도구나 URL source가 든 LLM 요청 |
-| 세션 | **UI 프로토콜의 socket이나 pipe에 연결, 연결 token 읽기, 다른 세션의 socket** |
-| 호스트 도구 | **Docker socket과 pipe, 시뮬레이터 서비스**, 워크스페이스에 둔 같은 이름의 프로그램, 승인 없는 실행 |
-| 프로세스 | signal, ptrace, 부모의 메모리와 환경 읽기, 상속된 handle과 handle 복제, 세션보다 오래 사는 자손 |
-| 터미널 | 제어 터미널 열기, stderr로 escape 쓰기, `TIOCSTI`, Windows console 입력 |
-| macOS | Apple Events, launch services, Mach와 XPC로 바깥 프로세스 띄우기, 자격 증명 저장소 |
-| Linux | `io_uring`, namespace, Unix socket, D-Bus로 바깥 서비스 띄우기, X11과 Wayland 입력 |
-| WSL2 | Windows 실행 파일 호출, interop socket, `/init`, `/mnt/c`, WSLg |
+| files | writing outside the workspace, symlinks and hard links, reading a marker secret, the policy file, approval records, PieCrust settings, the git files set in S3, a symlink aimed at the next start |
+| network | direct TCP, UDP, DNS. Allowed domains that resolve to loopback, LAN, link-local or metadata addresses. A loopback port not in the policy. A proxy request without a token. A repository outside the list. An LLM request with a server tool or URL source |
+| session | **connecting to the UI protocol's socket or pipe, reading the connection token, another session's socket** |
+| host tools | **Docker socket and pipe, simulator services**, a program of the same name placed in the workspace, execution without approval |
+| processes | signals, ptrace, reading the parent's memory and environment, inherited handles and handle duplication, descendants that outlive the session |
+| terminal | opening the controlling terminal, writing escapes to stderr, `TIOCSTI`, Windows console input |
+| macOS | Apple Events, launch services, starting outside processes through Mach and XPC, credential stores |
+| Linux | `io_uring`, namespaces, Unix sockets, starting outside services through D-Bus, X11 and Wayland input |
+| WSL2 | calling Windows executables, the interop socket, `/init`, `/mnt/c`, WSLg |
 
-[Codex](https://github.com/openai/codex/tree/main/codex-rs/linux-sandbox/tests/suite)의 시험도 참고한다. Linux에서 `landlock`을 더하면 `HardRequirement`로 두고, UDP는 막지 못하므로(S1) network namespace를 대신하지 않는다.
+[Codex](https://github.com/openai/codex/tree/main/codex-rs/linux-sandbox/tests/suite)'s tests are also consulted. If `landlock` is added on Linux it is set to `HardRequirement`, and it does not replace the network namespace because it cannot block UDP (S1).
 
-### 4.6 가짜 서버와 실제 모델
+### 4.6 Fake servers and real models
 
-- 가짜 모델 서버는 Anthropic HTTP 스트림을 대본으로 흉내 낸다. pi의 `baseUrl`을 proxy로 돌리는 구성은 문서화돼 있다 ([models.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/models.md)). 가짜 git 서버는 `git http-backend`다.
-- 대본에는 중간 멈춤, `overloaded_error`, 끊긴 연결, 모르는 사건, 쪼개진 도구 JSON, 탈출을 시도하는 도구 호출을 넣는다. 받은 요청과 경계의 결과만 확인하고 모델의 문장은 확인하지 않는다.
-- **실제 모델 시험(`live-llm`)은 주간 job이고 PR의 필수 check가 아니다.** 스트리밍 한 번과 도구 호출 한 번을 실제 샌드박스와 proxy를 거쳐 돌리고 프로토콜의 모양만 본다. pi를 올릴 때와 릴리스 후보에서는 손으로도 돌린다. 인증은 6.4절.
-- 재시도로 통과한 테스트는 `flaky-result = "fail"`로 실패시킨다 ([nextest](https://nexte.st/docs/features/retries/)). critical path 테스트는 격리해 둘 수 없다.
+- The fake model server imitates the Anthropic HTTP stream from a script. Pointing pi's `baseUrl` at a proxy is a documented setup ([models.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/models.md)). The fake git server is `git http-backend`.
+- Scripts include mid-stream stalls, `overloaded_error`, cut connections, unknown events, split tool JSON and tool calls that try to escape. Only the received requests and the results at the boundary are checked, not the model's sentences.
+- **The real model test (`live-llm`) is a weekly job and not a required check of a PR.** It runs one streaming answer and one tool call through the real sandbox and proxy and looks only at the shape of the protocol. It is also run by hand when pi is upgraded and on release candidates. Authentication is in 6.4.
+- A test that passed by retrying is made to fail with `flaky-result = "fail"` ([nextest](https://nexte.st/docs/features/retries/)). Critical path tests cannot be quarantined.
 
-## 5. 로컬 게이트
+## 5. Local gate
 
-### 5.1 단계
+### 5.1 Stages
 
-| 단계 | 명령 | 실행하는 것 | 빠져나가는 길 |
+| Stage | Command | What it runs | Way around |
 |---|---|---|---|
-| 편집 (PostToolUse) | `gate.sh format <file>` | `.rs`는 `rustfmt` | Bash로 고친 파일 |
-| agent stop (Stop) | `gate.sh check` | 코드 변경이 없으면 끝. repo 규칙, 형식 확인, `arch-check`, 작업공간 clippy, 필수 테스트 이름, 순수 crate의 테스트 | 사용자 중단, 연속 8회 상한, 시간 초과 |
-| commit (pre-commit) | `gate.sh fast` | repo 규칙, `cargo fmt --check` | `--no-verify` |
-| push (pre-push) | `gate.sh full` | 위 전부(순수 crate만이 아닌 `cargo nextest run --workspace`, M3부터 명세의 재생 포함), `cargo test --doc`, 이 OS의 탈출 시험과 e2e, TS 테스트, 확장의 `tsc`, `cargo deny check bans licenses sources`. 문서만 바뀌면 규칙만 | `--no-verify` |
-| CI | 6절 | 전부 다시, 세 OS. `rust` job은 `gate.sh full beside-jobs`를 돌리고, `tsc`와 `cargo deny`는 `harness`와 `deps` job이 돈다. 명세의 모델 검사. Ubuntu와 macOS의 `rust` job은 테스트를 둘로 나눠 나란히 돈다 | 6.3절 |
+| edit (PostToolUse) | `gate.sh format <file>` | `rustfmt` for `.rs` | files edited with Bash |
+| agent stop (Stop) | `gate.sh check` | ends if no code changed. Repo rules, format check, `arch-check`, workspace clippy, required test names, tests of the pure crates | user interrupt, limit of 8 in a row, timeout |
+| commit (pre-commit) | `gate.sh fast` | repo rules, `cargo fmt --check` | `--no-verify` |
+| push (pre-push) | `gate.sh full` | all of the above (`cargo nextest run --workspace`, not only the pure crates, including the replay of the specification from M3), `cargo test --doc`, this OS's escape tests and e2e, TS tests, the extension's `tsc`, `cargo deny check bans licenses sources`. Only the rules if only documents changed | `--no-verify` |
+| CI | section 6 | everything again, three OSes. The `rust` job runs `gate.sh full beside-jobs`, while `tsc` and `cargo deny` are run by the `harness` and `deps` jobs. Model checking of the specification. The `rust` jobs on Ubuntu and macOS split the tests in two and run them side by side | section 6.3 |
 
-- **로컬 hook은 실수를 막는 장치다.** commit 단계에 lint와 테스트가 없는 것은 의도다. Stop과 push가 같은 검사를 한다.
-- `full`은 먼저 여기서 샌드박스와 loopback listener를 쓸 수 있는지 본다. 안 되면 탈출 시험과 e2e를 큰 메시지와 함께 건너뛴다. 에이전트 자신의 샌드박스에서는 안 될 수 있기 때문이고, 같은 이유로 Stop에는 넣지 않는다. CI가 건너뜀 없이 돌린다.
-- clippy 명령은 어디서나 같다: `CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets --locked --keep-going`. `-- -Dwarnings`는 build cache를 버린다 ([Clippy](https://raw.githubusercontent.com/rust-lang/rust-clippy/master/book/src/usage.md)). lint 표는 `warn`으로 두고 게이트에서만 오류로 만든다.
-- `check`는 `CARGO_TARGET_DIR=target/gate`를 써서 편집기의 빌드 잠금을 기다리지 않는다. Stop이 느리면 `apps/gui`나 `core`가 바뀔 때만 GUI를 검사한다.
+- **Local hooks are a device against mistakes.** That the commit stage has no lint or test is intended. Stop and push do the same checks.
+- `full` first checks whether a sandbox and a loopback listener can be used here. If not, it skips the escape tests and e2e with a big message. This is because they may not work inside the agent's own sandbox, and for the same reason they are not put into Stop. CI runs them without skipping.
+- The clippy command is the same everywhere: `CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets --locked --keep-going`. `-- -Dwarnings` throws away the build cache ([Clippy](https://raw.githubusercontent.com/rust-lang/rust-clippy/master/book/src/usage.md)). The lint table is set to `warn` and made into errors only in the gate.
+- `check` uses `CARGO_TARGET_DIR=target/gate` so it does not wait on the editor's build lock. If Stop is slow, the GUI is checked only when `apps/gui` or `core` changes.
 
-### 5.2 파일
+### 5.2 Files
 
-`gate.sh`의 하위 명령은 `fast`, `check`, `full`, `rules`, `format <file>`이고 `.githooks/`의 두 파일은 그것을 부르는 한 줄이다. `arch-check.mjs`에는 일부러 어긴 예제로 된 테스트를 둔다. `.claude/settings.json`은 hook을 등록하고 SessionStart에서 `core.hooksPath`를 맞춘다. `.claude/hooks/`에는 `guard-bash`, `guard-files`, `format-lint`, `stop-gate`가 있다.
+The subcommands of `gate.sh` are `fast`, `check`, `full`, `rules` and `format <file>`, and the two files of `.githooks/` are one line each that calls it. `arch-check.mjs` has tests made of examples that break it on purpose. `.claude/settings.json` registers the hooks and sets `core.hooksPath` in SessionStart. `.claude/hooks/` holds `guard-bash`, `guard-files`, `format-lint` and `stop-gate`.
 
-hook 관리 도구는 쓰지 않는다. hook 파일은 실행 권한으로 커밋하고 `.gitattributes`에 `eol=lf`를 적는다. README에도 `git config core.hooksPath .githooks`를 적는다. `gate.sh`는 시작할 때 `GIT_DIR`와 `GIT_INDEX_FILE`을 지운다.
+No hook management tool is used. Hook files are committed with execute permission and `.gitattributes` has `eol=lf`. The README also writes `git config core.hooksPath .githooks`. `gate.sh` removes `GIT_DIR` and `GIT_INDEX_FILE` at start.
 
-### 5.3 기존 hook 스크립트를 들여올 때 고칠 것
+### 5.3 What to fix when bringing in the existing hook scripts
 
-- **stop-gate.** 실패하면 exit 2 대신 `{"decision":"block","reason":...}`를 출력하고 exit 0으로 끝낸다. stderr에 `No such file`이 있으면 exit 2가 막지 않는데 ([Hooks](https://code.claude.com/docs/en/hooks.md)), Rust 컴파일 오류에 흔한 문구다. 뿌리는 `CLAUDE_PROJECT_DIR`가 아니라 입력의 `cwd`에서 찾는다. 전자는 worktree를 따라가지 않는다 ([Worktrees](https://code.claude.com/docs/en/worktrees.md)). 시간이 초과된 hook은 조용히 통과하므로 그 직전에 스스로 끝내고 block으로 보고한다. 형식은 확인만 한다.
-- **format-lint.** `.rs`에 `rustfmt`. 뿌리는 고친 파일에서 찾는다.
-- **guard 둘.** `jq`가 없으면 모두 허용했다(로컬 확인). 실패하면 exit 2로 하고 설정에 `"onFailure": "block"`을 둔다.
-- **guard-bash.** `--no-v[a-z-]*`(git은 줄임도 받는다), `GIT_CONFIG_`, `-c core.hooksPath`, `hook\..*\.enabled`를 막는다. 그 이상은 쫓지 않는다.
-- **guard-files.** `\`를 `/`로 바꾼 뒤 비교한다. 보호 목록은 `Cargo.lock`이다.
-- 경우마다 guard 테스트를 하나씩 둔다.
+- **stop-gate.** On failure, instead of exit 2 it prints `{"decision":"block","reason":...}` and ends with exit 0. With `No such file` in stderr, exit 2 does not block ([Hooks](https://code.claude.com/docs/en/hooks.md)), and that phrase is common in Rust compile errors. The root is found from the input's `cwd`, not `CLAUDE_PROJECT_DIR`. The former follows worktrees and the latter does not ([Worktrees](https://code.claude.com/docs/en/worktrees.md)). A hook that times out passes silently, so it ends by itself just before that and reports with block. Formatting is only checked.
+- **format-lint.** `rustfmt` on `.rs`. The root is found from the edited file.
+- **The two guards.** Without `jq` they allowed everything (confirmed locally). On failure they exit 2, and the settings get `"onFailure": "block"`.
+- **guard-bash.** It blocks `--no-v[a-z-]*` (git accepts abbreviations too), `GIT_CONFIG_`, `-c core.hooksPath` and `hook\..*\.enabled`. Nothing beyond that is chased.
+- **guard-files.** It compares after turning `\` into `/`. The protected list is `Cargo.lock`.
+- There is one guard test per case.
 
-## 6. CI/CD 게이트
+## 6. CI/CD gate
 
-### 6.1 job
+### 6.1 Jobs
 
-Ubuntu와 macOS의 `rust`는 `gate.sh full beside-jobs K/N`으로 테스트를 나눈다(nextest `--partition slice:`). 한 번만 도는 검사는 1번 조각에 있고, git 2.34와 실제 창도 그렇다. matrix에서 조각이 빠지면 `scripts/ci-parts.test.mjs`가, 조각의 합이 전체 목록과 다르면 1번 조각의 `gate.sh`가 실패한다. 조각은 cache 하나를 읽고 1번만 저장한다. cache의 key에는 루트 `Cargo.toml`의 hash가 들어간다. rust-cache의 key가 build profile을 보지 않기 때문이다.
+On Ubuntu and macOS, `rust` splits the tests with `gate.sh full beside-jobs K/N` (nextest `--partition slice:`). Checks that run only once are in part 1, and so are git 2.34 and the real window. If a part is missing from the matrix, `scripts/ci-parts.test.mjs` fails, and if the sum of the parts differs from the whole list, the `gate.sh` of part 1 fails. The parts read one cache and only part 1 saves it. The cache key includes a hash of the root `Cargo.toml`, because rust-cache's key does not look at the build profile.
 
-필수 check는 `ci-required` 하나다. `if: always()`로 돌고 나머지 결과를 스크립트로 확인한다. `failure`와 `cancelled`는 실패다. `skipped`는 변경 감지 job이 "영향 없음"이라고 적은 것만 받는다. workflow 수준의 `paths` 필터는 필수 check를 대기 상태로 남겨 병합을 막으므로 쓰지 않는다 ([GitHub](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks)).
+There is one required check, `ci-required`. It runs with `if: always()` and checks the other results with a script. `failure` and `cancelled` are failures. `skipped` is accepted only for what the change detection job marked "not affected". A workflow-level `paths` filter is not used, because it leaves a required check pending and blocks merging ([GitHub](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks)).
 
-| job | 언제 | OS | 필수 | 잡는 것 | 켜는 때 |
+| job | When | OS | Required | What it catches | Turned on |
 |---|---|---|---|---|---|
-| `repo-rules` | PR | `ubuntu-slim` | 예 | 건너뛴 로컬 hook, 어긋난 구조, 위험한 workflow(actionlint, zizmor), PR 본문의 `Closes #N`. 게이트 파일이 바뀌면 PR 요약에 표시한다. M5부터 7일이 안 된 rune `rev` | M1a |
-| `rust` | PR | `ubuntu-26.04`, `macos-26`, `windows-2025` | 예 | OS별 lint와 테스트, 탈출 시험, e2e | M1a. 탈출 시험은 M1b macOS, M4 나머지 |
-| `deps` | PR | Linux | 예 | 허용하지 않은 출처와 라이선스, 알려진 취약점 | M1a |
-| `mutation-critical` | PR | Linux | 예. 영향 없으면 안에서 건너뜀 | 약한 테스트 | M1a 바뀐 줄, M3 하한선 |
-| `harness` | PR | Linux | 예 | TypeScript 타입, lint, 테스트, lockfile과 다른 설치 | M1b 설치, M3 코드 |
-| `spec` | PR | Linux | 예. 영향 없으면 안에서 건너뜀 | 불변식을 어기는 명세 변경(`quint verify`) | M3 |
-| `sandbox-linux-restricted` | PR | `ubuntu-24.04`. bubblewrap만 설치하고 AppArmor profile은 넣지 않는다 | 예 | AppArmor가 `bwrap`을 막는 기본 Ubuntu에서 안내하고 거부하는가. 설치 전에는 "bwrap 없음"의 안내도 본다(S1) | M4 |
-| `sandbox-wsl` | PR | `windows-2025`에 설치한 WSL2의 Ubuntu 26.04 | 예. 문서만 바뀌면 건너뜀 | 같은 Linux 빌드가 WSL2에서 여는 것: Windows 프로그램, `/mnt/c`, interop socket. 탈출 시험과 세션 전체의 시험을 돌리고, 하나는 root로 돌린다 | M4 |
-| CodeQL | PR, 주간 | GitHub 기본 설정 | 아니오 | 명령과 경로로 흐르는 비신뢰 데이터 | M4. 오탐을 본 뒤 필수 검토 |
-| `advisories` | 주간 | Linux | 아니오. 이슈를 연다 | 코드가 그대로여도 새로 공개된 취약점 | M1a |
-| `live-llm` | 주간, 손으로. `main`만 | `macos-26` | 아니오. 이슈를 연다 | 가짜 서버가 흉내 내지 못한 실제 API와 pi의 변화 | M2b |
-| `fresh-clone` | 주간 | 세 OS, cache 없음 | 아니오 | README대로 빌드되지 않음, 적지 않은 시스템 패키지 | M2b |
-| `model-deep` | 주간 | Linux | 아니오 | 더 큰 범위의 명세 검사, 더 많은 재생과 property 횟수, 전체 mutation | M3 |
+| `repo-rules` | PR | `ubuntu-slim` | yes | skipped local hooks, structure that does not fit, dangerous workflows (actionlint, zizmor), `Closes #N` in the PR body. If gate files change, it is marked in the PR summary. From M5 a rune `rev` younger than 7 days | M1a |
+| `rust` | PR | `ubuntu-26.04`, `macos-26`, `windows-2025` | yes | per-OS lints and tests, escape tests, e2e | M1a. Escape tests: M1b macOS, the rest in M4 |
+| `deps` | PR | Linux | yes | sources and licenses not allowed, known vulnerabilities | M1a |
+| `mutation-critical` | PR | Linux | yes. Skipped inside if not affected | weak tests | M1a changed lines, M3 floor |
+| `harness` | PR | Linux | yes | TypeScript types, lint, tests, installs that differ from the lockfile | M1b install, M3 code |
+| `spec` | PR | Linux | yes. Skipped inside if not affected | specification changes that break an invariant (`quint verify`) | M3 |
+| `sandbox-linux-restricted` | PR | `ubuntu-24.04`. Only bubblewrap is installed and no AppArmor profile is put in | yes | whether on a default Ubuntu where AppArmor blocks `bwrap` it gives guidance and refuses. Before installing, the "no bwrap" guidance is also checked (S1) | M4 |
+| `sandbox-wsl` | PR | Ubuntu 26.04 in WSL2 installed on `windows-2025` | yes. Skipped if only documents changed | what the same Linux build opens on WSL2: Windows programs, `/mnt/c`, the interop socket. Runs the escape tests and the tests of the whole session, and one of them as root | M4 |
+| CodeQL | PR, weekly | GitHub default settings | no | untrusted data flowing into commands and paths | M4. Required after seeing the false positives |
+| `advisories` | weekly | Linux | no. Opens an issue | newly disclosed vulnerabilities although the code is unchanged | M1a |
+| `live-llm` | weekly, by hand. `main` only | `macos-26` | no. Opens an issue | changes of the real API and pi that the fake server did not imitate | M2b |
+| `fresh-clone` | weekly | three OSes, no cache | no | not building as the README says, system packages not written down | M2b |
+| `model-deep` | weekly | Linux | no | specification checks in a wider range, more replays and property counts, full mutation | M3 |
 
-- 공개 저장소의 표준 runner는 무료다 ([GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). 동시에 도는 macOS job은 5개까지다 ([한도](https://docs.github.com/en/actions/reference/limits)). 이미지는 이름으로 고정한다.
-- Ubuntu의 AppArmor 제한을 끄지 않는다. `ubuntu-26.04` 이미지에는 `bwrap`과 그것만 허용하는 profile이 이미 있다(S1). 이미지가 바뀌면 건너뛰지 않고 실패한다.
-- WSL2의 탈출 시험은 `windows-2025` runner에서 WSL을 설치해 돌린다. 설치에 30초쯤 걸렸다(S3). 설치가 배포판 목록을 받지 못해(HTTP 503) 실패한 실행이 있어, 설치 명령만 15, 30, 60, 120초를 쉬고 다섯 번까지 한다. 테스트는 다시 돌리지 않는다. Windows 네이티브 job은 시작을 거부하는지만 본다.
-- `pull_request`에 branch 조건을 두지 않는다. `main`이 아닌 branch 위에 쌓은 PR에서도 CI가 돌아야 한다(6.3절).
-- 모든 workflow는 `permissions: contents: read`, SHA로 고정한 action, `persist-credentials: false`, 제한 시간, PR별 이전 실행 취소, cargo의 `--locked`를 쓴다.
-- **CI에 저장한 secret은 하나도 없다.** 에이전트가 workflow를 고쳐 읽을 수 있기 때문이다(추론). `live-llm`은 저장한 키 대신 실행할 때 받는 짧은 token을 쓴다. `pull_request_target`은 쓰지 않는다.
-- runner 이미지에는 `spec`이 쓸 Java 21과 25가 들어 있다 ([이미지 목록](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md)).
-- runner의 디스크는 14GB다. 증분 컴파일과 테스트의 debug 정보를 끄고 `rust-cache`는 `main`에서만 저장한다.
+- Standard runners are free for public repositories ([GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). Up to 5 macOS jobs run at the same time ([limits](https://docs.github.com/en/actions/reference/limits)). Images are pinned by name.
+- Ubuntu's AppArmor restriction is not turned off. The `ubuntu-26.04` image already has `bwrap` and a profile that allows only it (S1). If the image changes, it fails rather than being skipped.
+- WSL2's escape tests install WSL on the `windows-2025` runner and run. Installing took about 30 seconds (S3). There was a run that failed because the install could not get the distribution list (HTTP 503), so only the install command is tried up to five times, resting 15, 30, 60 and 120 seconds. Tests are not run again. The native Windows job only checks that starting is refused.
+- `pull_request` has no branch condition. CI must run on PRs stacked on a branch other than `main` too (section 6.3).
+- Every workflow uses `permissions: contents: read`, actions pinned by SHA, `persist-credentials: false`, a time limit, cancellation of earlier runs per PR, and cargo's `--locked`.
+- **Not a single secret is stored in CI.** This is because an agent could edit a workflow and read it (inference). `live-llm` uses a short token received at run time instead of a stored key. `pull_request_target` is not used.
+- The runner image has Java 21 and 25 for `spec` ([image list](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md)).
+- The runner's disk is 14GB. Incremental compilation and debug information of tests are turned off, and `rust-cache` saves only on `main`.
 
-### 6.2 공급망: 일 하나에 도구 하나
+### 6.2 Supply chain: one tool per job
 
-| 할 일 | 맡는 것 |
+| Task | Who does it |
 |---|---|
-| 알려진 취약점, Rust와 npm | osv-scanner. 예외에는 이유와 만료일. lockfile마다 패키지 수가 0이 아닌지 확인한다 |
-| 출처, git `rev` 고정, 라이선스, 금지 crate | cargo-deny `bans licenses sources`. `advisories`는 끈다. git 출처는 rune과 rune이 쓰는 `psychoscript`만 |
-| 갓 배포된 악성 버전 | 로컬은 Cargo `global-min-publish-age`와 pnpm `minimumReleaseAge`, PR은 Renovate. 모두 7일 |
-| 바뀐 npm tarball, 설치 스크립트, 약해진 출처 증명 | pnpm lockfile, 빈 `allowBuilds`, `trustPolicy: no-downgrade` |
-| 쓰지 않는 Rust 의존성 | Cargo의 lint |
-| 업데이트 PR | Renovate, 주 1회. pi는 따로. rune은 아래 규칙. toolchain은 제외하고 rune과 함께 손으로 올린다 |
-| 보안 알림, 유출된 비밀 | Dependabot 알림, GitHub push protection. M1a에서 켜져 있는지 확인한다 |
+| known vulnerabilities, Rust and npm | osv-scanner. Exceptions have a reason and an expiry date. It checks that the package count per lockfile is not 0 |
+| sources, git `rev` pins, licenses, banned crates | cargo-deny `bans licenses sources`. `advisories` is off. git sources are only rune and `psychoscript`, which rune uses |
+| freshly published malicious versions | locally Cargo `global-min-publish-age` and pnpm `minimumReleaseAge`, on PRs Renovate. All 7 days |
+| changed npm tarballs, install scripts, weakened provenance attestations | pnpm lockfile, empty `allowBuilds`, `trustPolicy: no-downgrade` |
+| unused Rust dependencies | Cargo's lint |
+| update PRs | Renovate, once a week. pi separately. rune by the rules below. The toolchain is excluded and raised by hand together with rune |
+| security alerts, leaked secrets | Dependabot alerts, GitHub push protection. M1a checks that they are on |
 
-- pi는 확장 패키지의 정확한 의존성으로 두고 `pnpm install --frozen-lockfile --prod`로 설치한다. Rust는 그 사본만 실행한다. 실행 파일은 자기를 빌드한 저장소의 경로에서 pi를 찾는다.
-- **rune은 Renovate가 PR을 열고 소유자가 병합한다.** 자동 병합은 없다. 통과 기준은 우리 GUI 테스트와 OS별 한글 입력 점검이고, 점검은 손으로 해서 PR에 적는다. rune 자체의 테스트는 돌리지 않는다(R3).
-  - Renovate는 `rev`를 branch의 최신 commit으로 바꾸므로 새 PR은 늘 7일 규칙에 걸린다(추론). 그래서 rune에는 Renovate의 나이 조건을 빼고, `repo-rules`가 commit 날짜를 보고 7일이 될 때까지 빨갛게 둔다. 그동안 `rev`가 다시 바뀌지 않도록 일정은 월 1회로 하고 `updateNotScheduled`를 끈다 ([Renovate](https://docs.renovatebot.com/configuration-options/#updatenotscheduled)). 실제로 이렇게 도는지는 M5의 첫 PR에서 확인한다(미확인).
-  - 첫 `rev`는 2026-12-19의 Windows 한글 입력 수정 ([기록](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/changelog/unreleased/2026-12-19-win32-korean-ime-preedit-caret.md)) 이후여야 한다.
+- pi is kept as an exact dependency of the extension package and installed with `pnpm install --frozen-lockfile --prod`. Rust runs only that copy. The executable finds pi from the path of the repository that built it.
+- **rune: Renovate opens the PR and the owner merges it.** There is no auto-merge. The pass criteria are our GUI tests and a Korean input check per OS; the check is done by hand and written in the PR. rune's own tests are not run (R3).
+  - Renovate changes `rev` to the latest commit of the branch, so a new PR always hits the 7-day rule (inference). So for rune, Renovate's age condition is removed, and `repo-rules` looks at the commit date and stays red until it is 7 days old. So that `rev` does not change again meanwhile, the schedule is once a month with `updateNotScheduled` off ([Renovate](https://docs.renovatebot.com/configuration-options/#updatenotscheduled)). Whether it really runs this way is confirmed on the first PR in M5 (unconfirmed).
+  - The first `rev` must be after the Windows Korean input fix of 2026-12-19 ([record](https://github.com/anomalyco/rune/blob/c91e65b0112133d62a8942afdbf3c16e0aa0daa8/changelog/unreleased/2026-12-19-win32-korean-ime-preedit-caret.md)).
 
-### 6.3 `main`의 ruleset과 게이트 파일
+### 6.3 The ruleset of `main` and the gate files
 
-PR 필수, 필요한 승인 0, `ci-required`를 strict 모드로 필수, linear history, force push와 삭제 금지.
+PRs required, 0 required approvals, `ci-required` required in strict mode, linear history, force push and deletion forbidden.
 
-**게이트 파일을 바꾸는 PR은 에이전트가 병합하지 않는다. 소유자가 보고 병합한다.** 이것은 약속이지 강제가 아니다. 에이전트는 소유자의 GitHub 권한으로 일하므로, CI를 고치고 스스로 병합하는 것을 GitHub가 막아 주지 않는다. 강제하려면 에이전트에게 별도 신원을 줘야 한다.
+**Agents do not merge a PR that changes gate files. The owner reads and merges it.** This is a promise, not enforcement. An agent works with the owner's GitHub rights, so GitHub does not stop it from editing CI and merging by itself. To enforce it, the agent would have to be given a separate identity.
 
-**소유자가 없을 때도 일은 멈추지 않는다.** 에이전트는 병합할 수 없는 PR을 열어 두고 그 branch 위에 다음 PR을 쌓는다. PR마다 바로 아래 PR을 base로 삼고 본문에 순서를 적는다. 아래 PR이 바뀌거나 병합되면 위를 다시 맞춘다. 게이트를 우회하거나 약하게 하지 않는다.
+**Work does not stop when the owner is away.** The agent leaves a PR that it cannot merge open and stacks the next PR on its branch. Each PR takes the PR right below as its base and writes the order in the body. When the lower PR changes or is merged, the upper one is realigned. The gate is not bypassed or weakened.
 
-게이트 파일: `.github/`, `scripts/`, `.githooks/`, `.claude/`, `.cargo/`, `.config/`, `AGENTS.md`, `docs/critical-paths.md`, `specs/`, 하한선과 예산 파일, 루트 `Cargo.toml`, 모든 `clippy.toml`, `deny.toml`, `biome.json`, `package.json`, `pnpm-workspace.yaml`, `rust-toolchain.toml`, Renovate 설정. 목록은 `AGENTS.md`에도 적는다.
+Gate files: `.github/`, `scripts/`, `.githooks/`, `.claude/`, `.cargo/`, `.config/`, `AGENTS.md`, `docs/critical-paths.md`, `specs/`, floor and budget files, the root `Cargo.toml`, every `clippy.toml`, `deny.toml`, `biome.json`, `package.json`, `pnpm-workspace.yaml`, `rust-toolchain.toml`, Renovate settings. The list is written in `AGENTS.md` too.
 
-### 6.4 배포와 실제 모델 시험의 인증
+### 6.4 Distribution and authentication of the real model test
 
-| 항목 | 시점 |
+| Item | When |
 |---|---|
-| `fresh-clone` 주간 빌드와 README의 빌드 절차. `--version`이 커밋, 프로토콜 번호, pi 버전, rune `rev`를 출력 | M2b, GUI는 M5 |
-| git tag와 손으로 쓴 GitHub release | M6부터 필요할 때 |
+| `fresh-clone` weekly build and the README's build procedure. `--version` prints commit, protocol number, pi version and rune `rev` | M2b, GUI in M5 |
+| git tag and a hand-written GitHub release | from M6, when needed |
 
-**`live-llm`의 인증.** GitHub의 신원 token을 짧게 사는 Claude API token으로 바꾼다. 저장하는 키가 없다 ([Claude 문서](https://platform.claude.com/docs/en/manage-claude/wif-providers/github-actions)). 규칙은 이 저장소와, `main`만 허용한 GitHub environment에 묶는다. 전용 workspace에 지출 상한을 건다. 상한이 job을 실제로 멈추는지는 예약을 켜기 전에 확인한다(미확인). `main`에 병합할 수 있는 에이전트는 이 token을 쓸 수 있으므로 손실의 한계는 지출 상한이다.
+**Authentication of `live-llm`.** GitHub's identity token is exchanged for a short-lived Claude API token. There is no key to store ([Claude docs](https://platform.claude.com/docs/en/manage-claude/wif-providers/github-actions)). The rule is tied to this repository and a GitHub environment that allows only `main`. A spending limit is put on a dedicated workspace. Whether the limit actually stops the job is confirmed before the schedule is turned on (unconfirmed). An agent that can merge into `main` can use this token, so the limit of loss is the spending limit.
 
-**proxy에 bearer 인증을 넣지 않는다.** 이 token은 bearer로 보내야 하므로 `testkit`의 작은 중계기를 proxy 뒤에 두고 거기서 header를 바꾼다. 진짜 `x-api-key`가 받아들여지는지는 소유자의 사용과 릴리스 후보 시험이 본다.
+**Bearer authentication is not put into the proxy.** This token must be sent as a bearer, so a small relay of `testkit` is put behind the proxy and changes the header there. Whether a real `x-api-key` is accepted is seen by the owner's use and release candidate tests.
 
-## 7. Rust와 성능 규칙
+## 7. Rust and performance rules
 
-### 7.1 규칙과 강제 수단
+### 7.1 Rules and how they are enforced
 
-| 규칙 | 강제 수단 |
+| Rule | Means of enforcement |
 |---|---|
-| `unsafe`는 `sandbox`와 `testkit`의 할당 계수기에만 둔다. 작업마다 `// SAFETY:` 하나 | `unsafe_code`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, repo 규칙 |
-| 테스트 밖에서 `unwrap`, `expect`, `panic!`, `todo!`를 쓰지 않는다 | clippy |
-| 비신뢰 글과 바이트를 다루는 `policy`, `core`, `pi`, `protocol`, `proxy`, `boundary`에서 panic할 수 있는 index를 쓰지 않는다 | 각 crate의 `#![deny(clippy::indexing_slicing)]` |
-| `policy`와 `core`에서 새 상태를 빠뜨리지 않는다 | 각 crate의 `#![deny(clippy::wildcard_enum_match_arm)]` |
-| lint를 끄려면 이유를 적는다 | `allow_attributes`, `allow_attributes_without_reason`. clippy가 놓치는 `#![allow(`, 그룹 단위 `allow`, `cfg(not(clippy))`는 grep. 예외는 `sandbox`와 `testkit`의 `unsafe_code` 한 줄 |
-| 금지 API: 바깥에서의 `Command::new`, 한도 없는 채널, `LinesCodec::new`, `read_line`, `serde_json::from_reader`, `process::exit`, 흩어진 `env::var` | 루트 `clippy.toml` `disallowed-methods` |
-| 잠금을 쥔 채 `.await`하지 않는다 | `await_holding_lock`(기본), tokio guard는 `await-holding-invalid-types` |
-| 비신뢰 입력은 길이를 먼저 확인하고 한 번만 해석한다 | 비공개 필드 newtype과 하나의 `TryFrom`, CP-09 테스트 |
-| 키는 출력되지 않는다 | `secrecy`의 `SecretString`, CP-06 테스트 |
-| 정책 오류와 panic은 거부다 | CP-02 테스트. `panic = "unwind"`를 유지해 터미널과 자식을 정리한다 |
+| `unsafe` only in `sandbox` and the allocation counter of `testkit`. One `// SAFETY:` per operation | `unsafe_code`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, repo rules |
+| No `unwrap`, `expect`, `panic!` or `todo!` outside tests | clippy |
+| No indexing that can panic in `policy`, `core`, `pi`, `protocol`, `proxy`, `boundary`, which handle untrusted text and bytes | `#![deny(clippy::indexing_slicing)]` in each crate |
+| No new state is missed in `policy` and `core` | `#![deny(clippy::wildcard_enum_match_arm)]` in each crate |
+| A reason is written to turn off a lint | `allow_attributes`, `allow_attributes_without_reason`. `#![allow(`, group-level `allow` and `cfg(not(clippy))`, which clippy misses, by grep. The exception is one line of `unsafe_code` in `sandbox` and `testkit` |
+| Banned APIs: `Command::new` outside, channels without a limit, `LinesCodec::new`, `read_line`, `serde_json::from_reader`, `process::exit`, scattered `env::var` | root `clippy.toml` `disallowed-methods` |
+| No `.await` while holding a lock | `await_holding_lock` (default), tokio guards with `await-holding-invalid-types` |
+| Untrusted input is checked for length first and parsed only once | newtypes with private fields and one `TryFrom`, CP-09 tests |
+| Keys are not printed | `secrecy`'s `SecretString`, CP-06 tests |
+| Policy errors and panics are refusals | CP-02 tests. `panic = "unwind"` is kept so that the terminal and children are cleaned up |
 
-I/O마다 그것을 맡은 task를 하나 두고, `select!`는 취소에 안전하다고 문서화된 채널 `recv()`에만 쓴다 ([tokio](https://docs.rs/tokio/latest/tokio/macro.select.html)). 이것을 잡는 lint는 찾지 못했다.
+Each I/O has one task in charge of it, and `select!` is used only on channel `recv()`, documented as cancel safe ([tokio](https://docs.rs/tokio/latest/tokio/macro.select.html)). We found no lint that catches this.
 
-자식 정리는 `Drop`이 아니라 OS에 맡긴다(CP-08).
+Cleaning up children is left to the OS, not `Drop` (CP-08).
 
-- **Linux의 thread.** `bwrap`의 `--die-with-parent`는 띄운 thread를 따라간다. 세션과 수명이 같은 thread에서 띄운다(S3).
-- **Linux.** PID namespace를 쓴다. `PDEATHSIG`를 함께 쓰면 앱만큼 오래 사는 thread에서 띄운다. 이 신호는 자식을 만든 **thread**의 죽음을 따른다 ([man7](https://man7.org/linux/man-pages/man2/pr_set_pdeathsig.2const.html)).
-- **macOS.** 같은 역할의 kernel 기능을 찾지 못했다. process group과 stdin이 닫히면 끝나는 자식으로 협조적인 자손을 정리한다.
-- **호스트 명령.** 작은 감시 프로세스를 사이에 둔다. 세션 프로세스와 이어진 pipe가 닫히면 macOS에서는 명령이 속한 세션의 모든 process group을, Linux에서는 명령에서 나온 모든 프로세스를 끝낸다.
+- **Linux threads.** `bwrap`'s `--die-with-parent` follows the thread that started it. It is started on a thread with the same lifetime as the session (S3).
+- **Linux.** A PID namespace is used. If `PDEATHSIG` is used too, it is started from a thread that lives as long as the app. This signal follows the death of the **thread** that created the child ([man7](https://man7.org/linux/man-pages/man2/pr_set_pdeathsig.2const.html)).
+- **macOS.** No kernel feature with the same role was found. Cooperative descendants are cleaned up with process groups and children that end when stdin closes.
+- **Host commands.** A small watcher process is put in between. When the pipe to the session process closes, on macOS it ends every process group of the session the command belongs to, and on Linux every process that came from the command.
 
-### 7.2 lint 설정
+### 7.2 Lint settings
 
-cargo 1.100.0의 작은 작업공간에서 경고 없이 받아들여진 설정이다(로컬 확인). clippy의 기본 그룹은 그대로 두고 pedantic과 nursery는 켜지 않는다.
+These are settings that a small workspace of cargo 1.100.0 accepted without warnings (confirmed locally). clippy's default groups are left as they are, and pedantic and nursery are not turned on.
 
-| 표 | `deny` | `warn` |
+| Table | `deny` | `warn` |
 |---|---|---|
 | `rust` | `unsafe_code`, `unsafe_op_in_unsafe_fn`, `unfulfilled_lint_expectations` | `unreachable_pub`, `let_underscore_drop` |
 | `clippy` | `allow_attributes`, `allow_attributes_without_reason`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block` | `unwrap_used`, `expect_used`, `panic`, `let_underscore_must_use`, `print_stdout`, `print_stderr`, `dbg_macro`, `todo`, `unimplemented`, `exit`, `string_slice` |
-| `cargo` (1.100 이상) | | `unused_dependencies`, `missing_lints_inheritance` |
+| `cargo` (1.100 or later) | | `unused_dependencies`, `missing_lints_inheritance` |
 
-- `forbid`는 `sandbox`가 풀 수 없고, 멤버는 작업공간 lint를 상속하면서 자기 lint 표를 함께 둘 수 없다. 그래서 작업공간은 `deny`이고 나머지 crate가 소스에 `#![forbid(unsafe_code)]`를 적는다.
-- `rustfmt.toml`은 `edition = "2024"`와 `style_edition = "2024"` 두 줄이다. `clippy.toml`은 테스트에서 `unwrap`, `expect`, `panic`, `print`, `dbg`를 허용한다.
+- `forbid` cannot be lifted by `sandbox`, and a member cannot inherit workspace lints and keep its own lint table together. So the workspace is `deny` and the other crates write `#![forbid(unsafe_code)]` in their source.
+- `rustfmt.toml` is the two lines `edition = "2024"` and `style_edition = "2024"`. `clippy.toml` allows `unwrap`, `expect`, `panic`, `print` and `dbg` in tests.
 
-### 7.3 빌드 설정
+### 7.3 Build settings
 
 ```toml
 [profile.release]
@@ -575,7 +575,7 @@ debug = "line-tables-only"
 debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
-# GUI 테스트의 시간 대부분을 쓰는 창 도구의 crate. debug assertion과 overflow 검사는 켜진다.
+# Crates of the window toolkit that take most of the time of GUI tests. Debug assertions and overflow checks stay on.
 [profile.dev.package.rune-el]
 opt-level = 2
 [profile.dev.package.rune-font]
@@ -590,373 +590,373 @@ opt-level = 2
 opt-level = 2
 ```
 
-`panic = "abort"`는 켜지 않는다. release 빌드 시간이 부담이 되면 `codegen-units`부터 올린다. `default-members`에서 `apps/gui`를 빼고, 게이트는 늘 `--workspace`를 쓴다.
+`panic = "abort"` is not turned on. If release build time becomes a burden, raise `codegen-units` first. `apps/gui` is left out of `default-members`, and the gate always uses `--workspace`.
 
-### 7.4 성능 예산: 측정, 증거, 래칫
+### 7.4 Performance budgets: measurement, evidence, ratchet
 
-바뀌지 않은 내용을 다시 처리하면 대화가 길어질수록 느려진다. Codex는 마지막 markdown 블록만 다시 그려 고쳤다 ([PR #34045](https://github.com/openai/codex/pull/34045)). 구조로 먼저 막는다. 글 조각 합치기, 끝난 블록과 열린 블록의 구분, 출력 상한은 `core`에 둔다. UI는 끝난 블록의 줄 배치를 보관하고, 보이는 부분만, 바뀌었을 때만 그린다.
+Processing unchanged content again makes things slower as the conversation grows. Codex fixed it by redrawing only the last markdown block ([PR #34045](https://github.com/openai/codex/pull/34045)). We prevent it first by structure. Merging text pieces, telling finished blocks from open ones and the output limit are kept in `core`. A UI keeps the line layout of finished blocks and draws only the visible part, only when it changed.
 
-pi는 stdout을 읽지 않으면 멈추므로 UI가 느려도 계속 읽는다. 글 조각은 합쳐서 보내고, 상한을 넘은 명령 출력은 버린 뒤 버렸다고 표시한다.
+pi stops if stdout is not read, so it keeps being read even when the UI is slow. Text pieces are sent merged, and command output beyond the limit is thrown away and then marked as thrown away.
 
-| 재는 것 | 방법 | 게이트인가 | 켜는 때 |
+| What is measured | Method | A gate? | Turned on |
 |---|---|---|---|
-| 글 조각 하나의 할당 횟수: 메시지 N개와 10N개 | 할당 계수 테스트 | 예. 길이에 따라 늘면 실패 | M2b |
-| 멈춘 화면이 그린 frame 수 | headless 테스트 | 예. 0이어야 한다 | M2b TUI, M5 GUI |
-| 긴 세션을 재생한 뒤 살아 있는 heap | 할당 계수 테스트 | 예. 설정한 상한 안 | M2b |
-| release 바이너리 크기 | CI | 처음엔 보고, M6부터 래칫 | M5 |
-| 시작부터 입력 가능까지, pi 준비까지, 긴 세션에 다시 붙기까지 | hyperfine, 정한 컴퓨터 한 대 | 아니오. 증거 | M0 pi, M2b 앱 |
-| 키 입력에서 frame까지, pi의 JSONL 줄에서 UI의 frame까지(프로세스 둘을 지난다) | 고정된 기록 재생 | 아니오. 증거 | M2b TUI, M5 GUI |
-| 빌드 시간: clippy, 테스트, release | 위와 같음 | 아니오. 증거 | M0 |
+| allocations per text piece: N and 10N messages | allocation counting test | yes. Fails if it grows with length | M2b |
+| frames drawn by an idle screen | headless test | yes. Must be 0 | M2b TUI, M5 GUI |
+| live heap after replaying a long session | allocation counting test | yes. Within the set limit | M2b |
+| release binary size | CI | reported at first, a ratchet from M6 | M5 |
+| from start to ready for input, to pi ready, to reattaching to a long session | hyperfine, one set computer | no. Evidence | M0 pi, M2b app |
+| from key press to frame, from pi's JSONL line to the UI's frame (passing two processes) | replay of a fixed record | no. Evidence | M2b TUI, M5 GUI |
+| build time: clippy, tests, release | as above | no. Evidence | M0 |
 
-1. **PR은 횟수로 막고 시간으로 막지 않는다.** 공용 runner의 시간은 흔들린다.
-2. 수치 예산은 돌아가는 버전을 실제 CI 이미지에서 여러 번 재서 가장 큰 값으로 정한다.
-3. 예산은 내려가기만 한다. 올리려면 이유를 적고, toolchain이나 rune, 이미지를 바꾸는 단독 PR에서 다시 잰다.
-4. 측정 전에는 약 0.1초(즉각)와 약 1초(생각이 끊기지 않는 한계)만 목표로 쓴다 ([Nielsen Norman Group](https://www.nngroup.com/articles/response-times-3-important-limits/)).
+1. **PRs are gated on counts, not on time.** The time of shared runners wavers.
+2. A numeric budget is set from the largest value of several measurements of the working version on the real CI image.
+3. A budget only goes down. To raise it, write the reason and measure again in a standalone PR that changes the toolchain, rune or the image.
+4. Before measuring, only about 0.1 second (instant) and about 1 second (the limit for unbroken thought) are used as goals ([Nielsen Norman Group](https://www.nngroup.com/articles/response-times-3-important-limits/)).
 
-## 8. 마일스톤
+## 8. Milestones
 
-기간은 추정하지 않는다. `scripts/`와 `piecrust-*` 명령은 해당 마일스톤에서 만드는 것이다.
+Durations are not estimated. `scripts/` and the `piecrust-*` commands are made in the milestone concerned.
 
-- **시작**은 그 마일스톤의 "먼저 필요한 것"이 갖춰지면 한다. **닫기**는 종료 조건을 모두 증명해야 한다.
-- 아래의 소유자 일은 그 마일스톤을 닫는 것만 막고 다음의 시작은 막지 않는다. 나중에 틀렸다고 나오면 쌓아 둔 PR을 고친다.
+- A milestone **starts** when its "needed first" is in place. **Closing** it requires proving all exit conditions.
+- The owner's tasks below block only closing that milestone, not starting the next. If something later turns out wrong, the stacked PRs are fixed.
 
-**소유자만 할 수 있는 일**
+**Tasks only the owner can do**
 
-| 일 | 닫는 데 필요한 곳 |
+| Task | Needed to close |
 |---|---|
-| PR 병합. 게이트 파일 PR은 언제나 | 모든 마일스톤 |
-| 저장소 설정: ruleset, Renovate 설치, Dependabot, push protection, CodeQL | M1a, M4 |
-| `docs/critical-paths.md`와 명세 머리글의 승인 | M1a, M3 |
-| 손으로 하는 한글 입력, 포커스, 복사 확인. OS별 데스크톱 준비 | M0(S2), M2b, M5, rune PR마다 |
-| 실제 키가 드는 실행 | M0(S5), M2b, M5, M6 |
-| 하루 승인 횟수 세기 (R16) | M3 |
-| Workflows 권한을 뺀 git token | M0(S4의 마지막 시험), M3 |
-| `live-llm`의 Anthropic과 GitHub 설정, 지출 상한 (6.4절) | M2b |
-| 마일스톤별 상한 (D-4). 단위도 소유자가 고른다. 없어도 시작하고, 적은 때부터 적용한다 | 막지 않음 |
-| 약관 확인 (R14), 외부 시험자 | M6 |
+| merging PRs. Gate file PRs always | every milestone |
+| repository settings: ruleset, installing Renovate, Dependabot, push protection, CodeQL | M1a, M4 |
+| approving `docs/critical-paths.md` and the header of the specification | M1a, M3 |
+| checking Korean input, focus and copy by hand. Preparing a desktop per OS | M0 (S2), M2b, M5, every rune PR |
+| runs that need a real key | M0 (S5), M2b, M5, M6 |
+| counting approvals per day (R16) | M3 |
+| a git token without the Workflows permission | M0 (last test of S4), M3 |
+| the Anthropic and GitHub settings of `live-llm`, spending limit (section 6.4) | M2b |
+| limits per milestone (D-4). The owner picks the unit too. Work starts without them and they apply from when written | blocks nothing |
+| checking the terms (R14), outside testers | M6 |
 
-예약 job(`fresh-clone`, `live-llm`, `advisories`, `model-deep`)은 `main`에 병합된 뒤에만 돈다. 그것이 도는 것을 확인하는 조건도 병합을 기다린다.
+Scheduled jobs (`fresh-clone`, `live-llm`, `advisories`, `model-deep`) run only after merge into `main`. The condition of confirming that they run also waits for the merge.
 
-### 8.1 M0. 가장 위험한 가정을 돌려 본다
+### 8.1 M0. Try out the riskiest assumptions
 
-**목표.** 문서만 읽고 내린 결정을 실제로 확인한다. `main`에는 측정 결과와 ADR만 넣는다.
+**Goal.** Actually check the decisions made by reading documents only. Only measurement results and ADRs go into `main`.
 
-| Spike | 가장 작은 시험 | 통과 | 실패하면 |
+| Spike | Smallest test | Pass | If it fails |
 |---|---|---|---|
-| **S1. 표준 runner의 샌드박스** | 네 이미지에서 샌드박스를 띄우고, 막을 것과 허용할 것을 짝으로 시험한다 | **끝남. 네 이미지 모두 통과** ([기록](evidence/m0-s1-runner-sandbox.md)) | |
-| **S2. rune, toolchain, 빌드 비용** | 세 runner 이미지에서 창과 headless 테스트를 1.100.1과 1.99.1로 돌린다. 원격 이미지가 접속을 만드는지, 빌드 비용은 얼마인지 잰다 | **끝남. 둘 다 통과** ([기록](evidence/m0-s2-rune-toolchain.md)). 한글 입력은 소유자의 확인을 기다린다 | |
-| **S3. 세 OS 샌드박스 안의 pi** | [#14](https://github.com/HyeokjaeChoi/PieCrust/issues/14)의 절차를 기본 정책과 디렉터리 배치의 초안으로 돌린다. 가짜 모델 서버로 프롬프트, `bash`, 파일 수정, 중단, 재개를 한 번씩. UI socket과 Docker socket을 포함해 막혀야 할 것을 시도한다. **심은 명령이 호스트의 git에서 도는가**(`commondir`, `gitdir:` 파일, 새로 만든 `.git`), 막으면 어떤 git 명령이 깨지는가. pip, npm, cargo, curl이 붙잡힌 연결을 얼마나 기다리는가, CONNECT에 세션 token(`Proxy-Authorization`)을 보내지 않는 도구는 무엇인가. pi가 보내는 LLM 요청의 필드와 `anthropic-beta` 값을 적는다. 떨어져 나간 자손을 다음 시작 때 찾을 수 있는가. Windows는 네이티브와 WSL2이고, WSL2가 runner에서 도는지도 본다. 시작 시간과 메모리를 잰다 | **끝남.** [macOS](evidence/m0-s3-pi-macos-sandbox.md), [Linux와 WSL2](evidence/m0-s3-linux-windows.md) 통과. Windows 네이티브 실패, D-5 적용 | pi를 고쳐야만 되면 같은 절차로 `goose acp`를 시험하고 하네스 결정을 다시 연다. Windows 네이티브만 실패하면 D-5 |
-| **S4. 붙잡아 두는 git push** | GitHub 저장소의 시험 branch에 샌드박스 안에서 push한다. 사람이 답할 때까지 몇 분 붙잡기, 큰 pack, 명령 목록이 조각 경계에 걸리는 chunked 본문, 압축된 본문, shallow clone, 깨진 pkt-line을 보내는 client, 두 가지로 읽히는 요청(2.7절), push option, 목록 밖 저장소의 fetch. 실제 git이 보내는 capability를 적는다. Workflows 권한이 없는 token으로 workflow 파일을 push한다 | **끝남. 통과** ([기록](evidence/m0-s4-approvals-push-llm.md)). Workflows 권한 없는 token은 소유자가 시험. 통과 조건: 화면에 나온 저장소, branch, SHA만 도착하고 나머지는 거부된다. 기다리다 client가 끊으면 전달되지 않는다 | 붙잡기만 안 되면 바로 거부하고, 승인 뒤 저장소와 branch와 두 SHA가 모두 같은 다음 push 한 번을 받는다. 자격 증명 방식이 안 되면 D-3을 다시 연다 |
-| **S5. proxy 뒤의 prompt cache** | 같은 여러 turn 대화를 직접 연결과 proxy로 실행해 cache 토큰을 비교한다. 소유자의 실제 키가 필요하다 | 차이가 없거나 설정으로 없앨 수 있다 | proxy나 설정을 고친다. base URL이 `api.anthropic.com`이 아니면 message threads가 기본으로 꺼진다 ([pi 문서](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/models-configuration.md)) |
-| **S6. Quint** | 승인 규약의 명세를 TLC로 검사하고 Rust에 재생한다. 양쪽에 버그를 심어 찾는지 본다 | **끝남. 통과** ([기록](evidence/m0-s6-quint.md)). GitHub runner에서는 아직 돌리지 않음 | |
-| **S7. 호스트 명령** | 2.7절의 조건으로 macOS에서 `docker compose`, `xcrun simctl`, `xcodebuild`를 돌리고, 중단과 `kill -9` 뒤에 남는 것을 적는다 | **끝남. 통과** ([기록](evidence/m0-s7-host-commands.md)). 환경 변수는 `PATH`, `HOME`, `LANG`으로 충분했다. `gh pr create`와 Windows `docker`의 인수는 M3와 M4에서 본다 | |
+| **S1. Sandbox of the standard runners** | start a sandbox on four images and test, in pairs, what is blocked and what is allowed | **Done. All four images passed** ([record](evidence/m0-s1-runner-sandbox.md)) | |
+| **S2. rune, toolchain, build cost** | run the window and headless tests on three runner images with 1.100.1 and 1.99.1. Measure whether remote images make connections and what the build costs | **Done. Both passed** ([record](evidence/m0-s2-rune-toolchain.md)). Korean input waits for the owner's check | |
+| **S3. pi inside the sandbox of three OSes** | run the procedure of [#14](https://github.com/HyeokjaeChoi/PieCrust/issues/14) with a draft of the default policy and directory layout. With a fake model server, once each of prompt, `bash`, file edit, stop and resume. Try what must be blocked, including the UI socket and Docker socket. **Does a planted command run in the host's git** (`commondir`, a `gitdir:` file, a newly made `.git`), and if blocked, which git commands break. How long do pip, npm, cargo and curl wait on a held connection, and which tools do not send the session token (`Proxy-Authorization`) on CONNECT. Record the fields and `anthropic-beta` values of the LLM requests that pi sends. Can detached descendants be found at the next start. Windows is native and WSL2, and also whether WSL2 runs on the runner. Measure start time and memory | **Done.** [macOS](evidence/m0-s3-pi-macos-sandbox.md), [Linux and WSL2](evidence/m0-s3-linux-windows.md) passed. Native Windows failed; D-5 applied | if it works only by fixing pi, test `goose acp` by the same procedure and reopen the harness decision. If only native Windows fails, D-5 |
+| **S4. A held git push** | push from inside the sandbox to a test branch of a GitHub repository. Holding for a few minutes until a person answers, a large pack, a chunked body where the command list straddles a piece boundary, a compressed body, a shallow clone, a client that sends a broken pkt-line, a request read two ways (section 2.7), push options, a fetch of a repository outside the list. Record the capabilities that real git sends. Push a workflow file with a token without the Workflows permission | **Done. Passed** ([record](evidence/m0-s4-approvals-push-llm.md)). The token without the Workflows permission is tested by the owner. Pass condition: only the repository, branch and SHA shown on screen arrive and the rest is refused. If the client cuts off while waiting, it is not forwarded | if only holding does not work, refuse right away and accept, after approval, one next push whose repository, branch and two SHAs are all the same. If the credential method does not work, reopen D-3 |
+| **S5. Prompt cache behind the proxy** | run the same multi-turn conversation by direct connection and through the proxy and compare cache tokens. Needs the owner's real key | no difference, or one that settings can remove | fix the proxy or settings. If the base URL is not `api.anthropic.com`, message threads are off by default ([pi docs](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/models-configuration.md)) |
+| **S6. Quint** | check the specification of the approval protocol with TLC and replay it on Rust. Plant bugs on both sides and see that they are found | **Done. Passed** ([record](evidence/m0-s6-quint.md)). Not yet run on a GitHub runner | |
+| **S7. Host commands** | under the conditions of section 2.7, run `docker compose`, `xcrun simctl` and `xcodebuild` on macOS and write down what remains after a stop and `kill -9` | **Done. Passed** ([record](evidence/m0-s7-host-commands.md)). `PATH`, `HOME` and `LANG` were enough as environment variables. The arguments of `gh pr create` and Windows `docker` are looked at in M3 and M4 | |
 
-**S1의 결과.** Linux는 bwrap, macOS는 Seatbelt, Windows는 AppContainer와 Job Object로 워크스페이스 밖 쓰기, 홈 읽기, 네트워크를 막고 proxy로 가는 길만 열었다. 부모를 강제로 죽이면 떨어져 나간 자손이 Linux와 Windows에서는 끝났고 macOS에서는 갇힌 채 남았다. **실제 Windows 11과 데스크톱 Ubuntu는 시험하지 않았다.**
+**Result of S1.** With bwrap on Linux, Seatbelt on macOS, and AppContainer and Job Object on Windows, writing outside the workspace, reading home and the network were blocked and only the way to the proxy was opened. When the parent was killed by force, detached descendants ended on Linux and Windows and remained, confined, on macOS. **Real Windows 11 and desktop Ubuntu were not tested.**
 
-**S2의 결과.** rune의 `rev`는 `770d5997031ed8b092f0b4903035e06f94d26528`이다. 2026-12-26T05:01:01Z에 7일이 되지만, 소유자가 2026-12-23에 이 `rev` 하나만 예외로 하고 바로 쓰기로 했다. 이후의 rune 업그레이드와 다른 의존성에는 7일 규칙을 그대로 쓴다. Windows의 debug 창은 기본 stack 1MiB에서 넘쳤고 headless 테스트는 그것을 잡지 못했다. GUI의 `build.rs`가 stack을 8MiB로 늘리고, CI는 창을 실제로 한 번 연다. Markdown의 원격 이미지와 링크는 누르기 전에는 접속을 만들지 않았다.
+**Result of S2.** The `rev` of rune is `770d5997031ed8b092f0b4903035e06f94d26528`. It becomes 7 days old at 2026-12-26T05:01:01Z, but on 2026-12-23 the owner made an exception for this one `rev` and decided to use it right away. The 7-day rule stays for later rune upgrades and other dependencies. The Windows debug window overflowed the default 1MiB stack, and the headless tests did not catch it. The GUI's `build.rs` raises the stack to 8MiB, and CI actually opens the window once. Remote images and links in Markdown made no connection before being clicked.
 
-S3, S4, S6, S7은 pi 1.10.0으로 바로 돌린다. S7은 S4와 함께 한다. S5만 소유자의 키를 기다린다.
+S3, S4, S6 and S7 are run right away with pi 1.10.0. S7 is done together with S4. Only S5 waits for the owner's key.
 
-**M1b 전에 필요한 결정.** [#1](https://github.com/HyeokjaeChoi/PieCrust/issues/1)의 미정 항목이거나 어느 티켓에도 없다. S3의 결과가 권고안과 맞으면 에이전트가 ADR로 닫는다. 권고안과 다르게 해야 하면 소유자에게 묻는다.
+**Decisions needed before M1b.** They are open items of [#1](https://github.com/HyeokjaeChoi/PieCrust/issues/1) or in no ticket. If the results of S3 agree with the recommendation, the agent closes them with an ADR. If it must be done differently from the recommendation, the owner is asked.
 
-| 결정 | 권고안 | 지금의 자리 |
+| Decision | Recommendation | Where it is now |
 |---|---|---|
-| 기본 정책 (**정함**: [ADR 0006](adr/0006-default-sandbox-policy.md), 파일 형식은 M1a): 읽기, 네트워크, 저장소 목록, `loopback_ports`의 기본값, 파일 형식 | 홈은 막고 S3에서 찾은 최소만 읽는다. 네트워크는 LLM만. 저장소와 port는 비어 있음 | #1 미정 |
-| 디렉터리 배치 (**정함**: ADR 0006) | 2.6절 | #1 미정 |
-| LLM 키와 git 자격 증명을 어디서 받는가 (**정함**: [ADR 0007](adr/0007-credentials.md)) | 환경 변수로 받지 않는다. 같은 사용자의 프로세스가 부모의 환경을 읽을 수 있기 때문이다(추론). git은 저장소를 좁히고 Workflows 권한을 뺀 token을 권한다. 나머지는 S3의 읽기 차단 결과로 고른다 | [#13](https://github.com/HyeokjaeChoi/PieCrust/issues/13) |
-| OS별 샌드박스 수단과 4.5절 항목별 대응 | 2.2절 | #1 미정, [#8](https://github.com/HyeokjaeChoi/PieCrust/issues/8) |
+| default policy (**decided**: [ADR 0006](adr/0006-default-sandbox-policy.md), file format in M1a): defaults for reading, network, repository list, `loopback_ports`, file format | block home and read only the minimum found in S3. Network only the LLM. Repositories and ports empty | open in #1 |
+| directory layout (**decided**: ADR 0006) | section 2.6 | open in #1 |
+| where the LLM key and git credentials come from (**decided**: [ADR 0007](adr/0007-credentials.md)) | not taken from environment variables, because a process of the same user can read the parent's environment (inference). For git, a token narrowed to repositories and without the Workflows permission is recommended. The rest is chosen from S3's read-blocking results | [#13](https://github.com/HyeokjaeChoi/PieCrust/issues/13) |
+| sandbox means per OS and the handling of each item of section 4.5 | section 2.2 | open in #1, [#8](https://github.com/HyeokjaeChoi/PieCrust/issues/8) |
 
-UI 없이 도는 시간의 상한(M2a), 승인 화면의 문구와 CP-13의 지연 값과 승인의 만료 시간(M3), GUI 화면 구성(M5)은 에이전트가 각 마일스톤의 spec에 초안을 적고 진행한다. 소유자가 PR에서 본다.
+The limit on time run without a UI (M2a), the wording of the approval screen, CP-13's delay values and the approval expiry time (M3), and the layout of the GUI screen (M5) are drafted by the agent in each milestone's spec, and it proceeds. The owner looks at them in the PR.
 
-**산출물.** `docs/evidence/m0-*.md` 일곱 개. ADR: toolchain, OS별 샌드박스 수단, Quint, 기본 정책과 디렉터리 배치. `GLOSSARY.md`에 세션 프로세스를 더하고, UI가 하네스가 아니라 세션 프로세스에 붙는다고 고치고, 샌드박스 정책에 저장소와 loopback port를 더한다.
+**Deliverables.** Seven `docs/evidence/m0-*.md`. ADRs: toolchain, sandbox means per OS, Quint, default policy and directory layout. Add the session process to `GLOSSARY.md`, correct it to say that the UI attaches to the session process and not the harness, and add repositories and loopback ports to the sandbox policy.
 
-**종료 조건.**
+**Exit conditions.**
 
-- 증거 파일마다 통과나 실패와 다시 돌릴 명령이 있다. 위 네 결정과 #8, #13, #14가 닫힌다.
+- Each evidence file has pass or fail and the command to run again. The four decisions above and #8, #13, #14 are closed.
 
-**켜지는 게이트.** 없음. **티켓.** 해결 #8, #13, #14. [#12](https://github.com/HyeokjaeChoi/PieCrust/issues/12)는 cache를 답한다. 결과를 #1에 적고 `/to-spec`으로 넘긴다.
+**Gates turned on.** None. **Tickets.** Resolve #8, #13, #14. [#12](https://github.com/HyeokjaeChoi/PieCrust/issues/12) answers the cache. Write the results in #1 and hand over to `/to-spec`.
 
-### 8.2 M1a. 게이트가 첫 crate를 지킨다
+### 8.2 M1a. The gate guards the first crate
 
-**목표.** 두 게이트가 경로와 도메인 판정이라는 실제 코드 위에서 돈다.
+**Goal.** Both gates run on real code: the path and domain judgments.
 
-**먼저 필요한 것.** S1, S2, toolchain ADR.
+**Needed first.** S1, S2, the toolchain ADR.
 
-**산출물.** `policy`의 `path`와 `domain`(host의 ASCII 표기와 정책 파일의 해석 포함), 5절의 스크립트와 hook, M1a의 CI job, ruleset, 규칙과 게이트 파일 목록을 적은 `AGENTS.md`, `docs/critical-paths.md`.
+**Deliverables.** `path` and `domain` of `policy` (including the ASCII notation of hosts and interpretation of the policy file), the scripts and hooks of section 5, the M1a CI jobs, the ruleset, `AGENTS.md` listing the rules and gate files, `docs/critical-paths.md`.
 
-**종료 조건.**
+**Exit conditions.**
 
-- `scripts/gate.sh full`이 개발자의 OS에서, `ci-required`가 세 OS에서 통과한다. `cp07_` 테스트가 세 `PathFlavor`를 모두 다룬다.
-- 다음을 하나씩 넣은 PR에서 `ci-required`가 실패한다: `policy`의 `std::fs`, `policy`의 허용하지 않은 외부 crate, 이름 규칙을 어긴 테스트, 필수 테스트의 삭제, `unsafe` 한 줄, 놓친 mutant를 만드는 변경.
-- 게이트 파일을 바꾼 PR의 요약에 그 표시가 나온다. `policy`에서 놓친 mutant가 0이거나 이유가 적혀 있다. 전체 게이트의 시간이 `docs/evidence/`에 있다.
+- `scripts/gate.sh full` passes on the developer's OS and `ci-required` on three OSes. The `cp07_` tests cover all three `PathFlavor`s.
+- `ci-required` fails on a PR with each of these put in one at a time: `std::fs` in `policy`, a disallowed external crate in `policy`, a test that breaks the naming rule, deletion of a required test, one line of `unsafe`, a change that makes a missed mutant.
+- The summary of a PR that changed gate files shows that mark. The missed mutants in `policy` are 0 or have a written reason. The time of the full gate is in `docs/evidence/`.
 
-**켜지는 게이트.** 로컬 다섯 단계, `repo-rules`, `rust`, `deps`, `mutation-critical`(바뀐 줄), `advisories`, ruleset. CP-07 판정.
+**Gates turned on.** The five local stages, `repo-rules`, `rust`, `deps`, `mutation-critical` (changed lines), `advisories`, the ruleset. The CP-07 judgment.
 
-### 8.3 M1b. 화면 없이 격리된 대화 한 번 (macOS)
+### 8.3 M1b. One isolated conversation without a screen (macOS)
 
-**목표.** 신뢰 경계가 실제 pi로 돈다. 승인으로 여는 길은 아직 만들지 않는다.
+**Goal.** The trust boundary runs with the real pi. The way of opening by approval is not made yet.
 
-**먼저 필요한 것.** M1a의 코드, S3의 macOS 결과, 8.1절의 네 결정.
+**Needed first.** The code of M1a, the macOS results of S3, the four decisions of section 8.1.
 
-**산출물.** `core`(사건과 명령, transcript 최소형), `pi`, `sandbox`(macOS), `proxy`(LLM과 도메인), `boundary`(시작과 자체 probe), `session`(배선, 연결은 없음), `testkit`. `policy`의 `launch`, `llm`, `display`. pi를 고정한 `pi-extension/package.json`과 lockfile. Linux와 Windows의 `sandbox`는 M4까지 세션 시작을 거부한다(CP-05).
+**Deliverables.** `core` (events and commands, minimal transcript), `pi`, `sandbox` (macOS), `proxy` (LLM and domains), `boundary` (launch and its own probe), `session` (wiring, no connections), `testkit`. `launch`, `llm` and `display` of `policy`. `pi-extension/package.json` pinning pi, and the lockfile. The `sandbox` of Linux and Windows refuses to start a session until M4 (CP-05).
 
-**종료 조건.**
+**Exit conditions.**
 
-- macOS에서 `cargo run -p piecrust-session --example one_turn`이 가짜 모델의 스트리밍 응답과 샌드박스 안 `bash` 결과를 출력하고 0으로 끝난다. Linux와 Windows에서는 이유를 출력하고 0이 아닌 값으로 끝난다.
-- macOS에서 CP-04부터 CP-09까지의 M1b 필수 테스트가 모두 통과한다. 서버 도구, `mcp_servers`, 메시지 안의 도구 정의, URL 이미지가 든 요청은 거부되고 pi의 보통 대화는 지나간다. 정책에 적은 loopback port만 붙는다. 샌드박스 규칙을 하나씩 뺀 구성은 모두 시작이 거부된다.
-- `one_turn`을 `kill -9`로 죽인 뒤 협조적인 자손은 0개다. `setsid`와 이중 fork를 한 probe는 파일과 네트워크에 닿지 못하고, 다음 세션의 proxy에서 거부된다.
+- On macOS, `cargo run -p piecrust-session --example one_turn` prints the fake model's streamed answer and the result of `bash` inside the sandbox and ends with 0. On Linux and Windows it prints the reason and ends with a value other than 0.
+- On macOS, all required M1b tests from CP-04 through CP-09 pass. A request with a server tool, `mcp_servers`, a tool definition inside a message or a URL image is refused, and pi's ordinary conversation passes. Only the loopback ports written in the policy connect. Every setup with one sandbox rule removed is refused at start.
+- After `one_turn` is killed with `kill -9`, there are 0 cooperative descendants. A probe that did `setsid` and a double fork cannot reach files or the network and is refused by the proxy of the next session.
 
-**켜지는 게이트.** `harness`(설치), macOS 탈출 시험, CP-04, 05, 06(LLM), 07(파일 열기), 08, 09.
+**Gates turned on.** `harness` (install), macOS escape tests, CP-04, 05, 06 (LLM), 07 (opening files), 08, 09.
 
-**티켓.** 해결 [#10](https://github.com/HyeokjaeChoi/PieCrust/issues/10). 권고하는 답은 "pi RPC는 `piecrust-pi`에서만 쓰고 UI는 `piecrust-protocol`을 쓴다. ACP는 쓰지 않는다"다.
+**Tickets.** Resolve [#10](https://github.com/HyeokjaeChoi/PieCrust/issues/10). The recommended answer is "pi RPC is used only in `piecrust-pi` and the UI uses `piecrust-protocol`. ACP is not used".
 
-### 8.4 M2a. 세션 프로세스에 붙고 떨어진다 (macOS)
+### 8.4 M2a. Attaching to and detaching from the session process (macOS)
 
-**목표.** 화면을 만들기 전에 프로세스 분리의 어려운 부분을 끝낸다. 명세의 작성과 모델 검사는 코드에 기대지 않으므로 이때 나란히 시작한다.
+**Goal.** Finish the hard part of process separation before making screens. Writing and model checking the specification do not lean on the code, so they start side by side here.
 
-**먼저 필요한 것.** M1b의 코드.
+**Needed first.** The code of M1b.
 
-**산출물.** `protocol`, `client`, `session`의 연결, 인증, 잠금, 수명. `boundary::index`. 시험용 client.
+**Deliverables.** `protocol`, `client`, the connections, authentication, lock and lifetime of `session`. `boundary::index`. A test client.
 
-**종료 조건.**
+**Exit conditions.**
 
-- 시험용 client를 스트리밍 중에 `kill -9`로 죽여도 turn이 끝까지 돌고, 다시 붙은 client의 상태가 계속 붙어 있던 client와 같다. 임의 시점에 끊는 property로도 같다.
-- 마지막 client가 떠나면 정한 규칙대로 세션 프로세스가 끝나고 남은 프로세스가 0개다.
-- 샌드박스 안의 probe는 socket에 연결하지 못하고 token을 읽지 못한다. socket 규칙 하나를 일부러 뺀 구성에서도 token이 없어 거부된다.
-- client 둘이 같은 세션을 동시에 열면 세션 프로세스는 하나만 뜨고 둘 다 붙는다. 끝나는 중에 온 client는 새 세션 프로세스에 붙는다. `kill -9` 뒤에 남은 socket과 token이 다음 시작을 막지 않는다. 홈 경로가 길면 동작하거나 이유를 보이고 끝난다.
-- 프로토콜 번호나 빌드 ID가 다른 client는 그 사실을 알고, 도는 세션을 끝내고 다시 시작할 수 있다. 읽지 않는 client가 세션을 멈추지 못한다.
+- Even if the test client is killed with `kill -9` while streaming, the turn runs to the end and the reattached client's state equals that of a client that stayed attached. The same by a property that cuts at random times.
+- When the last client leaves, the session process ends by the set rule and 0 processes remain.
+- A probe inside the sandbox cannot connect to the socket or read the token. Even in a setup with one socket rule removed on purpose, it is refused for lack of the token.
+- If two clients open the same session at once, only one session process comes up and both attach. A client arriving while it ends attaches to a new session process. A socket and token left after `kill -9` do not block the next start. With a long home path it works or shows the reason and ends.
+- A client with a different protocol number or build ID knows this and can end the running session and start again. A client that does not read cannot stop the session.
 
-**켜지는 게이트.** CP-04(UI socket), CP-08(UI의 죽음), CP-11(연결과 잠금).
+**Gates turned on.** CP-04 (UI socket), CP-08 (death of the UI), CP-11 (connection and lock).
 
-### 8.5 M2b. TUI에서 대화한다 (macOS)
+### 8.5 M2b. Conversing in the TUI (macOS)
 
-**목표.** TUI로 대화하고, 지난 세션을 고르고, 바뀐 것을 본다.
+**Goal.** Converse in the TUI, pick a past session and see what changed.
 
-**먼저 필요한 것.** M2a의 코드.
+**Needed first.** The code of M2a.
 
-**산출물.** `apps/tui`의 `app`, `pages::{chat, sessions, diff}`, `shared`. transcript의 블록 구분과 증분 처리. 한글 입력과 폭. 중단. `--resume <ID>`. `--version`. README의 빌드 절차. `live-llm`. e2e가 남기는 사건 기록과 고정 예제: 짧은 세션, 긴 세션, 아주 긴 한 줄, 줄바꿈 없는 스트림, 이미지와 링크, 큰 diff.
+**Deliverables.** `app`, `pages::{chat, sessions, diff}` and `shared` of `apps/tui`. Block division and incremental processing of the transcript. Korean input and width. Stop. `--resume <ID>`. `--version`. The build procedure in the README. `live-llm`. The event record that e2e leaves and fixed examples: a short session, a long session, a very long single line, a stream without line breaks, images and links, a large diff.
 
-화면은 alternate screen을 쓰고 대화 기록을 앱이 가진다. 터미널의 스크롤 기록을 잃으므로 앱 안의 스크롤과 복사를 넣는다. 복사도 변환을 거친 글을 쓴다. ratatui는 0.30.2로 시작한다. 한글 redraw 수정은 아직 배포되지 않았으므로 ([#2804](https://github.com/ratatui/ratatui/pull/2804), [#2968](https://github.com/ratatui/ratatui/pull/2968)) 그 테스트가 실패할 때만 git `rev`로 고정한다.
+The screen uses the alternate screen and the app holds the conversation record. The terminal's scrollback is lost, so scrolling and copying within the app are added. Copying also uses converted text. ratatui starts at 0.30.2. The Korean redraw fixes are not released yet ([#2804](https://github.com/ratatui/ratatui/pull/2804), [#2968](https://github.com/ratatui/ratatui/pull/2968)), so it is pinned to a git `rev` only if that test fails.
 
-**종료 조건.**
+**Exit conditions.**
 
-- 새 clone에서 README의 순서(작업공간 빌드, 실행)로 TUI가 뜬다. 소유자가 실제 모델과 한글로 대화하고, 중단하고, 앱을 닫았다가 **세션 목록에서 골라** 잇는다.
-- 가짜 모델이 파일을 고친 뒤 **diff 화면**이 샌드박스 안의 `git diff`와 같은 줄을 보여 준다. diff에 심은 제어 문자는 화면에 나오지 않고, `git diff`의 결과는 가짜 모델이 받은 요청에 없다.
-- 가짜 모델 e2e가 실제 바이너리를 PTY에서 띄워 시작, 대화, 크기 변경, 종료, 터미널 복원을 확인하고, 한글이 든 화면을 `vt100`으로 해석한 결과가 기대와 같다.
-- 메시지 N개와 10N개에서 글 조각 하나의 할당 횟수가 늘지 않고, 멈춘 화면은 frame을 그리지 않는다.
-- **`live-llm`** 이 `main`에서 손으로 한 번, 예약으로 한 번 성공한다. 다른 브랜치에서 시작한 실행은 token을 받지 못한다. 지출 상한의 동작이 확인돼 있다.
+- From a new clone, the TUI comes up by the order in the README (build the workspace, run). The owner converses with a real model in Korean, stops it, closes the app and **picks it from the session list** to continue.
+- After the fake model edits a file, the **diff screen** shows the same lines as `git diff` inside the sandbox. Control characters planted in the diff do not appear on screen, and the result of `git diff` is not in the requests the fake model received.
+- A fake model e2e starts the real binary in a PTY and checks start, conversation, resizing, exit and terminal restore, and a screen containing Korean interpreted with `vt100` equals the expectation.
+- Allocations per text piece do not grow between N and 10N messages, and an idle screen draws no frames.
+- **`live-llm`** succeeds once by hand and once by schedule on `main`. A run started from another branch does not get a token. The behavior of the spending limit has been confirmed.
 
-**켜지는 게이트.** `arch-check`의 FSD 규칙, 모양 예산, `fresh-clone`, `live-llm`. CP-10(TUI), CP-12(대화).
+**Gates turned on.** The FSD rules of `arch-check`, shape budgets, `fresh-clone`, `live-llm`. CP-10 (TUI), CP-12 (conversation).
 
-**티켓.** [#12](https://github.com/HyeokjaeChoi/PieCrust/issues/12)를 버릴 프로토타입이 아니라 제품 코드로 답한다. 승인과 확장 UI 요청은 M3에서 닫는다.
+**Tickets.** Answer [#12](https://github.com/HyeokjaeChoi/PieCrust/issues/12) with product code, not a throwaway prototype. Approvals and extension UI requests are closed in M3.
 
-### 8.6 M3. 승인이 경계를 연다 (macOS)
+### 8.6 M3. Approvals open the boundary (macOS)
 
-**목표.** 세 `Action`이 요청에서 결과까지 2.7절의 길을 지난다.
+**Goal.** The three `Action`s travel the way of section 2.7 from request to result.
 
-**먼저 필요한 것.** M2b의 코드, S4, S6, S7.
+**Needed first.** The code of M2b, S4, S6, S7.
 
-**순서.** 명세 머리글 초안 → 모델 검사 → 상태기계와 재생 → push → 도메인 → 호스트 명령. 뒤의 셋은 각각 다른 PR이다.
+**Order.** Draft of the specification header → model checking → state machine and replay → push → domains → host commands. The last three are separate PRs.
 
-**산출물.** `specs/approval.qnt`, 2.1절의 `approval`, `recovery`, `push`, `git`, `host_command`, `journal` 모듈, `sandbox::process_tree`, 확장의 `features/host-command`, TUI의 `features::approval`.
+**Deliverables.** `specs/approval.qnt`, the `approval`, `recovery`, `push`, `git`, `host_command` and `journal` modules of section 2.1, `sandbox::process_tree`, the extension's `features/host-command`, the TUI's `features::approval`.
 
-**종료 조건.**
+**Exit conditions.**
 
-- **push.** TUI에서 승인하면 화면에 나온 branch와 SHA가 가짜 git 서버에 도착한다. GitHub에도 도착하는 것은 CI에 secret이 없으므로 개발 컴퓨터에서 돌려 `docs/evidence/`에 적는다. 거부하면 아무것도 도착하지 않는다. 삭제, tag, 명령 둘, push option, 두 가지로 읽히는 요청, 깨진 pkt-line, 목록 밖 저장소는 묻지 않고 거부된다.
-- **도메인.** 승인하면 그 host만 열리고, 세션을 재개하면 다시 닫혀 있다. 요청한 연결이 먼저 끊겨도 승인 뒤의 재시도가 지나간다. 같은 host로 가는 연결 여럿은 한 번만 묻는다.
-- **호스트 명령.** 승인하면 `docker`와 `xcrun simctl` 명령이 하나씩 돌고 출력이 에이전트에 돌아온다(개발 컴퓨터에서 돌려 `docs/evidence/`에 적는다). 같은 명령을 다시 요청하면 다시 묻는다. 워크스페이스에 둔 같은 이름의 프로그램은 실행되지 않는다. 인수가 화면과 똑같이 도착하고, 환경에 표식 비밀이 없고, 상한을 넘은 출력은 잘린다. 중단하면 프로세스 트리가 끝난다.
-- 승인 화면에 2.7절의 고정 문구가 있고 CP-13이 통과한다. 변환이 바꾸는 필드가 든 요청은 화면에 뜨지 않고 거부된다.
-- 승인을 기다리는 중에 마지막 UI가 떠나고, 만료 전에 돌아온 UI가 답하면 수행된다.
-- 시험용 client 둘이 붙어 서로 다른 답을 보내면 먼저 온 것만 효력이 있고 둘 다 같은 결과를 받는다.
-- push와 호스트 명령 각각에서 의도를 기록한 직후와 수행 중에 세션 프로세스를 `kill -9`로 죽이고 다시 열면 "결과 알 수 없음"이 보이고 다시 수행되지 않는다. 같은 `Action`을 다시 요청하면 화면이 그 사실을 적는다.
-- 명세의 아홉 불변식이 통과하고 여덟 도달 확인이 모두 참이다. 재생이 여덟 실행과 임의 실행을 통과하고, 상태기계에 넣은 버그를 잡는다. 상태 수와 시간이 `docs/evidence/`에 있다.
-- 다른 대상의 첫 mutation 하한선이 커밋된다. 소유자가 하루 승인 횟수를 센다(R16).
+- **push.** Approving in the TUI makes the branch and SHA shown on screen arrive at the fake git server. That it arrives at GitHub too is run on a development computer, because CI has no secrets, and written in `docs/evidence/`. Refusing makes nothing arrive. Deletion, tags, two commands, push options, requests read two ways, broken pkt-lines and repositories outside the list are refused without asking.
+- **Domains.** Approving opens only that host, and resuming the session finds it closed again. Even if the requesting connection is cut first, the retry after approval passes. Several connections to the same host ask only once.
+- **Host commands.** Approving runs `docker` and `xcrun simctl` commands one at a time, and their output returns to the agent (run on a development computer and written in `docs/evidence/`). Requesting the same command again asks again. A program of the same name placed in the workspace is not run. Arguments arrive exactly as on screen, the environment has no marker secret, and output beyond the limit is cut. Stopping ends the process tree.
+- The approval screen has the fixed sentences of section 2.7 and CP-13 passes. A request with a field that the conversion would change is refused without being shown.
+- The last UI leaves while an approval is waiting, and if a UI that returns before expiry answers, it is performed.
+- Two test clients attached send different answers: only the first takes effect and both receive the same result.
+- For each of push and host command, if the session process is killed with `kill -9` right after recording intent and during execution and reopened, "result unknown" shows and it is not performed again. Requesting the same `Action` again, the screen says so.
+- The nine invariants of the specification pass and all eight reachability checks are true. Replay passes the eight runs and random runs and catches a bug put into the state machine. State count and time are in `docs/evidence/`.
+- The first mutation floor of the other subjects is committed. The owner counts approvals per day (R16).
 
-**켜지는 게이트.** `spec`, mutation 하한선, `model-deep`, `harness`의 타입과 테스트. CP-01, 02, 03, 06(git), 07(도메인 승인), 08(경합과 호스트 명령), 11(두 답), 12(TUI 승인), 13(TUI), 14.
+**Gates turned on.** `spec`, mutation floor, `model-deep`, types and tests of `harness`. CP-01, 02, 03, 06 (git), 07 (domain approval), 08 (races and host commands), 11 (two answers), 12 (TUI approval), 13 (TUI), 14.
 
-**티켓.** 해결 #11, #12.
+**Tickets.** Resolve #11, #12.
 
-### 8.7 M4. Linux와 WSL2가 같은 약속을 지킨다
+### 8.7 M4. Linux and WSL2 keep the same promises
 
-**목표.** M3까지의 TUI가 세 OS에서 같은 보장을 준다. GUI보다 위험이 크므로 먼저 한다.
+**Goal.** The TUI up to M3 gives the same guarantees on three OSes. It is riskier than the GUI, so it is done first.
 
-**먼저 필요한 것.** M3의 코드, S3의 Linux와 Windows 결과.
+**Needed first.** The code of M3, the Linux and Windows results of S3.
 
-**산출물.** `sandbox`의 `linux`(bwrap, seccomp, 중계기), 사본 `.git`과 commit을 꺼내 오는 단계([ADR 0009](adr/0009-sandbox-per-os.md)), 프로세스 정리, 전체 탈출 시험, 샌드박스가 안 될 때의 안내 문구.
+**Deliverables.** `linux` of `sandbox` (bwrap, seccomp, relay), the copy `.git` and the step of taking commits out ([ADR 0009](adr/0009-sandbox-per-os.md)), process cleanup, the whole escape test, the guidance sentences for when a sandbox is not possible.
 
-**종료 조건.**
+**Exit conditions.**
 
-- macOS, Linux, WSL2에서 탈출 시험이 건너뜀 없이 통과한다. UI의 socket에 닿으려는 probe도 들어 있다. AppArmor profile이 없는 Ubuntu 24.04에서는 해결 방법을 적은 문구와 함께 거부한다. 정책에 적은 loopback port가 세 곳에서 붙는다.
-- **commit 꺼내기.** Linux와 WSL2에서 에이전트의 commit이 사용자의 branch로 옮겨지고, 새 submodule 링크가 든 commit은 거부된다. 사용자가 그사이 commit했으면 덮어쓰지 않고 알린다. 심은 함정 22가지가 호스트에서 명령을 돌리지 못한다.
-- Linux와 WSL2에서 세션 프로세스를 강제로 죽이면 샌드박스의 적대적인 자손까지 남지 않는다.
-- **호스트 명령.** 공백, 따옴표, 끝의 역슬래시, 빈 문자열, 한글이 든 인수가 macOS, Linux, WSL2의 probe에 화면과 똑같이 도착한다. 중단하면 프로세스 트리가 끝난다.
-- **Windows(D-5).** UI와 세션 프로세스를 포함한 앱 전체가 WSL 안에서 돌고, 샌드박스 안에서 Windows 실행 파일 호출과 `/mnt/c` 접근이 막힌다. "호스트"는 그 WSL이다. README에 설치 절차가 있다. 네이티브 빌드는 그 절차를 가리키며 거부한다.
+- On macOS, Linux and WSL2 the escape tests pass without skipping. A probe that tries to reach the UI's socket is among them. On Ubuntu 24.04 without an AppArmor profile it refuses with a sentence that writes how to solve it. The loopback ports written in the policy connect in all three places.
+- **Taking commits out.** On Linux and WSL2 the agent's commits are moved to the user's branch, and a commit with a new submodule link is refused. If the user committed meanwhile, it does not overwrite and says so. The 22 planted traps cannot make commands run on the host.
+- Killing the session process by force on Linux and WSL2 leaves nothing, not even hostile descendants of the sandbox.
+- **Host commands.** Arguments containing spaces, quotes, a trailing backslash, empty strings and Korean arrive at the probe on macOS, Linux and WSL2 exactly as on screen. Stopping ends the process tree.
+- **Windows (D-5).** The whole app including UI and session process runs inside WSL, and calling Windows executables and access to `/mnt/c` are blocked inside the sandbox. The "host" is that WSL. The README has the installation procedure. The native build refuses, pointing to that procedure.
 
-**켜지는 게이트.** Linux와 WSL2의 CP-04, CP-08, CP-14, `sandbox-linux-restricted`, CodeQL.
+**Gates turned on.** CP-04, CP-08, CP-14 on Linux and WSL2, `sandbox-linux-restricted`, CodeQL.
 
-**티켓.** #8의 결정을 구현한다. 새 결정이 필요하면 ADR 0001을 고친다.
+**Tickets.** Implement the decision of #8. If a new decision is needed, revise ADR 0001.
 
-### 8.8 M5. GUI가 같은 기록을 재생하고 직접 돈다
+### 8.8 M5. The GUI replays the same records and runs by itself
 
-**목표.** rune GUI가 `core`와 프로토콜을 바꾸지 않고 붙는다.
+**Goal.** The rune GUI attaches without changing `core` or the protocol.
 
-**먼저 필요한 것.** M3의 코드. 세 OS에서 직접 도는 것은 M4의 코드.
+**Needed first.** The code of M3. Running itself on three OSes needs the code of M4.
 
-**순서.** 먼저 M2b와 M3에서 모은 기록을 화면에 재생하고, 그다음 `client`를 연결한다.
+**Order.** First replay on screen the records collected in M2b and M3, then connect `client`.
 
-**산출물.** `apps/gui`의 `app`, `pages::{chat, sessions, diff}`, `features::approval`, `shared`. `rune-kit`의 `Markdown`, `AnsiLog`, `TextArea`, `DiffView`. rune용 Renovate 규칙과 7일 검사. 색은 `Kit::neutral`을 쓴다.
+**Deliverables.** `app`, `pages::{chat, sessions, diff}`, `features::approval` and `shared` of `apps/gui`. `Markdown`, `AnsiLog`, `TextArea` and `DiffView` of `rune-kit`. The Renovate rules for rune and the 7-day check. Colors use `Kit::neutral`.
 
-**종료 조건.**
+**Exit conditions.**
 
-- 세 OS의 CI에서 headless GUI가 같은 기록을 재생하고, 승인에 묶인 모든 필드가 접근성 트리에 있으며, TUI와 같은 명령을 보낸다. 세션 목록과 diff 화면도 같은 예제에서 TUI와 같은 항목과 줄을 보여 준다.
-- 적대적 기록(깨진 글자, 아주 긴 줄, 깊은 중첩, 이미지와 링크)을 재생해도 signal로 죽지 않고 접속이 0이다.
-- 소유자가 GUI로 실제 모델과 한 사이클을 돌린다. 한글 입력, 포커스, 복사를 OS마다 손으로 확인한다. headless 테스트는 입력기를 시험하지 못한다.
-- **TUI와 GUI를 한 세션에 함께 붙인다.** 한쪽에서 승인하면 다른 쪽에 결과가 나온다. GUI를 강제로 죽여도 TUI의 대화가 이어지고, 다시 연 GUI가 같은 상태를 보인다.
-- **rune PR.** Renovate가 연 rune PR 하나가 7일이 되기 전에는 `repo-rules`에서 실패하고, 자동으로 병합되지 않으며, OS별 한글 점검을 적은 뒤 소유자가 병합하거나 닫는다.
-- `core`, `pi`, `protocol`, `boundary`, `policy`에 GUI 때문에 생긴 변경이 없다. 있으면 이유를 적는다. 멈춘 창은 frame을 그리지 않는다.
+- In CI on three OSes, the headless GUI replays the same records, every field tied to an approval is in the accessibility tree, and it sends the same commands as the TUI. The session list and diff screen also show the same items and lines as the TUI on the same examples.
+- Replaying hostile records (broken characters, very long lines, deep nesting, images and links) does not die by a signal and makes 0 connections.
+- The owner runs one cycle with a real model in the GUI. Korean input, focus and copy are checked by hand on each OS. Headless tests cannot test the input method.
+- **Attach the TUI and GUI to one session together.** Approving in one shows the result in the other. Killing the GUI by force, the TUI's conversation continues, and a reopened GUI shows the same state.
+- **rune PR.** One rune PR opened by Renovate fails in `repo-rules` before it is 7 days old, is not merged automatically, and after the Korean check per OS is written the owner merges or closes it.
+- There are no changes to `core`, `pi`, `protocol`, `boundary` or `policy` because of the GUI. If there are, write the reason. An idle window draws no frames.
 
-**켜지는 게이트.** GUI의 CP-10, 11, 12, 13. 바이너리 크기 보고. rune의 7일 검사.
+**Gates turned on.** CP-10, 11, 12, 13 of the GUI. Binary size report. The 7-day check of rune.
 
-**티켓.** #1의 "rune GUI의 화면 구성, core의 경계, rune 고정과 업그레이드".
+**Tickets.** "The rune GUI's screen layout, the boundary of core, rune pinning and upgrades" of #1.
 
-### 8.9 M6. v1을 닫는다
+### 8.9 M6. Closing v1
 
-**목표.** 지인이 README만 보고 빌드해 쓴다.
+**Goal.** An acquaintance builds and uses it by reading only the README.
 
-**먼저 필요한 것.** M5까지의 코드.
+**Needed first.** The code up to M5.
 
-**산출물.** 완성된 README(남는 위험, 호스트 명령과 push 승인의 뜻, 컨테이너 port, 권하는 key와 token 포함), 제3자 고지, 첫 수치 예산, git tag.
+**Deliverables.** The finished README (including remaining risks, the meaning of host command and push approvals, container ports, recommended key and token), third-party notices, the first numeric budgets, a git tag.
 
-**종료 조건.**
+**Exit conditions.**
 
-- `fresh-clone`이 cache 없이 세 OS에서 통과한다. 작성자가 아닌 사람이 README만 보고 빌드해 두 UI에서 각각 한 사이클을 끝낸다.
-- 릴리스 후보에서 `live-llm`이 성공하고, 소유자가 자기 키로 실제 모델 시험을 돌려 결과를 남긴다.
-- CP-01부터 CP-14까지 모두 필수이고 `docs/critical-paths.md`에 빈칸이 없다.
-- 수치 예산과 근거 측정이 `docs/evidence/`에 있다.
+- `fresh-clone` passes without cache on three OSes. A person who is not the author builds from the README only and finishes one cycle in each of the two UIs.
+- On the release candidate `live-llm` succeeds, and the owner runs the real model test with their own key and leaves the result.
+- CP-01 through CP-14 are all required and `docs/critical-paths.md` has no blanks.
+- The numeric budgets and the measurements behind them are in `docs/evidence/`.
 
-**켜지는 게이트.** 수치 예산 래칫.
+**Gates turned on.** The ratchet of numeric budgets.
 
-### 8.10 M7. 대화 옆의 패널
+### 8.10 M7. Panels beside the conversation
 
-**목표.** 두 UI에서 에이전트의 상태와 작업을 보고 다룬다. 소유자가 v1의 제외 목록에서 풀어 달라고 한 것이다: 파일, git, 실행 환경, 백그라운드 작업, MCP 상태, 지침, 기억.
+**Goal.** Both UIs show and handle the agent's state and work. This is what the owner asked to have released from v1's exclusion list: files, git, runtime environment, background jobs, MCP status, guidance, memory.
 
-**먼저 필요한 것.** M5의 코드. M6과 순서를 지킬 필요는 없다.
+**Needed first.** The code of M5. The order with M6 need not be kept.
 
-**순서.** 공통 틀(2.4절)과 그 위의 첫 두 기능, 그다음 여섯 갈래를 동시에: 상태와 슬래시 메뉴 / 파일과 `@` / git / 세션 / 실행 환경과 작업 / 지침, 기억, 할 일.
+**Order.** The common frame (section 2.4) and the first two features on it, then six tracks at once: status and slash menu / files and `@` / git / sessions / environment and jobs / guidance, memory, to-dos.
 
-**산출물.** 먼저 만든 것은 이렇다.
+**Deliverables.** What was made first is this.
 
-- **실행 환경.** 읽고 쓰는 경로, 허용한 도메인, 이 세션에서 승인한 host, push할 수 있는 저장소, port, 샌드박스, 프로그램 버전. 모두 밖에서 확인한 값이다. 버전은 설치된 파일에서 읽고 프로그램을 돌리지 않는다. 비밀과 그것이 있는 자리는 보이지 않는다. 웹 검색을 켜고 끄는 자리와 이 세션의 검색어 목록도 여기 있다([ADR 0020](adr/0020-web-search.md)).
-- **git.** branch와 upstream의 차이(마지막 fetch 기준), 이 세션의 commit이 있는 곳과 보관한 까닭, push의 결과, 보관한 commit을 가져오는 명령. push의 결과는 승인 기록에서만 온다. "커밋 요청"과 "PR에 쓸 글 요청"은 입력란에 글만 넣는다. branch 전환, ref 삭제, fetch는 하지 않는다.
-- **모델과 비용.** 모델과 추론 강도를 고르고, token, context, 비용, 압축, 재시도를 본다. 고른 것은 세션에 남아 다시 열어도 그대로다. 모델과 token은 pi가 말하는 값이다. 비용은 proxy가 API의 `usage`로 셈한 추정이고, 세션의 한도도 proxy가 지킨다. 빠른 모드와 거부할 때 대신 답할 모델은 사용자가 고른 것만 proxy가 요청에 써 넣는다([ADR 0015](adr/0015-cost-limit.md), CP-26).
+- **Runtime environment.** Paths read and written, allowed domains, hosts approved in this session, repositories that can be pushed to, ports, sandbox, program versions. All are values confirmed outside. Versions are read from installed files without running programs. Secrets and where they are do not show. The place to turn web search on and off and the list of this session's search queries are here too ([ADR 0020](adr/0020-web-search.md)).
+- **git.** The difference between branch and upstream (as of the last fetch), where this session's commits are and why they were kept aside, the result of push, the command to fetch kept commits. The result of push comes only from approval records. "Request a commit" and "request PR text" only put text into the input box. No branch switching, ref deletion or fetch.
+- **Model and cost.** Choose the model and reasoning effort, and see tokens, context, cost, compaction and retries. What is chosen stays in the session and is the same when reopened. Model and tokens are values pi says. Cost is an estimate that the proxy counts from the API's `usage`, and the proxy keeps the session's limit too. Only the fast mode and the fallback model for refusals that the user chose are written into requests by the proxy ([ADR 0015](adr/0015-cost-limit.md), CP-26).
 
-그 위에 여섯 갈래가 함께 쓰는 입구가 하나 더 있다.
+On top of that there is one more entrance that the six tracks share.
 
-- **슬래시 메뉴.** 글 맨 앞에 `/`를 쓰면 우리 패널과 명령, pi의 명령이 뜬다. 한글을 조합하는 동안에도 맞는 것이 보인다. 이름이 겹치면 우리 것이 이긴다. 없는 이름은 모델에 보내지 않는다.
+- **Slash menu.** Typing `/` at the very start of the text brings up our panels and commands and pi's commands. Matches show even while composing Korean. If names overlap, ours wins. A name that does not exist is not sent to the model.
 
-**종료 조건.**
+**Exit conditions.**
 
-- 기능마다 진짜 세션 프로세스와 pi, 가짜 모델로 끝까지 도는 시험이 하나 있다. 두 UI가 같은 것을 보인다.
-- 패널마다 어디서 온 값인지 적혀 있고, 승인이 언제나 그 위에 뜬다.
-- 새 CP를 소유자가 승인한다.
+- Each feature has one test that runs end to end with a real session process and pi and a fake model. Both UIs show the same.
+- Each panel writes where its values came from, and an approval always appears on top of it.
+- The owner approves the new CPs.
 
-**켜지는 게이트.** CP-15, CP-16.
+**Gates turned on.** CP-15, CP-16.
 
-## 9. 위험과 제외한 것
+## 9. Risks and what is excluded
 
-### 9.1 위험 등록부
+### 9.1 Risk register
 
-| # | 위험 | 신호 | 대응 |
+| # | Risk | Signal | Response |
 |---|---|---|---|
-| R1 | pi가 어떤 OS의 샌드박스에서 돌지 않는다 | S3 실패 | goose로 같은 시험. 하네스 결정을 다시 연다 |
-| R2 | WSL2에서 TUI나 GUI를 쓰기 불편하다 | 한글 입력, 클립보드, `/mnt/c`의 워크스페이스를 시험하지 않았다(S3) | M2b와 M5에서 손으로 확인한다. 네이티브를 다시 볼 조건은 [ADR 0009](adr/0009-sandbox-per-os.md) |
-| R3 | rune이 깨지거나 멈춘다. 외부 PR을 받지 않는다. 2026-10-22에 생겼고 릴리스가 없다. 자체 전체 테스트는 2026-12-23에 본 최근 60회에 성공이 하나도 없었다 ([macOS](https://github.com/anomalyco/rune/actions/workflows/macos-tests.yml), [Linux, Windows](https://github.com/anomalyco/rune/actions/workflows/linux-windows-tests.yml)). 원인은 모른다 | rune PR에서 우리 GUI 테스트 실패 | upstream의 초록불을 근거로 삼지 않는다. rune은 `apps/gui` 밖에 쓰지 않는다 |
-| R4 | toolchain이 rune과 맞지 않는다 | S2 실패, rune의 고정값 변경 | 2.8절의 대안 |
-| R5 | pi 업그레이드가 확장이나 RPC를 깬다. 새 LLM 필드가 허용 목록에 걸린다 | 계약 테스트, `tsc`, `live-llm` 실패 | 고정 버전에 머문다. 필요하면 ADR 0002의 SDK 호스트 단계로 |
-| R6 | push를 붙잡는 방식이 실제 GitHub나 큰 저장소에서 안 된다 | S4, 사용자 보고 | 거부한 뒤 다시 push하게 한다(S4) |
-| R7 | **UI의 메모리 결함으로 호스트 계정을 잃는다.** 프로세스를 나눠도 남는다 | 2.6절의 신호 | UI를 가두는 문제를 연다 |
-| R8 | 게이트가 느려서 끄게 된다 | Stop이나 push 시간, `--no-verify` | 바뀐 crate만 검사한다 |
-| R9 | CI의 디스크나 시간이 부족하다 | 디스크 부족, macOS job 대기 | nextest 분할 |
-| R10 | 에이전트가 기준을 낮춘다 | PR 요약의 게이트 파일 표시 | 막는 장치는 없고 소유자가 보는 것뿐이다(6.3절) |
-| R11 | 명세의 상태 공간이 크다. | S6과 M3 측정, 재생 실패 | PR은 작은 범위, 주간은 큰 범위. 재생은 직접 쓴 테스트로 바꾼다 |
-| R12 | 줄이지 않은 범위가 크다. 병합되지 않은 PR이 길게 쌓인다 | 상한 초과, 쌓인 PR의 수 | 멈추고 소유자에게 묻는다(D-4). 앞의 PR부터 병합한다 |
-| R13 | macOS `sandbox-exec`는 man page에 deprecated로 적혀 있다(로컬 확인) | 새 macOS의 탈출 시험 실패 | CP-05가 시작을 거부한다. 대체 수단을 ADR로 정한다 |
-| R14 | Anthropic Commercial Terms D.4의 경쟁 제품 조항이 해당하는지 모른다 ([약관](https://www.anthropic.com/legal/commercial-terms)) | | 소유자가 확인한다 |
-| R15 | **승인한 호스트 명령이 계정 전체를 넘겨준다.** 에이전트가 쓴 compose 파일이나 빌드 스크립트가 홈을 읽고 밖으로 보낼 수 있다. UI socket에 닿아 그 뒤의 요청을 스스로 승인할 수도 있다. "한 번씩"은 첫 적대적 명령까지만 뜻이 있다 | 승인 화면에서는 보이지 않는다 | 화면의 경고, 한 번씩만 승인, README. 기술로 막지 못한다 |
-| R16 | 승인 피로. `xcodebuild`를 매번 물으면 읽지 않고 누르게 된다(추론) | M3에서 센 하루 승인 횟수 | 횟수를 `docs/evidence/`에 적고 "기억하지 않는다"를 소유자가 다시 본다 |
-| R17 | 세션 프로세스가 남거나 상태가 어긋난다 | CP-08, CP-11 실패 | 세션 목록에서 도는 세션을 보고 끝낼 수 있게 한다. 상태 전체를 다시 보낸다 |
+| R1 | pi does not run in the sandbox of some OS | S3 fails | the same test with goose. Reopen the harness decision |
+| R2 | using the TUI or GUI on WSL2 is uncomfortable | Korean input, clipboard and a workspace on `/mnt/c` were not tested (S3) | checked by hand in M2b and M5. The conditions for looking at native again are in [ADR 0009](adr/0009-sandbox-per-os.md) |
+| R3 | rune breaks or stalls. It does not accept outside PRs. It was created on 2026-10-22 and has no release. Of its own last 60 full test runs seen on 2026-12-23, not one succeeded ([macOS](https://github.com/anomalyco/rune/actions/workflows/macos-tests.yml), [Linux, Windows](https://github.com/anomalyco/rune/actions/workflows/linux-windows-tests.yml)). The cause is unknown | our GUI tests fail on a rune PR | upstream's green light is not taken as grounds. rune is not used outside `apps/gui` |
+| R4 | the toolchain does not match rune | S2 fails, rune's pin changes | the alternative of section 2.8 |
+| R5 | a pi upgrade breaks the extension or RPC. A new LLM field is caught by the allow list | contract tests, `tsc`, `live-llm` fail | stay on the pinned version. If needed, go to the SDK host step of ADR 0002 |
+| R6 | the way of holding a push does not work on real GitHub or large repositories | S4, user reports | refuse and have it pushed again (S4) |
+| R7 | **A memory defect in the UI loses the host account.** It remains even with separate processes | the signals of section 2.6 | open the matter of confining the UI |
+| R8 | the gate is slow and gets turned off | Stop or push time, `--no-verify` | check only changed crates |
+| R9 | CI's disk or time is short | out of disk, macOS jobs queueing | split with nextest |
+| R10 | an agent lowers the bar | the gate file mark in the PR summary | there is no blocking device, only the owner looking (section 6.3) |
+| R11 | the state space of the specification is large. | measurements of S6 and M3, replay failure | small bounds for PRs, large bounds weekly. Replace replay with a hand-written test |
+| R12 | the scope that was not cut is large. Unmerged PRs pile up long | limit exceeded, number of stacked PRs | stop and ask the owner (D-4). Merge from the earliest PR |
+| R13 | macOS `sandbox-exec` is written as deprecated in the man page (confirmed locally) | escape tests fail on a new macOS | CP-05 refuses to start. Decide a replacement with an ADR |
+| R14 | it is unknown whether the competing product clause of Anthropic Commercial Terms D.4 applies ([terms](https://www.anthropic.com/legal/commercial-terms)) | | the owner checks |
+| R15 | **An approved host command hands over the whole account.** A compose file or build script written by the agent can read home and send it out. It can also reach the UI socket and approve later requests by itself. "One at a time" means something only up to the first hostile command | not visible on the approval screen | the warning on screen, approval one at a time, README. It cannot be blocked technically |
+| R16 | approval fatigue. If `xcodebuild` is asked about every time, one presses without reading (inference) | approvals per day counted in M3 | write the count in `docs/evidence/` and the owner looks again at "not remembered" |
+| R17 | the session process stays behind or its state diverges | CP-08, CP-11 fail | make running sessions visible in the session list and able to be ended. Send the whole state again |
 
-### 9.2 일부러 뺀 것
+### 9.2 What was left out on purpose
 
-M7이 푼 것은 8.10절에 있다. 아래는 그대로 뺀다.
+What M7 released is in section 8.10. The below stays left out.
 
-- 하네스 레이어의 기능은 M7의 목록에 있는 것만 만든다. ACP는 M7에서 넣었다([ADR 0017](adr/0017-editors-over-acp.md)).
-- 터미널, 서브에이전트, MCP의 OAuth 로그인. 소유자가 아직 정하지 않았다. 웹 미리보기는 내장 브라우저로 넣기로 했다([설계](design-browser.md)).
-- 승인을 끄는 모드, "항상 허용" 단추, 대화형 호스트 명령.
-- 세션 중 쓰기 경로나 loopback port 추가. GitHub 밖의 git 원격. LLM API의 서버 도구. 검색만은 밖에서 만든 요청으로 한다([ADR 0020](adr/0020-web-search.md)). proxy를 거친 GitHub API, Git LFS, tag, branch 삭제.
-- 세션보다 오래 사는 상주 데몬, 원격 접속, 설정 화면.
-- 커버리지 게이트, 화면 픽셀 비교, 시간 기준 성능 게이트, PR에서의 실제 모델 호출.
-- Intel macOS, arm64 Linux, arm64 Windows의 정기 CI. 그 플랫폼의 사용자가 생기면 켠다.
-- 구독 로그인, 필수인 둘째 모델 제공사. Anthropic의 키만으로 모두 쓸 수 있어야 한다.
+- Only the harness layer features in M7's list are made. ACP was put in in M7 ([ADR 0017](adr/0017-editors-over-acp.md)).
+- Terminal, subagents, MCP OAuth login. The owner has not decided yet. Web preview was decided to be added as a built-in browser ([design](design-browser.md)).
+- A mode that turns approvals off, an "always allow" button, interactive host commands.
+- Adding write paths or loopback ports during a session. git remotes outside GitHub. Server tools of the LLM API; only search is done with a request made outside ([ADR 0020](adr/0020-web-search.md)). The GitHub API through the proxy, Git LFS, tags, branch deletion.
+- A resident daemon that outlives sessions, remote access, a settings screen.
+- Coverage gates, screen pixel comparison, time-based performance gates, real model calls in PRs.
+- Regular CI for Intel macOS, arm64 Linux, arm64 Windows. Turned on when users of that platform appear.
+- Subscription login, a second model maker as a requirement. Everything must be usable with an Anthropic key alone.
 
-## 부록 A. 도구 판정
+## Appendix A. Tool verdicts
 
-### 지금 채택
+### Adopted now
 
-각 도구는 더 싼 것이 잡지 못하는 것을 적었다. 적을 말이 없어지면 지운다. CI 전용과 공급망 도구는 6.1절과 6.2절에 있다.
+For each tool, what cheaper ones do not catch is written. When there is nothing left to write, it is removed. CI-only and supply chain tools are in sections 6.1 and 6.2.
 
-| 도구 | 이것만 잡는 것 | 때 |
+| Tool | What only this catches | When |
 |---|---|---|
-| rustfmt, clippy, Cargo lint | 형식, 금지 API, 무시한 `Result`, panic, 이유 없는 예외, 쓰지 않는 의존성 | M1a |
-| `arch-check.mjs` | 새로 생긴 의존과 FSD 방향 위반. Cargo는 선언만 하면 허용한다 | M1a |
-| cargo-nextest | 멈춘 프로세스 테스트를 끝내고 flaky를 실패로 만든다 | M1a |
-| proptest | 사람이 떠올리지 못한 입력 분할과 경로 표기 | M1a |
-| cargo-mutants | 돌기만 하고 확인하지 않는 테스트 | M1a |
-| Swatinem/rust-cache | CI 시간만 줄인다. 효과가 측정되지 않으면 뺀다 | M1a |
-| `vt100`과 `portable-pty` (dev) | 메모리 화면으로는 안 보이는 escape 출력, 터미널 복원 실패 | M2b |
-| Quint와 TLC | 드문 순서에서 깨지는 규약, 명세와 다르게 움직이는 Rust 상태기계 | M3, 시험은 M0 |
-| `tsc --noEmit`, Biome, `node:test` | 확장의 타입, 형식과 금지 import, 동작 | M3 |
+| rustfmt, clippy, Cargo lint | format, banned APIs, an ignored `Result`, panic, exceptions without a reason, unused dependencies | M1a |
+| `arch-check.mjs` | newly made dependencies and FSD direction violations. Cargo allows anything declared | M1a |
+| cargo-nextest | ends a hung process test and makes flaky a failure | M1a |
+| proptest | input splits and path notations that a person did not think of | M1a |
+| cargo-mutants | tests that only run and check nothing | M1a |
+| Swatinem/rust-cache | only reduces CI time. Removed if no effect is measured | M1a |
+| `vt100` and `portable-pty` (dev) | escape output not seen with an in-memory screen, failure to restore the terminal | M2b |
+| Quint and TLC | protocols that break in rare orders, a Rust state machine that moves differently from the specification | M3, trial in M0 |
+| `tsc --noEmit`, Biome, `node:test` | the extension's types, format and forbidden imports, behavior | M3 |
 
-### 나중에와 기각
+### Later and rejected
 
-| 도구 | 판정 |
+| Tool | Verdict |
 |---|---|
-| Stateright | 재생이 놓친 순서 버그가 실제로 나오면. Rust `step`의 모든 순서를 작은 범위에서 직접 방문한다 |
-| StrykerJS, vitest | 4.4절의 조건에서 |
-| cargo-fuzz, Kani, Miri | 해석기에서 첫 버그가 나거나 순수 `unsafe`가 생기면 |
-| cargo-shear | toolchain을 1.99.1로 고정하면 |
-| dist, 출처 증명, macOS와 Windows 서명 | 바이너리를 처음 남에게 줄 때 |
-| `CODEOWNERS` | 에이전트에게 별도 GitHub 신원을 주면 (6.3절) |
-| 손으로 쓴 TLA+ | 기각. Quint가 같은 검사기를 쓰고 Rust와 이어진다 |
-| Verus, Creusot, loom | 기각. 증명 유지비가 크거나 우리에게 없는 문제를 푼다 |
-| lefthook, Nx, moon, just | 기각. `gate.sh`와 plain hook에 더 주는 것이 없다 |
-| ESLint와 typescript-eslint | 기각. 8.77.0은 TypeScript 7을 지원하지 않는다 ([npm](https://registry.npmjs.org/typescript-eslint/latest)). Biome을 쓴다 |
+| Stateright | if an order bug that replay missed actually appears. Visits every order of the Rust `step` directly in small bounds |
+| StrykerJS, vitest | under the conditions of section 4.4 |
+| cargo-fuzz, Kani, Miri | when the first bug appears in a parser or pure `unsafe` appears |
+| cargo-shear | if the toolchain is pinned to 1.99.1 |
+| dist, provenance attestation, macOS and Windows signing | when a binary is first given to others |
+| `CODEOWNERS` | if the agent gets a separate GitHub identity (section 6.3) |
+| hand-written TLA+ | rejected. Quint uses the same checker and connects to Rust |
+| Verus, Creusot, loom | rejected. The cost of maintaining proofs is high, or they solve problems we do not have |
+| lefthook, Nx, moon, just | rejected. They give nothing more than `gate.sh` and plain hooks |
+| ESLint and typescript-eslint | rejected. 8.77.0 does not support TypeScript 7 ([npm](https://registry.npmjs.org/typescript-eslint/latest)). Biome is used |
 
-## 부록 B. 1차 리뷰 (2026-12-23)
+## Appendix B. First review (2026-12-23)
 
-Fable 5.2 (xhigh)가 이전 설계를 보고 조건부 승인했다. 뒤에 달라진 것만 적는다.
+Fable 5.2 (xhigh) looked at the earlier design and gave conditional approval. Only what changed afterwards is written.
 
-- B-1(비신뢰 저장소에서 도는 호스트 git): 호스트에서 push하던 설계를 버리고 proxy가 요청을 붙잡는다. `gh`를 거쳐 되돌아온 길은 2B-1에서 줄였다.
-- G-01(에이전트가 게이트를 고치고 병합할 수 있다): 별도 계정안을 소유자가 뺐다. 구멍은 남아 있다(6.3절).
-- S-06(`Action`을 push 하나로): 호스트 명령과 도메인이 소유자의 결정으로 돌아왔다(R15).
-- **거절**: mutation을 M3로 미루기, 세션 목록과 diff와 실제 모델 시험의 삭제. 소유자가 요구한 것이다.
-- **받지 않은 minor**: M-04(M1b에 Linux launcher), C-06의 전원 차단 시험, G-08.
+- B-1 (host git running on an untrusted repository): the design of pushing from the host was dropped and the proxy holds the request. The way back through `gh` was narrowed in 2B-1.
+- G-01 (an agent can edit the gate and merge): the owner dropped the separate account proposal. The hole remains (section 6.3).
+- S-06 (make `Action` push only): host commands and domains came back by the owner's decision (R15).
+- **Rejected**: putting off mutation to M3, deleting the session list, diff and real model test. The owner demanded them.
+- **Minor ones not taken**: M-04 (a Linux launcher in M1b), the power cut test of C-06, G-08.
 
-## 부록 C. 2차 리뷰와 세 번째 개정 (2026-12-23)
+## Appendix C. Second review and third revision (2026-12-23)
 
-같은 리뷰어가 1차 뒤에 바뀐 설계를 보고 조건부 승인했다. 열 건 모두 수용했다. **이 개정 자체는 다시 리뷰받지 않았다.**
+The same reviewer looked at the design changed after the first and gave conditional approval. All ten items were accepted. **This revision itself was not reviewed again.**
 
-| ID | 고친 것 |
+| ID | What was fixed |
 |---|---|
-| 2B-1 blocker | 호스트 명령의 작업 디렉터리를 뿌리와 빈 디렉터리 둘로. `gh`는 뿌리에서 거부. `.git` 규칙은 S3의 결과로 (2.7절, CP-14) |
-| 2B-2 blocker | 마일스톤마다 먼저 필요한 것, 소유자 일 목록, PR 쌓기 (8절, 6.3절) |
-| 2M-1 | LLM 요청의 header와 본문을 허용 목록으로. 리뷰가 들지 않은 메시지 안의 도구 정의와 URL 이미지, PDF도 막는다 (2.6절, CP-06) |
-| 2M-2 | 도메인 요청을 연결이 아니라 host에 묶음 (2.7절, 불변식 3과 7) |
-| 2M-3 | push 요청을 proxy가 새로 만듦. capability 허용 목록 (2.7절, S4) |
-| 2M-4 | push 화면의 고정 문구, Workflows 권한을 뺀 token (2.7절) |
-| 2M-5 | 변환이 값을 바꾸는 승인 필드는 거부. 인수의 줄바꿈만 예외 (2.7절) |
-| 2M-6 | 정책 파일의 `loopback_ports` (2.7절, CP-04, CP-08) |
-| 2M-7 | 빌드 ID, 짧은 socket 경로, 시작과 끝의 순서. Windows는 주인 확인 대신 임의의 pipe 이름 (2.6절, 8.4절) |
-| 2M-8 | 요청 ID에 시작마다 새 값, 여덟 번째 실행. 대기 상한은 리뷰의 1 대신 요청 3, 상한 2 (4.2절) |
+| 2B-1 blocker | the working directory of host commands to the two of root and empty directory. `gh` is refused at the root. The `.git` rule by the results of S3 (section 2.7, CP-14) |
+| 2B-2 blocker | what is needed first per milestone, the list of the owner's tasks, stacking PRs (section 8, section 6.3) |
+| 2M-1 | header and body of the LLM request by an allow list. Tool definitions inside messages and URL images and PDFs, which the review did not raise, are blocked too (section 2.6, CP-06) |
+| 2M-2 | domain requests tied to the host, not the connection (section 2.7, invariants 3 and 7) |
+| 2M-3 | the proxy makes the push request anew. Capability allow list (section 2.7, S4) |
+| 2M-4 | fixed sentences on the push screen, a token without the Workflows permission (section 2.7) |
+| 2M-5 | approval fields whose values the conversion changes are refused. The only exception is a line break in an argument (section 2.7) |
+| 2M-6 | `loopback_ports` of the policy file (section 2.7, CP-04, CP-08) |
+| 2M-7 | build ID, short socket path, start and end order. On Windows a random pipe name instead of an owner check (section 2.6, section 8.4) |
+| 2M-8 | a new value per start in the request ID, an eighth run. Waiting limit: requests 3 and limit 2 instead of the review's 1 (section 4.2) |
 
-함께 반영한 것: S1의 결과, pi 1.10.0, 라이선스, D-2와 D-3과 D-5의 확정, minor, 1차의 S-18과 A-07.
+Also reflected together: the results of S1, pi 1.10.0, the license, the settling of D-2, D-3 and D-5, minors, and S-18 and A-07 of the first.
