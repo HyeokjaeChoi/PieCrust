@@ -248,10 +248,9 @@ fn has_aside(json: &Json<'_>) -> bool {
         |message| matches!(message.member("role"), Some(Json::Text(role)) if role == "user"),
     );
     let text = match last.and_then(|message| message.member("content")) {
+        // Of the parts of a message, only one of text has a `text`.
         Some(Json::List(parts)) => match parts.as_slice() {
-            [part] if matches!(part.member("type"), Some(Json::Text(kind)) if kind == "text" || kind == "input_text") => {
-                part.member("text")
-            }
+            [part] => part.member("text"),
             _ => None,
         },
         content => content,
