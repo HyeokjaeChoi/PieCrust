@@ -305,10 +305,17 @@ test("a stopped run does not wait for an explorer that does not leave", watched,
   assert.equal(at.updates.length, updates);
 });
 
-test("an explorer ends when its time or its turns are up", watched, async () => {
-  // While a tool of it runs.
-  const late = new Pi({ turns: 40, milliseconds: 500 });
-  assert.match(await late.call([{ task: "hang" }]), /limit[\s\S]*so far/);
+test("an explorer ends when its time or its turns are up", watched, async (t) => {
+  // While a tool of it runs. Its time is up once it has said something, however long it took to start.
+  const late = new Pi({ turns: 40, milliseconds: 54_321 });
+  const timers = t.mock.method(globalThis, "setTimeout");
+  const answers = late.call([{ task: "hang" }]);
+  await late.reading(1);
+  const limits = timers.mock.calls.filter(({ arguments: [, time] }) => time === 54_321);
+  timers.mock.restore();
+  assert.equal(limits.length, 1);
+  limits[0]?.arguments[0]();
+  assert.match(await answers, /limit[\s\S]*so far/);
   assert.equal(late.note().explorers[0]?.state, "Limit");
 
   const long = new Pi({ turns: 3, milliseconds: 60_000 });
