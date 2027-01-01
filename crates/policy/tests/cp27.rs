@@ -10,7 +10,8 @@ use std::time::Duration;
 use piecrust_policy::cost::{End, MODELS, known};
 use piecrust_policy::makers::{self, Maker};
 use piecrust_policy::search::{
-    ANTHROPIC, By, Found, MAX_BODY, OPENAI, Query, Refusal, Searched, Searches, by, read, refused,
+    ANTHROPIC, By, Found, MAX_BODY, OPENAI, Query, Refusal, SEARCHERS, Searched, Searches, by,
+    named, read, refused,
 };
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -128,6 +129,11 @@ fn cp27_change_of_maker_moves_the_search_unasked() {
         let ids: Vec<&str> = keys.iter().map(|maker| maker.id).collect();
         assert_eq!(found, expected, "{ids:?}");
     }
+    // An order names the company by its id.
+    for searcher in SEARCHERS {
+        assert_eq!(named(searcher.maker.id), Some(searcher));
+    }
+    assert_eq!(named(other.id), None);
 }
 
 /// The user could not see it in the list.
@@ -527,6 +533,7 @@ fn cp27_failed_search_is_told_as_an_answer() {
         (400, "Claude Console"),
         (401, "key"),
         (403, "key"),
+        (404, "refuses to search (404)"),
         (429, "too many"),
         (529, "(529)"),
     ] {
