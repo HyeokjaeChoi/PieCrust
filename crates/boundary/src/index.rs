@@ -276,14 +276,25 @@ impl Held {
     }
 
     /// Takes away what was written for a new session that could not be made. Nobody has opened it.
-    pub fn unmake(&self) {
-        // First, because it puts the session into the list.
+    /// Says whether it is certain that the list will not have it.
+    pub fn unmake(&self) -> bool {
+        // First, because it puts the session into the list, and on the disk too.
+        let about = match fs::remove_file(self.directory.join(ABOUT)) {
+            Ok(()) => File::open(&self.directory).and_then(|directory| directory.sync_all()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        };
+        if about.is_err() {
+            // Its limit stays with it.
+            return false;
+        }
         for name in [ABOUT, RECORD, VIEW, IMAGES, NAME, COSTS, RESTORE] {
             let file = self.directory.join(name);
             // With what `replace` had not renamed yet. Neither may be there.
             drop(fs::remove_file(file.with_extension("new")));
             drop(fs::remove_file(file));
         }
+        true
     }
 
     pub(crate) fn directory(&self) -> &Path {
@@ -344,4 +355,30 @@ impl Held {
 
 fn read<T: DeserializeOwned>(file: &Path, limit: u64) -> Option<T> {
     serde_json::from_str(&small_text(file, limit).ok()?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cp34_part_that_could_not_be_taken_away_gives_its_share_back() {
+        let home = std::env::temp_dir().join(format!("piecrust-unmake-{}", std::process::id()));
+        drop(fs::remove_dir_all(&home));
+        fs::create_dir(&home).unwrap();
+        let held = hold(&Places::new(&home), &SessionId::new(1))
+            .unwrap()
+            .unwrap();
+        let (about, costs) = (held.directory.join(ABOUT), held.directory.join(COSTS));
+        // Nothing was written, or everything.
+        assert!(held.unmake());
+        fs::write(&about, "{}").unwrap();
+        fs::write(&costs, "{}").unwrap();
+        assert!(held.unmake() && !about.exists() && !costs.exists());
+        // One that cannot be removed.
+        fs::create_dir(&about).unwrap();
+        fs::write(&costs, "{}").unwrap();
+        assert!(!held.unmake() && costs.exists());
+        fs::remove_dir_all(&home).unwrap();
+    }
 }

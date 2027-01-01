@@ -204,8 +204,7 @@ impl Lead {
                 Err(why) => {
                     // No part has started, so nothing of their shares is spent.
                     for one in &held {
-                        one.unmake();
-                        self.take_back(look.share);
+                        self.unmake(one, look.share);
                     }
                     return Err(why);
                 }
@@ -230,14 +229,22 @@ impl Lead {
         if let Some(share) = look.share {
             self.team.division.give(share)?;
         }
-        let keep = || {
-            let held = index::hold(&self.places, &id).map_err(|refusal| refusal.to_string())?;
-            let held = held.ok_or("세션의 ID가 이미 있습니다. 다시 하세요")?;
-            let kept = self.keep(&held, part, membership, (folder, apart), look);
-            kept.inspect_err(|_| held.unmake())?;
-            Ok(held)
-        };
-        keep().inspect_err(|_| self.take_back(look.share))
+        let held = index::hold(&self.places, &id).map_err(|refusal| refusal.to_string());
+        let held =
+            held.and_then(|held| held.ok_or("세션의 ID가 이미 있습니다. 다시 하세요".to_owned()));
+        // Nothing was written.
+        let held = held.inspect_err(|_| self.take_back(look.share))?;
+        let kept = self.keep(&held, part, membership, (folder, apart), look);
+        kept.inspect_err(|_| self.unmake(&held, look.share))?;
+        Ok(held)
+    }
+
+    /// A part that stays in the list can be opened and spends its share, so the lead does not get
+    /// that back.
+    fn unmake(&self, held: &Held, share: Option<u64>) {
+        if held.unmake() {
+            self.take_back(share);
+        }
     }
 
     fn keep(

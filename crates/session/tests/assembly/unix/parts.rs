@@ -409,8 +409,9 @@ pub(crate) fn cp34_task_is_sent_twice() -> Tried {
     fs::create_dir_all(in_the_way.join("x")).map_err(said)?;
     let mut part = home.open(Open::Existing(id.to_string()))?;
     part.until(|session| {
+        // The first time was the one above.
         let said = words(session).concat();
-        said.contains("아직 보내지 않았습니다") && !model(session).is_empty()
+        said.matches("아직 보내지 않았습니다").count() == 2 && !model(session).is_empty()
     })?;
     home.end(&mut part)?;
     same("sent", asked(&home).len(), 0)?;
@@ -502,6 +503,8 @@ pub(crate) fn cp34_part_changes_the_folder_or_branch_of_another() -> Tried {
     same("opened", ui.opens(&[second.clone()])?, vec![Ok(())])?;
     until_asked(&home, 1)?;
     let (theirs, branch) = of(&home, second.as_str())?;
+    // The rules of the sandbox go by the real path.
+    let theirs = fs::canonicalize(theirs).map_err(said)?;
     let state = "git for-each-ref --format='%(refname) %(objectname)' refs/heads/main \
                  refs/heads/piecrust; git status --porcelain; cat plain";
     let here = "git status --porcelain --untracked-files=all; cat plain";
