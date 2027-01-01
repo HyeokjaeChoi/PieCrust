@@ -7,6 +7,7 @@ use rune_kit::markdown::{Highlight, InputEdit, InputTransform};
 use rune_kit::{Markdown, MarkdownStyle, MissingImage};
 use rune_markdown::{Event, Options, Parser, Tag, TagEnd};
 
+use super::code;
 use super::theme::{self, Kit};
 
 /// rune breaks a line between any two Hangul syllables and has no `word-break: keep-all`. A word
@@ -35,7 +36,7 @@ pub(crate) fn prose<S: 'static>(
         // Mono looks larger and heavier than the words around it at their size.
         .inline_code_font(0.85, 400.0)
         .link_underline(k.fg.link);
-    Markdown::new(source)
+    let words = Markdown::new(source)
         .key(key)
         .style(style)
         // The ranges of `found` and of the parser stay those of the source.
@@ -53,7 +54,14 @@ pub(crate) fn prose<S: 'static>(
         // Its menu would open the address without asking.
         .link_menu(false)
         .on_link_tx(link)
-        .on_link_key(())
+        .on_link_key(());
+    // While it grows, each new part of a block would be plain for a frame.
+    let words = if grows {
+        words
+    } else {
+        words.highlighter(code::highlighter(k))
+    };
+    words
         .build(k)
         // A part of the whole conversation, so that a selection goes on into the next message.
         .selection_group(false)

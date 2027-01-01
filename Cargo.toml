@@ -48,6 +48,8 @@ debug = false
 # their time when unoptimised. Debug assertions and overflow checks stay on.
 [profile.dev.package.rune-el]
 opt-level = 2
+[profile.dev.package.rune-highlights]
+opt-level = 2
 [profile.dev.package.rune-font]
 opt-level = 2
 [profile.dev.package.rune-motion]
