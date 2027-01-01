@@ -218,6 +218,9 @@ pub(super) struct State {
     last: u32,
     /// The number of the last question of a page.
     asked: u32,
+    /// How many windows of pages are gone, which a test has no other way to know.
+    #[cfg(test)]
+    pub(super) gone: usize,
     /// New ones that came before Chrome said which one is ours.
     windows: Vec<Window>,
     /// The frames that Chrome keeps apart because they are of another site, at any depth: the tab

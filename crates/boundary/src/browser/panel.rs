@@ -481,13 +481,22 @@ impl State {
             return Ok(());
         }
         let number = tab.number;
+        #[cfg(test)]
+        {
+            self.gone += 1;
+        }
         for input in std::mem::take(&mut tab.down.held) {
             self.put(number, input, policy)?;
         }
         Ok(())
     }
 
-    fn put(&mut self, number: u32, input: Input, policy: &Mutex<Policy>) -> Result<(), Gone> {
+    pub(super) fn put(
+        &mut self,
+        number: u32,
+        input: Input,
+        policy: &Mutex<Policy>,
+    ) -> Result<(), Gone> {
         let writes = matches!(
             input,
             Input::Key { .. } | Input::Preedit(_) | Input::Commit(_)

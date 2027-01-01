@@ -1185,7 +1185,23 @@ async fn cp24_input_beside_a_new_window_is_lost() {
         };
         let until = tokio::time::Instant::now() + PATIENCE;
         chrome.wait(until, stands).await.expect("no window");
-        ui.clicks(20, 70, 1);
+        // Chrome may tell of the window after the new tab is shown, so the button is pressed in
+        // the first tab, whichever the user looks at by then.
+        let pressed = chrome.change(|state| {
+            for does in [Mouse::Presses, Mouse::LetsGo] {
+                let two = Input::Mouse {
+                    does,
+                    x: 20,
+                    y: 70,
+                    button: Button::Left,
+                    clicks: 1,
+                    held: Held::default(),
+                };
+                state.put(first, two, &chrome.policy)?;
+            }
+            Ok(())
+        });
+        assert!(pressed.is_ok());
         ui.until("the new one", |ui| {
             ui.seen.tabs.len() == tabs && ui.seen.shown != Some(first)
         })
@@ -2147,6 +2163,10 @@ async fn cp24_input_of_the_user_does_something_else() {
     ui.titled("other").await;
     ui.until("one more", |ui| ui.seen.tabs.len() == tabs + 1)
         .await;
+    // Until Chrome has told of the window and it is gone, what is pressed in the page is lost.
+    let gone = |state: &chrome::State| (state.gone > 0).then_some(());
+    let until = tokio::time::Instant::now() + PATIENCE;
+    world.chrome().wait(until, gone).await.expect("a window");
     ui.back_to(first).await;
     ui.clicks(20, 270, 1);
     ui.until("the host", |ui| {
