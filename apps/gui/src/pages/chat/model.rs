@@ -315,7 +315,7 @@ impl Chat {
             if self.tray.turn(clock) {
                 self.sight.lose();
             }
-            if self.sight.turn(now, tx, sight) {
+            if self.sight.turn(now, tx, move |state| Some(sight(state))) {
                 self.tray.on_screen(clock, |_| true);
             }
             if let Some(at) = self.tray.opens_at(clock) {

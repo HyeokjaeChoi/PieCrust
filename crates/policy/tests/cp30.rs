@@ -426,7 +426,8 @@ fn cp30_advice_comes_from_another_maker_or_from_a_weaker_model() {
                 continue;
             };
             assert_eq!(of(asked.id), Some(maker), "{}", model.id);
-            assert!(asked.price.output > model.price.output, "{}", model.id);
+            let [asked, asks] = [asked, model].map(|model| model.price.expect("a price").output);
+            assert!(asked > asks, "{}", model.id);
         }
     }
 }

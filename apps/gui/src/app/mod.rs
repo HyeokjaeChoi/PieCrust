@@ -911,7 +911,7 @@ impl App {
             Request::Diagnose => self.diagnose(),
             Request::PickPlugin => self.pick_plugin(tx),
             Request::RemovePlugin(name) => {
-                self.dialog = Some(Dialog::Ask(Question::RemovePlugin(name)));
+                self.dialog = Some(Dialog::Ask(Question::RemovePlugin(name), Held::default()));
             }
         }
         self.follow_desk();
@@ -1212,7 +1212,7 @@ impl App {
             }
             // Its panel may cover the conversation, and a second Enter shall not land in the input.
             Some(
-                Dialog::Offer(..) | Dialog::SignIn(..) | Dialog::Ask(Question::RemovePlugin(_)),
+                Dialog::Offer(..) | Dialog::SignIn(..) | Dialog::Ask(Question::RemovePlugin(_), _),
             ) => panel::focus(None, tx),
             // Back to the switch, if its panel is still there.
             Some(Dialog::Search(..))
