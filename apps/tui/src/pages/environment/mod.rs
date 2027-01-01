@@ -28,9 +28,19 @@ pub(crate) const ENTRY: Entry = Entry {
 };
 
 /// What the user reads before the search is on.
-#[derive(Default)]
 struct Confirm {
+    /// What the words on the screen are about. The yes is for this and nothing else.
+    of: Switch,
     consent: Consent,
+}
+
+impl Confirm {
+    fn about(of: &Switch) -> Self {
+        Self {
+            of: of.clone(),
+            consent: Consent::default(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -142,7 +152,7 @@ impl Overlay for Page {
             if switch.on {
                 return Reply::Send(Command::Order(switch.order.clone()));
             }
-            self.confirm = Some(Confirm::default());
+            self.confirm = Some(Confirm::about(switch));
             return Reply::Redraw;
         };
         if keys::ESCAPE.is(key) {
@@ -169,6 +179,14 @@ impl Overlay for Page {
             self.confirm = None;
             return self.draw_all(frame, area, session);
         };
+        // Of another company the user has read nothing yet: it is asked anew.
+        if self
+            .confirm
+            .as_ref()
+            .is_some_and(|confirm| confirm.of != *asked)
+        {
+            self.confirm = Some(Confirm::about(asked));
+        }
         match &mut self.confirm {
             Some(confirm) => confirm.draw(frame.buffer_mut(), area, &asked.about),
             None => self.draw_all(frame, area, session),

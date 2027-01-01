@@ -254,3 +254,28 @@ fn cp27_search_without_its_key_is_offered_or_not_said_why() {
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), []);
 }
+
+/// The company follows the model, and the model can be another one than a moment ago.
+#[test]
+fn cp27_yes_goes_to_a_company_whose_words_were_not_read() {
+    let uses = |id| {
+        Event::Reported(Report::Uses {
+            model: Some(model(id)),
+            effort: Effort::Off,
+        })
+    };
+    let both = listed(&["claude-sonnet-5-5", "gpt-6-luna"]);
+    let mut ui = Ui::after(80, 24, [both, uses("claude-sonnet-5-5")]);
+    ui.open_environment();
+    ui.key(KeyCode::Enter, NONE);
+    assert!(ui.asks_to_search(), "{}", ui.screen());
+    ui.wait();
+    ui.events([uses("gpt-6-luna")]);
+    ui.sent();
+    // The new words have only just come onto the screen.
+    ui.press_too_early(KeyCode::Char('y'));
+    assert_eq!(ui.sent(), []);
+    assert!(ui.has_whole(&question("OpenAI")), "{}", ui.screen());
+    ui.key(KeyCode::Char('y'), NONE);
+    assert_eq!(ui.sent(), turn_on("openai"));
+}
