@@ -772,7 +772,8 @@ impl Overlay for Page {
         }
         if let Some(confirm) = &mut self.state.confirm {
             confirm.look();
-            if let Some(part) = shown {
+            // A letter may need two columns behind the quote.
+            if let Some(part) = shown.filter(|_| area.width >= theme::INDENT + 3) {
                 // Twice, so that `Steady` takes no row of difference for rounding.
                 let layout = [rows.len() * 2, usize::from(area.width) * 2];
                 confirm.seen(part.start * 2..part.end * 2, layout);

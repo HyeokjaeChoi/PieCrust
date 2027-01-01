@@ -37,7 +37,11 @@ struct Page {
 impl Page {
     /// Opened from the page of branches, with its form and CI answered.
     fn open(height: u16, title: &str, body: &str) -> Self {
-        let mut ui = Ui::after(80, height, fixtures::proposing(title, body));
+        Self::sized(80, height, title, body)
+    }
+
+    fn sized(width: u16, height: u16, title: &str, body: &str) -> Self {
+        let mut ui = Ui::after(width, height, fixtures::proposing(title, body));
         let now = Instant::now();
         ui.at(now);
         ui.command("/브랜치");
@@ -151,6 +155,22 @@ fn cp33_long_line_loses_a_letter_on_the_screen() {
         let shown: String = rows.map(|(_, words)| words.trim()).collect();
         assert_eq!(shown, format!("{title}{body}"));
     }
+}
+
+#[test]
+fn cp33_window_without_room_for_a_letter_counts_as_read() {
+    let sent = (3..16).map(|width| {
+        let mut page = Page::sized(width, 60, "제목", "본문");
+        page.confirm();
+        let seen = page.read();
+        page.pass(HOLD);
+        let sent = !page.yes().is_empty();
+        let shown = "제목본문".chars().all(|letter| seen.contains(letter));
+        assert!(shown || !sent, "{width}:\n{seen}");
+        sent
+    });
+    let sent: Vec<bool> = sent.collect();
+    assert!(sent.contains(&true) && sent.contains(&false), "{sent:?}");
 }
 
 #[test]
