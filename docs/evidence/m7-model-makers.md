@@ -81,7 +81,7 @@ OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 �
 | 제공사 | 모델과 값 (입력 / cache 읽기 / 출력) | 값이 달라지는 때 | 최대 출력에 생각이 드나 |
 |---|---|---|---|
 | OpenAI | `gpt-6.3-astra` 8/0.40/40, `gpt-6.2-sol` 2/0.10/10, `gpt-6.1-terra` 1/0.05/5, `gpt-6-luna` 0.10/0.01/0.50 [openai-pricing] | 입력이 272,000을 넘으면 요청 전체가 긴 입력의 값: astra 16/0.80/60, sol 4/0.20/15, terra 2/0.10/7.50, luna 0.20/0.02/0.75. cache 쓰기는 30분 1.25배, 12시간 2.5배. 지역을 정한 host는 10% 더(2026-03-05부터 나온 모델) [openai-residency]. 요청에 `service_tier`가 없으면 project의 설정을 따르고, 그것이 Fast면 더 비싸다 [openai-create] [openai-fast] | 예 [openai-reasoning] |
-| Google | `gemini-4-carbon` 4/0.20/20, `gemini-4-neon` 3/0.15/15, `gemini-4-hydrogen` 1.50/0.075/7.50 | 2027-01-12부터 cache 쓰기가 입력의 1.25배. 표의 값은 그렇게 이미 센다 [google-pricing] | 예 [google-thinking] |
+| Google | `gemini-4-carbon` 4/0.20/20, `gemini-4-neon` 3/0.15/15, `gemini-4-hydrogen` 1.50/0.075/7.50 | From 2027-01-12 a cache write costs 1.25 times the input. The prices of the table already count it so [google-pricing] | Yes [google-thinking] |
 | xAI | `grok-4.7` 2/0.50/6 [xai-pricing] | 입력이 200,000에 닿으면 요청 전체가 4/1/12. 미국 host는 10% 더 [xai-regions]. cache 쓰기의 값은 따로 없어 입력과 같게 센다 | 아니오. 보이는 답만 묶고 생각과 함수 호출은 묶지 않는다 [xai-resp] |
 | Meta | `muse-spark-1.3` 1.25/0.15/4.25, `muse-ember-1.1` 0.07/0.002/0.35 [meta-pricing] | 두 모델은 입력이 길어도 같은 값이다. cache 쓰기의 값은 따로 없어 입력과 같게 센다 | 예 [meta-resp] |
 | DeepSeek | `deepseek-flash` 0.30/0.006/1.20, `deepseek-v4-pro` 1.32/0.044/3.96 [deepseek-pricing] | 붐비는 시간의 값이다. 그 밖에는 절반 | 그렇게 읽히나 한 문장으로 적힌 곳이 없다. `max_tokens`의 기본값이 생각하지 않을 때 8K, 생각할 때 64K(`reasoning_effort: "max"`일 때 128K까지), 문서상 상한은 384K(`393_216`)다 [deepseek-chat]. 진짜 키로 확인하기 전까지 상한을 잡아 둔다 |
@@ -99,11 +99,11 @@ OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 �
 - MiniMax는 `usage`의 네 수(`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`)를 답의 끝에 모두 적는다. 첫 event의 `input_tokens`는 문서의 예에서 0이라 셈에 쓰지 않는다. Anthropic은 첫 event에 입력을 적고, 끝에는 바뀐 것만 적을 수 있다 [minimax-messages].
 - `usage`는 흐르는 답의 끝에 온다. Chat은 `stream_options.include_usage`를 넣어야 한다. cache는 `prompt_tokens_details.cached_tokens`가 보통이고 DeepSeek은 `prompt_cache_hit_tokens`, StepFun은 `usage.cached_tokens`다.
 - StepFun은 흐르는 답의 조각마다 `usage`를 넣고, 끝나지 않은 조각의 `finish_reason`은 빈 글이다 [step-chat]. Mistral은 말하지 않아도 끝에 넣는다 [mistral-chat]. Upstage의 답은 모델을 `solar-pro-4-260806`처럼 여섯 자리 날짜를 붙여 부른다 [upstage-chat].
-- 이미지 한 장의 가장 큰 token 수를 적은 곳은 Anthropic(4,784), DeepSeek(1,024) [deepseek-vision], Alibaba의 `qwen3.8-flash`(16,384) [qwen-vision], 아래의 Google이다. MiniMax의 약 5,000은 "rough"라고 적혀 있고 [minimax-anthropic], Xiaomi의 8,192는 "참고용"이라 [xiaomi-image] 가장 큰 수로 쓰지 않는다. 나머지는 찾지 못했다. `deepseek-v4-pro`와 `solar-pro-4`는 이미지를 받지 않는다.
+- 이미지 한 장의 가장 큰 token 수를 적은 곳은 Anthropic(4,784), DeepSeek(1,024) [deepseek-vision], Alibaba의 `qwen3.8-flash`(16,384) [qwen-vision]다. Google states one too (below). MiniMax의 약 5,000은 "rough"라고 적혀 있고 [minimax-anthropic], Xiaomi의 8,192는 "참고용"이라 [xiaomi-image] 가장 큰 수로 쓰지 않는다. 나머지는 찾지 못했다. `deepseek-v4-pro`와 `solar-pro-4`는 이미지를 받지 않는다.
 - OpenAI는 32×32 화소의 patch 수에 모델의 배수를 곱해 token으로 세고, 한 장이 30,000 patch를 넘으면 거부한다 [openai-images]. `detail`이 `high`이면 `gpt-6-astra`와 `gpt-5.6`에서 2,500 patch까지 줄이므로, 배수 1.2로 3,000 token이 가장 크다. 그런데 배수와 크기의 표에도, 그 회사의 계산기 [openai-calc]에도 **위의 네 모델은 이름이 없고**, 문서는 다른 모델의 한계가 다를 수 있다고 적는다. 네 모델의 쪽 [openai-models]에는 이미지를 받는다는 말만 있다. 그래서 한 장이 많아야 몇 token인지 모르는 것으로 본다. 2026-12-26에 다시 읽었다. 이름이 표에 오르면 `detail`을 `high`로 묶고 그 수를 쓴다.
 - xAI는 이미지 한 장의 크기(25 MiB)만 적고 token 수도, 세는 식도 적지 않는다 [xai-images]. 값의 쪽은 이미지 token이 있다고만 한다 [xai-pricing]. 2026-12-26에 다시 읽었다.
-- Google은 `mediaResolution`이 이미지에 쓸 token의 가장 큰 수("maximum number of tokens")를 정한다고 적는다 [google-media]. Gemini 4와 3에서 한 장은 LOW 280, MEDIUM 560, HIGH 1,120, 한 부분에만 정할 수 있는 ULTRA_HIGH 2,240이고, 정하지 않으면 1,120이다. 권장 표는 1,120을 "Max Tokens"라고 부르고, 수의 표는 어림수라고 한다. 그래서 가장 높은 단계보다 큰 **2,500**으로 잡는다. proxy는 그 필드를 요청에서도 부분에서도 받지 않아, 안에서 단계를 올릴 수 없다. 같은 회사의 token 문서는 큰 이미지를 768×768 타일마다 258 token으로 센다고 하는데 어느 모델인지 적지 않았다 [google-tokens]. 모델의 이름을 적은 쪽을 따랐다. 2026-12-26에 다시 읽었다.
-- Google의 `usage`는 0인 수를 뺀다. 합계(`totalTokenCount`)는 언제나 있어야 하는 것으로 보고, 다른 수가 빠져도 합계보다 적게 세지 않는다.
+- Google says that `mediaResolution` sets the "maximum number of tokens" that an image gets [google-media]. In Gemini 4 and 3 one image is LOW 280, MEDIUM 560, HIGH 1,120 and ULTRA_HIGH 2,240, which can be set only on a single part; unset it is 1,120. The table of recommendations calls 1,120 "Max Tokens", and the table of numbers calls them approximate. So **2,500** is held, more than the highest level. The proxy takes that field neither on the request nor on a part, so the inside cannot raise the level. The token document of the same company says that a large image counts 258 tokens per 768x768 tile, without naming a model [google-tokens]. The page that names the models was followed. Read again on 2026-12-26.
+- The `usage` of Google leaves out numbers that are zero. The total (`totalTokenCount`) is taken to be always there, and when another number is missing the count is never less than the total.
 - **pi의 가격표는 쓸 수 없다.** `gpt-5.6-sol`이 pi에는 4/0.40/20이고 문서에는 5/0.50/30이다. NVIDIA는 모두 0이다.
 
 ## 3. 제공사가 대신 밖에 접속하거나 저장하는 것
@@ -122,7 +122,7 @@ pi 1.10.0이 스스로 보내는 것 가운데 위에 드는 것은 없다. `sto
 
 OpenAI, xAI, Meta는 셋 다 `store`가 `false`가 아니면 답을 저장한다 [openai-create] [xai-compare] [meta-resp]. 그래서 proxy가 요청마다 `"store": false`를 직접 쓴다. pi가 요약을 부탁할 때 보내는 `prompt_cache_options`의 `explicit`은 표시한 자리만 cache에 쓰라는 말이고, 표시가 없으면 아무것도 쓰지 않는다 [openai-cache]. 표시하는 필드는 받지 않는다.
 
-Google은 2026-10-26부터 만든 project의 `generateContent` 요청을 기본으로 55일 기록한다. 요청의 `store`가 project의 설정보다 앞선다 [google-logs] [google-datasets]. 그래서 여기에도 proxy가 `"store": false`를 직접 쓴다. 남용을 살피는 기록은 따로다.
+Since 2026-10-26, a new Google project logs `generateContent` requests for 55 days by default. `store` on a request comes before the setting of the project [google-logs] [google-datasets]. So the proxy writes `"store": false` itself here too. The logging that watches for abuse is separate.
 
 ## 4. 데이터에 대해 문서가 하는 말
 
@@ -131,7 +131,7 @@ Google은 2026-10-26부터 만든 project의 `generateContent` 요청을 기본�
 | 제공사 | 문서의 말 |
 |---|---|
 | OpenAI | 동의하지 않으면 학습에 쓰지 않는다. 남용 감시 기록은 30일까지 [openai-yourdata] |
-| Google | 돈을 내는 쪽은 넣은 것과 답을 제품 개선에 쓰지 않는다. 남용을 살피려고 55일 둔다 [google-usage]. 기록은 Google의 시설이 있는 어느 나라에든 잠시 둘 수 있다. 무료 몫과 Contributor Tier에 넣은 것은 제품 개선에 쓰고 사람이 볼 수 있다. 일이나 사업에만 쓰고 18세 이상, 쓸 수 있는 나라에서만이다. 한국은 된다 [google-terms] [google-logs] [google-regions] |
+| Google | Paid use: what is put in and the answers are not used to improve products. They are kept 55 days to watch for abuse [google-usage]. Logs may be stored for a short time in any country where Google has facilities. In the free tier and the Contributor Tier, what is put in is used to improve products and people may read it. Only for work or business, age 18 or older, and only in supported countries; Korea is one [google-terms] [google-logs] [google-regions] |
 | xAI | 허락 없이 학습하지 않는다. 요청과 답을 30일 둔다. 처리하는 지역은 정해져 있지 않다 [xai-security] |
 | Meta | 사업용 서비스라고 한다. 이름이 `-contributor`로 끝나는 모델은 넣은 것을 학습에 쓴다. 모델마다 되는 나라가 다르다. Muse Wonder는 한국에서 되지 않는다 [meta-tos, meta-geo] |
 | DeepSeek | 중국에서 처리하고 둔다. 모델 개선에 쓰며 거부하는 설정이 있다. 앱과 API를 함께 다루는 처리방침의 말이고, API만의 규칙은 찾지 못했다 [deepseek-privacy] |
