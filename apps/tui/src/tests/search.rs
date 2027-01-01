@@ -157,7 +157,7 @@ fn cp27_question_about_the_search_stays_when_it_means_nothing() {
 
 /// The question has just come onto the screen.
 fn asked_to_search() -> Ui {
-    let mut ui = Ui::new(80, 24);
+    let mut ui = Ui::with_claude(80, 24);
     ui.open_environment();
     ui.key(KeyCode::Enter, NONE);
     assert!(ui.asks_to_search(), "{}", ui.screen());
@@ -167,7 +167,7 @@ fn asked_to_search() -> Ui {
 /// Both keys were pressed in one go, and the app comes to the second one after the frame.
 #[test]
 fn cp27_yes_from_before_the_question_turns_the_search_on() {
-    let turn_on = [Command::Order(switch(false).order)];
+    let turn_on = turn_on("anthropic");
     let yes = KeyCode::Char('y');
     let mut ui = asked_to_search();
     ui.press_too_early(yes);
@@ -204,7 +204,7 @@ fn cp27_yes_that_waited_for_a_screen_that_stood_still_turns_the_search_on() {
     ui.now = awake;
     ui.press_too_early(yes);
     ui.key(yes, NONE);
-    assert_eq!(ui.sent(), [Command::Order(switch(false).order)]);
+    assert_eq!(ui.sent(), turn_on("anthropic"));
 }
 
 /// The card of an approval lay over the question, and nobody read it there.
@@ -219,7 +219,7 @@ fn cp27_yes_right_after_an_approval_turns_the_search_on() {
     assert!(ui.asks_to_search(), "{}", ui.screen());
     ui.press_too_early(KeyCode::Char('y'));
     ui.key(KeyCode::Char('y'), NONE);
-    assert_eq!(ui.sent(), [Command::Order(switch(false).order)]);
+    assert_eq!(ui.sent(), turn_on("anthropic"));
 }
 
 /// The yes is for the company that the user reads there.
