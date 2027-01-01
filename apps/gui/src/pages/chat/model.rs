@@ -519,14 +519,16 @@ impl Chat {
             return None;
         }
         let away = self.seat.opening || self.seat.state != State::Attached;
-        let reads = self.reader.is_reading();
-        if card || away || reads || self.session.question().is_some() {
+        let held = card || away || self.reader.is_reading() || self.session.question().is_some();
+        let request = if held { None } else { self.submit(false) };
+        // Words that were heard begin no goal and ask no side question: only a press does.
+        if held || matches!(request, Some(Request::With(..))) {
             if let Some(voice) = &mut self.voice {
                 voice.kept_back();
             }
             return None;
         }
-        self.submit(false)
+        request
     }
 
     /// Ends a recording, whose words still come. Returns whether there was one.
@@ -1014,6 +1016,9 @@ impl Chat {
         match meaning(&self.draft.text, &self.own, &self.session) {
             Meaning::Prompt => {}
             Meaning::Own(own) => return Some(Request::Run(own.names[1])),
+            Meaning::With(own, words) => {
+                return Some(Request::With(own.names[1], words.to_owned()));
+            }
             Meaning::Unknown => {
                 self.say("없는 명령이라 보내지 않았습니다. /를 쓰면 명령이 보입니다");
                 return None;
@@ -1098,6 +1103,14 @@ impl Chat {
         self.tray.sent();
         self.sight.lose();
         self.pictures.clear();
+        self.draft.clear();
+        self.start_over();
+        self.note = None;
+    }
+
+    /// What is written went into a panel. The files stay with the next message.
+    pub(crate) fn taken(&mut self) {
+        self.close_voice_note();
         self.draft.clear();
         self.start_over();
         self.note = None;

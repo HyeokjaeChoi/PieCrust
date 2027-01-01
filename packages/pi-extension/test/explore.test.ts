@@ -6,7 +6,9 @@ import { after, test } from "node:test";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+import child from "../src/features/explore/child.ts";
 import { explore, missing, told } from "../src/features/explore/index.ts";
+import { guard } from "../src/features/plan/index.ts";
 
 /** In the place of `piecrust-inside`, as in the tests of the jobs. */
 const WATCHER = `#!${process.execPath}
@@ -95,8 +97,8 @@ type Execute = (
 
 /** pi, as far as the explorers need it. */
 class Pi {
-  execute: Execute | undefined;
-  tool: { description: string } | undefined;
+  tools = new Map<string, { execute: Execute; description: string; executionMode?: string }>();
+  active: string[] = [];
   handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
   notes: string[] = [];
   updates: string[] = [];
@@ -108,32 +110,51 @@ class Pi {
       getAvailable: () => [
         { provider: "anthropic", id: "big" },
         { provider: "anthropic", id: "small" },
+        { provider: "anthropic", id: "strong" },
+        { provider: "minimax", id: "other" },
       ],
     },
     ui: { setStatus: (key: string, text: string) => this.notes.push(`${key} ${text}`) },
   };
 
-  constructor(limits?: { turns: number; milliseconds: number }) {
+  constructor(limits?: { turns: number; milliseconds: number }, ro = place) {
     explore(
       {
-        registerTool: (tool: { execute: Execute; description: string }) => {
-          this.execute = tool.execute;
-          this.tool = tool;
+        registerTool: (tool: { name: string; execute: Execute; description: string }) => {
+          this.tools.set(tool.name, tool);
+          this.active.push(tool.name);
         },
-        on: (name: string, handler: never) => this.handlers.set(name, handler),
+        on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
+          const before = this.handlers.get(name);
+          this.handlers.set(name, (event, ctx) => before?.(event, ctx) ?? handler(event, ctx));
+        },
+        getActiveTools: () => [...this.active],
+        setActiveTools: (names: string[]) => (this.active = names),
+        getThinkingLevel: () => "medium",
         appendUsage: (record: never) => this.used.push(record),
       } as unknown as ExtensionAPI,
       limits,
+      ro,
     );
     this.handlers.get("session_start")?.({}, this.ctx);
   }
 
   call(tasks: object[], signal?: AbortSignal): Promise<string> {
-    assert(this.execute);
+    return this.use("explore", { tasks }, signal);
+  }
+
+  async use(tool: string, params: object, signal?: AbortSignal): Promise<string> {
     const update = (result: Result) => this.updates.push(result.content[0]?.text ?? "");
-    return this.execute("1", { tasks }, signal, update, this.ctx).then(
-      ({ content }) => content[0]?.text ?? "",
-    );
+    const found = this.tools.get(tool);
+    assert(found, tool);
+    const { content } = await found.execute("1", params, signal, update, this.ctx);
+    return content[0]?.text ?? "";
+  }
+
+  /** The user writes something, and a run begins. */
+  says(text: string): void {
+    this.handlers.get("input")?.({ text, source: "rpc" }, this.ctx);
+    this.handlers.get("before_agent_start")?.({}, this.ctx);
   }
 
   stop(id: number): unknown {
@@ -142,7 +163,7 @@ class Pi {
 
   note(): {
     missing: string[];
-    explorers: { id: number; model: string; command: string; state: unknown; output: string[] }[];
+    explorers: { id: number; model: string; role?: unknown; command: string; state: unknown; output: string[] }[];
   } {
     const last = this.notes.at(-1);
     assert(last && last.startsWith("explore "));
@@ -196,13 +217,15 @@ test("an explorer gets only tools that read, and no extension, session or approv
   assert.equal(after_(two, "--model"), "anthropic/small");
   assert.match(answer, /found in src\/lib\.rs:3/);
   // S1: no word of this promises what only the tools hold.
-  assert.doesNotMatch(at.tool?.description ?? "", /read.only/i);
-  assert.match(at.tool?.description ?? "", /set up only to read/);
+  assert.doesNotMatch(at.tools.get("explore")?.description ?? "", /read.only/i);
+  assert.match(at.tools.get("explore")?.description ?? "", /set up only to read/);
 });
 
 test("a model that is not there starts nothing", watched, async () => {
   const at = new Pi();
   await assert.rejects(at.call([{ task: "a" }, { task: "b", model: "anthropic/huge" }]), /anthropic\/small/);
+  // Nor one of a maker that the user has not chosen.
+  await assert.rejects(at.call([{ task: "a", model: "minimax/other" }]), /has chosen a model of anthropic/);
   assert.deepEqual(at.note().explorers, []);
 });
 
@@ -305,10 +328,17 @@ test("a stopped run does not wait for an explorer that does not leave", watched,
   assert.equal(at.updates.length, updates);
 });
 
-test("an explorer ends when its time or its turns are up", watched, async () => {
-  // While a tool of it runs.
-  const late = new Pi({ turns: 40, milliseconds: 500 });
-  assert.match(await late.call([{ task: "hang" }]), /limit[\s\S]*so far/);
+test("an explorer ends when its time or its turns are up", watched, async (t) => {
+  // While a tool of it runs. Its time is up once it has said something, however long it took to start.
+  const late = new Pi({ turns: 40, milliseconds: 54_321 });
+  const timers = t.mock.method(globalThis, "setTimeout");
+  const answers = late.call([{ task: "hang" }]);
+  await late.reading(1);
+  const limits = timers.mock.calls.filter(({ arguments: [, time] }) => time === 54_321);
+  timers.mock.restore();
+  assert.equal(limits.length, 1);
+  limits[0]?.arguments[0]();
+  assert.match(await answers, /limit[\s\S]*so far/);
   assert.equal(late.note().explorers[0]?.state, "Limit");
 
   const long = new Pi({ turns: 3, milliseconds: 60_000 });
@@ -350,9 +380,191 @@ test("the note is what the session process reads", () => {
     { id: 2, model: "x\ny", command: "a\nb", state: "Stopped" as const, until: 5, output: output("") },
     { id: 3, model: "anthropic/small", command: "b", state: "Failed" as const, until: 5, output: output("overloaded") },
     { id: 4, model: "anthropic/small", command: "c", state: "Limit" as const, until: 605, output: output("so far") },
-    { id: 5, model: "anthropic/small", command: "d", state: "Done" as const, until: 70, output: output("read a\nfound") },
-    { id: 6, model: "anthropic/big", command: "find it", state: "Running" as const, until: undefined, output: output("read src") },
+    { id: 5, model: "anthropic/small", role: "Advice" as const, command: "d", state: "Done" as const, until: 70, output: output("read a\nfound") },
+    { id: 6, model: "anthropic/big", role: { Agent: "looks" }, command: "find it", state: "Running" as const, until: undefined, output: output("read src") },
   ].map((one) => ({ since: 5, ...one }));
   const fixture = new URL("../../../crates/protocol/tests/fixtures/explore_note.json", import.meta.url);
   assert.equal(told(["rg"], explorers), readFileSync(fixture, "utf8").trimEnd());
+});
+
+/** What the session process writes beside the extension: agents, and who is stronger than whom. */
+function ro(advice = false): string {
+  const folder = mkdtempSync(join(place, "ro-"));
+  const own = (name: string, tools: string[], changes = false, model: string | null = null) => {
+    return { name, about: `about ${name}`, model, tools, changes };
+  };
+  const agents = [
+    own("looks", ["read", "grep", "web_search"], false, "anthropic/small"),
+    own("fixes", ["read", "edit"], true),
+    own("thinks", []),
+    own("other", ["read"], false, "minimax/other"),
+    own("gone", ["read"], false, "anthropic/gone"),
+  ];
+  const advisors = { "anthropic/big": "anthropic/strong" };
+  writeFileSync(join(folder, "agents.json"), JSON.stringify({ agents, advisors }));
+  if (advice) writeFileSync(join(folder, "advice"), "");
+  return folder;
+}
+
+test("an agent of the user gets another tool, prompt or model than its file says", watched, async () => {
+  const folder = ro();
+  const at = new Pi(undefined, folder);
+  const tool = at.tools.get("run_agent");
+  // Beside a call that is made with it, nothing else of the same answer runs.
+  assert.equal(tool?.executionMode, "sequential");
+  assert.match(tool?.description ?? "", /- looks \(read, grep, web_search\): about looks\n- fixes \(read, edit\)/);
+
+  await at.use("run_agent", { tasks: [{ agent: "looks", task: "-x look" }] });
+  await at.use("run_agent", { tasks: [{ agent: "fixes", task: "fix" }] });
+  await at.use("run_agent", { tasks: [{ agent: "thinks", task: "think" }] });
+  const [looks = [], fixes = [], thinks = []] = argsOfLast(3);
+  assert.equal(after_(looks, "--tools"), "read,grep,web_search");
+  assert.equal(after_(fixes, "--tools"), "read,edit");
+  // An empty list would be all tools of pi.
+  assert(thinks.includes("--no-tools") && !thinks.includes("--tools"));
+  assert.deepEqual([looks, fixes].map((args) => after_(args, "--model")), ["anthropic/small", "anthropic/big"]);
+  for (const [at_, args] of [looks, fixes, thinks].entries()) {
+    for (const flag of ["--no-session", "--no-approve", "--no-context-files", "--no-extensions", "--no-skills"]) {
+      assert(args.includes(flag), flag);
+    }
+    // Of ours only this one, which has no agents and no question to the user.
+    const extensions = args.filter((_, place_) => args[place_ - 1] === "--extension");
+    assert.equal(extensions.length, 1);
+    assert.match(extensions[0] ?? "", /features\/explore\/child\.ts$/);
+    const prompts = args.filter((_, place_) => args[place_ - 1] === "--append-system-prompt");
+    assert.deepEqual(prompts.slice(0, 2), [join(folder, "instructions.md"), join(folder, "agents", `${at_}.md`)]);
+    assert.equal(after_(args, "--thinking"), "medium");
+  }
+  assert.equal(looks.at(-1), "Task: -x look");
+  assert.deepEqual(at.note().explorers.map((one) => one.role), [
+    { Agent: "thinks" },
+    { Agent: "fixes" },
+    { Agent: "looks" },
+  ]);
+  assert(at.used.length === 3 && at.used.every(({ kind }) => kind === "agent"));
+});
+
+test("an agent asks a model that is not there, or a maker that the user has not chosen", watched, async () => {
+  const at = new Pi(undefined, ro());
+  const call = (agent: string) => at.use("run_agent", { tasks: [{ agent, task: "x" }] });
+  await assert.rejects(call("other"), /has chosen a model of anthropic.*minimax\/other/);
+  await assert.rejects(call("gone"), /no model anthropic\/gone/);
+  await assert.rejects(call("nobody"), /no agent nobody/);
+  assert.deepEqual(at.note().explorers, []);
+});
+
+test("an agent that changes files runs beside another one", watched, async () => {
+  const at = new Pi(undefined, ro());
+  const call = (...agents: string[]) => {
+    const run = new AbortController();
+    const over = at.use("run_agent", { tasks: agents.map((agent) => ({ agent, task: "hang" })) }, run.signal);
+    return { over, stop: () => run.abort() };
+  };
+  await assert.rejects(call("fixes", "looks").over, /runs alone/);
+  await assert.rejects(call("fixes", "fixes").over, /runs alone/);
+  const fixes = call("fixes");
+  await at.reading(1);
+  await assert.rejects(call("looks").over, /runs alone/);
+  await assert.rejects(at.call([{ task: "find" }]), /runs alone/);
+  fixes.stop();
+  await fixes.over;
+  await at.until(({ explorers }) => explorers[0]?.state === "Stopped");
+  const looks = call("looks");
+  await at.until(({ explorers }) => explorers[0]?.output.includes("read a/b.rs") === true);
+  await assert.rejects(call("fixes").over, /runs alone/);
+  // The one that waits for its tool still counts with the explorers.
+  await assert.rejects(at.call([1, 2, 3, 4].map(() => ({ task: "find" }))), /At most 4/);
+  looks.stop();
+  await looks.over;
+  await at.until(({ explorers }) => explorers[0]?.state === "Stopped");
+});
+
+test("advice is offered or asked for while the user has not turned it on", watched, async () => {
+  const folder = ro();
+  const at = new Pi(undefined, folder);
+  assert(!at.active.includes("advice"), at.active.join());
+  await assert.rejects(at.use("advice", { question: "q" }), /turned advice off/);
+  writeFileSync(join(folder, "advice"), "");
+  at.says("go on");
+  assert.deepEqual(at.active, ["explore", "run_agent", "advice"]);
+  await at.use("advice", { question: "q" });
+  rmSync(join(folder, "advice"));
+  // At once, also in a run that goes on.
+  await assert.rejects(at.use("advice", { question: "q" }), /turned advice off/);
+  at.says("go on");
+  assert.deepEqual(at.active, ["explore", "run_agent"]);
+  assert.equal(at.note().explorers.length, 1);
+});
+
+test("advice comes from a weaker model, with tools, or with words that nobody chose", watched, async () => {
+  const at = new Pi(undefined, ro(true));
+  writeFileSync(join(place, "a file.rs"), "fn main() {}");
+  const answer = await at.use("advice", { question: "-x why", context: "tried b", files: ["a file.rs"] });
+  assert.match(answer, /^Advice 1 .*done\.\nQuestion: -x why/);
+  const [args = []] = argsOfLast(1);
+  assert.equal(after_(args, "--model"), "anthropic/strong");
+  assert(args.includes("--no-tools") && !args.includes("--tools") && !args.includes("--extension"));
+  // In the place of pi's own, which speaks of tools. Nothing else is said to it.
+  assert.match(after_(args, "--system-prompt") ?? "", /asks you for advice/);
+  assert(!args.includes("--append-system-prompt"));
+  assert.deepEqual(args.slice(-2), [`@${join(place, "a file.rs")}`, "Question: -x why\n\nContext:\ntried b"]);
+  const [one] = at.note().explorers;
+  assert.deepEqual([one?.role, one?.command], ["Advice", "-x why"]);
+  assert.deepEqual(at.used.map(({ kind }) => kind), ["advice"]);
+
+  // A snapshot of a model is that model, and the strongest one has nobody to ask.
+  at.ctx.model.id = "big-20260101";
+  await at.use("advice", { question: "q" });
+  at.ctx.model.id = "strong";
+  await assert.rejects(at.use("advice", { question: "q" }), /no stronger model/);
+});
+
+test("more goes with a question for advice than the limits say, or more of them are asked", watched, async () => {
+  const at = new Pi(undefined, ro(true));
+  const ask = (files: string[] = []) => at.use("advice", { question: "q", files });
+  writeFileSync(join(place, "large"), "x".repeat((256 << 10) + 1));
+  await assert.rejects(ask(["large"]), /at most 256/);
+  await assert.rejects(ask(["nothing"]), /not a file/);
+  await assert.rejects(ask(["."]), /not a file/);
+  await assert.rejects(ask(Array(11).fill("large")), /At most 10/);
+  // What was not asked does not count.
+  for (let count = 0; count < 3; count++) await ask();
+  await assert.rejects(ask(), /3 times/);
+  // The stop of a job is no message of the user, and neither is what the extension itself says.
+  at.says("/piecrust-job-stop 1");
+  at.handlers.get("input")?.({ text: "a job ended", source: "extension" }, at.ctx);
+  await assert.rejects(ask(), /3 times/);
+  // Nor is the message that lets a goal go on, unlike the one that begins it.
+  at.says("[PieCrust goal, run 2 of 5] ...");
+  await assert.rejects(ask(), /3 times/);
+  at.says("[PieCrust goal, run 1 of 5] ...");
+  await ask();
+  for (let count = 0; count < 2; count++) await ask();
+  await assert.rejects(ask(), /3 times/);
+  at.says("and now?");
+  await ask();
+});
+
+test("the plan mode does not hold in an agent, also when it is turned on while that runs", () => {
+  type Call = (event: { toolName: string; input: unknown }) => { block?: boolean; reason?: string } | undefined;
+  const calls: Call[] = [];
+  const names: string[] = [];
+  const at = {
+    on: (name: string, handler: Call) => (assert.equal(name, "tool_call"), calls.push(handler)),
+    registerTool: ({ name }: { name: string }) => names.push(name),
+  } as unknown as ExtensionAPI;
+  child(at);
+  // It has the guard, and no tool that starts, asks or runs something outside.
+  assert.deepEqual([calls.length, names], [1, ["web_search"]]);
+
+  const mark = join(mkdtempSync(join(place, "plan-")), "plan");
+  guard(at, "Say it.", mark);
+  const call = (toolName: string, input: object = {}) => calls[1]?.({ toolName, input });
+  assert.equal(call("write"), undefined);
+  writeFileSync(mark, "");
+  assert.equal(call("write")?.block, true);
+  assert.match(call("edit")?.reason ?? "", /Plan mode is on.*Say it\.$/);
+  assert.equal(call("bash", { command: "rm a" })?.block, true);
+  assert.equal(call("bash", { command: "ls" }), undefined);
+  assert.equal(call("read"), undefined);
 });

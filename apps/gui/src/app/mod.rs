@@ -21,6 +21,7 @@ use piecrust_client::approval::{Answer, Event as Decision};
 use piecrust_client::attach::Folders;
 use piecrust_client::branching::Prompt;
 use piecrust_client::jobs::{self, Inside};
+use piecrust_client::plugins::Manage;
 use piecrust_client::points::At;
 use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
@@ -57,6 +58,9 @@ pub(crate) struct App {
     chat: Chat,
     sessions: Sessions,
     beside: Beside,
+    /// Where the body of the panel of the instructions is, as last laid out. It stays when
+    /// another session comes: nothing lays it out again then.
+    guidance_body: [f32; 4],
     /// Of the open session.
     servers: Servers,
     layout: Layout,
@@ -145,6 +149,8 @@ enum Question {
     Delete(SessionId, Weighed),
     /// The session runs in a process of another build.
     Restart,
+    /// The plugin of this name goes.
+    RemovePlugin(Text),
 }
 
 /// Draws until the window is closed. `connect` makes a link that begins with a session, as
@@ -241,6 +247,7 @@ fn window(
         chat: Chat::new(commands::all(layout.panels, &choices)),
         sessions: Sessions::default(),
         beside: Beside::default(),
+        guidance_body: [0.0; 4],
         servers: Servers::default(),
         layout,
         foot: 0.0,
@@ -499,6 +506,7 @@ impl App {
             }
             Update::Found(_, Found::Points(at, look)) => self.files_arrived(at, look),
             Update::Found(_, Found::WaysBack(ways)) => self.ways_arrived(ways),
+            Update::Found(ask @ Ask::Aside(_), found) => self.aside_arrived(&ask, &found),
             Update::Found(ask, found) => {
                 let next = mcp_follow(&found);
                 if let Some((port, address)) = self.found(&ask, found) {
@@ -583,6 +591,10 @@ impl App {
             Event::Reported(Report::Note { key, .. }) if key == jobs::NOTE
         );
         let before = of_jobs.then(|| Inside::read(self.chat.session()));
+        // The session has taken a goal: the form that asked for it begins anew.
+        if matches!(event, Event::Ordered(Order::Goal { .. })) {
+            self.beside.new_goal();
+        }
         self.chat.apply(event);
         if let Some(Ok(before)) = before
             && let Ok(after) = Inside::read(self.chat.session())
@@ -774,6 +786,7 @@ impl App {
             Request::Send(command) => self.send(command, tx),
             Request::Run(name) => self.run(name, tx),
             Request::Open(name) => self.open(name, tx),
+            Request::With(name, words) => self.run_with(name, &words, tx),
             Request::Stop => self.stop(),
             Request::StopJob(id) => self.stop_job(jobs::stop(id)),
             Request::StopExplorer(id) => self.stop_job(jobs::stop_explorer(id)),
@@ -860,6 +873,10 @@ impl App {
             }
             Request::Change(change) => self.change(change, tx),
             Request::Diagnose => self.diagnose(),
+            Request::PickPlugin => self.pick_plugin(tx),
+            Request::RemovePlugin(name) => {
+                self.dialog = Some(Dialog::Ask(Question::RemovePlugin(name)));
+            }
         }
         self.follow_desk();
     }
@@ -889,6 +906,27 @@ impl App {
             Err(problem) => app.chat.tell(Text::new(&format!(
                 "폴더를 고를 창을 열지 못했습니다: {problem}"
             ))),
+        });
+    }
+
+    /// A folder that may be a plugin, which the user picks. It is read, and nothing more yet.
+    fn pick_plugin(&mut self, tx: &mut Tx) {
+        let mut options = FileDialogOptions::new().confirm_label("읽어 보기");
+        options.message = Some("플러그인이 있는 폴더를 고르세요".to_owned());
+        tx.open_folder(options, |app: &mut App, picked, tx| {
+            match picked.map(|path| path.map(|path| path.into_os_string().into_string())) {
+                Ok(Some(Ok(folder))) => {
+                    let ask = app.beside.plugins.read(&folder);
+                    panel::focus(None, tx);
+                    app.look(ask);
+                }
+                Ok(Some(Err(_))) => app.chat.say("경로가 UTF-8이 아닙니다"),
+                // The user closed it.
+                Ok(None) => {}
+                Err(problem) => app.chat.tell(Text::new(&format!(
+                    "폴더를 고를 창을 열지 못했습니다: {problem}"
+                ))),
+            }
         });
     }
 
@@ -1099,14 +1137,17 @@ impl App {
 
     fn answer(&mut self, question: Question, tx: &mut Tx) {
         self.close_dialog(tx);
-        self.send(
-            match question {
-                Question::End => Command::End,
-                Question::Delete(id, told) => Command::Kept(Kept::Delete { id, told }),
-                Question::Restart => Command::Restart,
-            },
-            tx,
-        );
+        let command = match question {
+            Question::End => Command::End,
+            Question::Delete(id, told) => Command::Kept(Kept::Delete { id, told }),
+            Question::Restart => Command::Restart,
+            // The page hears why if nobody can be asked.
+            Question::RemovePlugin(name) => {
+                self.look(Ask::Plugins(Manage::Remove(name)));
+                return;
+            }
+        };
+        self.send(command, tx);
         self.follow_desk();
     }
 
@@ -1117,7 +1158,9 @@ impl App {
                 sessions::focus_on(&id, tx);
             }
             // Its panel may cover the conversation, and a second Enter shall not land in the input.
-            Some(Dialog::Offer(..) | Dialog::SignIn(..)) => panel::focus(None, tx),
+            Some(
+                Dialog::Offer(..) | Dialog::SignIn(..) | Dialog::Ask(Question::RemovePlugin(_)),
+            ) => panel::focus(None, tx),
             // Back to the switch, if its panel is still there.
             Some(Dialog::Search(..))
                 if let Some(panel) = self.layout.of_id("environment")

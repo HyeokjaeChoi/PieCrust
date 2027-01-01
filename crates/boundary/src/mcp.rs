@@ -1,13 +1,14 @@
-//! The MCP servers of a session (ADR 0011): those of `mcp.toml`, which the user wrote. pi starts
-//! the local ones inside the sandbox. A configuration that the workspace brings is only named.
+//! The MCP servers of a session (ADR 0011): those of `mcp.toml`, which the user wrote, and the local
+//! ones of the plugins that the user has read and turned on (ADR 0018). pi starts the local ones
+//! inside the sandbox. A configuration that the workspace brings is only named.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use piecrust_core::Text;
-use piecrust_policy::mcp::{Address, Place, Remote, Servers, Tool};
+use piecrust_policy::mcp::{Address, Name, Place, Remote, Servers, Tool};
 use piecrust_protocol::mcp;
 use piecrust_proxy::{McpKnown, McpServers, McpState, McpTokenState, SignInStep};
 
@@ -31,11 +32,23 @@ pub(crate) fn mcp_account(address: &Address) -> String {
 #[derive(Debug, Clone)]
 pub(crate) struct Mcp {
     pub(crate) servers: Arc<Servers>,
+    /// Those of the plugins, once these are read. None has a name of the ones above.
+    pub(crate) of_plugins: Arc<OnceLock<Vec<OfPlugin>>>,
     /// What the proxy knows of the remote ones.
     pub(crate) remote: McpServers,
     /// `mcp.toml`.
     pub(crate) file: PathBuf,
     pub(crate) home: PathBuf,
+}
+
+/// A server that pi starts for a plugin.
+#[derive(Debug, Clone)]
+pub(crate) struct OfPlugin {
+    /// The name of the plugin.
+    pub(crate) by: String,
+    pub(crate) name: Name,
+    /// With the paths in it.
+    pub(crate) command: Vec<String>,
 }
 
 impl Mcp {
@@ -48,13 +61,14 @@ impl Mcp {
 
         use crate::approvals::WAIT;
 
+        // Declared to the model, so that every call is in the conversation as it is.
+        let inside = |command: &[String]| {
+            let (program, arguments) = command.split_first()?;
+            Some(json!({"command": program, "args": arguments, "exposure": "direct"}))
+        };
         let servers = self.servers.iter().filter_map(|(name, place)| {
-            // Declared to the model, so that every call is in the conversation as it is.
             let server = match place {
-                Place::Inside { command } => {
-                    let (program, arguments) = command.split_first()?;
-                    json!({"command": program, "args": arguments, "exposure": "direct"})
-                }
+                Place::Inside { command } => inside(command)?,
                 Place::Remote(_) => json!({
                     "url": format!("{proxy}{MCP_PREFIX}{name}"),
                     // With an `Authorization` pi does not begin a login. The proxy drops it.
@@ -65,8 +79,16 @@ impl Mcp {
             };
             Some((name.as_str().to_owned(), server))
         });
-        let servers: Map<String, Value> = servers.collect();
+        let of_plugins = self.of_plugins().iter();
+        let of_plugins =
+            of_plugins.filter_map(|it| Some((it.name.as_str().to_owned(), inside(&it.command)?)));
+        // Of two with one name the later one would count.
+        let servers: Map<String, Value> = of_plugins.chain(servers).collect();
         (!servers.is_empty()).then(|| json!({ "mcpServers": servers }).to_string())
+    }
+
+    fn of_plugins(&self) -> &[OfPlugin] {
+        self.of_plugins.get().map_or(&[], Vec::as_slice)
     }
 
     /// For the panel.
@@ -85,12 +107,20 @@ impl Mcp {
             mcp::Server {
                 name: Text::new(name.as_str()),
                 place,
+                plugin: None,
             }
+        });
+        let of_plugins = self.of_plugins().iter().map(|server| mcp::Server {
+            name: Text::new(server.name.as_str()),
+            place: mcp::Place::Inside {
+                command: server.command.iter().map(|part| Text::new(part)).collect(),
+            },
+            plugin: Some(Text::new(&server.by)),
         });
         mcp::Mcp {
             version,
             file: from_home(&self.file, &self.home),
-            servers: servers.collect(),
+            servers: servers.chain(of_plugins).collect(),
             not_read: OF_THE_REPOSITORY
                 .iter()
                 .filter(|name| there(workspace, name))

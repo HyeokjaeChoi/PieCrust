@@ -37,15 +37,15 @@ fn explore(tasks: &[&str]) -> Reply {
 }
 
 /// The explorer reads this file of the workspace.
-fn reads(path: &str) -> Reply {
+pub(super) fn reads(path: &str) -> Reply {
     Reply::Message(vec![Block::tool("read", format!(r#"{{"path":"{path}"}}"#))])
 }
 
-fn found(words: &'static str) -> Reply {
+pub(super) fn found(words: &'static str) -> Reply {
     Reply::Message(vec![Block::Text(words)])
 }
 
-fn states(session: &Session) -> Vec<(u32, State)> {
+pub(super) fn states(session: &Session) -> Vec<(u32, State)> {
     let explorers = Explorers::read(session).unwrap_or_default();
     let each = explorers.each.iter();
     each.map(|(id, one)| (*id, one.job.state)).collect()
@@ -64,7 +64,7 @@ fn reading(session: &Session) -> usize {
     clippy::disallowed_methods,
     reason = "nothing says that a pipe is being opened"
 )]
-fn waiting(ui: &mut Ui, explorers: usize) -> Tried {
+pub(super) fn waiting(ui: &mut Ui, explorers: usize) -> Tried {
     ui.until(|session| reading(session) == explorers)?;
     // From the word that it reads to the opening of the pipe.
     thread::sleep(Duration::from_millis(500));
@@ -77,7 +77,7 @@ fn waiting(ui: &mut Ui, explorers: usize) -> Tried {
     clippy::disallowed_methods,
     reason = "nothing says when a process leaves"
 )]
-fn gone(pipe: PathBuf, mark: &str) -> Tried {
+pub(super) fn gone(pipe: PathBuf, mark: &str) -> Tried {
     let end = Instant::now() + PATIENCE;
     while processes()?.contains(mark) {
         check(
@@ -108,7 +108,7 @@ fn gone(pipe: PathBuf, mark: &str) -> Tried {
     })
 }
 
-fn pipes(place: &Place, names: &[&str]) -> Tried {
+pub(super) fn pipes(place: &Place, names: &[&str]) -> Tried {
     let make = |name: &&str| named_pipe(&place.path("ws").join(name));
     names.iter().try_for_each(make)
 }
@@ -180,9 +180,9 @@ pub(crate) fn cp19_explorer_gets_a_tool_that_changes_a_file_or_asks() -> Tried {
         };
         same("how it went", one.job.state, State::Done)?;
         check(
-            one.model.as_str().starts_with("\"anthropic/"),
+            one.who.as_str().starts_with("\"anthropic/"),
             "model",
-            &one.model,
+            &one.who,
         )?;
         open.end().await.map(drop)
     })

@@ -11,10 +11,13 @@ use std::time::{Duration, Instant};
 
 use piecrust_boundary::Ended;
 use piecrust_core::{Item, Session, Turn};
+use piecrust_testkit::CountingAllocator;
 use tokio::sync::watch;
 
 use super::cp08::harness;
-use super::fixture::{NO_GIT, Place, Root, Tried, check, on_runtime, outside, said, same};
+use super::fixture::{
+    NO_GIT, PATIENCE, Place, Root, Tried, check, on_runtime, outside, said, same,
+};
 
 /// The last of PieCrust's own words.
 fn last(session: &Session) -> String {
@@ -52,10 +55,16 @@ pub(crate) fn cp09_flood_of_large_records_holds_up_the_process_or_fills_its_memo
     check(status.success(), "the flooded process", status)
 }
 
-/// Records of 15 MB without end. Everything else in the process has to go on: the proxy, and
-/// whoever draws the session.
+/// Records of 15 MB: some, a rest, and then more without end. Everything else in the process has
+/// to go on: the proxy, and whoever draws the session.
 pub(crate) fn be_flooded() -> Tried {
     const PARTS: u64 = 15;
+    const BEFORE_REST: u64 = 6;
+    /// The transcript and the buffer for lines, each up to 16 MiB. What grows doubles its room, so
+    /// each may take twice that. A process that keeps the records before the rest has 90 MB more.
+    const AT_REST: isize = 4 * (16 << 20);
+    /// One that is worked through, one that waits, and one that is read and has no place to wait.
+    const AHEAD: u64 = 3;
     let root = Root::new()?;
     let node = harness(
         &root,
@@ -64,13 +73,22 @@ pub(crate) fn be_flooded() -> Tried {
         exec perl -e '
             my $part = q({"type":"text","text":") . "x" x 1000000 . q("});
             my $message = q({"role":"assistant","stopReason":"stop","content":[) . join(",", ($part) x 15) . "]}";
-            print qq({"type":"message_end","message":$message}\n) while 1'"#,
+            open my $written, ">", "written" or die;
+            $| = 1;
+            sub record {
+                print qq({"type":"message_end","message":$message}\n);
+                syswrite $written, "x";
+            }
+            record() for 1 .. 6;
+            select undef, undef, undef, 0.01 until -e "go";
+            record() while 1'"#,
     )?;
     let place = Place::new(&root, "a", [])?;
     on_runtime(async {
         let mut inputs = place.inputs()?;
         inputs.programs.node = node;
         let open = place.open_with(inputs).await?;
+        let before = CountingAllocator::held();
         open.submit("go on").await?;
         let mut session = open.handle.session();
         session.wait_for(flooded).await.map_err(said)?;
@@ -78,17 +96,31 @@ pub(crate) fn be_flooded() -> Tried {
         let begin = Instant::now();
         let mut beat = tokio::time::interval(Duration::from_millis(5));
         let mut rounds = 0;
-        let mut most = [0; 2];
-        // The first records fill what the session and the allocator keep in any case. After them
-        // a process that kept the next four would grow by 60 MB or more.
-        for (most, count) in most.iter_mut().zip([3, 7]) {
-            while records(&session.borrow()) < count * PARTS {
-                rounds += 1;
-                beat.tick().await;
-                drop(open.handle.session().borrow().clone());
+        let mut look = async || {
+            rounds += 1;
+            beat.tick().await;
+            // In this order, so that a late look finds fewer ahead and never more.
+            let written = fs::metadata(place.path("ws/written")).map_err(said)?.len();
+            let session = open.handle.session().borrow().clone();
+            let taken = records(&session) / PARTS;
+            let ahead = written.saturating_sub(taken);
+            check(ahead <= AHEAD, "records that wait in the process", ahead)?;
+            Ok::<_, String>(taken)
+        };
+        while look().await? < BEFORE_REST {}
+        // Whoever is done with the last record lets go of it, however late. A record that is kept
+        // stays.
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let held = CountingAllocator::held() - before;
+            if held < AT_REST {
+                break;
             }
-            *most = most_memory().await?;
+            check(Instant::now() < until, "bytes held at rest", held)?;
+            look().await?;
         }
+        fs::write(place.path("ws/go"), "").map_err(said)?;
+        while look().await? < BEFORE_REST + 2 {}
         let round = begin.elapsed() / rounds;
         check(
             round < Duration::from_millis(100),
@@ -96,12 +128,8 @@ pub(crate) fn be_flooded() -> Tried {
             round,
         )?;
 
-        let [before, after] = most;
-        check(
-            after < 300_000_000 && after - before < 45_000_000,
-            "the most memory after three records and after seven",
-            most,
-        )?;
+        let most = most_memory().await?;
+        check(most < 300_000_000, "the most memory", most)?;
         open.end().await.map(drop)
     })
 }

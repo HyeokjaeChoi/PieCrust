@@ -173,6 +173,22 @@ PieCrust 폴더(macOS는 `~/Library/Application Support/PieCrust`, Linux는 `~/.
 
 `/review`(`/검토`)는 이 세션이 바꾼 것을 살펴보게 하고, `/init`(`/지침 초안`)은 `AGENTS.md`를 제안하게 한다.
 
+## Own agents and advice
+
+Put an agent of your own into `agents/<name>.md` in the PieCrust folder. For example `agents/reviewer.md`:
+```markdown
+---
+name: reviewer
+description: Reviews the changed code
+model: claude-haiku-4-5
+tools: read, grep, bash
+---
+Read what was changed and write down only the problems.
+```
+- The tools are `read`, `ls`, `grep`, `find`, `bash`, `edit`, `write` and `web_search`. Without a `tools` line an agent only reads. One with `bash`, `edit` or `write` runs alone. It cannot call another agent, ask you, run a host command or use MCP. Plan mode, approvals, the cost limit and your tool hooks hold for it too. At most 32 files of up to 64 KiB each. An agent ends after 100 answers or 30 minutes. `model` must be one of the maker chosen now; without it the agent has the model of the one that calls it. Agents in `.claude/agents` and `.agents/agents` of the repository are only named, in the panel for instructions and memory (`지침과 기억`). A change takes effect in the next session.
+- A `#` after a value starts a comment in this format, and such a file is refused. Put comments on a line of their own, and quote a value that contains `#`.
+- **Advice** is off, and you turn it on for each session in the cost panel. Then the agent may ask a stronger model of the same maker, at most three times for one message of yours (Haiku and Sonnet ask Opus 5.5, Opus asks Fable 5.2, MiniMax M3.1 Flash asks M4). Only what the agent writes and the files it picks are sent. The conversation is not, and no other company is asked.
+
 ## 승인
 
 push, 정책에 없는 도메인, 호스트 명령은 에이전트가 부탁하면 화면이 묻는다. **승인은 화면에 나온 그 일 한 번에 대한 것이다.** 묻는 글은 에이전트가 고른 값이 들어 있으므로 끝까지 읽는다. 30분 동안 답이 없으면 거절이다. 승인을 끄는 설정과 "항상 허용"은 없다.

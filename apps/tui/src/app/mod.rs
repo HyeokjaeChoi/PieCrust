@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use piecrust_client::approval::Event as Decision;
 use piecrust_client::attach::{Folders, Picked};
+use piecrust_client::beside::{self, Beside};
 use piecrust_client::branching::{self, Prompt};
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::plugins;
@@ -32,10 +33,10 @@ use ratatui::layout::Rect;
 
 use crate::app::approval::{Approval, Did};
 use crate::app::ask::{Answer, Ask, Question};
-use crate::pages::branch;
 use crate::pages::chat::{About, Chat, attached_path};
 use crate::pages::doctor;
 use crate::pages::sessions::Sessions;
+use crate::pages::{aside, branch};
 use crate::shared::consent::Consent;
 use crate::shared::menu::{Does, Entry, Overlay, Shown};
 use crate::shared::text::{
@@ -154,6 +155,7 @@ pub(crate) struct App {
     copied: Option<String>,
     /// Of the open session.
     servers: Servers,
+    beside: Beside,
     /// The port that the user said yes to, until the answer comes.
     offering: Option<u16>,
     /// For the user's own browser. The loop opens it: the app alone opens nothing.
@@ -201,6 +203,7 @@ impl App {
             changed: true,
             copied: None,
             servers: Servers::default(),
+            beside: Beside::default(),
             offering: None,
             to_open: None,
             done: false,
@@ -399,6 +402,13 @@ impl App {
                 Err(why) => self.tell(Told::Problem(why.clone())),
             }
         }
+        let (next, answered) = self.beside.arrived(ask, &found);
+        if matches!(found, Found::Asides(_)) {
+            self.show_beside(answered);
+        }
+        if let Some(next) = next {
+            self.look_for(next);
+        }
         if let Found::Branch(answer) | Found::TakeBack(answer) = &found
             && let Some(pending) = self.pending.take()
         {
@@ -478,6 +488,21 @@ impl App {
             over.servers(&self.servers);
             self.changed = true;
         }
+    }
+
+    /// `answered`: an answer is there that was not before.
+    fn show_beside(&mut self, answered: bool) {
+        match &mut self.over {
+            Some((own, over)) if self.page == Page::Over => {
+                over.beside(&self.beside);
+                if answered && own.names != aside::ENTRY.names {
+                    self.say(beside::ANSWERED);
+                }
+            }
+            _ if answered => self.say(beside::ANSWERED),
+            _ => {}
+        }
+        self.changed = true;
     }
 
     pub(crate) fn take_repaint(&mut self) -> bool {
@@ -815,6 +840,8 @@ impl App {
         self.watch = Watch::default();
         self.forget_offer();
         self.show_servers();
+        // What it knew came over the link before.
+        self.beside = Beside::default();
         self.told.take_if(|told| !matches!(told, Told::Left(_)));
         self.approval.forget();
         self.chat.attached();
@@ -1107,7 +1134,7 @@ impl App {
             && !writes
             && let Some(entry) = menu::by_key(key)
         {
-            return self.run(entry);
+            return self.run(entry, "");
         }
         if let Some(consent) = self.consent() {
             consent.pressed(at);
@@ -1290,44 +1317,48 @@ impl App {
         self.chat.reader.reads_with(read);
     }
 
-    fn run(&mut self, entry: &'static Entry) {
+    fn run(&mut self, entry: &'static Entry, words: &str) {
         match entry.does {
             Does::Go(place) => self.go(place),
             Does::Send(command) => self.obey(Reply::Send(command())),
             Does::Write(words) => self.obey(Reply::Write(words)),
-            Does::Open(overlay) => {
-                if let Some(last) = self.over.take_if(|(_, over)| over.stays()) {
-                    self.kept = Some(last);
-                }
-                let kept = self.kept.take_if(|(own, _)| own.names == entry.names);
-                let mut over = kept.map_or_else(overlay, |(_, over)| over);
-                over.servers(&self.servers);
-                self.over = Some((entry, over));
-                self.page = Page::Over;
-                let now = self.now;
-                if let Some((_, over)) = &mut self.over {
-                    over.given(&self.put_away);
-                }
-                // A page that was kept has been away.
-                if let Some(consent) = self.consent() {
-                    consent.gone();
-                }
-                let lists = self.over().is_some_and(|over| {
-                    over.tick(now);
-                    over.lists()
-                });
-                // Nobody to ask: the page shows what it has without the names.
-                if lists {
-                    self.desk.send(Command::ListSessions).ok();
-                }
-                self.look();
-                self.configure(None);
-                if self.over().is_some_and(|over| over.diagnoses()) {
-                    self.diagnose();
-                }
-                self.changed = true;
-            }
+            Does::Open(overlay) => self.lay_over(entry, overlay),
+            Does::Begin(overlay) => self.lay_over(entry, || overlay(words)),
         }
+    }
+
+    fn lay_over(&mut self, entry: &'static Entry, overlay: impl FnOnce() -> Box<dyn Overlay>) {
+        if let Some(last) = self.over.take_if(|(_, over)| over.stays()) {
+            self.kept = Some(last);
+        }
+        let kept = self.kept.take_if(|(own, _)| own.names == entry.names);
+        let mut over = kept.map_or_else(overlay, |(_, over)| over);
+        over.servers(&self.servers);
+        over.beside(&self.beside);
+        self.over = Some((entry, over));
+        self.page = Page::Over;
+        let now = self.now;
+        if let Some((_, over)) = &mut self.over {
+            over.given(&self.put_away);
+        }
+        // A page that was kept has been away.
+        if let Some(consent) = self.consent() {
+            consent.gone();
+        }
+        let lists = self.over().is_some_and(|over| {
+            over.tick(now);
+            over.lists()
+        });
+        // Nobody to ask: the page shows what it has without the names.
+        if lists {
+            self.desk.send(Command::ListSessions).ok();
+        }
+        self.look();
+        self.configure(None);
+        if self.over().is_some_and(|over| over.diagnoses()) {
+            self.diagnose();
+        }
+        self.changed = true;
     }
 
     fn go(&mut self, place: Place) {
@@ -1360,7 +1391,7 @@ impl App {
                 return;
             }
             Place::Merge => return self.copy_merge(),
-            Place::Doctor => return self.run(&doctor::ENTRY),
+            Place::Doctor => return self.run(&doctor::ENTRY, ""),
             Place::Find => {
                 self.chat.find("");
                 Page::Chat
@@ -1486,7 +1517,11 @@ impl App {
             Reply::Go(place) => self.go(place),
             Reply::Run(entry) => {
                 self.chat.clear_draft();
-                self.run(entry);
+                self.run(entry, "");
+            }
+            Reply::Begin(entry, words) => {
+                self.chat.clear_draft();
+                self.run(entry, &words);
             }
             Reply::Copy(text) => {
                 self.copied = Some(text);
