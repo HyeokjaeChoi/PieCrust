@@ -138,7 +138,10 @@ impl Page {
         }
         let sessions = self.sessions();
         if sessions.iter().any(Option::is_some) {
-            lines.push(quiet(""));
+            // Below the button, if there is one.
+            if !lines.is_empty() {
+                lines.push(quiet(""));
+            }
             for (at, (part, entry)) in proposal.iter().zip(&sessions).enumerate() {
                 let state = entry.map_or(State::NotStarted, State::of);
                 let style = match state {
@@ -240,7 +243,8 @@ impl Page {
                 Reply::Send(Command::Ask(Ask::StartParts(Box::new(start))))
             }
             Yes::Unread => Reply::Say(parts::UNREAD),
-            Yes::TooEarly => Reply::Nothing,
+            // A reading of parts gives neither of the last two.
+            Yes::TooEarly | Yes::Blocked | Yes::Answered => Reply::Nothing,
         }
     }
 

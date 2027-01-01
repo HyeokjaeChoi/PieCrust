@@ -650,10 +650,10 @@ fn cp12_gui_help_ends_between_two_rows_as_if_it_were_whole() {
     let small = apart(SMALL.1).map(|height| (SMALL.0, height));
     let usual = apart(USUAL.1).map(|height| (USUAL.0, height));
     // The last: every row fits and the lines under them do not.
-    let tall = apart(818.0).map(|height| (USUAL.0, height));
+    let tall = apart(846.0).map(|height| (USUAL.0, height));
     let sizes = small.into_iter().chain(usual).chain(tall);
     // The first height at which all of it fits.
-    for size in sizes.chain([(480.0, 360.0), (USUAL.0, 878.0)]) {
+    for size in sizes.chain([(480.0, 360.0), (USUAL.0, 906.0)]) {
         let mut ui = Ui::after(size, []);
         ui.choose("도움말과 단축키");
         let elements = ui.window.elements();
@@ -683,7 +683,7 @@ fn cp12_gui_help_ends_between_two_rows_as_if_it_were_whole() {
             })
             .unwrap()
             .rect;
-        if size.1 == 878.0 {
+        if size.1 == 906.0 {
             // Where all of it fits, nothing is cut.
             assert!(under[1] + under[3] <= edge, "{under:?}, edge {edge}");
             continue;

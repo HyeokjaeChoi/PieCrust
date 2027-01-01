@@ -174,6 +174,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "브라우저",
         "할 일",
         "지침과 기억",
+        "나누기",
         "MCP 서버",
         "비용",
         "실행 환경",

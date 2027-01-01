@@ -345,6 +345,7 @@ fn cp12_key_that_help_names_does_something_else() {
         "계획",
         "지침",
         "기억",
+        "나누기",
         "MCP 서버",
         "플러그인",
         "브라우저",

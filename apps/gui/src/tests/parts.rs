@@ -53,7 +53,8 @@ impl Ui {
     fn scrolls_parts(&mut self, down: f32) {
         let [left, top, width, height] = self.region("나누기");
         let core = self.window.core_mut();
-        core.wheel_xy(left + width / 2.0, top + height / 2.0, 0.0, down);
+        // The wheel of the window counts up as positive.
+        core.wheel_xy(left + width / 2.0, top + height / 2.0, 0.0, -down);
         self.settle();
     }
 

@@ -629,14 +629,6 @@ impl Process {
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
                 Ok(Command::OpenParts(ids)) => {
                     for id in ids {
-                        // The one that did not begin does now.
-                        let entries = self.sessions.iter_mut().filter(|entry| entry.id == id);
-                        for entry in entries.filter(|entry| entry.part.is_some()) {
-                            entry.running = true;
-                            if let Some(part) = &mut entry.part {
-                                part.waits = false;
-                            }
-                        }
                         self.tell(Update::PartOpened(id, Ok(())))?;
                     }
                 }
