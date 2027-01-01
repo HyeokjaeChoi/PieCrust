@@ -205,7 +205,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::ClientConfig;
 use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 
-pub use crate::browser::{PageRequest, Pages, Way};
+pub use crate::browser::{PageRequest, Pages, Reader, Way};
 pub use crate::git::{Client, HeldPush};
 pub use crate::host_command::{CommandQuestion, Requester};
 pub use crate::llm::{Makers, Models};
@@ -357,6 +357,10 @@ struct Limits {
     strangers: usize,
     /// Connections of the browser for the pages of one [`Way`].
     pages: usize,
+    /// Files of the workspace that pages get at once, each held whole until it is sent, and how
+    /// long one more waits for a place.
+    files: usize,
+    file_time: Duration,
     /// From one sign of life to the next while a host command or an MCP call waits or runs.
     breath: Duration,
     /// How long GitHub may take nothing or say nothing during a request.
@@ -419,6 +423,8 @@ impl Limits {
         kept: Duration::from_secs(1),
         strangers: 32,
         pages: 64,
+        files: 8,
+        file_time: Duration::from_secs(10),
         breath: Duration::from_secs(60),
         git_idle: Duration::from_secs(300),
         search_time: Duration::from_secs(120),

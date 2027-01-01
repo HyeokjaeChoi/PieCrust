@@ -51,6 +51,8 @@ mod transcript;
 
 pub use file_path::FilePath;
 pub use markdown::{SECRETS, markdown};
+/// The addresses in the built-in browser that are files of the workspace begin with it.
+pub use piecrust_policy::browser::FILES;
 pub use piecrust_policy::display::{MAX_MARKS, composed, joins, quoted};
 /// Whose models a session can use.
 pub use piecrust_policy::makers;

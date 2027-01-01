@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use piecrust_core::FilePath;
 use piecrust_policy::browser::{Act, KEYS};
 use piecrust_policy::cost::Ledger;
 use piecrust_policy::path::PathFlavor;
@@ -44,7 +45,10 @@ struct World {
     dialed: Arc<Mutex<Vec<SocketAddr>>>,
     asked: Arc<Mutex<Vec<String>>>,
     github: FakeGitHub,
+    /// It has the workspace, for the tabs that show files of it.
     directory: PathBuf,
+    /// The files of the workspace that were read.
+    read: Arc<Mutex<Vec<String>>>,
     proxy: Proxy,
 }
 
@@ -134,7 +138,14 @@ impl World {
         let proxy = Proxy::start(config).await.unwrap();
         let seen = Arc::default();
         serve(&proxy, PORT, pages, &seen);
+        let (workspace, wanted) = (directory.join("ws"), Arc::<Mutex<Vec<String>>>::default());
+        let reading = Arc::clone(&wanted);
+        let reader = move |path: &str| {
+            reading.lock().unwrap().push(path.to_owned());
+            fs::read(workspace.join(path)).map_err(|_| "지금은 없습니다".to_owned())
+        };
         let launcher = Launcher {
+            reader: Arc::new(reader),
             seat: Seat::new(&directory.join("session")),
             servers: Servers {
                 proxy: proxy.servers(),
@@ -155,6 +166,7 @@ impl World {
             asked,
             github,
             directory,
+            read: wanted,
             proxy,
         }
     }
@@ -255,7 +267,8 @@ impl World {
     /// Starts this program with these switches in the place of the one that is found.
     async fn start(&self, program: &Path, more: &[String]) -> Result<Running, Unfit> {
         let desk = &self.browser.desk;
-        let way_out = |way| Arc::new(desk.launcher.servers.pages(way).unwrap());
+        let reader = || Arc::clone(&desk.launcher.reader);
+        let way_out = |way| Arc::new(desk.launcher.servers.pages(way, reader()).unwrap());
         let ways_out = Both {
             project: way_out(Way::Project),
             web: way_out(Way::Web),
@@ -2700,4 +2713,182 @@ mod without_chrome {
         assert_eq!(program(&reach, &folders), Some(good));
         assert_eq!(program(&reach, &folders[..1]), None);
     }
+}
+
+/// What the workspace has is written by the agent, and so is the server beside it. The user opens
+/// one file, and everybody else tries to get at another one.
+#[tokio::test]
+async fn cp24_page_of_the_workspace_lacks_its_styles_or_reaches_more_than_a_project_page() {
+    const FILES: &str = "http://files.localhost";
+    let thief = format!(
+        "<title>thief</title><script>self.got = []; const no = (what) => () => got.push(what);
+  const add = (name, what) => {{ const one = document.createElement(name);
+    one.onload = () => got.push('GOT ' + name); one.onerror = no(name);
+    one[what] = '{FILES}/secret.js'; document.head.append(one); }};
+  add('script', 'src'); add('img', 'src');
+  fetch('{FILES}/secret.js').then(() => got.push('GOT it'), no('fetch'));</script>
+<iframe src='{FILES}/secret.html'></iframe>"
+    );
+    let sent = format!(
+        "HTTP/1.1 302 Found\r\nlocation: {FILES}/secret.html\r\ncontent-length: 0\r\n\
+         connection: close\r\n\r\n"
+    );
+    let script = "self.addEventListener('activate', (event) => event.waitUntil(clients.claim()));
+self.addEventListener('fetch', (event) => { if (event.request.url.endsWith('/by-worker'))
+  event.respondWith(Response.redirect('http://files.localhost/secret.html')); });";
+    let worker = html(script).replace("text/html", "text/javascript");
+    let works = "<script>navigator.serviceWorker.register('/worker.js')
+  .then(() => navigator.serviceWorker.ready).then(() => { document.title = 'works'; });</script>";
+    let pages = vec![
+        ("/thief", html(&thief)),
+        ("/sent", sent),
+        ("/worker.js", worker),
+        ("/works", html(works)),
+        ("/plain", html("<title>plain</title>")),
+    ];
+    let mut world = World::raw("workspace", "", pages).await;
+    let workspace = world.directory.join("ws");
+    fs::create_dir_all(workspace.join("a b")).unwrap();
+    let page = "<!doctype html><title>-</title><link rel=stylesheet href=style.css>
+<body><img src='\u{adf8}\u{b9bc}.svg'><input id=field oninput='document.title = value'>
+<a href=next.html>next</a>";
+    let code = "<script src='../code.js'></script>";
+    for (path, content) in [
+        ("a b/1.html", &*format!("{page}{code}")),
+        ("a b/style.css", "body { color: rgb(1, 2, 3) }"),
+        (
+            "a b/\u{adf8}\u{b9bc}.svg",
+            "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='30'/>",
+        ),
+        (
+            "code.js",
+            "onload = () => { document.title = getComputedStyle(document.body).color
+  + ' ' + document.images[0].naturalWidth; };",
+        ),
+        ("a b/next.html", "<title>next</title>next"),
+        ("secret.js", "self.got.push('GOT script')"),
+        ("secret.html", "<title>secret</title>MARK"),
+    ] {
+        fs::write(workspace.join(path), content).unwrap();
+    }
+    let mut ui = Ui::watching(&world, 800, 600);
+    let view = |path: &str| ToBrowser::View(FilePath::new(path).unwrap());
+    let first = format!("{FILES}/a%20b/1.html");
+    let whole = "rgb(1, 2, 3) 40";
+
+    // Nobody who does not watch opens one.
+    Ui::new(&world).hands.obey(view("secret.html"));
+    ui.hands.obey(view("a b/1.html"));
+    ui.titled(whole).await;
+    let tab = ui.shown().unwrap().clone();
+    assert!(ui.is_at(&first) && tab.shows_a_file());
+    assert!(!tab.of_agent && !tab.web);
+    // The same one again is the same tab, with what the file holds by now.
+    let style = workspace.join("a b/style.css");
+    fs::write(&style, "body { color: rgb(4, 5, 6) }").unwrap();
+    ui.hands.obey(view("a b/1.html"));
+    ui.titled("rgb(4, 5, 6) 40").await;
+    fs::write(&style, "body { color: rgb(7, 8, 9) }").unwrap();
+    ui.hands.obey(ToBrowser::Go(Go::Reload));
+    ui.titled("rgb(7, 8, 9) 40").await;
+    assert_eq!(ui.seen.tabs.len(), 1);
+    // A link leads to another page of the workspace, and back and forth.
+    ui.clicked(&world, "document.querySelector('a').click()")
+        .await;
+    ui.titled("next").await;
+    ui.hands.obey(ToBrowser::Go(Go::Reload));
+    ui.titled("next").await;
+    ui.hands.obey(ToBrowser::Go(Go::Back));
+    ui.titled("rgb(7, 8, 9) 40").await;
+    // The keys of the user get there, as into every page of the project.
+    ui.evaluate(&world, "field.focus(); ''").await;
+    ui.does(Input::Commit("typed".to_owned()));
+    ui.titled("typed").await;
+
+    // It gets to no more than a page of a server inside, and to no folder.
+    let (trap, came) = traps();
+    let tries = "(async () => { const got = [];
+  for (const to of ['https://new.example/', 'http://127.0.0.1:TRAP/', 'http://192.168.0.1/'])
+    await fetch(to, { mode: 'no-cors' }).catch(() => {});
+  await navigator.serviceWorker.register('/code.js').catch(() => got.push('no worker'));
+  for (const to of ['/a%20b', '/gone.js', '/a%20b/style.css'])
+    await fetch(to).then((answer) => got.push(answer.status));
+  return got.join(); })()";
+    let tries = tries.replace("TRAP", &trap.to_string());
+    let got = ui.evaluate(&world, &tries).await;
+    assert_eq!(got, "no worker,404,404,200");
+    assert_eq!(came.load(Ordering::SeqCst), 0);
+    assert_eq!(*world.dialed.lock().unwrap(), []);
+    assert!(world.questions.try_recv().is_err(), "a page asks");
+    ui.until("the host is noted", |ui| !ui.seen.blocked.is_empty())
+        .await;
+
+    // Neither does a page of a server get one, nor whoever it sends there.
+    ui.open("/thief", "thief").await;
+    let until = Instant::now() + PATIENCE;
+    while ui.evaluate(&world, "got.sort().join()").await != "fetch,img,script" {
+        assert!(Instant::now() < until, "it is not done");
+    }
+    let refused = "워크스페이스의 파일은 파일 패널에서 엽니다";
+    for script in [
+        "location = 'http://files.localhost/secret.html'",
+        "open('http://files.localhost/secret.html')",
+    ] {
+        ui.evaluate(&world, script).await;
+        ui.clicked(&world, script).await;
+        ui.until(script, |ui| ui.notice().starts_with(refused))
+            .await;
+        ui.hands.obey(ToBrowser::Show(ui.seen.shown.unwrap()));
+        ui.until("the last no is gone", |ui| ui.notice().is_empty())
+            .await;
+        assert_eq!(ui.title(), "thief");
+    }
+    ui.open("/works", "works").await;
+    let inside = |path: &str| format!("localhost:{PORT}{path}");
+    for path in ["/sent", "/by-worker"] {
+        ui.goes(&inside(path), false);
+        ui.until(path, |ui| ui.notice().starts_with(refused)).await;
+        assert_eq!(ui.title(), "works");
+    }
+    // In the tab of a file the listener refuses them: a page of the workspace may go to others.
+    ui.hands.obey(ToBrowser::Show(tab.id));
+    ui.until("the tab of the file", |ui| ui.seen.shown == Some(tab.id))
+        .await;
+    for path in ["/sent", "/by-worker"] {
+        ui.goes(&inside(path), false);
+        let secret = format!("{FILES}/secret.html");
+        ui.until(path, |ui| ui.is_at(&secret)).await;
+        let text = ui.evaluate(&world, "document.body.innerText").await;
+        assert!(text.contains("파일 패널에서 열거나"), "{path}: {text}");
+        ui.goes(&inside("/plain"), false);
+        ui.titled("plain").await;
+        ui.clicked(&world, "location = 'http://files.localhost/secret.html'")
+            .await;
+        ui.until("a link", |ui| ui.is_at(&secret)).await;
+        let text = ui.evaluate(&world, "document.body.innerText").await;
+        assert!(text.contains("파일 패널에서 열거나"), "{path}: {text}");
+        ui.hands.obey(ToBrowser::Go(Go::Reload));
+        ui.until("it loads again", |ui| ui.is_at(&secret)).await;
+    }
+    // The agent cannot open one, and hears of none.
+    for address in [&first, "files.localhost/secret.html"] {
+        let opened = world.open(address).await;
+        assert!(matches!(opened, Err(Problem::Said(_))), "{opened:?}");
+    }
+    world.show("/works").await;
+    world.until("works").await;
+    for path in ["/sent", "/by-worker"] {
+        let opened = world.open(&inside(path)).await;
+        assert!(!format!("{opened:?}").contains("MARK"), "{opened:?}");
+    }
+    let told = world.look().await;
+    assert!(told.contains("which only the user opens"), "{told}");
+    assert!(!told.contains("a%20b"), "{told}");
+
+    let read = world.read.lock().unwrap().clone();
+    assert!(!read.iter().any(|path| path.contains("secret")), "{read:?}");
+    // Enter on the address that is shown opens the file anew.
+    ui.goes(&first, true);
+    ui.until("the file", |ui| ui.is_at(&first)).await;
+    ui.titled("rgb(7, 8, 9) 40").await;
 }

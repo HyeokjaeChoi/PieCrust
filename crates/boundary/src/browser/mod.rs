@@ -11,6 +11,9 @@
 //! cookies with the tab of the agent. Those of the web have one of their own and reach every host
 //! outside, but nothing in the sandbox.
 //!
+//! A tab of the project also shows files of the workspace, each because the user opens it or a page
+//! of the workspace uses it. The listener reads them as the files panel does.
+//!
 //! # What still gets through
 //!
 //! - What a page says to the model. It is wrapped and called data, and no more can be done.
@@ -27,6 +30,7 @@ mod tab;
 #[cfg(test)]
 mod tests;
 
+use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -34,14 +38,14 @@ use std::time::Duration;
 
 use piecrust_core::Text;
 use piecrust_policy::Policy;
-use piecrust_policy::browser::{Place, Request, address, wrap};
+use piecrust_policy::browser::{Place, Request, address, address_of, file_at, wrap};
 use piecrust_policy::host_command::Reach;
 use piecrust_policy::tunnel::Denial;
 use piecrust_protocol::ToUi;
 use piecrust_protocol::browser::{
     Browser as Seen, Copied, Engine, Input, MAX_TABS, MAX_TYPED, Mouse, SIDES, ToBrowser, Watched,
 };
-use piecrust_proxy::{PageRequest, Way};
+use piecrust_proxy::{PageRequest, Reader, Way};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
 use tokio::time::{Instant, sleep_until};
@@ -83,13 +87,20 @@ const PROGRAMS: [&str; 6] = [
 ];
 
 /// What the browser is made of. It starts when it is first needed.
-#[derive(Debug)]
 pub(crate) struct Launcher {
     pub(crate) seat: Seat,
     pub(crate) servers: Servers,
     pub(crate) policy: Arc<Mutex<Policy>>,
     pub(crate) reach: Reach,
     pub(crate) home: PathBuf,
+    /// The files of the workspace, for the pages of the project.
+    pub(crate) reader: Reader,
+}
+
+impl fmt::Debug for Launcher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Launcher").finish_non_exhaustive()
+    }
 }
 
 /// Dropping it lets Chrome go. [`Seat::end`] waits until it is gone.
@@ -159,6 +170,8 @@ enum Job {
         /// The kind of tab. Otherwise the address says it.
         way: Option<Way>,
     },
+    /// A file of the workspace, by its address.
+    View(String),
     Ask(String),
     Copy,
     /// The element at this place.
@@ -385,6 +398,7 @@ impl Desk {
                 new_tab,
                 way,
             } => self.open_for_user(&wanted, new_tab, way).await,
+            Job::View(address) => self.view_file(&address).await,
             Job::Ask(host) => self.ask(host).await,
             Job::Copy => self.copy().await,
             Job::Take(x, y) => self.take(x, y).await,
@@ -401,6 +415,10 @@ impl Desk {
         new_tab: bool,
         way: Option<Way>,
     ) -> Result<(), String> {
+        // The user has the address of a file before them and presses Enter. No page comes here.
+        if let (None, Some(path)) = (way, file_at(wanted)) {
+            return self.view_file(&address_of(&path)).await;
+        }
         let to = address(wanted).map_err(|refusal| for_user(refusal).to_owned())?;
         if let Place::Inside(port) = to.place()
             && !self.launcher.servers.runs(*port).await
@@ -415,7 +433,6 @@ impl Desk {
         let Ok(chrome) = self.chrome().await else {
             return Ok(());
         };
-        let size = self.now().watcher.map(|watcher| watcher.size);
         let shown = |state: &mut chrome::State| {
             let tab = state.tab(state.view.shown?)?;
             (tab.way == way).then_some(tab.number)
@@ -425,20 +442,53 @@ impl Desk {
                 chrome: &chrome,
                 number,
             },
-            _ => {
-                let of_user = |tab: &&chrome::Tab| !tab.of_agent;
-                if chrome.with(|state| state.tabs.iter().filter(of_user).count()) >= MAX_TABS {
-                    return Err(format!("탭은 {MAX_TABS}개까지 엽니다"));
-                }
-                let size = size.unwrap_or((WIDTH, HEIGHT));
-                let made = chrome.make(false, way, size).await;
-                let page = made.map_err(|_| "탭을 열지 못했습니다".to_owned())?;
-                let _gone_too = chrome.change(|state| state.show(Some(page.number)));
-                page
-            }
+            _ => self.one_more(&chrome, way).await?,
         };
         // What goes wrong stands in the tab, as in every browser.
         drop(page.open(&to).await);
+        Ok(())
+    }
+
+    /// An empty tab of the user, which is shown.
+    async fn one_more<'a>(&self, chrome: &'a Chrome, way: Way) -> Result<Page<'a>, String> {
+        let of_user = |tab: &&chrome::Tab| !tab.of_agent;
+        if chrome.with(|state| state.tabs.iter().filter(of_user).count()) >= MAX_TABS {
+            return Err(format!("탭은 {MAX_TABS}개까지 엽니다"));
+        }
+        let size = self.now().watcher.map(|watcher| watcher.size);
+        let size = size.unwrap_or((WIDTH, HEIGHT));
+        let made = chrome.make(false, way, size).await;
+        let page = made.map_err(|_| "탭을 열지 못했습니다".to_owned())?;
+        let _gone_too = chrome.change(|state| state.show(Some(page.number)));
+        Ok(page)
+    }
+
+    /// Shows a file of the workspace in a tab of its own, and its newest state if it has one. Only
+    /// for a press of the user: the address goes to the listener with the word that opens it.
+    async fn view_file(&self, address: &str) -> Result<(), String> {
+        let Ok(chrome) = self.chrome().await else {
+            return Ok(());
+        };
+        let there = |state: &mut chrome::State| {
+            let mut tabs = state.tabs.iter();
+            let tab =
+                tabs.find(|tab| tab.ready && tab.file == address && tab.address == address)?;
+            Some(tab.number)
+        };
+        let page = match chrome.with(there) {
+            Some(number) => Page {
+                chrome: &chrome,
+                number,
+            },
+            None => self.one_more(&chrome, Way::Project).await?,
+        };
+        let _gone_too = chrome.change(|state| {
+            if let Some(tab) = state.tab_mut(page.number) {
+                address.clone_into(&mut tab.file);
+            }
+            state.show(Some(page.number))
+        });
+        drop(page.go(address).await);
         Ok(())
     }
 
@@ -680,6 +730,7 @@ impl Hands {
                 new_tab,
                 way: None,
             },
+            ToBrowser::View(path) => Job::View(address_of(path.as_str())),
             ToBrowser::AskHost(host) => Job::Ask(host),
             ToBrowser::Copy => Job::Copy,
             order => {
@@ -716,7 +767,7 @@ impl Launcher {
             Err(_) => return Err(Unfit::Ended),
         };
         let program = found.ok_or(Unfit::NotThere)?;
-        let pages = |way| match self.servers.pages(way) {
+        let pages = |way| match self.servers.pages(way, Arc::clone(&self.reader)) {
             Ok(pages) => Ok(Arc::new(pages)),
             Err(error) => Err(Unfit::Other(error.to_string())),
         };

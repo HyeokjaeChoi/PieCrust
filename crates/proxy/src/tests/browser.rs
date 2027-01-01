@@ -7,7 +7,7 @@ use tokio::time::timeout;
 use super::serve::{OWNER, PAGE, PORT, enter, joined, listed, server, trap, wait};
 use super::tunnel::{connect, credential, host, names, tool_base64};
 use super::*;
-use crate::{Pages, Way};
+use crate::{Pages, Reader, Way};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const A: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 215, 14));
@@ -17,8 +17,46 @@ fn pages(world: &World) -> Pages {
 }
 
 fn listen(world: &World, way: Way) -> Pages {
-    world.proxy.servers().pages(way, |_| Ok(false)).unwrap()
+    listen_with(world, way, Arc::new(|_| panic!("a file is read")))
 }
+
+fn listen_with(world: &World, way: Way, reader: Reader) -> Pages {
+    let servers = world.proxy.servers();
+    servers.pages(way, reader, |_| Ok(false)).unwrap()
+}
+
+/// A workspace in which every file has the same content, and what was read of it.
+fn workspace(content: &'static [u8]) -> (Reader, Arc<Mutex<Vec<String>>>) {
+    let read = Arc::<Mutex<Vec<String>>>::default();
+    let seen = Arc::clone(&read);
+    let reader = move |path: &str| {
+        seen.lock().unwrap().push(path.to_owned());
+        match path {
+            "closed" => Err("닫힌 파일".to_owned()),
+            _ => Ok(content.to_vec()),
+        }
+    };
+    (Arc::new(reader), read)
+}
+
+/// Asks for a file with these headers.
+async fn view(pages: &Pages, first: &str, headers: &[(&str, &str)]) -> Reply {
+    let at = pages.address();
+    let at = at.strip_prefix("http://").unwrap();
+    let mut stream = TcpStream::connect(at).await.unwrap();
+    let mut all = vec![("Host", "files.localhost".to_owned())];
+    all.push(("Proxy-Authorization", right(pages)));
+    all.extend(
+        headers
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned())),
+    );
+    stream.write_all(&render(first, &all, "")).await.unwrap();
+    Reply::read(&mut stream).await
+}
+
+const SITE: &str = "Sec-Fetch-Site";
+const OWN: (&str, &str) = (SITE, "same-origin");
 
 /// Sends the first message of TLS to a host that answers "hello " and what it got behind it, and
 /// says what came back.
@@ -461,4 +499,191 @@ async fn cp24_request_for_the_browser_is_obeyed_without_the_token() {
     world.browser.close();
     let none = r#"{"failed":true,"text":"There is no browser in this session."}"#;
     assert_eq!(world.exchange(&sent).await.body, none);
+}
+
+/// Chrome says in a header that no page can change whose page asks. A page outside gets in by
+/// loading a script or a picture, and a server by sending the browser on.
+#[tokio::test]
+async fn cp24_outside_page_loads_a_file_of_the_workspace() {
+    const FILE: &str = "GET http://files.localhost/a.js";
+    let world = World::new("", names(&[], host("").await)).await;
+    let (reader, read) = workspace(b"inside");
+    let pages = listen_with(&world, Way::Project, reader);
+    let other = listen_with(&world, Way::Project, workspace(b"").0);
+    let (name, word) = pages.view();
+    let word = word.expose_secret();
+    let none = (SITE, "none");
+    let refused: [&[(&str, &str)]; 12] = [
+        &[],
+        &[(SITE, "cross-site")],
+        &[(SITE, "same-site")],
+        &[(SITE, "")],
+        &[(SITE, "Same-Origin")],
+        &[OWN, (SITE, "cross-site")],
+        // A server has sent the browser here.
+        &[none],
+        &[none, (name, "")],
+        &[none, (name, other.view().1.expose_secret())],
+        // The word of the user is for what they open, and not for what a page loads.
+        &[(SITE, "cross-site"), (name, word)],
+        &[(name, word)],
+        // It would answer in the place of the listener from then on.
+        &[OWN, ("Sec-Fetch-Dest", "serviceworker")],
+    ];
+    for headers in refused {
+        let reply = view(&pages, FILE, headers).await;
+        assert_eq!(reply.status, 403, "{headers:?}");
+        assert!(reply.body.contains("워크스페이스의 파일은"), "{headers:?}");
+    }
+    for method in ["POST", "PUT", "DELETE", "OPTIONS"] {
+        let first = FILE.replace("GET", method);
+        assert_eq!(view(&pages, &first, &[OWN]).await.status, 405, "{method}");
+    }
+    for first in [
+        "CONNECT files.localhost:80",
+        "CONNECT files.localhost:443",
+        "GET https://files.localhost/a.js",
+        "GET http://files.localhost:81/a.js",
+        "GET http://a.files.localhost/a.js",
+        "GET http://files.localhost.example/a.js",
+        "GET /a.js",
+    ] {
+        assert_eq!(view(&pages, first, &[OWN]).await.status, 403, "{first}");
+    }
+    let mut stranger = request(&pages, FILE, &[]).await;
+    assert_eq!(Reply::read(&mut stranger).await.status, 407);
+    assert_eq!(*read.lock().unwrap(), [""; 0], "a file is read for nothing");
+
+    for headers in [&[OWN][..], &[none, (name, word)]] {
+        let reply = view(&pages, FILE, headers).await;
+        assert_eq!((reply.status, &*reply.body), (200, "inside"));
+    }
+    assert_eq!(*read.lock().unwrap(), ["a.js"; 2]);
+}
+
+#[tokio::test]
+async fn cp24_web_tab_or_the_sandbox_reaches_the_files_by_name() {
+    let world = World::new("", names(&[], host("").await)).await;
+    let (reader, read) = workspace(b"inside");
+    let project = listen_with(&world, Way::Project, Arc::clone(&reader));
+    let web = listen_with(&world, Way::Web, reader);
+    const FILE: &str = "GET http://files.localhost/a.js";
+    for pages in [&project, &web] {
+        let (name, word) = pages.view();
+        let headers = [(SITE, "none"), (name, word.expose_secret())];
+        assert_eq!(view(&web, FILE, &headers).await.status, 403);
+    }
+    assert_eq!(view(&web, FILE, &[OWN]).await.status, 403);
+
+    // The sandbox, with everything that it has and the browser would send.
+    let (name, word) = project.view();
+    let given = [
+        ("Host", "files.localhost".to_owned()),
+        ("Proxy-Authorization", credential(&world)),
+        (SITE, "same-origin".to_owned()),
+        (name, word.expose_secret().to_owned()),
+    ];
+    for first in [
+        FILE,
+        "GET /a.js",
+        "CONNECT files.localhost:80",
+        "CONNECT files.localhost:443",
+    ] {
+        let mut headers = world.pi(0);
+        headers.extend(given.clone());
+        let reply = world.exchange(&render(first, &headers, "")).await;
+        assert!((400..=502).contains(&reply.status), "{first}: {reply:?}");
+        headers.retain(|(name, _)| !name.eq_ignore_ascii_case("x-api-key"));
+        let reply = world.exchange(&render(first, &headers, "")).await;
+        assert!((400..=502).contains(&reply.status), "{first}: {reply:?}");
+    }
+    assert_eq!(*read.lock().unwrap(), [""; 0]);
+    assert_eq!(world.asked(), [""; 0], "the name was looked up outside");
+}
+
+#[tokio::test]
+async fn cp24_file_is_sent_as_another_kind_or_without_end() {
+    let limits = Limits {
+        files: 1,
+        file_time: Duration::from_millis(300),
+        ..Limits::PRODUCT
+    };
+    let world = World::with("", names(&[], host("").await), limits).await;
+    let (reader, read) = workspace(b"<script>1</script>");
+    let pages = listen_with(&world, Way::Project, reader);
+    let text = "; charset=utf-8";
+    for (path, kind) in [
+        ("a.html", &*format!("text/html{text}")),
+        ("a.HTM", &format!("text/html{text}")),
+        ("a.css", &format!("text/css{text}")),
+        ("a.mjs", &format!("text/javascript{text}")),
+        ("a.html.txt", &format!("text/plain{text}")),
+        ("a.json", "application/json"),
+        ("a.svg", "image/svg+xml"),
+        ("a.png", "image/png"),
+        ("a.jpeg", "image/jpeg"),
+        ("a.woff2", "font/woff2"),
+        // Nothing of these is shown.
+        ("a.pdf", "application/octet-stream"),
+        ("a.xhtml", "application/octet-stream"),
+        ("html", "application/octet-stream"),
+        ("a.html/b", "application/octet-stream"),
+    ] {
+        let first = format!("GET http://files.localhost/{path}");
+        // A part of a file is not asked for twice: it comes whole.
+        let reply = view(&pages, &first, &[OWN, ("Range", "bytes=0-1")]).await;
+        assert_eq!((reply.status, &*reply.body), (200, "<script>1</script>"));
+        let has = |line: &str| reply.head.lines().any(|found| found == line);
+        assert!(has(&format!("content-type: {kind}")), "{}", reply.head);
+        assert!(has("x-content-type-options: nosniff"), "{}", reply.head);
+        assert!(has("cache-control: no-store"), "{}", reply.head);
+        assert!(has("content-length: 18"), "{}", reply.head);
+        let apart = has("content-disposition: attachment");
+        assert_eq!(apart, kind == "application/octet-stream", "{path}");
+    }
+    let reply = view(&pages, "HEAD http://files.localhost/a.html", &[OWN]).await;
+    assert_eq!((reply.status, &*reply.body), (200, ""));
+    assert!(reply.head.contains("content-length: 18"), "{}", reply.head);
+
+    // What the page wrote is what the reader gets, and nothing that is no path.
+    read.lock().unwrap().clear();
+    for (path, status) in [
+        ("a%20b/%EA%B0%80.html?c=%2e", 200),
+        ("%2e%2e/a%2Fb", 200),
+        ("closed", 404),
+        ("", 404),
+        ("?a", 404),
+        ("%", 404),
+        ("%+1", 404),
+        ("%ff", 404),
+    ] {
+        let first = format!("GET http://files.localhost/{path}");
+        let reply = view(&pages, &first, &[OWN]).await;
+        assert_eq!(reply.status, status, "{path}");
+        if status == 404 {
+            assert!(reply.head.contains("text/plain"), "{}", reply.head);
+            assert!(reply.head.contains("nosniff"), "{}", reply.head);
+        }
+        assert_eq!(reply.body.contains("닫힌 파일"), path == "closed", "{path}");
+    }
+    assert_eq!(*read.lock().unwrap(), ["a b/가.html", "../a/b", "closed"]);
+
+    // One that is not taken keeps its place, and the next one does not wait for ever.
+    static LARGE: [u8; 10 << 20] = [b' '; 10 << 20];
+    let pages = listen_with(&world, Way::Project, workspace(&LARGE).0);
+    let first = "GET http://files.localhost/a.png";
+    let head = [
+        ("Proxy-Authorization", right(&pages)),
+        (SITE, "same-origin".to_owned()),
+    ];
+    let at = pages.address();
+    let at = at.strip_prefix("http://").unwrap();
+    let mut slow = TcpStream::connect(at).await.unwrap();
+    slow.write_all(&render(first, &head, "")).await.unwrap();
+    assert_eq!(slow.read_u8().await.unwrap(), b'H');
+    let reply = timeout(PATIENCE, view(&pages, first, &[OWN])).await;
+    assert_eq!(reply.expect("it waits").status, 503);
+    let whole = timeout(PATIENCE, Reply::read(&mut slow)).await;
+    assert!(whole.expect("it stops").body.len() == LARGE.len());
+    assert_eq!(view(&pages, first, &[OWN]).await.status, 200);
 }
