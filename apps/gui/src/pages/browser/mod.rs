@@ -5,8 +5,11 @@
 mod chrome;
 mod screen;
 
+use std::time::Duration;
+
 use piecrust_client::browser::{Browser, Engine, Go, Picture, Tab, ToBrowser, Watched};
-use piecrust_client::{Ask, Found, MAX_SERVERS, Server, Servers};
+use piecrust_client::memory::HOLD;
+use piecrust_client::{Ask, Found, MAX_SERVERS, Server, Servers, Standing};
 use piecrust_core::{Source, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4, S5};
@@ -14,6 +17,7 @@ use crate::shared::kit::{
     El, KeyEvent, Kit, Tx, Waker, boxed, button, col, el, paragraph, row, tag,
 };
 use crate::shared::panel::{self, Top, panel};
+use crate::shared::sight::Sight;
 use crate::shared::{Port, Request};
 
 pub(crate) use screen::{copied, ime};
@@ -40,6 +44,11 @@ pub(crate) struct Page {
     revealed: Option<u32>,
     /// What the window says itself, where the session process says its notices.
     pub(crate) said: Option<Text>,
+    /// How long the page's question has been in sight, and whether its yes counted at the last
+    /// turn.
+    standing: Standing,
+    pub(crate) sight: Sight,
+    counts: bool,
 }
 
 impl Page {
@@ -90,6 +99,10 @@ impl Page {
     }
 
     pub(crate) fn take(&mut self, browser: Browser) {
+        // Another question, or the same one of another tab.
+        if self.browser.asks != browser.asks || self.browser.shown != browser.shown {
+            self.away();
+        }
         self.chrome.follow(&self.browser, &browser);
         if browser.watched == Watched::Elsewhere {
             self.screen.unwatched();
@@ -104,6 +117,40 @@ impl Page {
     /// The link is gone: nothing that was said over it holds.
     pub(crate) fn unwatched(&mut self) {
         self.screen.unwatched();
+    }
+
+    /// The page's question is not in sight.
+    fn away(&mut self) {
+        self.standing.gone();
+        self.sight.lose();
+    }
+
+    /// Runs with every turn of the window. The yes of a page's question counts as every other yes
+    /// does: only after the question has been in sight. `seen` is whether nothing stands over it,
+    /// and `sight` finds this page again. Returns whether its button is another way now.
+    pub(crate) fn tick<S: 'static>(
+        &mut self,
+        now: f64,
+        seen: bool,
+        sight: impl Fn(&mut S) -> &mut Sight + 'static,
+        tx: &mut Tx,
+    ) -> bool {
+        let at = Duration::try_from_secs_f64(now).unwrap_or_default();
+        if self.standing.stood_still(at, HOLD) {
+            self.sight.lose();
+        }
+        if seen && self.browser.asks.is_some() && !self.chrome.fresh() {
+            if self.sight.turn(now, tx, sight) {
+                self.standing.on_screen(at);
+            }
+            if let Some(opens) = self.standing.opens_at(HOLD).filter(|opens| *opens > at) {
+                tx.wake_at(opens.as_secs_f64());
+            }
+        } else {
+            self.away();
+        }
+        let counts = self.standing.is_meant(at, HOLD);
+        std::mem::replace(&mut self.counts, counts) != counts
     }
 
     /// Runs before each frame and after each event. Returns what the browser is to hear.

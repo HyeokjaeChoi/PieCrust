@@ -46,6 +46,7 @@ use crate::shared::kit::{
     AppSpec, Copied, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Ime, Key, KeyEvent,
     MenuState, Spring, Steps, TextEdit, Tx, Window, on_click, speak_korean,
 };
+use crate::shared::sight::Sight;
 use crate::shared::{Change, Port, Request, Seat, panel};
 
 /// What the panel of the browser says when something of a page is in the message and the message
@@ -388,6 +389,12 @@ impl App {
     fn follow_browser(&mut self, now: f64, tx: &mut Tx) -> bool {
         let seen = panels::sees_browser(&self.layout);
         let covered = self.approval.is_open();
+        let asked = seen && !covered && self.dialog.is_none() && !self.panel_covered();
+        let asked = asked && self.choices.in_front;
+        fn sight(app: &mut App) -> &mut Sight {
+            &mut app.beside.browser.sight
+        }
+        let counts = self.beside.browser.tick(now, asked, sight, tx);
         let (say, changed) = self.beside.browser.follow(seen, covered, now, tx);
         for message in say {
             match message {
@@ -398,7 +405,7 @@ impl App {
                 message => self.tell(message),
             }
         }
-        changed
+        changed || counts
     }
 
     /// For the browser. Beside an open card it hears only that this window looks or looks no more:

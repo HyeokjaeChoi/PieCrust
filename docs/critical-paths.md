@@ -2074,6 +2074,7 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-24 | `cp24_gui_picking_does_not_end_or_types_into_the_page` | all |
 | CP-24 | `cp24_tui_errors_of_a_page_are_sent_or_lost` | all |
 | CP-24 | `cp24_gui_box_is_drawn_around_another_element` | all |
+| CP-24 | `cp24_gui_question_of_a_page_is_answered_yes_before_it_was_seen` | all |
 | CP-25 | `cp25_server_of_a_job_is_not_found` | macos |
 | CP-25 | `cp25_server_of_a_job_is_not_found` | linux |
 | CP-04 | `cp04_skill_of_the_user_brings_what_is_not_theirs` | macos |

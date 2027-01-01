@@ -1029,6 +1029,8 @@ fn cp12_gui_question_or_blocked_host_cannot_be_answered() {
     assert_eq!(ui.answered(), [ToBrowser::Reply(None)]);
     ui.state(&asks(false, None));
     assert!(!ui.names("button").contains(&"취소".to_owned()));
+    // A yes counts once the question has been in sight.
+    ui.seconds(1);
     ui.click("button", "확인");
     assert_eq!(ui.answered(), [ToBrowser::Reply(Some(String::new()))]);
 
@@ -1045,6 +1047,55 @@ fn cp12_gui_question_or_blocked_host_cannot_be_answered() {
     );
     ui.click("button", "오류 1");
     assert!(ui.shows("TypeError: x is null"), "{:#?}", ui.texts());
+}
+
+/// A page may ask just as the user is about to press where its button comes up.
+#[test]
+fn cp24_gui_question_of_a_page_is_answered_yes_before_it_was_seen() {
+    let asking = |text: &str| {
+        let mut browser = running();
+        browser.asks = Some(Asks {
+            choice: true,
+            field: None,
+            text: Text::new(text),
+        });
+        browser
+    };
+    let mut ui = Ui::browsing(WIDE, &running());
+    // The question is on the screen, and not for long.
+    let comes = |ui: &mut Ui, browser: &Browser| {
+        let update = Update::Browser(Box::new(browser.clone()));
+        ui.updates.try_send(Some(update)).unwrap();
+        for _ in 0..6 {
+            ui.frame(PresentedOutcome::Presented(None));
+        }
+    };
+    let quickly = |ui: &mut Ui, name: &str| {
+        ui.window.click_by_role("button", name);
+        ui.frame(PresentedOutcome::Presented(None));
+        ui.answered()
+    };
+    comes(&mut ui, &asking("지울까요?"));
+    assert_eq!(quickly(&mut ui, "확인"), []);
+    // A no counts at once.
+    assert_eq!(quickly(&mut ui, "취소"), [ToBrowser::Reply(None)]);
+    ui.seconds(1);
+    let yes = [ToBrowser::Reply(Some(String::new()))];
+    assert_eq!(quickly(&mut ui, "확인"), yes);
+    // Another question starts the time anew.
+    comes(&mut ui, &asking("보낼까요?"));
+    assert_eq!(quickly(&mut ui, "확인"), []);
+    // Handled late, it still was pressed before the question had been in sight.
+    ui.click_waits("button", "확인");
+    ui.pressed(Duration::from_secs(2));
+    ui.settle();
+    assert_eq!(ui.answered(), []);
+    // So does coming back to the window.
+    ui.window.window_focus(false);
+    ui.settle();
+    ui.window.window_focus(true);
+    comes(&mut ui, &asking("보낼까요?"));
+    assert_eq!(quickly(&mut ui, "확인"), []);
 }
 
 /// The user's own browser gets the path of the page too, and every other address asks first.

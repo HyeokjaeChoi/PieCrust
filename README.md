@@ -244,7 +244,7 @@ secret-tool store --label=PieCrust service PieCrust account github-token        
 
 에이전트가 샌드박스 안에서 띄운 개발 서버는 두 화면의 브라우저 목록에 나온다(GUI ⇧⌘U, TUI `/브라우저`). 사용자가 골라 확인하면 자기 브라우저로 열린다.
 
-- **연 페이지에는 샌드박스의 제한이 없다.** 에이전트가 쓴 페이지가 인터넷과 이 컴퓨터의 다른 서비스에 닿을 수 있고, 열려 있는 동안 안의 코드도 그 페이지를 거쳐 밖에 닿을 수 있다. 다 보면 페이지를 닫고 `공유 중지`를 누른다. 세션이 끝나면 주소도 닫힌다.
+- **A page you open has none of the sandbox's limits.** A page the agent wrote can reach the internet and other services on this computer, and while it is open, code inside can reach the outside through that page. When you are done, close the page and press `공유 중지` ("stop sharing"). The address also closes when the session ends.
 - **macOS에서는 Node로 도는 서버만 된다.** 안에서는 아무도 port를 듣지 못하므로, Node에 끼운 파일이 대신 이어 준다. Python, Go, Ruby, Bun, Deno와 esbuild의 `--serve`, workerd는 뜨지 않는다. Linux와 WSL2에서는 모두 된다.
 - **macOS에서 Next.js의 Turbopack은 PostCSS 설정(Tailwind)이 있으면 뜨지 않는다.** `next dev --webpack`과 `next build --webpack`을 쓴다. `next.config`의 `experimental.turbopackPluginRuntimeStrategy: 'forceWorkerThreads'`로도 개발 서버가 뜨지만, Next.js는 이 설정에서 Node가 알려진 결함으로 죽을 수 있다고 경고한다.
 - **macOS의 안에서 Node가 아닌 프로그램은 `http://127.0.0.1:5173`이 아니라 `http://localhost:5173`으로 부른다.** Go로 만든 client는 `localhost`를 부를 때 proxy를 쓰지 않아서 둘 다 안 된다.
@@ -252,26 +252,26 @@ secret-tool store --label=PieCrust service PieCrust account github-token        
 - 서버는 32개까지 보인다. macOS에서 일꾼이 8개를 넘는 `cluster`는 아홉째부터 `ENOBUFS`로 실패하고, `req.socket.localPort`는 부른 port가 아니다. 안에서 `https`로 띄운 서버는 목록에는 나와도 열리지 않는다.
 - **webpack-dev-server는 연 페이지를 저절로 고치지 않는다.** 그 페이지가 주소에 보이는 port가 아니라 서버 자신의 port를 부르기 때문이다. 새로 고치면 바뀐 것이 보인다. 저절로 바뀌게 하려면 설정의 `devServer`에 `client: { webSocketURL: 'auto://0.0.0.0:0/ws' }`를 더한다. vite, Next.js, astro는 그대로 된다.
 
-## 에이전트의 브라우저
+## The agent's browser
 
-에이전트는 자기가 만든 페이지를 화면 없는 브라우저로 열어 글과 그림, 콘솔 오류를 본다. 이 컴퓨터에 깔린 Chrome을 쓰고(159 이상. Chromium, Edge, Brave도 찾는다), 없으면 이 기능만 없다. PieCrust가 받아 오지는 않는다.
+The agent opens a page it made in a headless browser and sees its text, its picture and console errors. It uses the Chrome installed on this computer (159 or later; Chromium, Edge and Brave are also found); without one, only this feature is missing. PieCrust does not download it.
 
-- **사용자의 Chrome과 섞이지 않는다.** 세션마다 빈 프로필로 띄우고 세션이 끝나면 지운다. 사용자의 로그인, 방문 기록, 확장은 쓰지 않는다.
-- **페이지는 샌드박스와 같은 곳에만 닿는다.** `localhost`는 샌드박스 안의 서버고, 바깥은 정책이 연 호스트의 https뿐이다. 에이전트가 새 호스트를 열려고 하면 도메인 승인을 묻는다. 페이지가 스스로 부르는 새 호스트는 묻지 않고 막는다.
-- **시작할 때마다 Chrome이 이 제한을 지키는지 확인하고, 아니면 쓰지 않는다.** 이름 조회로 새는 것은 시작할 때 확인하지 못하고 시험에서만 확인한다.
-- **에이전트는 자기 탭에서 사람처럼 누르고, 치고, 스크롤한다. 하나마다 묻지 않는다.** 페이지가 닿는 곳이 안의 `curl`과 같고, 거기에는 사용자의 로그인이 없기 때문이다. 정책이 연 호스트에는 양식도 보낼 수 있다.
-- 내려받기, 새 창, 파일 고르기, 다른 site의 frame 안의 글은 되지 않는다. 카메라, 블루투스, 화면 공유처럼 이 컴퓨터를 쓰는 것도 되지 않는다.
-- 페이지의 글과 그림은 모델이 읽고 LLM 제공자에게 간다.
+- **It does not mix with your Chrome.** It starts with an empty profile for each session and the profile is deleted when the session ends. Your logins, history and extensions are not used.
+- **A page reaches only the same places as the sandbox.** `localhost` is the server inside the sandbox, and outside it only https to the hosts the policy opens. When the agent tries to open a new host, you are asked for domain approval. A new host that the page calls by itself is blocked without asking.
+- **Every time it starts, it checks that Chrome keeps these limits, and does not use it if it does not.** Leaks through name lookup cannot be checked at start and are checked only in tests.
+- **The agent clicks, types and scrolls in its own tab like a person. It does not ask for each action.** The page reaches the same places as `curl` inside, and your logins are not there. It can also submit forms to hosts the policy opens.
+- Downloads, new windows, file pickers and the text inside a frame of another site do not work. Neither does anything that uses this computer, such as the camera, Bluetooth or screen sharing.
+- The model reads the page's text and pictures, and they go to the LLM maker.
 
-GUI의 `브라우저` 패널(⇧⌘U)에서는 사용자도 같은 Chrome에 탭을 열어 누르고 친다. 에이전트의 탭도 여기서 본다. TUI의 `/브라우저`는 탭의 제목과 주소, 막은 곳, 오류를 보이고, 오류는 대화에 넣을 수 있다. 그림은 그리지 않는다.
+In the GUI's `브라우저` ("browser") panel (⇧⌘U) you can also open tabs in the same Chrome and click and type. You see the agent's tab here too. The TUI's `/브라우저` shows the tabs' titles and addresses, blocked places and errors, and the errors can be put into the conversation. It does not draw the picture.
 
-- **주소가 탭의 종류를 정한다.** `localhost`(`127.0.0.1`, `[::1]`도)는 프로젝트 탭이고, 다른 주소는 웹 탭이다. 에이전트는 사용자의 탭이 있는지 듣지 못한다.
-- **프로젝트 탭은 에이전트의 탭과 쿠키를 나눈다.** 그래서 프로젝트 탭에 뜬 바깥 페이지에는 글을 넣지 않는다. 정책이 열지 않은 곳으로 가려 하면 주소를 보이고, 사용자가 누르면 웹 탭에서 연다.
-- **웹 탭은 정책을 따르지 않고 인터넷의 어느 https 주소든 연다.** 쿠키를 따로 두므로 로그인은 여기서 한다. 샌드박스 안의 서버와 이 컴퓨터, 로컬 네트워크에는 닿지 않는다. 로그인은 세션이 끝나거나 마지막 탭을 닫고 1분이 지나면 사라진다.
-- 페이지가 막힌 호스트를 부르면 패널이 그 이름을 보이고, 거기서 허용할지 물을 수 있다. 허용하면 샌드박스 전체에 열린다.
-- 보이는 화면, 고른 요소, 페이지의 오류를 대화의 입력란에 넣을 수 있다. 보내기 전에 모두 보이고, 보내면 LLM 제공자에게 간다. 웹 탭의 것도 사용자가 초안에 넣어 보낼 때만 에이전트에게 간다.
-- 승인 카드가 떠 있는 동안에는 페이지를 가린다.
-- 패널에 있는 것은 페이지의 그림이다. 화면 낭독기나 개발자 도구가 필요하면 `내 브라우저에서 열기`를 쓴다.
+- **The address decides the kind of tab.** `localhost` (also `127.0.0.1`, `[::1]`) is a project tab, and any other address is a web tab. The agent is not told whether you have tabs.
+- **A project tab shares cookies with the agent's tab.** So you cannot enter text into an outside page that appears in a project tab. When it tries to go somewhere the policy does not open, the address is shown, and if you press, it opens in a web tab.
+- **A web tab does not follow the policy and opens any https address on the internet.** It keeps its cookies separately, so log in here. It does not reach the servers inside the sandbox, this computer or the local network. The login disappears when the session ends or 1 minute after you close the last tab.
+- When a page calls a blocked host, the panel shows its name, and from there you can ask to allow it. If allowed, it is opened to the whole sandbox.
+- You can put the visible screen, a picked element and the page's errors into the conversation's input box. You see all of it before sending, and once sent it goes to the LLM maker. A web tab's content also reaches the agent only when you put it into the draft and send it.
+- The page is hidden while an approval card is up.
+- What is in the panel is a picture of the page. If you need a screen reader or developer tools, use `내 브라우저에서 열기` ("open in my browser").
 
 ## 안의 터미널
 

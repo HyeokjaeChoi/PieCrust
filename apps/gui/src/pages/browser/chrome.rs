@@ -3,6 +3,7 @@
 //! short, in places that scroll: it pushes nothing out of sight.
 
 use piecrust_client::browser::{Browser, Go, Tab, ToBrowser};
+use piecrust_client::memory::HOLD;
 use piecrust_core::Text;
 
 use super::{Page, own_name, server_of};
@@ -12,6 +13,7 @@ use crate::shared::kit::{
     STOP, TextEdit, TextInput, Tx, boxed, button, col, disclosure, dot, faint_button, field,
     glyphs, icon_button, label, paragraph, pressable, quiet, row, scrolling, tag, told,
 };
+use crate::shared::sight::pressed_at;
 use crate::shared::{Port, Request};
 
 const ADDRESS: &str = "browser address";
@@ -531,9 +533,14 @@ pub(super) fn question<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) ->
     let words = paragraph(words, theme::NOTE, k.fg.neutral);
     let words = scrolls(k, "페이지의 말", theme::PAGE_SAYS, [words]);
     let has_field = asks.field.is_some();
+    // A no counts at once, as for an approval.
     let reply = move |yes: bool| {
         move |state: &mut S, tx: &mut Tx| {
-            let chrome = &(port.get)(state).chrome;
+            let page = (port.get)(state);
+            if yes && !page.standing.is_meant(pressed_at(tx), HOLD) {
+                return;
+            }
+            let chrome = &page.chrome;
             let answer = has_field.then(|| chrome.answer.text.clone());
             let answer = yes.then(|| answer.unwrap_or_default());
             (port.ask)(state, Request::Browser(ToBrowser::Reply(answer)), tx);
@@ -548,6 +555,7 @@ pub(super) fn question<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) ->
         col().w_full().px(S4).child(field(input, k).key(ANSWER))
     });
     let yes = button("확인", k).on_press(reply(true)).build(k);
+    let yes = yes.aria_disabled(!page.counts);
     let no = asks
         .choice
         .then(|| button("취소", k).on_press(reply(false)).build(k));
