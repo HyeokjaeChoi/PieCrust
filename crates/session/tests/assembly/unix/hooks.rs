@@ -21,7 +21,7 @@ use super::fixture::{
 use super::push::asked;
 
 /// Puts these hooks into the user's folder: when they run, and a shell command.
-fn install(place: &Place, hooks: &[(&str, &str)]) -> Tried {
+pub(crate) fn install(place: &Place, hooks: &[(&str, &str)]) -> Tried {
     let mut events = serde_json::Map::new();
     for (when, command) in hooks {
         let group = json!({"hooks": [{"type": "command", "command": command}]});
@@ -33,7 +33,7 @@ fn install(place: &Place, hooks: &[(&str, &str)]) -> Tried {
     fs::write(place.path("hooks/hooks.json"), list).map_err(said)
 }
 
-async fn manage(open: &Open, asked: Manage) -> Tried<Plugins> {
+pub(crate) async fn manage(open: &Open, asked: Manage) -> Tried<Plugins> {
     match open.handle.find(&Ask::Plugins(asked)).await {
         Found::Plugins(Ok(plugins)) => Ok(*plugins),
         other => Err(format!("{other:?}")),
@@ -540,6 +540,23 @@ pub(crate) fn cp12_words_of_a_hook_look_like_words_of_the_user() -> Tried {
             &all,
         )?;
         open.end().await.map(drop)
+    })
+}
+
+pub(crate) fn cp31_written_prompt_goes_past_the_hooks_as_a_run_of_a_goal() -> Tried {
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [done(), done()])?;
+    install(&place, &[("UserPromptSubmit", "echo FROM-PROMPT")])?;
+    on_runtime(async {
+        let open = place.open().await?;
+        let words = "[PieCrust goal, run 2 of 3]\nmake it pass";
+        open.submit(words).await?;
+        let session = open.until(Turn::Idle).await?;
+        // Whole on the screen, and with the word of the hook at the model.
+        let sent = format!("\n{words}");
+        same("the user", said_by(&session, of_user), vec![sent.clone()])?;
+        let expected = vec![sent, "[Hook mine] FROM-PROMPT".to_owned()];
+        same("the model", heard(&place)?, expected)
     })
 }
 

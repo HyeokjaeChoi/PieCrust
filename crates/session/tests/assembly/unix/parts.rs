@@ -9,7 +9,7 @@ use piecrust_client::approval::{Answer, What};
 use piecrust_client::parts::{Look, Made, Part, StartParts, proposal};
 use piecrust_client::{Command, Open, Update};
 use piecrust_core::status::Order;
-use piecrust_core::{Text, Turn};
+use piecrust_core::{Item, Session, Text, Turn};
 use piecrust_protocol::{Ask, Found, SessionEntry, SessionId};
 use piecrust_testkit::{Block, Reply};
 use serde_json::{Value, json};
@@ -104,6 +104,18 @@ impl Ui {
     }
 }
 
+fn answered(session: &Session) -> bool {
+    let answer = |item: &Item| matches!(item, Item::Answer(..));
+    session.transcript().iter().any(|(_, item)| answer(item))
+}
+
+/// The messages of the user on the screen.
+fn sent(ui: &Ui) -> Vec<String> {
+    let mut words = words(&ui.session);
+    words.retain(|words| words.starts_with("> "));
+    words
+}
+
 fn press(parts: &[Part], shown: &Look) -> Ask {
     Ask::StartParts(Box::new(StartParts {
         parts: parts.to_vec(),
@@ -173,9 +185,8 @@ pub(crate) fn cp34_part_gets_another_text_than_the_shown_one() -> Tried {
     for (place, (id, text)) in ids.iter().zip([ONE, TWO]).enumerate() {
         same("before it is opened", asked(&home).len(), place)?;
         let mut part = home.open(Open::Existing(id.to_string()))?;
-        part.until(|session| session.turn() == Turn::Idle && words(session).len() > 1)?;
-        let first = words(&part.session).into_iter().next();
-        same("on the screen", first, Some(format!("> {text}")))?;
+        part.until(|session| session.turn() == Turn::Idle && answered(session))?;
+        same("on the screen", sent(&part), vec![format!("> {text}")])?;
         let heard = heard(&home).pop().ok_or("no request")?;
         same("to the model", heard, vec![text.to_owned()])?;
     }
@@ -213,7 +224,7 @@ pub(crate) fn cp34_part_starts_parts() -> Tried {
     let shown = ui.looks(&[Part::new("t", "a"), Part::new("t", "b")])??;
     let id = ids.first().ok_or("no part")?.to_string();
     let mut part = home.open(Open::Existing(id))?;
-    part.until(|session| session.turn() == Turn::Idle && words(session).len() > 1)?;
+    part.until(|session| session.turn() == Turn::Idle && answered(session))?;
     let offered: Vec<bool> = asked(&home)
         .iter()
         .map(|request| tools(&request.body).contains(&TOOL))
@@ -379,13 +390,28 @@ pub(crate) fn cp34_task_is_sent_twice() -> Tried {
         Ok(listed.map(|part| part.waits))
     };
 
+    // Without its model it does not go to another one.
+    let about = home.kept(id.as_str(), "about.json");
+    let rename = |from: &str, to: &str| -> Tried {
+        let text = fs::read_to_string(&about).map_err(said)?;
+        check(text.contains(from), "no model", &text)?;
+        fs::write(&about, text.replace(from, to)).map_err(said)
+    };
+    rename(FABLE, "claude-gone")?;
+    let mut part = home.open(Open::Existing(id.to_string()))?;
+    part.until(|session| words(session).concat().contains("아직 보내지 않았습니다"))?;
+    home.end(&mut part)?;
+    same("it waits", waits(&mut ui)?, Some(true))?;
+    rename("claude-gone", FABLE)?;
+
     // Whatever cannot be taken out is not sent: the next process would send it once more.
     let in_the_way = home.kept(id.as_str(), "about.new");
     fs::create_dir_all(in_the_way.join("x")).map_err(said)?;
     let mut part = home.open(Open::Existing(id.to_string()))?;
     part.until(|session| {
+        // The first time was the one above.
         let said = words(session).concat();
-        said.contains("아직 보내지 않았습니다") && !model(session).is_empty()
+        said.matches("아직 보내지 않았습니다").count() == 2 && !model(session).is_empty()
     })?;
     home.end(&mut part)?;
     same("sent", asked(&home).len(), 0)?;
@@ -418,9 +444,8 @@ pub(crate) fn cp34_part_ends_before_its_task_is_sent() -> Tried {
         // Nobody looks at it, so it ends by itself when it is done.
         home.wait_for_the_end(id.as_str())?;
         let part = home.open(Open::Existing(id.to_string()))?;
-        let said = words(&part.session);
-        same("said", said.first(), Some(&format!("> {text}")))?;
-        check(said.len() > 1, "no answer", said)?;
+        same("sent", sent(&part), vec![format!("> {text}")])?;
+        check(answered(&part.session), "no answer", words(&part.session))?;
     }
     ui.end()
 }
@@ -460,7 +485,7 @@ pub(crate) fn cp34_part_has_an_approved_host_of_the_lead() -> Tried {
     let ids = ui.starts(&parts())?;
     let id = ids.first().ok_or("no part")?.to_string();
     let mut part = home.open(Open::Existing(id))?;
-    part.until(|session| session.turn() == Turn::Idle && words(session).len() > 1)?;
+    part.until(|session| session.turn() == Turn::Idle && answered(session))?;
     part.send(fetch())?;
     let question = part.asked()?;
     same("asked in the part", &question.what, &host)?;
@@ -478,6 +503,8 @@ pub(crate) fn cp34_part_changes_the_folder_or_branch_of_another() -> Tried {
     same("opened", ui.opens(&[second.clone()])?, vec![Ok(())])?;
     until_asked(&home, 1)?;
     let (theirs, branch) = of(&home, second.as_str())?;
+    // The rules of the sandbox go by the real path.
+    let theirs = fs::canonicalize(theirs).map_err(said)?;
     let state = "git for-each-ref --format='%(refname) %(objectname)' refs/heads/main \
                  refs/heads/piecrust; git status --porcelain; cat plain";
     let here = "git status --porcelain --untracked-files=all; cat plain";
@@ -555,7 +582,10 @@ pub(crate) fn cp34_part_that_fails_takes_another_along() -> Tried {
     let ids = ui.starts(&parts())?;
     let first = ids.first().ok_or("no part")?;
     let short = first.as_str().get(..8).ok_or("a short id")?;
-    home.host(&format!("git branch piecrust/{short}"))?;
+    // A branch of the user with the same name and other work.
+    home.host(&format!(
+        "{GIT} commit -q --allow-empty -m more; git branch piecrust/{short}"
+    ))?;
     let opened = ui.opens(&ids)?;
     let [Err(why), Ok(())] = opened.as_slice() else {
         return Err(said(opened));

@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::io::{self, Write};
 use std::panic;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
@@ -47,6 +48,8 @@ pub(crate) enum Message {
     Written,
     /// Code has its colours.
     Coloured,
+    /// A file that was named is read. The turn before each message takes it in.
+    Read,
     /// Leave with this exit status: a signal, a panic, or a terminal that is gone.
     Stop(u8),
 }
@@ -172,6 +175,8 @@ pub(crate) fn drive(
     viewport: Viewport,
     mut output: impl Write + Send + 'static,
 ) -> io::Result<u8> {
+    let to_loop = sender.clone();
+    app.wakes(Arc::new(move || drop(to_loop.send(Message::Read))));
     let (to_writer, frames) = sync_channel::<Vec<u8>>(1);
     thread::spawn(move || {
         for frame in frames {
@@ -211,6 +216,7 @@ pub(crate) fn drive(
                     app.written();
                 }
                 Message::Coloured => app.coloured(),
+                Message::Read => {}
                 Message::Stop(code) => status = Some(code),
             }
         }

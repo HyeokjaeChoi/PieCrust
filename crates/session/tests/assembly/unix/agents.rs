@@ -22,7 +22,7 @@ const LOOKS: &str = "MARKER-LOOKS";
 const FIXES: &str = "MARKER-FIXES";
 
 /// One that reads and names a model, and one that changes files.
-fn agents(kept: &std::path::Path) -> Tried {
+pub(super) fn agents(kept: &std::path::Path) -> Tried {
     use std::os::unix::fs::DirBuilderExt as _;
     fs::create_dir_all(kept).map_err(said)?;
     let folder = kept.join("agents");
@@ -43,7 +43,7 @@ fn agents(kept: &std::path::Path) -> Tried {
     write("fixes", "tools: Read, Bash, Write", FIXES)
 }
 
-fn run(agent: &str, task: &str) -> Reply {
+pub(super) fn run(agent: &str, task: &str) -> Reply {
     let input = json!({ "tasks": [{ "agent": agent, "task": task }] });
     Reply::Message(vec![Block::tool("run_agent", input.to_string())])
 }
@@ -53,7 +53,7 @@ fn advice(question: &str) -> Reply {
     Reply::Message(vec![Block::tool("advice", input.to_string())])
 }
 
-fn requests(place: &Place) -> Vec<Value> {
+pub(super) fn requests(place: &Place) -> Vec<Value> {
     let all = place.model.requests().into_iter();
     all.map(|request| request.body).collect()
 }

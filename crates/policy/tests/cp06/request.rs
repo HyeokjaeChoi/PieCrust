@@ -91,6 +91,7 @@ fn cp06_pi_request_with_other_header_case_is_refused() {
     assert_eq!(
         with_headers(headers),
         Ok(Upstream {
+            target: TARGET.to_owned(),
             betas: BTreeSet::from(["inline-tools-2026-09-15"]),
             model: "claude-opus-5-5".to_owned(),
             body: BODY.to_vec(),
@@ -761,4 +762,123 @@ fn cp06_name_in_a_refusal_carries_hostile_text() {
         field(shown)
     );
     assert_eq!(refused(r#"{"\ud55c\uae00":1}"#), field("??"));
+}
+
+#[test]
+fn cp32_side_question_marker_is_misclassified() {
+    use piecrust_policy::cost::Rules;
+    use piecrust_policy::llm::check as check_llm;
+    use piecrust_policy::makers::ANTHROPIC;
+
+    let is_aside = |messages: &str| {
+        let body = format!(
+            r#"{{"model":"claude-opus-5-5","messages":{messages},"max_tokens":1,"stream":true}}"#
+        );
+        let request = Request {
+            method: "POST",
+            target: TARGET,
+            headers: HEADERS,
+            body: body.as_bytes(),
+        };
+        check_llm(&ANTHROPIC, &request, &Rules::default())
+            .unwrap()
+            .is_aside()
+    };
+
+    // Single-element content array with a text block.
+    assert!(is_aside(
+        r#"[{"role":"user","content":[{"type":"text","text":"[PieCrust side question] why?"}]}]"#
+    ));
+    // Kills `&&` -> `||` in `has_aside` (type is "text", marker does not match).
+    assert!(!is_aside(
+        r#"[{"role":"user","content":[{"type":"text","text":"ordinary"}]}]"#
+    ));
+    // Single-element non-text block.
+    assert!(!is_aside(
+        r#"[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw=="}}]}]"#
+    ));
+    // Two-element content array must not match.
+    assert!(!is_aside(
+        r#"[{"role":"user","content":[{"type":"text","text":"[PieCrust side question] why?"},{"type":"text","text":"more"}]}]"#
+    ));
+    // No user message is false; a trailing assistant message still inspects the last user message;
+    // a later user message overrides an earlier side question.
+    assert!(!is_aside(r#"[]"#));
+    assert!(is_aside(
+        r#"[{"role":"user","content":[{"type":"text","text":"[PieCrust side question] why?"}]},{"role":"assistant","content":[{"type":"text","text":"hi"}]}]"#
+    ));
+    assert!(!is_aside(
+        r#"[{"role":"user","content":[{"type":"text","text":"[PieCrust side question] why?"}]},{"role":"user","content":[{"type":"text","text":"next"}]}]"#
+    ));
+}
+
+#[test]
+fn cp32_stopped_side_question_is_not_known_at_a_maker() {
+    use piecrust_policy::cost::Rules;
+    use piecrust_policy::llm::{Checked, check};
+    use piecrust_policy::makers::{MAKERS, Maker, Way};
+
+    // Each maker with each form in which pi can write the text of a message for its kind.
+    let checked = |maker: &Maker, content: &serde_json::Value| -> Option<Checked> {
+        let (list, of) = match maker.way {
+            Way::Responses => ("input", "content"),
+            Way::Messages { .. } | Way::Chat { .. } | Way::Mistral { .. } => {
+                ("messages", "content")
+            }
+            Way::Google => ("contents", "parts"),
+        };
+        let said = serde_json::json!([{"role": "user", of: content}]);
+        let fields = ["max_tokens", "max_completion_tokens", "max_output_tokens"];
+        let tries = maker
+            .models
+            .iter()
+            .flat_map(|model| fields.map(|most| (model.id, most)));
+        let mut sent = tries.map(|(model, most)| {
+            let mut body =
+                serde_json::json!({"model": model, list: said, most: 16, "stream": true});
+            if maker.way == Way::Responses {
+                body["store"] = false.into();
+            }
+            // Google has the model in the path, and the bound in an object of its own.
+            if maker.way == Way::Google {
+                body = serde_json::json!({list: said, "generationConfig": {"maxOutputTokens": 16}});
+            }
+            let body = body.to_string();
+            let target = maker.way.target().replace("{model}", model);
+            let request = Request {
+                method: "POST",
+                target: &target,
+                headers: HEADERS,
+                body: body.as_bytes(),
+            };
+            check(maker, &request, &Rules::default())
+        });
+        sent.find_map(Result::ok)
+    };
+    for maker in MAKERS {
+        for (text, aside) in [("[PieCrust side question] why?", true), ("why?", false)] {
+            // A part of Google has no type.
+            let listed = match maker.way {
+                Way::Responses => serde_json::json!([{"type": "input_text", "text": text}]),
+                Way::Messages { .. } | Way::Chat { .. } | Way::Mistral { .. } => {
+                    serde_json::json!([{"type": "text", "text": text}])
+                }
+                Way::Google => serde_json::json!([{"text": text}]),
+            };
+            let forms = [listed, text.into()];
+            // Not every kind takes both: the check refuses a form that pi does not write for it.
+            let taken = forms.map(|content| checked(maker, &content).map(|sent| sent.is_aside()));
+            let taken: Vec<bool> = taken.into_iter().flatten().collect();
+            assert!(
+                !taken.is_empty(),
+                "{}: no request is taken: {text}",
+                maker.host
+            );
+            assert!(
+                taken.iter().all(|is| *is == aside),
+                "{}: {text}",
+                maker.host
+            );
+        }
+    }
 }

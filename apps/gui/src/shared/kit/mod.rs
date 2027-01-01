@@ -19,12 +19,12 @@ mod words;
 pub(crate) use code::{diff_colours, syntax_theme};
 pub(crate) use fonts::{FAMILIES, FILES as FONTS, not_ours};
 pub(crate) use icons::{
-    ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOX, BRANCH, COINS, COLUMNS, COMMIT,
+    ARROW_DOWN, ARROW_LEFT, ARROW_UP, ASIDE, AT_SIGN, BOOK, BOX, BRANCH, COINS, COLUMNS, COMMIT,
     FILE_DIFF, FOLDERS, FORK, GLOBE, LIST_CHECKS, MORE, NEW_FROM, PLUG, PULL_REQUEST, SEEN, SHIELD,
     SIDEBAR, SQUARE_PLAY, SQUARES, STEP_DONE, STEP_NOW, STEP_OPEN, STOP, TERMINAL, TO_INPUT, TRASH,
     UNDO, WARNING, WRITE,
 };
-pub(crate) use icons::{CORNER_DOWN_RIGHT, MIC, PAPERCLIP};
+pub(crate) use icons::{CORNER_DOWN_RIGHT, MIC, PAPERCLIP, TARGET};
 pub(crate) use parts::{
     Copied, Edge, Sign, Steps, answer, arrives, boxed, button, card, check, chevron,
     choosing_button, coded, commanded, copy_button, copyable, danger, dialog_pops, disclosure, dot,

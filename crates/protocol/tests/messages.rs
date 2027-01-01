@@ -13,6 +13,7 @@ use piecrust_core::{
     Block, Event, FilePath, Item, MessageEnd, PromptAnswer, Session, Text, Turn, step,
 };
 use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, RequestId, What};
+use piecrust_protocol::aside::{Aside, AsideAsk, Asides};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::branch::Branch;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
@@ -24,7 +25,10 @@ use piecrust_protocol::jobs::{Commands, Job, State};
 use piecrust_protocol::mcp::{self, Mcp};
 use piecrust_protocol::memory::{Memory, Note, Remember};
 use piecrust_protocol::parts::{self, Made, StartParts};
-use piecrust_protocol::plugins::{Hook, Manage, Plugin, Plugins, Turned, When, Whose};
+use piecrust_protocol::plugins::{
+    Candidate, File as Brings, Hook, Manage, Plugin, Plugins, Server as Brought, Shown, Turned,
+    Update, When, Whose, Words,
+};
 use piecrust_protocol::points::{At, Effect, Listed, Look, Mark, Restore, WayBack, WaysBack};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_protocol::servers::Server;
@@ -88,7 +92,12 @@ fn events() -> Vec<Event> {
             Event::QueueHeld { .. } => Event::Ordered(Order::Model("m".into())),
             Event::Ordered(Order::Model(_)) => Event::Ordered(Order::Effort(Effort::XHigh)),
             Event::Ordered(Order::Effort(_)) => Event::Ordered(Order::Compact),
-            Event::Ordered(Order::Compact) => Event::Ordered(Order::Plan(true)),
+            Event::Ordered(Order::Compact) => Event::Ordered(Order::Goal {
+                text: "가".into(),
+                runs: 20,
+            }),
+            Event::Ordered(Order::Goal { .. }) => Event::Ordered(Order::EndGoal),
+            Event::Ordered(Order::EndGoal) => Event::Ordered(Order::Plan(true)),
             Event::Ordered(Order::Plan(_)) => Event::Ordered(Order::RefusePlan),
             Event::Ordered(Order::RefusePlan) => Event::Ordered(Order::Fast {
                 model: "m".into(),
@@ -195,7 +204,8 @@ fn events() -> Vec<Event> {
             Event::Costs(_) => Event::Searches(None),
             Event::Searches(None) => Event::Searches(Some("Anthropic".into())),
             Event::Searches(Some(_)) => Event::SearchAwaits("Anthropic".into()),
-            Event::SearchAwaits(_) => Event::HarnessExited,
+            Event::SearchAwaits(_) => Event::GoalNext,
+            Event::GoalNext => Event::HarnessExited,
             // They have a line each, below.
             Event::Reported(_) => return events,
             Event::HarnessExited => {
@@ -385,7 +395,7 @@ fn approvals() -> Vec<approval::Event> {
 /// A session with every kind of item, and with a block and a tool call that are still open.
 fn session() -> Session {
     let mut events = events();
-    events.truncate(events.len() - 7);
+    events.truncate(events.len() - 8);
     events.push(Event::BlockStarted {
         block: 7,
         content: Block::Tool {
@@ -398,6 +408,7 @@ fn session() -> Session {
     events.push(Event::Steer("waits".into()));
     let session = after(&events);
     assert_ne!(session.queue().waiting().count(), 0);
+    assert!(session.goal().is_some());
     session
 }
 
@@ -429,6 +440,7 @@ fn screen() -> Screen {
 fn servers() -> Mcp {
     let server = |name, place| mcp::Server {
         name: Text::new(name),
+        plugin: (name == "p").then(|| Text::new("fmt")),
         place,
     };
     let signs_in = |token, sign_in, state| {
@@ -481,7 +493,13 @@ fn servers() -> Mcp {
     Mcp {
         file: Text::new("~/mcp.toml"),
         servers: vec![
-            server("docs", mcp::Place::Inside { command }),
+            server(
+                "docs",
+                mcp::Place::Inside {
+                    command: command.clone(),
+                },
+            ),
+            server("p", mcp::Place::Inside { command }),
             server("a", remote(mcp::Token::NotUsed, mcp::State::NotCalled)),
             server(
                 "b",
@@ -873,6 +891,29 @@ fn commands() -> Commands {
     Commands { commands, more: 1 }
 }
 
+/// Every state of a side question. The match has no wildcard, as above.
+fn asides() -> Asides {
+    use piecrust_protocol::aside::State;
+    let (mut all, mut state) = (Vec::new(), Some(State::Asked));
+    while let Some(now) = state {
+        state = match &now {
+            State::Asked => Some(State::Answers),
+            State::Answers => Some(State::Done),
+            State::Done => Some(State::Cut),
+            State::Cut => Some(State::Stopped),
+            State::Stopped => Some(State::Failed(Text::new("no"))),
+            State::Failed(_) => None,
+        };
+        all.push(Aside {
+            id: u64::MAX,
+            question: Text::new("가\n"),
+            answer: Text::new("a"),
+            state: now,
+        });
+    }
+    Asides { version: 7, all }
+}
+
 fn hunk() -> Hunk {
     Hunk {
         old: (1, 2),
@@ -1036,12 +1077,29 @@ fn cp11_message_changes_without_a_new_version() {
         ToSession::Ask(Ask::Offer(5173)),
         ToSession::Ask(Ask::Withdraw(5173)),
         ToSession::Ask(Ask::Skill(Text::new("s"), true)),
+        ToSession::Ask(Ask::Aside(AsideAsk::Look)),
+        ToSession::Ask(Ask::Aside(AsideAsk::Follow(4))),
+        ToSession::Ask(Ask::Aside(AsideAsk::Put {
+            id: u64::MAX,
+            question: "가\n".into(),
+        })),
+        ToSession::Ask(Ask::Aside(AsideAsk::Drop(1))),
         ToSession::Ask(Ask::Plugins(Manage::List)),
         ToSession::Ask(Ask::Plugins(Manage::Turn(Whose::Mine, false))),
         ToSession::Ask(Ask::Plugins(Manage::Turn(
             Whose::Plugin(Text::new("p")),
             true,
         ))),
+        ToSession::Ask(Ask::Plugins(Manage::Install {
+            from: Text::new("/home/me/fmt"),
+            hash: Text::new("00ff"),
+        })),
+        ToSession::Ask(Ask::Plugins(Manage::Remove(Text::new("p")))),
+        ToSession::Ask(Ask::PluginFolder("~/가".into())),
+        ToSession::Ask(Ask::PluginFile {
+            hash: Text::new("00ff"),
+            path: Text::new("bin/가"),
+        }),
     ];
     to_session.extend(branches().map(ToSession::Ask));
     to_session.extend([Ask::WaysBack, take_back()].map(ToSession::Ask));
@@ -1116,6 +1174,9 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(failed(asked));
     to_ui.extend(points());
     to_ui.extend(served());
+    let asked = Ask::Aside(AsideAsk::Look);
+    to_ui.push(found(asked.clone(), Found::Asides(Ok(asides()))));
+    to_ui.push(failed(asked));
     let asked = Ask::Plugins(Manage::List);
     to_ui.push(found(
         asked.clone(),
@@ -1123,6 +1184,7 @@ fn cp11_message_changes_without_a_new_version() {
     ));
     to_ui.push(failed(asked));
     to_ui.extend(team());
+    to_ui.extend(looked_at());
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
         match kind {
@@ -1137,7 +1199,8 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Review(_) | Ask::Branch(_) | Ask::Skill(..) | Ask::Memory(_)) => {}
             ToSession::Ask(Ask::Points(_) | Ask::WaysBack | Ask::TakeBack { .. }) => {}
             ToSession::Ask(Ask::Terminal(_)) => {}
-            ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_) | Ask::Plugins(_)) => {}
+            ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_) | Ask::Aside(_) | Ask::Plugins(_)) => {}
+            ToSession::Ask(Ask::PluginFolder(_) | Ask::PluginFile { .. }) => {}
             ToSession::Ask(Ask::Parts(_) | Ask::StartParts(_)) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
@@ -1154,7 +1217,11 @@ fn cp11_message_changes_without_a_new_version() {
                 Found::Review(_) | Found::Branch(_) | Found::Memory(_) => {}
                 Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
                 Found::Terminal(_) => {}
-                Found::Offered(..) | Found::Withdrawn(..) | Found::Plugins(_) => {}
+                Found::Offered(..)
+                | Found::Withdrawn(..)
+                | Found::Asides(_)
+                | Found::Plugins(_) => {}
+                Found::PluginFolder(_) | Found::PluginFile(..) => {}
                 Found::Parts(_) | Found::PartsStarted(_) => {}
             },
         }
@@ -1235,7 +1302,7 @@ fn plugins() -> Plugins {
         When::Stop,
     ];
     let hook = |(when, number)| Hook {
-        number,
+        number: Some(number),
         when,
         matcher: (when == When::PreToolUse).then(|| Text::new("Edit|Write")),
         command: Text::new("fmt 가"),
@@ -1243,20 +1310,94 @@ fn plugins() -> Plugins {
         blocks_on_failure: when == When::PreToolUse,
     };
     let plugin = |whose, turned| Plugin {
-        whose,
         turned,
         hooks: when.into_iter().zip(0..).map(hook).collect(),
         unused: vec![Text::new("\"SessionEnd\"")],
+        ..Plugin::new(whose)
     };
     Plugins {
         file: Text::new("~/hooks.json"),
         each: vec![
             plugin(Whose::Mine, Turned::On),
-            plugin(Whose::Plugin(Text::new("p")), Turned::Off),
+            installed(),
             plugin(Whose::Plugin(Text::new("q")), Turned::Next),
+            plugin(Whose::Plugin(Text::new("r")), Turned::Leaving),
+            plugin(Whose::Plugin(Text::new("s")), Turned::Renewed),
         ],
         of_the_folder: vec![Text::new(".codex/hooks.json")],
     }
+}
+
+fn texts(all: &[&str]) -> Vec<Text> {
+    all.iter().map(|text| Text::new(text)).collect()
+}
+
+/// A plugin with all that one can bring.
+fn installed() -> Plugin {
+    Plugin {
+        version: Some(Text::new("1.0")),
+        from: Some(Text::new("/home/me/fmt")),
+        hooks: vec![Hook {
+            number: None,
+            when: When::Stop,
+            matcher: None,
+            command: Text::new("fmt 가"),
+            seconds: 60,
+            blocks_on_failure: false,
+        }],
+        servers: vec![Brought {
+            name: Text::new("docs"),
+            command: Text::new("\"node\" \"가\""),
+        }],
+        skills: texts(&["s"]),
+        commands: texts(&["c"]),
+        ..Plugin::new(Whose::Plugin(Text::new("p")))
+    }
+}
+
+fn candidate() -> Candidate {
+    let words = |path, text| Words {
+        path: Text::new(path),
+        text,
+    };
+    let file = |changed: Option<&str>| Brings {
+        path: Text::new("bin/가"),
+        runs: changed.is_none(),
+        size: 3,
+        changed: changed.map(Text::new),
+    };
+    Candidate {
+        plugin: installed(),
+        hash: Text::new("00ff"),
+        words: vec![
+            words("skills/s/SKILL.md", Shown::Whole(Text::new("가\n"))),
+            words("commands/c.md", Shown::Changed(Text::new("-가\n+나"))),
+        ],
+        files: vec![file(None), file(Some("+가"))],
+        update: Some(Update {
+            gone: texts(&["파일 \"가\""]),
+            same: 2,
+        }),
+    }
+}
+
+/// What asks for a folder and a file of a plugin, and the answers.
+fn looked_at() -> Vec<ToUi> {
+    let folder = Ask::PluginFolder("~/가".into());
+    let file = Ask::PluginFile {
+        hash: Text::new("00ff"),
+        path: Text::new("bin/가"),
+    };
+    let text = Ok(Text::new("가"));
+    vec![
+        found(
+            folder.clone(),
+            Found::PluginFolder(Ok(Box::new(candidate()))),
+        ),
+        failed(folder),
+        found(file.clone(), Found::PluginFile(Text::new("bin/가"), text)),
+        failed(file),
+    ]
 }
 
 /// Written out here and not kept in a file with a version, because no version may change them.
@@ -1478,6 +1619,10 @@ fn any_event() -> impl Strategy<Value = Event> {
         any::<bool>().prop_map(|plans| Event::Ordered(Order::Plan(plans))),
         any_report().prop_map(Event::Reported),
         Just(Event::Costs(cost())),
+        Just(Event::Costs(Cost::default())),
+        (hostile_text(), 0..3_u32)
+            .prop_map(|(text, runs)| Event::Ordered(Order::Goal { text, runs })),
+        Just(Event::GoalNext),
         proptest::option::of(hostile_text()).prop_map(Event::Searches),
         (block.clone(), any_block())
             .prop_map(|(block, content)| Event::BlockStarted { block, content }),

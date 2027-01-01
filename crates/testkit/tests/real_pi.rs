@@ -520,7 +520,7 @@ fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
         match maker.way {
             // Those that pi does not offer may answer.
             Way::Messages { .. } => assert!(maker.models.iter().any(|model| offered(model.id))),
-            Way::Chat { .. } | Way::Mistral { .. } | Way::Responses => {
+            Way::Chat { .. } | Way::Mistral { .. } | Way::Responses | Way::Google => {
                 assert!(
                     maker.models.iter().all(|model| offered(model.id)),
                     "{}",
@@ -539,7 +539,8 @@ fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
                     let requests = everything(id, next).requests();
                     let mut sent = String::new();
                     for request in &requests {
-                        let maker = request.body["model"].as_str().and_then(makers::of);
+                        let asked = request.model();
+                        let maker = makers::of(asked);
                         let headers = request.headers.iter();
                         let headers: Vec<_> = headers
                             .map(|(name, value)| (name.as_str(), value.as_bytes()))
@@ -553,7 +554,7 @@ fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
                         };
                         let decided = llm::check(maker.unwrap(), &request, &Rules::default());
                         assert_eq!(decided.err(), None, "{id}");
-                        if body.contains(&format!(r#""model":"{id}""#)) {
+                        if asked == id.as_str() {
                             sent += &body;
                         }
                     }
@@ -571,6 +572,10 @@ fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
                                 }
                                 _ => &["tool_call_id", "late"],
                             }
+                        }
+                        // Each takes images. What the model has thought goes back signed.
+                        Way::Google => {
+                            &["functionResponse", "thoughtSignature", "late", "inlineData"]
                         }
                     };
                     for part in parts {

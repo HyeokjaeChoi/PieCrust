@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_boundary::Choice;
 use piecrust_boundary::index::{About, Held};
+use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text, Turn};
 use piecrust_protocol::approval;
 use piecrust_protocol::attach;
@@ -222,6 +223,11 @@ impl Served {
         self.awaited = false;
     }
 
+    /// Whether somebody sees what goes on, and can stop it.
+    pub(crate) fn watched(&self) -> bool {
+        !self.uis.is_empty()
+    }
+
     /// When a session in this state has gone on for long enough without any UI.
     pub(crate) fn alone_until(&self, turn: Turn) -> Option<Instant> {
         if !self.tasks.is_empty() || !self.door.arrivals.is_empty() {
@@ -241,7 +247,7 @@ impl Served {
     pub(crate) fn send(&mut self, events: Vec<Event>, change: impl FnOnce(Vec<Event>)) {
         for event in &events {
             match event {
-                Event::Submit(text) => {
+                Event::Submit(text) | Event::Ordered(Order::Goal { text, .. }) => {
                     if self.about.first_prompt.is_empty() {
                         self.about.first_prompt = shown_prompt(text);
                     }

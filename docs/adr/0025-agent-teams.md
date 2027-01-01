@@ -40,7 +40,7 @@ If the text cannot be taken out on disk, or the model of the part cannot be used
 
 Both UIs show the same, in this order. The button counts only when all of it was on the screen.
 
-- For each part: the title, and **the exact text** as plain characters, without Markdown. Control and direction characters are made visible first, and what is shown after that is what is sent, byte for byte.
+- For each part: the title, and **the exact text** as plain characters, without Markdown. Control and direction characters are made visible first, and what is shown after that is what is sent, byte for byte. Only a text that looks like a message of PieCrust gets a line break in front, as any prompt does ([ADR 0022](0022-goal-and-side-question.md)).
 - The folder: a new own folder under `~/.piecrust-work/`, made from this folder at this commit. The exact name and the branch appear when the part is there.
 - The model and effort, which are those of the lead, and by name what goes along with them: fast mode, the model that answers after a refusal, advice.
 - The money: `파트마다 $1.25, 이 세션에 $1.25` ("$1.25 for each part, $1.25 for this session"). Without a limit: that each part costs without a limit, with the way to the cost panel.
@@ -59,7 +59,7 @@ The user cannot edit a part here. They ask the agent for another proposal, or pu
 
 - The cost record of the lead gets a number `given`. What is left is the limit minus spent, held and given. The same lock as for a request guards it, so a request that leaves at that moment cannot use the same money.
 - For each part: first `given` grows **on disk**, then the part is made with its share as its own limit. A crash in between counts one share too much, never too little.
-- If making a part fails, those of this press are taken away and their shares go back. No part had started.
+- If making a part fails, those of this press are taken away and their shares go back. No part had started. The share of one that could not be taken away stays given.
 - From then on each process guards its own record as today. If one dies, its record stays, with what it held counted as spent. The others notice nothing and do not need it.
 - What a part does not use does not come back by itself, also not when it is deleted. The user can raise the limit of any session in its cost panel; that is a new decision and adds to the total.
 - A part takes over the times of answers that were cut off, as a fork does.
@@ -141,7 +141,7 @@ No new dependency.
 
 ## 검사
 
-- The division: `cp34_lead_and_parts_together_pass_the_limit` (any order of requests, answers, divisions and kills), `cp34_request_uses_money_that_was_given_away`, `cp34_damaged_record_is_divided`, `cp34_killed_division_leaves_more_to_spend`, `cp34_cost_panel_hides_what_was_given`.
+- The division: `cp34_lead_and_parts_together_pass_the_limit` (any order of requests, answers, divisions and kills), `cp34_request_uses_money_that_was_given_away`, `cp34_damaged_record_is_divided`, `cp34_killed_division_leaves_more_to_spend`, `cp34_part_that_could_not_be_taken_away_gives_its_share_back`, `cp34_cost_panel_hides_what_was_given`.
 - What may be proposed and what a start means: `cp34_five_parts_or_one_are_checked_as_a_team`, `cp34_part_would_get_another_text_than_the_shown_one`, `cp34_another_proposal_is_taken_for_the_same_team`, `cp34_start_that_means_something_else_looks_the_same`, and the tool itself in `packages/pi-extension/test/plan-and-todo.test.ts`.
 - What both UIs say: `cp34_shown_proposal_is_not_the_newest_that_can_be_started`, `cp34_something_that_a_start_means_is_unsaid`, `cp34_part_looks_successful_or_its_state_is_another`, `cp34_session_of_another_lead_or_proposal_is_taken_for_a_part`, `cp34_button_counts_before_all_of_it_was_on_the_screen`.
 - Whole sessions with the real pi and the fake model, in `crates/session/tests/assembly/unix/parts.rs`: every other `cp34_` row of `docs/critical-paths.md`.

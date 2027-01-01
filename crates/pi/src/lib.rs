@@ -29,6 +29,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
+pub mod aside;
 mod entry;
 mod frame;
 mod import;
@@ -70,7 +71,13 @@ pub fn encode(effect: &Effect) -> Vec<u8> {
     rpc::encode(effect, &[])
 }
 
-/// The same, and a prompt takes these images along.
+/// Has pi ask an MCP server for its tools again. It answers nothing that is an event: the server's
+/// state is known outside, and pi says to the user what came of it. No model is asked.
+pub fn reconnect(server: &str) -> Vec<u8> {
+    rpc::reconnect(server)
+}
+
+/// Like [`encode`], and a prompt takes these images along.
 pub fn encode_with(effect: &Effect, images: &[Image]) -> Vec<u8> {
     rpc::encode(effect, images)
 }

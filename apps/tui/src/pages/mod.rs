@@ -1,3 +1,4 @@
+pub(crate) mod aside;
 pub(crate) mod branch;
 pub(crate) mod browser;
 pub(crate) mod chat;
@@ -7,6 +8,7 @@ pub(crate) mod doctor;
 pub(crate) mod environment;
 pub(crate) mod files;
 pub(crate) mod git;
+pub(crate) mod goal;
 pub(crate) mod guidance;
 pub(crate) mod jobs;
 pub(crate) mod mcp;

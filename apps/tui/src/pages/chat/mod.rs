@@ -6,5 +6,5 @@ mod layout;
 mod model;
 mod ui;
 
-pub(crate) use model::Chat;
+pub(crate) use model::{Chat, attached_path};
 pub(crate) use ui::About;

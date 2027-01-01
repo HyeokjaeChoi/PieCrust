@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use piecrust_client::{MAX_NAME, OFFER_WARNING, SignInCard, State, what_goes};
 use piecrust_core::cost::Switch;
-use piecrust_core::keys;
 use piecrust_core::makers::Maker;
+use piecrust_core::{keys, quoted};
 
 use super::choices::{self, words};
 use super::panels::{self, Panel, Place, Side};
@@ -839,10 +839,22 @@ fn key_page(app: &App, maker: &'static Maker, k: &Kit, layers: &mut Vec<El>) {
     framed(card, k, content, vec![done], layers);
 }
 
-/// A question about the session. The answer that changes nothing has the keyboard, so that Enter
+/// A question before something ends or goes. The answer that changes nothing has the keyboard, so that Enter
 /// agrees to nothing. The approvals of the agent are not asked here.
 fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
+    let removal = match question {
+        Question::RemovePlugin(name) => {
+            format!("{} 플러그인을 지울까요?", quoted(name.as_str()))
+        }
+        _ => String::new(),
+    };
     let (title, about, no, yes) = match question {
+        Question::RemovePlugin(_) => (
+            removal.as_str(),
+            "온 폴더는 그대로 남습니다",
+            "그대로 두기",
+            "지우기",
+        ),
         Question::Delete(_, weighed) => (
             "이 세션을 지울까요?",
             &*what_goes(weighed),
@@ -867,7 +879,7 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
     // Which one, in the words of the list.
     let which = match question {
         Question::Delete(id, _) => app.sessions.title(id.as_str()),
-        Question::End | Question::Restart => None,
+        Question::End | Question::Restart | Question::RemovePlugin(_) => None,
     };
     let which = which.map(|title| label(title, theme::BODY_STRONG, k.fg.neutral));
     let answered = question.clone();

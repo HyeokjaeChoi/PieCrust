@@ -36,7 +36,7 @@ pub use call::{AllowedCall, Decision, McpCall, Permitted, Refusal, decide};
 use oauth::{Client, ClientId, Issuer, OAuth, Scope};
 pub use tools::{Tool, Tools};
 
-const MAX_SERVERS: usize = 16;
+pub const MAX_SERVERS: usize = 16;
 const MAX_NAME: usize = 32;
 const MAX_PARTS: usize = 64;
 const MAX_PART: usize = 4096;

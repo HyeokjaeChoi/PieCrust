@@ -8,8 +8,10 @@ use super::*;
 use crate::shared::kit::{KitEnv, theme};
 
 /// What has no icon of its own in the rail.
-const OTHERS: [(&str, char); 6] = [
+const OTHERS: [(&str, char); 8] = [
     ("할 일", 'l'),
+    ("목표", 'o'),
+    ("곁질문", 'y'),
     ("지침과 기억", 'i'),
     ("나누기", 'p'),
     ("MCP 서버", 'k'),

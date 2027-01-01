@@ -197,7 +197,10 @@ impl PiCommand {
     /// The folders into which the session process copies what the user and the workspace have.
     fn origin(&self) -> CommandOrigin {
         let in_folder = |folder| self.source_info.path.contains(folder);
-        if in_folder("/ro/commands/") {
+        // First, since what lies in one can have any name.
+        if in_folder("/ro/plugins/") {
+            CommandOrigin::Plugin
+        } else if in_folder("/ro/commands/") {
             CommandOrigin::MyCommand
         } else if in_folder("/ro/skills/own/") {
             CommandOrigin::MySkill
