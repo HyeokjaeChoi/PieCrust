@@ -63,7 +63,7 @@ impl Meter {
 
     fn keep(&mut self, part: &[u8]) {
         let most = match self.way {
-            Some(Way::Chat { .. } | Way::Mistral { .. }) => LONG_LINE,
+            Some(Way::Chat { .. } | Way::Mistral { .. } | Way::Responses) => LONG_LINE,
             Some(Way::Messages { .. }) | None => LINE,
         };
         self.skips |= self.line.len() + part.len() > most;
@@ -81,6 +81,7 @@ impl Meter {
         };
         match self.way {
             Some(Way::Chat { .. } | Way::Mistral { .. }) => return self.piece(data),
+            Some(Way::Responses) => return self.response(data),
             Some(Way::Messages { .. }) | None => {}
         }
         // Most lines are pieces of text and need no more than this.
@@ -156,6 +157,52 @@ impl Meter {
         } else if self.way.is_some_and(|way| way.begins()) {
             self.begun = Some(tokens);
         }
+    }
+
+    /// One event of an answer of the Responses kind. The last one has the usage, whether the answer is
+    /// whole or not.
+    fn response(&mut self, data: &str) {
+        const LAST: [&str; 3] = [
+            "response.completed",
+            "response.incomplete",
+            "response.failed",
+        ];
+        let Ok(event) = parse(data.trim()) else {
+            return;
+        };
+        let tag = text(event.member("type")).unwrap_or_default();
+        self.failed |= ["error", "response.failed"].contains(&tag);
+        let last = LAST.contains(&tag);
+        let Some(response) = event
+            .member("response")
+            .filter(|value| matches!(value, Json::Object(_)))
+        else {
+            if tag == "response.failed" && self.counted.is_some() {
+                self.counted = None;
+                self.begun = None;
+                self.poisoned = true;
+            }
+            return;
+        };
+        let model = text(response.member("model")).map(str::to_owned);
+        self.model = model.or_else(|| self.model.take());
+        if !last {
+            return;
+        }
+        let Some(usage) = response
+            .member("usage")
+            .filter(|value| !matches!(value, Json::Null))
+        else {
+            return;
+        };
+        let Some(tokens) = in_responses(usage) else {
+            self.counted = None;
+            self.begun = None;
+            self.poisoned = true;
+            return;
+        };
+        let model = self.model.clone().unwrap_or_default();
+        self.counted = Some(vec![(model, tokens)]);
     }
 
     /// The counts of `message_delta` are those of the whole answer. The last one has a reason.
@@ -266,6 +313,34 @@ fn part(value: Option<&Json<'_>>) -> Option<u64> {
         None | Some(Json::Null) => Some(0),
         Some(value) => value.count(),
     }
+}
+
+/// The same for the Responses kind. If it does not say what was written to the cache, all of the rest
+/// may have been.
+fn in_responses(usage: &Json<'_>) -> Option<Tokens> {
+    let details = match usage.member("input_tokens_details") {
+        None | Some(Json::Null) => None,
+        Some(value @ Json::Object(_)) => Some(value),
+        Some(_) => return None,
+    };
+    let detail = |name: &str| details.and_then(|details| details.member(name));
+    let prompt = usage.member("input_tokens")?.count()?;
+    let read = part(detail("cached_tokens"))?;
+    let rest = prompt.checked_sub(read)?;
+    let write = match detail("cache_write_tokens") {
+        None | Some(Json::Null) => rest,
+        Some(write) => write.count()?,
+    };
+    let beside = usage.member("total_tokens")?.count()?.checked_sub(prompt)?;
+    Some(Tokens {
+        input: rest.checked_sub(write)?,
+        write,
+        read,
+        output: usage.member("output_tokens")?.count()?.max(beside),
+        searches: 0,
+        everywhere: false,
+    })
+    .filter(|tokens| tokens.prompt() > 0)
 }
 
 /// [`Tokens::everywhere`], or `None` if nothing is said of it.

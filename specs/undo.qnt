@@ -1,30 +1,30 @@
-/// # 파일 되돌리기
+/// # Returning files
 ///
-/// > **소유자가 아직 승인하지 않았다.** 승인하면 이 문단을 날짜로 바꾼다.
+/// > **Not yet approved by the owner.** On approval, this paragraph is replaced by the date.
 ///
-/// 사용자가 고른 파일을 되돌리는 순서와, 그 사이 어디에서 멈춰도 지키는 것이다(ADR 0013).
+/// The order of returning the files the user chose, and what is kept wherever it stops in between (ADR 0013).
 ///
-/// 1. 파일은 사용자가 목록을 보고 확인한 뒤에만, 확인한 만큼 한 번만 바꾼다. 고른 파일 가운데
-///    하나라도 보인 것과 달라졌으면 아무것도 바꾸지 않는다.
-/// 2. 파일을 바꾸기 전에 돌아가는 길이 디스크에 있다. 사용자가 그 사이에 저장한 것은 덮어쓰지
-///    않는다.
-/// 3. 도중에 멈추면 다음 시작이 이어서 하지 않고, 어디까지 됐는지 말한다.
-/// 4. 에이전트는 되돌리기가 끝나고 사용자가 들을 말이 화면에 남은 뒤에만 돈다. 그 말에는 고른
-///    파일이 모두 있고, 말한 것은 참이다.
-/// 5. 갈라낸 세션은 할 일, 비용 한도, 고른 모델이 모두 적힌 뒤에만 목록에 있다.
-/// 6. 되돌리기가 가져온 저장소는 사용자의 것으로 세지 않는다. 파일을 바꾸기 전에 어떤 저장소가
-///    있었는지 적고, 거기 없는 것은 세션의 끝이나 다음 시작이 이름을 바꿔 무장을 푼다. 파일을
-///    되돌린 뒤에 거절된 시작도 스스로 그렇게 한다. 그러지 않으면 에이전트가 만든 설정이
-///    사용자의 git에서 돈다.
+/// 1. Files are changed only after the user has seen the list and confirmed, once, and only as much as confirmed. If even one
+///    of the chosen files differs from what was shown, nothing is changed.
+/// 2. Before a file is changed, the way back is on disk. What the user saved in between is not
+///    overwritten.
+/// 3. If it stops in the middle, the next start does not continue it, and says how far it got.
+/// 4. The agent runs only after the undo is over and the words the user is to hear are still on the screen. Those words
+///    have all the chosen files, and what they say is true.
+/// 5. A forked session is in the list only after the to-dos, cost limit and chosen model are all written.
+/// 6. Repositories that the undo brought in are not counted as the user's. Before files are changed, which repositories
+///    there were is written down, and what is not there is renamed and disarmed by the end of the session or the next start. A start
+///    refused after files were returned does so by itself too. Otherwise settings made by the agent would
+///    run in the user's git.
 ///
-/// 멈추는 것은 둘이다. 프로세스만 죽으면 쓴 것은 모두 남는다. 전원이 나가면 마지막 `fsync` 뒤의
-/// 것은 뒤에서부터 없어질 수 있다. 작업 폴더는 다른 디스크에 있을 수 있어서, 기록이 없어져도
-/// 바뀐 파일은 남을 수 있다. 바뀐 파일만 없어지는 것과, 한 디스크 안에서 순서가 바뀌어 없어지는
-/// 것은 여기 없다.
+/// There are two kinds of stopping. If only the process dies, everything written stays. If the power goes out, what came after the last `fsync`
+/// can be lost, from the back. The working folder may be on another disk, so even if the record is lost,
+/// changed files may stay. Losing only the changed files, and losing by reordering within one disk,
+/// are not here.
 ///
-/// 여기 없는 것: 목록에서 무엇을 미리 골라 두는지, 파일 하나를 바꾸는 방법과 그때 남는 파일, 무장을
-/// 풀 때 바뀌는 이름, 다른 세션, 대화를 자르는 자리, 앞 세션의 폴더(이 순서의 어느 단계도 거기에
-/// 쓰지 않는다), 한 번에 하나만 돌게 하는 lock, 쓰지 못하는 디스크.
+/// Not here: what is selected in advance in the list, how one file is changed and what files remain then, the name that changes
+/// when disarming, other sessions, where the conversation is cut, the earlier session's folder (no step of this order
+/// writes there), the lock that lets only one run at a time, a disk that cannot be written.
 ///
 /// Rust counterparts: `session::serve::branch::make` for `Making`, and `Points::restore` with
 /// `put_back` and `tell` for the start, with `repositories::remember` before it and `disarm` in the
