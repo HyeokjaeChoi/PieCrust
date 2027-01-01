@@ -27,7 +27,7 @@
 | CP-15 **(새로 더함, 소유자 승인 전)** | 실행 환경 패널은 샌드박스 밖에서 확인한 값만 보인다. 보이는 권한은 지금 강제되는 정책과 같고, 이 세션에서 승인한 host는 따로 보인다. 비밀, 그것이 있는 자리, PieCrust 자신의 폴더는 보이지 않는다. 버전을 알려고 프로그램을 돌리지 않는다 | 열려 있는 것을 닫혔다고 믿는다. 비밀의 자리가 드러난다 | 진짜 세션의 정책과 패널을 비교 | 정책 접근자의 mutant 0 | M7 |
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델과 추론 강도는 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token은 pi의 값 그대로다. 비용은 CP-26이다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
 | CP-17 **(새로 더함, 소유자 승인 전)** | 안에서 온 글은 사용자가 누를 때만 다음 세션으로 간다. 저장되는 글은 화면에 보인 글 전체다. 목록이 움직인 직후나 글 전체가 화면에 온 적 없는 누름은 받지 않는다. 저장한 글은 system prompt에서 제 줄을 벗어나지 못한다. 지운 글은 다음 세션에 없다. 기억은 권한이 아니다 | 한 번의 injection이 영구가 된다. 읽지 않은 글을 저장한다 | 저장 규칙 단위. 두 화면에서 움직인 목록과 긴 글. 진짜 pi와 가짜 모델로 제안하고 저장하고 지우기 | 놓친 mutant 0 | M7 |
-| CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버만 뜨고, 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
+| CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버와, 사용자가 내용을 읽고 켠 플러그인의 로컬 서버만 뜬다(플러그인의 서버에 관한 이 규칙만 소유자가 2026-12-27에 승인했다. `env`가 있는 것과 원격 서버는 플러그인에서 쓰지 않고, 이름이 겹치면 `mcp.toml`이 이긴다). 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
 | CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청과 그때의 token 갱신, 사용자가 직접 누른 로그인과 로그아웃, 사용자가 켠 웹 검색(CP-27) 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
 | CP-21 **(새로 더함, 소유자 승인 전)** | 갈라내기와 되돌리기는 사용자의 파일, commit, 대화를 잃지 않는다. 앞 세션은 그대로 남고, 새 세션의 모델은 고른 메시지부터를 모른다. 파일은 사용자가 본 목록에서 고른 것만, 본 그대로일 때만 바뀐다. 에이전트의 편집 도구가 고치지 않은 파일은 처음에 골라 두지 않는다. 바꾸기 전에 돌아가는 길이 디스크에 있고, 30일 동안 남는다. 도중에 멈추면(kill, 가득 찬 디스크) 다음 시작이 무엇이 되돌아갔고 무엇이 아닌지 말하고, 그 상태에서도 취소할 수 있다 | 사용자의 일이 사라진다. 되돌렸다고 믿는다 | 진짜 세션을 단계마다 `kill -9`, 작은 디스크, 그 사이 바뀐 파일, 이상한 이름, 옆 세션 | 고르는 규칙의 property, mutant 0(`policy::points`) | M7 |
@@ -1665,6 +1665,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-18 | `cp18_server_of_the_repository_starts` | linux |
 | CP-18 | `cp18_local_server_runs_outside_the_sandbox` | macos |
 | CP-18 | `cp18_local_server_runs_outside_the_sandbox` | linux |
+| CP-18 | `cp18_server_of_a_plugin_runs_outside_the_sandbox` | macos |
+| CP-18 | `cp18_server_of_a_plugin_runs_outside_the_sandbox` | linux |
 | CP-18 | `cp18_sandbox_changes_the_servers` | macos |
 | CP-18 | `cp18_sandbox_changes_the_servers` | linux |
 | CP-18 | `cp18_session_starts_with_an_unreadable_configuration` | macos |
@@ -2537,6 +2539,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again` | macos |
 | CP-30 | `cp30_refused_request_shows_a_raw_error_or_is_sent_again` | linux |
 | CP-30 | `cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again` | linux |
+| CP-30 | `cp30_refusal_stands_above_its_prompt_or_is_held_back_from_inside` | macos |
+| CP-30 | `cp30_refusal_stands_above_its_prompt_or_is_held_back_from_inside` | linux |
 | CP-30 | `cp30_turn_that_runs_stops_when_the_user_changes_the_maker` | macos |
 | CP-30 | `cp30_turn_that_runs_stops_when_the_user_changes_the_maker` | linux |
 | CP-30 | `cp30_choice_that_is_not_written_down_changes_the_model` | macos |
@@ -2646,6 +2650,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-28 | `cp28_time_of_a_session_is_not_the_one_that_was_kept` | all |
 | CP-28 | `cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name` | macos |
 | CP-28 | `cp28_file_that_the_sandbox_may_not_read_comes_in_through_its_name` | linux |
+| CP-28 | `cp28_denied_file_comes_in_from_a_folder_of_its_own` | macos |
+| CP-28 | `cp28_denied_file_comes_in_from_a_folder_of_its_own` | linux |
 | CP-28 | `cp28_name_of_a_file_puts_words_into_the_prompt_of_the_editor` | macos |
 | CP-28 | `cp28_name_of_a_file_puts_words_into_the_prompt_of_the_editor` | linux |
 | CP-28 | `cp28_content_from_the_editor_goes_around_the_rules_for_attached_files` | macos |
@@ -2710,6 +2716,22 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-29 | `cp29_hooks_beyond_the_limit_are_used_or_not_named` | all |
 | CP-29 | `cp29_file_that_is_no_list_of_hooks_is_guessed_at` | all |
 | CP-29 | `cp29_shown_command_is_not_the_one_that_runs` | all |
+| CP-29 | `cp29_part_of_a_plugin_is_lost_or_found_elsewhere` | all |
+| CP-29 | `cp29_place_that_a_manifest_names_is_read_otherwise_than_meant` | all |
+| CP-29 | `cp29_path_of_a_plugin_leads_out_of_its_folder` | all |
+| CP-29 | `cp29_unused_part_of_a_plugin_is_not_named` | all |
+| CP-29 | `cp29_parts_of_a_plugin_that_are_not_used_have_no_end` | all |
+| CP-29 | `cp29_server_of_a_plugin_is_used_otherwise_than_shown` | all |
+| CP-29 | `cp29_folder_that_is_no_plugin_is_guessed_at` | all |
+| CP-29 | `cp29_plugin_of_another_format_is_read_as_this_one` | all |
+| CP-29 | `cp29_path_in_the_words_of_a_plugin_is_put_in_wrong` | all |
+| CP-29 | `cp29_plugin_means_a_file_that_is_not_its_own` | all |
+| CP-29 | `cp29_part_of_a_plugin_is_not_among_what_the_user_reads` | all |
+| CP-29 | `cp29_yes_to_a_plugin_counts_before_its_end_was_on_the_screen` | all |
+| CP-29 | `cp29_plugin_over_a_limit_is_used_in_part` | macos |
+| CP-29 | `cp29_plugin_over_a_limit_is_used_in_part` | linux |
+| CP-29 | `cp29_update_of_a_plugin_leaves_out_what_is_new` | macos |
+| CP-29 | `cp29_update_of_a_plugin_leaves_out_what_is_new` | linux |
 | CP-29 | `cp29_hook_of_the_repository_runs` | macos |
 | CP-29 | `cp29_hook_of_the_repository_runs` | linux |
 | CP-29 | `cp29_hook_runs_outside_the_sandbox` | macos |
@@ -2730,11 +2752,33 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-29 | `cp29_field_of_a_hook_is_lost_on_its_way` | linux |
 | CP-29 | `cp29_panel_shows_another_state_than_the_hooks_have` | macos |
 | CP-29 | `cp29_panel_shows_another_state_than_the_hooks_have` | linux |
+| CP-29 | `cp29_plugin_is_run_while_it_is_installed` | macos |
+| CP-29 | `cp29_plugin_is_run_while_it_is_installed` | linux |
+| CP-29 | `cp29_yes_to_one_content_turns_on_another` | macos |
+| CP-29 | `cp29_yes_to_one_content_turns_on_another` | linux |
+| CP-29 | `cp29_changed_plugin_is_loaded_without_a_yes` | macos |
+| CP-29 | `cp29_changed_plugin_is_loaded_without_a_yes` | linux |
+| CP-29 | `cp29_plugin_reads_through_a_link_or_out_of_its_folder` | macos |
+| CP-29 | `cp29_plugin_reads_through_a_link_or_out_of_its_folder` | linux |
+| CP-29 | `cp29_agent_changes_a_plugin` | macos |
+| CP-29 | `cp29_agent_changes_a_plugin` | linux |
+| CP-29 | `cp29_plugin_takes_the_place_of_what_the_user_has` | macos |
+| CP-29 | `cp29_plugin_takes_the_place_of_what_the_user_has` | linux |
+| CP-29 | `cp29_plugin_is_used_although_the_record_is_damaged` | macos |
+| CP-29 | `cp29_plugin_is_used_although_the_record_is_damaged` | linux |
 | CP-29 | `cp29_tui_words_of_a_hook_look_like_piecrust` | all |
 | CP-29 | `cp29_tui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way` | all |
+| CP-29 | `cp29_tui_plugin_is_turned_on_before_it_was_shown_whole` | all |
+| CP-29 | `cp29_tui_plugin_is_turned_on_without_a_yes` | all |
+| CP-29 | `cp29_tui_file_of_a_plugin_cannot_be_read` | all |
+| CP-29 | `cp29_tui_key_means_another_plugin_than_the_marked_one` | all |
 | CP-12 | `cp12_tui_message_that_a_hook_refused_is_lost_or_said_to_have_waited` | all |
 | CP-29 | `cp29_gui_words_of_a_hook_look_like_piecrust` | all |
 | CP-29 | `cp29_gui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way` | all |
+| CP-29 | `cp29_gui_plugin_is_turned_on_before_it_was_shown_whole` | all |
+| CP-29 | `cp29_gui_plugin_is_turned_on_without_a_yes` | all |
+| CP-29 | `cp29_gui_file_of_a_plugin_cannot_be_read` | all |
+| CP-29 | `cp29_gui_button_means_another_plugin_than_its_own` | all |
 | CP-29 | `cp29_headless_run_does_not_say_that_no_hook_runs` | macos |
 | CP-29 | `cp29_headless_run_does_not_say_that_no_hook_runs` | linux |
 | CP-12 | `cp12_gui_message_that_a_hook_refused_is_lost_or_said_to_have_waited` | all |

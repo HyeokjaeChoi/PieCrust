@@ -27,13 +27,11 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use piecrust_client::plugins::Plugins;
 use piecrust_client::{Ask, Found, LayoutFile};
-use piecrust_core::Text;
 
 use super::App;
 use crate::pages::diff::Diff;
-use crate::pages::memory;
+use crate::pages::{memory, plugins};
 use crate::shared::kit::theme::{MEASURE, PAGE, RAIL, S5, TALK, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{El, Icon, Ime, KeyEvent, Kit, Sign, Tx, scrolls};
 use crate::shared::panel;
@@ -111,8 +109,9 @@ pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
     let runs = jobs::counts(app);
     let copied = app.beside.git.copied.tick(now);
     let moved = app.tick_memory(now, tx);
+    let counts = app.tick_plugins(now, tx);
     let went = terminal::tick(app, tx);
-    app.beside.jobs.tick(now, runs, tx) || copied || moved || went
+    app.beside.jobs.tick(now, runs, tx) || copied || moved || counts || went
 }
 
 /// Words of the input method that no field took.
@@ -141,8 +140,7 @@ pub(super) struct Beside {
     jobs: jobs::Page,
     memory: memory::Page,
     pub(super) mcp: mcp::Page,
-    /// `None` until the first answer.
-    plugins: Option<Result<Box<Plugins>, Text>>,
+    pub(super) plugins: plugins::Page,
     pub(super) terminal: terminal::Page,
     todo: todo::Page,
 }
@@ -186,7 +184,9 @@ impl Beside {
             Found::Review(found) => self.changes.reviewed(found),
             Found::Memory(found) => self.memory.arrived(found),
             Found::Mcp(found) => self.mcp.found = Some(found),
-            Found::Plugins(found) => self.plugins = Some(found),
+            found @ (Found::Plugins(_) | Found::PluginFolder(_) | Found::PluginFile(..)) => {
+                self.plugins.arrived(ask, found);
+            }
             found @ Found::Terminal(_) => self.terminal.arrived(ask, found),
             Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {

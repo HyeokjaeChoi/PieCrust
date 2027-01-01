@@ -19,7 +19,9 @@ use piecrust_protocol::mcp::{
     Tool,
 };
 use piecrust_protocol::memory::{Memory, Note};
-use piecrust_protocol::plugins::{self, Hook, Plugin, Plugins, Turned, When, Whose};
+use piecrust_protocol::plugins::{
+    self, Candidate, Hook, Plugin, Plugins, Shown, Turned, When, Whose, Words,
+};
 use piecrust_protocol::points::{Effect, Listed, Look, Mark, WayBack, WaysBack};
 use piecrust_protocol::terminal::{BOLD, Run, Screen};
 use piecrust_protocol::{Changes, Environment, SessionId, WebSearch};
@@ -1190,6 +1192,7 @@ pub fn mcp() -> Mcp {
     let server = |name: &str, place| Server {
         name: Text::new(name),
         place,
+        plugin: None,
     };
     let inside = |command: &[&str]| ServerPlace::Inside {
         command: command.iter().map(|part| Text::new(part)).collect(),
@@ -1229,7 +1232,7 @@ pub fn mcp() -> Mcp {
 /// Hooks of the user's own, one of which has not run, and a file of another tool.
 pub fn plugins() -> Plugins {
     let hook = |number, when, matcher: Option<&str>, command: &str| Hook {
-        number,
+        number: Some(number),
         when,
         matcher: matcher.map(Text::new),
         command: Text::new(command),
@@ -1239,21 +1242,80 @@ pub fn plugins() -> Plugins {
     let test = "cd \"$CLAUDE_PROJECT_DIR\"\ncargo nextest run --workspace";
     Plugins {
         file: Text::new("~/Library/Application Support/PieCrust/hooks/hooks.json"),
-        each: vec![Plugin {
-            whose: Whose::Mine,
-            turned: Turned::On,
-            hooks: vec![
-                hook(
-                    0,
-                    When::PostToolUse,
-                    Some("Edit|Write"),
-                    "\"${CLAUDE_PLUGIN_ROOT}/hooks/fmt.sh\"",
-                ),
-                hook(1, When::Stop, None, test),
-            ],
-            unused: vec![Text::new("\"SessionEnd\": PieCrust에 없는 때입니다")],
-        }],
+        each: vec![
+            Plugin {
+                turned: Turned::On,
+                hooks: vec![
+                    hook(
+                        0,
+                        When::PostToolUse,
+                        Some("Edit|Write"),
+                        "\"${CLAUDE_PLUGIN_ROOT}/hooks/fmt.sh\"",
+                    ),
+                    hook(1, When::Stop, None, test),
+                ],
+                unused: vec![Text::new("\"SessionEnd\": PieCrust에 없는 때입니다")],
+                ..Plugin::new(Whose::Mine)
+            },
+            candidate().plugin,
+        ],
         of_the_folder: vec![Text::new(".codex/hooks.json")],
+    }
+}
+
+/// What a folder would bring that is no plugin yet, with something of every kind.
+pub fn candidate() -> Candidate {
+    let texts = |all: &[&str]| all.iter().map(|text| Text::new(text)).collect();
+    let file = |path: &str, runs, size| plugins::File {
+        path: Text::new(path),
+        runs,
+        size,
+        changed: None,
+    };
+    let words = |path: &str, text: &str| Words {
+        path: Text::new(path),
+        text: Shown::Whole(Text::new(text)),
+    };
+    Candidate {
+        plugin: Plugin {
+            version: Some(Text::new("1.2.0")),
+            from: Some(Text::new("/Users/me/plugins/rust-kit")),
+            hooks: vec![Hook {
+                number: None,
+                when: When::PostToolUse,
+                matcher: Some(Text::new("Edit|Write")),
+                command: Text::new("\"${CLAUDE_PLUGIN_ROOT}/bin/fmt.sh\""),
+                seconds: 60,
+                blocks_on_failure: false,
+            }],
+            servers: vec![plugins::Server {
+                name: Text::new("crates"),
+                command: Text::new("\"node\" \"${CLAUDE_PLUGIN_ROOT}/server.mjs\""),
+            }],
+            skills: texts(&["review-rust"]),
+            commands: texts(&["tidy"]),
+            unused: texts(&["\"agents\": PieCrust가 쓰지 않는 종류입니다"]),
+            ..Plugin::new(Whose::Plugin(Text::new("rust-kit")))
+        },
+        hash: Text::new(&"5f".repeat(32)),
+        words: vec![
+            words(
+                "commands/tidy.md",
+                "cargo fmt을 돌리고 남은 경고를 고쳐라: $@",
+            ),
+            words(
+                "skills/review-rust/SKILL.md",
+                "---\nname: review-rust\ndescription: Rust 코드를 읽고 고칠 것을 찾는다\n---\n\
+                 오류를 삼키는 곳부터 본다.",
+            ),
+        ],
+        files: vec![
+            file(".claude-plugin/plugin.json", false, 64),
+            file("agents/reader.md", false, 812),
+            file("bin/fmt.sh", true, 27),
+            file("server.mjs", false, 5120),
+        ],
+        update: None,
     }
 }
 
@@ -1276,6 +1338,7 @@ fn account(token: Token, sign_in: SignIn) -> Mcp {
         servers: vec![Server {
             name: Text::new("notes"),
             place: ServerPlace::Remote(Box::new(server)),
+            plugin: None,
         }],
         not_read: Vec::new(),
         ..mcp()

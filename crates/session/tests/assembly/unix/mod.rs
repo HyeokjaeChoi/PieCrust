@@ -33,6 +33,7 @@ mod kept;
 mod mcp;
 mod mcp_remote;
 mod memory;
+mod plugins;
 mod program;
 mod push;
 mod question;
@@ -205,6 +206,15 @@ tests! {
         cp12_words_of_a_hook_look_like_words_of_the_user
         cp08_hook_outlives_a_stopped_run
         cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it;
+    plugins:
+        cp29_plugin_is_run_while_it_is_installed
+        cp29_yes_to_one_content_turns_on_another
+        cp29_changed_plugin_is_loaded_without_a_yes
+        cp29_plugin_reads_through_a_link_or_out_of_its_folder
+        cp29_agent_changes_a_plugin
+        cp29_plugin_takes_the_place_of_what_the_user_has
+        cp29_plugin_is_used_although_the_record_is_damaged
+        cp18_server_of_a_plugin_runs_outside_the_sandbox;
     cp16:
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown
@@ -238,6 +248,7 @@ tests! {
         cp30_conversation_goes_on_with_the_maker_before_while_the_key_is_read
         cp30_refused_request_shows_a_raw_error_or_is_sent_again
         cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again
+        cp30_refusal_stands_above_its_prompt_or_is_held_back_from_inside
         cp30_turn_that_runs_stops_when_the_user_changes_the_maker
         cp30_choice_that_is_not_written_down_changes_the_model
         cp30_choice_without_a_key_changes_the_model_or_says_nothing

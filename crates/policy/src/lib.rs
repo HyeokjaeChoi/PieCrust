@@ -16,6 +16,7 @@ pub mod makers;
 pub mod mcp;
 pub mod memory;
 pub mod path;
+pub mod plugin;
 pub mod points;
 pub mod push;
 pub mod recovery;

@@ -970,6 +970,11 @@ pub fn found(ask: &Ask) -> Found {
         Ask::Withdraw(port) => Found::Withdrawn(*port, Ok(())),
         Ask::Aside(_) => Found::Asides(Ok(fixtures::asides())),
         Ask::Plugins(_) => Found::Plugins(Ok(Box::new(fixtures::plugins()))),
+        Ask::PluginFolder(_) => Found::PluginFolder(Ok(Box::new(fixtures::candidate()))),
+        Ask::PluginFile { path, .. } => {
+            let text = "#!/bin/sh\ncargo fmt --all";
+            Found::PluginFile(path.clone(), Ok(Text::new(text)))
+        }
     }
 }
 

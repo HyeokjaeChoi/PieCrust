@@ -44,6 +44,10 @@
 {"Ask":{"Plugins":"List"}}
 {"Ask":{"Plugins":{"Turn":["Mine",false]}}}
 {"Ask":{"Plugins":{"Turn":[{"Plugin":{"shown":"p","dropped":0}},true]}}}
+{"Ask":{"Plugins":{"Install":{"from":{"shown":"/home/me/fmt","dropped":0},"hash":{"shown":"00ff","dropped":0}}}}}
+{"Ask":{"Plugins":{"Remove":{"shown":"p","dropped":0}}}}
+{"Ask":{"PluginFolder":"~/가"}}
+{"Ask":{"PluginFile":{"hash":{"shown":"00ff","dropped":0},"path":{"shown":"bin/가","dropped":0}}}}
 {"Ask":{"Branch":{"id":"0123456789abcdef","before":0,"files":null}}}
 {"Ask":{"Branch":{"id":"0123456789abcdef","before":0,"files":{"then":"1","now":"2","files":["d/가"]}}}}
 {"Ask":{"Points":{"Message":0}}}
