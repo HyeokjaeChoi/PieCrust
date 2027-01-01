@@ -182,10 +182,8 @@ fn parts(text: &str) -> Option<(&str, &str)> {
 
 /// A value on one line, without its quotes. `None` if it goes on below, or is written in another way.
 fn value(written: &str) -> Option<String> {
-    let inside = |quote: char| {
-        let inside = written.strip_prefix(quote)?.strip_suffix(quote);
-        Some(inside.filter(|_| written.len() > 1))
-    };
+    // `None` if it does not start with this quote, `Some(None)` if that is not closed.
+    let inside = |quote: char| Some(written.strip_prefix(quote)?.strip_suffix(quote));
     if let Some(inside) = inside('\'') {
         return Some(inside?.replace("''", "'"));
     }

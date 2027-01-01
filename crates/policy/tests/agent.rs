@@ -115,11 +115,28 @@ fn cp05_agent_is_read_in_part_or_in_another_way_than_it_is_written() {
     assert_eq!((&*plain.name, plain.model), ("file-name", None));
     assert_eq!(plain.about, "When to: 'use' it # always");
 
+    // Exactly at a limit is still within it.
+    let (name, about) = ("가".repeat(64), "가".repeat(2_000));
+    let most = agent(&format!("name: {name}\ndescription: {about}")).unwrap();
+    assert_eq!((most.name, most.about), (name, about));
+    let tab = agent("description: \"a\\tb\\\\c\\/d\"").unwrap();
+    assert_eq!(tab.about, "a\tb\\c/d");
+    // A file that is only called `.md` gives no name.
+    let nameless = read("", "---\ndescription: d\n---\nDo it.\n");
+    assert!(nameless.is_err_and(|why| why.contains("이름")));
+
     let long = format!("description: {}", "가".repeat(2_001));
+    let long_name = format!("description: d\nname: {}", "a".repeat(65));
     for (head, why) in [
         ("name: a", "description"),
         ("description:", "description"),
         (&*long, "2000자"),
+        (&*long_name, "64자"),
+        // Only tools are written as a list.
+        ("description:\n  - a", "한 줄"),
+        ("name:\n- a\ndescription: d", "한 줄"),
+        ("description: '", "한 줄"),
+        ("description: 'open", "한 줄"),
         ("description: >-\n  folded", "한 줄"),
         ("description: |\n  many", "한 줄"),
         ("description: >", "한 줄"),
