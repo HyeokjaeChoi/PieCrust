@@ -47,3 +47,8 @@ reason = "ws: a peer can stall pi with crafted WebSocket frames. pi runs inside 
 id = "GHSA-8862-65x6-997w"
 ignoreUntil = 2027-01-31
 reason = "ws: a peer can stall pi with crafted WebSocket frames. pi runs inside the sandbox and can be stopped from outside. The boundary does not use it."
+
+[[IgnoredVulns]]
+id = "GHSA-h4px-73qx-fmc4"
+ignoreUntil = 2027-01-10
+reason = "tar 8.2.1: on Windows an archive can write through a dangling symbolic link. Only Quint loads tar, and we never unpack with it. 8.2.2 repairs it and is 7 days old on 2027-01-03."
