@@ -61,7 +61,7 @@ A team in one folder has three problems without an answer today. The members ove
 - The table of advisers goes out of date. `policy::makers` changes with the models.
 - The switch does not stop code inside from calling a strong model without `advice`. Giving an explorer a strong model also works today. Either way the line about a model that was not chosen appears, and what stops it is the cost limit.
 
-## 검사
+## Tests
 
 - Policy and format (`crates/policy`): `cp04_agent_gets_a_tool_that_its_file_does_not_name`, `cp04_agent_that_changes_files_is_taken_for_one_that_reads`, `cp05_agent_is_read_in_part_or_in_another_way_than_it_is_written`, `cp30_advice_comes_from_another_maker_or_from_a_weaker_model`
 - Cost and state (`crates/core`): `cp26_advice_is_offered_without_its_price_or_as_if_it_were_on`

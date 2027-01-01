@@ -435,6 +435,7 @@ tests! {
     mcp_remote:
         cp06_mcp_token_is_seen_inside
         cp06_oauth_secret_is_shown_or_seen_inside
+        issue_207_tools_come_only_with_the_next_session_after_the_sign_in
         cp07_mcp_server_at_a_denied_host_is_reached
         cp08_mcp_call_waits_on_after_an_abort;
 }

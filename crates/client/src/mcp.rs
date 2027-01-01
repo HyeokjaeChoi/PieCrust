@@ -289,7 +289,8 @@ fn sign_in(name: &str, server: &Remote) -> Option<(SignIn, Option<(&'static str,
             let again = missing.is_some() || matches!(server.state, State::TokenRefused { .. });
             shown.begins = again.then_some("다시 로그인");
             if now.tools_come_later {
-                let note = "이 서버의 도구는 다음 세션부터 쓸 수 있습니다";
+                let note = "이 서버의 도구는 작업과 계획 모드가 끝나면 불러옵니다. 그래도 나오지 않으면 \
+                            다음 세션부터 쓸 수 있습니다";
                 shown.notes.push(note.to_owned());
             }
         }

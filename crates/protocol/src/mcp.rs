@@ -88,7 +88,8 @@ pub struct SignIn {
     pub step: Option<Step>,
     /// What did not go as the user wanted.
     pub said: Option<Text>,
-    /// The harness has asked for the tools in vain before. They come with the next session.
+    /// The harness has asked for the tools in vain before. They come once it rests,
+    /// or with the next session.
     pub tools_come_later: bool,
 }
 
