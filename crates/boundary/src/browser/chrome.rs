@@ -59,7 +59,7 @@ const DEEPEST: usize = 16;
 /// Asks WebRTC for a way to this port of the machine, and says what it found.
 const WEBRTC: &str = "new Promise((done) => {
   const found = [], peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:PORT' }] });
-  peer.onicecandidate = (e) => { if (e.candidate) found.push(e.candidate.candidate); else done(found.join()); };
+  peer.onicecandidate = (e) => { if (e.candidate) found.push(e.candidate.candidate); else done('end:' + found.join()); };
   peer.createDataChannel(''); peer.createOffer().then((offer) => peer.setLocalDescription(offer));
   setTimeout(() => done('no end'), LIMIT); })";
 
@@ -216,6 +216,8 @@ pub(super) struct State {
     waiting: HashMap<u64, (Option<u32>, What)>,
     pub(super) tabs: Vec<Tab>,
     last: u32,
+    /// The number of the last question of a page.
+    asked: u32,
     /// New ones that came before Chrome said which one is ours.
     windows: Vec<Window>,
     /// The frames that Chrome keeps apart because they are of another site, at any depth: the tab
@@ -515,7 +517,7 @@ impl Chrome {
         let nothing_came = trap
             .recv(&mut [0])
             .is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock);
-        if !found.is_empty() || !nothing_came {
+        if found != "end:" || !nothing_came {
             return Err(Unfit::GoesAround.into());
         }
         Ok(self.change(|state| state.close(page.number))?)
@@ -1126,11 +1128,14 @@ impl State {
                 let mine = watched && !tab.of_agent && !leaves;
                 // An answer is as good as keys.
                 let withheld = mine && kind == "prompt" && self.withholds(number, policy);
+                self.asked = self.asked.wrapping_add(1);
+                let question = self.asked;
                 if mine
                     && !withheld
                     && let Some(tab) = self.tab_mut(number)
                 {
                     tab.dialog = Some(Asks {
+                        number: question,
                         choice: kind != "alert",
                         field: (kind == "prompt").then(|| shown(&of("/defaultPrompt"))),
                         text: shown(&words),
@@ -1266,14 +1271,21 @@ fn shown(text: &str) -> Text {
 /// Whether a page at this address is one of somebody outside. Where the listener lets nobody go, no
 /// page has come from, and Chrome shows an error there.
 pub(super) fn is_outside(at: &str, policy: &Mutex<Policy>) -> bool {
-    let at = at.strip_prefix("blob:").unwrap_or(at);
-    match address(at) {
+    let wrapped = ["blob:", "filesystem:"];
+    let inner = wrapped.iter().find_map(|scheme| at.strip_prefix(scheme));
+    let at = inner.unwrap_or(at);
+    // By scheme and host alone: what stands behind them is of the page's own making, and an address
+    // that we would not send, such as one with a backslash, may still be where the page is.
+    let from = at.find("://").map_or(0, |colon| colon + 3);
+    let behind = at.get(from..).and_then(|rest| rest.find(['/', '?', '#']));
+    let origin = behind.and_then(|end| at.get(..from + end)).unwrap_or(at);
+    match address(origin) {
         Ok(address) => match address.place() {
             Place::Inside(_) => false,
             Place::Outside(host) => decide(policy, &host.to_string()).is_ok(),
         },
-        // Chrome has not said yet where it is.
-        Err(_) => at.is_empty(),
+        // Chrome has not said yet where it is, or it is a page of the web that cannot be read.
+        Err(_) => at.is_empty() || at.starts_with("http"),
     }
 }
 

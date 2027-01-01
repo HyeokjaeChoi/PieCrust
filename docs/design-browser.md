@@ -157,7 +157,7 @@ The tab used for the check is closed and the agent is given a new tab. `Page.res
 | Lines of console errors and failed requests, lines of things the page tried to do (downloads, new windows and the like) | 50 lines each per tab. 500 characters a line | old ones are dropped and counted |
 | Blocked hosts | 20 per tab | no more are recorded |
 
-Chrome's messages are still heard while the question about the host being opened is pending. If the caller leaves, the question is withdrawn too. If Chrome dies, the tabs disappear and the panel shows why. It is not restarted by itself; the next address opened starts it.
+Chrome's messages are still heard while the question about the host being opened is pending. If the caller leaves, the question is withdrawn too. A page can end Chrome, and then every tab goes with it, the tabs of the user too. If Chrome dies, the tabs disappear and the panel shows why. It is not restarted by itself; the next address opened starts it.
 
 ---
 

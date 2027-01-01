@@ -717,6 +717,7 @@ impl Process {
             }
             "asks" => {
                 browser.asks = Some(Asks {
+                    number: 1,
                     choice: true,
                     field: Some(Text::new("홍길동")),
                     text: Text::new("이름을 알려 주세요"),

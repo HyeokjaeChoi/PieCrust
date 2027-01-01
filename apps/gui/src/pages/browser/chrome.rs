@@ -532,7 +532,7 @@ pub(super) fn question<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) ->
     let words = format!("페이지의 말: {}", cut(asks.text.as_str(), WORDS));
     let words = paragraph(words, theme::NOTE, k.fg.neutral);
     let words = scrolls(k, "페이지의 말", theme::PAGE_SAYS, [words]);
-    let has_field = asks.field.is_some();
+    let (question, has_field) = (asks.number, asks.field.is_some());
     // A no counts at once, as for an approval.
     let reply = move |yes: bool| {
         move |state: &mut S, tx: &mut Tx| {
@@ -543,7 +543,8 @@ pub(super) fn question<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) ->
             let chrome = &page.chrome;
             let answer = has_field.then(|| chrome.answer.text.clone());
             let answer = yes.then(|| answer.unwrap_or_default());
-            (port.ask)(state, Request::Browser(ToBrowser::Reply(answer)), tx);
+            let reply = ToBrowser::Reply(question, answer);
+            (port.ask)(state, Request::Browser(reply), tx);
         }
     };
     let input = has_field.then(|| {

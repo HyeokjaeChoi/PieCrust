@@ -49,8 +49,9 @@ pub enum ToBrowser {
     Show(u32),
     Close(u32),
     Go(Go),
-    /// To [`Browser::asks`]: `None` for no, and otherwise what was written.
-    Reply(Option<String>),
+    /// To the [`Browser::asks`] of this number: `None` for no, and otherwise what was written.
+    /// An answer to a question that is gone counts for none.
+    Reply(u32, Option<String>),
     /// Into the tab that is shown.
     Input(Input),
     /// The UI is done with the picture of this number.
@@ -211,6 +212,8 @@ pub struct Tab {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Asks {
+    /// Which question this is. The next one gets another number, even with the same words.
+    pub number: u32,
     /// Whether there is anything to choose. If not the page only says something.
     pub choice: bool,
     /// What stands in the field for the answer, if there is one.
@@ -319,7 +322,7 @@ impl fmt::Debug for ToBrowser {
             Self::Show(_) => "Show",
             Self::Close(_) => "Close",
             Self::Go(_) => "Go",
-            Self::Reply(_) => "Reply",
+            Self::Reply(..) => "Reply",
             Self::Input(input) => return input.fmt(f),
             Self::Drawn(_) => "Drawn",
             Self::Copy => "Copy",

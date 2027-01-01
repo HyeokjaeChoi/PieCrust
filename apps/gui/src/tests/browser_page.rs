@@ -391,6 +391,7 @@ fn cp10_gui_title_or_address_of_a_page_disguises_the_panel() {
     browser.blocked = vec![text.clone(); 3];
     browser.errors = vec![text.clone(); 3];
     browser.asks = Some(Asks {
+        number: 1,
         choice: true,
         field: Some(text.clone()),
         text,
@@ -1009,6 +1010,7 @@ fn cp12_gui_question_or_blocked_host_cannot_be_answered() {
     let asks = |choice, field: Option<&str>| {
         let mut browser = running();
         browser.asks = Some(Asks {
+            number: 1,
             choice,
             field: field.map(Text::new),
             text: Text::new("이름을 알려 주세요"),
@@ -1023,16 +1025,16 @@ fn cp12_gui_question_or_blocked_host_cannot_be_answered() {
     );
     assert!(ui.names("alertdialog").is_empty() && ui.names("dialog").is_empty());
     ui.click("button", "확인");
-    assert_eq!(ui.answered(), [ToBrowser::Reply(Some("홍길동".into()))]);
+    assert_eq!(ui.answered(), [ToBrowser::Reply(1, Some("홍길동".into()))]);
     ui.state(&asks(true, None));
     ui.click("button", "취소");
-    assert_eq!(ui.answered(), [ToBrowser::Reply(None)]);
+    assert_eq!(ui.answered(), [ToBrowser::Reply(1, None)]);
     ui.state(&asks(false, None));
     assert!(!ui.names("button").contains(&"취소".to_owned()));
     // A yes counts once the question has been in sight.
     ui.seconds(1);
     ui.click("button", "확인");
-    assert_eq!(ui.answered(), [ToBrowser::Reply(Some(String::new()))]);
+    assert_eq!(ui.answered(), [ToBrowser::Reply(1, Some(String::new()))]);
 
     let mut blocked = running();
     blocked.blocked = vec![Text::new("cdn.example.com"), Text::new("api.example.com")];
@@ -1055,6 +1057,7 @@ fn cp24_gui_question_of_a_page_is_answered_yes_before_it_was_seen() {
     let asking = |text: &str| {
         let mut browser = running();
         browser.asks = Some(Asks {
+            number: 1,
             choice: true,
             field: None,
             text: Text::new(text),
@@ -1078,18 +1081,18 @@ fn cp24_gui_question_of_a_page_is_answered_yes_before_it_was_seen() {
     comes(&mut ui, &asking("지울까요?"));
     assert_eq!(quickly(&mut ui, "확인"), []);
     // A no counts at once.
-    assert_eq!(quickly(&mut ui, "취소"), [ToBrowser::Reply(None)]);
+    assert_eq!(quickly(&mut ui, "취소"), [ToBrowser::Reply(1, None)]);
     ui.seconds(1);
-    let yes = [ToBrowser::Reply(Some(String::new()))];
-    assert_eq!(quickly(&mut ui, "확인"), yes);
-    // Another question starts the time anew.
-    comes(&mut ui, &asking("보낼까요?"));
-    assert_eq!(quickly(&mut ui, "확인"), []);
-    // Handled late, it still was pressed before the question had been in sight.
+    // The button counts now, and a press from before that, handled only now, does not.
     ui.click_waits("button", "확인");
     ui.pressed(Duration::from_secs(2));
     ui.settle();
     assert_eq!(ui.answered(), []);
+    let yes = [ToBrowser::Reply(1, Some(String::new()))];
+    assert_eq!(quickly(&mut ui, "확인"), yes);
+    // Another question starts the time anew.
+    comes(&mut ui, &asking("보낼까요?"));
+    assert_eq!(quickly(&mut ui, "확인"), []);
     // So does coming back to the window.
     ui.window.window_focus(false);
     ui.settle();

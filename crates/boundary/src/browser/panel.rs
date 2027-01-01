@@ -233,7 +233,7 @@ impl Chrome {
             }
             ToBrowser::Close(tab) => state.close(tab),
             ToBrowser::Go(way) => state.go(way),
-            ToBrowser::Reply(answer) => state.reply(answer),
+            ToBrowser::Reply(question, answer) => state.reply(question, answer),
             ToBrowser::Input(input) => state.input(input, &self.policy),
             ToBrowser::Drawn(number) => state.drawn(number),
             ToBrowser::Pick(on) => state.pick(on),
@@ -411,8 +411,12 @@ impl State {
         self.order(Some(number), "Page.reload", json!({}), What::Nothing)
     }
 
-    fn reply(&mut self, answer: Option<String>) -> Result<(), Gone> {
-        match self.view.shown {
+    fn reply(&mut self, question: u32, answer: Option<String>) -> Result<(), Gone> {
+        let asked = |number| {
+            let dialog = self.tab(number)?.dialog.as_ref()?;
+            (dialog.number == question).then_some(number)
+        };
+        match self.view.shown.and_then(asked) {
             Some(number) => self.answer(number, answer),
             None => Ok(()),
         }
@@ -1031,6 +1035,28 @@ mod tests {
             let case = format!("{asks} {wanted} {address} {mixed}");
             assert_eq!(state.is_foreign(0, &policy), foreign, "{case}");
         }
+        // Where a page is may be an address that none of us would send: a backslash, a space, one
+        // that has no end, or a host that cannot be read.
+        let long = format!("{outside}#{}", "a".repeat(2100));
+        let odd = [
+            "https://open.example/login#\\",
+            "https://open.example/login?next=a\\b",
+            "https://open.example/login#a b",
+            "blob:https://open.example/0b0e\\",
+            "filesystem:https://open.example/temporary/a",
+            "https://who@open.example/",
+            &long,
+        ];
+        for at in odd {
+            let mut tab = Tab::default();
+            at.clone_into(&mut tab.address);
+            let mut state = State::default();
+            state.tabs.push(tab);
+            assert!(state.is_foreign(0, &policy), "{at}");
+        }
+        // The same of a page inside stays inside.
+        assert!(!is_outside("http://localhost:5173/#\\", &policy));
+
         // A frame that Chrome keeps apart, in this tab or nobody knows where.
         for (around, at, foreign) in [
             ("tab", outside, true),

@@ -51,8 +51,8 @@
 {"Browser":{"Open":{"address":"MARKER-OF-A-PASSWORD","new_tab":true}}}
 {"Browser":{"Show":1}}
 {"Browser":{"Close":1}}
-{"Browser":{"Reply":"MARKER-OF-A-PASSWORD"}}
-{"Browser":{"Reply":null}}
+{"Browser":{"Reply":[7,"MARKER-OF-A-PASSWORD"]}}
+{"Browser":{"Reply":[7,null]}}
 {"Browser":{"Drawn":7}}
 {"Browser":"Copy"}
 {"Browser":{"AskHost":"MARKER-OF-A-PASSWORD"}}

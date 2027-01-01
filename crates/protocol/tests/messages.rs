@@ -826,8 +826,8 @@ fn browse() -> impl Iterator<Item = ToBrowser> {
         },
         ToBrowser::Show(1),
         ToBrowser::Close(1),
-        ToBrowser::Reply(Some(typed())),
-        ToBrowser::Reply(None),
+        ToBrowser::Reply(7, Some(typed())),
+        ToBrowser::Reply(7, None),
         ToBrowser::Drawn(7),
         ToBrowser::Copy,
         ToBrowser::AskHost(typed()),
@@ -870,6 +870,7 @@ fn browsed() -> Vec<ToUi> {
             blocked: vec![text("example.com")],
             errors: vec![text("e")],
             asks: Some(panel::Asks {
+                number: 7,
                 choice: true,
                 field: Some(text("f")),
                 text: text("Sure?"),
