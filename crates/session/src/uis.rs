@@ -315,9 +315,9 @@ impl Served {
         self.door.close();
     }
 
-    /// Returns when the UIs have read the end or had their time for it, everything is kept, and
-    /// another process may run the session.
-    pub(crate) async fn finish(mut self, session: Session) {
+    /// Returns when the UIs have read the end or had their time for it, everything is kept, the
+    /// files after the last run are `recorded`, and another process may run the session.
+    pub(crate) async fn finish(mut self, session: Session, recorded: JoinHandle<()>) {
         // Each task writes what is left in its queue and closes the connection.
         self.uis.clear();
         if let Some(saving) = self.saving.take() {
@@ -328,6 +328,7 @@ impl Served {
         drop(self.held.write_about(&self.about));
         let read = async { while self.tasks.join_next().await.is_some() {} };
         drop(timeout(LAST_WORDS, read).await);
+        drop(recorded.await);
     }
 }
 

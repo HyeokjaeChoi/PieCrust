@@ -45,6 +45,8 @@ pub(crate) enum Message {
     Lost,
     /// The frame is written.
     Written,
+    /// Code has its colours.
+    Coloured,
     /// Leave with this exit status: a signal, a panic, or a terminal that is gone.
     Stop(u8),
 }
@@ -87,6 +89,10 @@ pub fn run(
     restore_on_panic(sender.clone());
     let restore = Restore;
     enter()?;
+
+    // On this thread the screen is drawn, so code is coloured beside it from here on.
+    let to_loop = sender.clone();
+    piecrust_colour::work_beside(move || drop(to_loop.send(Message::Coloured)));
 
     let to_loop = sender.clone();
     thread::spawn(move || {
@@ -204,6 +210,7 @@ pub(crate) fn drive(
                     writing = false;
                     app.written();
                 }
+                Message::Coloured => app.coloured(),
                 Message::Stop(code) => status = Some(code),
             }
         }
@@ -347,10 +354,14 @@ fn restore() {
 
 /// Restores before the message is printed, so that it lands on the normal screen, and ends the
 /// loop when the panic was in another thread.
-fn restore_on_panic(sender: SyncSender<Message>) {
+pub(crate) fn restore_on_panic(sender: SyncSender<Message>) {
     let print = panic::take_hook();
     let the_loop = thread::current().id();
     panic::set_hook(Box::new(move |info| {
+        // Caught inside `piecrust_colour::colour`: the screen goes on, and the code stays plain.
+        if piecrust_colour::is_lexing() {
+            return;
+        }
         restore();
         print(info);
         // The loop still empties the channel, unless it is what panicked.

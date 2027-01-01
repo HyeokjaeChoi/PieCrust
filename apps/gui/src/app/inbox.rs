@@ -58,6 +58,16 @@ impl Inbox {
         }
     }
 
+    /// Wakes the window, from whatever thread.
+    pub(crate) fn wakes(&self) -> impl Fn() + Send + 'static {
+        let waker = Arc::clone(&self.waker);
+        move || {
+            if let Some(waker) = waker.get() {
+                waker();
+            }
+        }
+    }
+
     pub(crate) fn take_click(&self) -> Option<String> {
         self.clicked.1.try_recv().ok()
     }
