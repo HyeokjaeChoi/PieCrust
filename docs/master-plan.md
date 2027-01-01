@@ -346,7 +346,7 @@ UNC and device paths are refused as strings **before** the file system is touche
 
 ### 4.2 Quint specification
 
-1. Write `specs/approval.qnt`. At the head of the file, write the rules within one page, and the owner approves them.
+1. Write `specs/approval.qnt`. At the head of the file, write the rules in Korean within one page, and the owner approves them.
 2. Make it pass model checking.
 3. Write the state machine. An agent with a **different context** from the one that wrote the specification writes it.
 4. Replay the execution orders made by the specification on the production `step`, and compare the whole `Approvals` state at each step.
