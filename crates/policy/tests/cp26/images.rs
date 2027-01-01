@@ -117,6 +117,19 @@ fn cp26_cost_of_an_image_is_left_out_or_too_low() {
     }
 }
 
+/// A blocked description has no image, and a fee that the answer may not name.
+#[test]
+fn cp26_answer_without_an_image_counts_less_than_the_fee() {
+    for (ticks, cost) in [(0, 50_000), (400_000_000, 50_000), (600_000_000, 60_000)] {
+        for data in [json!([]), json!([{"b64_json": "SUdOT1JF"}])] {
+            let answer = json!({"data": data, "usage": {"cost_in_usd_ticks": ticks}});
+            let made = read(&XAI, answer.to_string().as_bytes());
+            assert!(made.image.is_err());
+            assert_eq!(made.end, End::Paid(cost), "{answer}");
+        }
+    }
+}
+
 /// Nothing bounds what the model of Google thinks, and that costs more than words do.
 #[test]
 fn cp26_thinking_of_an_image_is_left_out() {

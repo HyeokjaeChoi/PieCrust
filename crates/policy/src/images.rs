@@ -386,8 +386,12 @@ pub fn read(by: &By, answer: &[u8]) -> Made {
             (in_parts(&answer), cost)
         }
     };
+    let image = image.and_then(checked);
+    // Without an image the fee for a blocked description may be due, whatever the answer says.
+    let least = if image.is_err() { by.most } else { None };
+    let cost = cost.map(|cost| cost.max(least.unwrap_or_default()));
     Made {
-        image: image.and_then(checked),
+        image,
         end: cost.map_or(End::Unsaid, End::Paid),
     }
 }

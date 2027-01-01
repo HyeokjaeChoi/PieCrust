@@ -317,8 +317,8 @@ fn cp35_answer_names_an_address_that_is_opened() {
         let made = read(&XAI, &answer(&data));
         let why = made.image.expect_err("there is no image");
         wrong.extend(why.contains("evil").then_some(why));
-        // It was made all the same.
-        assert_eq!(made.end, End::Paid(40_000));
+        // It may have been blocked, and that costs more than an image.
+        assert_eq!(made.end, End::Paid(50_000));
     }
     assert!(wrong.is_empty(), "{wrong:?}");
     // One beside the image is not looked at.
