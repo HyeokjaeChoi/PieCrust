@@ -11,6 +11,7 @@ use piecrust_core::makers::{ANTHROPIC, MINIMAX};
 use piecrust_core::status::Order;
 use piecrust_core::{Session, Turn};
 use piecrust_protocol::{Ask, Found};
+use piecrust_testkit::{Block, Reply};
 
 use super::branch::mine;
 use super::cp08::{announced, harness};
@@ -22,6 +23,7 @@ use super::ui::{Home, Ui, told, words};
 const CLAUDE: &str = "claude-sonnet-5-5";
 const OTHER: &str = "MiniMax-M4";
 const STEP: &str = "step-5";
+const ASTRA: &str = "gpt-6.3-astra";
 const REFUSED: &str = "MiniMax에 보내려는 요청을 막았습니다";
 const FROM_HERE: &str = "여기부터 MiniMax의 모델입니다";
 /// And of a maker that the user has chosen before.
@@ -40,7 +42,7 @@ pub(crate) fn model(session: &Session) -> &str {
 }
 
 /// A user with a key for both.
-fn home(root: &Root, script: impl IntoIterator<Item = piecrust_testkit::Reply>) -> Tried<Home> {
+fn home(root: &Root, script: impl IntoIterator<Item = Reply>) -> Tried<Home> {
     let home = Home::new(root, script)?;
     home.write("world.keys", "anthropic minimax")?;
     Ok(home)
@@ -332,10 +334,10 @@ pub(crate) fn cp30_refused_request_shows_a_raw_error_or_is_sent_again() -> Tried
 
 /// pi has a client for each kind of API, and each puts the refusal into words of its own.
 pub(crate) fn cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again() -> Tried {
-    let kinds = [(STEP, "StepFun")];
+    let kinds = [(STEP, "StepFun"), (ASTRA, "OpenAI")];
     let root = Root::new()?;
     let home = Home::new(&root, kinds.map(|_| done()))?;
-    home.write("world.keys", "anthropic stepfun")?;
+    home.write("world.keys", "anthropic stepfun openai")?;
     keep_from_pi(&root, &home, "set_model.*claude")?;
     let mut ui = home.open(home.new_session())?;
     for (at, (chosen, maker)) in kinds.into_iter().enumerate() {
@@ -575,6 +577,42 @@ pub(crate) fn cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted()
     check(result, "the result of the tool", &conversation)?;
     // Of each of the two 10 tokens in and 20 out, at $1.00 and $2.70 for a million.
     same("the cost", ui.session.cost().spent, 2 * (10 + 54))?;
+    same("guesses", ui.session.cost().guessed, 0)?;
+    ui.end()
+}
+
+/// A maker that keeps every answer unless it is told not to, and gets back what the model thought.
+pub(crate) fn cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_there() -> Tried {
+    let root = Root::new()?;
+    let thought = Reply::Message(vec![
+        Block::Thinking("a tool"),
+        Block::tool("bash", r#"{"command":"echo MARKER-of-the-tool"}"#),
+    ]);
+    let home = Home::new(&root, [thought, done()])?;
+    home.write("world.keys", "anthropic openai")?;
+    let mut ui = home.open(home.new_session())?;
+    choose(&mut ui, ASTRA)?;
+    ui.turn()?;
+    ui.until(|session| session.cost().held == 0 && session.cost().spent > 0)?;
+    let expected = vec![to("api.openai.com", "Bearer sk-MARKER-openai"); 2];
+    same("requests", went(&home), expected)?;
+    for request in home.place.model.requests() {
+        same("the path", &*request.path, "/v1/responses")?;
+        same("the model", &request.body["model"], &ASTRA.into())?;
+        same("store", &request.body["store"], &false.into())?;
+        same(
+            "service_tier",
+            &request.body["service_tier"],
+            &"default".into(),
+        )?;
+    }
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    let conversation = request.body["input"].to_string();
+    for part in ["MARKER-of-the-tool\\n", "\"encrypted_content\":\"c2ln\""] {
+        check(conversation.contains(part), part, &conversation)?;
+    }
+    // Of each of the two 10 tokens in and 20 out, at $10.00 and $40.00 for a million.
+    same("the cost", ui.session.cost().spent, 2 * (100 + 800))?;
     same("guesses", ui.session.cost().guessed, 0)?;
     ui.end()
 }
