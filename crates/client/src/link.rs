@@ -318,11 +318,18 @@ impl Link {
                         Ok(entries) => entries,
                         Err(problem) => return drop(answers.send(problem).await),
                     };
+                    // All are told first, so that none waits for another to end.
+                    let mut ending = Vec::new();
                     for entry in parts::running(&entries, &lead) {
                         if let Some(mut reached) = reach.again(&entry.id).await {
                             reached.connection.send(&ToSession::End);
-                            reached.connection.closed().await;
+                            reached.connection.flush().await;
+                            ending.push(reached.connection);
                         }
+                    }
+                    for mut connection in ending {
+                        connection.closed().await;
+                        reach.until_ended(connection.id()).await;
                     }
                     let now = listed(&reach).await;
                     drop(

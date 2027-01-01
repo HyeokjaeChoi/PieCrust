@@ -202,7 +202,7 @@ mod tests {
         // Shown is what is sent: what cannot be seen is made visible first, also once more.
         let hidden = Part::new("a\u{202e}b", "  x\u{200b}y\u{1b}[1m \n");
         assert_eq!(hidden.title.as_str(), "a\u{fffd}b");
-        assert_eq!(hidden.text.as_str(), "x\u{fffd}y\u{fffd}[1m");
+        assert_eq!(hidden.text.as_str(), "x\u{fffd}y\u{241b}[1m");
         assert_eq!(check(&[hidden.clone(), hidden]), Ok(()));
         // A UI that has not done that is refused.
         let raw = Part {

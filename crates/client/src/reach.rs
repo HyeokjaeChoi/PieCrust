@@ -164,6 +164,14 @@ impl Reach {
         None
     }
 
+    /// Returns when no process runs the session any more, or it does not end.
+    pub(crate) async fn until_ended(&self, id: &SessionId) {
+        let deadline = Instant::now() + PATIENCE;
+        while self.is_held(id) && Instant::now() < deadline {
+            tick().await;
+        }
+    }
+
     /// Whether no process runs the session, and the last one was neither killed nor broke: then its
     /// token would still lie there.
     pub(crate) fn ended_in_order(&self, id: &SessionId) -> bool {
@@ -312,6 +320,7 @@ impl Connection {
     /// Writes what is left, for a UI that goes and reads no answer.
     pub(crate) async fn flush(&mut self) {
         drop(timeout(PATIENCE, self.stream.write_all(&self.out)).await);
+        self.out.clear();
     }
 
     /// The next message, or `None` when the connection is closed or what comes is not
