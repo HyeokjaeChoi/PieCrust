@@ -256,6 +256,7 @@ tests! {
         cp30_change_of_maker_is_not_said
         cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted
         cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_there
+        cp30_conversation_with_google_breaks_off_or_is_stored_there
         cp30_session_without_its_first_key_does_not_open_or_sends_unasked;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
@@ -425,6 +426,7 @@ tests! {
     mcp_remote:
         cp06_mcp_token_is_seen_inside
         cp06_oauth_secret_is_shown_or_seen_inside
+        issue_207_tools_come_only_with_the_next_session_after_the_sign_in
         cp07_mcp_server_at_a_denied_host_is_reached
         cp08_mcp_call_waits_on_after_an_abort;
 }

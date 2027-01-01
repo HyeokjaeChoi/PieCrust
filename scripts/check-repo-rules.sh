@@ -102,9 +102,9 @@ defined=$(files -z '*.rs' | xargs -0 perl -ne 'print "$1\n" if /\bfn\s+((?:cp[0-
 adrs=$(files 'docs/adr/*.md')
 [ -n "$adrs" ] || fail "found no ADR to check"
 for adr in $adrs; do
-  section=$(sed -n '/^## 검사\r*$/,/^## /p' "$adr")
+  section=$(sed -nE '/^## (Tests|검사)\r*$/,/^## /p' "$adr")
   named=$(find_lines -oE '\b(cp[0-9]+|issue_[0-9]+|budget)_[a-z0-9_]+' <<<"$section")
-  [ -n "$named" ] || grep -q '검사 없음: ' <<<"$section" || fail "$adr has no section '## 검사' with a test name or '검사 없음: '"
+  [ -n "$named" ] || grep -qE '(No test|검사 없음): ' <<<"$section" || fail "$adr has no section '## Tests' with a test name or 'No test: '"
   for name in $named; do
     grep -qx "$name" <<<"$defined" || fail "$adr names a test that does not exist: $name"
   done

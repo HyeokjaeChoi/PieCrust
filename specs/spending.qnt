@@ -1,29 +1,29 @@
-/// # 비용 한도
+/// # Cost limit
 ///
-/// > **소유자가 아직 승인하지 않았다.** 승인하면 이 문단을 날짜로 바꾼다.
+/// > **Not yet approved by the owner.** On approval, this paragraph is replaced by the date.
 ///
-/// 샌드박스 안의 요청이 모델에 나가기까지와, 사용자가 듣는 것의 규칙이다(ADR 0015).
+/// These are the rules from a request inside the sandbox until it goes out to the model, and of what the user hears (ADR 0015).
 ///
-/// 1. 요청은 가장 비쌀 때의 값을 잡고, 그것을 디스크에 적은 뒤에만 나간다. 한도에서 쓴 것과
-///    다른 요청이 잡은 것을 뺀 나머지에 들어가지 않으면 나가지 않는다.
-/// 2. 답이 끝나면 잡은 값을 API가 말한 값으로 바꾼다. 말이 없으면 잡은 값을 모두 쓴 것으로 센다.
-///    끊긴 답은 어림한다. 사용자가 멈추지 않은 것은 한도가 있을 때 `CUTS`번까지만 어림하고, 그
-///    다음부터는 잡은 값을 모두 센다. 그때 알린다. 사용자가 멈추기 전에 나간 요청만 사용자가
-///    멈춘 것으로 본다.
-/// 3. 세션 프로세스가 죽어도 쓴 것을 덜 세지 않는다. 돌던 요청은 잡은 값을 모두 쓴 것이 되고,
-///    값을 모르는 요청은 한 번으로 센다. 마지막 기록이 끝났으면 한도와 어림한 횟수도 그대로다.
-/// 4. 한도가 있는데 적지 못하면 나가지 않는다. 한도가 없으면 나가고, 적지 못했다고 보인다.
-/// 5. 기록이 손상되면 사용자가 한도를 정하거나 없앨 때까지 아무것도 나가지 않고, 손상된 기록도
-///    그대로 둔다.
-/// 6. 한도 때문에 나가지 못한 요청은 사용자가 까닭을 반드시 듣는다. 사용자가 무엇을 할 때까지
-///    한 번이면 된다. 다른 소식이 아무리 많아도 이 소식의 자리를 빼앗지 못한다. 한 종류의 소식이
-///    `EACH`개를 넘으면 더 있다고 한 번 말한다.
-/// 7. "한도에 닿았다"는 표시는 사용자가 무엇을 해야 없어진다. 안의 코드가 작은 요청을 성공시켜도
-///    남는다.
+/// 1. A request sets aside its cost at its most expensive, and goes out only after that is written to disk. If it does not fit in what is
+///    left of the limit after what was spent and what other requests set aside, it does not go out.
+/// 2. When the answer ends, the set-aside amount is replaced by what the API says. If it says nothing, all of the set-aside amount counts as spent.
+///    A cut-off answer is estimated. When the user did not stop it and there is a limit, it is estimated only up to `CUTS` times, and
+///    after that all of the set-aside amount is counted. The user is told then. Only a request that went out before the user
+///    stopped is seen as stopped by the user.
+/// 3. Even if the session process dies, what was spent is not counted as less. A running request becomes all of its set-aside amount spent,
+///    and a request of unknown price counts as once. If the last record was finished, the limit and the number of estimates stay too.
+/// 4. If there is a limit and it cannot be written, it does not go out. Without a limit it goes out, and it shows that it could not be written.
+/// 5. If the record is damaged, nothing goes out until the user sets or removes a limit, and the damaged record
+///    is left as it is.
+/// 6. The user is sure to hear the reason for a request that could not go out because of the limit. Once is enough until the user
+///    does something. No amount of other news takes this news's place. When one kind of news
+///    is over `EACH`, it says once that there is more.
+/// 7. The mark "the limit is reached" goes away only when the user does something. It stays even if code inside gets a small request
+///    through.
 ///
-/// 여기 없는 것: 값의 계산(표와 token), 빠른 모드, 대신 답하는 모델, 시간. `CUTS`는 한 시간의
-/// 수인데 여기서는 한 시간이 지나지 않고, 사용자가 멈춘 뒤 10초도 지나지 않는다. 읽지 않은
-/// 소식이 가득 차는 것도 없다. 답이 잡은 값보다 비싸지 않다는 것은 여기서 참으로 둔다.
+/// Not here: the calculation of cost (tables and tokens), fast mode, fallback models, time. `CUTS` is a number per hour,
+/// but here no hour passes, nor do the 10 seconds after the user stops. Unread news filling up is not here either.
+/// That an answer is never more expensive than the set-aside amount is taken as true here.
 ///
 /// Rust counterparts: `policy::cost::Ledger` for the money, `proxy::spending` for what is told.
 module spending {

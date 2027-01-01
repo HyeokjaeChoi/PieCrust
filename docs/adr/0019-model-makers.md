@@ -1,6 +1,6 @@
 # 다른 회사의 모델은 프로토콜 넷으로 받고, 사용자가 고른 제공사에만 보낸다
 
-소유자가 2026-12-26에 정했다: Artificial Analysis에 나오는 주요 모델 제공사를 모두 연결할 수 있게 한다. 제공사 23곳 가운데 **15곳은 직접, 8곳은 OpenRouter의 키 하나로** 연결한다. 문서에서 본 것과 출처는 [M7 모델 제공사](../evidence/m7-model-makers.md)에 있다. 지금 있는 것은 `만드는 순서`의 1부터 3이다: Anthropic과 MiniMax, Chat 프로토콜의 아홉 제공사, 그리고 TUI, GUI, headless의 화면. 나머지는 설계다.
+소유자가 2026-12-26에 정했다: Artificial Analysis에 나오는 주요 모델 제공사를 모두 연결할 수 있게 한다. 제공사 23곳 가운데 **15곳은 직접, 8곳은 OpenRouter의 키 하나로** 연결한다. 문서에서 본 것과 출처는 [M7 모델 제공사](../evidence/m7-model-makers.md)에 있다. Built so far are steps 1 to 5 of `만드는 순서` (order of work): Anthropic and MiniMax, the nine makers of the Chat protocol, the three of the Responses protocol, Google, and the screens of the TUI, the GUI and headless. The rest is design.
 
 경계는 그대로다. pi는 안에서 가짜 키로 proxy를 부르고, proxy가 요청을 해석해 새로 만들고 진짜 키를 붙인다([ADR 0007](0007-credentials.md)). 늘어나는 것은 **밖에 있는 표 하나**(`policy::makers`)와 프로토콜마다 하나씩인 본문 검사다.
 
@@ -44,7 +44,7 @@
 |---|---|
 | Responses | 안에서 무엇이 왔든 `"store": false`는 proxy가 요청마다 직접 쓴다. `false`가 아닌 `store`는 거부한다. OpenAI에는 `"service_tier": "default"`도 쓴다. 없으면 사용자의 project 설정이 더 비싼 속도를 고를 수 있다. `include`는 `reasoning.encrypted_content`만. cache는 30분짜리나 아예 쓰지 않는 것만. `background`, `previous_response_id`, `conversation`, `prompt`, `service_tier`, 그리고 `input`의 서버 도구 항목은 거부한다 |
 | Chat | `stream_options.include_usage`는 proxy가 쓴다. 제공사마다 더 받는 필드(`thinking`, `enable_thinking`, `reasoning_content` 들)는 pi가 어느 제공사에든 보내는 것을 모은 목록 하나다. 어느 것도 제공사가 밖에 접속하게 하지 않는다. 답의 길이를 묶는 필드는 제공사마다 하나이고, 없거나 다른 이름으로 오면 거부한다. `web_search_options`, `enable_search`, `search_options`, `plugins`, `models`는 거부한다 |
-| Google | `tools`에는 `functionDeclarations`만. `fileData`와 `cachedContent`는 거부한다. 경로의 모델은 표에서 찾은 이름으로 새로 쓴다 |
+| Google | `tools`에는 `functionDeclarations`만. `fileData`와 `cachedContent`는 거부한다. 경로의 모델은 표에서 찾은 이름으로 새로 쓴다. Whatever came from inside, the proxy itself writes `"store": false` into every request. A `store` that is not `false` is refused |
 | OpenRouter | `provider`와 `plugins`는 안에서 온 것을 거부하고 proxy가 쓴다. 표에 적은 회사 하나만(`only`), 다른 회사로 넘기지 않고, 내용을 모으는 곳은 빼고, 표의 값보다 비싸면 보내지 않게(`max_price`) 하며, 계정에서 켠 검색을 끈다. 그 회사가 하지 않으면 화면이 누가 돌리는지 적는다 |
 
 ## 키
@@ -71,6 +71,7 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 - **값을 모르면 한도가 있을 때 보내지 않는다.** 한도가 없으면 보내고, 값을 모르는 요청이 몇 번이었는지 비용 옆에 적는다. 조용히 0으로 세는 길은 없다.
 - **`max_tokens`가 생각까지 묶는지 문서에 없는 제공사**는 낮춰도 청구될 양이 묶이지 않는다. 그 모델이 낼 수 있는 가장 긴 답의 값을 잡아 두고, 그것이 들어가지 않으면 보내지 않는다. 지금 xAI, DeepSeek, Z.ai, Mistral, StepFun과 OpenRouter의 모델이 그렇다. 한도가 작으면 아예 나가지 않을 수 있다. 그래서 한도가 있는 세션에서 그런 모델을 고르거나 한도를 바꾸면, 요청마다 얼마를 잡고 지금 보낼 수 있는지 그 자리에서 말한다. 키로 한 번 확인하면 표의 한 줄로 풀린다. DeepSeek은 문서가 그렇게 읽히지만 한 문장으로 적혀 있지 않아 문서상 상한(384K)을 잡아 둔다.
 - `usage`가 없거나 읽지 못하면 잡아 둔 값을 모두 쓴 것으로 세고, 그렇게 말한다. 표의 제공사가 쓰는 모양에서 수 하나가 빠지거나 다른 꼴이어도, 입력이 0이어도 같다. 답의 끝 뒤에 읽을 수 없는 `usage`가 다시 와도 앞의 수를 버리고 같은 쪽으로 센다. 답의 첫머리에 온 수를 믿는지는 표(`begins`)에 있고, Chat과 Mistral의 아홉 제공사는 진짜 키로 확인하기 전까지 모두 `false`다. 끊긴 답의 규칙도 같다.
+- The same holds for Google: what stands in a chunk before the `finishReason` is not trusted until a real key has shown it.
 - OpenRouter가 크레딧을 팔 때 받는 몫은 세지 않는다. 키를 넣는 화면이 말한다.
 
 ## 직접 적은 주소
@@ -112,8 +113,8 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 | **1. 표와 길** (L). MiniMax로 둘째 제공사를 연다 | `policy/src/{makers,tunnel,cost}.rs`, `policy/src/llm/{mod,anthropic}.rs`, `proxy/src/{llm,spending}.rs`, `boundary/src/{start,secret,doctor}.rs`, `testkit` | `cp30_key_goes_to_the_host_of_another_maker`, `cp30_code_inside_reaches_a_maker_that_the_user_did_not_choose`, `cp30_tunnel_to_a_maker_is_opened`, `cp30_model_from_outside_the_table_is_sent`, `cp30_session_opens_the_maker_that_pi_names` | 연 제공사를 보지 않기. 키를 제공사로 찾지 않기. 터널에서 첫 host만 보기 | 먼저 |
 | **2. 화면** (L). **만들었다** | `policy/src/makers.rs`, `core/src/{keys,status}.rs`, `boundary/src/start.rs`, `session/src/lib.rs`, TUI `pages/model`, headless, GUI `pages/chat/harness.rs` | `cp30_maker_without_a_key_looks_usable`, `cp30_change_of_maker_is_not_said`, `cp30_key_page_says_what_no_document_says` | 바꾼 자리의 글을 빼기. 없는 말을 "학습하지 않음"으로 그리기 | 1 뒤, 3~5와 함께 |
 | **3. Chat** (L). **만들었다.** 아홉 제공사 | `policy/src/llm/chat.rs`, `policy/src/usage.rs`, `makers.rs`의 줄, `policy/src/makers/pi.json`, `testkit/src/anthropic.rs` | `cp30_chat_request_lets_the_maker_reach_out`, `cp30_chat_request_that_pi_sends_is_refused`, `cp26_usage_of_chat_is_read_wrong`, `cp26_thinking_outside_the_maximum_passes_the_limit` | `tools`의 `type`을 보지 않기. 이미지의 `https:`를 받기. cache token을 두 번 세기. `include_usage`를 빼기 | 1 뒤, 4, 5와 함께 |
-| **4. Responses** (M). OpenAI, xAI, Meta | `policy/src/llm/responses.rs`, `testkit/src/anthropic.rs` | `cp30_responses_request_lets_the_maker_reach_out`, `cp30_answer_is_stored_at_the_maker`, `cp30_tool_inside_the_conversation_is_not_read`, `cp26_usage_of_responses_is_read_wrong` | `store`를 쓰지 않고 보내기. `additional_tools`를 보지 않기. 긴 입력의 값을 빼기 | 3, 5와 함께 |
-| **5. Google** (M) | `policy/src/llm/google.rs`, `testkit/src/google.rs` | `cp30_google_request_lets_the_maker_reach_out`, `cp30_path_names_a_model_outside_the_table`, `cp26_thinking_of_google_is_left_out` | 경로의 글을 그대로 보내기. 생각 token을 빼기 | 3, 4와 함께 |
+| **4. Responses** (M). **Built.** OpenAI, xAI, Meta | `policy/src/llm/responses.rs`, `testkit/src/anthropic.rs` | `cp30_responses_request_lets_the_maker_reach_out`, `cp30_answer_is_stored_at_the_maker`, `cp30_tool_inside_the_conversation_is_not_read`, `cp26_usage_of_responses_is_read_wrong` | `store`를 쓰지 않고 보내기. `additional_tools`를 보지 않기. 긴 입력의 값을 빼기 | 3, 5와 함께 |
+| **5. Google** (M). **Built** | `policy/src/llm/google.rs`, `testkit/src/anthropic.rs` | `cp30_google_request_lets_the_maker_reach_out`, `cp30_path_names_a_model_outside_the_table`, `cp26_thinking_of_google_is_left_out` | 경로의 글을 그대로 보내기. 생각 token을 빼기 | 3, 4와 함께 |
 | **6. OpenRouter** (M). 여덟 제공사 | `makers.rs`, `llm/chat.rs` | `cp30_router_sends_the_conversation_to_another_company`, `cp30_router_costs_more_than_the_table`, `cp30_router_searches_because_the_account_does` | `only`나 `max_price`를 빼기. 안의 `provider`를 살리기 | 3 뒤 |
 | **7. 직접 적은 주소** (M) | `boundary/src/makers.rs`, `makers.rs`, `proxy/src/llm.rs` | `cp30_own_address_leads_into_the_local_network`, `cp30_own_address_is_added_from_inside`, `cp26_own_model_without_a_price_counts_as_free` | 풀린 주소를 보지 않기. 빈 값을 0으로 읽기 | 2, 3 뒤 |
 
@@ -132,5 +133,8 @@ pi는 바꾸기 전의 생각과 서명을 버리고 글, 도구 호출, 도구�
 - 표의 모델이 모두 통과한다: `cp16_model_in_the_menu_sends_what_the_proxy_refuses`. 가격은 문서의 것이다: `cp26_price_is_not_the_documented_one`, `cp26_price_of_a_chat_maker_is_not_the_documented_one`.
 - Chat 프로토콜: `cp30_chat_request_lets_the_maker_reach_out`, `cp30_chat_request_that_pi_sends_is_refused`, `cp30_chat_request_leaves_as_one_for_claude`, `cp30_request_target_leads_to_another_maker`, `cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted`. 값: `cp26_chat_request_without_a_maximum_is_sent`, `cp26_thinking_outside_the_maximum_passes_the_limit`, `cp26_usage_of_chat_is_read_wrong`, `cp26_picture_costs_more_than_was_held_for_it`, `cp26_model_that_the_limit_may_block_is_chosen_without_a_word`, `cp26_count_of_chat_that_is_missing_or_in_another_form_is_taken_for_nothing`.
 - Responses 프로토콜: `cp30_responses_request_that_pi_sends_is_refused`, `cp30_answer_is_stored_at_the_maker`, `cp30_responses_request_lets_the_maker_reach_out`, `cp30_tool_inside_the_conversation_is_not_read`, `cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_there`. 값: `cp26_responses_request_without_a_maximum_is_sent`, `cp26_price_of_a_responses_maker_is_not_the_documented_one`, `cp26_long_input_is_held_at_the_price_of_a_short_one`, `cp26_picture_costs_more_than_was_held_for_it_at_a_responses_maker`, `cp26_count_of_another_conversation_is_taken_for_this_one`, `cp26_usage_of_responses_is_read_wrong`, `cp26_count_of_responses_that_is_missing_or_in_another_form_is_taken_for_nothing`.
-- 검사 없음: `만드는 순서`의 5부터 7. 아직 구현이 없다. 만들 시험은 위 표에 있다.
+- Google protocol: `cp30_google_request_that_pi_sends_is_refused`, `cp30_google_request_lets_the_maker_reach_out`, `cp30_google_request_is_stored_at_the_maker`, `cp30_path_names_a_model_outside_the_table`, `cp30_google_request_leaves_as_one_for_claude`, `cp30_conversation_with_google_breaks_off_or_is_stored_there`. Cost: `cp26_google_request_without_a_maximum_is_sent`, `cp26_price_of_google_is_not_the_documented_one`, `cp26_picture_costs_more_than_was_held_for_it_at_google`, `cp26_count_of_another_google_conversation_is_taken_for_this_one`, `cp26_thinking_of_google_is_left_out`, `cp26_count_of_google_that_is_missing_or_in_another_form_is_taken_for_nothing`.
+- No check: steps 6 and 7 of `만드는 순서` (order of work). Not implemented yet. The tests to write are in the table above.
 - 검사 없음: 각 제공사의 API가 문서대로 하는지와 가격이 문서와 같은지. 진짜 키로만 안다.
+- Not checked, needs a real key: whether `"service_tier": "default"` is billed at the standard price. OpenAI's page does not say so in words; the last event of an answer names the tier that was used and could be compared.
+- Not checked, needs a real key: whether Meta counts `reasoning_tokens` in `output_tokens` or `total_tokens`. If in neither, an answer would be counted too low.

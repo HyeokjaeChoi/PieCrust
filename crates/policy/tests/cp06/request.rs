@@ -91,6 +91,7 @@ fn cp06_pi_request_with_other_header_case_is_refused() {
     assert_eq!(
         with_headers(headers),
         Ok(Upstream {
+            target: TARGET.to_owned(),
             betas: BTreeSet::from(["inline-tools-2026-09-15"]),
             model: "claude-opus-5-5".to_owned(),
             body: BODY.to_vec(),
