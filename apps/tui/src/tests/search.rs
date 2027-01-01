@@ -235,6 +235,7 @@ fn cp27_question_names_another_company_than_the_one_that_would_search() {
     ui.key(KeyCode::Enter, NONE);
     assert!(ui.has_whole(&question("OpenAI")), "{}", ui.screen());
     assert!(!ui.screen().contains("Anthropic"), "{}", ui.screen());
+    ui.wait();
     ui.write("y");
     assert_eq!(ui.sent(), turn_on("openai"));
 }
