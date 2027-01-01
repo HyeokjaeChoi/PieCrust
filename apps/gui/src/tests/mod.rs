@@ -16,6 +16,7 @@ mod memory;
 mod motion;
 mod pages;
 mod panels;
+mod parts;
 mod plugins;
 mod rail;
 #[cfg(unix)]

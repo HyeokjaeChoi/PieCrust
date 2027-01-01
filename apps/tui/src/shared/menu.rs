@@ -11,6 +11,7 @@ use ratatui::layout::Rect;
 
 use super::consent::Consent;
 use super::keys::Key;
+use super::team::Team;
 use super::{Place, Reply};
 
 /// One line of the only table of them, `MENU` of the app.
@@ -147,6 +148,9 @@ pub(crate) trait Overlay {
 
     /// The servers of the session: when it opens, and whenever they may have changed.
     fn servers(&mut self, _servers: &Servers) {}
+
+    /// The proposal of parts and what became of it: when it opens, and whenever that changed.
+    fn team(&mut self, _team: &Team) {}
 
     /// Where all of what is on the screen comes from. `None` while it shows nothing of the
     /// session, and if its sections say it themselves.

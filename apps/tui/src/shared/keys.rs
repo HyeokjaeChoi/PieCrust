@@ -2,8 +2,9 @@
 //! that it compares keys with, so the two cannot drift apart.
 //!
 //! No binding is a bare letter: with a Korean input source the terminal sends `ㅂ` for `q`. `?`,
-//! `[` and `]` are the same in both, and each letter, `x` on the page of jobs and `s` and `a` on
-//! the page of memory, is bound with what the Korean one sends in its place. Raw mode turns off the terminal's own meaning of Ctrl+S.
+//! `[` and `]` are the same in both, and each letter, `x` on the page of jobs, `s` and `a` on the
+//! page of memory and `c` and `s` on that of parts, is bound with what the Korean one sends in its
+//! place. Raw mode turns off the terminal's own meaning of Ctrl+S.
 //!
 //! Ctrl+Y, Ctrl+N and Ctrl+X answer an approval and must not agree to anything elsewhere.
 
@@ -280,6 +281,13 @@ pub(crate) const STOP_JOB: Key = key(
     "x",
     "멈추기",
     &[(KeyCode::Char('x'), NONE), (KeyCode::Char('ㅌ'), NONE)],
+);
+
+/// On a part. With a Korean input source the same key types `ㅊ`.
+pub(crate) const COPY_MERGE: Key = key(
+    "c",
+    "합치기 명령 복사",
+    &[(KeyCode::Char('c'), NONE), (KeyCode::Char('ㅊ'), NONE)],
 );
 
 pub(crate) const BACKSPACE: Key = key(

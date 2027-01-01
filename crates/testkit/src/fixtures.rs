@@ -356,6 +356,59 @@ pub fn remembering(texts: &[&str]) -> Vec<Event> {
     events
 }
 
+/// A proposal of three parts, the second long enough to scroll.
+pub fn team() -> [(String, String); 3] {
+    let long: Vec<String> = (1..=30)
+        .map(|at| {
+            format!("{at}. 줄 나누기를 쓰는 곳을 하나 골라 CRLF 파일로도 같은 답이 나오는지 본다.")
+        })
+        .collect();
+    [
+        (
+            "파서 고치기".to_owned(),
+            "src/parser.rs의 줄 나누기를 `lines()`로 바꾼다.".to_owned(),
+        ),
+        ("쓰는 곳 살피기".to_owned(), long.join("\n")),
+        (
+            "테스트 더하기".to_owned(),
+            "줄바꿈으로 끝나는 파일과 아닌 파일의 줄 수를 비교하는 테스트를 더한다.".to_owned(),
+        ),
+    ]
+}
+
+/// The tool `propose_parts` called for [`team`].
+pub fn team_session() -> Vec<Event> {
+    proposing(&team())
+}
+
+/// The tool `propose_parts` called once for these parts, as title and text.
+pub fn proposing(parts: &[(String, String)]) -> Vec<Event> {
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|(title, text)| serde_json::json!({ "title": title, "text": text }))
+        .collect();
+    let (call, name) = ("0".to_owned(), "propose_parts".to_owned());
+    let input = serde_json::json!({ "parts": parts }).to_string();
+    let mut events = prompt("이 작업을 나눠서 해 줘");
+    events.extend(message(&[Block::Tool {
+        call: call.clone(),
+        name: name.clone(),
+        input: input.clone(),
+    }]));
+    events.push(Event::ToolStarted {
+        call: call.clone(),
+        name,
+        input,
+    });
+    events.push(Event::ToolFinished {
+        call,
+        output: "Proposed.".into(),
+        failed: false,
+    });
+    events.push(Event::RunSettled);
+    events
+}
+
 /// The notes that the user keeps: one of this session and one of a session that is gone.
 pub fn memory() -> Memory {
     let note = |text: &str, session, kept| Note {

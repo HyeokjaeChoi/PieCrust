@@ -6,6 +6,7 @@ pub(crate) mod draft;
 pub(crate) mod keys;
 pub(crate) mod menu;
 pub(crate) mod scroll;
+pub(crate) mod team;
 pub(crate) mod text;
 pub(crate) mod theme;
 
@@ -33,6 +34,8 @@ pub(crate) enum Place {
     Plan,
     /// The page of the diagnosis.
     Doctor,
+    /// The page of the costs.
+    Cost,
     /// Voice input, on or off.
     Dictate,
     /// The conversation by voice, on or off.

@@ -983,7 +983,7 @@ fn composer<S: 'static>(
     };
     let mut parts = [
         ("above", above(chat, k, port)),
-        ("aim", aim::line(&chat.session, k)),
+        ("aim", aim::line(&chat.session, k, port)),
         ("asked", asked(chat, k, port)),
         ("files", attached(chat, k, port)),
         // The nearest to the input is what the next Enter does.

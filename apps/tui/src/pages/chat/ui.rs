@@ -2,6 +2,7 @@
 
 use piecrust_client::attach::{Attachment, Tray};
 use piecrust_client::files::{Files, Mark};
+use piecrust_client::parts;
 use piecrust_client::size;
 use piecrust_client::slash::Offer;
 use piecrust_client::voice::Dictation;
@@ -36,6 +37,8 @@ pub(crate) struct About<'a> {
     pub(crate) seconds: Option<u64>,
     /// At the right end of the line over the input.
     pub(crate) status: &'a str,
+    /// The agent has proposed to divide the work.
+    pub(crate) proposed: bool,
 }
 
 impl Chat {
@@ -128,7 +131,10 @@ impl Chat {
         let under = input_rows + 1 + waiting.len();
         // Fast mode costs more, so it is said first, where a long line is not cut.
         let plan = session.aim();
-        let command = if session.plans() || session.status().todo_line().is_some() {
+        let parts = about.proposed.then(|| parts::PROPOSED.to_owned());
+        let command = if parts.is_some() {
+            "/나누기"
+        } else if session.plans() || session.status().todo_line().is_some() {
             "/할 일"
         } else if session.searches().is_some() {
             "/실행 환경"
@@ -136,7 +142,7 @@ impl Chat {
             "/비용"
         };
         let fast = session.is_fast().then(|| "빠른 모드".to_owned());
-        let words: Vec<String> = fast.into_iter().chain(plan).collect();
+        let words: Vec<String> = fast.into_iter().chain(parts).chain(plan).collect();
         // Only where it leaves a line of the conversation.
         let aim =
             (!words.is_empty() && usize::from(area.height) > under + 1).then(|| words.join(" · "));

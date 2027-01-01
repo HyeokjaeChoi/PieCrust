@@ -2829,3 +2829,11 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-34 | `cp34_part_that_fails_takes_another_along` | linux |
 | CP-34 | `cp34_end_of_all_ends_another_session` | macos |
 | CP-34 | `cp34_end_of_all_ends_another_session` | linux |
+| CP-34 | `cp34_tui_parts_start_before_all_of_them_were_on_the_screen` | all |
+| CP-34 | `cp34_tui_ended_part_looks_successful` | all |
+| CP-34 | `cp34_tui_waiting_approval_of_a_part_is_not_seen` | all |
+| CP-10 | `cp10_tui_text_of_a_part_speaks_for_piecrust` | all |
+| CP-34 | `cp34_gui_parts_start_before_all_of_them_were_on_the_screen` | all |
+| CP-34 | `cp34_gui_ended_part_looks_successful` | all |
+| CP-34 | `cp34_gui_waiting_approval_of_a_part_is_not_seen` | all |
+| CP-10 | `cp10_gui_text_of_a_part_speaks_for_piecrust` | all |

@@ -188,6 +188,11 @@ impl Sessions {
         }
     }
 
+    /// The last list.
+    pub(crate) fn entries(&self) -> &[SessionEntry] {
+        self.entries.as_deref().unwrap_or_default()
+    }
+
     /// Sessions beside the open one in which something waits for the user's approval, as far as the
     /// last list knows.
     pub(crate) fn waiting(&self) -> usize {

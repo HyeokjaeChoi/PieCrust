@@ -21,6 +21,7 @@ use piecrust_client::approval::{Answer, Event as Decision};
 use piecrust_client::attach::Folders;
 use piecrust_client::branching::Prompt;
 use piecrust_client::jobs::{self, Inside};
+use piecrust_client::parts::{self, Made};
 use piecrust_client::points::At;
 use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
@@ -83,6 +84,9 @@ pub(crate) struct App {
     desk: Desk,
     /// The list was asked for to see whether another session runs in this folder.
     looks_around: bool,
+    /// When the list of sessions is asked for again, while a part runs, on the clock of the
+    /// window.
+    parts_due: Option<f64>,
     /// The words that a session was picked for, until it is there.
     looks_for: Option<(String, String)>,
     /// The request for a new session that is on its way.
@@ -256,6 +260,7 @@ fn window(
         inbox,
         desk,
         looks_around: false,
+        parts_due: None,
         looks_for: None,
         branching: None,
         brings: None,
@@ -405,6 +410,7 @@ impl App {
         self.sessions.failed();
         self.looks_around = false;
         self.looks_back = false;
+        self.beside.parts.lost();
         if let Some(asked) = self.branching.take() {
             self.chat.tell(asked.unanswered());
         }
@@ -516,6 +522,11 @@ impl App {
             // `servers` has them.
             Update::Servers(_) => {}
             Update::Sessions(entries) => self.listed(entries),
+            Update::PartOpened(id, opened) => {
+                self.beside.parts.opened(id, opened);
+                // A link that is gone has no list, and the page says it otherwise.
+                self.desk.send(Command::ListSessions).ok();
+            }
             Update::Kept(kept, answer) => self.kept(kept, answer),
             Update::Approval(event) => {
                 // What was approved may have changed it, too.
@@ -709,7 +720,23 @@ impl App {
                 "이 폴더에서 다른 세션도 실행 중입니다. 서로의 변경을 덮어쓸 수 있습니다.",
             ));
         }
+        self.tell_of_parts(&entries);
         self.sessions.arrived(entries, SystemTime::now());
+    }
+
+    /// Tells of an approval that a part of this session waits for now, as of one of this session.
+    fn tell_of_parts(&self, entries: &[SessionEntry]) {
+        let before = self.sessions.entries();
+        let waited = |id: &SessionId| {
+            let entry = before.iter().find(|entry| entry.id == *id);
+            entry.map_or(0, |entry| entry.approvals)
+        };
+        let lead = self.desk.id().unwrap_or_default();
+        for part in parts::running(entries, lead) {
+            if part.approvals > waited(&part.id) {
+                self.choices.tell(Notice::Approval, Some(part.id.as_str()));
+            }
+        }
     }
 
     /// Asks with the dialog of the system where the conversation of this session goes.
@@ -1159,7 +1186,18 @@ impl App {
         {
             self.chat.files_arrived(files.clone());
         }
-        self.beside.arrived(ask, found)
+        // Also with the panel closed, what was made shall begin.
+        if let Found::PartsStarted(Ok(made)) = &found
+            && let Made::Sessions(ids) = made.as_ref()
+        {
+            self.desk.send(Command::OpenParts(ids.clone())).ok();
+        }
+        let started = matches!(found, Found::PartsStarted(_));
+        let open = self.beside.arrived(ask, found);
+        if started {
+            self.read_parts();
+        }
+        open
     }
 
     /// What the open panel on the right shows, and what the icons there say.

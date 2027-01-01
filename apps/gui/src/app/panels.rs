@@ -16,6 +16,7 @@ mod git;
 mod guidance;
 mod jobs;
 mod mcp;
+mod parts;
 mod sessions;
 mod terminal;
 mod todo;
@@ -84,6 +85,7 @@ pub(super) static PANELS: &[Panel] = &[
     browser::PANEL,
     todo::PANEL,
     guidance::PANEL,
+    parts::PANEL,
     mcp::PANEL,
     cost::PANEL,
     environment::PANEL,
@@ -106,7 +108,7 @@ impl App {
 pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
     let runs = jobs::counts(app);
     let copied = app.beside.git.copied.tick(now);
-    let moved = app.tick_memory(now, tx);
+    let moved = app.tick_memory(now, tx) | app.tick_parts(now, tx);
     let went = terminal::tick(app, tx);
     app.beside.jobs.tick(now, runs, tx) || copied || moved || went
 }
@@ -135,6 +137,7 @@ pub(super) struct Beside {
     jobs: jobs::Page,
     memory: memory::Page,
     pub(super) mcp: mcp::Page,
+    pub(super) parts: parts::Page,
     /// `None` until the first answer.
     plugins: Option<Result<Box<Plugins>, Text>>,
     pub(super) terminal: terminal::Page,
@@ -173,6 +176,7 @@ impl Beside {
             Found::Review(found) => self.changes.reviewed(found),
             Found::Memory(found) => self.memory.arrived(found),
             Found::Mcp(found) => self.mcp.found = Some(found),
+            found @ (Found::Parts(_) | Found::PartsStarted(_)) => self.parts.arrived(ask, found),
             Found::Plugins(found) => self.plugins = Some(found),
             found @ Found::Terminal(_) => self.terminal.arrived(ask, found),
             Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
@@ -454,11 +458,11 @@ impl Layout {
 #[cfg(feature = "tooling")]
 pub(super) mod planned {
     use super::{
-        Panel, Sign, browser, changes, cost, environment, files, git, guidance, jobs, mcp,
+        Panel, Sign, browser, changes, cost, environment, files, git, guidance, jobs, mcp, parts,
         sessions, terminal, todo,
     };
 
-    pub(crate) static PLANNED: [Panel; 12] = [
+    pub(crate) static PLANNED: [Panel; 13] = [
         sessions::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
@@ -474,6 +478,7 @@ pub(super) mod planned {
         browser::PANEL,
         todo::PANEL,
         guidance::PANEL,
+        parts::PANEL,
         Panel {
             sign: Some(|_| {
                 let lost = sign(None, "연결 끊김 1");

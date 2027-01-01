@@ -188,7 +188,9 @@ impl Replay {
     /// `makers` (a `short` with models of two makers), `searching` and `search-waits` (a `short`
     /// with the web search on, or its key still being read),
     /// `talk`, `review` (a `talk` with a short diff), `waits` (its diagnosis never comes), `plan`,
-    /// `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
+    /// `memory`, `team` (a proposal of three parts, and after a start one that did not begin, one
+    /// that waits for two approvals and one that has ended), `long`, `line`, `stream`,
+    /// `links <address>`, `hostile`, `tools`, `problem`,
     /// `jobs`, `explore` (jobs and explorers), `costs`, `damaged` (the record of the costs),
     /// `empty`, `first` (no session was ever saved), `connecting` (none ever comes), `refused`
     /// (none starts), `nokey` (none starts for want of a key), `question` (the model asks),
@@ -217,6 +219,7 @@ impl Replay {
             "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
+            "team" => fixtures::team_session(),
             "question" => {
                 let mut events = fixtures::talk();
                 // A question comes out of a run.
@@ -345,6 +348,7 @@ impl Replay {
             },
             more: self.more(),
             branched: None,
+            team: self.name == "team",
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -388,6 +392,8 @@ struct Process {
     more: Vec<Event>,
     /// The session that was branched off last, and how many files were put back for it.
     branched: Option<(String, Option<usize>)>,
+    /// A start makes parts that stay in the list.
+    team: bool,
 }
 
 /// The UI has gone.
@@ -576,6 +582,28 @@ impl Process {
                     let found = found(&ask);
                     self.tell(Update::Found(ask, found))?;
                 }
+                Ok(Command::Ask(Ask::StartParts(asked))) if self.team => {
+                    let parts = team_entries(&asked.parts);
+                    self.sessions.splice(0..0, parts);
+                    let ask = Ask::StartParts(asked);
+                    let found = found(&ask);
+                    self.tell(Update::Found(ask, found))?;
+                }
+                Ok(Command::Ask(Ask::Parts(parts))) if self.team => {
+                    let mut look = parts_look(parts.len());
+                    let made = parts::key(&parts);
+                    let is_made = |entry: &SessionEntry| {
+                        entry
+                            .part
+                            .as_ref()
+                            .is_some_and(|part| part.proposal == made)
+                    };
+                    if self.sessions.iter().any(is_made) {
+                        look.missing.clear();
+                    }
+                    let found = Found::Parts(Ok(Box::new(look)));
+                    self.tell(Update::Found(Ask::Parts(parts), found))?;
+                }
                 Ok(Command::Ask(ask)) => {
                     let found = found(&ask);
                     self.tell(Update::Found(ask, found))?;
@@ -601,10 +629,26 @@ impl Process {
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
                 Ok(Command::OpenParts(ids)) => {
                     for id in ids {
+                        // The one that did not begin does now.
+                        let entries = self.sessions.iter_mut().filter(|entry| entry.id == id);
+                        for entry in entries.filter(|entry| entry.part.is_some()) {
+                            entry.running = true;
+                            if let Some(part) = &mut entry.part {
+                                part.waits = false;
+                            }
+                        }
                         self.tell(Update::PartOpened(id, Ok(())))?;
                     }
                 }
-                Ok(Command::EndParts(_)) => {}
+                Ok(Command::EndParts(lead)) => {
+                    for entry in &mut self.sessions {
+                        let part = entry.part.as_ref();
+                        if part.is_some_and(|part| part.lead.as_str() == lead) {
+                            (entry.running, entry.approvals) = (false, 0);
+                        }
+                    }
+                    self.tell(Update::Sessions(self.sessions.clone()))?;
+                }
                 Ok(Command::Diagnose(_)) if self.waits => {}
                 Ok(Command::Diagnose(_)) => self.tell(Update::Diagnosis(checks()))?,
                 Ok(Command::Open(Open::Last(_))) => self.open(&id(1))?,
@@ -978,6 +1022,26 @@ pub fn found(ask: &Ask) -> Found {
             Found::PartsStarted(Ok(Box::new(Made::Sessions(ids.collect()))))
         }
     }
+}
+
+/// The sessions that a start of these parts of the session 1 leaves: the first did not begin, the
+/// second waits for the user and the rest have ended.
+pub fn team_entries(parts: &[parts::Part]) -> Vec<SessionEntry> {
+    let proposal = parts::key(parts);
+    let part = |(place, part): (u8, &parts::Part)| {
+        let number = 21 + u64::from(place);
+        let mut entry = entry(number, "parser", part.text.as_str(), 0, place == 1);
+        entry.branch = Some(Text::new(&format!("piecrust/{number:08x}")));
+        entry.approvals = if place == 1 { 2 } else { 0 };
+        entry.part = Some(parts::PartOf {
+            lead: SessionId::new(1),
+            proposal: proposal.clone(),
+            place,
+            waits: place == 0,
+        });
+        entry
+    };
+    (0..).zip(parts).map(part).collect()
 }
 
 /// What a start of so many parts means, none of which is there yet.
