@@ -1,6 +1,6 @@
-//! A server that answers `POST /v1/messages` from a script, and the makers with an API of the Chat
-//! kind at `/chat/completions`, over real HTTP and SSE, and over TLS as the host of every maker when
-//! asked to.
+//! A server that answers `POST /v1/messages` from a script, the makers with an API of the Chat
+//! kind at `/chat/completions` and those with one of the Responses kind at `/responses`, over real
+//! HTTP and SSE, and over TLS as the host of every maker when asked to.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -208,7 +208,9 @@ impl Shared {
         let path = request.path.strip_prefix("/anthropic");
         let path = path.unwrap_or(&request.path);
         let chats = path.ends_with("/chat/completions");
-        let known = request.method == "POST" && (chats || path.starts_with("/v1/messages"));
+        let responds = path.ends_with("/responses");
+        let known =
+            request.method == "POST" && (chats || responds || path.starts_with("/v1/messages"));
         let model = request.body["model"]
             .as_str()
             .unwrap_or_default()
@@ -224,6 +226,7 @@ impl Shared {
         let form = match makers::of(&model).map(|maker| maker.way) {
             Some(Way::Mistral { .. }) if chats => Form::Mistral,
             _ if chats => Form::Chat,
+            _ if responds => Form::Responses,
             _ => Form::Messages,
         };
         let reply = lock(&self.script).pop_front();
@@ -338,9 +341,11 @@ enum Form {
     Chat,
     /// It writes what the model thinks into the content.
     Mistral,
+    Responses,
 }
 
-/// A chunked `text/event-stream` body with Anthropic's events, or with pieces of the Chat kind.
+/// A chunked `text/event-stream` body with Anthropic's events, with pieces of the Chat kind, or
+/// with the events of the Responses kind.
 struct Stream<'a, C> {
     client: &'a mut C,
     /// Makes the ids of this message unlike those of the others.
@@ -361,6 +366,16 @@ impl<'a, C: Write> Stream<'a, C> {
             form,
             model,
         };
+        if form == Form::Responses {
+            let response = json!({
+                "id": format!("resp_fake_{number}"),
+                "status": "in_progress",
+                "model": model,
+                "usage": null,
+            });
+            stream.event("response.created", json!({ "response": response }))?;
+            return Ok(stream);
+        }
         if form != Form::Messages {
             stream.piece(&json!({"role": "assistant", "content": ""}), None)?;
             return Ok(stream);
@@ -387,7 +402,7 @@ impl<'a, C: Write> Stream<'a, C> {
             fields.insert("type".into(), kind.into());
         }
         let name = match self.form {
-            Form::Messages => format!("event: {kind}\n"),
+            Form::Messages | Form::Responses => format!("event: {kind}\n"),
             Form::Chat | Form::Mistral => String::new(),
         };
         self.write(&format!("{name}data: {data}\n\n"))
@@ -429,8 +444,7 @@ impl<'a, C: Write> Stream<'a, C> {
                         "index": 0, "id": id, "type": "function", "function": function,
                     });
                     self.piece(&json!({"tool_calls": [call]}), None)?;
-                    for piece in input.chars().collect::<Vec<_>>().chunks(7) {
-                        let piece = piece.iter().collect::<String>();
+                    for piece in cut(input) {
                         let call = json!({"index": 0, "function": {"arguments": piece}});
                         self.piece(&json!({"tool_calls": [call]}), None)?;
                     }
@@ -440,7 +454,94 @@ impl<'a, C: Write> Stream<'a, C> {
         Ok(())
     }
 
+    /// Of an answer of the Responses kind. Each block is an item, which pi takes as a whole from
+    /// the event that ends it.
+    fn items(&mut self, blocks: &[Block]) -> io::Result<()> {
+        for (index, block) in blocks.iter().enumerate() {
+            let id = format!("fake_{}_{index}", self.number);
+            let thought = |summary: Value, sealed: Option<&str>| {
+                json!({
+                    "type": "reasoning",
+                    "id": format!("rs_{id}"),
+                    "summary": summary,
+                    "encrypted_content": sealed,
+                })
+            };
+            let (added, between, done) = match block {
+                Block::Text(text) => {
+                    let part = |text: &str| json!({"type": "output_text", "text": text, "annotations": []});
+                    let message = |status: &str, content: Value| {
+                        json!({
+                            "type": "message",
+                            "id": format!("msg_{id}"),
+                            "role": "assistant",
+                            "status": status,
+                            "content": content,
+                        })
+                    };
+                    let mut between = vec![("content_part.added", json!({"part": part("")}))];
+                    between.extend(
+                        text.split_inclusive(' ')
+                            .map(|word| ("output_text.delta", json!({"delta": word}))),
+                    );
+                    let done = message("completed", json!([part(text)]));
+                    (message("in_progress", json!([])), between, done)
+                }
+                Block::Thinking(text) => (
+                    thought(json!([]), None),
+                    vec![
+                        ("reasoning_summary_text.delta", json!({"delta": text})),
+                        ("reasoning_summary_part.done", json!({})),
+                    ],
+                    thought(
+                        json!([{"type": "summary_text", "text": text}]),
+                        Some("c2ln"),
+                    ),
+                ),
+                Block::Redacted => (
+                    thought(json!([]), None),
+                    Vec::new(),
+                    thought(json!([]), Some("c2VjcmV0")),
+                ),
+                Block::Tool { name, input } => {
+                    let call = |status: &str, arguments: &str| {
+                        json!({
+                            "type": "function_call",
+                            "id": format!("fc_{id}"),
+                            "call_id": format!("call_{id}"),
+                            "name": name,
+                            "arguments": arguments,
+                            "status": status,
+                        })
+                    };
+                    let mut between: Vec<_> = cut(input)
+                        .into_iter()
+                        .map(|piece| ("function_call_arguments.delta", json!({"delta": piece})))
+                        .collect();
+                    between.push(("function_call_arguments.done", json!({"arguments": input})));
+                    (call("in_progress", ""), between, call("completed", input))
+                }
+            };
+            self.event(
+                "response.output_item.added",
+                json!({"output_index": index, "item": added}),
+            )?;
+            for (kind, mut data) in between {
+                data["output_index"] = index.into();
+                self.event(&format!("response.{kind}"), data)?;
+            }
+            self.event(
+                "response.output_item.done",
+                json!({"output_index": index, "item": done}),
+            )?;
+        }
+        Ok(())
+    }
+
     fn blocks(&mut self, blocks: &[Block]) -> io::Result<()> {
+        if self.form == Form::Responses {
+            return self.items(blocks);
+        }
         if self.form != Form::Messages {
             return self.pieces(blocks);
         }
@@ -470,14 +571,9 @@ impl<'a, C: Write> Stream<'a, C> {
                         "name": name,
                         "input": {},
                     }),
-                    input
-                        .chars()
-                        .collect::<Vec<_>>()
-                        .chunks(7)
-                        .map(|piece| {
-                            let piece = piece.iter().collect::<String>();
-                            json!({"type": "input_json_delta", "partial_json": piece})
-                        })
+                    cut(input)
+                        .into_iter()
+                        .map(|piece| json!({"type": "input_json_delta", "partial_json": piece}))
                         .collect(),
                 ),
             };
@@ -504,7 +600,38 @@ impl<'a, C: Write> Stream<'a, C> {
         self.end(if calls_tool { "tool_use" } else { "end_turn" })
     }
 
+    /// The event that ends an answer of the Responses kind has the usage. pi sees by the items
+    /// whether a tool is called.
+    fn last(&mut self, reason: &str) -> io::Result<()> {
+        let (status, why) = match reason {
+            "refusal" => ("incomplete", json!({"reason": "content_filter"})),
+            _ => ("completed", Value::Null),
+        };
+        let usage = json!({
+            "input_tokens": 10,
+            "output_tokens": 20,
+            "total_tokens": 30,
+            "input_tokens_details": {"cached_tokens": 0},
+            "output_tokens_details": {"reasoning_tokens": 0},
+        });
+        let response = json!({
+            "id": format!("resp_fake_{}", self.number),
+            "status": status,
+            "model": self.model,
+            "incomplete_details": why,
+            "usage": usage,
+        });
+        self.event(
+            &format!("response.{status}"),
+            json!({ "response": response }),
+        )?;
+        self.close()
+    }
+
     fn end(&mut self, reason: &str) -> io::Result<()> {
+        if self.form == Form::Responses {
+            return self.last(reason);
+        }
         if self.form != Form::Messages {
             let reason = match reason {
                 "tool_use" => "tool_calls",
@@ -533,4 +660,13 @@ impl<'a, C: Write> Stream<'a, C> {
     fn close(&mut self) -> io::Result<()> {
         self.client.write_all(b"0\r\n\r\n")
     }
+}
+
+/// The pieces in which the input of a tool is sent.
+fn cut(input: &str) -> Vec<String> {
+    let chars: Vec<char> = input.chars().collect();
+    chars
+        .chunks(7)
+        .map(|piece| piece.iter().collect())
+        .collect()
 }
