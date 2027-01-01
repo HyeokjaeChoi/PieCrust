@@ -15,9 +15,9 @@ pub use piecrust_protocol::pull::{
     PullFound, Run, Status, Statuses, Trouble, Wanted,
 };
 
-use crate::Yes;
 use crate::git::{Git, Push, Pushed};
-use crate::memory::{Memory, Proposals, Steady};
+use crate::memory::{HOLD, Memory, Proposals, Steady};
+use crate::{Standing, Yes};
 
 /// The entry of a push and the button of the confirmation.
 pub const OPEN: &str = "PR 열기";
@@ -33,6 +33,41 @@ pub const GIVE: &str = "에이전트에게 주기";
 pub const UNREAD: &str = "끝까지 읽어야 PR을 열 수 있습니다";
 /// A text that a screen would change is not sent.
 pub const NOT_SHOWABLE: &str = "화면에 그대로 보일 수 없는 글자가 있어 보낼 수 없습니다";
+
+/// To an Enter that came too early.
+pub const LOG_UNREAD: &str = "로그가 방금 들어와 보내지 않았습니다. 읽은 뒤 다시 보내세요";
+
+/// A log has come into the input while the user may have been writing there. Until it has stood
+/// in sight for a while, nothing sends the input: that would send the words of others unread.
+#[derive(Debug, Default)]
+pub struct Unread(Option<Standing>);
+
+impl Unread {
+    pub fn came(&mut self) {
+        self.0 = Some(Standing::default());
+    }
+
+    /// Call it with every frame: the time if the input is in sight, and whether it is `empty`.
+    pub fn look(&mut self, now: Option<Duration>, empty: bool) {
+        match (&mut self.0, now) {
+            (log, _) if empty => *log = None,
+            (Some(standing), Some(now)) => standing.on_screen(now),
+            (Some(standing), None) => standing.gone(),
+            (None, _) => {}
+        }
+    }
+
+    /// Whether what was `pressed` then must not send the input. After one that may, all may.
+    pub fn holds(&mut self, pressed: Duration) -> bool {
+        self.0.take_if(|log| log.is_meant(pressed, HOLD));
+        self.waits()
+    }
+
+    /// No press has sent it yet, so nothing else does.
+    pub fn waits(&self) -> bool {
+        self.0.is_some()
+    }
+}
 
 /// The one thing that [`Steady`] follows here: the whole confirmation.
 const ALL: &str = "confirm";
@@ -445,7 +480,7 @@ mod tests {
         confirm.look();
         confirm.seen(0..5, [10, 80]);
         confirm.on_screen(Duration::ZERO);
-        let hold = crate::memory::HOLD;
+        let hold = HOLD;
         assert_eq!(page.send(hold * 5).0, Yes::Unread);
         let confirm = page.confirm.as_mut().unwrap();
         confirm.seen(5..10, [10, 80]);
@@ -461,6 +496,25 @@ mod tests {
         );
         // Once.
         assert_eq!(page.send(hold * 5).1, None);
+    }
+
+    #[test]
+    fn cp33_press_from_before_the_log_sends_it() {
+        let mut log = Unread::default();
+        assert!(!log.holds(Duration::ZERO));
+        log.came();
+        assert!(log.holds(HOLD * 9), "not seen yet");
+        log.look(Some(HOLD), false);
+        assert!(log.holds(HOLD * 2 - Duration::from_millis(1)));
+        // Something lay over it.
+        log.look(None, false);
+        log.look(Some(HOLD * 3), false);
+        assert!(log.holds(HOLD * 3) && log.waits());
+        assert!(!log.holds(HOLD * 4) && !log.waits());
+        // The user took all of it out.
+        log.came();
+        log.look(Some(HOLD * 5), true);
+        assert!(!log.holds(HOLD * 5));
     }
 
     #[test]

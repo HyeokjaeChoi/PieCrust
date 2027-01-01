@@ -73,8 +73,8 @@ struct Page {
     written: Option<Written>,
     /// The user has typed into the form.
     typed: bool,
-    /// The key that asks twice was pressed once.
-    warned: bool,
+    /// What a key that asks twice has said.
+    warned: Option<&'static str>,
     /// What can be picked, as last drawn.
     acts: Vec<Act>,
     picked: usize,
@@ -391,8 +391,10 @@ impl Page {
                 let Some(written) = self.written.clone() else {
                     return Reply::Nothing;
                 };
-                if !warned && !(self.title.text().is_empty() && self.body.text().is_empty()) {
-                    self.warned = true;
+                if warned != Some(REPLACES)
+                    && !(self.title.text().is_empty() && self.body.text().is_empty())
+                {
+                    self.warned = Some(REPLACES);
                     return Reply::Say(REPLACES);
                 }
                 self.title.replace(written.title.as_str());
@@ -619,8 +621,8 @@ impl Overlay for Page {
             return self.scroll.key(key);
         }
         if keys::ESCAPE.is(key) {
-            if self.typed && !self.warned {
-                self.warned = true;
+            if self.typed && self.warned != Some(LEAVES) {
+                self.warned = Some(LEAVES);
                 return Reply::Say(LEAVES);
             }
             return Reply::Nothing;
@@ -707,13 +709,20 @@ impl Overlay for Page {
                 rows.push((line, &line.words, of));
                 continue;
             }
-            let before = if line.quoted { theme::INDENT } else { 0 };
+            // As they are painted below: behind the mark of what is picked, and the quote.
+            let before = 1 + if line.quoted { theme::INDENT } else { 0 };
             let width = area.width.saturating_sub(before);
             wrap(&line.words, 0, width.into(), |start, end| {
                 rows.push((line, line.words.get(start..end).unwrap_or_default(), of));
             });
         }
         if !confirming {
+            // What arrives above it does not move the mark to something else.
+            let marked = self.acts.get(self.picked);
+            if acts.get(self.picked) != marked {
+                let at = acts.iter().position(|act| Some(act) == marked);
+                self.picked = at.unwrap_or(self.picked);
+            }
             self.picked = self.picked.min(acts.len().saturating_sub(1));
             self.acts = acts;
         }

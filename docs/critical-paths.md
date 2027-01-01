@@ -2861,6 +2861,9 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-33 | `cp33_hostile_words_reach_the_screen_or_are_sent` | all |
 | CP-33 | `cp33_ci_is_read_while_nobody_looks` | all |
 | CP-33 | `cp33_log_of_a_failed_job_is_sent_unread` | all |
+| CP-33 | `cp33_long_line_loses_a_letter_on_the_screen` | all |
+| CP-33 | `cp33_mark_moves_to_another_button_when_an_answer_comes` | all |
+| CP-33 | `cp33_press_from_before_the_log_sends_it` | all |
 | CP-33 | `cp33_gui_pull_request_is_sent_before_all_of_it_was_shown` | all |
 | CP-33 | `cp33_gui_confirmation_that_was_edited_counts_as_read` | all |
 | CP-33 | `cp33_gui_hostile_words_reach_the_screen_or_are_sent` | all |

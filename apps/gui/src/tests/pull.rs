@@ -1,7 +1,7 @@
 //! The page of a pull request. Nothing is sent before every word of it was in sight, and the CI is
 //! read only while somebody looks.
 
-use piecrust_client::pull::{LOOK_AGAIN, PullAsk, UNREAD, Wanted};
+use piecrust_client::pull::{LOG_UNREAD, LOOK_AGAIN, PullAsk, UNREAD, Wanted};
 use piecrust_testkit::replay::found;
 
 use super::*;
@@ -94,10 +94,10 @@ fn cp33_gui_pull_request_is_sent_before_all_of_it_was_shown() {
     assert!(ui.shows(UNREAD));
     ui.click("button", OPEN);
     assert_eq!(ui.pulls(), []);
-    for _ in 0..40 {
-        ui.scroll_panel(-300.0);
+    ui.scroll_panel(-100_000.0);
+    for _ in 0..30 {
+        ui.scroll_panel(300.0);
     }
-    ui.scroll_panel(100_000.0);
     ui.seconds_pass(2);
     ui.click("button", OPEN);
     let wanted = Wanted {
@@ -107,7 +107,10 @@ fn cp33_gui_pull_request_is_sent_before_all_of_it_was_shown() {
         body,
         draft: false,
     };
-    assert_eq!(ui.pulls(), [PullAsk::Open(Box::new(wanted))]);
+    // Its CI was due meanwhile.
+    let mut sent = ui.pulls();
+    sent.retain(|ask| !matches!(ask, PullAsk::Checks { .. }));
+    assert_eq!(sent, [PullAsk::Open(Box::new(wanted))]);
 }
 
 #[test]
@@ -182,7 +185,22 @@ fn cp33_gui_log_of_a_failed_job_is_sent_unread() {
     let [ask @ PullAsk::Log { job: 7, .. }] = &asks[..] else {
         panic!("{asks:?}");
     };
-    ui.replies(ask.clone());
-    assert_eq!(ui.sent(), []);
+    let ask = Ask::Pull(ask.clone());
+    let log = Update::Found(ask.clone(), found(&ask));
+    ui.updates.try_send(Some(log)).unwrap();
+    for _ in 0..3 {
+        ui.frame(PresentedOutcome::Presented(None));
+    }
     assert!(ui.window.state.draft().contains("job 7의 로그입니다"));
+    // An Enter that was for something else.
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+    assert!(ui.shows(LOG_UNREAD));
+    ui.seconds_pass(1);
+    ui.press(Key::Enter);
+    let sent = ui.sent();
+    assert!(
+        matches!(&sent[..], [Command::Submit(words)] if words.contains("job 7의 로그입니다")),
+        "{sent:?}"
+    );
 }

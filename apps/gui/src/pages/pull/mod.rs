@@ -230,8 +230,10 @@ pub(crate) fn view<S: 'static>(
     match &page.state.confirm {
         Some(_) => content = confirmation(page, k, port),
         None => {
-            content.extend(form(page, session, k, port));
-            content.extend(ci(page, k, port));
+            // By name, so that a button that is being pressed stays itself when an answer comes.
+            let part = |name, els| col().key(name).w_full().gap(S2).children(els);
+            content.push(part("form", form(page, session, k, port)));
+            content.push(part("ci", ci(page, k, port)));
         }
     }
     let content = col()
@@ -397,7 +399,7 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Press<S>) -> 
             }
             None
         };
-        els.push(asks(pull::FILL, pull::FILL.into(), fill, k, port));
+        els.push(asks(pull::FILL, pull::FILL.into(), fill, k, port).key(pull::FILL));
     }
     els.extend(
         page.state
@@ -409,7 +411,7 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Press<S>) -> 
         panel::focus(None, tx);
         None
     };
-    els.push(asks(pull::REVIEW, pull::REVIEW.into(), review, k, port));
+    els.push(asks(pull::REVIEW, pull::REVIEW.into(), review, k, port).key(pull::REVIEW));
     els
 }
 

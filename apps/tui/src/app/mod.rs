@@ -18,7 +18,7 @@ use piecrust_client::beside::{self, Beside};
 use piecrust_client::branching::{self, Prompt};
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::plugins;
-use piecrust_client::pull::PullFound;
+use piecrust_client::pull::{LOG_UNREAD, PullFound};
 use piecrust_client::terminal::TerminalAsk;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
@@ -433,6 +433,7 @@ impl App {
             // The user asked for it: it goes behind what is in the input, and they send it or not.
             PullFound::Log(Ok(log)) => {
                 self.chat.returned(log);
+                self.chat.log.came();
                 self.tell(Told::Hint(
                     "로그를 입력란에 넣었습니다. 읽고 고친 뒤 보내세요",
                 ));
@@ -545,11 +546,14 @@ impl App {
     /// The last frame has reached the terminal.
     pub(crate) fn written(&mut self) {
         self.approval.written();
+        let sees = self.page == Page::Chat && !self.approval.is_open();
+        let now = self.since_began(self.now);
+        let empty = !self.chat.has_draft();
+        self.chat.log.look(sees.then_some(now), empty);
         // Not under a card, which is all that is there.
         if !self.approval.is_open() {
             self.chat.words_seen();
             if self.page == Page::Chat {
-                let now = self.since_began(self.now);
                 self.chat.files_written(now);
             }
             if let Some(over) = self.over()
@@ -1176,6 +1180,11 @@ impl App {
             Page::Chat if keys::SHOW_APPROVAL.is(key) && self.approval.waits() => {
                 self.approval.show();
                 Reply::Redraw
+            }
+            Page::Chat
+                if (keys::ENTER.is(key) || keys::STEER.is(key)) && self.chat.log.holds(since) =>
+            {
+                Reply::Say(LOG_UNREAD)
             }
             Page::Chat => self.chat.key(key, &self.session),
             Page::Sessions => self.sessions.key(key),

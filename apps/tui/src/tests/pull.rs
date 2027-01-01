@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::KeyCode;
 use piecrust_client::approval::Event as Approval;
 use piecrust_client::memory::HOLD;
-use piecrust_client::pull::{LOOK_AGAIN, PullAsk, PullFound, UNREAD, WRITTEN, Wanted};
+use piecrust_client::pull::{LOG_UNREAD, LOOK_AGAIN, PullAsk, PullFound, UNREAD, WRITTEN, Wanted};
 use piecrust_client::{Ask, Command, Found, Update};
 use piecrust_testkit::{fixtures, replay};
 
@@ -139,6 +139,42 @@ fn cp33_pull_request_is_sent_before_all_of_it_was_shown() {
 }
 
 #[test]
+fn cp33_long_line_loses_a_letter_on_the_screen() {
+    // No letter is like the one before it, and there is no space to break the line at.
+    let ascii: String = ('0'..='z').cycle().take(400).collect();
+    let hangul: String = ('\u{ac00}'..).take(400).collect();
+    for (title, body) in [(&ascii, &hangul), (&hangul, &ascii)] {
+        let mut page = Page::open(60, title, body);
+        page.confirm();
+        let screen = page.ui.screen();
+        let rows = screen.lines().filter_map(|row| row.split_once('│'));
+        let shown: String = rows.map(|(_, words)| words.trim()).collect();
+        assert_eq!(shown, format!("{title}{body}"));
+    }
+}
+
+#[test]
+fn cp33_mark_moves_to_another_button_when_an_answer_comes() {
+    let mut page = Page::open(60, "t", "b");
+    // On the failed job.
+    page.keys(KeyCode::Down, 9);
+    let ask = checks(false);
+    let PullFound::Checks(Ok(mut found)) = fixtures::pull(&ask) else {
+        panic!("no checks");
+    };
+    let runs = &mut found.actions.as_mut().unwrap().runs;
+    runs.rotate_left(1);
+    let found = Found::Pull(PullFound::Checks(Ok(found)));
+    page.ui.update(Update::Found(Ask::Pull(ask), found));
+    page.key(KeyCode::Enter);
+    let asks = asked(page.ui.sent());
+    assert!(
+        matches!(&asks[..], [PullAsk::Log { job: 7, .. }]),
+        "{asks:?}"
+    );
+}
+
+#[test]
 fn cp33_confirmation_that_was_edited_counts_as_read() {
     let mut page = Page::open(60, "제목", "본문");
     page.confirm();
@@ -227,8 +263,17 @@ fn cp33_log_of_a_failed_job_is_sent_unread() {
         panic!("{asks:?}\n{}", page.ui.screen());
     };
     page.answer(ask.clone());
-    // It is in the input, and nothing was sent.
-    assert_eq!(page.ui.sent(), []);
+    // It is in the input. An Enter that was for something else does not send it.
     assert!(page.ui.screen().contains("job 7의 로그입니다"));
     assert!(!page.ui.screen().contains(WRITTEN));
+    page.key(KeyCode::Enter);
+    assert_eq!(page.ui.sent(), []);
+    assert!(page.ui.screen().contains(LOG_UNREAD));
+    page.pass(HOLD);
+    page.key(KeyCode::Enter);
+    let sent = page.ui.sent();
+    assert!(
+        matches!(&sent[..], [Command::Submit(words)] if words.contains("job 7의 로그입니다")),
+        "{sent:?}"
+    );
 }
