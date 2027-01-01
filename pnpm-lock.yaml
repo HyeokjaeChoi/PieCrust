@@ -173,7 +173,7 @@ settings:
 
 overrides:
   '@informalsystems/quint>@octokit/request': '-'
-  '@informalsystems/quint>tar': 8.1.9
+  '@informalsystems/quint>tar': 8.2.1
 
 importers:
 
@@ -801,8 +801,8 @@ packages:
     resolution: {integrity: sha512-qpCAvRl9stuOHveKsn7HncJRvv501qIacKzQlO/+Lwxc9+0q2wLyv4Dfvt80/DPn2pqOBsJdDiogXGR9+OvwRw==}
     engines: {node: '>=8'}
 
-  tar@8.1.9:
-    resolution: {integrity: sha512-Plyss5boVYRxjz6MJKWsEvXdCsIHqIheY/E/ZqbNIbsPhh0IBIvfumnSHzjeZT3tNV3k5+37+YR5sGoFi9ZIBg==}
+  tar@8.2.1:
+    resolution: {integrity: sha512-UEFA/1FvBZJDftJjqng+aNGmjCOno9kKg2dpKeXDFwn08CwPCfkPOsVj1ChABiMDs/BMPvRMo11KAsKAxh+C5A==}
     engines: {node: '>=22'}
 
   ts-algebra@2.0.0:
@@ -1210,7 +1210,7 @@ snapshots:
       lodash.clonedeep: 4.5.0
       protobufjs: 7.6.6
       seedrandom: 3.0.5
-      tar: 8.1.9
+      tar: 8.2.1
       yargs: 17.7.3
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
@@ -1611,7 +1611,7 @@ snapshots:
     dependencies:
       has-flag: 4.0.0
 
-  tar@8.1.9: {}
+  tar@8.2.1: {}
 
   ts-algebra@2.0.0: {}
 
