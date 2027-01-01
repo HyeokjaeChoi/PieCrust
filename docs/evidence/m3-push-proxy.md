@@ -162,7 +162,7 @@ Mutation is not run on proxy and boundary, because the changed code really runs 
 | proxy: storage, order, limits of time and size, headers, two readings of the body, a silent GitHub | 26 | All caught |
 | The side that carries out approvals: sending before recording, announcing before recording, a client that left, abort, unknown, UI, host | 33 | 32 were caught. The one left (announcing the same failure repeatedly) was sometimes missed by the test. After fixing the test it was caught all 6 times |
 | An answer given to another session: the session process does not look at the session, the client does not, an answer given while opening is counted | 3 | All caught |
-| A stopped UI: not cut, not measured while writing, a finished session started again without a word, a dead session taken as a finished one | 4 | All caught |
+| A stopped UI: not cut, not timed while writing, a finished session started again without a word, a dead session taken as a finished one | 4 | All caught |
 | descriptors: marking only up to the lowered limit | 1 | Caught |
 | UI and whole route: asking without bringing out, not announcing what was brought out, an approval record the sandbox reaches, reading the token before the policy | 4 | All caught |
 

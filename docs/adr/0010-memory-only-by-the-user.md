@@ -17,7 +17,7 @@ A single piece of text that the model read can steer the model of one session. I
 
 - The user can read a plausible proposal and still save it. The guard against that is showing the source and deleting per session.
 - The agent can still edit the workspace's `AGENTS.md`. This decision does not close that path; the guidance panel reports that it changed.
-- Saved text goes to the LLM provider every time. The saving screen says so.
+- Saved text goes to the LLM maker every time. The saving screen says so.
 
 ## Tests
 

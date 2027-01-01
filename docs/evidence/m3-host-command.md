@@ -21,7 +21,7 @@ It is a type of `protocol::approval`, and the protocol is version 4. The answer 
 
 1. For a shell, script runner or build tool (the names written in `RUNNERS`), that code of the workspace written by the agent can run with all of the user's permissions.
 2. One line for each argument that leads outside the workspace: which argument it is and its real path.
-3. That it runs outside the sandbox with all permissions, and the output goes to the agent and the LLM provider.
+3. That it runs outside the sandbox with all permissions, and the output goes to the agent and the LLM maker.
 4. That the agent may have written the files, and file names may lead outside.
 5. That there is no time limit and it stops when the work is stopped. Remaining processes are ended too, but ones that detached themselves may remain.
 
@@ -128,7 +128,7 @@ These five were approved and run in an assembled session. `PATH` was that of thi
 - A descendant running as another user (`sudo`) cannot be ended. Then it is "result unknown".
 - There are a few ms between the last check and the start. The sandbox cannot write where the program was found, so what can change it is another program of the user. A link an argument points to can be changed by the sandbox.
 - If the session process dies by `kill -9`, a folder remains inside `commands` of the state directory. It may contain what the command wrote there.
-- Secrets in the output are not hidden. The model reads them and they go to the LLM provider.
+- Secrets in the output are not hidden. The model reads them and they go to the LLM maker.
 
 ## 8. Differences from the plan
 
