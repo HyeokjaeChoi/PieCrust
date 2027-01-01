@@ -373,7 +373,7 @@ impl Ready {
             .map_err(|_| unreachable())?
             .into_parts();
         if !head.status.is_success() {
-            open.free();
+            open.refused(head.status.as_u16());
         }
         // A redirect is not followed and not passed on: the key and the body stay with one host.
         let encoded = head

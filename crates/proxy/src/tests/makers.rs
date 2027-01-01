@@ -766,3 +766,47 @@ async fn cp30_own_address_leads_into_the_local_network() {
     assert_eq!(world.asked(), ["llm.example.com."]);
     assert!(world.dialed().is_empty() && of_team.try_recv().is_err());
 }
+
+/// xAI takes a fee for a request that its rules block, and nothing says that this API is free of it.
+#[tokio::test]
+async fn cp26_refused_request_at_xai_costs_nothing_and_goes_past_the_limit() {
+    const FEE: u64 = 50_000;
+    let asked = async |maker: &'static Maker, status: &str, limit: Option<u64>, times: usize| {
+        let authority = Authority::new();
+        let (first, _requests) = llm(authority.server("api.anthropic.com"), OK).await;
+        let answer = format!("HTTP/1.1 {status}\r\ncontent-length: 2\r\n\r\n{{}}").leak();
+        let (second, mut requests) = llm(authority.server(maker.host), answer).await;
+        let mut fake = outside(&authority, first);
+        let ip = IpAddr::V4(Ipv4Addr::new(47, 252, 72, 230));
+        fake.names.insert(format!("{}.", maker.host), vec![ip]);
+        fake.routes.insert(SocketAddr::new(ip, 443), second);
+        let world = World::new("", fake).await;
+        world.makers.open(maker, OTHER_KEY.into()).unwrap();
+        world.makers.choose(Some(maker));
+        if let Some(limit) = limit {
+            world.limit(limit);
+        }
+        let body = format!(
+            r#"{{"model":"{}","input":[{{"role":"user","content":"hi"}}],"stream":true,"max_output_tokens":10}}"#,
+            maker.models[0].id
+        );
+        let target = format!("POST /llm/{}{}", maker.id, maker.way.target());
+        for _ in 0..times {
+            world.chat_status(&target, &body).await;
+            world.settled().await;
+        }
+        let account = world.settled().await;
+        let left = std::iter::from_fn(|| requests.try_recv().ok()).count();
+        (account.spent, account.guessed, left)
+    };
+    for status in ["400 No", "403 No", "422 No"] {
+        assert_eq!(asked(&XAI, status, None, 1).await, (FEE, 1, 1), "{status}");
+    }
+    for status in ["401 No", "402 No", "404 No", "429 No", "500 No", "529 No"] {
+        assert_eq!(asked(&XAI, status, None, 1).await, (0, 0, 1), "{status}");
+    }
+    assert_eq!(asked(&OPENAI, "400 No", None, 1).await, (0, 0, 1));
+    // A request there holds its longest answer, about $3.15. The third one is not sent.
+    let limit = Some(3_200_000);
+    assert_eq!(asked(&XAI, "400 No", limit, 3).await, (2 * FEE, 2, 2));
+}

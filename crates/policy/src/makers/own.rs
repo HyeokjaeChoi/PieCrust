@@ -147,7 +147,12 @@ fn keep(text: String) -> &'static str {
 
 /// Reads the file. No text is no server.
 pub fn parse(text: &str) -> Result<Vec<Maker>, OwnError> {
-    let table = DeTable::parse(text).map_err(|error| OwnError::Syntax(error.to_string()))?;
+    // Not the line itself, which may hold a key that the user put there.
+    let table = DeTable::parse(text).map_err(|error| {
+        let before = error.span().and_then(|span| text.get(..span.start));
+        let line = 1 + before.unwrap_or_default().matches('\n').count();
+        OwnError::Syntax(format!("{line}번째 줄: {}", error.message()))
+    })?;
     let mut servers = Vec::new();
     for (key, value) in table.get_ref() {
         let key = key.get_ref().as_ref();
@@ -221,6 +226,7 @@ fn server(name: &str, value: &DeValue<'_>) -> Result<Maker, OwnError> {
         way: CHAT,
         models: models.leak(),
         tried: true,
+        refusal_fee: None,
         terms: Terms::NONE,
     })
 }

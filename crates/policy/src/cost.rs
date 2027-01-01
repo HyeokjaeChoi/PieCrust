@@ -461,6 +461,9 @@ impl fmt::Display for NotSent {
 pub enum End {
     /// The API gave no answer that costs anything.
     Free,
+    /// The API refused the request, and its maker may take this much all the same. It is less
+    /// than what is held for a request there.
+    Fee(u64),
     /// The usage of every attempt, by the model that made it.
     Counted(Vec<(String, Tokens)>),
     /// The answer came to its end, and does not say what it costs in a form that is read here.
@@ -701,7 +704,7 @@ impl Ledger {
             self.uncounted = self.uncounted.saturating_sub(1);
         }
         let known = match &end {
-            End::Free | End::Unsaid => None,
+            End::Free | End::Unsaid | End::Fee(_) => None,
             End::Counted(attempts) => attempts.first().map(|(model, tokens)| (model, tokens)),
             End::Cut { by, begun, .. } => {
                 let begins = makers::of(hold.asked()).is_some_and(|maker| maker.way.begins());
@@ -720,6 +723,10 @@ impl Ledger {
         let mut in_full = false;
         let cost = match end {
             End::Free => return false,
+            End::Fee(fee) => {
+                self.guessed = self.guessed.saturating_add(1);
+                Some(fee)
+            }
             End::Counted(attempts) => hold.counted(&attempts),
             End::Unsaid => {
                 self.guessed = self.guessed.saturating_add(1);

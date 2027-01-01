@@ -165,3 +165,16 @@ fn cp30_tunnel_to_an_own_server_is_opened() {
     }
     assert!(target(&policy, "www.example.com:443").is_ok());
 }
+
+/// What is wrong is said without the line, which may hold a key that the user put there.
+#[test]
+fn cp30_key_that_was_written_into_the_file_is_repeated_in_the_error() {
+    let file = "\n[servers.home]\nkey = sk-SECRET\n";
+    let said = piecrust_policy::makers::own::parse(file)
+        .expect_err("not TOML")
+        .to_string();
+    assert!(
+        said.contains("3번째 줄") && !said.contains("SECRET"),
+        "{said}"
+    );
+}

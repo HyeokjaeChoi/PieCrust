@@ -162,6 +162,7 @@ mod tests {
         }
 
         let silent = Maker {
+            refusal_fee: None,
             terms: Terms {
                 place: None,
                 kept: None,
