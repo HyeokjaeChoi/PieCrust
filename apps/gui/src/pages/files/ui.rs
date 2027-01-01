@@ -226,6 +226,8 @@ fn content<S: 'static>(
                 focus(tx);
             })
             .build(k)
+            // The rows of the tree are gone, and the keyboard with them.
+            .autofocus()
     });
     let mark = page.tree.mark(&file.path);
     let words = file.path.mention();

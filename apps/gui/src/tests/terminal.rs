@@ -34,7 +34,7 @@ fn wide(text: &str) -> Run {
     }
 }
 
-fn screen(version: u64, lines: &[&str]) -> Screen {
+pub(super) fn screen(version: u64, lines: &[&str]) -> Screen {
     Screen {
         version,
         shell: 1,
@@ -121,7 +121,7 @@ fn opened(mut ui: Ui, shown: Screen) -> (Ui, TerminalAsk) {
 }
 
 /// The same while the agent works.
-fn running(size: (f32, f32), shown: Screen) -> (Ui, TerminalAsk) {
+pub(super) fn running(size: (f32, f32), shown: Screen) -> (Ui, TerminalAsk) {
     opened(Ui::after(size, fixtures::prompt("일")), shown)
 }
 

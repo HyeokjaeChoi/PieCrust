@@ -8,7 +8,7 @@ use piecrust_core::makers::Maker;
 
 use super::choices::{self, words};
 use super::panels::{self, Panel, Place, Side};
-use super::{App, Dialog, Question, Yes, branch};
+use super::{App, Dialog, Question, branch};
 use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
@@ -26,6 +26,9 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     cx.foreground(k.fg.neutral);
     cx.focus_ring(theme::RING, theme::RING, k.fg.accent);
     cx.help_look(theme::help_look(k));
+    // A control that goes takes the keyboard with it: the toolkit would hand it to the next one,
+    // which may do something else.
+    cx.no_focus_rescue();
     let (width, height) = cx.window_size();
     let layout = &app.layout;
     layout.window.set(width);
@@ -106,13 +109,13 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         columns.push(rail(app, k, &mut layers));
     }
     match &app.dialog {
-        Some(Dialog::Link(address)) => ask_about(address, k, &mut layers),
+        Some(Dialog::Link(address, _)) => ask_about(address, k, &mut layers),
         Some(Dialog::Offer(port, _)) => offer(*port, k, &mut layers),
-        Some(Dialog::SignIn(card, yes)) => sign_in(card, *yes, k, &mut layers),
-        Some(Dialog::Search(asked, yes)) => ask_to_search(asked, *yes, k, &mut layers),
+        Some(Dialog::SignIn(card, yes)) => sign_in(card, yes.read, k, &mut layers),
+        Some(Dialog::Search(asked, yes)) => ask_to_search(asked, yes.read, k, &mut layers),
         Some(Dialog::Key(maker)) => key_page(app, maker, k, &mut layers),
         Some(Dialog::Shortcuts) => shortcuts(app, height, k, &mut layers),
-        Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
+        Some(Dialog::Ask(question, _)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
         Some(Dialog::Branch(place)) => {
             branch::view(place, app.branching.as_ref(), height, k, &mut layers);
@@ -658,18 +661,11 @@ fn framed_to(
 }
 
 /// The model chose the address and its words, so the whole address is shown before it is opened.
-#[expect(clippy::disallowed_methods, reason = "this is the dialog that asks")]
 fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
-    let target = address.to_owned();
     let buttons = vec![
         button("취소", k).on_press(close).build(k).autofocus(),
         primary("내 브라우저에서 열기", k)
-            .on_press(move |app: &mut App, tx: &mut Tx| {
-                close(app, tx);
-                if tx.open_url(&target).is_err() {
-                    app.chat.say("이 주소는 열 수 없습니다");
-                }
-            })
+            .on_press(App::open_link)
             .build(k),
     ];
     let whole = paragraph(address, theme::CODE, k.fg.neutral)
@@ -717,8 +713,8 @@ fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
 
 /// The answers of a question whose yes counts only once all of it was in sight, and until then
 /// `more`. Where the card is higher than the window, both stay in sight.
-fn answers(yes: Yes, more: &str, to_yes: Button, k: &Kit) -> Vec<El> {
-    let more = (yes.read == Some(false)).then(|| paragraph(more, theme::NOTE, k.fg.muted).w_full());
+fn answers(read: Option<bool>, more: &str, to_yes: Button, k: &Kit) -> Vec<El> {
+    let more = (read == Some(false)).then(|| paragraph(more, theme::NOTE, k.fg.muted).w_full());
     // Their keys hold the keyboard at the no when the words before them go.
     let answers = [
         button("취소", k)
@@ -726,10 +722,7 @@ fn answers(yes: Yes, more: &str, to_yes: Button, k: &Kit) -> Vec<El> {
             .build(k)
             .key("no")
             .autofocus(),
-        to_yes
-            .aria_disabled(yes.read != Some(true))
-            .build(k)
-            .key("yes"),
+        to_yes.aria_disabled(read != Some(true)).build(k).key("yes"),
     ];
     more.into_iter().chain(answers).collect()
 }
@@ -742,10 +735,10 @@ fn asking(name: &str, title: &str) -> Card {
 }
 
 /// Where the user signs in at an MCP server, and who gets what of it.
-fn sign_in(card: &SignInCard, yes: Yes, k: &Kit, layers: &mut Vec<El>) {
+fn sign_in(card: &SignInCard, read: Option<bool>, k: &Kit, layers: &mut Vec<El>) {
     let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 열 수 있습니다";
     let to_yes = button("브라우저에서 열기", k).on_press(App::open_sign_in);
-    let buttons = answers(yes, more, to_yes, k);
+    let buttons = answers(read, more, to_yes, k);
     let lines = card.lines.iter().map(|(what, says)| {
         col()
             .w_full()
@@ -772,12 +765,12 @@ fn sign_in(card: &SignInCard, yes: Yes, k: &Kit, layers: &mut Vec<El>) {
 
 /// The user's only yes to every search of the session, so all that it means stands before it, and
 /// Enter does not give it.
-fn ask_to_search(asked: &Switch, yes: Yes, k: &Kit, layers: &mut Vec<El>) {
+fn ask_to_search(asked: &Switch, read: Option<bool>, k: &Kit, layers: &mut Vec<El>) {
     let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 켤 수 있습니다";
     let to_yes = button("켜기", k)
         .press_on_return(false)
         .on_press(App::turn_search_on);
-    let buttons = answers(yes, more, to_yes, k);
+    let buttons = answers(read, more, to_yes, k);
     let content = paragraph(asked.about.as_str(), theme::BODY, k.fg.neutral).w_full();
     let title = format!("{}을 켤까요?", asked.name);
     framed(asking("search", &title), k, content, buttons, layers);
