@@ -133,7 +133,7 @@ pub fn pick(path: &Path, folders: &Folders) -> Result<Picked, String> {
     pick_stopped(path, folders, open_named, &AtomicBool::new(false))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn pick_with(
     path: &Path,
     folders: &Folders,
