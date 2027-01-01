@@ -111,8 +111,8 @@ pub use piecrust_protocol::{
 pub use piecrust_protocol::{
     Hit, Kept, KeptAnswer, MAX_NAME, MAX_PROMPT, SessionId, Weighed, heading,
 };
-pub use recall::Recall;
 use piecrust_protocol::{MAX_MODELS_FILE, MODELS_FILE, Places};
+pub use recall::Recall;
 pub use reviewing::{Comment, Comments, Seen};
 pub use servers::{Servers, open_address};
 pub use settings::{Settings, SettingsFile, StatusPart, Theme};

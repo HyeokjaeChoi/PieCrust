@@ -5,8 +5,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::makers::{
-    ALIBABA, ANTHROPIC, DEEPSEEK, GOOGLE, META, MINIMAX, MISTRAL, MOONSHOT, OPENAI, STEPFUN,
-    SUBQUADRATIC, UPSTAGE, Way, XAI, XIAOMI, ZAI, Maker, named, own,
+    ALIBABA, ANTHROPIC, DEEPSEEK, GOOGLE, META, MINIMAX, MISTRAL, MOONSHOT, Maker, OPENAI, STEPFUN,
+    SUBQUADRATIC, UPSTAGE, Way, XAI, XIAOMI, ZAI, named, own,
 };
 use secrecy::SecretString;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -364,9 +364,9 @@ async fn cp30_chat_request_leaves_as_one_for_claude() {
         assert_eq!(seen.body, sent.as_bytes(), "{}", maker.id);
         assert!(requests.try_recv().is_err(), "{}", maker.id);
         // 500k uncached input, 500k cache read, 100k output.
-        let spent = (500_000 * model.price.write
-            + 500_000 * model.price.read
-            + 100_000 * model.price.output)
+        let spent = (500_000 * model.price.unwrap().write
+            + 500_000 * model.price.unwrap().read
+            + 100_000 * model.price.unwrap().output)
             / 1_000;
         let account = world.settled().await;
         assert_eq!((account.spent, account.guessed), (spent, 0), "{}", maker.id);
@@ -593,9 +593,10 @@ async fn cp30_responses_request_leaves_with_store_false_and_service_tier_on_open
         assert_eq!(seen.body, sent.as_bytes(), "{}", maker.id);
         assert!(requests.try_recv().is_err(), "{}", maker.id);
         // 50k cache write (unspecified write falls back to rest), 50k cache read, 10k output.
-        let spent =
-            (50_000 * model.price.write + 50_000 * model.price.read + 10_000 * model.price.output)
-                / 1_000;
+        let spent = (50_000 * model.price.unwrap().write
+            + 50_000 * model.price.unwrap().read
+            + 10_000 * model.price.unwrap().output)
+            / 1_000;
         let account = world.settled().await;
         assert_eq!((account.spent, account.guessed), (spent, 0), "{}", maker.id);
 
