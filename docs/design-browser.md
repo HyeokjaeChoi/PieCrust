@@ -31,6 +31,7 @@ The `브라우저` ("browser") entry on the right rail (⇧⌘U) shows the serve
 
 - The address decides the kind. `localhost:…` is a project tab, anything else is a web tab. If the tab being viewed is of the other kind, it opens in a new tab. A new window is the same kind as the tab that opened it.
 - `◎` puts the screen into the conversation, `⌖` picks an element.
+- A page or picture of the workspace opens as a project tab with `브라우저로 보기` in the files panel ([ADR 0027](adr/0027-view-of-pages-and-pictures.md)). The line then says `프로젝트 · 워크스페이스의 파일`, and `↗` is not there.
 
 ### TUI
 

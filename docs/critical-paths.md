@@ -2075,6 +2075,9 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-24 | `cp24_tui_errors_of_a_page_are_sent_or_lost` | all |
 | CP-24 | `cp24_gui_box_is_drawn_around_another_element` | all |
 | CP-24 | `cp24_gui_question_of_a_page_is_answered_yes_before_it_was_seen` | all |
+| CP-24 | `cp24_file_opens_without_a_press_of_the_user` | all |
+| CP-24 | `cp24_gui_button_is_missing_or_on_a_file_that_no_page_shows` | all |
+| CP-24 | `cp24_gui_file_looks_like_a_page_of_a_server` | all |
 | CP-24 | `cp24_address_of_a_file_leads_to_another` | all |
 | CP-24 | `cp24_outside_page_loads_a_file_of_the_workspace` | all |
 | CP-24 | `cp24_web_tab_or_the_sandbox_reaches_the_files_by_name` | all |

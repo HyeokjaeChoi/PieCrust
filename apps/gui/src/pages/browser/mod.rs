@@ -10,7 +10,7 @@ use std::time::Duration;
 use piecrust_client::browser::{Browser, Engine, Go, Picture, Tab, ToBrowser, Watched};
 use piecrust_client::memory::HOLD;
 use piecrust_client::{Ask, Found, MAX_SERVERS, Server, Servers, Standing};
-use piecrust_core::{Source, Text};
+use piecrust_core::{FilePath, Source, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4, S5};
 use crate::shared::kit::{
@@ -36,6 +36,9 @@ pub(crate) struct Page {
     pub(crate) why: Option<(u16, Text)>,
     /// The port that the user's own browser goes to, and what the address had behind it.
     behind: Option<(u16, String)>,
+    /// The file that the user asked to see, until this window watches: the session process obeys
+    /// only the window that does.
+    wanted: Option<FilePath>,
     /// The browser as the session process last told of it.
     browser: Browser,
     chrome: chrome::State,
@@ -78,6 +81,18 @@ impl Page {
         }
     }
 
+    /// The user pressed the button of this file.
+    pub(crate) fn view_file(&mut self, file: FilePath) {
+        self.wanted = Some(file);
+        // The tab that comes for it is to be seen, also where it is the one that was shown.
+        self.chrome.show_tab();
+    }
+
+    /// Another session opens: the press was for the one that is left.
+    pub(crate) fn unasked(&mut self) {
+        self.wanted = None;
+    }
+
     /// Forgets all that a session has told, and keeps what is this window's own.
     pub(crate) fn forgotten(self) -> Self {
         Self {
@@ -116,6 +131,7 @@ impl Page {
 
     /// The link is gone: nothing that was said over it holds.
     pub(crate) fn unwatched(&mut self) {
+        self.wanted = None;
         self.screen.unwatched();
     }
 
@@ -174,7 +190,16 @@ impl Page {
             elsewhere: self.browser.watched == Watched::Elsewhere,
             shown: self.browser.shown,
         };
-        self.screen.follow(sight, now, tx)
+        let (mut say, changed) = self.screen.follow(sight, now, tx);
+        // A press waits for nothing that the user does not see.
+        if !seen || covered {
+            self.wanted = None;
+        }
+        // Behind the `Watch` that may have just been said.
+        if self.screen.watches() && self.browser.watched == Watched::Here {
+            say.extend(self.wanted.take().map(ToBrowser::View));
+        }
+        (say, changed)
     }
 
     /// The picture that the panel draws now, as it came. Without one there is no page to take
