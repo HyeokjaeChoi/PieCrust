@@ -2738,8 +2738,10 @@ async fn cp24_page_of_the_workspace_lacks_its_styles_or_reaches_more_than_a_proj
 self.addEventListener('fetch', (event) => { if (event.request.url.endsWith('/by-worker'))
   event.respondWith(Response.redirect('http://files.localhost/secret.html')); });";
     let worker = html(script).replace("text/html", "text/javascript");
-    let works = "<script>navigator.serviceWorker.register('/worker.js')
-  .then(() => navigator.serviceWorker.ready).then(() => { document.title = 'works'; }, (why) => { document.title = why; });</script>";
+    // What can be seen changes too: only then the title is read again.
+    let works = "<body><script>const say = (what) => { document.title = what; document.body.append(what); };
+navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready)
+  .then(() => say('works'), say);</script>";
     let pages = vec![
         ("/thief", html(&thief)),
         ("/sent", sent),
