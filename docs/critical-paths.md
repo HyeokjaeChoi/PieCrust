@@ -2780,3 +2780,5 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_tui_tools_of_an_own_agent_are_not_shown` | all |
 | CP-26 | `cp26_gui_switch_for_advice_says_no_price_or_sends_another_order` | all |
 | CP-26 | `cp26_tui_switch_for_advice_says_no_price_or_sends_another_order` | all |
+| CP-29 | `cp29_hook_of_the_user_does_not_hold_in_an_agent` | macos |
+| CP-29 | `cp29_hook_of_the_user_does_not_hold_in_an_agent` | linux |

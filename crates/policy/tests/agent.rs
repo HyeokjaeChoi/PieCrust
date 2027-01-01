@@ -111,9 +111,12 @@ fn cp05_agent_is_read_in_part_or_in_another_way_than_it_is_written() {
     // A line in the text ends nothing.
     assert_eq!(whole.prompt, "One.\r\n---\r\nTwo.");
 
-    let plain = agent("description: When to: 'use' it # always\nmodel: inherit").unwrap();
+    // A `#` that begins no comment stays, and so does one inside quotes.
+    let plain = agent("description: When to: 'use' C# now\nmodel: inherit").unwrap();
     assert_eq!((&*plain.name, plain.model), ("file-name", None));
-    assert_eq!(plain.about, "When to: 'use' it # always");
+    assert_eq!(plain.about, "When to: 'use' C# now");
+    let quoted = agent("description: \"issue #1\"\n# a line of its own").unwrap();
+    assert_eq!(quoted.about, "issue #1");
 
     // Exactly at a limit is still within it.
     let (name, about) = ("가".repeat(64), "가".repeat(2_000));
@@ -136,6 +139,23 @@ fn cp05_agent_is_read_in_part_or_in_another_way_than_it_is_written() {
         ("description:\n  - a", "한 줄"),
         ("name:\n- a\ndescription: d", "한 줄"),
         ("description: '", "한 줄"),
+        // What stands in a comment gives no tool and takes none away.
+        (
+            "description: d\ntools: Read, Grep # not Bash, Edit, Write",
+            "`#`",
+        ),
+        ("description: d\ntools: Read # later: , Bash", "`#`"),
+        ("description: d\ntools: Read\t# , Bash", "`#`"),
+        ("description: d\ntools: [Read] # , Bash", "`#`"),
+        ("description: d\ntools: # , Bash", "`#`"),
+        ("description: d\ntools:\n  - Read # , Bash", "`#`"),
+        ("description: d\ntools:\n- Read\n  # , Bash", "`#`"),
+        ("description: d\ndisallowedTools: Bash # , Read", "`#`"),
+        ("description: d\ndisallowedTools:\n  - Bash # , Read", "`#`"),
+        ("description: d # e", "`#`"),
+        ("description: d\ntools: 'Read' # , 'Bash'", "한 줄"),
+        ("description: d\ntools: \"Read\" # , \"Bash\"", "한 줄"),
+        ("description: d\ntools:\n  - 'Read' # , 'Bash'", "한 줄"),
         ("description: 'open", "한 줄"),
         ("description: >-\n  folded", "한 줄"),
         ("description: |\n  many", "한 줄"),

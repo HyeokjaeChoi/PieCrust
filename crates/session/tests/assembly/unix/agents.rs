@@ -177,6 +177,56 @@ pub(crate) fn cp04_agent_of_the_user_gets_more_than_its_file_says_or_one_of_the_
     })
 }
 
+/// A command that a hook of the user blocks is blocked in an agent as well. The hooks of a session,
+/// a message and an end run once, for the conversation of the user.
+pub(crate) fn cp29_hook_of_the_user_does_not_hold_in_an_agent() -> Tried {
+    let root = Root::new()?;
+    let touch = json!({ "command": "touch blocked" });
+    let script = [
+        run("fixes", "fix it"),
+        Reply::Message(vec![Block::tool("bash", touch.to_string())]),
+        found("I could not"),
+        done(),
+    ];
+    let place = Place::new(&root, "a", script)?;
+    agents(&place.path(""))?;
+    let blocks = "if grep -q 'touch blocked'; then echo MARKER-NO >&2; exit 2; fi";
+    let hook = |command: &str| json!([{ "hooks": [{ "type": "command", "command": command }] }]);
+    let hooks = json!({ "hooks": {
+        "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": blocks }] }],
+        "PostToolUse": hook("echo after >> after"),
+        "SessionStart": hook("echo start >> starts"),
+        "UserPromptSubmit": hook("echo prompt >> prompts"),
+        "Stop": hook("echo end >> ends"),
+    } });
+    fs::create_dir_all(place.path("hooks")).map_err(said)?;
+    fs::write(place.path("hooks/hooks.json"), hooks.to_string()).map_err(said)?;
+    on_runtime(async {
+        let open = place.open().await?;
+        open.turn().await?;
+        let ran = place.path("ws/blocked");
+        check(!ran.exists(), "the agent ran it", &ran)?;
+        let all: String = requests(&place).iter().map(Value::to_string).collect();
+        check(
+            all.contains("[Hook mine] MARKER-NO"),
+            "the agent was not told",
+            &all,
+        )?;
+        open.end().await.map(drop)
+    })?;
+    // After the tool of the agent and after that of the caller. The blocked one did not run.
+    for (file, expected) in [
+        ("starts", "start\n"),
+        ("prompts", "prompt\n"),
+        ("ends", "end\n"),
+        ("after", "after\n"),
+    ] {
+        let said_by_hooks = fs::read_to_string(place.path("ws").join(file)).map_err(said)?;
+        same(file, said_by_hooks.as_str(), expected)?;
+    }
+    Ok(())
+}
+
 /// The stop of the run and the end of the session reach it while its tool runs.
 pub(crate) fn cp08_agent_that_changes_files_outlives_a_stop_or_its_session() -> Tried {
     let root = Root::new()?;

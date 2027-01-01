@@ -181,6 +181,7 @@ tests! {
         cp08_agent_that_changes_files_outlives_a_stop_or_its_session
         cp16_cost_of_an_agent_or_of_advice_is_left_out
         cp19_agent_changes_a_file_while_the_session_only_plans_in_a_child
+        cp29_hook_of_the_user_does_not_hold_in_an_agent
         cp30_advice_is_asked_unbidden_or_gets_the_conversation;
     explore:
         cp08_explorer_outlives_a_stop_of_the_user_or_of_its_run

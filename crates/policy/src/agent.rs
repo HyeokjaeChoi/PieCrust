@@ -89,6 +89,22 @@ pub fn read(file: &str, text: &str) -> Result<Agent, String> {
                 continue;
             }
         };
+        // YAML takes this for the start of a comment. What stands behind it must not be read, and
+        // cutting it off may not be what the writer meant either.
+        let commented = |part: &&str| {
+            let part = part.strip_prefix('-').unwrap_or(part).trim();
+            !part.starts_with(['"', '\''])
+                && (part.starts_with('#') || part.contains(" #") || part.contains("\t#"))
+        };
+        if std::iter::once(&written.trim())
+            .chain(&items)
+            .any(commented)
+        {
+            return Err(format!(
+                "{key}의 값에 따옴표 밖의 `#`이 있습니다. 주석은 따로 한 줄에 쓰고, 값의 일부면 \
+                 값을 따옴표로 묶어 주세요"
+            ));
+        }
         let list = matches!(key.trim_end(), "tools" | "disallowedTools");
         let value = match (written.trim(), &items[..]) {
             (written, []) => value(written),
@@ -185,6 +201,8 @@ fn value(written: &str) -> Option<String> {
     // `None` if it does not start with this quote, `Some(None)` if that is not closed.
     let inside = |quote: char| Some(written.strip_prefix(quote)?.strip_suffix(quote));
     if let Some(inside) = inside('\'') {
+        // A quote that is not doubled ends the value before the end of the line.
+        let inside = inside.filter(|inside| !inside.replace("''", "").contains('\''));
         return Some(inside?.replace("''", "'"));
     }
     if !written.starts_with('"') {

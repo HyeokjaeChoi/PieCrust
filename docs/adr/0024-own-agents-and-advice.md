@@ -14,6 +14,7 @@ None of the three creates a new right. An own agent and an adviser are, like an 
 - **Plan mode** holds for the child too, also when it is turned on while the child runs. The refusals outside are those of the whole session anyway.
 - **Without a model** it has the one of the calling agent. If the model written down is not of the maker chosen now, the agent does not start, and the reason is said. It is not quietly replaced by another model.
 - **Shown before use.** The panel for instructions and memory shows the tools and the model of each agent from the start.
+- The tool hooks (`PreToolUse`, `PostToolUse`) of the user and of the plugins that are turned on run for the tools of an own agent with the same order, limits and blocking as in the main conversation, so a blocked command is blocked there too; as in [ADR 0018](0018-hooks-and-plugins.md) this is a convenience and not a safeguard. Session start, prompt and stop hooks do not run for an agent, and no hook runs for an explorer or an adviser.
 - What an agent changed belongs to the message that called it. Undo takes it back with the rest.
 - It gets the instructions of the user and of the folder, and the memory. It does not get the conversation. It ends after 100 turns or 30 minutes.
 
