@@ -1977,11 +1977,12 @@ async fn cp24_user_types_a_login_into_an_outside_page_of_a_project_tab() {
             .await;
         ui.evaluate(
             &world,
-            "self.got = ''; addEventListener('input', () => { got += 'input'; }, true); ''",
+            "self.got = ''; addEventListener('keydown', () => { got += 'keydown'; }, true); ''",
         )
         .await;
         ui.clicks(20, 20, 1);
         ui.until("the click is no reason", |ui| !shared(ui)).await;
+        ui.presses("a", "KeyA", Held::default());
         ui.does(Input::Commit("한".to_owned()));
         ui.until(path, shared).await;
         assert_eq!(ui.evaluate(&world, "got").await, "", "{path}");
@@ -2738,7 +2739,7 @@ self.addEventListener('fetch', (event) => { if (event.request.url.endsWith('/by-
   event.respondWith(Response.redirect('http://files.localhost/secret.html')); });";
     let worker = html(script).replace("text/html", "text/javascript");
     let works = "<script>navigator.serviceWorker.register('/worker.js')
-  .then(() => navigator.serviceWorker.ready).then(() => { document.title = 'works'; });</script>";
+  .then(() => navigator.serviceWorker.ready).then(() => { document.title = 'works'; }, (why) => { document.title = why; });</script>";
     let pages = vec![
         ("/thief", html(&thief)),
         ("/sent", sent),
