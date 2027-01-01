@@ -1011,8 +1011,8 @@ impl App {
             let entry = before.iter().find(|entry| entry.id == *id);
             entry.map_or(0, |entry| entry.approvals)
         };
-        let running = piecrust_client::parts::running(&self.team.entries, &self.team.lead);
-        let news = { running }.any(|entry| entry.approvals > waited(&entry.id));
+        let news = piecrust_client::parts::running(&self.team.entries, &self.team.lead)
+            .any(|entry| entry.approvals > waited(&entry.id));
         if news {
             self.tell_outside(Notice::Approval);
         }
