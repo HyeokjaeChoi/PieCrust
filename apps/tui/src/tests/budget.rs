@@ -17,6 +17,9 @@ use ratatui::Viewport;
 use ratatui::layout::Rect;
 
 use super::{CTRL, NONE, Ui};
+use piecrust_client::attach::ReadFile;
+use piecrust_testkit::HeldReads;
+
 use crate::app::{App, Message, drive, read_inputs};
 
 /// Allocations of one more piece of an open answer after `turns` turns, with the frame.
@@ -135,6 +138,11 @@ struct Running {
 
 impl Running {
     fn start() -> Self {
+        Self::start_reading(None)
+    }
+
+    /// The same, with another way to read the files that are named.
+    fn start_reading(read: Option<ReadFile>) -> Self {
         let (messages, to_loop) = sync_channel(256);
         let (link, far) = link(16);
         #[expect(clippy::disallowed_methods, reason = "a test reads every frame")]
@@ -150,14 +158,11 @@ impl Running {
             let commands = link.commands;
             let open = Some(Open::Existing(id(1)));
             let desk = Desk::new(Box::new(move |_| commands.clone()), open);
-            drive(
-                &mut App::new(desk, true),
-                &to_loop,
-                sender,
-                viewport,
-                output,
-            )
-            .unwrap()
+            let mut app = App::new(desk, true);
+            if let Some(read) = read {
+                app.reads_with(read);
+            }
+            drive(&mut app, &to_loop, sender, viewport, output).unwrap()
         });
         let running = Self {
             messages,
@@ -350,12 +355,18 @@ fn budget_file_that_is_read_waits_for_the_next_key_to_show() {
     let path = std::env::temp_dir().join(format!("piecrust-tui-wake-{}", std::process::id()));
     // A size that nothing else on the screen has.
     std::fs::write(&path, [b'a'; 1023]).unwrap();
-    let running = Running::start();
+    let (read, reads) = HeldReads::new();
+    let running = Running::start_reading(Some(read));
     (0..500).for_each(|_| running.may_write.send(()).unwrap());
     for c in format!("/첨부 {}", path.display()).chars() {
         running.key(KeyCode::Char(c));
     }
     running.key(KeyCode::Enter);
+    let name = path.file_name().unwrap().to_string_lossy();
+    let lets = reads.begins(&name).unwrap();
+    // Until nothing else wakes the loop: the read ends only then.
+    while running.frames.recv_timeout(Duration::from_secs(1)).is_ok() {}
+    drop(lets);
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut seen = String::new();
     while !seen.contains("1,023") {
