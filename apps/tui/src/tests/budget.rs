@@ -339,3 +339,31 @@ fn cp08_stop_key_waits_for_a_terminal_that_takes_no_output() {
     running.send(Message::Stop(7));
     assert_eq!(running.ui.join().unwrap(), 7);
 }
+
+/// The reader wakes the loop: nothing else would show the file before the next key.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test prepares a file to name"
+)]
+fn budget_file_that_is_read_waits_for_the_next_key_to_show() {
+    let path = std::env::temp_dir().join(format!("piecrust-tui-wake-{}", std::process::id()));
+    // A size that nothing else on the screen has.
+    std::fs::write(&path, [b'a'; 1023]).unwrap();
+    let running = Running::start();
+    (0..500).for_each(|_| running.may_write.send(()).unwrap());
+    for c in format!("/첨부 {}", path.display()).chars() {
+        running.key(KeyCode::Char(c));
+    }
+    running.key(KeyCode::Enter);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut seen = String::new();
+    while !seen.contains("1,023") {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let frame = running.frames.recv_timeout(left);
+        seen = String::from_utf8(frame.expect("no frame with the file")).unwrap();
+    }
+    running.send(Message::Stop(0));
+    assert_eq!(running.ui.join().unwrap(), 0);
+    std::fs::remove_file(path).unwrap();
+}

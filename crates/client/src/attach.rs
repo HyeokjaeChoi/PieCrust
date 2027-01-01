@@ -6,12 +6,24 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use piecrust_core::{Access, FilePath, PathDenial, PathFlavor, Policy, Text};
 pub use piecrust_protocol::attach::{
     ATTACHED_MARK, MAX_ATTACHED, MAX_ATTACHED_BYTES, Upload, image_type, listed, written,
 };
 use piecrust_protocol::{POLICY_FILE, Places};
+
+use crate::standing::Standing;
+
+mod reader;
+pub use reader::{Done, Read as ReadFile, Reader, SHOWN_AFTER, STILL_READING, Waiting};
+
+/// How long a secret has to be in the tray, to be seen, before a press or a naming is a yes to it.
+pub const SEEN: Duration = Duration::from_millis(500);
+/// A file is read in pieces of this size, and between two of them the read can be stopped.
+const PIECE: u64 = 256 << 10;
 
 /// One file, read when it was named. A later change of it changes nothing.
 #[derive(Clone, PartialEq, Eq)]
@@ -118,14 +130,24 @@ impl Default for Folders {
 /// Reads what the user named. A relative path starts at the workspace. An image goes as a file
 /// wherever it is, so that the model sees it.
 pub fn pick(path: &Path, folders: &Folders) -> Result<Picked, String> {
-    pick_with(path, folders, open_named)
+    pick_stopped(path, folders, open_named, &AtomicBool::new(false))
 }
 
-/// What is judged and read is what `open` gave, whatever the path says before or after.
+#[cfg(test)]
 fn pick_with(
     path: &Path,
     folders: &Folders,
     open: impl FnOnce(&Path) -> io::Result<File>,
+) -> Result<Picked, String> {
+    pick_stopped(path, folders, open, &AtomicBool::new(false))
+}
+
+/// What is judged and read is what `open` gave, whatever the path says before or after.
+fn pick_stopped(
+    path: &Path,
+    folders: &Folders,
+    open: impl FnOnce(&Path) -> io::Result<File>,
+    stop: &AtomicBool,
 ) -> Result<Picked, String> {
     let workspace = folders.workspace.as_path();
     let listed = folders.listed.as_ref().map_err(String::clone)?;
@@ -183,7 +205,7 @@ fn pick_with(
     }
     // One byte more than may go, to tell.
     let rest = file.take(MAX_ATTACHED_BYTES as u64 + 1 - bytes.len() as u64);
-    { rest }.read_to_end(&mut bytes).map_err(unreadable)?;
+    read_in_pieces(rest, &mut bytes, stop).map_err(unreadable)?;
     if bytes.len() > MAX_ATTACHED_BYTES {
         return Err(too_large());
     }
@@ -191,6 +213,18 @@ fn pick_with(
     let mut attachment = Attachment::new(name.into_owned(), bytes);
     attachment.secret |= secret_name(&real);
     Ok(Picked::File(attachment))
+}
+
+/// Ends with an error once `stop` is set.
+fn read_in_pieces(mut from: impl Read, bytes: &mut Vec<u8>, stop: &AtomicBool) -> io::Result<()> {
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if from.by_ref().take(PIECE).read_to_end(bytes)? == 0 {
+            return Ok(());
+        }
+    }
 }
 
 /// Follows no link at the end of the path and waits for nothing, so that a pipe that took the
@@ -421,6 +455,11 @@ fn too_large() -> String {
 #[derive(Debug, Clone, Default)]
 pub struct Tray {
     files: Vec<Attachment>,
+    /// Beside each file, since when it is there to be seen.
+    seen: Vec<Standing>,
+    /// Since when all of them stand where they stand now. A button is meant only for what has not
+    /// moved under the pointer.
+    still: Standing,
     /// With the prompt that is on its way, so that it can come back with it.
     sent: Vec<Attachment>,
 }
@@ -430,12 +469,19 @@ impl Tray {
         &self.files
     }
 
-    /// Naming a secret a second time is the yes to it.
+    /// A file that nobody named now, so it is never a yes.
     pub fn add(&mut self, attachment: Attachment) -> Result<(), String> {
-        let same =
-            |file: &&mut Attachment| file.name == attachment.name && file.bytes == attachment.bytes;
-        if let Some(file) = self.files.iter_mut().find(same) {
-            file.secret = false;
+        self.add_named(attachment, Duration::ZERO)
+    }
+
+    /// Naming a secret a second time is the yes to it, if it was in sight for [`SEEN`] when the
+    /// user named it at `named`. That is the time of the press, not of the end of the read.
+    pub fn add_named(&mut self, attachment: Attachment, named: Duration) -> Result<(), String> {
+        if let Some(at) = self.find(&attachment) {
+            if self.files[at].secret && self.seen[at].is_meant(named, SEEN) {
+                self.files[at].secret = false;
+                self.moved();
+            }
             return Ok(());
         }
         if self.files.len() >= MAX_ATTACHED {
@@ -446,31 +492,89 @@ impl Tray {
             return Err(too_large());
         }
         self.files.push(attachment);
+        self.seen.push(Standing::default());
+        self.moved();
         Ok(())
     }
 
-    /// The user's yes to one that looks like a secret.
-    pub fn allow(&mut self, at: usize) {
-        if let Some(file) = self.files.get_mut(at) {
-            file.secret = false;
+    fn find(&self, like: &Attachment) -> Option<usize> {
+        let same = |file: &Attachment| file.name == like.name && file.bytes == like.bytes;
+        self.files.iter().position(same)
+    }
+
+    /// The user's yes, by a press at `pressed`, to one that looks like a secret.
+    pub fn allow(&mut self, at: usize, pressed: Duration) {
+        let meant = |seen: &Standing| seen.is_meant(pressed, SEEN);
+        if self.seen.get(at).is_some_and(meant) && meant(&self.still) {
+            self.files[at].secret = false;
+            self.moved();
         }
     }
 
     pub fn remove(&mut self, at: usize) {
         if at < self.files.len() {
             self.files.remove(at);
+            self.seen.remove(at);
+            self.moved();
         }
     }
 
     pub fn clear(&mut self) {
         self.files.clear();
+        self.seen.clear();
+        self.moved();
+    }
+
+    /// A frame with these files has reached the screen.
+    pub fn on_screen(&mut self, now: Duration, shows: impl Fn(&Attachment) -> bool) {
+        for (file, seen) in self.files.iter().zip(&mut self.seen) {
+            if shows(file) {
+                seen.on_screen(now);
+            }
+        }
+        self.still.on_screen(now);
+    }
+
+    /// Something is over them, or another page.
+    pub fn unseen(&mut self) {
+        self.seen.iter_mut().for_each(Standing::gone);
+        self.moved();
+    }
+
+    /// They may stand at other places than they did.
+    pub fn moved(&mut self) {
+        self.still.gone();
+    }
+
+    /// Call it with every turn of the UI, before what was pressed. Returns whether the UI stood
+    /// still over the time at which a yes begins to count, which then begins anew.
+    pub fn turn(&mut self, now: Duration) -> bool {
+        let mut stood = self.still.stood_still(now, SEEN);
+        for seen in &mut self.seen {
+            stood |= seen.stood_still(now, SEEN);
+        }
+        stood
+    }
+
+    /// The next time after `now` at which a yes begins to count. The UI sees to a turn then.
+    pub fn opens_at(&self, now: Duration) -> Option<Duration> {
+        let secrets = self
+            .files
+            .iter()
+            .zip(&self.seen)
+            .filter(|(file, _)| file.secret);
+        let all = secrets.flat_map(|(_, seen)| [seen, &self.still]);
+        all.filter_map(|seen| seen.opens_at(SEEN))
+            .filter(|at| *at > now)
+            .min()
     }
 
     /// Takes all out: they were picked, and judged, for another workspace than the one that is
-    /// shown now. Says what to tell the user.
-    pub fn leave(&mut self) -> Option<String> {
+    /// shown now. `read` are the names of those that were still being read. Says what to tell the
+    /// user.
+    pub fn leave(&mut self, read: Vec<String>) -> Option<String> {
         let files = std::mem::take(self).files.into_iter();
-        let names: Vec<String> = files.map(|file| file.name).collect();
+        let names: Vec<String> = files.map(|file| file.name).chain(read).collect();
         let told = || {
             let names = names.join(", ");
             format!("워크스페이스가 바뀌어 첨부를 뺐습니다: {names}")
@@ -498,16 +602,28 @@ impl Tray {
     /// That is on its way.
     pub fn sent(&mut self) {
         let all = std::mem::take(&mut self.files);
-        let (stays, gone) = all.into_iter().partition(|file| file.secret);
-        (self.files, self.sent) = (stays, gone);
+        let seen = std::mem::take(&mut self.seen);
+        self.sent.clear();
+        for (file, seen) in all.into_iter().zip(seen) {
+            if file.secret {
+                self.files.push(file);
+                self.seen.push(seen);
+            } else {
+                self.sent.push(file);
+            }
+        }
+        self.moved();
     }
 
-    /// The prompt came back, and the files with it.
+    /// The prompt came back, and the files with it. They went with a yes.
     pub fn returned(&mut self) {
         let sent = std::mem::take(&mut self.sent);
         for file in sent {
-            // What was added meanwhile may have filled it. Then it has to be named again.
-            drop(self.add(file));
+            match self.find(&file) {
+                Some(at) => self.files[at].secret = false,
+                // What was added meanwhile may have filled it. Then it has to be named again.
+                None => drop(self.add(file)),
+            }
         }
     }
 }
@@ -968,13 +1084,58 @@ mod tests {
         assert_eq!(tray.uploads(), []);
         tray.sent();
         assert_eq!(tray.files().len(), 1);
-        tray.add(key).unwrap();
+        tray.on_screen(Duration::ZERO, |_| true);
+        tray.add_named(key, SEEN).unwrap();
         assert_eq!(tray.held(), None);
         assert_eq!(tray.uploads().len(), 1);
         tray.sent();
         assert_eq!(tray.files(), []);
         tray.returned();
         assert_eq!(tray.files().len(), 1);
+    }
+
+    /// A yes is meant only for what was there to be seen when the user pressed or named it.
+    #[test]
+    fn cp07_secret_goes_with_a_yes_that_came_before_it_could_be_seen() {
+        let key = || Attachment::new("a.pem".to_owned(), vec![1]);
+        let ms = Duration::from_millis;
+        let mut tray = Tray::default();
+        tray.add_named(key(), ms(0)).unwrap();
+        // Not on the screen yet, however long ago it was named.
+        tray.add_named(key(), ms(9_000)).unwrap();
+        tray.allow(0, ms(9_000));
+        assert!(tray.held().is_some());
+        tray.on_screen(ms(1_000), |_| false);
+        tray.allow(0, ms(9_000));
+        assert!(tray.held().is_some(), "not drawn");
+        tray.on_screen(ms(10_000), |_| true);
+        for early in [ms(0), ms(9_999), ms(10_499)] {
+            tray.add_named(key(), early).unwrap();
+            tray.allow(0, early);
+            assert!(tray.held().is_some(), "{early:?}");
+        }
+        // Another file came: the button has not stood there, but the name is no place.
+        tray.add_named(Attachment::new("b".to_owned(), vec![2]), ms(11_000))
+            .unwrap();
+        tray.allow(0, ms(11_000));
+        assert!(tray.held().is_some(), "moved");
+        tray.add_named(key(), ms(11_000)).unwrap();
+        assert!(tray.held().is_none());
+
+        let mut tray = Tray::default();
+        tray.add(key()).unwrap();
+        tray.on_screen(ms(0), |_| true);
+        tray.unseen();
+        tray.add_named(key(), ms(9_000)).unwrap();
+        assert!(tray.held().is_some(), "covered");
+        // The UI stood still over the time, and what was pressed meanwhile comes only now.
+        tray.on_screen(ms(9_000), |_| true);
+        assert_eq!(tray.opens_at(ms(9_000)), Some(ms(9_500)));
+        assert!(!tray.turn(ms(9_400)));
+        assert!(tray.turn(ms(20_000)));
+        tray.allow(0, ms(20_000));
+        tray.add_named(key(), ms(20_000)).unwrap();
+        assert!(tray.held().is_some(), "stood still");
     }
 
     #[test]
@@ -1002,7 +1163,8 @@ mod tests {
         }
         let secrets =
             |tray: &Tray| -> Vec<bool> { tray.files().iter().map(|f| f.secret).collect() };
-        tray.allow(1);
+        tray.on_screen(Duration::ZERO, |_| true);
+        tray.allow(1, SEEN);
         assert_eq!(secrets(&tray), [true, false, false]);
         tray.remove(3);
         tray.remove(0);
