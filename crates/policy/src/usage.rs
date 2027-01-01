@@ -63,7 +63,9 @@ impl Meter {
 
     fn keep(&mut self, part: &[u8]) {
         let most = match self.way {
-            Some(Way::Chat { .. } | Way::Mistral { .. } | Way::Responses | Way::Google) => LONG_LINE,
+            Some(Way::Chat { .. } | Way::Mistral { .. } | Way::Responses | Way::Google) => {
+                LONG_LINE
+            }
             Some(Way::Messages { .. }) | None => LINE,
         };
         self.skips |= self.line.len() + part.len() > most;
@@ -221,13 +223,22 @@ impl Meter {
             .map(|candidate| candidate.member("finishReason"));
         let blocked = || chunk.member("promptFeedback")?.member("blockReason");
         self.ended |= reasons.chain([blocked()]).any(|why| text(why).is_some());
-        let Some(tokens) = chunk.member("usageMetadata").and_then(in_google) else {
+        let Some(usage) = chunk
+            .member("usageMetadata")
+            .filter(|value| !matches!(value, Json::Null))
+        else {
+            return;
+        };
+        let Some(tokens) = in_google(usage) else {
+            self.counted = None;
+            self.begun = None;
+            self.poisoned = true;
             return;
         };
         if self.ended {
             let model = self.model.clone().unwrap_or_default();
             self.counted = Some(vec![(model, tokens)]);
-        } else {
+        } else if self.way.is_some_and(|way| way.begins()) {
             self.begun = Some(tokens);
         }
     }

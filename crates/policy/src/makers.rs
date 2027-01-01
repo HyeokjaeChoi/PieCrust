@@ -130,7 +130,7 @@ impl Way {
             Self::Messages { begins, .. }
             | Self::Chat { begins, .. }
             | Self::Mistral { begins } => begins,
-            Self::Responses => false,
+            Self::Responses | Self::Google => false,
         }
     }
 
@@ -147,7 +147,7 @@ impl Way {
     pub(crate) fn keeps(&self) -> bool {
         match self {
             Self::Responses | Self::Google => true,
-            Self::Messages { .. } | Self::Chat { .. } | Self::Mistral => false,
+            Self::Messages { .. } | Self::Chat { .. } | Self::Mistral { .. } => false,
         }
     }
 }

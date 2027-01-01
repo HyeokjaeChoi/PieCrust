@@ -5,8 +5,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::makers::{
-    ALIBABA, ANTHROPIC, DEEPSEEK, GOOGLE, META, MINIMAX, MISTRAL, MOONSHOT, OPENAI, STEPFUN, SUBQUADRATIC,
-    UPSTAGE, Way, XAI, XIAOMI, ZAI,
+    ALIBABA, ANTHROPIC, DEEPSEEK, GOOGLE, META, MINIMAX, MISTRAL, MOONSHOT, OPENAI, STEPFUN,
+    SUBQUADRATIC, UPSTAGE, Way, XAI, XIAOMI, ZAI,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -333,7 +333,7 @@ async fn cp30_chat_request_leaves_as_one_for_claude() {
         let sent = match maker.way {
             Way::Chat { .. } => format!(r#"{body},"stream_options":{{"include_usage":true}}}}"#),
             Way::Mistral { .. } => format!("{body}}}"),
-            Way::Messages { .. } | Way::Responses => unreachable!(),
+            Way::Messages { .. } | Way::Responses | Way::Google => unreachable!(),
         };
         let mut lines: Vec<&str> = seen.head.split("\r\n").collect();
         lines.retain(|line| !line.is_empty());
