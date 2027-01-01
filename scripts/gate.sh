@@ -18,7 +18,10 @@ leave_gui_out() {
   without_gui=(without-gui)
 }
 
-rules() { scripts/check-repo-rules.sh; }
+rules() {
+  scripts/check-repo-rules.sh
+  node scripts/spec-bugs.mjs --check
+}
 
 # Every part of others in the app, one on a line, with what it says of its licence. The list is of
 # the app for macOS, wherever this runs. It needs pi as installed.

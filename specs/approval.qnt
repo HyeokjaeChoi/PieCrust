@@ -1,48 +1,48 @@
-/// # 승인 규약
+/// # Approval protocol
 ///
-/// > **소유자가 아직 승인하지 않았다.** 승인하면 이 문단을 날짜로 바꾼다.
+/// > **Not yet approved by the owner.** On approval, this paragraph is replaced by the date.
 ///
-/// 샌드박스 안의 요청이 밖에서 수행되기까지의 규칙이다. 요청은 넷이다: push, 원격 MCP
-/// 서버의 도구 호출(MCP 호출), 호스트 명령, 도메인. 사용자가 설정의 `allow`에 적은 도구의 호출은
-/// 묻지 않으므로 여기 오지 않는다.
+/// These are the rules from a request inside the sandbox until it is performed outside. There are four requests: push,
+/// a tool call to a remote MCP server (MCP call), a host command, a domain. Calls of tools that the user wrote in the
+/// settings' `allow` are not asked about, so they do not come here.
 ///
-/// 1. 요청은 새 ID를 받고 줄을 선다. ID에 저장된 내용은 바뀌지 않는다. 화면에는 가장 오래된
-///    하나만 뜨고, 붙어 있는 UI는 모두 같은 것을 본다. 줄이 차거나 요청 하나가 64 KiB를 넘으면
-///    저장하지 않고 거부한다. 그런 요청은 질문으로 뜨지 않는다. 요청한 쪽이 까닭을 답으로 받고,
-///    사용자는 에이전트의 출력에서 그것을 본다.
-/// 2. 답은 붙어 있는 UI가 **지금 화면에 있는 그 ID**에 보낸 것만 효력이 있다. 승인은 화면에 그린
-///    건수(9번)까지 맞아야 한다. 먼저 온 답이 이긴다. 늦은 답, 다른 ID의 답, 재시작 전의 답은
-///    아무 일도 하지 않는다.
-///    **방금 뜬 질문은 어느 UI에서든 1초 동안, 호스트 명령이면 2초 동안 승인을 받지 않는다.**
-///    건수가 바뀌어 다시 그린 질문도 방금 뜬 것이다. 그동안 누른 키는 모아 두지 않고 버린다.
-///    거부는 바로 듣는다. 앞 질문이 답 없이 끝났으면 UI가 다음 질문에 그 사실을 적는다. 요청하는
-///    쪽이 질문을 바꿔치기해도, 읽던 질문에 누른 키가 다른 질문을 승인하지 않게 하려는 것이다.
-/// 3. 만료 시간은 요청이 왔을 때부터 센다. 화면에 뜨기 전에 만료될 수도 있다. 만료는 거부다.
-///    답할 UI가 없으면 만료까지 기다린다. 승인된 뒤에는 만료되지 않는다.
-/// 4. 승인되면 먼저 의도를 디스크에 기록하고, 기록이 끝난 뒤에 한 번 수행한다.
-/// 5. 시작 전에 중단하거나, push, MCP 호출, 호스트 명령에서 요청한 쪽이 떠나면 수행하지 않는다.
-///    **돌고 있는 호스트 명령은 중단하거나 요청한 쪽이 떠나면 끝낸다.** 그렇게 끝난 명령은
-///    실패도 "알 수 없음"도 아니다. "도중에 끝냈다"고, 먼저 온 까닭과 함께 기록하고 알린다.
-///    끝내라는 말보다 먼저 끝난 명령의 결과는 그대로다. 다 끝났는지 확인하지 못하면 "결과 알 수
-///    없음"이다(7번). 나간 push와 MCP 호출은 되돌릴 수 없으므로 요청한 쪽이 떠나도 계속되고,
-///    중단에는 "이미 시작했다"고 답한다. 끝난 요청의 중단에는 답하지 않는다.
-/// 6. 도메인 질문은 연결이 아니라 host에 묶인다. 같은 host를 기다리는 연결은 질문 하나를 함께
-///    쓰고, 연결이 끊겨도 질문은 남는다. 승인과 거부는 이 세션 프로세스가 끝날 때까지다.
-///    만료되거나 중단된 host는 다시 물을 수 있다. 정책이 정한 host는 묻지 않는다.
-/// 7. 의도를 기록하지 못하면 수행하지 않는다. 결과를 기록하지 못하거나 수행한 쪽도 결과를 모르면
-///    "결과 알 수 없음"이다. 어느 것도 다시 하지 않는다. 기록이 실패한 뒤로는 다시 될 때까지
-///    승인을 받지 않는다. 질문은 남고, 승인하려는 사람에게는 지금은 안 된다고 답한다. 거부와
-///    만료는 된다. 마지막 실패보다 먼저 시킨 복구가 됐다는 보고는 세지 않는다.
-/// 8. 세션 프로세스가 죽으면 기다리던 요청은 사라진다. 의도만 있고 결과가 없는 push, MCP
-///    호출, 호스트 명령은 "결과 알 수 없음"이고 저절로 다시 수행되지 않는다. 도메인은 닫힌다. 의도를 기록하는
-///    사이에 중단된 것은 "하지 않음"까지 기록해야 여기서 빠진다. 그 기록이 실패하면 하지 않은
-///    것도 다음 프로세스는 "알 수 없음"이라고 한다.
-/// 9. 결과를 모르는 push, MCP 호출, 호스트 명령이 하나라도 있으면, 이 셋의 질문마다 그 건수를
-///    적는다. 같은 것끼리만 적지 않는 까닭은 요청하는 쪽이 철자를 바꾸면 그만이기 때문이다.
+/// 1. A request gets a new ID and queues. The content stored under an ID does not change. Only the oldest one is shown
+///    on screen, and all attached UIs see the same. If the queue is full or one request is over 64 KiB,
+///    it is refused without being stored. Such a request is not shown as a question. The requester receives the reason as the answer,
+///    and the user sees it in the agent's output.
+/// 2. An answer counts only if an attached UI sent it for **the ID that is on screen now**. An approval must also match
+///    the count drawn on the screen (rule 9). The first answer wins. A late answer, an answer for another ID and an answer
+///    from before a restart do nothing.
+///    **A question that has just appeared takes no approval in any UI for 1 second, or 2 seconds for a host command.**
+///    A question redrawn because the count changed has also just appeared. Keys pressed during that time are not saved up but thrown away.
+///    A refusal is heard at once. If the previous question ended without an answer, the UI writes that on the next question. The aim is that
+///    even if the requester swaps the question, a key pressed for the question being read does not approve a different one.
+/// 3. The expiry time is counted from when the request came. It may expire before being shown. Expiry is a refusal.
+///    If there is no UI to answer, it waits until expiry. Once approved it does not expire.
+/// 4. Once approved, the intent is first recorded on disk, and after the recording is done it is performed once.
+/// 5. If stopped before the start, or if the requester leaves for a push, MCP call or host command, it is not performed.
+///    **A running host command is ended when stopped or when the requester leaves.** A command ended that way is
+///    neither a failure nor "unknown". It is recorded and reported as "ended midway", with the reason that came first.
+///    The result of a command that finished before the word to end it stays as it is. If it cannot be confirmed that it has all ended, it is "result
+///    unknown" (rule 7). A push and an MCP call that have gone out cannot be undone, so they continue even if the requester leaves,
+///    and a stop is answered with "already started". A stop of a finished request is not answered.
+/// 6. A domain question is tied to the host, not to a connection. Connections waiting for the same host share one question,
+///    and the question stays even if a connection is cut. Approval and refusal last until this session process ends.
+///    An expired or stopped host can be asked again. Hosts set by the policy are not asked about.
+/// 7. If the intent cannot be recorded, it is not performed. If the result cannot be recorded, or the performer does not know the result either,
+///    it is "result unknown". Neither is done again. After a recording has failed, no approval is accepted until it works
+///    again. The question stays, and a person who tries to approve is answered that it is not possible now. Refusal and
+///    expiry work. A report that recovery succeeded, for a recovery ordered before the last failure, is not counted.
+/// 8. If the session process dies, waiting requests disappear. A push, MCP call or host command with an intent but
+///    no result is "result unknown" and is not performed again by itself. A domain is closed. One that was stopped while the
+///    intent was being recorded drops out of this only if "not done" is recorded too. If that recording fails, the next process
+///    calls even what was not done "unknown".
+/// 9. If there is even one push, MCP call or host command whose result is unknown, each question of these three states
+///    that count. It is not limited to the same kind because the requester would only have to change the spelling.
 ///
-/// 여기 없는 것: 만료 시간의 길이, 돌고 있는 명령을 끝내는 방법, 화면의 모양, 요청 내용의 해석.
-/// 명령에는 시간 제한이 없다. "모든 요청이 끝난다"는 확인은 명령이 언젠가 끝난다고 가정한다.
-/// 2번의 1초와 2초, 키를 버리는 일은 UI가 지킨다. 아래 모델에는 시계가 없다.
+/// Not here: the length of the expiry time, how a running command is ended, the look of the screen, how request content is read.
+/// A command has no time limit. The check "every request finishes" assumes that a command finishes some day.
+/// The 1 and 2 seconds of rule 2 and the throwing away of keys are kept by the UI. The model below has no clock.
 ///
 /// # How to read the rest
 ///
@@ -68,8 +68,8 @@ module approval {
   type Host = str
   /// `process` is a fresh value for every start of the session process.
   type Id = { process: int, n: int }
-  /// `Push`는 한 번 나가면 되돌릴 수 없는 요청이다: push와 묻는 원격 MCP 호출. Rust의
-  /// `Action::McpCall`은 재생에서 `Push`로 읽는다.
+  /// `Push` is a request that cannot be undone once it has gone out: a push, and a remote MCP call that is asked about. Replay reads
+  /// Rust's `Action::McpCall` as `Push`.
   /// `Oversized` is a push, an MCP call or a host command above the size limit.
   type Action = Push | HostCommand | OpenHost(Host) | Oversized
   type Verdict = Allowed | Denied
