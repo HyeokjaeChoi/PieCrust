@@ -16,6 +16,8 @@ use crate::shared::{Port, Request};
 pub(crate) const NAME: &str = "파일";
 const SEARCH: &str = "파일 이름 찾기";
 const BOTH: &str = "tree and file";
+/// The way from a file to the tree, where that is not beside it.
+const BACK: &str = "file back";
 
 /// Gives the keyboard to the first control of the tree, or of the file that is in its place.
 pub(crate) fn focus(tx: &mut Tx) {
@@ -143,6 +145,10 @@ fn press<S: 'static>(state: &mut S, entry: &RowEntry, port: Port<S, Page>, tx: &
     if let Some(ask) = (port.get_mut)(state).press(entry) {
         (port.ask)(state, Request::Look(ask), tx);
     }
+    // Where the file takes the place of the tree, the rows are gone and the keyboard with them.
+    if entry.kind != Kind::Folder {
+        tx.focus_when_shown(BACK, tx.focus_visible());
+    }
 }
 
 fn of_tree<S: 'static>(page: &Page, line: &Row, k: &Kit, port: Port<S, Page>) -> El {
@@ -226,8 +232,7 @@ fn content<S: 'static>(
                 focus(tx);
             })
             .build(k)
-            // The rows of the tree are gone, and the keyboard with them.
-            .autofocus()
+            .key(BACK)
     });
     let mark = page.tree.mark(&file.path);
     let words = file.path.mention();
