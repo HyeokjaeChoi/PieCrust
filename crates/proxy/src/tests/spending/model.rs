@@ -567,7 +567,7 @@ fn kind(news: &News) -> &'static str {
         News::Asked(_) => "asked",
         News::Instead { .. } => "instead",
         News::Refused { .. } => "refused",
-        News::Closed(_) => "closed",
+        News::Closed { .. } => "closed",
         News::NotSent { why, .. } => reason(*why),
         News::InFull => "in full",
         News::Unsaid(_) => "unsaid",

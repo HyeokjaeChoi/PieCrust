@@ -269,8 +269,10 @@ impl World {
         let keep = Arc::clone(&keeping);
         let keep = move |listed: &[Searched]| keep.lock().unwrap()(listed);
         let search = Search::new(Some(Vec::new()), Arc::new(keep));
+        search.keys().open(&ANTHROPIC, KEY.into()).unwrap();
         let makers = Makers::default();
         makers.open(&ANTHROPIC, KEY.into()).unwrap();
+        makers.choose(Some(&ANTHROPIC));
         let config = Config {
             makers: makers.clone(),
             git_token,

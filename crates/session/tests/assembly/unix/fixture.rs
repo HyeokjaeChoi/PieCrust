@@ -16,7 +16,7 @@ use piecrust_core::makers::ANTHROPIC;
 use piecrust_core::{Item, Session, Turn};
 use piecrust_proxy::{Fake, Shelf};
 use piecrust_session::Handle;
-use piecrust_testkit::{Block, FakeAnthropic, Reply};
+use piecrust_testkit::{Block, FakeAnthropic, NO_MAINTENANCE, Reply};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -63,6 +63,7 @@ pub(crate) fn outside(program: &str, arguments: &[&str], directory: &Path) -> Tr
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", "/var/empty")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .envs(NO_MAINTENANCE)
         .stdin(Stdio::null())
         .output()
         .map_err(said)?;

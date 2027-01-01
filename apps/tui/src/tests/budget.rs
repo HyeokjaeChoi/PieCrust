@@ -177,7 +177,10 @@ impl Running {
     }
 
     fn key(&self, code: KeyCode) {
-        self.send(Message::Input(Input::Key(KeyEvent::new(code, NONE))));
+        self.send(Message::Input(
+            Instant::now(),
+            Input::Key(KeyEvent::new(code, NONE)),
+        ));
     }
 
     /// Waits for a frame that holds `text`, and returns how many came until then.
@@ -205,12 +208,15 @@ fn budget_still_screen_draws_frames() {
         running.key(KeyCode::Down);
         running.key(KeyCode::PageUp);
         running.send(Message::Update(Box::new(Update::Sessions(Vec::new()))));
-        running.send(Message::Input(Input::FocusGained));
-        running.send(Message::Input(Input::Key(KeyEvent::new_with_kind(
-            KeyCode::Char('x'),
-            NONE,
-            KeyEventKind::Release,
-        ))));
+        running.send(Message::Input(Instant::now(), Input::FocusGained));
+        running.send(Message::Input(
+            Instant::now(),
+            Input::Key(KeyEvent::new_with_kind(
+                KeyCode::Char('x'),
+                NONE,
+                KeyEventKind::Release,
+            )),
+        ));
     }
     running.key(KeyCode::Char('2'));
     assert_eq!(running.frames_until("2"), 1);

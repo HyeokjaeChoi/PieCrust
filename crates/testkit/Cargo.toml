@@ -25,7 +25,7 @@ tokio = { version = "1.54.2", default-features = false, features = ["sync"] }
 [target.'cfg(unix)'.dependencies]
 pty-process = "0.5.4"
 rustix = { version = "1.1.6", features = ["process"] }
-vt100 = "0.18.1"
+vt100 = { version = "0.18.1", default-features = false }
 
 [dev-dependencies]
 piecrust-pi = { path = "../pi", version = "0.0.0" }

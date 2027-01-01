@@ -6,10 +6,11 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::makers::{ANTHROPIC, MINIMAX};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use super::llm::{STREAM, chunk};
-use super::{Authority, BODY, KEY, OK, Seen, TARGET, World, llm, outside, render};
+use super::{Authority, BODY, KEY, OK, Reply, Seen, TARGET, World, llm, outside, render};
 use crate::{Account, News};
 
 const OTHER_KEY: &str = "sk-api-MARKER-OF-THE-OTHER-KEY";
@@ -44,12 +45,18 @@ impl World {
         let request = render(target, &self.pi(body.len()), body);
         self.exchange(&request).await.status
     }
+
+    /// The user chooses a model of the second one.
+    fn choose_other(&self) {
+        self.makers.open(&MINIMAX, OTHER_KEY.into()).unwrap();
+        self.makers.choose(Some(&MINIMAX));
+    }
 }
 
 #[tokio::test]
 async fn cp30_key_goes_to_the_host_of_another_maker() {
     let (world, mut requests, mut other_requests) = two().await;
-    world.makers.open(&MINIMAX, OTHER_KEY.into()).unwrap();
+    world.choose_other();
     assert_eq!(world.status(OTHER_TARGET, &other_body()).await, 200);
     let seen = other_requests.try_recv().unwrap();
     let mut lines: Vec<&str> = seen.head.split("\r\n").collect();
@@ -76,15 +83,17 @@ async fn cp30_key_goes_to_the_host_of_another_maker() {
     assert!(requests.try_recv().is_err());
     assert_eq!(world.asked(), ["api.minimax.io."]);
 
+    // A model of one is not asked for at the other, whose key it would take there.
+    assert_eq!(world.status(OTHER_TARGET, BODY).await, 400);
+    assert!(other_requests.try_recv().is_err());
+
     // The first one still gets its own, and nothing of the other.
+    world.makers.choose(Some(&ANTHROPIC));
     assert_eq!(world.status(TARGET, BODY).await, 200);
     let seen = requests.try_recv().unwrap();
     assert!(seen.head.contains(&format!("x-api-key: {KEY}\r\n")));
     assert!(!seen.head.contains("MARKER-OF-THE-OTHER") && !seen.head.contains("authorization"));
     assert!(other_requests.try_recv().is_err());
-
-    // A model of one is not asked for at the other, whose key it would take there.
-    assert_eq!(world.status(OTHER_TARGET, BODY).await, 400);
     assert_eq!(world.status(TARGET, &other_body()).await, 400);
     assert!(requests.try_recv().is_err() && other_requests.try_recv().is_err());
 }
@@ -103,16 +112,54 @@ async fn cp30_code_inside_reaches_a_maker_that_the_user_did_not_choose() {
     assert!(world.asked().is_empty() && world.dialed().is_empty());
     assert!(requests.try_recv().is_err() && other_requests.try_recv().is_err());
     // The user hears of it once.
-    assert_eq!(world.news(), [News::Closed("MiniMax")]);
+    let closed = |maker, left| News::Closed { maker, left };
+    assert_eq!(world.news(), [closed("MiniMax", false)]);
     // The first one is open all the time.
     assert_eq!(world.status(TARGET, BODY).await, 200);
 
     // The user chooses a model of it.
     assert!(!world.makers.is_open(&MINIMAX) && world.makers.is_open(&ANTHROPIC));
-    world.makers.open(&MINIMAX, OTHER_KEY.into()).unwrap();
+    world.choose_other();
     assert!(world.makers.is_open(&MINIMAX));
     assert_eq!(world.status(OTHER_TARGET, &body).await, 200);
     assert!(other_requests.try_recv().is_ok());
+
+    // From then on nothing goes to the first one, and to nobody while the choice is not decided.
+    assert!(requests.try_recv().is_ok());
+    assert_eq!(world.status(TARGET, BODY).await, 403);
+    world.makers.choose(None);
+    assert_eq!(world.status(TARGET, BODY).await, 403);
+    assert_eq!(world.status(OTHER_TARGET, &body).await, 403);
+    assert!(requests.try_recv().is_err() && other_requests.try_recv().is_err());
+    let mut news = world.news();
+    news.retain(|news| matches!(news, News::Closed { .. }));
+    assert_eq!(news, [closed("Anthropic", true), closed("MiniMax", true)]);
+}
+
+/// Its body and its connection take a while, and it had passed when it came.
+#[tokio::test]
+async fn cp30_request_that_is_on_its_way_goes_to_the_maker_before_the_choice() {
+    let authority = Authority::new();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut world = World::new("", outside(&authority, address)).await;
+    let mut stream = world.connect().await;
+    stream.write_all(&world.request(BODY)).await.unwrap();
+    let (connected, _) = listener.accept().await.unwrap();
+    // The handshake waits for this side.
+    world.choose_other();
+    let server = authority.server("api.anthropic.com");
+    let mut connected = server.accept(connected).await.unwrap();
+    let mut arrived = Vec::new();
+    let _closed = connected.read_to_end(&mut arrived).await;
+    assert_eq!(String::from_utf8_lossy(&arrived), "");
+    let reply = Reply::read(&mut stream).await;
+    assert_eq!(reply.status, 403, "{reply:?}");
+    let (maker, left) = ("Anthropic", true);
+    assert_eq!(world.news(), [News::Closed { maker, left }]);
+    // Nobody pays for it.
+    let account = world.settled().await;
+    assert_eq!((account.spent, account.guessed), (0, 0));
 }
 
 /// A key that cannot be sent opens nothing, or each request would fail without a reason.
@@ -139,7 +186,7 @@ async fn cp30_answer_in_another_form_costs_less_than_was_held() {
         let events = events.map(|event| chunk(&format!("data: {event}\n\n")));
         let answer = format!("{STREAM}{}0\r\n\r\n", events.concat()).leak();
         let (mut world, _requests, _other_requests) = two_with(answer).await;
-        world.makers.open(&MINIMAX, OTHER_KEY.into()).unwrap();
+        world.choose_other();
         world.limit(10_000_000);
         assert_eq!(world.status(OTHER_TARGET, &other_body()).await, 200);
         let account: Account = world.settled().await;
@@ -168,7 +215,7 @@ async fn cp26_beginning_of_an_answer_is_believed_that_says_nothing_yet() {
     let begun = r#"{"type":"message_start","message":{"model":"MiniMax-M4","usage":{"input_tokens":10,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}"#;
     let answer = format!("{STREAM}{}", chunk(&format!("data: {begun}\n\n"))).leak();
     let (world, _requests, _other_requests) = two_with(answer).await;
-    world.makers.open(&MINIMAX, OTHER_KEY.into()).unwrap();
+    world.choose_other();
     let body = other_body().replace("hi", &"a".repeat(100_000));
     let mut stream = world.connect().await;
     let request = render(OTHER_TARGET, &world.pi(body.len()), &body);
@@ -188,7 +235,7 @@ async fn cp26_beginning_of_an_answer_is_believed_that_says_nothing_yet() {
 #[tokio::test]
 async fn cp30_image_of_a_size_that_nobody_knows_leaves_under_a_limit() {
     let (mut world, _requests, mut other_requests) = two().await;
-    world.makers.open(&MINIMAX, OTHER_KEY.into()).unwrap();
+    world.choose_other();
     let image =
         r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}"#;
     let body = format!(

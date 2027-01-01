@@ -162,13 +162,13 @@ pub(crate) static COINS: Icon = Icon {
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></g>"#,
 };
 
-#[expect(dead_code, reason = "the panel of the terminal takes it")]
 pub(crate) static TERMINAL: Icon = Icon {
     name: "square-terminal",
     view: 24.0,
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></g>"#,
 };
 
+/// What runs beside the conversation.
 pub(crate) static PLUG: Icon = Icon {
     name: "plug",
     view: 24.0,

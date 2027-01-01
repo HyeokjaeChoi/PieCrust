@@ -1675,6 +1675,7 @@ async fn cp30_sign_in_at_a_server_is_taken_for_the_key_of_a_maker_or_the_other_w
     // Whoever is signed in at a server has chosen no model.
     assert_eq!(ask("minimax", "MiniMax-M4").await, 403);
     stage.world.makers.open(&MINIMAX, OTHER_KEY.into()).unwrap();
+    stage.world.makers.choose(Some(&MINIMAX));
     assert_eq!(ask("minimax", "MiniMax-M4").await, 200);
     // And whoever signs out keeps the key.
     stage.world.proxy.mcp().sign_out("minimax").await;

@@ -23,12 +23,19 @@ use super::ui::{Home, Ui, words};
 impl Ui {
     /// Asks for a branch before this message and returns the answer.
     pub(crate) fn branch(&mut self, id: u64, before: ItemId) -> Tried<Result<SessionId, String>> {
-        let id = SessionId::new(id);
+        self.ask_for_branch(id, before)?;
+        self.branched()
+    }
+
+    pub(crate) fn ask_for_branch(&self, id: u64, before: ItemId) -> Tried {
         self.send(Command::Ask(Ask::Branch(Branch {
-            id,
+            id: SessionId::new(id),
             before,
             files: None,
-        })))?;
+        })))
+    }
+
+    pub(crate) fn branched(&mut self) -> Tried<Result<SessionId, String>> {
         loop {
             if let Update::Found(_, Found::Branch(found)) = self.next()? {
                 return Ok(found.map_err(|why| why.as_str().to_owned()));

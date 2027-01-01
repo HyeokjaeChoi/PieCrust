@@ -13,7 +13,9 @@ use piecrust_client::{
     Command, Commands, Config, Open, SessionEntry, Update, connect, here, last_in,
 };
 use piecrust_core::status::Order;
-use piecrust_core::{Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, quoted, step};
+use piecrust_core::{
+    Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, quoted, search, step,
+};
 use serde_json::json;
 
 use crate::shared::args::{Args, Which};
@@ -52,12 +54,13 @@ enum Phase {
         again: Option<Instant>,
     },
     Opening,
-    /// Chooses model and effort, and sets the limit, before the prompt.
+    /// Chooses model and effort, sets the limit and turns on the search, before the prompt.
     Choosing {
         since: Instant,
         model: bool,
         effort: bool,
         limit: bool,
+        search: bool,
     },
     Running {
         sent: bool,
@@ -383,6 +386,7 @@ impl Run {
             model: false,
             effort: false,
             limit: false,
+            search: false,
         };
     }
 
@@ -412,13 +416,14 @@ impl Run {
         }
     }
 
-    /// Orders model and effort, and sends the prompt once the session says that it uses them.
+    /// Orders what the options say, and sends the prompt once the session says that it does it.
     fn choose(&mut self) {
         let Phase::Choosing {
             since,
             model: mut model_ordered,
             effort: mut effort_ordered,
             limit: mut limit_ordered,
+            search: mut search_ordered,
         } = self.phase
         else {
             return;
@@ -477,6 +482,16 @@ impl Run {
                 limit_ordered = true;
             }
         }
+        // The option is the user's yes.
+        if self.args.web_search && ready {
+            let switch = search::switch(self.session.searches().is_some());
+            ready = switch.on && !self.session.search_waits();
+            if !switch.on && !search_ordered {
+                self.say("notice", &switch.about);
+                order = Some(switch.order);
+                search_ordered = true;
+            }
+        }
         if ready {
             self.send(Command::Submit(self.prompt.clone()));
             self.phase = Phase::Running { sent: false };
@@ -490,9 +505,10 @@ impl Run {
             model: model_ordered,
             effort: effort_ordered,
             limit: limit_ordered,
+            search: search_ordered,
         };
         if since.elapsed() > PATIENCE {
-            let why = "모델, 추론 강도, 비용 한도를 정하지 못했습니다".to_owned();
+            let why = "모델, 추론 강도, 비용 한도, 웹 검색을 정하지 못했습니다".to_owned();
             self.stop(Outcome::Failed(why));
         }
     }
@@ -711,6 +727,7 @@ mod tests {
                 model: false,
                 effort: false,
                 limit: false,
+                search: false,
             },
             report: Report::new(json),
             id: "0000000000000001".to_owned(),
@@ -728,6 +745,31 @@ mod tests {
     fn events(said: &[String]) -> Vec<Value> {
         let lines = said.iter().map(|line| serde_json::from_str(line).unwrap());
         lines.collect()
+    }
+
+    #[test]
+    fn cp27_headless_run_begins_before_its_search_is_on() {
+        let mut run = running(false);
+        run.args.web_search = true;
+        run.phase = Phase::Choosing {
+            since: Instant::now(),
+            model: false,
+            effort: false,
+            limit: false,
+            search: false,
+        };
+        run.choose();
+        let by = || "Anthropic".to_owned();
+        for (event, begins) in [
+            (Event::Searches(None), false),
+            (Event::SearchAwaits(by()), false),
+            (Event::Searches(Some(by())), true),
+        ] {
+            drop(step(&mut run.session, event.clone()));
+            run.choose();
+            let began = matches!(run.phase, Phase::Running { .. });
+            assert_eq!(began, begins, "{event:?}");
+        }
     }
 
     #[test]
@@ -763,6 +805,7 @@ mod tests {
                 model: false,
                 effort: false,
                 limit: false,
+                search: false,
             };
             run.choose();
             let Some((Outcome::Failed(unknown), _)) = &run.ending else {
