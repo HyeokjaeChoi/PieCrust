@@ -217,7 +217,7 @@ fn response(line: &str) -> Result<Option<Event>, Rejected> {
     const KIND: &str = "response";
     let response: Response<'_> = parse(line, KIND)?;
     let error = response.error.unwrap_or_default();
-    if response.id.as_deref() == Some(TO_EXTENSION) {
+    if matches!(response.id.as_deref(), Some(RECONNECT | TO_EXTENSION)) {
         return Ok(None);
     }
     // As [`encode`] gave it to a prompt.
@@ -435,6 +435,9 @@ fn surrogate(escape: &str) -> Option<Half> {
 /// In the place of a number, for a prompt that is no word of the user.
 const TO_EXTENSION: &str = "piecrust";
 
+/// The id of [`reconnect`]. A prompt has a number.
+const RECONNECT: &str = "reconnect";
+
 /// A word of `PieCrust` to its extension, which takes it before the model could see it. No event
 /// says what came of it.
 pub(crate) fn to_extension(word: &str) -> Vec<u8> {
@@ -442,6 +445,15 @@ pub(crate) fn to_extension(word: &str) -> Vec<u8> {
         id: Some(TO_EXTENSION),
         streaming: Some("followUp"),
         message: Some(word),
+        ..Command::new("prompt")
+    })
+}
+
+/// A command of pi's own MCP. It goes to no model, and pi answers it like a prompt.
+pub(crate) fn reconnect(server: &str) -> Vec<u8> {
+    line(&Command {
+        id: Some(RECONNECT),
+        message: Some(&format!("/mcp reconnect {server}")),
         ..Command::new("prompt")
     })
 }

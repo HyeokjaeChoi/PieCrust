@@ -83,9 +83,9 @@ use piecrust_boundary::{
     Surroundings, Terminal, UserEnvironment, WithoutGit, not_chosen,
 };
 use piecrust_core::makers::{self, Maker};
-use piecrust_core::status::{Compacted, Order, Question, Report};
+use piecrust_core::status::{self, CommandOrigin, Compacted, Order, Question, Report};
 use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, goal, search, step};
-use piecrust_pi::{Decoder, Image, Rejected, aside, encode, encode_with, to_extension};
+use piecrust_pi::{Decoder, Image, Rejected, aside, encode, encode_with, reconnect, to_extension};
 use piecrust_protocol::aside::AsideAsk;
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
@@ -412,6 +412,8 @@ enum Next {
     NotSearching(String),
     /// The files are taken, or not in time, and the next run for the goal can begin.
     GoalReady(Option<Held>),
+    /// A server whose tools pi has asked for before the user signed in at it.
+    Late(String),
 }
 
 /// Reads the key that an order of the user needs, and then gives the order again.
@@ -768,6 +770,7 @@ impl Loop {
     }
 
     async fn until_over(&mut self, started: &Started, news: &mut News) -> Reason {
+        let surroundings = started.surroundings();
         // Set when the session begins to stop, and never moved while it does.
         let mut stopping = None;
         // Working through one large record can take seconds. A command that has waited for that goes
@@ -799,6 +802,7 @@ impl Loop {
                     }
                 }
             }
+            let asks_again = self.asks_again();
             let Self {
                 served,
                 session,
@@ -849,6 +853,9 @@ impl Loop {
                             chosen = opened(opening) => chosen,
                             switched = opened(opening_search) => switched,
                             ready = opened(readying) => ready,
+                            name = surroundings.sign_ins().late(), if asks_again => {
+                                Next::Late(name.to_string())
+                            }
                         }
                     } => Some(next),
                     // One less may be the last that a goal waited for.
@@ -917,6 +924,7 @@ impl Loop {
                         continue;
                     }
                 }
+                Next::Late(server) => reconnect(&server),
                 Next::Command(Some(Command::Abort(run))) => {
                     // A command of the user is no run: stopping it leaves what runs have left.
                     let (now, compacts, goes) = {
@@ -1208,6 +1216,23 @@ impl Loop {
     /// Whoever asks says so to the user where there is none.
     fn has_room(&self) -> bool {
         self.to_harness.capacity() > WAITING_WRITES / 2
+    }
+
+    /// Whether pi may ask a server for its tools again: while it has nothing to do, so that they do
+    /// not change under a run, and not while it plans. Without the command the words would go to
+    /// the model.
+    fn asks_again(&self) -> bool {
+        let session = self.session.borrow();
+        let (status, waits) = (session.status(), session.queue().waiting().next().is_some());
+        let is_mcp = |command: &status::Command| {
+            command.name.as_str() == "mcp" && command.origin == CommandOrigin::Harness
+        };
+        let rests = session.turn() == Turn::Idle && !session.shell_runs() && !waits;
+        rests
+            && status.compacting.is_none()
+            && !session.plans()
+            && status.commands.iter().any(is_mcp)
+            && self.has_room()
     }
 
     /// Stops the run. Before the screen says so, nothing that waits for an approval can start.
