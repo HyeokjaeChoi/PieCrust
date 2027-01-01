@@ -71,6 +71,8 @@
 #![deny(clippy::indexing_slicing)]
 
 #[cfg(unix)]
+mod agents;
+#[cfg(unix)]
 pub mod apart;
 pub mod approvals;
 #[cfg(unix)]

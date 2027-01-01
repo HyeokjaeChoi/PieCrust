@@ -268,6 +268,8 @@ pub enum Order {
         model: String,
         on: bool,
     },
+    /// Let the agent ask a stronger model of the same maker for advice, or no longer.
+    Advice(bool),
     /// The session may cost so much, in millionths of a dollar. `None` is no limit.
     Limit(Option<u64>),
     /// Let the maker with this name search the web for the agent from now on, or nobody. The user
@@ -357,7 +359,7 @@ impl Status {
             Order::RefusePlan => self.note(PLAN).is_some(),
             Order::Fast { model, .. } => FAST.contains(&model.as_str()),
             Order::Fallback { model, .. } => all_stand_ins().contains(model.as_str()),
-            Order::Limit(_) => true,
+            Order::Advice(_) | Order::Limit(_) => true,
             Order::Search(by) => by.as_ref().is_none_or(|by| by == search::BY.id),
         }
     }

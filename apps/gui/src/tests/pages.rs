@@ -619,7 +619,7 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             "지침과 기억",
             'i',
             Some(Ask::Instructions),
-            ("AGENTS.md · 내 전역", "PieCrust가 덧붙인 설명", 5),
+            ("AGENTS.md · 내 전역", "PieCrust가 덧붙인 설명", 7),
         ),
     ] {
         // High enough to build all of it.

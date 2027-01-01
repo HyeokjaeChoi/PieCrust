@@ -75,3 +75,11 @@ _Avoid_: 롤백, 체크포인트, 리셋
 **탐색자**:
 에이전트가 찾아보는 일을 맡기는, 같은 샌드박스 안의 다른 모델. 읽기만 하도록 꾸몄을 뿐이고 권한은 에이전트와 같다. 대화를 모르고, 사용자에게 묻지 못하며, 다른 탐색자를 띄우지 못한다. 상태, 모델, 답은 안에서 온 말이다. 작업 패널에 따로 보인다.
 _Avoid_: 서브에이전트, 읽기 전용 에이전트
+
+**Own agent** (`내 에이전트`):
+A role that the user writes down as a file in their own folder: name, description, model, tools and instructions. The agent calls it and gives it a task, as it does with an explorer. It runs in the same sandbox with the same rights as the agent. A file of the same shape in a repository is not an own agent.
+_Avoid_: 서브에이전트, 커스텀 에이전트, 팀원
+
+**Advice** (`조언`):
+One hard question that the agent asks once of a stronger model of the maker chosen now. The adviser sees only the text and files that the agent picked for it, and has no tools.
+_Avoid_: 오라클, 어드바이저, 자문

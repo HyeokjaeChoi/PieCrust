@@ -358,6 +358,7 @@ impl Session {
             | Order::Effort(_)
             | Order::Fast { .. }
             | Order::Fallback { .. }
+            | Order::Advice(_)
             | Order::Limit(_)
             | Order::Search(_) => self.turn != Turn::Ended,
             Order::Plan(plans) => self.turn != Turn::Ended && *plans != self.plans,
@@ -612,7 +613,11 @@ impl Session {
                 return Vec::new();
             }
             // The session process does it, and says so with an event of its own.
-            Order::Fast { .. } | Order::Fallback { .. } | Order::Limit(_) | Order::Search(_) => {
+            Order::Fast { .. }
+            | Order::Fallback { .. }
+            | Order::Advice(_)
+            | Order::Limit(_)
+            | Order::Search(_) => {
                 return Vec::new();
             }
             Order::Model(_) | Order::Effort(_) => {}

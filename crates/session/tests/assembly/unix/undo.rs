@@ -167,6 +167,65 @@ fn first(ui: &Ui) -> Tried<ItemId> {
     messages.first().copied().ok_or_else(|| "none".to_owned())
 }
 
+/// The child has changed the files, and the message that started it is what the user takes back.
+pub(crate) fn cp21_undo_leaves_out_what_an_agent_of_the_user_changed() -> Tried {
+    let root = Root::new()?;
+    let task = json!({ "tasks": [{ "agent": "fixes", "task": "fix it" }] });
+    let script = [
+        Reply::Message(vec![Block::tool("run_agent", task.to_string())]),
+        writes("edited", "child"),
+        writes("deep/added", "child"),
+        done(),
+        done(),
+        writes("later", "agent"),
+        done(),
+        done(),
+    ];
+    let home = Home::new(&root, script)?;
+    let kept = home.places.kept();
+    fs::create_dir_all(kept).map_err(said)?;
+    let folder = kept.join("agents");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(kept, fs::Permissions::from_mode(0o700)).map_err(said)?;
+        fs::create_dir(&folder).map_err(said)?;
+    }
+    fs::write(
+        folder.join("fixes.md"),
+        "---\ndescription: fixes\ntools: Read, Write\n---\nFix it.\n",
+    )
+    .map_err(said)?;
+    home.put("edited", "before")?;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    ui.ways_back()?;
+    home.holds(&[("edited", "child"), ("deep/added", "child")])?;
+    ui.turn()?;
+
+    let message = first(&ui)?;
+    let look = ui.look(At::Message(message))?;
+    let of_child: Vec<_> = listed(&look)
+        .into_iter()
+        .filter(|(_, _, mark)| *mark != '-')
+        .map(|(path, effect, _)| (path, effect))
+        .collect();
+    let expected = vec![
+        ("deep/added", Effect::Goes),
+        ("edited", Effect::Changes),
+        ("later", Effect::Goes),
+    ];
+    same("the first message", of_child, expected)?;
+    let second = mine(&ui.session).get(1).copied().ok_or("no second")?;
+    let since = ui.look(At::Message(second))?;
+    let since: Vec<&str> = listed(&since).iter().map(|(path, ..)| *path).collect();
+    same("the second one", since, vec!["later"])?;
+
+    let branch = ui.branch_with(7, message, all(&look))?;
+    let mut ui = home.go(ui, &branch)?;
+    home.holds(&[("edited", "before"), ("deep/added", ""), ("later", "")])?;
+    ui.end()
+}
+
 pub(crate) fn cp21_undo_takes_a_change_of_the_user_along() -> Tried {
     let root = Root::new()?;
     let script = [

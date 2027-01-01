@@ -290,3 +290,23 @@ fn cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation() {
         assert_eq!(lies(&ui, "/transcript/"), conversation, "{size:?}");
     }
 }
+
+#[test]
+fn cp26_gui_switch_for_advice_says_no_price_or_sends_another_order() {
+    const NAME: &str = "더 센 모델에게 조언받기";
+    let off = fixtures::costs();
+    let about = off.groups()[2].switches[0].about.clone();
+    assert!(about.contains("Opus 5.5에게 약 $"), "{about}");
+    let mut ui = counted(HIGH, off.clone());
+    assert!(ui.texts().contains(&about), "{:#?}", ui.texts());
+    assert!(checks(&ui).contains(&(NAME.into(), false)));
+    ui.click("checkbox", NAME);
+    assert_eq!(ui.sent(), [Command::Order(Order::Advice(true))]);
+    ui.events([Event::Costs(Cost {
+        advice: true,
+        ..off
+    })]);
+    assert!(checks(&ui).contains(&(NAME.into(), true)));
+    ui.click("checkbox", NAME);
+    assert_eq!(ui.sent(), [Command::Order(Order::Advice(false))]);
+}
