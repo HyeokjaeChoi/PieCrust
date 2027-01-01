@@ -1,10 +1,11 @@
 //! The panel of the parts of a team (ADR 0025), and what the app does for them while it is closed.
 
-use piecrust_client::{Ask, Command, State, parts};
+use piecrust_client::parts::{AGAIN, proposal, running};
+use piecrust_client::{Ask, Command, State};
 
 use super::{Panel, Side};
 use crate::app::App;
-use crate::pages::parts as pages;
+use crate::pages::parts;
 pub(super) use crate::pages::parts::Page;
 use crate::shared::kit::{FORK, Tx, col};
 use crate::shared::sight::Sight;
@@ -14,7 +15,7 @@ pub(super) const PANEL: Panel = Panel {
     id: "parts",
     side: Side::Right,
     often: false,
-    name: pages::NAME,
+    name: parts::NAME,
     icon: &FORK,
     key: ("P", true),
     width: (240.0, 360.0, 800.0),
@@ -27,7 +28,7 @@ pub(super) const PANEL: Panel = Panel {
         let entries = app.sessions.entries();
         let lead = app.desk.id().unwrap_or_default();
         let page = &app.beside.parts;
-        let page = pages::view(page, session, entries, lead, k, PORT, covers);
+        let page = parts::view(page, session, entries, lead, k, PORT, covers);
         col().key("parts").min_h(0.0).w(place.width).child(page)
     },
 };
@@ -41,7 +42,7 @@ const PORT: Port<App, Page> = Port {
 impl App {
     /// Asks what a start means now, and for the list that has the parts.
     pub(in crate::app) fn read_parts(&mut self) {
-        if let Some(proposal) = parts::proposal(self.chat.session()) {
+        if let Some(proposal) = proposal(self.chat.session()) {
             self.beside.parts.asks(&proposal);
             self.look(Ask::Parts(proposal));
         }
@@ -57,11 +58,9 @@ impl App {
         }
         let lead = self.desk.id().unwrap_or_default();
         let runs = self.desk.state() == State::Attached
-            && parts::running(self.sessions.entries(), lead)
-                .next()
-                .is_some();
+            && running(self.sessions.entries(), lead).next().is_some();
         if runs {
-            let again = parts::AGAIN.as_secs_f64();
+            let again = AGAIN.as_secs_f64();
             let mut due = *self.parts_due.get_or_insert(now + again);
             if now >= due {
                 self.desk.send(Command::ListSessions).ok();
