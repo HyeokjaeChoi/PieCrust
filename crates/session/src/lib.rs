@@ -906,9 +906,9 @@ impl Loop {
                     self.show_costs();
                     let runs = self.session.borrow().goal_next() == Some(goal::Next::Run);
                     if runs && self.is_clear() && self.is_watched() {
-                        let told = self.step(Event::GoalNext);
-                        drop(held);
-                        told
+                        // The files stay taken until the run has begun.
+                        let _taken = held;
+                        self.step(Event::GoalNext)
                     } else {
                         #[cfg(unix)]
                         if let (Some(recorder), Some(held)) = (&self.recorder, held) {
