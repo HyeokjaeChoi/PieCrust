@@ -126,6 +126,15 @@ impl Handle {
                 let (hooks, asked) = (self.hooks.clone(), asked.clone());
                 Found::Plugins(beside(move || hooks.answer(&asked).map(Box::new)).await)
             }
+            Ask::PluginFolder(place) => {
+                let (hooks, place) = (self.hooks.clone(), place.clone());
+                Found::PluginFolder(beside(move || hooks.folder(&place).map(Box::new)).await)
+            }
+            Ask::PluginFile { hash, path } => {
+                let (hooks, hash, wanted) = (self.hooks.clone(), hash.clone(), path.clone());
+                let read = beside(move || hooks.file(&hash, &wanted)).await;
+                Found::PluginFile(path.clone(), read)
+            }
         }
     }
 }

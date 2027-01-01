@@ -28,7 +28,8 @@ pub const SIGN_OUT: &str = "로그아웃";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpServer {
     pub name: String,
-    pub place: &'static str,
+    /// Where it runs, and the plugin that brings it.
+    pub place: String,
     pub state: String,
     pub tone: Tone,
     /// Who says so.
@@ -144,7 +145,11 @@ pub fn mcp_servers(mcp: &Mcp, status: &Status) -> Vec<McpServer> {
         match &server.place {
             Place::Inside { command } => {
                 let note = status.note(&format!("piecrust.mcp.{name}"));
-                inside(name, command, note.map(Text::as_str))
+                let mut shown = inside(name, command, note.map(Text::as_str));
+                if let Some(plugin) = &server.plugin {
+                    shown.place = format!("로컬 · 플러그인 {}", plugin.as_str());
+                }
+                shown
             }
             Place::Remote(server) => remote(name, server),
         }
@@ -161,7 +166,7 @@ fn inside(name: &str, command: &[Text], note: Option<&str>) -> McpServer {
     let parts: Vec<&str> = command.iter().map(Text::as_str).collect();
     let mut shown = McpServer {
         name: name.to_owned(),
-        place: "로컬",
+        place: "로컬".to_owned(),
         state: "아직 알 수 없음".to_owned(),
         tone: Tone::Plain,
         source: INSIDE,
@@ -352,7 +357,7 @@ fn remote(name: &str, server: &Remote) -> McpServer {
     });
     McpServer {
         name: name.to_owned(),
-        place: "원격",
+        place: "원격".to_owned(),
         state,
         tone,
         source: OUTSIDE,
@@ -387,6 +392,7 @@ mod tests {
         let servers = places.into_iter().map(|(name, place)| Server {
             name: Text::new(name),
             place,
+            plugin: (name == "brought").then(|| Text::new("fmt")),
         });
         Mcp {
             file: Text::new("~/mcp.toml"),

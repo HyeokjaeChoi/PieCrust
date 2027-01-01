@@ -15,7 +15,7 @@ use crate::instructions::Instructions;
 use crate::jobs::Commands;
 use crate::mcp::Mcp;
 use crate::memory::{Memory, Remember};
-use crate::plugins::{Manage, Plugins};
+use crate::plugins::{Candidate, Manage, Plugins};
 use crate::points::{At, Look, Restore, WaysBack};
 use crate::review::{Discarded, Review};
 use crate::terminal::{Screen, TerminalAsk};
@@ -74,8 +74,16 @@ pub enum Ask {
     /// The user's yes or no to a skill of the workspace, by its name, as
     /// [`Instructions`] shows it. Answered with [`Found::Instructions`].
     Skill(Text, bool),
-    /// Shows the user's hooks, or turns them on and off.
+    /// Shows the user's hooks and plugins, or changes something of them.
     Plugins(Manage),
+    /// What the folder at this path would bring as a plugin. It is read and kept until the next
+    /// one, and nothing of it runs. The path is absolute or begins with `~/`.
+    PluginFolder(String),
+    /// All of a file of what was read last, if it still has this hash.
+    PluginFile {
+        hash: Text,
+        path: Text,
+    },
 }
 
 /// The answer to the [`Ask`] of the same name. `Err` is a sentence for the user.
@@ -108,6 +116,9 @@ pub enum Found {
     Withdrawn(u16, Result<(), Text>),
     /// All of them after what was asked, or why it did not happen.
     Plugins(Result<Box<Plugins>, Text>),
+    PluginFolder(Result<Box<Candidate>, Text>),
+    /// With an escape for what would not show.
+    PluginFile(Text, Result<Text, Text>),
 }
 
 impl Found {
@@ -137,6 +148,8 @@ impl Found {
             Ask::Offer(port) => Self::Offered(*port, Err(why)),
             Ask::Withdraw(port) => Self::Withdrawn(*port, Err(why)),
             Ask::Plugins(_) => Self::Plugins(Err(why)),
+            Ask::PluginFolder(_) => Self::PluginFolder(Err(why)),
+            Ask::PluginFile { path, .. } => Self::PluginFile(path.clone(), Err(why)),
         }
     }
 }
