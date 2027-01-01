@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use crate::{DOLLAR, NOW, limited};
 
-/// Four cents, whatever the description is.
-const OF_XAI: u64 = 40_000;
+/// An image costs four cents, whatever the description is, and a blocked description may cost five.
+const OF_XAI: u64 = 50_000;
 /// 1,449 tokens of an image for 30 dollars a million.
 const OF_OPENAI: u64 = 43_470;
 
@@ -56,7 +56,7 @@ fn cp26_cost_of_an_image_is_left_out_or_too_low() {
         // Ten billion ticks are a dollar.
         (&XAI, OF_XAI, ticks(400_000_000), 40_000, 0, 0),
         (&XAI, OF_XAI, ticks(500_000_001), 50_001, 0, 0),
-        (&XAI, OF_XAI, ticks(1), OF_XAI, 0, 0),
+        (&XAI, OF_XAI, ticks(1), 40_000, 0, 0),
         (&XAI, OF_XAI, json!({}), OF_XAI, 1, 0),
         (
             &XAI,

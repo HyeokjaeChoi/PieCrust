@@ -696,8 +696,8 @@ impl Ledger {
         self.hold(hold)
     }
 
-    /// Whether a request for one image of this maker may be sent. `amount` is what the documents say
-    /// of its price, and `bounds` whether that is the most it can be.
+    /// Whether a request for one image of this maker may be sent. `amount` is the most that
+    /// it can cost if it `bounds` that, or else an estimate.
     pub(crate) fn admit_image(
         &mut self,
         maker: &str,

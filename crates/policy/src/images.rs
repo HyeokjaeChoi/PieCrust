@@ -51,9 +51,9 @@ pub struct By {
     form: Form,
     /// Of one image, in millionths of a dollar.
     pub price: u64,
-    /// Whether the documents give that price for an image, whatever its description. Otherwise it is
-    /// an estimate, and no limit can hold.
-    pub bounds: bool,
+    /// The most that one request can cost, whatever its description, if the documents say it.
+    /// Otherwise the price is an estimate, and no limit can hold.
+    pub most: Option<u64>,
     /// Whether anybody has made an image there with a real key.
     pub tried: bool,
 }
@@ -65,13 +65,15 @@ enum Form {
     OpenAi,
 }
 
-/// `medium` has no price in its documents, and `low` is what it takes by itself for a new image.
+/// `medium` has no price in its documents, and `low` is what it takes by itself for a new image. A
+/// request that breaks its rules costs $0.05 before anything is made. Its documents say that of
+/// another API, and do not say that this one is free of it.
 pub static XAI: By = By {
     maker: &makers::XAI,
     target: "/v1/images/generations",
     form: Form::Xai,
     price: 40_000,
-    bounds: true,
+    most: Some(50_000),
     tried: false,
 };
 
@@ -82,7 +84,7 @@ pub static OPENAI: By = By {
     target: "/v1/images/generations",
     form: Form::OpenAi,
     price: 43_470,
-    bounds: false,
+    most: None,
     tried: false,
 };
 
@@ -247,8 +249,8 @@ pub struct Pictured {
     pub by: String,
     /// Whether it has left, `None` if nobody knows.
     pub left: Option<bool>,
-    /// In millionths of a dollar, as far as it is known. The price of one that has left until its
-    /// answer is there, if the documents give one. It means nothing for one that has not left.
+    /// In millionths of a dollar, as far as it is known. The most of one that has left until its
+    /// answer is there, if the documents give it. It means nothing for one that has not left.
     pub cost: Option<u64>,
 }
 
@@ -278,7 +280,8 @@ impl Listed for Pictured {
     }
 
     fn hold(by: &By, ledger: &mut Ledger) -> Result<Hold, NotSent> {
-        ledger.admit_image(by.maker.name, by.price, by.bounds)
+        let amount = by.most.unwrap_or(by.price);
+        ledger.admit_image(by.maker.name, amount, by.most.is_some())
     }
 
     fn request(description: &Description, by: &By) -> (&'static Maker, &'static str, Vec<u8>) {
@@ -333,7 +336,7 @@ impl By {
         match end {
             End::Free => Some(0),
             End::Paid(cost) => Some(*cost),
-            End::Unsaid | End::Counted(_) | End::Cut { .. } => self.bounds.then_some(self.price),
+            End::Unsaid | End::Counted(_) | End::Cut { .. } => self.most,
         }
     }
 }

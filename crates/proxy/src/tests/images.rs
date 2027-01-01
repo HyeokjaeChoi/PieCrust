@@ -40,6 +40,8 @@ const ANSWER: &str = r#"{"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUgAA","url":"h
 const MADE: &str =
     r#"{"failed":false,"kind":"png","cost":40000,"data":"iVBORw0KGgoAAAANSUhEUgAA"}"#;
 const COST: u64 = 40_000;
+/// What xAI takes for a blocked description is more, and nobody knows whether one was.
+const MOST: u64 = 50_000;
 /// 20 tokens of text at 5 dollars a million, and 1,132 of an image at 30.
 const COST_AT_OPENAI: u64 = 100 + 33_960;
 
@@ -314,11 +316,11 @@ async fn cp26_image_is_not_counted_where_it_is_made() {
     assert!(painters.openai.try_recv().is_err());
 
     world.images.switch(Some(&XAI));
-    world.limit(COST_AT_OPENAI + COST - 1);
+    world.limit(COST_AT_OPENAI + MOST - 1);
     let reply = world.image(BODY).await;
     assert!(refused(&reply).contains("out of budget"), "{reply:?}");
     assert!(painters.xai.try_recv().is_err());
-    world.limit(COST_AT_OPENAI + COST);
+    world.limit(COST_AT_OPENAI + MOST);
     assert_eq!(world.image(BODY).await.body, MADE);
     assert_eq!(world.settled().await.spent, COST_AT_OPENAI + COST);
     assert_eq!(world.news(), []);
@@ -335,12 +337,12 @@ async fn cp26_image_that_was_cut_off_costs_nothing() {
         "HTTP/1.1 302 Found\r\nlocation: https://evil.example/\r\ncontent-length: 0\r\n\r\n";
     let (sent, unknown) = (Some(true), None);
     for (answer, left, spent, guessed, word) in [
-        (long, sent, COST, 1, "did not come"),
-        (cut, sent, COST, 1, "did not come"),
-        (blocked, sent, COST, 1, "rules"),
-        (half, sent, COST, 1, "rules"),
-        (redirect, unknown, COST, 1, "did not come"),
-        (head("200 OK", "{}"), sent, COST, 1, "no image"),
+        (long, sent, MOST, 1, "did not come"),
+        (cut, sent, MOST, 1, "did not come"),
+        (blocked, sent, MOST, 1, "rules"),
+        (half, sent, MOST, 1, "rules"),
+        (redirect, unknown, MOST, 1, "did not come"),
+        (head("200 OK", "{}"), sent, MOST, 1, "no image"),
         (head("500 Error", "{}"), sent, 0, 0, "error now"),
         (head("401 No", "{}"), sent, 0, 0, "key"),
     ] {
@@ -402,11 +404,11 @@ async fn cp26_image_that_nobody_waits_for_costs_nothing() {
     let reply = world.image(BODY).await;
     assert!(refused(&reply).contains("still being made"), "{reply:?}");
     drop(client);
-    assert_eq!(world.settled().await.spent, COST);
-    assert_eq!(world.pictured(), [fox(None, Some(COST))]);
+    assert_eq!(world.settled().await.spent, MOST);
+    assert_eq!(world.pictured(), [fox(None, Some(MOST))]);
 
     let reply = timeout(PATIENCE, world.image(BODY)).await.unwrap();
     assert!(reply.body.contains("did not come"), "{reply:?}");
-    assert_eq!(world.settled().await.spent, 2 * COST);
-    assert_eq!(world.pictured(), [(); 2].map(|()| fox(None, Some(COST))));
+    assert_eq!(world.settled().await.spent, 2 * MOST);
+    assert_eq!(world.pictured(), [(); 2].map(|()| fox(None, Some(MOST))));
 }
