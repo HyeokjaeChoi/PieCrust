@@ -294,11 +294,8 @@ fn rewrite(
             }
             (name, value) if name == maker.way.maximum() => {
                 // A router finds nobody for an answer that is longer than the model gives.
-                match value
-                    .count()
-                    .filter(|most| known.server.is_some() && *most > known.longest)
-                {
-                    Some(_) => body.push_str(&known.longest.to_string()),
+                match value.count().filter(|_| known.server.is_some()) {
+                    Some(most) => body.push_str(&most.min(known.longest).to_string()),
                     None => write(value, &mut body),
                 }
                 max_tokens = start..body.len();
