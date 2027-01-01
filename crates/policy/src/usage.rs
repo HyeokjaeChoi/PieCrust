@@ -235,11 +235,10 @@ impl Meter {
             self.poisoned = true;
             return;
         };
+        // What stands before a reason is not trusted before a real key has shown it.
         if self.ended {
             let model = self.model.clone().unwrap_or_default();
             self.counted = Some(vec![(model, tokens)]);
-        } else if self.way.is_some_and(|way| way.begins()) {
-            self.begun = Some(tokens);
         }
     }
 

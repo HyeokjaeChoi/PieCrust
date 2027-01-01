@@ -547,7 +547,7 @@ fn cp26_thinking_of_google_is_left_out() {
     let text = stream(&base) + &event(&json!([]), &last);
     assert_eq!(read(&text), counted(100, 0, 25));
 
-    // An answer that is cut before a reason costs what was said so far.
+    // What was said before a reason is not trusted until a real key has shown it.
     let so_far = json!({"promptTokenCount": 100, "candidatesTokenCount": 5,
         "thoughtsTokenCount": 10, "totalTokenCount": 115});
     let text = event(
@@ -563,18 +563,13 @@ fn cp26_thinking_of_google_is_left_out() {
     else {
         panic!("it was counted");
     };
-    let tokens = Tokens {
-        write: 100,
-        output: 15,
-        ..Tokens::default()
-    };
-    assert_eq!((by.as_deref(), begun), (Some(NEON), Some(tokens)));
+    assert_eq!((by.as_deref(), begun), (Some(NEON), None));
     assert_eq!((after, by_user), (AFTER, false));
     assert_eq!(read(&text), End::Unsaid);
     // It gave up in the middle.
     let error = json!({"error": {"code": 503, "message": "m", "status": "UNAVAILABLE"}});
     let end = read(&(text + &format!("data: {error}\n\n")));
-    assert!(matches!(end, End::Cut { begun: Some(seen), .. } if seen == tokens));
+    assert!(matches!(end, End::Cut { begun: None, .. }));
     // One piece of JSON instead of a stream says nothing.
     let piece = json!({"candidates": [], "usageMetadata": usage}).to_string();
     assert_eq!(read(&piece), End::Unsaid);
