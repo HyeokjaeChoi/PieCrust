@@ -39,8 +39,8 @@
 | CP-28 **(새로 더함, 소유자 승인 전)** | ACP로 붙은 편집기에서는 아무것도 승인되지 않는다. 무엇을 보내도 같고, 승인을 기다린다는 말과 답이 없어 거절됐다는 말은 편집기에 보인다. 편집기가 주는 파일 기능, 터미널, MCP 서버는 쓰지 않는다. 편집기가 보낸 내용은 첨부 파일의 규칙을 지나고, `file:` 주소가 닫힌 파일이면 들어가지 않는다. stdout에는 프로토콜만 나가고, 안에서 온 글은 그림이나 HTML 태그로 그려지지 않는다. 편집기가 죽어도 도는 일은 끝까지 돈다. **빈틈:** 사용자의 권한으로 도는 악의적인 편집기는 막지 못한다. `file:`이 아닌 주소에서 닫힌 파일을 찾는 것과 PieCrust의 줄에 다는 표시는 도움일 뿐이다([ADR 0017](adr/0017-editors-over-acp.md)) | 편집기의 설정이 사용자 대신 승인한다. 샌드박스가 막은 파일이 안으로 들어간다 | 가짜 편집기를 pipe로 이어 진짜 세션 프로세스, 샌드박스, pi로 돌린다. 허락하는 답을 꾸며 보내고, 깨진 줄과 너무 긴 줄을 보내고, 도중에 죽이고, 둘을 붙인다 | 심은 버그를 시험이 잡는다 | M7 |
 | CP-29 **(새로 더함, 소유자 승인 전)** | 훅과 플러그인은 pi와 같은 샌드박스 안에서만 돌고, 사용자가 자기 폴더에 두었거나 이름, 온 곳, 명령을 보고 켠 바로 그 내용만 돈다. 저장소의 훅은 돌지 않는다. 훅은 승인에 답하지 못하고, 정책을 넓히지 못하고, 밖의 경고를 지우지 못한다. 훅의 말은 PieCrust의 말이나 사용자의 말로 그려지지 않는다. 훅은 안전장치가 아니고 화면이 그렇게 말한다([ADR 0018](adr/0018-hooks-and-plugins.md)) | 저장소를 여는 것만으로 남의 명령이 돈다. 에이전트가 다음 세션에 남는다. 훅의 허락으로 묻지 않은 일이 나간다 | 진짜 pi와 가짜 모델로 저장소의 설정, 안에서의 쓰기, 읽기, 네트워크, `allow`를 준 뒤의 승인을 본다. parser 단위와 property | parser의 놓친 mutant 0 | M7 |
 | CP-30 **(새로 더함, 소유자 승인 전)** | 세션의 내용은 사용자가 그 세션에서 **마지막으로 고른** 모델의 제공사에만 간다. 고른 때부터 그렇고, pi가 아직 받아들이지 않았거나 실패했어도 앞의 제공사로 새 요청이 나가지 않는다. 키를 읽는 동안에는 아무 데도 가지 않는다. 이미 오고 있는 답은 끝까지 온다. pi나 안의 코드가 하는 말은 아무것도 열지 않는다. 갈라내거나 다시 연 세션도 사용자가 마지막으로 고른 모델로 가고, 그 모델이 표에 없어졌으면 고를 때까지 아무 데도 가지 않는다. 키는 표에 적힌 자기 제공사의 host와 경로에만 붙고, 그 제공사의 모델에만 쓴다. 표에 없는 모델과 모르는 필드는 나가지 않는다([ADR 0019](adr/0019-model-makers.md)). | 고르지 않은 회사로 코드가 나간다. 키가 다른 회사로 간다 | 제공사마다 표식 키를 심고 도착한 요청을 비교. 거짓말하는 pi, 고른 모델을 받아들이지 않는 pi, 안에서 고친 세션 파일. 진짜 pi와 가짜 서버로 표의 모델 전부 | mutant 0 | M7 |
-| CP-31 **(새로 더함, 소유자 승인 전)** | 목표는 사용자만 UI에서 정한다. 다음 실행을 보낼지는 샌드박스 밖에서 정하고, 사용자가 정한 실행의 수를 넘지 않는다. 중단은 실행과 실행 사이에도 목표를 끝낸다. 붙은 UI가 없거나, 계획 모드거나, 비용 한도에 닿았거나, 모델이 오류로 끝났거나, 세션을 다시 열었으면 새 실행을 시작하지 않는다. 이어 가는 실행은 승인을 대신하지 않고, 묻지 않고 나가는 MCP 호출의 수를 다시 채우지 않는다. 이루었다는 것은 에이전트의 말로만 보인다([ADR 0022](adr/0022-goal-and-side-question.md)). **빈틈:** 실행 하나의 길이는 묶지 않는다 | 자리를 비운 사이에 끝없이 돌고 돈을 쓴다. 멈췄다고 믿는다. 이루지 않은 것을 이루었다고 믿는다 | 상태 순서의 단위와 property. 진짜 pi와 가짜 모델로 한 바퀴, 중단, UI가 떠난 때, 다시 열기 | 놓친 mutant 0 | M7 |
-| CP-32 **(새로 더함, 소유자 승인 전)** | 곁질문은 사용자만 UI에서 하고, 고른 모델에 비용 한도 안에서 나간다. 질문과 답은 대화, pi의 기록, 저장하는 대화, 다음 요청에 들어가지 않는다. 모델이 도구를 불러도 실행하지 않는다. 도는 실행을 멈추거나 바꾸지 않는다([ADR 0022](adr/0022-goal-and-side-question.md)). **빈틈:** pi의 기록에 남기지 않는 것은 안의 확장이 지킨다 | 곁에서 물은 말이 일의 방향을 바꾸거나 기록에 남는다. 세지 않은 돈이 나간다 | 진짜 pi와 가짜 모델로 실행 도중에 묻고, 도착한 요청과 디스크의 기록을 본다 | 놓친 mutant 0 | M7 |
+| CP-31 **(new, not yet approved by the owner)** | Only the user sets a goal, in a UI. Whether the next run is sent is decided outside the sandbox, and never more runs than the user set. A stop ends the goal also between two runs. No new run starts when no UI is attached, in plan mode, at the cost limit, after the model ended with an error, or after the session was opened again. A run that goes on does not stand in for an approval and does not fill the number of MCP calls that go out without asking again. That the goal is reached is shown only as the agent's word ([ADR 0022](adr/0022-goal-and-side-question.md)). **Gap:** the length of one run is not limited | It runs without end and spends money while the user is away. The user believes that it has stopped. The user believes that something is reached that is not | Unit and property tests of the order of states. With real pi and the fake model: one full round, a stop, a UI that leaves, opening again | 0 missed mutants | M7 |
+| CP-32 **(new, not yet approved by the owner)** | Only the user asks a side question, in a UI, and it goes to the chosen model within the cost limit. Question and answer do not enter the conversation, pi's record, the saved conversation or the next request. A tool that the model calls is not run. It does not stop or change a run that goes on ([ADR 0022](adr/0022-goal-and-side-question.md)). **Gap:** keeping it out of pi's record is the job of the extension inside | What was asked on the side turns the work in another direction or stays in the record. Money goes out that is not counted | With real pi and the fake model: ask during a run, and look at the requests that arrive and at the records on disk | 0 missed mutants | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -85,9 +85,9 @@ M7의 원격 MCP 서버가 더한 것은 CP-20과 다른 CP의 MCP 호출 부분
 M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`의 시험은 약속대로 전화하는 가짜 서버를 쓴다. `session`의 시험은 진짜 샌드박스에서 Node 서버를 띄우고, 같은 port에 밖의 덫을 놓는다. macOS에서는 Node에 끼운 파일이, Linux와 WSL2에서는 `piecrust-inside`가 전화하므로 두 OS에서 저마다 돈다. 끼운 파일의 나머지 경우는 `packages/pi-extension/test/serve.test.ts`가 본다. 화면의 시험은 경고 없이, 또는 늦게 온 답으로 브라우저가 열리는지 본다(CP-25). 안에서 온 글이 목록을 꾸미지 못하고(CP-10), 내준 서버를 찾아 닫을 수 있다(CP-12).
 
 M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `sandbox`의 시험은 진짜 셸을 진짜 장치에 띄워 다른 터미널을 노리고, 같은 일을 에이전트의 샌드박스와 샌드박스 밖에서도 해 본다. `boundary::terminal`의 시험은 격자와 키의 번호를 본다. 조립한 세션에서는 진짜 pi 옆에서 셸을 돌린다. 끝난 것은 이름 있는 pipe로 안다.
-M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. `assembly`의 테스트는 진짜 pi와 안의 도구로 검색하고, 안의 코드가 켜려고 하는 여러 모양과 다시 연 세션을 넣고, 가짜 API에 도착한 검색어를 사용자의 목록과 비교한다. TUI의 테스트는 켜는 질문이 다 보일 때만 켜지는지 본다. GUI의 스위치는 아직 없다.
+M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. `assembly`의 테스트는 진짜 pi와 안의 도구로 검색하고, 안의 코드가 켜려고 하는 여러 모양과 다시 연 세션을 넣고, 가짜 API에 도착한 검색어를 사용자의 목록과 비교한다. TUI의 테스트는 켜는 질문이 다 보일 때만 켜지는지 본다. GUI의 테스트도 같고, 질문이 뜻을 잃으면 없어지는지, 환경을 읽지 못해도 끌 수 있는지 본다.
 
-M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 첫 모델의 키가 없는 세션이 고르기 전에 아무 데도 보내지 않는지도 본다. `core`와 `tui`의 테스트는 문서가 말하지 않은 것을 화면이 그렇게 적는지, 키 없는 제공사를 고를 수 있는 것처럼 보이지 않는지 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`). Chat 프로토콜의 아홉 제공사는 `policy/tests/chat.rs`가 본다: 제공사가 스스로 찾거나 여는 도구와 주소가 어느 자리에서든 거부되는지, 답의 길이를 묶는 필드가 없으면 나가지 않는지, `usage`의 여러 모양을 바르게 세는지.
+M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 첫 모델의 키가 없는 세션이 고르기 전에 아무 데도 보내지 않는지도 본다. `core`와 `tui`의 테스트는 문서가 말하지 않은 것을 화면이 그렇게 적는지, 키 없는 제공사를 고를 수 있는 것처럼 보이지 않는지 본다. `gui`의 테스트는 메뉴와 키 화면에서 같은 것을 보고, 키 화면에 입력란이 없는지 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`). Chat 프로토콜의 아홉 제공사는 `policy/tests/chat.rs`가 본다: 제공사가 스스로 찾거나 여는 도구와 주소가 어느 자리에서든 거부되는지, 답의 길이를 묶는 필드가 없으면 나가지 않는지, `usage`의 여러 모양을 바르게 세는지.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -1896,6 +1896,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-21 | `cp21_refused_prompt_ends_the_recording_of_a_later_run` | linux |
 | CP-21 | `cp21_change_after_a_refused_prompt_counts_as_the_agents` | macos |
 | CP-21 | `cp21_change_after_a_refused_prompt_counts_as_the_agents` | linux |
+| CP-08 | `cp08_prompt_that_waits_for_the_files_holds_up_the_end` | macos |
+| CP-08 | `cp08_prompt_that_waits_for_the_files_holds_up_the_end` | linux |
 | CP-21 | `cp21_way_back_goes_early_or_unsaid` | macos |
 | CP-21 | `cp21_way_back_goes_early_or_unsaid` | linux |
 | CP-21 | `cp21_full_disk_loses_a_file` | macos |
@@ -2562,6 +2564,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-31 | `cp31_goal_goes_on_without_a_ui_or_in_the_next_process` | linux |
 | CP-31 | `cp31_files_of_a_later_run_stay_or_count_as_the_users` | macos |
 | CP-31 | `cp31_files_of_a_later_run_stay_or_count_as_the_users` | linux |
+| CP-31 | `cp31_end_while_the_next_run_waits_for_the_files_never_comes` | macos |
+| CP-31 | `cp31_end_while_the_next_run_waits_for_the_files_never_comes` | linux |
 | CP-31 | `cp31_side_question_near_the_limit_ends_the_goal` | macos |
 | CP-31 | `cp31_side_question_near_the_limit_ends_the_goal` | linux |
 | CP-31 | `cp31_stop_between_two_runs_is_lost` | macos |
@@ -2809,3 +2813,11 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-12 | `cp12_gui_earlier_prompt_does_not_come_back_or_replaces_what_was_written` | all |
 | CP-13 | `cp13_vim_takes_or_changes_the_key_of_an_answer` | all |
 | CP-13 | `cp13_gui_vim_takes_or_changes_the_key_of_an_answer` | all |
+| CP-27 | `cp27_gui_search_is_on_without_the_users_word_or_all_that_it_means` | all |
+| CP-27 | `cp27_gui_question_about_the_search_stays_when_it_means_nothing` | all |
+| CP-27 | `cp27_gui_switch_says_on_while_the_key_is_only_being_read` | all |
+| CP-27 | `cp27_gui_search_cannot_be_turned_off_while_the_environment_is_unread` | all |
+| CP-30 | `cp30_gui_maker_without_a_key_looks_usable` | all |
+| CP-30 | `cp30_gui_choice_of_a_maker_without_a_key_changes_the_model` | all |
+| CP-30 | `cp30_gui_key_page_leaves_a_part_out_or_takes_a_key` | all |
+| CP-16 | `cp16_gui_chosen_model_is_out_of_sight_in_a_long_menu` | all |

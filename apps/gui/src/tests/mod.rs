@@ -6,12 +6,14 @@ mod aside;
 mod browser;
 mod budget;
 mod chat;
+mod code;
 mod connection;
 mod costs;
 mod files;
 mod goal;
 mod guidance;
 mod jobs;
+mod makers;
 mod memory;
 mod motion;
 mod pages;
@@ -21,6 +23,7 @@ mod rail;
 #[cfg(unix)]
 mod real;
 mod review;
+mod search;
 mod sessions;
 mod settings;
 mod terminal;
@@ -298,6 +301,13 @@ impl Ui {
 
     fn shows(&self, text: &str) -> bool {
         self.texts().iter().any(|shown| shown.contains(text))
+    }
+
+    /// The name of what has the keyboard.
+    fn keyboard(&self) -> String {
+        let mut elements = self.window.elements().into_iter();
+        let focused = elements.find(|element| element.focused);
+        focused.and_then(|e| e.accessible_name).unwrap_or_default()
     }
 
     /// The names of all elements with this role.

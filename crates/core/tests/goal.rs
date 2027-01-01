@@ -276,7 +276,10 @@ fn cp31_goal_goes_on_after_an_error() {
     for answer in [PromptAnswer::Handled, PromptAnswer::Refused("no".into())] {
         let mut session = after([order("x", 9)]);
         let (number, _) = goes_on(&mut session).unwrap();
-        step(&mut session, Event::PromptAnswered(number, answer));
+        let answered = Event::PromptAnswered(number, answer);
+        // A message that a hook hands back is ours, so it does not land in the input of the user.
+        assert_eq!(session.queue().returned_by(&answered), [""; 0]);
+        step(&mut session, answered);
         assert_eq!(session.turn(), Turn::Idle);
         assert_eq!(over(&mut session), Some(Over::Failed));
     }

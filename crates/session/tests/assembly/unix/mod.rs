@@ -103,6 +103,7 @@ tests! {
         cp08_refused_prompt_holds_up_what_its_ui_says_next
         cp21_refused_prompt_ends_the_recording_of_a_later_run
         cp21_change_after_a_refused_prompt_counts_as_the_agents
+        cp08_prompt_that_waits_for_the_files_holds_up_the_end
         cp21_large_folder_is_recorded_or_not_said
         cp21_file_that_was_closed_comes_back_older_than_it_was
         cp21_way_back_goes_early_or_unsaid;
@@ -254,7 +255,8 @@ tests! {
         cp31_side_question_near_the_limit_ends_the_goal
         cp31_stop_between_two_runs_is_lost
         cp31_continuation_run_refills_unasked_mcp_calls
-        cp31_files_of_a_later_run_stay_or_count_as_the_users;
+        cp31_files_of_a_later_run_stay_or_count_as_the_users
+        cp31_end_while_the_next_run_waits_for_the_files_never_comes;
     cp32:
         cp32_side_question_enters_the_conversation_or_disturbs_the_run
         cp32_tool_call_of_a_side_question_is_carried_out

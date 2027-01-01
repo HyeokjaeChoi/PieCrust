@@ -644,11 +644,19 @@ impl Loop {
             self.tell(commits);
         }
         let ended = ending.await;
-        // Of a run that the end has cut short, and of one that is not done with it yet.
+        // A next run of a goal that waits for the files is not asked any more, so it would keep
+        // its place before the recording below, and the session would never end.
+        self.readying = None;
+        // Of a run that the end has cut short, and of one that is not done with it yet. The user
+        // need not wait for that, and a prompt that holds it up gets its answer only below.
         #[cfg(unix)]
-        if let Some(recorder) = &self.recorder {
-            recorder.end(u64::MAX).await;
-        }
+        let recorder = self.recorder.clone();
+        let recorded = tokio::spawn(async move {
+            #[cfg(unix)]
+            if let Some(recorder) = recorder {
+                recorder.end(u64::MAX).await;
+            }
+        });
         while let Ok(commits) = self.before_push.try_recv() {
             self.tell(commits);
         }
@@ -702,9 +710,12 @@ impl Loop {
                 drop(answer.send(Err(text)));
             }
         }
-        if let Some(served) = self.served.take() {
-            let session = self.session.borrow().clone();
-            served.finish(session).await;
+        match self.served.take() {
+            Some(served) => {
+                let session = self.session.borrow().clone();
+                served.finish(session, recorded).await;
+            }
+            None => drop(recorded.await),
         }
         ended
     }

@@ -76,10 +76,10 @@ _Avoid_: 롤백, 체크포인트, 리셋
 에이전트가 찾아보는 일을 맡기는, 같은 샌드박스 안의 다른 모델. 읽기만 하도록 꾸몄을 뿐이고 권한은 에이전트와 같다. 대화를 모르고, 사용자에게 묻지 못하며, 다른 탐색자를 띄우지 못한다. 상태, 모델, 답은 안에서 온 말이다. 작업 패널에 따로 보인다.
 _Avoid_: 서브에이전트, 읽기 전용 에이전트
 
-**목표**:
-사용자가 정해 두면 에이전트가 그것을 향해 실행을 스스로 이어 가는 것. 이어 가는 것과 세는 것은 세션 프로세스가 하고, 사용자가 정한 횟수에서 끝난다. 이루었다는 것은 에이전트의 말이다. 명령은 `/목표`와 `/goal`이다.
+**Goal** (`목표`):
+Something the user sets, that the agent then goes on toward by itself, run after run. The session process lets it go on and counts the runs, and it ends at the number that the user set. That it is reached is the agent's word. The commands are `/목표` and `/goal`.
 _Avoid_: 미션, 태스크, 자동 모드
 
-**곁질문**:
-대화를 읽고 답하지만 대화에 남지 않는 질문. 도는 실행을 건드리지 않고, 도구를 쓰지 않으며, 세션이 끝나면 사라진다. 명령은 `/곁질문`과 `/btw`다.
+**Side question** (`곁질문`):
+A question that is answered from the conversation but does not stay in it. It does not touch a run that goes on, uses no tool, and is gone when the session ends. The commands are `/곁질문` and `/btw`.
 _Avoid_: 사이드 채팅, 임시 질문

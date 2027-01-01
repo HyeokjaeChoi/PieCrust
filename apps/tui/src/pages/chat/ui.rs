@@ -13,6 +13,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::widgets::{Clear, Widget};
 
+use super::fences;
 use super::find::Find;
 use super::layout::{Part, Row};
 use super::model::{Chat, draft_width, goes_on};
@@ -359,12 +360,21 @@ impl Chat {
             let find = self.find.as_ref();
             let picked = self.picked.or(find.and_then(Find::item)) == Some(shown.item);
             let words = find.and_then(|find| find.words.as_ref());
+            let code = match item {
+                Item::Answer(text, _) => fences::find(text.as_str()),
+                _ => Vec::new(),
+            };
             for at in shown.from..shown.to {
                 let Some(line) = self.shelf.rows(shown.item, item).get(at).copied() else {
                     break;
                 };
                 let place = row(area, y);
                 draw_row(buffer, place, item, &line, self.shelf.about(shown.item));
+                if line.part == Part::Body {
+                    let inner = indent(place, theme::INDENT);
+                    let text = part_text(item, line.part);
+                    fences::colour(buffer, inner, text, line.start..line.end, &code);
+                }
                 if let Some(words) = words {
                     mark_words(buffer, place, item, &line, words);
                 }

@@ -83,16 +83,17 @@ impl Recorder {
             let next = last.map_or_else(|| session.transcript().next_id(), |(id, _)| id);
             (session.run(), next)
         };
-        let (points, last) = (self.points.clone(), going.take());
+        let points = self.points.clone();
         let left = until.saturating_duration_since(Instant::now());
+        // It keeps the lock if its UI goes meanwhile, so the end of the session waits for it.
         let begun = spawn_blocking(move || {
-            if let Some((_, last)) = last {
+            if let Some((_, last)) = going.take() {
                 drop(points.end(last, left));
             }
-            points.begin(next, goes_on, left)
+            *going = Some((run, points.begin(next, goes_on, left)));
+            going
         });
-        *going = Some((run, begun.await.ok()?));
-        Some(going)
+        begun.await.ok()
     }
 
     /// No run follows the files that were taken last.

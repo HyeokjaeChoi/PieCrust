@@ -1095,8 +1095,19 @@ fn until_returned(ui: &mut Ui) -> Tried {
 }
 
 impl Home {
+    /// A prompt waits for the files once its image is kept.
+    fn until_kept(&self, image: &str) -> Tried {
+        until_free(Instant::now() + PATIENCE, "the image is not kept", || {
+            let directories = entries(self.places.running())?;
+            let mut images = directories
+                .iter()
+                .map(|directory| directory.join("ro/attached").join(image));
+            Ok(images.any(|image| image.exists()))
+        })
+    }
+
     /// Another program takes the files until this is dropped.
-    fn taking(&self) -> Tried<fs::File> {
+    pub(super) fn taking(&self) -> Tried<fs::File> {
         let lock = self.runs()?.0.with_file_name("points.lock");
         let lock = fs::File::open(lock).map_err(said)?;
         lock.lock().map_err(said)?;
@@ -1143,14 +1154,7 @@ pub(crate) fn cp21_refused_prompt_ends_the_recording_of_a_later_run() -> Tried {
 
         let taking = home.taking()?;
         ui.send(with_image("second"))?;
-        // It waits for the files once its image is kept.
-        until_free(Instant::now() + PATIENCE, "the image is not kept", || {
-            let directories = entries(home.places.running())?;
-            let mut images = directories
-                .iter()
-                .map(|directory| directory.join("ro/attached/2/second.png"));
-            Ok(images.any(|image| image.exists()))
-        })?;
+        home.until_kept("2/second.png")?;
         let next = if from_another_ui { &mut other } else { &mut ui };
         next.send(Command::Submit("go on".to_owned()))?;
         drop(taking);
@@ -1199,6 +1203,40 @@ pub(crate) fn cp21_change_after_a_refused_prompt_counts_as_the_agents() -> Tried
         .filter_map(|(path, _, mark)| (mark == '+').then_some(path))
         .collect();
     same("what is the agent's", agents, vec!["a"])?;
+    ui.end()
+}
+
+/// Another program takes the files from within a run on. The files after that run and the next
+/// prompt wait for them when the user ends the session. What the run changed is noted all the same.
+pub(crate) fn cp08_prompt_that_waits_for_the_files_holds_up_the_end() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [bash("sleep 1"), writes("a", "agent"), done()])?;
+    home.put("a", "before")?;
+    let mut ui = home.open(home.new_session())?;
+    let mut other = home.open(Open::Existing(ui.id.clone()))?;
+    ui.send(Command::Submit("go on".to_owned()))?;
+    ui.until_turn(Turn::Waiting)?;
+    let taking = home.taking()?;
+    ui.until_turn(Turn::Idle)?;
+    let message = first(&ui)?;
+    ui.send(Command::Attach {
+        text: "go on".to_owned(),
+        steers: false,
+        files: vec![Upload::new("waits".to_owned(), b"for the files")],
+    })?;
+    home.until_kept("1/waits")?;
+    other.end()?;
+    // The files after the last run are still to be taken, so nobody else may run the session yet.
+    let lock = home.places.lock(&ui.id.parse().map_err(said)?);
+    let lock = fs::File::open(lock).map_err(said)?;
+    thread::park_timeout(Duration::from_secs(1));
+    check(lock.try_lock_shared().is_err(), "the session is free", ())?;
+    drop(taking);
+    home.wait_for_the_end(&ui.id)?;
+
+    let mut ui = home.open(Open::Existing(ui.id))?;
+    let look = ui.look(At::Message(message))?;
+    same("listed", listed(&look), vec![("a", Effect::Changes, '+')])?;
     ui.end()
 }
 

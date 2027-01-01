@@ -7,6 +7,7 @@ mod branch;
 mod browser;
 mod budget;
 mod chat;
+mod code;
 mod connection;
 mod cost;
 mod files;

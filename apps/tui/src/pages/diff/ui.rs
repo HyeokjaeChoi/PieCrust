@@ -2,7 +2,7 @@
 
 use crossterm::event::KeyEvent;
 use piecrust_client::review::Review;
-use piecrust_client::{Ask, Changes, DiffKind as Kind, Found};
+use piecrust_client::{Ask, Changes, DiffKind as Kind, DiffRow as Line, Found};
 use piecrust_core::{Session, Source, Sourced};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -13,7 +13,7 @@ use crate::shared::consent::Consent;
 use crate::shared::keys::Key;
 use crate::shared::menu::Overlay;
 use crate::shared::text::{
-    indent, paint, paint_clipped, paint_path, paint_wrapped, row, skip_columns, width,
+    indent, paint, paint_clipped, paint_path, paint_wrapped, restyle, row, skip_columns, width,
 };
 use crate::shared::{Reply, keys, theme};
 
@@ -235,9 +235,13 @@ impl Overlay for Diff {
             }
             let rest = |x: u16| indent(place, x - place.x);
             x = paint(buffer, rest(x), sign, sign_style);
-            let text = skip_columns(text, self.left);
+            let shown = skip_columns(text, self.left);
             let style = if seen { theme::QUIET } else { style };
-            paint_clipped(buffer, rest(x + 1), text, style);
+            paint_clipped(buffer, rest(x + 1), shown, style);
+            // What was seen stays quiet.
+            if !seen && !line.continued {
+                self.colour(buffer, rest(x + 1), line, text, text.len() - shown.len());
+            }
             if let Some(under) = under {
                 buffer.set_style(under, theme::CURSOR);
             }
@@ -256,6 +260,19 @@ impl Overlay for Diff {
 }
 
 impl Diff {
+    /// The colours of a line of code, whose row shows `text` from the byte `from` on.
+    fn colour(&self, buffer: &mut Buffer, area: Rect, line: &Line, text: &str, from: usize) {
+        let after = line.kind != Kind::Removed;
+        let number = if after { line.new } else { line.old };
+        let spans = line.file.and_then(|file| {
+            let place = (file, after, number);
+            self.colours.line(&piecrust_colour::here(), place, text)
+        });
+        for (part, ink) in spans.unwrap_or_default() {
+            restyle(buffer, area, text, from..text.len(), part, theme::code(ink));
+        }
+    }
+
     /// What the user has done with them so far.
     fn reviewed(&self) -> String {
         let mut words = String::new();

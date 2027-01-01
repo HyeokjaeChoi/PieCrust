@@ -57,6 +57,7 @@ crate rune-el 0.0.1 | MIT | 5d8eb848b334,a58ea346eb30
 crate rune-font 0.1.0 | MIT | 5d8eb848b334,a58ea346eb30
 crate rune-gpu 0.0.1 | MIT | 5d8eb848b334,a58ea346eb30
 crate rune-headless 0.0.1 | MIT | 5d8eb848b334,a58ea346eb30
+crate rune-highlights 0.0.1 | MIT AND Apache-2.0 | 2f09b31fcc47,5d8eb848b334,a58ea346eb30
 crate rune-host 0.0.1 | MIT | 5d8eb848b334,a58ea346eb30
 crate rune-image 0.0.1 | MIT | 5d8eb848b334,a58ea346eb30
 crate rune-jpeg 0.1.0 | MIT | 5d8eb848b334,a58ea346eb30

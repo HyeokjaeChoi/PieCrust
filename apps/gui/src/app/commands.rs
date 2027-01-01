@@ -22,7 +22,7 @@ struct Entry {
 const COMMANDS: &[Entry] = &[
     Entry {
         names: ["모델", "model"],
-        does: |app, _| app.chat.choose_model(),
+        does: |app, tx| app.chat.choose_model(tx),
     },
     Entry {
         names: ["대화 압축", "compact"],

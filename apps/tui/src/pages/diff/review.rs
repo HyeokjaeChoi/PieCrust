@@ -4,6 +4,7 @@
 use crossterm::event::KeyEvent;
 use piecrust_client::review::{Discard, Discarded, Review as Asked};
 use piecrust_client::{Ask, Changed, Command, Comments, DiffRow as Line, Seen, Yes, read_diff};
+use piecrust_colour::{DiffLine, Diffed};
 use piecrust_core::Text;
 
 use super::model::Diff;
@@ -37,6 +38,7 @@ impl Diff {
     /// Takes over a diff that has arrived.
     pub(super) fn read_again(&mut self) {
         self.review.files = self.changes().map(read_diff).unwrap_or_default();
+        self.colours = colours(&self.review.files);
         self.review.comments.follow(&self.review.files);
         self.review.anchor = None;
     }
@@ -191,4 +193,21 @@ impl Diff {
 
 fn asks(review: Asked) -> Reply {
     Reply::Send(Command::Ask(Ask::Review(review)))
+}
+
+/// Which code of these files to colour.
+fn colours(files: &[Changed]) -> Diffed {
+    let mut colours = Diffed::default();
+    for (at, file) in files.iter().enumerate() {
+        let hunks = file.hunks.iter().map(|part| {
+            part.lines.iter().map(|line| DiffLine {
+                sign: line.sign,
+                old: line.old,
+                new: line.new,
+                text: &line.text,
+            })
+        });
+        colours.file(at, &file.name, hunks);
+    }
+    colours
 }

@@ -216,6 +216,15 @@ test("cp29_blocking_hook_with_unreadable_matcher_lets_through", watched, async (
   assert.equal((await pi.call())?.block, true);
 });
 
+test("cp31_hook_is_asked_about_the_message_that_lets_a_goal_go_on", watched, async () => {
+  const pi = new Pi([{ when: "UserPromptSubmit", blocks: true, command: `touch asked; ${no()}` }]);
+  const message = (run: number) => `[PieCrust goal, run ${run} of 12]\n\nmake the tests pass`;
+  for (const run of [2, 10]) assert.equal(await pi.input(message(run), { source: "rpc" }), undefined);
+  assert(!pi.has("asked"), "a hook was asked about a run that goes on");
+  // The first run carries what the user has just set, and a hook may refuse it.
+  assert.deepEqual(await pi.input(message(1), { source: "rpc" }), HANDLED);
+});
+
 test("cp29_stop_hook_never_ends", watched, async () => {
   const pi = new Pi([{ when: "Stop", command: `cat >> seen; echo >> seen; ${no("again")}` }]);
   const entry = { type: "custom_message", customType: "piecrust-hook", content: "[Hook mine] again", display: false };

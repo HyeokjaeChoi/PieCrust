@@ -2,6 +2,7 @@
 
 use crossterm::event::KeyEvent;
 use piecrust_client::{Changes, DiffKind as Kind, DiffRow as Line, diff_rows};
+use piecrust_colour::Diffed;
 use piecrust_core::Text;
 
 use super::review::Review;
@@ -17,6 +18,8 @@ pub(super) struct Diff {
     /// Nothing until it arrives. Then the diff, or why there is none.
     pub(super) found: Option<Result<Changes, Text>>,
     pub(super) lines: Vec<Line>,
+    /// The colours of the code in them.
+    pub(super) colours: Diffed,
     /// Positions in `lines`.
     pub(super) files: Vec<usize>,
     pub(super) added: usize,

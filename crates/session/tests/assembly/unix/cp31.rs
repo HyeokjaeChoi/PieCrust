@@ -3,6 +3,8 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::thread;
+use std::time::Duration;
 
 use piecrust_client::{Command, Open};
 use piecrust_core::goal::{self, Goal, Over};
@@ -193,6 +195,36 @@ pub(crate) fn cp31_files_of_a_later_run_stay_or_count_as_the_users() -> Tried {
     // Not back to where the second run of the goal began.
     let look = ui.look(At::Message(second))?;
     same("since the message", listed(&look), vec![goes("three")])?;
+    ui.end()
+}
+
+/// Another program takes the files from within a run of a goal on. The next run of the goal waits
+/// for them when the user ends the session. The session ends once they are free, and what the run
+/// changed is noted.
+pub(crate) fn cp31_end_while_the_next_run_waits_for_the_files_never_comes() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [bash("sleep 1"), writes("a", "agent"), done()])?;
+    let mut ui = home.open(home.new_session())?;
+    let mut other = home.open(Open::Existing(ui.id.clone()))?;
+    ui.send(goal(2))?;
+    ui.until_turn(Turn::Waiting)?;
+    let taking = home.taking()?;
+    ui.until_turn(Turn::Idle)?;
+    let [message] = mine(&ui.session)[..] else {
+        return Err("not one message".to_owned());
+    };
+    // The next run waits for the files from here on, for a few seconds.
+    thread::park_timeout(Duration::from_secs(1));
+    other.end()?;
+    // Long enough for the end to have taken effect, so that it is the end that waits now.
+    thread::park_timeout(Duration::from_secs(1));
+    drop(taking);
+    home.wait_for_the_end(&ui.id)?;
+
+    let mut ui = home.open(Open::Existing(ui.id))?;
+    same("why", over(&ui.session), Some(Over::Closed))?;
+    let look = ui.look(At::Message(message))?;
+    same("listed", listed(&look), vec![("a", Effect::Goes, '+')])?;
     ui.end()
 }
 

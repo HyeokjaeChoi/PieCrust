@@ -86,6 +86,9 @@ pub(crate) fn cp32_side_question_enters_the_conversation_or_disturbs_the_run() -
     // Returns when the command of the run reads.
     let mut holds = OpenOptions::new().write(true).open(&pipe).map_err(said)?;
     let run = ui.session.run();
+    // The fake model counts the same for every answer, so each request costs what the first did.
+    ui.until(|session| session.cost().spent > 0 && session.cost().held == 0)?;
+    let one = ui.session.cost().spent;
     put(&mut ui, 7, QUESTION)?;
     same(
         "answer",
@@ -118,10 +121,9 @@ pub(crate) fn cp32_side_question_enters_the_conversation_or_disturbs_the_run() -
     }
     let shown = format!("{:?}", ui.session);
     check(!shown.contains(QUESTION), "on the screen", &shown)?;
-    // All four count.
+    // All four count, the side question too.
     ui.until(|session| session.cost().held == 0)?;
-    let (spent, one) = (ui.session.cost().spent, 4);
-    check(spent > 0 && spent % one == 0, "spent", spent)?;
+    same("spent", ui.session.cost().spent, 4 * one)?;
 
     // Nothing of it stays, not even after the end.
     let id = ui.id.clone();
