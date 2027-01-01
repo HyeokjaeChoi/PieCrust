@@ -1,6 +1,6 @@
 # A page or picture of the workspace opens in the built-in browser with one button
 
-When the agent has made an HTML file, an SVG or a picture, the user presses one button in the files panel of the GUI, and it opens as a tab of the built-in browser ([ADR 0012](0012-built-in-browser.md)). There is no panel for artifacts, no second web view and no picture viewer. Nothing is built yet, and the owner has not approved it yet.
+When the agent has made an HTML file, an SVG or a picture, the user presses one button in the files panel of the GUI, and it opens as a tab of the built-in browser ([ADR 0012](0012-built-in-browser.md)). There is no panel for artifacts, no second web view and no picture viewer. Nothing is built yet. The owner approved on 2027-01-01 that a page in the built-in browser reads files of the workspace.
 
 **The browser and the files panel do almost all of it.** What they give already, on `m7/browser-all`:
 
@@ -57,7 +57,7 @@ When the agent has made an HTML file, an SVG or a picture, the user presses one 
 
 | Question | Answer |
 |---|---|
-| Does the new name widen what a page reaches? | Not beyond the sandbox: the same files, the same hosts. But it adds a row to the table of who gets in by what, and lets the session process answer a page with workspace files. **The owner has to approve it** |
+| Does the new name widen what a page reaches? | Not beyond the sandbox: the same files, the same hosts. But it adds a row to the table of who gets in by what, and lets the session process answer a page with workspace files. The owner approved it on 2027-01-01 |
 | May the agent open `files.localhost` with `browser_open`? | No, not now. It can start a server. If it does that often only to look at one file, allow it: its tab has the same rights |
 | Open the newest page by itself after a run? | No. The user presses |
 | `내 브라우저에서 열기` (open in my browser) for a file? | No. It would need a listener outside, and the page would have no limits |

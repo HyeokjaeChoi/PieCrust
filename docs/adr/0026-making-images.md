@@ -1,6 +1,6 @@
 # The agent makes an image through a request that PieCrust writes, at the company that the user chose
 
-The agent gets a tool that turns a description into one new image file in the workspace. It works like web search ([ADR 0020](0020-web-search.md)): off at the start of each session, turned on by the user, with the keys that are already there ([ADR 0019](0019-model-makers.md)). Nothing is built yet, and the owner has not approved it yet.
+The agent gets a tool that turns a description into one new image file in the workspace. It works like web search ([ADR 0020](0020-web-search.md)): off at the start of each session, turned on by the user, with the keys that are already there ([ADR 0019](0019-model-makers.md)). Nothing is built yet. The owner approved on 2027-01-01 that descriptions go to the chosen maker without a question for each.
 
 **The inside decides two things: the description and one of three shapes.** The session process checks them, writes a new request to the image API of the one chosen maker, and gives the image back inside. The tool there writes the file, with the rights of the sandbox. The session process never opens a path in the workspace for this.
 
@@ -82,7 +82,7 @@ It cannot turn the switch on, choose the company, send a file, reach another hos
 
 | Question | Answer |
 |---|---|
-| Does this open a new way out for text, with an existing key? | Yes, as web search does, and **the owner has to approve it**. The limits above are the proposal |
+| Does this open a new way out for text, with an existing key? | Yes, as web search does, with the limits above. The owner approved it on 2027-01-01 |
 | Which quality at xAI, when `medium` has no price in the documents? | `low`. It is also what xAI itself takes for a new image |
 | Transparent background, several variants, SVG, editing? | Not in the first version |
 | Show the image to the model at once? | No. It costs tokens each time, and reading the file does the same when it is needed |
