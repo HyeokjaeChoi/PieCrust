@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use piecrust_client::MAX_PROMPT;
-use piecrust_client::attach::{Attachment, Tray, Upload, closed_of};
+use piecrust_client::attach::{Attachment, Folders, Tray, Upload, closed_of};
 use piecrust_core::{FilePath, quoted};
 use serde_json::{Map, Value};
 
@@ -24,7 +24,7 @@ const MOST_SCHEMES: usize = 4;
 /// Where the session is.
 pub(crate) struct Place<'a> {
     pub(crate) home: &'a Path,
-    pub(crate) workspace: &'a Path,
+    pub(crate) folders: &'a Folders,
 }
 
 #[derive(Debug)]
@@ -50,7 +50,9 @@ pub(crate) fn read(blocks: Option<&Value>, place: &Place) -> Result<Prompt, Faul
                 let source = string("uri").map(Source::read);
                 let bytes = decoded(needs("data")?)?;
                 let number = tray.files().len() + 1;
-                let places = source.as_ref().map(|source| source.places(place.workspace));
+                let places = source
+                    .as_ref()
+                    .map(|source| source.places(&place.folders.workspace));
                 let places = places.transpose()?;
                 let attached = attach(source, format!("image-{number}"), bytes)?;
                 if !attached.is_image() {
@@ -65,7 +67,7 @@ pub(crate) fn read(blocks: Option<&Value>, place: &Place) -> Result<Prompt, Faul
                 let resource = resource.ok_or_else(|| missing("resource"))?;
                 let (source, bytes) = embedded(resource)?;
                 let named = source.named(place);
-                let places = source.places(place.workspace)?;
+                let places = source.places(&place.folders.workspace)?;
                 let attached = attach(Some(source), "resource".to_owned(), bytes)?;
                 from.push((attached.name.clone(), places));
                 text.push_str(&named);
@@ -142,7 +144,7 @@ fn closed(name: &str) -> Fault {
 
 /// Refuses all of them if one may be from a file that the sandbox may not read.
 fn look(from: Vec<(String, Places)>, place: &Place) -> Result<(), Fault> {
-    let (home, workspace) = (place.home.to_owned(), place.workspace.to_owned());
+    let (home, folders) = (place.home.to_owned(), place.folders.clone());
     let looked = within(move || {
         for (name, places) in from {
             let (files, unclear) = match places {
@@ -150,7 +152,7 @@ fn look(from: Vec<(String, Places)>, place: &Place) -> Result<(), Fault> {
                 Places::File(Some(file)) => (vec![file], true),
                 Places::Perhaps(files) => (files, false),
             };
-            let found = closed_of(&files, &home, &workspace, unclear).map_err(Fault::failed)?;
+            let found = closed_of(&files, &home, &folders, unclear).map_err(Fault::failed)?;
             if let Some(found) = found {
                 return Err(closed(&found.to_string_lossy()));
             }
@@ -256,7 +258,7 @@ impl Source {
         let Some(file) = &self.file else {
             return quoted(&format!("{}{}", self.whole, self.part));
         };
-        let inside = file.strip_prefix(place.workspace).ok();
+        let inside = file.strip_prefix(&place.folders.workspace).ok();
         let inside = inside.and_then(|path| FilePath::new(path.to_str()?));
         match inside {
             Some(path) if self.part.is_empty() => path.mention(),
@@ -367,7 +369,7 @@ mod tests {
     fn sent(blocks: Value) -> Result<Prompt, String> {
         let place = Place {
             home: Path::new("/no/home"),
-            workspace: Path::new("/no/home/ws"),
+            folders: &"/no/home/ws".into(),
         };
         read(Some(&blocks), &place).map_err(|fault| {
             assert_eq!(fault.code, -32602);
