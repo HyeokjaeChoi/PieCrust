@@ -1054,8 +1054,16 @@ mod tests {
             state.tabs.push(tab);
             assert!(state.is_foreign(0, &policy), "{at}");
         }
-        // The same of a page inside stays inside.
-        assert!(!is_outside("http://localhost:5173/#\\", &policy));
+        // The same of a page inside stays inside, by each of its names and on any port.
+        let own = [
+            "http://localhost:5173/#\\",
+            "http://127.0.0.1:5173/a b",
+            "http://[::1]:5173/#\\",
+            "http://localhost:6006/",
+        ];
+        for at in own {
+            assert!(!is_outside(at, &policy), "{at}");
+        }
 
         // A frame that Chrome keeps apart, in this tab or nobody knows where.
         for (around, at, foreign) in [
