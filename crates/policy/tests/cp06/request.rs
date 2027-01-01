@@ -816,7 +816,7 @@ fn cp32_side_question_marker_is_misclassified() {
 fn cp32_stopped_side_question_is_not_known_at_a_maker() {
     use piecrust_policy::cost::Rules;
     use piecrust_policy::llm::{Checked, check};
-    use piecrust_policy::makers::{MAKERS, MODEL, Maker, Way};
+    use piecrust_policy::makers::{MAKERS, Maker, Way};
 
     // Each maker with each form in which pi can write the text of a message for its kind.
     let checked = |maker: &Maker, content: &serde_json::Value| -> Option<Checked> {
@@ -844,7 +844,7 @@ fn cp32_stopped_side_question_is_not_known_at_a_maker() {
                 body = serde_json::json!({list: said, "generationConfig": {"maxOutputTokens": 16}});
             }
             let body = body.to_string();
-            let target = maker.way.target().replace(MODEL, model);
+            let target = maker.way.target().replace("{model}", model);
             let request = Request {
                 method: "POST",
                 target: &target,
