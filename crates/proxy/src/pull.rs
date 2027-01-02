@@ -386,7 +386,12 @@ impl Desk {
 
     async fn look(&self, shared: &Shared, head: &Head, pressed: bool) -> Looked {
         let now = shared.outside.seconds();
-        let old = self.read(head);
+        let mut old = self.read(head);
+        // The clock was set back. The pause begins again, and does not last until the old time.
+        if let Some(read) = old.as_mut().filter(|read| read.at > now) {
+            read.at = now;
+            self.remember(read.clone());
+        }
         let is_known = old.as_ref().is_some_and(|read| read.head == *head);
         let is_due = old.as_ref().is_none_or(|read| {
             let pause = match pressed {

@@ -505,6 +505,26 @@ async fn cp33_every_window_reads_the_same_ci_again() {
     assert_eq!(fixture.api.count(), 18);
 }
 
+/// The pause would last until the clock is where it was, and the user would see an old CI as new.
+#[tokio::test]
+async fn cp33_clock_that_is_set_back_stops_the_reading_or_asks_too_often() {
+    let pause = Limits::PRODUCT.ci_press;
+    let fixture = Fixture::with(Limits::PRODUCT, LISTED, well, |_| None, |_| {}).await;
+    fixture.look(true).await;
+    let before = fixture.api.count();
+    fixture.clock.fetch_sub(3600, Ordering::SeqCst);
+    for _ in 0..3 {
+        let now = fixture.clock.load(Ordering::SeqCst);
+        assert_eq!(fixture.look(true).await.at, now);
+    }
+    fixture.later(pause - Duration::from_secs(1));
+    fixture.look(true).await;
+    assert_eq!(fixture.api.count(), before);
+    fixture.later(Duration::from_secs(1));
+    fixture.look(true).await;
+    assert!(fixture.api.count() > before);
+}
+
 /// An answer that has not changed costs nothing of the user's limit.
 #[tokio::test]
 async fn cp33_unchanged_answer_is_asked_for_without_its_tag() {
