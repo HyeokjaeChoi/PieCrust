@@ -10,11 +10,12 @@ use piecrust_client::{Ask, Found, Installing, Looks, Paragraph, Yes};
 use piecrust_core::{Sourced, Text, quoted};
 
 use super::Page;
-use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::theme::{self, S2, S4};
 use crate::shared::kit::{
-    El, Kit, LiveRegion, Tx, boxed, col, meanwhile, paragraph, primary, row, secondary,
+    El, Kit, LiveRegion, Tx, WARNING, boxed, col, foreign, meanwhile, paragraph, primary, row,
+    secondary,
 };
-use crate::shared::panel::{self, source_mark};
+use crate::shared::panel::{self, about, item, opens, said, signed, source_mark};
 use crate::shared::{Port, Request};
 
 /// The key of the last paragraph, which is the warning.
@@ -103,7 +104,7 @@ fn within([_, y, _, height]: [f32; 4], [_, top, _, tall]: [f32; 4]) -> bool {
 /// wherever that is scrolled to.
 pub(super) fn problem(reading: &Reading, k: &Kit) -> Option<El> {
     let why = reading.installing.problem()?;
-    let why = paragraph(why, theme::NOTE, k.fg.critical).live_region(LiveRegion::Polite);
+    let why = said(&WARNING, k.fg.critical, why, k).live_region(LiveRegion::Polite);
     Some(col().w_full().px(S4).pb(S2).child(why))
 }
 
@@ -123,23 +124,31 @@ pub(super) fn view<S: 'static>(reading: &Reading, k: &Kit, port: Port<S, Page>) 
         .child(source_mark(Candidate::SOURCE, k));
     let mut content = vec![head];
     if reading.installing.waits() {
-        let waits = paragraph("폴더를 읽는 중입니다", theme::NOTE, k.fg.muted);
+        let waits = about("폴더를 읽는 중입니다", k);
         content.push(meanwhile(waits).key("waits"));
     }
     let paragraphs = reading.installing.paragraphs();
     let last = paragraphs.len().checked_sub(1);
     if last.is_some() {
         let each = paragraphs.iter().enumerate().map(|(at, it)| {
-            let part = col().w_full().gap(S1).child(drawn(it, k));
+            let part = col().w_full();
+            if let Some(path) = &it.path {
+                return part.child(file(reading, &it.words, path, k, port));
+            }
+            let part = part.child(if at == 0 {
+                // The name of all of it.
+                paragraph(it.words.as_str(), theme::UI_STRONG, k.fg.neutral)
+                    .role("heading")
+                    .level(2)
+            } else {
+                drawn(it, k)
+            });
             if Some(at) == last {
                 part.key(END).on_layout(move |state: &mut S, rect| {
                     if let Some(reading) = &mut (port.get_mut)(state).reading {
                         reading.end = Some(rect);
                     }
                 })
-            } else if let Some(path) = &it.path {
-                part.key(format!("file {}", path.as_str()))
-                    .child(row().child(file(reading, path, k, port)))
             } else {
                 part.key(format!("line {at}"))
             }
@@ -161,40 +170,55 @@ pub(super) fn view<S: 'static>(reading: &Reading, k: &Kit, port: Port<S, Page>) 
     content
 }
 
-/// The button that shows all of a file, or puts it away.
-fn file<S: 'static>(reading: &Reading, path: &Text, k: &Kit, port: Port<S, Page>) -> El {
-    let words = if reading.opened.contains(path) {
-        "내용 숨기기"
-    } else {
-        "내용 보기"
+/// A file, which a press shows all of or puts away.
+fn file<S: 'static>(
+    reading: &Reading,
+    title: &str,
+    path: &Text,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> El {
+    let name = format!("{} 내용", quoted(path.as_str()));
+    let title = foreign(title, theme::UI, k.fg.neutral).selectable(false);
+    let of = path.clone();
+    let flip = move |state: &mut S, tx: &mut Tx| {
+        let reading = (port.get_mut)(state).reading.as_mut();
+        if let Some(ask) = reading.and_then(|it| it.open(&of)) {
+            (port.ask)(state, Request::Look(ask), tx);
+        }
     };
-    let name = format!("{} {words}", quoted(path.as_str()));
-    let path = path.clone();
-    secondary(words, k)
-        .on_press(move |state: &mut S, tx: &mut Tx| {
-            let reading = (port.get_mut)(state).reading.as_mut();
-            if let Some(ask) = reading.and_then(|it| it.open(&path)) {
-                (port.ask)(state, Request::Look(ask), tx);
-            }
-        })
-        .build(k)
-        .label(name)
-        // Its words change, and the keyboard stays.
-        .key("press")
+    let open = reading.opened.contains(path);
+    // What it holds is the next paragraph.
+    opens(
+        k,
+        name,
+        open,
+        flip,
+        item(None, title, None, None),
+        None,
+        None,
+    )
+    .key(format!("file {}", path.as_str()))
 }
 
 fn drawn(it: &Paragraph, k: &Kit) -> El {
     let words = |font, color| paragraph(it.words.as_str(), font, color);
     match it.looks {
-        Looks::Title => words(theme::UI_STRONG, k.fg.neutral)
+        Looks::Title => words(theme::SMALL, k.fg.subtle)
             .role("heading")
             .level(2)
-            .pt(S2),
-        Looks::Plain | Looks::File => words(theme::NOTE, k.fg.neutral),
-        Looks::Quiet => words(theme::NOTE, k.fg.muted),
+            .pt(S4),
+        Looks::Plain | Looks::File => words(theme::UI, k.fg.neutral),
+        Looks::Quiet => about(it.words.as_str(), k),
         // A stranger chose these words, so they stand apart from ours.
         Looks::Code => boxed(k, col().child(words(theme::CODE, k.fg.neutral))),
-        Looks::Bad => words(theme::NOTE, k.fg.critical),
-        Looks::Warning => words(theme::NOTE, k.fg.warning),
+        // A key that the plugin has, and why it is not used.
+        Looks::Bad if it.words.starts_with('"') => signed(
+            &WARNING,
+            k.fg.critical,
+            foreign(&it.words, theme::UI, k.fg.neutral),
+        ),
+        Looks::Bad => said(&WARNING, k.fg.critical, it.words.as_str(), k),
+        Looks::Warning => said(&WARNING, k.fg.warning, it.words.as_str(), k),
     }
 }

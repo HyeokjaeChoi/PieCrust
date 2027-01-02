@@ -566,7 +566,7 @@ fn cp13_gui_key_turns_the_hooks_the_other_way() {
     ui.shift_key('i');
     ui.click("tab", "훅");
     ui.update(hooks(Turned::Off));
-    ui.tab_to("내 훅 켜기");
+    ui.tab_to("내 훅");
     drop(ui.sent());
     ui.arrives(hooks(Turned::On));
     ui.keys(&[Key::Enter]);
