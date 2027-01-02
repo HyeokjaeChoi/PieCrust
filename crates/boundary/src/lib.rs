@@ -109,6 +109,7 @@ mod oauth;
 mod plugins;
 #[cfg(unix)]
 pub mod points;
+mod pulls;
 #[cfg(unix)]
 pub mod repositories;
 #[cfg(unix)]

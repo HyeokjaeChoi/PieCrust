@@ -5,6 +5,7 @@ use std::fs;
 use piecrust_boundary::Refusal;
 use piecrust_boundary::approvals::{Answer, Ending, Event, Question, Ui, What};
 use piecrust_core::Turn;
+use piecrust_proxy::Fake;
 use piecrust_testkit::{FakeGitHub, Fate, Place as Repositories, SERVER};
 
 use super::cp06::everything;
@@ -15,14 +16,14 @@ use super::program::with_github;
 
 /// A session in a clone of a repository that its policy lists, with a commit that GitHub does
 /// not have.
-struct Clone {
-    place: Place,
-    repositories: Repositories,
+pub(crate) struct Clone {
+    pub(crate) place: Place,
+    pub(crate) repositories: Repositories,
     github: FakeGitHub,
 }
 
 impl Clone {
-    fn new(root: &Root, script: &str) -> Tried<Self> {
+    pub(crate) fn new(root: &Root, script: &str) -> Tried<Self> {
         let place = Place::new(root, "a", [bash(script), done()])?;
         place.policy("git_repositories = ['github.com/owner/name']")?;
         let repositories = Repositories::new(root.0.join("git"), "sha1");
@@ -35,9 +36,13 @@ impl Clone {
     }
 
     async fn open(&self) -> Tried<Open> {
+        self.open_in(self.place.world()).await
+    }
+
+    pub(crate) async fn open_in(&self, world: Fake) -> Tried<Open> {
         let mut inputs = self.place.inputs()?;
         inputs.workspace = self.repositories.path("work");
-        inputs.outside = with_github(self.place.world(), self.github.address()).into();
+        inputs.outside = with_github(world, self.github.address()).into();
         self.place.open_with(inputs).await
     }
 

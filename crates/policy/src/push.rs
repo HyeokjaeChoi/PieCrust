@@ -208,6 +208,12 @@ impl Branch {
         (name.chars().all(is_plain) && !looks_like_another).then(|| Self(name.to_owned()))
     }
 
+    /// One that a person or GitHub has written, by the same rules.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        let whole = format!("{BRANCHES}{name}");
+        Self::parse(name.as_bytes()).filter(|_| is_ref(whole.as_bytes()))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

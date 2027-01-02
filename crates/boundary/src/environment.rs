@@ -8,8 +8,10 @@ use piecrust_core::Text;
 use piecrust_policy::Policy;
 use piecrust_policy::search::Searched;
 use piecrust_protocol::{Environment, WebSearch};
-use piecrust_proxy::{Models, Search};
+use piecrust_proxy::{Models, Pulls, Search};
+use tokio::sync::mpsc;
 
+use crate::approvals::Unasked;
 use crate::mcp::Mcp;
 
 #[derive(Debug, Clone)]
@@ -22,6 +24,9 @@ pub struct Surroundings {
     pub(crate) models: Models,
     pub(crate) search: Search,
     pub(crate) mcp: Mcp,
+    pub(crate) pulls: Pulls,
+    /// Lines for the conversation that have to stand there before something goes out.
+    pub(crate) lines: mpsc::Sender<Unasked>,
 }
 
 impl Surroundings {
@@ -52,7 +57,7 @@ impl Surroundings {
 }
 
 impl Surroundings {
-    fn policy(&self) -> Result<MutexGuard<'_, Policy>, String> {
+    pub(crate) fn policy(&self) -> Result<MutexGuard<'_, Policy>, String> {
         let policy = self.policy.lock();
         policy.map_err(|_| "정책을 잃었습니다. 세션을 다시 여세요".to_owned())
     }
