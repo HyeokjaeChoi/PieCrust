@@ -99,11 +99,17 @@ fn cp10_gui_key_goes_anywhere_but_into_the_store() {
         assert!(!ui.tells().contains("FAKE"), "{:#?}", ui.texts());
         drop(store);
         assert_eq!(ui.stored(1), [(maker.account(), KEY.to_owned())]);
-        // The page is gone and says what comes next, and its field has nothing any more.
-        assert_eq!(ui.names("dialog"), [""; 0]);
+        // The field is gone, and the page says what comes next.
         assert!(ui.shows("key를 저장했습니다"), "{:#?}", ui.texts());
         assert!(!ui.window.core().has_secure_focus());
-        assert!(!ui.tells().contains("FAKE"));
+        assert!(!format!("{:?}", ui.window.accessibility_tree()).contains("PasswordInput"));
+        // It keeps the keyboard, or a key that is pasted again stands in the conversation.
+        assert_eq!(ui.keyboard(), "닫기");
+        ui.paste(KEY);
+        assert!(!ui.tells().contains("FAKE") && !ui.window.state.chat().has_draft());
+        ui.press(Key::Enter);
+        assert_eq!(ui.names("dialog"), [""; 0]);
+        assert!(!ui.tells().contains("FAKE") && !ui.window.state.chat().has_draft());
         assert_eq!(ui.sent(), []);
     }
     // What was typed and not stored is gone with the page, too.
@@ -140,7 +146,7 @@ fn cp10_gui_refusal_of_the_store_is_not_shown_or_loses_the_key() {
     assert!(ui.window.core().has_secure_focus());
     ui.press(Key::Enter);
     assert_eq!(ui.stored(2), [of_minimax(KEY), of_minimax(KEY)]);
-    assert_eq!(ui.names("dialog"), [""; 0]);
+    assert!(ui.shows("key를 저장했습니다") && !ui.shows(why));
 
     // Whoever has closed the page hears of it all the same.
     ui.click("button", "닫기");
@@ -312,6 +318,12 @@ fn cp30_gui_stored_key_starts_no_session() {
         assert_eq!(began, [Some(open.clone()), Some(open)], "{size:?}");
         drop(links);
         assert_eq!(ui.window.state.seat(), State::Opening);
+        // What the new session brings leaves the page and its keyboard alone.
+        ui.update(attached(9, "~/work", Session::default()));
+        assert!(ui.shows("key를 저장했습니다. 세션을 시작합니다."));
+        assert_eq!(ui.keyboard(), "닫기");
+        ui.press(Key::Enter);
+        assert_eq!(ui.keyboard(), "메시지");
     }
 }
 
