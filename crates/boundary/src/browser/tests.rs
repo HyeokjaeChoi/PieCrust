@@ -3006,9 +3006,12 @@ navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorke
     ui.hands.obey(ToBrowser::Show(tab.id));
     ui.until("the tab of the file", |ui| ui.seen.shown == Some(tab.id))
         .await;
+    let secret = format!("{FILES}/secret.html");
     for path in ["/sent", "/by-worker"] {
+        // From a page that is elsewhere: the tries before have ended at the same address.
+        ui.goes(&inside("/plain"), false);
+        ui.titled("plain").await;
         ui.goes(&inside(path), false);
-        let secret = format!("{FILES}/secret.html");
         ui.until(path, |ui| ui.is_at(&secret)).await;
         let text = ui.evaluate(&world, "document.body.innerText").await;
         assert!(text.contains("파일 패널에서 열거나"), "{path}: {text}");
