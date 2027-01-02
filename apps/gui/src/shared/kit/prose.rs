@@ -231,7 +231,7 @@ mod tests {
         ] {
             let (shown, at) = unmarked(source);
             assert_eq!(shown, words, "{source:?}");
-            let parts: Vec<&str> = at.into_iter().map(|at| &shown[at]).collect();
+            let parts: Vec<&str> = at.into_iter().map(|at| shown.get(at).unwrap()).collect();
             assert_eq!(parts, code, "{source:?}");
         }
     }
