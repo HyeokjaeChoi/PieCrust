@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Bytes;
@@ -60,8 +60,8 @@ struct Desk {
 
 #[derive(Default)]
 struct State {
-    /// GitHub wants no request before this second since 1970.
-    paused: Option<u64>,
+    /// GitHub wants no request before.
+    paused: Option<Instant>,
     /// The last answer to each target, with its `ETag`.
     kept: BTreeMap<String, (HeaderValue, String)>,
     /// The newest one last.
@@ -82,7 +82,10 @@ struct Filled {
 #[derive(Clone)]
 struct Read {
     head: Head,
+    /// The second since 1970, for the user.
     at: u64,
+    /// The same moment, for the pause until the next time.
+    since: Instant,
     checks: Result<Checks, Trouble>,
 }
 
@@ -242,10 +245,12 @@ impl Desk {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Until when GitHub wants no request.
+    /// Until when GitHub wants no request, by the clock of the user as it is now.
     fn paused(&self, shared: &Shared) -> Option<u64> {
-        let now = shared.outside.seconds();
-        self.state().paused.filter(|until| *until > now)
+        let until = self.state().paused?;
+        let left = until.saturating_duration_since(shared.outside.instant());
+        let left = u64::from(left.subsec_nanos() > 0).saturating_add(left.as_secs());
+        (left > 0).then(|| shared.outside.seconds().saturating_add(left))
     }
 
     /// What was read of this branch last.
@@ -385,21 +390,16 @@ impl Desk {
     }
 
     async fn look(&self, shared: &Shared, head: &Head, pressed: bool) -> Looked {
-        let now = shared.outside.seconds();
-        let mut old = self.read(head);
-        // The clock was set back. The pause begins again, and does not last until the old time.
-        if let Some(read) = old.as_mut().filter(|read| read.at > now) {
-            read.at = now;
-            self.remember(read.clone());
-        }
+        let (now, since) = (shared.outside.seconds(), shared.outside.instant());
+        let old = self.read(head);
         let is_known = old.as_ref().is_some_and(|read| read.head == *head);
         let is_due = old.as_ref().is_none_or(|read| {
             let pause = match pressed {
                 true => shared.limits.ci_press,
                 false => shared.limits.ci_pause,
             };
-            let since = Duration::from_secs(now.saturating_sub(read.at));
-            (pressed || pull::goes_on(&read.checks)) && since >= pause
+            let passed = since.saturating_duration_since(read.since);
+            (pressed || pull::goes_on(&read.checks)) && passed >= pause
         });
         let mut read = old;
         // What was seen before says more than that there is a pause.
@@ -409,6 +409,7 @@ impl Desk {
                 let new = Read {
                     head: head.clone(),
                     at: now,
+                    since,
                     checks,
                 };
                 self.remember(new.clone());
@@ -513,8 +514,10 @@ impl Desk {
             location: text(LOCATION.as_str()),
             body,
         };
-        if let Some(until) = answer.pause(shared.outside.seconds()) {
-            self.state().paused = Some(until);
+        let now = shared.outside.seconds();
+        if let Some(until) = answer.pause(now) {
+            let pause = Duration::from_secs(until.saturating_sub(now));
+            self.state().paused = shared.outside.instant().checked_add(pause);
         }
         match (status, kept) {
             (304, Some((_, body))) => (answer.status, answer.body) = (200, body),
