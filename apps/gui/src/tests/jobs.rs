@@ -296,7 +296,8 @@ fn cp12_gui_explorer_is_not_shown_with_its_model_progress_and_answer() {
     ui.update(commands(fixtures::commands()));
     let texts = ui.texts();
     let at = |words: &str| texts.iter().position(|text| text == words).unwrap();
-    assert!(at("안에서 돌린 작업") < at("탐색자") && at("탐색자") < at("승인한 호스트 명령"));
+    let explorers = at("탐색자와 에이전트");
+    assert!(at("안에서 돌린 작업") < explorers && explorers < at("승인한 호스트 명령"));
     // Both of the first two are from inside, which only the first of them says.
     let inside = piecrust_client::jobs::Inside::SOURCE.label();
     assert_eq!(texts.iter().filter(|text| *text == inside).count(), 1);
@@ -400,4 +401,41 @@ fn cp12_gui_count_of_the_jobs_stays_behind_what_it_counts() {
     assert_eq!(icon(&ui), "작업, 실행 중 1");
     ui.update(attached(3, "~/work/other", Session::default()));
     assert_eq!(icon(&ui), "작업");
+}
+
+#[test]
+fn cp12_gui_own_agent_or_advice_is_shown_as_an_explorer() {
+    let mut ui = Ui::new((WIDE.0, 3000.0));
+    open_jobs(&mut ui);
+    ui.update(commands(Commands::default()));
+    ui.events([fixtures::explorers()]);
+    assert!(
+        ui.texts().contains(&"탐색자와 에이전트".into()),
+        "{:#?}",
+        ui.texts()
+    );
+    for words in [
+        r#""줄 끝 처리를 파서에서 할지 읽는 곳에서 할지 정해 줘""#,
+        r#"조언 · "anthropic/claude-opus-5-5" · 실행 중"#,
+        r#""줄 나누기를 바꾼 것을 검토해 줘""#,
+        r#"내 에이전트 "검토자" · "anthropic/claude-haiku-4-5" · 실행 중"#,
+        "read crates/parser/src/lines.rs",
+    ] {
+        assert!(ui.shows(words), "{words}: {:#?}", ui.texts());
+    }
+}
+
+#[test]
+fn cp08_gui_own_agent_or_advice_cannot_be_stopped() {
+    let mut ui = Ui::new((WIDE.0, 3000.0));
+    open_jobs(&mut ui);
+    ui.events([fixtures::explorers()]);
+    drop(ui.sent());
+    for (task, id) in [
+        ("줄 끝 처리를 파서에서 할지 읽는 곳에서 할지 정해 줘", 5),
+        ("줄 나누기를 바꾼 것을 검토해 줘", 4),
+    ] {
+        ui.click("button", &format!("탐색 멈추기: \"{task}\""));
+        assert_eq!(ui.sent(), [Command::Submit(jobs::stop_explorer(id))]);
+    }
 }

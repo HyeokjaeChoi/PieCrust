@@ -363,9 +363,12 @@ pub(crate) fn cp27_search_goes_on_over_a_company_that_the_user_did_not_read() ->
     let said = "모델의 제공사가 바뀌어 웹 검색을 껐습니다. 다시 켜면 OpenAI에서 검색합니다.";
     ui.until(|session| announced(session).iter().any(|line| line.contains(said)))?;
     same("the switch", searches(&ui.session), None)?;
+    // A yes that was given for the company before does nothing any more.
+    ui.send(Command::Order(Order::Search(Some(ANTHROPIC.id.to_owned()))))?;
     ui.turn()?;
     let told = last_output(&ui.session)?;
     check(told.contains(OFF), "after the change", told)?;
+    same("the switch", searches(&ui.session), None)?;
     same("searches", searched(&home), Vec::new())?;
 
     turn_on(&mut ui, &OPENAI)?;

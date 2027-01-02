@@ -1,3 +1,4 @@
+mod agents;
 mod apart;
 mod approvals;
 mod attach;
@@ -17,6 +18,8 @@ mod cp25;
 mod cp26;
 mod cp27;
 mod cp30;
+mod cp31;
+mod cp32;
 mod cp35;
 mod doctor;
 mod explore;
@@ -32,6 +35,7 @@ mod kept;
 mod mcp;
 mod mcp_remote;
 mod memory;
+mod plugins;
 mod program;
 mod push;
 mod question;
@@ -48,6 +52,10 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use fixture::Tried;
+use piecrust_testkit::CountingAllocator;
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 type Test = (&'static str, fn() -> Tried);
 
@@ -96,6 +104,7 @@ tests! {
         cp21_terminal_writes_while_files_are_put_back
         cp21_undo_beside_another_session_changes_its_files
         cp21_undo_overwrites_what_changed_since_it_was_shown
+        cp21_undo_leaves_out_what_an_agent_of_the_user_changed
         cp21_undo_takes_a_change_of_the_user_along
         #[cfg(target_os = "macos")] cp21_undo_without_room_begins_all_the_same
         cp21_slow_recording_holds_up_the_run_or_is_not_said
@@ -175,6 +184,13 @@ tests! {
         cp12_tree_or_search_misses_a_file_or_marks_the_wrong_one
         cp12_workspace_without_git_has_no_files_to_find
         cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files;
+    agents:
+        cp04_agent_of_the_user_gets_more_than_its_file_says_or_one_of_the_folder_is_used
+        cp08_agent_that_changes_files_outlives_a_stop_or_its_session
+        cp16_cost_of_an_agent_or_of_advice_is_left_out
+        cp19_agent_changes_a_file_while_the_session_only_plans_in_a_child
+        cp29_hook_of_the_user_does_not_hold_in_an_agent
+        cp30_advice_is_asked_unbidden_or_gets_the_conversation;
     explore:
         cp08_explorer_outlives_a_stop_of_the_user_or_of_its_run
         cp08_explorer_outlives_its_session
@@ -204,6 +220,16 @@ tests! {
         cp12_words_of_a_hook_look_like_words_of_the_user
         cp08_hook_outlives_a_stopped_run
         cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it;
+    plugins:
+        cp29_plugin_is_run_while_it_is_installed
+        cp29_hook_of_a_plugin_does_not_hold_in_an_agent
+        cp29_yes_to_one_content_turns_on_another
+        cp29_changed_plugin_is_loaded_without_a_yes
+        cp29_plugin_reads_through_a_link_or_out_of_its_folder
+        cp29_agent_changes_a_plugin
+        cp29_plugin_takes_the_place_of_what_the_user_has
+        cp29_plugin_is_used_although_the_record_is_damaged
+        cp18_server_of_a_plugin_runs_outside_the_sandbox;
     cp16:
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown
@@ -252,6 +278,22 @@ tests! {
         cp30_conversation_over_a_router_goes_to_another_company
         cp30_session_without_its_first_key_does_not_open_or_sends_unasked
         cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked;
+    cp31:
+        cp31_goal_runs_past_its_number_or_shows_our_words_as_the_users
+        cp31_word_of_the_agent_does_not_end_the_goal_or_passes_for_a_fact
+        cp31_goal_goes_on_after_a_stop
+        cp31_goal_goes_on_without_a_ui_or_in_the_next_process
+        cp31_side_question_near_the_limit_ends_the_goal
+        cp31_stop_between_two_runs_is_lost
+        cp31_continuation_run_refills_unasked_mcp_calls
+        cp31_files_of_a_later_run_stay_or_count_as_the_users
+        cp31_end_while_the_next_run_waits_for_the_files_never_comes;
+    cp32:
+        cp32_side_question_enters_the_conversation_or_disturbs_the_run
+        cp32_tool_call_of_a_side_question_is_carried_out
+        cp32_side_question_passes_the_limit_of_the_costs
+        cp32_stop_of_a_run_or_of_a_side_question_hits_the_other
+        cp32_side_question_with_full_u64_id_answers_and_stops;
     cp35:
         cp35_code_inside_turns_the_images_on
         cp35_switch_names_another_company_than_the_one_that_gets_the_words

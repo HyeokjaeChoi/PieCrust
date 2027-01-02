@@ -6,6 +6,7 @@ use piecrust_policy::makers::NOT_CHOSEN;
 use serde::{Deserialize, Serialize};
 
 use crate::cost::Cost;
+use crate::goal::{self, Goal, Next, Over};
 use crate::images;
 use crate::question::Asked;
 use crate::queue::Queue;
@@ -16,6 +17,9 @@ use crate::transcript::{Item, ItemId, Progress, Text, Tool, ToolState, Transcrip
 const MAX_OPEN: usize = 1024;
 /// Bytes of a name that a tool call may have. It is kept while the call is open.
 const MAX_CALL: usize = 1 << 10;
+
+/// Said of a goal while [`Session::goal_waits`].
+const GOAL_WAITS: &str = "다른 요청이 남은 금액을 잡고 있어 끝나기를 기다립니다";
 
 /// What the prompt that ends one job inside begins with.
 pub const STOP_JOB: &str = "/piecrust-job-stop ";
@@ -72,6 +76,9 @@ pub enum Event {
     Images(Option<String>),
     /// The same, but its key is still being read. No description leaves before that.
     ImagesAwait(String),
+    /// The session rests, and somebody watches: the goal of the user ends or gets its next run, as
+    /// [`Session::goal_next`] says.
+    GoalNext,
     /// The end of what the harness wrote on its stderr.
     HarnessStderr(String),
 
@@ -237,6 +244,9 @@ pub struct Session {
     /// The item of the command of the user that runs. There is one at a time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shell: Option<ItemId>,
+    /// It stays when it is over, until the user takes it away or sets another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    goal: Option<Goal>,
     /// The prompt that is to begin a run, with its number, until the conversation has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     begins: Option<(u64, String)>,
@@ -303,7 +313,7 @@ impl Session {
         self.status.note(PLAN).filter(|_| self.plans)
     }
 
-    /// Whether it plans, whether it searches the web and has images made, and what is to do, in one
+    /// Its goal, whether it plans, whether it searches the web and has images made, and what is to do, in one
     /// line. Nothing if there is none of it.
     pub fn aim(&self) -> Option<String> {
         let plans = match self.proposal() {
@@ -317,7 +327,9 @@ impl Session {
         };
         let searches = switched("웹 검색", &self.searches, self.search_waits);
         let images = switched(images::NAME, &self.images, self.images_wait);
-        let parts = plans.map(str::to_owned).into_iter();
+        let waits = self.goal_waits().then(|| GOAL_WAITS.to_owned());
+        let goal = self.goal.as_ref().map(Goal::line).into_iter().chain(waits);
+        let parts = goal.chain(plans.map(str::to_owned));
         let parts = parts.chain(searches).chain(images);
         let parts: Vec<String> = parts.chain(self.status.todo_line()).collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
@@ -344,14 +356,40 @@ impl Session {
         self.question.as_ref()
     }
 
-    /// Whether something goes on that an abort stops: a run, or a compaction that the user
-    /// ordered.
+    /// Whether something goes on that an abort stops: a run, a goal between two runs, or a
+    /// compaction that the user ordered.
     pub fn works(&self) -> bool {
         match self.turn {
             Turn::Waiting | Turn::Running => true,
-            Turn::Idle => self.status.compacting.is_some() || self.shell.is_some(),
+            Turn::Idle => {
+                let goes = self.goal.as_ref().is_some_and(Goal::goes);
+                goes || self.status.compacting.is_some() || self.shell.is_some()
+            }
             Turn::Stopping | Turn::Ended => false,
         }
+    }
+
+    /// What the user wants the agent to go on for by itself, also when that is over.
+    pub fn goal(&self) -> Option<&Goal> {
+        self.goal.as_ref()
+    }
+
+    /// What [`Event::GoalNext`] does now. `None` while anything else goes on or waits: that comes
+    /// first.
+    pub fn goal_next(&self) -> Option<Next> {
+        self.resting_goal()?.next(&self.cost)
+    }
+
+    /// Whether its next run waits only for another request, which holds what is left of the limit.
+    pub fn goal_waits(&self) -> bool {
+        let goal = self.resting_goal();
+        goal.is_some_and(|goal| goal.goes() && goal.next(&self.cost).is_none())
+    }
+
+    fn resting_goal(&self) -> Option<&Goal> {
+        let rests = self.turn == Turn::Idle && self.takes_prompts() && self.shell.is_none();
+        let waits = self.status.compacting.is_some() || self.queue.waiting().next().is_some();
+        self.goal.as_ref().filter(|_| rests && !waits)
     }
 
     /// Whether a command of the user runs.
@@ -378,11 +416,18 @@ impl Session {
             | Order::Effort(_)
             | Order::Fast { .. }
             | Order::Fallback { .. }
+            | Order::Advice(_)
             | Order::Limit(_)
             | Order::Search(_)
             | Order::Images(_) => self.turn != Turn::Ended,
             Order::Plan(plans) => self.turn != Turn::Ended && *plans != self.plans,
             Order::RefusePlan => self.turn != Turn::Ended && self.plans,
+            Order::Goal { text, runs } => {
+                let goes = self.goal.as_ref().is_some_and(Goal::goes);
+                let free = self.turn != Turn::Ended && !self.plans && !goes;
+                free && Goal::new(text, *runs).is_some()
+            }
+            Order::EndGoal => self.goal.is_some(),
         };
         fits && self.status.offers(order)
     }
@@ -396,18 +441,21 @@ impl Session {
         self.give_back();
         let mut status = Status::default();
         status.put(PLAN, self.proposal().map(Text::as_str));
+        // Only the user makes it go on.
+        self.end_goal(Over::Closed);
         Self {
             transcript: self.transcript,
             plans: self.plans,
             status,
+            goal: self.goal,
             untaken: self.untaken,
             ..Self::default()
         }
     }
 
     /// The session as [`resumed`](Self::resumed) gives it, with only what came before this
-    /// message of the user. A plan that waits came after it, so none does. `None` if the item is
-    /// no message of the user.
+    /// message of the user. A plan that waits came after it, so none does, and the goal stays with
+    /// this session. `None` if the item is no message of the user.
     pub fn before(&self, message: ItemId) -> Option<Self> {
         let Some(Item::User(_)) = self.transcript.get(message) else {
             return None;
@@ -418,6 +466,7 @@ impl Session {
         before.untaken.clear();
         let mut before = before.resumed();
         before.status = Status::default();
+        before.goal = None;
         Some(before)
     }
 }
@@ -456,9 +505,16 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
             session.cut_shell();
             session.status.rest();
             session.give_back();
+            session.end_goal(Over::Closed);
         }
+        Event::GoalNext => return session.go_on(),
         Event::Announced(text) => session.say(Item::Announcement(Text::new(&text))),
-        Event::Costs(cost) => session.cost = cost,
+        Event::Costs(cost) => {
+            if let Some(goal) = session.goal.as_mut().filter(|_| cost.busy) {
+                goal.crowded();
+            }
+            session.cost = cost;
+        }
         Event::Searches(by) => {
             (session.searches, session.search_waits) = (by.as_deref().map(Text::new), false);
         }
@@ -498,7 +554,12 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
         Event::UserMessage(text) => {
             // The harness reports it before the model gets it, and the one that begins a run first.
             session.begins = None;
-            session.say(Item::User(Text::new(&text)));
+            match goal::read(&text) {
+                // The user set it at that moment, and a line of ours stands for the later ones.
+                Some((1, words)) => session.say(Item::User(Text::new(words))),
+                Some(_) => {}
+                None => session.say(Item::User(Text::new(&text))),
+            }
         }
         Event::MessageStarted => session.cut_blocks(),
         Event::BlockStarted { block, content } => session.open_block(block, content),
@@ -596,6 +657,9 @@ impl Session {
         // This is the answer to it. The stop of a job is none: the extension takes it.
         if !text.starts_with(STOP_JOB) {
             self.status.put(PLAN, None);
+            if let Some(goal) = &mut self.goal {
+                goal.spoken_to();
+            }
             self.untaken.clear();
             if begins {
                 self.begins = Some((number, text.clone()));
@@ -609,6 +673,7 @@ impl Session {
     }
 
     fn abort(&mut self) -> Vec<Effect> {
+        self.end_goal(Over::Stopped);
         match self.turn {
             Turn::Stopping | Turn::Ended => Vec::new(),
             Turn::Idle | Turn::Waiting | Turn::Running => {
@@ -632,6 +697,9 @@ impl Session {
             Order::Compact => self.status.compacting = Some(Compacting::Ordered),
             Order::Plan(plans) => {
                 self.plans = plans;
+                if plans {
+                    self.end_goal(Over::Plans);
+                }
                 self.status.put(PLAN, None);
                 return Vec::new();
             }
@@ -639,9 +707,20 @@ impl Session {
                 self.status.put(PLAN, None);
                 return Vec::new();
             }
+            Order::Goal { text, runs } => {
+                self.goal = Goal::new(&text, runs);
+                return Vec::new();
+            }
+            Order::EndGoal => {
+                if self.goal.take_if(|goal| !goal.goes()).is_none() {
+                    self.end_goal(Over::Ended);
+                }
+                return Vec::new();
+            }
             // The session process does it, and says so with an event of its own.
             Order::Fast { .. }
             | Order::Fallback { .. }
+            | Order::Advice(_)
             | Order::Limit(_)
             | Order::Search(_)
             | Order::Images(_) => return Vec::new(),
@@ -652,6 +731,14 @@ impl Session {
 
     fn reported(&mut self, report: Report) -> Vec<Effect> {
         let mut follows = Vec::new();
+        if let Report::Note { key, text } = &report
+            && key == goal::CLAIM
+        {
+            if let (Some(goal), Some(said)) = (&mut self.goal, text) {
+                goal.claimed(said);
+            }
+            return follows;
+        }
         match &report {
             Report::Compacted(Compacted::Done { before, after }) => {
                 let after =
@@ -693,6 +780,16 @@ impl Session {
         let holds = answer == PromptAnswer::Queued && self.turn != Turn::Stopping;
         if !self.queue.answered(number, holds) {
             return Vec::new();
+        }
+        let to_goal = self.goal.as_mut();
+        if let Some(goal) = to_goal.filter(|goal| goal.sent == Some(number)) {
+            goal.sent = None;
+            // Without a run nothing would hold back the next one.
+            match &answer {
+                PromptAnswer::Handled => goal.answered(Some("메시지가 모델에 가지 않았습니다")),
+                PromptAnswer::Refused(why) => goal.answered(Some(why)),
+                PromptAnswer::Started | PromptAnswer::Queued => {}
+            }
         }
         match answer {
             // The harness confirms an abort while it is still preparing an earlier prompt, and
@@ -745,6 +842,37 @@ impl Session {
             self.say(Item::Announcement(Text::new(&line)));
             self.untaken.push(words);
         }
+    }
+
+    fn end_goal(&mut self, why: Over) {
+        if let Some(goal) = &mut self.goal {
+            goal.end(why);
+        }
+    }
+
+    fn go_on(&mut self) -> Vec<Effect> {
+        let (Some(next), Some(goal)) = (self.goal_next(), &mut self.goal) else {
+            return Vec::new();
+        };
+        if let Next::End(why) = next {
+            goal.end(why);
+            let line = format!("목표: {}.", goal.state());
+            self.say(Item::Announcement(Text::new(&line)));
+            return Vec::new();
+        }
+        let text = goal.begin();
+        let number = self.queue.sent(&text, false, false);
+        goal.sent = Some(number);
+        self.turn = Turn::Waiting;
+        if goal.runs() > 1 {
+            let line = format!(
+                "목표를 향해 이어 갑니다. 실행 {}/{}",
+                goal.runs(),
+                goal.most()
+            );
+            self.say(Item::Announcement(Text::new(&line)));
+        }
+        vec![Effect::SendPrompt(number, text)]
     }
 
     fn say(&mut self, item: Item) {
@@ -852,6 +980,12 @@ impl Session {
             }
         }
         self.cut_blocks();
+        if let Some(goal) = &mut self.goal {
+            goal.answered(match &end {
+                MessageEnd::Failed(reason) => Some(reason),
+                MessageEnd::Complete | MessageEnd::Cut => None,
+            });
+        }
         if let MessageEnd::Failed(reason) = end {
             self.failed(&reason);
         }

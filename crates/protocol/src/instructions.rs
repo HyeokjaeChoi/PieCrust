@@ -16,6 +16,43 @@ pub struct Instructions {
     /// The user's own skills and those of the workspace.
     #[serde(default)]
     pub skills: Vec<Skill>,
+    /// The user's own agents that the model can call.
+    #[serde(default)]
+    pub agents: Vec<Agent>,
+}
+
+/// One of the user's own agents, as `PieCrust` has read its file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Agent {
+    pub name: Text,
+    /// When the model calls it.
+    pub about: Text,
+    /// `None` is the model of whoever calls it.
+    pub model: Option<Text>,
+    /// All that it can use.
+    pub tools: Vec<Text>,
+}
+
+impl Agent {
+    /// What a UI says above them.
+    pub const ABOUT: &str = "내 에이전트. 에이전트가 필요할 때 일을 맡깁니다. 적힌 도구만 \
+                             쓰고, 샌드박스와 권한은 에이전트와 같습니다. 파일을 고치면 다음 \
+                             세션부터 따릅니다.";
+
+    /// What it can do and which model it is, in one line.
+    pub fn rights(&self) -> String {
+        let tools: Vec<&str> = self.tools.iter().map(Text::as_str).collect();
+        let tools = match &tools[..] {
+            [] => "없음".to_owned(),
+            tools => tools.join(", "),
+        };
+        let model = self
+            .model
+            .as_ref()
+            .map_or("부른 에이전트와 같음", Text::as_str);
+        format!("도구: {tools} · 모델: {model}")
+    }
 }
 
 /// A folder with a `SKILL.md`, as it was when the session began.

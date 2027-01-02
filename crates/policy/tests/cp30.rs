@@ -9,7 +9,9 @@ use std::collections::BTreeSet;
 use piecrust_policy::Policy;
 use piecrust_policy::cost::Ledger;
 use piecrust_policy::llm::{Refusal, Request, TARGET, Upstream, check};
-use piecrust_policy::makers::{ANTHROPIC, FOR_PI, MAKERS, MINIMAX, Maker, Way, at, named, of};
+use piecrust_policy::makers::{
+    ANTHROPIC, FOR_PI, MAKERS, MINIMAX, Maker, Way, advisor, at, named, of,
+};
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::tunnel::{Denial, target};
 
@@ -387,6 +389,45 @@ fn cp30_tunnel_to_a_maker_is_opened() {
         ] {
             let decided = target(policy, &format!("{host}:443"));
             assert_ne!(decided, Err(Denial::LlmHost), "{host}");
+        }
+    }
+}
+
+/// What goes with a question goes to the maker that the user has chosen, and to a model that is
+/// above the one that asks.
+#[test]
+fn cp30_advice_comes_from_another_maker_or_from_a_weaker_model() {
+    for (asks, asked) in [
+        ("claude-haiku-4-5", Some("claude-opus-5-5")),
+        ("claude-haiku-5-5", Some("claude-opus-5-5")),
+        // It costs more than the newer Sonnet, and is still below.
+        ("claude-sonnet-4-6", Some("claude-opus-5-5")),
+        ("claude-sonnet-5-5", Some("claude-opus-5-5")),
+        ("claude-sonnet-5-5-20260101", Some("claude-opus-5-5")),
+        ("claude-sonnet-5-6", Some("claude-opus-5-5")),
+        // Older ones cost more than Opus 5.5.
+        ("claude-opus-4-5", Some("claude-fable-5-2")),
+        ("claude-opus-5", Some("claude-fable-5-2")),
+        ("claude-opus-5-5", Some("claude-fable-5-2")),
+        ("claude-opus-5-6", Some("claude-fable-5-2")),
+        ("claude-fable-5", None),
+        ("claude-fable-5-2", None),
+        ("claude-mythos-5-2", None),
+        ("MiniMax-M3.1-Flash", Some("MiniMax-M4")),
+        ("MiniMax-M4", None),
+        ("claude-opus-9", None),
+        ("", None),
+    ] {
+        assert_eq!(advisor(asks).map(|model| model.id), asked, "{asks}");
+    }
+    for maker in MAKERS {
+        for model in maker.models {
+            let Some(asked) = advisor(model.id) else {
+                continue;
+            };
+            assert_eq!(of(asked.id), Some(maker), "{}", model.id);
+            let [asked, asks] = [asked, model].map(|model| model.price.expect("a price").output);
+            assert!(asked > asks, "{}", model.id);
         }
     }
 }

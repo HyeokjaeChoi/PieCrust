@@ -113,7 +113,7 @@ impl Page {
                     self.steady.seen(text, part, layout);
                 }
             }
-            if self.sight.turn(now, tx, sight) {
+            if self.sight.turn(now, tx, move |state| Some(sight(state))) {
                 again |= self.steady.on_screen(self.now);
             }
         } else {

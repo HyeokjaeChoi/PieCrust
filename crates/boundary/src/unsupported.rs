@@ -171,6 +171,14 @@ impl Hooks {
     ) -> Result<piecrust_protocol::plugins::Plugins, String> {
         match self.0 {}
     }
+
+    pub fn folder(&self, _path: &str) -> Result<piecrust_protocol::plugins::Candidate, String> {
+        match self.0 {}
+    }
+
+    pub fn file(&self, _hash: &Text, _path: &Text) -> Result<Text, String> {
+        match self.0 {}
+    }
 }
 
 /// Never made on this system.
@@ -233,6 +241,10 @@ impl Started {
     }
 
     pub async fn plan(&self, _plans: bool) -> io::Result<()> {
+        match self.never {}
+    }
+
+    pub async fn advice(&self, _on: bool) -> io::Result<()> {
         match self.never {}
     }
 

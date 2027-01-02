@@ -14,7 +14,7 @@ use piecrust_testkit::NO_MAINTENANCE;
 
 use super::fixture::{Open, Place, Root, Tried, bash, check, done, on_runtime, output, said, same};
 
-fn put(path: &Path, content: &str) -> Tried {
+pub(crate) fn put(path: &Path, content: &str) -> Tried {
     let folder = path.parent().ok_or("no folder")?;
     fs::create_dir_all(folder).map_err(said)?;
     fs::write(path, content).map_err(said)
@@ -47,7 +47,7 @@ fn skill_file(description: &str) -> String {
 }
 
 /// The system prompt and the messages of the request of this number.
-fn request(place: &Place, at: usize) -> Tried<(String, String)> {
+pub(crate) fn request(place: &Place, at: usize) -> Tried<(String, String)> {
     let request = place.model.requests().into_iter().nth(at);
     let body = request.ok_or("no request")?.body;
     Ok((body["system"].to_string(), body["messages"].to_string()))
@@ -78,7 +78,7 @@ fn part(path: &str, text: &str) -> Part {
     }
 }
 
-fn commands(session: &Session) -> Vec<(&str, CommandOrigin)> {
+pub(crate) fn commands(session: &Session) -> Vec<(&str, CommandOrigin)> {
     let commands = session.status().commands.iter();
     let mut commands: Vec<_> = commands
         .map(|command| (command.name.as_str(), command.origin))

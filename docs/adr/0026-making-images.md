@@ -96,7 +96,7 @@ It cannot turn the switch on, choose the company, send a file, reach another hos
 
 ## As built
 
-Built in one piece of work with three commits: the rules and the way for xAI and OpenAI, then the switch, the list and the tool, then Google. No new dependency. What the documents did not decide, or what the code made different:
+Built in one piece of work, in this order: the rules and the way for xAI and OpenAI, the switch, the list and the tool, then Google. No new dependency. What the documents did not decide, or what the code made different:
 
 - What a switch and its list need is the same for a search and for an image. It is in `policy/src/switched.rs` and `proxy/src/switched.rs`, and both use it.
 - **A refusal counts as paid** when the status is from 400 to 499 and not 401, 402, 404 or 429, because it may be a blocked description and no document says that one is free. xAI says that it charges for them. A redirect, a status that no document names, and an answer that is late or cut count as paid too. 401, 402, 404, 429 and all errors of the server cost nothing.

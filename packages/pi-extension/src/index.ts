@@ -1,7 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+import { aside } from "./features/aside/index.ts";
 import { askUser } from "./features/ask-user/index.ts";
 import { explore } from "./features/explore/index.ts";
+import { goal } from "./features/goal/index.ts";
 import { hooks } from "./features/hooks/index.ts";
 import { hostCommand } from "./features/host-command/index.ts";
 import { image } from "./features/image/index.ts";
@@ -27,10 +29,12 @@ export default async function piecrust(pi: ExtensionAPI): Promise<void> {
   search(pi);
   image(pi);
   plan(pi);
+  goal(pi);
   todo(pi);
   jobs(pi);
   remember(pi);
   askUser(pi);
+  aside(pi);
   explore(pi);
   await mcpTools(pi);
   // The last: what the others have refused or taken is no matter of a hook.

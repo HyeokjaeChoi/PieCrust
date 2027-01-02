@@ -27,6 +27,8 @@ const LOOK: Duration = Duration::from_secs(20);
 
 /// The run that goes on, by its [`Session::run`].
 type Going = Option<(u64, Begun)>;
+/// Nobody else takes the files before a run while this is there.
+pub(crate) type Held = OwnedMutexGuard<Going>;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Recorder {
@@ -56,11 +58,13 @@ impl Recorder {
     }
 
     /// Takes the files before a prompt that begins a run. Hold what comes back until the loop has
-    /// the prompt.
+    /// the prompt. `goes_on` if it is one for a goal, and not the first: what it does belongs to
+    /// the last message of the user.
     pub(crate) async fn before(
         &self,
         session: &watch::Receiver<Session>,
-    ) -> Option<OwnedMutexGuard<Going>> {
+        goes_on: bool,
+    ) -> Option<Held> {
         let rests = |session: &Session| session.turn() == Turn::Idle && session.takes_prompts();
         if !rests(&session.borrow()) {
             return None;
@@ -74,7 +78,10 @@ impl Recorder {
             if !rests(&session) {
                 return None;
             }
-            (session.run(), session.transcript().next_id())
+            let mut items = session.transcript().iter();
+            let last = items.rfind(|(_, item)| goes_on && matches!(item, Item::User(_)));
+            let next = last.map_or_else(|| session.transcript().next_id(), |(id, _)| id);
+            (session.run(), next)
         };
         let points = self.points.clone();
         let left = until.saturating_duration_since(Instant::now());
@@ -83,10 +90,20 @@ impl Recorder {
             if let Some((_, last)) = going.take() {
                 drop(points.end(last, left));
             }
-            *going = Some((run, points.begin(next, left)));
+            *going = Some((run, points.begin(next, goes_on, left)));
             going
         });
         begun.await.ok()
+    }
+
+    /// No run follows the files that were taken last.
+    pub(crate) fn unused(&self, mut held: Held) {
+        let points = self.points.clone();
+        drop(spawn_blocking(move || {
+            if let Some((_, begun)) = held.take() {
+                drop(points.end(begun, AFTER));
+            }
+        }));
     }
 
     /// Takes the files after every run before this one, beside everything else.
