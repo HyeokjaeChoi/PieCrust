@@ -68,7 +68,7 @@ impl Ui {
 
     fn confirm(&mut self) {
         self.click("button", "에이전트가 쓴 글 넣기");
-        self.click("button", "확인 화면");
+        self.click("button", "보낼 내용 보기");
     }
 }
 
@@ -120,7 +120,7 @@ fn cp33_gui_confirmation_that_was_edited_counts_as_read() {
     ui.seconds_pass(2);
     ui.click("button", "고치기");
     ui.click("checkbox", "초안으로 열기");
-    ui.window.click_by_role("button", "확인 화면");
+    ui.window.click_by_role("button", "보낼 내용 보기");
     ui.frame(PresentedOutcome::Presented(None));
     // A click right after it came is from before it was there.
     ui.window.click_by_role("button", OPEN);
@@ -177,7 +177,7 @@ fn cp12_gui_words_of_a_pull_request_are_gone_after_a_reconnect() {
     let mut ui = Ui::pulling(WIDE, "t", "b");
     ui.click("textbox", "제목");
     ui.write("내가 적은 제목");
-    ui.click("button", "확인 화면");
+    ui.click("button", "보낼 내용 보기");
     assert!(ui.names("button").contains(&OPEN.into()));
     let again = |ui: &mut Ui, of| {
         ui.lose_link();
@@ -253,7 +253,7 @@ fn cp33_gui_pull_request_that_may_be_out_is_offered_again() {
             ui.replies(ask);
         }
         assert!(ui.shows(unknown), "{:#?}", ui.texts());
-        assert!(!ui.names("button").contains(&"확인 화면".into()));
+        assert!(!ui.names("button").contains(&"보낼 내용 보기".into()));
         // Only the list of GitHub, read anew, brings the form back, with the words in it.
         ui.click("button", "양식 다시 열기");
         for ask in ui.pulls() {

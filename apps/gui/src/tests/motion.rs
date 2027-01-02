@@ -523,6 +523,7 @@ fn cp04_gui_copy_is_not_seen_to_be_done() {
     ui.window.use_clipboard(&clipboard);
     ui.click("button", "브랜치");
     ui.update(one_kept());
+    ui.click("button", "가져오는 방법: 다른 방법을 시험한다");
     assert!(called(&ui, "복사했습니다").is_none());
     let name = "살펴보는 명령 복사";
     ui.click("button", name);

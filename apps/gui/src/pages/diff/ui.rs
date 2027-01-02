@@ -13,8 +13,8 @@ use crate::shared::kit::{
     TextStyle, Tx, col, disclosure, el, faint_button, icon_button, interface_words, label,
     lines_field, meanwhile, paragraph, path, primary, quiet, row, side_row, tag, unfolding,
 };
-use crate::shared::kit::{SEEN, TO_INPUT, TRASH, UNDO, syntax_theme};
-use crate::shared::panel::{self, Summary, Top, panel, source_mark};
+use crate::shared::kit::{SEEN, TO_INPUT, TRASH, UNDO, WARNING, syntax_theme};
+use crate::shared::panel::{self, Summary, Top, about, acts, panel, said};
 
 pub(crate) const NAME: &str = "바뀐 내용";
 
@@ -46,8 +46,8 @@ pub(crate) fn view<S: 'static>(
     let lines_width = if list { width - theme::FILES } else { width };
     // What is not in a diff is one press away, with the count of what the session hid in sight.
     let words = match changes.and_then(|changes| changes.hidden) {
-        Some(count) if count > 0 => format!("안 보이는 것 {count}개"),
-        _ => "안 보이는 것".to_owned(),
+        Some(count) if count > 0 => format!("표시하지 않은 항목 {count}개"),
+        _ => "표시하지 않은 항목".to_owned(),
     };
     let toggle = disclosure(
         k,
@@ -63,26 +63,18 @@ pub(crate) fn view<S: 'static>(
     let out = diff.left_out.then(|| {
         col()
             .w_full()
-            .child(paragraph(Changes::LEFT_OUT, theme::NOTE, k.fg.muted))
-            .children(hiding.map(|hiding| paragraph(hiding, theme::NOTE, k.fg.muted)))
+            .gap(S1)
+            .child(about(Changes::LEFT_OUT, k))
+            .children(hiding.map(|hiding| about(hiding, k)))
     });
-    let source = source_mark(Changes::SOURCE, k);
     let page = head(diff, k, port, lines_width, covers).child(
         col()
             .w_full()
             .px(S4)
             .pb(S2)
-            .child(
-                row()
-                    .w_full()
-                    .gap(S4)
-                    .center_y()
-                    .child(source)
-                    .child(row().grow(1.0))
-                    .child(toggle),
-            )
+            .child(toggle)
             .child(unfolding(out))
-            .children(cut.map(|cut| paragraph(cut.as_str(), theme::NOTE, k.fg.warning))),
+            .children(cut.map(|cut| said(&WARNING, k.fg.warning, cut.as_str(), k))),
     );
     if diff.files == 0 {
         let words = match &diff.found {
@@ -90,12 +82,15 @@ pub(crate) fn view<S: 'static>(
             Some(Ok(_)) => "바뀐 것이 없습니다",
             Some(Err(why)) => why.as_str(),
         };
-        let note = meanwhile(paragraph(words, theme::NOTE, k.fg.muted));
+        let note = meanwhile(about(words, k));
         return page
             .children(notes(diff, k, port))
             .child(col().w_full().grow(1.0).center().px(S4).child(note));
     }
     let (of_head, of_below) = (k.clone(), k.clone());
+    // The path at the head of a file is written in this face, and paths stand in that of the code.
+    let mut words = interface_words(k);
+    words.ty.ui_medium = k.ty.mono;
     let lines = signed(rows(port), k, port, lines_width)
         .on_comment(move |state: &mut S, lines, tx: &mut Tx| {
             if (port.get_mut)(state).write(lines) {
@@ -106,13 +101,13 @@ pub(crate) fn view<S: 'static>(
         .annotation(move |state, below| annotation((port.get)(state), &below.id, &of_below, port))
         .key("diff")
         .focusable(true)
-        .header_height(theme::BAR)
+        .header_height(theme::HUNK_HEAD)
         .labels(|label| korean(&label))
         .look(look(k))
         .syntax_theme(syntax_theme(k))
         // The list marks it.
         .on_visible_file(|_, _| ())
-        .build(state, &interface_words(k))
+        .build(state, &words)
         // A ring around all of it says nothing that the row of its cursor does not.
         .no_focus_ring()
         .label("바뀐 줄");
@@ -188,6 +183,8 @@ fn look(k: &Kit) -> DiffLook {
         .added_number(k.fg.muted)
         .removed_number(k.fg.muted)
         .gap(k.bg.default.rest)
+        // The line below it is enough.
+        .header(k.bg.default.rest)
         .faint(k.fg.subtle)
         // No coloured bar at the side, which would bend round the corner of the sheet. The
         // ground of the numbers shows through, and the tint and the sign say what changed.
@@ -342,8 +339,7 @@ fn head<S: 'static>(
     let top = Top {
         name: NAME,
         summary,
-        // On the line below, with what is left out.
-        source: None,
+        source: Some(Changes::SOURCE),
         covers,
     };
     let columns = two.then(|| columns.build(k).key("columns"));
@@ -366,10 +362,9 @@ const FIELD: &str = "comment";
 /// Why something was not done, and the comments whose lines are gone.
 fn notes<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>) -> Vec<El> {
     let problem = diff.review.problem.as_ref().map(|why| {
-        paragraph(why.as_str(), theme::NOTE, k.fg.warning)
+        said(&WARNING, k.fg.warning, why.as_str(), k)
             .key("problem")
             .role("alert")
-            .w_full()
             .px(S4)
             .pb(S2)
     });
@@ -399,7 +394,7 @@ fn noted<S: 'static>(k: &Kit, port: Port<S, Diff>, number: usize, words: &str) -
         .gap(S2)
         .center_y()
         .fill(k.bg.neutral_weak.rest)
-        .child(paragraph(words, theme::NOTE, k.fg.neutral).grow(1.0))
+        .child(paragraph(words, theme::UI, k.fg.neutral).grow(1.0))
         .child(remove.build(k))
 }
 
@@ -483,7 +478,9 @@ fn hunk_head<S: 'static>(
         changed.hunks.len(),
         if seen { " · 봤음" } else { "" }
     );
-    let left = diff.state.hidden(file, hunk).filter(|&lines| lines > 0);
+    let left = diff.state.hidden(file, hunk);
+    let begins = hunk == 0 && left == Some(0);
+    let left = left.filter(|&lines| lines > 0);
     let mut all = vec![which.clone()];
     all.extend(left.map(|lines| format!("바뀌지 않은 {lines}줄 뒤")));
     all.push(part.header());
@@ -504,13 +501,16 @@ fn hunk_head<S: 'static>(
             k.fg.subtle,
         )
     } else {
-        el()
+        let words = if begins { "파일의 처음" } else { &which };
+        tag(words.to_owned(), theme::SMALL, k.fg.subtle)
     };
     let bin = discard_button(k, port, file, Some(hunk), "이 묶음 버리기");
     // The ring lies against the button: with a gap it would leave the head and be cut.
     let ring = |button: El| button.focus_ring(theme::RING, 0.0, k.fg.accent);
     let mark = ring(mark.build(k).help_side(HelpSide::Left));
-    let buttons = row().gap(S1).child(mark).child(ring(bin));
+    // What was seen says so, and the rest comes with the pointer or the keyboard.
+    let mark = if seen { mark } else { acts(mark) };
+    let buttons = row().gap(S1).child(mark).child(acts(ring(bin)));
     let head = row()
         .key(format!("hunk {file} {hunk}"))
         .role("group")
@@ -520,16 +520,10 @@ fn hunk_head<S: 'static>(
         .px(S4)
         .gap(S2)
         .center_y()
-        .fill(k.bg.default.rest)
-        .child(tag(which, theme::SMALL, k.fg.muted))
+        .hover_group()
         .child(row().grow(1.0).min_w(0.0).child(place))
         .child(buttons);
-    // The head of the file has a line of its own.
-    Some(if hunk == 0 {
-        head
-    } else {
-        head.border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.stroke.muted)
-    })
+    Some(head)
 }
 
 fn writing<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>) -> El {

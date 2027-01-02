@@ -781,8 +781,12 @@ impl Hands {
             ToBrowser::Copy => Job::Copy,
             order => {
                 drop(now);
-                if let Some(chrome) = chrome {
-                    chrome.obey(order);
+                match chrome {
+                    Some(chrome) => chrome.obey(order),
+                    // What was said is over all the same.
+                    None => {
+                        self.desk.changed.send_replace(());
+                    }
                 }
                 return;
             }
