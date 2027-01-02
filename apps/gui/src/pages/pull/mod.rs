@@ -13,7 +13,7 @@ use piecrust_client::pull::{self, Checks, Job, Mark, Opener, Opening, PullAsk, T
 use piecrust_client::{Ask, Yes};
 use piecrust_core::{Session, Sourced, Text};
 
-use crate::shared::kit::theme::{self, S1, S2, S4, SECTION};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4, SECTION};
 use crate::shared::kit::{
     Button, Copied, EXTERNAL, El, Icon, Kit, RELOAD, STEP_DONE, STEP_OPEN, TO_INPUT, TextArea,
     TextEdit, TextInput, Tx, WARNING, check, col, copy_button, failed, field, glyphs, icon_button,
@@ -358,16 +358,35 @@ fn confirmation<S: 'static>(page: &Page, k: &Kit, port: Press<S>) -> Vec<El> {
     };
     let facts = confirm.head().iter().map(|words| {
         let (name, value) = words.split_once(' ').unwrap_or(("", words));
-        fact(name.trim_end_matches(':'), value, k)
+        let name = name.trim_end_matches(':');
+        if name != "커밋" {
+            return fact(name, value, k);
+        }
+        let value = paragraph(value, theme::CODE, k.fg.neutral);
+        let line = row().w_full().py(S1).gap(S3).items_start();
+        line.child(plain(name, k).color(k.fg.muted).w(theme::TERM))
+            .child(value.grow(1.0))
     });
     let sign = row()
         .h(theme::UI.line_height)
         .center_y()
         .child(mark(&WARNING, k.fg.warning));
-    let notices = confirm.notices().iter();
-    let notices = notices.map(|words| plain(words.replace('`', ""), k));
-    let notices = col().grow(1.0).min_w(0.0).gap(S1).children(notices);
-    let notices = row().w_full().gap(S2).child(sign).child(notices);
+    // The last three are always these. What names and the workflow do is only to be known.
+    let notices = confirm.notices();
+    let (warnings, notes) = match notices.split_last_chunk() {
+        Some((first, [names, workflow, unchecked])) => {
+            let warnings: Vec<_> = first.iter().chain([unchecked]).collect();
+            (warnings, vec![names, workflow])
+        }
+        None => (notices.iter().collect(), Vec::new()),
+    };
+    let bare = |words: &String| words.replace('`', "");
+    let warnings = warnings.into_iter().map(|words| plain(bare(words), k));
+    let notes = notes.into_iter().map(|words| about(bare(words), k));
+    let warnings = col().grow(1.0).min_w(0.0).gap(S1).children(warnings);
+    let warnings = row().w_full().gap(S2).child(sign).child(warnings);
+    let notes = col().w_full().gap(S1).children(notes);
+    let notices = col().w_full().gap(S3).child(warnings).child(notes);
     let placed = move |state: &mut S, rect| (port.get_mut)(state).all_at = Some(rect);
     let all = col()
         .key("pull confirmation")
