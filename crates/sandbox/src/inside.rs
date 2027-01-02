@@ -327,11 +327,15 @@ pub(crate) fn rounds() -> impl Iterator<Item = usize> {
 /// It goes by the table of the system, in a quarter of the time that asking every pid takes. What
 /// that cannot tell, every pid is asked for.
 pub(crate) fn look(is_one: impl Fn(i32) -> Option<bool>) -> Vec<i32> {
-    look_in(os::processes, is_one)
+    look_in(os::processes, is_one, Instant::now)
 }
 
-fn look_in(table: impl Fn() -> Option<Vec<i32>>, is_one: impl Fn(i32) -> Option<bool>) -> Vec<i32> {
-    by_the_table(table, &is_one).unwrap_or_else(|| {
+fn look_in(
+    table: impl Fn() -> Option<Vec<i32>>,
+    is_one: impl Fn(i32) -> Option<bool>,
+    clock: impl Fn() -> Instant,
+) -> Vec<i32> {
+    by_the_table(table, &is_one, clock).unwrap_or_else(|| {
         // A child has a later pid than its parent, so none gets past this unasked. Only where the
         // pids begin again at the low ones, and that is not twice in such a time.
         let every = || (2..PIDS).filter(|pid| is_one(*pid) == Some(true)).collect();
@@ -357,8 +361,9 @@ fn look_in(table: impl Fn() -> Option<Vec<i32>>, is_one: impl Fn(i32) -> Option<
 fn by_the_table(
     table: impl Fn() -> Option<Vec<i32>>,
     is_one: impl Fn(i32) -> Option<bool>,
+    clock: impl Fn() -> Instant,
 ) -> Option<Vec<i32>> {
-    let begun = Instant::now();
+    let begun = clock();
     let before = os::next_pid()?;
     for _ in 0..2 {
         let mut there = table()?;
@@ -368,8 +373,7 @@ fn by_the_table(
         }
     }
     let after = os::next_pid()?;
-    // Code inside can stop this process, and then it could come round to the same pids.
-    if before >= after || begun.elapsed() > NOT_ROUND {
+    if before >= after {
         return None;
     }
     for pid in before + 1..after {
@@ -377,7 +381,9 @@ fn by_the_table(
             return None;
         }
     }
-    Some(Vec::new())
+    // Code inside can stop this process, and then it could come round to the same pids. So the time
+    // counts until the last one was asked.
+    (clock().duration_since(begun) <= NOT_ROUND).then(Vec::new)
 }
 
 /// Sends the signal to every process that this one may signal and need not `spare`, and returns
@@ -460,7 +466,7 @@ mod tests {
             let is = (pid == one).then_some(true);
             is.or_else(|| os::alive(pid).then_some(false))
         };
-        let refused = look_in(|| None, is_one);
+        let refused = look_in(|| None, is_one, Instant::now);
         // The second table is refused: whoever ended between the two looks is no answer.
         let times = Cell::new(0);
         let second = look_in(
@@ -469,6 +475,7 @@ mod tests {
                 (times.get() == 1).then(Vec::new)
             },
             is_one,
+            Instant::now,
         );
         let grown = os::processes_after(|| {
             let more = (0..100).map(|_| begin());
@@ -496,7 +503,40 @@ mod tests {
                 asked.set(asked.get() + 1);
                 Some(false)
             },
+            Instant::now,
         );
+        assert!(nobody.is_empty());
+        assert!(asked.get() >= PIDS - 2, "{} questions", asked.get());
+    }
+
+    /// The same while those are asked that began meanwhile. The clock is not a real one, and stands
+    /// still until then.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a harmless program is the one that began meanwhile"
+    )]
+    fn cp08_time_in_which_the_last_ones_are_asked_does_not_count() {
+        let children = RefCell::new(Vec::new());
+        let now = Cell::new(Instant::now());
+        let asked = Cell::new(0);
+        let nobody = look_in(
+            || {
+                let child = Command::new("/bin/sleep").arg("600").spawn().unwrap();
+                children.borrow_mut().push(child);
+                Some(Vec::new())
+            },
+            |_| {
+                asked.set(asked.get() + 1);
+                now.set(now.get() + 2 * NOT_ROUND);
+                Some(false)
+            },
+            || now.get(),
+        );
+        for mut child in children.into_inner() {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
         assert!(nobody.is_empty());
         assert!(asked.get() >= PIDS - 2, "{} questions", asked.get());
     }
