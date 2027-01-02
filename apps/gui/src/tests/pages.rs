@@ -1,7 +1,7 @@
 use piecrust_client::approval::{Ending, Event as Decision};
 use std::borrow::Cow;
 
-use piecrust_client::browser::Asks;
+use piecrust_client::browser::{Asks, Browser, Engine, Watched};
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
 use piecrust_client::memory::Remember;
 use piecrust_client::parts::Part;
@@ -2386,6 +2386,12 @@ fn cp12_gui_button_with_words_lies_on_grey_at_rest() {
         ];
         ui.update(Update::Servers(servers.into_iter().collect()));
         look(&ui, "서버");
+        ui.update(Update::Browser(Box::new(Browser {
+            engine: Engine::Failed(Text::new("Chrome을 찾지 못했습니다")),
+            watched: Watched::Here,
+            ..Browser::default()
+        })));
+        look(&ui, "Chrome 없음");
         let mut browser = super::browser_page::running();
         browser.blocked = vec![Text::new("cdn.example.com")];
         browser.errors = vec![Text::new("TypeError")];
