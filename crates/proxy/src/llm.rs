@@ -21,6 +21,7 @@ use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::timeout;
 
 use crate::git::{Writer, stream};
+use crate::socket::Socket;
 use crate::spending::Open;
 use crate::{Answer, Shared, refusal, sole, tunnel};
 
@@ -153,9 +154,9 @@ fn chosen(shared: &Shared, maker: &'static Maker) -> Result<(), Answer> {
 /// Passes on the API's answer as it arrives. This always ends, and what is held for the request is
 /// settled then: also when the API or the client is silent for too long. The connection to the API
 /// lives in here, so it closes too when the client has gone and this is dropped.
-async fn pass(
+pub(crate) async fn pass(
     silence: Duration,
-    mut from: Incoming,
+    mut from: impl Body<Data = Bytes> + Unpin,
     connection: JoinSet<()>,
     mut to: Writer,
     mut open: Open,
@@ -187,7 +188,11 @@ async fn pass(
 
 /// Reads the request within the limits, has the policy decide it, and sends what the
 /// policy wrote.
-pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Result<Answer, Answer> {
+pub(crate) async fn forward(
+    shared: &Shared,
+    client: &Socket,
+    request: Request<Incoming>,
+) -> Result<Answer, Answer> {
     let (head, body) = request.into_parts();
     let not_found = || {
         refusal(
@@ -253,53 +258,64 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_bytes()))
         .collect();
-    let mut place = shared.spending.place();
-    let (aside, upstream, mut open) = loop {
-        // Once more after each wait: the user may have chosen something else meanwhile.
-        let decision = llm::check(
-            maker,
-            &llm::Request {
-                method: head.method.as_str(),
-                target,
-                headers: &headers,
-                body: &body,
-            },
-            &shared.spending.rules(),
-        );
-        let checked = decision.map_err(|refused| match refused {
-            Refusal::Method | Refusal::Target => not_found(),
-            Refusal::TooLarge => too_large(),
-            other => refusal(
-                StatusCode::BAD_REQUEST,
-                &format!("PieCrust refused this request: {other}"),
-            ),
-        })?;
-        let aside = checked.is_aside();
-        let spending = shared.spending.clone();
-        let admitting = spawn_blocking(move || (spending.admit(checked, &mut place), place));
-        let lost = |_| {
-            refusal(
-                StatusCode::BAD_GATEWAY,
-                "PieCrust could not count the request",
-            )
+    let answering = async {
+        let mut place = shared.spending.place();
+        let (aside, upstream, mut open) = loop {
+            // Once more after each wait: the user may have chosen something else meanwhile.
+            chosen(shared, maker)?;
+            let decision = llm::check(
+                maker,
+                &llm::Request {
+                    method: head.method.as_str(),
+                    target,
+                    headers: &headers,
+                    body: &body,
+                },
+                &shared.spending.rules(),
+            );
+            let checked = decision.map_err(|refused| match refused {
+                Refusal::Method | Refusal::Target => not_found(),
+                Refusal::TooLarge => too_large(),
+                other => refusal(
+                    StatusCode::BAD_REQUEST,
+                    &format!("PieCrust refused this request: {other}"),
+                ),
+            })?;
+            let aside = checked.is_aside();
+            let spending = shared.spending.clone();
+            let admitting = spawn_blocking(move || (spending.admit(checked, &mut place), place));
+            let lost = |_| {
+                refusal(
+                    StatusCode::BAD_GATEWAY,
+                    "PieCrust could not count the request",
+                )
+            };
+            let (admitted, kept) = admitting.await.map_err(lost)?;
+            place = kept;
+            let admitted = admitted.map_err(|why| {
+                let message = format!("PieCrust refused this request: {why}");
+                refusal(StatusCode::FORBIDDEN, &message)
+            })?;
+            if let Some((upstream, open)) = admitted {
+                break (aside, upstream, open);
+            }
+            // Until then nothing is held for it. The client can leave, and then this is dropped.
+            place.changed().await;
         };
-        let (admitted, kept) = admitting.await.map_err(lost)?;
-        place = kept;
-        let admitted = admitted.map_err(|why| {
-            let message = format!("PieCrust refused this request: {why}");
-            refusal(StatusCode::FORBIDDEN, &message)
-        })?;
-        if let Some((upstream, open)) = admitted {
-            break (aside, upstream, open);
+        drop(body);
+        if aside {
+            open.mark_aside();
         }
-        // Until then nothing is held for it. The client can leave, and then this is dropped.
-        place.changed().await;
+        send(shared, maker, upstream, open).await
     };
-    drop(body);
-    if aside {
-        open.mark_aside();
+    tokio::select! {
+        answer = answering => answer,
+        // What waits leaves its place, and what runs is cut.
+        () = client.ends() => Err(refusal(
+            StatusCode::BAD_REQUEST,
+            "PieCrust refused this request: something came behind it",
+        )),
     }
-    send(shared, maker, upstream, open).await
 }
 
 /// What went wrong stays here: the sandbox learns nothing about this machine's network.

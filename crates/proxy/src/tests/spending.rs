@@ -3,23 +3,33 @@
 
 mod model;
 
-use std::sync::atomic::Ordering;
+use std::convert::Infallible;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll};
 use std::thread;
 use std::time::Duration;
 
+use http_body_util::BodyExt as _;
+use hyper::body::{Body, Bytes, Frame};
 use piecrust_policy::cost::{Ledger, MODELS, Model, NotSent};
 use piecrust_policy::llm;
 use piecrust_policy::makers::{ANTHROPIC, Maker, of};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, timeout};
+use tokio::task::JoinSet;
+use tokio::time::{self, Instant, timeout};
+use tokio_rustls::server::TlsStream;
 
 use super::llm::{STREAM, chunk, watched_llm};
 use super::{
-    Authority, BODY, OK, Records, Reply, Seen, World, find, llm as fake_llm, outside,
-    world_with_llm,
+    Authority, BODY, OK, Records, Reply, Seen, World, find, llm as fake_llm, outside, read_request,
+    tls_server, world_with_llm,
 };
+use crate::git::stream;
+use crate::llm::pass;
 use crate::spending::{Open, Place};
 use crate::{Account, News, Spending};
 
@@ -533,13 +543,17 @@ async fn cp26_request_runs_beside_another_one_that_holds_the_rest() {
     next.write_all(&world.request(BODY)).await.unwrap();
     assert_eq!(world.waits(1).await.held, held);
     // One that leaves was never sent and costs nothing.
-    let mut leaves = world.connect().await;
-    leaves.write_all(&world.request(BODY)).await.unwrap();
-    world.waits(2).await;
-    drop(leaves);
-    let account = world.waits(1).await;
-    assert_eq!((account.held, account.spent), (held, 0));
-    assert!(events.try_recv().is_err(), "sent beside the other one");
+    // That holds too when something lies behind its body, which nothing reads.
+    for behind in ["", "x"] {
+        let mut leaves = world.connect().await;
+        let request = [&world.request(BODY), behind.as_bytes()].concat();
+        leaves.write_all(&request).await.unwrap();
+        world.waits(2).await;
+        drop(leaves);
+        let account = world.waits(1).await;
+        assert_eq!((account.held, account.spent), (held, 0));
+        assert!(events.try_recv().is_err(), "sent beside the other one");
+    }
 
     // It goes by itself once the other one has ended.
     drop(stream);
@@ -574,6 +588,121 @@ async fn cp26_request_that_has_waited_is_sent_with_an_older_choice() {
     assert_eq!(Reply::read(&mut next).await.status, 200);
     let (_, body) = sent(&mut requests);
     assert!(!body.contains("speed"), "{body}");
+}
+
+/// The user has gone to another company meanwhile, and the one before hears nothing more.
+#[tokio::test]
+async fn cp26_request_that_has_waited_goes_to_a_maker_that_is_not_chosen() {
+    let (world, mut requests) = world_with_llm(OK).await;
+    world.limit(40_000);
+    let runs = ask(&world.spending, BODY).unwrap();
+    let mut next = world.connect().await;
+    next.write_all(&world.request(BODY)).await.unwrap();
+    world.waits(1).await;
+    world.makers.choose(None);
+    drop(runs);
+    assert_eq!(Reply::read(&mut next).await.status, 403);
+    assert!(world.dialed().is_empty() && requests.try_recv().is_err());
+    assert_eq!(world.settled().await.spent, 0);
+}
+
+/// An API that says something now and then is not silent, however long its answer takes, and who
+/// waits for the end of it does not wait for an API.
+#[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "on a clock that stands still, which jumps to the end of each pause"
+)]
+async fn cp26_long_answer_or_a_long_wait_is_taken_for_silence() {
+    let authority = Authority::new();
+    let is_slow = Arc::new(AtomicBool::new(true));
+    let serve = move |mut stream: TlsStream<TcpStream>| {
+        let pauses = if is_slow.swap(false, Ordering::Relaxed) {
+            5
+        } else {
+            0
+        };
+        async move {
+            read_request(&mut stream).await;
+            let whole = answer(OPUS, "end_turn", r#""output_tokens":7"#);
+            let (begin, end) = whole.split_at(STREAM.len() + start(OPUS).len());
+            stream.write_all(begin.as_bytes()).await.unwrap();
+            for _ in 0..pauses {
+                time::sleep(Duration::from_secs(200)).await;
+                stream
+                    .write_all(event("ping", "").as_bytes())
+                    .await
+                    .unwrap();
+            }
+            stream.write_all(end.as_bytes()).await.unwrap();
+        }
+    };
+    let address = tls_server(authority.server("api.anthropic.com"), serve).await;
+    let world = World::new("", outside(&authority, address)).await;
+    world.limit(40_000);
+    let mut clients = [world.connect().await, world.connect().await];
+    for (waiting, client) in clients.iter_mut().enumerate() {
+        client.write_all(&world.request(BODY)).await.unwrap();
+        let mut account = world.spending.account();
+        let runs = account.wait_for(|now| now.held > 0 && now.waiting == waiting);
+        timeout(PATIENCE, runs).await.unwrap().unwrap();
+    }
+    let since = Instant::now();
+    time::pause();
+    let [first, second] = &mut clients;
+    for client in [first, second] {
+        let mut arrived = Vec::new();
+        client.read_to_end(&mut arrived).await.unwrap();
+        time::resume();
+        assert!(since.elapsed() > Duration::from_secs(1_000));
+        assert_eq!(Reply::parse(&arrived).status, 200);
+        assert!(find(&arrived, b"message_stop").is_some(), "it was cut");
+        time::pause();
+    }
+    time::resume();
+    assert_eq!(world.settled().await.guessed, 0);
+}
+
+/// All of an answer whose length is known, from an API that has not closed it yet.
+struct Unclosed(Option<Bytes>);
+
+impl Body for Unclosed {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        let piece = self.0.take();
+        piece.map_or(Poll::Pending, |piece| {
+            Poll::Ready(Some(Ok(Frame::data(piece))))
+        })
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
+/// An answer that has ended and does not say what it cost counts as all that was held. Who knows its
+/// length can leave with the last piece, before the API has closed it.
+#[tokio::test]
+async fn cp26_client_that_leaves_with_the_last_piece_pays_a_guess() {
+    let (spending, _news) = Spending::new(Ledger::default(), Records::default().keep());
+    let mut open = ask(&spending, BODY).unwrap();
+    open.sent();
+    let held = spending.account().borrow().held;
+    let begun = start(OPUS);
+    let piece = begun.split_once("\r\n").unwrap().1.to_owned();
+    let from = Unclosed(Some(piece.into()));
+    let silence = Duration::from_secs(300);
+    let mut answer = stream("", move |to| pass(silence, from, JoinSet::new(), to, open));
+    assert!(answer.body_mut().frame().await.unwrap().is_ok());
+    drop(answer);
+    let mut account = spending.account();
+    let account = account.wait_for(|now| now.held == 0).await.unwrap().clone();
+    assert_eq!(account.spent, held);
 }
 
 /// The user hears of it once, and reads in the account for how long it lasts.
