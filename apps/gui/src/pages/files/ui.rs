@@ -8,7 +8,7 @@ use piecrust_core::Sourced;
 use super::model::Page;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    AT_SIGN, El, FOLDERS, GLOBE, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
+    ARROW_LEFT, AT_SIGN, El, GLOBE, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
     chevron, col, dot, el, field, glyphs, icon_button, label, mark, paragraph, path, row, side_row,
     tag,
 };
@@ -242,7 +242,7 @@ fn content<S: 'static>(
 ) -> El {
     let shown = file.path.shown();
     let back = (!both).then(|| {
-        icon_button(k, &FOLDERS, "파일 목록으로")
+        icon_button(k, &ARROW_LEFT, "파일 목록으로")
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 (port.get_mut)(state).close();
