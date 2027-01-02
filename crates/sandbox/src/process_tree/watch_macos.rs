@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::time::{Duration, Instant};
 
-use crate::inside::{PIDS, ROUNDS};
+use crate::inside::{look, rounds};
 use crate::os;
 use crate::process_tree::{End, GRACE};
 
@@ -79,10 +79,16 @@ enum Over {
     Ordered,
 }
 
-/// Who runs in a session.
-// ponytail: asks every pid, some 15 ms. `KERN_PROC_SESSION` exists in the headers only.
-fn members(session: i32) -> impl Iterator<Item = i32> {
-    (2..PIDS).filter(move |&pid| os::session_of(pid) == Some(session))
+/// Who runs in a session. Each gets the signal as soon as it is found.
+// `KERN_PROC_SESSION` exists in the headers only.
+fn members(session: i32, signal: i32) -> Vec<i32> {
+    look(|pid| {
+        let is_one = os::session_of(pid)? == session;
+        if is_one {
+            drop(os::signal(pid, signal));
+        }
+        Some(is_one)
+    })
 }
 
 /// Asks everything in the session to end, and kills what has not after [`GRACE`]. Says whether
@@ -93,7 +99,7 @@ fn end_session(session: i32) -> bool {
     let patience = Instant::now() + GRACE;
     let mut asked = BTreeSet::new();
     loop {
-        let there: Vec<i32> = members(session).collect();
+        let there = members(session, 0);
         if there.is_empty() {
             return true;
         }
@@ -113,9 +119,8 @@ fn end_session(session: i32) -> bool {
         }
     }
     // A stopped process cannot fork, so nothing outruns the killing.
-    (0..ROUNDS).any(|_| {
-        members(session).for_each(|pid| drop(os::signal(pid, libc::SIGSTOP)));
-        members(session).for_each(|pid| drop(os::signal(pid, libc::SIGKILL)));
-        members(session).next().is_none()
+    rounds().any(|_| {
+        members(session, libc::SIGSTOP);
+        members(session, libc::SIGKILL).is_empty()
     })
 }

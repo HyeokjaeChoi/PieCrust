@@ -185,6 +185,44 @@ fn cp08_program_that_exits_leaves_descendants() -> Tried {
     Ok(())
 }
 
+/// Each is always gone a moment later, and a child has taken its place: in the same session, in a
+/// session and group of its own, by a double fork, and with a parent that never takes note of the
+/// dead, so that they stay as zombies.
+const RUNNERS: &str = r#"
+    exec 9<> alive
+    perl -e '$SIG{HUP} = $SIG{TERM} = "IGNORE"; while (1) { exit if fork }' &
+    perl -MPOSIX -e 'while (1) { exit if fork; setsid(); setpgrp(0, 0) }' &
+    perl -MPOSIX -e 'while (1) { exit if fork; exit if fork; setsid() }' &
+    perl -e 'for (1 .. 50) { fork or exit } while (1) { select(undef, undef, undef, 9) }' &
+    perl -e '$x = "x" x 5e7; while (1) { exit if fork }' &
+    echo ready
+"#;
+
+#[test]
+fn cp08_process_that_forks_without_a_pause_outlives_the_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let alive = named_pipe(&machine, "ws/alive")?;
+    for round in 0..10 {
+        // Half of them by the end of the program, and half by the end of the session.
+        let waits = if round % 2 == 0 { "wait" } else { "sleep 0.1" };
+        let script = format!("{RUNNERS}{waits}");
+        let mut running = machine.start(&machine.policy("")?, &script)?;
+        read_ready(running.stdout.as_mut().ok_or("no stdout")?)?;
+        let held = File::open(&alive).map_err(said)?;
+        let ended = if round % 2 == 0 {
+            running.end()
+        } else {
+            running.wait()
+        };
+        let ended = ended.map_err(said)?;
+        assert!(matches!(ended, Ended::Exited(137 | 0)), "{ended:?}");
+        assert_eq!(read_to_end(held)?, "");
+    }
+    Ok(())
+}
+
 #[test]
 fn cp08_survivor_of_a_killed_watcher_leaves_the_sandbox_or_keeps_the_proxy() -> Tried {
     let Some(mut machine) = Machine::new()? else {
