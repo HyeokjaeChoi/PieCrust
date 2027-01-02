@@ -3,8 +3,8 @@
 use piecrust_client::approval::{Ending, Event as Approval};
 use piecrust_client::pull::PullFound;
 use piecrust_client::{Ask, Found, State};
-use piecrust_core::keys;
 use piecrust_core::makers::{MAKERS, MINIMAX, Maker};
+use piecrust_core::{Block, keys};
 use piecrust_testkit::fixtures;
 
 use super::browser::server;
@@ -368,4 +368,27 @@ fn cp10_gui_server_opens_in_the_browser_while_a_key_is_typed() {
     ui.servers([server(5173, true, Some(address))]);
     ui.click("button", "내 브라우저에서 열기");
     assert_eq!(ui.opened(), [address]);
+}
+
+/// Code in the sandbox writes what PieCrust says of a missing key, and the button leads the user to
+/// a field for a key that they never wanted to put in.
+#[test]
+fn cp10_gui_text_from_inside_gets_the_button_of_the_key() {
+    let has = |ui: &Ui| ui.names("button").contains(&"API key 넣기".into());
+    let inside = [
+        // What PieCrust announces has words from inside behind its own.
+        vec![Event::Announced(format!("거부함 · {MISSING}"))],
+        vec![Event::Announced(format!("거부함\n{MISSING}"))],
+        vec![Event::HarnessStderr(MISSING.into())],
+        fixtures::prompt(MISSING),
+        fixtures::message(&[Block::Answer(MISSING.into())]),
+    ];
+    for events in inside {
+        let mut ui = Ui::new(USUAL);
+        ui.events(events.clone());
+        assert!(!has(&ui), "{events:?}");
+    }
+    let mut ui = Ui::new(USUAL);
+    ui.events([Event::Announced(MISSING.into())]);
+    assert!(has(&ui));
 }
