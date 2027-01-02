@@ -14,7 +14,6 @@ use hyper::header::{
 };
 use hyper::http::response::Parts;
 use hyper::{Request, StatusCode, Uri};
-use piecrust_policy::cost::NotSent;
 use piecrust_policy::llm::{self, Refusal, Upstream};
 use piecrust_policy::makers::{self, Maker, NOT_CHOSEN, Way};
 use secrecy::{ExposeSecret, SecretString};
@@ -254,46 +253,49 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_bytes()))
         .collect();
-    let decision = llm::check(
-        maker,
-        &llm::Request {
-            method: head.method.as_str(),
-            target,
-            headers: &headers,
-            body: &body,
-        },
-        &shared.spending.rules(),
-    );
-    drop(body);
-    let checked = decision.map_err(|refused| match refused {
-        Refusal::Method | Refusal::Target => not_found(),
-        Refusal::TooLarge => too_large(),
-        other => refusal(
-            StatusCode::BAD_REQUEST,
-            &format!("PieCrust refused this request: {other}"),
-        ),
-    })?;
-    let aside = checked.is_aside();
-    let spending = shared.spending.clone();
-    let admitted = spawn_blocking(move || spending.admit(checked)).await;
-    let lost = |_| {
-        refusal(
-            StatusCode::BAD_GATEWAY,
-            "PieCrust could not count the request",
-        )
-    };
-    let (upstream, mut open) = admitted.map_err(lost)?.map_err(|why| {
-        let status = match why {
-            NotSent::Busy { .. } => StatusCode::TOO_MANY_REQUESTS,
-            NotSent::Limit { .. }
-            | NotSent::Unpriced
-            | NotSent::Image
-            | NotSent::Estimated
-            | NotSent::Damaged
-            | NotSent::NotKept => StatusCode::FORBIDDEN,
+    let mut place = shared.spending.place();
+    let (aside, upstream, mut open) = loop {
+        // Once more after each wait: the user may have chosen something else meanwhile.
+        let decision = llm::check(
+            maker,
+            &llm::Request {
+                method: head.method.as_str(),
+                target,
+                headers: &headers,
+                body: &body,
+            },
+            &shared.spending.rules(),
+        );
+        let checked = decision.map_err(|refused| match refused {
+            Refusal::Method | Refusal::Target => not_found(),
+            Refusal::TooLarge => too_large(),
+            other => refusal(
+                StatusCode::BAD_REQUEST,
+                &format!("PieCrust refused this request: {other}"),
+            ),
+        })?;
+        let aside = checked.is_aside();
+        let spending = shared.spending.clone();
+        let admitting = spawn_blocking(move || (spending.admit(checked, &mut place), place));
+        let lost = |_| {
+            refusal(
+                StatusCode::BAD_GATEWAY,
+                "PieCrust could not count the request",
+            )
         };
-        refusal(status, &format!("PieCrust refused this request: {why}"))
-    })?;
+        let (admitted, kept) = admitting.await.map_err(lost)?;
+        place = kept;
+        let admitted = admitted.map_err(|why| {
+            let message = format!("PieCrust refused this request: {why}");
+            refusal(StatusCode::FORBIDDEN, &message)
+        })?;
+        if let Some((upstream, open)) = admitted {
+            break (aside, upstream, open);
+        }
+        // Until then nothing is held for it. The client can leave, and then this is dropped.
+        place.changed().await;
+    };
+    drop(body);
     if aside {
         open.mark_aside();
     }

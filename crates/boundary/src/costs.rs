@@ -61,7 +61,7 @@ impl Costs {
             advice: account.choices.advice,
             last: last.map(|(asked, by)| (Text::new(asked), Text::new(by))),
             over: account.over,
-            busy: account.busy,
+            busy: account.waiting > 0,
             damaged: account.damaged,
             unkept: account.unkept,
         }
@@ -220,10 +220,12 @@ fn not_sent(model: &str, why: NotSent) -> String {
             dollars(needs),
             dollars(left)
         ),
-        NotSent::Busy { .. } => "모델에 요청을 보내지 않았습니다. 한도까지 남은 금액을 지금 처리 \
-             중인 요청이 잡아 두고 있습니다. 그 요청이 끝난 뒤 다시 시도하거나 비용 패널에서 한도를 \
-             올리세요."
-            .to_owned(),
+        NotSent::Busy { .. } => {
+            "모델에 요청을 아직 보내지 않았습니다. 한도까지 남은 금액을 지금 처리 \
+             중인 요청이 잡아 두고 있습니다. 그 요청이 끝난 뒤 저절로 보냅니다. 기다리지 않으려면 \
+             중단하거나 비용 패널에서 한도를 올리세요."
+                .to_owned()
+        }
         NotSent::Unpriced => format!(
             "{model} 모델에 요청을 보내지 않았습니다. 가격을 몰라 한도를 지킬 수 없습니다. 다른 \
              모델을 고르거나 비용 패널에서 한도를 없애세요."

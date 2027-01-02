@@ -18,8 +18,8 @@ const MAX_OPEN: usize = 1024;
 /// Bytes of a name that a tool call may have. It is kept while the call is open.
 const MAX_CALL: usize = 1 << 10;
 
-/// Said of a goal while [`Session::goal_waits`].
-const GOAL_WAITS: &str = "다른 요청이 남은 금액을 잡고 있어 끝나기를 기다립니다";
+/// Said while [`Session::waits_for_money`].
+const MONEY_WAITS: &str = "다른 요청이 남은 금액을 잡고 있어 끝나기를 기다립니다";
 
 /// What the prompt that ends one job inside begins with.
 pub const STOP_JOB: &str = "/piecrust-job-stop ";
@@ -327,9 +327,11 @@ impl Session {
         };
         let searches = switched("웹 검색", &self.searches, self.search_waits);
         let images = switched(images::NAME, &self.images, self.images_wait);
-        let waits = self.goal_waits().then(|| GOAL_WAITS.to_owned());
-        let goal = self.goal.as_ref().map(Goal::line).into_iter().chain(waits);
-        let parts = goal.chain(plans.map(str::to_owned));
+        let waits = self.waits_for_money().then(|| MONEY_WAITS.to_owned());
+        let goal = self.goal.as_ref().map(Goal::line);
+        // Nothing moves meanwhile, so that is said where a long line is not cut.
+        let parts = waits.into_iter().chain(goal);
+        let parts = parts.chain(plans.map(str::to_owned));
         let parts = parts.chain(searches).chain(images);
         let parts: Vec<String> = parts.chain(self.status.todo_line()).collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
@@ -384,6 +386,12 @@ impl Session {
     pub fn goal_waits(&self) -> bool {
         let goal = self.resting_goal();
         goal.is_some_and(|goal| goal.goes() && goal.next(&self.cost).is_none())
+    }
+
+    /// Whether a request or the next run of the goal waits until another request no longer holds
+    /// what is left of the limit. It goes on by itself.
+    pub fn waits_for_money(&self) -> bool {
+        self.cost.busy || self.goal_waits()
     }
 
     fn resting_goal(&self) -> Option<&Goal> {
@@ -511,7 +519,7 @@ fn take(session: &mut Session, event: Event) -> Vec<Effect> {
         Event::Announced(text) => session.say(Item::Announcement(Text::new(&text))),
         Event::Costs(cost) => {
             if let Some(goal) = session.goal.as_mut().filter(|_| cost.busy) {
-                goal.crowded();
+                goal.crowded(true);
             }
             session.cost = cost;
         }
@@ -982,6 +990,8 @@ impl Session {
         }
         self.cut_blocks();
         if let Some(goal) = &mut self.goal {
+            // One that has waited and went out came to nothing for another reason.
+            goal.crowded(self.cost.busy);
             goal.answered(match &end {
                 MessageEnd::Failed(reason) => Some(reason),
                 MessageEnd::Complete | MessageEnd::Cut => None,

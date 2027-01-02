@@ -40,8 +40,8 @@ pub struct Cost {
     /// Since the user did something last, a request was not sent because it may have cost more than
     /// is left of the limit.
     pub over: bool,
-    /// A request was not sent because others that run hold what is left of the limit, and none as
-    /// dear was sent since.
+    /// A request waits until others that run no longer hold what is left of the limit. It goes out
+    /// by itself then.
     pub busy: bool,
     /// The record of the session cannot be read. No request is sent before the user has set a
     /// limit, or none.
@@ -89,8 +89,8 @@ impl Cost {
                  시작하세요.",
             ),
             (false, false, false, true) => Some(
-                "한도까지 남은 금액을 지금 실행 중인 요청이 잡아 두고 있어 요청을 보내지 않았습니다. 그 \
-                 요청이 끝난 뒤 다시 시도하거나 한도를 올리세요.",
+                "한도까지 남은 금액을 지금 실행 중인 요청이 잡아 두고 있어 다음 요청이 기다립니다. 그 \
+                 요청이 끝나면 저절로 보냅니다. 기다리지 않으려면 중단하거나 한도를 올리세요.",
             ),
             (false, false, false, false) => None,
         }

@@ -16,8 +16,11 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
 
 use super::llm::{STREAM, chunk, watched_llm};
-use super::{Authority, BODY, OK, Records, Seen, World, find, outside, world_with_llm};
-use crate::spending::Open;
+use super::{
+    Authority, BODY, OK, Records, Reply, Seen, World, find, llm as fake_llm, outside,
+    world_with_llm,
+};
+use crate::spending::{Open, Place};
 use crate::{Account, News, Spending};
 
 pub(super) const DOLLAR: u64 = 1_000_000;
@@ -53,6 +56,13 @@ fn answer(model: &str, reason: &str, usage: &str) -> &'static str {
 impl World {
     pub(super) fn account(&self) -> Account {
         self.spending.account().borrow().clone()
+    }
+
+    /// Until so many requests wait.
+    async fn waits(&self, number: usize) -> Account {
+        let mut account = self.spending.account();
+        let waits = account.wait_for(|account| account.waiting == number);
+        timeout(PATIENCE, waits).await.unwrap().unwrap().clone()
     }
 
     /// Waits until nothing runs any more, as this counts it, and it is written down.
@@ -518,48 +528,86 @@ async fn cp26_request_runs_beside_another_one_that_holds_the_rest() {
     // Enough for one and not for two.
     world.limit(40_000);
     let stream = begin(&world, &mut events).await;
-    let reply = world.exchange(&world.request(BODY)).await;
-    let (status, kind, message) = reply.error();
-    assert_eq!((status, kind), (429, "rate_limit_error"));
-    assert!(message.contains("rate limit"), "{message}");
-    // pi tries again a few times and then gives up, so the user hears why.
-    assert!(matches!(
-        &*world.news(),
-        [News::NotSent {
-            why: NotSent::Busy { .. },
-            ..
-        }]
-    ));
+    let held = world.account().held;
+    let mut next = world.connect().await;
+    next.write_all(&world.request(BODY)).await.unwrap();
+    assert_eq!(world.waits(1).await.held, held);
+    // One that leaves was never sent and costs nothing.
+    let mut leaves = world.connect().await;
+    leaves.write_all(&world.request(BODY)).await.unwrap();
+    world.waits(2).await;
+    drop(leaves);
+    let account = world.waits(1).await;
+    assert_eq!((account.held, account.spent), (held, 0));
+    assert!(events.try_recv().is_err(), "sent beside the other one");
+
+    // It goes by itself once the other one has ended.
     drop(stream);
+    assert_eq!(events.recv().await, Some("closed"));
+    assert_eq!(events.recv().await, Some("request"));
+    assert!(world.waits(0).await.held > 0);
+    drop(next);
+    let model = OPUS.to_owned();
+    let why = NotSent::Busy { needs: 0 };
+    let waits = News::NotSent { model, why };
+    assert_eq!(world.news(), [waits, News::Asked(OPUS.to_owned())]);
 }
 
+/// Nothing is sent as the user has chosen it before, however long it has waited.
+#[tokio::test]
+async fn cp26_request_that_has_waited_is_sent_with_an_older_choice() {
+    let authority = Authority::new();
+    let (address, mut requests) = fake_llm(authority.server("api.anthropic.com"), OK).await;
+    let world = World::new("", outside(&authority, address)).await;
+    let fast = |on| {
+        let change = |ledger: &mut Ledger| ledger.choices().switch_fast(OPUS, on);
+        world.spending.change(change);
+    };
+    fast(true);
+    world.limit(80_000);
+    let runs = ask(&world.spending, BODY).unwrap();
+    let mut next = world.connect().await;
+    next.write_all(&world.request(BODY)).await.unwrap();
+    world.waits(1).await;
+    fast(false);
+    drop(runs);
+    assert_eq!(Reply::read(&mut next).await.status, 200);
+    let (_, body) = sent(&mut requests);
+    assert!(!body.contains("speed"), "{body}");
+}
+
+/// The user hears of it once, and reads in the account for how long it lasts.
 #[test]
 fn cp26_request_that_waits_for_others_is_not_told() {
     let (spending, mut news) = Spending::new(Ledger::default(), Records::default().keep());
     let mut told = || std::iter::from_fn(|| news.try_recv().ok()).count();
-    let busy = || spending.account().borrow().busy;
+    let waiting = || spending.account().borrow().waiting;
     // Enough for one and not for two.
     spending.change(|ledger| ledger.set_limit(Some(40_000)));
     let runs = admit(&spending).unwrap();
+    let mut first = spending.place();
+    let mut second = spending.place();
     for more in [1, 0] {
-        assert!(matches!(admit(&spending), Err(NotSent::Busy { .. })));
-        assert!(busy() && !spending.account().borrow().over);
-        assert_eq!(told(), more);
+        assert!(ask_at(&spending, BODY, &mut first).unwrap().is_none());
+        assert!(ask_at(&spending, SMALL, &mut second).unwrap().is_none());
+        assert_eq!((waiting(), told()), (2, more));
+        assert!(!second.has_changed(), "it wakes itself");
     }
-    // That a small one gets its turn says nothing about the others, one as dear does.
-    let small = ask(&spending, SMALL).unwrap();
-    assert!(busy());
-    drop((runs, small));
-    assert!(busy());
-    let runs = admit(&spending).unwrap();
-    assert!(!busy());
-
-    assert!(admit(&spending).is_err() && busy());
     spending.asked_again();
-    assert!(!busy());
-    assert!(admit(&spending).is_err() && busy());
-    assert_eq!(told(), 1);
+    assert!(ask_at(&spending, SMALL, &mut second).unwrap().is_none());
+    assert_eq!((waiting(), told()), (2, 1));
+    // A search or an image does not take what they wait for.
+    let own = spending.admit_own(&ANTHROPIC, |_| panic!("it was asked"));
+    assert!(matches!(own, Err(NotSent::Busy { .. })));
     drop(runs);
+    assert!(first.has_changed() && second.has_changed());
+    assert!(ask_at(&spending, SMALL, &mut second).unwrap().is_none());
+    let runs = ask_at(&spending, BODY, &mut first).unwrap().unwrap();
+    assert_eq!(waiting(), 1);
+    drop((runs, second));
+    assert_eq!(waiting(), 0);
+    assert!(!spending.account().borrow().over);
+    assert_eq!(told(), 0);
 }
 
 #[tokio::test]
@@ -613,7 +661,8 @@ pub(super) static OTHER: Maker = Maker {
     ..ANTHROPIC
 };
 
-fn ask(spending: &Spending, body: &str) -> Result<Open, NotSent> {
+/// `None` if it has to wait.
+fn ask_at(spending: &Spending, body: &str, place: &mut Place) -> Result<Option<Open>, NotSent> {
     let request = llm::Request {
         method: "POST",
         target: llm::TARGET,
@@ -626,7 +675,14 @@ fn ask(spending: &Spending, body: &str) -> Result<Open, NotSent> {
     let model = body.split('"').nth(3).unwrap();
     let maker = of(model).unwrap_or(&OTHER);
     let checked = llm::check(maker, &request, &spending.rules()).unwrap();
-    Ok(spending.admit(checked)?.1)
+    let admitted = spending.admit(checked, place)?;
+    Ok(admitted.map(|(_, open)| open))
+}
+
+/// Nothing is in its way, or else the user.
+fn ask(spending: &Spending, body: &str) -> Result<Open, NotSent> {
+    let open = ask_at(spending, body, &mut spending.place())?;
+    Ok(open.expect("it has to wait"))
 }
 
 #[test]

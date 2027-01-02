@@ -20,8 +20,8 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::super::Records;
-use super::{DOLLAR, FABLE, OPUS, UNPRICED, ask};
-use crate::spending::Open;
+use super::{DOLLAR, FABLE, OPUS, UNPRICED, ask_at};
+use crate::spending::{Open, Place};
 use crate::{Account, News, Spending};
 
 const HAIKU: &str = "claude-haiku-5-5";
@@ -204,6 +204,7 @@ struct Model {
     full: bool,
     unkept: bool,
     requests: usize,
+    waiting: usize,
 }
 
 impl Model {
@@ -299,18 +300,6 @@ impl Model {
         self.round().iter().any(limit)
     }
 
-    /// Whether a request had to wait and none as dear was sent since.
-    fn busy(&self) -> bool {
-        let round = self.round();
-        round.iter().enumerate().any(|(at, event)| {
-            let Event::NotSent(NotSent::Busy { needs }) = event else {
-                return false;
-            };
-            let mut later = round[at..].iter();
-            !later.any(|event| matches!(event, Event::Sent(request) if request.held >= *needs))
-        })
-    }
-
     fn account(&self) -> Account {
         let guessed = self.events.iter().filter(|event| match event {
             Event::Ended { guess, .. } => *guess != Guess::No,
@@ -332,7 +321,7 @@ impl Model {
             choices: Choices::of(self.fast(), self.instead()),
             last: last.map(|(asked, by)| (asked.to_owned(), by.clone())),
             over: self.over(),
-            busy: self.busy(),
+            waiting: self.waiting,
             damaged: false,
             unkept: self.unkept,
         }
@@ -389,10 +378,14 @@ impl Model {
         self.write();
     }
 
+    /// `None` if it has to wait, for one that came earlier or for what others hold.
     /// `size` is that of the request in bytes. A token is no less than one of them, the API adds up
     /// to 1,000 tokens of its own, and another model may count half as many more.
-    fn ask(&mut self, act: (&str, u64, bool), size: u64) -> Result<usize, NotSent> {
+    fn ask(&mut self, act: Ask<'_>, size: u64, is_next: bool) -> Result<Option<usize>, NotSent> {
         let (model, max_tokens, arrives) = act;
+        if !is_next {
+            return Ok(self.waits(model));
+        }
         let input = 1_000 + size;
         let chosen = self.instead();
         let may: &[&str] = if [OPUS, FABLE].contains(&model) {
@@ -426,8 +419,10 @@ impl Model {
                 }
             }
         });
-        if let Some(why) = refused {
-            return Err(self.refuse(model, why));
+        match refused {
+            Some(NotSent::Busy { .. }) => return Ok(self.waits(model)),
+            Some(why) => return Err(self.refuse(model, why)),
+            None => {}
         }
         if self.full && self.limit().is_some() {
             self.unkept = true;
@@ -438,7 +433,14 @@ impl Model {
         self.requests += 1;
         self.events.push(Event::Sent(request));
         self.write();
-        Ok(id)
+        Ok(Some(id))
+    }
+
+    fn waits(&mut self, model: &str) -> Option<usize> {
+        let model = model.to_owned();
+        let why = NotSent::Busy { needs: 0 };
+        self.tell(News::NotSent { model, why });
+        None
     }
 
     fn refuse(&mut self, model: &str, why: NotSent) -> NotSent {
@@ -571,6 +573,7 @@ impl Model {
         self.events.push(Event::Restarted);
         self.written = self.events.len();
         self.unkept = false;
+        self.waiting = 0;
     }
 }
 
@@ -615,6 +618,9 @@ struct Both<'a> {
     news: mpsc::Receiver<News>,
     records: Records,
     running: Vec<(usize, Open, Instant)>,
+    /// In the order in which they came, with what they ask for.
+    waiting: Vec<(String, u64, bool, String, Place)>,
+    texts: u32,
     model: Model,
     /// What the user has heard since they did something, and which models of this process.
     heard: Vec<News>,
@@ -624,6 +630,9 @@ struct Both<'a> {
     names: BTreeSet<String>,
     reached: &'a Reached,
 }
+
+/// The model, `max_tokens` and whether the API gets it.
+type Ask<'a> = (&'a str, u64, bool);
 
 type Tried<T = ()> = Result<T, TestCaseError>;
 
@@ -650,6 +659,8 @@ impl<'a> Both<'a> {
             news,
             records,
             running: Vec::new(),
+            waiting: Vec::new(),
+            texts: 0,
             model: Model::default(),
             heard: Vec::new(),
             asked: BTreeSet::new(),
@@ -720,6 +731,11 @@ impl<'a> Both<'a> {
                 self.spending.stopped();
                 tick();
                 self.model.events.push(Event::Stopped);
+                // That ends what has not begun too, and it costs nothing.
+                let waits = !self.waiting.is_empty();
+                self.reached.count("stopped while one waits", waits);
+                self.waiting.clear();
+                self.model.waiting = 0;
             }
             Act::Disk(full) => {
                 self.records.full.store(*full, Ordering::Relaxed);
@@ -739,6 +755,7 @@ impl<'a> Both<'a> {
                 // What still runs writes only to the old records.
                 (self.spending, self.news, self.records) = (spending, news, records);
                 self.running.clear();
+                self.waiting.clear();
                 self.model.restart();
                 self.heard.clear();
                 self.asked.clear();
@@ -753,7 +770,20 @@ impl<'a> Both<'a> {
             }
             _ => {}
         }
-        self.compare()
+        self.compare()?;
+        // Each that was told looks again, in its turn.
+        while !self.waiting.is_empty() {
+            let (model, max_tokens, arrives, text, place) = self.waiting.remove(0);
+            let told = place.has_changed();
+            let before = self.waiting.len();
+            self.asks((&model, max_tokens, arrives), text, place, true)?;
+            if self.waiting.len() > before {
+                break;
+            }
+            prop_assert!(told, "nobody told it that it need not wait");
+            self.reached.count("has waited", true);
+        }
+        Ok(())
     }
 
     /// Both say the same.
@@ -774,23 +804,32 @@ impl<'a> Both<'a> {
     }
 
     /// True if it was sent.
-    fn ask(&mut self, act: (&str, u64, bool)) -> Tried<bool> {
-        let (model, max_tokens, arrives) = act;
+    fn ask(&mut self, act: Ask<'_>) -> Tried<bool> {
         // No two are the same, so the API has counted none before.
-        let text = format!("{:06}", self.model.requests);
+        self.texts += 1;
+        let text = format!("{:06}", self.texts);
+        let place = self.spending.place();
+        self.asks(act, text, place, self.waiting.is_empty())
+    }
+
+    fn asks(&mut self, act: Ask<'_>, text: String, mut place: Place, next: bool) -> Tried<bool> {
+        let (model, max_tokens, arrives) = act;
         let body = format!(
             r#"{{"model":"{model}","max_tokens":{max_tokens},"messages":[{{"role":"user","content":[{{"type":"text","text":"{text}"}}]}}],"stream":true}}"#
         );
         self.names.insert(model.to_owned());
         let many = self.names.len() > 32;
         let before = self.account();
-        let answer = ask(&self.spending, &body);
+        let answer = ask_at(&self.spending, &body, &mut place);
         // The last bracket is no token of its own.
-        let expected = self.model.ask(act, body.len() as u64 - 1);
+        let expected = self.model.ask(act, body.len() as u64 - 1, next);
+        // Those behind it are in `waiting`, and so is every one that came before it.
+        let waits = matches!(answer, Ok(None));
+        self.model.waiting = self.waiting.len() + usize::from(waits);
         self.compare()?;
         let now = self.account();
         let why = match (answer, expected) {
-            (Ok(mut open), Ok(id)) => {
+            (Ok(Some(mut open)), Ok(Some(id))) => {
                 let begun = Instant::now();
                 if arrives {
                     open.sent();
@@ -803,26 +842,34 @@ impl<'a> Both<'a> {
                 }
                 let reached = self.reached;
                 reached.count("sent after the limit has refused another one", now.over);
-                reached.count("sent though a dearer one has to wait", now.busy);
+                reached.count("sent while another one waits", now.waiting > 0);
                 return Ok(true);
             }
             (Err(why), Err(expected)) => {
                 prop_assert_eq!(why, expected);
                 why
             }
-            (Ok(_), Err(why)) => {
-                return Err(TestCaseError::fail(format!("sent in spite of {why:?}")));
+            (Ok(None), Ok(None)) => {
+                prop_assert_eq!((now.spent, now.held), (before.spent, before.held));
+                let waits = (model.to_owned(), max_tokens, arrives, text, place);
+                let at = if next { 0 } else { self.waiting.len() };
+                self.waiting.insert(at, waits);
+                return Ok(false);
             }
-            (Err(why), Ok(_)) => return Err(TestCaseError::fail(format!("not sent: {why:?}"))),
+            (answer, expected) => {
+                let answer = answer.map(|open| open.is_some());
+                let differs = format!("sent: {answer:?}, and not {expected:?}");
+                return Err(TestCaseError::fail(differs));
+            }
         };
         prop_assert_eq!((now.spent, now.held), (before.spent, before.held));
         self.refused |= matches!(why, NotSent::Limit { .. });
         let after = many && matches!(why, NotSent::Limit { .. });
         let what = "refused by the limit after more than 32 names";
         self.reached.count(what, after);
-        let waits = why == NotSent::NotKept && now.busy;
-        self.reached
-            .count("not kept while another one has to wait", waits);
+        let waits = why == NotSent::NotKept && now.waiting > 0;
+        let what = "not kept while another one waits";
+        self.reached.count(what, waits);
         // The user hears why nothing comes, whatever else code inside does.
         let mut heard = self.heard.iter();
         let told = heard.any(|news| match news {
@@ -973,6 +1020,6 @@ fn cp26_some_order_of_events_makes_the_costs_or_the_news_wrong() {
     TestRunner::new(config).run(&acts(), run).unwrap();
     let reached = reached.0.into_inner();
     // Every kind of news, but not that of the damaged record, and what is counted beside.
-    assert_eq!(reached.len(), 10 + 6, "{reached:?}");
+    assert_eq!(reached.len(), 10 + 8, "{reached:?}");
     assert!(reached.values().all(|times| *times > 0), "{reached:?}");
 }

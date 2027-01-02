@@ -94,9 +94,9 @@ pub struct Account {
     /// Since the user did something last, a request was not sent because it may have cost more than
     /// is left of the limit.
     pub over: bool,
-    /// A request was not sent because others that run hold what is left of the limit, and none as
-    /// dear was sent since.
-    pub busy: bool,
+    /// Requests that wait until others that run no longer hold what is left of the limit. A number,
+    /// so that whoever waits hears of each that comes or leaves.
+    pub waiting: usize,
     /// What was spent is not known, and nothing is sent before the user has set a limit or none.
     pub damaged: bool,
     /// The numbers could not be written down.
@@ -126,8 +126,10 @@ struct Now {
     last: Option<(String, String)>,
     unkept: bool,
     over: bool,
-    /// What the dearest request may cost for which [`Account::busy`] is said.
-    busy: Option<u64>,
+    /// The requests that wait, in the order in which they came.
+    waiting: VecDeque<u64>,
+    /// How many have waited.
+    waited: u64,
     /// When the user stopped the work the last time.
     stopped: Option<Instant>,
     /// When the user dropped open side questions, oldest first.
@@ -160,7 +162,8 @@ impl Spending {
             last: None,
             unkept: false,
             over: false,
-            busy: None,
+            waiting: VecDeque::new(),
+            waited: 0,
             stopped: None,
             stopped_aside: VecDeque::new(),
             told: Vec::new(),
@@ -265,34 +268,49 @@ impl Spending {
         self.now().ledger.rules().clone()
     }
 
+    /// For a request that may have to wait.
+    pub(crate) fn place(&self) -> Place {
+        Place {
+            spending: self.clone(),
+            account: self.account(),
+            number: None,
+        }
+    }
+
     /// Holds what the request may cost and writes that down. Only then may it be sent, so that a
-    /// process that is killed has counted too much and not too little. It blocks.
-    pub(crate) fn admit(&self, checked: Checked) -> Result<(Upstream, Open), NotSent> {
+    /// process that is killed has counted too much and not too little. `None` if it has to wait,
+    /// for a request that came earlier or for what others hold: then nothing is held for it, and
+    /// it asks again after [`Place::changed`]. It blocks.
+    pub(crate) fn admit(
+        &self,
+        checked: Checked,
+        place: &mut Place,
+    ) -> Result<Option<(Upstream, Open)>, NotSent> {
         let model = checked.model();
         let mut now = self.now();
-        let admitted = checked.admit(&mut now.ledger);
-        // A small request nearly always fits, and code inside can send one at any time. So one that
-        // was sent says nothing about one that was not and is dearer.
-        let waited = now.busy;
-        match &admitted {
-            Ok((_, hold)) => drop(now.busy.take_if(|needs| *needs <= hold.amount())),
-            Err(NotSent::Limit { .. }) => now.over = true,
-            Err(NotSent::Busy { needs }) => now.busy = now.busy.max(Some(*needs)),
-            Err(_) => {}
-        }
+        let first = now.waiting.front().copied();
+        let is_next = first.is_none() || first == place.number;
+        let admitted = is_next.then(|| checked.admit(&mut now.ledger));
+        let Some(admitted) = admitted.filter(|it| !matches!(it, Err(NotSent::Busy { .. }))) else {
+            place.wait(&mut now);
+            self.show(&now);
+            let why = NotSent::Busy { needs: 0 };
+            self.tell(&mut now, News::NotSent { model, why });
+            // What changes from here on, under the same lock, is news to it.
+            place.account.mark_unchanged();
+            return Ok(None);
+        };
+        place.leave(&mut now);
+        now.over |= matches!(admitted, Err(NotSent::Limit { .. }));
         self.show(&now);
         let (upstream, hold) = admitted.inspect_err(|&why| {
             let model = model.clone();
             self.tell(&mut now, News::NotSent { model, why });
         })?;
         match self.open(now, hold, None) {
-            Ok(open) => Ok((upstream, open)),
+            Ok(open) => Ok(Some((upstream, open))),
             Err(why) => {
-                let mut now = self.now();
-                // Nothing was sent.
-                now.busy = now.busy.max(waited);
-                self.tell(&mut now, News::NotSent { model, why });
-                self.show(&now);
+                self.tell(&mut self.now(), News::NotSent { model, why });
                 Err(why)
             }
         }
@@ -307,6 +325,10 @@ impl Spending {
         hold: impl FnOnce(&mut Ledger) -> Result<Hold, NotSent>,
     ) -> Result<Open, NotSent> {
         let mut now = self.now();
+        // What becomes free is for those that wait.
+        if !now.waiting.is_empty() {
+            return Err(NotSent::Busy { needs: 0 });
+        }
         let hold = hold(&mut now.ledger).inspect_err(|&why| {
             // Only the user can choose another company, and may have set the limit later.
             if why == NotSent::Estimated {
@@ -409,7 +431,6 @@ impl Now {
     /// The user has done something.
     fn begins_anew(&mut self) {
         self.over = false;
-        self.busy = None;
         self.told.retain(|news| matches!(news, News::Asked(_)));
     }
 
@@ -425,9 +446,55 @@ impl Now {
             choices: kept.choices,
             last: self.last.clone(),
             over: self.over,
-            busy: self.busy.is_some(),
+            waiting: self.waiting.len(),
             damaged: self.ledger.is_damaged(),
             unkept: self.unkept,
+        }
+    }
+}
+
+/// The place of a request among those that wait, once it has to. It is given up when this is
+/// dropped, which costs nothing.
+pub(crate) struct Place {
+    spending: Spending,
+    account: watch::Receiver<Account>,
+    number: Option<u64>,
+}
+
+impl Place {
+    /// Returns when it is worth asking again.
+    pub(crate) async fn changed(&mut self) {
+        // The other end is in `spending`.
+        let _open = self.account.changed().await;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_changed(&self) -> bool {
+        self.account.has_changed().unwrap()
+    }
+
+    fn wait(&mut self, now: &mut Now) {
+        if self.number.is_none() {
+            self.number = Some(now.waited);
+            now.waiting.push_back(now.waited);
+            now.waited += 1;
+        }
+    }
+
+    fn leave(&mut self, now: &mut Now) {
+        if let Some(number) = self.number.take() {
+            now.waiting.retain(|other| *other != number);
+        }
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        if self.number.is_some() {
+            let spending = self.spending.clone();
+            let mut now = spending.now();
+            self.leave(&mut now);
+            spending.show(&now);
         }
     }
 }
