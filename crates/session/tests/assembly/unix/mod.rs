@@ -95,7 +95,8 @@ tests! {
     branch:
         cp21_model_hears_what_was_cut_off
         cp21_branch_changes_the_earlier_session
-        cp21_branch_is_made_twice_or_half;
+        cp21_branch_is_made_twice_or_half
+        cp21_list_that_is_read_meanwhile_keeps_a_branch_or_an_import_from_its_session;
     parts:
         cp34_proposal_starts_something_without_the_user
         cp34_part_gets_another_text_than_the_shown_one
