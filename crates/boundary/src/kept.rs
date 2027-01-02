@@ -27,7 +27,9 @@ use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_core::find::{Words, excerpt};
@@ -615,50 +617,91 @@ fn is_in(path: &Path, folder: (u64, u64)) -> io::Result<bool> {
 /// The sessions with these words in their name or in what the UI last showed of them, and how
 /// many were not read to the end, because they are too large or it is later than `until`.
 ///
-/// ponytail: reads every file each time. A few hundred sessions take well under a second. Keep an
-/// index if anybody has thousands.
+/// Reads every conversation, on as many cores as there are.
 pub fn search(places: &Places, typed: &str, until: Instant) -> Result<(Vec<Hit>, u32), String> {
     let Some(words) = Words::new(typed) else {
         return Ok((Vec::new(), 0));
     };
     let entries = index::list(places).map_err(|refusal| refusal.to_string())?;
-    let (mut hits, mut unread) = (Vec::new(), 0);
-    for entry in entries {
-        if hits.len() == MOST_HITS || Instant::now() > until {
-            unread += 1;
-            continue;
+    let found = AtomicUsize::new(0);
+    let read = in_order(&entries, |json, entry| {
+        if found.load(Ordering::Relaxed) >= MOST_HITS || Instant::now() > until {
+            return None;
         }
         let view = places.sessions().join(entry.id.as_str()).join(VIEW);
-        let line = last_line(&view, &words).unwrap_or_else(|_| {
+        let line = last_line(&view, &words, json);
+        let hit = matches!(line, Ok(Some(_))) || words.are_in(&entry.title());
+        found.fetch_add(usize::from(hit), Ordering::Relaxed);
+        Some((line, hit))
+    });
+    let (mut hits, mut unread) = (Vec::new(), 0);
+    for (entry, read) in entries.into_iter().zip(read) {
+        let Some((line, hit)) = read.filter(|_| hits.len() < MOST_HITS) else {
             unread += 1;
-            None
-        });
-        if line.is_some() || words.are_in(&entry.title()) {
+            continue;
+        };
+        unread += u32::from(line.is_err());
+        if hit {
+            let line = line.ok().flatten();
             hits.push(Hit { id: entry.id, line });
         }
     }
     Ok((hits, unread))
 }
 
-/// The last line of the conversation in this file that has the words in it.
-fn last_line(view: &Path, words: &Words) -> io::Result<Option<Text>> {
-    let json = match File::open(view) {
+/// What `work` makes of each of them, in their order. Every core takes the next one when it is done
+/// with one, and has a state of its own for all of its work.
+pub(crate) fn in_order<T: Sync, State: Default, Made: Send>(
+    all: &[T],
+    work: impl Fn(&mut State, &T) -> Made + Sync,
+) -> Vec<Made> {
+    let next = AtomicUsize::new(0);
+    let some = || {
+        let (mut state, mut made) = (State::default(), Vec::new());
+        loop {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let Some(one) = all.get(at) else {
+                return made;
+            };
+            made.push((at, work(&mut state, one)));
+        }
+    };
+    let cores = thread::available_parallelism().map_or(1, usize::from);
+    let mut made = thread::scope(|scope| {
+        // A thread that the system does not give leaves its work to the others.
+        let others: Vec<_> = (1..cores.min(all.len()))
+            .map_while(|_| thread::Builder::new().spawn_scoped(scope, some).ok())
+            .collect();
+        let mut made = some();
+        for other in others {
+            match other.join() {
+                Ok(more) => made.extend(more),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        made
+    });
+    made.sort_unstable_by_key(|(at, _)| *at);
+    made.into_iter().map(|(_, made)| made).collect()
+}
+
+/// The last line of the conversation in this file that has the words in it. `json` is only room,
+/// for one file after another.
+fn last_line(view: &Path, words: &Words, json: &mut String) -> io::Result<Option<Text>> {
+    json.clear();
+    match File::open(view) {
         // It runs for the first time.
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        file => {
-            let mut json = String::new();
-            file?.take(MAX_VIEW + 1).read_to_string(&mut json)?;
-            json
-        }
+        file => file?.take(MAX_VIEW + 1).read_to_string(json)?,
     };
     if json.len() as u64 > MAX_VIEW {
         return Err(io::Error::other("too large"));
     }
     // JSON writes a text as it is, apart from these. So most files need not be taken apart.
-    if !words.has(|c| matches!(c, '"' | '\\') || c.is_control()) && !words.are_in(&json) {
+    if !words.has(|c| matches!(c, '"' | '\\') || c.is_control()) && !words.are_in(json) {
         return Ok(None);
     }
-    let session: Session = serde_json::from_str(&json)?;
+    let session: Session = serde_json::from_str(json)?;
     let mut items = session.transcript().iter().rev();
     Ok(items.find_map(|(_, item)| {
         let texts: Vec<&Text> = item.texts().collect();

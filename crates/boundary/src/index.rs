@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::apart::Apart;
 use crate::costs::hand_on;
+use crate::kept::in_order;
 use crate::points::{RESTORE, RESTORED, restored};
 use crate::run_dir::Directory;
 use crate::start::{directory_problem, own_directory, replace, replace_on_disk, small_text, sweep};
@@ -121,7 +122,7 @@ pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
         found => found.map_err(|error| directory_problem(&sessions, error))?,
     };
     // A session that cannot be read is left out. It must not hide the others.
-    let entry = |id: SessionId| {
+    let entry = |(): &mut (), id: &SessionId| {
         let about: About = read(&sessions.join(id.as_str()).join(ABOUT), MAX_ABOUT)?;
         let workspace = Text::new(&about.chosen().to_string_lossy());
         let About {
@@ -133,11 +134,11 @@ pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
             ..
         } = about;
         let name = small_text(&sessions.join(id.as_str()).join(NAME), MAX_NAME);
-        let running = is_running(places, &id);
+        let running = is_running(places, id);
         // ponytail: what a session without a prompt leaves is hidden and stays on the disk, some
         // hundred bytes each. Remove it here, under its lock, if that ever adds up.
         (running || !first_prompt.is_empty()).then(|| SessionEntry {
-            id,
+            id: id.clone(),
             workspace,
             branch: apart.map(|apart| Text::new(&apart.branch)),
             name: name.ok().map(|name| Text::new(&name)),
@@ -154,10 +155,11 @@ pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
             }),
         })
     };
-    let mut entries: Vec<SessionEntry> = found
+    let ids: Vec<SessionId> = found
         .filter_map(|found| found.ok()?.file_name().to_str()?.parse().ok())
-        .filter_map(entry)
         .collect();
+    let entries = in_order(&ids, entry).into_iter().flatten();
+    let mut entries: Vec<SessionEntry> = entries.collect();
     entries.sort_by(|a, b| b.last_used.cmp(&a.last_used).then(a.id.cmp(&b.id)));
     Ok(entries)
 }
