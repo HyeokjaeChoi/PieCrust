@@ -615,7 +615,7 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             "브랜치",
             'b',
             Some(Ask::Git),
-            ("이 세션의 커밋", "따로 보관한 커밋", 4),
+            ("이 세션의 커밋", "따로 보관한 커밋", 3),
         ),
         (
             "지침과 기억",
@@ -779,19 +779,58 @@ fn cp03_gui_git_panel_hides_a_result_or_shows_an_old_one() {
     known.cut = Some(Text::new("커밋이 더 있습니다"));
     known.more_kept = 251;
     ui.update(git(Ok(Box::new(known.clone()))));
-    let mut lines = known.standing();
-    lines.extend(known.commits.iter().map(ToString::to_string));
-    lines.extend(known.pushes.iter().map(ToString::to_string));
-    lines.extend(
-        known
-            .kept
-            .iter()
-            .flat_map(|kept| [kept.look(), kept.take()]),
+    // All the commands of the kept commits, each shown with a press on its own.
+    let commands = known.kept.iter().flat_map(|kept| {
+        ui.click(
+            "button",
+            &format!("가져오는 방법: {}", kept.wrote.subject.as_str()),
+        );
+        let commands = [kept.look(), kept.take()];
+        for command in &commands {
+            assert!(ui.shows(command), "{command}: {:#?}", ui.texts());
+        }
+        commands
+    });
+    let commands: Vec<String> = commands.collect();
+    ui.click(
+        "button",
+        &format!("가져오는 방법: {}", known.kept[0].wrote.subject.as_str()),
     );
-    lines.extend(known.rest());
     let seen = ui.texts();
-    for line in lines {
+    let first = commands.iter().take(2).cloned();
+    let lines = known.standing().into_iter().skip(1);
+    for line in lines.chain(first).chain(known.rest()) {
         assert!(seen.contains(&line), "{line}: {seen:#?}");
+    }
+    // A row says all of it to who cannot see it, and shows how it ended and the id.
+    let rows = known.commits.iter().map(ToString::to_string);
+    let rows = rows.chain(known.pushes.iter().map(ToString::to_string));
+    let rows = rows.chain(known.kept.iter().map(ToString::to_string));
+    for row in rows {
+        let whole = ui.rect_of("group", &row);
+        let [x, y, w, h] = whole.unwrap_or_else(|| panic!("{row}: {:#?}", ui.names("group")));
+        let inside = |element: &ElementInfo| {
+            let [left, top, ..] = element.rect;
+            (x..x + w).contains(&left) && (y..y + h).contains(&top)
+        };
+        let shown = ui.window.elements().into_iter().filter(inside);
+        let shown: Vec<String> = shown.filter_map(|element| element.text).collect();
+        for push in &known.pushes {
+            let ended = push.ended.to_string();
+            let id = push.id.as_str()[..10].to_owned();
+            if row == push.to_string() {
+                assert!(shown.contains(&ended) && shown.contains(&id), "{shown:?}");
+            }
+        }
+    }
+    for words in [
+        "main",
+        "세션 안에만 있음",
+        "따로 보관됨",
+        "브랜치에 없음",
+        "push됨",
+    ] {
+        assert!(seen.contains(&words.to_owned()), "{words}: {seen:#?}");
     }
     // The few words about who says what carry the whole sentence.
     use piecrust_core::Sourced;
@@ -861,6 +900,7 @@ fn cp04_gui_copies_another_command_than_the_shown_one() {
         ui.window.use_clipboard(&clipboard);
         ui.click("button", "브랜치");
         ui.update(git(Ok(Box::new(known.clone()))));
+        ui.click("button", "가져오는 방법: 다른 방법을 시험한다");
         assert_eq!(faint(&ui), [""; 0], "dark {dark}");
         for (name, command) in [
             ("살펴보는 명령 복사", known.kept[0].look()),

@@ -127,18 +127,6 @@ pub(crate) static FORK: Icon = Icon {
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></g>"#,
 };
 
-pub(crate) static COMMIT: Icon = Icon {
-    name: "git-commit-horizontal",
-    view: 24.0,
-    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M3 12h6"/><path d="M15 12h6"/></g>"#,
-};
-
-pub(crate) static PULL_REQUEST: Icon = Icon {
-    name: "git-pull-request",
-    view: 24.0,
-    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/></g>"#,
-};
-
 pub(crate) static GLOBE: Icon = Icon {
     name: "globe",
     view: 24.0,

@@ -27,6 +27,7 @@ fn budget_gui_idle_window_draws_frames() {
 
     ui.click("button", "브랜치");
     ui.update(motion::one_kept());
+    ui.click("button", "가져오는 방법: 다른 방법을 시험한다");
     ui.click("button", "살펴보는 명령 복사");
     assert!(ui.window.next_wake().is_some());
     ui.window.frame(2.0);
