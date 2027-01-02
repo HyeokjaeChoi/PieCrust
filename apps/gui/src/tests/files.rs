@@ -38,12 +38,12 @@ impl Ui {
         ui.update(Update::Found(Ask::Folders(vec![path("")]), found));
         ui.click("button", name);
         if let Some(read) = read {
-            ui.read(name, read);
+            ui.is_read(name, read);
         }
         ui
     }
 
-    fn read(&mut self, name: &str, read: Result<File, Text>) {
+    fn is_read(&mut self, name: &str, read: Result<File, Text>) {
         let found = Found::File(path(name), read);
         self.update(Update::Found(Ask::File(path(name)), found));
     }
@@ -274,7 +274,7 @@ fn cp24_file_opens_without_a_press_of_the_user() {
     // Not when it is read, not when a run has changed it, and not with what the browser says.
     let mut ui = Ui::with_open(WIDE, FILE, page());
     ui.events([Event::RunStarted, Event::RunSettled]);
-    ui.read(FILE, page().unwrap());
+    ui.is_read(FILE, page().unwrap());
     ui.state(&running());
     ui.seconds(1);
     assert_eq!(ui.said(), []);
