@@ -134,6 +134,7 @@ tests! {
         cp21_undo_leaves_out_what_an_agent_of_the_user_changed
         cp21_undo_takes_a_change_of_the_user_along
         budget_tree_of_unchanged_files_is_written_again_before_a_prompt
+        cp21_tree_that_a_power_failure_took_is_used_again
         cp21_change_that_size_and_time_do_not_tell_is_not_taken
         #[cfg(target_os = "macos")] cp21_undo_without_room_begins_all_the_same
         cp21_slow_recording_holds_up_the_run_or_is_not_said
@@ -414,6 +415,7 @@ tests! {
         cp04_command_for_a_kept_commit_runs_something_else_or_does_not_work
         cp04_command_to_look_at_a_kept_commit_hides_what_taking_it_changes
         cp09_git_directory_of_the_session_hides_what_is_known_outside
+        cp09_pipe_in_the_git_directory_holds_up_the_look_at_the_stash
         cp09_commit_without_an_end_holds_up_the_git_panel
         cp10_session_says_itself_what_was_pushed_or_brought_out
         cp10_session_takes_its_commits_back_or_claims_those_of_the_user

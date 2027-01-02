@@ -277,7 +277,23 @@ fn sum(index: &Path) -> Option<Vec<u8>> {
     index.seek(SeekFrom::End(-20)).ok()?;
     let mut sum = Vec::new();
     index.read_to_end(&mut sum).ok()?;
-    sum.iter().any(|byte| *byte != 0).then_some(sum)
+    sum_of(&sum)
+}
+
+/// The [`sum`] of this index, if it names this tree as its own: git notes there which tree it has
+/// written. The git of a session that was killed can put another index in its place.
+fn sum_with(index: &Path, tree: &str) -> Option<Vec<u8>> {
+    let index = fs::read(index).ok()?;
+    let digits = tree.as_bytes().chunks(2);
+    let id = digits.map(|two| u8::from_str_radix(str::from_utf8(two).ok()?, 16).ok());
+    let id = id.collect::<Option<Vec<u8>>>()?;
+    let (entries, end) = index.split_at_checked(index.len().checked_sub(20)?)?;
+    let names_it = entries.windows(id.len().max(1)).any(|there| there == id);
+    sum_of(end).filter(|_| names_it)
+}
+
+fn sum_of(end: &[u8]) -> Option<Vec<u8>> {
+    end.iter().any(|byte| *byte != 0).then(|| end.to_vec())
 }
 
 /// Like [`replace`], and it is on the disk when this returns.
@@ -1080,7 +1096,8 @@ impl Taking<'_> {
                 taken => {
                     if let Ok(taken) = &taken {
                         self.runs.last = Some(taken.point.clone());
-                        self.runs.last_index = sum(&self.git_dir.join("index"));
+                        self.runs.last_index =
+                            sum_with(&self.git_dir.join("index"), &taken.point.tree);
                     }
                     return taken;
                 }
@@ -1089,7 +1106,16 @@ impl Taking<'_> {
     }
 
     fn take_once(&self) -> Result<Taken, String> {
-        let is_first = !self.git_dir.join("index").exists();
+        let index = self.git_dir.join("index");
+        // git believes what the index says of a tree, and does not look whether it is there. Without
+        // an index it takes every file anew.
+        if let Some(last) = &self.runs.last
+            && index.exists()
+            && !self.holds(&last.tree)
+        {
+            fs::remove_file(&index).map_err(failed)?;
+        }
+        let is_first = !index.exists();
         let sorted = self.sort(self.changed()?);
         let Sorted {
             gone,
@@ -1134,8 +1160,8 @@ impl Taking<'_> {
                 code => return Err(failed(format!("git add: {code}"))),
             }
         }
-        let index = self.runs.last_index.as_ref();
-        let is_last = index.is_some() && index == sum(&self.git_dir.join("index")).as_ref();
+        let before = self.runs.last_index.as_ref();
+        let is_last = before.is_some() && before == sum(&index).as_ref();
         let tree = match &self.runs.last {
             Some(last) if is_last => last.tree.clone(),
             _ => {
@@ -1161,6 +1187,17 @@ impl Taking<'_> {
             },
             left,
         })
+    }
+
+    /// Whether this tree is there. After a power failure it may not be. git packs nothing here, so
+    /// each object is a file.
+    fn holds(&self, tree: &str) -> bool {
+        let file = tree.split_at_checked(2).map(|(folder, rest)| {
+            let objects = self.git_dir.join("objects");
+            objects.join(folder).join(rest)
+        });
+        file.and_then(|file| fs::metadata(file).ok())
+            .is_some_and(|file| file.is_file() && file.len() > 0)
     }
 
     /// Looks at each of these names outside, without opening anything.
@@ -1746,6 +1783,18 @@ mod tests {
             why: None,
             back: None,
         }
+    }
+
+    #[test]
+    fn cp21_tree_is_kept_with_an_index_that_has_another() {
+        let file = std::env::temp_dir().join(format!("piecrust-index-{}", std::process::id()));
+        let index = [&b"DIRC TREE 1 0\n"[..], &[0xab; 20], &[7; 20]].concat();
+        fs::write(&file, index).unwrap();
+        let of = |digits: &str| sum_with(&file, &digits.repeat(20));
+        assert_eq!(of("ab"), Some(vec![7; 20]));
+        // The end is no tree that the index names.
+        assert_eq!([of("cd"), of("07"), of("zz")], [None, None, None]);
+        fs::remove_file(file).unwrap();
     }
 
     /// It leads from one session to the other, so either of them needs it.

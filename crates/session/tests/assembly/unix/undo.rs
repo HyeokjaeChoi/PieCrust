@@ -244,24 +244,48 @@ fn tree_before(home: &Home) -> Tried<String> {
 /// one of the last tree needs none to write it again.
 pub(crate) fn budget_tree_of_unchanged_files_is_written_again_before_a_prompt() -> Tried {
     let root = Root::new()?;
-    let home = Home::new(&root, [done(), done(), done()])?;
+    let home = Home::new(&root, [done(), done(), done(), done()])?;
     home.put("file", "before")?;
     let mut ui = home.open(home.new_session())?;
     ui.turn()?;
     ui.ways_back()?;
-    // git always knows the tree without a file, so this is the one way for it to get into a run.
-    let other = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    let other = tree_before(&home)?;
+    home.put("file", "between")?;
+    ui.turn()?;
+    ui.ways_back()?;
+    // The files have another tree now, so this is the one way for it to get into the next run.
     let (file, mut runs) = home.runs()?;
-    runs["last"]["tree"] = other.into();
+    runs["last"]["tree"] = other.clone().into();
     fs::write(file, runs.to_string()).map_err(said)?;
     ui.turn()?;
     ui.ways_back()?;
-    same("unchanged", tree_before(&home)?.as_str(), other)?;
+    same("unchanged", tree_before(&home)?, other.clone())?;
     home.put("file", "after")?;
     ui.turn()?;
     ui.ways_back()?;
     let changed = tree_before(&home)?;
     check(changed != other, "changed", "the tree is an old one")?;
+    ui.end()
+}
+
+/// git itself does not notice it: `git write-tree` names a tree that is not there.
+pub(crate) fn cp21_tree_that_a_power_failure_took_is_used_again() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), done()])?;
+    home.put("file", "before")?;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    ui.ways_back()?;
+    let tree = tree_before(&home)?;
+    let (folder, name) = tree.split_at(2);
+    let (file, _) = home.runs()?;
+    let objects = file.parent().ok_or("no folder")?.join("git/objects");
+    let object = objects.join(folder).join(name);
+    fs::remove_file(&object).map_err(said)?;
+    ui.turn()?;
+    ui.ways_back()?;
+    same("the same files", tree_before(&home)?, tree)?;
+    check(object.exists(), "the tree", "is not there")?;
     ui.end()
 }
 

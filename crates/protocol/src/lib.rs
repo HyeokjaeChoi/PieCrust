@@ -79,7 +79,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};
 use std::panic::resume_unwind;
-use std::thread;
+use std::thread::{self, ScopedJoinHandle};
 
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
@@ -387,12 +387,19 @@ pub fn build(program: &[u8]) -> String {
     };
     let pieces: Vec<u8> = thread::scope(|scope| {
         let pieces = program.chunks(piece);
+        // Where the system gives no thread, this one does the work.
         let hashing: Vec<_> = pieces
-            .map(|piece| scope.spawn(move || hash(piece)))
+            .map(|piece| {
+                let thread = thread::Builder::new().spawn_scoped(scope, move || hash(piece));
+                thread.map_err(|_| hash(piece))
+            })
             .collect();
-        let hashes = hashing.into_iter().map(|hashing| match hashing.join() {
-            Ok(hash) => hash.to_ne_bytes(),
-            Err(panic) => resume_unwind(panic),
+        let hashes = hashing.into_iter().map(|hashing| {
+            let hash = match hashing.map(ScopedJoinHandle::join) {
+                Ok(Ok(hash)) | Err(hash) => hash,
+                Ok(Err(panic)) => resume_unwind(panic),
+            };
+            hash.to_ne_bytes()
         });
         hashes.flatten().collect()
     });

@@ -113,15 +113,15 @@ pub(crate) fn problem(error: impl Display) -> String {
     format!("git: {error}")
 }
 
-/// Does two things at once. A start asks git a dozen things that only read, and each is a process.
-pub(crate) fn beside<A: Send, B>(
-    there: impl FnOnce() -> A + Send,
-    here: impl FnOnce() -> B,
-) -> (A, B) {
+/// Does two things at once, or one after the other if the system gives no thread. A start asks git a
+/// dozen things that only read, and each is a process.
+pub(crate) fn beside<A: Send, B>(there: impl Fn() -> A + Sync, here: impl FnOnce() -> B) -> (A, B) {
     thread::scope(|scope| {
-        let there = scope.spawn(there);
+        let Ok(running) = thread::Builder::new().spawn_scoped(scope, &there) else {
+            return (there(), here());
+        };
         let here = here();
-        let there = there.join();
+        let there = running.join();
         (there.unwrap_or_else(|panic| resume_unwind(panic)), here)
     })
 }
