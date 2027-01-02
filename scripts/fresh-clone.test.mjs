@@ -18,7 +18,7 @@ const block = (heading) =>
 function check(workflow) {
   const jobs = Object.fromEntries(['linux', 'macos', 'wsl'].map((name) => [name, workflow.split(`\n  ${name}:\n`)[1].split(/\n  (?:# .*\n  )?[a-z]+:\n/)[0].replaceAll('\\\n', ' ')]));
   // Not the lines that go to the project of the user and start a UI there.
-  const commands = block('## 실행').filter((line) => !line.startsWith('cd ') && !line.startsWith('<'));
+  const commands = block('## Run').filter((line) => !line.startsWith('cd ') && !line.startsWith('<'));
   assert.ok(commands.length >= 3, commands.join());
   const packages = block('### Linux').filter((line) => line.startsWith('sudo apt install ')).flatMap((line) => line.split(/\s+/).slice(3));
   assert.ok(packages.includes('bubblewrap'));
@@ -31,7 +31,7 @@ function check(workflow) {
     const installed = new Set(job.split(/\s+/));
     for (const wanted of packages) assert.ok(installed.has(wanted), `${name} does not install ${wanted}`);
   }
-  for (const command of block('## 앱으로 쓰기 (macOS)')) if (command.startsWith('scripts/')) assert.ok(jobs.macos.includes(command), `macos does not run: ${command}`);
+  for (const command of block('## Use as an app (macOS)')) if (command.startsWith('scripts/')) assert.ok(jobs.macos.includes(command), `macos does not run: ${command}`);
   assert.doesNotMatch(workflow, /rust-cache|actions\/cache|secrets\./);
 }
 

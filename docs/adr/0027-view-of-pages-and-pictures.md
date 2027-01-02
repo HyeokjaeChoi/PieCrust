@@ -80,7 +80,7 @@ Built in one PR on the browser stack, with the commits of the two parts kept apa
 
 Tried with the real Chrome before the rest: the name goes to the listener, a tab that we send there has `Sec-Fetch-Site: none`, and its styles have `same-origin`. The same trial showed why `none` needs the word. No new dependency.
 
-## 검사
+## Tests
 
 - The listener: `cp24_outside_page_loads_a_file_of_the_workspace`, `cp24_web_tab_or_the_sandbox_reaches_the_files_by_name`, `cp24_file_is_sent_as_another_kind_or_without_end`.
 - The address: `cp24_address_of_a_file_leads_to_another`, a property.
@@ -88,5 +88,5 @@ Tried with the real Chrome before the rest: the name goes to the listener, a tab
 - The real Chrome, with a server and a service worker that send the tab to a file: `cp24_page_of_the_workspace_lacks_its_styles_or_reaches_more_than_a_project_page`.
 - Listener, reader and Chrome together in a real session: `cp24_page_of_a_server_inside_does_not_come_into_the_panel`.
 - The button and the line: `cp24_file_opens_without_a_press_of_the_user`, `cp24_gui_button_is_missing_or_on_a_file_that_no_page_shows`, `cp24_gui_file_looks_like_a_page_of_a_server`.
-- 검사 없음: the real Chrome on WSL2, as in ADR 0012.
-- 검사 없음: that Chrome's own sandbox holds against a picture or page that attacks it, as in ADR 0012.
+- No test: the real Chrome on WSL2, as in ADR 0012.
+- No test: that Chrome's own sandbox holds against a picture or page that attacks it, as in ADR 0012.
