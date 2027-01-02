@@ -7,13 +7,14 @@ use piecrust_client::memory::HOLD;
 use piecrust_core::Text;
 
 use super::{Page, own_name, server_of};
-use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    ARROW_LEFT, BOT, CAMERA, CROSSHAIR, EXTERNAL, El, InputMode, Key, Kit, LiveRegion, RELOAD,
-    STOP, TextEdit, TextInput, Tx, boxed, col, disclosure, dot, faint_button, field, glyphs,
-    icon_button, inline, label, paragraph, pressable, primary, quiet, row, scrolling, secondary,
-    tag, told,
+    BOT, CAMERA, CROSSHAIR, EXTERNAL, El, InputMode, Key, Kit, LiveRegion, RELOAD, STOP, TextEdit,
+    TextInput, Tx, WARNING, boxed, col, disclosure, dot, el, faint_button, field, glyphs,
+    icon_button, inline, label, mark, paragraph, pressable, primary, quiet, row, scrolling,
+    secondary, tag, told,
 };
+use crate::shared::panel::{acts, quoted, said};
 use crate::shared::sight::pressed_at;
 use crate::shared::{Port, Request};
 
@@ -127,7 +128,7 @@ pub(super) fn tabs<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El 
         .label("탭")
         .grow(1.0)
         .min_w(0.0)
-        .gap(S1)
+        .gap(S2)
         .scroll_x()
         .scroll_edge_fade(theme::FADE)
         .children(
@@ -152,6 +153,7 @@ pub(super) fn tabs<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El 
         .px(S2)
         .gap(S1)
         .center_y()
+        .border_sides([0.0, 0.0, theme::HAIR, 0.0], k.stroke.muted)
         .child(strip)
         .child(plus)
 }
@@ -178,10 +180,13 @@ fn one<S: 'static>(tab: &Tab, selected: bool, k: &Kit, port: Port<S, Page>) -> E
         true => format!("{name}, 불러오는 중"),
         false => name.clone(),
     };
-    let ground = if selected {
-        k.bg.neutral_weak
+    // The tab that is shown is the one with a line under it.
+    let (ink, under) = if selected {
+        let under = el().pin(Some(0.0), None, Some(0.0), Some(0.0));
+        let under = under.h(theme::QUOTE).fill(k.fg.neutral).a11y_hidden();
+        (k.fg.neutral, Some(under))
     } else {
-        k.bg.default
+        (k.fg.muted, None)
     };
     let head = row()
         .key(format!("browser tab {id}"))
@@ -191,14 +196,14 @@ fn one<S: 'static>(tab: &Tab, selected: bool, k: &Kit, port: Port<S, Page>) -> E
         .focusable(true)
         .press_on_return()
         .h(theme::BUTTON)
-        .w(theme::TAB)
-        .px(S2)
+        .max_w(theme::TAB)
+        .pl(S2)
         .gap(S1)
         .center_y()
         .radius(k.radius.md)
         .children(agent)
         .children(loading)
-        .child(label(name.clone(), theme::SMALL, k.fg.neutral))
+        .child(label(name.clone(), theme::SMALL, ink))
         .on_press(move |state: &mut S, tx: &mut Tx| {
             (port.get_mut)(state).chrome.fresh = false;
             (port.ask)(state, Request::Browser(ToBrowser::Show(id)), tx);
@@ -214,10 +219,10 @@ fn one<S: 'static>(tab: &Tab, selected: bool, k: &Kit, port: Port<S, Page>) -> E
     row()
         .key(tab_key(id))
         .center_y()
-        .radius(k.radius.md)
-        .fill(ground.rest)
-        .child(pressable(k, ground, head))
-        .child(close)
+        .hover_group()
+        .child(pressable(k, k.bg.default, head))
+        .child(if selected { close } else { acts(close) })
+        .children(under)
 }
 
 pub(super) fn bar<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
@@ -227,12 +232,12 @@ pub(super) fn bar<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
             (port.ask)(state, Request::Browser(ToBrowser::Go(to)), tx);
         }
     };
-    let back = icon_button(k, &ARROW_LEFT, "뒤로")
+    let back = icon_button(k, &glyphs::CHEVRON_LEFT, "뒤로")
         .disabled(!tab.is_some_and(|tab| tab.back))
         .press_on_return(true)
         .on_press(go(Go::Back))
         .build(k);
-    let forward = icon_button(k, &glyphs::ARROW_RIGHT, "앞으로")
+    let forward = icon_button(k, &glyphs::CHEVRON_RIGHT, "앞으로")
         .disabled(!tab.is_some_and(|tab| tab.forward))
         .press_on_return(true)
         .on_press(go(Go::Forward))
@@ -388,18 +393,25 @@ pub(super) fn status<S: 'static>(page: &Page, tab: &Tab, k: &Kit, port: Port<S, 
         };
         format!("프로젝트 · {place}{agent}")
     };
-    let toggle = |list: List, words: String| {
+    let toggle = |list: List, sign: El, words: String| {
         let open = page.chrome.unfolded == Some(list);
-        let head = tag(words.clone(), theme::SMALL, k.fg.warning);
+        let head = tag(words.clone(), theme::SMALL, k.fg.muted);
+        let head = row().gap(S1).center_y().child(sign).child(head);
         disclosure(k, words, open, head).on_press(move |state: &mut S, _: &mut Tx| {
             let chrome = &mut (port.get_mut)(state).chrome;
             chrome.unfolded = (chrome.unfolded != Some(list)).then_some(list);
         })
     };
     let blocked = page.browser.blocked.len();
-    let blocked = (blocked > 0).then(|| toggle(List::Blocked, format!("막은 곳 {blocked}")));
+    let blocked = (blocked > 0).then(|| {
+        let sign = mark(&glyphs::LOCK, k.fg.warning);
+        toggle(List::Blocked, sign, format!("막은 곳 {blocked}"))
+    });
     let errors = page.browser.errors.len();
-    let errors = (errors > 0).then(|| toggle(List::Errors, format!("오류 {errors}")));
+    let errors = (errors > 0).then(|| {
+        let sign = mark(&glyphs::CIRCLE_X, k.fg.critical);
+        toggle(List::Errors, sign, format!("오류 {errors}"))
+    });
     let line = row()
         .w_full()
         .px(S4)
@@ -433,7 +445,7 @@ pub(super) fn list<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> Opt
         List::Blocked if !page.browser.blocked.is_empty() => {
             let hosts = page.browser.blocked.iter().take(ENTRIES);
             let rows = hosts.map(|host| blocked(host, k, port));
-            Some(scrolls(k, "막은 곳", theme::PAGE_LIST, rows))
+            Some(clear(scrolls(k, "막은 곳", theme::PAGE_LIST, rows)))
         }
         List::Errors if !page.browser.errors.is_empty() => Some(errors(page, k, port)),
         _ => None,
@@ -461,7 +473,8 @@ fn errors<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
         .w_full()
         .min_h(0.0)
         .shrink()
-        .gap(S1)
+        .pb(S2)
+        .gap(S2)
         .child(words)
         .child(row().w_full().px(S4).child(into))
 }
@@ -487,6 +500,12 @@ fn blocked<S: 'static>(host: &Text, k: &Kit, port: Port<S, Page>) -> El {
         .child(ask)
 }
 
+/// Clear of what stands below it, as far as it is of what stands above.
+fn clear(content: El) -> El {
+    let around = col().w_full().min_h(0.0).shrink();
+    around.pb(S2).child(content)
+}
+
 /// What scrolls when there is more of it than its room.
 fn scrolls(k: &Kit, name: &'static str, most: f32, content: impl IntoIterator<Item = El>) -> El {
     let content = col()
@@ -504,13 +523,16 @@ fn scrolls(k: &Kit, name: &'static str, most: f32, content: impl IntoIterator<It
 }
 
 pub(super) fn notice(page: &Page, k: &Kit) -> Option<El> {
-    let said = [page.said.as_ref(), page.browser.notice.as_ref()];
-    let lines = said.into_iter().flatten().map(|notice| {
+    let notices = [page.said.as_ref(), page.browser.notice.as_ref()];
+    let lines = notices.into_iter().flatten().map(|notice| {
         let words = cut(notice.as_str(), WORDS);
-        paragraph(words, theme::NOTE, k.fg.warning)
+        said(&WARNING, k.fg.warning, words, k)
     });
     let lines: Vec<El> = lines.collect();
-    (!lines.is_empty()).then(|| scrolls(k, "브라우저의 알림", theme::PAGE_SAYS, lines))
+    (!lines.is_empty()).then(|| {
+        let lines = scrolls(k, "브라우저의 알림", theme::PAGE_SAYS, lines);
+        clear(lines)
+    })
 }
 
 /// Where the page or the user wanted to go and a tab of this kind does not. The agent's page may
@@ -535,19 +557,22 @@ pub(super) fn elsewhere<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -
             .w_full()
             .min_h(0.0)
             .shrink()
-            .gap(S1)
+            .pb(S2)
+            .gap(S2)
             .child(words)
             .child(row().w_full().px(S4).child(open)),
     )
 }
 
-/// The question of a page. It is no approval and does not look like one, and it takes the
-/// keyboard from nothing.
+/// The question of a page, between our bar and the page, where the page can draw nothing. It is no
+/// approval and does not look like one, and it takes the keyboard from nothing.
 pub(super) fn question<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> Option<El> {
     let asks = page.browser.asks.as_ref()?;
-    let words = format!("페이지의 말: {}", cut(asks.text.as_str(), WORDS));
-    let words = paragraph(words, theme::NOTE, k.fg.neutral);
-    let words = scrolls(k, "페이지의 말", theme::PAGE_SAYS, [words]);
+    const SAYS: &str = "페이지의 말";
+    let words = cut(asks.text.as_str(), WORDS);
+    let words = quoted(k, paragraph(words, theme::UI, k.fg.neutral));
+    let words = scrolls(k, SAYS, theme::PAGE_SAYS, [words]);
+    let whose = tag(SAYS, theme::SMALL, k.fg.subtle).px(S4);
     let (question, has_field) = (asks.number, asks.field.is_some());
     // A no counts at once, as for an approval.
     let reply = move |yes: bool| {
@@ -582,8 +607,10 @@ pub(super) fn question<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) ->
             .w_full()
             .min_h(0.0)
             .shrink()
-            .py(S1)
-            .gap(S1)
+            .pt(S1)
+            .pb(S3)
+            .gap(S2)
+            .child(whose)
             .child(words)
             .children(input)
             .child(buttons),

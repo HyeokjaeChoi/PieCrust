@@ -260,9 +260,9 @@ impl Screen {
         }
     }
 
-    /// The picture of this tab, and the points of the window for one of its page: the agent's
-    /// page keeps its size, which may be larger than the place.
-    fn drawn(&self, tab: Option<u32>) -> Option<(&Shown, f32)> {
+    /// The picture of this tab, the points of the window for one of its page, and where it begins
+    /// in the place: the agent's page keeps its size, which may be another one.
+    fn drawn(&self, tab: Option<u32>) -> Option<(&Shown, f32, f32)> {
         let picture = self
             .picture
             .as_ref()
@@ -272,21 +272,23 @@ impl Screen {
         let scale = (width / f32::from(wide))
             .min(height / f32::from(high))
             .min(1.0);
-        Some((picture, scale))
+        // In the middle, and on a whole point.
+        let left = ((width - f32::from(wide) * scale) / 2.0).floor().max(0.0);
+        Some((picture, scale, left))
     }
 
     /// The picture of this tab that is drawn, as it came.
     pub(super) fn drawn_jpeg(&self, tab: u32) -> Option<&[u8]> {
-        let (picture, _) = self.drawn(Some(tab))?;
+        let (picture, ..) = self.drawn(Some(tab))?;
         Some(&picture.jpeg)
     }
 
     /// Where in the page a place of the window is. What is outside is at its edge.
     fn point(&self, tab: Option<u32>, x: f32, y: f32) -> Option<(u16, u16)> {
-        let (picture, scale) = self.drawn(tab)?;
+        let (picture, scale, left) = self.drawn(tab)?;
         let to =
             |at: f32, side: u16| (at / scale).clamp(0.0, f32::from(side.saturating_sub(1))) as u16;
-        Some((to(x, picture.size.0), to(y, picture.size.1)))
+        Some((to(x - left, picture.size.0), to(y, picture.size.1)))
     }
 
     /// Whole points of the wheel. The rest waits for more.
@@ -437,7 +439,7 @@ pub(super) fn view<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El 
         .on_wheel(move |state: &mut S, wheel: WheelEvent, tx: &mut Tx| {
             let page = (port.get_mut)(state);
             let shown = page.browser.shown;
-            let Some((_, scale)) = page.screen.drawn(shown) else {
+            let Some((_, scale, _)) = page.screen.drawn(shown) else {
                 return false;
             };
             let Some((x, y)) = page.screen.point(shown, wheel.x, wheel.y) else {
@@ -489,12 +491,13 @@ pub(super) fn view<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El 
                 say(state, port, input, tx);
             }
         });
-    let Some((picture, scale)) = page.screen.drawn(shown) else {
+    let Some((picture, scale, left)) = page.screen.drawn(shown) else {
         return screen;
     };
     let (wide, high) = picture.size;
-    screen = screen.child(
-        el().absolute(0.0, 0.0)
+    // Beside a page that is smaller than its place.
+    screen = screen.fill(k.bg.basement.rest).child(
+        el().absolute(left, 0.0)
             .role("img")
             .label("페이지 화면")
             .size(f32::from(wide) * scale, f32::from(high) * scale)
@@ -519,7 +522,7 @@ pub(super) fn view<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El 
             .border(1.0, k.fg.on_accent)
             .key("browser mark inside");
         screen = screen.child(
-            el().absolute(0.0, 0.0)
+            el().absolute(left, 0.0)
                 .size(at(wide), at(high))
                 .clip_rounded(0.0)
                 .child(frame)
@@ -531,7 +534,7 @@ pub(super) fn view<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El 
         let caret = page.browser.caret;
         let (x, y, height) = caret.map_or((0, 0, 0), |caret| (caret.x, caret.y, caret.height));
         screen = screen.child(
-            el().absolute(f32::from(x) * scale, f32::from(y) * scale)
+            el().absolute(left + f32::from(x) * scale, f32::from(y) * scale)
                 // Without a size it would not be drawn, and the input method would stay off.
                 .size(1.0, (f32::from(height) * scale).max(1.0))
                 .ime_cursor(),

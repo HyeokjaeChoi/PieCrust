@@ -515,7 +515,7 @@ fn cp12_gui_browser_is_watched_while_out_of_sight() {
     };
     ui.state(&elsewhere);
     ui.seconds(1);
-    assert!(ui.shows("다른 창에서 보고 있습니다."));
+    assert!(ui.shows("다른 창에서 보고 있습니다"));
     assert_eq!(ui.said(), []);
     ui.click("button", "여기서 보기");
     assert!(watches(&ui.said()));
@@ -577,7 +577,9 @@ fn cp12_gui_pointer_lands_elsewhere_on_the_page() {
         scale < 1.0,
         "the agent's page has to be scaled here: {scale}"
     );
-    let at = |px: f32, py: f32| (x + px * scale, y + py * scale);
+    // It lies in the middle of its place.
+    let beside = ((w - 1280.0 * scale) / 2.0).floor();
+    let at = |px: f32, py: f32| (x + beside + px * scale, y + py * scale);
 
     let (px, py) = at(300.0, 200.0);
     ui.window.pointer_move(px, py);
@@ -1060,7 +1062,7 @@ fn cp12_gui_question_or_blocked_host_cannot_be_answered() {
     };
     let mut ui = Ui::browsing(WIDE, &asks(true, Some("홍길동")));
     assert!(
-        ui.shows("페이지의 말: 이름을 알려 주세요"),
+        ui.shows("페이지의 말") && ui.texts().contains(&"이름을 알려 주세요".to_owned()),
         "{:#?}",
         ui.texts()
     );
@@ -1762,7 +1764,8 @@ fn cp24_gui_box_is_drawn_around_another_element() {
         assert!(scale < 1.0, "the picture is not drawn smaller");
         let [left, top, wide, high] = boxed(&ui).expect("no box");
         let expected = [200.0, 100.0, 400.0, 160.0].map(|at: f32| at * scale);
-        let drawn = [left - x, top - y, wide, high];
+        let beside = ((w - 1280.0 * scale) / 2.0).floor();
+        let drawn = [left - x - beside, top - y, wide, high];
         let off = drawn.iter().zip(expected).map(|(a, b)| (a - b).abs());
         assert!(off.fold(0.0, f32::max) < 1.0, "{drawn:?} for {expected:?}");
         // A press on the box is a press on the page, where the box is.
