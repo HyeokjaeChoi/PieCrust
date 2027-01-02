@@ -357,6 +357,11 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-08 | `cp08_dropped_session_leaves_a_stopped_watcher` | macos |
 | CP-08 | `cp08_dead_process_of_the_host_counts_as_a_survivor` | macos |
 | CP-08 | `cp08_watcher_starts_with_a_lifeline_that_never_closes` | macos |
+| CP-08 | `cp08_child_of_a_process_that_was_gone_when_asked_is_not_found` | macos |
+| CP-08 | `cp08_process_counts_as_gone_when_the_table_cannot_be_read` | macos |
+| CP-08 | `cp08_process_that_began_during_a_long_look_is_not_asked` | macos |
+| CP-08 | `cp08_process_is_not_in_the_table_of_the_system` | macos |
+| CP-08 | `cp08_process_outlives_a_session_that_cannot_see_the_table` | macos |
 | CP-05 | `cp05_absent_read_or_write_path_starts_a_session_on_disk` | macos |
 | CP-05 | `cp05_absent_denied_path_stops_a_session_on_disk` | macos |
 | CP-05 | `cp05_sandbox_without_rules_for_an_absent_denied_path_starts_a_session` | macos |
@@ -2293,6 +2298,9 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-26 | `cp26_answer_that_the_session_ends_with_is_lost` | all |
 | CP-26 | `cp26_request_runs_beside_another_one_that_holds_the_rest` | all |
 | CP-26 | `cp26_request_that_has_waited_is_sent_with_an_older_choice` | all |
+| CP-26 | `cp26_request_that_has_waited_goes_to_a_maker_that_is_not_chosen` | all |
+| CP-26 | `cp26_long_answer_or_a_long_wait_is_taken_for_silence` | all |
+| CP-26 | `cp26_client_that_leaves_with_the_last_piece_pays_a_guess` | all |
 | CP-26 | `cp26_cost_that_cannot_be_written_down_is_forgotten` | all |
 | CP-26 | `cp26_damaged_record_is_replaced_before_the_user_has_said_how_to_go_on` | all |
 | CP-26 | `cp26_code_inside_hides_behind_a_user_who_has_stopped_the_work` | all |

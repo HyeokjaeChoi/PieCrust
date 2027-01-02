@@ -30,6 +30,11 @@
 /// but here no hour passes, nor do the 10 seconds after the user stops. Unread news filling up is not here either.
 /// That an answer is never more expensive than the set-aside amount is taken as true here.
 ///
+/// Two more take from the limit and never wait. They add nothing that the events here do not do already. A web search or an image is refused
+/// while anybody waits, and else when it does not fit beside what runs: that is a request that comes and whose client leaves at once, or one
+/// that runs. What the user gives to another session comes out of what is free, before those that wait: that is a lower limit for them,
+/// and a higher one if the other session is not made.
+///
 /// Rust counterparts: `policy::cost::Ledger` for the money, `proxy::spending` for what is told.
 module spending {
   /// Requests that are sent in one behaviour, over all process runs, and that run together.
