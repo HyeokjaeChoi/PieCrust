@@ -7,6 +7,7 @@ use piecrust_client::provider;
 use piecrust_client::pull::LOG_UNREAD;
 use piecrust_client::slash::Offer;
 use piecrust_client::{Command, OPENING, State, VimKey, latin, size, tool_row};
+use piecrust_core::makers::Maker;
 use piecrust_core::{
     FilePath, Item, ItemId, Progress, Source, Sourced, Text, Tool, ToolState, Turn,
 };
@@ -23,9 +24,9 @@ use crate::shared::kit::{
     Picture, Placement, PopupItem, PopupList, RELOAD, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO,
     VirtualFill, arrives, boxed, card as kit_card, col, commanded, copies_words, copy_button,
     disclosure, dot, el, faint_button, floating, gives, glyphs, icon_button, label, lines, live,
-    mark, meanwhile, paragraph, path, popping, pressable, primary, prose, quiet, row, scrolling,
-    secondary, shown_with, step, step_line, stumbled, swapping, tag, thumbnail, unfolding,
-    waits_for_another,
+    mark, meanwhile, of_a_key, paragraph, path, popping, pressable, primary, prose, quiet, row,
+    scrolling, secondary, shown_with, step, step_line, stumbled, swapping, tag, thumbnail,
+    unfolding, waits_for_another,
 };
 use crate::shared::panel::{acts, details, ruled, source_mark};
 use crate::shared::sight::pressed_at;
@@ -120,14 +121,18 @@ pub(crate) fn view<S: 'static>(
                 .child(waits_for_another(kept(session, 0, port))),
         )
         .child(kept(
-            composer(
-                chat,
-                [narrow, around.narrow, around.goal],
-                (placed, around.branch),
-                k,
-                port,
-                layers,
-            ),
+            without_a_key(chat)
+                .and_then(|why| keyless(chat, why, k, port))
+                .unwrap_or_else(|| {
+                    composer(
+                        chat,
+                        [narrow, around.narrow, around.goal],
+                        (placed, around.branch),
+                        k,
+                        port,
+                        layers,
+                    )
+                }),
             1,
             port,
         ))
@@ -158,6 +163,11 @@ fn kept<S: 'static>(part: El, at: usize, port: Port<S, Chat>) -> El {
 /// Focuses the input.
 pub(crate) fn focus(tx: &mut Tx) {
     tx.focus_when_shown(PROMPT, false);
+}
+
+/// Focuses the button that stands in the place of the input.
+pub(crate) fn focus_on_key(tx: &mut Tx) {
+    tx.focus_when_shown(PUT, false);
 }
 
 /// Scrolls the conversation by pages from anywhere on the page.
@@ -401,8 +411,8 @@ impl<S: 'static> Row<S> {
                 // marked in the whole text.
                 let port = self.port;
                 let looked_for = !chat.found(id, Part::Text, 0, text.as_str()).is_empty();
-                let command = commanded(k, text.as_str(), &chat.steps, move |state: &mut S| {
-                    &mut (port.get_mut)(state).steps
+                let command = of_missing(chat, text.as_str(), k, port, |maker| {
+                    puts_key(secondary(PUT, k), maker, k, port)
                 });
                 let words = command.filter(|_| !looked_for);
                 let words = words.unwrap_or_else(|| self.words(chat, id, text));
@@ -1604,22 +1614,96 @@ fn menu_key<S>(state: &mut S, port: Port<S, Chat>, key: &KeyEvent, tx: &mut Tx) 
     true
 }
 
+const PUT: &str = "API key 넣기";
+
+/// The button that leads to the field for the key of this maker.
+fn puts_key<S: 'static>(button: Button, maker: &'static Maker, k: &Kit, port: Port<S, Chat>) -> El {
+    button
+        .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, Request::Key(maker), tx))
+        .build(k)
+}
+
+/// [`commanded`], with what is open in this conversation.
+fn of_missing<S: 'static>(
+    chat: &Chat,
+    words: &str,
+    k: &Kit,
+    port: Port<S, Chat>,
+    put: impl FnOnce(&'static Maker) -> El,
+) -> Option<El> {
+    commanded(
+        k,
+        words,
+        &chat.steps,
+        move |state: &mut S| &mut (port.get_mut)(state).steps,
+        put,
+    )
+}
+
+/// Why no session has started, if all that is missing is a key. Nothing can be sent then, so this
+/// stands in the place of the input, unless something is written there.
+pub(crate) fn without_a_key(chat: &Chat) -> Option<&str> {
+    let told = chat.told.as_ref().map(Text::as_str)?;
+    let missing = chat.seat.state == State::Lost && !chat.seat.opening && !chat.seat.known;
+    (missing && !chat.has_draft() && of_a_key(told).is_some()).then_some(told)
+}
+
+fn keyless<S: 'static>(chat: &Chat, why: &str, k: &Kit, port: Port<S, Chat>) -> Option<El> {
+    const TITLE: &str = "시작하려면 API key가 필요합니다";
+    let steps = of_missing(chat, why, k, port, |maker| {
+        let again = secondary("다시 시도", k)
+            .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, Request::Again, tx));
+        row()
+            .gap(S2)
+            .flex_wrap()
+            .child(puts_key(primary(PUT, k), maker, k, port).key(PUT))
+            .child(again.build(k))
+    })?;
+    let words = col()
+        .key("reason")
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .px(S4)
+        .gap(S3)
+        .child(
+            paragraph(TITLE, theme::TITLE, k.fg.neutral)
+                .role("heading")
+                .level(1),
+        )
+        .child(steps);
+    let block = col()
+        .key("notice")
+        .role("note")
+        .label(TITLE)
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .child(scrolling(k, words));
+    Some(measured(block).shrink().min_h(0.0))
+}
+
 /// What the user has to know before the next message.
 fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
     let told = chat.told.as_ref().map(Text::as_str);
+    // The key that is missing comes first, and a notice has one solid button.
+    let role = match told.and_then(of_a_key) {
+        Some(_) => secondary,
+        None => primary,
+    };
     let ask = |words: &str, request: fn() -> Request| {
-        primary(words, k)
+        role(words, k)
             .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, request(), tx))
             .build(k)
     };
     let again = |words| Some(ask(words, || Request::Again));
     let notice = |k: &Kit, title, words: &str, button| {
-        // The missing key brings the command that puts it there.
-        let command = commanded(k, words, &chat.steps, move |state: &mut S| {
-            &mut (port.get_mut)(state).steps
+        // The missing key brings the way to its field.
+        let command = of_missing(chat, words, k, port, |maker| {
+            puts_key(primary(PUT, k), maker, k, port)
         });
-        // That command and the line that opens the rest are in sight without scrolling for them,
-        // in the narrowest window too.
+        // That button and the line that opens the command are in sight without scrolling for
+        // them, in the narrowest window too.
         let most = if chat.steps.open || command.is_some() {
             theme::NOTICE_OPENED
         } else {

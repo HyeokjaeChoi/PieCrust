@@ -15,8 +15,9 @@
 #![forbid(unsafe_code)]
 
 use std::error::Error;
+use std::sync::Arc;
 
-use piecrust_client::Open;
+use piecrust_client::{KeyStore, Open};
 use piecrust_testkit::replay::Replay;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -50,6 +51,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         piecrust_gui::run_with_voice(connect, Some(open), dictation);
         return Ok(());
     }
-    piecrust_gui::run(connect, Some(open), None, None);
+    // The field is there, and what is put into it goes nowhere.
+    let keys: KeyStore = Arc::new(|_, _| Ok(()));
+    piecrust_gui::run(connect, Some(open), None, None, Some(keys));
     Ok(())
 }

@@ -296,6 +296,8 @@ fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
     };
     assert!(copied_from("xcode-select --install"));
     assert!(!copied_from("Anthropic의 API key가 없습니다"));
+    assert!(!ui.shows("security add-generic-password"));
+    ui.click("button", "터미널에서 넣기");
     assert!(ui.shows("security add-generic-password"));
     ui.click("button", "다시 확인");
     assert_eq!(ui.sent(), asks);
@@ -472,12 +474,13 @@ fn cp12_gui_command_of_a_missing_key_cannot_be_copied_or_is_lost_among_prose() {
         ui.update(Update::Problem(Text::new(&why)));
         ui.lose_link();
         assert!(ui.shows(&sentence), "{:#?}", ui.texts());
-        // The command on its own, and what explains it only when asked for.
+        // First the field, and the command on its own only when asked for.
+        assert!(!ui.texts().contains(&command.into()), "{:#?}", ui.texts());
+        assert!(!ui.shows("까닭") && !ui.shows("터미널에서 이"));
+        ui.click("button", "터미널에서 넣기");
         assert!(ui.texts().contains(&command.into()), "{:#?}", ui.texts());
-        assert!(!ui.shows("까닭"), "{:#?}", ui.texts());
         ui.click("button", "명령 복사");
         assert_eq!(clipboard.text().unwrap().as_str(), command);
-        ui.click("button", "자세히");
         assert!(ui.shows("까닭"), "{:#?}", ui.texts());
 
         // The diagnosis draws it so, and says once that it is not there.
@@ -500,7 +503,10 @@ fn cp12_gui_command_of_a_missing_key_cannot_be_copied_or_is_lost_among_prose() {
             ui.texts()
         );
         assert_eq!(missing, 1, "{:#?}", ui.texts());
+        ui.click("button", "터미널에서 넣기");
         assert!(ui.texts().contains(&command.into()), "{:#?}", ui.texts());
+        ui.click("button", "API key 넣기");
+        assert_eq!(ui.names("dialog"), [format!("{}의 API key", maker.name)]);
     }
 }
 
@@ -519,9 +525,9 @@ fn cp12_gui_command_of_a_key_that_is_missing_later_cannot_be_copied() {
         "{:#?}",
         ui.texts()
     );
+    ui.click("button", "터미널에서 넣기");
     ui.click("button", "명령 복사");
     assert_eq!(clipboard.text().unwrap().as_str(), command);
-    ui.click("button", "자세히");
     assert!(ui.shows("까닭"), "{:#?}", ui.texts());
     // The same words from anyone else are words.
     for events in [
@@ -530,7 +536,9 @@ fn cp12_gui_command_of_a_key_that_is_missing_later_cannot_be_copied() {
     ] {
         let ui = Ui::after(USUAL, events);
         assert!(ui.shows("까닭"), "{:#?}", ui.texts());
-        assert!(!ui.names("button").contains(&"명령 복사".into()));
+        for name in ["명령 복사", "API key 넣기"] {
+            assert!(!ui.names("button").contains(&name.into()), "{name}");
+        }
     }
 }
 
@@ -559,7 +567,7 @@ fn cp12_gui_what_explains_a_missing_key_is_cut_off() {
             .find(|element| element.path.ends_with("reason-scroll-area/scroll-bar"));
         let bar = bar.unwrap();
         assert_eq!(bar.rect[3], 0.0, "{size:?}: {bar:?}");
-        ui.click("button", "자세히");
+        ui.click("button", "터미널에서 넣기");
         ui.settle();
         let elements = ui.window.elements();
         let shown = elements
@@ -581,7 +589,7 @@ fn cp12_gui_what_explains_a_missing_key_is_cut_off() {
             });
             found.unwrap().rect
         };
-        let [x, _, width, _] = named("자세히");
+        let [x, _, width, _] = named("터미널에서 넣기");
         assert!(
             x >= shown.rect[0] && x + width <= shown.rect[0] + shown.rect[2],
             "{size:?}: {x} {width} in {:?}",

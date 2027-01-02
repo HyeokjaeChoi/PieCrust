@@ -4,7 +4,7 @@ use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
 use std::rc::Rc;
 
-use piecrust_core::makers::MAKERS;
+use piecrust_core::makers::{self, Maker};
 use piecrust_core::status::Step;
 use rune::{
     Anim, Color, Cursor, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase, ScrollSpec, Span,
@@ -1238,39 +1238,54 @@ pub(crate) fn copyable<S: 'static>(
     boxed(k, row().gap(theme::S2).center_y().child(words).child(copy)).pr(theme::S1)
 }
 
-/// The message of the missing key of a maker: a sentence, the command on a line of its own, and then what
-/// explains it, which stays closed. Nothing for any other words.
+/// The maker whose key a message of PieCrust misses or cannot read.
+pub(crate) fn of_a_key(message: &str) -> Option<&'static Maker> {
+    makers::all().find(|maker| {
+        let rest = message.strip_prefix(maker.name);
+        rest.is_some_and(|rest| rest.starts_with("의 API key"))
+    })
+}
+
+/// The message of the missing key of a maker: a sentence, then what `put` makes for it, which
+/// leads to the field. The command for a terminal and what explains it stay closed. Nothing for any
+/// other words.
 pub(crate) fn commanded<S: 'static>(
     k: &Kit,
     message: &str,
     steps: &Steps,
     of: impl Fn(&mut S) -> &mut Steps + Clone + 'static,
+    put: impl FnOnce(&'static Maker) -> El,
 ) -> Option<El> {
-    let of_a_key = MAKERS.iter().any(|maker| {
-        let rest = message.strip_prefix(maker.name);
-        rest.is_some_and(|rest| rest.starts_with("의 API key"))
-    });
-    let mut lines = of_a_key.then(|| message.splitn(3, '\n'))?;
+    const NAME: &str = "터미널에서 넣기";
+    let maker = of_a_key(message)?;
+    let mut lines = message.splitn(3, '\n');
     let (sentence, command) = (lines.next()?, lines.next()?);
-    let command = copyable(k, command, steps, of.clone());
-    let rest = lines.next().map(|rest| {
-        let line = label("자세히", theme::NOTE, k.fg.muted);
-        let head = disclosure(k, "자세히", steps.open, line)
-            .on_press(move |state: &mut S| of(state).open ^= true);
-        let rest = steps.open.then(|| unbroken(rest, theme::NOTE, k.fg.muted));
+    // The end of it is about the command.
+    let end = [" 다시 넣으려면 터미널", " 터미널에서 이 명령"];
+    let end = end.iter().find_map(|end| sentence.split_once(end));
+    let sentence = end.map_or(sentence, |(sentence, _)| sentence);
+    let line = label(NAME, theme::NOTE, k.fg.muted);
+    let toggles = of.clone();
+    let head = disclosure(k, NAME, steps.open, line)
+        .on_press(move |state: &mut S| toggles(state).open ^= true);
+    let rest = steps.open.then(|| {
+        let rest = lines.next();
+        let rest = rest.map(|rest| unbroken(rest, theme::NOTE, k.fg.muted));
         col()
             .w_full()
-            .items_start()
-            .child(head)
-            .child(unfolding(rest))
+            .gap(theme::S2)
+            .child(copyable(k, command, steps, of))
+            .children(rest)
     });
     Some(
         col()
             .w_full()
             .gap(theme::S2)
+            .items_start()
             .child(paragraph(sentence, theme::NOTE, k.fg.neutral))
-            .child(command)
-            .children(rest),
+            .child(put(maker))
+            .child(head)
+            .child(unfolding(rest)),
     )
 }
 

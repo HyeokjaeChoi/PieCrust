@@ -16,6 +16,7 @@ mod goal;
 mod guidance;
 mod images;
 mod jobs;
+mod key;
 mod makers;
 mod memory;
 mod motion;
@@ -42,10 +43,13 @@ mod voice;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use piecrust_client::review::Review;
-use piecrust_client::{Ask, Changes, Command, Found, Open, SessionEntry, SettingsFile, Update};
+use piecrust_client::{
+    Ask, Changes, Command, Found, KeyStore, Open, SessionEntry, SettingsFile, Update,
+};
 use piecrust_core::{Block, Event, PromptAnswer, Session, Text};
 use piecrust_testkit::replay::{Links, attached, desk, entry, id};
 use piecrust_testkit::{CountingAllocator, fixtures};
@@ -71,6 +75,13 @@ const SMALL: (f32, f32) = (480.0, 520.0);
 const SMALLEST: (f32, f32) = (360.0, 480.0);
 const FRAME: f64 = 1.0 / 60.0;
 
+/// The keys that were put in, by the names of their entries, and why the next one is refused.
+#[derive(Default)]
+struct Stored {
+    put: Vec<(String, String)>,
+    refuses: Option<String>,
+}
+
 struct Ui {
     size: (f32, f32),
     window: Runtime<App>,
@@ -80,6 +91,8 @@ struct Ui {
     outside: Rc<RefCell<Vec<String>>>,
     /// What a click on a notification calls.
     clicks: Box<dyn Fn(String)>,
+    /// What plays the credential store of the system.
+    keys: Arc<Mutex<Stored>>,
     /// Prompts that were answered.
     answers: u64,
 }
@@ -97,6 +110,30 @@ impl Ui {
         open: Option<Open>,
         settings: Option<SettingsFile>,
     ) -> Self {
+        let keys = Arc::new(Mutex::new(Stored::default()));
+        let kept = Arc::clone(&keys);
+        let store: KeyStore = Arc::new(move |maker, key| {
+            let mut kept = kept.lock().unwrap();
+            let key = String::from_utf8(key.bytes().to_vec()).unwrap();
+            kept.put.push((maker.account(), key));
+            kept.refuses.take().map_or(Ok(()), Err)
+        });
+        let ui = Self::made(size, dark, open, settings, Some(store));
+        Self { keys, ..ui }
+    }
+
+    /// Of a system that has nothing that takes a key, or with this in its place.
+    fn with_store(size: (f32, f32), store: Option<KeyStore>) -> Self {
+        Self::made(size, false, None, None, store)
+    }
+
+    fn made(
+        size: (f32, f32),
+        dark: bool,
+        open: Option<Open>,
+        settings: Option<SettingsFile>,
+        store: Option<KeyStore>,
+    ) -> Self {
         let (updates, inbox) = sync_channel(100_000);
         let (inbox, _) = Inbox::of(updates.clone(), inbox);
         let (desk, links) = desk(open);
@@ -109,7 +146,7 @@ impl Ui {
                 Outside::Front => "front".to_owned(),
             });
         };
-        let window = test_window(inbox, desk, settings, Rc::new(tell))
+        let window = test_window(inbox, desk, settings, Rc::new(tell), store)
             .headless_runtime(size, Env::new(dark, 1.0));
         let mut ui = Self {
             size,
@@ -118,6 +155,7 @@ impl Ui {
             links,
             outside,
             clicks,
+            keys: Arc::default(),
             answers: 0,
         };
         ui.settle();
