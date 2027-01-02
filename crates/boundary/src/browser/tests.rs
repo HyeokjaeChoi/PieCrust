@@ -107,6 +107,16 @@ impl World {
     }
 
     async fn raw(name: &str, policy: &str, pages: Vec<Page>) -> Self {
+        Self::among(name, policy, pages, folders).await
+    }
+
+    /// The same, with the folders for programs that are made of the directory of this test.
+    async fn among(
+        name: &str,
+        policy: &str,
+        pages: Vec<Page>,
+        folders: fn(&Path) -> Vec<PathBuf>,
+    ) -> Self {
         let directory = place(name);
         let github = FakeGitHub::start(directory.join("server"), |_| Fate::Answered).unwrap();
         let fake = Fake {
@@ -154,7 +164,7 @@ impl World {
             },
             policy,
             reach: Reach::new(&read(""), "/nowhere", &[]).unwrap(),
-            home: directory.clone(),
+            folders: folders(&directory),
         };
         let mut listed = proxy.servers().list();
         let serves = listed.wait_for(|servers| servers.iter().any(|server| server.running));
@@ -1907,6 +1917,26 @@ async fn cp24_agent_hears_of_a_tab_of_the_user() {
         let _a_moment = timeout(Duration::from_millis(50), pending::<()>()).await;
     }
     ui.open("/mine", "my-page").await;
+}
+
+/// The button of the panel opens anew what was wanted, and nothing else looks for a Chrome.
+#[tokio::test]
+async fn cp24_chrome_that_was_installed_after_the_first_try_is_not_found() {
+    let pages = vec![("/", html("<title>here</title>"))];
+    let only = |directory: &Path| vec![directory.join("programs")];
+    let world = World::among("installed", "", pages, only).await;
+    let mut ui = Ui::watching(&world, 800, 600);
+    let none = |ui: &Ui| matches!(&ui.seen.engine, Engine::Failed(why) if why.as_str().starts_with("Chrome을 찾지 못했습니다. "));
+    for _ in 0..2 {
+        ui.goes(&format!("localhost:{PORT}/"), true);
+        ui.until("no Chrome", none).await;
+    }
+    assert!(ui.seen.tabs.is_empty());
+    let program = world.directory.join("programs").join(PROGRAMS[0]);
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    script(program, &format!("exec '{}' \"$@\"", real().display()));
+    ui.open("/", "here").await;
+    assert_eq!(ui.seen.engine, Engine::Running);
 }
 
 /// On a busy machine a process of Chrome stayed after its pipes had closed. Here one always does.

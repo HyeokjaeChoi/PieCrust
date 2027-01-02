@@ -718,7 +718,10 @@ impl Process {
         match what.as_str() {
             "starting" => (browser.engine, without_tabs) = (Engine::Starting, true),
             "failed" => {
-                let why = Text::new("Chrome을 찾지 못했습니다");
+                let why = Text::new(
+                    "Chrome을 찾지 못했습니다. \
+                     Chrome, Chromium, Edge, Brave 가운데 하나를 설치하세요",
+                );
                 (browser.engine, without_tabs) = (Engine::Failed(why), true);
             }
             "none" | "bare" => without_tabs = true,

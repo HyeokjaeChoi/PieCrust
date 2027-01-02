@@ -1284,6 +1284,62 @@ fn cp12_gui_tab_or_bar_does_something_else() {
     assert!(x >= 0.0 && x + width <= plus, "{x} {width} {plus}");
 }
 
+/// The press opens what the user wanted, which makes the session process look for Chrome again.
+#[test]
+fn cp24_gui_there_is_no_way_out_where_chrome_was_not_found() {
+    let runs = |running| {
+        let server = Server {
+            port: 5173,
+            running,
+            address: None,
+        };
+        Update::Servers([server].into_iter().collect())
+    };
+    let why = "Chrome을 찾지 못했습니다. Chrome, Chromium, Edge, Brave 가운데 하나를 설치하세요";
+    let none = Browser {
+        engine: Engine::Failed(Text::new(why)),
+        watched: Watched::Here,
+        ..Browser::default()
+    };
+    let bare = Browser {
+        engine: Engine::Off,
+        ..none.clone()
+    };
+    let open = |address: &str| {
+        let address = address.to_owned();
+        [ToBrowser::Open {
+            address,
+            new_tab: true,
+        }]
+    };
+    let again = "다시 찾기";
+    // The agent wanted one: the page of its server is what there is to open.
+    let mut ui = Ui::browsing(WIDE, &none);
+    assert!(!ui.names("button").contains(&again.to_owned()));
+    ui.update(runs(true));
+    assert!(ui.shows("Chrome을 찾지 못했습니다") && ui.shows("localhost:5173"));
+    let buttons = ui.names("button");
+    assert!(!buttons.contains(&"localhost:5173 열기".to_owned()));
+    assert!(buttons.contains(&"내 브라우저에서 열기".to_owned()));
+    ui.click("button", again);
+    assert_eq!(ui.said(), open("localhost:5173/"));
+
+    // What the user wrote, for as long as it can be opened.
+    for (wrote, stays) in [("docs.example.com/a", true), ("localhost:5173/b", false)] {
+        let mut ui = Ui::browsing(WIDE, &bare);
+        ui.update(runs(true));
+        ui.click("textbox", "주소");
+        ui.press(Key::Text(wrote.to_owned()));
+        ui.press(Key::Enter);
+        assert_eq!(ui.said(), open(wrote));
+        ui.state(&none);
+        ui.click("button", again);
+        assert_eq!(ui.said(), open(wrote));
+        ui.update(runs(false));
+        assert_eq!(ui.names("button").contains(&again.to_owned()), stays);
+    }
+}
+
 /// The input method is on only while the page has the keyboard, and lists its words at the caret.
 #[test]
 fn cp12_gui_candidates_of_the_input_method_are_away_from_the_caret() {

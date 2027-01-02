@@ -352,7 +352,7 @@ fn address_field<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
             let new_tab = page.shown_tab().is_none();
             page.chrome.sent = true;
             let open = ToBrowser::Open { address, new_tab };
-            (port.ask)(state, Request::Browser(open), tx);
+            super::open(state, port, open, tx);
         })
         .on_key_preview(move |state: &mut S, key, _| {
             let page = (port.get_mut)(state);
