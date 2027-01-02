@@ -1581,10 +1581,14 @@ fn priorities(directory: &Path) -> Vec<i32> {
 
 #[tokio::test]
 async fn cp24_chrome_outlives_its_session() {
-    let mut world = World::new("outlives", "", &[("/", "here"), ("/hangs", HANGS)]).await;
+    let mut world = World::new("outlives", "", &[("/", "here")]).await;
     let profile = beside(&world.directory.join("session"));
-    for (path, over) in [("/", false), ("/hangs", true)] {
-        world.show(path).await;
+    for (name, script, over) in [
+        ("still", "''", false),
+        ("hangs", "setTimeout(() => { for (;;); }); ''", true),
+    ] {
+        world.show("/").await;
+        world.evaluate(script).await;
         assert!(processes(&profile) > 0);
         let mode = fs::metadata(&profile).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
@@ -1595,11 +1599,11 @@ async fn cp24_chrome_outlives_its_session() {
             false => world.seat().clear().unwrap(),
         }
         let took = begun.elapsed();
-        assert!(took < Duration::from_secs(10), "{path}: {took:?}");
-        assert_eq!(processes(&profile), 0, "{path}");
+        assert!(took < Duration::from_secs(10), "{name}: {took:?}");
+        assert_eq!(processes(&profile), 0, "{name}");
         // Chrome started one more program up to a second after its end.
         let _late = timeout(Duration::from_millis(1500), pending::<()>()).await;
-        assert_eq!(find(&profile, &[]), "", "{path}");
+        assert_eq!(find(&profile, &[]), "", "{name}");
     }
     // The session is over, and nothing starts any more.
     let late = world.open("localhost:5173/").await;
@@ -1897,10 +1901,32 @@ async fn cp24_agent_hears_of_a_tab_of_the_user() {
     );
     while processes(&profile) > 0 {
         assert!(Instant::now() < until, "it runs on");
-        // The task that holds the pipe to Chrome is on this thread, and has to end.
-        tokio::task::yield_now().await;
+        // Whoever sees to that is on this thread.
+        let _a_moment = timeout(Duration::from_millis(50), pending::<()>()).await;
     }
     ui.open("/mine", "my-page").await;
+}
+
+/// On a busy machine a process of Chrome stayed after its pipes had closed. Here one always does.
+#[tokio::test]
+async fn cp24_chrome_without_a_tab_runs_on() {
+    let world = World::new("runs-on", "", &[("/", "<title>here</title>")]).await;
+    let stays = "/bin/sh -c '/bin/sleep 300; :' \"$1\" 3<&- 4>&- 5>&- &";
+    let text = format!("{stays}\nexec '{}' \"$@\"", real().display());
+    let program = script(world.directory.join("chrome"), &text);
+    world.use_with(&program, &[]).await;
+    let mut ui = Ui::watching(&world, 800, 600);
+    ui.open("/", "here").await;
+    ui.hands.obey(ToBrowser::Close(ui.seen.shown.unwrap()));
+    ui.until("no Chrome", |ui| ui.seen.engine == Engine::Off)
+        .await;
+    let profile = beside(&world.directory.join("session"));
+    let until = Instant::now() + PATIENCE;
+    while processes(&profile) > 0 {
+        assert!(Instant::now() < until, "it runs on");
+        // Whoever sees to that is on this thread.
+        let _a_moment = timeout(Duration::from_millis(50), pending::<()>()).await;
+    }
 }
 
 /// The tabs of the user share their cookies with the one of the agent, so whoever logged in

@@ -92,7 +92,7 @@ It starts when the agent or the user first opens a page, and ends 1 minute after
   - `{"webrtc":{"ip_handling_policy":"disable_non_proxied_udp"}}`. It does the same as the switch below. The switch's name has already changed once and Chrome silently drops switches it does not know, so both are kept.
   - `{"policy":{"url_blocklist":["*"],"url_allowlist":["http://*","https://*","data:*"]}}`. It blocks files and addresses of other programs. Without it, clicking `mailto:` **opens the user's mail program** (seen on CI's macOS). In a Chrome managed by an organization, the organization's list replaces ours, so it is checked at start.
   - `{"net":{"network_prediction_options":2}}`. Without it, Chrome preconnects, beside a web tab, to `www.google.com`, which no page called (seen in a test). It cannot be checked at start.
-- To end it, close the pipe. It ends by itself within 0.3 seconds and leaves nothing behind. If it is still there after 3 seconds (a stuck page), `SIGKILL`. **If there is a tab in a context with `disposeOnDetach` turned on, 159 does not end even when the pipe closes.** So it is not turned on. `SIGTERM` is not used: a `com.google.Chrome.*` folder is left in the user's temporary folder. On macOS, `MacAppCodeSignClone` is turned off: it launches a separate cleanup program after everything has ended, and that recreates the deleted profile folder. The pipe closes even if the session process dies by `kill -9`.
+- To end it, close the pipe. It ends by itself within 0.3 seconds and leaves nothing behind. If it is still there after 3 seconds (a stuck page, a busy machine), `SIGKILL` to the whole group. This is so after the last tab, too, and not only at the end of the session. **If there is a tab in a context with `disposeOnDetach` turned on, 159 does not end even when the pipe closes.** So it is not turned on. `SIGTERM` is not used: a `com.google.Chrome.*` folder is left in the user's temporary folder. On macOS, `MacAppCodeSignClone` is turned off: it launches a separate cleanup program after everything has ended, and that recreates the deleted profile folder. The pipe closes even if the session process dies by `kill -9`.
 
 ```
 --headless=new --remote-debugging-pipe --user-data-dir=<profile> --no-startup-window
@@ -100,6 +100,7 @@ It starts when the agent or the user first opens a page, and ends 1 minute after
 --disable-component-extensions-with-background-pages --disable-component-update
 --disable-background-networking --disable-sync --metrics-recording-only
 --use-mock-keychain --password-store=basic
+--disable-renderer-backgrounding
 --mute-audio --disable-speech-api --deny-permission-prompts --disable-breakpad
 --disable-features=MediaRouter,DialMediaRouteProvider,WebPayments,MacAppCodeSignClone
 --disable-blink-features=WebBluetooth,Serial,WebUSB,WebHID,GetDisplayMedia,EyeDropperAPI,
@@ -109,6 +110,8 @@ It starts when the agent or the user first opens a page, and ends 1 minute after
 --proxy-server=http://127.0.0.1:<project listener> --proxy-bypass-list=<-loopback>
 --window-size=1280,800 --force-device-scale-factor=2
 ```
+
+`--disable-renderer-backgrounding` keeps the pages running beside a busy machine. Without it macOS runs even the page that the user looks at after every other program, and it had no answer for 10 seconds, which ends its tab. A page in a tab that is not shown still takes no processor time to speak of (`docs/evidence/m7-browser.md`, section 3).
 
 The agent's tab is set back to 1x (`Emulation.setDeviceMetricsOverride`). That is enough for the model.
 

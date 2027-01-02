@@ -2467,6 +2467,8 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-24 | `cp24_action_of_the_agent_does_something_else` | macos |
 | CP-24 | `cp24_action_of_the_agent_does_something_else` | linux |
 | CP-24 | `cp24_page_writes_into_the_clipboard_of_the_user` | macos |
+| CP-24 | `cp24_chrome_without_a_tab_runs_on` | macos |
+| CP-24 | `cp24_chrome_without_a_tab_runs_on` | linux |
 | CP-24 | `cp24_agent_hears_of_a_tab_of_the_user` | macos |
 | CP-24 | `cp24_agent_hears_of_a_tab_of_the_user` | linux |
 | CP-24 | `cp24_input_of_the_user_does_something_else` | macos |
