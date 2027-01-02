@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use piecrust_client::attach::{Waiting, listed, written};
 use piecrust_client::files::{Files, Mark};
+use piecrust_client::provider;
 use piecrust_client::pull::LOG_UNREAD;
 use piecrust_client::slash::Offer;
 use piecrust_client::{Command, OPENING, State, VimKey, latin, size, tool_row};
@@ -16,11 +17,11 @@ use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
     FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, NEW_FROM, PAPERCLIP, Picture, Placement,
-    PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
-    card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
-    faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark, meanwhile,
-    paragraph, path, popping, pressable, prose, raised, row, scrolling, step_line, swapping, tag,
-    thumbnail, unfolding, waits_for_another,
+    PopupItem, PopupList, RELOAD, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed,
+    button, card as kit_card, col, commanded, copies_words, copy_button, disclosure, dot, edged,
+    el, failed, faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark,
+    meanwhile, paragraph, path, popping, pressable, prose, raised, row, scrolling, step_line,
+    swapping, tag, thumbnail, unfolding, waits_for_another,
 };
 use crate::shared::panel::details;
 use crate::shared::sight::pressed_at;
@@ -46,6 +47,9 @@ pub(crate) struct Around {
     /// The bar says where the agent works, so the row below the input does not.
     pub(crate) placed: bool,
 }
+
+/// The key of the row of the buttons in the input.
+const ACTIONS: &str = "actions";
 
 /// `waited` is whether the start already took longer than anyone overlooks.
 pub(crate) fn view<S: 'static>(
@@ -79,7 +83,11 @@ pub(crate) fn view<S: 'static>(
                 }),
         )
         .children(chat.behind.then(|| to_the_end::<S>(k)));
-    let (bare, placed) = (around.narrow, around.placed);
+    let placed = around.placed;
+    // One surface from the bar to the row below the input. Around it is the ground of the window,
+    // for which a narrow one has no room.
+    let margin = if around.narrow { 0.0 } else { S2 };
+    let round = if around.narrow { 0.0 } else { k.radius.lg };
     col()
         .key("chat")
         .role("main")
@@ -88,11 +96,23 @@ pub(crate) fn view<S: 'static>(
             (port.get_mut)(state).attach_paths(paths, pressed_at(tx));
         })
         .w_full()
-        .h_full()
         .min_h(0.0)
-        .child(work(chat, around, kept(session, 0, port), k, port))
+        .my(margin)
+        .fill(k.bg.default.rest)
+        .radius(round)
+        .clip_rounded(round)
+        .child(
+            col()
+                .key(harness::ABOVE)
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(around.head)
+                .children(chat.find.as_ref().map(|find| find_bar(find, k, port)))
+                .child(waits_for_another(kept(session, 0, port))),
+        )
         .child(kept(
-            composer(chat, narrow, (bare, placed), k, port, layers),
+            composer(chat, [narrow, around.narrow], placed, k, port, layers),
             1,
             port,
         ))
@@ -107,54 +127,17 @@ pub(crate) fn view<S: 'static>(
 fn kept<S: 'static>(part: El, at: usize, port: Port<S, Chat>) -> El {
     part.on_layout_tx(move |state: &mut S, rect, tx| {
         let chat = (port.get_mut)(state);
-        let before = chat.around();
+        let before = (chat.around(), chat.has_room());
         if let Some(kept) = chat.laid.get_mut(at) {
             *kept = rect;
         }
-        if (chat.around() - before).abs() < 0.5 {
+        if (chat.around() - before.0).abs() < 0.5 && chat.has_room() == before.1 {
             tx.live_only();
         } else {
             // Layout runs no turn of the window by itself.
             tx.request_poll();
         }
     })
-}
-
-/// Whether the conversation and its bar are a sheet on the frame.
-pub(crate) fn sheet(chat: &Chat) -> bool {
-    !chat.items.is_empty()
-}
-
-/// The bar and the conversation. Where the ground of the window is a frame, they are a sheet on
-/// it while there is a conversation, and what the user writes lies on the frame.
-fn work<S: 'static>(chat: &Chat, around: Around, session: El, k: &Kit, port: Port<S, Chat>) -> El {
-    let sheet = sheet(chat);
-    let middle = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .children(chat.find.as_ref().map(|find| find_bar(find, k, port)))
-        .child(waits_for_another(session));
-    // A narrow window has no room for margins: only the grounds differ.
-    let middle = if sheet && around.narrow {
-        middle.fill(k.bg.default.rest)
-    } else {
-        middle
-    };
-    let work = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(around.head)
-        .child(middle);
-    if !sheet || around.narrow {
-        return work;
-    }
-    work.fill(k.bg.default.rest)
-        .radius(k.radius.lg)
-        .clip_rounded(k.radius.lg)
-        .mt(S2)
-        .mb(S3)
 }
 
 /// Focuses the input.
@@ -198,6 +181,7 @@ fn empty(chat: &Chat, waited: bool, k: &Kit) -> El {
             .child(label(OPENING, theme::SMALL, k.fg.muted)),
         // It is said above the input.
         State::Opening | State::Choosing | State::OtherBuild | State::Lost => page,
+        State::Attached if !chat.has_room() => page,
         State::Attached => page
             .child(
                 label("무엇을 만들까요?", theme::TITLE, k.fg.neutral)
@@ -377,7 +361,9 @@ impl<S: 'static> Row<S> {
                 .label("답")
                 .child(self.prose(chat, id, "answer", text, *progress == Progress::Streaming))
                 .children(shortened(k, text))
-                .children(cut(k, *progress)),
+                .children(cut(k, *progress))
+                .children(chat.ends(id).map(|last| self.after(chat, id, text, last)))
+                .hover_group(),
             Item::Thinking(text, progress) => self.thinking(chat, id, text, *progress),
             Item::Tool(tool) => self.tool(chat, id, tool),
             Item::Dismissed(text) => self.event(chat, id, None, "답하지 않고 닫은 질문", text),
@@ -412,18 +398,11 @@ impl<S: 'static> Row<S> {
                     let words = "메시지를 보내면 여기서 이어집니다.";
                     paragraph(words, theme::NOTE, k.fg.neutral)
                 });
-                let port = self.port;
                 let again = chat.to_retry(id).map(|_| {
-                    let again =
-                        raised("다시 시도", k).on_press(move |state: &mut S, tx: &mut Tx| {
-                            if let Some(request) = (port.get_mut)(state).retry(id) {
-                                (port.ask)(state, request, tx);
-                            }
-                            focus(tx);
-                        });
+                    let again = raised("다시 시도", k).on_press(self.again(id));
                     row().pt(S1).child(again.build(k))
                 });
-                let event = match refused(text.as_str()) {
+                let event = match provider::refused(text.as_str()) {
                     // What it means in our words, and below it what came.
                     Some(ours) => {
                         let open = chat.unfolded.contains_key(&id);
@@ -438,6 +417,46 @@ impl<S: 'static> Row<S> {
                 };
                 event.children(next).children(again)
             }
+        }
+    }
+
+    /// What can be done with an answer, in a line that is as high without it: nothing moves when a
+    /// run is over, nor when the pointer comes to an earlier answer.
+    fn after(&self, chat: &Chat, id: ItemId, text: &Text, last: bool) -> El {
+        let k = &*self.k;
+        let line = row().h(theme::BUTTON).ml(-S2).gap(S1);
+        if last && chat.goes_on() {
+            return line;
+        }
+        let port = self.port;
+        let copied = chat.copied.what() == Some(text.as_str());
+        let copy = copy_button(k, "답 복사", copied)
+            .press_on_return(true)
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                let chat = (port.get_mut)(state);
+                if let Some(Item::Answer(text, _)) = chat.session.transcript().get(id) {
+                    chat.copied.copy(text.as_str().to_owned(), tx);
+                }
+            });
+        let again = chat.to_retry(id).map(|_| {
+            icon_button(k, &RELOAD, "같은 메시지로 다시 답 받기")
+                .press_on_return(true)
+                .on_press(self.again(id))
+                .build(k)
+        });
+        line.child(copy.build(k))
+            .children(again)
+            .group_opacity(if last { 1.0 } else { 0.0 }, 1.0)
+    }
+
+    /// Sends the message again that led to the problem or the answer.
+    fn again(&self, id: ItemId) -> impl Fn(&mut S, &mut Tx) + 'static {
+        let port = self.port;
+        move |state: &mut S, tx: &mut Tx| {
+            if let Some(request) = (port.get_mut)(state).retry(id) {
+                (port.ask)(state, request, tx);
+            }
+            focus(tx);
         }
     }
 
@@ -538,11 +557,11 @@ impl<S: 'static> Row<S> {
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Branch(id), tx))
             .build(k)
-            // On the middle of the last line.
-            .mb(S1)
+            // On the middle of the last line. It is read after the message that it is about.
+            .pin(Some(0.0), None, None, Some(S1))
             .group_opacity(0.0, 1.0);
-        // What was asked starts a part of the conversation. It is as wide as its words, which start
-        // where those of the answer do.
+        // What was asked starts a part of the conversation. It is as wide as its words and lies at
+        // the right, where the input ends, so that who said what is seen without reading.
         let band = col()
             .items_start()
             .gap(S2)
@@ -566,11 +585,10 @@ impl<S: 'static> Row<S> {
             .label("내 메시지")
             .hover_group()
             .max_w_full()
-            .items_end()
-            .gap(S2)
+            .pl(theme::BUTTON + S2)
             .child(band.min_w(0.0))
             .child(branch);
-        col().w_full().items_start().pt(S5).pb(S2).child(said)
+        col().w_full().items_end().pt(S5).pb(S2).child(said)
     }
 
     fn thinking(&self, chat: &Chat, id: ItemId, text: &Text, progress: Progress) -> El {
@@ -793,20 +811,6 @@ impl<S: 'static> Row<S> {
     }
 }
 
-/// What a failed request of the model means, where the problem has the form that pi gives it: the
-/// HTTP status, a space, and the body. PieCrust's own proxy answers in that form too, and its
-/// words say what happened.
-fn refused(problem: &str) -> Option<&'static str> {
-    let status = problem.split_once(' ')?.0;
-    Some(match status {
-        _ if problem.contains("PieCrust ") => return None,
-        "429" => "모델 제공자의 요청 한도에 걸렸습니다. 잠시 뒤에 다시 시도하세요.",
-        "503" | "529" => "모델 제공자가 지금 바쁩니다. 잠시 뒤에 다시 시도하세요.",
-        "401" => "API key를 모델 제공자가 받지 않았습니다.",
-        _ => return None,
-    })
-}
-
 /// The file and the facts of an image that was made, from what the tool `make_image` gave back:
 /// `art/fox.png · 1024 × 1024 px · about $0.040`. Code inside wrote it, so only numbers pass for
 /// facts. `None` for anything else.
@@ -898,9 +902,10 @@ const WHILE_IT_WORKS: &str = "Enter는 이 작업 뒤에 이어서, ⌘Enter는 
 
 fn composer<S: 'static>(
     chat: &Chat,
-    narrow: bool,
-    // The window has no margins, and the bar says where the agent works.
-    (bare, placed): (bool, bool),
+    // The second is for the window, which no panel changes.
+    [narrow, bare]: [bool; 2],
+    // The bar says where the agent works.
+    placed: bool,
     k: &Kit,
     port: Port<S, Chat>,
     layers: &mut Vec<El>,
@@ -942,6 +947,16 @@ fn composer<S: 'static>(
     } else {
         k.stroke.contrast
     };
+    let harness::Buttons {
+        model,
+        effort,
+        usage,
+        cost,
+    } = if is_inside(chat) {
+        harness::buttons(chat, narrow, k, port, layers)
+    } else {
+        harness::Buttons::default()
+    };
     let attach = icon_button(k, &PAPERCLIP, "파일 첨부")
         .on_press(move |_: &mut S, tx: &mut Tx| choose(port, tx))
         .build(k);
@@ -981,6 +996,10 @@ fn composer<S: 'static>(
             let breaks = key.mods.shift && !key.mods.cmd;
             if key.key == Key::Enter && !breaks && (port.get)(state).holds_enter() {
                 return true;
+            }
+            // The rest is for the field, and its buttons hear the key only after this.
+            if tx.focus_within(ACTIONS) {
+                return false;
             }
             let plain = !key.mods.cmd && !key.mods.ctrl && !key.mods.alt && !key.mods.shift;
             if plain
@@ -1025,23 +1044,37 @@ fn composer<S: 'static>(
             (port.ask)(state, Request::Stop, tx);
             true
         })
-        .trailing(
-            row()
-                .key("actions")
-                .gap(S1)
-                .children(microphone(chat, k, port))
-                // By name, so that one that goes is not taken for the one beside it and left
-                // past the edge of the input.
-                .child(attach.key("attach"))
-                .children(steer.map(|steer| steer.key("steer")))
-                .child(button.build(k).key("send"))
-                .my(-theme::BUTTON_REACH)
-                .mr(-theme::BUTTON_REACH),
-        )
         // It has the keyboard most of the time, so the caret alone says so. Whatever else has the
         // keyboard shows a ring.
         .plain()
         .build(k)
+        .child(
+            // By name, so that one that goes is not taken for the one beside it and left past the
+            // edge of the input.
+            row()
+                .key(ACTIONS)
+                .w_full()
+                .mt(S2)
+                .mb(-S2)
+                .gap(S1)
+                .center_y()
+                .child(attach.key("attach").ml(-S2))
+                // A panel or a turn changes them in one step, as in the row below the input.
+                .child(
+                    row()
+                        .key("harness")
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(S1)
+                        .instant_changes()
+                        .children(model)
+                        .children(effort),
+                )
+                .child(el().key("between").grow(1.0))
+                .children(microphone(chat, k, port).map(|microphone| microphone.key("microphone")))
+                .children(steer.map(|steer| steer.key("steer")))
+                .child(button.build(k).key("send").mr(-S2)),
+        )
         .border(theme::HAIR, edge)
         .fill(k.bg.floating.rest)
         .radius(k.radius.xl)
@@ -1050,7 +1083,7 @@ fn composer<S: 'static>(
         // button in it has its own ring. (A ring for the key "input" would also light up for
         // every other field: the last part of the path of each is "input".)
         .focus_visible_within_ring(theme::HAIR, -theme::HAIR, k.stroke.contrast)
-        .focus_within_ring_except("actions")
+        .focus_within_ring_except(ACTIONS)
         .on_layout(move |state: &mut S, rect: [f32; 4]| {
             (port.get_mut)(state).menus.input = rect[3];
         });
@@ -1061,7 +1094,7 @@ fn composer<S: 'static>(
             .key(format!("{name} {}", chat.attached))
             .mount_whole()
     };
-    let mut parts = [
+    let parts = [
         ("above", above(chat, k, port)),
         ("proposed", aim::proposed(&chat.session, k, port)),
         ("aim", aim::line(&chat.session, k, port)),
@@ -1071,15 +1104,17 @@ fn composer<S: 'static>(
         ("shell", chat.writes_shell().then(|| shell_note(k))),
         ("dictation", dictation(chat, k, port)),
     ];
-    // Without margins the first of these would begin right at the edge of the conversation.
-    if bare && let Some((_, first)) = parts.iter_mut().find(|(_, part)| part.is_some()) {
-        *first = first.take().map(|part| part.mt(theme::S2));
-    }
     measured(
         col()
+            // Or the first of these would begin right at the edge of the conversation.
+            .pt(if bare && parts.iter().all(|(_, part)| part.is_none()) {
+                0.0
+            } else {
+                S2
+            })
             .children(parts.map(|(name, part)| opens(name, part)))
-            .child(input)
-            .child(status(chat, narrow, placed, k, port, layers)),
+            .child(floating(k, input))
+            .child(status(chat, [narrow, placed], [usage, cost], k)),
     )
 }
 
@@ -1691,15 +1726,13 @@ fn notice(k: &Kit, title: &'static str, said: El, most: f32, button: Option<El>)
     kit_card(k, notice)
 }
 
-/// What is going on, always at the same place.
-fn status<S: 'static>(
-    chat: &Chat,
-    narrow: bool,
-    placed: bool,
-    k: &Kit,
-    port: Port<S, Chat>,
-    layers: &mut Vec<El>,
-) -> El {
+/// Whether there is an agent in the sandbox.
+fn is_inside(chat: &Chat) -> bool {
+    chat.seat.state == State::Attached && chat.session.turn() != Turn::Ended
+}
+
+/// What is going on, always at the same place, and what the session has used, as `counts`.
+fn status(chat: &Chat, [narrow, placed]: [bool; 2], counts: [Option<El>; 2], k: &Kit) -> El {
     let with_time = |words: &str| match chat.seconds {
         0 => words.to_owned(),
         seconds @ 1..60 => format!("{words} {seconds}초"),
@@ -1723,7 +1756,7 @@ fn status<S: 'static>(
         (_, Turn::Ended) => "끝난 세션".into(),
     };
     let attached = chat.seat.state == State::Attached;
-    let inside = attached && chat.session.turn() != Turn::Ended;
+    let inside = is_inside(chat);
     let (words, color): (String, _) = match chat.note {
         Some((note, Tone::Problem)) => (note.into(), k.fg.warning),
         Some((note, Tone::News)) => (note.into(), k.fg.subtle),
@@ -1763,10 +1796,7 @@ fn status<S: 'static>(
         )
         // It has only what the others leave: the path goes first, then the name of the folder.
         .child(place.w(0.0).grow(1.0))
-        .children(
-            (inside && chat.note.is_none())
-                .then(|| harness::buttons(chat, narrow, k, port, layers)),
-        )
+        .children(counts.into_iter().flatten().filter(|_| chat.note.is_none()))
         // As far from the button before it as the buttons are from each other.
         .children(inside.then(|| tag("샌드박스 안", theme::SMALL, k.fg.muted).pl(S2)))
 }

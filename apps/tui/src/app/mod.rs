@@ -62,6 +62,9 @@ enum Page {
     Ask,
 }
 
+/// Stands at the end of the last row while a voice conversation is on.
+const TALKS: &str = "● 음성 대화";
+
 /// How soon voice input is asked again while it works.
 const HEARD_AGAIN: Duration = Duration::from_millis(200);
 
@@ -1835,6 +1838,11 @@ impl App {
             height: area.height.saturating_sub(header + 1),
             ..area
         };
+        // What is said last is never cut: it goes on above, and the page gives the rows.
+        let noted = self.noted(area.width);
+        let more = u16::try_from(noted.len().saturating_sub(1)).unwrap_or(u16::MAX);
+        let more = more.min(body.height / 2);
+        body.height -= more;
         let below = body.bottom();
         if self.approval.waits() && body.height > 0 {
             body.height -= 1;
@@ -1870,7 +1878,8 @@ impl App {
             Page::Sessions => {
                 let folder = self.desk.folder();
                 let folder = folder.as_ref().map(Text::as_str);
-                self.sessions.draw(frame, body, folder, self.desk.id());
+                let open = self.desk.id().map(|id| (id, self.is_busy()));
+                self.sessions.draw(frame, body, folder, open);
             }
             Page::Over => {
                 if let Some((_, over)) = &mut self.over {
@@ -1884,7 +1893,12 @@ impl App {
             self.draw_header(buffer, row(area, 0), workspace);
         }
         if area.height > header {
-            self.draw_footer(buffer, row(area, usize::from(below - area.y)));
+            let foot = Rect {
+                y: below,
+                height: more + 1,
+                ..area
+            };
+            self.draw_footer(buffer, foot, &noted);
         }
         self.paint_theme(buffer);
         // A page may have learned its size.
@@ -2016,14 +2030,33 @@ impl App {
         }
     }
 
-    fn draw_footer(&self, buffer: &mut Buffer, mut area: Rect) {
+    /// What was said last, in rows beside the label of a voice conversation.
+    fn noted(&self, columns: u16) -> Vec<&'static str> {
+        let mut rows = Vec::new();
+        if let Some(note) = self.note {
+            let beside = if self.chat.is_conversing() {
+                width(TALKS) + 2
+            } else {
+                0
+            };
+            let columns = usize::from(columns).saturating_sub(beside);
+            wrap(note, 0, columns, |start, end| {
+                rows.push(note.get(start..end).unwrap_or_default());
+            });
+        }
+        rows
+    }
+
+    fn draw_footer(&self, buffer: &mut Buffer, mut area: Rect, noted: &[&str]) {
         // On every page for as long as it is on.
         if self.chat.is_conversing() {
-            let left = paint_right(buffer, area, "● 음성 대화");
+            let left = paint_right(buffer, area, TALKS);
             area.width = left.width.saturating_sub(1);
         }
-        if let Some(note) = self.note {
-            paint_clipped(buffer, area, note, theme::BUSY);
+        if !noted.is_empty() {
+            for (at, words) in noted.iter().enumerate() {
+                paint(buffer, row(area, at), words, theme::BUSY);
+            }
             return;
         }
         let hints = match self.page {

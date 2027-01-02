@@ -4,6 +4,8 @@
 use piecrust_client::attach::STILL_READING;
 use piecrust_testkit::HeldReads;
 
+use crate::shared::kit::theme;
+
 use super::chat::{attached_names, beside, drops, remove, to_attach};
 use super::*;
 
@@ -206,5 +208,55 @@ fn cp07_gui_press_that_was_meant_for_something_else_sends_a_secret() {
     assert!(!ui.shows(SECRET), "{:#?}", ui.texts());
     ui.press(Key::Enter);
     assert_eq!(attached_names(&ui.sent()[0]), ["server.pem"]);
+    remove(folder);
+}
+
+#[test]
+fn cp12_gui_file_that_cannot_be_read_hides_another() {
+    let folder = to_attach("gone");
+    let mut ui = beside(&folder);
+    names(&mut ui, &[folder.join("gone.txt"), folder.join("lost.txt")]);
+    ui.read();
+    assert!(
+        ui.shows("gone.txt") && ui.shows("lost.txt"),
+        "{:#?}",
+        ui.texts()
+    );
+    remove(folder);
+}
+
+#[test]
+fn cp12_gui_words_of_the_start_lie_over_the_bar() {
+    const HEADING: &str = "무엇을 만들까요?";
+    let folder = to_attach("start");
+    let mut ui = beside(&folder);
+    assert!(ui.shows(HEADING));
+    ui.window.set_viewport(SMALLEST, 1.0);
+    ui.settle();
+    assert!(ui.shows(HEADING));
+    names(
+        &mut ui,
+        &[
+            folder.join("gone.txt"),
+            folder.join("server.pem"),
+            folder.join("note.txt"),
+            folder.join("shot.png"),
+        ],
+    );
+    ui.read();
+    ui.window.click_by_role("textbox", "메시지");
+    for _ in 0..6 {
+        ui.write("한 줄");
+        let shift = Mods {
+            shift: true,
+            ..Mods::NONE
+        };
+        ui.chord(Key::Enter, shift);
+    }
+    ui.settle();
+    let mut elements = ui.window.elements().into_iter();
+    let heading = elements.find(|element| element.text.as_deref() == Some(HEADING));
+    let over = heading.is_some_and(|heading| heading.rect[1] < theme::BAR);
+    assert!(!over, "{:#?}", ui.texts());
     remove(folder);
 }

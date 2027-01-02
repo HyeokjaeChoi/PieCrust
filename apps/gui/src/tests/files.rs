@@ -422,6 +422,12 @@ fn cp24_gui_button_is_missing_or_on_a_file_that_no_page_shows() {
         drop(ui.sent());
         ui.window.focus_by_role("button", VIEW);
         assert_eq!(ui.keyboard(), VIEW);
+        // Whoever presses it knows before what a page gets by it.
+        let [x, y, w, h] = ui.rect_of("button", VIEW).unwrap();
+        ui.window.pointer_move(x + w / 2.0, y + h / 2.0);
+        ui.seconds(2);
+        let tip = ui.window.help_tooltip().unwrap().0;
+        assert!(tip.contains("파일을 읽을 수 있습니다"), "{tip}");
         ui.press(Key::Enter);
         ui.state(&running());
         let view = ToBrowser::View(path("a.svg"));

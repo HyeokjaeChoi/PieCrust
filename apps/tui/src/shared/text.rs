@@ -108,6 +108,9 @@ pub(crate) fn paint(buffer: &mut Buffer, area: Rect, text: &str, style: Style) -
 
 /// Like [`paint`], with an ellipsis if something was left out.
 pub(crate) fn paint_clipped(buffer: &mut Buffer, area: Rect, text: &str, style: Style) -> u16 {
+    if area.is_empty() {
+        return area.x;
+    }
     let end = paint(buffer, area, text, style);
     if usize::from(end.saturating_sub(area.x)) + 2 <= usize::from(area.width)
         || width(text) <= area.width.into()
@@ -115,8 +118,8 @@ pub(crate) fn paint_clipped(buffer: &mut Buffer, area: Rect, text: &str, style: 
         return end;
     }
     let last = Rect {
-        x: area.right().saturating_sub(1),
-        width: area.width.min(1),
+        x: area.right() - 1,
+        width: 1,
         ..area
     };
     paint(buffer, last, theme::ELLIPSIS, style)

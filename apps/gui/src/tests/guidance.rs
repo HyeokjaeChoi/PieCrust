@@ -50,7 +50,7 @@ fn cp12_gui_plan_or_list_of_steps_is_not_shown_or_its_buttons_do_another_thing()
 
         ui.click("button", "계획 버리기");
         assert_eq!(ui.sent(), [Command::Order(Order::RefusePlan)]);
-        ui.click("button", "계획 모드 끄기");
+        ui.click("switch", "계획 모드");
         assert_eq!(ui.sent(), [Command::Order(Order::Plan(false))]);
         // What is in the input stays there.
         ui.click("button", "계획 받고 진행");

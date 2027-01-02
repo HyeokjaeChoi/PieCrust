@@ -189,10 +189,28 @@ fn cp32_gui_answers_are_unseen_or_their_buttons_name_another_question() {
     assert_eq!(buttons, names);
     assert_eq!(ui.sent(), [follow(1)]);
     for (name, id) in names.into_iter().zip([3, 2, 1]) {
+        let drop = [Command::Ask(Ask::Aside(AsideAsk::Drop(id)))];
         ui.click("button", name);
-        let drop = Command::Ask(Ask::Aside(AsideAsk::Drop(id)));
-        assert_eq!(ui.sent(), [drop], "{name}");
+        assert_eq!(ui.sent(), drop, "{name}");
+        ui.window.focus_by_role("button", name);
+        ui.press(Key::Enter);
+        assert_eq!(ui.sent(), drop, "{name}");
     }
+}
+
+#[test]
+fn cp32_gui_refusal_of_the_provider_is_shown_as_it_came_alone() {
+    let mut ui = open();
+    let came = r#"429 {"type":"error","error":{"type":"rate_limit_error"}}"#;
+    let mut asides = told(1, true);
+    for aside in &mut asides.all {
+        aside.state = piecrust_client::aside::State::Failed(Text::new(came));
+    }
+    answered(&mut ui, Ask::Aside(AsideAsk::Look), asides);
+    let texts = ui.texts();
+    let ours = |text: &String| text.contains("요청 한도에 걸렸습니다") && !text.contains("429");
+    assert!(texts.iter().any(ours), "{texts:#?}");
+    assert!(ui.shows("받은 답") && ui.shows(came), "{texts:#?}");
 }
 
 #[test]

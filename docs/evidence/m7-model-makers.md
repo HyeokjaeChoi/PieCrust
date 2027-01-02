@@ -1,42 +1,42 @@
-# M7 모델 제공사와 웹 검색: 문서에서 본 것
+# M7 model makers and web search: what was seen in the documents
 
-2026-12-26에 각 회사의 공식 문서와 pi 1.10.0의 코드(`@earendil-works/pi-ai`, `pi-coding-agent`)를 읽었다. **요청은 하나도 보내지 않았고 키도 계정도 쓰지 않았다.** 그래서 여기 적은 것은 문서의 말이지 API의 행동이 아니다. 값은 100만 token에 미국 달러다.
+On 2026-12-26 each company's official documents and the code of pi 1.10.0 (`@earendil-works/pi-ai`, `pi-coding-agent`) were read. **Not a single request was sent, and no key or account was used.** So what is written here is what the documents say, not how the APIs behave. Prices are in US dollars per million tokens.
 
-결정은 [ADR 0019](../adr/0019-model-makers.md)와 [ADR 0020](../adr/0020-web-search.md)에 있다. 표의 `[이름]`은 맨 아래 출처다. **†**는 원문을 다시 열어 확인하지 못한 값이다. 만들 때 먼저 확인한다.
+The decisions are in [ADR 0019](../adr/0019-model-makers.md) and [ADR 0020](../adr/0020-web-search.md). `[name]` in the tables is a source listed at the bottom. **†** is a value that could not be confirmed by opening the original again. Confirm it first when building.
 
-## 1. 어디로 어떻게 연결하나
+## 1. Where and how to connect
 
-| 제공사 | 자기 API | host와 경로 | pi 1.10.0 |
+| Maker | Own API | host and path | pi 1.10.0 |
 |---|---|---|---|
-| Anthropic | 있음 | `api.anthropic.com` `/v1/messages` | 내장, Anthropic Messages |
-| OpenAI | 있음 | `api.openai.com` `/v1/responses` | 내장, Responses |
-| Google | 있음 | `generativelanguage.googleapis.com` `/v1beta/models/{id}:streamGenerateContent` | 내장, 자기 프로토콜 |
-| xAI | 있음 | `api.grok.com` `/v1/responses`. pi에 적힌 `api.x.ai`는 예전 이름이고 아직 된다 [xai-quick] [xai-sdk] | 내장, Responses |
-| Meta | 있음 | `api.meta.ai` `/v1/responses` | 내장, Responses |
-| DeepSeek | 있음 | `api.deepseek.com` `/chat/completions` | 내장, Chat |
-| Moonshot (Kimi) | 있음 | `api.moonshot.ai` `/v1/chat/completions` | 내장, Chat |
-| MiniMax | 있음 | `api.minimax.io` `/anthropic/v1/messages` | 내장, Anthropic Messages |
-| Z.ai (GLM) | 있음 | `api.z.ai` `/api/paas/v4/chat/completions` | 내장이지만 주소가 Coding Plan의 것(`/api/coding/paas/v4`)이다 |
-| Alibaba (Qwen) | 있음 | `dashscope-intl.aliyuncs.com` `/compatible-mode/v1/chat/completions` (싱가포르). 키는 지역마다 다르다 [qwen-base] | 쓴 만큼 내는 쪽은 없음. 직접 적는다 |
-| Mistral | 있음 | `api.mistral.ai` `/v1/chat/completions` | 내장, Chat의 변형 |
-| Xiaomi (MiMo) | 있음 | `api.xiaomimimo.com` `/v1/chat/completions` | 내장, Chat |
-| StepFun | 있음 | `api.stepfun.ai` `/v1/chat/completions` | 없음. 직접 적는다 |
-| Upstage (Solar) | 있음 | `api.upstage.ai` `/v1/chat/completions` | 없음. 직접 적는다 |
-| Subquadratic | 있음 | `api.subq.ai` `/v1/chat/completions` | 없음. 직접 적는다 |
-| InclusionAI (Ling) | 있지만 돈은 개인 Alipay 계정으로만 낸다 [ling-price] | OpenRouter | 내장, Chat |
-| Cohere | 있지만 약관이 개인적인 사용을 금한다 [cohere-saas] | OpenRouter | 없음 |
-| NVIDIA | 시험용만. 약관이 실제 업무와 비밀 정보를 금하고 넣은 내용을 모델 개선에 쓴다 [nvidia-terms] | OpenRouter | 내장, Chat |
-| Reflection | 공개 베타. 무료이고 하루 한도가 있으며 값이 없다 [reflection-price] | OpenRouter | 없음 |
-| Thinking Machines | 학습 서비스(Tinker)의 베타 [tml-serving] | OpenRouter | 없음 |
-| Amazon | Bedrock은 AWS 계정과 지역별 host가 필요하다 [aws-keys]. Nova 자체 API의 문서는 로그인 뒤에 있어 읽지 못했다 | OpenRouter | 내장, Bedrock 프로토콜 |
-| Tencent | 있다고 하나 문서가 자동 접근을 거부해 **읽지 못했다**. 우회하지 않았다 | OpenRouter | 없음 |
-| Baidu | 국제 플랫폼 `api.baiduqianfan.ai` `/v1/chat/completions` [baidu-chat] | OpenRouter. 데이터 센터는 중국이라고 한다† | 없음 |
+| Anthropic | Yes | `api.anthropic.com` `/v1/messages` | Built in, Anthropic Messages |
+| OpenAI | Yes | `api.openai.com` `/v1/responses` | Built in, Responses |
+| Google | Yes | `generativelanguage.googleapis.com` `/v1beta/models/{id}:streamGenerateContent` | Built in, its own protocol |
+| xAI | Yes | `api.grok.com` `/v1/responses`. The `api.x.ai` written in pi is the old name and still works [xai-quick] [xai-sdk] | Built in, Responses |
+| Meta | Yes | `api.meta.ai` `/v1/responses` | Built in, Responses |
+| DeepSeek | Yes | `api.deepseek.com` `/chat/completions` | Built in, Chat |
+| Moonshot (Kimi) | Yes | `api.moonshot.ai` `/v1/chat/completions` | Built in, Chat |
+| MiniMax | Yes | `api.minimax.io` `/anthropic/v1/messages` | Built in, Anthropic Messages |
+| Z.ai (GLM) | Yes | `api.z.ai` `/api/paas/v4/chat/completions` | Built in, but the address is that of the Coding Plan (`/api/coding/paas/v4`) |
+| Alibaba (Qwen) | Yes | `dashscope-intl.aliyuncs.com` `/compatible-mode/v1/chat/completions` (Singapore). Keys differ by region [qwen-base] | No pay-as-you-go one. We write it ourselves |
+| Mistral | Yes | `api.mistral.ai` `/v1/chat/completions` | Built in, a variant of Chat |
+| Xiaomi (MiMo) | Yes | `api.xiaomimimo.com` `/v1/chat/completions` | Built in, Chat |
+| StepFun | Yes | `api.stepfun.ai` `/v1/chat/completions` | None. We write it ourselves |
+| Upstage (Solar) | Yes | `api.upstage.ai` `/v1/chat/completions` | None. We write it ourselves |
+| Subquadratic | Yes | `api.subq.ai` `/v1/chat/completions` | None. We write it ourselves |
+| InclusionAI (Ling) | Yes, but payment is only with a personal Alipay account [ling-price] | OpenRouter | Built in, Chat |
+| Cohere | Yes, but the terms forbid personal use [cohere-saas] | OpenRouter | None |
+| NVIDIA | For trial only. The terms forbid real work and confidential information, and what is put in is used to improve models [nvidia-terms] | OpenRouter | Built in, Chat |
+| Reflection | Public beta. Free, with a daily limit, and has no price [reflection-price] | OpenRouter | None |
+| Thinking Machines | A beta of the training service (Tinker) [tml-serving] | OpenRouter | None |
+| Amazon | Bedrock needs an AWS account and per-region hosts [aws-keys]. The documents of Nova's own API are behind a login and could not be read | OpenRouter | Built in, Bedrock protocol |
+| Tencent | Said to have one, but the documents refused automated access and **could not be read**. No way around it was taken | OpenRouter | None |
+| Baidu | International platform `api.baiduqianfan.ai` `/v1/chat/completions` [baidu-chat] | OpenRouter. The data center is said to be in China† | None |
 
-키는 Anthropic이 `x-api-key`, Google이 `x-goog-api-key`, 나머지가 `Authorization: Bearer`로 받는다. MiniMax는 프로토콜이 Anthropic의 것이어도 `Authorization: Bearer`다 [minimax-anthropic].
+Anthropic takes the key as `x-api-key`, Google as `x-goog-api-key`, the rest as `Authorization: Bearer`. MiniMax is `Authorization: Bearer` even though its protocol is Anthropic's [minimax-anthropic].
 
-**Google은 자기 프로토콜로만 된다.** 도구를 부른 답에 붙은 생각 서명을 돌려보내지 않으면 400이다 [google-signatures]. OpenAI 호환 주소도 서명을 다른 필드(`extra_content`)로 주는데, pi 1.10.0의 코드에는 그 필드가 없다. `generateContent`는 옛것이 됐지만 계속 지원한다고 적혀 있고 [google-interactions] pi가 쓰는 것도 이것이다.
+**Google works only with its own protocol.** If the thought signature attached to an answer that called a tool is not sent back, it is 400 [google-signatures]. The OpenAI-compatible address also gives the signature, in another field (`extra_content`), but the code of pi 1.10.0 does not have that field. It is written that `generateContent` has become old but stays supported [google-interactions], and it is also what pi uses.
 
-OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 모델을 실제로 돌리는 곳은 다음과 같다. 2026-12-26에 공개 목록(`/api/v1/models/<id>/endpoints`)에서 봤고, 바뀐다.
+The places that actually run the models of eight companies on OpenRouter (`openrouter.ai` `/api/v1/chat/completions`) are as follows. Seen in the public list (`/api/v1/models/<id>/endpoints`) on 2026-12-26, and they change.
 
 | Model | Run by its maker | Endpoint chosen | Price (input / cache read / output) | window / longest answer |
 |---|---|---|---|---|
@@ -62,135 +62,135 @@ OpenRouter(`openrouter.ai` `/api/v1/chat/completions`)에서 여덟 회사의 �
 - The documents say that with `max_tokens` a request goes only to where an answer of that length is possible [or-routing], and that `max_completion_tokens` means the same [or-parameters]. The list of pi 1.10.0 gives Reflection a longest answer of 943,718 and pi sends that number (seen with a fake `fetch`). The chosen endpoint takes 131,072, so the request as it is could be refused. The proxy therefore lowers a number above the table's longest answer to it. Not tried with a key.
 - `armor` has another model read the tool calls and the conversation; `enabled: false` on the request turns it off [or-armor]. `context-compression` leaves out the middle of a long conversation [or-plugins].
 
-### 키가 가는 host를 두 곳에서 확인
+### The host a key goes to, confirmed in two places
 
-키는 한 번 잘못 보내면 돌려받지 못한다. 그래서 host마다 그 회사가 낸 **서로 다른 두 곳**에서 같은 이름을 찾았다. 하나는 문서, 하나는 SDK나 자기 저장소의 코드다. 둘째가 없으면 표에 넣지 않는다.
+A key sent to the wrong place once cannot be taken back. So for each host the same name was found in **two different places** published by that company. One is a document, the other is code in an SDK or its own repository. Without the second, it is not put in the table.
 
-| host | 문서 | 둘째 |
+| host | Document | Second |
 |---|---|---|
-| `api.anthropic.com` | [ant-websearch] | SDK `anthropic-sdk-python`의 `_client.py` |
-| `api.openai.com` | [openai-create] | 저장소 `openai/openai-openapi`의 `openapi.yaml` |
-| `generativelanguage.googleapis.com` | [google-generate] | SDK `googleapis/python-genai`의 `_api_client.py` |
-| `api.grok.com` | [xai-quick]. 예전 문서 주소 `docs.x.ai`가 여기로 넘긴다 | SDK `xai-org/xai-sdk-ts` 0.2.17(2026-12-18)의 `constants.ts`. 기본 주소를 `api.x.ai`에서 바꿨고 예전 것도 된다고 적었다. `xai-sdk-python` 1.21.0의 기본은 아직 `api.x.ai`다 |
-| `api.minimax.io` | [minimax-anthropic] | 저장소 `MiniMax-AI/Mini-Agent`의 README |
-| `api.mistral.ai` | [mistral-chat] | SDK `mistralai/client-python`의 `sdkconfiguration.py` |
-| `api.z.ai` | [zai-chat] | Z.ai가 PyPI에 낸 `zai-sdk` 0.2.3의 설명 |
-| `api.stepfun.ai` | [step-chat] | 저장소 `stepfun-ai/Step-3.5-Flash`의 README |
-| `api.xiaomimimo.com` | [xiaomi-think] | 저장소 `XiaomiMiMo/MiMo-Code`의 `docs/compose/spec/xiaomi-auth-provider-split.md` |
-| `api.subq.ai` | [subq-chat] | 회사의 첫 화면 `subq.ai` |
-| `openrouter.ai` | [or-routing] | SDK `OpenRouterTeam/typescript-sdk`의 `config.ts` |
-| `api.meta.ai` | [meta-resp] | 저장소 `facebookresearch/best-n-selection-video-reasoning`의 `code/methods/muse_backend.py` |
-| `api.deepseek.com` | [deepseek-chat] | 저장소 `deepseek-ai/deepseek-harness`의 `packages/web/web-deepseek-api/README.md` |
-| `api.moonshot.ai` | [kimi-chat] | 저장소 `MoonshotAI/kimi-cli`의 `src/kimi_cli/auth/platforms.py` |
-| `api.upstage.ai` | [upstage-chat] | 저장소 `UpstageAI/cookbook`의 `recipes/how_to_count_token.ipynb` |
-| `dashscope-intl.aliyuncs.com` | [qwen-base] | 저장소 `QwenLM/qwen-code`의 `docs/users/configuration/model-providers.md` |
+| `api.anthropic.com` | [ant-websearch] | `_client.py` of the SDK `anthropic-sdk-python` |
+| `api.openai.com` | [openai-create] | `openapi.yaml` of the repository `openai/openai-openapi` |
+| `generativelanguage.googleapis.com` | [google-generate] | `_api_client.py` of the SDK `googleapis/python-genai` |
+| `api.grok.com` | [xai-quick]. The old document address `docs.x.ai` redirects here | `constants.ts` of the SDK `xai-org/xai-sdk-ts` 0.2.17 (2026-12-18). It changed the default address from `api.x.ai` and wrote that the old one also works. The default of `xai-sdk-python` 1.21.0 is still `api.x.ai` |
+| `api.minimax.io` | [minimax-anthropic] | README of the repository `MiniMax-AI/Mini-Agent` |
+| `api.mistral.ai` | [mistral-chat] | `sdkconfiguration.py` of the SDK `mistralai/client-python` |
+| `api.z.ai` | [zai-chat] | The description of `zai-sdk` 0.2.3 that Z.ai published on PyPI |
+| `api.stepfun.ai` | [step-chat] | README of the repository `stepfun-ai/Step-3.5-Flash` |
+| `api.xiaomimimo.com` | [xiaomi-think] | `docs/compose/spec/xiaomi-auth-provider-split.md` of the repository `XiaomiMiMo/MiMo-Code` |
+| `api.subq.ai` | [subq-chat] | The company's front page `subq.ai` |
+| `openrouter.ai` | [or-routing] | `config.ts` of the SDK `OpenRouterTeam/typescript-sdk` |
+| `api.meta.ai` | [meta-resp] | `code/methods/muse_backend.py` of the repository `facebookresearch/best-n-selection-video-reasoning` |
+| `api.deepseek.com` | [deepseek-chat] | `packages/web/web-deepseek-api/README.md` of the repository `deepseek-ai/deepseek-harness` |
+| `api.moonshot.ai` | [kimi-chat] | `src/kimi_cli/auth/platforms.py` of the repository `MoonshotAI/kimi-cli` |
+| `api.upstage.ai` | [upstage-chat] | `recipes/how_to_count_token.ipynb` of the repository `UpstageAI/cookbook` |
+| `dashscope-intl.aliyuncs.com` | [qwen-base] | `docs/users/configuration/model-providers.md` of the repository `QwenLM/qwen-code` |
 
-## 2. 값과 세는 법
+## 2. Prices and how they are counted
 
-"최대 출력에 생각이 드나"가 중요하다. 들지 않으면 `max_tokens`를 낮춰도 청구될 양이 묶이지 않는다.
+"Does the longest output include thinking" matters. If it does not, lowering `max_tokens` does not bound the amount that will be billed.
 
-| 제공사 | 모델과 값 (입력 / cache 읽기 / 출력) | 값이 달라지는 때 | 최대 출력에 생각이 드나 |
+| Maker | Models and prices (input / cache read / output) | When the price changes | Does the longest output include thinking |
 |---|---|---|---|
-| OpenAI | `gpt-6.3-astra` 8/0.40/40, `gpt-6.2-sol` 2/0.10/10, `gpt-6.1-terra` 1/0.05/5, `gpt-6-luna` 0.10/0.01/0.50 [openai-pricing] | 입력이 272,000을 넘으면 요청 전체가 긴 입력의 값: astra 16/0.80/60, sol 4/0.20/15, terra 2/0.10/7.50, luna 0.20/0.02/0.75. cache 쓰기는 30분 1.25배, 12시간 2.5배. 지역을 정한 host는 10% 더(2026-03-05부터 나온 모델) [openai-residency]. 요청에 `service_tier`가 없으면 project의 설정을 따르고, 그것이 Fast면 더 비싸다 [openai-create] [openai-fast] | 예 [openai-reasoning] |
+| OpenAI | `gpt-6.3-astra` 8/0.40/40, `gpt-6.2-sol` 2/0.10/10, `gpt-6.1-terra` 1/0.05/5, `gpt-6-luna` 0.10/0.01/0.50 [openai-pricing] | If the input exceeds 272,000, the whole request is at the long-input price: astra 16/0.80/60, sol 4/0.20/15, terra 2/0.10/7.50, luna 0.20/0.02/0.75. A cache write is 1.25 times for 30 minutes, 2.5 times for 12 hours. A host with a set region costs 10% more (models released from 2026-03-05) [openai-residency]. Without `service_tier` on the request, the project's setting is followed, and if that is Fast it costs more [openai-create] [openai-fast] | Yes [openai-reasoning] |
 | Google | `gemini-4-carbon` 4/0.20/20, `gemini-4-neon` 3/0.15/15, `gemini-4-hydrogen` 1.50/0.075/7.50 | From 2027-01-12 a cache write costs 1.25 times the input. The prices of the table already count it so [google-pricing] | Yes [google-thinking] |
-| xAI | `grok-4.7` 2/0.50/6 [xai-pricing] | 입력이 200,000에 닿으면 요청 전체가 4/1/12. 미국 host는 10% 더 [xai-regions]. cache 쓰기의 값은 따로 없어 입력과 같게 센다 | 아니오. 보이는 답만 묶고 생각과 함수 호출은 묶지 않는다 [xai-resp] |
-| Meta | `muse-spark-1.3` 1.25/0.15/4.25, `muse-ember-1.1` 0.07/0.002/0.35 [meta-pricing] | 두 모델은 입력이 길어도 같은 값이다. cache 쓰기의 값은 따로 없어 입력과 같게 센다 | 예 [meta-resp] |
-| DeepSeek | `deepseek-flash` 0.30/0.006/1.20, `deepseek-v4-pro` 1.32/0.044/3.96 [deepseek-pricing] | 붐비는 시간의 값이다. 그 밖에는 절반 | 그렇게 읽히나 한 문장으로 적힌 곳이 없다. `max_tokens`의 기본값이 생각하지 않을 때 8K, 생각할 때 64K(`reasoning_effort: "max"`일 때 128K까지), 문서상 상한은 384K(`393_216`)다 [deepseek-chat]. 진짜 키로 확인하기 전까지 상한을 잡아 둔다 |
-| Moonshot | `kimi-k3.1-pro` 2/0.20/10, `kimi-k3` 3/0.30/15 [kimi-pricing] | cache 쓰기는 5분짜리가 입력과 같은 값이고, 1시간짜리는 요청이 따로 정해야 한다 | 예 [kimi-think] |
-| MiniMax | `MiniMax-M4` 0.80/0.05/3.10, `MiniMax-M3.1-Flash` 0.15/0.015/0.60 [minimax-price] | 미국 host는 1.5배. pi에 든 `MiniMax-M3`와 `M2.7`은 문서가 옛 모델로 적어 넣지 않는다 | 예 [minimax-anthropic] |
-| Z.ai | `glm-5.4` 1.40/0.26/4.40, `glm-5.3-flash` 0.15/0.03/0.50 [zai-price] | | 찾지 못함 |
-| Alibaba | `qwen4-max` 1.50/?/4.50, `qwen3.8-flash` 0.15/?/0.47 [qwen-price] | 옛 모델은 입력의 길이. cache 값은 읽지 못해 입력과 같게 센다 | `max_completion_tokens`는 예. `max_tokens`는 모델마다 다르다 [qwen-chat] |
-| Mistral | `mistral-large-4` 0.70/0.07/2.10 [mistral-price] | 지역을 정한 host는 10% 더†. 표에는 없는 host다 | 찾지 못함 |
-| Xiaomi | `mimo-v2.6-pro` 0.435/0.0036/0.87, `mimo-v2.6-flash` 0.14/0.0028/0.28 [xiaomi-price] | | `max_completion_tokens`는 예 [xiaomi-think] |
-| StepFun | `step-5` 1.00/0.10/2.70, `step-3.7-flash` 0.20/0.04/1.15 [step-price] | | 찾지 못함 |
-| Upstage | `solar-pro-4` 0.30/0.06/1.20. 할인 중에는 절반 [upstage-model] | 정가로 센다 | 예 [upstage-reason] |
-| Subquadratic | `subq-savant-1.5`와 `1.4` 0.10/0.01/0.50 [subq-models] | 2026-12-27까지 절반이고, 정가로 센다. 이미지 입력은 두 배라서 이미지를 받지 않는다 | 예 [subq-chat] |
-| OpenRouter | 위 표. 값에 이윤을 붙이지 않고 크레딧을 살 때 카드 5.5%(최소 $0.80)를 받는다 [or-faq] | 돌리는 곳마다 다르다 | 돌리는 곳마다 다르다 |
+| xAI | `grok-4.7` 2/0.50/6 [xai-pricing] | If the input reaches 200,000, the whole request is 4/1/12. A US host costs 10% more [xai-regions]. There is no separate price for a cache write, so it is counted the same as input | No. It bounds only the visible answer, not thinking and function calls [xai-resp] |
+| Meta | `muse-spark-1.3` 1.25/0.15/4.25, `muse-ember-1.1` 0.07/0.002/0.35 [meta-pricing] | Both models have the same price even for long input. There is no separate price for a cache write, so it is counted the same as input | Yes [meta-resp] |
+| DeepSeek | `deepseek-flash` 0.30/0.006/1.20, `deepseek-v4-pro` 1.32/0.044/3.96 [deepseek-pricing] | These are the peak-hour prices. Outside them it is half | It reads that way, but no place states it in one sentence. The default of `max_tokens` is 8K when not thinking, 64K when thinking (up to 128K with `reasoning_effort: "max"`), and the documented upper limit is 384K(`393_216`) [deepseek-chat]. The upper limit is held until confirmed with a real key |
+| Moonshot | `kimi-k3.1-pro` 2/0.20/10, `kimi-k3` 3/0.30/15 [kimi-pricing] | A 5-minute cache write costs the same as input, and a 1-hour one must be set separately by the request | Yes [kimi-think] |
+| MiniMax | `MiniMax-M4` 0.80/0.05/3.10, `MiniMax-M3.1-Flash` 0.15/0.015/0.60 [minimax-price] | A US host is 1.5 times. The `MiniMax-M3` and `M2.7` in pi are written as old models in the documents, so they are not put in | Yes [minimax-anthropic] |
+| Z.ai | `glm-5.4` 1.40/0.26/4.40, `glm-5.3-flash` 0.15/0.03/0.50 [zai-price] | | Not found |
+| Alibaba | `qwen4-max` 1.50/?/4.50, `qwen3.8-flash` 0.15/?/0.47 [qwen-price] | For old models, by the length of the input. The cache price could not be read, so it is counted the same as input | `max_completion_tokens` yes. `max_tokens` differs by model [qwen-chat] |
+| Mistral | `mistral-large-4` 0.70/0.07/2.10 [mistral-price] | A host with a set region costs 10% more†. That host is not in the table | Not found |
+| Xiaomi | `mimo-v2.6-pro` 0.435/0.0036/0.87, `mimo-v2.6-flash` 0.14/0.0028/0.28 [xiaomi-price] | | `max_completion_tokens` yes [xiaomi-think] |
+| StepFun | `step-5` 1.00/0.10/2.70, `step-3.7-flash` 0.20/0.04/1.15 [step-price] | | Not found |
+| Upstage | `solar-pro-4` 0.30/0.06/1.20. Half during a discount [upstage-model] | Counted at the list price | Yes [upstage-reason] |
+| Subquadratic | `subq-savant-1.5` and `1.4` 0.10/0.01/0.50 [subq-models] | Half until 2026-12-27, and counted at the list price. Image input is double, so images are not taken | Yes [subq-chat] |
+| OpenRouter | The table above. No margin is added to the price; 5.5% by card (at least $0.80) is charged when buying credits [or-faq] | Differs by where it is run | Differs by where it is run |
 
-- MiniMax는 `usage`의 네 수(`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`)를 답의 끝에 모두 적는다. 첫 event의 `input_tokens`는 문서의 예에서 0이라 셈에 쓰지 않는다. Anthropic은 첫 event에 입력을 적고, 끝에는 바뀐 것만 적을 수 있다 [minimax-messages].
-- `usage`는 흐르는 답의 끝에 온다. Chat은 `stream_options.include_usage`를 넣어야 한다. cache는 `prompt_tokens_details.cached_tokens`가 보통이고 DeepSeek은 `prompt_cache_hit_tokens`, StepFun은 `usage.cached_tokens`다.
-- StepFun은 흐르는 답의 조각마다 `usage`를 넣고, 끝나지 않은 조각의 `finish_reason`은 빈 글이다 [step-chat]. Mistral은 말하지 않아도 끝에 넣는다 [mistral-chat]. Upstage의 답은 모델을 `solar-pro-4-260806`처럼 여섯 자리 날짜를 붙여 부른다 [upstage-chat].
-- 이미지 한 장의 가장 큰 token 수를 적은 곳은 Anthropic(4,784), DeepSeek(1,024) [deepseek-vision], Alibaba의 `qwen3.8-flash`(16,384) [qwen-vision]다. Google states one too (below). MiniMax의 약 5,000은 "rough"라고 적혀 있고 [minimax-anthropic], Xiaomi의 8,192는 "참고용"이라 [xiaomi-image] 가장 큰 수로 쓰지 않는다. 나머지는 찾지 못했다. `deepseek-v4-pro`와 `solar-pro-4`는 이미지를 받지 않는다.
-- OpenAI는 32×32 화소의 patch 수에 모델의 배수를 곱해 token으로 세고, 한 장이 30,000 patch를 넘으면 거부한다 [openai-images]. `detail`이 `high`이면 `gpt-6-astra`와 `gpt-5.6`에서 2,500 patch까지 줄이므로, 배수 1.2로 3,000 token이 가장 크다. 그런데 배수와 크기의 표에도, 그 회사의 계산기 [openai-calc]에도 **위의 네 모델은 이름이 없고**, 문서는 다른 모델의 한계가 다를 수 있다고 적는다. 네 모델의 쪽 [openai-models]에는 이미지를 받는다는 말만 있다. 그래서 한 장이 많아야 몇 token인지 모르는 것으로 본다. 2026-12-26에 다시 읽었다. 이름이 표에 오르면 `detail`을 `high`로 묶고 그 수를 쓴다.
-- xAI는 이미지 한 장의 크기(25 MiB)만 적고 token 수도, 세는 식도 적지 않는다 [xai-images]. 값의 쪽은 이미지 token이 있다고만 한다 [xai-pricing]. 2026-12-26에 다시 읽었다.
+- MiniMax writes all four numbers of `usage` (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) at the end of the answer. The `input_tokens` of the first event is 0 in the documents' example, so it is not used in counting. Anthropic writes the input in the first event and may write only what changed at the end [minimax-messages].
+- `usage` comes at the end of a streamed answer. Chat needs `stream_options.include_usage`. For cache, `prompt_tokens_details.cached_tokens` is usual, DeepSeek has `prompt_cache_hit_tokens`, and StepFun `usage.cached_tokens`.
+- StepFun puts `usage` in every chunk of a streamed answer, and the `finish_reason` of an unfinished chunk is an empty string [step-chat]. Mistral puts it at the end even without being told [mistral-chat]. Upstage's answer names the model with a six-digit date, as in `solar-pro-4-260806` [upstage-chat].
+- Those that write the largest number of tokens for one image are Anthropic (4,784), DeepSeek (1,024) [deepseek-vision] and Alibaba's `qwen3.8-flash` (16,384) [qwen-vision]. Google states one too (below). MiniMax's roughly 5,000 is written as "rough" [minimax-anthropic], and Xiaomi's 8,192 is "for reference" [xiaomi-image], so they are not used as the largest number. None was found for the rest. `deepseek-v4-pro` and `solar-pro-4` do not take images.
+- OpenAI counts tokens as the number of 32×32-pixel patches times the model's multiplier, and refuses if one image exceeds 30,000 patches [openai-images]. With `detail` at `high`, `gpt-6-astra` and `gpt-5.6` scale down to 2,500 patches, so with the multiplier 1.2, 3,000 tokens is the largest. But neither the table of multipliers and sizes nor that company's calculator [openai-calc] **names the four models above**, and the documents write that other models' limits may differ. The pages of the four models [openai-models] only say that they take images. So how many tokens one image is at most is taken as unknown. Read again on 2026-12-26. When the names appear in the table, `detail` is pinned to `high` and that number is used.
+- xAI writes only the size of one image (25 MiB), and neither a token count nor a formula for counting [xai-images]. The pricing page only says that there are image tokens [xai-pricing]. Read again on 2026-12-26.
 - Google says that `mediaResolution` sets the "maximum number of tokens" that an image gets [google-media]. In Gemini 4 and 3 one image is LOW 280, MEDIUM 560, HIGH 1,120 and ULTRA_HIGH 2,240, which can be set only on a single part; unset it is 1,120. The table of recommendations calls 1,120 "Max Tokens", and the table of numbers calls them approximate. So **2,500** is held, more than the highest level. The proxy takes that field neither on the request nor on a part, so the inside cannot raise the level. The token document of the same company says that a large image counts 258 tokens per 768x768 tile, without naming a model [google-tokens]. The page that names the models was followed. Read again on 2026-12-26.
 - The `usage` of Google leaves out numbers that are zero. The total (`totalTokenCount`) is taken to be always there, and when another number is missing the count is never less than the total.
-- **pi의 가격표는 쓸 수 없다.** `gpt-5.6-sol`이 pi에는 4/0.40/20이고 문서에는 5/0.50/30이다. NVIDIA는 모두 0이다.
+- **pi's price table cannot be used.** `gpt-5.6-sol` is 4/0.40/20 in pi and 5/0.50/30 in the documents. NVIDIA is all 0.
 
-## 3. 제공사가 대신 밖에 접속하거나 저장하는 것
+## 3. What the maker connects to outside or stores on one's behalf
 
-| 프로토콜 | 요청의 자리 |
+| Protocol | Place in the request |
 |---|---|
-| Anthropic Messages | 지금 막는 것 그대로. MiniMax는 `mcp_servers`를 무시한다고 적는다 |
-| Responses | `tools`의 `web_search`, `web_search_preview`, `file_search`, `mcp`, `code_interpreter`, `computer`, `image_generation`, `shell`. `input_image.image_url`의 주소, `input_file.file_url`, `file_id`. `store`(기본값이 저장이다), `background`, `previous_response_id`, `conversation`, `prompt` [openai-create]. 도구의 정의는 `input` 안의 `additional_tools`와 `tool_search_output`으로도 온다 |
-| Google | `tools`의 `googleSearch`, `urlContext`, `codeExecution`, `fileSearch`, `googleMaps`, `computerUse`, `mcpServers`. `fileData`, `cachedContent` [google-generate] |
-| Chat: `tools`에 다른 `type` | Z.ai `web_search`, `retrieval` [zai-chat]. Mistral `web_search`, `code_interpreter`, `document_library`와 connector [mistral-chat]. Moonshot `builtin_function`의 `$web_search` [kimi-chat]. DeepSeek `deepseek_web_search`, `deepseek_read_url` [deepseek-tools]. OpenRouter `openrouter:*` [or-servertools] |
-| Chat: 최상위 필드 | Alibaba와 Ling `enable_search`, `search_options`. Alibaba `enable_code_interpreter`. OpenAI식 `web_search_options`. OpenRouter `plugins`, `models`, `preset`† |
-| 모델의 이름 | OpenAI `gpt-5-search-api`는 언제나 검색한다. OpenRouter의 `:online`, `@preset/…`, `openrouter/fusion`, `perplexity/…` |
-| 계정의 설정 | OpenRouter는 plugin을 계정 전체의 기본값으로 켤 수 있다. 요청에 `{"id": "web", "enabled": false}`를 넣으면 꺼지지만, 계정에서 "Prevent overrides"를 켰으면 꺼지지 않는다 [or-plugins] |
+| Anthropic Messages | What is blocked now, as it is. MiniMax writes that it ignores `mcp_servers` |
+| Responses | `web_search`, `web_search_preview`, `file_search`, `mcp`, `code_interpreter`, `computer`, `image_generation`, `shell` in `tools`. The address in `input_image.image_url`, `input_file.file_url`, `file_id`. `store` (the default is to store), `background`, `previous_response_id`, `conversation`, `prompt` [openai-create]. Tool definitions also come as `additional_tools` and `tool_search_output` inside `input` |
+| Google | `googleSearch`, `urlContext`, `codeExecution`, `fileSearch`, `googleMaps`, `computerUse`, `mcpServers` in `tools`. `fileData`, `cachedContent` [google-generate] |
+| Chat: another `type` in `tools` | Z.ai `web_search`, `retrieval` [zai-chat]. Mistral `web_search`, `code_interpreter`, `document_library` and connector [mistral-chat]. Moonshot `$web_search` of `builtin_function` [kimi-chat]. DeepSeek `deepseek_web_search`, `deepseek_read_url` [deepseek-tools]. OpenRouter `openrouter:*` [or-servertools] |
+| Chat: top-level field | Alibaba and Ling `enable_search`, `search_options`. Alibaba `enable_code_interpreter`. OpenAI-style `web_search_options`. OpenRouter `plugins`, `models`, `preset`† |
+| Model name | OpenAI `gpt-5-search-api` always searches. OpenRouter's `:online`, `@preset/…`, `openrouter/fusion`, `perplexity/…` |
+| Account setting | OpenRouter can turn a plugin on as an account-wide default. Putting `{"id": "web", "enabled": false}` on the request turns it off, but not if "Prevent overrides" is turned on in the account [or-plugins] |
 
-pi 1.10.0이 스스로 보내는 것 가운데 위에 드는 것은 없다. `store: false`는 Responses와 Google에 언제나 넣는다.
+Nothing that pi 1.10.0 sends by itself falls under the above. `store: false` is always put on Responses and Google.
 
-OpenAI, xAI, Meta는 셋 다 `store`가 `false`가 아니면 답을 저장한다 [openai-create] [xai-compare] [meta-resp]. 그래서 proxy가 요청마다 `"store": false`를 직접 쓴다. pi가 요약을 부탁할 때 보내는 `prompt_cache_options`의 `explicit`은 표시한 자리만 cache에 쓰라는 말이고, 표시가 없으면 아무것도 쓰지 않는다 [openai-cache]. 표시하는 필드는 받지 않는다.
+OpenAI, xAI and Meta all three store the answer unless `store` is `false` [openai-create] [xai-compare] [meta-resp]. So the proxy writes `"store": false` itself on every request. The `explicit` of `prompt_cache_options`, which pi sends when asking for a summary, means to write only the marked places to the cache, and with no marks nothing is written [openai-cache]. The fields that mark are not accepted.
 
 Since 2026-10-26, a new Google project logs `generateContent` requests for 55 days by default. `store` on a request comes before the setting of the project [google-logs] [google-datasets]. So the proxy writes `"store": false` itself here too. The logging that watches for abuse is separate.
 
-## 4. 데이터에 대해 문서가 하는 말
+## 4. What the documents say about data
 
-키를 넣는 화면에 옮길 것이다. 문서가 말하지 않은 것은 "문서에서 찾지 못함"이라고 적는다.
+This is to be carried to the screen where a key is entered. What the documents do not say is written as "not found in the documents".
 
-| 제공사 | 문서의 말 |
+| Maker | What the documents say |
 |---|---|
-| OpenAI | 동의하지 않으면 학습에 쓰지 않는다. 남용 감시 기록은 30일까지 [openai-yourdata] |
+| OpenAI | Not used for training unless you agree. Abuse monitoring logs are kept up to 30 days [openai-yourdata] |
 | Google | Paid use: what is put in and the answers are not used to improve products. They are kept 55 days to watch for abuse [google-usage]. Logs may be stored for a short time in any country where Google has facilities. In the free tier and the Contributor Tier, what is put in is used to improve products and people may read it. Only for work or business, age 18 or older, and only in supported countries; Korea is one [google-terms] [google-logs] [google-regions] |
-| xAI | 허락 없이 학습하지 않는다. 요청과 답을 30일 둔다. 처리하는 지역은 정해져 있지 않다 [xai-security] |
-| Meta | 사업용 서비스라고 한다. 이름이 `-contributor`로 끝나는 모델은 넣은 것을 학습에 쓴다. 모델마다 되는 나라가 다르다. Muse Wonder는 한국에서 되지 않는다 [meta-tos, meta-geo] |
-| DeepSeek | 중국에서 처리하고 둔다. 모델 개선에 쓰며 거부하는 설정이 있다. 앱과 API를 함께 다루는 처리방침의 말이고, API만의 규칙은 찾지 못했다 [deepseek-privacy] |
-| Z.ai | 보통 싱가포르에서 처리하고, 다른 나라의 계열사나 맡긴 회사로 갈 수 있다 [zai-privacy]. 사업자가 API에 넣은 것은 안전에 필요한 것 말고는 학습하지 않는다. 답을 다른 모델을 학습시키는 데 쓸 수 없다 [zai-terms] |
-| Alibaba | 학습에 쓰지 않는다. 부른 기록을 저장한다 [qwen-privacy]. 싱가포르의 주소로 보낸 것은 싱가포르에 두고, 처리는 작업 공간에서 고른 범위에서 한다. International은 중국 본토를 뺀 여러 나라, Global은 본토도 넣은 여러 나라다 [qwen-region]. 값은 International이 더 비싸 그것으로 센다 [qwen-price] |
-| Mistral | 학습이 꺼진 채 시작하는 상품은 동의해야, 켜진 채 시작하는 상품은 꺼야 학습에 쓰지 않는다. API가 어느 쪽인지는 이 약관에 없다. Labs와 Preview 모델은 예외다. 개인은 소비자 약관을 따른다 [mistral-terms] |
-| StepFun | 서버가 미국에 있고, 다른 나라의 계열사나 맡긴 회사로 갈 수 있다 [step-privacy]. 넣은 것과 답을 서비스를 만들고 고치는 데 쓸 수 있고, 어떤 프로그램에서는 학습에도 쓴다. 답을 허락 없이 모델을 학습시키는 데 쓸 수 없다 [step-service] |
-| Xiaomi | 중국 밖에서는 싱가포르 회사가 제공하고 유럽과 싱가포르의 서버에 둔다. 어디에서 처리하는지와 학습에 쓰는지는 적혀 있지 않다 [xiaomi-terms] |
-| Upstage | `solar-pro-4`에 넣은 것은 학습에 쓰지 않고, 서비스에 필요하고 따로 밝힌 때가 아니면 저장하지 않는다. `solar-pro-4-contributor`는 1년 두고 학습에 쓴다 [upstage-model]. 동의하지 않으면 학습하지 않는다. 답을 경쟁하는 모델을 학습시키는 데 쓸 수 없다 [upstage-terms] |
-| Subquadratic | Chat에 넣은 것과 답은 60일 안에 지운다. 약관을 어긴 것으로 걸리거나 법이 요구하면 더 둔다. `store`는 Responses와 Decisions의 것이다 [subq-data]. 학습하지 않는다. 답을 다른 모델을 학습시키는 데 쓸 수 없다 [subq-terms] |
-| OpenRouter | 켜지 않으면 내용을 기록하지 않는다. 돌리는 회사의 규칙은 따로이고 `data_collection: "deny"`로 모으는 곳을 뺄 수 있다 [or-faq, or-routing] |
-| Anthropic | 보관은 미국(고를 수 있는 곳이 그것뿐이다), 처리는 기본값이 여러 나라이고 요청이나 Console에서 미국으로 묶을 수 있다 [ant-geo]. 미국으로 묶으면 4.6부터의 모델은 token의 값이 모두 1.1배다. 30일 안에 지우고, 사용 정책에 걸린 것은 2년까지, 그 점수는 7년까지 둔다. 법이 요구하면 더 둔다 [ant-keep]. Covered Model(Fable, Mythos, Opus 5.6)은 적어도 30일 두고, 안전 조사나 법 때문이면 더 둔다 [ant-covered]. 고객의 내용으로 학습하지 않는다. 경쟁하는 제품과 모델에 쓸 수 없다 [ant-terms] |
-| MiniMax | 회사는 싱가포르이고 데이터 센터는 미국이다. 처리는 이 회사나 맡긴 회사가 한다고 하고, 어느 나라에서 하는지는 적혀 있지 않다. 두는 기간은 적혀 있지 않다(필요한 동안) [minimax-privacy]. 넣은 것과 답을 서비스를 만들고 고치는 데 쓸 수 있다. 답을 다른 AI 모델을 고치는 데 쓸 수 없다 [minimax-terms] |
-| Moonshot | 넣은 것과 답을 모델을 학습시키는 데도 쓰고, 연락해서 거부할 수 있다. 사는 나라 밖의 서버에 둘 수 있다. 두는 기간은 적혀 있지 않다(필요한 동안) [kimi-privacy]. 허락 없이 경쟁하는 제품과 모델에 쓸 수 없다 [kimi-terms] |
+| xAI | Does not train without permission. Requests and answers are kept 30 days. The region that processes them is not fixed [xai-security] |
+| Meta | Says it is a service for business. Models whose name ends in `-contributor` use what is put in for training. The countries where it works differ by model. Muse Wonder does not work in Korea [meta-tos, meta-geo] |
+| DeepSeek | Processed and kept in China. Used to improve models, and there is a setting to refuse. This is what a privacy policy covering both the app and the API says, and no rule for the API alone was found [deepseek-privacy] |
+| Z.ai | Usually processed in Singapore, and may go to affiliates or contracted companies in other countries [zai-privacy]. What a business puts into the API is not used for training beyond what safety needs. Answers cannot be used to train other models [zai-terms] |
+| Alibaba | Not used for training. Call records are stored [qwen-privacy]. What is sent to the Singapore address is kept in Singapore, and processing is within the scope chosen in the workspace. International is several countries excluding mainland China, Global is several countries including the mainland [qwen-region]. The International price is higher, so it is counted with that [qwen-price] |
+| Mistral | A product that starts with training off uses data for training only if you agree; a product that starts with it on stops using it for training only when you turn it off. Which kind the API is, these terms do not say. Labs and Preview models are exceptions. Individuals follow the consumer terms [mistral-terms] |
+| StepFun | The servers are in the US, and data may go to affiliates or contracted companies in other countries [step-privacy]. What is put in and the answers may be used to make and improve the service, and in some programs also for training. Answers cannot be used to train models without permission [step-service] |
+| Xiaomi | Outside China it is provided by a Singapore company and kept on servers in Europe and Singapore. Where it is processed and whether it is used for training are not written [xiaomi-terms] |
+| Upstage | What is put into `solar-pro-4` is not used for training, and is not stored unless the service needs it or it is separately stated. `solar-pro-4-contributor` keeps it 1 year and uses it for training [upstage-model]. Does not train unless you agree. Answers cannot be used to train competing models [upstage-terms] |
+| Subquadratic | What is put into Chat and the answers are deleted within 60 days. Kept longer if caught breaking the terms or if the law requires. `store` belongs to Responses and Decisions [subq-data]. Does not train. Answers cannot be used to train other models [subq-terms] |
+| OpenRouter | Does not record content unless you turn it on. The rules of the companies that run the models are separate, and `data_collection: "deny"` can leave out the places that collect [or-faq, or-routing] |
+| Anthropic | Storage is in the US (the only place that can be chosen); processing is by default in several countries and can be pinned to the US on the request or in the Console [ant-geo]. Pinned to the US, models from 4.6 on cost 1.1 times for all tokens. Deleted within 30 days; what is flagged under the usage policy is kept up to 2 years, and its scores up to 7 years. Kept longer if the law requires [ant-keep]. Covered Models (Fable, Mythos, Opus 5.6) are kept at least 30 days, and longer for a safety investigation or because of the law [ant-covered]. Does not train on customer content. Cannot be used for competing products and models [ant-terms] |
+| MiniMax | The company is in Singapore and the data center in the US. It says processing is done by this company or contracted companies, and in which country is not written. The retention period is not written (as long as needed) [minimax-privacy]. What is put in and the answers may be used to make and improve the service. Answers cannot be used to improve other AI models [minimax-terms] |
+| Moonshot | What is put in and the answers are also used to train models, and you can refuse by contacting them. May be kept on servers outside the country you live in. The retention period is not written (as long as needed) [kimi-privacy]. Cannot be used for competing products and models without permission [kimi-terms] |
 
-쓰는 법에 대한 것: Z.ai의 Coding Plan은 정해진 도구에서만 허용되고 어기면 계정이 막힐 수 있다 [zai-devpack]. 그래서 쓴 만큼 내는 주소만 쓴다. Kimi, Qwen, MiniMax의 구독 상품도 같은 까닭으로 넣지 않는다.
+About how it may be used: Z.ai's Coding Plan is allowed only in set tools, and breaking this can get the account blocked [zai-devpack]. So only the pay-as-you-go address is used. The subscription products of Kimi, Qwen and MiniMax are left out for the same reason.
 
-## 5. 웹 검색
+## 5. Web search
 
-| | 찾기만 하나 | 값 | 필요한 것 | 검색어가 가는 곳 |
+| | Does it only search | Price | What is needed | Where the search query goes |
 |---|---|---|---|---|
-| Anthropic `web_search_20250305` | 검색만 한다고 적혀 있다. 페이지를 그때 여는지는 적혀 있지 않다 [ant-websearch] | 1,000번 $10, 결과의 token은 따로 | Anthropic 키 | Anthropic. 하위 처리자 목록에서 "Web Search"의 회사는 Brave Search, TurboPuffer, Parallel Web Systems이고 모두 미국이다 [ant-subproc] |
-| OpenAI `web_search`, `external_web_access: false` | 예. 색인과 cache만 쓴다. 기본값은 그때 연다 [openai-websearch] | 1,000번 $10, 결과의 token은 따로 | OpenAI 키 | OpenAI |
-| xAI, Mistral, DeepSeek, Qwen, MiMo의 검색 | 아니오. 페이지를 열거나, 끄는 법을 찾지 못했다† | 1,000번 $5부터 | 그 회사의 키 | 그 회사 |
-| Google `google_search` | 예† | 1,000번 $14, 달마다 5,000번 무료(돈을 내는 쪽) [google-pricing] | Google 키 | Google. 답과 함께 검색 제안을 화면에 그려야 한다† |
-| Brave Search API | 예. 자기 색인 | 1,000번 $5, 달마다 $5만큼 무료 [brave-price] | 계정과 카드 | Brave. 검색어를 90일까지 둔다 [brave-privacy] |
-| Exa | 예. 본문을 함께 받을 수도 있다 | 1,000번 $4부터, 달마다 $10만큼 무료 [exa-price] | 계정 | Exa |
-| Tavily (키 없이) | 예 | 무료. 한도는 적혀 있지 않다 [tavily-keyless] | 없음 | Tavily. 한도에 닿으면 에이전트에게 하는 지시문을 답으로 보낸다 |
+| Anthropic `web_search_20250305` | It is written that it only searches. Whether it opens pages at that time is not written [ant-websearch] | $10 per 1,000, result tokens separate | Anthropic key | Anthropic. In the subprocessor list the companies for "Web Search" are Brave Search, TurboPuffer and Parallel Web Systems, all in the US [ant-subproc] |
+| OpenAI `web_search`, `external_web_access: false` | Yes. Uses only the index and cache. The default opens pages at that time [openai-websearch] | $10 per 1,000, result tokens separate | OpenAI key | OpenAI |
+| The search of xAI, Mistral, DeepSeek, Qwen, MiMo | No. It opens pages, or no way to turn that off was found† | From $5 per 1,000 | That company's key | That company |
+| Google `google_search` | Yes† | $14 per 1,000, 5,000 free each month (paid tier) [google-pricing] | Google key | Google. The search suggestions must be drawn on screen with the answer† |
+| Brave Search API | Yes. Its own index | $5 per 1,000, $5 worth free each month [brave-price] | Account and card | Brave. Keeps search queries up to 90 days [brave-privacy] |
+| Exa | Yes. The body text can also be received with it | From $4 per 1,000, $10 worth free each month [exa-price] | Account | Exa |
+| Tavily (without a key) | Yes | Free. The limit is not written [tavily-keyless] | None | Tavily. When the limit is reached it sends, as the answer, instructions addressed to the agent |
 
-OpenAI의 검색에 대해 더 본 것: 검색 결과가 차지하는 context는 128,000 token까지다 [openai-websearch]. `max_output_tokens`는 추론 token까지 답 전체를 묶는다 [openai-create]. `user_location`을 빼면 미국으로 잡고, 필드 없이 `{"type": "approximate"}`를 보내면 그러지 않는다 [openai-create]. 하위 처리자 목록에는 검색을 맡는 이름이 없다 [openai-subproc].
+More seen about OpenAI's search: the context that search results take is up to 128,000 tokens [openai-websearch]. `max_output_tokens` bounds the whole answer including reasoning tokens [openai-create]. If `user_location` is left out, the US is assumed; if `{"type": "approximate"}` is sent with no fields, it is not [openai-create]. The subprocessor list has no name in charge of search [openai-subproc].
 
-pi 1.10.0은 답에 든 `server_tool_use`와 `web_search_tool_result`를 읽지 않고 버린다. 그래서 어느 제공사의 검색도 본 대화의 요청에 넣을 수 없다.
+pi 1.10.0 does not read the `server_tool_use` and `web_search_tool_result` in an answer and drops them. So no maker's search can be put into a request of the main conversation.
 
-## 확인하지 못한 것
+## What could not be confirmed
 
-- **API의 행동 전부.** 도구를 섞은 흐르는 답, 거부한 필드 없이도 도는지, `usage`의 모양은 키로 한 번씩 불러 봐야 안다.
-- 생각 token이 최대 출력에 드는지: Z.ai, Mistral, StepFun. DeepSeek은 그렇게 읽히지만 한 문장으로 적힌 곳이 없다.
-- 이미지 한 장이 가장 많을 때 몇 token인지: xAI, Meta, Moonshot, Z.ai, Mistral, StepFun, `qwen4-max`. OpenAI의 네 모델은 배수를 모른다. MiniMax, Xiaomi는 어림이나 참고라고 적은 수만 있다.
-- 끊긴 답은 1초에 250 token을 쓴다고 보고 어림한다. Claude의 수이고, 더 빠른 모델이 있을 수 있다.
-- 끊긴 답을 얼마로 받는지. 어느 제공사에서도 찾지 않았다.
-- Tencent의 자기 API, Amazon Nova의 자기 API, Alibaba의 cache 값.
-- Ling, Baidu, Cohere, Reflection의 약관이 OpenRouter를 거칠 때 어떻게 되는지.
+- **All of the APIs' behavior.** Streamed answers mixed with tools, whether it runs without the refused fields, and the shape of `usage` can be known only by calling each once with a key.
+- Whether thinking tokens are included in the longest output: Z.ai, Mistral, StepFun. DeepSeek reads that way, but no place states it in one sentence.
+- How many tokens one image is at most: xAI, Meta, Moonshot, Z.ai, Mistral, StepFun, `qwen4-max`. For the four OpenAI models the multiplier is unknown. MiniMax and Xiaomi have only numbers written as rough or for reference.
+- A cut-off answer is estimated on the assumption that it uses 250 tokens per second. That is Claude's number, and there may be faster models.
+- How much is charged for a cut-off answer. It was not looked for with any maker.
+- Tencent's own API, Amazon Nova's own API, Alibaba's cache price.
+- What becomes of the terms of Ling, Baidu, Cohere and Reflection when going through OpenRouter.
 - Whether `data_collection: "deny"` still reaches `baidu` and `tencent/fp4`. Nothing about OpenRouter was tried with a real key.
 - Not checked: whether `tool_choice` can be used with the basic search of Anthropic, the longest query, and whether `gpt-6-luna` searches with `external_web_access: false` and reasoning effort `none`.
 
-## 출처
+## Sources
 
-모두 2026-12-26에 열었고([ant-covered], [deepseek-tools], [qwen-region], [openai-fast]는 2026-12-27) 200을 받았다.
+All were opened on 2026-12-26 ([ant-covered], [deepseek-tools], [qwen-region], [openai-fast] on 2026-12-27) and returned 200.
 
 - Anthropic: [ant-geo](https://platform.claude.com/docs/en/manage-claude/data-residency), [ant-keep](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data), [ant-covered](https://support.claude.com/en/articles/15425695-covered-models), [ant-terms](https://www.anthropic.com/legal/commercial-terms), [ant-websearch](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool), [ant-pricing](https://platform.claude.com/docs/en/about-claude/pricing), [ant-subproc](https://trust.anthropic.com/subprocessors)
 - OpenAI: [openai-pricing](https://developers.openai.com/api/docs/pricing.md), [openai-create](https://developers.openai.com/api/reference/resources/responses/methods/create.md), [openai-reasoning](https://developers.openai.com/api/docs/guides/reasoning.md), [openai-websearch](https://developers.openai.com/api/docs/guides/tools-web-search.md), [openai-yourdata](https://developers.openai.com/api/docs/guides/your-data.md), [openai-residency](https://developers.openai.com/api/docs/guides/data-residency.md), [openai-fast](https://developers.openai.com/api/docs/guides/fast-mode.md), [openai-images](https://developers.openai.com/api/docs/guides/images-vision.md), [openai-calc](https://developers.openai.com/api/docs/guides/image-cost-calculator), [openai-models](https://developers.openai.com/api/docs/models/gpt-6.3-astra.md), [openai-cache](https://developers.openai.com/api/docs/guides/prompt-caching.md), [openai-subproc](https://openai.com/policies/sub-processor-list)
@@ -199,7 +199,7 @@ pi 1.10.0은 답에 든 `server_tool_use`와 `web_search_tool_result`를 읽지 
 - Meta: [meta-resp](https://dev.meta.ai/docs/protocols/responses.md), [meta-models](https://dev.meta.ai/docs/models.md), [meta-pricing](https://dev.meta.ai/docs/pricing-rate-limits.md), [meta-tos](https://dev.meta.ai/legal/terms-of-service), [meta-geo](https://dev.meta.ai/legal/geographic-use-policy)
 - DeepSeek: [deepseek-tools](https://api-docs.deepseek.com/guides/web_tools), [deepseek-pricing](https://api-docs.deepseek.com/quick_start/pricing/), [deepseek-thinking](https://api-docs.deepseek.com/guides/thinking_mode/), [deepseek-chat](https://api-docs.deepseek.com/api/create-chat-completion), [deepseek-privacy](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html), [deepseek-vision](https://api-docs.deepseek.com/guides/vision/)
 - Moonshot: [kimi-overview](https://platform.kimi.ai/docs/api/overview.md), [kimi-chat](https://platform.kimi.ai/docs/api/chat.md), [kimi-pricing](https://platform.kimi.ai/docs/pricing/chat.md), [kimi-think](https://platform.kimi.ai/docs/guide/use-thinking-models.md), [kimi-terms](https://platform.kimi.ai/docs/agreement/modeluse.md), [kimi-privacy](https://platform.kimi.ai/docs/agreement/userprivacy.md)
-- MiniMax: [minimax-privacy](https://platform.minimax.io/protocol/privacy-policy) (2026-12-02부터), [minimax-terms](https://platform.minimax.io/protocol/terms-of-service) (2026-12-20부터), [minimax-anthropic](https://platform.minimax.io/docs/api-reference/text-anthropic-api.md), [minimax-price](https://platform.minimax.io/docs/pricing/overview.md), [minimax-messages](https://platform.minimax.io/docs/api-reference/text-chat-anthropic.md), 읽을 수 있는 길이 1M은 [minimax-models](https://platform.minimax.io/docs/guides/models-intro.md)
+- MiniMax: [minimax-privacy](https://platform.minimax.io/protocol/privacy-policy) (from 2026-12-02), [minimax-terms](https://platform.minimax.io/protocol/terms-of-service) (from 2026-12-20), [minimax-anthropic](https://platform.minimax.io/docs/api-reference/text-anthropic-api.md), [minimax-price](https://platform.minimax.io/docs/pricing/overview.md), [minimax-messages](https://platform.minimax.io/docs/api-reference/text-chat-anthropic.md), the readable length of 1M is in [minimax-models](https://platform.minimax.io/docs/guides/models-intro.md)
 - Z.ai: [zai-chat](https://docs.z.ai/api-reference/llm/chat-completion.md), [zai-price](https://docs.z.ai/guides/overview/pricing.md), [zai-privacy](https://docs.z.ai/legal-agreement/privacy-policy.md), [zai-terms](https://docs.z.ai/legal-agreement/terms-of-use.md), [zai-devpack](https://docs.z.ai/devpack/usage-policy.md)
 - Alibaba: [qwen-base](https://www.alibabacloud.com/help/en/model-studio/base-url), [qwen-region](https://www.alibabacloud.com/help/en/model-studio/singapore-regional-access-information), [qwen-chat](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions), [qwen-price](https://www.alibabacloud.com/help/en/model-studio/model-pricing), [qwen-vision](https://www.alibabacloud.com/help/en/model-studio/vision), [qwen-privacy](https://www.alibabacloud.com/help/en/model-studio/privacy-notice)
 - Mistral: [mistral-chat](https://docs.mistral.ai/api/endpoint/chat), [mistral-price](https://docs.mistral.ai/inference/pricing), [mistral-terms](https://legal.mistral.ai/terms/commercial-terms-of-service)
@@ -212,5 +212,5 @@ pi 1.10.0은 답에 든 `server_tool_use`와 `web_search_tool_result`를 읽지 
 - Reflection: [reflection-compat](https://developers.reflection.ai/openai-compatibility.md), [reflection-price](https://reflection.ai/legal/beta-pricing-information). Thinking Machines: [tml-serving](https://tinker-docs.thinkingmachines.ai/tinker/serving/overview/index.md)
 - Amazon: [aws-keys](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.md). Baidu: [baidu-chat](https://intl.cloud.baidu.com/en/doc/qianfan/s/3m7of64lb-intl-en), [baidu-models](https://api.baiduqianfan.ai/v1/models)
 - OpenRouter: [or-models](https://openrouter.ai/api/v1/models), [or-routing](https://openrouter.ai/docs/guides/routing/provider-selection.md), [or-plugins](https://openrouter.ai/docs/guides/features/plugins.md), [or-servertools](https://openrouter.ai/docs/guides/features/server-tools.md), [or-faq](https://openrouter.ai/docs/faq.md), [or-parameters](https://openrouter.ai/docs/api_reference/parameters.md), [or-armor](https://openrouter.ai/docs/guides/features/plugins/armor.md), [or-openapi](https://openrouter.ai/openapi.json), [or-zdr](https://openrouter.ai/api/v1/endpoints/zdr)
-- 검색: [brave-price](https://api-dashboard.search.brave.com/documentation/pricing), [brave-privacy](https://api-dashboard.search.brave.com/documentation/resources/privacy-notice), [exa-price](https://exa.ai/pricing), [tavily-keyless](https://docs.tavily.com/documentation/keyless.md)
-- 순위: [Artificial Analysis](https://artificialanalysis.ai/leaderboards/providers)
+- Search: [brave-price](https://api-dashboard.search.brave.com/documentation/pricing), [brave-privacy](https://api-dashboard.search.brave.com/documentation/resources/privacy-notice), [exa-price](https://exa.ai/pricing), [tavily-keyless](https://docs.tavily.com/documentation/keyless.md)
+- Rankings: [Artificial Analysis](https://artificialanalysis.ai/leaderboards/providers)

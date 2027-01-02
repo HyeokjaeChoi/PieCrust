@@ -20,8 +20,10 @@ use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn, USER_SHELL,
 use super::call::{Part, parts};
 use super::find::Find;
 use super::harness::{self, Menus};
-use crate::shared::kit::theme::FEW_STEPS;
-use crate::shared::kit::{ClipboardContent, Picture, Pictures, Steps, TextEdit, Tx, Waker, starts};
+use crate::shared::kit::theme::{self, FEW_STEPS, S2, S5};
+use crate::shared::kit::{
+    ClipboardContent, Copied, Picture, Pictures, Steps, TextEdit, Tx, Waker, starts,
+};
 use crate::shared::sight::Sight;
 use crate::shared::{Own, Request, Seat};
 
@@ -54,6 +56,8 @@ pub(crate) struct Chat {
     pub(crate) seat: Seat,
     /// Said above the input until the user closes it or goes on.
     pub(crate) told: Option<Text>,
+    /// What was said last of files that are not in the tray.
+    unread: Text,
     pub(super) workspace: Text,
     /// The same as it is named on the disk, for the files that are attached. Empty before.
     folder: Folders,
@@ -82,7 +86,11 @@ pub(crate) struct Chat {
     pub(super) find: Option<Find>,
     /// Said under the input until the next key or answer.
     pub(super) note: Option<(&'static str, Tone)>,
-    /// The problem whose button to try again was pressed. It does not press twice.
+    /// The last message that this window sent, if it went without files.
+    said: Option<String>,
+    /// Of an answer.
+    pub(super) copied: Copied,
+    /// The problem or answer whose button to try again was pressed. It does not press twice.
     retried: Option<ItemId>,
     /// Of the command that a problem of the start asks for.
     pub(super) steps: Steps,
@@ -184,6 +192,7 @@ impl Chat {
             decoder: self.decoder.clone(),
             // Told again only of what moves.
             laid: self.laid,
+            menus: self.menus.anew(),
             ..Self::default()
         };
         self.follow();
@@ -297,10 +306,10 @@ impl Chat {
                 Ok(Picked::Mention(file)) => self.mention(&file),
                 Ok(Picked::File(file)) => {
                     if let Err(why) = self.tray.add_named(file, done.named) {
-                        self.tell(Text::new(&why));
+                        self.unread(&done.name, &why);
                     }
                 }
-                Err(why) => self.tell(Text::new(&why)),
+                Err(why) => self.unread(&done.name, &why),
             }
         }
         if changed {
@@ -465,6 +474,19 @@ impl Chat {
 
     pub(crate) fn tell(&mut self, told: Text) {
         self.told = Some(told);
+    }
+
+    /// Says why a file is not in the tray, below what was said of others and still stands there.
+    fn unread(&mut self, name: &str, why: &str) {
+        // A name of two lines would pass for what is said of two files.
+        let why = format!("{}: {why}", name.replace('\n', " "));
+        let so_far = self.told.take().filter(|told| *told == self.unread);
+        self.unread = match so_far {
+            Some(said) if said.as_str().lines().any(|line| line == why) => said,
+            Some(said) => Text::new(&format!("{}\n{why}", said.as_str())),
+            None => Text::new(&why),
+        };
+        self.told = Some(self.unread.clone());
     }
 
     /// What was said has done its work.
@@ -691,7 +713,7 @@ impl Chat {
     }
 
     /// Whether something goes on, even if it is being stopped.
-    pub(super) fn goes_on(&self) -> bool {
+    pub(crate) fn goes_on(&self) -> bool {
         self.is_busy()
             || self.seat.state == State::Attached && self.session.turn() == Turn::Stopping
     }
@@ -875,7 +897,7 @@ impl Chat {
             #[expect(clippy::cast_precision_loss, reason = "seconds of one turn")]
             tx.wake_at(since + (seconds + 1) as f64);
         }
-        let copied = self.steps.copied.tick(now);
+        let copied = self.steps.copied.tick(now) | self.copied.tick(now);
         before != self.seconds || heard || copied
     }
 
@@ -996,22 +1018,36 @@ impl Chat {
         }
     }
 
-    /// The last message of the user, for the button that sends it again at the problem `at`. Only
-    /// at the last problem, while nothing runs and no message came after it.
+    /// Whether the run has nothing more behind this answer: `Some(true)` at the end of the
+    /// conversation, where the run may still go on.
+    pub(super) fn ends(&self, answer: ItemId) -> Option<bool> {
+        let at = self.items.partition_point(|id| *id <= answer);
+        for id in self.items.range(at..) {
+            match self.session.transcript().get(*id) {
+                Some(Item::User(_)) => return Some(false),
+                Some(Item::Answer(..) | Item::Thinking(..) | Item::Tool(_)) => return None,
+                _ => {}
+            }
+        }
+        Some(true)
+    }
+
+    /// The last message of the user, for the button that sends it again at the problem or the
+    /// answer `at`. Only at the last one, while nothing runs and no message came after it.
     pub(super) fn to_retry(&self, at: ItemId) -> Option<&str> {
         let ready = self.session.turn() == Turn::Idle
+            && !self.goes_on()
             && self.seat.state == State::Attached
             && !self.seat.opening
-            && self.note.is_none()
             && self.retried != Some(at);
         if !ready {
             return None;
         }
         let mut newer = self.session.transcript().iter().rev();
-        for (id, item) in &mut newer {
-            match item {
-                Item::User(_) | Item::Problem(_) if id != at => return None,
-                Item::Problem(_) => break,
+        loop {
+            match newer.next()? {
+                (id, _) if id == at => break,
+                (_, Item::User(_) | Item::Problem(_)) => return None,
                 _ => {}
             }
         }
@@ -1019,8 +1055,9 @@ impl Chat {
             Item::User(text) => Some(text),
             _ => None,
         });
-        // A message that was cut would not be the same one.
-        said.filter(|text| text.dropped() == 0).map(Text::as_str)
+        // The harness tells what the message was, with the files and the text of a template in it.
+        // So only what this window has sent itself goes again, letter for letter.
+        (self.said.as_deref()).filter(|words| said == Some(&Text::new(words)))
     }
 
     /// Whether the announcement at `at` is the newest one that says that files were put back and
@@ -1036,9 +1073,14 @@ impl Chat {
     }
 
     pub(super) fn retry(&mut self, at: ItemId) -> Option<Request> {
-        let again = Command::Submit(self.to_retry(at)?.into());
+        let message = self.to_retry(at)?.to_owned();
         self.retried = Some(at);
-        Some(Request::Send(again))
+        Some(Request::Resend(message))
+    }
+
+    /// It could not be sent, so the button is there again.
+    pub(crate) fn not_resent(&mut self) {
+        self.retried = None;
     }
 
     /// What to send, if it can be sent now. The draft stays until the app says that it is sent.
@@ -1129,6 +1171,7 @@ impl Chat {
 
     pub(crate) fn sent(&mut self) {
         self.close_voice_note();
+        self.said = (self.tray.files().is_empty()).then(|| self.draft.text.clone());
         if self.pictures.iter().any(Option::is_some) {
             let pictures = std::mem::take(&mut self.pictures);
             self.sent_pictures.push((self.draft.text.clone(), pictures));
@@ -1164,6 +1207,15 @@ impl Chat {
     pub(crate) fn around(&self) -> f32 {
         let [[.., conversation], [_, input, _, height]] = self.laid;
         input + height - conversation
+    }
+
+    /// Whether the words of an empty conversation fit above what the input takes. They would lie
+    /// over the bar otherwise.
+    pub(super) fn has_room(&self) -> bool {
+        let words = theme::TITLE.line_height + S2 + 2.0 * theme::NOTE.line_height + S5;
+        let [[.., height], _] = self.laid;
+        // Nothing is laid out yet.
+        height == 0.0 || height >= words
     }
 
     /// Says what kept something from being done, or went wrong.

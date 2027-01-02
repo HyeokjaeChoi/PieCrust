@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use piecrust_client::points::WAY_BACK;
-use piecrust_client::tool_row;
+use piecrust_client::{provider, tool_row};
 use piecrust_core::{Item, ItemId, Progress, Text, ToolState};
 
 use crate::shared::{text, theme};
@@ -14,6 +14,8 @@ pub(super) enum Part {
     /// What kind of item this is, and its state. `end` holds how many lines of a thought are
     /// folded away.
     Label,
+    /// What a problem means, in our words.
+    Means,
     /// The text of anything but a tool call.
     Body,
     Input,
@@ -121,6 +123,19 @@ impl Shelf {
     }
 }
 
+/// What a problem means, if its words are those of the provider.
+pub(super) fn means(item: &Item) -> Option<&'static str> {
+    match item {
+        Item::Problem(shown) => provider::refused(shown.as_str()),
+        _ => None,
+    }
+}
+
+/// Whether what the item holds stands behind a mark, apart from our words above it.
+pub(super) fn is_quoted(item: &Item) -> bool {
+    matches!(item, Item::Thinking(..) | Item::Tool(_)) || means(item).is_some()
+}
+
 pub(super) fn can_unfold(item: &Item) -> bool {
     matches!(item, Item::Thinking(..) | Item::Tool(_))
 }
@@ -155,7 +170,12 @@ impl Laid {
             | Item::HarnessStderr(shown)
             | Item::Announcement(shown)
             | Item::Problem(shown) => {
-                self.body(shown, kept, body);
+                if let Some(means) = means(item) {
+                    text::wrap(means, 0, body, |start, end| {
+                        self.push(Part::Means, start, end);
+                    });
+                }
+                self.body(shown, kept, if is_quoted(item) { quote } else { body });
                 self.dropped(shown);
                 if matches!(item, Item::Announcement(_)) && shown.as_str().ends_with(WAY_BACK) {
                     self.push(Part::WayBack, 0, 0);

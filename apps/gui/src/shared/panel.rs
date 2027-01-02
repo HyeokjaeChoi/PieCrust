@@ -6,8 +6,8 @@ use piecrust_core::Source;
 use super::Request;
 use super::kit::theme::{self, S1, S2, S4};
 use super::kit::{
-    ARROW_LEFT, Color, El, Kit, Tx, col, disclosure, icon_button, label, row, scrolling, tag,
-    unfolding,
+    ARROW_LEFT, Color, El, Kit, Tx, col, disclosure, icon_button, label, paragraph, row, scrolling,
+    tag, unfolding,
 };
 
 /// The key of what scrolls in a panel.
@@ -47,6 +47,12 @@ pub(crate) fn focus(control: Option<&str>, tx: &mut Tx) {
     tx.focus(control.unwrap_or(TITLE), tx.by_keys());
 }
 
+/// For a control that had the keyboard and is gone: the title of the panel inside `scope` takes
+/// it, so that Tab goes on from there and not from the start of the window.
+pub(crate) fn keep_keyboard(scope: &'static str, tx: &mut Tx) {
+    tx.focus_in(scope, TITLE, true);
+}
+
 /// The empty panel. What it shows goes below, as further children.
 pub(crate) fn panel<S: 'static>(
     top: Top,
@@ -54,19 +60,38 @@ pub(crate) fn panel<S: 'static>(
     ask: fn(&mut S, Request, &mut Tx),
     buttons: impl IntoIterator<Item = El>,
 ) -> El {
-    let Top {
-        name,
-        summary,
-        source,
-        covers,
-    } = top;
-    let back = covers.map(|_| {
+    let leave = top.covers.map(|_| {
         icon_button(k, &ARROW_LEFT, "돌아가기")
             .shortcut("Esc")
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Leave, tx))
             .build(k)
     });
+    barred(top, leave, k, buttons)
+}
+
+/// A page inside a panel, which the button at its left leaves for the one before.
+pub(crate) fn inner<S: 'static>(
+    top: Top,
+    k: &Kit,
+    back: (&str, fn() -> Request),
+    ask: fn(&mut S, Request, &mut Tx),
+) -> El {
+    let (name, to) = back;
+    let back = icon_button(k, &ARROW_LEFT, name)
+        .press_on_return(true)
+        .on_press(move |state: &mut S, tx: &mut Tx| ask(state, to(), tx))
+        .build(k);
+    barred(top, Some(back), k, None)
+}
+
+fn barred(top: Top, back: Option<El>, k: &Kit, buttons: impl IntoIterator<Item = El>) -> El {
+    let Top {
+        name,
+        summary,
+        source,
+        covers,
+    } = top;
     let summary = summary.map(|Summary { said, parts }| {
         let parts = parts
             .into_iter()
@@ -79,34 +104,33 @@ pub(crate) fn panel<S: 'static>(
             .gap(S2)
             .children(parts)
     });
-    // The heading takes the keyboard where no control can, and is no stop of Tab.
-    let title = tag(name, theme::PANEL_TITLE, k.fg.neutral)
+    // The heading takes the keyboard where no control can, and is no stop of Tab. It is nothing to
+    // press, so it has no ring.
+    let title = label(name, theme::PANEL_TITLE, k.fg.neutral)
         .key(TITLE)
         .role("heading")
         .level(1)
         .focusable(true)
         .tab_index(-1)
         .keyboard_focus_only()
-        .radius(k.radius.sm)
-        .focus_ring(theme::RING, S1, k.fg.accent);
+        .no_focus_ring();
     let buttons: Vec<El> = buttons.into_iter().collect();
     let buttons = (!buttons.is_empty()).then(|| row().key(BUTTONS).gap(S2).children(buttons));
+    let inside = back.is_some();
     let bar = row()
         .w_full()
         .h(theme::BAR)
-        .pl(covers.unwrap_or(S4))
+        .pl(covers.unwrap_or(if inside { S2 } else { S4 }))
         .pr(S2)
         .gap(S2)
         .center_y()
         .window_drag()
         .children(back)
-        // Clear of the ring around the way back, and what follows is clear of its own.
-        .child(
-            title
-                .ml(if covers.is_some() { S1 } else { 0.0 })
-                .mr(S1 + theme::RING),
-        )
+        // Clear of the ring around the way back.
+        .child(title.ml(if inside { S1 } else { 0.0 }).mr(S1))
         .child(row().grow(1.0).min_w(0.0).children(summary))
+        // It comes and goes without moving anything, and nothing else is ever in its place.
+        .children(source.map(|source| source_mark(source, k)))
         .children(buttons);
     col()
         .key(name)
@@ -117,28 +141,39 @@ pub(crate) fn panel<S: 'static>(
         .min_h(0.0)
         .fill(k.bg.default.rest)
         .child(bar)
-        .children(source.map(|source| {
-            col()
-                .w_full()
-                .px(S4)
-                .child(row().child(source_mark(source, k)))
-        }))
 }
 
-/// Where what follows comes from: a short word, and the whole sentence for who asks.
+/// A part of a panel under its heading. `mark` says where the part comes from, if the bar does
+/// not say it of everything.
+pub(crate) fn section(title: &'static str, mark: Option<El>, k: &Kit) -> El {
+    let heading = paragraph(title, theme::UI_STRONG, k.fg.neutral)
+        .selectable(false)
+        .role("heading")
+        .level(2);
+    let head = row().w_full().min_h(theme::MARK).gap(S2).center_y();
+    col()
+        .key(title)
+        .role("group")
+        .label(title)
+        .w_full()
+        .gap(S2)
+        .child(head.child(heading).child(row().grow(1.0)).children(mark))
+}
+
+/// Where what follows comes from: a short word, and the whole sentence for who asks. The words
+/// beside it give way, and it is never cut: inside and outside differ in one letter near its end.
 pub(crate) fn source_mark(source: Source, k: &Kit) -> El {
     let words = source.words();
     row()
         .role("note")
         .label(words)
         .help(words)
-        .shrink()
         .h(theme::MARK)
         .px(S2)
         .center_y()
         .radius(k.radius.sm)
         .fill(k.bg.neutral_weak.rest)
-        .child(label(source.label(), theme::SMALL, k.fg.muted))
+        .child(tag(source.label(), theme::SMALL, k.fg.muted))
 }
 
 /// The explanations that are worth keeping, closed at the end of a panel.

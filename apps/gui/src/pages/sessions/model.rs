@@ -26,6 +26,8 @@ pub(crate) struct Sessions {
     pub(super) unread: bool,
     /// The id of the session that the window shows.
     pub(super) open: Option<String>,
+    /// Something goes on in it. Of the others only their processes are known.
+    pub(super) works: bool,
     /// Counts the lists, so that rows know when they changed.
     pub(super) version: u32,
     /// When the list arrived. Ages count from here, so that a still window stays true.
@@ -180,10 +182,11 @@ impl Sessions {
         self.menu = None;
     }
 
-    /// The window shows the session with this id.
-    pub(crate) fn mark(&mut self, id: Option<&str>) {
-        if self.open.as_deref() != id {
+    /// The window shows the session with this id, in which something goes on or nothing.
+    pub(crate) fn mark(&mut self, id: Option<&str>, works: bool) {
+        if self.open.as_deref() != id || self.works != works {
             self.open = id.map(str::to_owned);
+            self.works = works;
             self.version = self.version.wrapping_add(1);
         }
     }

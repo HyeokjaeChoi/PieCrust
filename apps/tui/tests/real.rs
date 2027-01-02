@@ -225,7 +225,7 @@ fn cp12_killed_ui_takes_the_run_with_it_or_cannot_be_reopened() -> Tried {
     // From the list, as one who does not know the id. The new session is the first line.
     let mut shell = start(&home, &["--resume"])?;
     shell.until_shows("기다렸다가 끝내 줘");
-    shell.until_shows("실행 중");
+    shell.until_shows("열려 있음");
     shell.write("\r");
     shell.until_shows("작업 중");
     fs::write(home.workspace().join("go"), "")?;

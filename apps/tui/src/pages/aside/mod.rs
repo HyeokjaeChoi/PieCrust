@@ -133,13 +133,18 @@ impl Page {
                             ..line(aside.answer.as_str(), theme::PLAIN)
                         });
                     }
-                    let state = beside::state(&aside.state);
+                    let (state, came) = beside::state(&aside.state);
                     if !state.is_empty() {
                         lines.push(Line {
                             of,
                             ..line(state, theme::QUIET)
                         });
                     }
+                    lines.extend(came.map(|came| Line {
+                        of,
+                        quoted: true,
+                        ..line(came, theme::QUIET)
+                    }));
                 }
             }
         }

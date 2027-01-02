@@ -46,7 +46,7 @@ use crate::pages::environment;
 use crate::pages::pull;
 use crate::pages::sessions::{self, Sessions};
 use crate::pages::terminal;
-use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
+use crate::shared::kit::theme::{PATIENCE, S2, SMALLEST, WINDOW};
 use crate::shared::kit::{
     AppSpec, Copied, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Ime, Key, KeyEvent,
     MenuState, Spring, Steps, TextEdit, Tx, Window, on_click, speak_korean,
@@ -97,6 +97,12 @@ pub(crate) struct App {
     /// The terminal went from under the fingers. What was meant for the shell goes nowhere, until
     /// the pointer is pressed, or the keys have paused and something has the keyboard.
     strays: bool,
+    /// The last press was one of a key and not of the pointer.
+    by_keys: bool,
+    /// The pointer has not moved since the last key.
+    rests: bool,
+    /// Where a control was that had the keyboard and is gone.
+    lost: Option<&'static str>,
     inbox: Inbox,
     desk: Desk,
     /// The list was asked for to see whether another session runs in this folder.
@@ -290,6 +296,9 @@ fn window(
         pause: Pause::default(),
         first_key: None,
         strays: false,
+        by_keys: false,
+        rests: false,
+        lost: None,
         inbox,
         desk,
         looks_around: false,
@@ -385,6 +394,14 @@ impl App {
             tx.wake_at(patience);
         }
         changed |= self.approval.tick(now, Self::approval_port(), tx);
+        // Whatever the press was for has taken the keyboard by now, if it takes it.
+        if let Some(place) = self.lost.take()
+            && tx.focused().is_none()
+            && !self.approval.is_open()
+            && self.dialog.is_none()
+        {
+            panel::keep_keyboard(place, tx);
+        }
         if let Some(waits) = self.approval.take_news() {
             // No word of the request: the system may show the title anywhere.
             tx.set_title(if waits {
@@ -523,7 +540,7 @@ impl App {
             opening: self.desk.is_opening(),
             known: self.desk.id().is_some(),
         };
-        self.sessions.mark(self.desk.id());
+        self.sessions.mark(self.desk.id(), self.chat.goes_on());
         self.approval.leave(self.desk.is_opening());
     }
 
@@ -577,8 +594,11 @@ impl App {
                 folder,
                 session,
             } => {
-                self.layout.attached(&id);
+                let again = self.layout.attached(&id);
+                // What was typed for a pull request outlives the connection.
+                let typed = self.beside.pull.take().filter(|_| again);
                 self.show(workspace, folder, *session, tx);
+                self.beside.pull = typed.map(pull::Page::again);
                 self.list();
                 self.looks_around = self.desk.is_new();
             }
@@ -997,6 +1017,14 @@ impl App {
     fn ask(&mut self, request: Request, tx: &mut Tx) {
         match request {
             Request::Send(command) => self.send(command, tx),
+            Request::Resend(message) => {
+                let sent = self.desk.send(Command::Submit(message));
+                if self.sent(sent) {
+                    chat::scroll_to_end(tx);
+                } else {
+                    self.chat.not_resent();
+                }
+            }
             Request::Browser(ToBrowser::View(file)) => self.view_file(file, tx),
             Request::Browser(message) => self.tell(message),
             // Beside an open card nothing goes into the message either.
@@ -1603,7 +1631,8 @@ impl App {
 
     /// How much of the height of the window is neither for the conversation nor for a sheet.
     fn taken(&self) -> f32 {
-        self.chat.around() + self.foot
+        let margin = if self.layout.narrow() { 0.0 } else { S2 };
+        self.chat.around() + margin + self.foot
     }
 
     /// Leaves the page that hides the conversation, if one does.
@@ -1718,6 +1747,7 @@ impl App {
     /// Esc stops the reading first, wherever the keyboard is but at a shell. A card gets it all
     /// the same, once somebody can have seen it.
     fn hushed(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        (self.by_keys, self.rests) = (true, true);
         let at = self.since_first_key(tx);
         let paused = self.pause.press(Some(key.clone()), at, at);
         if self.approval.drops(&key.key, paused, tx) {

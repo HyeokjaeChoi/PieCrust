@@ -284,6 +284,8 @@ impl World {
     /// The same, and it is the browser from now on.
     async fn use_with(&self, program: &Path, more: &[&str]) {
         let more: Vec<String> = more.iter().map(ToString::to_string).collect();
+        // As every start does, so that nobody takes this one for what is left of the last.
+        let _one = self.browser.desk.starting.acquire().await;
         let running = self.start(program, &more).await.unwrap();
         self.browser.desk.now().running = Some(running);
     }
@@ -1562,12 +1564,33 @@ fn processes(directory: &Path) -> usize {
     list.lines().filter(of_this).count()
 }
 
+/// What macOS gives each page of the Chrome with this profile. A hidden one has 4.
+#[cfg(target_os = "macos")]
+fn priorities(directory: &Path) -> Vec<i32> {
+    #[expect(clippy::disallowed_methods, reason = "looks at the pages")]
+    let list = Command::new("/bin/ps")
+        .args(["-Aww", "-o", "pgid=,pri=,command="])
+        .output();
+    let list = String::from_utf8_lossy(&list.unwrap().stdout).into_owned();
+    let group = |line: &str| line.split_whitespace().next().map(str::to_owned);
+    let profile = format!("--user-data-dir={}", directory.display());
+    let chrome = list.lines().find(|line| line.contains(&profile)).unwrap();
+    list.lines()
+        .filter(|line| group(line) == group(chrome) && line.contains("--type=renderer"))
+        .map(|line| line.split_whitespace().nth(1).unwrap().parse().unwrap())
+        .collect()
+}
+
 #[tokio::test]
 async fn cp24_chrome_outlives_its_session() {
-    let mut world = World::new("outlives", "", &[("/", "here"), ("/hangs", HANGS)]).await;
+    let mut world = World::new("outlives", "", &[("/", "here")]).await;
     let profile = beside(&world.directory.join("session"));
-    for (path, over) in [("/", false), ("/hangs", true)] {
-        world.show(path).await;
+    for (name, script, over) in [
+        ("still", "''", false),
+        ("hangs", "setTimeout(() => { for (;;); }); ''", true),
+    ] {
+        world.show("/").await;
+        world.evaluate(script).await;
         assert!(processes(&profile) > 0);
         let mode = fs::metadata(&profile).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
@@ -1578,11 +1601,11 @@ async fn cp24_chrome_outlives_its_session() {
             false => world.seat().clear().unwrap(),
         }
         let took = begun.elapsed();
-        assert!(took < Duration::from_secs(10), "{path}: {took:?}");
-        assert_eq!(processes(&profile), 0, "{path}");
+        assert!(took < Duration::from_secs(10), "{name}: {took:?}");
+        assert_eq!(processes(&profile), 0, "{name}");
         // Chrome started one more program up to a second after its end.
         let _late = timeout(Duration::from_millis(1500), pending::<()>()).await;
-        assert_eq!(find(&profile, &[]), "", "{path}");
+        assert_eq!(find(&profile, &[]), "", "{name}");
     }
     // The session is over, and nothing starts any more.
     let late = world.open("localhost:5173/").await;
@@ -1852,6 +1875,13 @@ async fn cp24_agent_hears_of_a_tab_of_the_user() {
     assert_eq!(size_of(&ui, &world, &picture.unwrap()).await, "1280 800");
     assert_eq!(world.evaluate("document.cookie").await, "shared=yes");
 
+    // Neither waits for the programs that a build keeps busy.
+    #[cfg(target_os = "macos")]
+    {
+        let all = priorities(&beside(&world.directory.join("session")));
+        assert!(all.len() >= 2 && all.iter().all(|one| *one > 4), "{all:?}");
+    }
+
     // The user may look at it, and its page keeps its size.
     let agents = ui.seen.tabs.iter().find(|tab| tab.of_agent).unwrap().id;
     ui.hands.obey(ToBrowser::Show(agents));
@@ -1873,8 +1903,32 @@ async fn cp24_agent_hears_of_a_tab_of_the_user() {
     );
     while processes(&profile) > 0 {
         assert!(Instant::now() < until, "it runs on");
+        // Whoever sees to that is on this thread.
+        let _a_moment = timeout(Duration::from_millis(50), pending::<()>()).await;
     }
     ui.open("/mine", "my-page").await;
+}
+
+/// On a busy machine a process of Chrome stayed after its pipes had closed. Here one always does.
+#[tokio::test]
+async fn cp24_chrome_without_a_tab_runs_on() {
+    let world = World::new("runs-on", "", &[("/", "<title>here</title>")]).await;
+    let stays = "/bin/sh -c '/bin/sleep 300; :' \"$1\" 3<&- 4>&- 5>&- &";
+    let text = format!("{stays}\nexec '{}' \"$@\"", real().display());
+    let program = script(world.directory.join("chrome"), &text);
+    world.use_with(&program, &[]).await;
+    let mut ui = Ui::watching(&world, 800, 600);
+    ui.open("/", "here").await;
+    ui.hands.obey(ToBrowser::Close(ui.seen.shown.unwrap()));
+    ui.until("no Chrome", |ui| ui.seen.engine == Engine::Off)
+        .await;
+    let profile = beside(&world.directory.join("session"));
+    let until = Instant::now() + PATIENCE;
+    while processes(&profile) > 0 {
+        assert!(Instant::now() < until, "it runs on");
+        // Whoever sees to that is on this thread.
+        let _a_moment = timeout(Duration::from_millis(50), pending::<()>()).await;
+    }
 }
 
 /// The tabs of the user share their cookies with the one of the agent, so whoever logged in
@@ -2897,14 +2951,15 @@ navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorke
         assert!(Instant::now() < until, "it is not done");
     }
     let refused = "워크스페이스의 파일은 파일 패널에서 엽니다";
-    for script in [
-        "location = 'http://files.localhost/secret.html'",
-        "open('http://files.localhost/secret.html')",
-    ] {
-        ui.evaluate(&world, script).await;
-        ui.clicked(&world, script).await;
-        ui.until(script, |ui| ui.notice().starts_with(refused))
-            .await;
+    // Each try has an address of its own, so that its no is not taken for that of another.
+    for goes in ["location = ", "open"] {
+        let script = |by: &str| format!("{goes}('http://files.localhost/secret.html?{by}')");
+        ui.evaluate(&world, &script("page")).await;
+        ui.clicked(&world, &script("user")).await;
+        ui.until(goes, |ui| {
+            ui.notice().starts_with(refused) && ui.notice().ends_with("?user")
+        })
+        .await;
         ui.hands.obey(ToBrowser::Show(ui.seen.shown.unwrap()));
         ui.until("the last no is gone", |ui| ui.notice().is_empty())
             .await;
