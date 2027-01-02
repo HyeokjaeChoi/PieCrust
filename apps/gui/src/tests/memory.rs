@@ -250,7 +250,6 @@ fn cp17_gui_note_is_forgotten_without_a_press() {
         "지워진 세션",
         "저장됨",
         "비밀은 넣지 마세요",
-        "남은 공간 15 KiB",
     ] {
         assert!(ui.shows(text), "{text}");
     }
@@ -261,13 +260,16 @@ fn cp17_gui_note_is_forgotten_without_a_press() {
     );
     let gone = "이 저장소의 main에는 직접 push하지 않는다.";
     assert_eq!(ui.asked(), [Remember::Forget(gone.into())]);
+    // With one note of a session, what takes all of them away would say the same twice.
+    let first = fixtures::PROPOSALS[0];
+    let all = format!("이 세션에서 온 것 모두 지우기: {first}");
+    assert!(!ui.names("button").contains(&all));
     let mut fewer = fixtures::memory();
-    fewer.entries.pop();
+    fewer.entries[1].session = fewer.entries[0].session.clone();
     ui.update(Update::Found(LIST, Found::Memory(Ok(fewer))));
     assert!(ui.shows("제안한 대화에는 남아 있습니다"));
     ui.seconds(2);
-    let first = fixtures::PROPOSALS[0];
-    ui.click("button", &format!("이 세션에서 온 것 모두 지우기: {first}"));
+    ui.click("button", &all);
     let from = Remember::ForgetFrom(piecrust_client::SessionId::new(1));
     assert_eq!(ui.asked(), [from]);
     // A failure leaves the notes on the screen.
@@ -278,7 +280,7 @@ fn cp17_gui_note_is_forgotten_without_a_press() {
     ui.wheel(2000.0);
     assert!(!ui.shows("글은 에이전트가 쓴 것"));
     ui.click("button", "자세히");
-    assert!(ui.shows("글은 에이전트가 쓴 것"));
+    assert!(ui.shows("글은 에이전트가 쓴 것") && ui.shows("남은 공간"));
 }
 
 #[test]

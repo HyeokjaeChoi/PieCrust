@@ -77,7 +77,7 @@ pub(super) const PANEL: Panel = Panel {
         };
         let calls = guidance::Calls {
             ask: App::ask,
-            flip: |app: &mut App| app.beside.guidance.flip(),
+            page: |app: &mut App| &mut app.beside.guidance,
             laid,
         };
         let page = guidance::view(guidance, k, covers, tabs, other, calls);

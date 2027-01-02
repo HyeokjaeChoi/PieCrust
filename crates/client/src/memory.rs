@@ -243,7 +243,7 @@ pub fn day(seconds: u64) -> String {
     let at = at.and_then(|at| OffsetDateTime::from_unix_timestamp(at).ok());
     let at = at.unwrap_or(OffsetDateTime::UNIX_EPOCH);
     let at = UtcOffset::local_offset_at(at).map_or(at, |offset| at.to_offset(offset));
-    format!("{}-{:02}-{:02}", at.year(), u8::from(at.month()), at.day())
+    format!("{}년 {}월 {}일", at.year(), u8::from(at.month()), at.day())
 }
 
 #[cfg(test)]

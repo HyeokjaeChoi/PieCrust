@@ -1,16 +1,20 @@
 //! What the model was told beside the conversation: `PieCrust`'s own text and the instruction
 //! files.
 
+use std::collections::BTreeSet;
+
 use piecrust_client::Ask;
 use piecrust_client::instructions::{Agent, Change, Instruction, Instructions, Skill};
 use piecrust_core::{Sourced, Text, quoted};
 
 use crate::shared::Request;
-use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    self, El, Kit, Tx, boxed, col, meanwhile, paragraph, quiet, row, secondary, tag,
+    self, El, Kit, Tx, WARNING, boxed, col, meanwhile, paragraph, row, secondary,
 };
-use crate::shared::panel::{self, Top, details, panel, source_mark};
+use crate::shared::panel::{
+    self, Top, about, details, item, meta, named, opens, panel, ruled, said, source_mark,
+};
 
 pub(crate) const NAME: &str = "지침과 기억";
 /// The names of the tabs of the panel, in the order of [`Tab`].
@@ -30,13 +34,17 @@ pub(crate) struct Page {
     pub(crate) found: Option<Result<Box<Instructions>, Text>>,
     /// The explanation is open.
     details: bool,
+    /// The files and skills that are open, by their keys.
+    opened: BTreeSet<String>,
     /// The tab in sight, if the panel is.
     pub(crate) tab: Tab,
 }
 
 impl Page {
-    pub(crate) fn flip(&mut self) {
-        self.details = !self.details;
+    fn flip(&mut self, key: &str) {
+        if !self.opened.remove(key) {
+            self.opened.insert(key.to_owned());
+        }
     }
 }
 
@@ -67,7 +75,7 @@ pub(crate) fn tabs<S: 'static>(shown: Tab, k: &Kit, pick: fn(&mut S, Tab, &mut T
 /// What the panel tells back about its instructions.
 pub(crate) struct Calls<S> {
     pub(crate) ask: fn(&mut S, Request, &mut Tx),
-    pub(crate) flip: fn(&mut S),
+    pub(crate) page: fn(&mut S) -> &mut Page,
     /// Where the body is, for the notes.
     pub(crate) laid: fn(&mut S, [f32; 4]),
 }
@@ -82,7 +90,11 @@ pub(crate) fn view<S: 'static>(
     other: Option<Vec<El>>,
     calls: Calls<S>,
 ) -> El {
-    let Calls { ask, flip, laid } = calls;
+    let Calls {
+        ask,
+        page: of,
+        laid,
+    } = calls;
     let top = Top {
         name: NAME,
         summary: None,
@@ -90,7 +102,7 @@ pub(crate) fn view<S: 'static>(
         source: None,
         covers,
     };
-    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
+    let note = |words: &str| about(words, k);
     let name = match page.tab {
         Tab::Instructions => "지침의 내용",
         Tab::Notes => "기억의 내용",
@@ -98,20 +110,19 @@ pub(crate) fn view<S: 'static>(
     };
     let content = other.unwrap_or_else(|| match &page.found {
         None => vec![meanwhile(note("지침을 읽는 중입니다"))],
-        Some(Err(why)) => vec![note(why.as_str())],
+        Some(Err(why)) => vec![said(&WARNING, k.fg.warning, why.as_str(), k)],
         Some(Ok(shown)) => {
-            let why = note(
-                "세션을 시작할 때 읽은 것입니다. 에이전트가 받은 그대로 보입니다.\n상위 폴더와 하위 \
-                 폴더의 지침 파일은 주지 않습니다.",
-            );
-            let files = (!shown.skills.is_empty()).then(|| {
-                note(
-                    "여기 보이는 파일은 세션을 시작할 때 읽은 것이고, 켜면 이 내용만 켜집니다. \
-                     파일 패널은 지금의 파일을 보이므로 다를 수 있습니다.",
-                )
-            });
-            let mut sections = sections(shown, k, ask);
-            sections.push(details(page.details, k, flip, [why].into_iter().chain(files)));
+            let why = "세션을 시작할 때 읽은 것입니다. 에이전트가 받은 그대로 보입니다. 상위 \
+                       폴더와 하위 폴더의 지침 파일은 주지 않습니다.";
+            let agents = (!shown.agents.is_empty()).then_some(Agent::ABOUT);
+            let skills = (!shown.skills.is_empty()).then_some(Skill::ABOUT);
+            let why = [Some(why), agents, skills].into_iter().flatten().map(note);
+            let flip = move |state: &mut S| {
+                let page = of(state);
+                page.details = !page.details;
+            };
+            let mut sections = sections(page, shown, k, ask, of);
+            sections.push(details(page.details, k, flip, why));
             sections
         }
     });
@@ -127,86 +138,161 @@ pub(crate) fn view<S: 'static>(
 }
 
 fn sections<S: 'static>(
+    page: &Page,
     shown: &Instructions,
     k: &Kit,
     ask: fn(&mut S, Request, &mut Tx),
+    of: fn(&mut S) -> &mut Page,
 ) -> Vec<El> {
-    let small = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
-    let mut sections = Vec::new();
-    // All of it comes from one place, which the first heading says.
-    let mut mark = Some(source_mark(Instructions::SOURCE, k));
-    if shown.files.is_empty() && shown.left_out.is_empty() {
-        sections.push(paragraph("지침 파일이 없습니다", theme::NOTE, k.fg.neutral));
-    }
-    let files = shown.files.iter().enumerate();
-    sections.extend(files.map(|(at, file)| instruction(at, file, mark.take(), k)));
-    let why = shown.left_out.iter();
-    sections.extend(why.map(|why| paragraph(why.as_str(), theme::NOTE, k.fg.critical)));
-    if !shown.agents.is_empty() {
-        sections.push(small(Agent::ABOUT));
-    }
-    let agents = shown.agents.iter();
-    sections.extend(agents.map(|agent| self::agent(agent, mark.take(), k)));
-    if !shown.skills.is_empty() {
-        sections.push(small(
-            "이 폴더의 스킬은 내용을 읽고 켜야 에이전트에게 갑니다. 켜고 끈 것은 다음 세션부터 \
-             따릅니다.",
-        ));
-    }
-    let skills = shown.skills.iter();
-    sections.extend(skills.map(|skill| self::skill(skill, mark.take(), k, ask)));
+    let flip = |key: &str| {
+        let key = key.to_owned();
+        move |state: &mut S| of(state).flip(&key)
+    };
+    // The key of one, its name, its row and what it holds.
+    let one = |key: String, name: String, row: El, beside: Option<El>, holds: Vec<El>| {
+        let open = page.opened.contains(&key);
+        let holds = open.then(|| col().w_full().pt(S1).pb(S4).gap(S2).children(holds));
+        opens(k, name, open, flip(&key), row, beside, holds).key(key)
+    };
+
+    let files = shown.files.iter().enumerate().map(|(at, file)| {
+        let place = [Some(file.place()), file.badge()];
+        let place: Vec<&str> = place.into_iter().flatten().collect();
+        let row = item(
+            None,
+            named(file.name.as_str(), k),
+            Some(meta(place.join(" · "), k)),
+            None,
+        );
+        let name = match file.badge() {
+            Some(badge) => format!("{} · {badge}", file.title()),
+            None => file.title(),
+        };
+        let key = format!("file {at}");
+        // What is not as it was is seen without a press.
+        let other = changed(file, k).filter(|_| !page.opened.contains(&key));
+        let file = one(key, name, row, None, instruction(file, k));
+        let other = other.map(|lines| lines.pt(S1).pb(S3));
+        col().w_full().child(file).children(other)
+    });
     let title = "PieCrust가 덧붙인 설명";
-    sections.push(
-        section("own".into(), title.into(), mark, k).child(paragraph(
-            shown.own.as_str(),
-            theme::NOTE,
-            k.fg.neutral,
-        )),
+    let row = item(
+        None,
+        named(title, k),
+        Some(meta("이 세션의 환경과 규칙", k)),
+        None,
     );
-    sections
+    let own = one(
+        "own".to_owned(),
+        title.to_owned(),
+        row,
+        None,
+        vec![paragraph(shown.own.as_str(), theme::UI, k.fg.neutral)],
+    );
+    let why = shown.left_out.iter();
+    let why = why.map(|why| said(&WARNING, k.fg.critical, why.as_str(), k).pt(S2));
+    // All of it comes from one place, which the first heading says.
+    let mark = Some(source_mark(Instructions::SOURCE, k));
+    let given = panel::section("에이전트가 받은 지침", mark, k)
+        .children(
+            (shown.files.is_empty() && shown.left_out.is_empty())
+                .then(|| about("지침 파일이 없습니다", k)),
+        )
+        .child(ruled(files.chain([own]), k))
+        .children(why);
+
+    let agents = (!shown.agents.is_empty()).then(|| {
+        let each = shown.agents.iter().map(|agent| self::agent(agent, k));
+        panel::section("내 에이전트", None, k)
+            .child(about(Agent::BOUNDS, k))
+            .child(ruled(each, k))
+    });
+
+    let skills = (!shown.skills.is_empty()).then(|| {
+        let each = shown.skills.iter().map(|skill| {
+            let key = format!("skill {:?} {}", skill.origin, skill.name.as_str());
+            let below = format!("{} · {}", skill.place(), skill.state());
+            let name = named(quoted(skill.name.as_str()), k);
+            let row = item(
+                None,
+                name,
+                Some(paragraph(below, theme::SMALL, k.fg.subtle).selectable(false)),
+                None,
+            );
+            let (on, off) = switch(skill, k, ask);
+            let holds = held_by(skill, on, k);
+            if holds.is_empty() {
+                return row.key(key);
+            }
+            one(key, skill.title(), row, off, holds)
+        });
+        panel::section("스킬", None, k)
+            .child(about(
+                "이 폴더의 스킬은 내용을 읽고 켜야 에이전트에게 갑니다.",
+                k,
+            ))
+            .child(ruled(each, k))
+    });
+    [Some(given), agents, skills]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// What it can do stands right under its name, for the user to see before it is called.
-fn agent(agent: &Agent, mark: Option<El>, k: &Kit) -> El {
-    let name = agent.name.as_str();
-    let about = paragraph(agent.about.as_str(), theme::NOTE, k.fg.muted);
-    section(format!("agent {name}"), quoted(name), mark, k)
-        .child(paragraph(agent.rights(), theme::NOTE, k.fg.neutral))
-        .child(about)
+fn agent(agent: &Agent, k: &Kit) -> El {
+    let small = |words: &str, ink| paragraph(words, theme::SMALL, ink);
+    let below = col()
+        .w_full()
+        .child(small(&agent.rights(), k.fg.neutral))
+        .child(small(agent.about.as_str(), k.fg.subtle));
+    item(
+        None,
+        named(quoted(agent.name.as_str()), k),
+        Some(below),
+        None,
+    )
 }
 
-fn skill<S: 'static>(
+/// The button that turns it on, which comes after all that it holds, or else the one that turns it
+/// off, which needs no reading.
+fn switch<S: 'static>(
     skill: &Skill,
-    mark: Option<El>,
     k: &Kit,
     ask: fn(&mut S, Request, &mut Tx),
-) -> El {
-    let muted = |words: String| paragraph(words, theme::NOTE, k.fg.muted);
-    let key = format!("skill {:?} {}", skill.origin, skill.name.as_str());
-    let mut body = section(key, skill.title(), mark, k).child(muted(skill.state().to_owned()));
-    body = body.children(held(&skill.text, k));
-    for part in &skill.others {
-        let title = paragraph(part.title(), theme::SMALL_STRONG, k.fg.neutral)
+) -> (Option<El>, Option<El>) {
+    let Some((words, on)) = skill.offer() else {
+        return (None, None);
+    };
+    let name = skill.name.clone();
+    let label = format!("{} {words}", quoted(skill.name.as_str()));
+    let button = secondary(words, k)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            ask(state, Request::Look(Ask::Skill(name.clone(), on)), tx);
+        })
+        .build(k)
+        .label(label);
+    if on {
+        (Some(button), None)
+    } else {
+        (None, Some(button))
+    }
+}
+
+/// All the files of a skill, then what the user cannot have seen of it and the button.
+fn held_by(skill: &Skill, on: Option<El>, k: &Kit) -> Vec<El> {
+    let others = skill.others.iter().flat_map(|part| {
+        let title = paragraph(part.title(), theme::SMALL, k.fg.neutral)
             .role("heading")
             .level(3);
         let text = part.text.as_ref().and_then(|text| held(text, k));
-        body = body.child(title).children(text);
-    }
-    if let Some((words, on)) = skill.offer() {
-        let name = skill.name.clone();
-        let label = format!("{} {words}", quoted(skill.name.as_str()));
-        let button = if on { secondary } else { quiet };
-        let press = button(words, k)
-            .on_press(move |state: &mut S, tx: &mut Tx| {
-                ask(state, Request::Look(Ask::Skill(name.clone(), on)), tx);
-            })
-            .build(k)
-            .label(label);
-        let unseen = skill.unseen();
-        let unseen = unseen.map(|words| paragraph(words, theme::NOTE, k.fg.warning));
-        body = body.children(unseen).child(row().child(press));
-    }
-    body
+        [Some(title.pt(S1)), text]
+    });
+    let files = [held(&skill.text, k)].into_iter().chain(others).flatten();
+    let unseen = skill.unseen();
+    let unseen = unseen.map(|words| said(&WARNING, k.fg.warning, words, k));
+    let on = on.map(|on| row().child(on));
+    files.chain(unseen).chain(on).collect()
 }
 
 /// What a file of a skill holds. A stranger chose the words, so they stand apart from ours.
@@ -219,53 +305,34 @@ fn held(text: &Text, k: &Kit) -> Option<El> {
     })
 }
 
-fn section(key: String, title: String, mark: Option<El>, k: &Kit) -> El {
-    col()
-        .key(key)
-        .role("group")
-        .label(title.clone())
-        .w_full()
-        .gap(S2)
-        .child(
-            row()
-                .w_full()
-                .gap(S2)
-                .items_start()
-                .child(
-                    paragraph(title, theme::UI_STRONG, k.fg.neutral)
-                        .role("heading")
-                        .level(2)
-                        .grow(1.0),
-                )
-                .children(mark),
-        )
-}
-
-fn instruction(at: usize, file: &Instruction, mark: Option<El>, k: &Kit) -> El {
-    let badge = file.badge().map(|badge| format!(" · {badge}"));
-    let title = format!("{}{}", file.title(), badge.unwrap_or_default());
-    let cut = file.cut.as_ref();
-    let cut = cut.map(|cut| paragraph(cut.as_str(), theme::NOTE, k.fg.muted));
-    let mut body = section(format!("file {at}"), title, mark, k).children(cut);
-    if let Change::Changed(changed) = &file.change {
-        let line = |line: &str| {
-            let color = match line.get(..2) {
-                Some("+ ") => k.fg.positive,
-                Some("- ") => k.fg.critical,
-                _ => k.fg.muted,
-            };
-            paragraph(line, theme::CODE, color)
-        };
-        // The lines of a difference stay together.
-        let lines = col()
-            .w_full()
-            .gap(S1)
-            .children(changed.as_str().lines().map(line));
-        body = body
-            .child(tag("지난 세션과 다른 줄", theme::SMALL_STRONG, k.fg.muted))
-            .child(lines)
-            .child(tag("지금의 내용", theme::SMALL_STRONG, k.fg.muted));
+/// What the model got of a file, after the lines that are not as they were.
+fn instruction(file: &Instruction, k: &Kit) -> Vec<El> {
+    let mut holds = Vec::new();
+    holds.extend(file.cut.as_ref().map(|cut| about(cut.as_str(), k)));
+    if let Some(changed) = changed(file, k) {
+        holds.extend([changed, meta("지금의 내용", k).pt(S1)]);
     }
     let text = file.text.as_str().trim_end();
-    body.children((!text.is_empty()).then(|| paragraph(text, theme::NOTE, k.fg.neutral)))
+    let text = (!text.is_empty())
+        .then(|| panel::quoted(k, paragraph(text, theme::UI, k.fg.neutral)).w_full());
+    holds.extend(text);
+    holds
+}
+
+/// The lines that are not as the last session got them.
+fn changed(file: &Instruction, k: &Kit) -> Option<El> {
+    let Change::Changed(changed) = &file.change else {
+        return None;
+    };
+    let line = |line: &str| {
+        let color = match line.get(..2) {
+            Some("+ ") => k.fg.positive,
+            Some("- ") => k.fg.critical,
+            _ => k.fg.muted,
+        };
+        paragraph(line, theme::CODE, color)
+    };
+    let lines = col().children(changed.as_str().lines().map(line));
+    let name = meta("지난 세션과 다른 줄", k);
+    Some(col().w_full().gap(S2).child(name).child(boxed(k, lines)))
 }

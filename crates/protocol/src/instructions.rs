@@ -40,6 +40,9 @@ impl Agent {
                              쓰고, 샌드박스와 권한은 에이전트와 같습니다. 파일을 고치면 다음 \
                              세션부터 따릅니다.";
 
+    /// The part of it that the user has to know before one is called.
+    pub const BOUNDS: &str = "적힌 도구만 쓰고, 샌드박스와 권한은 에이전트와 같습니다.";
+
     /// What it can do and which model it is, in one line.
     pub fn rights(&self) -> String {
         let tools: Vec<&str> = self.tools.iter().map(Text::as_str).collect();
@@ -131,11 +134,15 @@ impl Skill {
 
     /// The name in quotes, because the workspace chose it, and where it is from.
     pub fn title(&self) -> String {
-        let origin = match self.origin {
+        format!("{} · {}", quoted(self.name.as_str()), self.place())
+    }
+
+    /// Where it is from.
+    pub fn place(&self) -> &'static str {
+        match self.origin {
             Origin::User => "내 스킬",
             Origin::Folder => "이 폴더의 스킬",
-        };
-        format!("{} · {origin}", quoted(self.name.as_str()))
+        }
     }
 
     /// In a few words whether the model has it, and what comes next.
@@ -214,11 +221,15 @@ impl Sourced for Instructions {
 impl Instruction {
     /// The name and where it is from.
     pub fn title(&self) -> String {
-        let origin = match self.origin {
+        format!("{} · {}", self.name.as_str(), self.place())
+    }
+
+    /// Where it is from.
+    pub fn place(&self) -> &'static str {
+        match self.origin {
             Origin::User => "내 전역",
             Origin::Folder => "이 폴더",
-        };
-        format!("{} · {origin}", self.name.as_str())
+        }
     }
 
     /// What is different, in a word. Nothing if nothing is.

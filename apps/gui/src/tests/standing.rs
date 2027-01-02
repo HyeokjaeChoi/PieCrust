@@ -406,6 +406,7 @@ fn cp13_gui_key_from_before_the_list_came_again_turns_on_a_skill() {
     ui.shift_key('i');
     ui.update(Update::Found(Ask::Instructions, found(&Ask::Instructions)));
     drop(ui.sent());
+    ui.click("button", "\"deploy\" · 이 폴더의 스킬");
     let buttons = ui.names("button");
     let on = buttons.iter().find(|name| name.ends_with("켜기")).unwrap();
     ui.tab_to(on);
