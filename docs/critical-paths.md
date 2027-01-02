@@ -3345,3 +3345,4 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-33 | `cp33_gui_pull_request_that_is_out_is_said_to_be_unseen` | all |
 | CP-12 | `cp12_gui_button_with_words_lies_on_grey_at_rest` | all |
 | CP-12 | `cp12_gui_conversation_moves_after_a_page_was_turned` | all |
+| CP-33 | `cp33_gui_log_that_no_display_showed_is_sent` | all |

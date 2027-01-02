@@ -337,3 +337,29 @@ fn cp33_gui_log_of_a_failed_job_is_sent_unread() {
         "{sent:?}"
     );
 }
+
+#[test]
+fn cp33_gui_log_that_no_display_showed_is_sent() {
+    let mut ui = Ui::pulling((WIDE.0, 3000.0), "t", "b");
+    ui.click("button", "에이전트에게 주기: test");
+    let asks = ui.pulls();
+    let [ask @ PullAsk::Log { .. }] = &asks[..] else {
+        panic!("{asks:?}");
+    };
+    let ask = Ask::Pull(ask.clone());
+    let log = Update::Found(ask.clone(), found(&ask));
+    ui.updates.try_send(Some(log)).unwrap();
+    // The display sleeps.
+    for _ in 0..3 * 60 {
+        ui.frame(PresentedOutcome::Discarded);
+    }
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+    assert!(ui.shows(LOG_UNREAD));
+    // It is awake again.
+    for _ in 0..3 * 60 {
+        ui.frame(PresentedOutcome::Presented(None));
+    }
+    ui.press(Key::Enter);
+    assert!(matches!(&ui.sent()[..], [Command::Submit(_)]));
+}

@@ -435,8 +435,9 @@ impl App {
         changed |= self
             .chat
             .files(now, covered, tx, |app: &mut App| app.chat.sight());
+        let visible = !covered && tx.window_visible();
         self.chat
-            .look_at_log((!covered && tx.window_visible()).then_some(now));
+            .look_at_log(visible, tx, |app: &mut Self| &mut app.chat);
         if let Some(request) = self.chat.send_heard(self.approval.is_open()) {
             changed = true;
             self.ask(request, tx);
@@ -652,7 +653,7 @@ impl App {
             // not.
             Update::Found(_, Found::Pull(PullFound::Log(Ok(log)))) => {
                 self.chat.returned(&log);
-                self.chat.log.came();
+                self.chat.log_came();
                 if self.layout.covers() {
                     self.go_back(tx);
                 }

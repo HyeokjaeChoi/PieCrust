@@ -99,7 +99,18 @@ impl Held {
         tx: &mut Tx,
         of: impl Fn(&mut S) -> Option<&mut Self> + 'static,
     ) {
-        let (now, hold) = (tx.clock(), hold(tx));
+        self.turn_for(hold(tx), tx, of);
+    }
+
+    /// [`turn`](Self::turn) for what has to be there for as long as `hold`. Then ask with
+    /// [`meant_for`](Self::meant_for) the same time.
+    pub(crate) fn turn_for<S: 'static>(
+        &mut self,
+        hold: Duration,
+        tx: &mut Tx,
+        of: impl Fn(&mut S) -> Option<&mut Self> + 'static,
+    ) {
+        let now = tx.clock();
         let time = Duration::try_from_secs_f64(now).unwrap_or_default();
         if self.standing.stood_still(time, hold) {
             self.sight.lose();
@@ -114,7 +125,17 @@ impl Held {
 
     /// Whether the press that a handler has now answers it.
     pub(crate) fn meant(&self, tx: &Tx) -> bool {
-        self.standing.is_meant(pressed_at(tx), hold(tx))
+        self.meant_for(hold(tx), pressed_at(tx))
+    }
+
+    pub(crate) fn meant_for(&self, hold: Duration, pressed: Duration) -> bool {
+        self.standing.is_meant(pressed, hold)
+    }
+
+    /// It is out of sight for now.
+    pub(crate) fn lose(&mut self) {
+        self.sight.lose();
+        self.standing.gone();
     }
 }
 

@@ -1410,7 +1410,7 @@ fn send<S>(state: &mut S, port: Port<S, Chat>, steers: bool, tx: &mut Tx) {
     }
     let pressed = pressed_at(tx);
     let chat = (port.get_mut)(state);
-    if chat.log.holds(pressed) {
+    if chat.holds_log(pressed) {
         return chat.say(LOG_UNREAD);
     }
     let seat = chat.seat;
