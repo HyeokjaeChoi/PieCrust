@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use piecrust_policy::Policy;
 use piecrust_policy::cost::Model;
 use piecrust_policy::domain::HostDenial;
+use piecrust_policy::images::By as Painter;
 use piecrust_policy::llm::shown;
 use piecrust_policy::makers::{self, Maker, own};
 use piecrust_policy::mcp::{self, Address};
@@ -25,7 +26,7 @@ use piecrust_policy::path::PathFlavor;
 use piecrust_policy::search::By;
 use piecrust_protocol::instructions::Instructions;
 use piecrust_protocol::{MAX_MODELS_FILE, MODELS_FILE};
-use piecrust_proxy::{Config, Makers, Proxy, Search, Spending};
+use piecrust_proxy::{Config, Makers, Pictures, Proxy, Search, Spending};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -41,7 +42,8 @@ use crate::commits::{Brought, Left, NotBrought};
 use crate::costs::{Costs, costs};
 use crate::hooks::{self, Hooks};
 use crate::host_command::Commands;
-use crate::index::{COSTS, SEARCHES};
+use crate::images::images;
+use crate::index::{COSTS, PICTURES, SEARCHES};
 use crate::mcp::{MCP_FILE, Mcp, mcp_account};
 use crate::memory::{self, Notes};
 use crate::plugins::Taken;
@@ -117,6 +119,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
     (
         "features/host-command/index.ts",
         include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
+    ),
+    (
+        "features/image/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/image/index.ts"),
     ),
     (
         "features/search/index.ts",
@@ -230,6 +236,7 @@ pub struct Started {
     spending: Spending,
     opened: Opened,
     search: Search,
+    images: Pictures,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
@@ -531,6 +538,7 @@ async fn begin(
     let copies = kept.map(|session| session.join("discarded"));
     let cost_record = kept.map(|session| session.join(COSTS));
     let search_record = kept.map(|session| session.join(SEARCHES));
+    let image_record = kept.map(|session| session.join(PICTURES));
     let own_id = session.clone();
 
     let own = Own {
@@ -776,8 +784,11 @@ async fn begin(
     // They keep their ports until there is a better one, so that it is not one of theirs.
     let mut set_aside = Vec::new();
     let (ask, pages) = mpsc::channel(1);
-    let ((spending, costs), search) =
-        part(move || Ok((costs(cost_record), search(search_record)))).await?;
+    let ((spending, costs), search, images) = part(move || {
+        let (search, images) = (search(search_record), images(image_record));
+        Ok((costs(cost_record), search, images))
+    })
+    .await?;
     let proxy = loop {
         let config = Config {
             makers: opened.makers.clone(),
@@ -791,6 +802,7 @@ async fn begin(
             browser: ask.clone(),
             spending: spending.clone(),
             search: search.clone(),
+            images: images.clone(),
             outside: outside.clone(),
         };
         let proxy = Proxy::start(config)
@@ -819,6 +831,7 @@ async fn begin(
         programs,
         models: proxy.models(),
         search: search.clone(),
+        images: images.clone(),
         mcp: mcp.clone(),
         pulls: proxy.pulls(),
         lines,
@@ -1045,6 +1058,7 @@ async fn begin(
         spending,
         opened,
         search,
+        images,
         surroundings,
         files,
         points,
@@ -1429,12 +1443,14 @@ impl Started {
     }
 
     /// Whether the session only plans from now on. When this returns with `true`, no push, new
-    /// host or host command is asked about or starts any more: see [`Approvals::plan`].
+    /// host or host command is asked about or starts any more: see [`Approvals::plan`]. No
+    /// description of an image leaves any more either.
     ///
     /// That the agent changes no file is only what the extension sees to. The rules of the sandbox
     /// are fixed when it starts. Fails if the extension could not be told, and the rest holds
     /// all the same.
     pub async fn plan(&self, plans: bool) -> io::Result<()> {
+        self.images.plan(plans);
         self.approvals.plan(plans).await;
         self.mark(PLANS, plans).await
     }
@@ -1546,6 +1562,26 @@ impl Started {
     /// does, and a search that has left already is answered.
     pub fn search(&self, by: Option<&'static By>) {
         self.search.switch(by);
+    }
+
+    /// The same for the images, with [`images`](Self::images).
+    pub fn opening_images(
+        &self,
+        by: &'static Painter,
+    ) -> Option<impl Future<Output = Result<(), Refusal>> + Send + use<>> {
+        let (images, opened) = (self.images.clone(), self.opened.clone());
+        (!images.keys().is_open(by.maker)).then_some(async move {
+            if images.is_lost() {
+                return Err(Refusal::Images);
+            }
+            opened.open_in(images.keys(), by.maker).await
+        })
+    }
+
+    /// Who makes images for the agent from now on. Only the user says so. With `None` nobody does,
+    /// and one that was asked for already still comes.
+    pub fn images(&self, by: Option<&'static Painter>) {
+        self.images.switch(by);
     }
 
     /// The servers that run in the sandbox.

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 #[cfg(not(unix))]
 use piecrust_core::{FilePath, Text};
+use piecrust_policy::images::By as Painter;
 use piecrust_policy::makers::Maker;
 use piecrust_policy::search::By;
 #[cfg(not(unix))]
@@ -268,6 +269,17 @@ impl Started {
     }
 
     pub fn search(&self, _by: Option<&'static By>) {
+        match self.never {}
+    }
+
+    pub fn opening_images(
+        &self,
+        _by: &'static Painter,
+    ) -> Option<std::future::Ready<Result<(), Refusal>>> {
+        match self.never {}
+    }
+
+    pub fn images(&self, _by: Option<&'static Painter>) {
         match self.never {}
     }
 

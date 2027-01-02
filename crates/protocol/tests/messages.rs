@@ -41,7 +41,7 @@ use piecrust_protocol::servers::Server;
 use piecrust_protocol::terminal::{BOLD, COLORS, INVERSE, Modes, Run, Screen, TerminalAsk};
 use piecrust_protocol::{
     Ask, Attached, Broken, Changes, Environment, Found, Hello, Incoming, MAX_FRAME, MAX_TO_SESSION,
-    MAX_TO_UI, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, WebSearch, encode,
+    MAX_TO_UI, NewImage, PROTOCOL, Places, SessionId, ToSession, ToUi, Token, WebSearch, encode,
 };
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
@@ -120,7 +120,9 @@ fn events() -> Vec<Event> {
             }
             Event::Ordered(Order::Search(Some(_))) => Event::Ordered(Order::Search(None)),
             Event::Ordered(Order::Search(None)) => Event::Ordered(Order::Advice(true)),
-            Event::Ordered(Order::Advice(_)) => Event::PromptAnswered(1, PromptAnswer::Started),
+            Event::Ordered(Order::Advice(_)) => Event::Ordered(Order::Images(Some("xai".into()))),
+            Event::Ordered(Order::Images(Some(_))) => Event::Ordered(Order::Images(None)),
+            Event::Ordered(Order::Images(None)) => Event::PromptAnswered(1, PromptAnswer::Started),
             Event::PromptAnswered(_, PromptAnswer::Started) => {
                 Event::PromptAnswered(1, PromptAnswer::Queued)
             }
@@ -210,7 +212,10 @@ fn events() -> Vec<Event> {
             Event::Costs(_) => Event::Searches(None),
             Event::Searches(None) => Event::Searches(Some("Anthropic".into())),
             Event::Searches(Some(_)) => Event::SearchAwaits("Anthropic".into()),
-            Event::SearchAwaits(_) => Event::GoalNext,
+            Event::SearchAwaits(_) => Event::Images(None),
+            Event::Images(None) => Event::Images(Some("xAI".into())),
+            Event::Images(Some(_)) => Event::ImagesAwait("xAI".into()),
+            Event::ImagesAwait(_) => Event::GoalNext,
             Event::GoalNext => Event::HarnessExited,
             // They have a line each, below.
             Event::Reported(_) => return events,
@@ -400,7 +405,7 @@ fn approvals() -> Vec<approval::Event> {
 /// A session with every kind of item, and with a block and a tool call that are still open.
 fn session() -> Session {
     let mut events = events();
-    events.truncate(events.len() - 8);
+    events.truncate(events.len() - 11);
     events.push(Event::BlockStarted {
         block: 7,
         content: Block::Tool {
@@ -577,6 +582,21 @@ fn environment() -> Environment {
                 instead: Vec::new(),
             },
         ]),
+        images: Some(vec![
+            image(1_800_000_000, None, Some(40_000)),
+            image(1_800_000_060, Some(true), None),
+            image(1_800_000_119, Some(false), None),
+        ]),
+    }
+}
+
+fn image(at: u64, left: Option<bool>, cost: Option<u64>) -> NewImage {
+    NewImage {
+        at,
+        words: Text::new("fox · 보내지 않음"),
+        by: Text::new("xAI"),
+        left,
+        cost,
     }
 }
 
@@ -601,6 +621,9 @@ fn cp15_ui_hides_something_that_is_open() {
             "방금 · 나가지 않음 · third",
             "방금 · second (검색한 모델이 바꾼 말: other, words)",
             "1분 전 · 나갔는지 모름 · first",
+            "방금 · xAI · 보내지 않음 · fox · 보내지 않음",
+            "방금 · xAI · 보냄 · 비용 모름 · fox · 보내지 않음",
+            "1분 전 · xAI · 보냈는지 모름 · 약 $0.04 · fox · 보내지 않음",
             "github.com/a/b",
             "localhost:5432",
             "node 24.0.0",
@@ -619,10 +642,12 @@ fn cp15_ui_hides_something_that_is_open() {
     assert_ne!(note(Some("n")), note(None));
     // A list that cannot be read is not an empty one.
     let mut lost = environment();
-    lost.searches = None;
+    (lost.searches, lost.images) = (None, None);
     let sections = lost.sections(None, 0);
-    let searches = sections.iter().find(|part| part.title == "웹 검색");
-    assert!(searches.unwrap().lines[0].contains("읽지 못했습니다"));
+    for list in ["웹 검색", "이미지 만들기"] {
+        let list = sections.iter().find(|part| part.title == list);
+        assert!(list.unwrap().lines[0].contains("읽지 못했습니다"));
+    }
     // New files that the session has hidden are said, and also that nobody could count them.
     let hiding = |hidden| {
         let (diff, paths, cut) = (Text::new(""), Vec::new(), None);
@@ -1957,6 +1982,7 @@ fn any_event() -> impl Strategy<Value = Event> {
             .prop_map(|(text, runs)| Event::Ordered(Order::Goal { text, runs })),
         Just(Event::GoalNext),
         proptest::option::of(hostile_text()).prop_map(Event::Searches),
+        proptest::option::of(hostile_text()).prop_map(Event::Images),
         (block.clone(), any_block())
             .prop_map(|(block, content)| Event::BlockStarted { block, content }),
         (block.clone(), hostile_text()).prop_map(|(block, text)| Event::BlockGrew { block, text }),

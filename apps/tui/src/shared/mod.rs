@@ -3,6 +3,7 @@
 pub(crate) mod aim;
 pub(crate) mod consent;
 pub(crate) mod draft;
+pub(crate) mod key_page;
 pub(crate) mod keys;
 pub(crate) mod menu;
 pub(crate) mod scroll;

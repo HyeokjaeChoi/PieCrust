@@ -16,7 +16,7 @@ use piecrust_client::{
 use piecrust_core::keys::how;
 use piecrust_core::status::Order;
 use piecrust_core::{
-    Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, quoted, search, step,
+    Event, Item, MessageEnd, PromptAnswer, Session, Text, Turn, images, quoted, search, step,
 };
 use serde_json::json;
 
@@ -56,13 +56,14 @@ enum Phase {
         again: Option<Instant>,
     },
     Opening,
-    /// Chooses model and effort, sets the limit and turns on the search, before the prompt.
+    /// Chooses model and effort, sets the limit, turns on the search and the images, before the prompt.
     Choosing {
         since: Instant,
         model: bool,
         effort: bool,
         limit: bool,
         search: bool,
+        images: bool,
     },
     Running {
         sent: bool,
@@ -398,6 +399,7 @@ impl Run {
             effort: false,
             limit: false,
             search: false,
+            images: false,
         };
     }
 
@@ -435,6 +437,7 @@ impl Run {
             effort: mut effort_ordered,
             limit: mut limit_ordered,
             search: mut search_ordered,
+            images: mut images_ordered,
         } = self.phase
         else {
             return;
@@ -521,6 +524,26 @@ impl Run {
                 search_ordered = true;
             }
         }
+        if let Some(by) = self.args.images
+            && ready
+        {
+            let name = Some(by.maker.name);
+            ready = self.session.images().map(Text::as_str) == name && !self.session.images_wait();
+            let mut choices = images::choices(&self.session).into_iter();
+            if let Some(choice) = choices.find(|choice| choice.by == by)
+                && !ready
+                && !images_ordered
+            {
+                if !choice.has_key {
+                    let name = by.maker.name;
+                    let why = format!("{name}의 API key가 없습니다. {}", how(by.maker));
+                    return self.stop(Outcome::Failed(why));
+                }
+                self.say("notice", &choice.about);
+                order = Some(choice.order());
+                images_ordered = true;
+            }
+        }
         if ready {
             self.send(Command::Submit(self.prompt.clone()));
             self.phase = Phase::Running { sent: false };
@@ -535,9 +558,11 @@ impl Run {
             effort: effort_ordered,
             limit: limit_ordered,
             search: search_ordered,
+            images: images_ordered,
         };
         if since.elapsed() > PATIENCE {
-            let why = "모델, 추론 강도, 비용 한도, 웹 검색을 정하지 못했습니다".to_owned();
+            let why =
+                "모델, 추론 강도, 비용 한도, 웹 검색, 이미지 만들기를 정하지 못했습니다".to_owned();
             self.stop(Outcome::Failed(why));
         }
     }
@@ -762,6 +787,7 @@ mod tests {
                 effort: false,
                 limit: false,
                 search: false,
+                images: false,
             },
             report: Report::new(json),
             id: "0000000000000001".to_owned(),
@@ -799,6 +825,7 @@ mod tests {
             effort: false,
             limit: false,
             search: false,
+            images: false,
         };
         run.choose();
         let by = || "Anthropic".to_owned();
@@ -825,6 +852,7 @@ mod tests {
             effort: false,
             limit: false,
             search: false,
+            images: false,
         };
         let model = || Model {
             id: Text::new("m"),
@@ -881,6 +909,7 @@ mod tests {
                 effort: false,
                 limit: false,
                 search: false,
+                images: false,
             };
             run.choose();
             let Some((Outcome::Failed(unknown), _)) = &run.ending else {
@@ -962,6 +991,7 @@ mod tests {
                 effort: false,
                 limit: false,
                 search: false,
+                images: false,
             };
             run.choose();
             run
@@ -980,6 +1010,55 @@ mod tests {
             assert!(matches!(run.phase, Phase::Choosing { search: true, .. }));
             let said = run.report.said.borrow();
             assert!(said.iter().any(|line| line.contains(gets)), "{said:?}");
+        }
+    }
+
+    /// The option is a yes to one company, and its key has to be there.
+    #[test]
+    fn cp35_headless_run_goes_on_without_the_images_or_with_another_company() {
+        let asked = |model: &str| {
+            let mut run = running(false);
+            let models = vec![Model {
+                id: Text::new(model),
+                name: Text::new("m"),
+            }];
+            drop(step(
+                &mut run.session,
+                Event::Reported(Said::Models(models)),
+            ));
+            run.args.images = images::named("openai");
+            run.phase = Phase::Choosing {
+                since: Instant::now(),
+                model: false,
+                effort: false,
+                limit: false,
+                search: false,
+                images: false,
+            };
+            run.choose();
+            run
+        };
+        // The key of another company that makes them is no help.
+        let run = asked("grok-4.7");
+        let ended = &run.ending;
+        let why = "OpenAI의 API key가 없습니다.";
+        assert!(matches!(ended, Some((Outcome::Failed(said), _)) if said.starts_with(why)));
+
+        let mut run = asked("gpt-6-luna");
+        assert!(matches!(run.phase, Phase::Choosing { images: true, .. }));
+        let said = run.report.said.borrow().join("\n");
+        assert!(said.contains("묻지 않고 OpenAI로 나가고"), "{said}");
+        let by = |name: &str| Some(name.to_owned());
+        for (event, begins) in [
+            (Event::Images(None), false),
+            (Event::Images(by("xAI")), false),
+            (Event::ImagesAwait("OpenAI".to_owned()), false),
+            (Event::Images(by("OpenAI")), true),
+        ] {
+            drop(step(&mut run.session, event.clone()));
+            run.choose();
+            let began = matches!(run.phase, Phase::Running { .. });
+            assert_eq!(began, begins, "{event:?}");
         }
     }
 
