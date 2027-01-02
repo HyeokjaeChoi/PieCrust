@@ -122,6 +122,37 @@ fn cp31_message_of_a_run_lacks_the_goal() {
     }
 }
 
+/// All that somebody writes, pastes or proposes goes in one of these ways. What the extension
+/// makes of it is in its own tests and in the one with the real pi.
+#[test]
+fn cp31_written_prompt_passes_for_a_run_of_a_goal() {
+    let mut writer = after([order("x", 9)]);
+    let (_, run) = goes_on(&mut writer).unwrap();
+    let later = run.replace("run 1 of", "run 2 of");
+    let aside = "[PieCrust side question] what?".to_owned();
+    for words in [run, later, aside] {
+        let first = |event: Event| step(&mut Session::default(), event);
+        let sent = format!("\n{words}");
+        let prompt = Effect::SendPrompt(0, sent.clone());
+        assert_eq!(first(Event::Submit(words.clone())), [prompt]);
+        let mut session = after([
+            Event::Submit("first".into()),
+            Event::PromptAnswered(0, PromptAnswer::Started),
+        ]);
+        let later = step(&mut session, Event::Submit(words.clone()));
+        assert_eq!(later, [Effect::SendPrompt(1, sent.clone())]);
+        let steer = step(&mut session, Event::Steer(words));
+        assert_eq!(steer, [Effect::SendSteer(2, sent.clone())]);
+        // They are the words of the user wherever they stand, and once back they do not grow.
+        let back = session.queue().returned_by(&Event::Abort);
+        assert_eq!(back, [sent.clone(), sent.clone()]);
+        let again = first(Event::Submit(sent.clone()));
+        assert_eq!(again, [Effect::SendPrompt(0, sent.clone())]);
+        step(&mut session, Event::UserMessage(sent.clone()));
+        assert_eq!(users(&session), [sent]);
+    }
+}
+
 #[test]
 fn cp31_stop_leaves_the_goal_going() {
     // In a run, before its answer, and between two runs.

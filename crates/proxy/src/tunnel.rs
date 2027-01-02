@@ -9,10 +9,11 @@ use hyper::StatusCode;
 use hyper::body::Body;
 use hyper::client::conn::http1::{self, SendRequest};
 use hyper_util::rt::TokioIo;
-use piecrust_policy::domain::Host;
+use piecrust_policy::browser::{self, Address, Place};
+use piecrust_policy::domain::{Host, HostDenial};
 use piecrust_policy::tls::{self, Refusal};
 use piecrust_policy::tunnel::{Denial, is_public, target};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{oneshot, watch};
@@ -21,6 +22,16 @@ use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::rustls::pki_types::ServerName;
 
 use crate::{Answer, Question, Shared, leave, refusal};
+
+/// Whether the user has closed this host in their policy, for a request of this process itself.
+pub(crate) fn is_denied(shared: &Shared, host: &Host) -> bool {
+    let policy = shared.policy.lock();
+    match policy.map(|policy| policy.check_host(host)) {
+        Ok(Ok(()) | Err(HostDenial::NotListed | HostDenial::RefusedThisSession)) => false,
+        // After a panic in another thread nothing is known.
+        Ok(Err(HostDenial::DeniedByPolicy)) | Err(_) => true,
+    }
+}
 
 /// A connection to port 443 of `host`: resolved here, every address checked, and the
 /// connection made to an address that was checked, not to the name again.
@@ -70,8 +81,34 @@ where
     let stream = open(shared, host).await?;
     let name = ServerName::try_from(host.to_owned()).map_err(|_| None)?;
     let secured = timeout(shared.limits.dial_time, shared.tls.connect(name, stream)).await;
-    let secured = secured.map_err(|_| None)?.map_err(|_| None)?;
-    let (sender, connection) = http1::handshake(TokioIo::new(secured))
+    speak(secured.map_err(|_| None)?.map_err(|_| None)?).await
+}
+
+/// HTTP/1.1 with a server on this machine that the user has written down. Nothing is looked up, and
+/// nothing leaves the machine, so there is no TLS.
+pub(crate) async fn local<Content>(
+    shared: &Shared,
+    address: SocketAddr,
+) -> Result<(SendRequest<Content>, JoinSet<()>), Option<Answer>>
+where
+    Content: Body<Data: Send, Error: Into<Box<dyn Error + Send + Sync>>> + Send + 'static,
+{
+    if !address.ip().is_loopback() {
+        return Err(None);
+    }
+    let dialed = timeout(shared.limits.dial_time, shared.outside.dial(address)).await;
+    speak(dialed.map_err(|_| None)?.map_err(|_| None)?).await
+}
+
+/// The connection ends when the set is dropped.
+async fn speak<Content, Stream>(
+    stream: Stream,
+) -> Result<(SendRequest<Content>, JoinSet<()>), Option<Answer>>
+where
+    Content: Body<Data: Send, Error: Into<Box<dyn Error + Send + Sync>>> + Send + 'static,
+    Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (sender, connection) = http1::handshake(TokioIo::new(stream))
         .await
         .map_err(|_| None)?;
     let mut driver = JoinSet::new();
@@ -86,7 +123,12 @@ where
 pub(crate) struct Tunnel {
     name: Host,
     host: TcpStream,
+    /// The policy opens it, and can close it again.
+    by_policy: bool,
 }
+
+pub(crate) const NOT_OUTSIDE: &str =
+    "PieCrust refused this address: a page of the web reaches port 443 of public hosts only";
 
 /// A host that nobody has decided about. It is asked about, and the connection that needs it
 /// waits meanwhile.
@@ -124,7 +166,7 @@ fn decide(shared: &Shared, authority: &str) -> Result<Host, Denial> {
 }
 
 /// Waits for the answer about this host, for as long as whoever asks takes.
-async fn ask(shared: &Shared, host: Host) -> Result<(), &'static str> {
+pub(crate) async fn ask(shared: &Shared, host: Host) -> Result<(), &'static str> {
     let (answer, answered) = oneshot::channel();
     let question = Question::Host(HostQuestion { host, answer });
     let not_listed = "it is not in the policy's domains";
@@ -138,15 +180,18 @@ async fn ask(shared: &Shared, host: Host) -> Result<(), &'static str> {
 
 /// The host's end of the tunnel that an authenticated `CONNECT` asks for.
 pub(crate) async fn connect(shared: &Shared, authority: &str) -> Result<Tunnel, Answer> {
-    let mut decision = decide(shared, authority);
-    if let Err(Denial::NotListed(host)) = decision {
+    if let Err(Denial::NotListed(host)) = decide(shared, authority) {
         ask(shared, host).await.map_err(|reason| {
             let message = format!("PieCrust refused this host: {reason}");
             refusal(StatusCode::FORBIDDEN, &message)
         })?;
-        decision = decide(shared, authority);
     }
-    let name = decision.map_err(|denial| {
+    decided(shared, authority).await
+}
+
+/// The same for a host that is open already. Nobody is asked about another one.
+pub(crate) async fn decided(shared: &Shared, authority: &str) -> Result<Tunnel, Answer> {
+    let name = decide(shared, authority).map_err(|denial| {
         let message = match denial {
             Denial::Port => "PieCrust refused this tunnel: only port 443 of a host is tunnelled",
             Denial::Host => "PieCrust refused this tunnel: the target is not a host name",
@@ -160,7 +205,26 @@ pub(crate) async fn connect(shared: &Shared, authority: &str) -> Result<Tunnel, 
         refusal(StatusCode::FORBIDDEN, message)
     })?;
     let host = open(shared, &name.to_string()).await?;
-    Ok(Tunnel { name, host })
+    Ok(Tunnel {
+        name,
+        host,
+        by_policy: true,
+    })
+}
+
+/// The same for a page of the user's own, in which the policy of the sandbox has no say.
+pub(crate) async fn anywhere(shared: &Shared, authority: &str) -> Result<Tunnel, Answer> {
+    let address = browser::address(&format!("https://{authority}/"));
+    let name = match address.as_ref().map(Address::place) {
+        Ok(Place::Outside(host)) => host.clone(),
+        _ => return Err(refusal(StatusCode::FORBIDDEN, NOT_OUTSIDE)),
+    };
+    let host = open(shared, &name.to_string()).await?;
+    Ok(Tunnel {
+        name,
+        host,
+        by_policy: false,
+    })
 }
 
 impl Tunnel {
@@ -181,6 +245,18 @@ impl Tunnel {
         }
     }
 
+    /// The same for a client that is trusted to name the host it was given: nothing is read.
+    pub(crate) async fn carry_unread(
+        mut self,
+        shared: &Arc<Shared>,
+        client: TcpStream,
+        early: &[u8],
+    ) {
+        if self.host.write_all(early).await.is_ok() {
+            self.relay(shared, client).await;
+        }
+    }
+
     /// Each direction in a task of its own. Once a side has finished, the other gets a little
     /// time for what is on its way: a side that has left looks the same as one that only
     /// sends no more, and the tunnel holds a place.
@@ -190,6 +266,7 @@ impl Tunnel {
         let open = Arc::new(Open {
             shared: shared.clone(),
             name: self.name,
+            by_policy: self.by_policy,
             moved: watch::Sender::new(Instant::now()),
         });
         // Dropping the set stops what is left in it and closes both connections.
@@ -243,6 +320,7 @@ impl Tunnel {
 struct Open {
     shared: Arc<Shared>,
     name: Host,
+    by_policy: bool,
     /// When bytes last went through, in either direction.
     moved: watch::Sender<Instant>,
 }
@@ -268,7 +346,8 @@ impl Open {
             }
             // The user may have refused the host since the tunnel was opened.
             let policy = self.shared.policy.lock();
-            if !policy.is_ok_and(|policy| policy.check_host(&self.name).is_ok()) {
+            let opens = policy.is_ok_and(|policy| policy.check_host(&self.name).is_ok());
+            if self.by_policy && !opens {
                 return false;
             }
             match timeout(idle, to.write_all(bytes)).await {

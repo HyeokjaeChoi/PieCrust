@@ -24,6 +24,8 @@ pub(crate) const CLAIM: &str = "goal";
 /// What a message to the model begins with that starts a run for a goal, and what stands before
 /// the words of the user in it.
 const HEAD: &str = "[PieCrust goal, run ";
+/// What every message of PieCrust that is none of the user begins with. Side questions have it too.
+const OURS: &str = "[PieCrust ";
 const WORDS: &str = "\n\nThe goal, in the user's words:\n";
 const ABOUT: &str = "PieCrust sends this message, not the user. The user has set a goal, and you \
 get the next run by yourself until it is reached or the runs are used up.
@@ -252,6 +254,17 @@ impl Goal {
 fn short(why: &str) -> Text {
     let end = why.floor_char_boundary(MAX_WHY);
     Text::new(why.get(..end).unwrap_or_default())
+}
+
+/// What goes to the harness for words that somebody wrote or pasted. The extension knows a message
+/// of ours by its very beginning alone, and then asks no hook of the user about it. A line break in
+/// front leaves the words as they are and is no such beginning.
+pub(crate) fn not_ours(words: String) -> String {
+    if words.starts_with(OURS) {
+        format!("\n{words}")
+    } else {
+        words
+    }
 }
 
 /// Reads a message that began a run for a goal: which run it is, and the words of the user. Code

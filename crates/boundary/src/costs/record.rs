@@ -35,6 +35,9 @@ struct Record {
     /// In seconds since 1970. A record from before this was kept has none.
     #[serde(default)]
     cuts: Vec<u64>,
+    /// A record from before there were teams has none.
+    #[serde(default)]
+    given: u64,
 }
 
 impl Record {
@@ -49,6 +52,7 @@ impl Record {
             fallbacks: names(&kept.choices.fallbacks),
             advice: kept.choices.advice,
             cuts: kept.cuts.iter().map(Duration::as_secs).collect(),
+            given: kept.given,
         }
     }
 
@@ -67,6 +71,7 @@ impl Record {
                 )
             },
             cuts: self.cuts.iter().copied().map(Duration::from_secs).collect(),
+            given: self.given,
         }
     }
 }
@@ -113,19 +118,26 @@ pub(crate) fn costs(file: Option<PathBuf>) -> (Spending, Costs) {
     (spending, costs)
 }
 
-/// Begins the record of a session that is branched from another, with the limit and the choices of
-/// the other and nothing spent. The answers that were cut off go with it, or a branch would allow
-/// some more. Returns what the new one begins with.
-pub(crate) fn hand_on(from: &PathBuf, to: PathBuf) -> io::Result<Cost> {
+/// Begins the record of a session that is made from another, with the choices of the other and
+/// nothing spent. `limit` makes the new one of that of the other. The answers that were cut off go
+/// with it, or the new one would allow some more. Returns what the new one begins with.
+pub(crate) fn hand_on(
+    from: &PathBuf,
+    to: PathBuf,
+    limit: impl FnOnce(Option<u64>) -> Option<u64>,
+) -> io::Result<Cost> {
     let ledger = ledger(Some(from));
     if ledger.is_damaged() {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    let kept = ledger.kept();
     let begins = Kept {
+        limit: limit(kept.limit),
         spent: 0,
         uncounted: 0,
         guessed: 0,
-        ..ledger.kept()
+        given: 0,
+        ..kept
     };
     write(&to, &begins)?;
     Ok(costs(Some(to)).1.now())
@@ -201,7 +213,7 @@ mod tests {
         let text = WHOLE.replace('}', r#","cuts":[1798000000]}"#);
         let from = record("branch", Some(&text));
         let to = from.with_file_name("branch.json");
-        hand_on(&from, to.clone()).unwrap();
+        hand_on(&from, to.clone(), |limit| limit).unwrap();
         let kept = |file| ledger(Some(file)).kept();
         let wanted = Kept {
             spent: 0,

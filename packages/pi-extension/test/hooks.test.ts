@@ -223,6 +223,8 @@ test("cp31_hook_is_asked_about_the_message_that_lets_a_goal_go_on", watched, asy
   assert(!pi.has("asked"), "a hook was asked about a run that goes on");
   // The first run carries what the user has just set, and a hook may refuse it.
   assert.deepEqual(await pi.input(message(1), { source: "rpc" }), HANDLED);
+  // So is one that somebody wrote: crates/core puts a line break before it.
+  assert.deepEqual(await pi.input(`\n${message(2)}`, { source: "rpc" }), HANDLED);
 });
 
 test("cp29_stop_hook_never_ends", watched, async () => {

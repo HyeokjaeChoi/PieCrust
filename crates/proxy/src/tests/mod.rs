@@ -4,16 +4,19 @@
 //! broken when the test fails.
 
 mod ask;
+mod browser;
 mod decisions;
 mod git;
 mod host_command;
 mod hostile;
+mod images;
 #[cfg(unix)]
 mod listener;
 mod llm;
 mod makers;
 mod mcp;
 mod oauth;
+mod pull;
 mod push;
 mod search;
 mod serve;
@@ -32,6 +35,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::approval::{Action, Answer, Approved, Effect, Event, UiId, step};
 use piecrust_policy::cost::{Kept, Ledger};
 use piecrust_policy::domain::Host;
+use piecrust_policy::images::Pictured;
 use piecrust_policy::makers::ANTHROPIC;
 use piecrust_policy::mcp::{Address, Name, Remote};
 use piecrust_policy::path::PathFlavor;
@@ -49,8 +53,8 @@ use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
 use crate::{
-    Config, Fake, GitToken, Keep, Limits, Makers, McpToken, News, Proxy, Question, Search, Shelf,
-    Spending, provider,
+    Config, Fake, GitToken, Keep, Limits, Makers, McpToken, News, PageRequest, Pictures, Proxy,
+    Question, Search, Shelf, Spending, provider,
 };
 
 /// Stands for the user's key. It must show up at the fake LLM API and nowhere else.
@@ -154,6 +158,8 @@ struct World {
     policy: Arc<Mutex<Policy>>,
     asked: Arc<Mutex<Vec<String>>>,
     dialed: Arc<Mutex<Vec<SocketAddr>>>,
+    /// What the agent asks of its browser.
+    browser: mpsc::Receiver<PageRequest>,
     /// Where the packs of waiting pushes are stored. Of this world alone.
     packs: Packs,
     spending: Spending,
@@ -161,11 +167,16 @@ struct World {
     records: Records,
     search: Search,
     keeping: Keeping,
+    images: Pictures,
+    picturing: Picturing,
     makers: Makers,
 }
 
 /// What a test does when the list of searches is written.
 type Keeping = Arc<Mutex<Box<dyn FnMut(&[Searched]) -> io::Result<()> + Send>>>;
+
+/// The same for the images.
+type Picturing = Arc<Mutex<Box<dyn FnMut(&[Pictured]) -> io::Result<()> + Send>>>;
 
 /// What was written down of the costs, the last one last.
 #[derive(Clone, Default)]
@@ -259,6 +270,7 @@ impl World {
         let packs = format!("piecrust-packs-{:016x}", RandomState::new().hash_one(0_u8));
         let packs = std::env::temp_dir().join(packs);
         std::fs::create_dir(&packs).unwrap();
+        let (ask, browser) = mpsc::channel(1);
         let records = Records::default();
         let (spending, news) = Spending::new(Ledger::default(), records.keep());
         let keeping: Keeping = Arc::new(Mutex::new(Box::new(|_| Ok(()))));
@@ -266,6 +278,10 @@ impl World {
         let keep = move |listed: &[Searched]| keep.lock().unwrap()(listed);
         let search = Search::new(Some(Vec::new()), Arc::new(keep));
         search.keys().open(&ANTHROPIC, KEY.into()).unwrap();
+        let picturing: Picturing = Arc::new(Mutex::new(Box::new(|_| Ok(()))));
+        let keep = Arc::clone(&picturing);
+        let keep = move |listed: &[Pictured]| keep.lock().unwrap()(listed);
+        let images = Pictures::new(Some(Vec::new()), Arc::new(keep));
         let makers = Makers::default();
         makers.open(&ANTHROPIC, KEY.into()).unwrap();
         makers.choose(Some(&ANTHROPIC));
@@ -278,8 +294,10 @@ impl World {
             policy: policy.clone(),
             packs: packs.clone(),
             questions,
+            browser: ask,
             spending: spending.clone(),
             search: search.clone(),
+            images: images.clone(),
             outside: fake.into(),
         };
         let proxy = Proxy::start_with(config, limits).await.unwrap();
@@ -290,12 +308,15 @@ impl World {
             policy,
             asked,
             dialed,
+            browser,
             packs: Packs(packs),
             spending,
             news,
             records,
             search,
             keeping,
+            images,
+            picturing,
             makers,
         }
     }
@@ -518,6 +539,21 @@ async fn llm(acceptor: TlsAcceptor, answer: &'static str) -> (SocketAddr, mpsc::
         }
     };
     (tls_server(acceptor, serve).await, requests)
+}
+
+/// The same without TLS, like a server of the user's own on this machine.
+async fn plain_llm(answer: &'static str) -> (SocketAddr, mpsc::Receiver<Seen>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (seen, requests) = mpsc::channel(16);
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            seen.send(read_request(&mut stream).await).await.unwrap();
+            stream.write_all(answer.as_bytes()).await.unwrap();
+        }
+    });
+    (address, requests)
 }
 
 /// A proxy whose LLM API gives `answer`.

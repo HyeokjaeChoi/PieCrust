@@ -23,8 +23,11 @@ use piecrust_protocol::plugins::{
     self, Candidate, Hook, Plugin, Plugins, Shown, Turned, When, Whose, Words,
 };
 use piecrust_protocol::points::{Effect, Listed, Look, Mark, WayBack, WaysBack};
+use piecrust_protocol::pull::{
+    self, Actions, Checks, Form, Job as FailedJob, Opening, Pull, PullAsk, PullFound, Statuses,
+};
 use piecrust_protocol::terminal::{BOLD, Run, Screen};
-use piecrust_protocol::{Changes, Environment, SessionId, WebSearch};
+use piecrust_protocol::{Changes, Environment, NewImage, SessionId, WebSearch};
 
 /// With text that would like to be a member of its own, and a sign that no screen draws.
 pub const MCP_ARGUMENTS: &str = r#"{"title":"로그인 오류, \"priority\": 1","body":"첫 줄\n둘째 줄\u202e","labels":["bug","한 줄에 다 들어가지 않는 긴 이름표 한 줄에 다 들어가지 않는 긴 이름표 끝"],"parent":{}}"#;
@@ -355,6 +358,59 @@ pub fn remembering(texts: &[&str]) -> Vec<Event> {
             failed: false,
         });
     }
+    events.push(Event::RunSettled);
+    events
+}
+
+/// A proposal of three parts, the second long enough to scroll.
+pub fn team() -> [(String, String); 3] {
+    let long: Vec<String> = (1..=30)
+        .map(|at| {
+            format!("{at}. 줄 나누기를 쓰는 곳을 하나 골라 CRLF 파일로도 같은 답이 나오는지 본다.")
+        })
+        .collect();
+    [
+        (
+            "파서 고치기".to_owned(),
+            "src/parser.rs의 줄 나누기를 `lines()`로 바꾼다.".to_owned(),
+        ),
+        ("쓰는 곳 살피기".to_owned(), long.join("\n")),
+        (
+            "테스트 더하기".to_owned(),
+            "줄바꿈으로 끝나는 파일과 아닌 파일의 줄 수를 비교하는 테스트를 더한다.".to_owned(),
+        ),
+    ]
+}
+
+/// The tool `propose_parts` called for [`team`].
+pub fn team_session() -> Vec<Event> {
+    dividing(&team())
+}
+
+/// The tool `propose_parts` called once for these parts, as title and text.
+pub fn dividing(parts: &[(String, String)]) -> Vec<Event> {
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|(title, text)| serde_json::json!({ "title": title, "text": text }))
+        .collect();
+    let (call, name) = ("0".to_owned(), "propose_parts".to_owned());
+    let input = serde_json::json!({ "parts": parts }).to_string();
+    let mut events = prompt("이 작업을 나눠서 해 줘");
+    events.extend(message(&[Block::Tool {
+        call: call.clone(),
+        name: name.clone(),
+        input: input.clone(),
+    }]));
+    events.push(Event::ToolStarted {
+        call: call.clone(),
+        name,
+        input,
+    });
+    events.push(Event::ToolFinished {
+        call,
+        output: "Proposed.".into(),
+        failed: false,
+    });
     events.push(Event::RunSettled);
     events
 }
@@ -1091,6 +1147,19 @@ pub fn two_makers() -> Event {
     Event::Reported(Report::Models(models.to_vec()))
 }
 
+/// The models of a user with the key of one company that makes images.
+pub fn painters() -> Event {
+    let models = [
+        ("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+        ("gpt-6-luna", "GPT-6 Luna"),
+    ];
+    let models = models.map(|(id, name)| Model {
+        id: Text::new(id),
+        name: Text::new(name),
+    });
+    Event::Reported(Report::Models(models.to_vec()))
+}
+
 /// What a session has cost with a limit, a fast model and another model that has answered.
 pub fn costs() -> Cost {
     let texts = |ids: &[&str]| ids.iter().map(|id| Text::new(id)).collect();
@@ -1129,6 +1198,13 @@ pub fn environment() -> Environment {
             words: Text::new("winnow 1.0 migration"),
             left: Some(true),
             instead: texts(&["winnow 1.0 guide"]),
+        }]),
+        images: Some(vec![NewImage {
+            at: u64::MAX,
+            words: Text::new("a small flat icon of a parser, two colors"),
+            by: Text::new("OpenAI"),
+            left: Some(true),
+            cost: Some(43_570),
         }]),
     }
 }
@@ -1712,5 +1788,105 @@ pub fn tools() -> Vec<Event> {
             failed,
         }));
     }
+    events
+}
+
+/// A small JPEG of a made-up page, 640 by 480, in base64.
+pub const PAGE_JPEG: &str = include_str!("page.jpg.b64");
+/// What GitHub would answer about the pushed branch of [`git`], made up.
+pub fn pull(ask: &PullAsk) -> PullFound {
+    let page = |rest: &str| format!("https://github.com/owner/parser/{rest}");
+    let commit = || Text::new(&"a2".repeat(20));
+    match ask {
+        PullAsk::Form { repository, branch } => PullFound::Form(Ok(Box::new(Form {
+            id: "1".into(),
+            repository: repository.clone(),
+            branch: branch.clone(),
+            base: Text::new("develop"),
+            public: true,
+            commit: commit(),
+            pushed: None,
+            open: None,
+        }))),
+        PullAsk::Open(wanted) => PullFound::Open(Opening::Opened {
+            pull: Pull {
+                number: 12,
+                title: Text::new(&wanted.title),
+                base: Text::new(&wanted.base),
+                draft: wanted.draft,
+                page: page("pull/12"),
+            },
+            moved: false,
+        }),
+        PullAsk::Checks { .. } => PullFound::Checks(Ok(Box::new(Checks {
+            commit: commit(),
+            pushed: None,
+            open: Ok(None),
+            actions: Ok(Actions {
+                line: Text::new("실행 2개: 실패 1, 진행 중 1"),
+                runs: vec![
+                    pull::Run {
+                        name: Text::new("ci"),
+                        standing: Text::new("실패"),
+                        mark: pull::Mark::Bad,
+                        page: page("actions/runs/1"),
+                        failed: Ok(vec![FailedJob {
+                            id: 7,
+                            name: Text::new("test"),
+                            step: Some(Text::new("cargo nextest")),
+                            page: page("actions/runs/1/job/7"),
+                        }]),
+                    },
+                    pull::Run {
+                        name: Text::new("docs"),
+                        standing: Text::new("진행 중"),
+                        mark: pull::Mark::Other,
+                        page: page("actions/runs/2"),
+                        failed: Ok(Vec::new()),
+                    },
+                ],
+                left_out: None,
+            }),
+            statuses: Ok(Statuses {
+                line: Text::new("커밋 상태 1개: 성공 1"),
+                all: vec![pull::Status {
+                    name: Text::new("deploy/preview"),
+                    standing: Text::new("성공"),
+                    mark: pull::Mark::Good,
+                    about: Text::new("미리보기"),
+                    link: Some("https://preview.example.com/parser".into()),
+                }],
+            }),
+            at: 1_798_761_600,
+            paused: None,
+            goes_on: true,
+        }))),
+        PullAsk::Log { job, .. } => {
+            PullFound::Log(Ok(format!("job {job}의 로그입니다\nassertion failed\n")))
+        }
+    }
+}
+
+/// A conversation in which the agent has proposed a text for a pull request.
+pub fn proposing(title: &str, body: &str) -> Vec<Event> {
+    let mut events = prompt("PR에 쓸 글을 제안해 줘");
+    let (call, name) = ("propose".to_owned(), pull::PROPOSE.to_owned());
+    let input = serde_json::json!({ "title": title, "body": body }).to_string();
+    events.extend(message(&[Block::Tool {
+        call: call.clone(),
+        name: name.clone(),
+        input: input.clone(),
+    }]));
+    events.push(Event::ToolStarted {
+        call: call.clone(),
+        name,
+        input,
+    });
+    events.push(Event::ToolFinished {
+        call,
+        output: "Proposed.".into(),
+        failed: false,
+    });
+    events.push(Event::RunSettled);
     events
 }

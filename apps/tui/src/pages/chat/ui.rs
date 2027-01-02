@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use piecrust_client::attach::{Attachment, Tray};
 use piecrust_client::files::{Files, Mark};
+use piecrust_client::parts;
 use piecrust_client::size;
 use piecrust_client::slash::Offer;
 use piecrust_client::voice::Dictation;
@@ -17,7 +18,7 @@ use ratatui::widgets::{Clear, Widget};
 
 use super::fences;
 use super::find::Find;
-use super::layout::{Part, Row};
+use super::layout::{Part, Row, is_quoted, means};
 use super::model::{Chat, draft_width, goes_on};
 use crate::shared::aim;
 use crate::shared::keys::Key;
@@ -38,6 +39,8 @@ pub(crate) struct About<'a> {
     pub(crate) seconds: Option<u64>,
     /// At the right end of the line over the input.
     pub(crate) status: &'a str,
+    /// The agent has proposed to divide the work.
+    pub(crate) proposed: bool,
 }
 
 impl Chat {
@@ -122,26 +125,33 @@ impl Chat {
             waiting
                 .push("샌드박스 안에서 바로 실행 · 계획 중에도 됨 · 결과는 모델도 봄".to_owned());
         }
-        let (lines, drawn) = attached(&self.tray, &self.reading(), most.into());
-        waiting.extend(lines);
-        waiting.extend(self.voice.as_ref().and_then(|voice| {
+        let voice = self.voice.as_ref().and_then(|voice| {
             let get = voice.offers_install().then_some(". 받기: /받아쓰기 받기");
             voice.status().map(|line| line + get.unwrap_or_default())
-        }));
+        });
+        // The files take what the input leaves, or it would be past the edge.
+        let taken = input_rows + 1 + waiting.len() + usize::from(voice.is_some());
+        let room = usize::from(area.height).saturating_sub(taken);
+        let (lines, drawn) = attached(&self.tray, &self.reading(), [most.into(), room], self.width);
+        waiting.extend(lines);
+        waiting.extend(voice);
         let under = input_rows + 1 + waiting.len();
         // Fast mode costs more, so it is said first, where a long line is not cut.
         let plan = session.aim();
-        let command = if session.goal().is_some() {
+        let parts = about.proposed.then(|| parts::PROPOSED.to_owned());
+        let command = if parts.is_some() {
+            "/나누기"
+        } else if session.goal().is_some() {
             "/목표"
         } else if session.plans() || session.status().todo_line().is_some() {
             "/할 일"
-        } else if session.searches().is_some() {
+        } else if session.searches().is_some() || session.images().is_some() {
             "/실행 환경"
         } else {
             "/비용"
         };
         let fast = session.is_fast().then(|| "빠른 모드".to_owned());
-        let words: Vec<String> = fast.into_iter().chain(plan).collect();
+        let words: Vec<String> = fast.into_iter().chain(parts).chain(plan).collect();
         // One that does not fit into the page is not to be seen.
         let all_fit = usize::from(area.height) >= under;
         // Only where it leaves a line of the conversation.
@@ -243,7 +253,7 @@ impl Chat {
                 ..place
             };
             let end = paint_clipped(buffer, half, &format!("/{name}"), theme::PLAIN);
-            let about_from = (end - place.x + theme::HINT_GAP).max(theme::COMMAND);
+            let about_from = (end.saturating_sub(place.x) + theme::HINT_GAP).max(theme::COMMAND);
             paint_clipped(buffer, indent(place, about_from), &about, theme::QUIET);
         }
     }
@@ -457,35 +467,67 @@ fn asked(question: Option<&Asked>, answers: bool, width: usize) -> Vec<String> {
 }
 
 /// The files that go with the next message, above the input, and those among them that a line
-/// says something of.
-fn attached(tray: &Tray, reading: &[String], most: usize) -> (Vec<String>, Vec<Arc<[u8]>>) {
+/// says something of. At `most` so many files, in so many rows.
+fn attached(
+    tray: &Tray,
+    reading: &[String],
+    [most, room]: [usize; 2],
+    columns: usize,
+) -> (Vec<String>, Vec<Arc<[u8]>>) {
+    const SECRET: &str = "비밀로 보입니다. 보내려면 같은 /첨부를 한 번 더";
     let files = tray.files();
-    if files.is_empty() && reading.is_empty() {
+    if files.is_empty() && reading.is_empty() || room == 0 {
         return Default::default();
     }
     let shown = most.min(4);
     let line = |file: &Attachment| {
         let kind = if file.is_image() { "그림" } else { "첨부" };
         let label = Text::new(&file.label());
-        let secret = if file.secret {
-            "  비밀로 보입니다. 보내려면 같은 /첨부를 한 번 더"
-        } else {
-            ""
-        };
-        let line = format!("{kind} · {}{secret}", label.as_str());
-        (line, Some(Arc::clone(&file.bytes)))
+        let mut lines = vec![format!("{kind} · {}", label.as_str())];
+        let beside = format!("{}  {SECRET}", lines[0]);
+        let columns = columns.saturating_sub(theme::INDENT.into());
+        if file.secret && width(&beside) <= columns {
+            lines = vec![beside];
+        } else if file.secret {
+            // The way on is never cut, however long the name is.
+            wrap(SECRET, 0, columns.saturating_sub(2), |start, end| {
+                let words = SECRET.get(start..end).unwrap_or_default();
+                lines.push(format!("  {words}"));
+            });
+        }
+        // Where there is no room for that, what to do stands before the name, which may be cut.
+        let short = format!("비밀 · 한 번 더 /첨부 · {}", label.as_str());
+        let short = if file.secret { short } else { lines[0].clone() };
+        (lines, short, Some(Arc::clone(&file.bytes)))
     };
-    let read = |name: &String| (format!("읽는 중 · {}", Text::new(name).as_str()), None);
-    // One that waits for a yes is never among those left out, and one that is being read is not
-    // before one that is ready.
+    let read = |name: &String| {
+        let line = format!("읽는 중 · {}", Text::new(name).as_str());
+        (vec![line.clone()], line, None)
+    };
+    // One that waits for a yes comes first. In a very low terminal there may be no row for it: then
+    // it is not drawn, and only what was drawn can be confirmed.
     let secrets = files.iter().filter(|file| file.secret);
     let others = files.iter().filter(|file| !file.secret);
     let lines = secrets.map(line).chain(reading.iter().map(read));
-    let (mut lines, drawn): (Vec<_>, Vec<_>) = lines.chain(others.map(line)).take(shown).unzip();
-    let more = (files.len() + reading.len()).saturating_sub(shown);
-    let more = (more > 0).then(|| format!("외 {more}개 · "));
-    lines.push(format!("{}/첨부 -: 첨부 빼기", more.unwrap_or_default()));
-    (lines, drawn.into_iter().flatten().collect())
+    let (mut shown_lines, mut drawn, mut more) = (Vec::new(), Vec::new(), 0);
+    for (at, (lines, short, file)) in lines.chain(others.map(line)).enumerate() {
+        // The last row says how many more there are. The first file is there in any case.
+        let left = room.saturating_sub(1).max(1) - shown_lines.len();
+        if at >= shown || left == 0 {
+            more += 1;
+            continue;
+        }
+        match lines.len() <= left {
+            true => shown_lines.extend(lines),
+            false => shown_lines.push(short),
+        }
+        drawn.extend(file);
+    }
+    if shown_lines.len() < room {
+        let more = (more > 0).then(|| format!("외 {more}개 · "));
+        shown_lines.push(format!("{}/첨부 -: 첨부 빼기", more.unwrap_or_default()));
+    }
+    (shown_lines, drawn)
 }
 
 /// Room for a list of so many rows below a line, at the end of `space`.
@@ -508,7 +550,7 @@ fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: (Op
         paint(buffer, inner, theme::QUOTE, theme::QUIET);
         paint_clipped(buffer, indent(area, theme::QUOTE_INDENT), text, style);
     };
-    let quoted = matches!(item, Item::Thinking(..) | Item::Tool(_));
+    let quoted = is_quoted(item);
     if matches!(item, Item::Announcement(_)) && line.part != Part::Gap {
         // The words of PieCrust. Nothing from the session gets into these columns.
         paint(buffer, area, theme::OURS_BESIDE, theme::OURS);
@@ -518,6 +560,10 @@ fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: (Op
     }
     match line.part {
         Part::Label => draw_label(buffer, inner, item, line.end, about),
+        Part::Means => {
+            let words = means(item).and_then(|means| means.get(line.start..line.end));
+            paint(buffer, inner, words.unwrap_or_default(), theme::PLAIN);
+        }
         Part::Body | Part::Input | Part::Output => {
             let text = part_text(item, line.part).get(line.start..line.end);
             let text = text.unwrap_or_default();
@@ -565,7 +611,7 @@ fn draw_find(frame: &mut Frame, area: Rect, find: &Find) {
 fn mark_words(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, words: &Words) {
     let (left, text) = match line.part {
         Part::Body | Part::Input | Part::Output => (
-            if matches!(item, Item::Thinking(..) | Item::Tool(_)) {
+            if is_quoted(item) {
                 theme::QUOTE_INDENT
             } else {
                 theme::INDENT

@@ -8,7 +8,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use piecrust_boundary::apart::{self, Apart};
@@ -23,6 +23,9 @@ use tokio::task::spawn_blocking;
 
 mod branch;
 mod import;
+mod parts;
+
+pub(crate) use parts::Team;
 
 use crate::door::Door;
 use crate::uis::{Served, now};
@@ -89,6 +92,7 @@ pub fn doctor(
         state_dir: state_dir.as_deref(),
         programs,
         has_llm_key,
+        own_servers: piecrust_boundary::add_own_servers(places.kept()),
     });
     print(serde_json::to_vec(&checks)).map(|()| ExitCode::SUCCESS)
 }
@@ -149,6 +153,7 @@ fn serve(
 ) -> Result<ExitCode, String> {
     let refused = |refusal: Refusal| refusal.to_string();
     let unknown = || format!("{id}: 그런 세션이 없습니다");
+    piecrust_boundary::add_own_servers(places.kept())?;
     if new.is_none() && !places.lock(id).exists() {
         return Err(unknown());
     }
@@ -172,6 +177,7 @@ fn serve(
             approvals: 0,
             from: None,
             apart: None,
+            part: None,
         },
         (None, None) => return Err(unknown()),
     };
@@ -224,6 +230,7 @@ struct Begun {
     unattended: Duration,
     silence: Duration,
     recording: Duration,
+    programs: Programs,
     /// What became of the files of the last process of this session, if it was killed.
     earlier: Vec<String>,
 }
@@ -305,6 +312,7 @@ async fn start_in(
         let made = spawn_blocking(move || folder.make(&id, wanted)).await;
         *about = made.map_err(|error| error.to_string()).flatten()?;
     }
+    let of_parts = programs.clone();
     let start = Start {
         session: id.clone(),
         workspace: about.workspace.clone(),
@@ -351,6 +359,7 @@ async fn start_in(
         unattended,
         silence,
         recording,
+        programs: of_parts,
         earlier: std::mem::take(earlier),
     })
 }
@@ -396,6 +405,30 @@ impl Folder {
     }
 }
 
+/// Takes the text of a part out of what is kept, on the disk, so that no process sends it again.
+/// An error says why it stays there.
+fn take_task(held: &Held, about: &mut About, has_model: bool) -> Result<Option<String>, String> {
+    let Some(part) = &mut about.part else {
+        return Ok(None);
+    };
+    let Some(task) = part.task.take() else {
+        return Ok(None);
+    };
+    let taken = match has_model {
+        true => held.write_about_on_disk(about).map_err(|error| {
+            format!("디스크에 적지 못했습니다: {error}. 세션을 끝내고 다시 여세요")
+        }),
+        false => Err("모델을 쓸 수 있게 한 뒤 세션을 끝내고 다시 여세요".to_owned()),
+    };
+    match (taken, &mut about.part) {
+        (Err(why), Some(part)) => {
+            part.task = Some(task);
+            Err(why)
+        }
+        _ => Ok(Some(task)),
+    }
+}
+
 /// Runs the session until it is over and everything of it is kept. `stop` ends it.
 async fn attend(
     begun: Begun,
@@ -410,8 +443,11 @@ async fn attend(
         unattended,
         silence,
         recording,
+        programs,
         earlier,
     } = begun;
+    // A part that has not begun yet.
+    let waits = about.part.as_ref().is_some_and(|part| part.task.is_some());
     let mut session = Session::default();
     if !about.first_prompt.is_empty() {
         let mut problems = Vec::new();
@@ -425,9 +461,10 @@ async fn attend(
                     );
                 }
             }
+            None if waits => {}
             None => problems.push("지난 대화를 화면에 되살리지 못했습니다."),
         }
-        if !held.record().exists() {
+        if !waits && !held.record().exists() {
             problems.push("에이전트의 기록이 남아 있지 않아, 에이전트는 지난 대화를 모릅니다.");
         }
         for problem in problems {
@@ -451,18 +488,34 @@ async fn attend(
     let name = name.and_then(|name| name.to_str());
     about.directory = name.and_then(|name| name.parse().ok());
     about.approvals = 0;
+    let task = match take_task(&held, &mut about, started.model.is_ok()) {
+        Ok(task) => task,
+        Err(why) => {
+            let why = format!("맡은 일을 아직 보내지 않았습니다. {why}");
+            drop(step(&mut session, Event::Announced(why)));
+            None
+        }
+    };
     // Without this the next process does not find what a killed one leaves. It can still run.
     drop(held.write_about(&about));
+    let team = Team {
+        programs,
+        division: started.division(),
+        alone: Arc::new(Mutex::new(())),
+    };
     let id = id.clone();
     let kept = (places.clone(), id.clone());
     let (handle, mut ended) = begin(started, session, |mut handle| {
         handle.kept = Some(kept);
+        handle.team = Some(team);
         if let Some(recorder) = &mut handle.recorder {
             recorder.patience = recording;
         }
-        Some(Served::new(
-            id, about, held, door, unattended, silence, handle,
-        ))
+        let mut served = Served::new(id, about, held, door, unattended, silence, handle);
+        if let Some(task) = task {
+            served.begin_with(task);
+        }
+        Some(served)
     });
     // A task that broke has dropped everything it held, the lock last.
     tokio::select! {

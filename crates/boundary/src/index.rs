@@ -13,6 +13,7 @@
 //! - `costs.json`: what the session has cost and the limit that the user set, see
 //!   [`Costs`](crate::Costs).
 //! - `searches.json`: every web search of the session, written down before it leaves.
+//! - `images.json`: every image that the session had made, in the same way.
 //! - `approvals`: the [`journal`](crate::journal) of what the user was asked and what became of it.
 //!
 //! The list is made from `about.json` and `name` alone, never from what a sandbox wrote.
@@ -24,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 use piecrust_core::cost::Cost;
 use piecrust_core::{ItemId, Text};
+use piecrust_protocol::parts::PartOf;
 use piecrust_protocol::{Places, SessionEntry, SessionId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -52,6 +54,7 @@ pub(crate) const VIEW: &str = "view.json";
 pub(crate) const RECORD: &str = "record.jsonl";
 pub(crate) const COSTS: &str = "costs.json";
 pub(crate) const SEARCHES: &str = "searches.json";
+pub(crate) const PICTURES: &str = "images.json";
 
 /// What the list shows of a session, and where its files are.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +79,22 @@ pub struct About {
     /// If `workspace` is a folder that was made for this session.
     #[serde(default)]
     pub apart: Option<Apart>,
+    /// If another session has started it as a part of its work (ADR 0025).
+    #[serde(default)]
+    pub part: Option<Part>,
+}
+
+/// Which part of which proposal a session is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    pub lead: SessionId,
+    /// See [`key`](piecrust_protocol::parts::key).
+    pub proposal: String,
+    /// In the proposal, from 0.
+    pub place: u8,
+    /// The first message, until its process sends it. It goes from here first, on the disk, so that
+    /// it is sent at most once.
+    pub task: Option<String>,
 }
 
 impl About {
@@ -110,6 +129,7 @@ pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
             last_used,
             approvals,
             apart,
+            part,
             ..
         } = about;
         let name = small_text(&sessions.join(id.as_str()).join(NAME), MAX_NAME);
@@ -126,6 +146,12 @@ pub fn list(places: &Places) -> Result<Vec<SessionEntry>, Refusal> {
             running,
             // What a process that was killed has left there waits for nobody.
             approvals: if running { approvals } else { 0 },
+            part: part.map(|part| PartOf {
+                lead: part.lead,
+                proposal: part.proposal,
+                place: part.place,
+                waits: part.task.is_some(),
+            }),
         })
     };
     let mut entries: Vec<SessionEntry> = found
@@ -231,7 +257,19 @@ impl Held {
     /// spent. Returns them. It fails if those of the other cannot be read.
     pub fn begin_costs(&self, places: &Places, from: &SessionId) -> io::Result<Cost> {
         let from = places.sessions().join(from.as_str()).join(COSTS);
-        hand_on(&from, self.directory.join(COSTS))
+        hand_on(&from, self.directory.join(COSTS), |limit| limit)
+    }
+
+    /// For a part that this session starts: the same choices, its share as the limit, and nothing
+    /// spent.
+    pub fn begin_share(
+        &self,
+        places: &Places,
+        from: &SessionId,
+        share: Option<u64>,
+    ) -> io::Result<Cost> {
+        let from = places.sessions().join(from.as_str()).join(COSTS);
+        hand_on(&from, self.directory.join(COSTS), |_| share)
     }
 
     /// For a new session, before the list has it. See [`kept::rename`](crate::kept::rename).
@@ -239,18 +277,29 @@ impl Held {
         crate::kept::write_name(&self.directory, name)
     }
 
-    /// Takes away what was written for a new session that could not be made.
-    pub fn unmake(&self) {
-        // It is written last, so only what was on its way to it can be there.
-        drop(fs::remove_file(
-            self.directory.join(ABOUT).with_extension("new"),
-        ));
-        for name in [RECORD, VIEW, IMAGES, NAME, COSTS, RESTORE] {
+    /// Takes away what was written for a new session that could not be made. Nobody has opened it.
+    /// Says whether it is certain that the list will not have it.
+    pub fn unmake(&self) -> bool {
+        // First, because it puts the session into the list, and on the disk too.
+        let about = self.directory.join(ABOUT);
+        let about = match fs::remove_file(&about) {
+            Ok(()) => File::open(&self.directory).and_then(|directory| directory.sync_all()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            // What is no file was there before, and the list does not read it.
+            Err(_) if fs::metadata(&about).is_ok_and(|there| !there.is_file()) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if about.is_err() {
+            // Its limit stays with it.
+            return false;
+        }
+        for name in [ABOUT, RECORD, VIEW, IMAGES, NAME, COSTS, RESTORE] {
             let file = self.directory.join(name);
             // With what `replace` had not renamed yet. Neither may be there.
             drop(fs::remove_file(file.with_extension("new")));
             drop(fs::remove_file(file));
         }
+        true
     }
 
     pub(crate) fn directory(&self) -> &Path {
@@ -311,4 +360,42 @@ impl Held {
 
 fn read<T: DeserializeOwned>(file: &Path, limit: u64) -> Option<T> {
     serde_json::from_str(&small_text(file, limit).ok()?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    #[test]
+    fn cp34_part_that_could_not_be_taken_away_counts_as_gone() {
+        let home = std::env::temp_dir().join(format!("piecrust-unmake-{}", std::process::id()));
+        drop(fs::remove_dir_all(&home));
+        fs::create_dir(&home).unwrap();
+        let held = hold(&Places::new(&home), &SessionId::new(1))
+            .unwrap()
+            .unwrap();
+        let (about, costs) = (held.directory.join(ABOUT), held.directory.join(COSTS));
+        // Nothing was written, or everything.
+        assert!(held.unmake());
+        fs::write(&about, "{}").unwrap();
+        fs::write(&costs, "{}").unwrap();
+        assert!(held.unmake() && !about.exists() && !costs.exists());
+        // No session of the list.
+        fs::create_dir(&about).unwrap();
+        fs::write(&costs, "{}").unwrap();
+        assert!(held.unmake() && !costs.exists());
+        fs::remove_dir(&about).unwrap();
+        // One that cannot be removed.
+        fs::write(&about, "{}").unwrap();
+        fs::write(&costs, "{}").unwrap();
+        let mode = |mode| fs::set_permissions(&held.directory, Permissions::from_mode(mode));
+        mode(0o500).unwrap();
+        let gone = held.unmake();
+        mode(0o700).unwrap();
+        assert!(!gone && about.exists() && costs.exists());
+        fs::remove_dir_all(&home).unwrap();
+    }
 }

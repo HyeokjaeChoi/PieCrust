@@ -20,7 +20,7 @@ use std::{fs, thread};
 
 use piecrust_policy::cost::Ledger;
 use piecrust_policy::path::PathFlavor;
-use piecrust_proxy::{Config, Fake, Makers, Proxy, Search, Spending};
+use piecrust_proxy::{Config, Fake, Makers, Pictures, Proxy, Search, Spending};
 use piecrust_testkit::{FakeGitHub, Fate, GitRequest, Place, SERVER};
 use secrecy::ExposeSecret;
 use tokio::task::JoinHandle;
@@ -217,8 +217,10 @@ async fn start(
         policy: Arc::clone(&policy),
         packs: directory.join("packs"),
         questions,
+        browser: mpsc::channel(1).0,
         spending: Spending::new(Ledger::default(), Arc::new(|_| Ok(()))).0,
         search: Search::new(None, Arc::new(|_| Ok(()))),
+        images: Pictures::new(None, Arc::new(|_| Ok(()))),
         outside: outside.into(),
     };
     let proxy = Proxy::start(config).await.unwrap();

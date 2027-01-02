@@ -16,14 +16,16 @@ use piecrust_client::approval::Event as Decision;
 use piecrust_client::attach::{Folders, Picked};
 use piecrust_client::beside::{self, Beside};
 use piecrust_client::branching::{self, Prompt};
+use piecrust_client::browser::Browser;
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::plugins;
+use piecrust_client::pull::{LOG_UNREAD, PullFound};
 use piecrust_client::terminal::TerminalAsk;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
     Action, Ask as Asked, Command, Desk, Found, Kept, KeptAnswer, Notice, OPENING, Open, Pause,
     Servers, SessionEntry, SessionId, Settings, SettingsFile, State, Update, VimKey, Watch,
-    Weighed, bound, mcp_follow, rebind, review::Review, taken_back,
+    Weighed, bound, mcp_follow, parts::Made, rebind, review::Review, taken_back,
 };
 use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Source, Text, Turn, step};
@@ -34,11 +36,12 @@ use ratatui::layout::Rect;
 use crate::app::approval::{Approval, Did};
 use crate::app::ask::{Answer, Ask, Question};
 use crate::pages::chat::{About, Chat, attached_path};
-use crate::pages::doctor;
+use crate::pages::pull;
 use crate::pages::sessions::Sessions;
-use crate::pages::{aside, branch};
+use crate::pages::{aside, branch, cost, doctor, parts};
 use crate::shared::consent::Consent;
 use crate::shared::menu::{Does, Entry, Overlay, Shown};
+use crate::shared::team::Team;
 use crate::shared::text::{
     indent, paint, paint_clipped, paint_hints, paint_path, paint_right, row, width, wrap,
 };
@@ -58,6 +61,9 @@ enum Page {
     Over,
     Ask,
 }
+
+/// Stands at the end of the last row while a voice conversation is on.
+const TALKS: &str = "● 음성 대화";
 
 /// How soon voice input is asked again while it works.
 const HEARD_AGAIN: Duration = Duration::from_millis(200);
@@ -120,6 +126,10 @@ pub(crate) struct App {
     brings: Option<(String, Prompt, bool)>,
     /// The list was asked for to see whether another session runs in this folder.
     looks_around: bool,
+    /// The parts of the session on the screen.
+    team: Team,
+    /// When the list of sessions is asked for again, while a part runs.
+    parts_due: Option<Instant>,
     /// Said in place of the hints until the next key.
     note: Option<&'static str>,
     /// Ctrl+C was the last key and there was nothing to stop or to empty.
@@ -155,6 +165,8 @@ pub(crate) struct App {
     copied: Option<String>,
     /// Of the open session.
     servers: Servers,
+    /// The browser of the panel, without its pictures: a terminal does not watch it.
+    browser: Browser,
     beside: Beside,
     /// The port that the user said yes to, until the answer comes.
     offering: Option<u16>,
@@ -184,6 +196,8 @@ impl App {
             pending: None,
             brings: None,
             looks_around: false,
+            team: Team::default(),
+            parts_due: None,
             note: None,
             leaving: false,
             now: Instant::now(),
@@ -203,6 +217,7 @@ impl App {
             changed: true,
             copied: None,
             servers: Servers::default(),
+            browser: Browser::default(),
             beside: Beside::default(),
             offering: None,
             to_open: None,
@@ -414,9 +429,63 @@ impl App {
         {
             self.started(answer, pending);
         }
+        if let Found::PartsStarted(made) = &found {
+            self.parts_started(made);
+        }
+        if let Found::Pull(answer) = &found {
+            self.pull_answered(answer);
+        }
         if let Some(over) = self.over() {
             let news = over.answered(ask, found);
             self.changed |= news;
+        }
+    }
+
+    /// Opens what was made, also if the user has left the page meanwhile.
+    fn parts_started(&mut self, made: &Result<Box<Made>, Text>) {
+        self.team.starting = false;
+        self.team.trouble = match made.as_deref() {
+            Ok(Made::Sessions(ids)) => {
+                // A link that is gone makes no part: opening it later starts it.
+                self.desk.send(Command::OpenParts(ids.clone())).ok();
+                None
+            }
+            Ok(Made::Changed(_)) => Some(Text::new(piecrust_client::parts::CHANGED)),
+            Err(why) => Some(why.clone()),
+        };
+        self.desk.send(Command::ListSessions).ok();
+        self.team_changed();
+    }
+
+    /// Tells the page on the screen how the parts stand.
+    fn team_changed(&mut self) {
+        if let (Page::Over, Some((_, over))) = (self.page, &mut self.over) {
+            over.team(&self.team);
+            self.changed = true;
+        }
+    }
+
+    /// What of an answer about a pull request concerns the user wherever they are.
+    fn pull_answered(&mut self, answer: &PullFound) {
+        let on_page = matches!(&self.over, Some((own, _)) if own.names == pull::ENTRY.names)
+            && self.page == Page::Over;
+        match answer {
+            // The user asked for it: it goes behind what is in the input, and they send it or not.
+            PullFound::Log(Ok(log)) => {
+                self.chat.returned(log);
+                self.chat.log.came();
+                self.tell(Told::Hint(
+                    "로그를 입력란에 넣었습니다. 읽고 고친 뒤 보내세요",
+                ));
+                if on_page {
+                    self.page = Page::Chat;
+                }
+                self.changed = true;
+            }
+            PullFound::Open(opening) if !on_page => {
+                self.tell(Told::Problem(Text::new(&opening.words())));
+            }
+            _ => {}
         }
     }
 
@@ -486,6 +555,7 @@ impl App {
     fn show_servers(&mut self) {
         if let (Page::Over, Some((_, over))) = (self.page, &mut self.over) {
             over.servers(&self.servers);
+            over.browser(&self.browser);
             self.changed = true;
         }
     }
@@ -517,11 +587,14 @@ impl App {
     /// The last frame has reached the terminal.
     pub(crate) fn written(&mut self) {
         self.approval.written();
+        let sees = self.page == Page::Chat && !self.approval.is_open();
+        let now = self.since_began(self.now);
+        let empty = !self.chat.has_draft();
+        self.chat.log.look(sees.then_some(now), empty);
         // Not under a card, which is all that is there.
         if !self.approval.is_open() {
             self.chat.words_seen();
             if self.page == Page::Chat {
-                let now = self.since_began(self.now);
                 self.chat.files_written(now);
             }
             if let Some(over) = self.over()
@@ -556,8 +629,9 @@ impl App {
     pub(crate) fn next_change(&mut self) -> Option<Instant> {
         let busy = self.chat.is_dictating() || self.chat.is_reading();
         let heard = busy.then(|| self.now + HEARD_AGAIN);
+        let heard = heard.into_iter().chain(self.parts_due).min();
         if self.approval.is_open() {
-            // The reading aloud goes on under the card.
+            // The reading aloud goes on under the card, and so does what the parts wait for.
             return self.approval.next_change().into_iter().chain(heard).min();
         }
         let since = self.busy_since.filter(|_| self.page == Page::Chat);
@@ -587,6 +661,10 @@ impl App {
             }
             self.changed |= again;
         }
+        // A page that reads something again by itself, while it is there to be seen.
+        if !card {
+            self.send_wanted();
+        }
         if let Some(consent) = self.consent() {
             let again = consent.tick(now);
             if card {
@@ -599,6 +677,10 @@ impl App {
             (self.moved, self.changed) = (now, true);
         }
         self.changed |= self.approval.tick(now);
+        if self.parts_due.is_some_and(|at| now >= at) {
+            self.desk.send(Command::ListSessions).ok();
+            self.parts_due = Some(now + piecrust_client::parts::AGAIN);
+        }
         self.read_done();
         let covered = self.page != Page::Chat || self.approval.is_open();
         self.changed |= self.chat.turn_files(self.since_began(now), covered);
@@ -638,6 +720,7 @@ impl App {
         self.sessions.failed();
         self.busy_since = None;
         self.looks_around = false;
+        (self.team.starting, self.parts_due) = (false, None);
         if let Some((_, over)) = &mut self.over {
             over.anew();
         }
@@ -682,9 +765,12 @@ impl App {
                 if let Some(why) = left {
                     self.tell(Told::Problem(Text::new(&why)));
                 }
-                // A list that the user is waiting for says it as well.
-                if self.desk.is_new() && self.desk.send(Command::ListSessions).is_ok() {
-                    self.looks_around = true;
+                // A list that the user is waiting for says it as well. It has the parts, too.
+                let new = self.desk.is_new();
+                if (new || self.team.proposal.is_some())
+                    && self.desk.send(Command::ListSessions).is_ok()
+                {
+                    self.looks_around = new;
                 }
             }
             Update::Found(ask, found) => {
@@ -707,6 +793,12 @@ impl App {
             }
             // `servers` has them.
             Update::Servers(_) => {}
+            Update::Browser(browser) => {
+                self.browser = *browser;
+                self.show_servers();
+            }
+            // A terminal watches no page, so nothing is picked in one.
+            Update::Picture(_) | Update::Copied(_) | Update::Taken(_) => {}
             Update::Event(event) => {
                 // The run may have changed what is on the page, and so may what PieCrust did
                 // after it and tells of.
@@ -726,8 +818,21 @@ impl App {
                 let came_back = plugins::came_back(&event);
                 let before = self.watch.before(&self.session, &event);
                 let had_untaken = !self.session.untaken().is_empty();
+                let settled = matches!(event, Event::RunSettled);
+                let proposes = settled || matches!(event, Event::ToolFinished { .. });
                 // Only the session process carries out effects.
                 step(&mut self.session, event);
+                if proposes {
+                    self.team.reads(&self.session);
+                    self.team.turns += u64::from(settled);
+                    // A start may mean something else now, and a part may be another way.
+                    let open =
+                        matches!(&self.over, Some((own, _)) if own.names == parts::ENTRY.names);
+                    if settled && open && self.page == Page::Over {
+                        self.desk.send(Command::ListSessions).ok();
+                    }
+                    self.team_changed();
+                }
                 if let Some(notice) = self.watch.after(before, &self.session) {
                     self.tell_outside(notice);
                 }
@@ -772,6 +877,14 @@ impl App {
                 ));
             }
             Update::Sessions(entries) => self.listed(entries),
+            Update::PartOpened(id, opened) => {
+                match opened {
+                    Ok(()) => self.team.errors.remove(&id),
+                    Err(why) => self.team.errors.insert(id, why),
+                };
+                self.desk.send(Command::ListSessions).ok();
+                self.team_changed();
+            }
             Update::Kept(kept, answer) => self.kept(kept, answer),
             Update::Diagnosis(checks) => {
                 if let Some(over) = self.over() {
@@ -818,14 +931,18 @@ impl App {
     fn show(&mut self, workspace: Text, session: Session) {
         self.workspace = workspace;
         let before = std::mem::replace(&mut self.session, session);
+        self.team.starting = false;
         // What was written about another session stays behind.
         if self.kept_for.as_deref() != self.desk.id() {
+            let lead = self.desk.id().unwrap_or_default().to_owned();
+            (self.team, self.parts_due) = (Team::default(), None);
+            self.team.lead = lead;
             self.kept_for = self.desk.id().map(str::to_owned);
             self.kept = None;
             // What the page of branches has read is of the session before.
-            let branches = branch::ENTRY.names;
+            let its = [branch::ENTRY.names, parts::ENTRY.names, pull::ENTRY.names];
             self.over
-                .take_if(|(own, over)| over.stays() || own.names == branches);
+                .take_if(|(own, over)| over.stays() || its.contains(&own.names));
             if self.page == Page::Over && self.over.is_none() {
                 self.page = Page::Chat;
             }
@@ -839,6 +956,7 @@ impl App {
         self.looks_around = false;
         self.watch = Watch::default();
         self.forget_offer();
+        self.browser = Browser::default();
         self.show_servers();
         // What it knew came over the link before.
         self.beside = Beside::default();
@@ -849,6 +967,8 @@ impl App {
             over.anew();
         }
         self.chat.reset_reading(&self.session);
+        self.team.reads(&self.session);
+        self.team_changed();
         if let Some((id, prompt, files)) = self.brings.take()
             && self.desk.id() == Some(&id)
         {
@@ -967,12 +1087,34 @@ impl App {
                 "이 폴더에서 다른 세션도 실행 중입니다. 서로의 변경을 덮어쓸 수 있습니다. /세션으로 볼 수 있습니다",
             ));
         }
+        self.list_parts(&entries);
         if let Some(over) = self.over() {
             over.listed(&entries);
         }
         self.sessions
             .arrived(entries, SystemTime::now(), self.desk.id());
         self.changed |= self.page == Page::Sessions;
+    }
+
+    /// Takes the parts of a list, and tells of an approval that one of this session waits for now.
+    fn list_parts(&mut self, entries: &[SessionEntry]) {
+        let before = std::mem::take(&mut self.team.entries);
+        let parts = entries.iter().filter(|entry| entry.part.is_some());
+        self.team.entries = parts.cloned().collect();
+        let waited = |id: &SessionId| {
+            let entry = before.iter().find(|entry| entry.id == *id);
+            entry.map_or(0, |entry| entry.approvals)
+        };
+        let news = piecrust_client::parts::running(&self.team.entries, &self.team.lead)
+            .any(|entry| entry.approvals > waited(&entry.id));
+        if news {
+            self.tell_outside(Notice::Approval);
+        }
+        self.parts_due = self.team.runs().then(|| {
+            let next = self.now + piecrust_client::parts::AGAIN;
+            self.parts_due.unwrap_or(next)
+        });
+        self.team_changed();
     }
 
     fn tell(&mut self, told: Told) {
@@ -1143,6 +1285,11 @@ impl App {
             Page::Chat if keys::SHOW_APPROVAL.is(key) && self.approval.waits() => {
                 self.approval.show();
                 Reply::Redraw
+            }
+            Page::Chat
+                if (keys::ENTER.is(key) || keys::STEER.is(key)) && self.chat.log.holds(since) =>
+            {
+                Reply::Say(LOG_UNREAD)
             }
             Page::Chat => self.chat.key(key, &self.session),
             Page::Sessions => self.sessions.key(key),
@@ -1334,12 +1481,14 @@ impl App {
         let kept = self.kept.take_if(|(own, _)| own.names == entry.names);
         let mut over = kept.map_or_else(overlay, |(_, over)| over);
         over.servers(&self.servers);
+        over.browser(&self.browser);
         over.beside(&self.beside);
         self.over = Some((entry, over));
         self.page = Page::Over;
         let now = self.now;
         if let Some((_, over)) = &mut self.over {
             over.given(&self.put_away);
+            over.team(&self.team);
         }
         // A page that was kept has been away.
         if let Some(consent) = self.consent() {
@@ -1392,6 +1541,7 @@ impl App {
             }
             Place::Merge => return self.copy_merge(),
             Place::Doctor => return self.run(&doctor::ENTRY, ""),
+            Place::Cost => return self.run(&cost::ENTRY, ""),
             Place::Find => {
                 self.chat.find("");
                 Page::Chat
@@ -1470,6 +1620,11 @@ impl App {
                 if let Asked::Offer(port) = ask {
                     self.offering = Some(port);
                 }
+                // Before it is sent: if nobody hears it, the answer comes at once.
+                if matches!(ask, Asked::StartParts(_)) {
+                    (self.team.starting, self.team.trouble) = (true, None);
+                    self.team_changed();
+                }
                 self.look_for(ask);
                 self.changed = true;
             }
@@ -1529,6 +1684,15 @@ impl App {
                 self.say("터미널에 복사를 요청했습니다");
             }
             Reply::Say(note) => self.say(note),
+            Reply::Pull(repository, branch) => {
+                self.over = Some((&pull::ENTRY, pull::open(repository, branch)));
+                self.page = Page::Over;
+                let now = self.now;
+                if let Some(over) = self.over() {
+                    over.tick(now);
+                }
+                self.changed = true;
+            }
             Reply::PutAway(text) => {
                 self.put_away.insert(text);
                 self.changed = true;
@@ -1569,6 +1733,10 @@ impl App {
                 self.page = Page::Chat;
                 self.changed = true;
             }
+            Reply::Quote(words) => match self.chat.quote(&words) {
+                Ok(()) => self.say("대화에 넣었습니다"),
+                Err(why) => self.say(why),
+            },
             Reply::Switch(order) => {
                 self.obey(Reply::Send(Command::Order(order)));
                 self.obey(Reply::Leave);
@@ -1670,6 +1838,11 @@ impl App {
             height: area.height.saturating_sub(header + 1),
             ..area
         };
+        // What is said last is never cut: it goes on above, and the page gives the rows.
+        let noted = self.noted(area.width);
+        let more = u16::try_from(noted.len().saturating_sub(1)).unwrap_or(u16::MAX);
+        let more = more.min(body.height / 2);
+        body.height -= more;
         let below = body.bottom();
         if self.approval.waits() && body.height > 0 {
             body.height -= 1;
@@ -1698,13 +1871,15 @@ impl App {
                     input,
                     seconds,
                     status: &status,
+                    proposed: self.team.proposal.is_some(),
                 };
                 self.chat.draw(frame, body, &self.session, &about);
             }
             Page::Sessions => {
                 let folder = self.desk.folder();
                 let folder = folder.as_ref().map(Text::as_str);
-                self.sessions.draw(frame, body, folder, self.desk.id());
+                let open = self.desk.id().map(|id| (id, self.is_busy()));
+                self.sessions.draw(frame, body, folder, open);
             }
             Page::Over => {
                 if let Some((_, over)) = &mut self.over {
@@ -1718,7 +1893,12 @@ impl App {
             self.draw_header(buffer, row(area, 0), workspace);
         }
         if area.height > header {
-            self.draw_footer(buffer, row(area, usize::from(below - area.y)));
+            let foot = Rect {
+                y: below,
+                height: more + 1,
+                ..area
+            };
+            self.draw_footer(buffer, foot, &noted);
         }
         self.paint_theme(buffer);
         // A page may have learned its size.
@@ -1850,14 +2030,33 @@ impl App {
         }
     }
 
-    fn draw_footer(&self, buffer: &mut Buffer, mut area: Rect) {
+    /// What was said last, in rows beside the label of a voice conversation.
+    fn noted(&self, columns: u16) -> Vec<&'static str> {
+        let mut rows = Vec::new();
+        if let Some(note) = self.note {
+            let beside = if self.chat.is_conversing() {
+                width(TALKS) + 2
+            } else {
+                0
+            };
+            let columns = usize::from(columns).saturating_sub(beside);
+            wrap(note, 0, columns, |start, end| {
+                rows.push(note.get(start..end).unwrap_or_default());
+            });
+        }
+        rows
+    }
+
+    fn draw_footer(&self, buffer: &mut Buffer, mut area: Rect, noted: &[&str]) {
         // On every page for as long as it is on.
         if self.chat.is_conversing() {
-            let left = paint_right(buffer, area, "● 음성 대화");
+            let left = paint_right(buffer, area, TALKS);
             area.width = left.width.saturating_sub(1);
         }
-        if let Some(note) = self.note {
-            paint_clipped(buffer, area, note, theme::BUSY);
+        if !noted.is_empty() {
+            for (at, words) in noted.iter().enumerate() {
+                paint(buffer, row(area, at), words, theme::BUSY);
+            }
             return;
         }
         let hints = match self.page {

@@ -6,6 +6,8 @@ use piecrust_core::Text;
 use piecrust_protocol::aside::{Aside, AsideAsk, Asides, MAX_QUESTION, State};
 use piecrust_protocol::{Ask, Found};
 
+use crate::provider;
+
 /// What both UIs say about them.
 pub const ABOUT: &str = "지금까지의 대화로 답합니다. 도구는 쓰지 않고, 질문과 답은 대화에 남지 \
 않습니다. 비용은 이 세션에 더합니다";
@@ -82,17 +84,22 @@ impl Beside {
     }
 }
 
-/// What is said of one below its question.
-pub fn state(state: &State) -> String {
-    match state {
+/// What is said of one below its question, and what came for an answer, where that says it in the
+/// words of somebody else.
+pub fn state(state: &State) -> (String, Option<&str>) {
+    let words = match state {
         State::Asked => "모델에게 묻는 중입니다".to_owned(),
         State::Answers => "답하는 중입니다".to_owned(),
         State::Done => String::new(),
         State::Cut => "답이 너무 길어 여기서 잘렸습니다".to_owned(),
         State::Stopped => "멈췄습니다".to_owned(),
         State::Failed(why) if why.as_str().is_empty() => "답을 받지 못했습니다".to_owned(),
-        State::Failed(why) => format!("답을 받지 못했습니다: {}", why.as_str()),
-    }
+        State::Failed(why) => match provider::refused(why.as_str()) {
+            Some(means) => return (means.to_owned(), Some(why.as_str())),
+            None => format!("답을 받지 못했습니다: {}", why.as_str()),
+        },
+    };
+    (words, None)
 }
 
 #[cfg(test)]

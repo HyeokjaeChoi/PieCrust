@@ -16,14 +16,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
+use piecrust_policy::cost::Model;
 use piecrust_policy::domain::HostDenial;
+use piecrust_policy::images::By as Painter;
 use piecrust_policy::llm::shown;
-use piecrust_policy::makers::{self, Maker};
+use piecrust_policy::makers::{self, Maker, own};
 use piecrust_policy::mcp::{self, Address};
 use piecrust_policy::path::PathFlavor;
-use piecrust_policy::search::BY;
+use piecrust_policy::search::By;
 use piecrust_protocol::instructions::Instructions;
-use piecrust_proxy::{Config, Makers, Proxy, Search, Spending};
+use piecrust_protocol::{MAX_MODELS_FILE, MODELS_FILE};
+use piecrust_proxy::{Config, Makers, Pictures, Proxy, Search, Spending};
 use piecrust_sandbox::{Ended, Inputs, Running, Settle};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -34,11 +37,13 @@ use tokio::time::timeout;
 use crate::apart::{self, Apart};
 use crate::approvals::{self, Approvals, BringOut, Driver, Unasked};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
+use crate::browser::{Browser, Launcher, Panel, Seat};
 use crate::commits::{Brought, Left, NotBrought};
-use crate::costs::{Costs, costs};
+use crate::costs::{Costs, Division, costs};
 use crate::hooks::{self, Hooks};
 use crate::host_command::Commands;
-use crate::index::{COSTS, SEARCHES};
+use crate::images::images;
+use crate::index::{COSTS, PICTURES, SEARCHES};
 use crate::mcp::{MCP_FILE, Mcp, mcp_account};
 use crate::memory::{self, Notes};
 use crate::plugins::Taken;
@@ -116,6 +121,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/features/host-command/index.ts"),
     ),
     (
+        "features/image/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/image/index.ts"),
+    ),
+    (
         "features/search/index.ts",
         include_str!("../../../packages/pi-extension/src/features/search/index.ts"),
     ),
@@ -132,8 +141,16 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/features/todo/index.ts"),
     ),
     (
+        "features/pull-request/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/pull-request/index.ts"),
+    ),
+    (
         "features/remember/index.ts",
         include_str!("../../../packages/pi-extension/src/features/remember/index.ts"),
+    ),
+    (
+        "features/parts/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/parts/index.ts"),
     ),
     (
         "features/jobs/index.ts",
@@ -146,6 +163,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
     (
         "features/explore/index.ts",
         include_str!("../../../packages/pi-extension/src/features/explore/index.ts"),
+    ),
+    (
+        "features/browser/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/browser/index.ts"),
     ),
     (
         "features/explore/roles.ts",
@@ -166,6 +187,8 @@ const EXTENSION: &str = "ro/extension";
 const PLANS: &str = "ro/plan";
 /// Likewise while the agent may ask a stronger model for advice.
 const ADVICE: &str = "ro/advice";
+/// Likewise in a session with a folder of its own, which starts no parts (ADR 0025).
+const APART: &str = "ro/apart";
 /// What the model is told beside the conversation, and where the note of it lies that the next
 /// session of the workspace compares with.
 const PROMPT: &str = "ro/instructions.md";
@@ -219,10 +242,12 @@ pub struct Started {
     spending: Spending,
     opened: Opened,
     search: Search,
+    images: Pictures,
     // In the order in which a drop lets them go: the way out first, then what is on its way
     // because of a yes, the files last.
     proxy: Proxy,
     driver: Driver,
+    browser: Browser,
     inside: Ending,
 }
 
@@ -230,6 +255,7 @@ pub struct Started {
 #[derive(Debug)]
 struct Inside {
     running: Running,
+    seat: Seat,
     terminal: Terminal,
     directory: Directory,
     port: NonZeroU16,
@@ -248,6 +274,7 @@ impl Inside {
         if self.terminal.end() {
             ended = Ended::SurvivorsPossible;
         }
+        self.seat.end();
         let run_dir = self.directory.path.parent().map(Path::to_owned);
         let until = Instant::now() + END_PATIENCE;
         let left = self.directory.take_away(Ok(self.commits.ok()), until);
@@ -281,9 +308,21 @@ pub fn harden() -> Result<(), Refusal> {
 /// not answer, each takes until its time is up.
 pub(crate) fn who_has_keys(has: &HasLlmKey) -> Vec<(&'static Maker, Option<bool>)> {
     thread::scope(|scope| {
-        let asked = makers::MAKERS.map(|maker| (maker, scope.spawn(move || has(maker))));
-        let said = asked.map(|(maker, has)| (maker, has.join().ok().flatten()));
-        said.into()
+        let ask = |maker: &'static Maker| {
+            let ask = move || {
+                if maker.is_keyless() {
+                    Some(true)
+                } else {
+                    has(maker)
+                }
+            };
+            (maker, scope.spawn(ask))
+        };
+        // All of them are asked before the first one is waited for.
+        let asked: Vec<_> = makers::all().map(ask).collect();
+        let said = asked.into_iter();
+        said.map(|(maker, has)| (maker, has.join().ok().flatten()))
+            .collect()
     })
 }
 
@@ -505,6 +544,7 @@ async fn begin(
     let copies = kept.map(|session| session.join("discarded"));
     let cost_record = kept.map(|session| session.join(COSTS));
     let search_record = kept.map(|session| session.join(SEARCHES));
+    let image_record = kept.map(|session| session.join(PICTURES));
     let own_id = session.clone();
 
     let own = Own {
@@ -546,6 +586,7 @@ async fn begin(
         inputs.state_dir.clone(),
     )
     .map_err(|error| directory_problem(&inputs.workspace, error))?;
+    let reach = commands.reach().clone();
     let kept = record.clone();
     let cli = pi_cli.clone();
     let of_folder = own.clone();
@@ -675,6 +716,7 @@ async fn begin(
         commits.has(commit)
     });
     let (tell, unasked) = mpsc::channel(WAITING_NEWS);
+    let lines = tell.clone();
     let (approvals, driver) = part(move || {
         let approving = Approvals::start(
             session.clone(),
@@ -747,8 +789,12 @@ async fn begin(
         .collect();
     // They keep their ports until there is a better one, so that it is not one of theirs.
     let mut set_aside = Vec::new();
-    let ((spending, costs), search) =
-        part(move || Ok((costs(cost_record), search(search_record)))).await?;
+    let (ask, pages) = mpsc::channel(1);
+    let ((spending, costs), search, images) = part(move || {
+        let (search, images) = (search(search_record), images(image_record));
+        Ok((costs(cost_record), search, images))
+    })
+    .await?;
     let proxy = loop {
         let config = Config {
             makers: opened.makers.clone(),
@@ -759,8 +805,10 @@ async fn begin(
             policy: Arc::clone(&policy),
             packs: inputs.state_dir.clone(),
             questions: questions.clone(),
+            browser: ask.clone(),
             spending: spending.clone(),
             search: search.clone(),
+            images: images.clone(),
             outside: outside.clone(),
         };
         let proxy = Proxy::start(config)
@@ -789,12 +837,25 @@ async fn begin(
         programs,
         models: proxy.models(),
         search: search.clone(),
+        images: images.clone(),
         mcp: mcp.clone(),
+        pulls: proxy.pulls(),
+        lines,
     };
     let servers = Servers {
         proxy: proxy.servers(),
         run_dir: inputs.run_dir.clone(),
     };
+    let seat = Seat::new(&inputs.session_dir);
+    let launcher = Launcher {
+        seat: seat.clone(),
+        servers: servers.clone(),
+        policy: Arc::clone(&policy),
+        reach,
+        home: home.clone(),
+        reader: files.clone().reader(),
+    };
+    let browser = Browser::new(launcher, pages);
     let port = NonZeroU16::new(proxy.port())
         .ok_or_else(|| Refusal::Proxy("듣는 포트가 없습니다".to_owned()))?;
     inputs.proxy_port = port;
@@ -808,6 +869,9 @@ async fn begin(
         serde_json::from_str(makers::FOR_PI).map_err(|error| settings(error.into()))?;
     let provider = |maker: &Maker| {
         let mut provider = for_pi.remove(maker.id).unwrap_or_default();
+        if maker.own.is_some() {
+            provider = told_of(maker);
+        }
         provider.insert("baseUrl".to_owned(), json!(proxy.base_url_of(maker)));
         provider.insert("apiKey".to_owned(), json!(token));
         (maker.id.to_owned(), provider.into())
@@ -828,6 +892,9 @@ async fn begin(
         defaults.insert("defaultThinkingLevel".to_owned(), json!(effort));
     }
     settings_file("agent/settings.json", &defaults.to_string()).map_err(settings)?;
+    if is_apart {
+        settings_file(APART, "").map_err(settings)?;
+    }
     let (user, name) = author;
     let git_config = format!("{}{user}", proxy.git_config().expose_secret());
     settings_file("home/.gitconfig", &git_config).map_err(settings)?;
@@ -980,6 +1047,7 @@ async fn begin(
         directory.used = true;
         Ok(Ending(Some(Inside {
             running,
+            seat,
             terminal: of_inside,
             directory,
             port,
@@ -1000,6 +1068,7 @@ async fn begin(
         spending,
         opened,
         search,
+        images,
         surroundings,
         files,
         points,
@@ -1009,6 +1078,7 @@ async fn begin(
         servers,
         proxy,
         driver,
+        browser,
         inside,
         uses_lfs,
         no_memory,
@@ -1018,6 +1088,34 @@ async fn begin(
         hooks,
         earlier: Vec::new(),
     })
+}
+
+/// What pi hears of a server that the user has written down: what every API of its kind takes, and
+/// nothing that only some do. It thinks as it does by itself.
+fn told_of(maker: &Maker) -> serde_json::Map<String, serde_json::Value> {
+    let model = |model: &Model| {
+        json!({
+            "id": model.id,
+            "name": model.name,
+            "reasoning": false,
+            "input": ["text"],
+            "contextWindow": model.window,
+            "maxTokens": model.longest,
+            "compat": {
+                "supportsStore": false,
+                "supportsReasoningEffort": false,
+                "supportsStrictMode": false,
+                "maxTokensField": maker.way.maximum(),
+            },
+        })
+    };
+    let models: Vec<_> = maker.models.iter().map(model).collect();
+    [
+        ("api".to_owned(), json!("openai-completions")),
+        ("models".to_owned(), models.into()),
+    ]
+    .into_iter()
+    .collect()
 }
 
 /// The makers that the conversation may go to, and how one more gets its key.
@@ -1043,6 +1141,7 @@ impl Opened {
         let refused = |problem: String| Refusal::Key { maker, problem };
         let key = match self.makers.key(maker) {
             Some(key) => key,
+            None if maker.is_keyless() => SecretString::default(),
             None => {
                 let llm_key = Arc::clone(&self.llm_key);
                 let key = spawn_blocking(move || llm_key(maker)).await;
@@ -1354,12 +1453,14 @@ impl Started {
     }
 
     /// Whether the session only plans from now on. When this returns with `true`, no push, new
-    /// host or host command is asked about or starts any more: see [`Approvals::plan`].
+    /// host or host command is asked about or starts any more: see [`Approvals::plan`]. No
+    /// description of an image leaves any more either.
     ///
     /// That the agent changes no file is only what the extension sees to. The rules of the sandbox
     /// are fixed when it starts. Fails if the extension could not be told, and the rest holds
     /// all the same.
     pub async fn plan(&self, plans: bool) -> io::Result<()> {
+        self.images.plan(plans);
         self.approvals.plan(plans).await;
         self.mark(PLANS, plans).await
     }
@@ -1456,25 +1557,56 @@ impl Started {
     /// system may ask the user. That opens the maker to no conversation.
     pub fn opening_search(
         &self,
+        by: &'static By,
     ) -> Option<impl Future<Output = Result<(), Refusal>> + Send + use<>> {
         let (search, opened) = (self.search.clone(), self.opened.clone());
-        (!search.keys().is_open(BY)).then_some(async move {
+        (!search.keys().is_open(by.maker)).then_some(async move {
             if search.is_lost() {
                 return Err(Refusal::Searches);
             }
-            opened.open_in(search.keys(), BY).await
+            opened.open_in(search.keys(), by.maker).await
         })
     }
 
-    /// Whether the agent may search the web from now on. Only the user says so. One that has left
-    /// already is answered.
-    pub fn search(&self, on: bool) {
-        self.search.switch(on);
+    /// Who searches the web for the agent from now on. Only the user says so. With `None` nobody
+    /// does, and a search that has left already is answered.
+    pub fn search(&self, by: Option<&'static By>) {
+        self.search.switch(by);
+    }
+
+    /// For the parts that the session starts.
+    pub fn division(&self) -> Division {
+        Division(self.spending.clone())
+    }
+
+    /// The same for the images, with [`images`](Self::images).
+    pub fn opening_images(
+        &self,
+        by: &'static Painter,
+    ) -> Option<impl Future<Output = Result<(), Refusal>> + Send + use<>> {
+        let (images, opened) = (self.images.clone(), self.opened.clone());
+        (!images.keys().is_open(by.maker)).then_some(async move {
+            if images.is_lost() {
+                return Err(Refusal::Images);
+            }
+            opened.open_in(images.keys(), by.maker).await
+        })
+    }
+
+    /// Who makes images for the agent from now on. Only the user says so. With `None` nobody does,
+    /// and one that was asked for already still comes.
+    pub fn images(&self, by: Option<&'static Painter>) {
+        self.images.switch(by);
     }
 
     /// The servers that run in the sandbox.
     pub fn servers(&self) -> Servers {
         self.servers.clone()
+    }
+
+    /// The browser, for the panel of a UI.
+    pub fn panel(&self) -> Panel {
+        self.browser.panel()
     }
 
     /// The commits of the session, if it has git. They are in the user's repository only after
@@ -1498,6 +1630,7 @@ impl Started {
             stdin,
             proxy,
             driver,
+            browser,
             mut inside,
             spending,
             ..
@@ -1508,6 +1641,7 @@ impl Started {
         // First, so that whatever holds the killing up has no way out meanwhile.
         drop(proxy);
         drop(driver);
+        drop(browser);
         let inside = inside.0.take();
         let ended = inside.map_or((Ended::SurvivorsPossible, Left::default()), Inside::end);
         spending.finish();
@@ -1716,6 +1850,19 @@ fn read_servers(state_dir: &Path) -> Result<mcp::Servers, Refusal> {
     };
     text.and_then(|text| mcp::parse(&text).map_err(|error| error.to_string()))
         .map_err(|problem| Refusal::Mcp { file, problem })
+}
+
+/// Puts the servers of the user's own into the table of makers of this process, for as long as it
+/// lives. `kept` is where everything of PieCrust stays, and no file there is no server. The error is
+/// a sentence for the user, and then the table is as it was.
+pub fn add_own_servers(kept: &Path) -> Result<(), String> {
+    let file = kept.join(MODELS_FILE);
+    let text = match small_text(&file, MAX_MODELS_FILE) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        text => text.map_err(|error| error.to_string()),
+    };
+    text.and_then(|text| own::add(&text).map_err(|error| error.to_string()))
+        .map_err(|problem| format!("{}: {problem}", file.display()))
 }
 
 /// The policy of this session: the file as it is now, compared with the disk as it is now.

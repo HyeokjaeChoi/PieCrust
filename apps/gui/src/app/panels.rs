@@ -18,9 +18,12 @@ mod goal;
 mod guidance;
 mod jobs;
 mod mcp;
+mod parts;
 mod sessions;
 mod terminal;
 mod todo;
+
+pub(super) use browser::{PORT as BROWSER_PORT, seen as sees_browser};
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -31,7 +34,7 @@ use piecrust_client::{Ask, Found, LayoutFile};
 
 use super::App;
 use crate::pages::diff::Diff;
-use crate::pages::{memory, plugins};
+use crate::pages::{memory, plugins, pull};
 use crate::shared::kit::theme::{MEASURE, PAGE, RAIL, S5, TALK, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{El, Icon, Ime, KeyEvent, Kit, Sign, Tx, scrolls};
 use crate::shared::panel;
@@ -86,6 +89,7 @@ pub(super) static PANELS: &[Panel] = &[
     goal::PANEL,
     aside::PANEL,
     guidance::PANEL,
+    parts::PANEL,
     mcp::PANEL,
     cost::PANEL,
     environment::PANEL,
@@ -108,10 +112,11 @@ impl App {
 pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
     let runs = jobs::counts(app);
     let copied = app.beside.git.copied.tick(now);
-    let moved = app.tick_memory(now, tx);
+    let moved = app.tick_memory(now, tx) | app.tick_parts(now, tx);
+    let pulled = app.tick_pull(now, tx);
     let counts = app.tick_plugins(now, tx);
     let went = terminal::tick(app, tx);
-    app.beside.jobs.tick(now, runs, tx) || copied || moved || counts || went
+    app.beside.jobs.tick(now, runs, tx) || copied || moved || pulled || counts || went
 }
 
 /// Words of the input method that no field took.
@@ -133,13 +138,17 @@ pub(super) struct Beside {
     changes: Diff,
     cost: cost::Page,
     environment: environment::Page,
-    files: files::Page,
+    pub(super) files: files::Page,
     git: git::Page,
+    pub(super) pull: Option<pull::Page>,
+    /// In the place of none, for what outlives a page that is gone.
+    no_pull: pull::Page,
     goal: goal::Page,
     guidance: guidance::Page,
     jobs: jobs::Page,
     memory: memory::Page,
     pub(super) mcp: mcp::Page,
+    pub(super) parts: parts::Page,
     pub(super) plugins: plugins::Page,
     pub(super) terminal: terminal::Page,
     todo: todo::Page,
@@ -184,10 +193,16 @@ impl Beside {
             Found::Review(found) => self.changes.reviewed(found),
             Found::Memory(found) => self.memory.arrived(found),
             Found::Mcp(found) => self.mcp.found = Some(found),
+            found @ (Found::Parts(_) | Found::PartsStarted(_)) => self.parts.arrived(ask, found),
             found @ (Found::Plugins(_) | Found::PluginFolder(_) | Found::PluginFile(..)) => {
                 self.plugins.arrived(ask, found);
             }
             found @ Found::Terminal(_) => self.terminal.arrived(ask, found),
+            Found::Pull(found) => {
+                if let (Some(page), Ask::Pull(ask)) = (&mut self.pull, ask) {
+                    page.arrived(ask, found);
+                }
+            }
             Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
                 return self.browser.arrived(found);
@@ -369,11 +384,13 @@ impl Layout {
     }
 
     /// A session shows. With another one the sheet at the bottom closes: no shell starts unasked.
-    pub(super) fn attached(&mut self, session: &str) {
-        if self.session.as_deref() != Some(session) {
+    pub(super) fn attached(&mut self, session: &str) -> bool {
+        let again = self.session.as_deref() == Some(session);
+        if !again {
             self.session = Some(session.to_owned());
             self.bottom.open = false;
         }
+        again
     }
 
     fn shown(&self, side: Side) -> Option<&'static Panel> {
@@ -468,10 +485,10 @@ impl Layout {
 pub(super) mod planned {
     use super::{
         Panel, Sign, aside, browser, changes, cost, environment, files, git, goal, guidance, jobs,
-        mcp, sessions, terminal, todo,
+        mcp, parts, sessions, terminal, todo,
     };
 
-    pub(crate) static PLANNED: [Panel; 14] = [
+    pub(crate) static PLANNED: [Panel; 15] = [
         sessions::PANEL,
         Panel {
             sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
@@ -489,6 +506,7 @@ pub(super) mod planned {
         goal::PANEL,
         aside::PANEL,
         guidance::PANEL,
+        parts::PANEL,
         Panel {
             sign: Some(|_| {
                 let lost = sign(None, "연결 끊김 1");

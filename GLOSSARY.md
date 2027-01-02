@@ -93,3 +93,11 @@ _Avoid_: subagent, custom agent, teammate (`서브에이전트`, `커스텀 에�
 **advice** (`조언`):
 One hard question that the agent asks once of a stronger model of the maker chosen now. The adviser sees only the text and files that the agent picked for it, and has no tools.
 _Avoid_: oracle, advisor, consultation (`오라클`, `어드바이저`, `자문`)
+
+**part** (`파트`):
+One of two to four sessions that the user starts from a proposal of the agent, each in an own folder and with a share of the cost limit. Its first message is the text that the user has read. Its result is a branch. PieCrust does not say whether the work succeeded.
+_Avoid_: teammate, worker, subagent (`팀원`, `워커`, `서브에이전트`)
+
+**lead** (`이 세션`):
+The session whose agent proposed the parts and in which the user started them. It only has a list of them: it does not steer them, and nothing that they do reaches its agent.
+_Avoid_: leader, orchestrator, parent (`리더`, `오케스트레이터`, `부모`)

@@ -65,6 +65,8 @@ pub(crate) struct Served {
     unsaved: bool,
     /// Whether the kept view has a prompt of which nobody knows yet whether pi took it.
     unsure: bool,
+    /// Sends the text of a part. Until the session has it, it is not idle.
+    task: Option<JoinHandle<()>>,
     /// Writes the view. There is one at a time.
     saving: Option<JoinHandle<io::Result<()>>>,
     /// For the tasks of the UIs. It also keeps the loop from ending for lack of handles.
@@ -111,6 +113,7 @@ impl Served {
             about,
             unsaved: false,
             unsure: false,
+            task: None,
             saving: None,
             waiting: handle.approvals().waiting(),
             handle,
@@ -126,6 +129,14 @@ impl Served {
             ending: false,
             held,
         }
+    }
+
+    /// Sends this as the first message, as a UI would.
+    pub(crate) fn begin_with(&mut self, task: String) {
+        let handle = self.handle.clone();
+        // It comes back only from a session that ends.
+        let send = async move { drop(handle.submit(task).await) };
+        self.task = Some(tokio::spawn(send));
     }
 
     /// Waits until a UI came or left or another number of requests waits, and does what follows
@@ -144,6 +155,12 @@ impl Served {
                 drop(self.held.write_about(&self.about));
             }
             Some(_) = self.others.join_next() => {}
+            () = async {
+                match &mut self.task {
+                    Some(task) => drop(task.await),
+                    None => pending().await,
+                }
+            } => self.task = None,
             () = async {
                 match &mut self.saving {
                     Some(save) => drop(save.await),
@@ -218,6 +235,7 @@ impl Served {
         }
         let patience = match turn {
             Turn::Waiting | Turn::Running | Turn::Stopping => self.unattended,
+            Turn::Idle if self.task.is_some() => self.unattended,
             Turn::Idle | Turn::Ended if self.awaited || self.cut => COMING_UI,
             Turn::Idle | Turn::Ended => Duration::ZERO,
         };
@@ -232,6 +250,10 @@ impl Served {
                 Event::Submit(text) | Event::Ordered(Order::Goal { text, .. }) => {
                     if self.about.first_prompt.is_empty() {
                         self.about.first_prompt = shown_prompt(text);
+                    }
+                    // The user has begun without it, so it would not be the first message.
+                    if let Some(part) = &mut self.about.part {
+                        part.task = None;
                     }
                     self.unsaved = true;
                     self.write_about();
@@ -476,6 +498,8 @@ async fn converse(
     let mut approvals = handle.approvals().attach().await;
     let answers = approvals.answers();
     let mut servers = handle.servers.news();
+    let mut browser = handle.browser.viewer();
+    let hands = browser.hands();
     let (back_in, mut back) = mpsc::channel(1);
     let (asked_in, mut asked) = mpsc::channel(1);
     let (ping, pong) = (Notify::new(), Notify::new());
@@ -501,6 +525,7 @@ async fn converse(
                         return;
                     }
                 }
+                ToSession::Browser(order) => hands.obey(order),
                 ToSession::Pong => pong.notify_one(),
                 ToSession::Unqueue => handle.unqueue().await,
                 ToSession::Shell(command) => {
@@ -600,6 +625,9 @@ async fn converse(
                 servers = servers.next() => {
                     let message = encode(&ToUi::Servers(servers));
                     write.write_all(&message.map_err(io::Error::other)?).await?;
+                }
+                message = browser.next() => {
+                    write.write_all(&encode(&message).map_err(io::Error::other)?).await?;
                 }
                 () = ping.notified() => {
                     write.write_all(&encode(&ToUi::Ping).map_err(io::Error::other)?).await?;

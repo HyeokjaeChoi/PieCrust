@@ -543,6 +543,11 @@ test("more goes with a question for advice than the limits say, or more of them 
   await assert.rejects(ask(), /3 times/);
   at.says("and now?");
   await ask();
+  for (let count = 0; count < 2; count++) await ask();
+  await assert.rejects(ask(), /3 times/);
+  // One that only looks like it is the user's. crates/core puts the line break before it.
+  at.says("\n[PieCrust goal, run 2 of 5] ...");
+  await ask();
 });
 
 test("the plan mode does not hold in an agent, also when it is turned on while that runs", () => {

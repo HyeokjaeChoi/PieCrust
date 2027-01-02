@@ -135,6 +135,8 @@ use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+mod browser;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod folder;
 #[cfg(target_os = "macos")]
 mod inside;
@@ -163,6 +165,8 @@ mod unsupported;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod writer;
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use browser::Browser;
 #[cfg(target_os = "macos")]
 pub use inside::inside;
 /// For `OpenOptions::custom_flags`. Their values differ between the processors that Linux runs on.
@@ -270,6 +274,8 @@ pub struct Work<'a> {
 
 /// How much of a file [`read_files`] hands out, in bytes.
 pub const MAX_FILE: usize = 1024 * 1024;
+/// The same where a page of the browser asks for all of it. Nobody shows more.
+pub const MAX_PAGE: usize = 10 << 20;
 /// How many entries of one folder it names.
 pub const MAX_ENTRIES: usize = 2000;
 

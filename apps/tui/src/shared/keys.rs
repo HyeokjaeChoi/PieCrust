@@ -3,7 +3,9 @@
 //!
 //! No binding is a bare letter: with a Korean input source the terminal sends `ㅂ` for `q`. `?`,
 //! `[` and `]` are the same in both, and each letter, `x` on the pages of jobs and of side
-//! questions and `s` and `a` on the page of memory, is bound with what the Korean one sends in its place. Raw mode turns off the terminal's own meaning of Ctrl+S.
+//! questions, `i` on that of the environment, `s` and `a` on that of memory and `c` and `s` on
+//! that of parts, is bound with what the Korean one sends in its place. Raw mode turns off the
+//! terminal's own meaning of Ctrl+S.
 //!
 //! Ctrl+Y, Ctrl+N and Ctrl+X answer an approval and must not agree to anything elsewhere.
 
@@ -283,6 +285,13 @@ pub(crate) const STOP_JOB: Key = key(
     &[(KeyCode::Char('x'), NONE), (KeyCode::Char('ㅌ'), NONE)],
 );
 
+/// On a part. With a Korean input source the same key types `ㅊ`.
+pub(crate) const COPY_MERGE: Key = key(
+    "c",
+    "합치기 명령 복사",
+    &[(KeyCode::Char('c'), NONE), (KeyCode::Char('ㅊ'), NONE)],
+);
+
 pub(crate) const BACKSPACE: Key = key(
     "Backspace",
     "지우기",
@@ -348,6 +357,12 @@ pub(crate) const DISCARD: Key = key(
     "Delete",
     "버리기",
     &[(KeyCode::Backspace, NONE), (KeyCode::Delete, NONE)],
+);
+/// On the page of the environment. With a Korean input source the same key types `ㅑ`.
+pub(crate) const IMAGES: Key = key(
+    "i",
+    "이미지 만들기",
+    &[(KeyCode::Char('i'), NONE), (KeyCode::Char('ㅑ'), NONE)],
 );
 // On the page of the plugins.
 pub(crate) const INSTALL: Key = key(

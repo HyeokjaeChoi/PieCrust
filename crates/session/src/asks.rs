@@ -15,7 +15,7 @@ use crate::{Command, Handle};
 
 /// How long the user waits for a look at the workspace or the repository, before it is cut.
 /// Bringing out commits waits for it too.
-const LOOK_TIME: Duration = Duration::from_secs(10);
+pub(crate) const LOOK_TIME: Duration = Duration::from_secs(10);
 
 const OVER: &str = "세션이 끝났습니다";
 
@@ -73,6 +73,10 @@ impl Handle {
             #[cfg(unix)]
             Ask::Branch(asked) => Found::Branch(self.branch(asked).await),
             #[cfg(unix)]
+            Ask::Parts(parts) => Found::Parts(self.parts(parts).await),
+            #[cfg(unix)]
+            Ask::StartParts(asked) => Found::PartsStarted(self.start_parts(asked).await),
+            #[cfg(unix)]
             Ask::Points(at) => {
                 let (at, session) = (*at, self.session.borrow().clone());
                 Found::Points(at, self.recorded(move |of| of.look(at, &session)).await)
@@ -88,9 +92,12 @@ impl Handle {
             }
             // No session is served on other systems.
             #[cfg(not(unix))]
-            Ask::Branch(_) | Ask::Points(_) | Ask::WaysBack | Ask::TakeBack { .. } => {
-                Found::failed(ask, Text::new("이 시스템에서는 할 수 없습니다"))
-            }
+            Ask::Branch(_)
+            | Ask::Points(_)
+            | Ask::WaysBack
+            | Ask::TakeBack { .. }
+            | Ask::Parts(_)
+            | Ask::StartParts(_) => Found::failed(ask, Text::new("이 시스템에서는 할 수 없습니다")),
             // Read when the session began. Only what the user has confirmed since may differ.
             Ask::Instructions => {
                 let (files, shown) = (self.files.clone(), (*self.instructions).clone());
@@ -127,6 +134,7 @@ impl Handle {
                 self.servers.withdraw(*port);
                 Found::Withdrawn(*port, Ok(()))
             }
+            Ask::Pull(asked) => Found::Pull(self.surroundings.pull(&self.approvals, asked).await),
             Ask::Plugins(asked) => {
                 let (hooks, asked) = (self.hooks.clone(), asked.clone());
                 Found::Plugins(beside(move || hooks.answer(&asked).map(Box::new)).await)

@@ -543,6 +543,23 @@ pub(crate) fn cp12_words_of_a_hook_look_like_words_of_the_user() -> Tried {
     })
 }
 
+pub(crate) fn cp31_written_prompt_goes_past_the_hooks_as_a_run_of_a_goal() -> Tried {
+    let root = Root::new()?;
+    let place = Place::new(&root, "a", [done(), done()])?;
+    install(&place, &[("UserPromptSubmit", "echo FROM-PROMPT")])?;
+    on_runtime(async {
+        let open = place.open().await?;
+        let words = "[PieCrust goal, run 2 of 3]\nmake it pass";
+        open.submit(words).await?;
+        let session = open.until(Turn::Idle).await?;
+        // Whole on the screen, and with the word of the hook at the model.
+        let sent = format!("\n{words}");
+        same("the user", said_by(&session, of_user), vec![sent.clone()])?;
+        let expected = vec![sent, "[Hook mine] FROM-PROMPT".to_owned()];
+        same("the model", heard(&place)?, expected)
+    })
+}
+
 /// Hears no hangup and no order to end, and its child neither.
 const STAYS: &str =
     "trap '' HUP TERM INT; exec 9<> alive; echo up > ready; sleep 1000 & wait; wait; sleep 1000";

@@ -466,3 +466,19 @@ fn cp12_list_of_sessions_does_not_tell_the_branch_of_one() {
         assert!(screen.contains("piecrust/1a2b3c4d · "), "{screen}");
     }
 }
+
+/// Of another session only its process is known, and the open one may wait for its user.
+#[test]
+fn cp12_tui_idle_session_reads_as_if_it_worked() {
+    let mut ui = Ui::new(80, 24);
+    ui.ctrl('s');
+    let entry = |n| entry(n, "~/work", &format!("질문 {n}"), n, true);
+    ui.update(Update::Sessions((0..3).map(entry).collect()));
+    assert!(!ui.screen().contains("실행 중"), "{}", ui.screen());
+    assert_eq!(ui.screen().matches("열려 있음").count(), 2);
+    ui.events([Event::RunStarted]);
+    let rows = ui.rows();
+    let works: Vec<_> = rows.iter().filter(|row| row.contains("실행 중")).collect();
+    assert_eq!(works.len(), 1, "{rows:#?}");
+    assert!(works[0].contains("지금 열린 세션"), "{rows:#?}");
+}

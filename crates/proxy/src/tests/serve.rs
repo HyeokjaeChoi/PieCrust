@@ -9,9 +9,9 @@ use super::tunnel::{ask, connect, credential};
 use super::*;
 use crate::Server;
 
-const OWNER: &str = "0123456789abcdef0123456789abcdef";
+pub(super) const OWNER: &str = "0123456789abcdef0123456789abcdef";
 const OTHER: &str = "fedcba9876543210fedcba9876543210";
-const PORT: u16 = 5173;
+pub(super) const PORT: u16 = 5173;
 
 /// An outside in which nothing can be reached.
 async fn world(policy: &str) -> World {
@@ -30,25 +30,25 @@ fn waits(world: &World, owner: &str) -> Vec<(&'static str, String)> {
 }
 
 /// Enters a connection for `port` and says what came of it.
-async fn enter(world: &World, port: u16, owner: &str) -> (u16, TcpStream) {
+pub(super) async fn enter(world: &World, port: u16, owner: &str) -> (u16, TcpStream) {
     let request = render(&format!("GET /serve/{port}"), &waits(world, owner), "");
     ask(world, &request).await
 }
 
-async fn wait(world: &World, port: u16) -> TcpStream {
+pub(super) async fn wait(world: &World, port: u16) -> TcpStream {
     let (status, inside) = enter(world, port, OWNER).await;
     assert_eq!(status, 101);
     inside
 }
 
 /// The one byte that says that a client is there.
-async fn joined(inside: &mut TcpStream) {
+pub(super) async fn joined(inside: &mut TcpStream) {
     let byte = timeout(Duration::from_secs(5), inside.read_u8()).await;
     assert_eq!(byte.expect("no client came").unwrap(), 1);
 }
 
 /// A server on `port` that answers every request with `answer` and tells what it saw.
-async fn server(world: &World, port: u16, answer: &'static str) -> mpsc::Receiver<Seen> {
+pub(super) async fn server(world: &World, port: u16, answer: &'static str) -> mpsc::Receiver<Seen> {
     let (seen, requests) = mpsc::channel(16);
     for _ in 0..2 {
         let mut inside = wait(world, port).await;
@@ -73,7 +73,7 @@ fn get(world: &World, address: &str) -> Vec<u8> {
 }
 
 /// Waits until the list of servers is as wanted.
-async fn listed(world: &World, wanted: &[(u16, bool, bool)]) {
+pub(super) async fn listed(world: &World, wanted: &[(u16, bool, bool)]) {
     let mut servers = world.proxy.servers().list();
     let shape = |servers: &Vec<Server>| {
         let shape = servers
@@ -86,7 +86,7 @@ async fn listed(world: &World, wanted: &[(u16, bool, bool)]) {
 }
 
 /// A program of the user that listens on the real loopback, and whether anybody came.
-async fn trap() -> (u16, Arc<Mutex<usize>>) {
+pub(super) async fn trap() -> (u16, Arc<Mutex<usize>>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let came = Arc::new(Mutex::new(0));
@@ -126,7 +126,7 @@ async fn browse(host: &str, first: &str, headers: &[(&str, String)]) -> Reply {
     Reply::read(&mut stream).await
 }
 
-const PAGE: &str = "HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: keep-alive\r\nkeep-alive: timeout=5\r\nx-of-server: yes\r\n\r\ninside";
+pub(super) const PAGE: &str = "HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: keep-alive\r\nkeep-alive: timeout=5\r\nx-of-server: yes\r\n\r\ninside";
 
 #[tokio::test]
 async fn cp25_name_in_the_table_reaches_the_real_loopback() {

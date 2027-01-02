@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use piecrust_core::cost;
+use piecrust_core::images::{self, By};
 use piecrust_core::status::Effort;
 
 /// How `piecrust -p` is called.
@@ -19,7 +20,12 @@ piecrust -p <글>       화면 없이 글 하나를 실행하고 답만 출력�
   --max-cost <달러>    이 실행의 비용 한도. 추정한 비용이 넘을 수 있는 요청은 보내지 않고 멈춥니다.
                        세션에 정해 둔 한도를 바꾸고, 실행이 끝나도 남습니다
   --web-search         이 실행에서 웹 검색을 켭니다. 에이전트가 정한 검색어가 묻지 않고 Anthropic과
-                       미국의 검색 회사로 나갑니다. 1,000번에 $10이 듭니다
+                       미국의 검색 회사로 나갑니다. OpenAI의 모델을 쓰거나 Anthropic의 키가
+                       없으면 OpenAI로 나갑니다. 1,000번에 $10이 듭니다
+  --images <회사>      이 실행에서 이미지 만들기를 켭니다. xai, openai, google 중 하나입니다.
+                       에이전트가 쓴 설명이 묻지 않고 그 회사로 나가고, 그림이 이 폴더에 새
+                       파일로 들어옵니다. 한 장에 약 $0.04가 듭니다. 비용 한도가 있으면 xai만
+                       만듭니다
   --json               한 줄에 사건 하나씩 JSON으로 출력합니다
   종료 코드            0 끝남, 1 실패, 2 잘못된 인수, 3 거절한 것이 있음, 4 한도, 130/143 중단
 
@@ -40,6 +46,8 @@ pub(crate) struct Args {
     /// In millionths of a US dollar.
     pub(crate) max_cost: Option<u64>,
     pub(crate) web_search: bool,
+    /// Who makes them, by its id.
+    pub(crate) images: Option<&'static By>,
     pub(crate) json: bool,
     pub(crate) schedule: Option<Schedule>,
     /// The options that a scheduled run takes along.
@@ -109,6 +117,12 @@ pub(crate) fn read(arguments: &[OsString]) -> Result<Args, String> {
                 args.max_cost = Some(cost.ok_or_else(wrong)?);
             }
             "--web-search" => args.web_search = true,
+            "--images" => {
+                let word = value()?;
+                let all = images::PAINTERS.map(|by| by.maker.id).join(", ");
+                let wrong = || format!("{word}: 이미지를 만드는 회사가 아닙니다. 있는 것: {all}");
+                args.images = Some(images::named(word).ok_or_else(wrong)?);
+            }
             "--json" => args.json = true,
             "--at" => when = Some(daily(value()?)?),
             "--every" => when = Some(When::Every(seconds(value()?)?)),
@@ -164,6 +178,9 @@ fn carried(args: &Args) -> Vec<String> {
     }
     if args.web_search {
         carried.push("--web-search".to_owned());
+    }
+    if let Some(by) = args.images {
+        carried.extend(["--images".to_owned(), by.maker.id.to_owned()]);
     }
     match &args.session {
         Which::New => {}
@@ -247,7 +264,32 @@ mod tests {
         assert!(of(&["-p", "x", "--web-search"]).unwrap().web_search);
         let about = USAGE.split("--web-search").nth(1).unwrap();
         let about = about.split("--json").next().unwrap();
-        assert!(about.contains(search::BY.name), "{about}");
+        for by in search::SEARCHERS {
+            assert!(about.contains(by.maker.name), "{about}");
+        }
+    }
+
+    #[test]
+    fn cp35_headless_run_makes_images_unasked_or_does_not_say_who_gets_the_description() {
+        for other in [&["-p", "x"][..], &["-p", "x", "--every", "30m"]] {
+            let args = of(other).unwrap();
+            assert_eq!(args.images, None, "{other:?}");
+            assert!(!args.carried.contains(&"--images".to_owned()));
+        }
+        // A name that is no company of the table turns on nobody, also not another one.
+        for wrong in [
+            &["-p", "x", "--images"][..],
+            &["-p", "x", "--images", "minimax"],
+        ] {
+            assert!(of(wrong).is_err(), "{wrong:?}");
+        }
+        let about = USAGE.split("--images").nth(1).unwrap();
+        let about = about.split("--json").next().unwrap();
+        for by in images::PAINTERS {
+            let id = by.maker.id;
+            assert_eq!(of(&["-p", "x", "--images", id]).unwrap().images, Some(by));
+            assert!(about.contains(id), "{about}");
+        }
     }
 
     #[test]
@@ -295,6 +337,8 @@ mod tests {
             "--max-cost",
             "1.000001",
             "--web-search",
+            "--images",
+            "openai",
             "--resume",
             "7f",
             "--json",

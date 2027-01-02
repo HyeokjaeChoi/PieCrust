@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use piecrust_client::browser::ToBrowser;
 use piecrust_client::files::{Files, Kind, Mark};
 use piecrust_client::{Opened, Row, RowEntry};
 use piecrust_core::Sourced;
@@ -7,7 +8,7 @@ use piecrust_core::Sourced;
 use super::model::Page;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    AT_SIGN, Color, El, FOLDERS, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
+    AT_SIGN, Color, El, FOLDERS, GLOBE, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
     chevron, col, el, field, icon_button, label, paragraph, path, row, side_row, tag,
 };
 use crate::shared::panel::{self, Top, panel};
@@ -16,6 +17,8 @@ use crate::shared::{Port, Request};
 pub(crate) const NAME: &str = "파일";
 const SEARCH: &str = "파일 이름 찾기";
 const BOTH: &str = "tree and file";
+/// The way from a file to the tree, where that is not beside it.
+const BACK: &str = "file back";
 
 /// Gives the keyboard to the first control of the tree, or of the file that is in its place.
 pub(crate) fn focus(tx: &mut Tx) {
@@ -143,6 +146,10 @@ fn press<S: 'static>(state: &mut S, entry: &RowEntry, port: Port<S, Page>, tx: &
     if let Some(ask) = (port.get_mut)(state).press(entry) {
         (port.ask)(state, Request::Look(ask), tx);
     }
+    // Where the file takes the place of the tree, the rows are gone and the keyboard with them.
+    if entry.kind != Kind::Folder {
+        tx.focus_when_shown(BACK, tx.focus_visible());
+    }
 }
 
 fn of_tree<S: 'static>(page: &Page, line: &Row, k: &Kit, port: Port<S, Page>) -> El {
@@ -226,6 +233,18 @@ fn content<S: 'static>(
                 focus(tx);
             })
             .build(k)
+            .key(BACK)
+    });
+    let view = file.shows_in_browser().then(|| {
+        let path = file.path.clone();
+        icon_button(k, &GLOBE, "브라우저로 보기")
+            .help("브라우저로 보기. 페이지라면 이 워크스페이스의 파일을 읽을 수 있습니다")
+            .press_on_return(true)
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                let view = ToBrowser::View(path.clone());
+                (port.ask)(state, Request::Browser(view), tx);
+            })
+            .build(k)
     });
     let mark = page.tree.mark(&file.path);
     let words = file.path.mention();
@@ -244,6 +263,7 @@ fn content<S: 'static>(
                 .grow(1.0),
         )
         .children(mark.map(|mark| tag(mark.words(), theme::SMALL, ink_of(Some(mark), k))))
+        .children(view)
         .child(
             icon_button(k, &AT_SIGN, "대화에 넣기")
                 .press_on_return(true)

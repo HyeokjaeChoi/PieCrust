@@ -570,6 +570,9 @@ fn cp16_model_in_the_menu_sends_what_the_proxy_refuses() {
                                 Way::Responses => {
                                     &["function_call_output", "encrypted_content", "late"]
                                 }
+                                _ if maker == &makers::OPENROUTER => {
+                                    &["tool_call_id", "reasoning_details", "late"]
+                                }
                                 _ => &["tool_call_id", "late"],
                             }
                         }

@@ -81,6 +81,8 @@ mod attach;
 mod author;
 #[cfg(unix)]
 pub mod bring_out;
+#[cfg(unix)]
+mod browser;
 mod commits;
 mod costs;
 #[cfg(unix)]
@@ -91,6 +93,8 @@ mod files;
 #[cfg(unix)]
 mod hooks;
 pub mod host_command;
+#[cfg(unix)]
+mod images;
 #[cfg(unix)]
 pub mod index;
 #[cfg(unix)]
@@ -107,6 +111,7 @@ mod oauth;
 mod plugins;
 #[cfg(unix)]
 pub mod points;
+mod pulls;
 #[cfg(unix)]
 pub mod repositories;
 #[cfg(unix)]
@@ -141,9 +146,13 @@ use approvals::{RequestId, What};
 pub use attach::Attachments;
 #[cfg(unix)]
 pub use bring_out::Commits;
+#[cfg(unix)]
+pub use browser::Panel;
 pub use commits::{
     Brought, Disarmed, Kept, Landed, Left, NotBrought, NotRemoved, Renamed, Stays, WithoutGit,
 };
+#[cfg(unix)]
+pub use costs::Division;
 pub use costs::{CostNews, Costs, not_chosen};
 pub use environment::Surroundings;
 #[cfg(unix)]
@@ -171,13 +180,15 @@ pub use servers::Servers;
 pub use versions::node_version;
 
 #[cfg(unix)]
-pub use start::{Started, git_token, harden, has_llm_key, llm_key, mcp_token, start};
+pub use start::{
+    Started, add_own_servers, git_token, harden, has_llm_key, llm_key, mcp_token, start,
+};
 #[cfg(unix)]
 pub use terminal::Terminal;
 #[cfg(not(unix))]
 pub use unsupported::{
-    Attachments, Commits, Files, Hooks, Notes, Servers, Started, Terminal, git_token, harden,
-    llm_key, mcp_token, start,
+    Attachments, Commits, Files, Hooks, Notes, Panel, Servers, Started, Terminal, git_token,
+    harden, llm_key, mcp_token, start,
 };
 
 /// The name of the policy file in [`Start::state_dir`].
@@ -326,6 +337,8 @@ pub enum Refusal {
     /// What the session has searched the web for cannot be read, so the user could not see all of
     /// it.
     Searches,
+    /// The same for the images that it had made.
+    Images,
     /// The repository of the workspace is there, and git cannot use it.
     Repository {
         git_dir: PathBuf,
@@ -412,6 +425,9 @@ impl fmt::Display for Refusal {
             }
             Self::Searches => f.write_str(
                 "이 세션에서 검색한 목록을 읽을 수 없습니다. 새 세션에서는 켤 수 있습니다",
+            ),
+            Self::Images => f.write_str(
+                "이 세션에서 만든 이미지의 목록을 읽을 수 없습니다. 새 세션에서는 켤 수 있습니다",
             ),
             Self::Repository { git_dir, problem } => write!(
                 f,

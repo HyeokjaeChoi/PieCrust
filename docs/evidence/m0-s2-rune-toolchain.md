@@ -215,7 +215,7 @@ Click the input box, switch to 2-beolsik. Note pass/fail and the OS for each:
 | 3 | Type `가다`, press Left, type `나` | `가나다`; `나` composes between the two; caret after `나` |
 | 4 | Type `닭`, press Backspace until empty | `닭`, `달`, `다`, `ㄷ`, empty |
 | 5 | Type `한`, Shift+Return while composing, type `글`, then Return | One two-line message `한` / `글` |
-| 6 | With `한` composing, press the Hanja key (macOS Option+Return, Windows 한자), pick `韓` | Candidate window next to the syllable; `한` becomes `韓`; no newline |
+| 6 | With `한` composing, press the Hanja key (macOS Option+Return, Windows Hanja key), pick `韓` | Candidate window next to the syllable; `한` becomes `韓`; no newline |
 | 7 | While composing, switch to another app and back | The syllable appears once |
 | 8 | Type `한`, switch to English, type `abc` | `한abc` |
 | 9 | Repeat 1 and 2 after enough messages that the list scrolls, and with 3 or more lines in the box | Same; the candidate window still follows the caret |

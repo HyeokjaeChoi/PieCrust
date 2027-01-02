@@ -59,7 +59,7 @@ pub(super) fn requests(place: &Place) -> Vec<Value> {
 }
 
 /// The tools that a request offers as declared in the top-level array.
-fn tools(request: &Value) -> Vec<&str> {
+pub(super) fn tools(request: &Value) -> Vec<&str> {
     let tools = request["tools"].as_array();
     let mut names: Vec<&str> = tools
         .into_iter()

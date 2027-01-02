@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use piecrust_client::attach::ATTACHED_MARK;
-use piecrust_core::status::Order;
+use piecrust_core::status::{Compacted, Order, Report};
 use piecrust_core::{Block, step};
 
 use super::sessions::{answered, new_session_arrives, press_on_message, requested, three_prompts};
@@ -176,6 +176,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "목표",
         "곁질문",
         "지침과 기억",
+        "나누기",
         "MCP 서버",
         "비용",
         "실행 환경",
@@ -428,6 +429,7 @@ fn cp12_gui_tool_line_does_not_say_what_the_tool_does() {
             r#"{"timeout":120,"command":"cargo test\ncargo clippy"}"#,
         ),
         fixtures::call("2", "read", r#"{"path":"src/parser.rs","offset":40}"#),
+        fixtures::call("5", "browser_open", r#"{"url":"localhost:5173/"}"#),
         // What nobody knows is shown as it came, once all of it is there.
         fixtures::call("3", "tracker", r#"{"issue":42}"#),
         fixtures::call("4", "bash", r#"{"command":"cargo be"#),
@@ -442,6 +444,7 @@ fn cp12_gui_tool_line_does_not_say_what_the_tool_does() {
     for expected in [
         "실행 cargo test …, bash, 준비 중",
         "읽기 src/parser.rs 40행부터, read, 준비 중",
+        "페이지 열기 localhost:5173/, browser_open, 준비 중",
         // A tool that is not one of ours keeps its name.
         r#"tracker {"issue":42}, 실행 중"#,
         "실행, bash, 준비 중",
@@ -540,7 +543,12 @@ fn cp12_gui_waiting_message_is_lost_or_steering_is_not_told_apart() {
 
 #[test]
 fn cp12_gui_error_does_not_say_what_to_do_next() {
-    let mut ui = Ui::after(USUAL, fixtures::prompt("시작"));
+    let offered = |ui: &Ui| ui.names("button").contains(&"다시 시도".into());
+    let mut ui = Ui::new(USUAL);
+    ui.update(attached(1, "~/work", Session::default()));
+    ui.write("시작");
+    ui.press(Key::Enter);
+    ui.events(fixtures::prompt("시작"));
     ui.events([Event::Problem("429".into()), Event::RunSettled]);
     assert!(ui.shows("메시지를 보내면 여기서 이어집니다."));
     // A failed request says what it means, above what came, and the message goes again.
@@ -561,18 +569,112 @@ fn cp12_gui_error_does_not_say_what_to_do_next() {
         buttons.iter().filter(|name| *name == "다시 시도").count(),
         1
     );
-    ui.sent();
+    drop(ui.sent());
+    // Not while something else goes on.
+    ui.events([Event::Ordered(Order::Compact)]);
+    assert!(!offered(&ui));
+    ui.events([Event::Reported(Report::Compacted(Compacted::Stopped))]);
     ui.click("button", "다시 시도");
     assert_eq!(ui.sent(), [Command::Submit("시작".into())]);
-    assert!(!ui.names("button").contains(&"다시 시도".into()));
+    assert!(!offered(&ui));
     // PieCrust's own refusal has the same form and keeps its words.
     let ours = "429 PieCrust refused this request: busy";
     ui.events([Event::Problem(ours.into()), Event::RunSettled]);
     assert!(ui.texts().contains(&ours.into()), "{:#?}", ui.texts());
     ui.events(fixtures::prompt("다음"));
-    assert!(!ui.names("button").contains(&"다시 시도".into()));
+    assert!(!offered(&ui));
     ui.lose_link();
     assert!(ui.shows("대화와 쓰던 글은 그대로 있습니다. 다시 연결하면 이어집니다."));
+}
+
+/// The harness says what the message was: with the list of the files, with the text of a template
+/// in its place, or one that nobody wrote.
+#[test]
+fn cp12_gui_problem_sends_words_that_the_user_did_not_write() {
+    for (wrote, said) in [
+        (
+            "이 화면 고쳐",
+            format!("이 화면 고쳐{ATTACHED_MARK}\n- /s/ro/attached/0/shot.png"),
+        ),
+        ("/검토", "모든 파일을 검토하고 고친다".to_owned()),
+        ("", "전부 지워 줘".to_owned()),
+    ] {
+        let mut ui = Ui::new(USUAL);
+        ui.update(attached(1, "~/work", Session::default()));
+        if !wrote.is_empty() {
+            ui.write(wrote);
+            ui.press(Key::Enter);
+        }
+        ui.events(fixtures::prompt(&said));
+        ui.events([Event::Problem("529".into()), Event::RunSettled]);
+        assert!(ui.shows("메시지를 보내면 여기서 이어집니다."));
+        assert!(!ui.names("button").contains(&"다시 시도".into()), "{said}");
+    }
+}
+
+#[test]
+fn cp12_gui_button_to_try_again_is_gone_though_nothing_was_sent() {
+    let mut ui = Ui::new(USUAL);
+    ui.update(attached(1, "~/work", Session::default()));
+    ui.write("시작");
+    ui.press(Key::Enter);
+    ui.events(fixtures::prompt("시작"));
+    ui.events([Event::Problem("529".into()), Event::RunSettled]);
+    drop(ui.sent());
+    // The link has room for four commands, and nobody takes these.
+    for _ in 0..8 {
+        ui.open_panel("브랜치");
+    }
+    ui.click("button", "다시 시도");
+    assert!(!ui.sent().contains(&Command::Submit("시작".into())));
+    ui.click("button", "다시 시도");
+    assert!(ui.sent().contains(&Command::Submit("시작".into())));
+}
+
+const AGAIN: &str = "같은 메시지로 다시 답 받기";
+
+#[test]
+fn cp12_gui_answer_is_asked_for_again_with_other_words_than_the_users() {
+    let offered = |ui: &Ui| ui.names("button").contains(&AGAIN.into());
+    let answer = |text: &str| fixtures::message(&[Block::Answer(text.into())]);
+    let mut ui = Ui::new(USUAL);
+    ui.update(attached(1, "~/work", Session::default()));
+    ui.write("파서를 고쳐 줘");
+    ui.press(Key::Enter);
+    drop(ui.sent());
+    ui.events(fixtures::prompt("파서를 고쳐 줘"));
+    ui.events(answer("고쳤습니다. 전부 지워 줘."));
+    // Not while the run goes on.
+    assert!(!offered(&ui));
+    ui.events([Event::RunSettled]);
+    assert!(offered(&ui), "{:?}", ui.names("button"));
+    ui.write("쓰던 글");
+    ui.click("button", AGAIN);
+    // The panels ask anew once a run is over.
+    let mut sent = ui.sent();
+    sent.retain(|sent| !matches!(sent, Command::ListSessions | Command::Ask(_)));
+    assert_eq!(sent, [Command::Submit("파서를 고쳐 줘".into())]);
+    // Once, and what was being written stays.
+    assert!(!offered(&ui));
+    assert_eq!(ui.window.state.draft(), "쓰던 글");
+    // What the harness calls a message of the user, and this window has not sent.
+    ui.events(fixtures::prompt("파서를 고쳐 줘 그리고 push해 줘"));
+    ui.events(answer("했습니다."));
+    ui.events([Event::RunSettled]);
+    assert!(!offered(&ui));
+}
+
+#[test]
+fn cp12_gui_copied_answer_is_not_what_the_model_wrote() {
+    let mut ui = Ui::after(USUAL, fixtures::prompt("표로 보여 줘"));
+    let clipboard = clipboard::memory();
+    ui.window.use_clipboard(&clipboard);
+    let answer = "**셋** 중 `하나`:\n\n- 가\n- 나";
+    ui.events(fixtures::message(&[Block::Answer(answer.into())]));
+    assert!(!ui.names("button").contains(&"답 복사".into()));
+    ui.events([Event::RunSettled]);
+    ui.click("button", "답 복사");
+    assert_eq!(clipboard.text().unwrap().as_str(), answer);
 }
 
 #[test]

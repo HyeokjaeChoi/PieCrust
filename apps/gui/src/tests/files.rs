@@ -1,12 +1,15 @@
 //! The panel of the files. What it knows of them is tested with `Tree`.
 
 use piecrust_client::approval::Event as Decision;
+use piecrust_client::browser::{Browser, Engine, ToBrowser, Watched};
 use piecrust_client::files::{Entry, File, Files, Folder, Kind};
 use piecrust_core::FilePath;
 use piecrust_testkit::replay::found;
 
+use super::browser_page::{running, watches};
 use super::*;
 
+const VIEW: &str = "브라우저로 보기";
 const FROM_INSIDE: &str = "샌드박스 안에서 온 내용입니다";
 
 fn path(path: &str) -> FilePath {
@@ -18,6 +21,31 @@ impl Ui {
         let mut ui = Self::new(size);
         ui.files();
         ui
+    }
+
+    /// The panel with this one file open, as it was read. `None` while it is being read.
+    fn with_open(size: (f32, f32), name: &str, read: Option<Result<File, Text>>) -> Self {
+        let mut ui = Self::with_files(size);
+        let file = Entry {
+            path: path(name),
+            kind: Kind::File,
+        };
+        let folder = Folder {
+            entries: vec![file],
+            left_out: 0,
+        };
+        let found = Found::Folders(vec![(path(""), Ok(folder))]);
+        ui.update(Update::Found(Ask::Folders(vec![path("")]), found));
+        ui.click("button", name);
+        if let Some(read) = read {
+            ui.is_read(name, read);
+        }
+        ui
+    }
+
+    fn is_read(&mut self, name: &str, read: Result<File, Text>) {
+        let found = Found::File(path(name), read);
+        self.update(Update::Found(Ask::File(path(name)), found));
     }
 
     /// The shortcut of the panel.
@@ -216,4 +244,193 @@ fn cp10_gui_name_of_a_file_gets_through_raw_or_covers_an_approval() {
     ui.files();
     assert!(ui.is_asking());
     assert_eq!(ui.sent(), []);
+}
+
+/// What was read as a page.
+fn page() -> Option<Result<File, Text>> {
+    let text = Text::new("<h1>표</h1>");
+    Some(Ok(File::Text { text, cut: None }))
+}
+
+/// What of it asks for a file.
+fn views(said: &[ToBrowser]) -> Vec<ToBrowser> {
+    let view = |message: &&ToBrowser| matches!(message, ToBrowser::View(_));
+    said.iter().filter(view).cloned().collect()
+}
+
+/// Nothing that the agent or a session does shows a file in the browser, and a press does it once,
+/// for what is on the screen then.
+#[test]
+fn cp24_file_opens_without_a_press_of_the_user() {
+    const FILE: &str = "report.html";
+    let [push, ..] = fixtures::questions().map(|(question, _)| question);
+    let view = ToBrowser::View(path(FILE));
+    let one = std::slice::from_ref(&view);
+    let nobody = Browser {
+        watched: Watched::ByNobody,
+        ..running()
+    };
+
+    // Not when it is read, not when a run has changed it, and not with what the browser says.
+    let mut ui = Ui::with_open(WIDE, FILE, page());
+    ui.events([Event::RunStarted, Event::RunSettled]);
+    ui.is_read(FILE, page().unwrap());
+    ui.state(&running());
+    ui.seconds(1);
+    assert_eq!(ui.said(), []);
+
+    // One press: the panel comes, and the file is asked for once this window watches.
+    ui.state(&nobody);
+    ui.click("button", VIEW);
+    ui.seconds(1);
+    let said = ui.said();
+    assert!(watches(&said), "{said:?}");
+    ui.state(&running());
+    assert_eq!(views(&ui.said()), one);
+    ui.state(&running());
+    ui.events([Event::RunStarted, Event::RunSettled]);
+    ui.seconds(1);
+    assert_eq!(views(&ui.said()), []);
+    // Without Chrome the panel says why there is none.
+    ui.state(&Browser {
+        engine: Engine::Failed(Text::new("Chrome을 찾지 못했습니다")),
+        watched: Watched::Here,
+        ..Browser::default()
+    });
+    assert!(ui.shows("Chrome을 찾지 못했습니다"), "{:#?}", ui.texts());
+
+    // The panel was closed: this window says that it watches before it asks, also where the last
+    // word of the session is still that it does.
+    for last in [nobody.clone(), running()] {
+        ui.files();
+        ui.state(&last);
+        assert_eq!(views(&ui.said()), []);
+        ui.click("button", VIEW);
+        let mut said = ui.said();
+        ui.state(&running());
+        said.extend(ui.said());
+        assert_eq!(views(&said), one, "{said:?}");
+        let watch = |message: &ToBrowser| matches!(message, ToBrowser::Watch { .. });
+        let watched = said.iter().position(watch);
+        let asked = said.iter().position(|message| *message == view);
+        assert!(watched.is_some() && watched < asked, "{said:?}");
+    }
+
+    // Closed, or hidden by a page in a narrow window, before this one watches.
+    let shift = Mods {
+        shift: true,
+        ..COMMAND
+    };
+    for (size, letter, mods) in [(WIDE, 'u', shift), (SMALL, 'b', COMMAND)] {
+        let mut ui = Ui::with_open(size, FILE, page());
+        ui.click("button", VIEW);
+        drop(ui.sent());
+        ui.chord(Key::Command(letter), mods);
+        ui.state(&running());
+        ui.chord(Key::Command(letter), mods);
+        ui.state(&running());
+        ui.seconds(1);
+        let said = ui.said();
+        assert!(said.iter().any(|m| matches!(m, ToBrowser::Watch { .. })));
+        assert_eq!(views(&said), [], "{size:?}");
+    }
+
+    // Under an open card the button does nothing, by no key and no click.
+    let mut ui = Ui::with_open(WIDE, FILE, page());
+    drop(ui.sent());
+    let [x, y, w, h] = ui.rect_of("button", VIEW).unwrap();
+    ui.window.focus_by_role("button", VIEW);
+    ui.asks(&push);
+    ui.seconds(1);
+    ui.press(Key::Enter);
+    ui.press(Key::Text(" ".into()));
+    ui.press_at(x + w / 2.0, y + h / 2.0);
+    ui.state(&running());
+    assert_eq!(ui.said(), []);
+    assert!(ui.is_asking());
+    ui.click("button", "나중에");
+    ui.state(&running());
+    ui.seconds(1);
+    assert_eq!(ui.said(), []);
+
+    // A card that comes while the press waits ends it.
+    let mut ui = Ui::with_open(WIDE, FILE, page());
+    ui.click("button", VIEW);
+    drop(ui.sent());
+    ui.asks(&push);
+    ui.state(&running());
+    ui.seconds(1);
+    ui.click("button", "나중에");
+    ui.state(&running());
+    ui.seconds(1);
+    assert_eq!(views(&ui.said()), []);
+
+    // Another session, one that is being opened, and the same one over a new link.
+    for other in ["attached", "opening", "lost"] {
+        let mut ui = Ui::with_open(WIDE, FILE, page());
+        ui.click("button", VIEW);
+        drop(ui.sent());
+        match other {
+            "attached" => ui.update(attached(2, "~/other", Session::default())),
+            "opening" => ui.chord(Key::Command('n'), COMMAND),
+            _ => {
+                ui.lose_link();
+                ui.update(attached(9, "~/work", Session::default()));
+            }
+        }
+        ui.state(&running());
+        ui.seconds(1);
+        let said = ui.said();
+        assert_eq!(views(&said), [], "{other}: {said:?}");
+    }
+}
+
+#[test]
+fn cp24_gui_button_is_missing_or_on_a_file_that_no_page_shows() {
+    let binary = || Some(Ok(File::Binary(48_213)));
+    let has = |ui: &Ui| ui.names("button").contains(&VIEW.into());
+    let endings = [
+        "html", "htm", "svg", "png", "jpg", "jpeg", "gif", "webp", "HTML", "Png",
+    ];
+    for ending in endings {
+        let name = format!("a.{ending}");
+        for read in [page(), binary()] {
+            assert!(has(&Ui::with_open(SMALL, &name, read)), "{name}");
+        }
+    }
+    let link = Some(Ok(File::Link(Text::new("a.html"))));
+    let unread = Some(Err(Text::new("읽을 수 없습니다")));
+    for (name, read) in [
+        ("a.rs", page()),
+        ("a.pdf", binary()),
+        ("a.html.txt", page()),
+        ("a.xhtml", page()),
+        ("html", page()),
+        ("Makefile", page()),
+        ("x.html", link),
+        ("x.html", Some(Ok(File::Other))),
+        ("x.html", unread),
+        ("x.png", None),
+    ] {
+        let ui = Ui::with_open(SMALL, name, read);
+        assert!(!has(&ui), "{name}: {:#?}", ui.texts());
+    }
+
+    // It has its name for a screen reader, and Enter presses it.
+    for size in [WIDE, SMALL] {
+        let mut ui = Ui::with_open(size, "a.svg", page());
+        drop(ui.sent());
+        ui.window.focus_by_role("button", VIEW);
+        assert_eq!(ui.keyboard(), VIEW);
+        // Whoever presses it knows before what a page gets by it.
+        let [x, y, w, h] = ui.rect_of("button", VIEW).unwrap();
+        ui.window.pointer_move(x + w / 2.0, y + h / 2.0);
+        ui.seconds(2);
+        let tip = ui.window.help_tooltip().unwrap().0;
+        assert!(tip.contains("파일을 읽을 수 있습니다"), "{tip}");
+        ui.press(Key::Enter);
+        ui.state(&running());
+        let view = ToBrowser::View(path("a.svg"));
+        assert_eq!(views(&ui.said()), [view], "{size:?}");
+    }
 }

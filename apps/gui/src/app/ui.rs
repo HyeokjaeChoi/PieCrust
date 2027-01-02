@@ -3,21 +3,22 @@ use std::rc::Rc;
 
 use piecrust_client::{MAX_NAME, OFFER_WARNING, SignInCard, State, what_goes};
 use piecrust_core::cost::Switch;
+use piecrust_core::images::{self, Choice};
 use piecrust_core::makers::Maker;
 use piecrust_core::{keys, quoted};
 
 use super::choices::{self, words};
 use super::panels::{self, Panel, Place, Side};
-use super::{App, Dialog, Question, Yes, branch};
+use super::{App, Dialog, Question, branch};
 use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Button, Color, Cx, Dialog as Card, El, HelpSide, Kit, MORE, Menu, MenuItem, Placement, SQUARES,
-    ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card, choosing_button, coded, col,
-    copy_button, copyable, danger, dialog_pops, dot, el, field, grip, icon_button, keycaps, kit,
-    label, mark, panel, paragraph, primary, row, scrolling, scrolls, side_row, signed, tag,
-    waiting_item, waits_for_another,
+    Button, Color, Cx, Dialog as Card, El, FocusGroupAxis, HelpSide, Kit, MORE, Menu, MenuItem,
+    Placement, RadioItem, SQUARES, ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card,
+    choosing_button, coded, col, copy_button, copyable, danger, dialog_pops, dot, el, field, grip,
+    icon_button, keycaps, kit, label, mark, panel, paragraph, primary, row, scrolling, scrolls,
+    side_row, signed, tag, waiting_item, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -26,6 +27,9 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     cx.foreground(k.fg.neutral);
     cx.focus_ring(theme::RING, theme::RING, k.fg.accent);
     cx.help_look(theme::help_look(k));
+    // A control that goes takes the keyboard with it: the toolkit would hand it to the next one,
+    // which may do something else. A panel gives it to its title.
+    cx.no_focus_rescue();
     let (width, height) = cx.window_size();
     let layout = &app.layout;
     layout.window.set(width);
@@ -48,6 +52,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
             .grow(1.0)
             .min_w(0.0)
             .min_h(0.0)
+            .on_focus_within_change(keeps_keyboard("page"))
             .child(waits_for_another(content).grow(1.0))
     };
 
@@ -106,13 +111,16 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         columns.push(rail(app, k, &mut layers));
     }
     match &app.dialog {
-        Some(Dialog::Link(address)) => ask_about(address, k, &mut layers),
+        Some(Dialog::Link(address, _)) => ask_about(address, k, &mut layers),
         Some(Dialog::Offer(port, _)) => offer(*port, k, &mut layers),
-        Some(Dialog::SignIn(card, yes)) => sign_in(card, *yes, k, &mut layers),
-        Some(Dialog::Search(asked, yes)) => ask_to_search(asked, *yes, k, &mut layers),
+        Some(Dialog::SignIn(card, yes)) => sign_in(card, yes.read, k, &mut layers),
+        Some(Dialog::Search(asked, yes)) => ask_to_search(asked, yes.read, k, &mut layers),
+        Some(Dialog::Images(choices, picked, yes)) => {
+            ask_to_paint(choices, *picked, yes.read, k, &mut layers);
+        }
         Some(Dialog::Key(maker)) => key_page(app, maker, k, &mut layers),
         Some(Dialog::Shortcuts) => shortcuts(app, height, k, &mut layers),
-        Some(Dialog::Ask(question)) => ask(app, question, k, &mut layers),
+        Some(Dialog::Ask(question, _)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
         Some(Dialog::Branch(place)) => {
             branch::view(place, app.branching.as_ref(), height, k, &mut layers);
@@ -125,6 +133,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         dialog_pops(&mut layers);
     }
     sessions::menu(&app.sessions, k, App::sessions_port(), &mut layers);
+    layers.extend((app.rests && app.chat.menus.is_open()).then(resting_pointer));
     approval::view(
         &app.approval,
         app.chat.workspace(),
@@ -141,9 +150,13 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         // A frame around the work.
         .fill(k.bg.basement.rest)
+        // A new size changes what is seen: what follows from it runs after this.
+        .on_layout_tx(|_: &mut App, _, _: &mut Tx| {})
         .on_window_focus(|app: &mut App, active, _: &mut Tx| app.window_is_in_front(active))
         .on_paste(|app: &mut App, pasted, _: &mut Tx| panels::paste(app, pasted))
-        .on_any_press(|app: &mut App, _, _, _| app.strays = false)
+        .on_any_press(|app: &mut App, _, _, _| {
+            (app.strays, app.by_keys, app.rests) = (false, false, false);
+        })
         .child(
             col()
                 .w_full()
@@ -282,7 +295,32 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32, across: f32) -> El {
         Side::Right => "right",
         Side::Bottom => "bottom",
     };
-    panel(key, size, side, k.bg.basement.rest, content)
+    panel(key, size, side, k.bg.basement.rest, content).on_focus_within_change(keeps_keyboard(key))
+}
+
+/// For a place where a panel is. A card has rules of its own.
+fn keeps_keyboard(place: &'static str) -> impl Fn(&mut App, bool, &mut Tx) {
+    move |app, within, tx| {
+        // A press beside the controls takes the keyboard away, and that is meant.
+        if !within && app.by_keys {
+            app.lost = Some(place);
+            tx.request_poll();
+        }
+    }
+}
+
+/// Lies over a menu that the keys have, until the pointer moves. rune gives the keyboard to the row
+/// that comes to lie under the pointer, and then Enter would take another one than the arrows chose.
+/// It holds off only that: a press and the wheel go to what is below.
+fn resting_pointer() -> El {
+    el().key("resting pointer")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .modal_exempt(true)
+        .hit()
+        .wheel_passes_below()
+        .on_pointer_move(|app: &mut App, _| app.rests = false)
 }
 
 /// The icon of a panel: the only way to it beside its shortcut, and the way back.
@@ -474,18 +512,17 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
     let last = app.layout.narrow().then(|| app.layout.last());
     // With no such column in sight, the open sheet shows here how to close it.
     let below = app.layout.bottom().filter(|_| app.layout.narrow());
-    // What the icons of the bar lie on.
-    let lies = if chat::sheet(&app.chat) && !app.layout.narrow() {
-        k.bg.default.rest
-    } else {
-        k.bg.basement.rest
-    };
     let placed = folder.is_some();
     // A folder of its own is on a branch. It is shown when the folder is.
     let attached = app.desk.state() == State::Attached;
     let branch = app.desk.branch().filter(|_| attached);
     let head = bar(inset)
-        .children(alone.then(|| openers(app, k, lies)).into_iter().flatten())
+        .children(
+            alone
+                .then(|| openers(app, k, k.bg.default.rest))
+                .into_iter()
+                .flatten(),
+        )
         .children(alone.then(|| new.build(k)));
     let head = match folder {
         Some(folder) => {
@@ -522,8 +559,8 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
         // A column of icons beside it has its own space.
         .pr(if app.layout.narrow() { S2 } else { 0.0 })
         .child(more(app, k, layers))
-        .children(last.map(|last| opener(app, k, last, lies)))
-        .children(below.map(|panel| opener(app, k, panel, lies)));
+        .children(last.map(|last| opener(app, k, last, k.bg.default.rest)))
+        .children(below.map(|panel| opener(app, k, panel, k.bg.default.rest)));
     let around = chat::Around {
         head,
         narrow: app.layout.narrow(),
@@ -608,20 +645,22 @@ const DIALOG_BODY: &str = "dialog body";
 /// Every dialog: its title, then what is read, which scrolls with a fade and a bar where it is
 /// too long, and then its buttons, which are always in sight.
 pub(super) fn framed(card: Card, k: &Kit, content: El, buttons: Vec<El>, layers: &mut Vec<El>) {
-    framed_to(card, k, content, buttons, None, layers);
+    framed_to(card, k, content, buttons, (DIALOG_BODY, None), layers);
 }
 
-/// [`framed`], with no more than `most` of the content in view at once.
+/// [`framed`], with no more than `most` of the content in view at once. Under another `body` key
+/// the content is new: it begins at its top, and nobody has seen its end.
 fn framed_to(
     card: Card,
     k: &Kit,
     content: El,
     buttons: Vec<El>,
-    most: Option<f32>,
+    (body, most): (&str, Option<f32>),
     layers: &mut Vec<El>,
 ) {
+    let body = body.to_owned();
     let mut viewport = col()
-        .key(DIALOG_BODY)
+        .key(body.clone())
         .w_full()
         .shrink()
         .min_h(0.0)
@@ -638,8 +677,8 @@ fn framed_to(
         .body_padded(false)
         .child(scrolling(k, viewport))
         // Where no control wants them. A key that is being chosen as a shortcut is left alone.
-        .on_key(|app: &mut App, key, tx| {
-            app.choices.takes_key.is_none() && scrolls(key, DIALOG_BODY, tx)
+        .on_key(move |app: &mut App, key, tx| {
+            app.choices.takes_key.is_none() && scrolls(key, &body, tx)
         });
     match buttons.is_empty() {
         true => card.build(k, layers),
@@ -657,19 +696,13 @@ fn framed_to(
     }
 }
 
-/// The model chose the address and its words, so the whole address is shown before it is opened.
-#[expect(clippy::disallowed_methods, reason = "this is the dialog that asks")]
+/// The model, or whoever wrote a commit status, chose the address, so the whole of it is shown
+/// before it is opened.
 fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
-    let target = address.to_owned();
     let buttons = vec![
         button("취소", k).on_press(close).build(k).autofocus(),
         primary("내 브라우저에서 열기", k)
-            .on_press(move |app: &mut App, tx: &mut Tx| {
-                close(app, tx);
-                if tx.open_url(&target).is_err() {
-                    app.chat.say("이 주소는 열 수 없습니다");
-                }
-            })
+            .on_press(App::open_link)
             .build(k),
     ];
     let whole = paragraph(address, theme::CODE, k.fg.neutral)
@@ -687,7 +720,7 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
         .w_full()
         .gap(S4)
         .child(paragraph(
-            "모델이 쓴 링크입니다. 주소를 확인하세요.",
+            "PieCrust가 만든 링크가 아닙니다. 주소를 확인하세요.",
             theme::BODY,
             k.fg.neutral,
         ))
@@ -717,8 +750,8 @@ fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
 
 /// The answers of a question whose yes counts only once all of it was in sight, and until then
 /// `more`. Where the card is higher than the window, both stay in sight.
-fn answers(yes: Yes, more: &str, to_yes: Button, k: &Kit) -> Vec<El> {
-    let more = (yes.read == Some(false)).then(|| paragraph(more, theme::NOTE, k.fg.muted).w_full());
+fn answers(read: Option<bool>, more: &str, to_yes: Button, k: &Kit) -> Vec<El> {
+    let more = (read == Some(false)).then(|| paragraph(more, theme::NOTE, k.fg.muted).w_full());
     // Their keys hold the keyboard at the no when the words before them go.
     let answers = [
         button("취소", k)
@@ -726,10 +759,7 @@ fn answers(yes: Yes, more: &str, to_yes: Button, k: &Kit) -> Vec<El> {
             .build(k)
             .key("no")
             .autofocus(),
-        to_yes
-            .aria_disabled(yes.read != Some(true))
-            .build(k)
-            .key("yes"),
+        to_yes.aria_disabled(read != Some(true)).build(k).key("yes"),
     ];
     more.into_iter().chain(answers).collect()
 }
@@ -742,10 +772,10 @@ fn asking(name: &str, title: &str) -> Card {
 }
 
 /// Where the user signs in at an MCP server, and who gets what of it.
-fn sign_in(card: &SignInCard, yes: Yes, k: &Kit, layers: &mut Vec<El>) {
+fn sign_in(card: &SignInCard, read: Option<bool>, k: &Kit, layers: &mut Vec<El>) {
     let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 열 수 있습니다";
     let to_yes = button("브라우저에서 열기", k).on_press(App::open_sign_in);
-    let buttons = answers(yes, more, to_yes, k);
+    let buttons = answers(read, more, to_yes, k);
     let lines = card.lines.iter().map(|(what, says)| {
         col()
             .w_full()
@@ -772,15 +802,82 @@ fn sign_in(card: &SignInCard, yes: Yes, k: &Kit, layers: &mut Vec<El>) {
 
 /// The user's only yes to every search of the session, so all that it means stands before it, and
 /// Enter does not give it.
-fn ask_to_search(asked: &Switch, yes: Yes, k: &Kit, layers: &mut Vec<El>) {
+fn ask_to_search(asked: &Switch, read: Option<bool>, k: &Kit, layers: &mut Vec<El>) {
     let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 켤 수 있습니다";
     let to_yes = button("켜기", k)
         .press_on_return(false)
         .on_press(App::turn_search_on);
-    let buttons = answers(yes, more, to_yes, k);
+    let buttons = answers(read, more, to_yes, k);
     let content = paragraph(asked.about.as_str(), theme::BODY, k.fg.neutral).w_full();
     let title = format!("{}을 켤까요?", asked.name);
     framed(asking("search", &title), k, content, buttons, layers);
+}
+
+/// The key of a company in the question about images.
+pub(super) fn painter(at: usize) -> String {
+    format!("painter {at}")
+}
+
+/// The user's only yes to every image of the session. They choose who makes them, and all that it
+/// means with that company stands below, before the yes. Enter does not give it.
+fn ask_to_paint(
+    choices: &[Choice],
+    picked: usize,
+    read: Option<bool>,
+    k: &Kit,
+    layers: &mut Vec<El>,
+) {
+    let Some(marked) = choices.get(picked) else {
+        return;
+    };
+    let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 켤 수 있습니다";
+    let to_yes = button("켜기", k)
+        .press_on_return(false)
+        .on_press(App::turn_images_on);
+    let buttons = answers(read, more, to_yes, k);
+    let companies = choices.iter().enumerate().map(|(at, choice)| {
+        let maker = choice.by.maker;
+        if choice.has_key {
+            return RadioItem::new(maker.name, at == picked)
+                .key(painter(at))
+                .on_select_tx(move |app: &mut App, tx| app.mark_painter(at, tx))
+                .build(k)
+                .w_full()
+                .h(theme::SETTING_ROW)
+                .center_y();
+        }
+        let leads = "API key가 없습니다. 넣는 법 보기";
+        row()
+            .key(painter(at))
+            .role("button")
+            .label(format!("{}, {leads}", maker.name))
+            .focusable(true)
+            .press_on_return()
+            .w_full()
+            .h(theme::SETTING_ROW)
+            .gap(S2)
+            .center_y()
+            .radius(k.radius.md)
+            // Where the marks of the others are.
+            .child(el().w(theme::ICON))
+            .child(tag(maker.name, theme::UI, k.fg.subtle))
+            .child(label(leads, theme::SMALL, k.fg.muted))
+            .on_press(move |app: &mut App, tx: &mut Tx| app.ask(Request::Key(maker), tx))
+    });
+    let companies = col()
+        .role("radiogroup")
+        .label("그림을 만들 회사")
+        .w_full()
+        .focus_group()
+        .focus_group_axis(FocusGroupAxis::Vertical)
+        .children(companies);
+    let about = paragraph(marked.about.as_str(), theme::BODY, k.fg.neutral).w_full();
+    let content = col().w_full().gap(S3).child(companies).child(about);
+    let title = format!("{}를 켤까요?", images::NAME);
+    // Another company, other words: they are read from their top.
+    let body = format!("{DIALOG_BODY} {picked}");
+    let card = asking("images", &title);
+    framed_to(card, k, content, buttons, (&body, None), layers);
 }
 
 /// Who gets what is sent with the key of this maker, and how to put it in. There is no field:
@@ -1024,7 +1121,7 @@ fn shortcuts(app: &App, window: f32, k: &Kit, layers: &mut Vec<El>) {
         .pt(S2),
     );
     let most = help_most(window, &heights);
-    framed_to(card, k, content, Vec::new(), most, layers);
+    framed_to(card, k, content, Vec::new(), (DIALOG_BODY, most), layers);
 }
 
 fn settings_card(app: &App, k: &Rc<Kit>, layers: &mut Vec<El>) {

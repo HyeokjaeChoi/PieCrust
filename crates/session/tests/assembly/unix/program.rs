@@ -39,12 +39,16 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         let keys = fs::read_to_string(&keys).unwrap_or_else(|_| ANTHROPIC.id.to_owned());
         (keys != "locked").then(|| keys.split(' ').any(|id| id == maker.id))
     };
+    // Keys that are there and that the system does not give, as when the user says no to it.
+    let locked = read("world.locked").unwrap_or_default();
     let unattended = time("world.unattended", piecrust_session::UNATTENDED)?;
     let silence = time("world.silence", piecrust_session::SILENCE)?;
     // The usual one is for a user who waits, and too short for a machine that is busy with tests.
     let recording = time("world.recording", Duration::from_mins(1))?;
     let github = read("world.github").ok();
     let asks = home.join("world.asks");
+    // A server of the user's own on this machine, where a connection to it may go.
+    let local = read("world.local").ok();
     let model = read("world").map_err(said)?;
     if arguments == ["--doctor"] {
         let programs = piecrust_session::programs(own, Vec::new());
@@ -67,6 +71,10 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
         if let Some(github) = &github {
             outside = with_github(outside, github.parse().map_err(said)?);
         }
+        if let Some(local) = &local {
+            let local = local.parse().map_err(said)?;
+            outside.routes.insert(local, local);
+        }
         let token = github.map(|_| "github_pat_MARKER".to_owned());
         Ok(World {
             programs,
@@ -78,12 +86,14 @@ pub(crate) fn be_the_program(arguments: &[String]) -> Result<ExitCode, String> {
                     drop(fs::read(&asks));
                 }
                 match has_key(maker) {
-                    Some(true) => Ok(format!("sk-MARKER-{}", maker.id).into()),
+                    Some(true) if !locked.split(' ').any(|id| id == maker.id) => {
+                        Ok(format!("sk-MARKER-{}", maker.id).into())
+                    }
                     Some(false) => Err(Refusal::NoKey {
                         maker,
                         problem: "항목이 없습니다".to_owned(),
                     }),
-                    None => Err(Refusal::Key {
+                    Some(true) | None => Err(Refusal::Key {
                         maker,
                         problem: "잠겨 있습니다".to_owned(),
                     }),

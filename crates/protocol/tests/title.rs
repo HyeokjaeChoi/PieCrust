@@ -14,6 +14,7 @@ fn cp12_session_has_another_title_than_its_name() {
             name: name.map(Text::new),
             running: false,
             approvals: 0,
+            part: None,
         };
         entry.title().into_owned()
     };

@@ -24,7 +24,7 @@ const checkout = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 // What is in the app and is no package. A new file here needs a licence named for it.
 const OURS = [
-  [/^apps\/gui\/fonts\/Pretendard-.*\.otf$/, 'OFL-1.1'],
+  [/^apps\/gui\/fonts\/NanumHuman.*\.otf$/, 'OFL-1.1'],
   [/^apps\/gui\/fonts\/MonoplexKR-.*\.ttf$/, 'OFL-1.1'],
   [/^apps\/gui\/fonts\/(LICENSE-.*|SOURCES)\.txt$/, 'text that goes with the fonts'],
   [/^apps\/gui\/LICENSE-Lucide\.txt$/, 'ISC, the lines of the icons'],
@@ -176,7 +176,7 @@ function notices(packages, rust) {
   const line = '='.repeat(100);
   return [
     'PieCrust is MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE). Its fonts are under the SIL Open',
-    'Font License 1.1 (LICENSE-Pretendard.txt, LICENSE-Monoplex.txt) and the lines of its icons are',
+    'Font License 1.1 (LICENSE-NanumHuman.txt, LICENSE-Monoplex.txt) and the lines of its icons are',
     'from Lucide (LICENSE-Lucide.txt). What follows is what others made and this app contains.',
     '',
     line,

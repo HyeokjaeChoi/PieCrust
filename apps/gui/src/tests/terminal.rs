@@ -34,7 +34,7 @@ fn wide(text: &str) -> Run {
     }
 }
 
-fn screen(version: u64, lines: &[&str]) -> Screen {
+pub(super) fn screen(version: u64, lines: &[&str]) -> Screen {
     Screen {
         version,
         shell: 1,
@@ -121,7 +121,7 @@ fn opened(mut ui: Ui, shown: Screen) -> (Ui, TerminalAsk) {
 }
 
 /// The same while the agent works.
-fn running(size: (f32, f32), shown: Screen) -> (Ui, TerminalAsk) {
+pub(super) fn running(size: (f32, f32), shown: Screen) -> (Ui, TerminalAsk) {
     opened(Ui::after(size, fixtures::prompt("일")), shown)
 }
 
@@ -716,7 +716,7 @@ fn cp12_gui_terminal_leaves_nothing_of_the_conversation() {
     put_down(&mut ui);
     has_room(&ui);
     assert!(ui.grid().rect[3] < before);
-    write(&mut ui, 3);
+    write(&mut ui, 2);
     has_room(&ui);
     // The keyboard stays where it is.
     ui.chord(Key::Command('f'), COMMAND);
@@ -740,7 +740,7 @@ fn cp12_gui_terminal_leaves_nothing_of_the_conversation() {
 
     // But not in a sheet that is gone. What was meant for the shell does not go to the model either.
     let mut ui = Ui::after(SMALL, fixtures::long_session(3));
-    write(&mut ui, 5);
+    write(&mut ui, 4);
     ui.terminal();
     has_room(&ui);
     let open = ui.asked_of_the_shell();
@@ -899,7 +899,6 @@ fn cp23_gui_colour_of_the_terminal_is_hard_to_read_or_one_of_an_approval() {
         let asks = [
             k.fg.warning,
             k.bg.warning_weak,
-            k.bg.warning_solid,
             k.bg.informative_weak,
             k.bg.critical_weak,
             solid.rest,

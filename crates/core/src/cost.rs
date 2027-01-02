@@ -6,7 +6,7 @@
 use piecrust_policy::cost::{
     FAST, FAST_TIMES, MODELS, Model, PRICES_OF, Price, all_stand_ins, known, stand_ins,
 };
-use piecrust_policy::makers::{MAKERS, advisor};
+use piecrust_policy::makers::{self, MAKERS, advisor};
 use serde::{Deserialize, Serialize};
 
 use crate::source::{Source, Sourced};
@@ -25,6 +25,9 @@ pub struct Cost {
     pub uncounted: u64,
     /// Answers that broke off, so that their cost is a guess.
     pub guessed: u64,
+    /// What the parts got of the limit that this session has started. It does not come back.
+    #[serde(default)]
+    pub given: u64,
     /// The models that run in fast mode.
     pub fast: Vec<Text>,
     /// Those that may answer when another one refuses.
@@ -101,7 +104,15 @@ impl Cost {
     /// What the user reads who has a limit and chooses this model, if that may come as a surprise.
     pub fn warning(&self, id: &str) -> Option<String> {
         let left = self.limit?.saturating_sub(self.spent);
+        let left = left.saturating_sub(self.given);
         let model = known(id)?;
+        if model.price.is_none() {
+            return Some(format!(
+                "{}의 값을 모릅니다. 그래서 한도가 있는 동안 요청을 보내지 않습니다. models.toml에 값을 \
+                 적고 세션을 다시 열거나 한도를 없애세요.",
+                model.name
+            ));
+        }
         let answers = model.least().map(|least| {
             let now = match left > least {
                 true => format!(
@@ -114,9 +125,13 @@ impl Cost {
                     dollars(left)
                 ),
             };
+            let why = match makers::of(id).and_then(|maker| maker.own) {
+                Some(_) => "서버가 답의 길이를 제한할 때 생각의 길이도 제한하는지 알 수 없습니다",
+                None => "문서에는 답의 길이를 제한하면 생각의 길이도 제한되는지 나와 있지 않습니다",
+            };
             format!(
-                "{}의 문서에는 답의 길이를 제한하면 생각의 길이도 제한되는지 나와 있지 않습니다. \
-                 그래서 요청마다 가장 긴 답의 비용 {}에 보내는 대화의 비용을 더해 잡아 둡니다. {now}",
+                "{}의 {why}. 그래서 요청마다 가장 긴 답의 비용 {}에 보내는 대화의 비용을 더해 잡아 \
+                 둡니다. {now}",
                 model.name,
                 dollars(least)
             )
@@ -144,10 +159,17 @@ impl Cost {
         lines.push(match self.limit {
             Some(limit) => {
                 let left = limit.saturating_sub(self.spent).saturating_sub(self.held);
+                let left = left.saturating_sub(self.given);
                 format!("한도 {}, 남은 금액 {}", dollars(limit), dollars(left))
             }
             None => "한도 없음".to_owned(),
         });
+        if self.given > 0 {
+            lines.push(format!(
+                "한도에서 파트에 나눠 준 금액 {}",
+                dollars(self.given)
+            ));
+        }
         if self.guessed > 0 {
             lines.push(format!("비용을 알 수 없어 어림한 답 {}개", self.guessed));
         }
@@ -171,7 +193,7 @@ impl Cost {
             let on = on(&self.fast, id);
             Switch {
                 name: name(id),
-                about: known(id).map_or_else(String::new, |model| price(&model.price, FAST_TIMES)),
+                about: known(id).map_or_else(String::new, |model| price(model.price, FAST_TIMES)),
                 on,
                 order: Order::Fast {
                     model: (*id).to_owned(),
@@ -185,7 +207,7 @@ impl Cost {
                 .iter()
                 .filter(|model| stand_ins(model.id).contains(&id));
             let asked: Vec<&str> = asked.map(|model| model.name).collect();
-            let price = known(id).map_or_else(String::new, |model| price(&model.price, 1));
+            let price = known(id).map_or_else(String::new, |model| price(model.price, 1));
             Switch {
                 name: name(id),
                 about: format!("{} 대신. {price}", asked.join(", ")),
@@ -253,7 +275,7 @@ fn advice() -> String {
             .map(|model| family(model.name))
             .collect();
         by.dedup();
-        let price = &asked.price;
+        let price = asked.price?;
         let costs = QUESTION * price.input + ANSWER * price.output;
         let costs = dollars(costs.div_ceil(1_000));
         (!by.is_empty()).then(|| format!("{}: {}에게 약 {costs}.", by.join(", "), asked.name))
@@ -275,7 +297,10 @@ pub fn fast() -> String {
     format!("빠른 모드, 가격 {FAST_TIMES}배")
 }
 
-fn price(price: &Price, times: u64) -> String {
+fn price(price: Option<Price>, times: u64) -> String {
+    let Some(price) = price else {
+        return "값을 모름".to_owned();
+    };
     // It is in thousandths of a dollar.
     let of = |amount: u64| dollars(amount * times * 1_000);
     format!(

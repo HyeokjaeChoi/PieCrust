@@ -275,9 +275,8 @@ compiled quickjs-wasi 3.6.2 quickjs.wasm
 file apps/gui/LICENSE-Lucide.txt | ISC, the lines of the icons | ee35498e6684
 file apps/gui/assets/icon.svg | MIT OR Apache-2.0, our own | 4e5bc8dd65f0
 file apps/gui/fonts/LICENSE-Monoplex.txt | text that goes with the fonts | d2d984e7185a
-file apps/gui/fonts/LICENSE-Pretendard.txt | text that goes with the fonts | d31ddd9f2bed
+file apps/gui/fonts/LICENSE-NanumHuman.txt | text that goes with the fonts | 944a033e988b
 file apps/gui/fonts/MonoplexKR-Text.ttf | OFL-1.1 | e69ec9ab057e
-file apps/gui/fonts/Pretendard-Medium.otf | OFL-1.1 | d39e50e4bb52
-file apps/gui/fonts/Pretendard-Regular.otf | OFL-1.1 | 3ffbacde6ab8
-file apps/gui/fonts/Pretendard-SemiBold.otf | OFL-1.1 | c89bc43027dc
-file apps/gui/fonts/SOURCES.txt | text that goes with the fonts | ba8c796ef935
+file apps/gui/fonts/NanumHumanBold.otf | OFL-1.1 | 8039dbb320b6
+file apps/gui/fonts/NanumHumanRegular.otf | OFL-1.1 | 8361816e26fd
+file apps/gui/fonts/SOURCES.txt | text that goes with the fonts | 6ba27a8164c8

@@ -9,8 +9,8 @@ use piecrust_core::Sourced;
 
 use crate::shared::kit::theme::{self, S1, S2, S4, S5};
 use crate::shared::kit::{
-    El, Kit, LiveRegion, TextArea, TextEdit, Tx, button, col, copies_words, lines_field, meanwhile,
-    paragraph, primary, prose, row, tag,
+    El, Kit, LiveRegion, STOP, TextArea, TextEdit, Tx, boxed, col, copies_words, faint_button,
+    glyphs, lines_field, meanwhile, paragraph, primary, prose, row, tag,
 };
 use crate::shared::panel::{self, Top, panel};
 use crate::shared::{Port, Request};
@@ -95,7 +95,7 @@ pub(crate) fn view<S: 'static>(
     let content = col()
         .px(S4)
         .py(S4)
-        .gap(S5)
+        .gap(theme::SECTION)
         .child(form(page, k, port))
         .children(list);
     panel(top, k, port.ask, None).child(panel::body(k, "곁질문의 내용", content))
@@ -158,30 +158,52 @@ fn entry<S: 'static>(aside: &Aside, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) 
             .selection_group(true)
             .child(words)
     });
-    let words = state(&aside.state);
+    let (words, came) = state(&aside.state);
+    let came = came.map(|came| {
+        col()
+            .w_full()
+            .gap(S1)
+            .child(tag("받은 답", theme::SMALL, k.fg.muted))
+            .child(boxed(k, paragraph(came, theme::NOTE, k.fg.neutral)))
+    });
     let color = match aside.state {
         State::Failed(_) => k.fg.critical,
         _ => k.fg.muted,
     };
     let words = (!words.is_empty()).then(|| paragraph(words, theme::NOTE, color));
-    let does = if aside.state.is_open() {
-        "멈추기"
+    let (sign, does) = if aside.state.is_open() {
+        (&STOP, "멈추기")
     } else {
-        "치우기"
+        (&glyphs::CLOSE, "치우기")
     };
-    let name = format!("{does}: {first}");
     let press = move |state: &mut S, tx: &mut Tx| {
         ask(state, Request::Look(Ask::Aside(AsideAsk::Drop(id))), tx);
     };
-    let does = button(does, k).on_press(press).build(k).label(name);
+    let does = faint_button(k, sign, &format!("{does}: {first}"))
+        .help(does)
+        .press_on_return(true)
+        .on_press(press)
+        .build(k);
+    // The button stands at the first line of a long question.
+    let head = row()
+        .w_full()
+        .gap(S2)
+        .items_start()
+        .child(
+            paragraph(question, theme::UI_STRONG, k.fg.neutral)
+                .grow(1.0)
+                .min_w(0.0)
+                .py((theme::BUTTON - theme::UI_STRONG.line_height) / 2.0),
+        )
+        .child(does);
     col()
         .key(format!("aside {id}"))
         .role("article")
         .label(format!("곁질문: {first}"))
         .w_full()
-        .gap(S2)
-        .child(paragraph(question, theme::UI_STRONG, k.fg.neutral))
+        .gap(S1)
+        .child(head)
         .children(answer)
         .children(words)
-        .child(row().child(does))
+        .children(came)
 }

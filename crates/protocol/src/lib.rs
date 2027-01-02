@@ -54,6 +54,7 @@ pub mod aside;
 mod ask;
 pub mod attach;
 pub mod branch;
+pub mod browser;
 pub mod diff;
 pub mod doctor;
 mod environment;
@@ -65,9 +66,11 @@ pub mod jobs;
 mod kept;
 pub mod mcp;
 pub mod memory;
+pub mod parts;
 mod places;
 pub mod plugins;
 pub mod points;
+pub mod pull;
 pub mod review;
 pub mod servers;
 pub mod terminal;
@@ -81,10 +84,12 @@ use piecrust_core::{Event, Session, Text};
 use serde::{Deserialize, Serialize};
 
 pub use ask::{Ask, Changes, Found};
-pub use environment::{Environment, Section, WebSearch};
+pub use environment::{Environment, NewImage, Section, WebSearch};
 pub use frame::{Broken, Incoming, MAX_FRAME, encode};
 pub use kept::{Hit, Kept, KeptAnswer, LostFolder, MAX_KEPT, MAX_NAME, Weighed};
-pub use places::{MAX_SOCKET_PATH, NotAnId, POLICY_FILE, Places, SessionId};
+pub use places::{
+    MAX_MODELS_FILE, MAX_SOCKET_PATH, MODELS_FILE, NotAnId, POLICY_FILE, Places, SessionId,
+};
 
 /// Raise it with every change to a message.
 pub const PROTOCOL: u32 = 5;
@@ -170,6 +175,8 @@ pub enum ToSession {
     Reply { id: String, answer: Option<String> },
     /// A command that the user runs inside the sandbox with `!`.
     Shell(String),
+    /// To the browser of the panel. What comes of it is in the next [`ToUi::Browser`].
+    Browser(browser::ToBrowser),
 }
 
 /// From the session process to a UI.
@@ -195,6 +202,15 @@ pub enum ToUi {
     /// All servers of the sandbox, whenever something about them has changed. There is none before
     /// the first of these.
     Servers(Vec<servers::Server>),
+    /// The browser of the panel, whenever something about it has changed. Before the first of
+    /// these there was none.
+    Browser(Box<browser::Browser>),
+    /// Only for the UI that watches.
+    Picture(browser::Picture),
+    /// What was selected in the page when the UI asked for it. Empty if nothing was.
+    Copied(browser::Copied),
+    /// The element that the user picked, for the UI in which they did.
+    Taken(browser::Taken),
     /// Why there is no session. The connection ends with it.
     Refused(Text),
     /// To be answered with [`ToSession::Pong`], by the code that reads the connection and not by
@@ -232,6 +248,8 @@ pub struct SessionEntry {
     pub running: bool,
     /// Requests that wait for the user's approval.
     pub approvals: u32,
+    /// If another session has started it as a part of its work.
+    pub part: Option<parts::PartOf>,
 }
 
 impl SessionEntry {
@@ -426,6 +444,7 @@ mod tests {
             last_used: 0,
             running: false,
             approvals: 0,
+            part: None,
         };
         assert_eq!(entry.title(), "## 내가 지은 이름. 그대로");
     }

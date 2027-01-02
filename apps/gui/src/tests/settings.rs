@@ -158,6 +158,11 @@ fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
     ui.chord(Key::Command('e'), COMMAND);
     assert!(ui.shows("바뀐 내용 원래대로"));
     // The system keeps M only without Shift, so the key of the notes can be given back.
+    // Its row is above the part of the list that is in view.
+    let (width, height) = USUAL;
+    let core = ui.window.core_mut();
+    core.wheel(width / 2.0, height / 2.0, 150.0);
+    ui.settle();
     ui.click("button", "기억 바꾸기");
     ui.chord(Key::Command('u'), COMMAND);
     ui.click("button", "기억 원래대로");
@@ -650,10 +655,10 @@ fn cp12_gui_help_ends_between_two_rows_as_if_it_were_whole() {
     let small = apart(SMALL.1).map(|height| (SMALL.0, height));
     let usual = apart(USUAL.1).map(|height| (USUAL.0, height));
     // The last: every row fits and the lines under them do not.
-    let tall = apart(874.0).map(|height| (USUAL.0, height));
+    let tall = apart(902.0).map(|height| (USUAL.0, height));
     let sizes = small.into_iter().chain(usual).chain(tall);
     // The first height at which all of it fits.
-    for size in sizes.chain([(480.0, 360.0), (USUAL.0, 934.0)]) {
+    for size in sizes.chain([(480.0, 360.0), (USUAL.0, 962.0)]) {
         let mut ui = Ui::after(size, []);
         ui.choose("도움말과 단축키");
         let elements = ui.window.elements();
@@ -683,7 +688,7 @@ fn cp12_gui_help_ends_between_two_rows_as_if_it_were_whole() {
             })
             .unwrap()
             .rect;
-        if size.1 == 934.0 {
+        if size.1 == 962.0 {
             // Where all of it fits, nothing is cut.
             assert!(under[1] + under[3] <= edge, "{under:?}, edge {edge}");
             continue;

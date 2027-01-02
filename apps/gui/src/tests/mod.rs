@@ -5,6 +5,7 @@ mod approval;
 mod aside;
 mod attach;
 mod browser;
+mod browser_page;
 mod budget;
 mod chat;
 mod code;
@@ -13,13 +14,16 @@ mod costs;
 mod files;
 mod goal;
 mod guidance;
+mod images;
 mod jobs;
 mod makers;
 mod memory;
 mod motion;
 mod pages;
 mod panels;
+mod parts;
 mod plugins;
+mod pull;
 mod rail;
 #[cfg(unix)]
 mod real;
@@ -27,6 +31,7 @@ mod review;
 mod search;
 mod sessions;
 mod settings;
+mod standing;
 mod terminal;
 mod undo;
 mod untrusted;
@@ -63,6 +68,7 @@ const COMMAND: Mods = Mods {
 const USUAL: (f32, f32) = (1120.0, 760.0);
 const WIDE: (f32, f32) = (1600.0, 900.0);
 const SMALL: (f32, f32) = (480.0, 520.0);
+const SMALLEST: (f32, f32) = (360.0, 480.0);
 const FRAME: f64 = 1.0 / 60.0;
 
 struct Ui {

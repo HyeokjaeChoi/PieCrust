@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
 use piecrust_client::git::{self, Commit, Git, Kept, Place, Push, Pushed, Wrote};
+use piecrust_client::pull;
 use piecrust_core::{Source, Sourced};
 
 use super::model::{Page, Part};
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    COMMIT, El, GrowthSpec, Icon, Kit, PULL_REQUEST, Tx, boxed, col, copy_button, el, icon_button,
-    meanwhile, paragraph, row, tag,
+    COMMIT, El, GrowthSpec, Icon, Kit, PULL_REQUEST, Tx, boxed, button, col, copy_button, el,
+    icon_button, meanwhile, paragraph, row, tag,
 };
 use crate::shared::panel::{self, Top, panel};
 use crate::shared::{Port, Request};
@@ -21,6 +22,7 @@ pub(crate) fn focus(page: &Page, tx: &mut Tx) {
 
 pub(crate) fn view<S: 'static>(
     page: &Page,
+    written: bool,
     k: &Rc<Kit>,
     port: Port<S, Page>,
     covers: Option<f32>,
@@ -48,7 +50,7 @@ pub(crate) fn view<S: 'static>(
     let body = match &page.found {
         None => meanwhile(note("저장소를 읽는 중입니다")),
         Some(Err(why)) => note(why.as_str()),
-        Some(Ok(_)) => parts(page, k, port),
+        Some(Ok(_)) => parts(page, written, k, port),
     };
     let content = col().pt(S2).pb(S4).child(body);
     page_of_panel.child(panel::body(k, "저장소의 상태", content))
@@ -68,7 +70,7 @@ fn writes<S: 'static>(
         .build(k)
 }
 
-fn parts<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
+fn parts<S: 'static>(page: &Page, written: bool, k: &Rc<Kit>, port: Port<S, Page>) -> El {
     let k = k.clone();
     col()
         .w_full()
@@ -80,17 +82,19 @@ fn parts<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
             move |state, at| {
                 let page = (port.get)(state);
                 let part = page.git().zip(page.parts.get(at));
-                let part = part.and_then(|(git, part)| self::part(git, *part, page, &k, port));
+                let part =
+                    part.and_then(|(git, part)| self::part(git, *part, written, page, &k, port));
                 part.map_or_else(el, |part| col().w_full().px(S4).child(part))
             },
         )
         // A copy button says something else for a while.
-        .virtual_rows_version((page.version, page.copied.what().map(str::to_owned)))
+        .virtual_rows_version((page.version, page.copied.what().map(str::to_owned), written))
 }
 
 fn part<S: 'static>(
     git: &Git,
     part: Part,
+    written: bool,
     page: &Page,
     k: &Kit,
     port: Port<S, Page>,
@@ -135,7 +139,7 @@ fn part<S: 'static>(
                 .w_full()
                 .gap(S1)
                 .pb(S2)
-                .child(paragraph(first, theme::BODY_STRONG, k.fg.neutral))
+                .child(paragraph(first, theme::UI_STRONG, k.fg.neutral))
                 .children(lines.map(|line| muted(&line)))
                 .child(sources)
         }
@@ -157,6 +161,8 @@ fn part<S: 'static>(
             title("이 세션의 push", words, none)
         }
         Part::Push(at) => apart(push(git.pushes.get(at)?, k)),
+        Part::Offers => title("pull request", Some(pull::ONLY_GITHUB), true),
+        Part::Offer(at) => offer(pull::offered(git).get(at)?, written, k, port),
         Part::KeptOnes => title("따로 보관한 커밋", Some(git::KEPT), false),
         Part::Kept(at) => kept(git.kept.get(at)?, page, k, port),
         Part::Rest => apart(muted(&git.rest()?)),
@@ -174,7 +180,7 @@ fn quoted(k: &Kit, content: El) -> El {
 }
 
 fn wrote(wrote: &Wrote, now: u64, k: &Kit) -> El {
-    let subject = paragraph(wrote.subject.as_str(), theme::BODY, k.fg.neutral);
+    let subject = paragraph(wrote.subject.as_str(), theme::UI, k.fg.neutral);
     let rest = format!("{} · {}", wrote.age(now), wrote.changed());
     quoted(k, subject)
         .w_full()
@@ -235,4 +241,25 @@ fn kept<S: 'static>(kept: &Kept, page: &Page, k: &Kit, port: Port<S, Page>) -> E
         .child(paragraph(kept.to_string(), theme::NOTE, k.fg.muted))
         .children(warning.map(|warning| paragraph(warning, theme::NOTE, k.fg.warning)))
         .child(boxed(k, commands).pr(S1))
+}
+
+/// The way to the page of the pull request of a branch that was pushed.
+fn offer<S: 'static>(push: &Push, written: bool, k: &Kit, port: Port<S, Page>) -> El {
+    let (repository, branch) = (push.repository.clone(), push.branch.clone());
+    let words = format!("{} · {}", repository.as_str(), branch.as_str());
+    let name = format!("{}: {}", pull::OPEN, branch.as_str());
+    let open = button(pull::OPEN, k)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            let request = Request::Pull(repository.clone(), branch.clone());
+            (port.ask)(state, request, tx);
+        })
+        .build(k)
+        .label(name);
+    col()
+        .w_full()
+        .py(S2)
+        .gap(S1)
+        .child(paragraph(words, theme::NOTE, k.fg.neutral))
+        .children(written.then(|| paragraph(pull::WRITTEN, theme::NOTE, k.fg.neutral)))
+        .child(row().child(open))
 }

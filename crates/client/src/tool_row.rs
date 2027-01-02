@@ -31,10 +31,16 @@ pub fn tool_row(name: &str, input: &Text, half: bool) -> Option<ToolRow> {
         "bash" => "실행",
         "edit" => "고치기",
         "write" => "쓰기",
+        "make_image" => "이미지 만들기",
         "remember" => "기억 제안",
+        "propose_parts" => "나누기 제안",
+        "propose_pull_request" => "PR 제안",
         "todo" => "할 일",
         "ask_user" => "질문",
         "propose_plan" => "계획",
+        "browser_open" => "페이지 열기",
+        "browser_look" => "페이지 보기",
+        "browser_act" => "페이지 조작",
         _ => return None,
     };
     let row = |about: &str, code, then: &str| ToolRow {
@@ -73,10 +79,34 @@ pub fn tool_row(name: &str, input: &Text, half: bool) -> Option<ToolRow> {
             };
             row(string("path")?, true, &places)
         }
-        "write" => row(string("path")?, true, ""),
+        "write" | "make_image" => row(string("path")?, true, ""),
         "remember" => row(string("text")?, false, ""),
+        "propose_parts" => {
+            let parts = call.get("parts")?.as_array()?.iter();
+            let titles: Option<Vec<&str>> = parts.map(|part| part.get("title")?.as_str()).collect();
+            row(&titles?.join(", "), false, "")
+        }
+        "propose_pull_request" => row(string("title")?, false, ""),
         "ask_user" => row(string("question")?, false, ""),
         "propose_plan" => row(string("plan")?, false, ""),
+        "browser_open" => row(string("url")?, true, ""),
+        "browser_look" => call.get("picture")?.as_bool().map(|_| row("", false, ""))?,
+        "browser_act" => {
+            let given = |name: &str| call.get(name).filter(|value| !value.is_null());
+            match (string("action")?, given("ref"), given("text")) {
+                ("click", Some(element), None) if element.is_string() => row("", false, "누르기"),
+                ("type", Some(element), Some(text)) if element.is_string() => {
+                    row(text.as_str()?, true, "적기")
+                }
+                ("press", None, Some(key)) => row(key.as_str()?, true, "누르기"),
+                ("scroll", None, Some(way)) => match way.as_str()? {
+                    "down" => row("", false, "내리기"),
+                    "up" => row("", false, "올리기"),
+                    _ => return None,
+                },
+                _ => return None,
+            }
+        }
         _ => {
             let steps = call.get("steps")?.as_array()?;
             let mut done = 0;
@@ -150,9 +180,24 @@ mod tests {
             ),
             ("write", r#"{"path":"a.rs","content":"a"}"#, "쓰기: a.rs| "),
             (
+                "make_image",
+                r#"{"path":"art/fox","prompt":"a fox","shape":"square"}"#,
+                "이미지 만들기: art/fox| ",
+            ),
+            (
                 "remember",
                 r#"{"text":"첫 줄\n둘째 줄"}"#,
                 "기억 제안: 첫 줄 … ",
+            ),
+            (
+                "propose_parts",
+                r#"{"parts":[{"title":"가","text":"a"},{"title":"나","text":"b"}]}"#,
+                "나누기 제안: 가, 나 ",
+            ),
+            (
+                "propose_pull_request",
+                r#"{"title":"파서 고치기","body":"b"}"#,
+                "PR 제안: 파서 고치기 ",
             ),
             (
                 "todo",
@@ -168,6 +213,37 @@ mod tests {
                 "propose_plan",
                 r#"{"plan":"1. 고친다"}"#,
                 "계획: 1. 고친다 ",
+            ),
+            (
+                "browser_open",
+                r#"{"url":"localhost:5173/"}"#,
+                "페이지 열기: localhost:5173/| ",
+            ),
+            ("browser_look", r#"{"picture":true}"#, "페이지 보기:  "),
+            (
+                "browser_act",
+                r#"{"action":"click","ref":"e12"}"#,
+                "페이지 조작:  누르기",
+            ),
+            (
+                "browser_act",
+                r#"{"action":"type","ref":"e12","text":"김\n"}"#,
+                "페이지 조작: 김| 적기",
+            ),
+            (
+                "browser_act",
+                r#"{"action":"press","text":"Enter"}"#,
+                "페이지 조작: Enter| 누르기",
+            ),
+            (
+                "browser_act",
+                r#"{"action":"scroll","text":"down"}"#,
+                "페이지 조작:  내리기",
+            ),
+            (
+                "browser_act",
+                r#"{"action":"scroll","text":"up"}"#,
+                "페이지 조작:  올리기",
             ),
             // What a model wrote as an escape is not brought back raw.
             ("bash", r#"{"command":"\u001b"}"#, "실행: ␛| "),
@@ -185,6 +261,17 @@ mod tests {
             ("edit", r#"{"path":"a.rs"}"#),
             ("todo", r#"{"steps":[{"text":"a"}]}"#),
             ("bash", "[]"),
+            ("browser_open", r#"{"path":"a"}"#),
+            ("browser_look", "{}"),
+            ("browser_act", r#"{"action":"click"}"#),
+            ("browser_act", r#"{"action":"click","ref":"e1","text":"a"}"#),
+            ("browser_act", r#"{"action":"type","ref":"e1"}"#),
+            (
+                "browser_act",
+                r#"{"action":"press","ref":"e1","text":"Tab"}"#,
+            ),
+            ("browser_act", r#"{"action":"scroll","text":"left"}"#),
+            ("browser_act", r#"{"action":"wait"}"#),
             ("bash", r#"{"command":"cargo be"#),
         ] {
             assert_eq!(row(name, input, false), None, "{name} {input}");
@@ -206,6 +293,8 @@ mod tests {
             "server.read",
             "remember\u{200b}",
             "mcp__notes__remember",
+            "mcp__web__browser_open",
+            "mcp__web__browser_act",
         ] {
             assert_eq!(row(name, input, false), None, "{name:?}");
             assert_eq!(row(name, "{", true), None, "{name:?}");

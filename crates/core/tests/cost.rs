@@ -2,6 +2,7 @@
 //! when it fails.
 
 use piecrust_core::cost::{Cost, amount, dollars, fast, name};
+use piecrust_core::makers::own;
 use piecrust_core::status::{Effort, Model, Order, Report};
 use piecrust_core::{Event, Session, Source, Sourced, Text, step};
 
@@ -83,6 +84,30 @@ fn cp26_model_that_the_limit_may_block_is_chosen_without_a_word() {
     for bounded in [OPUS, "qwen3.8-flash", "nobody-knows-it", ""] {
         assert_eq!(limited(0).warning(bounded), None, "{bounded}");
     }
+}
+
+/// Nothing is sent, and the user could not know why, nor what to do about it.
+#[test]
+fn cp26_own_model_that_the_limit_blocks_is_chosen_without_a_word() {
+    own::add(
+        "[servers.a]\nurl = 'http://127.0.0.1:1/'\n\
+         [servers.a.models.unknown]\ncontext = 1000000\nanswer = 100000\n\
+         [servers.a.models.priced]\ncontext = 1000000\nanswer = 100000\ninput = 1\noutput = 10\n\
+         [servers.a.models.free]\ncontext = 1000000\nanswer = 100000\ninput = 0\noutput = 0\n",
+    )
+    .unwrap();
+    let limited = Cost {
+        limit: Some(1_000),
+        ..Cost::default()
+    };
+    let unknown = limited.warning("unknown").unwrap();
+    assert!(unknown.starts_with("unknown의 값을 모릅니다"), "{unknown}");
+    assert!(unknown.contains("요청을 보내지 않습니다") && unknown.contains("models.toml"));
+    let priced = limited.warning("priced").unwrap();
+    assert!(priced.starts_with("priced의 서버가 "), "{priced}");
+    assert!(priced.contains("$1.00") && !priced.contains("문서"));
+    assert_eq!(limited.warning("free"), None);
+    assert_eq!(Cost::default().warning("unknown"), None);
 }
 
 #[test]
@@ -290,4 +315,20 @@ fn cp26_fast_mode_is_shown_for_another_model_or_changed_by_the_order_alone() {
     assert!(!session.is_fast());
     step(&mut session, Event::HarnessExited);
     assert!(!session.takes(&Order::Limit(None)));
+}
+
+#[test]
+fn cp34_cost_panel_hides_what_was_given() {
+    let given = Cost {
+        given: 2_500_000,
+        ..cost()
+    };
+    let shown = given.lines().join("\n");
+    assert!(shown.contains("파트에 나눠 준 금액 $2.50"), "{shown}");
+    assert!(shown.contains("$1.27"), "what is left: {shown}");
+    assert!(!cost().lines().concat().contains("나눠 준"));
+    // The dearest answer of this model costs $0.58, which fits only without the parts.
+    let left = |given| Cost { given, ..cost() };
+    let blocked = |cost: Cost| cost.warning("glm-5.4").unwrap().contains("보내지 못합니다");
+    assert!(!blocked(left(0)) && blocked(left(3_500_000)));
 }

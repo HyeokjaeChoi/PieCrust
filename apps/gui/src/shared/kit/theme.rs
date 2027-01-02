@@ -66,9 +66,6 @@ pub(crate) const FIELD: f32 = 112.0;
 pub(crate) const TERM: f32 = 72.0;
 /// The width of a shortcut in the list of them.
 pub(crate) const KEYS: f32 = 128.0;
-/// How far the button of the input reaches into the space around the text, so that a single line
-/// is as high as the button.
-pub(crate) const BUTTON_REACH: f32 = 4.0;
 pub(crate) const INPUT_ROWS: (usize, usize) = (1, 6);
 
 /// The most letters of a Korean word that a line keeps together.
@@ -102,6 +99,15 @@ pub(crate) const SETTING_ROW: f32 = 32.0;
 pub(crate) const NOTICE: f32 = 120.0;
 /// The same for one whose explanation the user opened: what fits the smallest window.
 pub(crate) const NOTICE_OPENED: f32 = 260.0;
+/// A tab of the browser.
+pub(crate) const TAB: f32 = 160.0;
+/// The least of an address that tells one from another.
+pub(crate) const ADDRESS: f32 = 160.0;
+/// What a page says beside its picture, and a list of it, take no more room than this and scroll.
+pub(crate) const PAGE_SAYS: f32 = 96.0;
+pub(crate) const PAGE_LIST: f32 = 128.0;
+/// Points that the page keeps, however much is said above it.
+pub(crate) const PAGE_LEAST: f32 = 120.0;
 /// The highest that the question of the model and its choices get before they scroll.
 pub(crate) const ASKED: f32 = 220.0;
 pub(crate) const STATUS_ROW: f32 = 32.0;
@@ -143,8 +149,6 @@ const ROUND_SHADOW: (f32, f32, f32, f32) = (1.0, 4.0, 0.08, 0.5);
 const MENU_SHADOW: (f32, f32, f32, f32) = (2.0, 10.0, 0.10, 0.68);
 const DIALOG_SHADOW: (f32, f32, f32, f32) = (4.0, 16.0, 0.12, 0.80);
 const SCRIM: f32 = 0.45;
-/// A pill that counts what waits.
-pub(crate) const PILL: f32 = 18.0;
 pub(crate) const LIVE: f32 = 8.0;
 /// More steps of work than this fold into one line once the answer goes on.
 pub(crate) const FEW_STEPS: usize = 2;
@@ -218,12 +222,11 @@ pub(crate) fn spring(pair: SpringPair, enters: bool) -> Spring {
     if enters { pair.enter } else { pair.exit }
 }
 
-// A Hangul syllable has up to three times the strokes of a Latin letter in the same box, so it
-// looks thin where text is small or grey. There it gets size, a darker grey or Medium. What is
-// read stays Regular. These are the three weights that the files have.
+// The files have these two weights and nothing between them. Bold is for titles and for the one
+// word that a line is about. What is pressed is told by its ground, and a name over a list by its
+// place, so both stay Regular.
 const REGULAR: f32 = 400.0;
-const MEDIUM: f32 = 500.0;
-const STRONG: f32 = 600.0;
+const STRONG: f32 = 700.0;
 
 pub(crate) const TITLE: TextStyle = TextStyle::new(26.0, STRONG).lh(34.0).tracking(-0.52);
 pub(crate) const APPROVAL_TITLE: TextStyle = TextStyle::new(20.0, STRONG).lh(28.0).tracking(-0.2);
@@ -240,14 +243,11 @@ pub(crate) const UI: TextStyle = TextStyle::new(14.0, REGULAR).lh(20.0);
 /// Sentences in panels and dialogs.
 pub(crate) const NOTE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22.0);
 /// What is pressed: the words of a button, a line that opens.
-pub(crate) const LABEL: TextStyle = TextStyle::new(14.0, MEDIUM).lh(20.0);
+pub(crate) const LABEL: TextStyle = TextStyle::new(14.0, REGULAR).lh(20.0);
 pub(crate) const UI_STRONG: TextStyle = TextStyle::new(14.0, STRONG).lh(20.0);
-/// A fact in one line, in the smallest text there is. Its digits are all as wide.
-pub(crate) const SMALL: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0).features("'tnum' 1");
-pub(crate) const SMALL_STRONG: TextStyle =
-    TextStyle::new(12.0, STRONG).lh(18.0).features("'tnum' 1");
-/// A name over the lines that belong to it, as small as they are.
-pub(crate) const SMALL_LABEL: TextStyle = TextStyle::new(12.0, MEDIUM).lh(18.0);
+/// A fact in one line, in the smallest text there is. All digits of the font are as wide.
+pub(crate) const SMALL: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0);
+pub(crate) const SMALL_STRONG: TextStyle = TextStyle::new(12.0, STRONG).lh(18.0);
 /// The count on an icon, the one thing smaller than that. Its tooltip says it in words.
 pub(crate) const COUNT: TextStyle = TextStyle::new(10.0, STRONG).lh(14.0);
 pub(crate) const DOT: f32 = 6.0;
@@ -280,7 +280,6 @@ pub(crate) struct Bg {
     /// Only the approval of a host, to keep the kinds of an approval apart.
     pub informative_weak: Color,
     pub warning_weak: Color,
-    pub warning_solid: Color,
 }
 
 #[derive(Clone, Copy)]
@@ -291,7 +290,6 @@ pub(crate) struct Fg {
     pub disabled: Color,
     pub accent: Color,
     pub on_accent: Color,
-    pub on_warning: Color,
     pub link: Color,
     pub critical: Color,
     pub informative: Color,
@@ -374,7 +372,6 @@ impl Kit {
             positive_weak: one(0xEDFAF6, 0x202926),
             informative_weak: one(0xEFF6FF, 0x1B2A3D),
             warning_weak: one(0xFFF6DB, 0x2E2819),
-            warning_solid: one(0xF2B705, 0xE0A91E),
         };
         let mut fg = Fg {
             neutral: one(0x171717, 0xEDEDED),
@@ -383,7 +380,6 @@ impl Kit {
             disabled: one(0xADADAD, 0x5E5E5E),
             accent: blue,
             on_accent: one(0xFFFFFF, 0x141414),
-            on_warning: one(0x2A1F00, 0x2A1F00),
             link: blue,
             critical: one(0xB81F14, 0xFF8A7D),
             informative: blue,

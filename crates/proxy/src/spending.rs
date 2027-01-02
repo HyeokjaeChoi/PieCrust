@@ -12,8 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_policy::cost::{Choices, End, Hold, Kept, Ledger, NotSent, same, stand_ins};
 use piecrust_policy::llm::{Checked, Upstream, shown};
-use piecrust_policy::makers::Maker;
-use piecrust_policy::search;
+use piecrust_policy::makers::{self, Maker};
 use piecrust_policy::usage::Meter;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -87,6 +86,8 @@ pub struct Account {
     pub uncounted: u64,
     /// Answers whose cost is a guess.
     pub guessed: u64,
+    /// What other sessions got of the limit.
+    pub given: u64,
     pub choices: Choices,
     /// The model that was asked last, and the one that answered.
     pub last: Option<(String, String)>,
@@ -191,6 +192,36 @@ impl Spending {
         self.save_aside();
     }
 
+    /// What this session and each of so many others would get of the limit. See [`Ledger::share`].
+    pub fn share(&self, others: u64) -> Result<Option<u64>, NotSent> {
+        self.now().ledger.share(others)
+    }
+
+    /// Takes this much out of the limit for another session, and writes that down. Only then may
+    /// that one be made: a process that is killed in between has counted too much and not too
+    /// little. It blocks.
+    pub fn give(&self, amount: u64) -> Result<(), NotSent> {
+        let mut now = self.now();
+        now.ledger.give(amount)?;
+        self.show(&now);
+        drop(now);
+        if self.save() {
+            return Ok(());
+        }
+        self.take_back(amount);
+        Err(NotSent::NotKept)
+    }
+
+    /// The other session was not made after all. It blocks. If this cannot be written down, the
+    /// next process counts too much.
+    pub fn take_back(&self, amount: u64) {
+        let mut now = self.now();
+        now.ledger.take_back(amount);
+        self.show(&now);
+        drop(now);
+        self.save();
+    }
+
     /// The user has said something, so what was told before may be told again.
     pub fn asked_again(&self) {
         let mut now = self.now();
@@ -267,11 +298,22 @@ impl Spending {
         }
     }
 
-    /// The same for a web search. The agent hears why one does not leave. What the user is told of
-    /// the limit is about the requests of the conversation, and stays as it is. It blocks.
-    pub(crate) fn admit_search(&self) -> Result<Open, NotSent> {
+    /// The same for a request that PieCrust writes itself, which is a web search or an image. The
+    /// agent hears why one does not leave. What the user is told of the limit is about the requests
+    /// of the conversation, and stays as it is. It blocks.
+    pub(crate) fn admit_own(
+        &self,
+        maker: &Maker,
+        hold: impl FnOnce(&mut Ledger) -> Result<Hold, NotSent>,
+    ) -> Result<Open, NotSent> {
         let mut now = self.now();
-        let hold = search::hold(&mut now.ledger)?;
+        let hold = hold(&mut now.ledger).inspect_err(|&why| {
+            // Only the user can choose another company, and may have set the limit later.
+            if why == NotSent::Estimated {
+                let model = maker.name.to_owned();
+                self.tell(&mut now, News::NotSent { model, why });
+            }
+        })?;
         self.open(now, hold, Some(End::Unsaid))
     }
 
@@ -293,6 +335,7 @@ impl Spending {
             said,
             sent: None,
             free: false,
+            fee: None,
             whole: false,
             aside: false,
         };
@@ -378,6 +421,7 @@ impl Now {
             held: self.ledger.held(),
             uncounted: kept.uncounted,
             guessed: kept.guessed,
+            given: kept.given,
             choices: kept.choices,
             last: self.last.clone(),
             over: self.over,
@@ -395,13 +439,15 @@ pub(crate) struct Open {
     /// `None` once it is settled.
     hold: Option<Hold>,
     meter: Meter,
-    /// What a web search costs, which the meter does not read. Everything it can until its answer
+    /// What a web search or an image costs, which the meter does not read. Everything it can until its answer
     /// is there.
     said: Option<End>,
     /// `None` if the API has not got it.
     sent: Option<Instant>,
     /// The API has refused it.
     free: bool,
+    /// What it costs all the same.
+    fee: Option<u64>,
     whole: bool,
     /// A side question of the user, matched against [`Now::stopped_aside`] instead of
     /// [`Now::stopped`].
@@ -421,7 +467,15 @@ impl Open {
         self.sent = Some(Instant::now());
     }
 
+    /// The API has refused it with this status. It costs nothing, unless its maker takes a fee.
+    pub(crate) fn refused(&mut self, status: u16) {
+        self.free = true;
+        let maker = self.hold.as_ref().and_then(|hold| makers::of(hold.asked()));
+        self.fee = maker.and_then(|maker| maker.fee_for_refusal(status));
+    }
+
     /// It costs nothing.
+    #[cfg(test)]
     pub(crate) fn free(&mut self) {
         self.free = true;
     }
@@ -431,8 +485,9 @@ impl Open {
         self.meter.feed(bytes);
     }
 
-    /// What the answer to a web search says.
+    /// What the answer to a web search or for an image says, whatever its status was.
     pub(crate) fn costs(&mut self, end: End) {
+        self.free = false;
         self.said = Some(end);
     }
 
@@ -452,9 +507,11 @@ impl Drop for Open {
         let asked = hold.asked().to_owned();
         let instead = hold.instead().count();
         let mut end = End::Free;
-        // The model of a web search is PieCrust's own choice, and no news.
+        // The model of a web search or an image is PieCrust's own choice, and no news.
         if self.sent.is_some() && self.said.is_none() {
-            spending.tell(&mut now, News::Asked(shown(&asked)));
+            // As it was asked, so that it can be told from a chosen one. What is drawn is cleaned.
+            // No model that can be chosen has a longer name than this.
+            spending.tell(&mut now, News::Asked(asked.chars().take(129).collect()));
         }
         if let Some(sent) = self.sent.filter(|_| !self.free) {
             if let Some(by) = self.meter.answered() {
@@ -495,6 +552,9 @@ impl Drop for Open {
                 }
                 end
             });
+        }
+        if let Some(fee) = self.fee {
+            end = End::Fee(fee);
         }
         // If it goes back, the last cuts count for longer.
         let clock = SystemTime::now().duration_since(UNIX_EPOCH);

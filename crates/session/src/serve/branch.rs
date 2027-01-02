@@ -139,7 +139,9 @@ fn make(
     // Before the session is there: one that says nothing of its files must not be opened.
     if let Some(files) = asked.files.clone() {
         let points = points.ok_or("이 세션에서는 파일을 되돌릴 수 없습니다")?;
-        points.order(&held, files).inspect_err(|_| held.unmake())?;
+        points.order(&held, files).inspect_err(|_| {
+            held.unmake();
+        })?;
     }
     // The file is written after the screen, or not at all if the disk is full. Only what holds in
     // this session is handed on.
@@ -168,12 +170,14 @@ fn make(
             from,
             // They share it, as they would share the user's own.
             apart: earlier.apart,
+            // It is the user's own, and no part of anybody's work.
+            part: None,
         },
     )?;
     Ok(asked.id.clone())
 }
 
-fn rests(session: &Session) -> bool {
+pub(super) fn rests(session: &Session) -> bool {
     session.turn() == Turn::Idle && !session.works()
 }
 

@@ -10,6 +10,10 @@ pub const SERVICE: &str = "PieCrust";
 /// In a list, beside a maker that nobody has used with a real key.
 pub const UNTRIED: &str = "진짜 key로 확인하기 전";
 
+/// What no document says of a server that the user has written down.
+pub const OWN: &str = "그 서버가 받은 것으로 무엇을 하는지, 스스로 웹을 검색하는지 PieCrust는 알 수 \
+                       없습니다. 믿는 서버만 적으세요.";
+
 /// Asks for the key and puts it in.
 pub fn command(maker: &Maker) -> String {
     let account = maker.account();
@@ -56,13 +60,25 @@ pub fn about(maker: &Maker) -> String {
          \"$key\" > ~/.local/share/piecrust/{})\n그러면 key가 평문으로 남습니다. 세션 밖에서 실행하는 \
          모든 프로그램이 읽을 수 있고 백업에도 들어갑니다. 이 파일은 답하는 Secret Service가 없을 \
          때만 씁니다.",
-        maker.account()
+        maker.account().replace('/', "%2F")
     )
 }
 
 /// Who gets what the user sends with this key, as the maker's own documents say it, and then how
 /// to put it in. Each part with its title.
 pub fn page(maker: &Maker) -> Vec<(&'static str, String)> {
+    let put_in = format!(
+        "{}\n대화의 `!`와 내장 터미널은 샌드박스 안이니 다른 터미널에서 하세요. 넣은 뒤 세션을 \
+         끝내고 다시 열면 이곳의 모델이 목록에 나옵니다.",
+        how(maker)
+    );
+    if let Some(own) = maker.own {
+        return vec![
+            ("받는 곳", own.address.to_owned()),
+            ("직접 적은 서버", OWN.to_owned()),
+            ("API key 넣기", put_in),
+        ];
+    }
     let terms = &maker.terms;
     // Silence is no promise.
     let said = |words: Option<&str>| words.unwrap_or("문서에서 찾지 못함").to_owned();
@@ -80,22 +96,38 @@ pub fn page(maker: &Maker) -> Vec<(&'static str, String)> {
     if !maker.tried {
         parts.push(("상태", format!("{UNTRIED}입니다. 되지 않을 수 있습니다")));
     }
-    parts.push((
-        "API key 넣기",
-        format!(
-            "{}\n대화의 `!`와 내장 터미널은 샌드박스 안이니 다른 터미널에서 하세요. 넣은 뒤 세션을 \
-             끝내고 다시 열면 이 회사의 모델이 목록에 나옵니다.",
-            how(maker)
-        ),
-    ));
+    parts.push(("API key 넣기", put_in));
     parts
 }
 
 #[cfg(test)]
 mod tests {
-    use piecrust_policy::makers::{MAKERS, MINIMAX, Maker, Terms};
+    use piecrust_policy::makers::{MAKERS, MINIMAX, Maker, Terms, own};
 
     use super::{UNTRIED, command, page};
+
+    /// The user puts a key in for an address without reading which, or that nobody knows the server.
+    #[test]
+    fn cp30_key_page_of_an_own_server_looks_like_that_of_a_company() {
+        let file = "[servers.a]\nurl = 'https://llm.example.com/v1'\nkey = true\n\
+                    [servers.a.models.m]\ncontext = 2\nanswer = 1\n";
+        let servers = own::parse(file).unwrap();
+        let [own] = &*servers else {
+            panic!("{servers:?}");
+        };
+        let parts = page(own);
+        let [address, unknown, key] = &*parts else {
+            panic!("{parts:?}");
+        };
+        assert_eq!(
+            *address,
+            ("받는 곳", "https://llm.example.com/v1".to_owned())
+        );
+        assert_eq!(unknown.0, "직접 적은 서버");
+        assert!(unknown.1.contains("알 수 없습니다"), "{}", unknown.1);
+        assert!(key.0 == "API key 넣기" && key.1.contains(&command(own)));
+        assert!(command(own).contains(" llm:https://llm.example.com/v1"));
+    }
 
     /// Silence of the documents looks like a promise, or what they say is missing.
     #[test]
@@ -130,6 +162,7 @@ mod tests {
         }
 
         let silent = Maker {
+            refusal_fee: None,
             terms: Terms {
                 place: None,
                 kept: None,

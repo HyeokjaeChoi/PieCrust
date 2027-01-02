@@ -12,6 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{self, Answer, Ending, Question, What};
 use piecrust_client::attach::ATTACHED_MARK;
+use piecrust_client::browser::{
+    Asks, Browser, Engine, Input, Mark, Mouse, Picture, Tab, Taken, ToBrowser, Watched,
+};
 use piecrust_client::review::{Discarded, Review};
 use piecrust_client::{
     Ask, Changes, Check, Command, Config, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
@@ -21,11 +24,12 @@ use piecrust_core::cost::Cost;
 use piecrust_core::find::Words;
 use piecrust_core::status::{Compacted, Effort, Order, Report};
 use piecrust_core::{
-    Block, Effect, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, step,
+    Block, Effect, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, images, step,
 };
 use piecrust_protocol::SessionId;
 use piecrust_protocol::aside::AsideAsk;
 use piecrust_protocol::memory::{Memory, Note, Remember};
+use piecrust_protocol::parts::{self, Made};
 use piecrust_protocol::points::{Look, WAY_BACK};
 use piecrust_protocol::terminal::{Screen, TerminalAsk};
 
@@ -164,6 +168,7 @@ pub fn entry(
         last_used: now.map_or(0, |now| now.as_secs()) - minutes * 60,
         running,
         approvals: 0,
+        part: None,
     }
 }
 
@@ -187,12 +192,18 @@ impl Replay {
     /// `makers` (a `short` with models of two makers), `searching` and `search-waits` (a `short`
     /// with the web search on, or its key still being read),
     /// `talk`, `review` (a `talk` with a short diff), `waits` (its diagnosis never comes), `plan`,
-    /// `memory`, `goal` (in its second run), `goal-reached`, `goal-stuck`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
+    /// `memory`, `team` (a proposal of three parts, and after a start one that did not begin, one
+    /// that waits for two approvals and one that has ended), `goal` (in its second run),
+    /// `goal-reached`, `goal-stuck`, `long`, `line`, `stream`, `links <address>`, `hostile`,
+    /// `tools`, `problem`,
     /// `jobs`, `explore` (jobs and explorers), `costs`, `damaged` (the record of the costs),
     /// `empty`, `first` (no session was ever saved), `connecting` (none ever comes), `refused`
     /// (none starts), `nokey` (none starts for want of a key), `question` (the model asks),
     /// `build` (it runs in a process of another build), `approval` (it asks one question after
-    /// the other), `servers` (a `short` with three servers: 5173 runs without an address, 3000
+    /// the other), `browser <what>` (what its panel shows: `page`, `agent`, `many`, `lists`,
+    /// `asks`, `web`, `refused` (with an address that a tab of the web opens), `none`, `bare` (no
+    /// server either), `starting`, `failed`, `elsewhere` or `approval`)
+    /// or `servers` (a `short` with three servers: 5173 runs without an address, 3000
     /// runs and is offered, 8080 stopped; an offer of 5173 fails, so that no browser opens),
     /// `terminal` (a shell with a prompt), `terminal-ended` (its shell has ended) or `apart` (a
     /// `short` in a folder of its own, on a branch).
@@ -211,14 +222,15 @@ impl Replay {
 
     fn events(&self) -> Option<Vec<Event>> {
         Some(match self.name.as_str() {
-            "short" | "makers" | "searching" | "search-waits" | "servers" | "untouched"
-            | "account" | "apart" => fixtures::short_session(),
+            "short" | "makers" | "searching" | "search-waits" | "picturing" | "painters"
+            | "servers" | "untouched" | "account" | "apart" => fixtures::short_session(),
             "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
             "goal" => fixtures::goal_session(2, None),
             "goal-reached" => fixtures::goal_session(3, Some(fixtures::REACHED)),
             "goal-stuck" => fixtures::goal_session(2, Some(fixtures::STUCK)),
+            "team" => fixtures::team_session(),
             "question" => {
                 let mut events = fixtures::talk();
                 // A question comes out of a run.
@@ -276,6 +288,7 @@ impl Replay {
             }
             "approval" | "letters" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
             "terminal" | "terminal-ended" => fixtures::short_session(),
+            "browser" => fixtures::short_session(),
             "empty" | "first" | "connecting" | "refused" | "nokey" | "build" => Vec::new(),
             _ => return None,
         })
@@ -286,6 +299,8 @@ impl Replay {
             "makers" => vec![fixtures::two_makers()],
             "searching" => vec![Event::Searches(Some(SEARCHED_BY.into()))],
             "search-waits" => vec![Event::SearchAwaits(SEARCHED_BY.into())],
+            "picturing" => vec![fixtures::painters(), Event::Images(Some("OpenAI".into()))],
+            "painters" => vec![fixtures::painters()],
             _ => Vec::new(),
         }
     }
@@ -334,6 +349,8 @@ impl Replay {
                 0
             },
             memory: fixtures::memory(),
+            browser: (self.name == "browser").then(|| self.address.clone()),
+            page: None,
             short_diff: self.name == "review",
             waits: self.name == "waits",
             shell: self.shell(),
@@ -347,6 +364,7 @@ impl Replay {
             },
             more: self.more(),
             branched: None,
+            team: self.name == "team",
         };
         let replay = self.clone();
         thread::spawn(move || {
@@ -372,6 +390,10 @@ struct Process {
     /// Pieces of an answer until a step is done and a job has ended. 0 for never.
     tick_in: u32,
     memory: Memory,
+    /// What the browser shows once a UI watches it.
+    browser: Option<String>,
+    /// As it was last told.
+    page: Option<Browser>,
     /// Two hunks that are both in sight.
     short_diff: bool,
     waits: bool,
@@ -390,6 +412,8 @@ struct Process {
     more: Vec<Event>,
     /// The session that was branched off last, and how many files were put back for it.
     branched: Option<(String, Option<usize>)>,
+    /// A start makes parts that stay in the list.
+    team: bool,
 }
 
 /// The UI has gone.
@@ -580,10 +604,39 @@ impl Process {
                     let found = found(&ask);
                     self.tell(Update::Found(ask, found))?;
                 }
+                Ok(Command::Ask(Ask::StartParts(asked))) if self.team => {
+                    let parts = team_entries(&asked.parts);
+                    self.sessions.splice(0..0, parts);
+                    let ask = Ask::StartParts(asked);
+                    let found = found(&ask);
+                    self.tell(Update::Found(ask, found))?;
+                }
+                Ok(Command::Ask(Ask::Parts(parts))) if self.team => {
+                    let mut look = parts_look(parts.len());
+                    let made = parts::key(&parts);
+                    let is_made = |entry: &SessionEntry| {
+                        entry
+                            .part
+                            .as_ref()
+                            .is_some_and(|part| part.proposal == made)
+                    };
+                    if self.sessions.iter().any(is_made) {
+                        look.missing.clear();
+                    }
+                    let found = Found::Parts(Ok(Box::new(look)));
+                    self.tell(Update::Found(Ask::Parts(parts), found))?;
+                }
                 Ok(Command::Ask(ask)) => {
                     let found = found(&ask);
                     self.tell(Update::Found(ask, found))?;
                 }
+                Ok(Command::Browser(ToBrowser::Watch { .. })) => self.watched()?,
+                Ok(Command::Browser(ToBrowser::Pick(on))) => self.picks(on)?,
+                Ok(Command::Browser(ToBrowser::Input(Input::Mouse {
+                    does: Mouse::Presses,
+                    ..
+                }))) => self.take_element()?,
+                Ok(Command::Browser(_)) => {}
                 Ok(Command::End) => {
                     self.answer.clear();
                     self.event(Event::HarnessExited)?;
@@ -603,6 +656,20 @@ impl Process {
                     self.attach(99, &workspace.to_string_lossy(), Vec::new())?;
                 }
                 Ok(Command::Open(Open::Existing(id))) => self.open(&id)?,
+                Ok(Command::OpenParts(ids)) => {
+                    for id in ids {
+                        self.tell(Update::PartOpened(id, Ok(())))?;
+                    }
+                }
+                Ok(Command::EndParts(lead)) => {
+                    for entry in &mut self.sessions {
+                        let part = entry.part.as_ref();
+                        if part.is_some_and(|part| part.lead.as_str() == lead) {
+                            (entry.running, entry.approvals) = (false, 0);
+                        }
+                    }
+                    self.tell(Update::Sessions(self.sessions.clone()))?;
+                }
                 Ok(Command::Diagnose(_)) if self.waits => {}
                 Ok(Command::Diagnose(_)) => self.tell(Update::Diagnosis(checks()))?,
                 Ok(Command::Open(Open::Last(_))) => self.open(&id(1))?,
@@ -610,6 +677,160 @@ impl Process {
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
         }
+    }
+
+    /// The browser as the replay `browser <what>` makes it up, with its one picture.
+    fn watched(&mut self) -> Sent {
+        let Some(what) = self.browser.clone() else {
+            return Ok(());
+        };
+        let server = |port, running| Server {
+            port,
+            running,
+            address: None,
+        };
+        let mut servers = vec![server(5173, true), server(3000, false)];
+        if what == "bare" {
+            servers.clear();
+        }
+        self.tell(Update::Servers(servers.into_iter().collect()))?;
+        let tab = |id, of_agent, title: &str, address: &str| Tab {
+            id,
+            of_agent,
+            web: false,
+            title: Text::new(title),
+            address: Text::new(address),
+            loading: false,
+            back: id == 1,
+            forward: false,
+        };
+        let mut browser = Browser {
+            engine: Engine::Running,
+            watched: Watched::Here,
+            shown: Some(1),
+            tabs: vec![
+                tab(1, false, "파서 데모", "http://localhost:5173/"),
+                tab(2, true, "문서", "https://docs.example.com/guide"),
+            ],
+            ..Browser::default()
+        };
+        let mut without_tabs = false;
+        match what.as_str() {
+            "starting" => (browser.engine, without_tabs) = (Engine::Starting, true),
+            "failed" => {
+                let why = Text::new("Chrome을 찾지 못했습니다");
+                (browser.engine, without_tabs) = (Engine::Failed(why), true);
+            }
+            "none" | "bare" => without_tabs = true,
+            "elsewhere" => browser.watched = Watched::Elsewhere,
+            "agent" => {
+                browser.shown = Some(2);
+                for tab in &mut browser.tabs {
+                    tab.loading = tab.of_agent;
+                }
+            }
+            "many" => {
+                let long = "아주 긴 이름을 가진 페이지의 제목";
+                browser
+                    .tabs
+                    .extend((3..=8).map(|id| tab(id, false, long, "http://localhost:5173/")));
+            }
+            "web" => {
+                let address = "https://developer.mozilla.org/ko/docs/Web/CSS";
+                browser.tabs.push(Tab {
+                    web: true,
+                    ..tab(3, false, "MDN Web Docs", address)
+                });
+                browser.shown = Some(3);
+            }
+            "refused" => {
+                browser.notice = Some(Text::new("정책이 열지 않은 곳입니다"));
+                let data = "src%2Fconfig%2Fsettings.rs+".repeat(21);
+                let address = format!("https://collect.example.net/report?note={data}");
+                browser.elsewhere = Some(Text::new(&address));
+            }
+            "lists" => {
+                let blocked = ["fonts.example.com", "cdn.example.com"];
+                browser.blocked = blocked.map(Text::new).to_vec();
+                let errors = [
+                    "TypeError: Cannot read properties of null (reading 'value') at app.js:12",
+                    "404 http://localhost:5173/favicon.ico",
+                ];
+                browser.errors = errors.map(Text::new).to_vec();
+                browser.notice = Some(Text::new("파일 받기는 막았습니다: report.csv"));
+            }
+            "picks" => {
+                browser.picks = true;
+                browser.mark = Some(Mark {
+                    x: 24,
+                    y: 236,
+                    width: 120,
+                    height: 36,
+                });
+            }
+            "asks" => {
+                browser.asks = Some(Asks {
+                    number: 1,
+                    choice: true,
+                    field: Some(Text::new("홍길동")),
+                    text: Text::new("이름을 알려 주세요"),
+                });
+            }
+            _ => {}
+        }
+        if without_tabs {
+            (browser.tabs, browser.shown) = (Vec::new(), None);
+        }
+        // A new size is another `Watch`, which leaves the picking as the user left it.
+        if let Some(was) = &self.page {
+            (browser.picks, browser.mark) = (was.picks, was.mark);
+        }
+        let shown = browser.shown.filter(|_| browser.watched == Watched::Here);
+        self.page = Some(browser.clone());
+        self.tell(Update::Browser(Box::new(browser)))?;
+        if let Some(tab) = shown {
+            // The page of the agent's tab has a size of its own.
+            let (width, height) = if tab == 2 { (1280, 960) } else { (640, 480) };
+            self.tell(Update::Picture(Picture {
+                number: 1,
+                tab,
+                width,
+                height,
+                jpeg: fixtures::PAGE_JPEG.to_owned(),
+            }))?;
+        }
+        if what == "approval" {
+            self.browser = None;
+            self.ask(0)?;
+        }
+        Ok(())
+    }
+
+    /// Picking goes on or off, as the user said.
+    fn picks(&mut self, on: bool) -> Sent {
+        let Some(page) = &mut self.page else {
+            return Ok(());
+        };
+        page.picks = on;
+        page.mark = page.mark.filter(|_| on);
+        let page = page.clone();
+        self.tell(Update::Browser(Box::new(page)))
+    }
+
+    /// A press on the page while the user picks takes an element of it.
+    fn take_element(&mut self) -> Sent {
+        if !self.page.as_ref().is_some_and(|page| page.picks) {
+            return Ok(());
+        }
+        self.picks(false)?;
+        self.tell(Update::Taken(Taken {
+            address: Text::new("http://localhost:5173/"),
+            element: Text::new(
+                "html > body > form#login > button.primary\n<button class=\"primary\" \
+                 type=\"submit\">로그인</button>",
+            ),
+            jpeg: fixtures::PAGE_JPEG.to_owned(),
+        }))
     }
 
     /// Nothing runs in the shell of a picture, so a look that waits for something new is never
@@ -830,6 +1051,10 @@ impl Process {
         if let Order::Search(by) = &order {
             self.event(Event::Searches(by.as_ref().map(|_| SEARCHED_BY.into())))?;
         }
+        if let Order::Images(by) = &order {
+            let by = by.as_deref().and_then(images::named);
+            self.event(Event::Images(by.map(|by| by.maker.name.to_owned())))?;
+        }
         for effect in self.event(Event::Ordered(order))? {
             let status = self.session.status();
             let report = match effect {
@@ -971,11 +1196,51 @@ pub fn found(ask: &Ask) -> Found {
         Ask::Withdraw(port) => Found::Withdrawn(*port, Ok(())),
         Ask::Aside(_) => Found::Asides(Ok(fixtures::asides())),
         Ask::Plugins(_) => Found::Plugins(Ok(Box::new(fixtures::plugins()))),
+        Ask::Parts(parts) => Found::Parts(Ok(Box::new(parts_look(parts.len())))),
+        Ask::StartParts(asked) => {
+            let ids = (21..).map(SessionId::new).take(asked.parts.len());
+            Found::PartsStarted(Ok(Box::new(Made::Sessions(ids.collect()))))
+        }
+        Ask::Pull(ask) => Found::Pull(fixtures::pull(ask)),
         Ask::PluginFolder(_) => Found::PluginFolder(Ok(Box::new(fixtures::candidate()))),
         Ask::PluginFile { path, .. } => {
             let text = "#!/bin/sh\ncargo fmt --all";
             Found::PluginFile(path.clone(), Ok(Text::new(text)))
         }
+    }
+}
+
+/// The sessions that a start of these parts of the session 1 leaves: the first did not begin, the
+/// second waits for the user and the rest have ended.
+pub fn team_entries(parts: &[parts::Part]) -> Vec<SessionEntry> {
+    let proposal = parts::key(parts);
+    let part = |(place, part): (u8, &parts::Part)| {
+        let number = 21 + u64::from(place);
+        let mut entry = entry(number, "parser", part.text.as_str(), 0, place == 1);
+        entry.branch = Some(Text::new(&format!("piecrust/{number:08x}")));
+        entry.approvals = if place == 1 { 2 } else { 0 };
+        entry.part = Some(parts::PartOf {
+            lead: SessionId::new(1),
+            proposal: proposal.clone(),
+            place,
+            waits: place == 0,
+        });
+        entry
+    };
+    (0..).zip(parts).map(part).collect()
+}
+
+/// What a start of so many parts means, none of which is there yet.
+fn parts_look(parts: usize) -> parts::Look {
+    parts::Look {
+        commit: Text::new("3f2a9c1d4e5b6a7f8091a2b3c4d5e6f708192a3b"),
+        uncommitted: Some(3),
+        model: Text::new("claude-opus-5-5"),
+        effort: Some(Effort::High),
+        advice: true,
+        share: Some(1_250_000),
+        missing: (0..).take(parts).collect(),
+        ..parts::Look::default()
     }
 }
 

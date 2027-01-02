@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, mpsc::sync_channel};
 use std::time::Duration;
 
 use piecrust_client::{Command, Open};
-use piecrust_core::makers::{ANTHROPIC, MINIMAX};
-use piecrust_core::search::{BY, switch};
+use piecrust_core::makers::{ANTHROPIC, MINIMAX, Maker, OPENAI};
+use piecrust_core::search::{missing, switch};
 use piecrust_core::status::Order;
 use piecrust_core::{Session, Text};
 use piecrust_testkit::{Block, Reply};
@@ -41,23 +41,43 @@ fn searches(session: &Session) -> Option<&str> {
     session.searches().map(Text::as_str)
 }
 
-/// What the user does on the screen.
-fn turn_on(ui: &mut Ui) -> Tried {
-    ui.send(Command::Order(switch(false).order))?;
-    ui.until(|session| searches(session) == Some(BY.name))
+/// What the user does on the screen, who reads there that this company searches.
+fn turn_on(ui: &mut Ui, by: &Maker) -> Tried {
+    ui.until(|session| switch(session).is_some())?;
+    let asked = switch(&ui.session).ok_or("no switch")?;
+    check(
+        asked.about.contains(by.name),
+        "what the user reads",
+        &asked.about,
+    )?;
+    ui.send(Command::Order(asked.order))?;
+    ui.until(|session| searches(session) == Some(by.name))
 }
 
-/// The words of each search that has reached the LLM API.
-fn arrived(home: &Home) -> Vec<String> {
+/// Each search that has reached an LLM API: where it went, with which key, and its words.
+fn searched(home: &Home) -> Vec<((String, String), String)> {
     let requests = home.place.model.requests().into_iter();
-    let searches = requests.filter(|request| {
+    let searches = requests.filter_map(|request| {
+        // pi's own tools have no such type.
         let tools = request.body["tools"].to_string();
-        tools.contains("web_search_20250305")
+        let words = if tools.contains("web_search_20250305") {
+            &request.body["messages"][0]["content"]
+        } else if tools.contains(r#""type":"web_search""#) {
+            &request.body["input"]
+        } else {
+            return None;
+        };
+        let words = words.as_str().unwrap_or("no words").to_owned();
+        let keys = ["x-api-key", "authorization"].map(|name| request.header(name));
+        let host = request.header("host").unwrap_or_default().to_owned();
+        Some(((host, keys.into_iter().flatten().collect()), words))
     });
-    let words = searches.map(|request| request.body["messages"][0]["content"].clone());
-    words
-        .map(|words| words.as_str().unwrap_or("no words").to_owned())
-        .collect()
+    searches.collect()
+}
+
+/// The words of each of them.
+fn arrived(home: &Home) -> Vec<String> {
+    searched(home).into_iter().map(|(_, words)| words).collect()
 }
 
 /// What the user reads of them, with the words that the answer named instead.
@@ -129,7 +149,7 @@ pub(crate) fn cp27_search_is_missing_in_the_list_of_the_user() -> Tried {
     let home = Home::new(&root, script)?;
     let mut ui = home.open(home.new_session())?;
     same("before", listed(&mut ui)?, Vec::new())?;
-    turn_on(&mut ui)?;
+    turn_on(&mut ui, &ANTHROPIC)?;
     ui.turn()?;
     let told = outputs(&ui.session);
     let [found, failed] = &*told else {
@@ -153,7 +173,9 @@ pub(crate) fn cp27_search_is_missing_in_the_list_of_the_user() -> Tried {
     let spent = ui.session.cost().spent;
     check(spent > 10_000, "costs", spent)?;
 
-    ui.send(Command::Order(switch(true).order))?;
+    let off = switch(&ui.session).ok_or("no switch")?;
+    same("the order", &off.order, &Order::Search(None))?;
+    ui.send(Command::Order(off.order))?;
     ui.until(|session| searches(session).is_none())?;
     ui.turn()?;
     let told = last_output(&ui.session)?;
@@ -178,7 +200,7 @@ pub(crate) fn cp27_next_session_searches_by_itself() -> Tried {
     ];
     let home = Home::new(&root, script)?;
     let mut ui = home.open(home.new_session())?;
-    turn_on(&mut ui)?;
+    turn_on(&mut ui, &ANTHROPIC)?;
     ui.turn()?;
     ui.end()?;
     for open in [Open::Existing(ui.id), home.new_session()] {
@@ -197,24 +219,38 @@ pub(crate) fn cp27_search_stays_on_while_pi_does_not_read() -> Tried {
     let root = Root::new()?;
     on_runtime(async {
         let (_place, open) = unread::open(&root, "reads_one_byte_of_it").await?;
-        open.handle.order(switch(false).order).await;
-        unread::until(&open, "on", |session| searches(session) == Some(BY.name)).await?;
+        let on = Order::Search(Some(ANTHROPIC.id.to_owned()));
+        open.handle.order(on).await;
+        let is_on = |session: &Session| searches(session) == Some(ANTHROPIC.name);
+        unread::until(&open, "on", is_on).await?;
         unread::fill(&open).await?;
-        open.handle.order(switch(true).order).await;
+        open.handle.order(Order::Search(None)).await;
         unread::until(&open, "off", |session| searches(session).is_none()).await?;
         open.end().await.map(drop)
     })
 }
 
-/// The user turns it on, and off again before its key is read.
+/// The user turns it on, and off again before its key is read, by the switch or by a model of
+/// another company.
 pub(crate) fn cp27_key_that_comes_late_turns_the_search_on_again() -> Tried {
+    for off in [
+        Order::Search(None),
+        Order::Model("gpt-6.3-astra".to_owned()),
+    ] {
+        late(off)?;
+    }
+    Ok(())
+}
+
+fn late(off: Order) -> Tried {
     let root = Root::new()?;
-    let node = harness(&root, "exec sleep 600")?;
+    let models = r#"says '{"type":"response","command":"get_available_models","success":true,"data":{"models":[{"id":"claude-opus-5-5","name":"M","provider":"anthropic"},{"id":"gpt-6.3-astra","name":"N","provider":"openai"}]}}'"#;
+    let script = format!("{}{models}\nexec sleep 600", unread::OFFERS);
     let place = Place::new(&root, "a", [])?;
     let (go_on, gate) = sync_channel::<()>(1);
     let gate = Mutex::new(gate);
     let mut inputs = place.inputs()?;
-    inputs.programs.node = node;
+    inputs.programs.node = harness(&root, &script)?;
     inputs.choice.model = Some("MiniMax-M4".to_owned());
     inputs.has_llm_key = Box::new(|_| Some(true));
     // The system asks the user for the one that searches, and they take their time.
@@ -226,9 +262,12 @@ pub(crate) fn cp27_key_that_comes_late_turns_the_search_on_again() -> Tried {
     });
     on_runtime(async {
         let open = place.open_with(inputs).await?;
-        open.handle.order(switch(false).order).await;
+        let on = Order::Search(Some(ANTHROPIC.id.to_owned()));
+        let takes = |session: &Session| session.takes(&on) && session.takes(&off);
+        unread::until(&open, "the models", takes).await?;
+        open.handle.order(on.clone()).await;
         unread::until(&open, "the wait", Session::search_waits).await?;
-        open.handle.order(switch(true).order).await;
+        open.handle.order(off.clone()).await;
         unread::until(&open, "off", |session| searches(session).is_none()).await?;
         go_on.send(()).map_err(said)?;
         let mut session = open.handle.session();
@@ -257,24 +296,33 @@ pub(crate) fn cp27_switch_names_another_company_than_the_one_that_gets_the_words
     choose(&mut ui, "MiniMax-M4")?;
     ui.end()?;
 
-    // The key that the search needs is not there.
-    home.write("world.keys", "minimax")?;
+    // The key that the search needs is there, and is not given.
+    home.write("world.locked", "anthropic")?;
     let mut ui = home.open(Open::Existing(ui.id))?;
-    ui.until(|session| model(session) == "MiniMax-M4")?;
-    ui.send(Command::Order(switch(false).order))?;
-    let why = "웹 검색을 켜지 못했습니다. Anthropic의 API key가 없습니다";
+    ui.until(|session| model(session) == "MiniMax-M4" && switch(session).is_some())?;
+    let asked = switch(&ui.session).ok_or("no switch")?;
+    ui.send(Command::Order(asked.order))?;
+    let why = "웹 검색을 켜지 못했습니다. Anthropic의 API key를 읽지 못했습니다";
     ui.until(|session| announced(session).iter().any(|line| line.starts_with(why)))?;
     same("the switch", searches(&ui.session), None)?;
     ui.end()?;
 
+    // It is not there at all, so there is nothing to turn on.
+    home.write("world.keys", "minimax")?;
+    let mut ui = home.open(Open::Existing(ui.id))?;
+    ui.until(|session| model(session) == "MiniMax-M4" && missing(session).is_some())?;
+    let why = "웹 검색에는 Anthropic이나 OpenAI의 API key가 있어야 합니다.";
+    same("why", missing(&ui.session).as_deref(), Some(why))?;
+    check(switch(&ui.session).is_none(), "the switch", &ui.session)?;
+    ui.end()?;
+
     // Now it is. The user has read this name, and no other one.
+    home.write("world.locked", "")?;
     home.write("world.keys", "anthropic minimax")?;
     let mut ui = home.open(Open::Existing(ui.id))?;
     ui.until(|session| model(session) == "MiniMax-M4")?;
     ui.send(Command::Order(Order::Search(Some(MINIMAX.id.to_owned()))))?;
-    let about = switch(false).about;
-    check(about.contains(ANTHROPIC.name), "what the user reads", about)?;
-    turn_on(&mut ui)?;
+    turn_on(&mut ui, &ANTHROPIC)?;
     let state = |session: &Session| format!("{:?}", session.aim());
     check(
         state(&ui.session).contains(ANTHROPIC.name),
@@ -295,5 +343,42 @@ pub(crate) fn cp27_switch_names_another_company_than_the_one_that_gets_the_words
     check(told.contains("status 403"), "the conversation", told)?;
     let expected = [expected, vec![conversation; 2]].concat();
     same("requests", went(&home), expected)?;
+    ui.end()
+}
+
+pub(crate) fn cp27_search_goes_on_over_a_company_that_the_user_did_not_read() -> Tried {
+    let root = Root::new()?;
+    let script = [
+        search("after the change"),
+        done(),
+        search("tokio 2.0"),
+        Reply::Searched("tokio 2.0"),
+        done(),
+    ];
+    let home = Home::new(&root, script)?;
+    home.write("world.keys", "anthropic openai")?;
+    let mut ui = home.open(home.new_session())?;
+    turn_on(&mut ui, &ANTHROPIC)?;
+    choose(&mut ui, "gpt-6.3-astra")?;
+    let said = "모델의 제공사가 바뀌어 웹 검색을 껐습니다. 다시 켜면 OpenAI에서 검색합니다.";
+    ui.until(|session| announced(session).iter().any(|line| line.contains(said)))?;
+    same("the switch", searches(&ui.session), None)?;
+    // A yes that was given for the company before does nothing any more.
+    ui.send(Command::Order(Order::Search(Some(ANTHROPIC.id.to_owned()))))?;
+    ui.turn()?;
+    let told = last_output(&ui.session)?;
+    check(told.contains(OFF), "after the change", told)?;
+    same("the switch", searches(&ui.session), None)?;
+    same("searches", searched(&home), Vec::new())?;
+
+    turn_on(&mut ui, &OPENAI)?;
+    ui.turn()?;
+    let told = last_output(&ui.session)?;
+    let whole =
+        told.contains("Version 2.0 is out.") && told.contains("https://example.com/release");
+    check(whole, "what the agent got", told)?;
+    let company = (OPENAI.host.to_owned(), "Bearer sk-MARKER-openai".to_owned());
+    let expected = vec![(company, "tokio 2.0".to_owned())];
+    same("searches", searched(&home), expected)?;
     ui.end()
 }
