@@ -951,17 +951,26 @@ impl<'a> Parser<'a> {
     /// The rest of a string whose opening quote has been read.
     fn string(&mut self) -> Result<String, Refusal> {
         let mut text = String::new();
-        let mut chars = self.rest.chars();
         loop {
-            match chars.next().ok_or(Refusal::NotJson)? {
-                '"' => break,
-                '\\' => text.push(escape(&mut chars).ok_or(Refusal::NotJson)?),
-                control if control < ' ' => return Err(Refusal::NotJson),
-                other => text.push(other),
+            let end = self.rest.bytes().position(is_special);
+            let (plain, rest) = end
+                .and_then(|end| self.rest.split_at_checked(end))
+                .ok_or(Refusal::NotJson)?;
+            text.push_str(plain);
+            let mut chars = rest.chars();
+            let closed = match chars.next() {
+                Some('"') => true,
+                Some('\\') => {
+                    text.push(escape(&mut chars).ok_or(Refusal::NotJson)?);
+                    false
+                }
+                _ => return Err(Refusal::NotJson),
+            };
+            self.rest = chars.as_str();
+            if closed {
+                return Ok(text);
             }
         }
-        self.rest = chars.as_str();
-        Ok(text)
     }
 
     /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`. A digit after a leading zero is
@@ -985,6 +994,11 @@ impl<'a> Parser<'a> {
             .get(..start.len() - rest.len())
             .ok_or(Refusal::NotJson)
     }
+}
+
+/// Whether a string of JSON cannot have this byte as it is.
+fn is_special(byte: u8) -> bool {
+    matches!(byte, b'"' | b'\\' | ..b' ')
 }
 
 /// What follows one or more digits.
@@ -1071,8 +1085,15 @@ pub(crate) fn write_with(json: &Json<'_>, out: &mut String, quote: fn(&str, &mut
 
 pub(crate) fn quote(text: &str, out: &mut String) {
     out.push('"');
-    for c in text.chars() {
-        match c {
+    let mut rest = text;
+    while let Some((plain, special)) = rest
+        .bytes()
+        .position(is_special)
+        .and_then(|at| rest.split_at_checked(at))
+    {
+        out.push_str(plain);
+        let mut chars = special.chars();
+        match chars.next().unwrap_or_default() {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
             '\u{8}' => out.push_str("\\b"),
@@ -1080,9 +1101,116 @@ pub(crate) fn quote(text: &str, out: &mut String) {
             '\n' => out.push_str("\\n"),
             '\u{c}' => out.push_str("\\f"),
             '\r' => out.push_str("\\r"),
-            control if control < ' ' => out.push_str(&format!("\\u{:04x}", u32::from(control))),
-            other => out.push(other),
+            control => out.push_str(&format!("\\u{:04x}", u32::from(control))),
+        }
+        rest = chars.as_str();
+    }
+    out.push_str(rest);
+    out.push('"');
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::collection::vec;
+    use proptest::prelude::{Strategy, any};
+    use proptest::sample::select;
+    use proptest::test_runner::Config;
+    use proptest::{prop_assert_eq, prop_oneof, proptest};
+
+    use super::*;
+
+    /// The rest of a string as it was read before plain text was taken as a whole, and what follows.
+    fn string_one_by_one(rest: &str) -> Result<(String, &str), Refusal> {
+        let mut text = String::new();
+        let mut chars = rest.chars();
+        loop {
+            match chars.next().ok_or(Refusal::NotJson)? {
+                '"' => break,
+                '\\' => text.push(escape(&mut chars).ok_or(Refusal::NotJson)?),
+                control if control < ' ' => return Err(Refusal::NotJson),
+                other => text.push(other),
+            }
+        }
+        Ok((text, chars.as_str()))
+    }
+
+    fn quote_one_by_one(text: &str) -> String {
+        let mut out = "\"".to_owned();
+        for c in text.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\u{8}' => out.push_str("\\b"),
+                '\t' => out.push_str("\\t"),
+                '\n' => out.push_str("\\n"),
+                '\u{c}' => out.push_str("\\f"),
+                '\r' => out.push_str("\\r"),
+                control if control < ' ' => out.push_str(&format!("\\u{:04x}", u32::from(control))),
+                other => out.push(other),
+            }
+        }
+        out.push('"');
+        out
+    }
+
+    /// Whole and cut escapes, halves of pairs, controls and everything else, with and without an
+    /// end.
+    fn hostile() -> impl Strategy<Value = String> {
+        let tokens = [
+            "\"",
+            "\\",
+            "\\\"",
+            "\\\\",
+            "\\/",
+            "\\b",
+            "\\n",
+            "\\x",
+            "\\u",
+            "\\u00",
+            "\\u0022",
+            "\\u005C",
+            "\\ud83d",
+            "\\ude42",
+            "\\ud83d\\ude42",
+            "\\ud83d\\n",
+            "\n",
+            "\u{8}",
+            "\u{c}",
+            "\0",
+            "\u{1f}",
+            "\u{7f}",
+            "\u{80}",
+            "\u{202e}",
+            "가",
+            "é",
+            "🙂",
+            ":",
+            ",",
+            "}",
+        ];
+        let piece = prop_oneof![
+            6 => select(tokens.to_vec()).prop_map(str::to_owned),
+            1 => any::<char>().prop_map(String::from),
+            3 => "[ -~]{0,6}",
+        ];
+        vec(piece, 0..12).prop_map(|pieces| pieces.concat())
+    }
+
+    proptest! {
+        #![proptest_config(Config { failure_persistence: None, cases: 5000, ..Config::default() })]
+
+        #[test]
+        fn cp06_string_taken_as_a_whole_says_another_thing(rest in hostile()) {
+            let mut parser = Parser { rest: &rest, values_left: 1 };
+            let read = parser.string().map(|text| (text, parser.rest));
+            prop_assert_eq!(read, string_one_by_one(&rest));
+        }
+
+        #[test]
+        fn cp06_string_written_as_a_whole_says_another_thing(text in hostile()) {
+            let mut written = String::new();
+            quote(&text, &mut written);
+            prop_assert_eq!(written, quote_one_by_one(&text));
         }
     }
-    out.push('"');
 }
