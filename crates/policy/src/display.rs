@@ -60,12 +60,11 @@ impl DisplayText {
             // Nearly all of a text, so it goes as a whole, up to the end of the line.
             let room = MAX_LINE - self.column;
             let plain = rest.chars().take(room).take_while(|c| is_plain(*c));
-            let (count, length) = plain.fold((0, 0), |(count, length), c| {
-                (count + 1, length + c.len_utf8())
-            });
-            if let Some((plain, after)) = rest.split_at_checked(length).filter(|_| count > 0) {
+            let length = plain.map(char::len_utf8).sum();
+            let parts = rest.split_at_checked(length);
+            if let Some((plain, after)) = parts.filter(|(plain, _)| !plain.is_empty()) {
                 self.text.push_str(plain);
-                self.column += count;
+                self.column += plain.chars().count();
                 self.marks = 0;
                 rest = after;
             }
