@@ -158,6 +158,11 @@ fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
     ui.chord(Key::Command('e'), COMMAND);
     assert!(ui.shows("바뀐 내용 원래대로"));
     // The system keeps M only without Shift, so the key of the notes can be given back.
+    // Its row is above the part of the list that is in view.
+    let (width, height) = USUAL;
+    let core = ui.window.core_mut();
+    core.wheel(width / 2.0, height / 2.0, 150.0);
+    ui.settle();
     ui.click("button", "기억 바꾸기");
     ui.chord(Key::Command('u'), COMMAND);
     ui.click("button", "기억 원래대로");

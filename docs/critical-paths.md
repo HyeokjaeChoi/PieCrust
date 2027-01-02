@@ -2939,8 +2939,8 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-34 | `cp34_request_uses_money_that_was_given_away` | all |
 | CP-34 | `cp34_damaged_record_is_divided` | all |
 | CP-34 | `cp34_killed_division_leaves_more_to_spend` | all |
-| CP-34 | `cp34_part_that_could_not_be_taken_away_gives_its_share_back` | macos |
-| CP-34 | `cp34_part_that_could_not_be_taken_away_gives_its_share_back` | linux |
+| CP-34 | `cp34_part_that_could_not_be_taken_away_counts_as_gone` | macos |
+| CP-34 | `cp34_part_that_could_not_be_taken_away_counts_as_gone` | linux |
 | CP-34 | `cp34_cost_panel_hides_what_was_given` | all |
 | CP-34 | `cp34_five_parts_or_one_are_checked_as_a_team` | all |
 | CP-34 | `cp34_part_would_get_another_text_than_the_shown_one` | all |

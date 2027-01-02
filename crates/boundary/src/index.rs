@@ -362,7 +362,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cp34_part_that_could_not_be_taken_away_gives_its_share_back() {
+    fn cp34_part_that_could_not_be_taken_away_counts_as_gone() {
         let home = std::env::temp_dir().join(format!("piecrust-unmake-{}", std::process::id()));
         drop(fs::remove_dir_all(&home));
         fs::create_dir(&home).unwrap();
