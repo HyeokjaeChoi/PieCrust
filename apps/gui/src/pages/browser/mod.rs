@@ -17,7 +17,7 @@ use crate::shared::kit::{
     Align, EXTERNAL, El, KeyEvent, Kit, Tx, WARNING, Waker, col, el, icon_button, live, meanwhile,
     paragraph, path, primary, quiet, row, secondary, tag,
 };
-use crate::shared::panel::{self, Top, about, item, said};
+use crate::shared::panel::{self, Top, about, item, ruled, said};
 use crate::shared::sight::Sight;
 use crate::shared::{Port, Request};
 
@@ -538,21 +538,17 @@ fn listed_servers<S: 'static>(
     let of = |port: u16| page.why.as_ref().filter(|why| why.0 == port);
     let full = list.len() >= MAX_SERVERS;
     let full = full.then(|| note(&format!("{MAX_SERVERS}개까지만 보입니다")));
+    let rows = list.iter().map(|server| {
+        let why = of(server.port).map(|why| warned(why, k));
+        // A button is as high as the row: without this it touches the hairline.
+        one(server, k, port, opens).children(why).py(S1)
+    });
     col()
         .w_full()
         .px(S4)
         .py(S4)
         .gap(S4)
-        .child(
-            col()
-                .key(SERVERS)
-                .w_full()
-                .gap(S2)
-                .children(list.iter().map(|server| {
-                    let why = of(server.port).map(|why| warned(why, k));
-                    one(server, k, port, opens).children(why)
-                })),
-        )
+        .child(ruled(rows, k).key(SERVERS))
         .children(servers.hint().map(note))
         .children(full)
 }
