@@ -77,7 +77,7 @@ After the browser stack (`m7/browser-all`) is in `main`.
 
 Before the rest of PR 1, one test shows with the real Chrome that a tab that we send to the name has `Sec-Fetch-Site: none`, that its styles have `same-origin`, and that the name goes to the listener. It is read from the documents and the code, not tried. If it is not so, the address gets a random part for each press instead. No new dependency.
 
-## 검사
+## Tests
 
-- 검사 없음: nothing is built yet. The names above become the tests.
-- 검사 없음: that Chrome's own sandbox holds against a picture or page that attacks it, as in ADR 0012.
+- No test: nothing is built yet. The names above become the tests.
+- No test: that Chrome's own sandbox holds against a picture or page that attacks it, as in ADR 0012.

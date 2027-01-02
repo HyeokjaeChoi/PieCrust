@@ -107,7 +107,7 @@ Built in one piece of work, in this order: the rules and the way for xAI and Ope
 - The tool looks for room before it asks by writing an empty file beside the place and removing it. A name counts as taken if a file of any kind of image, or a link, has it. If a file with the name comes while the image is made, the image is lost and the file stays.
 - `--max-cost` with OpenAI or Google makes no image. Headless says so before the run begins.
 
-## 검사
+## Tests
 
 - Only the user turns it on, for one process of a session: `cp35_code_inside_turns_the_images_on`, `cp35_image_is_asked_for_before_the_user_turns_it_on`, `cp35_image_is_made_without_the_switch_or_while_the_session_plans`, `cp35_next_session_makes_images_by_itself`, `cp35_next_session_makes_images_by_itself_or_forgets_their_number`. Only after all the words about it were seen: `cp35_images_are_on_without_the_users_word_or_all_that_it_means`, `cp35_gui_images_are_on_without_the_users_word_or_all_that_it_means`, `cp35_gui_question_about_the_images_stays_when_it_means_nothing`, `cp35_gui_images_cannot_be_turned_off_or_say_on_too_early`, `cp35_headless_run_makes_images_unasked_or_does_not_say_who_gets_the_description`, `cp35_headless_run_goes_on_without_the_images_or_with_another_company`.
 - Only the company that the user has read gets the words: `cp35_switch_names_another_company_than_the_one_that_gets_the_words`, `cp35_switch_offers_a_company_that_is_not_the_one_of_its_name`, `cp35_choice_turns_on_another_company_than_the_marked_one`, `cp35_yes_goes_to_a_company_whose_words_were_not_on_the_screen`, `cp35_gui_choice_turns_on_another_company_than_the_marked_one`, `cp35_gui_yes_goes_to_a_company_whose_words_were_not_on_the_screen`, `cp35_key_of_the_images_goes_to_another_host_or_opens_the_conversation`, `cp35_image_is_asked_for_after_the_user_has_changed_something`.
@@ -117,7 +117,7 @@ Built in one piece of work, in this order: the rules and the way for xAI and Ope
 - Cost: `cp26_image_without_an_upper_bound_is_sent_under_a_limit`, `cp26_cost_of_an_image_is_left_out_or_too_low`, `cp26_answer_without_an_image_counts_less_than_the_fee`, `cp26_thinking_of_an_image_is_left_out`, `cp26_image_is_not_counted_where_it_is_made`, `cp26_image_that_was_cut_off_costs_nothing`, `cp26_image_that_nobody_waits_for_costs_nothing`.
 - The answer: `cp35_answer_names_an_address_that_is_opened`, `cp35_answer_that_is_no_image_comes_inside`, `cp35_drawing_of_a_thought_is_taken_for_the_image`, `cp35_blocked_description_is_not_told_as_what_it_is`.
 - The file: `cp35_image_replaces_a_file_or_is_paid_without_a_place`, `cp35_image_is_written_outside_the_workspace`, `cp35_gui_made_image_does_not_open_its_file`, and `packages/pi-extension/test/image.test.ts`.
-- 검사 없음: whether the makers do what their documents say: the price of a blocked image, the real number of tokens, and whether `responseModalities: ["IMAGE"]` works with thinking. Only paid requests can show it.
+- No test: whether the makers do what their documents say: the price of a blocked image, the real number of tokens, and whether `responseModalities: ["IMAGE"]` works with thinking. Only paid requests can show it.
 
 ## Sources
 
