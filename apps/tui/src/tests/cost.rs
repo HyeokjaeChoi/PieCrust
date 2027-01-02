@@ -399,4 +399,29 @@ fn cp26_wait_for_money_is_hidden_or_cannot_be_stopped() {
         ui.key(KeyCode::Esc, NONE);
         assert!(matches!(ui.sent()[..], [Command::Abort(_)]));
     }
+
+    // It comes before all else that the line says, which a narrow screen cuts.
+    let parts = [("하나", "첫째"), ("둘", "둘째")].map(|(a, b)| (a.to_owned(), b.to_owned()));
+    let mut events = fixtures::dividing(&parts);
+    let model = Model {
+        id: Text::new("claude-opus-5-5"),
+        name: Text::new("Claude Opus 5.5"),
+    };
+    let effort = Effort::Medium;
+    let model = Some(model);
+    events.push(Event::Reported(Report::Uses { model, effort }));
+    events.extend([Event::RunStarted, waits(false)]);
+    let mut ui = Ui::after(60, 24, events);
+    assert!(
+        ui.screen().contains("빠른 모드 · 에이전트가"),
+        "{}",
+        ui.screen()
+    );
+    ui.events([waits(true)]);
+    let (row, _) = ui.find("다른 요청이 남은 금액을 잡고 있어").unwrap();
+    let line = ui.rows().swap_remove(row);
+    assert!(
+        line.contains("/비용") && !line.contains("/나누기"),
+        "{line}"
+    );
 }
