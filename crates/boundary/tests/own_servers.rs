@@ -48,7 +48,8 @@ fn cp30_file_of_own_servers_is_a_link_or_is_read_in_part() {
     assert!(add_own_servers(&home.0).unwrap_err().contains("65536"));
     fs::write(&file, format!("{right}nonsense = 1\n")).unwrap();
     let refused = add_own_servers(&home.0).unwrap_err();
-    assert!(refused.contains("'nonsense'"), "{refused}");
+    assert!(refused.contains("6번째 줄"), "{refused}");
+    assert!(!refused.contains("nonsense"), "{refused}");
     assert_eq!(makers::named("own-a"), None, "none of them was right");
 
     fs::write(&file, right).unwrap();

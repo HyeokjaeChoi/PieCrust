@@ -467,9 +467,10 @@ async fn cp33_every_window_reads_the_same_ci_again() {
         }
         _ => well(seen),
     };
+    // The clock is read in whole seconds, and the next one may begin between two looks.
     let limits = Limits {
-        ci_pause: Duration::from_secs(2),
-        ci_press: Duration::from_secs(1),
+        ci_pause: Duration::from_secs(3),
+        ci_press: Duration::from_secs(3),
         ..Limits::PRODUCT
     };
     let fixture = Fixture::with(limits, LISTED, answers, |_| None, |_| {}).await;

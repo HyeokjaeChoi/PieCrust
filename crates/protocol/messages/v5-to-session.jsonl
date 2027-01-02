@@ -54,9 +54,12 @@
 {"Ask":{"Points":{"Restore":4}}}
 {"Ask":"WaysBack"}
 {"Ask":{"TakeBack":{"run":4,"files":{"then":"1","now":"2","files":["d/가"]}}}}
+{"Ask":{"Parts":[{"title":{"shown":"a","dropped":0},"text":{"shown":"b\nc","dropped":0}},{"title":{"shown":"가","dropped":0},"text":{"shown":"d","dropped":0}}]}}
+{"Ask":{"StartParts":{"parts":[{"title":{"shown":"a","dropped":0},"text":{"shown":"b\nc","dropped":0}},{"title":{"shown":"가","dropped":0},"text":{"shown":"d","dropped":0}}],"shown":{"commit":{"shown":"0123","dropped":0},"uncommitted":2,"model":{"shown":"m","dropped":0},"effort":"high","fast":[{"shown":"m","dropped":0}],"fallbacks":[{"shown":"n","dropped":0}],"advice":true,"share":1250000,"missing":[0,1]}}}}
 {"Browser":{"Watch":{"width":400,"height":600}}}
 {"Browser":"Leave"}
 {"Browser":{"Open":{"address":"MARKER-OF-A-PASSWORD","new_tab":true}}}
+{"Browser":{"View":"out/page 1.html"}}
 {"Browser":{"Show":1}}
 {"Browser":{"Close":1}}
 {"Browser":{"Reply":[7,"MARKER-OF-A-PASSWORD"]}}

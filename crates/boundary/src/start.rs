@@ -853,6 +853,7 @@ async fn begin(
         policy: Arc::clone(&policy),
         reach,
         home: home.clone(),
+        reader: files.clone().reader(),
     };
     let browser = Browser::new(launcher, pages);
     let port = NonZeroU16::new(proxy.port())

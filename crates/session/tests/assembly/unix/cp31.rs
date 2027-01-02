@@ -236,8 +236,9 @@ fn crowded(root: &Root) -> Tried<(Home, Ui)> {
     let mut ui = home.open(home.new_session())?;
     put(&mut ui, 1, "why?")?;
     ui.until(|session| session.cost().held > 0)?;
-    // Enough for either request alone, and too little for both together.
-    let limit = ui.session.cost().held * 2;
+    // Enough for either request alone, and too little for both together. That of a run also has the
+    // tools, so it holds more, and what the dropped question is taken to cost comes before it.
+    let limit = ui.session.cost().held / 2 * 5;
     ui.send(Command::Order(Order::Limit(Some(limit))))?;
     ui.until(|session| session.cost().limit == Some(limit))?;
     ui.send(goal(2))?;

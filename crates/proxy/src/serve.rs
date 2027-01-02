@@ -40,7 +40,7 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until, timeout};
 
-use crate::browser::{Pages, Way};
+use crate::browser::{Pages, Reader, Way};
 use crate::{
     Answer, Connection, Door, Limits, Listeners, Next, Shared, accept, admit, busy, git, listen,
     random, refusal, same, shows_proxy_token, sole,
@@ -561,12 +561,18 @@ impl Servers {
         offers.offer(port, taken)
     }
 
-    /// Opens a way out for the pages of a browser. `taken` tells of ports that its listener must
-    /// not have. Must be called inside the runtime of the proxy.
-    pub fn pages(&self, way: Way, taken: impl Fn(u16) -> io::Result<bool>) -> io::Result<Pages> {
+    /// Opens a way out for the pages of a browser. `reader` is for those of the project only.
+    /// `taken` tells of ports that its listener must not have. Must be called inside the runtime
+    /// of the proxy.
+    pub fn pages(
+        &self,
+        way: Way,
+        reader: Reader,
+        taken: impl Fn(u16) -> io::Result<bool>,
+    ) -> io::Result<Pages> {
         let offers = self.offers.upgrade().ok_or(io::ErrorKind::NotFound)?;
         let (shared, stalled) = (Arc::clone(&offers.shared), offers.stalled.clone());
-        Pages::listen(shared, stalled, way, taken)
+        Pages::listen(shared, stalled, way, reader, taken)
     }
 
     /// Ends what [`offer`](Self::offer) began, and every connection that came of it.

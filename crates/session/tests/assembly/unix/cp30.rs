@@ -1009,7 +1009,7 @@ curl -sS --noproxy '*' -H "authorization: Bearer $(value apiKey)" -H 'content-ty
     let refused = home.open(home.new_session());
     let why = refused.err().unwrap_or_default();
     check(
-        why.contains(MODELS_FILE) && why.contains("'port'"),
+        why.contains(MODELS_FILE) && why.contains("2번째 줄"),
         "the file that is wrong",
         why,
     )

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use piecrust_policy::cost::{End, Hold, Kept, Ledger, NotSent};
-use piecrust_policy::search::hold;
+use piecrust_policy::search::{ANTHROPIC, hold};
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any};
 use proptest::{prop_assert, prop_assert_eq, prop_oneof, proptest};
@@ -56,7 +56,7 @@ proptest! {
             let held: u64 = runs.iter().map(Hold::amount).sum();
             let free = limit - spent - held - parts;
             match step {
-                Step::Ask => match hold(&mut ledger) {
+                Step::Ask => match hold(&ANTHROPIC, &mut ledger) {
                     Ok(hold) => {
                         prop_assert!(hold.amount() <= free, "{} of {free}", hold.amount());
                         runs.push(hold);
@@ -110,16 +110,20 @@ proptest! {
 
 #[test]
 fn cp34_request_uses_money_that_was_given_away() {
-    let most = hold(&mut with(None, 0, 0)).expect("no limit").amount();
+    let most = hold(&ANTHROPIC, &mut with(None, 0, 0))
+        .expect("no limit")
+        .amount();
     // One more than the request needs was left before the last cent was given.
     let limit = 10 * most;
-    let refused = |given| hold(&mut with(Some(limit), 0, given)).err();
+    let refused = |given| hold(&ANTHROPIC, &mut with(Some(limit), 0, given)).err();
     assert_eq!(refused(9 * most), None);
     let (needs, left) = (most, most - 1);
     assert_eq!(refused(9 * most + 1), Some(NotSent::Limit { needs, left }));
     // More than there is, after the user has lowered the limit.
     let left = 0;
     assert_eq!(refused(11 * most), Some(NotSent::Limit { needs, left }));
+    // All of it can be given away.
+    assert_eq!(with(Some(limit), 0, 0).give(limit), Ok(()));
     let why = with(Some(limit), 0, 0).give(limit + 1);
     let (needs, left) = (limit + 1, limit);
     assert_eq!(why, Err(NotSent::Limit { needs, left }));
