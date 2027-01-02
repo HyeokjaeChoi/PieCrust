@@ -2,6 +2,7 @@
 //! that say how full its memory is and what it cost, and what opens above them.
 
 use piecrust_client::{Command, StatusPart};
+use piecrust_core::makers::Maker;
 use piecrust_core::status::{Effort, Model, Order, Status};
 use piecrust_core::{Sourced, cost, keys};
 
@@ -25,6 +26,8 @@ pub(crate) struct Menus {
     pub(super) input: f32,
     /// The makers without a key are shown beside the models.
     makers: bool,
+    /// Those with one, whose key can be replaced.
+    keyed: bool,
 }
 
 impl Menus {
@@ -32,7 +35,7 @@ impl Menus {
         self.model.close();
         self.effort.close();
         self.usage.close();
-        self.makers = false;
+        (self.makers, self.keyed) = (false, false);
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -140,6 +143,8 @@ pub(super) fn buttons<S: 'static>(
             .by_maker()
             .into_iter()
             .partition(|(_, models)| !models.is_empty());
+        let with = ready.iter().map(|(maker, _)| *maker);
+        let with: Vec<_> = with.filter(|maker| !maker.is_keyless()).collect();
         let mut menu = picks("모델", name, |menus| &mut menus.model, &chat.menus.model)
             .on_toggle_tx(|_: &mut S, tx: &mut Tx| reveal_chosen(tx));
         for (nth, (maker, models)) in ready.into_iter().enumerate() {
@@ -159,20 +164,32 @@ pub(super) fn buttons<S: 'static>(
         }
         // Before pi has said its models, nobody knows which have one. They are a list of their own,
         // so that the models that can be chosen are seen without scrolling.
-        if !status.models.is_empty() && !without.is_empty() {
-            let title = format!("API key가 없는 제공사 {}곳", without.len());
-            let makers = without.into_iter().map(|(maker, _)| {
+        let keys = |title: &str,
+                    makers: Vec<&'static Maker>,
+                    open: bool,
+                    of: fn(&mut Menus) -> &mut bool| {
+            let makers = makers.into_iter().map(|maker| {
                 let item = quiet_item(k, maker.name);
                 MenuEntry::item(item.on_select_tx(move |state: &mut S, tx| {
                     (port.ask)(state, Request::Key(maker), tx);
                 }))
             });
-            let item = quiet_item(k, &title)
-                .submenu(makers.collect(), chat.menus.makers)
+            quiet_item(k, title)
+                .submenu(makers.collect(), open)
                 .on_submenu(move |state: &mut S, open| {
-                    (port.get_mut)(state).menus.makers = open;
-                });
+                    *of(&mut (port.get_mut)(state).menus) = open;
+                })
+        };
+        if !status.models.is_empty() && !without.is_empty() {
+            let title = format!("API key가 없는 제공사 {}곳", without.len());
+            let makers = without.into_iter().map(|(maker, _)| maker).collect();
+            let item = keys(&title, makers, chat.menus.makers, |menus| &mut menus.makers);
             menu = menu.separator().item(item);
+        }
+        if !with.is_empty() {
+            menu = menu.item(keys("API key 바꾸기", with, chat.menus.keyed, |menus| {
+                &mut menus.keyed
+            }));
         }
         let folded = status
             .effort

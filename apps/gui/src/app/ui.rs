@@ -4,10 +4,10 @@ use std::rc::Rc;
 use piecrust_client::{MAX_NAME, OFFER_WARNING, SignInCard, State, what_goes};
 use piecrust_core::cost::Switch;
 use piecrust_core::images::{self, Choice};
-use piecrust_core::makers::Maker;
-use piecrust_core::{keys, quoted};
+use piecrust_core::quoted;
 
 use super::choices::{self, words};
+use super::key_page::key_page;
 use super::panels::{self, Panel, Place, Side};
 use super::{App, Dialog, Question, branch};
 use crate::features::approval;
@@ -16,9 +16,9 @@ use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     Button, Color, Cx, Dialog as Card, El, FocusGroupAxis, HelpSide, Kit, MORE, Menu, MenuItem,
     Placement, RadioItem, SQUARES, ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card,
-    choosing_button, coded, col, copy_button, copyable, danger, dialog_pops, dot, el, field, grip,
-    icon_button, keycaps, kit, label, mark, panel, paragraph, primary, row, scrolling, scrolls,
-    side_row, signed, tag, waiting_item, waits_for_another,
+    choosing_button, col, copy_button, danger, dialog_pops, dot, el, field, grip, icon_button,
+    keycaps, kit, label, mark, panel, paragraph, primary, row, scrolling, scrolls, side_row,
+    signed, tag, waiting_item, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -118,7 +118,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         Some(Dialog::Images(choices, picked, yes)) => {
             ask_to_paint(choices, *picked, yes.read, k, &mut layers);
         }
-        Some(Dialog::Key(maker)) => key_page(app, maker, k, &mut layers),
+        Some(Dialog::Key(page)) => key_page(app, page, k, &mut layers),
         Some(Dialog::Shortcuts) => shortcuts(app, height, k, &mut layers),
         Some(Dialog::Ask(question, _)) => ask(app, question, k, &mut layers),
         Some(Dialog::Name(_, name)) => name_it(name, k, &mut layers),
@@ -880,62 +880,6 @@ fn ask_to_paint(
     framed_to(card, k, content, buttons, (&body, None), layers);
 }
 
-/// Who gets what is sent with the key of this maker, and how to put it in. There is no field:
-/// no key goes through this window.
-fn key_page(app: &App, maker: &'static Maker, k: &Kit, layers: &mut Vec<El>) {
-    let mut parts = keys::page(maker);
-    let put = parts.pop();
-    let fact = |(title, words): (&str, String)| {
-        let title = row()
-            .w(theme::TERM)
-            // Level with the first line of the words.
-            .h(theme::BODY.line_height)
-            .center_y()
-            .child(tag(title, theme::SMALL, k.fg.muted));
-        row()
-            .w_full()
-            .gap(S3)
-            .items_start()
-            .child(title)
-            .child(paragraph(words, theme::BODY, k.fg.neutral).grow(1.0))
-    };
-    let facts = col().w_full().gap(S2).children(parts.into_iter().map(fact));
-    let put = put.map(|(title, words)| {
-        let command = keys::command(maker);
-        // All of the text in its order, with the command in a box where it stands.
-        let (before, after) = words.split_once(&command).unwrap_or((words.as_str(), ""));
-        let lines = |text: &str| {
-            let lines = text.split('\n').filter(|line| !line.is_empty());
-            let lines = lines.map(|line| coded(line, theme::BODY, k.fg.neutral));
-            lines.collect::<Vec<El>>()
-        };
-        col()
-            .w_full()
-            .pt(S4)
-            .gap(S2)
-            .child(
-                tag(title, theme::UI_STRONG, k.fg.neutral)
-                    .role("heading")
-                    .level(2),
-            )
-            .children(lines(before))
-            .child(copyable(
-                k,
-                &command,
-                &app.choices.steps,
-                |app: &mut App| &mut app.choices.steps,
-            ))
-            .children(lines(after))
-    });
-    let card = Card::new("key", format!("{}의 API key", maker.name))
-        .width(theme::DIALOG)
-        .close_button(false)
-        .on_close_tx(close);
-    let content = col().w_full().child(facts).children(put);
-    let done = button("닫기", k).on_press(close).build(k).autofocus();
-    framed(card, k, content, vec![done], layers);
-}
-
 /// A question before something ends or goes. The answer that changes nothing has the keyboard, so that Enter
 /// agrees to nothing. The approvals of the agent are not asked here.
 fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
@@ -1149,6 +1093,7 @@ fn diagnosis_card(app: &App, k: &Rc<Kit>, layers: &mut Vec<El>) {
         checks,
         &app.choices.steps,
         |app: &mut App| &mut app.choices.steps,
+        App::ask,
         k,
     );
     let again = checks.map(|_| settings::diagnose_again(k, App::ask));

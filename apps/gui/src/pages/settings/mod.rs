@@ -199,6 +199,7 @@ pub(crate) fn diagnosis<S: 'static>(
     checks: Option<&[Check]>,
     steps: &Steps,
     of: fn(&mut S) -> &mut Steps,
+    ask: Ask<S>,
     k: &Rc<Kit>,
 ) -> El {
     let Some(checks) = checks else {
@@ -221,7 +222,11 @@ pub(crate) fn diagnosis<S: 'static>(
             .child(tag(check.health.words(), theme::SMALL, color));
         let fix = check.fix.as_ref().map(|fix| {
             let words = fix.as_str();
-            if let Some(key) = commanded(k, words, steps, of) {
+            if let Some(key) = commanded(k, words, steps, of, |maker| {
+                button("API key 넣기", k)
+                    .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Key(maker), tx))
+                    .build(k)
+            }) {
                 return key;
             }
             if command(words) {
