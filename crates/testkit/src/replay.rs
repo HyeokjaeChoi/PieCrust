@@ -24,6 +24,7 @@ use piecrust_core::{
     Block, Effect, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, step,
 };
 use piecrust_protocol::SessionId;
+use piecrust_protocol::aside::AsideAsk;
 use piecrust_protocol::memory::{Memory, Note, Remember};
 use piecrust_protocol::points::{Look, WAY_BACK};
 use piecrust_protocol::terminal::{Screen, TerminalAsk};
@@ -186,7 +187,7 @@ impl Replay {
     /// `makers` (a `short` with models of two makers), `searching` and `search-waits` (a `short`
     /// with the web search on, or its key still being read),
     /// `talk`, `review` (a `talk` with a short diff), `waits` (its diagnosis never comes), `plan`,
-    /// `memory`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
+    /// `memory`, `goal` (in its second run), `goal-reached`, `goal-stuck`, `long`, `line`, `stream`, `links <address>`, `hostile`, `tools`, `problem`,
     /// `jobs`, `explore` (jobs and explorers), `costs`, `damaged` (the record of the costs),
     /// `empty`, `first` (no session was ever saved), `connecting` (none ever comes), `refused`
     /// (none starts), `nokey` (none starts for want of a key), `question` (the model asks),
@@ -215,6 +216,9 @@ impl Replay {
             "talk" | "review" | "waits" => fixtures::talk(),
             "plan" => fixtures::planning_session(),
             "memory" => fixtures::remembering_session(),
+            "goal" => fixtures::goal_session(2, None),
+            "goal-reached" => fixtures::goal_session(3, Some(fixtures::REACHED)),
+            "goal-stuck" => fixtures::goal_session(2, Some(fixtures::STUCK)),
             "question" => {
                 let mut events = fixtures::talk();
                 // A question comes out of a run.
@@ -547,6 +551,8 @@ impl Process {
                     let found = Found::Offered(port, Err(Text::new("그 서버가 답하지 않습니다")));
                     self.tell(Update::Found(ask, found))?;
                 }
+                // The answers of the replay never change.
+                Ok(Command::Ask(Ask::Aside(AsideAsk::Follow(_)))) => {}
                 // Nothing follows: the page of the replay is not a real one.
                 Ok(Command::Ask(Ask::McpFollow(_))) if self.signs_in => {}
                 Ok(Command::Ask(ask @ (Ask::Mcp | Ask::McpSignIn(_) | Ask::McpSignOut(_))))
@@ -817,6 +823,7 @@ impl Process {
         match &order {
             Order::Fast { model, on } => switch(&mut cost.fast, model, *on),
             Order::Fallback { model, on } => switch(&mut cost.fallbacks, model, *on),
+            Order::Advice(on) => cost.advice = *on,
             Order::Limit(limit) => (cost.limit, cost.damaged) = (*limit, false),
             _ => {}
         }
@@ -962,7 +969,13 @@ pub fn found(ask: &Ask) -> Found {
             Ok(format!("http://p-0000000000000000.localhost:{port}/")),
         ),
         Ask::Withdraw(port) => Found::Withdrawn(*port, Ok(())),
+        Ask::Aside(_) => Found::Asides(Ok(fixtures::asides())),
         Ask::Plugins(_) => Found::Plugins(Ok(Box::new(fixtures::plugins()))),
+        Ask::PluginFolder(_) => Found::PluginFolder(Ok(Box::new(fixtures::candidate()))),
+        Ask::PluginFile { path, .. } => {
+            let text = "#!/bin/sh\ncargo fmt --all";
+            Found::PluginFile(path.clone(), Ok(Text::new(text)))
+        }
     }
 }
 

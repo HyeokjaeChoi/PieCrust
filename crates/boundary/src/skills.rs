@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use piecrust_core::{FilePath, Text};
 use piecrust_policy::display::{DisplayText, quoted, revealed};
+use piecrust_policy::plugin::{self, name_of_skill};
 use piecrust_protocol::files::{Folder, Kind, MAX_FOLDERS};
 use piecrust_protocol::instructions::{self, Instructions, Origin, Skill, Trust};
 use piecrust_sandbox::State;
@@ -30,6 +31,7 @@ use piecrust_sandbox::folder::OpenFolder;
 use ring::digest;
 
 use crate::files::Files;
+use crate::plugins::Brought;
 use crate::repositories::enter;
 use crate::start::holds;
 
@@ -47,29 +49,78 @@ const COMMANDS: &str = "ro/commands";
 pub(crate) const CONFIRMED: &str = "skills.json";
 
 /// Skills of one origin.
-const MOST_SKILLS: usize = 32;
-/// Files of one skill, or what is left out of it; how deep its folders go and how large they are together.
-const MOST_FILES: usize = 64;
-const MOST_DEPTH: usize = 4;
-const MOST_BYTES: usize = 1 << 20;
+pub(crate) const MOST_SKILLS: usize = 32;
+/// What one skill may be.
+const ONE_SKILL: Limits = Limits {
+    files: 64,
+    depth: 4,
+    bytes: 1 << 20,
+    hidden: false,
+};
 /// Bytes of a `SKILL.md` or a command: the model may get all of it.
-const MOST_TEXT: usize = 64 << 10;
+pub(crate) const MOST_TEXT: usize = 64 << 10;
 /// Bytes of a skill of the workspace as the user is shown it. With all of them a message to a UI
 /// stays far below the 64 MiB that it takes.
 const MOST_SHOWN: usize = 256 << 10;
-const MOST_COMMANDS: usize = 64;
+pub(crate) const MOST_COMMANDS: usize = 64;
 /// Files of all skills of the workspace together.
 const MOST_FOLDER_FILES: usize = 128;
 /// How long the reading of the workspace may take at a start.
 const READ_TIME: Duration = Duration::from_secs(10);
 /// More than what the files of one skill within the limits take as [`Files::states`] reads them.
-const ANSWER: u64 = (MOST_BYTES + MOST_FILES * 64) as u64;
+const ANSWER: u64 = ONE_SKILL.answer();
+
+/// How much a folder may hold that is copied for the model.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Limits {
+    /// Files, and as many that are left out.
+    pub(crate) files: usize,
+    /// How deep its folders go.
+    pub(crate) depth: usize,
+    /// All files together.
+    pub(crate) bytes: usize,
+    /// Whether what begins with a dot belongs to it. `.git` never does.
+    pub(crate) hidden: bool,
+}
+
+impl Limits {
+    /// More than what the files take as [`Files::states`] reads them.
+    pub(crate) const fn answer(self) -> u64 {
+        (self.bytes + self.files * 64) as u64
+    }
+
+    /// Whether an entry of this name is no part of it, whatever it is.
+    fn skips(self, name: &str) -> bool {
+        name == "node_modules" || name == ".git" || !self.hidden && name.starts_with('.')
+    }
+
+    /// Where all of a folder counts, code may miss what it needs.
+    fn say(self, notes: &mut Vec<String>, below: &str, name: &str) -> Result<(), Why> {
+        if self.hidden && name == "node_modules" {
+            note(notes, below, "가져오지 않습니다", self)?;
+        }
+        Ok(())
+    }
+
+    fn too_deep(self) -> Why {
+        format!("폴더가 {}단보다 깊어 주지 않았습니다", self.depth)
+    }
+
+    fn too_large(self) -> Why {
+        let most = self.bytes >> 20;
+        format!("파일이 모두 {most} MiB보다 커서 주지 않았습니다")
+    }
+
+    fn too_many(self) -> Why {
+        format!("파일이 {}개보다 많아 주지 않았습니다", self.files)
+    }
+}
 
 /// One file of a skill: its path below the folder of the skill.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Part {
     pub(crate) path: String,
-    runs: bool,
+    pub(crate) runs: bool,
     pub(crate) bytes: Vec<u8>,
 }
 
@@ -79,8 +130,14 @@ pub(crate) struct Given {
     pub(crate) skills: Vec<Skill>,
     /// Why something that is there is not given to the model, one sentence each.
     pub(crate) left_out: Vec<Text>,
-    /// What pi is started with.
-    pub(crate) arguments: Vec<String>,
+    /// The names that the user's own have for pi. Nothing of a plugin takes their place.
+    pub(crate) own: Names,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Names {
+    pub(crate) skills: Vec<String>,
+    pub(crate) commands: Vec<String>,
 }
 
 /// The record of what the user has confirmed: the hash of a skill by the name of its folder.
@@ -106,6 +163,10 @@ pub(crate) fn gather(
             given.left_out.push(named(&name, &why));
             continue;
         }
+        let head = parts.iter().find(|part| part.path == HEAD);
+        let text = head.and_then(|head| std::str::from_utf8(&head.bytes).ok());
+        let called = name_of_skill(text.unwrap_or_default(), &name);
+        given.own.skills.push(called);
         given
             .skills
             .push(skill(name, Origin::User, &parts, true, Trust::On));
@@ -129,6 +190,8 @@ pub(crate) fn gather(
     }
     let commands = files.session_dir.join(COMMANDS);
     for (name, bytes) in own_commands(&kept.join(OWN_COMMANDS), writable, &mut given.left_out) {
+        let command = name.strip_suffix(".md").unwrap_or(&name);
+        given.own.commands.push(command.to_owned());
         let part = Part {
             path: name,
             runs: false,
@@ -136,23 +199,37 @@ pub(crate) fn gather(
         };
         write(&commands, &[part])?;
     }
-
-    // The user's own first: of two skills with one name pi keeps the first.
-    given.arguments.push("--no-skills".to_owned());
-    for folder in [own, folder] {
-        if folder.is_dir() {
-            given
-                .arguments
-                .extend(["--skill".to_owned(), text(&folder)?]);
-        }
-    }
-    given.arguments.push("--no-prompt-templates".to_owned());
-    if commands.is_dir() {
-        given
-            .arguments
-            .extend(["--prompt-template".to_owned(), text(&commands)?]);
-    }
     Ok(given)
+}
+
+/// What pi is started with. The user's own come first, then the plugins, then the workspace: of two
+/// skills or commands with one name pi keeps the first.
+pub(crate) fn arguments(session_dir: &Path, plugins: &[Brought]) -> io::Result<Vec<String>> {
+    let copies = session_dir.join(COPIES);
+    let there = |folder: PathBuf| folder.is_dir().then_some(folder);
+    // Files and not folders: in a folder pi looks for other skills, and for what it is to ignore.
+    let of_plugins = plugins.iter().flat_map(|plugin| {
+        let heads = plugin.skills.iter().map(plugin::Skill::head);
+        heads.map(|head| plugin.root.join(head))
+    });
+    let skills = there(copies.join("own")).into_iter().chain(of_plugins);
+    let skills = skills.chain(there(copies.join("folder")));
+    let of_plugins = plugins.iter().flat_map(|plugin| {
+        let commands = plugin.commands.iter();
+        commands.map(|command| plugin.root.join(&command.path))
+    });
+    let commands = there(session_dir.join(COMMANDS)).into_iter();
+    let commands = commands.chain(of_plugins);
+
+    let mut arguments = vec!["--no-skills".to_owned()];
+    for path in skills {
+        arguments.extend(["--skill".to_owned(), text(&path)?]);
+    }
+    arguments.push("--no-prompt-templates".to_owned());
+    for path in commands {
+        arguments.extend(["--prompt-template".to_owned(), text(&path)?]);
+    }
+    Ok(arguments)
 }
 
 fn text(path: &Path) -> io::Result<String> {
@@ -200,7 +277,7 @@ fn skill(name: String, origin: Origin, parts: &[Part], given: bool, trust: Trust
 
 /// What the user is shown of a file, all of it, and how many of its bytes are no text. A shell
 /// goes past those and runs the rest, so they hide nothing: each is an escape.
-fn drawn(part: &Part) -> (Text, u64) {
+pub(crate) fn drawn(part: &Part) -> (Text, u64) {
     let mut drawn = String::new();
     let mut strange = 0;
     for chunk in part.bytes.utf8_chunks() {
@@ -224,7 +301,7 @@ fn length(drawn: &[(Text, u64)]) -> usize {
 }
 
 /// Of the names, what is in the files and whether they can be run. `parts` are sorted.
-fn hash(parts: &[Part]) -> String {
+pub(crate) fn hash(parts: &[Part]) -> String {
     let mut all = digest::Context::new(&digest::SHA256);
     for part in parts {
         for bytes in [part.path.as_bytes(), &[u8::from(part.runs)], &part.bytes] {
@@ -250,7 +327,7 @@ pub(crate) fn copy(to: &Path, parts: &[Part]) -> io::Result<Option<Why>> {
 }
 
 /// Writes the files below `to`, which only this user reads.
-fn write(to: &Path, parts: &[Part]) -> io::Result<()> {
+pub(crate) fn write(to: &Path, parts: &[Part]) -> io::Result<()> {
     for part in parts {
         let path = to.join(&part.path);
         if let Some(folder) = path.parent() {
@@ -271,11 +348,11 @@ fn write(to: &Path, parts: &[Part]) -> io::Result<()> {
 }
 
 /// Why a skill or a command is not given.
-type Why = String;
+pub(crate) type Why = String;
 
 /// Refuses a name that is drawn as another one or on several lines. The user says yes to the name
 /// that is drawn, and the sentences of `PieCrust` hold it.
-fn plain(name: &str) -> Result<(), Why> {
+pub(crate) fn plain(name: &str) -> Result<(), Why> {
     match DisplayText::verbatim(name) {
         Some(_) if !name.contains('\n') => Ok(()),
         _ => Err("이름에 그대로 보일 수 없는 글자가 있어 주지 않았습니다".to_owned()),
@@ -283,9 +360,9 @@ fn plain(name: &str) -> Result<(), Why> {
 }
 
 /// Notes what is in a skill and is not given. Too much of that is too many files.
-fn note(notes: &mut Vec<String>, below: &str, why: &str) -> Result<(), Why> {
-    if notes.len() == MOST_FILES {
-        return Err(too_many());
+fn note(notes: &mut Vec<String>, below: &str, why: &str, limits: Limits) -> Result<(), Why> {
+    if notes.len() == limits.files {
+        return Err(limits.too_many());
     }
     notes.push(format!("{}: {why}", quoted(below)));
     Ok(())
@@ -293,7 +370,7 @@ fn note(notes: &mut Vec<String>, below: &str, why: &str) -> Result<(), Why> {
 
 /// The entries of a folder of the user's own, by name, without the hidden ones. Nothing if there is
 /// no folder.
-fn entries(folder: &Path, left_out: &mut Vec<Text>) -> Vec<(String, PathBuf)> {
+pub(crate) fn entries(folder: &Path, left_out: &mut Vec<Text>) -> Vec<(String, PathBuf)> {
     let found = match fs::read_dir(folder) {
         Ok(found) => found,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
@@ -362,72 +439,89 @@ fn own_skills(
 /// The files of a folder of the user's own, within the limits of a skill. `notes` gets what
 /// is not among them.
 pub(crate) fn own_files(real: &Path, notes: &mut Vec<String>) -> Result<Vec<Part>, Why> {
-    let mut parts = Vec::new();
+    files_within(real, ONE_SKILL, notes)
+}
+
+/// The same within other limits.
+pub(crate) fn files_within(
+    real: &Path,
+    limits: Limits,
+    notes: &mut Vec<String>,
+) -> Result<Vec<Part>, Why> {
+    let mut walk = Walk::new(limits, notes);
     let folder = enter(real).map_err(unread)?;
-    walk(&folder, "", MOST_DEPTH, &mut parts, notes)?;
-    let all: usize = parts.iter().map(|part| part.bytes.len()).sum();
-    if all > MOST_BYTES {
-        return Err(too_large());
-    }
-    Ok(parts)
+    walk.through(&folder, "", limits.depth)?;
+    Ok(walk.parts)
+}
+
+struct Walk<'a> {
+    limits: Limits,
+    /// Bytes that may still come.
+    left: usize,
+    parts: Vec<Part>,
+    notes: &'a mut Vec<String>,
 }
 
 fn named(skill: &str, why: &str) -> Text {
     Text::new(&format!("스킬 {}: {why}", quoted(skill)))
 }
 
-/// All files below a folder of the user's own, without the hidden ones, `node_modules` and links.
-/// Nothing may write there ([`mine`]). Whoever does so nevertheless and puts a link or a pipe in
-/// the place of something gets nothing else read, and holds nobody up.
-fn walk(
-    folder: &OpenFolder,
-    below: &str,
-    depth: usize,
-    parts: &mut Vec<Part>,
-    notes: &mut Vec<String>,
-) -> Result<(), Why> {
-    for entry in folder.entries().map_err(unread)? {
-        let (name, kind) = entry.map_err(unread)?;
-        let name = name.to_str().ok_or("이름이 글이 아닌 파일이 있습니다")?;
-        if name.starts_with('.') || name == "node_modules" {
-            continue;
-        }
-        let path = format!("{below}{name}");
-        if let Err(why) = plain(name) {
-            note(notes, &path, &why)?;
-            continue;
-        }
-        if kind.is_symlink() {
-            note(notes, &path, "link라 주지 않았습니다")?;
-        } else if kind.is_dir() {
-            let depth = depth.checked_sub(1).ok_or_else(too_deep)?;
-            let folder = folder.folder(name.as_ref()).map_err(unread)?;
-            walk(&folder, &format!("{path}/"), depth, parts, notes)?;
-        } else if kind.is_file() {
-            if parts.len() == MOST_FILES {
-                return Err(too_many());
-            }
-            let (runs, bytes) = read(folder, name.as_ref(), MOST_BYTES).map_err(unread)?;
-            parts.push(Part { path, runs, bytes });
+impl<'a> Walk<'a> {
+    fn new(limits: Limits, notes: &'a mut Vec<String>) -> Self {
+        Self {
+            limits,
+            left: limits.bytes,
+            parts: Vec::new(),
+            notes,
         }
     }
-    Ok(())
+
+    /// All files below a folder of the user's own, without links and what the limits skip.
+    /// Nothing may write there ([`mine`]). Whoever does so nevertheless and puts a link or a pipe
+    /// in the place of something gets nothing else read, and holds nobody up.
+    fn through(&mut self, folder: &OpenFolder, below: &str, depth: usize) -> Result<(), Why> {
+        let limits = self.limits;
+        for entry in folder.entries().map_err(unread)? {
+            let (name, kind) = entry.map_err(unread)?;
+            let name = name.to_str().ok_or("이름이 글이 아닌 파일이 있습니다")?;
+            let path = format!("{below}{name}");
+            if limits.skips(name) {
+                limits.say(self.notes, &path, name)?;
+                continue;
+            }
+            if let Err(why) = plain(name) {
+                note(self.notes, &path, &why, limits)?;
+                continue;
+            }
+            if kind.is_symlink() {
+                note(self.notes, &path, "link라 주지 않았습니다", limits)?;
+            } else if kind.is_dir() {
+                let depth = depth.checked_sub(1).ok_or_else(|| limits.too_deep())?;
+                let folder = folder.folder(name.as_ref()).map_err(unread)?;
+                self.through(&folder, &format!("{path}/"), depth)?;
+            } else if kind.is_file() {
+                if self.parts.len() == limits.files {
+                    return Err(limits.too_many());
+                }
+                let (runs, bytes) = read(folder, name.as_ref(), self.left).map_err(unread)?;
+                let left = self.left.checked_sub(bytes.len());
+                self.left = left.ok_or_else(|| limits.too_large())?;
+                self.parts.push(Part { path, runs, bytes });
+            } else {
+                note(
+                    self.notes,
+                    &path,
+                    "일반 파일이 아니라 주지 않았습니다",
+                    limits,
+                )?;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn unread(error: io::Error) -> Why {
     format!("읽지 못했습니다: {error}")
-}
-
-fn too_deep() -> Why {
-    format!("폴더가 {MOST_DEPTH}단보다 깊어 주지 않았습니다")
-}
-
-fn too_large() -> Why {
-    "파일이 모두 1 MiB보다 커서 주지 않았습니다".to_owned()
-}
-
-fn too_many() -> Why {
-    format!("파일이 {MOST_FILES}개보다 많아 주지 않았습니다")
 }
 
 /// A plain file: whether it can be run, and its bytes, one more than `most` of them at most.
@@ -451,8 +545,8 @@ fn checked(parts: &mut [Part]) -> Result<(), Why> {
         return Err(format!("{HEAD}가 글이 아니라 주지 않았습니다"));
     }
     let all: usize = parts.iter().map(|part| part.bytes.len()).sum();
-    if all > MOST_BYTES {
-        return Err(too_large());
+    if all > ONE_SKILL.bytes {
+        return Err(ONE_SKILL.too_large());
     }
     Ok(())
 }
@@ -490,22 +584,16 @@ fn folder_skills(
             let why = format!("스킬은 {MOST_SKILLS}개까지만 봅니다");
             left_out.push(named(name, &why));
         } else {
-            skills.push(Listing {
-                name: name.to_owned(),
-                start: format!("{}/", path.as_str()),
-                level: vec![path],
-                found: Vec::new(),
-                notes: Vec::new(),
-            });
+            skills.push(Listing::new(name, path.clone(), ONE_SKILL));
         }
     }
     // One program for each level of all of them and one for their files, however many there are.
-    list(files, &mut skills, left_out, until);
+    list(files, &mut skills, left_out, until, named);
     let mut all = 0;
     skills.retain(|skill| {
         let count = skill.found.len();
-        let why = if count > MOST_FILES {
-            too_many()
+        let why = if count > ONE_SKILL.files {
+            ONE_SKILL.too_many()
         } else if all + count > MOST_FOLDER_FILES {
             format!("이 폴더의 스킬 파일은 모두 {MOST_FOLDER_FILES}개까지만 봅니다")
         } else {
@@ -518,7 +606,38 @@ fn folder_skills(
     read_listed(files, skills, left_out, until)
 }
 
-/// One skill of the workspace while it is read.
+/// The files of a folder of the workspace, read as [`files_within`] reads those of others, but by
+/// the confined reader of the file panel.
+pub(crate) fn listed_within(
+    files: &Files,
+    folder: FilePath,
+    limits: Limits,
+    notes: &mut Vec<String>,
+    until: Instant,
+) -> Result<Vec<Part>, Why> {
+    let mut one = vec![Listing::new("", folder, limits)];
+    let mut left_out = Vec::new();
+    list(files, &mut one, &mut left_out, until, |_, why| {
+        Text::new(why)
+    });
+    let Some(one) = one.pop() else {
+        let why = left_out.pop().unwrap_or_default();
+        return Err(why.as_str().to_owned());
+    };
+    if one.found.len() > limits.files {
+        return Err(limits.too_many());
+    }
+    let states = files.states(&one.found, limits.answer(), until);
+    let states = states.map_err(|error| unread_state(&error, limits))?;
+    let parts = parts_of(&one, states)?;
+    if parts.iter().map(|part| part.bytes.len()).sum::<usize>() > limits.bytes {
+        return Err(limits.too_large());
+    }
+    notes.extend(one.notes);
+    Ok(parts)
+}
+
+/// One skill of the workspace while it is read, or another folder.
 struct Listing {
     /// That of its folder.
     name: String,
@@ -529,10 +648,35 @@ struct Listing {
     found: Vec<FilePath>,
     /// What is in it and is not given.
     notes: Vec<String>,
+    limits: Limits,
 }
 
-/// Finds the files of the skills, level by level. One over a limit is taken out, and said.
-fn list(files: &Files, skills: &mut Vec<Listing>, left_out: &mut Vec<Text>, until: Instant) {
+impl Listing {
+    fn new(name: &str, folder: FilePath, limits: Limits) -> Self {
+        let start = match folder.as_str() {
+            "" => String::new(),
+            path => format!("{path}/"),
+        };
+        Self {
+            name: name.to_owned(),
+            start,
+            level: vec![folder],
+            found: Vec::new(),
+            notes: Vec::new(),
+            limits,
+        }
+    }
+}
+
+/// Finds the files of the skills, level by level. One over a limit is taken out, and `named` says
+/// it of its name.
+fn list(
+    files: &Files,
+    skills: &mut Vec<Listing>,
+    left_out: &mut Vec<Text>,
+    until: Instant,
+    named: fn(&str, &str) -> Text,
+) {
     for depth in 0.. {
         let asked: Vec<FilePath> = skills.iter().flat_map(|it| it.level.clone()).collect();
         if asked.is_empty() {
@@ -563,8 +707,8 @@ fn list(files: &Files, skills: &mut Vec<Listing>, left_out: &mut Vec<Text>, unti
                 .try_for_each(|(_, folder)| sort(skill, folder));
             let within = sorted.and_then(|()| match skill.level.len() {
                 0 => Ok(()),
-                _ if depth == MOST_DEPTH => Err(too_deep()),
-                folders if folders > MOST_FILES => Err(too_many()),
+                _ if depth == skill.limits.depth => Err(skill.limits.too_deep()),
+                folders if folders > skill.limits.files => Err(skill.limits.too_many()),
                 _ => Ok(()),
             });
             within
@@ -576,14 +720,17 @@ fn list(files: &Files, skills: &mut Vec<Listing>, left_out: &mut Vec<Text>, unti
 
 /// Puts what a folder of the skill holds where it belongs.
 fn sort(skill: &mut Listing, folder: Result<Folder, Text>) -> Result<(), Why> {
-    for (path, kind) in entries_of(folder)? {
+    let limits = skill.limits;
+    for (path, kind) in entries_of(folder, limits)? {
         let name = name_of(&path);
-        if name.starts_with('.') || name == "node_modules" {
+        if limits.skips(name) {
+            let below = path.as_str().strip_prefix(&skill.start);
+            limits.say(&mut skill.notes, below.unwrap_or(name), name)?;
             continue;
         }
         let below = path.as_str().strip_prefix(&skill.start).unwrap_or_default();
         match (plain(name), kind) {
-            (Err(why), _) => note(&mut skill.notes, below, &why)?,
+            (Err(why), _) => note(&mut skill.notes, below, &why, limits)?,
             (_, Kind::Folder) => skill.level.push(path),
             (_, Kind::File) => skill.found.push(path),
             (_, Kind::Link | Kind::Other) => {
@@ -591,6 +738,7 @@ fn sort(skill: &mut Listing, folder: Result<Folder, Text>) -> Result<(), Why> {
                     &mut skill.notes,
                     below,
                     "일반 파일이 아니라 주지 않았습니다",
+                    limits,
                 )?;
             }
         }
@@ -617,11 +765,8 @@ fn read_listed(
             }
             Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
         };
-        let states = states.map_err(|error| match error.kind() {
-            io::ErrorKind::FileTooLarge => too_large(),
-            _ => format!("읽지 못했습니다: {error}"),
-        });
-        match states.and_then(|states| parts_of(&skill, states)) {
+        let states = states.map_err(|error| unread_state(&error, ONE_SKILL));
+        match states.and_then(|states| skill_of(&skill, states)) {
             Ok(parts) => {
                 let notes = skill.notes.iter();
                 left_out.extend(notes.map(|note| named(&skill.name, note)));
@@ -631,6 +776,13 @@ fn read_listed(
         }
     }
     read
+}
+
+fn unread_state(error: &io::Error, limits: Limits) -> Why {
+    match error.kind() {
+        io::ErrorKind::FileTooLarge => limits.too_large(),
+        _ => format!("읽지 못했습니다: {error}"),
+    }
 }
 
 fn parts_of(skill: &Listing, states: Vec<Result<State, String>>) -> Result<Vec<Part>, Why> {
@@ -645,6 +797,11 @@ fn parts_of(skill: &Listing, states: Vec<Result<State, String>>) -> Result<Vec<P
             bytes,
         });
     }
+    Ok(parts)
+}
+
+fn skill_of(skill: &Listing, states: Vec<Result<State, String>>) -> Result<Vec<Part>, Why> {
+    let mut parts = parts_of(skill, states)?;
     checked(&mut parts)?;
     let drawn: Vec<_> = parts.iter().map(drawn).collect();
     if length(&drawn) > MOST_SHOWN {
@@ -657,17 +814,17 @@ fn name_of(path: &FilePath) -> &str {
     path.as_str().rsplit('/').next().unwrap_or_default()
 }
 
-fn entries_of(folder: Result<Folder, Text>) -> Result<Vec<(FilePath, Kind)>, Why> {
+fn entries_of(folder: Result<Folder, Text>, limits: Limits) -> Result<Vec<(FilePath, Kind)>, Why> {
     let folder = folder.map_err(|why| why.as_str().to_owned())?;
     if folder.left_out > 0 {
-        return Err(too_many());
+        return Err(limits.too_many());
     }
     let entries = folder.entries.into_iter();
     Ok(entries.map(|entry| (entry.path, entry.kind)).collect())
 }
 
 /// What is in these folders of the workspace.
-fn listed(
+pub(crate) fn listed(
     files: &Files,
     folders: &[FilePath],
     until: Instant,
@@ -675,7 +832,7 @@ fn listed(
     let patience = until.saturating_duration_since(Instant::now());
     let mut all = Vec::new();
     for (_, folder) in files.folders(folders, patience)? {
-        all.extend(entries_of(folder)?);
+        all.extend(entries_of(folder, ONE_SKILL)?);
     }
     Ok(all)
 }
@@ -714,7 +871,7 @@ fn own_commands(
     commands
 }
 
-fn command_file(real: &Path) -> io::Result<Vec<u8>> {
+pub(crate) fn command_file(real: &Path) -> io::Result<Vec<u8>> {
     let (folder, name) = real
         .parent()
         .zip(real.file_name())
@@ -845,8 +1002,8 @@ mod tests {
         let large = "x".repeat(MOST_TEXT + 1);
         write(&skills.join("head/SKILL.md"), &large);
         write(&skills.join("size/SKILL.md"), "s");
-        write(&skills.join("size/data"), &"x".repeat(MOST_BYTES));
-        for file in 0..MOST_FILES {
+        write(&skills.join("size/data"), &"x".repeat(ONE_SKILL.bytes));
+        for file in 0..ONE_SKILL.files {
             write(&skills.join(format!("files/{file}")), "");
         }
         write(&skills.join("files/SKILL.md"), "f");
@@ -952,7 +1109,7 @@ mod tests {
         // and a whole one, during which there is no folder, between two of them.
         let inside = "inside".repeat(40_000);
         let from_outside = "outside".repeat(40_000);
-        for file in 0..MOST_FILES - 1 {
+        for file in 0..ONE_SKILL.files - 1 {
             write(&skill.join(format!("folder/{file}")), &inside);
             write(&root.join(format!("outside/{file}")), &from_outside);
         }
@@ -970,10 +1127,12 @@ mod tests {
             let mut seen = [0; 3];
             // As many as a computer with nothing else to do comes to in three seconds.
             while seen.iter().any(|&times| times < 200) {
-                let (mut parts, mut notes) = (Vec::new(), Vec::new());
+                let mut notes = Vec::new();
+                let mut walk = Walk::new(ONE_SKILL, &mut notes);
                 let done = enter(&skill)
                     .map_err(unread)
-                    .and_then(|skill| walk(&skill, "", MOST_DEPTH, &mut parts, &mut notes));
+                    .and_then(|skill| walk.through(&skill, "", ONE_SKILL.depth));
+                let parts = walk.parts;
                 seen[0] += usize::from(done.is_err() || !notes.is_empty());
                 for part in parts.iter().filter(|part| part.path != HEAD) {
                     assert!(part.bytes == inside.as_bytes(), "{}", part.path);

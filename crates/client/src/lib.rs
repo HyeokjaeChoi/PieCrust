@@ -51,8 +51,10 @@
 mod asked;
 mod asking;
 pub mod attach;
+pub mod beside;
 pub mod branching;
 mod desk;
+mod installing;
 mod kept;
 mod layout;
 #[cfg(unix)]
@@ -85,6 +87,7 @@ use std::sync::mpsc::{Receiver, sync_channel};
 pub use asked::{Asked, asked, doctor, here, project, usage, version};
 pub use asking::{Asking, Card, Field, Line, Part, TYPED_ON, Yes, utc};
 pub use desk::{Desk, Dial, State};
+pub use installing::{Installing, Looks, Paragraph};
 pub use kept::{days_until, export_name, last_in, size, what_goes};
 pub use layout::LayoutFile;
 #[cfg(unix)]
@@ -104,8 +107,8 @@ pub use piecrust_protocol::diff::{
 pub use piecrust_protocol::doctor::{Check, Health};
 pub use piecrust_protocol::servers::{MAX_SERVERS, OFFER_WARNING, Server, could_not_listen};
 pub use piecrust_protocol::{
-    Ask, Changes, Environment, Found, Section, SessionEntry, WebSearch, approval, branch::Branch,
-    files, git, instructions, jobs, mcp::Mcp, plugins, points, review,
+    Ask, Changes, Environment, Found, Section, SessionEntry, WebSearch, approval, aside,
+    branch::Branch, files, git, instructions, jobs, mcp::Mcp, plugins, points, review,
 };
 pub use piecrust_protocol::{
     Hit, Kept, KeptAnswer, MAX_NAME, MAX_PROMPT, SessionId, Weighed, heading,

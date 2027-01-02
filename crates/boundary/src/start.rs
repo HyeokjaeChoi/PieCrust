@@ -41,6 +41,7 @@ use crate::host_command::Commands;
 use crate::index::{COSTS, SEARCHES};
 use crate::mcp::{MCP_FILE, Mcp, mcp_account};
 use crate::memory::{self, Notes};
+use crate::plugins::Taken;
 use crate::points::Points;
 use crate::repositories::{DotGit, remember};
 #[cfg(target_os = "linux")]
@@ -57,7 +58,7 @@ use crate::{
     Attachments, Files, GIT_ACCOUNT, HasLlmKey, LlmKey, NotStarted, POLICY_FILE, Programs, Refusal,
     Servers, Start, Surroundings, WithoutGit, servers, shim,
 };
-use crate::{instructions, points};
+use crate::{agents, instructions, points};
 #[cfg(target_os = "macos")]
 use piecrust_core::keys::SERVICE as KEY_SERVICE;
 
@@ -99,6 +100,14 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/shared/ask-proxy.ts"),
     ),
     (
+        "shared/goal.ts",
+        include_str!("../../../packages/pi-extension/src/shared/goal.ts"),
+    ),
+    (
+        "features/aside/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/aside/index.ts"),
+    ),
+    (
         "features/ask-user/index.ts",
         include_str!("../../../packages/pi-extension/src/features/ask-user/index.ts"),
     ),
@@ -113,6 +122,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
     (
         "features/plan/index.ts",
         include_str!("../../../packages/pi-extension/src/features/plan/index.ts"),
+    ),
+    (
+        "features/goal/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/goal/index.ts"),
     ),
     (
         "features/todo/index.ts",
@@ -135,6 +148,14 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/features/explore/index.ts"),
     ),
     (
+        "features/explore/roles.ts",
+        include_str!("../../../packages/pi-extension/src/features/explore/roles.ts"),
+    ),
+    (
+        "features/explore/child.ts",
+        include_str!("../../../packages/pi-extension/src/features/explore/child.ts"),
+    ),
+    (
         "features/hooks/index.ts",
         include_str!("../../../packages/pi-extension/src/features/hooks/index.ts"),
     ),
@@ -143,6 +164,8 @@ const EXTENSION: &str = "ro/extension";
 /// There while the session only plans. The extension looks for it, and nothing inside can make or
 /// remove it.
 const PLANS: &str = "ro/plan";
+/// Likewise while the agent may ask a stronger model for advice.
+const ADVICE: &str = "ro/advice";
 /// What the model is told beside the conversation, and where the note of it lies that the next
 /// session of the workspace compares with.
 const PROMPT: &str = "ro/instructions.md";
@@ -755,6 +778,7 @@ async fn begin(
     let mcp = Mcp {
         file: inputs.state_dir.join(MCP_FILE),
         servers: Arc::new(servers),
+        of_plugins: Arc::default(),
         remote: proxy.mcp(),
         home: home.clone(),
     };
@@ -795,9 +819,6 @@ async fn begin(
         file.write_all(content.as_bytes())
     };
     settings_file("agent/models.json", &models).map_err(settings)?;
-    if let Some(servers) = mcp.config(&proxy.base_url(), token) {
-        settings_file("agent/mcp.json", &servers).map_err(settings)?;
-    }
     // Defaults and not arguments, so that pi goes on with what the conversation has.
     let mut defaults = match (maker, &model) {
         (Some(maker), Ok(model)) => json!({ "defaultProvider": maker.id, "defaultModel": model }),
@@ -819,9 +840,13 @@ async fn begin(
     // The user's skills and commands lie where their instructions do.
     let kept_folder = own_instructions.with_file_name("");
     let problem = |error| directory_problem(session_dir, error);
-    let writable = surroundings.writable().map_err(Refusal::Harness)?;
+    let mut writable = surroundings.writable().map_err(Refusal::Harness)?;
+    // Code inside writes to the session directory too (tmp/, home/, etc.).
+    writable.push(session_dir.to_path_buf());
     let of_notes = inputs.state_dir.clone();
-    let (instructions, prompt, skill_arguments, no_memory, hooks) = part(move || {
+    let names = mcp.servers.iter().map(|(name, _)| name.as_str().to_owned());
+    let names: Vec<String> = names.collect();
+    let (instructions, prompt, skill_arguments, no_memory, hooks, of_plugins) = part(move || {
         let (mut instructions, mut prompt) = instructions::gather(
             &of_files,
             &own_instructions,
@@ -833,17 +858,35 @@ async fn begin(
         // A session goes on without them, and says so.
         let notes = memory::prompt(&of_notes);
         prompt.push_str(notes.as_deref().unwrap_or_default());
+        let agents = match agents::gather(&of_files, &kept_folder, &writable) {
+            Ok(agents) => agents,
+            Err(error) => return Ok(Err(error)),
+        };
         let found = skills::gather(&of_files, &kept_folder, &of_files.confirmed, &writable);
-        let hooks = hooks::gather(&of_files, &kept_folder, &writable, &home);
         Ok(found.and_then(|found| {
             instructions.skills = found.skills;
             instructions.left_out.extend(found.left_out);
-            Ok((instructions, prompt, found.arguments, notes.err(), hooks?))
+            instructions.agents = agents.agents;
+            instructions.left_out.extend(agents.left_out);
+            let taken = Taken {
+                names: found.own,
+                servers: names,
+                ..Taken::default()
+            };
+            let (hooks, plugins) = hooks::gather(&of_files, &kept_folder, &writable, &home, taken)?;
+            let arguments = skills::arguments(&of_files.session_dir, &plugins)?;
+            let servers = plugins.into_iter().flat_map(|plugin| plugin.servers);
+            let servers: Vec<_> = servers.collect();
+            Ok((instructions, prompt, arguments, notes.err(), hooks, servers))
         }))
     })
     .await?
     .map_err(problem)?;
     settings_file(PROMPT, &prompt).map_err(settings)?;
+    mcp.of_plugins.get_or_init(|| of_plugins);
+    if let Some(servers) = mcp.config(&proxy.base_url(), token) {
+        settings_file("agent/mcp.json", &servers).map_err(settings)?;
+    }
 
     let text = |path: PathBuf| {
         let not_text = || Refusal::Harness(format!("{} is not UTF-8", path.display()));
@@ -1318,17 +1361,29 @@ impl Started {
     /// all the same.
     pub async fn plan(&self, plans: bool) -> io::Result<()> {
         self.approvals.plan(plans).await;
+        self.mark(PLANS, plans).await
+    }
+
+    /// Gives the agent the tool with which it asks a stronger model, or takes it away. Nothing is
+    /// held back by that: code inside can ask any model of the chosen maker, and the limit of the
+    /// costs holds for it as for the rest.
+    pub async fn advice(&self, on: bool) -> io::Result<()> {
+        self.mark(ADVICE, on).await
+    }
+
+    /// Makes or removes a file for the extension.
+    async fn mark(&self, name: &str, there: bool) -> io::Result<()> {
         let Some(directory) = self.directory() else {
             return Err(io::Error::other("세션이 끝났습니다"));
         };
-        let mark = directory.join(PLANS);
-        spawn_blocking(move || match plans {
+        let mark = directory.join(name);
+        spawn_blocking(move || match there {
             true => fs::write(&mark, ""),
             false => fs::remove_file(&mark),
         })
         .await?
         .or_else(|error| match error.kind() {
-            io::ErrorKind::NotFound if !plans => Ok(()),
+            io::ErrorKind::NotFound if !there => Ok(()),
             _ => Err(error),
         })
     }

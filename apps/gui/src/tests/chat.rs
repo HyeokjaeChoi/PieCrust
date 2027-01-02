@@ -173,6 +173,8 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "터미널",
         "브라우저",
         "할 일",
+        "목표",
+        "곁질문",
         "지침과 기억",
         "MCP 서버",
         "비용",

@@ -21,7 +21,7 @@ use super::fixture::{
 use super::push::asked;
 
 /// Puts these hooks into the user's folder: when they run, and a shell command.
-fn install(place: &Place, hooks: &[(&str, &str)]) -> Tried {
+pub(crate) fn install(place: &Place, hooks: &[(&str, &str)]) -> Tried {
     let mut events = serde_json::Map::new();
     for (when, command) in hooks {
         let group = json!({"hooks": [{"type": "command", "command": command}]});
@@ -33,7 +33,7 @@ fn install(place: &Place, hooks: &[(&str, &str)]) -> Tried {
     fs::write(place.path("hooks/hooks.json"), list).map_err(said)
 }
 
-async fn manage(open: &Open, asked: Manage) -> Tried<Plugins> {
+pub(crate) async fn manage(open: &Open, asked: Manage) -> Tried<Plugins> {
     match open.handle.find(&Ask::Plugins(asked)).await {
         Found::Plugins(Ok(plugins)) => Ok(*plugins),
         other => Err(format!("{other:?}")),
