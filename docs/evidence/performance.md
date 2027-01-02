@@ -176,6 +176,6 @@ Stopped because: no process works while nothing happens, and most of the memory 
 
 ## Open
 
-- Whether the GUI's first frame may take 11 ms for calmer frames after it.
+- Decided: the GUI's list keeps `VirtualFill::Eager`, although its first frame takes 11 ms. It is what keeps the text from moving.
 - Git does not notice a change of the same size in the same second with the old time put back. The undo points rely on git here, as before.
 - Linux and WSL2 have no numbers.
