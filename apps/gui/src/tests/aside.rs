@@ -196,6 +196,21 @@ fn cp32_gui_answers_are_unseen_or_their_buttons_name_another_question() {
 }
 
 #[test]
+fn cp32_gui_refusal_of_the_provider_is_shown_as_it_came_alone() {
+    let mut ui = open();
+    let came = r#"429 {"type":"error","error":{"type":"rate_limit_error"}}"#;
+    let mut asides = told(1, true);
+    for aside in &mut asides.all {
+        aside.state = piecrust_client::aside::State::Failed(Text::new(came));
+    }
+    answered(&mut ui, Ask::Aside(AsideAsk::Look), asides);
+    let texts = ui.texts();
+    let ours = |text: &String| text.contains("요청 한도에 걸렸습니다") && !text.contains("429");
+    assert!(texts.iter().any(ours), "{texts:#?}");
+    assert!(ui.shows(&format!("받은 답: {came}")), "{texts:#?}");
+}
+
+#[test]
 fn cp32_gui_answer_comes_while_the_panel_is_closed_without_a_word() {
     for closes in [false, true] {
         let mut ui = Ui::new(WIDE);

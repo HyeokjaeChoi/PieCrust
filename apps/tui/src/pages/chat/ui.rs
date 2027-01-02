@@ -18,7 +18,7 @@ use ratatui::widgets::{Clear, Widget};
 
 use super::fences;
 use super::find::Find;
-use super::layout::{Part, Row};
+use super::layout::{Part, Row, is_quoted, means};
 use super::model::{Chat, draft_width, goes_on};
 use crate::shared::aim;
 use crate::shared::keys::Key;
@@ -530,7 +530,7 @@ fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: (Op
         paint(buffer, inner, theme::QUOTE, theme::QUIET);
         paint_clipped(buffer, indent(area, theme::QUOTE_INDENT), text, style);
     };
-    let quoted = matches!(item, Item::Thinking(..) | Item::Tool(_));
+    let quoted = is_quoted(item);
     if matches!(item, Item::Announcement(_)) && line.part != Part::Gap {
         // The words of PieCrust. Nothing from the session gets into these columns.
         paint(buffer, area, theme::OURS_BESIDE, theme::OURS);
@@ -540,6 +540,10 @@ fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: (Op
     }
     match line.part {
         Part::Label => draw_label(buffer, inner, item, line.end, about),
+        Part::Means => {
+            let words = means(item).and_then(|means| means.get(line.start..line.end));
+            paint(buffer, inner, words.unwrap_or_default(), theme::PLAIN);
+        }
         Part::Body | Part::Input | Part::Output => {
             let text = part_text(item, line.part).get(line.start..line.end);
             let text = text.unwrap_or_default();
@@ -587,7 +591,7 @@ fn draw_find(frame: &mut Frame, area: Rect, find: &Find) {
 fn mark_words(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, words: &Words) {
     let (left, text) = match line.part {
         Part::Body | Part::Input | Part::Output => (
-            if matches!(item, Item::Thinking(..) | Item::Tool(_)) {
+            if is_quoted(item) {
                 theme::QUOTE_INDENT
             } else {
                 theme::INDENT
