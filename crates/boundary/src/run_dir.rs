@@ -20,6 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::bring_out::{self, Commits};
+use crate::browser;
 use crate::commits::{Left, NotBrought, NotRemoved, Stays};
 use crate::repositories;
 use crate::start::{
@@ -157,7 +158,11 @@ impl Directory {
             stays = removed.err().map(|error| Stays::Files(error.to_string()));
         }
         if stays.is_none() {
-            // If this fails, the next start does it.
+            // If one of these fails, the next start does it.
+            let browser = browser::beside(&self.path);
+            if is_directory(&browser) {
+                drop(piecrust_sandbox::remove(&browser, patience()));
+            }
             drop(fs::remove_file(lock_of(&self.path)));
         }
         left.not_removed = stays.map(|because| NotRemoved {
@@ -222,9 +227,13 @@ pub(crate) fn make(run_dir: &Path) -> io::Result<(Directory, Vec<Directory>)> {
     for entry in fs::read_dir(run_dir)? {
         let path = entry?.path();
         let of = path.with_extension("");
-        if path == lock_of(&of) && is_session(&of) && !is_directory(&of) {
-            // Whoever took the directory away did not get to this.
-            drop(fs::remove_file(&path));
+        if is_session(&of) && !is_directory(&of) {
+            // Whoever took the directory away did not get to these.
+            if path == lock_of(&of) {
+                drop(fs::remove_file(&path));
+            } else if path == browser::beside(&of) {
+                drop(piecrust_sandbox::remove(&path, LOCK_PATIENCE));
+            }
         }
         if left.len() < MOST_LEFT
             && is_session(&path)
@@ -353,7 +362,7 @@ mod tests {
     use std::hash::{BuildHasher, RandomState};
     use std::time::{Duration, Instant};
 
-    use super::make;
+    use super::{browser, make};
     use crate::bring_out::RECORD;
     use crate::commits::Stays;
 
@@ -389,6 +398,30 @@ mod tests {
         let because = with.not_removed.as_ref().map(|left| &left.because);
         assert!(matches!(because, Some(Stays::Commits(_))), "{with:?}");
         assert_eq!(without.not_removed, None);
+        Ok(())
+    }
+
+    /// The end of a session takes its own directory first and may not get to this one.
+    #[test]
+    fn cp24_directory_of_a_browser_without_a_session_stays() -> std::io::Result<()> {
+        let name = format!("pc-{:016x}", RandomState::new().hash_one(1_u8));
+        let run_dir = std::env::temp_dir().join(name);
+        let tried = || -> std::io::Result<_> {
+            DirBuilder::new().create(&run_dir)?;
+            let run_dir = fs::canonicalize(&run_dir)?;
+            let (lives, _) = make(&run_dir)?;
+            let (gone, _) = make(&run_dir)?;
+            fs::remove_dir(&gone.path)?;
+            let browsers = [&lives, &gone].map(|session| browser::beside(&session.path));
+            for browser in &browsers {
+                fs::create_dir_all(browser.join("data"))?;
+            }
+            let _next = make(&run_dir)?;
+            Ok(browsers.map(|browser| browser.exists()))
+        };
+        let stays = tried();
+        drop(fs::remove_dir_all(&run_dir));
+        assert_eq!(stays?, [true, false]);
         Ok(())
     }
 }

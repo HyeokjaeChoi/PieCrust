@@ -16,8 +16,10 @@ use piecrust_client::approval::Event as Decision;
 use piecrust_client::attach::{Folders, Picked};
 use piecrust_client::beside::{self, Beside};
 use piecrust_client::branching::{self, Prompt};
+use piecrust_client::browser::Browser;
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::plugins;
+use piecrust_client::pull::{LOG_UNREAD, PullFound};
 use piecrust_client::terminal::TerminalAsk;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
@@ -34,6 +36,7 @@ use ratatui::layout::Rect;
 use crate::app::approval::{Approval, Did};
 use crate::app::ask::{Answer, Ask, Question};
 use crate::pages::chat::{About, Chat, attached_path};
+use crate::pages::pull;
 use crate::pages::sessions::Sessions;
 use crate::pages::{aside, branch, cost, doctor, parts};
 use crate::shared::consent::Consent;
@@ -159,6 +162,8 @@ pub(crate) struct App {
     copied: Option<String>,
     /// Of the open session.
     servers: Servers,
+    /// The browser of the panel, without its pictures: a terminal does not watch it.
+    browser: Browser,
     beside: Beside,
     /// The port that the user said yes to, until the answer comes.
     offering: Option<u16>,
@@ -209,6 +214,7 @@ impl App {
             changed: true,
             copied: None,
             servers: Servers::default(),
+            browser: Browser::default(),
             beside: Beside::default(),
             offering: None,
             to_open: None,
@@ -423,6 +429,9 @@ impl App {
         if let Found::PartsStarted(made) = &found {
             self.parts_started(made);
         }
+        if let Found::Pull(answer) = &found {
+            self.pull_answered(answer);
+        }
         if let Some(over) = self.over() {
             let news = over.answered(ask, found);
             self.changed |= news;
@@ -450,6 +459,30 @@ impl App {
         if let (Page::Over, Some((_, over))) = (self.page, &mut self.over) {
             over.team(&self.team);
             self.changed = true;
+        }
+    }
+
+    /// What of an answer about a pull request concerns the user wherever they are.
+    fn pull_answered(&mut self, answer: &PullFound) {
+        let on_page = matches!(&self.over, Some((own, _)) if own.names == pull::ENTRY.names)
+            && self.page == Page::Over;
+        match answer {
+            // The user asked for it: it goes behind what is in the input, and they send it or not.
+            PullFound::Log(Ok(log)) => {
+                self.chat.returned(log);
+                self.chat.log.came();
+                self.tell(Told::Hint(
+                    "로그를 입력란에 넣었습니다. 읽고 고친 뒤 보내세요",
+                ));
+                if on_page {
+                    self.page = Page::Chat;
+                }
+                self.changed = true;
+            }
+            PullFound::Open(opening) if !on_page => {
+                self.tell(Told::Problem(Text::new(&opening.words())));
+            }
+            _ => {}
         }
     }
 
@@ -519,6 +552,7 @@ impl App {
     fn show_servers(&mut self) {
         if let (Page::Over, Some((_, over))) = (self.page, &mut self.over) {
             over.servers(&self.servers);
+            over.browser(&self.browser);
             self.changed = true;
         }
     }
@@ -550,11 +584,14 @@ impl App {
     /// The last frame has reached the terminal.
     pub(crate) fn written(&mut self) {
         self.approval.written();
+        let sees = self.page == Page::Chat && !self.approval.is_open();
+        let now = self.since_began(self.now);
+        let empty = !self.chat.has_draft();
+        self.chat.log.look(sees.then_some(now), empty);
         // Not under a card, which is all that is there.
         if !self.approval.is_open() {
             self.chat.words_seen();
             if self.page == Page::Chat {
-                let now = self.since_began(self.now);
                 self.chat.files_written(now);
             }
             if let Some(over) = self.over()
@@ -620,6 +657,10 @@ impl App {
                 over.covered();
             }
             self.changed |= again;
+        }
+        // A page that reads something again by itself, while it is there to be seen.
+        if !card {
+            self.send_wanted();
         }
         if let Some(consent) = self.consent() {
             let again = consent.tick(now);
@@ -749,6 +790,12 @@ impl App {
             }
             // `servers` has them.
             Update::Servers(_) => {}
+            Update::Browser(browser) => {
+                self.browser = *browser;
+                self.show_servers();
+            }
+            // A terminal watches no page, so nothing is picked in one.
+            Update::Picture(_) | Update::Copied(_) | Update::Taken(_) => {}
             Update::Event(event) => {
                 // The run may have changed what is on the page, and so may what PieCrust did
                 // after it and tells of.
@@ -890,7 +937,7 @@ impl App {
             self.kept_for = self.desk.id().map(str::to_owned);
             self.kept = None;
             // What the page of branches has read is of the session before.
-            let its = [branch::ENTRY.names, parts::ENTRY.names];
+            let its = [branch::ENTRY.names, parts::ENTRY.names, pull::ENTRY.names];
             self.over
                 .take_if(|(own, over)| over.stays() || its.contains(&own.names));
             if self.page == Page::Over && self.over.is_none() {
@@ -906,6 +953,7 @@ impl App {
         self.looks_around = false;
         self.watch = Watch::default();
         self.forget_offer();
+        self.browser = Browser::default();
         self.show_servers();
         // What it knew came over the link before.
         self.beside = Beside::default();
@@ -1235,6 +1283,11 @@ impl App {
                 self.approval.show();
                 Reply::Redraw
             }
+            Page::Chat
+                if (keys::ENTER.is(key) || keys::STEER.is(key)) && self.chat.log.holds(since) =>
+            {
+                Reply::Say(LOG_UNREAD)
+            }
             Page::Chat => self.chat.key(key, &self.session),
             Page::Sessions => self.sessions.key(key),
             Page::Over => self.over_key(key, at),
@@ -1425,6 +1478,7 @@ impl App {
         let kept = self.kept.take_if(|(own, _)| own.names == entry.names);
         let mut over = kept.map_or_else(overlay, |(_, over)| over);
         over.servers(&self.servers);
+        over.browser(&self.browser);
         over.beside(&self.beside);
         self.over = Some((entry, over));
         self.page = Page::Over;
@@ -1627,6 +1681,15 @@ impl App {
                 self.say("터미널에 복사를 요청했습니다");
             }
             Reply::Say(note) => self.say(note),
+            Reply::Pull(repository, branch) => {
+                self.over = Some((&pull::ENTRY, pull::open(repository, branch)));
+                self.page = Page::Over;
+                let now = self.now;
+                if let Some(over) = self.over() {
+                    over.tick(now);
+                }
+                self.changed = true;
+            }
             Reply::PutAway(text) => {
                 self.put_away.insert(text);
                 self.changed = true;
@@ -1667,6 +1730,10 @@ impl App {
                 self.page = Page::Chat;
                 self.changed = true;
             }
+            Reply::Quote(words) => match self.chat.quote(&words) {
+                Ok(()) => self.say("대화에 넣었습니다"),
+                Err(why) => self.say(why),
+            },
             Reply::Switch(order) => {
                 self.obey(Reply::Send(Command::Order(order)));
                 self.obey(Reply::Leave);

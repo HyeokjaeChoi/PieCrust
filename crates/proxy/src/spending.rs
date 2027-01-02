@@ -12,8 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_policy::cost::{Choices, End, Hold, Kept, Ledger, NotSent, same, stand_ins};
 use piecrust_policy::llm::{Checked, Upstream, shown};
-use piecrust_policy::makers::Maker;
-use piecrust_policy::search;
+use piecrust_policy::makers::{self, Maker};
+use piecrust_policy::search::{self, By};
 use piecrust_policy::usage::Meter;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -301,9 +301,9 @@ impl Spending {
 
     /// The same for a web search. The agent hears why one does not leave. What the user is told of
     /// the limit is about the requests of the conversation, and stays as it is. It blocks.
-    pub(crate) fn admit_search(&self) -> Result<Open, NotSent> {
+    pub(crate) fn admit_search(&self, by: &By) -> Result<Open, NotSent> {
         let mut now = self.now();
-        let hold = search::hold(&mut now.ledger)?;
+        let hold = search::hold(by, &mut now.ledger)?;
         self.open(now, hold, Some(End::Unsaid))
     }
 
@@ -325,6 +325,7 @@ impl Spending {
             said,
             sent: None,
             free: false,
+            fee: None,
             whole: false,
             aside: false,
         };
@@ -435,6 +436,8 @@ pub(crate) struct Open {
     sent: Option<Instant>,
     /// The API has refused it.
     free: bool,
+    /// What it costs all the same.
+    fee: Option<u64>,
     whole: bool,
     /// A side question of the user, matched against [`Now::stopped_aside`] instead of
     /// [`Now::stopped`].
@@ -454,7 +457,15 @@ impl Open {
         self.sent = Some(Instant::now());
     }
 
+    /// The API has refused it with this status. It costs nothing, unless its maker takes a fee.
+    pub(crate) fn refused(&mut self, status: u16) {
+        self.free = true;
+        let maker = self.hold.as_ref().and_then(|hold| makers::of(hold.asked()));
+        self.fee = maker.and_then(|maker| maker.fee_for_refusal(status));
+    }
+
     /// It costs nothing.
+    #[cfg(test)]
     pub(crate) fn free(&mut self) {
         self.free = true;
     }
@@ -487,7 +498,9 @@ impl Drop for Open {
         let mut end = End::Free;
         // The model of a web search is PieCrust's own choice, and no news.
         if self.sent.is_some() && self.said.is_none() {
-            spending.tell(&mut now, News::Asked(shown(&asked)));
+            // As it was asked, so that it can be told from a chosen one. What is drawn is cleaned.
+            // No model that can be chosen has a longer name than this.
+            spending.tell(&mut now, News::Asked(asked.chars().take(129).collect()));
         }
         if let Some(sent) = self.sent.filter(|_| !self.free) {
             if let Some(by) = self.meter.answered() {
@@ -528,6 +541,9 @@ impl Drop for Open {
                 }
                 end
             });
+        }
+        if let Some(fee) = self.fee {
+            end = End::Fee(fee);
         }
         // If it goes back, the last cuts count for longer.
         let clock = SystemTime::now().duration_since(UNIX_EPOCH);

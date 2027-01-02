@@ -19,6 +19,7 @@ use crate::memory::{Memory, Remember};
 use crate::parts::{Look as PartsLook, Made, Part, StartParts};
 use crate::plugins::{Candidate, Manage, Plugins};
 use crate::points::{At, Look, Restore, WaysBack};
+use crate::pull::{PullAsk, PullFound};
 use crate::review::{Discarded, Review};
 use crate::terminal::{Screen, TerminalAsk};
 use crate::{Environment, SessionId};
@@ -84,6 +85,8 @@ pub enum Ask {
     Parts(Vec<Part>),
     /// Makes those that are missing, which opening starts. Only the press of the user sends it.
     StartParts(Box<StartParts>),
+    /// Opens a pull request, or reads its CI.
+    Pull(PullAsk),
     /// What the folder at this path would bring as a plugin. It is read and kept until the next
     /// one, and nothing of it runs. The path is absolute or begins with `~/`.
     PluginFolder(String),
@@ -127,6 +130,7 @@ pub enum Found {
     Plugins(Result<Box<Plugins>, Text>),
     Parts(Result<Box<PartsLook>, Text>),
     PartsStarted(Result<Box<Made>, Text>),
+    Pull(PullFound),
     PluginFolder(Result<Box<Candidate>, Text>),
     /// With an escape for what would not show.
     PluginFile(Text, Result<Text, Text>),
@@ -162,6 +166,7 @@ impl Found {
             Ask::Plugins(_) => Self::Plugins(Err(why)),
             Ask::Parts(_) => Self::Parts(Err(why)),
             Ask::StartParts(_) => Self::PartsStarted(Err(why)),
+            Ask::Pull(ask) => Self::Pull(PullFound::failed(ask, why)),
             Ask::PluginFolder(_) => Self::PluginFolder(Err(why)),
             Ask::PluginFile { path, .. } => Self::PluginFile(path.clone(), Err(why)),
         }

@@ -429,6 +429,7 @@ fn cp12_gui_tool_line_does_not_say_what_the_tool_does() {
             r#"{"timeout":120,"command":"cargo test\ncargo clippy"}"#,
         ),
         fixtures::call("2", "read", r#"{"path":"src/parser.rs","offset":40}"#),
+        fixtures::call("5", "browser_open", r#"{"url":"localhost:5173/"}"#),
         // What nobody knows is shown as it came, once all of it is there.
         fixtures::call("3", "tracker", r#"{"issue":42}"#),
         fixtures::call("4", "bash", r#"{"command":"cargo be"#),
@@ -443,6 +444,7 @@ fn cp12_gui_tool_line_does_not_say_what_the_tool_does() {
     for expected in [
         "실행 cargo test …, bash, 준비 중",
         "읽기 src/parser.rs 40행부터, read, 준비 중",
+        "페이지 열기 localhost:5173/, browser_open, 준비 중",
         // A tool that is not one of ours keeps its name.
         r#"tracker {"issue":42}, 실행 중"#,
         "실행, bash, 준비 중",

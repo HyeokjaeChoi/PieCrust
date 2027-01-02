@@ -13,7 +13,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper::header::{CONTENT_TYPE, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use piecrust_policy::host_command::answer;
-use piecrust_policy::search::{self, Query, Refusal, Searched, Searches};
+use piecrust_policy::search::{self, By, Query, Refusal, Searched, Searches};
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
@@ -55,19 +55,21 @@ impl Search {
         }))
     }
 
-    /// The key for the searches, of [`search::BY`]. It opens that maker to nothing else: the
-    /// conversation goes only where [`Makers`] of the [`Config`](crate::Config) lets it.
+    /// The keys for the searches. They open those makers to nothing else: the conversation goes only
+    /// where [`Makers`] of the [`Config`](crate::Config) lets it.
     pub fn keys(&self) -> &Makers {
         &self.0.keys
     }
 
-    /// Only the user does this. One that has left already is answered.
-    pub fn switch(&self, on: bool) {
-        self.now().switch(on);
+    /// Only the user does this, and has read who gets the words. `None` turns it off, and one that
+    /// has left already is answered.
+    pub fn switch(&self, by: Option<&'static By>) {
+        self.now().switch(by);
     }
 
-    pub fn is_on(&self) -> bool {
-        self.now().is_on()
+    /// Who searches, while the search is on.
+    pub fn on(&self) -> Option<&'static By> {
+        self.now().on()
     }
 
     /// The list cannot be read, so nothing is searched for.
@@ -84,9 +86,9 @@ impl Search {
         self.0.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn begin(&self) -> Result<Turn, Refusal> {
-        self.now().begin(clock())?;
-        Ok(Turn(self.clone()))
+    fn begin(&self) -> Result<(&'static By, Turn), Refusal> {
+        let by = self.now().begin(clock())?;
+        Ok((by, Turn(self.clone())))
     }
 
     /// False if it failed. It blocks.
@@ -161,19 +163,18 @@ fn no_result(why: impl std::fmt::Display) -> String {
 /// What the agent hears. Nothing leaves before the search is on, counted, paid for and listed.
 async fn run(shared: &Shared, query: Query) -> Result<String, String> {
     let list = &shared.search;
-    let _turn = list.begin().map_err(not_sent)?;
+    let (by, _turn) = list.begin().map_err(not_sent)?;
     let spending = shared.spending.clone();
-    let held = spawn_blocking(move || spending.admit_search()).await;
+    let held = spawn_blocking(move || spending.admit_search(by)).await;
     let held = held.map_err(|_| not_sent("PieCrust could not count its cost"))?;
     let mut open = held.map_err(not_sent)?;
-    let by = search::BY;
     let request = llm::ready(
         shared,
         list.keys(),
-        by,
-        by.target,
+        by.maker,
+        by.maker.target,
         &[].into(),
-        query.request(),
+        query.request(by),
     )
     .await;
     let request = request.map_err(|_| not_sent("PieCrust could not reach the LLM API"))?;
@@ -183,8 +184,8 @@ async fn run(shared: &Shared, query: Query) -> Result<String, String> {
         false => Some(not_sent(
             "it could not be written into the list of the user",
         )),
-        // The user may have turned it off meanwhile.
-        true => (!list.is_on()).then(|| not_sent(Refusal::Off)),
+        // The user may have turned it off meanwhile, and on again for another company.
+        true => (list.on() != Some(by)).then(|| not_sent(Refusal::Off)),
     };
     if let Some(refused) = refused {
         list.now().withdraw();
@@ -204,12 +205,12 @@ async fn run(shared: &Shared, query: Query) -> Result<String, String> {
     let answered = timeout(shared.limits.search_time, answering).await;
     let told = match answered.unwrap_or(Err(LOST)) {
         Ok((status, body)) if status.is_success() => {
-            let found = search::read(&query, &body);
+            let found = search::read(by, &query, &body);
             open.costs(found.end);
             list.now().answered(found.instead);
             found.text.map_err(no_result)
         }
-        Ok((status, _)) => Err(no_result(search::refused(status.as_u16()))),
+        Ok((status, _)) => Err(no_result(search::refused(by, status.as_u16()))),
         Err(lost) => Err(lost.to_owned()),
     };
     // There is nothing to refuse any more if this fails, and what the file says then is true too.

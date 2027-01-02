@@ -21,6 +21,7 @@ mod memory;
 mod other_pages;
 mod parts;
 mod plugins;
+mod pull;
 mod redraw;
 mod review;
 mod search;

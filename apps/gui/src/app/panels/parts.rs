@@ -53,8 +53,8 @@ impl App {
     /// Runs with every turn of the window: the list is read while a part runs, and the button
     /// waits until the texts were on the screen.
     pub(super) fn tick_parts(&mut self, now: f64, tx: &mut Tx) -> bool {
-        fn sight(app: &mut App) -> &mut Sight {
-            &mut app.beside.parts.sight
+        fn sight(app: &mut App) -> Option<&mut Sight> {
+            Some(&mut app.beside.parts.sight)
         }
         let lead = self.desk.id().unwrap_or_default();
         let runs = self.desk.state() == State::Attached
@@ -72,7 +72,7 @@ impl App {
             self.parts_due = None;
         }
         let built = self.layout.shows(&PANEL);
-        let over = self.approval.is_open() || self.dialog.is_some();
+        let over = self.approval.is_open() || self.dialog.is_some() || self.menu.is_open();
         let covered = over || self.panel_covered();
         let session = self.chat.session();
         let page = &mut self.beside.parts;

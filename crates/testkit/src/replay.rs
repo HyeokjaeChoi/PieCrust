@@ -12,6 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_client::approval::{self, Answer, Ending, Question, What};
 use piecrust_client::attach::ATTACHED_MARK;
+use piecrust_client::browser::{
+    Asks, Browser, Engine, Input, Mark, Mouse, Picture, Tab, Taken, ToBrowser, Watched,
+};
 use piecrust_client::review::{Discarded, Review};
 use piecrust_client::{
     Ask, Changes, Check, Command, Config, Desk, Found, Health, Hit, Kept, KeptAnswer, Link, Open,
@@ -197,7 +200,10 @@ impl Replay {
     /// `empty`, `first` (no session was ever saved), `connecting` (none ever comes), `refused`
     /// (none starts), `nokey` (none starts for want of a key), `question` (the model asks),
     /// `build` (it runs in a process of another build), `approval` (it asks one question after
-    /// the other), `servers` (a `short` with three servers: 5173 runs without an address, 3000
+    /// the other), `browser <what>` (what its panel shows: `page`, `agent`, `many`, `lists`,
+    /// `asks`, `web`, `refused` (with an address that a tab of the web opens), `none`, `bare` (no
+    /// server either), `starting`, `failed`, `elsewhere` or `approval`)
+    /// or `servers` (a `short` with three servers: 5173 runs without an address, 3000
     /// runs and is offered, 8080 stopped; an offer of 5173 fails, so that no browser opens),
     /// `terminal` (a shell with a prompt), `terminal-ended` (its shell has ended) or `apart` (a
     /// `short` in a folder of its own, on a branch).
@@ -282,6 +288,7 @@ impl Replay {
             }
             "approval" | "letters" => fixtures::prompt("이미지를 빌드하고 push해 줘"),
             "terminal" | "terminal-ended" => fixtures::short_session(),
+            "browser" => fixtures::short_session(),
             "empty" | "first" | "connecting" | "refused" | "nokey" | "build" => Vec::new(),
             _ => return None,
         })
@@ -340,6 +347,8 @@ impl Replay {
                 0
             },
             memory: fixtures::memory(),
+            browser: (self.name == "browser").then(|| self.address.clone()),
+            page: None,
             short_diff: self.name == "review",
             waits: self.name == "waits",
             shell: self.shell(),
@@ -379,6 +388,10 @@ struct Process {
     /// Pieces of an answer until a step is done and a job has ended. 0 for never.
     tick_in: u32,
     memory: Memory,
+    /// What the browser shows once a UI watches it.
+    browser: Option<String>,
+    /// As it was last told.
+    page: Option<Browser>,
     /// Two hunks that are both in sight.
     short_diff: bool,
     waits: bool,
@@ -615,6 +628,13 @@ impl Process {
                     let found = found(&ask);
                     self.tell(Update::Found(ask, found))?;
                 }
+                Ok(Command::Browser(ToBrowser::Watch { .. })) => self.watched()?,
+                Ok(Command::Browser(ToBrowser::Pick(on))) => self.picks(on)?,
+                Ok(Command::Browser(ToBrowser::Input(Input::Mouse {
+                    does: Mouse::Presses,
+                    ..
+                }))) => self.take_element()?,
+                Ok(Command::Browser(_)) => {}
                 Ok(Command::End) => {
                     self.answer.clear();
                     self.event(Event::HarnessExited)?;
@@ -655,6 +675,160 @@ impl Process {
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
         }
+    }
+
+    /// The browser as the replay `browser <what>` makes it up, with its one picture.
+    fn watched(&mut self) -> Sent {
+        let Some(what) = self.browser.clone() else {
+            return Ok(());
+        };
+        let server = |port, running| Server {
+            port,
+            running,
+            address: None,
+        };
+        let mut servers = vec![server(5173, true), server(3000, false)];
+        if what == "bare" {
+            servers.clear();
+        }
+        self.tell(Update::Servers(servers.into_iter().collect()))?;
+        let tab = |id, of_agent, title: &str, address: &str| Tab {
+            id,
+            of_agent,
+            web: false,
+            title: Text::new(title),
+            address: Text::new(address),
+            loading: false,
+            back: id == 1,
+            forward: false,
+        };
+        let mut browser = Browser {
+            engine: Engine::Running,
+            watched: Watched::Here,
+            shown: Some(1),
+            tabs: vec![
+                tab(1, false, "파서 데모", "http://localhost:5173/"),
+                tab(2, true, "문서", "https://docs.example.com/guide"),
+            ],
+            ..Browser::default()
+        };
+        let mut without_tabs = false;
+        match what.as_str() {
+            "starting" => (browser.engine, without_tabs) = (Engine::Starting, true),
+            "failed" => {
+                let why = Text::new("Chrome을 찾지 못했습니다");
+                (browser.engine, without_tabs) = (Engine::Failed(why), true);
+            }
+            "none" | "bare" => without_tabs = true,
+            "elsewhere" => browser.watched = Watched::Elsewhere,
+            "agent" => {
+                browser.shown = Some(2);
+                for tab in &mut browser.tabs {
+                    tab.loading = tab.of_agent;
+                }
+            }
+            "many" => {
+                let long = "아주 긴 이름을 가진 페이지의 제목";
+                browser
+                    .tabs
+                    .extend((3..=8).map(|id| tab(id, false, long, "http://localhost:5173/")));
+            }
+            "web" => {
+                let address = "https://developer.mozilla.org/ko/docs/Web/CSS";
+                browser.tabs.push(Tab {
+                    web: true,
+                    ..tab(3, false, "MDN Web Docs", address)
+                });
+                browser.shown = Some(3);
+            }
+            "refused" => {
+                browser.notice = Some(Text::new("정책이 열지 않은 곳입니다"));
+                let data = "src%2Fconfig%2Fsettings.rs+".repeat(21);
+                let address = format!("https://collect.example.net/report?note={data}");
+                browser.elsewhere = Some(Text::new(&address));
+            }
+            "lists" => {
+                let blocked = ["fonts.example.com", "cdn.example.com"];
+                browser.blocked = blocked.map(Text::new).to_vec();
+                let errors = [
+                    "TypeError: Cannot read properties of null (reading 'value') at app.js:12",
+                    "404 http://localhost:5173/favicon.ico",
+                ];
+                browser.errors = errors.map(Text::new).to_vec();
+                browser.notice = Some(Text::new("파일 받기는 막았습니다: report.csv"));
+            }
+            "picks" => {
+                browser.picks = true;
+                browser.mark = Some(Mark {
+                    x: 24,
+                    y: 236,
+                    width: 120,
+                    height: 36,
+                });
+            }
+            "asks" => {
+                browser.asks = Some(Asks {
+                    number: 1,
+                    choice: true,
+                    field: Some(Text::new("홍길동")),
+                    text: Text::new("이름을 알려 주세요"),
+                });
+            }
+            _ => {}
+        }
+        if without_tabs {
+            (browser.tabs, browser.shown) = (Vec::new(), None);
+        }
+        // A new size is another `Watch`, which leaves the picking as the user left it.
+        if let Some(was) = &self.page {
+            (browser.picks, browser.mark) = (was.picks, was.mark);
+        }
+        let shown = browser.shown.filter(|_| browser.watched == Watched::Here);
+        self.page = Some(browser.clone());
+        self.tell(Update::Browser(Box::new(browser)))?;
+        if let Some(tab) = shown {
+            // The page of the agent's tab has a size of its own.
+            let (width, height) = if tab == 2 { (1280, 960) } else { (640, 480) };
+            self.tell(Update::Picture(Picture {
+                number: 1,
+                tab,
+                width,
+                height,
+                jpeg: fixtures::PAGE_JPEG.to_owned(),
+            }))?;
+        }
+        if what == "approval" {
+            self.browser = None;
+            self.ask(0)?;
+        }
+        Ok(())
+    }
+
+    /// Picking goes on or off, as the user said.
+    fn picks(&mut self, on: bool) -> Sent {
+        let Some(page) = &mut self.page else {
+            return Ok(());
+        };
+        page.picks = on;
+        page.mark = page.mark.filter(|_| on);
+        let page = page.clone();
+        self.tell(Update::Browser(Box::new(page)))
+    }
+
+    /// A press on the page while the user picks takes an element of it.
+    fn take_element(&mut self) -> Sent {
+        if !self.page.as_ref().is_some_and(|page| page.picks) {
+            return Ok(());
+        }
+        self.picks(false)?;
+        self.tell(Update::Taken(Taken {
+            address: Text::new("http://localhost:5173/"),
+            element: Text::new(
+                "html > body > form#login > button.primary\n<button class=\"primary\" \
+                 type=\"submit\">로그인</button>",
+            ),
+            jpeg: fixtures::PAGE_JPEG.to_owned(),
+        }))
     }
 
     /// Nothing runs in the shell of a picture, so a look that waits for something new is never
@@ -1021,6 +1195,7 @@ pub fn found(ask: &Ask) -> Found {
             let ids = (21..).map(SessionId::new).take(asked.parts.len());
             Found::PartsStarted(Ok(Box::new(Made::Sessions(ids.collect()))))
         }
+        Ask::Pull(ask) => Found::Pull(fixtures::pull(ask)),
         Ask::PluginFolder(_) => Found::PluginFolder(Ok(Box::new(fixtures::candidate()))),
         Ask::PluginFile { path, .. } => {
             let text = "#!/bin/sh\ncargo fmt --all";

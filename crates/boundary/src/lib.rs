@@ -81,6 +81,8 @@ mod attach;
 mod author;
 #[cfg(unix)]
 pub mod bring_out;
+#[cfg(unix)]
+mod browser;
 mod commits;
 mod costs;
 #[cfg(unix)]
@@ -107,6 +109,7 @@ mod oauth;
 mod plugins;
 #[cfg(unix)]
 pub mod points;
+mod pulls;
 #[cfg(unix)]
 pub mod repositories;
 #[cfg(unix)]
@@ -141,6 +144,8 @@ use approvals::{RequestId, What};
 pub use attach::Attachments;
 #[cfg(unix)]
 pub use bring_out::Commits;
+#[cfg(unix)]
+pub use browser::Panel;
 pub use commits::{
     Brought, Disarmed, Kept, Landed, Left, NotBrought, NotRemoved, Renamed, Stays, WithoutGit,
 };
@@ -173,13 +178,15 @@ pub use servers::Servers;
 pub use versions::node_version;
 
 #[cfg(unix)]
-pub use start::{Started, git_token, harden, has_llm_key, llm_key, mcp_token, start};
+pub use start::{
+    Started, add_own_servers, git_token, harden, has_llm_key, llm_key, mcp_token, start,
+};
 #[cfg(unix)]
 pub use terminal::Terminal;
 #[cfg(not(unix))]
 pub use unsupported::{
-    Attachments, Commits, Files, Hooks, Notes, Servers, Started, Terminal, git_token, harden,
-    llm_key, mcp_token, start,
+    Attachments, Commits, Files, Hooks, Notes, Panel, Servers, Started, Terminal, git_token,
+    harden, llm_key, mcp_token, start,
 };
 
 /// The name of the policy file in [`Start::state_dir`].

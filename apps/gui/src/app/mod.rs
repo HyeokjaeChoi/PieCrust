@@ -18,12 +18,14 @@ use choices::{Choices, chord};
 pub(crate) use inbox::{Forward, Inbox};
 use panels::{Beside, Layout, PANELS, Panel, Side};
 use piecrust_client::approval::{Answer, Event as Decision};
-use piecrust_client::attach::Folders;
+use piecrust_client::attach::{Attachment, Folders, Upload};
 use piecrust_client::branching::Prompt;
+use piecrust_client::browser::{Copied as FromPage, Input, Mouse, ToBrowser};
 use piecrust_client::jobs::{self, Inside};
 use piecrust_client::parts::{self, Made};
 use piecrust_client::plugins::Manage;
 use piecrust_client::points::At;
+use piecrust_client::pull::PullFound;
 use piecrust_client::review::Review;
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
@@ -37,8 +39,10 @@ use piecrust_core::status::{Order, Report};
 use piecrust_core::{Event, SECRETS, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
+use crate::pages::browser;
 use crate::pages::chat::{self, Chat};
 use crate::pages::environment;
+use crate::pages::pull;
 use crate::pages::sessions::{self, Sessions};
 use crate::pages::terminal;
 use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
@@ -46,8 +50,12 @@ use crate::shared::kit::{
     AppSpec, Copied, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Ime, Key, KeyEvent,
     MenuState, Spring, Steps, TextEdit, Tx, Window, on_click, speak_korean,
 };
+use crate::shared::sight::{Held, Sight, hold, pressed_at};
 use crate::shared::{Change, Port, Request, Seat, panel};
 
+/// What the panel of the browser says when something of a page is in the message and the message
+/// is out of its sight.
+const TAKEN_IN: &str = "대화에 넣었습니다";
 /// Updates that one frame takes in. The rest waits for the next.
 const AT_ONCE: usize = 4096;
 /// How long a closed window waits until the last commands are written.
@@ -77,6 +85,10 @@ pub(crate) struct App {
     choices: Choices,
     /// Over everything else.
     approval: Approval,
+    /// When something from the session last changed what the window shows.
+    changed: f64,
+    /// When the app last moved the keyboard by itself.
+    moved: Option<f64>,
     /// The last key, wherever it went. `None` is what an input method made of some.
     pause: Pause<Option<KeyEvent>>,
     /// The clock of the keys counts from this one on.
@@ -106,10 +118,9 @@ pub(crate) struct App {
 
 enum Dialog {
     /// Asks before this address is opened.
-    Link(String),
-    /// Asks before the server on this port is opened to the user's own browser. A yes counts from
-    /// this time of the window's clock on.
-    Offer(u16, f64),
+    Link(String, Held),
+    /// Asks before the server on this port is opened to the user's own browser.
+    Offer(u16, Held),
     /// Asks before the user's own browser opens the page of this card.
     SignIn(Box<SignInCard>, Yes),
     /// Asks before the web search is turned on, with the switch whose words are shown.
@@ -117,7 +128,7 @@ enum Dialog {
     /// What becomes of what a maker gets, and how to put its key in.
     Key(&'static Maker),
     Shortcuts,
-    Ask(Question),
+    Ask(Question, Held),
     /// The name that this session gets, as it is typed.
     Name(SessionId, Box<TextEdit>),
     /// A new session from an earlier message, and putting files back.
@@ -126,23 +137,30 @@ enum Dialog {
     Doctor,
 }
 
-/// When the yes of a dialog counts: as [`App::after_a_double_click`] says, and not before the end
-/// of what it is about was in sight.
-#[derive(Clone, Copy)]
+impl Dialog {
+    /// The question that it asks, if it asks one.
+    fn held(&mut self) -> Option<&mut Held> {
+        match self {
+            Self::Link(_, held) | Self::Offer(_, held) | Self::Ask(_, held) => Some(held),
+            Self::SignIn(_, yes) | Self::Search(_, yes) => Some(&mut yes.held),
+            Self::Branch(place) => Some(&mut place.held),
+            Self::Key(_) | Self::Shortcuts | Self::Name(..) | Self::Settings | Self::Doctor => None,
+        }
+    }
+}
+
+/// When the yes of a dialog counts: as [`Held`] says, and not before the end of what it is about
+/// was in sight.
+#[derive(Default)]
 struct Yes {
-    from: f64,
+    held: Held,
     /// Whether all was in sight once. `None` until it is known whether it is.
     read: Option<bool>,
 }
 
 impl Yes {
-    fn new(tx: &mut Tx) -> Self {
-        let from = App::after_a_double_click(tx);
-        Self { from, read: None }
-    }
-
-    fn counts(self, tx: &Tx) -> bool {
-        self.read == Some(true) && tx.clock() >= self.from
+    fn counts(&self, tx: &Tx) -> bool {
+        self.read == Some(true) && self.held.meant(tx)
     }
 }
 
@@ -261,6 +279,8 @@ fn window(
         more_panels: MenuState::default(),
         choices,
         approval: Approval::default(),
+        changed: -1.0,
+        moved: None,
         pause: Pause::default(),
         first_key: None,
         strays: false,
@@ -289,6 +309,7 @@ fn window(
         families: FAMILIES,
         setup: Some(|app: &mut App, waker| {
             app.chat.decodes(waker.clone());
+            app.beside.browser.wakes(waker.clone());
             app.inbox.open(waker);
         }),
         poll: Some(App::poll),
@@ -316,6 +337,16 @@ impl App {
             };
             signs.get_or_insert_with(|| (self.signs(), self.beside.job_rows()));
             changed = true;
+            // Text that grows moves nothing under the keyboard.
+            let grows = matches!(
+                &update,
+                Some(Update::Event(
+                    Event::BlockGrew { .. } | Event::ToolOutput { .. }
+                ))
+            );
+            if !grows {
+                self.changed = now;
+            }
             match update {
                 Some(update) => self.update(update, tx),
                 None => self.link_lost(tx),
@@ -362,6 +393,14 @@ impl App {
             changed |= self.chat.cover_dictation();
         }
         changed |= panels::tick(self, now, tx);
+        // Under a card nothing of the question is seen.
+        if !self.approval.is_open()
+            && let Some(held) = self.dialog.as_mut().and_then(Dialog::held)
+        {
+            held.turn(tx, |app: &mut Self| {
+                app.dialog.as_mut().and_then(Dialog::held)
+            });
+        }
         changed |= self.choices.steps.copied.tick(now);
         changed |= self.copied.tick(now);
         if let Some(ask) = self.chat.asks() {
@@ -373,6 +412,8 @@ impl App {
         changed |= self
             .chat
             .files(now, covered, tx, |app: &mut App| app.chat.sight());
+        self.chat
+            .look_at_log((!covered && tx.window_visible()).then_some(now));
         if let Some(request) = self.chat.send_heard(self.approval.is_open()) {
             changed = true;
             self.ask(request, tx);
@@ -388,7 +429,63 @@ impl App {
         if self.chat.is_reading() {
             tx.wake_at(now + READ_AGAIN);
         }
+        // After the card: beside an open one the page hears nothing more.
+        changed |= self.follow_browser(now, tx);
         changed
+    }
+
+    /// Says what the browser of the session process is to hear of this window by itself: that it
+    /// watches, where the pointer has gone, and what was drawn.
+    fn follow_browser(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let seen = panels::sees_browser(&self.layout);
+        let covered = self.approval.is_open();
+        let asked = seen && !covered && self.dialog.is_none() && !self.panel_covered();
+        let asked = asked && self.choices.in_front;
+        fn sight(app: &mut App) -> &mut Sight {
+            &mut app.beside.browser.sight
+        }
+        let counts = self.beside.browser.tick(now, asked, sight, tx);
+        let (say, changed) = self.beside.browser.follow(seen, covered, now, tx);
+        for message in say {
+            match message {
+                // The next one may come when this one is on the screen.
+                ToBrowser::Drawn(_) => {
+                    tx.after_presented(move |app: &mut Self, _, _| app.tell(message));
+                }
+                message => self.tell(message),
+            }
+        }
+        changed || counts
+    }
+
+    /// For the browser. Beside an open card it hears only that this window looks or looks no more:
+    /// nothing that the user does, not even a press on a button that had the keyboard before.
+    fn tell(&mut self, message: ToBrowser) {
+        let looks = matches!(
+            message,
+            ToBrowser::Watch { .. }
+                | ToBrowser::Leave
+                | ToBrowser::Drawn(_)
+                | ToBrowser::Input(Input::LetGo)
+        );
+        if looks || !self.approval.is_open() {
+            // What the panel itself said is over with the next thing that the user does. A move
+            // is nothing done, and letting a button or a key go is the end of what was done.
+            let goes_on = matches!(
+                message,
+                ToBrowser::Input(
+                    Input::Mouse {
+                        does: Mouse::Moves | Mouse::LetsGo,
+                        ..
+                    } | Input::Key { down: false, .. }
+                )
+            );
+            if !looks && !goes_on {
+                self.beside.browser.said = None;
+            }
+            // Without a link there is nobody to hear it.
+            self.desk.send(Command::Browser(message)).ok();
+        }
     }
 
     /// What the icons of the panels show.
@@ -414,6 +511,7 @@ impl App {
     /// The conversation stays, and so does what was typed.
     fn link_lost(&mut self, tx: &mut Tx) {
         self.desk.lost();
+        self.beside.browser.unwatched();
         // There was no session yet that would have given it the keyboard, and Enter tries again.
         if self.desk.id().is_none() {
             chat::focus(tx);
@@ -422,6 +520,9 @@ impl App {
         self.looks_around = false;
         self.looks_back = false;
         self.beside.parts.lost();
+        if let Some(page) = &mut self.beside.pull {
+            page.state.lost();
+        }
         if let Some(asked) = self.branching.take() {
             self.chat.tell(asked.unanswered());
         }
@@ -435,7 +536,7 @@ impl App {
         if matches!(
             self.dialog,
             Some(
-                Dialog::Ask(_)
+                Dialog::Ask(..)
                     | Dialog::Branch(_)
                     | Dialog::Offer(..)
                     | Dialog::SignIn(..)
@@ -471,7 +572,7 @@ impl App {
                 }
                 // Nothing is offered any more, and what is still on its way opens nothing.
                 if matches!(event, Event::HarnessExited) {
-                    self.beside.browser = Default::default();
+                    self.beside.browser.unoffered();
                     self.dialog
                         .take_if(|dialog| matches!(dialog, Dialog::Offer(..) | Dialog::SignIn(..)));
                 }
@@ -481,7 +582,7 @@ impl App {
                 }
                 let ended = self.chat.turn() == Turn::Ended;
                 // Another window has ended it.
-                if ended && matches!(self.dialog, Some(Dialog::Ask(Question::End))) {
+                if ended && matches!(self.dialog, Some(Dialog::Ask(Question::End, _))) {
                     self.dialog = None;
                 }
                 // The list says it otherwise now.
@@ -510,6 +611,18 @@ impl App {
             Update::Found(Ask::TakeBack { run, .. }, Found::TakeBack(answer)) => {
                 self.branched(At::Restore(run), None, answer);
             }
+            // The user asked for it: it goes behind what is in the input, and they send it or
+            // not.
+            Update::Found(_, Found::Pull(PullFound::Log(Ok(log)))) => {
+                self.chat.returned(&log);
+                self.chat.log.came();
+                if self.layout.covers() {
+                    self.go_back(tx);
+                }
+                chat::focus(tx);
+                self.chat
+                    .report("로그를 입력란에 넣었습니다. 읽고 고친 뒤 보내세요");
+            }
             Update::Found(_, Found::Points(at, look)) => self.files_arrived(at, look),
             Update::Found(_, Found::WaysBack(ways)) => self.ways_arrived(ways),
             Update::Found(ask @ Ask::Aside(_), found) => self.aside_arrived(&ask, &found),
@@ -533,6 +646,22 @@ impl App {
             }
             // `servers` has them.
             Update::Servers(_) => {}
+            Update::Browser(browser) => self.beside.browser.take(*browser),
+            Update::Picture(picture) => self.beside.browser.pictured(picture),
+            Update::Copied(FromPage(text)) => {
+                browser::copied(self, panels::BROWSER_PORT, &text, tx);
+            }
+            // Of a session that is being left, and the input stays for the next one.
+            Update::Taken(_) if self.desk.is_opening() => {}
+            Update::Taken(taken) => {
+                let words = taken.quoted();
+                let picture = Upload {
+                    name: String::new(),
+                    data: taken.jpeg,
+                };
+                let picture = picture.bytes().filter(|jpeg| !jpeg.is_empty());
+                self.take_in(Some(&words), picture.map(|jpeg| ("요소.jpg", jpeg)));
+            }
             Update::Sessions(entries) => self.listed(entries),
             Update::PartOpened(id, opened) => {
                 self.beside.parts.opened(id, opened);
@@ -570,7 +699,7 @@ impl App {
             }
             Update::OtherBuild => {
                 self.show(Text::default(), Folders::default(), Session::default(), tx);
-                self.dialog = Some(Dialog::Ask(Question::Restart));
+                self.dialog = Some(Dialog::Ask(Question::Restart, Held::default()));
             }
             Update::Problem(problem) => {
                 self.sessions.failed();
@@ -615,6 +744,33 @@ impl App {
         }
     }
 
+    /// Something of a page into the message that is being written. The user reads it there and
+    /// sends it, or not. Where the panel lies over the message, the panel says what became of it.
+    fn take_in(&mut self, words: Option<&str>, picture: Option<(&str, Vec<u8>)>) {
+        let (mut went, mut whys) = (false, Vec::new());
+        if let Some(words) = words {
+            match self.chat.quote(words) {
+                Ok(()) => went = true,
+                Err(why) => {
+                    self.chat.say(why);
+                    whys.push(why.to_owned());
+                }
+            }
+        }
+        if let Some((name, bytes)) = picture {
+            match self
+                .chat
+                .attach_file(Attachment::new(name.to_owned(), bytes))
+            {
+                None => went = true,
+                Some(why) => whys.push(why),
+            }
+        }
+        let said = went.then(|| TAKEN_IN.to_owned()).into_iter().chain(whys);
+        let said = said.collect::<Vec<_>>().join("\n");
+        self.beside.browser.said = self.layout.covers().then(|| Text::new(&said));
+    }
+
     /// The extension takes the prompt, so it is no message of the conversation, and what is in the
     /// input stays there.
     fn stop_job(&mut self, stop: String) {
@@ -632,7 +788,9 @@ impl App {
         self.chat.attach(workspace, folder, session);
         // The answer to a click, only later. Nothing else that arrives moves.
         tx.animated();
+        let browser = std::mem::take(&mut self.beside.browser);
         self.beside = self.beside.anew();
+        self.beside.browser = browser.forgotten();
         // A host command may run already, and the icon of the jobs has to count it.
         if self.chat.turn() == Turn::Running {
             self.read_again();
@@ -717,7 +875,7 @@ impl App {
                 } else {
                     self.sessions.go_on();
                     self.close_menus();
-                    self.dialog = Some(Dialog::Ask(Question::Delete(id, weighed)));
+                    self.dialog = Some(Dialog::Ask(Question::Delete(id, weighed), Held::default()));
                 }
             }
             (_, KeptAnswer::Refused(why)) => {
@@ -811,6 +969,10 @@ impl App {
     fn ask(&mut self, request: Request, tx: &mut Tx) {
         match request {
             Request::Send(command) => self.send(command, tx),
+            Request::Browser(message) => self.tell(message),
+            // Beside an open card nothing goes into the message either.
+            Request::TakeIn { .. } if self.approval.is_open() => {}
+            Request::TakeIn { words, picture } => self.take_in(words.as_deref(), picture),
             Request::Run(name) => self.run(name, tx),
             Request::Open(name) => self.open(name, tx),
             Request::With(name, words) => self.run_with(name, &words, tx),
@@ -826,7 +988,9 @@ impl App {
                 let sent = self.desk.open_again();
                 self.sent(sent);
             }
-            Request::Restart => self.dialog = Some(Dialog::Ask(Question::Restart)),
+            Request::Restart => {
+                self.dialog = Some(Dialog::Ask(Question::Restart, Held::default()));
+            }
             Request::Branch(before) => self.ask_to_branch(Some(before)),
             Request::Undo => self.ask_to_undo(),
             Request::List => self.list(),
@@ -837,13 +1001,22 @@ impl App {
                 self.dialog = Some(Dialog::Name(id, Box::new(name)));
             }
             Request::Export(id) => self.export(id, tx),
-            Request::OpenLink(address) => self.dialog = Some(Dialog::Link(address)),
+            Request::OpenLink(address) => {
+                self.dialog = Some(Dialog::Link(address, Held::default()));
+            }
+            Request::Visit(page) => self.visit(&page, tx),
+            Request::Pull(repository, branch) => self.open_pull(repository, branch, tx),
+            Request::ClosePull => {
+                if let Some(page) = &mut self.beside.pull {
+                    page.shown = false;
+                }
+            }
             Request::Browse(port) => self.browse(port, tx),
-            Request::SignIn(card) => self.dialog = Some(Dialog::SignIn(card, Yes::new(tx))),
+            Request::SignIn(card) => self.dialog = Some(Dialog::SignIn(card, Yes::default())),
             Request::Key(maker) => self.dialog = Some(Dialog::Key(maker)),
             // Off is sent at once, and on is asked first.
             Request::Search(switch) if switch.on => self.send(Command::Order(switch.order), tx),
-            Request::Search(switch) => self.dialog = Some(Dialog::Search(switch, Yes::new(tx))),
+            Request::Search(switch) => self.dialog = Some(Dialog::Search(switch, Yes::default())),
             Request::Look(ask) => drop(self.look(ask)),
             Request::Mention(file) => {
                 self.chat.mention(&file);
@@ -881,6 +1054,7 @@ impl App {
                         .report("계획 모드를 껐습니다. 계획을 고친 뒤 Enter로 보내세요");
                 }
             }
+            Request::Moved => self.moved = Some(tx.clock()),
             Request::Leave => {
                 if !self.go_back(tx) {
                     chat::focus(tx);
@@ -902,10 +1076,37 @@ impl App {
             Request::Diagnose => self.diagnose(),
             Request::PickPlugin => self.pick_plugin(tx),
             Request::RemovePlugin(name) => {
-                self.dialog = Some(Dialog::Ask(Question::RemovePlugin(name)));
+                self.dialog = Some(Dialog::Ask(Question::RemovePlugin(name), Held::default()));
             }
         }
         self.follow_desk();
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only for the user's own press, and only a page that the engine made of its own"
+    )]
+    fn visit(&mut self, page: &str, tx: &mut Tx) {
+        if tx.open_url(page).is_err() {
+            self.chat.say("이 주소는 열 수 없습니다");
+        }
+    }
+
+    /// The page of a pushed branch, as it was left, or a new one that asks for its form and CI.
+    fn open_pull(&mut self, repository: Text, branch: Text, tx: &mut Tx) {
+        panel::focus(None, tx);
+        if let Some(page) = &mut self.beside.pull
+            && page.is_of(&repository, &branch)
+        {
+            page.shown = true;
+            return;
+        }
+        let mut page = pull::Page::new(repository, branch);
+        let asks = page.state.opens();
+        self.beside.pull = Some(page);
+        for ask in asks {
+            self.look(Ask::Pull(ask));
+        }
     }
 
     /// A new session with a folder of its own, made from where this one would start.
@@ -966,22 +1167,18 @@ impl App {
             .find(|server| server.port == port);
         let running = server.filter(|server| server.running);
         match running.map(|server| server.address.clone()) {
-            Some(Some(address)) => self.open_server(port, &address, tx),
-            Some(None) => {
-                let from = Self::after_a_double_click(tx);
-                self.dialog = Some(Dialog::Offer(port, from));
+            Some(Some(address)) => {
+                let address = self.beside.browser.whole(port, &address);
+                self.open_server(port, &address, tx);
             }
-            None => {}
+            Some(None) => {
+                self.dialog = Some(Dialog::Offer(port, Held::default()));
+            }
+            None => {
+                let why = Text::new("실행 중인 서버가 없습니다");
+                self.beside.browser.why = Some((port, why));
+            }
         }
-    }
-
-    /// When a press counts on a button that has only now come up: the second click of a double
-    /// click may land on it before anything was read.
-    fn after_a_double_click(tx: &mut Tx) -> f64 {
-        let from = tx.clock() + tx.double_click_interval();
-        // A frame then, so that the clock of the window has got there.
-        tx.wake_at(from);
-        from
     }
 
     /// Something of what the open dialog says lies below, or nothing any more. Returns whether that
@@ -1026,14 +1223,34 @@ impl App {
         self.send(Command::Order(order), tx);
     }
 
-    /// The user has read the warning and said yes.
-    fn offer(&mut self, tx: &mut Tx) {
-        let Some(Dialog::Offer(port, from)) = self.dialog else {
+    /// The user has seen the address and said yes.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only for the user's own press, and only the address that was shown"
+    )]
+    fn open_link(&mut self, tx: &mut Tx) {
+        let Some(Dialog::Link(address, held)) = &self.dialog else {
             return;
         };
-        if tx.clock() < from {
+        if !held.meant(tx) {
             return;
         }
+        let address = address.clone();
+        self.close_dialog(tx);
+        if tx.open_url(&address).is_err() {
+            self.chat.say("이 주소는 열 수 없습니다");
+        }
+    }
+
+    /// The user has read the warning and said yes.
+    fn offer(&mut self, tx: &mut Tx) {
+        let Some(Dialog::Offer(port, held)) = &self.dialog else {
+            return;
+        };
+        if !held.meant(tx) {
+            return;
+        }
+        let port = *port;
         self.close_dialog(tx);
         self.beside.browser.why = None;
         if self.look(Ask::Offer(port)) {
@@ -1162,7 +1379,12 @@ impl App {
         }
     }
 
+    /// The yes of the question that is open.
     fn answer(&mut self, question: Question, tx: &mut Tx) {
+        if !matches!(&self.dialog, Some(Dialog::Ask(asked, held)) if *asked == question && held.meant(tx))
+        {
+            return;
+        }
         self.close_dialog(tx);
         let command = match question {
             Question::End => Command::End,
@@ -1180,13 +1402,15 @@ impl App {
 
     /// The keyboard goes back to where the dialog came from.
     fn close_dialog(&mut self, tx: &mut Tx) {
+        // Enter twice shall not answer the dialog and then send what waits in the input.
+        self.moved = self.dialog.as_ref().map(|_| tx.clock());
         match self.dialog.take() {
-            Some(Dialog::Name(id, _) | Dialog::Ask(Question::Delete(id, _))) => {
+            Some(Dialog::Name(id, _) | Dialog::Ask(Question::Delete(id, _), _)) => {
                 sessions::focus_on(&id, tx);
             }
             // Its panel may cover the conversation, and a second Enter shall not land in the input.
             Some(
-                Dialog::Offer(..) | Dialog::SignIn(..) | Dialog::Ask(Question::RemovePlugin(_)),
+                Dialog::Offer(..) | Dialog::SignIn(..) | Dialog::Ask(Question::RemovePlugin(_), _),
             ) => panel::focus(None, tx),
             // Back to the switch, if its panel is still there.
             Some(Dialog::Search(..))
@@ -1267,6 +1491,10 @@ impl App {
         // Beside the conversation, what belongs to it leaves it the keyboard. The shell at the
         // bottom is typed into.
         if open && (panel.side != Side::Right || self.layout.covers()) {
+            // The Enter that was on its way to the input shall not press what the panel has.
+            if tx.by_keys() {
+                self.moved = Some(tx.clock());
+            }
             (panel.focus)(self, tx);
         } else {
             chat::focus(tx);
@@ -1308,7 +1536,7 @@ impl App {
     /// Asks first. Nothing in the window ends a session at once.
     fn ask_to_end(&mut self) {
         if self.lives() {
-            self.dialog = Some(Dialog::Ask(Question::End));
+            self.dialog = Some(Dialog::Ask(Question::End, Held::default()));
         }
     }
 
@@ -1413,8 +1641,26 @@ impl App {
                 return true;
             }
         }
+        if self.is_early(&key.key, tx) {
+            return true;
+        }
         let stops = key.key == Key::Escape && !self.beside.terminal.takes_input();
         stops && self.chat.hush() && !self.approval.is_open()
+    }
+
+    /// Whether a key that presses was given before what it would press was there: each key that
+    /// waited is handled against the window as it is by then. The card has rules of its own.
+    fn is_early(&self, key: &Key, tx: &Tx) -> bool {
+        let presses = matches!(key, Key::Enter) || matches!(key, Key::Text(text) if text == " ");
+        if !presses || self.approval.is_open() || self.beside.terminal.takes_input() {
+            return false;
+        }
+        let pressed = pressed_at(tx);
+        let time = |at: f64| Duration::try_from_secs_f64(at).ok();
+        let moved = (self.moved.and_then(time)).is_some_and(|at| pressed < at + hold(tx));
+        // What is typed into a field is meant for it, whatever else changes.
+        let changed = !tx.text_focused() && time(self.changed).is_some_and(|at| pressed <= at);
+        moved || changed
     }
 
     fn ime(&mut self, event: &Ime, tx: &mut Tx) -> bool {
@@ -1423,7 +1669,9 @@ impl App {
             let at = self.since_first_key(tx);
             self.pause.press(None, at, at);
         }
-        panels::ime(self, event)
+        // Beside an open card the page hears nothing.
+        let page = !self.approval.is_open() && browser::ime(self, panels::BROWSER_PORT, event, tx);
+        page || panels::ime(self, event)
     }
 
     /// When the key was pressed that a handler has now, to tell a pause between two of them: only
@@ -1486,6 +1734,11 @@ impl App {
                 if let Some(id) = self.choices.action(&chord(*letter, key.mods.shift)) =>
             {
                 self.press(id, tx);
+            }
+            Key::Command(letter) if tx.focus_within("browser") => {
+                if !browser::chord(self, panels::BROWSER_PORT, *letter, key, tx) {
+                    return false;
+                }
             }
             _ => return false,
         }

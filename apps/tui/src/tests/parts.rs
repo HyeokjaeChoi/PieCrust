@@ -46,7 +46,11 @@ struct Page {
 
 impl Page {
     fn open(height: u16, given: &[(String, String)]) -> Self {
-        let mut ui = Ui::after(80, height, fixtures::dividing(given));
+        Self::sized(80, height, given)
+    }
+
+    fn sized(width: u16, height: u16, given: &[(String, String)]) -> Self {
+        let mut ui = Ui::after(width, height, fixtures::dividing(given));
         let now = Instant::now();
         ui.at(now);
         ui.command("/나누기");
@@ -119,6 +123,31 @@ fn cp34_tui_parts_start_before_all_of_them_were_on_the_screen() {
     page.wait();
     assert_eq!(page.key(KeyCode::Enter), []);
     page.started();
+}
+
+#[test]
+fn cp34_tui_window_without_room_for_a_letter_counts_as_read() {
+    let given = [("가", "나"), ("다", "라")].map(|(title, text)| (title.into(), text.into()));
+    let sent = (3..16).map(|width| {
+        let mut page = Page::sized(width, 120, &given);
+        let seen = page.ui.screen();
+        page.wait();
+        for _ in 0..4 {
+            page.key(KeyCode::Down);
+        }
+        page.wait();
+        let sent = !page.key(KeyCode::Enter).is_empty();
+        let quoted = |row: &str| {
+            row.split_once(theme::QUOTE)
+                .map(|(_, words)| words.to_owned())
+        };
+        let seen: String = seen.lines().filter_map(quoted).collect();
+        let shown = "가나다라".chars().all(|letter| seen.contains(letter));
+        assert!(shown || !sent, "{width}:\n{seen}");
+        sent
+    });
+    let sent: Vec<bool> = sent.collect();
+    assert!(sent.contains(&true) && sent.contains(&false), "{sent:?}");
 }
 
 #[test]

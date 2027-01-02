@@ -14,6 +14,7 @@ use menu::Entry;
 use piecrust_client::branching::Prompt;
 use piecrust_client::points::Restore;
 use piecrust_client::{Command, StatusPart, Theme};
+use piecrust_core::Text;
 use piecrust_core::status::Order;
 
 /// Where only the app can go.
@@ -65,6 +66,8 @@ pub(crate) enum Reply {
     Redraw,
     Send(Command),
     Go(Place),
+    /// The page of the pull request of this repository and branch.
+    Pull(Text, Text),
     /// A slash command.
     Run(&'static Entry),
     /// The same, with the words behind it.
@@ -87,6 +90,8 @@ pub(crate) enum Reply {
     Edit(String),
     /// Back to the chat, with this in the input behind what is there.
     Compose(String),
+    /// Words of a page into the input, behind what is there. The page stays open.
+    Quote(String),
     /// Gives this order and goes back to the chat, which shows what comes of it.
     Switch(Order),
     /// Back to the chat.

@@ -14,6 +14,7 @@ mod cp09;
 mod cp11;
 mod cp15;
 mod cp16;
+mod cp24;
 mod cp25;
 mod cp26;
 mod cp27;
@@ -37,6 +38,7 @@ mod memory;
 mod parts;
 mod plugins;
 mod program;
+mod pull;
 mod push;
 mod question;
 mod review;
@@ -252,6 +254,10 @@ tests! {
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown
         cp16_model_that_was_chosen_before_the_first_prompt_is_forgotten;
+    cp24:
+        cp24_page_of_a_server_inside_is_not_shown_or_its_browser_stays
+        cp24_page_of_a_server_inside_does_not_come_into_the_panel
+        cp24_browser_outlives_a_killed_session_process;
     cp25:
         cp25_server_in_a_session_is_not_found_or_outlives_it
         cp25_server_of_a_job_is_not_found
@@ -273,7 +279,8 @@ tests! {
         cp27_next_session_searches_by_itself
         cp27_search_stays_on_while_pi_does_not_read
         cp27_key_that_comes_late_turns_the_search_on_again
-        cp27_switch_names_another_company_than_the_one_that_gets_the_words;
+        cp27_switch_names_another_company_than_the_one_that_gets_the_words
+        cp27_search_goes_on_over_a_company_that_the_user_did_not_read;
     cp30:
         cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after
         cp30_session_opens_the_maker_that_pi_names
@@ -292,7 +299,9 @@ tests! {
         cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted
         cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_there
         cp30_conversation_with_google_breaks_off_or_is_stored_there
-        cp30_session_without_its_first_key_does_not_open_or_sends_unasked;
+        cp30_conversation_over_a_router_goes_to_another_company
+        cp30_session_without_its_first_key_does_not_open_or_sends_unasked
+        cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked;
     cp31:
         cp31_goal_runs_past_its_number_or_shows_our_words_as_the_users
         cp31_word_of_the_agent_does_not_end_the_goal_or_passes_for_a_fact
@@ -423,6 +432,9 @@ tests! {
         cp04_real_pi_command_of_the_user_runs_outside_or_is_not_told_to_the_model;
     question:
         cp09_real_pi_question_of_the_model_gets_no_answer_or_a_wrong_one;
+    pull:
+        cp33_pull_request_from_a_session_needs_no_push_or_is_not_told
+        cp33_lost_answer_reaches_the_user_as_a_refusal;
     push:
         cp02_push_without_anybody_to_ask_is_sent_or_waits
         cp03_session_starts_without_knowing_what_was_done
@@ -515,12 +527,20 @@ fn run(arguments: &[&str]) -> Tried {
             .map_err(fixture::said);
     }
     let asked = |name: &str| !arguments.contains(&"--exact") || arguments.contains(&name);
+    // As `cargo test` does it: for a machine that lacks what a test needs.
+    let skipped = |name: &str| {
+        let mut pairs = arguments.windows(2);
+        pairs.any(|pair| matches!(pair, ["--skip", part] if name.contains(part)))
+    };
     piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
     if let [host_command::SESSION_PROCESS, root] = *arguments {
         return host_command::be_the_session_process(root.as_ref());
     }
     if let [cp08::SESSION_PROCESS, root] = *arguments {
         return cp08::be_the_session_process(root.as_ref());
+    }
+    if let [cp24::SESSION_PROCESS, root] = *arguments {
+        return cp24::be_the_session_process(root.as_ref());
     }
     if let [git::DOOMED, root, script] = *arguments {
         return git::be_doomed(root.as_ref(), script);
@@ -540,6 +560,10 @@ fn run(arguments: &[&str]) -> Tried {
     }
     let mut failed = Vec::new();
     for (name, test) in TESTS.iter().filter(|(name, _)| asked(name)) {
+        if skipped(name) {
+            writeln!(io::stdout(), "test {name} ... skipped").map_err(fixture::said)?;
+            continue;
+        }
         let done = test();
         // A log that names no test is no evidence that one has run.
         let word = if done.is_ok() { "ok" } else { "FAILED" };

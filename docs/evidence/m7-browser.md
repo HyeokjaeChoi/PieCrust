@@ -101,14 +101,19 @@ npm registry에서 8일 전까지 나온 판만 `--ignore-scripts`로 받아 버
 | 초당 그림 | 움직임 59, 스크롤 56 |
 | 그림 하나 | 444~511 KB. PNG는 760~871 KB |
 | 입력부터 그림이 올 때까지 | 클릭 17 ms(p95 23), 글쇠 23 ms(p95 46) |
+| The same after building, from the session process and socket until the UI receives it | click 5.9 ms (p95 6.1), key 5.8 ms (p95 6.0). 40 each, twice, machine load 5.6-8.5. Decoding and drawing time not included |
 | 가만히 있는 페이지 | 그림 0. 깜박이는 커서가 있으면 초당 2 |
 | 메모리(footprint) | 탭 없음 110 MB, 한 탭 225~310 MB, 둘째 탭 +25 MB |
 | 시작 | 1초 |
 
 - 배율 2의 그림은 시작할 때 `--force-device-scale-factor=2`를 줘야 온다. CDP의 배율만으로는 1배다.
-- `/bin/sh -c 'exec "$@" 3<&0 4>&1 </dev/null >/dev/null'`로 띄우면 부모는 stdin과 stdout만 주면 된다. pid는 Chrome 자신이다. **부모가 `kill -9`로 죽으면 Chrome의 프로세스 12개가 모두 0.2초 안에 끝난다**(8번). 멈춘 스크립트가 있어도 같다.
+- When started with `/bin/sh -c 'exec "$@" 3<&0 4>&1 </dev/null >/dev/null'`, the parent only needs to give stdin and stdout. The pid is Chrome itself. **When the parent dies by `kill -9`, all 12 Chrome processes end within 0.2 seconds** (8 times; tabs of the default context). With the `disposeOnDetach` below, they do not end.
 - 한글: `Input.imeSetComposition`과 `Input.insertText`로 `한글`이 들어간다. 페이지는 진짜 입력기와 같은 사건을 본다.
-- `nativeVirtualKeyCode`를 보내면 처리되지 않은 화살표와 Backspace 뒤에 그림이 멈췄다. 보내지 않으면 멈추지 않는다.
+- Korean: `한글` goes in with `Input.imeSetComposition` and `Input.insertText`. The page sees the same events as with a real input method.
+- The scale can be set differently per tab. Started with the switch above and with `deviceScaleFactor: 1` given to a tab, `Page.captureScreenshot` is 1x (1280×800) and screencast is 2x (2560×1600). The position of `clip` is counted from the document, not from the visible area.
+- With several tabs, only the front one is `visible` and the rest are `hidden`, so `requestAnimationFrame` runs 0-1 times per second. A tab given `Emulation.setFocusEmulationEnabled` was `visible` even in the back and ran 51 times per second. screencast and `captureScreenshot` also work on a tab in the back.
+- Even while the server does not answer, `Page.stopLoading`, `Page.reload`, a `Page.navigate` elsewhere, `Page.getNavigationHistory`, `Page.startScreencast` and `Input.dispatchMouseEvent` are answered soon. `Emulation.setDeviceMetricsOverride` is answered after the server answers.
+- In a text box, arrows, combinations with Shift, Backspace, Delete and Enter work with keys alone. On macOS, combinations with ⌘ and ⌥⇧ arrows need `commands`. Mouse dragging (`draggable`, links) works all the way inside the page even headless.
 
 - **끝내는 법에 따라 남는 것이 다르다.** Chrome은 도는 동안 사용자의 임시 폴더(`TMPDIR`이 아니라 시스템이 준 곳)에 `com.google.Chrome.*` 폴더를 하나 둔다. 일곱 번 끝내 봤다.
 
@@ -118,6 +123,16 @@ npm registry에서 8일 전까지 나온 판만 `--ignore-scripts`로 받아 버
 | `SIGTERM`(2번) | 38, 39 ms | **남는다** |
 | `SIGKILL`(2번) | 38, 44 ms | **남는다** |
 
+- **If `disposeOnDetach: true` is given to `Target.createBrowserContext` and a tab is opened in it, Chrome does not end even when the pipe closes.** It was still running after 8 seconds, and sending `Browser.close` before closing made no difference. Without it, it ends in 0.08-0.29 seconds even with a context and a tab. The table above and the first eight times were measured without a context.
+- All seven processes stay in the process group they started in (12 out of 12 times). Before deleting the folder, end the whole group and wait. The only one outside is `chrome_crashpad_handler`, and it disappeared with Chrome (30 out of 30 times).
+- **On macOS the deleted profile folder reappears after Chrome ends.** Three out of a hundred times, and five out of thirteen when waiting 1.5 seconds longer. While ending, Chrome launches `--type=code-sign-clone-cleanup` outside its group, and that process, which comes up 0.1-1 seconds later, creates `Library/Application Support/Google/Chrome` in `HOME`. Turning off the feature `MacAppCodeSignClone` keeps it from launching. With it off, the folder reappeared 0 out of ninety-seven times. With it off, there is also no copy of the app that used to remain next to the temporary folder (`X/com.google.Chrome.code_sign_clone`) after `SIGKILL`.
+- How long ending takes depends on how busy the machine is. At load around 30 it was 0.14-1.97 seconds, and it has also exceeded 3 seconds and been killed.
+- A stuck page (a script that never ends) does not answer `Page.navigate` either. No other address can be opened in that tab.
+- While the server has not answered yet, a tab that came from another site does not answer `Page.navigate` and `Runtime.evaluate` (seen with a server that takes 14 seconds). Once the server answers, they are all answered at once. While moving within the same site, it answers.
+- When a page dies, macOS reports it after 0.5-0.6 seconds (3 times). On the Ubuntu runner it was not reported within 10 seconds (1 time), and the reason is unknown. Either way we wait only up to 10 seconds, then end the browser. A `.dmp` holding the page's memory is then created under `HOME` and is deleted with it when the session ends. `--disable-crash-reporter` and `--disable-crashpad-for-testing` changed nothing.
+- `Page.frameStartedLoading` says where a tab is going. When it is over, `frameStoppedLoading` always comes (seen with an attachment, 204, `stop()`, replacement by another navigation, and going back). `Fetch.requestPaused` does not tell: a link with `download` is also `Document` and its `frameId` is the tab's, but nothing follows.
+- `Page.resetNavigationHistory` keeps the current page. So the next page can go to it with `history.back()`.
+- To see whether IPv6 works, Chrome connects a UDP socket to `[2001:4860:4860::8888]:443`. Nothing is sent (`UDP_BYTES_SENT` in `--log-net-log` is 0).
 - **Chrome 159는 모든 TLS의 첫 메시지에 Encrypted ClientHello처럼 보이는 것을 넣는다.** 세션의 listener는 첫 메시지를 읽어 host의 이름을 확인하므로 그런 연결을 거절한다. switch로는 끌 수 없고 `Local State`의 `{"ssl":{"ech_enabled":false}}`로 꺼진다. 페이지의 listener는 첫 메시지를 읽지 않으므로 끄지 않아도 된다.
 
 ## 4. rune 패널
@@ -160,11 +175,14 @@ BrowserContext 둘에 저마다 proxy를 주고(`proxyBypassList: "<-loopback>"`
 | `file:`, `chrome:`으로 가는 링크 | Chrome이 막는다. **우리가 부르는 `Page.navigate`는 `file:///etc/hosts`를 연다.** 우리가 걸러야 한다 |
 | 자체 서명 인증서 | 경고 화면을 눌러 지나갈 수 있다. 프로필의 `ssl.error_override_allowed=false`면 지나갈 수 없다 |
 | 모르는 scheme | 페이지가 그대로 있고 사건이 온다 |
+| `mailto:`, after a click | **The user's mail program opens** (CI's macOS). Without a click, `webcal:` is blocked with "a user gesture is required" |
 | `alert`, `confirm` | 사건이 오고 우리가 답할 때까지 기다린다 |
 | `window.open` | 누른 뒤에만 된다. 새 탭을 멈춘 채 닫으면 요청이 0이다. 순서는 `Target.closeTarget` 다음에 바로 `Runtime.runIfWaitingForDebugger` |
 | 끝나지 않는 스크립트 | 다른 탭은 답한다. `Runtime.terminateExecution`이 2 ms에 멈춘다 |
 | `<select>`, 날짜와 색 고르기 | **그림에 나오지 않는다.** `<select>`는 `appearance: base-select`를 넣으면 나오고 눌린다. 엄한 CSP에서도 된다 |
 
+- The way to block addresses of other programs. Seen with the harmless `webcal`, `geo`, `magnet`, `tel`, `shortcuts`, `vscode`, `web+x`. The profile's `custom_handlers` and `registerProtocolHandler` are not used. The profile's `policy.url_blocklist` and `url_allowlist` work even in a Chrome not managed by an organization: blocked in tabs, frames and new windows alike, and `file:///etc/hosts` and `view-source:` in a `Page.navigate` that we call are also `net::ERR_BLOCKED_BY_ADMINISTRATOR`. `about:blank`, `srcdoc`, `blob:`, `data:` frames, workers and `javascript:` keep working. `chrome://version` opens.
+- A navigation blocked that way changes the page into an error screen. If `navigation.addEventListener('navigate', …)` in an isolated world calls `preventDefault()`, the page stays whether it goes by address, link, form, new window, frame or timer.
 - `sandbox-exec` 안에서는 모두 허용하는 profile로도 Chrome이 "sandbox initialization failed"로 끝난다. `--no-sandbox`로만 뜬다.
 - 접근성 트리(`Accessibility.getFullAXTree`)로 만든 글은 작은 양식 페이지에서 27줄, 674바이트다. 비밀번호 칸은 점으로 온다. 번호로 누르면 페이지가 진짜 클릭(`isTrusted`)으로 본다.
 - `Overlay.setInspectMode`로 요소를 고르면 테두리가 그림에 보이고 페이지는 그 클릭을 모른다.

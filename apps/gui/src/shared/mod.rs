@@ -6,6 +6,7 @@ pub(crate) mod sight;
 
 use kit::Tx;
 use piecrust_client::approval::Answer;
+use piecrust_client::browser::ToBrowser;
 use piecrust_client::{Ask, Command, SessionId, SignInCard, State, StatusPart, Theme, slash};
 use piecrust_core::cost::Switch;
 use piecrust_core::makers::Maker;
@@ -67,6 +68,8 @@ impl slash::Own for Own {
 
 /// What a page wants from the app.
 pub(crate) enum Request {
+    /// The keyboard moved by itself to something that a press would do.
+    Moved,
     Send(Command),
     /// One of its own commands, by its English name. It is written in the input.
     Run(&'static str),
@@ -98,6 +101,21 @@ pub(crate) enum Request {
     Export(SessionId),
     /// Show the address, and open it only if the user says so.
     OpenLink(String),
+    /// For the browser of the session process. What goes to its page is dropped while an approval
+    /// card is open.
+    Browser(ToBrowser),
+    /// Something of a page into the message that is being written: words behind what is there, a
+    /// picture under this name into its tray. The keyboard stays, and the user sends it or not.
+    TakeIn {
+        words: Option<String>,
+        picture: Option<(&'static str, Vec<u8>)>,
+    },
+    /// A page of the repository on GitHub that the engine made, or a constant. It opens at once.
+    Visit(String),
+    /// The page of the pull request of this repository and branch, in the panel of the branches.
+    Pull(Text, Text),
+    /// Back to the page of the branches.
+    ClosePull,
     /// The user wants the server on this port of the sandbox in their own browser.
     Browse(u16),
     /// The user wants to see where they sign in at an MCP server.

@@ -4,15 +4,16 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use piecrust_client::attach::{
-    Folders, Picked, Reader, SHOWN_AFTER, STILL_READING, Tray, Waiting, listed, written,
+    Attachment, Folders, Picked, Reader, SHOWN_AFTER, STILL_READING, Tray, Waiting, listed, written,
 };
 use piecrust_client::files::Files;
 use piecrust_client::plugins;
 use piecrust_client::points::WAY_BACK;
+use piecrust_client::pull::Unread;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
-    Ask, Command, Naming, Recall, State, StatusPart, Vim, VimKey, heading, taken_back,
+    Ask, Command, MAX_PROMPT, Naming, Recall, State, StatusPart, Vim, VimKey, heading, taken_back,
 };
 use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn, USER_SHELL, step};
 
@@ -24,6 +25,7 @@ use crate::shared::kit::{ClipboardContent, Picture, Pictures, Steps, TextEdit, T
 use crate::shared::sight::Sight;
 use crate::shared::{Own, Request, Seat};
 
+const NO_ROOM: &str = "넣으면 256KiB가 넘어 넣지 않았습니다. 쓰던 글은 그대로입니다";
 /// A prompt longer than this many bytes starts folded.
 pub(super) const LONG_PROMPT: usize = 8 * 1024;
 /// Seconds after which voice input is asked again.
@@ -112,6 +114,8 @@ pub(crate) struct Chat {
     decoder: Option<Rc<Pictures>>,
     /// Voice input. `None` in a window that was given none.
     pub(super) voice: Option<Dictation>,
+    /// A log that was put into the input, until the user has had it in sight.
+    pub(crate) log: Unread,
     /// The dictated words are to be sent: the conversation by voice.
     sends: bool,
     /// The pictures of the prompts that this window sent with files, by what was written.
@@ -159,6 +163,7 @@ impl Chat {
         let is_new = session.untaken() != self.session.untaken();
         *self = Self {
             voice: self.voice.take(),
+            log: std::mem::take(&mut self.log),
             seat: self.seat,
             workspace,
             folder,
@@ -215,6 +220,16 @@ impl Chat {
     #[cfg(test)]
     pub(crate) fn waits_for_reads(&self) -> bool {
         !self.reader.waiting().is_empty()
+    }
+
+    /// Returns why it is not in the tray, which the input says as well.
+    pub(crate) fn attach_file(&mut self, file: Attachment) -> Option<String> {
+        let why = self.tray.add(file).err();
+        if let Some(why) = &why {
+            self.tell(Text::new(why));
+        }
+        self.look_at_tray();
+        why
     }
 
     #[cfg(test)]
@@ -315,7 +330,7 @@ impl Chat {
             if self.tray.turn(clock) {
                 self.sight.lose();
             }
-            if self.sight.turn(now, tx, sight) {
+            if self.sight.turn(now, tx, move |state| Some(sight(state))) {
                 self.tray.on_screen(clock, |_| true);
             }
             if let Some(at) = self.tray.opens_at(clock) {
@@ -475,6 +490,17 @@ impl Chat {
         self.draft.insert(prompt);
     }
 
+    /// Words of a page behind what is in the input, on a line of their own, and before a `!`
+    /// command. If that would be more than can be sent, nothing changes.
+    pub(crate) fn quote(&mut self, words: &str) -> Result<(), &'static str> {
+        self.draft.finish_composition();
+        if self.draft.text.len() + words.len() >= MAX_PROMPT {
+            return Err(NO_ROOM);
+        }
+        self.returned(words);
+        Ok(())
+    }
+
     pub(crate) fn listens(&mut self, voice: Option<Dictation>) {
         self.voice = voice;
     }
@@ -519,7 +545,11 @@ impl Chat {
             return None;
         }
         let away = self.seat.opening || self.seat.state != State::Attached;
-        let held = card || away || self.reader.is_reading() || self.session.question().is_some();
+        let held = card
+            || away
+            || self.log.waits()
+            || self.reader.is_reading()
+            || self.session.question().is_some();
         let request = if held { None } else { self.submit(false) };
         // Words that were heard begin no goal and ask no side question: only a press does.
         if held || matches!(request, Some(Request::With(..))) {
@@ -560,6 +590,12 @@ impl Chat {
         if let Some(voice) = &mut self.voice {
             voice.seen();
         }
+    }
+
+    /// Call it with every turn of the window: the time of the window, if the input is in sight.
+    pub(crate) fn look_at_log(&mut self, now: Option<f64>) {
+        let now = now.map(|now| Duration::try_from_secs_f64(now).unwrap_or_default());
+        self.log.look(now, self.draft.text.is_empty());
     }
 
     /// Throws away what is under way. Returns whether there was something.

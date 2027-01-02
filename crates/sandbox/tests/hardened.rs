@@ -126,7 +126,7 @@ fn test() -> Result<(), String> {
             256,
             4096,
             "before: core [\"0\", \"unlimited\"], descriptors [\"256\", \"4096\", \"9\"], loader [\"DYLD_LIBRARY_PATH\", \"LD_LIBRARY_PATH\"]\n\
-             after: core [\"NONE\", \"NONE\"], descriptors [\"2048\", \"4096\", \"none\"], loader []\n",
+             after: core [\"NONE\", \"NONE\"], descriptors [\"2304\", \"4096\", \"none\"], loader []\n",
         ),
         // No more than the hard limit allows.
         (

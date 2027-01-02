@@ -92,6 +92,7 @@ pub fn doctor(
         state_dir: state_dir.as_deref(),
         programs,
         has_llm_key,
+        own_servers: piecrust_boundary::add_own_servers(places.kept()),
     });
     print(serde_json::to_vec(&checks)).map(|()| ExitCode::SUCCESS)
 }
@@ -152,6 +153,7 @@ fn serve(
 ) -> Result<ExitCode, String> {
     let refused = |refusal: Refusal| refusal.to_string();
     let unknown = || format!("{id}: 그런 세션이 없습니다");
+    piecrust_boundary::add_own_servers(places.kept())?;
     if new.is_none() && !places.lock(id).exists() {
         return Err(unknown());
     }

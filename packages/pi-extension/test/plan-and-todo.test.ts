@@ -8,6 +8,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { parts } from "../src/features/parts/index.ts";
 import { onlyReads, plan } from "../src/features/plan/index.ts";
+import { proposePullRequest } from "../src/features/pull-request/index.ts";
 import { remember } from "../src/features/remember/index.ts";
 import { todo } from "../src/features/todo/index.ts";
 
@@ -166,4 +167,11 @@ test("a session in a folder of its own is offered the tool for parts", () => {
   } finally {
     rmSync(folder, { recursive: true });
   }
+});
+
+test("a pull request that the form cannot hold is proposed, or one is opened", async () => {
+  const pi = load(proposePullRequest);
+  const { content } = (await pi.call({ title: "Fix it", body: "a\nb" })) as { content: { text: string }[] };
+  assert.match(content[0]?.text ?? "", /Nothing was sent/);
+  await assert.rejects(async () => pi.call({ title: "a\nb", body: "" }), /one line/);
 });

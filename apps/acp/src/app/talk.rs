@@ -325,6 +325,11 @@ impl Talk {
             Update::Problem(why) => self.say(&code(why.as_str())),
             Update::Found(..)
             | Update::Servers(_)
+            // Nothing here watches a page or takes from one.
+            | Update::Browser(_)
+            | Update::Picture(_)
+            | Update::Copied(_)
+            | Update::Taken(_)
             | Update::Sessions(_)
             | Update::Kept(..)
             | Update::PartOpened(..)

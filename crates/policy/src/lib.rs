@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod approval;
+pub mod browser;
 pub mod cost;
 pub mod display;
 pub mod domain;
@@ -19,6 +20,7 @@ pub mod memory;
 pub mod path;
 pub mod plugin;
 pub mod points;
+pub mod pull;
 pub mod push;
 pub mod recovery;
 pub mod search;

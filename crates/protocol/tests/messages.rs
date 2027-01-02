@@ -16,6 +16,9 @@ use piecrust_protocol::approval::{self, Answer, Directory, Ending, Question, Req
 use piecrust_protocol::aside::{Aside, AsideAsk, Asides};
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::branch::Branch;
+use piecrust_protocol::browser::{
+    self as panel, Browser, Copied, Engine, Go, Held, Input, Picture, Taken, ToBrowser, Watched,
+};
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wrote};
 use piecrust_protocol::instructions::{
@@ -30,6 +33,10 @@ use piecrust_protocol::plugins::{
     Update, When, Whose, Words,
 };
 use piecrust_protocol::points::{At, Effect, Listed, Look, Mark, Restore, WayBack, WaysBack};
+use piecrust_protocol::pull::{
+    Actions, Checks, Form, Job as FailedJob, Mark as Colour, Opening, Pull, PullAsk, PullFound,
+    Run as Workflow, Status, Statuses, Trouble, Wanted,
+};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_protocol::servers::Server;
 use piecrust_protocol::terminal::{BOLD, COLORS, INVERSE, Modes, Run, Screen, TerminalAsk};
@@ -793,6 +800,154 @@ fn served() -> Vec<ToUi> {
     ]
 }
 
+const PASSWORD: &str = "MARKER-OF-A-PASSWORD";
+
+/// Everything that a UI can want of the browser. What is typed is always the same.
+fn browse() -> impl Iterator<Item = ToBrowser> {
+    let typed = || PASSWORD.to_owned();
+    let held = Held {
+        shift: true,
+        ..Held::default()
+    };
+    let mouse = |does, button| Input::Mouse {
+        does,
+        x: 1,
+        y: 2,
+        button,
+        clicks: 1,
+        held,
+    };
+    let inputs = [
+        mouse(panel::Mouse::Moves, panel::Button::Left),
+        mouse(panel::Mouse::Presses, panel::Button::Middle),
+        mouse(panel::Mouse::LetsGo, panel::Button::Right),
+        Input::Wheel {
+            x: 1,
+            y: 2,
+            right: -3,
+            down: 4,
+            held,
+        },
+        Input::Key {
+            down: true,
+            key: typed(),
+            code: typed(),
+            text: typed(),
+            held,
+        },
+        Input::Preedit(typed()),
+        Input::Commit(typed()),
+        Input::LetGo,
+    ];
+    let go = [Go::Back, Go::Forward, Go::Reload, Go::Stop];
+    let orders = [
+        ToBrowser::Watch {
+            width: 400,
+            height: 600,
+        },
+        ToBrowser::Leave,
+        ToBrowser::Open {
+            address: typed(),
+            new_tab: true,
+        },
+        ToBrowser::Show(1),
+        ToBrowser::Close(1),
+        ToBrowser::Reply(7, Some(typed())),
+        ToBrowser::Reply(7, None),
+        ToBrowser::Drawn(7),
+        ToBrowser::Copy,
+        ToBrowser::AskHost(typed()),
+        ToBrowser::Pick(true),
+    ];
+    let orders = orders.into_iter().chain(go.map(ToBrowser::Go));
+    orders.chain(inputs.map(ToBrowser::Input))
+}
+
+/// Every state of the browser. The matches have no wildcard, as above.
+fn browsed() -> Vec<ToUi> {
+    let text = Text::new;
+    let mut all = vec![Browser::default()];
+    let mut engine = Engine::Starting;
+    loop {
+        let (watched, cursor, next) = match &engine {
+            Engine::Starting => (Watched::ByNobody, panel::Cursor::Arrow, Engine::Running),
+            Engine::Running => (
+                Watched::Here,
+                panel::Cursor::Hand,
+                Engine::Failed(text("no")),
+            ),
+            Engine::Failed(_) => (Watched::Elsewhere, panel::Cursor::Text, Engine::Off),
+            Engine::Off => break,
+        };
+        all.push(Browser {
+            engine: std::mem::replace(&mut engine, next),
+            tabs: vec![panel::Tab {
+                id: 1,
+                of_agent: true,
+                web: false,
+                title: text("가"),
+                address: text("http://localhost:5173/"),
+                loading: true,
+                back: true,
+                forward: false,
+            }],
+            shown: Some(1),
+            watched,
+            blocked: vec![text("example.com")],
+            errors: vec![text("e")],
+            asks: Some(panel::Asks {
+                number: 7,
+                choice: true,
+                field: Some(text("f")),
+                text: text("Sure?"),
+            }),
+            notice: Some(text("n")),
+            elsewhere: Some(text("https://example.com/")),
+            caret: Some(panel::Caret {
+                x: 1,
+                y: 2,
+                height: 3,
+            }),
+            cursor,
+            picks: true,
+            mark: Some(panel::Mark {
+                x: 1,
+                y: 2,
+                width: 3,
+                height: 4,
+            }),
+        });
+    }
+    let mut all: Vec<_> = all
+        .into_iter()
+        .map(|one| ToUi::Browser(one.into()))
+        .collect();
+    all.push(ToUi::Picture(Picture {
+        number: 7,
+        tab: 1,
+        width: 400,
+        height: 600,
+        jpeg: PASSWORD.into(),
+    }));
+    all.push(ToUi::Copied(Copied(PASSWORD.into())));
+    all.push(ToUi::Taken(Taken {
+        address: text("http://localhost:5173/"),
+        element: text(PASSWORD),
+        jpeg: PASSWORD.into(),
+    }));
+    all
+}
+
+/// What the user types into a page may be a password, and so may what they copy from it.
+#[test]
+fn cp06_text_typed_into_a_page_is_in_a_log() {
+    let to_session = browse().map(|order| format!("{:?}", ToSession::Browser(order)));
+    let to_ui = browsed().into_iter().map(|message| format!("{message:?}"));
+    for line in to_session.chain(to_ui) {
+        assert!(!line.contains(PASSWORD), "{line}");
+    }
+}
+
 fn found(ask: Ask, found: Found) -> ToUi {
     ToUi::Found { ask, found }
 }
@@ -1104,6 +1259,8 @@ fn cp11_message_changes_without_a_new_version() {
     to_session.extend(branches().map(ToSession::Ask));
     to_session.extend([Ask::WaysBack, take_back()].map(ToSession::Ask));
     to_session.extend([asked_parts(), start_parts()].map(ToSession::Ask));
+    to_session.extend(browse().map(ToSession::Browser));
+    to_session.extend(pulls().map(ToSession::Ask));
     let changes = |cut, hidden| {
         let changes = Changes {
             diff: Text::new("+가\n"),
@@ -1174,6 +1331,7 @@ fn cp11_message_changes_without_a_new_version() {
     to_ui.push(failed(asked));
     to_ui.extend(points());
     to_ui.extend(served());
+    to_ui.extend(browsed());
     let asked = Ask::Aside(AsideAsk::Look);
     to_ui.push(found(asked.clone(), Found::Asides(Ok(asides()))));
     to_ui.push(failed(asked));
@@ -1184,6 +1342,7 @@ fn cp11_message_changes_without_a_new_version() {
     ));
     to_ui.push(failed(asked));
     to_ui.extend(team());
+    to_ui.extend(pulls_found());
     to_ui.extend(looked_at());
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
@@ -1192,6 +1351,7 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Submit(_) | ToSession::Abort(_) | ToSession::Order(_) => {}
             ToSession::Steer(_) | ToSession::Unqueue | ToSession::Attach { .. } => {}
             ToSession::Reply { .. } | ToSession::Shell(_) => {}
+            ToSession::Browser(_) => {}
             ToSession::Ask(Ask::Files | Ask::Folders(_) | Ask::File(_)) => {}
             ToSession::Ask(Ask::Changes | Ask::Environment | Ask::Git | Ask::Mcp) => {}
             ToSession::Ask(Ask::McpFollow(_) | Ask::McpSignIn(_) | Ask::McpSignOut(_)) => {}
@@ -1202,6 +1362,12 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_) | Ask::Aside(_) | Ask::Plugins(_)) => {}
             ToSession::Ask(Ask::PluginFolder(_) | Ask::PluginFile { .. }) => {}
             ToSession::Ask(Ask::Parts(_) | Ask::StartParts(_)) => {}
+            ToSession::Ask(Ask::Pull(
+                PullAsk::Form { .. }
+                | PullAsk::Open(_)
+                | PullAsk::Checks { .. }
+                | PullAsk::Log { .. },
+            )) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -1210,6 +1376,8 @@ fn cp11_message_changes_without_a_new_version() {
             ToUi::Hello(_) => {}
             ToUi::Attached(_) | ToUi::Events { .. } | ToUi::Returned(_) | ToUi::Refused(_) => {}
             ToUi::Approval(_) | ToUi::Servers(_) | ToUi::Ping => {}
+            ToUi::Browser(_) | ToUi::Picture(_) => {}
+            ToUi::Copied(_) | ToUi::Taken(_) => {}
             ToUi::Found { found, .. } => match found {
                 Found::Files(_) | Found::Folders(_) | Found::File(..) => {}
                 Found::Changes(_) | Found::Environment(_) | Found::Git(_) | Found::Mcp(_) => {}
@@ -1223,6 +1391,12 @@ fn cp11_message_changes_without_a_new_version() {
                 | Found::Plugins(_) => {}
                 Found::PluginFolder(_) | Found::PluginFile(..) => {}
                 Found::Parts(_) | Found::PartsStarted(_) => {}
+                Found::Pull(
+                    PullFound::Form(_)
+                    | PullFound::Open(_)
+                    | PullFound::Checks(_)
+                    | PullFound::Log(_),
+                ) => {}
             },
         }
     }
@@ -1291,6 +1465,212 @@ fn team() -> Vec<ToUi> {
         started(Made::Changed(parts_look())),
         failed(start_parts()),
     ]
+}
+
+fn pulls() -> [Ask; 4] {
+    let (repository, branch) = (Text::new("github.com/o/n"), Text::new("fix"));
+    let of = || (repository.clone(), branch.clone());
+    let (form, checks, log) = (of(), of(), of());
+    [
+        PullAsk::Form {
+            repository: form.0,
+            branch: form.1,
+        },
+        PullAsk::Open(Box::new(Wanted {
+            form: "f".to_owned(),
+            base: "main".to_owned(),
+            title: "가".to_owned(),
+            body: "a\nb".to_owned(),
+            draft: true,
+        })),
+        PullAsk::Checks {
+            repository: checks.0,
+            branch: checks.1,
+            pressed: true,
+        },
+        PullAsk::Log {
+            repository: log.0,
+            branch: log.1,
+            job: 9,
+        },
+    ]
+    .map(Ask::Pull)
+}
+
+/// Every answer to each of them, and what it is when the session cannot give one.
+fn pulls_found() -> Vec<ToUi> {
+    let text = Text::new;
+    let trouble = || Trouble {
+        why: text("no"),
+        token_page: Some("https://github.com/t".to_owned()),
+        pull_page: Some("https://github.com/o/n/pull/new/fix".to_owned()),
+        until: Some(7),
+    };
+    let pull = || Pull {
+        number: 7,
+        title: text("가"),
+        base: text("main"),
+        draft: false,
+        page: "https://github.com/o/n/pull/7".to_owned(),
+    };
+    let form = || Form {
+        id: "f".to_owned(),
+        repository: text("github.com/o/n"),
+        branch: text("fix"),
+        base: text("main"),
+        public: true,
+        commit: text("1c"),
+        pushed: Some(text("0c")),
+        open: Some(pull()),
+    };
+    let run = |mark, failed| Workflow {
+        name: text("CI (push)"),
+        standing: text("실패"),
+        mark,
+        page: "https://github.com/o/n/actions/runs/5".to_owned(),
+        failed,
+    };
+    let job = FailedJob {
+        id: 9,
+        name: text("test"),
+        step: Some(text("run")),
+        page: "https://github.com/o/n/actions/runs/5/job/9".to_owned(),
+    };
+    let checks = Checks {
+        commit: text("1c"),
+        pushed: None,
+        open: Ok(Some(pull())),
+        actions: Ok(Actions {
+            line: text("1개 실패"),
+            runs: vec![
+                run(Colour::Bad, Ok(vec![job])),
+                run(Colour::Good, Ok(vec![])),
+                run(Colour::Other, Err(trouble())),
+            ],
+            left_out: Some(text("more")),
+        }),
+        statuses: Ok(Statuses {
+            line: text("1개 통과"),
+            all: vec![Status {
+                name: text("deploy"),
+                standing: text("통과"),
+                mark: Colour::Good,
+                about: text("done"),
+                link: Some("https://ci.example.com/1".to_owned()),
+            }],
+        }),
+        at: 5,
+        paused: Some(7),
+        goes_on: true,
+    };
+    let unread = Checks {
+        open: Err(trouble()),
+        actions: Err(trouble()),
+        statuses: Err(trouble()),
+        ..checks.clone()
+    };
+    let [for_form, for_open, for_checks, for_log] = pulls();
+    let openings = [
+        Opening::NotSent(trouble()),
+        Opening::Changed(Box::new(form())),
+        Opening::Opened {
+            pull: pull(),
+            moved: true,
+        },
+        Opening::Refused(trouble()),
+        Opening::Unknown {
+            page: Some("https://github.com/o/n/pulls".to_owned()),
+        },
+    ];
+    let mut all = vec![
+        (&for_form, PullFound::Form(Ok(Box::new(form())))),
+        (&for_checks, PullFound::Checks(Ok(Box::new(checks)))),
+        (&for_checks, PullFound::Checks(Ok(Box::new(unread)))),
+        (&for_log, PullFound::Log(Ok("log".to_owned()))),
+    ];
+    all.extend(openings.map(|opening| (&for_open, PullFound::Open(opening))));
+    let all = all.into_iter();
+    let found = all.map(|(ask, answer)| found(ask.clone(), Found::Pull(answer)));
+    let mut found: Vec<ToUi> = found.collect();
+    found.extend([&for_form, &for_open, &for_checks, &for_log].map(|ask| failed(ask.clone())));
+    found
+}
+
+/// What the user reads before and after they press the button.
+#[test]
+fn cp33_sentence_about_a_pull_request_is_missing_or_false() {
+    let text = Text::new;
+    let form = |public, pushed| Form {
+        id: String::new(),
+        repository: text("github.com/o/n"),
+        branch: text("fix"),
+        base: text("main"),
+        public,
+        commit: text("1c"),
+        pushed,
+        open: None,
+    };
+    let closed = form(false, None);
+    assert_eq!(
+        closed.notices(),
+        [
+            "`github.com/o/n`에 PR이 열리고, 이 저장소를 볼 수 있는 사람이 모두 봅니다.",
+            "본문의 `@이름`은 그 사람에게 알림을 보냅니다. `Closes #번호`는 병합될 때 그 이슈를 닫습니다.",
+            "PR이 열리면 이 저장소의 workflow가 돌 수 있습니다.",
+            "PieCrust는 커밋의 내용을 확인하지 않았습니다.",
+        ]
+    );
+    let open = form(true, Some(text("0c"))).notices();
+    assert_eq!(
+        open[..2],
+        [
+            "`github.com/o/n`에 PR이 열리고, 누구나 봅니다.",
+            "이 브랜치는 지금 GitHub에서 1c에 있고, 이 세션이 push한 것은 0c입니다.",
+        ]
+    );
+    assert_eq!(open[2..], closed.notices()[1..]);
+
+    let pull = Pull {
+        number: 7,
+        title: text("a"),
+        base: text("main"),
+        draft: false,
+        page: String::new(),
+    };
+    let why = || Trouble {
+        why: text("왜"),
+        token_page: None,
+        pull_page: None,
+        until: None,
+    };
+    let taken = Form {
+        open: Some(pull.clone()),
+        ..closed.clone()
+    };
+    let opened = |moved| Opening::Opened {
+        pull: pull.clone(),
+        moved,
+    };
+    for (opening, has, has_not) in [
+        (Opening::NotSent(why()), "보내지 않았습니다. 왜", "열었"),
+        (
+            Opening::Changed(closed.into()),
+            "브랜치가 움직였습니다",
+            "이미",
+        ),
+        (Opening::Changed(taken.into()), "열린 PR이 이미", "움직"),
+        (opened(false), "PR을 열었습니다: #7.", "다른 커밋"),
+        (opened(true), "본 것과 다른 커밋", "않았"),
+        (Opening::Refused(why()), "열리지 않았습니다. 왜", "모릅"),
+        (
+            Opening::Unknown { page: None },
+            "열렸는지 모릅니다",
+            "열었습니다",
+        ),
+    ] {
+        let words = opening.words();
+        assert!(words.contains(has) && !words.contains(has_not), "{words}");
+    }
 }
 
 fn plugins() -> Plugins {

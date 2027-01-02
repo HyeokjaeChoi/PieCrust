@@ -299,7 +299,8 @@ fn cp26_image_of_a_size_that_nobody_knows_is_sent_under_a_limit() {
         // Without a limit it goes, and all that the model can read is held for it.
         let mut ledger = Ledger::default();
         let (_, hold) = send(&mut ledger, &asks).expect("not sent");
-        let most = (1 << 20) * model.price.write + model.price.output;
+        let price = model.price.expect("a price");
+        let most = (1 << 20) * price.write + price.output;
         assert_eq!(held(&ledger), most.div_ceil(1_000), "{}", model.id);
         ledger.settle(hold, End::Free, NOW);
         // Once the API has counted it, nobody has to know more. Of the next one they do.

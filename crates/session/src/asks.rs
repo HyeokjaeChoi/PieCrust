@@ -134,6 +134,7 @@ impl Handle {
                 self.servers.withdraw(*port);
                 Found::Withdrawn(*port, Ok(()))
             }
+            Ask::Pull(asked) => Found::Pull(self.surroundings.pull(&self.approvals, asked).await),
             Ask::Plugins(asked) => {
                 let (hooks, asked) = (self.hooks.clone(), asked.clone());
                 Found::Plugins(beside(move || hooks.answer(&asked).map(Box::new)).await)

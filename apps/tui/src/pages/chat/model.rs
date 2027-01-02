@@ -3,9 +3,10 @@
 use crossterm::event::{KeyEvent, KeyModifiers};
 use piecrust_client::attach::{Attachment, Reader, SHOWN_AFTER, STILL_READING, Tray};
 use piecrust_client::files::Files;
+use piecrust_client::pull::Unread;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
-use piecrust_client::{Ask, Command, Naming, Recall, Vim, VimKey, latin};
+use piecrust_client::{Ask, Command, MAX_PROMPT, Naming, Recall, Vim, VimKey, latin};
 use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn};
 use std::sync::Arc;
 use std::time::Duration;
@@ -87,6 +88,8 @@ pub(crate) struct Chat {
     pub(super) drawn: Vec<Arc<[u8]>>,
     /// Voice input. `None` in a UI that was given none.
     pub(super) voice: Option<Dictation>,
+    /// A log that was put into the input, until the user has had it in sight.
+    pub(crate) log: Unread,
     /// The input before dictated words came, and the text with them.
     dictated: Option<(Draft, String)>,
     /// The dictated words are to be sent: the conversation by voice.
@@ -166,6 +169,7 @@ impl Chat {
         self.drop_dictation();
         *self = Self {
             voice: self.voice.take(),
+            log: std::mem::take(&mut self.log),
             draft: std::mem::take(&mut self.draft),
             commands: self.commands,
             vim: self.vim.take().map(|mut vim| {
@@ -336,7 +340,7 @@ impl Chat {
         }
         let elsewhere = self.picked.is_some() || self.find.is_some();
         let reads = self.reader.is_reading();
-        if card || elsewhere || reads || session.question().is_some() {
+        if card || elsewhere || reads || self.log.waits() || session.question().is_some() {
             if let Some(voice) = &mut self.voice {
                 voice.kept_back();
             }
@@ -473,6 +477,16 @@ impl Chat {
         } else {
             self.draft.append(prompt);
         }
+    }
+
+    /// Words of a page behind what is in the input, as [`returned`](Self::returned) puts them. If
+    /// that would be more than can be sent, nothing changes.
+    pub(crate) fn quote(&mut self, words: &str) -> Result<(), &'static str> {
+        if self.draft.text().len() + words.len() >= MAX_PROMPT {
+            return Err("넣으면 256KiB가 넘어 넣지 않았습니다. 쓰던 글은 그대로입니다");
+        }
+        self.returned(words);
+        Ok(())
     }
 
     /// The session did not take a prompt. It and its files are in the composer again.

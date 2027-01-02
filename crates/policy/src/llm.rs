@@ -27,7 +27,7 @@ use std::hash::{BuildHasher, Hash, Hasher};
 use std::ops::Range;
 use std::str::Chars;
 
-use crate::cost::{Ask, Hold, Ledger, Model, NotSent, Part, Rules, stand_ins};
+use crate::cost::{Ask, Hold, Ledger, Model, NotSent, Part, Price, Rules, price, stand_ins};
 use crate::makers::{self, Maker, OPENAI, Way};
 
 mod chat;
@@ -325,7 +325,11 @@ fn rewrite(
                 body.push(']');
             }
             (name, value) if name == maker.way.maximum() => {
-                write(value, &mut body);
+                // A router finds nobody for an answer that is longer than the model gives.
+                match value.count().filter(|_| known.server.is_some()) {
+                    Some(most) => body.push_str(&most.min(known.longest).to_string()),
+                    None => write(value, &mut body),
+                }
                 max_tokens = start..body.len();
             }
             ("generationConfig", Json::Object(members)) => {
@@ -371,6 +375,11 @@ fn rewrite(
     if *maker == OPENAI {
         body.push_str(r#","service_tier":"default""#);
     }
+    if let Some(server) = known.server {
+        // Nobody serves it for nothing, so it goes nowhere without a price.
+        let price = known.price.unwrap_or(price(0, 0, 0, 0));
+        route(server, &price, &mut body);
+    }
     let mut part = Part {
         mark: head.finish(),
         most: (body.len() - written) as u64,
@@ -387,6 +396,30 @@ fn rewrite(
         parts.push(part);
     }
     (body, max_tokens, parts)
+}
+
+/// Writes who may serve a request that goes to a router: this one and no other, only while it keeps
+/// nothing for itself and costs no more than the table says. What the account of the user has turned
+/// on stays off, where a request can say so: a search, and a second model that reads along, would
+/// give the conversation to one more company, and a compression would leave parts of it out.
+fn route(server: &str, price: &Price, body: &mut String) {
+    let dollars = |thousandths: u64| format!("{}.{:03}", thousandths / 1_000, thousandths % 1_000);
+    body.push_str(r#","provider":{"only":["#);
+    quote(server, body);
+    body.push_str(r#"],"allow_fallbacks":false,"data_collection":"deny","max_price":{"prompt":"#);
+    quote(&dollars(price.input), body);
+    body.push_str(r#","completion":"#);
+    quote(&dollars(price.output), body);
+    body.push_str(r#"}},"service_tier":"default","plugins":["#);
+    let mut comma = "";
+    for plugin in ["web", "armor", "context-compression"] {
+        body.push_str(comma);
+        comma = ",";
+        body.push_str(r#"{"id":"#);
+        quote(plugin, body);
+        body.push_str(r#","enabled":false}"#);
+    }
+    body.push(']');
 }
 
 /// How many images a message has that the API sees as images, and how many bytes of base64 they

@@ -217,6 +217,7 @@ async fn start(
         policy: Arc::clone(&policy),
         packs: directory.join("packs"),
         questions,
+        browser: mpsc::channel(1).0,
         spending: Spending::new(Ledger::default(), Arc::new(|_| Ok(()))).0,
         search: Search::new(None, Arc::new(|_| Ok(()))),
         outside: outside.into(),

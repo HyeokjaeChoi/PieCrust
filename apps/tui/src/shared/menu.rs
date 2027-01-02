@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use crossterm::event::KeyEvent;
 use piecrust_client::beside::Beside;
+use piecrust_client::browser::Browser;
 use piecrust_client::{Ask, Check, Command, Found, Servers, SessionEntry, Settings, slash};
 use piecrust_core::{Session, Source};
 use ratatui::Frame;
@@ -159,6 +160,8 @@ pub(crate) trait Overlay {
     /// The proposal of parts and what became of it: when it opens, and whenever that changed.
     fn team(&mut self, _team: &Team) {}
 
+    /// The browser of the panel: when it opens, and whenever it has changed.
+    fn browser(&mut self, _browser: &Browser) {}
     /// The side questions: when it opens, and whenever they may have changed.
     fn beside(&mut self, _beside: &Beside) {}
 

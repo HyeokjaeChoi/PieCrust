@@ -163,10 +163,14 @@ pub(super) fn buttons<S: 'static>(
         let source = Status::SOURCE.label().to_owned();
         let lines = usage.lines().into_iter().chain([source]);
         let lines = lines.map(|line| tag(line, theme::SMALL, k.fg.muted));
+        // The menu has the keyboard on it, which an Enter that opened the menu shall not press.
         let compact = MenuItem::new("대화 압축")
             .description("앞의 대화를 요약해 컨텍스트를 줄입니다")
             .aria_disabled(!chat.session.takes(&Order::Compact));
         menu("토큰", words, |menus| &mut menus.usage, &chat.menus.usage)
+            .on_toggle_tx(move |state: &mut S, tx: &mut Tx| {
+                (port.ask)(state, Request::Moved, tx);
+            })
             .custom(col().px(S3).py(S1).children(lines))
             .separator()
             .item(orders(compact, Order::Compact))

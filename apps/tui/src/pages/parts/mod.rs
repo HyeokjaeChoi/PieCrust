@@ -512,8 +512,11 @@ impl Overlay for Page {
                 Some(Pick::Facts) => count,
                 _ => continue,
             };
-            let whole = [line.words.len(), 0];
-            self.reading.seen(read, part.clone(), whole);
+            // A letter may need two columns.
+            if place.width >= 2 {
+                let whole = [line.words.len(), 0];
+                self.reading.seen(read, part.clone(), whole);
+            }
         }
     }
 }

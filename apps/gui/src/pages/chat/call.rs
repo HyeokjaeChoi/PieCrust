@@ -14,11 +14,13 @@ const MOST_FOR_A_LINE: usize = 64 << 10;
 /// Arguments with more parts than this are shown as they came.
 const MOST_PARTS: usize = 64;
 
-/// The arguments of pi's own tools, the telling ones first. The first three name a call.
-const KNOWN: [(&str, &str); 6] = [
+/// The arguments of pi's own tools and of `browser_open`, the telling ones first. The first three
+/// name a call.
+const KNOWN: [(&str, &str); 7] = [
     ("command", "명령"),
     ("pattern", "찾는 글"),
     ("path", "경로"),
+    ("url", "주소"),
     ("oldText", "바꾸기 전"),
     ("newText", "바꾼 뒤"),
     ("content", "내용"),

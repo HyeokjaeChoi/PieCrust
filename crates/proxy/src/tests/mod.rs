@@ -4,6 +4,7 @@
 //! broken when the test fails.
 
 mod ask;
+mod browser;
 mod decisions;
 mod git;
 mod host_command;
@@ -14,6 +15,7 @@ mod llm;
 mod makers;
 mod mcp;
 mod oauth;
+mod pull;
 mod push;
 mod search;
 mod serve;
@@ -49,8 +51,8 @@ use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
 use crate::{
-    Config, Fake, GitToken, Keep, Limits, Makers, McpToken, News, Proxy, Question, Search, Shelf,
-    Spending, provider,
+    Config, Fake, GitToken, Keep, Limits, Makers, McpToken, News, PageRequest, Proxy, Question,
+    Search, Shelf, Spending, provider,
 };
 
 /// Stands for the user's key. It must show up at the fake LLM API and nowhere else.
@@ -154,6 +156,8 @@ struct World {
     policy: Arc<Mutex<Policy>>,
     asked: Arc<Mutex<Vec<String>>>,
     dialed: Arc<Mutex<Vec<SocketAddr>>>,
+    /// What the agent asks of its browser.
+    browser: mpsc::Receiver<PageRequest>,
     /// Where the packs of waiting pushes are stored. Of this world alone.
     packs: Packs,
     spending: Spending,
@@ -259,6 +263,7 @@ impl World {
         let packs = format!("piecrust-packs-{:016x}", RandomState::new().hash_one(0_u8));
         let packs = std::env::temp_dir().join(packs);
         std::fs::create_dir(&packs).unwrap();
+        let (ask, browser) = mpsc::channel(1);
         let records = Records::default();
         let (spending, news) = Spending::new(Ledger::default(), records.keep());
         let keeping: Keeping = Arc::new(Mutex::new(Box::new(|_| Ok(()))));
@@ -278,6 +283,7 @@ impl World {
             policy: policy.clone(),
             packs: packs.clone(),
             questions,
+            browser: ask,
             spending: spending.clone(),
             search: search.clone(),
             outside: fake.into(),
@@ -290,6 +296,7 @@ impl World {
             policy,
             asked,
             dialed,
+            browser,
             packs: Packs(packs),
             spending,
             news,
@@ -518,6 +525,21 @@ async fn llm(acceptor: TlsAcceptor, answer: &'static str) -> (SocketAddr, mpsc::
         }
     };
     (tls_server(acceptor, serve).await, requests)
+}
+
+/// The same without TLS, like a server of the user's own on this machine.
+async fn plain_llm(answer: &'static str) -> (SocketAddr, mpsc::Receiver<Seen>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (seen, requests) = mpsc::channel(16);
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            seen.send(read_request(&mut stream).await).await.unwrap();
+            stream.write_all(answer.as_bytes()).await.unwrap();
+        }
+    });
+    (address, requests)
 }
 
 /// A proxy whose LLM API gives `answer`.

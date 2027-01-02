@@ -140,7 +140,7 @@ impl Page {
         built: bool,
         covered: bool,
         session: &Session,
-        sight: impl Fn(&mut S) -> &mut Sight + 'static,
+        sight: impl Fn(&mut S) -> Option<&mut Sight> + 'static,
         tx: &mut Tx,
     ) -> bool {
         self.now = Duration::try_from_secs_f64(now).unwrap_or_default();
