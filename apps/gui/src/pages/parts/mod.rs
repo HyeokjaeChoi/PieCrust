@@ -13,8 +13,8 @@ use piecrust_core::{Session, Source, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Copied, El, Kit, LiveRegion, Tx, WARNING, col, copy_button, dot, glyphs, icon_button,
-    meanwhile, paragraph, primary, quiet, row, secondary, secondary_danger,
+    Copied, El, Kit, LiveRegion, Stands, Tx, WARNING, coded, col, copy_button, glyphs, icon_button,
+    meanwhile, paragraph, primary, quiet, row, secondary, secondary_danger, stands,
 };
 use crate::shared::panel::{
     self, Top, about, acts, fact, panel, quoted, ruled, said, source_mark, wrote,
@@ -299,10 +299,11 @@ impl Page {
             .map(|(at, (part, entry))| {
                 let title = part.title.as_str();
                 let state = entry.map_or(State::NotStarted, State::of);
-                let ink = match state {
-                    State::Waits(_) => k.fg.accent,
-                    State::Running => k.fg.positive,
-                    State::NotStarted | State::Ended => k.fg.subtle,
+                let sign = match state {
+                    State::Waits(_) => Stands::Waits,
+                    State::Running => Stands::Runs,
+                    State::NotStarted => Stands::Open,
+                    State::Ended => Stands::Stopped,
                 };
                 let branch = entry.and_then(|entry| entry.branch.as_ref());
                 let branch = branch.map(|branch| format!(" · {}", branch.as_str()));
@@ -335,8 +336,8 @@ impl Page {
                     });
                     [begin, copy.map(acts), Some(open)].into_iter().flatten()
                 });
-                let sign = row().w_full().justify_center().child(dot(ink));
-                let title = paragraph(title, theme::UI, k.fg.neutral);
+                let sign = stands(sign, k);
+                let title = coded(title, theme::UI, k.fg.neutral);
                 let below = paragraph(below, theme::SMALL, k.fg.subtle);
                 let why = why.map(|why| why.pb(S2));
                 col()

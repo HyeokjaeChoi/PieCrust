@@ -7,8 +7,8 @@ use piecrust_core::{Source, Sourced, Text};
 use super::model::{Page, Part};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, GrowthSpec, Icon, Kit, STEP_DONE, Tx, WARNING, boxed, col, copy_button, disclosure, el,
-    glyphs, mark, meanwhile, paragraph, path, row, secondary, tag, unfolding,
+    self, El, GrowthSpec, Kit, Stands, Tx, WARNING, boxed, col, copy_button, disclosure, el, mark,
+    meanwhile, paragraph, path, row, secondary, tag, unfolding,
 };
 use crate::shared::panel::{
     self, Top, about, details, item, meta, named, panel, quoted, said, source_mark,
@@ -231,14 +231,14 @@ fn only_repository(git: &Git) -> Option<&Text> {
 }
 
 fn push<S: 'static>(git: &Git, push: &Push, written: bool, k: &Kit, port: Port<S, Page>) -> El {
-    let (sign, ink): (&Icon, _) = match push.ended {
-        Pushed::Running => (&glyphs::CLOCK, k.fg.subtle),
-        Pushed::Done => (&STEP_DONE, k.fg.positive),
-        Pushed::NotSent => (&glyphs::CIRCLE_X, k.fg.subtle),
-        Pushed::Refused => (&glyphs::CIRCLE_X, k.fg.critical),
-        Pushed::Unknown => (&WARNING, k.fg.warning),
+    let sign = match push.ended {
+        Pushed::Running => Stands::Runs,
+        Pushed::Done => Stands::Done,
+        Pushed::NotSent => Stands::Stopped,
+        Pushed::Refused => Stands::Failed,
+        Pushed::Unknown => Stands::Unknown,
     };
-    let state = stands(Some(mark(sign, ink)), &push.ended.to_string(), k);
+    let state = stands(Some(kit::stands(sign, k)), &push.ended.to_string(), k);
     let branch = of_branch(&push.branch, k);
     let row = if only_repository(git).is_some() {
         let state = row().gap(S3).center_y().child(state);

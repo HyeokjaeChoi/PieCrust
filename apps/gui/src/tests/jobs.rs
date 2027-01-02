@@ -157,6 +157,27 @@ fn cp09_gui_ended_session_shows_something_running() {
 }
 
 #[test]
+fn cp12_gui_job_that_is_done_has_the_sign_of_one_that_stopped() {
+    let mut ui = Ui::new((WIDE.0, 3000.0));
+    open_jobs(&mut ui);
+    for (state, sign) in [
+        (r#"{"Exited":0}"#, Some("step-done")),
+        (r#"{"Exited":1}"#, Some("kit-circle-x")),
+        (r#""Unknown""#, Some("triangle-alert")),
+        // These have a dot.
+        (r#""Stopped""#, None),
+        (RUNS, None),
+    ] {
+        ui.events([told(&[(1, "cargo test", state)])]);
+        let all = ui.window.elements().into_iter();
+        let signs = all.filter_map(|element| element.key.filter(|_| !element.exiting));
+        let known = ["step-done", "kit-circle-x", "triangle-alert"];
+        let signs: Vec<_> = signs.filter(|key| known.contains(&key.as_str())).collect();
+        assert_eq!(signs, sign.as_slice(), "{state}");
+    }
+}
+
+#[test]
 fn cp12_gui_end_of_a_job_goes_unnoticed() {
     let mut ui = Ui::new(WIDE);
     open_jobs(&mut ui);

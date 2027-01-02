@@ -28,15 +28,15 @@ pub(crate) use icons::{
 };
 pub(crate) use icons::{CAMERA, CORNER_DOWN_RIGHT, CROSSHAIR, MIC, PAPERCLIP, TARGET};
 pub(crate) use parts::{
-    Copied, Edge, Sign, Steps, answer, arrives, boxed, card, check, check_row, chevron,
-    choosing_button, coded, commanded, copy_button, copyable, danger, dialog_pops, disclosure, dot,
-    edged, failed, faint_button, field, floating, foreign, gives, grip, icon_button, inline,
-    interface_words, keycaps, label, lines, lines_field, listed, literal, live, mark, meanwhile,
-    named, of_a_key, panel, paragraph, path, picker, popping, pressable, primary, progress, quiet,
-    quiet_item, scrolling, scrolling_marked, scrolls, seal, search_field, secondary,
-    secondary_danger, shown_with, side_row, signed, starts, step, step_line, still, stumbled,
-    swapping, switch_item, switch_row, tabs, tag, told, turning, unfolding, waiting_item,
-    waits_for_another,
+    Copied, Edge, Sign, Stands, Steps, answer, arrives, boxed, card, check, check_row, chevron,
+    choosing_button, chosen, coded, commanded, copy_button, copyable, danger, dialog_pops,
+    disclosure, dot, edged, failed, faint_button, field, floating, foreign, gives, grip,
+    icon_button, inline, interface_words, keycaps, label, lines, lines_field, listed, literal,
+    live, mark, meanwhile, named, of_a_key, panel, paragraph, path, picker, popping, pressable,
+    primary, progress, quiet, quiet_item, scrolling, scrolling_marked, scrolls, seal, search_field,
+    secondary, secondary_danger, shown_with, side_row, signed, stands, starts, step, step_line,
+    step_stands, still, stumbled, swapping, switch_item, switch_row, tabs, tag, told, unfolding,
+    waiting_item, waits_for_another,
 };
 pub(crate) use pictures::{Picture, Pictures, Raw, page_picture, thumbnail};
 pub(crate) use prose::{copies_words, prose};

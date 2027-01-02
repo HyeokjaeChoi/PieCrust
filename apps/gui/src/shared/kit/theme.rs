@@ -180,6 +180,10 @@ pub(crate) const HAIR: f32 = 1.0;
 pub(crate) const QUOTE: f32 = 2.0;
 /// The least width of the menu.
 pub(crate) const MENU: f32 = 208.0;
+/// One whose items have long names, or something after them.
+pub(crate) const WIDE_MENU: f32 = 264.0;
+/// From where the words of a menu begin to where the mark of an item does, less than its width.
+pub(crate) const MENU_MARK: f32 = 42.0;
 /// The menu of the slash commands, and at most.
 pub(crate) const COMMANDS: (f32, f32) = (400.0, 280.0);
 /// This far from the end the way back to it shows.
@@ -577,7 +581,9 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
     // The items of a menu take this one, and the words of a field.
     k.ty.ui_compact = UI;
     k.ty.small = SMALL;
-    k.ty.small_medium = SMALL_STRONG;
+    // The name of a group in a menu, which is a label as any other.
+    k.ty.small_medium = SMALL;
+    k.glyph.caret_right = &rune_kit::glyphs::CHEVRON_RIGHT;
     k.ty.body = BODY;
     k.ty.body_medium = BODY_STRONG;
     k.ty.text_small = UI;
@@ -630,6 +636,8 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
         border_width: HAIR,
         border_color: Some(edge),
         padding: S1,
+        // rune marks with a dot what is chosen. `chosen` draws a check in its place.
+        check_color: Some(Color::TRANSPARENT),
         ..MenuMetrics::kit(&k)
     });
     // The list of commands and files takes this one.

@@ -316,11 +316,6 @@ pub(crate) fn theirs(k: &Kit, words: &str) -> El {
     paragraph(bare.unwrap_or(words), theme::UI, k.fg.neutral).label(words)
 }
 
-/// The sign of a row that failed, where the others have a dot: another shape in the same size.
-pub(crate) fn fails(k: &Kit) -> El {
-    kit::mark(&kit::glyphs::CLOSE, k.fg.critical)
-}
-
 /// What a row of a list is, in one line.
 pub(crate) fn named(words: impl Into<String>, k: &Kit) -> El {
     label(words, theme::UI, k.fg.neutral)

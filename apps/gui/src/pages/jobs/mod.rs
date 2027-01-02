@@ -9,17 +9,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use piecrust_client::could_not_listen;
 use piecrust_client::jobs::{
     Commands, EXPLORERS, EXPLORERS_ARE, Explorers, Inside, Job, NOT_ALL, NOTE, ONLY_NODE_SERVERS,
-    STOPS_WITH_THE_RUN,
+    STOPS_WITH_THE_RUN, State,
 };
 use piecrust_core::{Session, Sourced, Text, Turn};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, Kit, STOP, Tx, WARNING, boxed, col, dot, foreign, icon_button, listed, live, meanwhile,
-    paragraph, row, waits_for_another,
+    self, El, Kit, STOP, Stands, Tx, WARNING, boxed, col, foreign, icon_button, listed, meanwhile,
+    paragraph, waits_for_another,
 };
 use crate::shared::panel::{
-    self, Top, about, details, fact, fails, item, opens, panel, ruled, said, source_mark, wrote,
+    self, Top, about, details, fact, item, opens, panel, ruled, said, source_mark, wrote,
 };
 use crate::shared::{Port, Request};
 
@@ -307,14 +307,14 @@ impl<S: 'static> List<'_, S> {
             .w_full()
             .child(stands.key(format!("{:?}", job.state)))
             .children(who.map(|who| foreign(who.as_str(), theme::SMALL, k.fg.subtle)));
-        let sign = if job.failed() {
-            fails(k)
-        } else if job.runs() {
-            live(k)
-        } else {
-            dot(k.fg.subtle)
+        let sign = match job.state {
+            _ if job.failed() => Stands::Failed,
+            State::Running => Stands::Runs,
+            State::Unknown => Stands::Unknown,
+            State::Stopped | State::Limit => Stands::Stopped,
+            _ => Stands::Done,
         };
-        let sign = row().w_full().justify_center().child(sign);
+        let sign = kit::stands(sign, k);
 
         let output = job.output.as_str().trim_end();
         let lines: Vec<&str> = output.lines().collect();

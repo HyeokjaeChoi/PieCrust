@@ -58,6 +58,32 @@ fn models(models: impl IntoIterator<Item = (String, String)>) -> Event {
     Event::Reported(Report::Models(models.collect()))
 }
 
+#[test]
+fn cp30_gui_chosen_model_has_no_mark_at_the_end_of_its_row() {
+    for size in [USUAL, SMALL] {
+        let mut ui = Ui::new(size);
+        ui.events(fixtures::status());
+        ui.click("button", MODEL);
+        let all = ui.window.elements();
+        let row = all.iter().find(|element| {
+            let name = element.accessible_name.as_deref();
+            element.role == "menuitemradio" && name == Some("Claude Sonnet 4.6")
+        });
+        let [x, y, width, height] = row.unwrap().rect;
+        let marks = all.iter().filter(|element| {
+            element.role == "icon" && element.rect[1] >= y && element.rect[1] < y + height
+        });
+        let inside = marks.filter(|mark| mark.rect[0] > x && mark.rect[0] < x + width);
+        let ends: Vec<f32> = inside.map(|mark| mark.rect[0] + mark.rect[2]).collect();
+        let [end] = ends[..] else { panic!("{ends:?}") };
+        assert!(
+            (x + width - end - 6.0).abs() < 1.0,
+            "{end} of {}",
+            x + width
+        );
+    }
+}
+
 /// A model of a maker without a key would answer nothing, and a user who puts a key in without
 /// knowing who gets the conversation has not chosen that.
 #[test]

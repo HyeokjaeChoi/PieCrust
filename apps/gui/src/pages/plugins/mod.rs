@@ -7,7 +7,8 @@
 mod install;
 
 use piecrust_client::plugins::{
-    Hook, Manage, NO_GUARD, NO_HOOKS, NOT_USED, OF_THE_FOLDER, Plugin, Plugins, Runs, Whose,
+    Hook, Manage, NO_GUARD, NO_HOOKS, NOT_USED, OF_THE_FOLDER, Outcome, Plugin, Plugins, Runs,
+    Whose,
 };
 use piecrust_client::{Ask, Found};
 use piecrust_core::{Session, Sourced, Text};
@@ -16,8 +17,8 @@ use install::Reading;
 
 use crate::shared::kit::theme::{self, S1, S2, S3};
 use crate::shared::kit::{
-    self, El, Kit, RELOAD, TRASH, Tx, WARNING, boxed, col, foreign, icon_button, meanwhile,
-    paragraph, row, secondary, switch_row,
+    self, El, Kit, RELOAD, Stands, TRASH, Tx, WARNING, boxed, col, foreign, icon_button, meanwhile,
+    paragraph, row, secondary, stands, switch_row,
 };
 use crate::shared::panel::{
     self, about, acts, fact, item, meta, named, ruled, said, signed, source_mark,
@@ -158,7 +159,12 @@ fn ran(shown: &Plugins, session: &Session, k: &Kit) -> Option<El> {
                 let run = runs.0.get(&hook.number?)?;
                 let below = paragraph(run.standing(), theme::SMALL, k.fg.subtle);
                 let name = paragraph(format!("{} · {whose}", when(hook)), theme::UI, k.fg.neutral);
-                Some(item(None, name, Some(below), None))
+                let how = match run.last {
+                    Outcome::Done | Outcome::Blocked => Stands::Done,
+                    Outcome::Failed | Outcome::Late => Stands::Failed,
+                    Outcome::Stopped => Stands::Stopped,
+                };
+                Some(item(Some(stands(how, k)), name, Some(below), None))
             });
             let each: Vec<El> = each.collect();
             if each.is_empty() {

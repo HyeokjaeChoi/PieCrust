@@ -16,9 +16,9 @@ use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     Button, Cx, Dialog as Card, El, FocusGroupAxis, HelpSide, Kit, MORE, Menu, MenuItem, Placement,
     SQUARES, STEP_NOW, STEP_OPEN, ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, card,
-    choosing_button, col, copy_button, danger, dialog_pops, dot, el, field, grip, icon_button,
-    keycaps, kit, label, mark, panel, paragraph, primary, quiet, row, scrolling, scrolls, side_row,
-    signed, tag, waiting_item, waits_for_another,
+    choosing_button, chosen, col, copy_button, danger, dialog_pops, dot, el, field, grip,
+    icon_button, keycaps, kit, label, mark, panel, paragraph, primary, quiet, row, scrolling,
+    scrolls, side_row, signed, tag, waiting_item, waits_for_another,
 };
 use crate::shared::panel::section;
 use crate::shared::{Change, Request};
@@ -409,12 +409,17 @@ fn more_panels(app: &App, k: &Kit, layers: &mut Vec<El>) -> Option<El> {
     for panel in app.layout.on(Side::Right).filter(|panel| !panel.often) {
         let open = app.layout.shows(panel);
         let sign = panel.sign.and_then(|sign| sign(app));
+        let chosen = chosen(k, open, theme::WIDE_MENU);
         let item = match &sign {
-            None => MenuItem::new(panel.name).icon(panel.icon),
+            None => MenuItem::new(panel.name).icon(panel.icon).lead(chosen),
             Some(sign) => MenuItem::new("")
                 .a11y_label(panel.name)
                 .a11y_description(sign.words.clone())
-                .lead(waiting_item(k, panel.icon, panel.name, sign)),
+                .lead(
+                    row()
+                        .child(chosen.mr(0.0))
+                        .child(waiting_item(k, panel.icon, panel.name, sign)),
+                ),
         };
         let mut item = item
             .radio(open)
@@ -446,7 +451,8 @@ fn more_panels(app: &App, k: &Kit, layers: &mut Vec<El>) -> Option<El> {
         .label(NAME)
         .trigger(button)
         .placement(Placement::LeftEnd)
-        .min_width(theme::MENU)
+        .min_width(theme::WIDE_MENU)
+        .max_width(theme::WIDE_MENU)
         .open_state(&app.more_panels, |app: &mut App| &mut app.more_panels);
     Some(items.into_iter().fold(menu, Menu::item).build(k, layers))
 }

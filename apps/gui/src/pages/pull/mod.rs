@@ -15,8 +15,8 @@ use piecrust_core::{Session, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, SECTION};
 use crate::shared::kit::{
-    Button, Copied, EXTERNAL, El, Icon, Kit, RELOAD, STEP_DONE, STEP_OPEN, TO_INPUT, TextArea,
-    TextEdit, TextInput, Tx, WARNING, check, col, copy_button, failed, field, glyphs, icon_button,
+    self, Button, Copied, EXTERNAL, El, Icon, Kit, RELOAD, STEP_DONE, Stands, TO_INPUT, TextArea,
+    TextEdit, TextInput, Tx, WARNING, check, col, copy_button, field, glyphs, icon_button,
     lines_field, mark, meanwhile, paragraph, path, primary, row, secondary, tag,
 };
 use crate::shared::panel::{self, Top, about, acts, fact, item, meta, quoted, said, source_mark};
@@ -538,10 +538,11 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Press<S>) -> 
 /// What its app says `about` it stands apart below, or it could read as how it stands.
 fn stands(name: &Text, standing: &str, about: &str, how: Mark, does: Vec<El>, k: &Kit) -> El {
     let sign = match how {
-        Mark::Good => mark(&STEP_DONE, k.fg.positive),
-        Mark::Bad => failed(k),
-        Mark::Other => mark(&STEP_OPEN, k.fg.subtle),
+        Mark::Good => Stands::Done,
+        Mark::Bad => Stands::Failed,
+        Mark::Other => Stands::Open,
     };
+    let sign = kit::stands(sign, k);
     let about = (!about.is_empty()).then(|| {
         let about = paragraph(about, theme::SMALL, k.fg.subtle);
         quoted(k, about)
