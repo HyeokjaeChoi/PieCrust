@@ -193,18 +193,20 @@ pub(crate) fn quoted(k: &Kit, content: El) -> El {
         .child(content)
 }
 
-/// The rows of a part, one right below the other.
-pub(crate) fn rows(rows: impl IntoIterator<Item = El>) -> El {
-    col().w_full().children(rows)
+/// The rows of a part, with a hairline between them.
+pub(crate) fn ruled(rows: impl IntoIterator<Item = El>, k: &Kit) -> El {
+    let rows = rows.into_iter().enumerate();
+    col()
+        .w_full()
+        .children(rows.map(|(at, row)| nth(at, row, k)))
 }
 
-/// The rows of a part whose rows have a second line, with a hairline between them.
-pub(crate) fn ruled(rows: impl IntoIterator<Item = El>, k: &Kit) -> El {
-    let rows = rows.into_iter().enumerate().map(|(at, row)| match at {
+/// The row `at` this place of [`ruled`], for a list that builds only what is in sight.
+pub(crate) fn nth(at: usize, row: El, k: &Kit) -> El {
+    match at {
         0 => row,
         _ => row.border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.stroke.muted),
-    });
-    col().w_full().children(rows)
+    }
 }
 
 /// A row: one thing in one line, with [`named`] or a [`kit::path`], and below it what is said of

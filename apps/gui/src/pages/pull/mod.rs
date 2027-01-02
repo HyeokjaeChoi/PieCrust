@@ -19,7 +19,9 @@ use crate::shared::kit::{
     TextEdit, TextInput, Tx, WARNING, check, col, copy_button, field, glyphs, icon_button,
     lines_field, mark, meanwhile, paragraph, path, primary, row, secondary, tag,
 };
-use crate::shared::panel::{self, Top, about, acts, fact, item, meta, quoted, said, source_mark};
+use crate::shared::panel::{
+    self, Top, about, acts, fact, item, meta, quoted, ruled, said, source_mark,
+};
 use crate::shared::sight::{Sight, pressed_at};
 use crate::shared::{Port, Request};
 
@@ -623,7 +625,7 @@ fn found<S: 'static>(page: &Page, checks: &Checks, k: &Kit, port: Press<S>) -> V
                     Err(why) => rows.extend(trouble(why, k, port)),
                     Ok(jobs) => rows.extend(jobs.iter().map(|job| failed_job(job, k, port))),
                 }
-                els.push(panel::rows(rows));
+                els.push(ruled(rows, k));
             }
             let left_out = actions.left_out.as_ref();
             els.extend(left_out.map(|words| about(words.as_str(), k)));

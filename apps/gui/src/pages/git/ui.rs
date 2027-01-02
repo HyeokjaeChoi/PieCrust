@@ -11,7 +11,7 @@ use crate::shared::kit::{
     meanwhile, paragraph, path, row, secondary, tag, unfolding,
 };
 use crate::shared::panel::{
-    self, Top, about, details, item, meta, named, panel, quoted, said, source_mark,
+    self, Top, about, details, item, meta, named, nth, panel, quoted, said, source_mark,
 };
 use crate::shared::{Port, Request};
 
@@ -97,16 +97,16 @@ fn part<S: 'static>(
         }
         Part::None(words) => col().w_full().pt(S4).child(about(words, k)),
         Part::Commits => title("이 세션의 커밋", inside),
-        Part::Commit(at) => commit(git.commits.get(at)?, page.now, k),
+        Part::Commit(at) => nth(at, commit(git.commits.get(at)?, page.now, k), k),
         Part::Cut => below(git.cut.as_ref()?.as_str()),
         Part::Pushes => {
             // Said once where it is that of all.
             let all = only_repository(git).map(|all| meta(all.as_str(), k));
             title("이 세션의 push", outside).children(all)
         }
-        Part::Push(at) => push(git, git.pushes.get(at)?, written, k, port),
+        Part::Push(at) => nth(at, push(git, git.pushes.get(at)?, written, k, port), k),
         Part::KeptOnes => title("따로 보관한 커밋", inside).child(about(git::KEPT, k)),
-        Part::Kept(at) => kept(git.kept.get(at)?, page, k, port),
+        Part::Kept(at) => nth(at, kept(git.kept.get(at)?, page, k, port), k),
         Part::Rest => below(&git.rest()?),
         Part::Details => {
             let flip = move |state: &mut S| {
@@ -217,7 +217,11 @@ fn commit(commit: &Commit, now: u64, k: &Kit) -> El {
         Place::Kept(Some(because)) => Some(format!("보관한 까닭: {}", because.as_str())),
         _ => None,
     };
-    let because = because.map(|because| paragraph(because, theme::SMALL, k.fg.subtle).pb(S2));
+    // Ours, so it stands below the line and not behind it.
+    let because = because.map(|because| {
+        let because = paragraph(because, theme::SMALL, k.fg.subtle);
+        because.pl(S2).pb(S2)
+    });
     let state = stands(sign, words, k);
     let lines = wrote(&commit.wrote, now, k);
     let row = two(lines, state, &commit.id, commit.to_string(), k);

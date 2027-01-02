@@ -10,7 +10,7 @@ use crate::shared::kit::{
     inline, keycaps, label, mark, meanwhile, paragraph, row, secondary, still, switch_item, tabs,
     unfolding, waits_for_another,
 };
-use crate::shared::panel::{acts, meta, named, rows, ruled, section};
+use crate::shared::panel::{acts, meta, named, ruled, section};
 use crate::shared::{Change, Request};
 
 /// What the card of the settings shows.
@@ -133,7 +133,7 @@ fn general<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> Vec<El> {
     vec![
         section("화면", None, k).child(row().pt(S1).child(themes)),
         section("입력과 알림", None, k).child(ruled([vim, notify], k)),
-        section("상태 줄에 보일 것", None, k).child(rows(status)),
+        section("상태 줄에 보일 것", None, k).child(ruled(status, k)),
         section("문제가 있을 때", None, k).child(diagnose),
     ]
 }
@@ -142,7 +142,7 @@ fn shortcuts<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> Vec<El>
     let (panels, rest): (Vec<_>, Vec<_>) = shown.shortcuts.iter().partition(|one| one.panel);
     let list = |shortcuts: Vec<&Shortcut>| {
         let lines = shortcuts.into_iter();
-        rows(lines.map(|one| shortcut(shown, one, k, ask)))
+        ruled(lines.map(|one| shortcut(shown, one, k, ask)), k)
     };
     vec![
         section("대화와 창", None, k).child(list(rest)),

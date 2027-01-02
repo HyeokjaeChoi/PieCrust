@@ -217,7 +217,7 @@ fn folders(environment: &Environment, k: &Kit) -> El {
     let write = std::iter::once(&environment.workspace).chain(&environment.write);
     let write = write.map(|path| (path.as_str(), "쓰기"));
     let read = environment.read.iter().map(|path| (path.as_str(), "읽기"));
-    panel::section("폴더", None, k).child(panel::rows(places(write.chain(read), k)))
+    panel::section("폴더", None, k).child(ruled(places(write.chain(read), k), k))
 }
 
 fn hosts(environment: &Environment, k: &Kit) -> El {
@@ -239,7 +239,7 @@ fn hosts(environment: &Environment, k: &Kit) -> El {
             k,
         ));
     }
-    panel::section("접속할 수 있는 곳", None, k).child(panel::rows(rows))
+    panel::section("접속할 수 있는 곳", None, k).child(ruled(rows, k))
 }
 
 fn runs(environment: &Environment, k: &Kit) -> El {
@@ -253,9 +253,8 @@ fn runs(environment: &Environment, k: &Kit) -> El {
     let instead = environment.instead.iter();
     let instead = instead.map(|model| fact("거부할 때", model.as_str(), k));
     let rows = [fact("샌드박스", environment.sandbox.as_str(), k)].into_iter();
-    panel::section("실행", None, k).child(panel::rows(
-        rows.chain(programs).chain(models).chain(instead),
-    ))
+    let rows = rows.chain(programs).chain(models).chain(instead);
+    panel::section("실행", None, k).child(ruled(rows, k))
 }
 
 /// What the user can let reach out of the sandbox.

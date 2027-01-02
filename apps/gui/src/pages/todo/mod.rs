@@ -9,7 +9,7 @@ use crate::shared::kit::{
     Button, El, Kit, Tx, coded, col, copies_words, label, listed, primary, prose, quiet, row,
     secondary, step_stands, switch_row, waits_for_another,
 };
-use crate::shared::panel::{self, Top, about, details, item, meta, panel, rows, source_mark};
+use crate::shared::panel::{self, Top, about, details, item, meta, panel, ruled, source_mark};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "할 일";
@@ -164,5 +164,5 @@ fn steps(session: &Session, mark: Option<El>, k: &Kit) -> El {
     };
     panel::section("에이전트의 할 일", mark, k)
         .children(none)
-        .child(rows(steps.into_iter().enumerate().map(line)))
+        .child(ruled(steps.into_iter().enumerate().map(line), k))
 }
