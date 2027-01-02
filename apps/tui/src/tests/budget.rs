@@ -143,6 +143,17 @@ impl Running {
 
     /// The same, with another way to read the files that are named.
     fn start_reading(read: Option<ReadFile>) -> Self {
+        let running = Self::opening(read);
+        running.send(Message::Update(Box::new(attached(
+            1,
+            "",
+            Session::default(),
+        ))));
+        running
+    }
+
+    /// The same before it has a session.
+    fn opening(read: Option<ReadFile>) -> Self {
         let (messages, to_loop) = sync_channel(256);
         let (link, far) = link(16);
         #[expect(clippy::disallowed_methods, reason = "a test reads every frame")]
@@ -164,19 +175,13 @@ impl Running {
             }
             drive(&mut app, &to_loop, sender, viewport, output).unwrap()
         });
-        let running = Self {
+        Self {
             messages,
             far,
             frames: written,
             may_write,
             ui,
-        };
-        running.send(Message::Update(Box::new(attached(
-            1,
-            "",
-            Session::default(),
-        ))));
-        running
+        }
     }
 
     fn send(&self, message: Message) {
@@ -202,6 +207,13 @@ impl Running {
     fn frame(&self) -> String {
         String::from_utf8(self.frames.recv().unwrap()).unwrap()
     }
+}
+
+#[test]
+fn budget_screen_is_empty_until_the_session_is_there() {
+    let running = Running::opening(None);
+    let frame = running.frames.recv_timeout(Duration::from_secs(20));
+    assert!(frame.is_ok(), "nothing was drawn");
 }
 
 #[test]
