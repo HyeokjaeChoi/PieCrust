@@ -297,6 +297,29 @@ fn cp12_earlier_prompt_does_not_come_back_or_replaces_what_was_written() {
 }
 
 #[test]
+fn cp12_tui_help_is_cut_in_a_narrow_terminal() {
+    for width in [40, 80] {
+        let mut ui = Ui::new(width, 200);
+        ui.write("?");
+        let shown: String = ui.screen().split_whitespace().collect();
+        let keys = ["작업 중단, 쉴 때는 그대로. 다른 화면에서는 돌아가기"];
+        for words in MENU.iter().map(|entry| entry.about).chain(keys) {
+            let words: String = words.split_whitespace().collect();
+            assert!(shown.contains(&words), "{width}: {words}: {}", ui.screen());
+        }
+    }
+}
+
+#[test]
+fn cp12_tui_command_menu_stops_a_very_narrow_terminal() {
+    for width in 1..24 {
+        let mut ui = Ui::new(width, 24);
+        ui.write("/");
+        ui.key(KeyCode::Down, NONE);
+    }
+}
+
+#[test]
 fn cp12_key_that_help_names_does_something_else() {
     let mut ui = Ui::new(80, 32);
     ui.write("?");

@@ -125,7 +125,7 @@ impl Chat {
             waiting
                 .push("샌드박스 안에서 바로 실행 · 계획 중에도 됨 · 결과는 모델도 봄".to_owned());
         }
-        let (lines, drawn) = attached(&self.tray, &self.reading(), most.into());
+        let (lines, drawn) = attached(&self.tray, &self.reading(), most.into(), self.width);
         waiting.extend(lines);
         waiting.extend(self.voice.as_ref().and_then(|voice| {
             let get = voice.offers_install().then_some(". 받기: /받아쓰기 받기");
@@ -464,7 +464,13 @@ fn asked(question: Option<&Asked>, answers: bool, width: usize) -> Vec<String> {
 
 /// The files that go with the next message, above the input, and those among them that a line
 /// says something of.
-fn attached(tray: &Tray, reading: &[String], most: usize) -> (Vec<String>, Vec<Arc<[u8]>>) {
+fn attached(
+    tray: &Tray,
+    reading: &[String],
+    most: usize,
+    columns: usize,
+) -> (Vec<String>, Vec<Arc<[u8]>>) {
+    const SECRET: &str = "비밀로 보입니다. 보내려면 같은 /첨부를 한 번 더";
     let files = tray.files();
     if files.is_empty() && reading.is_empty() {
         return Default::default();
@@ -473,21 +479,31 @@ fn attached(tray: &Tray, reading: &[String], most: usize) -> (Vec<String>, Vec<A
     let line = |file: &Attachment| {
         let kind = if file.is_image() { "그림" } else { "첨부" };
         let label = Text::new(&file.label());
-        let secret = if file.secret {
-            "  비밀로 보입니다. 보내려면 같은 /첨부를 한 번 더"
-        } else {
-            ""
-        };
-        let line = format!("{kind} · {}{secret}", label.as_str());
-        (line, Some(Arc::clone(&file.bytes)))
+        let mut lines = vec![format!("{kind} · {}", label.as_str())];
+        let beside = format!("{}  {SECRET}", lines[0]);
+        let columns = columns.saturating_sub(theme::INDENT.into());
+        if file.secret && width(&beside) <= columns {
+            lines = vec![beside];
+        } else if file.secret {
+            // The way on is never cut, however long the name is.
+            wrap(SECRET, 0, columns.saturating_sub(2), |start, end| {
+                let words = SECRET.get(start..end).unwrap_or_default();
+                lines.push(format!("  {words}"));
+            });
+        }
+        (lines, Some(Arc::clone(&file.bytes)))
     };
-    let read = |name: &String| (format!("읽는 중 · {}", Text::new(name).as_str()), None);
+    let read = |name: &String| {
+        let line = format!("읽는 중 · {}", Text::new(name).as_str());
+        (vec![line], None)
+    };
     // One that waits for a yes is never among those left out, and one that is being read is not
     // before one that is ready.
     let secrets = files.iter().filter(|file| file.secret);
     let others = files.iter().filter(|file| !file.secret);
     let lines = secrets.map(line).chain(reading.iter().map(read));
-    let (mut lines, drawn): (Vec<_>, Vec<_>) = lines.chain(others.map(line)).take(shown).unzip();
+    let (lines, drawn): (Vec<_>, Vec<_>) = lines.chain(others.map(line)).take(shown).unzip();
+    let mut lines = lines.concat();
     let more = (files.len() + reading.len()).saturating_sub(shown);
     let more = (more > 0).then(|| format!("외 {more}개 · "));
     lines.push(format!("{}/첨부 -: 첨부 빼기", more.unwrap_or_default()));

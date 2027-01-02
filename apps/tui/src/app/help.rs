@@ -4,12 +4,13 @@ use crossterm::event::KeyEvent;
 use piecrust_core::{Session, Source};
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 
 use crate::app::menu::MENU;
 use crate::shared::keys::Key;
 use crate::shared::menu::{Does, Entry, Overlay};
 use crate::shared::scroll::Scroll;
-use crate::shared::text::{indent, paint, paint_clipped, row};
+use crate::shared::text::{indent, paint, row, width, wrap};
 use crate::shared::{Reply, keys, theme};
 
 pub(super) const ENTRY: Entry = Entry {
@@ -65,8 +66,10 @@ const WORDS: &[&str] = &[
     "마우스로 글을 끌어 고르고 복사하는 것은 터미널에서 그대로 됩니다.",
     "tmux에서 mouse를 켰다면 휠 대신 PgUp을 쓰세요.",
 ];
-/// Columns for the labels.
+/// Columns for the labels, where the words stand beside them.
 const LABELS: u16 = 24;
+/// A narrower page has the words below what they explain.
+const BESIDE_FROM: u16 = 60;
 
 /// What a row shows on its left and behind it, or only words. The commands come first: they grow
 /// in number, and everything else is known from other terminals.
@@ -90,6 +93,53 @@ fn rows() -> Vec<(Vec<&'static str>, String)> {
         .chain(blank())
         .chain(words)
         .collect()
+}
+
+/// Words, and how many columns before them.
+type Piece = (u16, String, Style);
+
+/// The page as rows of so many columns.
+fn lines(columns: u16) -> Vec<Vec<Piece>> {
+    let beside = columns >= BESIDE_FROM;
+    let mut lines = Vec::new();
+    for (labels, words) in rows() {
+        let mut line = Vec::new();
+        let mut x = 0;
+        for label in &labels {
+            line.push((x, (*label).to_owned(), theme::ACCENT));
+            x += u16::try_from(width(label) + 1).unwrap_or(u16::MAX);
+        }
+        let mut words = words.as_str();
+        let free = labels.is_empty() && !words.starts_with('/');
+        let from = match (free, beside) {
+            (true, _) => 0,
+            (false, true) => LABELS,
+            (false, false) => {
+                if let Some((name, about)) = words.split_once("  ") {
+                    line.push((x, name.to_owned(), theme::PLAIN));
+                    words = about;
+                }
+                lines.push(std::mem::take(&mut line));
+                theme::INDENT
+            }
+        };
+        let style = if beside || free {
+            theme::PLAIN
+        } else {
+            theme::QUIET
+        };
+        wrap(
+            words,
+            0,
+            columns.saturating_sub(from).into(),
+            |start, end| {
+                let words = words.get(start..end).unwrap_or_default();
+                line.push((from, words.to_owned(), style));
+                lines.push(std::mem::take(&mut line));
+            },
+        );
+    }
+    lines
 }
 
 #[derive(Default)]
@@ -116,19 +166,13 @@ impl Overlay for Help {
         let buffer = frame.buffer_mut();
         let area = indent(area, theme::INDENT);
         // The first row stays empty, as in the list of sessions.
-        let rows = rows();
+        let lines = lines(area.width);
         self.0
-            .fit(rows.len(), usize::from(area.height).saturating_sub(1));
-        for (at, (labels, words)) in self.0.shown(&rows) {
-            let place = row(area, at + 1);
-            let mut x = place.x;
-            for label in labels {
-                let rest = indent(place, x - place.x);
-                x = paint(buffer, rest, label, theme::ACCENT) + 1;
+            .fit(lines.len(), usize::from(area.height).saturating_sub(1));
+        for (at, line) in self.0.shown(&lines) {
+            for (x, words, style) in line {
+                paint(buffer, indent(row(area, at + 1), *x), words, *style);
             }
-            let free = labels.is_empty() && !words.starts_with('/');
-            let words_from = if free { 0 } else { LABELS };
-            paint_clipped(buffer, indent(place, words_from), words, theme::PLAIN);
         }
     }
 }

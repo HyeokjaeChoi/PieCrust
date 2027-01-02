@@ -103,6 +103,31 @@ fn cp12_tui_file_being_read_is_left_out_before_those_that_are_there() {
 }
 
 #[test]
+fn cp12_tui_words_about_a_file_are_cut_in_a_narrow_terminal() {
+    let folder = to_attach("narrow");
+    let mut ui = beside(&folder);
+    name(&mut ui, &folder, "server.pem");
+    ui.read();
+    ui.resize(30, 24);
+    // Without the gaps, for the words may go on in the next row.
+    let words = |ui: &Ui| ui.screen().split_whitespace().collect::<String>();
+    let way = "보내려면같은/첨부를한번더";
+    assert!(words(&ui).contains(way), "{}", ui.screen());
+    ui.write("/첨부 -");
+    ui.key(KeyCode::Enter, NONE);
+    let reads = held(&mut ui);
+    name(&mut ui, &folder, "note.txt");
+    let lets = reads.begins("note.txt").unwrap();
+    ui.write("예");
+    ui.key(KeyCode::Enter, NONE);
+    let said: String = STILL_READING.split_whitespace().collect();
+    assert!(words(&ui).contains(&said), "{}", ui.screen());
+    drop(lets);
+    ui.read();
+    remove(folder);
+}
+
+#[test]
 fn cp07_tui_prompt_goes_without_a_file_that_is_still_being_read() {
     let folder = to_attach("early");
     let asked = Event::Asked {
