@@ -88,11 +88,11 @@ pub(crate) fn coded(words: &str, font: TextStyle, color: rune::Color) -> El {
 /// The same with the marks left in, for words that are shown letter for letter.
 pub(crate) fn literal(words: &str, font: TextStyle, color: rune::Color) -> El {
     let marks: Vec<usize> = words.match_indices('`').map(|(at, _)| at).collect();
-    let paired = marks.len() % 2 == 0;
-    let spans = marks.chunks_exact(2).filter_map(|pair| match pair {
-        [from, to] if paired => Some(Span::new(*from, to + 1).mono()),
-        _ => None,
-    });
+    let spans = match marks.as_chunks::<2>() {
+        (pairs, []) => pairs.iter(),
+        _ => [].iter(),
+    };
+    let spans = spans.map(|[from, to]| Span::new(*from, to + 1).mono());
     paragraph(words, font, color).spans(spans.collect::<Vec<_>>())
 }
 

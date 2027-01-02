@@ -309,7 +309,7 @@ impl Page {
                 let below = format!("{state}{}", branch.unwrap_or_default());
                 let why = entry.and_then(|entry| self.errors.get(&entry.id));
                 let why = why.map(|why| said(&WARNING, k.fg.critical, why.as_str(), k));
-                let actions = entry.into_iter().flat_map(|entry| {
+                let actions = entry.iter().flat_map(|entry| {
                     let open = Command::Open(Open::Existing(entry.id.to_string()));
                     let open = icon_button(k, &glyphs::ARROW_RIGHT, &format!("{OPEN}: {title}"))
                         .help(OPEN)
