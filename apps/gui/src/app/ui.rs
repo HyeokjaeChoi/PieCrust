@@ -662,7 +662,8 @@ fn framed_to(
     }
 }
 
-/// The model chose the address and its words, so the whole address is shown before it is opened.
+/// The model, or whoever wrote a commit status, chose the address, so the whole of it is shown
+/// before it is opened.
 fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
     let buttons = vec![
         button("취소", k).on_press(close).build(k).autofocus(),
@@ -685,7 +686,7 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
         .w_full()
         .gap(S4)
         .child(paragraph(
-            "모델이 쓴 링크입니다. 주소를 확인하세요.",
+            "PieCrust가 만든 링크가 아닙니다. 주소를 확인하세요.",
             theme::BODY,
             k.fg.neutral,
         ))

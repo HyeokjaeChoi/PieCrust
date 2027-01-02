@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossterm::event::KeyEvent;
 use piecrust_client::git::{self, Git, Place, Wrote};
+use piecrust_client::pull;
 use piecrust_client::{Ask, Found};
 use piecrust_core::{Session, Source, Sourced, Text};
 use ratatui::Frame;
@@ -32,6 +33,10 @@ struct Page {
     /// Seconds since 1970 when that came.
     now: u64,
     scroll: Scroll,
+    /// Which of the pushes that a pull request is offered for is picked.
+    picked: usize,
+    /// The agent has proposed a text, as last drawn.
+    written: bool,
 }
 
 struct Line {
@@ -61,6 +66,16 @@ fn quoted(words: impl Into<String>) -> Line {
 }
 
 impl Page {
+    fn offered(&self) -> Vec<(Text, Text)> {
+        let Some(Ok(git)) = &self.found else {
+            return Vec::new();
+        };
+        let offered = pull::offered(git).into_iter();
+        offered
+            .map(|push| (push.repository.clone(), push.branch.clone()))
+            .collect()
+    }
+
     /// Without a repository there is nothing to ask for.
     fn works(&self) -> bool {
         matches!(self.found, Some(Ok(_)))
@@ -109,6 +124,25 @@ impl Page {
         let pushes = git.pushes.iter();
         lines.extend(pushes.map(|push| plain(push.to_string())));
 
+        title(&mut lines, "pull request", None);
+        let offered = pull::offered(git);
+        for (at, push) in offered.iter().enumerate() {
+            let mark = if at == self.picked {
+                theme::PICKED
+            } else {
+                " "
+            };
+            let (repository, branch) = (push.repository.as_str(), push.branch.as_str());
+            lines.push(plain(format!(
+                "{mark} {} · {repository} · {branch}",
+                pull::OPEN
+            )));
+        }
+        if !offered.is_empty() && self.written {
+            lines.push(line(pull::WRITTEN, theme::BUSY));
+        }
+        lines.push(line(pull::ONLY_GITHUB, theme::QUIET));
+
         if git.kept.is_empty() {
             return lines;
         }
@@ -154,6 +188,7 @@ impl Overlay for Page {
             let now = SystemTime::now().duration_since(UNIX_EPOCH);
             self.now = now.map_or(0, |now| now.as_secs());
             self.found = Some(found);
+            self.picked = 0;
         }
     }
 
@@ -168,6 +203,13 @@ impl Overlay for Page {
             hints.push(keys::ENTER.to("커밋 요청"));
             hints.push(keys::OLDER.to("PR에 쓸 글 요청"));
         }
+        let offered = self.offered().len();
+        if offered > 0 {
+            hints.push(keys::YES.to(pull::OPEN));
+        }
+        if offered > 1 {
+            hints.push(keys::NEXT_FILE.to("다음 브랜치"));
+        }
         hints
     }
 
@@ -176,12 +218,22 @@ impl Overlay for Page {
             Reply::Write(git::ASK_FOR_A_COMMIT)
         } else if keys::OLDER.is(key) && self.works() {
             Reply::Write(git::ASK_FOR_A_PR)
+        } else if keys::YES.is(key) {
+            let mut offered = self.offered().into_iter();
+            let picked = offered.nth(self.picked);
+            picked.map_or(Reply::Nothing, |(repository, branch)| {
+                Reply::Pull(repository, branch)
+            })
+        } else if keys::NEXT_FILE.is(key) && self.offered().len() > 1 {
+            self.picked = (self.picked + 1) % self.offered().len();
+            Reply::Redraw
         } else {
             self.scroll.key(key)
         }
     }
 
-    fn draw(&mut self, frame: &mut Frame, area: Rect, _session: &Session) {
+    fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
+        self.written = pull::written(session).is_some();
         let area = indent(area, theme::INDENT);
         let lines = self.lines();
         let mut rows = Vec::new();

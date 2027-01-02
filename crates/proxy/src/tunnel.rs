@@ -10,7 +10,7 @@ use hyper::body::Body;
 use hyper::client::conn::http1::{self, SendRequest};
 use hyper_util::rt::TokioIo;
 use piecrust_policy::browser::{self, Address, Place};
-use piecrust_policy::domain::Host;
+use piecrust_policy::domain::{Host, HostDenial};
 use piecrust_policy::tls::{self, Refusal};
 use piecrust_policy::tunnel::{Denial, is_public, target};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -22,6 +22,16 @@ use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::rustls::pki_types::ServerName;
 
 use crate::{Answer, Question, Shared, leave, refusal};
+
+/// Whether the user has closed this host in their policy, for a request of this process itself.
+pub(crate) fn is_denied(shared: &Shared, host: &Host) -> bool {
+    let policy = shared.policy.lock();
+    match policy.map(|policy| policy.check_host(host)) {
+        Ok(Ok(()) | Err(HostDenial::NotListed | HostDenial::RefusedThisSession)) => false,
+        // After a panic in another thread nothing is known.
+        Ok(Err(HostDenial::DeniedByPolicy)) | Err(_) => true,
+    }
+}
 
 /// A connection to port 443 of `host`: resolved here, every address checked, and the
 /// connection made to an address that was checked, not to the name again.

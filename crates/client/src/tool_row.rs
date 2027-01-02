@@ -32,6 +32,7 @@ pub fn tool_row(name: &str, input: &Text, half: bool) -> Option<ToolRow> {
         "edit" => "고치기",
         "write" => "쓰기",
         "remember" => "기억 제안",
+        "propose_pull_request" => "PR 제안",
         "todo" => "할 일",
         "ask_user" => "질문",
         "propose_plan" => "계획",
@@ -78,6 +79,7 @@ pub fn tool_row(name: &str, input: &Text, half: bool) -> Option<ToolRow> {
         }
         "write" => row(string("path")?, true, ""),
         "remember" => row(string("text")?, false, ""),
+        "propose_pull_request" => row(string("title")?, false, ""),
         "ask_user" => row(string("question")?, false, ""),
         "propose_plan" => row(string("plan")?, false, ""),
         "browser_open" => row(string("url")?, true, ""),
@@ -174,6 +176,11 @@ mod tests {
                 "remember",
                 r#"{"text":"첫 줄\n둘째 줄"}"#,
                 "기억 제안: 첫 줄 … ",
+            ),
+            (
+                "propose_pull_request",
+                r#"{"title":"파서 고치기","body":"b"}"#,
+                "PR 제안: 파서 고치기 ",
             ),
             (
                 "todo",

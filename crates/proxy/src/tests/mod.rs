@@ -15,6 +15,7 @@ mod llm;
 mod makers;
 mod mcp;
 mod oauth;
+mod pull;
 mod push;
 mod search;
 mod serve;

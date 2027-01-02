@@ -21,7 +21,6 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use piecrust_policy::domain::HostDenial;
 use piecrust_policy::mcp::oauth::{
     self, Answer, Attempt, Challenge, Entry, INVALID_GRANT, MAX_ANSWER, OAuth, Refused, Scope, Url,
 };
@@ -525,15 +524,13 @@ enum Body {
 
 /// Whether the user has closed this host in their policy.
 fn allowed(shared: &Shared, url: &Url) -> Result<(), String> {
-    let policy = shared.policy.lock();
-    let checked = policy.map(|policy| policy.check_host(url.host()));
-    match checked {
-        Ok(Ok(()) | Err(HostDenial::NotListed | HostDenial::RefusedThisSession)) => Ok(()),
-        Ok(Err(HostDenial::DeniedByPolicy)) | Err(_) => Err(format!(
+    if tunnel::is_denied(shared, url.host()) {
+        return Err(format!(
             "정책의 denied_domains에 있는 host라서 로그인하지 않습니다: {}",
             url.host()
-        )),
+        ));
     }
+    Ok(())
 }
 
 /// One request over a connection of its own: to port 443 of a public address that has proved its

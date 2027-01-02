@@ -177,6 +177,15 @@ impl Repository {
     pub(crate) fn path(&self, below: &str) -> String {
         format!("/{}/{}.git/{below}", self.owner, self.name)
     }
+
+    pub(crate) fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    /// `owner/name`, as the API of GitHub calls it.
+    pub(crate) fn full_name(&self) -> String {
+        format!("{}/{}", self.owner, self.name)
+    }
 }
 
 impl fmt::Display for Repository {

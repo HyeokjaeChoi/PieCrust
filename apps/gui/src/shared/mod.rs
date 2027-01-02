@@ -110,6 +110,12 @@ pub(crate) enum Request {
         words: Option<String>,
         picture: Option<(&'static str, Vec<u8>)>,
     },
+    /// A page of the repository on GitHub that the engine made, or a constant. It opens at once.
+    Visit(String),
+    /// The page of the pull request of this repository and branch, in the panel of the branches.
+    Pull(Text, Text),
+    /// Back to the page of the branches.
+    ClosePull,
     /// The user wants the server on this port of the sandbox in their own browser.
     Browse(u16),
     /// The user wants to see where they sign in at an MCP server.

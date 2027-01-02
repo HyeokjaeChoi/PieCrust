@@ -9,6 +9,7 @@ use piecrust_client::attach::{
 use piecrust_client::files::Files;
 use piecrust_client::plugins;
 use piecrust_client::points::WAY_BACK;
+use piecrust_client::pull::Unread;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
@@ -113,6 +114,8 @@ pub(crate) struct Chat {
     decoder: Option<Rc<Pictures>>,
     /// Voice input. `None` in a window that was given none.
     pub(super) voice: Option<Dictation>,
+    /// A log that was put into the input, until the user has had it in sight.
+    pub(crate) log: Unread,
     /// The dictated words are to be sent: the conversation by voice.
     sends: bool,
     /// The pictures of the prompts that this window sent with files, by what was written.
@@ -160,6 +163,7 @@ impl Chat {
         let is_new = session.untaken() != self.session.untaken();
         *self = Self {
             voice: self.voice.take(),
+            log: std::mem::take(&mut self.log),
             seat: self.seat,
             workspace,
             folder,
@@ -541,7 +545,11 @@ impl Chat {
             return None;
         }
         let away = self.seat.opening || self.seat.state != State::Attached;
-        let held = card || away || self.reader.is_reading() || self.session.question().is_some();
+        let held = card
+            || away
+            || self.log.waits()
+            || self.reader.is_reading()
+            || self.session.question().is_some();
         let request = if held { None } else { self.submit(false) };
         // Words that were heard begin no goal and ask no side question: only a press does.
         if held || matches!(request, Some(Request::With(..))) {
@@ -582,6 +590,12 @@ impl Chat {
         if let Some(voice) = &mut self.voice {
             voice.seen();
         }
+    }
+
+    /// Call it with every turn of the window: the time of the window, if the input is in sight.
+    pub(crate) fn look_at_log(&mut self, now: Option<f64>) {
+        let now = now.map(|now| Duration::try_from_secs_f64(now).unwrap_or_default());
+        self.log.look(now, self.draft.text.is_empty());
     }
 
     /// Throws away what is under way. Returns whether there was something.

@@ -18,6 +18,7 @@ use crate::mcp::Mcp;
 use crate::memory::{Memory, Remember};
 use crate::plugins::{Candidate, Manage, Plugins};
 use crate::points::{At, Look, Restore, WaysBack};
+use crate::pull::{PullAsk, PullFound};
 use crate::review::{Discarded, Review};
 use crate::terminal::{Screen, TerminalAsk};
 use crate::{Environment, SessionId};
@@ -79,6 +80,8 @@ pub enum Ask {
     Skill(Text, bool),
     /// Shows the user's hooks and plugins, or changes something of them.
     Plugins(Manage),
+    /// Opens a pull request, or reads its CI.
+    Pull(PullAsk),
     /// What the folder at this path would bring as a plugin. It is read and kept until the next
     /// one, and nothing of it runs. The path is absolute or begins with `~/`.
     PluginFolder(String),
@@ -120,6 +123,7 @@ pub enum Found {
     /// All of them after what was asked, or why it did not happen.
     Asides(Result<Asides, Text>),
     Plugins(Result<Box<Plugins>, Text>),
+    Pull(PullFound),
     PluginFolder(Result<Box<Candidate>, Text>),
     /// With an escape for what would not show.
     PluginFile(Text, Result<Text, Text>),
@@ -153,6 +157,7 @@ impl Found {
             Ask::Withdraw(port) => Self::Withdrawn(*port, Err(why)),
             Ask::Aside(_) => Self::Asides(Err(why)),
             Ask::Plugins(_) => Self::Plugins(Err(why)),
+            Ask::Pull(ask) => Self::Pull(PullFound::failed(ask, why)),
             Ask::PluginFolder(_) => Self::PluginFolder(Err(why)),
             Ask::PluginFile { path, .. } => Self::PluginFile(path.clone(), Err(why)),
         }

@@ -69,6 +69,7 @@ pub mod memory;
 mod places;
 pub mod plugins;
 pub mod points;
+pub mod pull;
 pub mod review;
 pub mod servers;
 pub mod terminal;
