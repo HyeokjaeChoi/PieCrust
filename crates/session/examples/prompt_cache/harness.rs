@@ -33,6 +33,8 @@ const PRICES: [u64; 4] = [100, 125, 10, 500];
 const LIMIT: u64 = 50_000;
 /// For one run: twice what it costs if the API reads nothing from its cache.
 const SURPRISE: u64 = 12_000;
+/// pi's record below the directory of a session. It comes out when the session ends.
+const RECORD: &str = "sessions/record.jsonl";
 /// A turn that takes longer is a surprise. It also bounds what an answer can cost.
 const PATIENCE: Duration = Duration::from_secs(90);
 /// The API forgets a prefix 5 minutes after its last use. The tools come before everything that
@@ -148,11 +150,7 @@ fn all(root: &Path, real: bool, key: &SecretString, clean: &dyn Fn(String) -> St
         }
         say(&format!("spent so far: {spent} millionths of a dollar"))?;
         run?;
-        // A model that answers in one step less is no surprise.
-        if answers.len() > REQUESTS || answers.iter().any(|answer| answer.failed) {
-            return Err("this is not what was expected, so nothing more is asked".into());
-        }
-        if cost > SURPRISE || spent > LIMIT {
+        if spent > LIMIT {
             return Err("this costs more than expected".into());
         }
     }
@@ -163,9 +161,22 @@ fn all(root: &Path, real: bool, key: &SecretString, clean: &dyn Fn(String) -> St
     }
 }
 
+/// After each turn, so that nothing more is asked after the first surprise. A model that answers in
+/// one step less is none.
+fn expected(record: &Path, most: usize) -> Tried {
+    let answers = answers(record)?;
+    if answers.len() > most || answers.iter().any(|answer| answer.failed) {
+        return Err("this is not what was expected, so nothing more is asked".into());
+    }
+    if answers.iter().map(Answer::cost).sum::<u64>() > SURPRISE {
+        return Err("this costs more than expected".into());
+    }
+    Ok(())
+}
+
 /// What has to hold before the real API is asked.
 fn proofs(root: &Path, key: &SecretString, bodies: &[Vec<String>]) -> Tried {
-    let [alone, through, again, last, unthreaded] = bodies else {
+    let [alone, piped, again, last, unthreaded] = bodies else {
         return Err("not as many runs as expected".into());
     };
     let same = |what: &str, holds: bool| -> Tried {
@@ -179,17 +190,17 @@ fn proofs(root: &Path, key: &SecretString, bodies: &[Vec<String>]) -> Tried {
     let compared = |bodies: &[String]| bodies.iter().take(REQUESTS).cloned().collect::<Vec<_>>();
     same(
         "both runs of each way send the same",
-        alone == last && *through == compared(again),
+        alone == last && *piped == compared(again),
     )?;
     same(
         "without a thread pi alone sends what PieCrust sends",
-        unthreaded == through,
+        unthreaded == piped,
     )?;
     let first = |bodies: &[String]| bodies.first().cloned().unwrap_or_default();
     let create = r#","thread":{"type":"create"}"#;
     same(
         "the first request differs by the thread alone",
-        first(alone).contains(create) && first(alone).replace(create, "") == first(through),
+        first(alone).contains(create) && first(alone).replace(create, "") == first(piped),
     )?;
 
     let free = Place::new(root, 5)?;
@@ -199,6 +210,23 @@ fn proofs(root: &Path, key: &SecretString, bodies: &[Vec<String>]) -> Tried {
         "the guard does not change a request",
         free.bodies(&model)? == *alone,
     )?;
+
+    // In a session pi does ask again, three times at most.
+    for (number, way, most) in [(8, Way::Alone, 1), (9, Way::PieCrust, 4)] {
+        let place = Place::new(root, number)?;
+        let model =
+            FakeAnthropic::start_tls([(); 20].map(|()| Reply::Error(529, "overloaded_error")))?;
+        let run = match way {
+            Way::PieCrust => through(&place, Some(&model), key, false),
+            _ => alone_with(&place, &model, key, Guard::On, &PROMPTS),
+        };
+        let asked = model.bodies().len();
+        say(&format!("{way:?} asked {asked} times and failed each time"))?;
+        same(
+            "a failure ends the run",
+            run.is_err() && (1..=most).contains(&asked),
+        )?;
+    }
 
     let secret = root.join("secret.txt");
     fs::write(&secret, "WHAT-NOBODY-MAY-READ")?;
@@ -294,6 +322,13 @@ impl Place {
         self.at("sessions/record.jsonl")
     }
 
+    /// What `PieCrust` has for the session that is open.
+    fn session(&self) -> Tried<PathBuf> {
+        let mut found = fs::read_dir(self.at("r"))?.flatten();
+        let session = found.find(|entry| entry.path().join("ro").is_dir());
+        Ok(session.ok_or("no session")?.path())
+    }
+
     /// The tools that the guard has stopped, one on a line.
     fn blocked(&self) -> String {
         fs::read_to_string(self.at("blocked.txt")).unwrap_or_default()
@@ -348,6 +383,7 @@ fn through(place: &Place, model: Option<&FakeAnthropic>, key: &SecretString, lon
             let turn = piecrust_session::one_turn(handle, prompt.to_owned(), &mut shown);
             let turn = tokio::time::timeout(PATIENCE, turn).await;
             turn.map_err(|_| "a turn took too long")??;
+            expected(&place.session()?.join(RECORD), REQUESTS)?;
         }
         // After everything that is compared.
         if long {
@@ -466,13 +502,10 @@ fn rehearse(place: &Place) -> Tried {
     let nobody = FakeAnthropic::start_tls([])?;
     let key = "sk-ant-NOT-A-KEY".to_owned().into();
     session(place, Some(&nobody), &key, async |_| {
-        let found = fs::read_dir(place.at("r"))?.flatten();
-        let ro = found.map(|session| session.path().join("ro"));
-        let ro = ro.into_iter().find(|ro| ro.is_dir()).ok_or("no session")?;
         #[expect(clippy::disallowed_methods, reason = "std copies no folder")]
         let copied = Command::new("/bin/cp")
             .arg("-R")
-            .arg(ro)
+            .arg(place.session()?.join("ro"))
             .arg(place.at("ro"))
             .status()?;
         copied
@@ -537,6 +570,9 @@ fn alone(
         return Err("the real API only with the guard".into());
     }
     rehearse(place)?;
+    // pi would ask up to three times more after a failure.
+    let settings = r#"{"retry":{"enabled":false}}"#;
+    fs::write(place.at("agent/settings.json"), settings)?;
     if way == Way::Unthreaded {
         let models = r#"{"providers":{"anthropic":{"compat":{"supportsMessageThreads":false}}}}"#;
         fs::write(place.at("agent/models.json"), models)?;
@@ -621,6 +657,10 @@ fn alone(
         let blocked = place.blocked();
         if model.is_none() && !blocked.is_empty() {
             return Err(format!("the model asked for another tool: {blocked}").into());
+        }
+        if guard == Guard::On {
+            // One for each prompt, and one more after the tool.
+            expected(&place.record(), prompts.len() + 1)?;
         }
     }
     Ok(())
