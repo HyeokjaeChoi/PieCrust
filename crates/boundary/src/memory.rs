@@ -6,9 +6,7 @@ use std::fs;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use piecrust_core::Text;
 use piecrust_policy::memory::{self, Entry, Refused};
@@ -16,7 +14,7 @@ use piecrust_protocol::SessionId;
 use piecrust_protocol::memory::{Memory, Note, Remember};
 use serde::{Deserialize, Serialize};
 
-use crate::run_dir::locked;
+use crate::run_dir::{lock_until, open_directory};
 use crate::start::{private_file, small_text};
 
 const FILE: &str = "memory.json";
@@ -90,12 +88,11 @@ pub(crate) fn prompt(state_dir: &Path) -> Result<String, String> {
 
 /// Nobody else changes the notes of this folder while the returned file is open.
 fn alone(state_dir: &Path, patience: Duration) -> io::Result<File> {
-    let (sent, lock) = mpsc::sync_channel(1);
-    let state_dir = state_dir.to_owned();
-    // It waits on after the patience, and lets go at once when it gets the lock.
-    thread::spawn(move || sent.send(locked(&state_dir)).ok());
-    let lock = lock.recv_timeout(patience);
-    lock.map_err(|_| io::Error::other("다른 세션이 붙잡고 있습니다"))?
+    let lock = open_directory(state_dir)?;
+    match lock_until(&lock, Instant::now() + patience)? {
+        true => Ok(lock),
+        false => Err(io::Error::other("다른 세션이 붙잡고 있습니다")),
+    }
 }
 
 /// A file that cannot be read is neither changed nor written over.
@@ -170,7 +167,10 @@ fn view(entries: Vec<Entry>) -> Result<Memory, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
+    use crate::run_dir::locked;
 
     /// A folder that goes with the test.
     struct Folder(PathBuf);
@@ -227,7 +227,13 @@ mod tests {
         let folder = Folder::new("held");
         let held = locked(&folder.0).unwrap();
         assert!(alone(&folder.0, Duration::from_millis(50)).is_err());
+        // Whoever has given up does not get it later, when nobody would own it.
         drop(held);
+        let free = || open_directory(&folder.0).unwrap().try_lock().is_ok();
+        assert!((0..50).all(|_| {
+            thread::yield_now();
+            free()
+        }));
         assert!(alone(&folder.0, PATIENCE).is_ok());
     }
 

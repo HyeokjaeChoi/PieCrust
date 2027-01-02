@@ -10,7 +10,7 @@
 //! session process could then keep it from every later start. The run directory is closed inside.
 
 use std::collections::BTreeSet;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -310,7 +310,7 @@ fn open_lock(directory: &Path) -> io::Result<File> {
         .open(lock_of(directory))
 }
 
-fn open_directory(path: &Path) -> io::Result<File> {
+pub(crate) fn open_directory(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
         .custom_flags(O_DIRECTORY | O_NOFOLLOW)
@@ -322,6 +322,22 @@ pub(crate) fn locked(run_dir: &Path) -> io::Result<File> {
     let lock = open_directory(run_dir)?;
     lock.lock()?;
     Ok(lock)
+}
+
+/// Takes this lock, and waits for another process that has it, but not beyond `until`. `false` if
+/// that one still has it.
+///
+/// It looks again and again. A thread that blocks in the system could not be called back: it would
+/// take the lock after everybody has given up.
+pub(crate) fn lock_until(lock: &File, until: Instant) -> io::Result<bool> {
+    const LOOK: Duration = Duration::from_millis(20);
+    loop {
+        match lock.try_lock() {
+            Err(TryLockError::WouldBlock) if Instant::now() < until => thread::park_timeout(LOOK),
+            Err(TryLockError::WouldBlock) => return Ok(false),
+            taken => return taken.map(|()| true).map_err(io::Error::from),
+        }
+    }
 }
 
 /// The ports of sessions that live, that were killed, or that ended with possible survivors. Code
