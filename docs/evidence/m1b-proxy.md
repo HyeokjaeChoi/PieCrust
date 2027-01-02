@@ -126,15 +126,17 @@ So the proxy holds one spare descriptor from the start. While they are short it 
 
 ## 5. What could not be checked without the real API
 
+S5 has since asked the real API once, on 2027-01-02 on macOS. The last column says what is left after it. The numbers are in [s5-prompt-cache.md](s5-prompt-cache.md).
+
 | What | Checked this far | What is left |
 |---|---|---|
-| prompt cache | Rewriting a body that pi 1.10.0 wrote gives the same bytes. Key order, number notation and escapes equal `JSON.stringify` (`cp06_body_as_pi_writes_it_is_changed_on_the_way`) | Whether the cache tokens equal those of a direct connection. This is S5 of the master plan and needs the owner's key |
-| headers | Only `host`, `content-length`, `content-type`, `accept`, `accept-encoding: identity`, `user-agent: piecrust`, `anthropic-version`, the allowed `anthropic-beta` and `x-api-key` go upstream | Whether the API answers the same without the `user-agent` and `x-stainless-*` that pi used to send |
-| stream | Pieces sent by the fake server reach pi without waiting for the end. When pi leaves, the upstream connection closes | A long stream and ping of the real API |
-| compression | Only `identity` is asked for. If a compressed response comes anyway, it is turned into 502 | Whether the real API keeps to `identity` |
-| key | The value the fake server received as `x-api-key` equals the key given | Whether a real key is accepted |
-| certificates | The key is not sent to a server whose name differs or that an unknown CA signed | Whether the real LLM host is verified with the webpki-roots list |
-| name resolution | The name the proxy hands to the resolver ends with a dot | Whether the operating system's resolver does not add its search list to such a name. The standard says so |
+| prompt cache | Rewriting a body that pi 1.10.0 wrote gives the same bytes. Key order, number notation and escapes equal `JSON.stringify` (`cp06_body_as_pi_writes_it_is_changed_on_the_way`) | Nothing for a short conversation with one model: the cache tokens equal those of a direct connection |
+| headers | Only `host`, `content-length`, `content-type`, `accept`, `accept-encoding: identity`, `user-agent: piecrust`, `anthropic-version`, the allowed `anthropic-beta` and `x-api-key` go upstream | Nothing. The API gives the same answers and counts the same tokens without the `user-agent` and `x-stainless-*` that pi used to send |
+| stream | Pieces sent by the fake server reach pi without waiting for the end. When pi leaves, the upstream connection closes | An answer of 11 seconds came through with its one ping. A silence that only pings fill was not seen |
+| compression | Only `identity` is asked for. If a compressed response comes anyway, it is turned into 502 | Nothing. The real API kept to `identity` in every answer |
+| key | The value the fake server received as `x-api-key` equals the key given | Nothing. A real key is accepted |
+| certificates | The key is not sent to a server whose name differs or that an unknown CA signed | Nothing. The real LLM host is verified with the webpki-roots list |
+| name resolution | The name the proxy hands to the resolver ends with a dot | macOS resolves such a name. Whether its resolver leaves the search list out was not looked at. The standard says so |
 | OS | macOS. Linux and Windows are tests in CI | Real tools on Linux and Windows. When handles run out on Windows |
 
 ## 6. For the owner to decide

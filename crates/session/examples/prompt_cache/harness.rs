@@ -143,10 +143,9 @@ fn all(root: &Path, real: bool, key: &SecretString, clean: &dyn Fn(String) -> St
         spent += cost;
         if let Ok(stream) = fs::read_to_string(place.at("ws/stream.txt")) {
             let head = fs::read_to_string(place.at("ws/head.txt"))?;
-            say(&clean(format!(
-                "the long answer:\n{head}{}",
-                seen(&stream)?
-            )))?;
+            let (seen, cost) = seen(&stream)?;
+            spent += cost;
+            say(&clean(format!("the long answer:\n{head}{seen}")))?;
         }
         say(&format!("spent so far: {spent} millionths of a dollar"))?;
         run?;
@@ -466,8 +465,10 @@ async fn long_answer(handle: &piecrust_session::Handle) -> Tried {
     Ok(())
 }
 
-/// How often each event came and when the first and the last one did, and what the API counted.
-fn seen(stream: &str) -> Tried<String> {
+/// How often each event came and when the first and the last one did, what the API counted, and
+/// what that costs.
+fn seen(stream: &str) -> Tried<(String, u64)> {
+    let mut cost = 0;
     let mut events = BTreeMap::<&str, (usize, &str, &str)>::new();
     let mut said = String::new();
     for line in stream.lines() {
@@ -477,6 +478,11 @@ fn seen(stream: &str) -> Tried<String> {
             let usage = [&data["message"]["usage"], &data["usage"]];
             for usage in usage.into_iter().filter(|usage| !usage.is_null()) {
                 said.push_str(&format!("{usage}\n"));
+                // The last one counts everything. Nothing here is cached.
+                let tokens = ["input_tokens", "output_tokens"]
+                    .map(|name| usage[name].as_u64().unwrap_or_default());
+                let [input, _, _, output] = PRICES;
+                cost = (tokens[0] * input + tokens[1] * output).div_ceil(1_000);
             }
             continue;
         }
@@ -492,7 +498,7 @@ fn seen(stream: &str) -> Tried<String> {
             "{event}: {times} times, second {first} to {last}\n"
         ));
     }
-    Ok(said)
+    Ok((said, cost))
 }
 
 /// Puts what the session process gives pi besides its arguments at the same place for pi alone:
