@@ -210,6 +210,18 @@ pub(crate) static BOT: Icon = Icon {
     view: 24.0,
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></g>"#,
 };
+/// Through what was seen in a page, as strong as the signs beside it. The way out of a panel is an
+/// arrow.
+pub(crate) static BACK: Icon = Icon {
+    name: "back",
+    view: 24.0,
+    body: r#"<path d="M15 4.5L7.5 12L15 19.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+pub(crate) static FORWARD: Icon = Icon {
+    name: "forward",
+    view: 24.0,
+    body: r#"<path d="M9 4.5L16.5 12L9 19.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
 pub(crate) static RELOAD: Icon = Icon {
     name: "rotate-cw",
     view: 24.0,

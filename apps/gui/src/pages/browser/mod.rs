@@ -354,7 +354,7 @@ pub(crate) fn view<S: 'static>(
         .child(chrome::bar(page, k, port).key("browser bar").mt(S2))
         .children(status.map(|status| status.key("browser status")))
         .children(list.map(|list| list.key("browser list")))
-        .children(chrome::notice(page, k).map(|notice| notice.key("browser notice")))
+        .children(chrome::notice(page, k, port).map(|notice| notice.key("browser notice")))
         .children(chrome::elsewhere(page, k, port).map(|open| open.key("browser elsewhere")))
         .children(chrome::question(page, k, port).map(|asks| asks.key("browser question")))
         .child(place(servers, page, k, port, what))

@@ -2,17 +2,17 @@
 //! is, and what the page or the session process says. What a page wrote is drawn as text, cut
 //! short, in places that scroll: it pushes nothing out of sight.
 
-use piecrust_client::browser::{Browser, Go, Tab, ToBrowser};
+use piecrust_client::browser::{Browser, Go, Tab, ToBrowser, Watched};
 use piecrust_client::memory::HOLD;
 use piecrust_core::Text;
 
 use super::{Page, own_name, server_of};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    BOT, CAMERA, CROSSHAIR, EXTERNAL, El, InputMode, Key, Kit, LiveRegion, RELOAD, STOP, TextEdit,
-    TextInput, Tx, WARNING, boxed, col, disclosure, dot, el, faint_button, field, glyphs,
-    icon_button, inline, label, mark, paragraph, pressable, primary, quiet, row, scrolling,
-    secondary, tag, told,
+    BACK, BOT, CAMERA, CROSSHAIR, EXTERNAL, El, FORWARD, InputMode, Key, Kit, LiveRegion, RELOAD,
+    STOP, TextEdit, TextInput, Tx, WARNING, boxed, col, disclosure, dot, el, faint_button, field,
+    glyphs, icon_button, inline, label, mark, paragraph, pressable, primary, quiet, row, scrolling,
+    scrolling_marked, secondary, tag, told,
 };
 use crate::shared::panel::{acts, quoted, said};
 use crate::shared::sight::pressed_at;
@@ -232,12 +232,12 @@ pub(super) fn bar<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
             (port.ask)(state, Request::Browser(ToBrowser::Go(to)), tx);
         }
     };
-    let back = icon_button(k, &glyphs::CHEVRON_LEFT, "뒤로")
+    let back = icon_button(k, &BACK, "뒤로")
         .disabled(!tab.is_some_and(|tab| tab.back))
         .press_on_return(true)
         .on_press(go(Go::Back))
         .build(k);
-    let forward = icon_button(k, &glyphs::CHEVRON_RIGHT, "앞으로")
+    let forward = icon_button(k, &FORWARD, "앞으로")
         .disabled(!tab.is_some_and(|tab| tab.forward))
         .press_on_return(true)
         .on_press(go(Go::Forward))
@@ -508,7 +508,11 @@ fn clear(content: El) -> El {
 
 /// What scrolls when there is more of it than its room.
 fn scrolls(k: &Kit, name: &'static str, most: f32, content: impl IntoIterator<Item = El>) -> El {
-    let content = col()
+    scrolling(k, lines(name, most, content))
+}
+
+fn lines(name: &'static str, most: f32, content: impl IntoIterator<Item = El>) -> El {
+    col()
         .key(name)
         .role("group")
         .label(name)
@@ -518,21 +522,40 @@ fn scrolls(k: &Kit, name: &'static str, most: f32, content: impl IntoIterator<It
         .max_h(most)
         .min_h(0.0)
         .shrink()
-        .children(content);
-    scrolling(k, content)
+        .children(content)
 }
 
-pub(super) fn notice(page: &Page, k: &Kit) -> Option<El> {
+pub(super) fn notice<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> Option<El> {
     let notices = [page.said.as_ref(), page.browser.notice.as_ref()];
     let lines = notices.into_iter().flatten().map(|notice| {
         let words = cut(notice.as_str(), WORDS);
         said(&WARNING, k.fg.warning, words, k)
     });
     let lines: Vec<El> = lines.collect();
-    (!lines.is_empty()).then(|| {
-        let lines = scrolls(k, "브라우저의 알림", theme::PAGE_SAYS, lines);
-        clear(lines)
-    })
+    if lines.is_empty() {
+        return None;
+    }
+    let lines = scrolls(k, "브라우저의 알림", theme::PAGE_SAYS, lines);
+    // Any order of the user ends what was said of the last one, and this one changes nothing else.
+    // Only the window that watches is heard.
+    let heard = page.browser.watched == Watched::Here || page.browser.notice.is_none();
+    let close = heard.then(|| {
+        icon_button(k, &glyphs::CLOSE, "알림 닫기")
+            .press_on_return(true)
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                let page = (port.get_mut)(state);
+                page.said = None;
+                let same = ToBrowser::Pick(page.browser.picks);
+                (port.ask)(state, Request::Browser(same), tx);
+            })
+            .build(k)
+    });
+    // In the line of the first words, and no reason for more height.
+    let over = (theme::UI.line_height - theme::BUTTON) / 2.0;
+    let close = close.map(|close| close.mt(over).mb(over));
+    let lines = lines.grow(1.0).min_w(0.0);
+    let line = row().w_full().min_h(0.0).pr(S2).items_start();
+    Some(clear(line.child(lines).children(close)))
 }
 
 /// Where the page or the user wanted to go and a tab of this kind does not. The agent's page may
@@ -542,8 +565,10 @@ pub(super) fn elsewhere<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -
     // Lines of its own could push the rest out of sight: a line break is drawn as its picture.
     let words = paragraph(whole.replace('\n', "␊"), theme::CODE, k.fg.neutral);
     let words = boxed(k, col().child(words));
-    let words = scrolls(k, "웹 탭에서 열 주소", theme::PAGE_SAYS, [words]);
-    let open = primary("웹 탭에서 열기", k)
+    // With a bar from the start: the data is at the end of a long one.
+    let words = scrolling_marked(k, lines("웹 탭에서 열 주소", theme::PAGE_SAYS, [words]));
+    // No call to do what the policy has stopped.
+    let open = secondary("웹 탭에서 열기", k)
         .on_press(move |state: &mut S, tx: &mut Tx| {
             let open = ToBrowser::Open {
                 address: whole.clone(),
@@ -568,11 +593,14 @@ pub(super) fn elsewhere<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -
 /// approval and does not look like one, and it takes the keyboard from nothing.
 pub(super) fn question<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> Option<El> {
     let asks = page.browser.asks.as_ref()?;
-    const SAYS: &str = "페이지의 말";
+    let whose = match asks.choice {
+        true => "이 페이지가 묻습니다",
+        false => "이 페이지의 메시지",
+    };
     let words = cut(asks.text.as_str(), WORDS);
     let words = quoted(k, paragraph(words, theme::UI, k.fg.neutral));
-    let words = scrolls(k, SAYS, theme::PAGE_SAYS, [words]);
-    let whose = tag(SAYS, theme::SMALL, k.fg.subtle).px(S4);
+    let words = scrolls(k, whose, theme::PAGE_SAYS, [words]);
+    let whose = tag(whose, theme::SMALL, k.fg.subtle).px(S4);
     let (question, has_field) = (asks.number, asks.field.is_some());
     // A no counts at once, as for an approval.
     let reply = move |yes: bool| {

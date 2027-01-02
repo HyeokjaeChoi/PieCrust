@@ -1062,7 +1062,7 @@ fn cp12_gui_question_or_blocked_host_cannot_be_answered() {
     };
     let mut ui = Ui::browsing(WIDE, &asks(true, Some("홍길동")));
     assert!(
-        ui.shows("페이지의 말") && ui.texts().contains(&"이름을 알려 주세요".to_owned()),
+        ui.shows("이 페이지가 묻습니다") && ui.texts().contains(&"이름을 알려 주세요".to_owned()),
         "{:#?}",
         ui.texts()
     );
@@ -1328,7 +1328,7 @@ fn cp24_gui_address_for_a_web_tab_is_shown_in_part_or_opens_another() {
         let middle = "q".repeat(length - start.len() - end.len());
         let address = format!("{start}{middle}{end}");
         let mut browser = running();
-        browser.notice = Some(Text::new("정책이 열지 않은 곳입니다"));
+        browser.notice = Some(Text::new("정책이 막은 주소입니다"));
         browser.elsewhere = Some(Text::new(&address));
         (browser, address)
     };
@@ -1347,6 +1347,12 @@ fn cp24_gui_address_for_a_web_tab_is_shown_in_part_or_opens_another() {
             assert_eq!(ui.answered(), [open]);
         }
     }
+
+    // It can be put away, and nothing opens.
+    let (browser, _) = wanting(600);
+    let mut ui = Ui::browsing(WIDE, &browser);
+    ui.click("button", "알림 닫기");
+    assert_eq!(ui.answered(), [ToBrowser::Pick(false)]);
 
     // A card comes while the button has the keyboard: neither a key nor a click gets through.
     let (browser, address) = wanting(600);

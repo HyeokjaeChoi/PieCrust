@@ -2283,7 +2283,7 @@ async fn cp24_input_of_the_user_does_something_else() {
     ui.clicks(20, 270, 1);
     ui.until("the host", |ui| {
         let closed = |host: &Text| host.as_str() == "not-open.example";
-        ui.seen.blocked.iter().any(closed) && ui.notice() == "정책이 열지 않은 곳입니다"
+        ui.seen.blocked.iter().any(closed) && ui.notice() == "정책이 막은 주소입니다"
     })
     .await;
     let elsewhere = ui.seen.elsewhere.as_ref().map(Text::as_str);
