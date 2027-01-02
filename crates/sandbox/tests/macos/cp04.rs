@@ -7,6 +7,7 @@ use std::net::{TcpListener, UdpSocket};
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
@@ -460,6 +461,48 @@ fn cp04_descriptor_without_a_mark_is_inherited() -> Tried {
     // The twin: the session process has them.
     assert_eq!(itself, format!("{SECRET}{SECRET}{SECRET}"));
     Ok(())
+}
+
+/// Another thread of the session process opens and closes them without a pause, as a library may.
+#[test]
+fn cp04_descriptor_that_is_opened_meanwhile_is_inherited() -> Tried {
+    const OPEN: &str = r#"/usr/bin/perl -MPOSIX -e '
+        for (4 .. 1000) { my $copy = POSIX::dup($_) // next; print "$_ "; POSIX::close($copy) }'"#;
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let policy = machine.policy("")?;
+    let null = File::open("/dev/null").map_err(said)?;
+    let unmarked = |least| {
+        let open = rustix::io::fcntl_dupfd_cloexec(&null, least)?;
+        rustix::io::fcntl_setfd(&open, rustix::io::FdFlags::empty())?;
+        Ok::<_, rustix::io::Errno>(open)
+    };
+    let over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut turn = 0;
+            while !over.load(Ordering::Relaxed) {
+                turn = (turn + 1) % 50;
+                drop(unmarked(50 + turn));
+            }
+        });
+        let seen = (0..20).try_for_each(|_| {
+            // One is there all the time, so that there is always something to keep out.
+            let always = unmarked(200).map_err(said)?;
+            let inside = machine.run(&policy, OPEN)?.stdout;
+            drop(always);
+            (inside.is_empty()).then_some(()).ok_or(inside)
+        });
+        // The twin: without the sandbox the same program has it.
+        let always = unmarked(200).map_err(said);
+        let outside = machine.outside(OPEN);
+        drop(always);
+        over.store(true, Ordering::Relaxed);
+        seen?;
+        assert!(outside?.contains("200 "));
+        Ok(())
+    })
 }
 
 #[test]

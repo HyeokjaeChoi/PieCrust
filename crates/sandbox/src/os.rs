@@ -242,6 +242,21 @@ fn open_descriptors() -> io::Result<Vec<c_int>> {
     std::fs::read_dir("/dev/fd")?.map(number).collect()
 }
 
+/// The descriptors that this process has open. `None` if the system does not say all of them, or
+/// there are too many. It neither allocates nor takes a lock.
+fn open_in_child(into: &mut [libc::proc_fdinfo]) -> Option<&[libc::proc_fdinfo]> {
+    let size = c_int::try_from(size_of_val(into)).ok()?;
+    let buffer = into.as_mut_ptr().cast();
+    // This is no more than getpid.
+    let own = std::process::id().cast_signed();
+    // SAFETY: the buffer is writable for `size` bytes.
+    let written = unsafe { libc::proc_pidinfo(own, libc::PROC_PIDLISTFDS, 0, buffer, size) };
+    // 0 is an error. A full buffer may be one that was too small.
+    let written = usize::try_from(written).ok().filter(|_| written < size)?;
+    into.get(..written / size_of::<libc::proc_fdinfo>())
+        .filter(|open| !open.is_empty())
+}
+
 /// Makes the child lead a new session, without a controlling terminal, and hands it its end of
 /// the lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs. No other
 /// descriptor above it that this process opened reaches the program: std marks its own, but a
@@ -250,19 +265,32 @@ fn open_descriptors() -> io::Result<Vec<c_int>> {
 pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
     let source = lifeline.as_raw_fd();
     let earlier = EARLIER_DESCRIPTORS.get().copied();
+    // The child must not allocate. More than these are rare, and take longer.
+    let mut open = [const {
+        libc::proc_fdinfo {
+            proc_fd: 0,
+            proc_fdtype: 0,
+        }
+    }; 1024];
     let enter = move || {
         // SAFETY: setsid takes no argument and touches no memory.
         if unsafe { libc::setsid() } == -1 {
             return Err(io::Error::last_os_error());
         }
-        // Before the limit sinks: a descriptor may lie above the new one. With no limit at all this
-        // is what the system lets one process have, some ten or hundred thousand quick calls.
-        // SAFETY: getdtablesize takes no argument and touches no memory.
-        let limit = unsafe { libc::getdtablesize() };
-        for descriptor in LIFELINE + 1..limit {
-            // SAFETY: F_SETFD takes an integer and touches no memory. Of a number that is not open
-            // it changes nothing.
-            unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) };
+        let close = |descriptor| {
+            if descriptor > LIFELINE {
+                // SAFETY: F_SETFD takes an integer and touches no memory. Of a number that is not
+                // open it changes nothing.
+                unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) };
+            }
+        };
+        // Before the limit sinks: a descriptor may lie above the new one.
+        match open_in_child(&mut open) {
+            Some(open) => open.iter().for_each(|open| close(open.proc_fd)),
+            // With no limit at all this is what the system lets one process have: some hundred
+            // thousand quick calls, which take 15 ms.
+            // SAFETY: getdtablesize takes no argument and touches no memory.
+            None => (0..unsafe { libc::getdtablesize() }).for_each(close),
         }
         if let Some(earlier) = earlier {
             // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
@@ -272,8 +300,8 @@ pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
         done(unsafe { libc::dup2(source, LIFELINE) })
     };
     // SAFETY: the closure runs in the forked child before exec. It calls only setsid,
-    // getdtablesize, fcntl, setrlimit and dup2, which are system calls that take no lock, and
-    // `last_os_error` reads errno without allocating.
+    // getpid, proc_pidinfo, getdtablesize, fcntl, setrlimit and dup2, which are system calls that
+    // take no lock, and `last_os_error` reads errno without allocating.
     unsafe { command.pre_exec(enter) };
 }
 
@@ -364,6 +392,21 @@ pub(crate) fn remove_variables(names: &[OsString]) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    /// The end of a session goes by it. Without it every pid is asked instead, which takes twenty
+    /// times as long.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a harmless program stands for the one inside"
+    )]
+    fn cp08_process_is_not_in_the_table_of_the_system() {
+        let mut child = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let there = processes();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(there.unwrap().contains(&child.id().cast_signed()));
+    }
+
     /// std marks every descriptor that it opens, and a library may not.
     #[test]
     #[expect(
@@ -387,22 +430,13 @@ mod tests {
             head.output().unwrap().stdout
         };
         assert_eq!(read(true), b"");
+        // More than the system can say at once.
+        let many: Vec<_> = (0..1100)
+            .map_while(|_| File::open("/dev/null").ok())
+            .collect();
+        assert_eq!(read(true), b"", "{} more", many.len());
+        drop(many);
         // The twin.
         assert_eq!(read(false), b"\0\0\0");
     }
 }
-    /// The end of a session goes by it. Without it every pid is asked instead, which takes twenty
-    /// times as long.
-    #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a harmless program stands for the one inside"
-    )]
-    fn cp08_process_is_not_in_the_table_of_the_system() {
-        let mut child = Command::new("/bin/sleep").arg("60").spawn().unwrap();
-        let there = processes();
-        child.kill().unwrap();
-        child.wait().unwrap();
-        assert!(there.unwrap().contains(&child.id().cast_signed()));
-    }
-
