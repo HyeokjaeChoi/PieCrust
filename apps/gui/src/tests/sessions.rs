@@ -421,46 +421,42 @@ fn cp12_gui_state_of_a_session_is_told_by_colour_only() {
     let mut all = list();
     all[1].running = true;
     all[1].approvals = 2;
+    all[2].running = true;
     ui.update(Update::Sessions(all));
-    // The signs of one row: its size and its words.
-    let signs = |ui: &Ui, state: &str| {
+    // The words in the row of one session.
+    let words = |ui: &Ui, n: u64| {
         let elements = ui.window.elements();
         let row = elements.iter().find(|element| {
             let name = element.accessible_name.as_deref();
-            element.role == "button" && name.is_some_and(|name| name.contains(state))
+            element.role == "button"
+                && name.is_some_and(|name| name.starts_with(&format!("질문 {n},")))
         });
-        let under = format!("{}/", row.expect(state).path);
+        let under = format!("{}/", row.unwrap().path);
         let inside = elements
             .into_iter()
             .filter(|element| element.path.starts_with(&under));
         inside
-            .map(|element| (element.rect[2], element.rect[3], element.text))
+            .filter_map(|element| element.text)
             .collect::<Vec<_>>()
     };
-    let dot = |(width, height, text): &(f32, f32, Option<String>)| {
-        (*width, *height) == (theme::LIVE, theme::LIVE) && text.is_none()
-    };
-    let pill = |(width, height, text): &(f32, f32, Option<String>)| {
-        *width >= theme::PILL && *height == theme::PILL && text.is_none()
-    };
-    let count = |(_, _, text): &(f32, f32, Option<String>)| text.as_deref() == Some("2");
-
-    let running = signs(&ui, "질문 1, 지금 열린 세션, 실행 중");
-    let waiting = signs(&ui, "질문 2, 승인 대기 2");
-    let ended = signs(&ui, "질문 3, 끝남");
+    assert_eq!(words(&ui, 2), ["질문 2", "승인 대기 2"]);
+    // Its process lives, and nobody has said that a run goes on.
+    assert_eq!(words(&ui, 3), ["질문 3", "열려 있음"]);
+    let names = ui.names("button");
     assert!(
-        running.iter().any(dot) && !running.iter().any(pill),
-        "{running:?}"
+        !names.iter().any(|name| name.contains("실행 중")),
+        "{names:?}"
     );
-    assert!(
-        waiting.iter().any(pill) && waiting.iter().any(count),
-        "{waiting:?}"
-    );
-    assert!(!waiting.iter().any(dot), "{waiting:?}");
-    assert!(
-        !ended.iter().any(dot) && !ended.iter().any(pill),
-        "{ended:?}"
-    );
+    assert_eq!(words(&ui, 4), ["질문 4", "4분 전"]);
+    // The open one is at work only while its run goes on, and no word of the agent says so.
+    assert_eq!(words(&ui, 1), ["질문 1", "1분 전"]);
+    ui.events(prompt("승인 대기 9"));
+    ui.settle();
+    assert_eq!(words(&ui, 1), ["질문 1", "실행 중"]);
+    ui.events(message(&[Block::Answer("승인 대기 3".into())]));
+    ui.events([Event::RunSettled]);
+    ui.settle();
+    assert_eq!(words(&ui, 1), ["질문 1", "1분 전"]);
 }
 
 const ON_MESSAGE: &str = "여기서 새 세션";

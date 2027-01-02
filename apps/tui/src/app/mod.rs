@@ -1878,7 +1878,8 @@ impl App {
             Page::Sessions => {
                 let folder = self.desk.folder();
                 let folder = folder.as_ref().map(Text::as_str);
-                self.sessions.draw(frame, body, folder, self.desk.id());
+                let open = self.desk.id().map(|id| (id, self.is_busy()));
+                self.sessions.draw(frame, body, folder, open);
             }
             Page::Over => {
                 if let Some((_, over)) = &mut self.over {

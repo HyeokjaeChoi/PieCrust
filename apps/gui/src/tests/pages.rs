@@ -23,7 +23,7 @@ fn cp12_gui_session_cannot_be_found_or_another_one_opens() {
     assert_eq!(
         entries,
         [
-            "파서를 고쳐 줘, 실행 중, 5분 전",
+            "파서를 고쳐 줘, 열려 있음, 5분 전",
             "(빈 대화), 끝남, 2일 전",
             "문구를 다듬어 줘, 끝남, 3시간 전",
         ]
@@ -44,7 +44,7 @@ fn cp12_gui_open_session_looks_like_the_others() {
     ui.update(Update::Sessions(twins(2).collect()));
     assert_eq!(open(&ui), Vec::<String>::new());
     ui.update(attached(2, "~/work", Session::default()));
-    assert_eq!(open(&ui), ["고쳐 줘, 지금 열린 세션, 실행 중, 2분 전"]);
+    assert_eq!(open(&ui), ["고쳐 줘, 지금 열린 세션, 2분 전"]);
     ui.update(Update::Sessions(twins(3).collect()));
     assert_eq!(open(&ui), ["고쳐 줘, 지금 열린 세션, 끝남, 2분 전"]);
 }
@@ -1252,7 +1252,7 @@ fn cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse() {
     }
     for name in [
         "세션",
-        "파서를 고쳐 줘, 실행 중, 5분 전",
+        "파서를 고쳐 줘, 열려 있음, 5분 전",
         "더 보기",
         "바뀐 내용, 파일 3개",
         "대화 기록",

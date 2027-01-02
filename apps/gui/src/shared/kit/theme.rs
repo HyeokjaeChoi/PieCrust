@@ -152,8 +152,6 @@ const ROUND_SHADOW: (f32, f32, f32, f32) = (1.0, 4.0, 0.08, 0.5);
 const MENU_SHADOW: (f32, f32, f32, f32) = (2.0, 10.0, 0.10, 0.68);
 const DIALOG_SHADOW: (f32, f32, f32, f32) = (4.0, 16.0, 0.12, 0.80);
 const SCRIM: f32 = 0.45;
-/// A pill that counts what waits.
-pub(crate) const PILL: f32 = 18.0;
 pub(crate) const LIVE: f32 = 8.0;
 /// More steps of work than this fold into one line once the answer goes on.
 pub(crate) const FEW_STEPS: usize = 2;
@@ -255,8 +253,6 @@ pub(crate) const UI_STRONG: TextStyle = TextStyle::new(14.0, STRONG).lh(20.0);
 pub(crate) const SMALL: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0).features("'tnum' 1");
 pub(crate) const SMALL_STRONG: TextStyle =
     TextStyle::new(12.0, STRONG).lh(18.0).features("'tnum' 1");
-/// A name over the lines that belong to it, as small as they are.
-pub(crate) const SMALL_LABEL: TextStyle = TextStyle::new(12.0, MEDIUM).lh(18.0);
 /// The count on an icon, the one thing smaller than that. Its tooltip says it in words.
 pub(crate) const COUNT: TextStyle = TextStyle::new(10.0, STRONG).lh(14.0);
 pub(crate) const DOT: f32 = 6.0;
@@ -289,7 +285,6 @@ pub(crate) struct Bg {
     /// Only the approval of a host, to keep the kinds of an approval apart.
     pub informative_weak: Color,
     pub warning_weak: Color,
-    pub warning_solid: Color,
 }
 
 #[derive(Clone, Copy)]
@@ -300,7 +295,6 @@ pub(crate) struct Fg {
     pub disabled: Color,
     pub accent: Color,
     pub on_accent: Color,
-    pub on_warning: Color,
     pub link: Color,
     pub critical: Color,
     pub informative: Color,
@@ -383,7 +377,6 @@ impl Kit {
             positive_weak: one(0xEDFAF6, 0x202926),
             informative_weak: one(0xEFF6FF, 0x1B2A3D),
             warning_weak: one(0xFFF6DB, 0x2E2819),
-            warning_solid: one(0xF2B705, 0xE0A91E),
         };
         let mut fg = Fg {
             neutral: one(0x171717, 0xEDEDED),
@@ -392,7 +385,6 @@ impl Kit {
             disabled: one(0xADADAD, 0x5E5E5E),
             accent: blue,
             on_accent: one(0xFFFFFF, 0x141414),
-            on_warning: one(0x2A1F00, 0x2A1F00),
             link: blue,
             critical: one(0xB81F14, 0xFF8A7D),
             informative: blue,

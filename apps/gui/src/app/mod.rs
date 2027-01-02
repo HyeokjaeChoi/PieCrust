@@ -524,7 +524,7 @@ impl App {
             opening: self.desk.is_opening(),
             known: self.desk.id().is_some(),
         };
-        self.sessions.mark(self.desk.id());
+        self.sessions.mark(self.desk.id(), self.chat.goes_on());
         self.approval.leave(self.desk.is_opening());
     }
 

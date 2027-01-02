@@ -441,19 +441,6 @@ pub(crate) fn live(k: &Kit) -> El {
     disc(theme::LIVE, k.fg.accent)
 }
 
-/// So many wait for the user.
-pub(crate) fn waits(k: &Kit, count: usize) -> El {
-    row()
-        .h(theme::PILL)
-        .min_w(theme::PILL)
-        .px(6.0)
-        .center()
-        .radius(theme::PILL / 2.0)
-        .fill(k.bg.warning_solid)
-        .child(tag(count.to_string(), theme::SMALL_STRONG, k.fg.on_warning))
-        .a11y_hidden()
-}
-
 /// Something went wrong.
 pub(crate) fn failed(k: &Kit) -> El {
     mark(&rune_kit::glyphs::CIRCLE_X, k.fg.critical)

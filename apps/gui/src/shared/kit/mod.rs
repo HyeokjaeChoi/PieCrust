@@ -30,9 +30,9 @@ pub(crate) use parts::{
     choosing_button, coded, commanded, copy_button, copyable, danger, dialog_pops, disclosure, dot,
     edged, failed, faint_button, field, floating, gives, grip, icon_button, interface_words,
     keycaps, label, lines, lines_field, listed, live, mark, meanwhile, named, panel, paragraph,
-    path, popping, pressable, primary, quiet, quiet_item, raised, scrolling, scrolls, search_field,
-    side_row, signed, starts, step_line, still, swapping, switch_row, tag, told, turning,
-    unfolding, waiting_item, waits, waits_for_another,
+    path, picker, popping, pressable, primary, quiet, quiet_item, raised, scrolling, scrolls,
+    search_field, side_row, signed, starts, step_line, still, swapping, switch_row, tag, told,
+    turning, unfolding, waiting_item, waits_for_another,
 };
 pub(crate) use pictures::{Picture, Pictures, Raw, page_picture, thumbnail};
 pub(crate) use prose::{copies_words, prose};

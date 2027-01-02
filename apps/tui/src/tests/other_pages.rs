@@ -258,9 +258,13 @@ fn cp12_session_cannot_be_found_or_another_one_opens() {
     ui.draw();
     let (row, _) = ui.find("질문 1").unwrap();
     let about = &ui.rows()[row + 1];
-    assert!(about.contains("실행 중") && about.contains("1시간 전") && about.contains("~/work/s1"));
+    // Its process lives, and nobody has said that a run goes on.
+    for part in ["열려 있음", "1시간 전", "~/work/s1"] {
+        assert!(about.contains(part), "{about}");
+    }
     let (row, _) = ui.find("질문 0").unwrap();
-    assert!(!ui.rows()[row + 1].contains("실행 중"));
+    assert!(ui.rows()[row + 1].contains("끝남"));
+    assert!(!ui.screen().contains("실행 중"), "{}", ui.screen());
 
     // The picked one is on the screen, however long the list is.
     for n in 2..20 {
