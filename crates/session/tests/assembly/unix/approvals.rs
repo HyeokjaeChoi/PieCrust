@@ -405,3 +405,52 @@ pub(crate) fn cp03_killed_session_process_hides_a_push_or_repeats_it() -> Tried 
     same("the panel", ended.collect(), expected)?;
     ui.end()
 }
+
+/// What GitHub said, byte for byte, to a push with a file under `.github/workflows/` and a token
+/// that may not change workflows, on 2027-01-02. It was the token of an Actions run
+/// (docs/evidence, S4).
+const NO_WORKFLOWS: &[u8] = b"0006\x02\x000013\x01000eunpack ok\n00b4\x0100afng refs/heads/check/\
+    workflow-push-target refusing to allow a GitHub App to create or update workflow \
+    `.github/workflows/piecrust-check.yml` without `workflows` permission\n0009\x0100000000";
+
+/// The user says yes, and GitHub says no because the token may not change workflows. Everybody
+/// hears GitHub's reason, nobody hears that the commit arrived, and nothing is sent again.
+pub(crate) fn cp03_refusal_of_a_workflow_by_github_is_called_done_or_loses_its_reason() -> Tried {
+    let root = Root::new()?;
+    let write = "mkdir -p .github/workflows; \
+                 echo 'on: workflow_dispatch' > .github/workflows/piecrust-check.yml; git add .github";
+    let push = "git push origin main:check/workflow-push-target 2>&1; echo \"push $?\"";
+    let script = [bash(&format!("{write}; {COMMIT} three; {push}")), done()];
+    let cloned = Cloned::new(&root, script, |request| match is_push(request) {
+        true => Fate::Refused(NO_WORKFLOWS),
+        false => Fate::Answered,
+    })?;
+    let mut ui = cloned.home.open(cloned.home.new_session())?;
+    ui.submit("go on")?;
+    let question = ui.asked()?;
+    ui.answer(&question, Answer::Approve)?;
+    let id = question.id;
+    same("the yes", ui.approval()?, Event::Approved(id.clone()))?;
+    let why = "refusing to allow a GitHub App to create or update workflow \
+               `.github/workflows/piecrust-check.yml` without `workflows` permission";
+    let ending = Ending::Failed(why.to_owned());
+    same("the end", ui.approval()?, Event::Ended { id, ending })?;
+    ui.until_turn(Turn::Idle)?;
+    // The agent reads what git prints.
+    let inside = output(&ui.session)?;
+    let rejected = format!("! [remote rejected] main -> check/workflow-push-target ({why})");
+    for expected in [&*rejected, "push 1"] {
+        check(inside.contains(expected), expected, &inside)?;
+    }
+    let failed = format!(
+        "승인했지만 실패함 · git push · check/workflow-push-target · github.com/owner/name: {why}"
+    );
+    same("lines about it", lines(&ui.session, &failed), 1)?;
+    let git = answered(&mut ui)?;
+    let pushed = git.commits.iter().any(|commit| commit.pushed);
+    check(!pushed, "a commit counts as pushed", &git.commits)?;
+    let ended = git.pushes.into_iter().map(|push| push.ended);
+    same("the panel", ended.collect(), vec![Pushed::Refused])?;
+    same("pushes", cloned.pushes(), 1)?;
+    ui.end()
+}
