@@ -76,8 +76,9 @@ fn lines(cost: &Cost) -> (Vec<Line>, Vec<Option<Order>>) {
         lines.extend([line(problem, theme::BAD), blank()]);
     }
     lines.push(line("지금까지", theme::STRONG));
-    let facts = cost.lines().into_iter();
-    lines.extend(facts.map(|fact| line(fact, theme::PLAIN)));
+    lines.push(line(format!("{} (추정)", cost.sum()), theme::PLAIN));
+    let facts = cost.facts().into_iter();
+    lines.extend(facts.map(|(name, value)| line(format!("{name}: {value}"), theme::PLAIN)));
 
     lines.extend([blank(), line("한도", theme::STRONG)]);
     let none = (cost.limit.is_some() || cost.damaged)
@@ -94,7 +95,7 @@ fn lines(cost: &Cost) -> (Vec<Line>, Vec<Option<Order>>) {
         lines.extend([
             blank(),
             line(group.title, theme::STRONG),
-            line(group.note, theme::QUIET),
+            line(format!("{} {}", group.note, group.more), theme::QUIET),
         ]);
         for switch in group.switches {
             let choice = Some(choices.len());

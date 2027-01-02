@@ -2,6 +2,7 @@
 //! that say how full its memory is and what it cost, and what opens above them.
 
 use piecrust_client::{Command, StatusPart};
+use piecrust_core::makers::Maker;
 use piecrust_core::status::{Effort, Model, Order, Status};
 use piecrust_core::{Sourced, cost, keys};
 
@@ -9,7 +10,7 @@ use super::model::Chat;
 use super::ui::focus;
 use crate::shared::kit::theme::{self, S1, S2, S3};
 use crate::shared::kit::{
-    El, Kit, Menu, MenuEntry, MenuItem, MenuState, Placement, Tx, col, el, picker, quiet,
+    El, Kit, Menu, MenuEntry, MenuItem, MenuState, Placement, Tx, chosen, col, el, inline, picker,
     quiet_item, tag,
 };
 use crate::shared::{Port, Request};
@@ -25,6 +26,8 @@ pub(crate) struct Menus {
     pub(super) input: f32,
     /// The makers without a key are shown beside the models.
     makers: bool,
+    /// Those with one, whose key can be replaced.
+    keyed: bool,
 }
 
 impl Menus {
@@ -32,7 +35,7 @@ impl Menus {
         self.model.close();
         self.effort.close();
         self.usage.close();
-        self.makers = false;
+        (self.makers, self.keyed) = (false, false);
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -51,6 +54,8 @@ impl Menus {
 
 /// The key of the model that is chosen, in the menu of the models.
 const CHOSEN: &str = "chosen model";
+/// A name of more letters than this takes two lines in the menu, where others have one.
+const LONG_NAME: usize = 26;
 /// What lies above the input. A menu that is longer than that scrolls: over its button it would
 /// take what is under the pointer.
 pub(super) const ABOVE: &str = "above the input";
@@ -90,6 +95,7 @@ pub(super) fn buttons<S: 'static>(
             .label(name)
             .trigger(trigger)
             .min_width(theme::MENU)
+            .max_width(theme::MENU)
             .boundary(if starts { "" } else { ABOVE })
             .open_state(open, move |state: &mut S| {
                 of(&mut (port.get_mut)(state).menus)
@@ -112,10 +118,11 @@ pub(super) fn buttons<S: 'static>(
             focus(tx);
         })
     };
-    let efforts = |menu: Menu, effort: Effort, before: &str| {
+    let efforts = |menu: Menu, effort: Effort, before: &str, width: f32| {
         let offered = status.efforts.iter().map(|offered: &Effort| {
             let words = format!("{before}{}", offered.words());
-            let item = MenuItem::new(words).radio(*offered == effort);
+            let on = *offered == effort;
+            let item = MenuItem::new(words).radio(on).lead(chosen(k, on, width));
             orders(item, Order::Effort(*offered))
         });
         offered.fold(menu, Menu::item)
@@ -126,11 +133,16 @@ pub(super) fn buttons<S: 'static>(
             name.push_str(" · 빠른 모드");
         }
         let offered = |offered: &Model| {
-            let mut item = MenuItem::new(offered.name.as_str()).radio(offered.id == model.id);
+            let on = offered.id == model.id;
+            let name = offered.name.as_str();
+            let mut item = MenuItem::new(name)
+                .radio(on)
+                .lead(chosen(k, on, theme::WIDE_MENU))
+                .wrap(name.chars().count() > LONG_NAME);
             if chat.session.cost().fast.contains(&offered.id) {
                 item = item.description(cost::fast());
             }
-            if offered.id == model.id {
+            if on {
                 item = item.key(CHOSEN);
             }
             orders(item, Order::Model(offered.id.as_str().to_owned()))
@@ -140,7 +152,11 @@ pub(super) fn buttons<S: 'static>(
             .by_maker()
             .into_iter()
             .partition(|(_, models)| !models.is_empty());
+        let with = ready.iter().map(|(maker, _)| *maker);
+        let with: Vec<_> = with.filter(|maker| !maker.is_keyless()).collect();
         let mut menu = picks("모델", name, |menus| &mut menus.model, &chat.menus.model)
+            .min_width(theme::WIDE_MENU)
+            .max_width(theme::WIDE_MENU)
             .on_toggle_tx(|_: &mut S, tx: &mut Tx| reveal_chosen(tx));
         for (nth, (maker, models)) in ready.into_iter().enumerate() {
             // So that a heading is nearer to its own models than to those above it.
@@ -159,26 +175,38 @@ pub(super) fn buttons<S: 'static>(
         }
         // Before pi has said its models, nobody knows which have one. They are a list of their own,
         // so that the models that can be chosen are seen without scrolling.
-        if !status.models.is_empty() && !without.is_empty() {
-            let title = format!("API key가 없는 제공사 {}곳", without.len());
-            let makers = without.into_iter().map(|(maker, _)| {
+        let keys = |title: &str,
+                    makers: Vec<&'static Maker>,
+                    open: bool,
+                    of: fn(&mut Menus) -> &mut bool| {
+            let makers = makers.into_iter().map(|maker| {
                 let item = quiet_item(k, maker.name);
                 MenuEntry::item(item.on_select_tx(move |state: &mut S, tx| {
                     (port.ask)(state, Request::Key(maker), tx);
                 }))
             });
-            let item = quiet_item(k, &title)
-                .submenu(makers.collect(), chat.menus.makers)
+            quiet_item(k, title)
+                .submenu(makers.collect(), open)
                 .on_submenu(move |state: &mut S, open| {
-                    (port.get_mut)(state).menus.makers = open;
-                });
+                    *of(&mut (port.get_mut)(state).menus) = open;
+                })
+        };
+        if !status.models.is_empty() && !without.is_empty() {
+            let title = format!("API key가 없는 제공사 {}곳", without.len());
+            let makers = without.into_iter().map(|(maker, _)| maker).collect();
+            let item = keys(&title, makers, chat.menus.makers, |menus| &mut menus.makers);
             menu = menu.separator().item(item);
+        }
+        if !with.is_empty() {
+            menu = menu.item(keys("API key 바꾸기", with, chat.menus.keyed, |menus| {
+                &mut menus.keyed
+            }));
         }
         let folded = status
             .effort
             .filter(|_| narrow && shows(StatusPart::Effort));
         if let Some(effort) = folded {
-            menu = efforts(menu.separator(), effort, "추론 ");
+            menu = efforts(menu.separator(), effort, "추론 ", theme::WIDE_MENU);
         }
         // Its name is all that can be long.
         let button = menu.build(k, layers);
@@ -194,7 +222,7 @@ pub(super) fn buttons<S: 'static>(
             |menus| &mut menus.effort,
             &chat.menus.effort,
         );
-        efforts(menu, effort, "").build(k, layers)
+        efforts(menu, effort, "", theme::MENU).build(k, layers)
     });
     let usage = status.usage.as_ref().filter(|_| shows(StatusPart::Context));
     let usage = usage.map(|usage| {
@@ -207,7 +235,7 @@ pub(super) fn buttons<S: 'static>(
         let compact = MenuItem::new("대화 압축")
             .description("앞의 대화를 요약해 컨텍스트를 줄입니다")
             .aria_disabled(!chat.session.takes(&Order::Compact));
-        let trigger = quiet(k, k.bg.default, format!("토큰, {words}"), words);
+        let trigger = inline(k, k.bg.default, format!("토큰, {words}"), words);
         menu("토큰", trigger, |menus| &mut menus.usage, &chat.menus.usage)
             .placement(Placement::TopEnd)
             // Over the input, and the gap between it and the button.
@@ -223,7 +251,7 @@ pub(super) fn buttons<S: 'static>(
     // Its panel has the rest.
     let cost = StatusPart::Cost.of(&chat.session);
     let cost = cost.filter(|_| shows(StatusPart::Cost)).map(|words| {
-        quiet(k, k.bg.default, format!("비용, {words}"), words).on_press(
+        inline(k, k.bg.default, format!("비용, {words}"), words).on_press(
             move |state: &mut S, tx: &mut Tx| {
                 (port.ask)(state, Request::Open("cost"), tx);
             },

@@ -48,7 +48,7 @@ To dictate, use the microphone button or ⇧⌘R (Ctrl+Shift+R on Linux) in the 
 
 In the cost panel (⇧⌘E, Ctrl+Shift+E on Linux, `/비용` ("cost") in the terminal UI) you set a cost limit for the session, and turn on fast mode at twice the price and a model that answers instead on a refusal. All are off at first. The cost is an **estimate** counted outside the sandbox, and a request that could exceed the limit is not sent. Limits for a whole account are in each maker's console ([ADR 0015](docs/adr/0015-cost-limit.md)).
 
-Models are chosen per maker with `/모델` ("model") in the terminal UI. Choosing a maker that has no API key shows who receives what and the command that puts the API key in. A conversation goes only to the maker of the model chosen in the session ([ADR 0019](docs/adr/0019-model-makers.md)). A model that runs on this computer, or another server, appears in the list once it is written into `models.toml` ([how](docs/adr/0019-model-makers.md#addresses-written-by-the-user)).
+Models are chosen per maker with `/모델` ("model") in the terminal UI. Choosing a maker that has no API key shows who receives what, and takes the key: the window has a field, the terminal UI shows the command. A conversation goes only to the maker of the model chosen in the session ([ADR 0019](docs/adr/0019-model-makers.md)). A model that runs on this computer, or another server, appears in the list once it is written into `models.toml` ([how](docs/adr/0019-model-makers.md#addresses-written-by-the-user)).
 
 Work that is running goes on to the end even if you close the UI. An idle session ends when the last UI closes, and servers the agent started end then too. The conversation remains and continues when reopened.
 
@@ -58,10 +58,11 @@ Make a separate Anthropic API key that only PieCrust uses and set a spend limit 
 
 ### macOS
 
-Put the Anthropic API key in the Keychain. The command asks for the key. The Keychain may ask for access when a session starts.
+Put the Anthropic API key in the Keychain: in the window with `API key 넣기` ("put in an API key"), or with this command, which asks for the key. The Keychain may ask for access when a session starts ([ADR 0028](docs/adr/0028-key-field.md)).
 
 ```sh
 security add-generic-password -s PieCrust -a anthropic-api-key -T "" -w
+security delete-generic-password -s PieCrust -a anthropic-api-key         # takes it out again
 ```
 
 ### Linux
@@ -73,7 +74,8 @@ sudo apt install bubblewrap git build-essential curl                   # sandbox
 sudo apt install libfontconfig1 libxkbcommon-x11-0 libwayland-client0 \
   libvulkan1 mesa-vulkan-drivers                                       # window. Desktop and WSL Ubuntu have almost all of it
 sudo apt install libsecret-tools gnome-keyring                         # a place to keep the key
-secret-tool store --label=PieCrust service PieCrust account anthropic-api-key
+secret-tool store --label=PieCrust service PieCrust account anthropic-api-key   # or in the window
+secret-tool clear service PieCrust account anthropic-api-key                    # takes it out again
 ```
 
 If `bwrap` is blocked or there can be no Secret Service, the session does not start, and the UI tells you with a command what to do. Fonts are included in PieCrust.

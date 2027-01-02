@@ -7,9 +7,9 @@ use piecrust_client::attach::{
     Attachment, Folders, Picked, Reader, SHOWN_AFTER, STILL_READING, Tray, Waiting, listed, written,
 };
 use piecrust_client::files::Files;
+use piecrust_client::memory::HOLD;
 use piecrust_client::plugins;
 use piecrust_client::points::WAY_BACK;
-use piecrust_client::pull::Unread;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
 use piecrust_client::{
@@ -24,7 +24,7 @@ use crate::shared::kit::theme::{self, FEW_STEPS, S2, S5};
 use crate::shared::kit::{
     ClipboardContent, Copied, Picture, Pictures, Steps, TextEdit, Tx, Waker, starts,
 };
-use crate::shared::sight::Sight;
+use crate::shared::sight::{Held, Sight};
 use crate::shared::{Own, Request, Seat};
 
 const NO_ROOM: &str = "넣으면 256KiB가 넘어 넣지 않았습니다. 쓰던 글은 그대로입니다";
@@ -111,7 +111,7 @@ pub(crate) struct Chat {
     /// The files that go with the next prompt.
     pub(super) tray: Tray,
     /// Reads the files that the user names, off the thread of the window.
-    reader: Reader,
+    pub(super) reader: Reader,
     /// Those of them that are shown as being read.
     shown_reading: Vec<u64>,
     /// Whether the files above the input have reached the screen as they are.
@@ -122,8 +122,9 @@ pub(crate) struct Chat {
     decoder: Option<Rc<Pictures>>,
     /// Voice input. `None` in a window that was given none.
     pub(super) voice: Option<Dictation>,
-    /// A log that was put into the input, until the user has had it in sight.
-    pub(crate) log: Unread,
+    /// A log has come into the input while the user may have been writing there. Until it has stood
+    /// in sight for a while, nothing sends the input: that would send the words of others unread.
+    log: Option<Held>,
     /// The dictated words are to be sent: the conversation by voice.
     sends: bool,
     /// The pictures of the prompts that this window sent with files, by what was written.
@@ -171,7 +172,7 @@ impl Chat {
         let is_new = session.untaken() != self.session.untaken();
         *self = Self {
             voice: self.voice.take(),
-            log: std::mem::take(&mut self.log),
+            log: self.log.take(),
             seat: self.seat,
             workspace,
             folder,
@@ -569,7 +570,7 @@ impl Chat {
         let away = self.seat.opening || self.seat.state != State::Attached;
         let held = card
             || away
-            || self.log.waits()
+            || self.log.is_some()
             || self.reader.is_reading()
             || self.session.question().is_some();
         let request = if held { None } else { self.submit(false) };
@@ -614,10 +615,32 @@ impl Chat {
         }
     }
 
-    /// Call it with every turn of the window: the time of the window, if the input is in sight.
-    pub(crate) fn look_at_log(&mut self, now: Option<f64>) {
-        let now = now.map(|now| Duration::try_from_secs_f64(now).unwrap_or_default());
-        self.log.look(now, self.draft.text.is_empty());
+    pub(crate) fn log_came(&mut self) {
+        self.log = Some(Held::default());
+    }
+
+    /// Call it with every turn of the window, with whether the input is in sight. `of` finds this
+    /// again.
+    pub(crate) fn look_at_log<S: 'static>(
+        &mut self,
+        visible: bool,
+        tx: &mut Tx,
+        of: impl Fn(&mut S) -> &mut Self + 'static,
+    ) {
+        if self.draft.text.is_empty() {
+            self.log = None;
+        }
+        match &mut self.log {
+            Some(log) if visible => log.turn_for(HOLD, tx, move |state| of(state).log.as_mut()),
+            Some(log) => log.lose(),
+            None => {}
+        }
+    }
+
+    /// Whether what was `pressed` then must not send the input. After one that may, all may.
+    pub(super) fn holds_log(&mut self, pressed: Duration) -> bool {
+        self.log.take_if(|log| log.meant_for(HOLD, pressed));
+        self.log.is_some()
     }
 
     /// Throws away what is under way. Returns whether there was something.
@@ -708,6 +731,11 @@ impl Chat {
     }
 
     /// Whether there is work that can be stopped.
+    /// Nothing was said in it yet.
+    pub(crate) fn is_fresh(&self) -> bool {
+        self.seat.state == State::Attached && self.items.is_empty()
+    }
+
     pub(crate) fn is_busy(&self) -> bool {
         self.seat.state == State::Attached && self.session.works()
     }

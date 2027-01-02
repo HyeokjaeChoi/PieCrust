@@ -37,7 +37,7 @@ use tokio::time::timeout;
 use crate::apart::{self, Apart};
 use crate::approvals::{self, Approvals, BringOut, Driver, Unasked};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
-use crate::browser::{Browser, Launcher, Panel, Seat};
+use crate::browser::{self, Browser, Launcher, Panel, Seat};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::costs::{Costs, Division, costs};
 use crate::hooks::{self, Hooks};
@@ -871,7 +871,7 @@ async fn begin(
         servers: servers.clone(),
         policy: Arc::clone(&policy),
         reach,
-        home: home.clone(),
+        folders: browser::folders(&home),
         reader: files.clone().reader(),
     };
     let browser = Browser::new(launcher, pages);

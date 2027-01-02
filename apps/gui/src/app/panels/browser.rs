@@ -15,7 +15,6 @@ pub(super) const PANEL: Panel = Panel {
     width: (440.0, 640.0, 1600.0),
     sign: Some(|app| {
         app.servers.any_runs().then(|| Sign {
-            count: None,
             urgent: false,
             words: "실행 중인 서버 있음".into(),
         })

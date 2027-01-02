@@ -6,12 +6,12 @@ use piecrust_core::goal::{Claim, Goal, MAX_GOAL, MOST_RUNS, Over, USUAL_RUNS};
 use piecrust_core::status::Order;
 use piecrust_core::{Session, Source, Text};
 
-use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    El, Kit, LiveRegion, TextArea, TextEdit, TextInput, Tx, boxed, button, col, field, lines_field,
-    paragraph, primary, row, tag,
+    Button, El, Kit, LiveRegion, TextArea, TextEdit, TextInput, Tx, WARNING, col, field,
+    lines_field, paragraph, primary, progress, quiet, row, secondary, secondary_danger, tag,
 };
-use crate::shared::panel::{self, Top, panel, source_mark};
+use crate::shared::panel::{self, Top, about, field_name, panel, quoted, source_mark};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "목표";
@@ -125,9 +125,8 @@ fn press<S: 'static>(state: &mut S, port: Port<S, Page>, tx: &mut Tx) {
 
 fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Port<S, Page>) -> [El; 2] {
     let get_mut = port.get_mut;
-    let name = |words: &'static str| tag(words, theme::SMALL, k.fg.muted).pb(S1).a11y_hidden();
     let wrong = |words: Option<String>| {
-        let words = words.map(|words| paragraph(words, theme::NOTE, k.fg.critical).pt(S1));
+        let words = words.map(|words| paragraph(words, theme::ABOUT, k.fg.critical).pt(S1));
         col()
             .role("status")
             .live_region(LiveRegion::Polite)
@@ -156,55 +155,72 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Port<S, Page>
     let start =
         primary("목표 시작", k).on_press(move |state: &mut S, tx: &mut Tx| press(state, port, tx));
     let back = session.goal().map(|_| {
-        let back = button("취소", k).on_press(move |state: &mut S, _: &mut Tx| {
+        let back = quiet("취소", k).on_press(move |state: &mut S, _: &mut Tx| {
             get_mut(state).anew = false;
         });
-        row().pt(S2).child(back.build(k))
+        back.build(k)
     });
     let form = col()
         .w_full()
-        .child(name(TEXT))
+        .child(field_name(TEXT, k))
         .child(lines_field(text, k).key(TEXT))
         .child(wrong(of_text))
-        .child(name(RUNS).pt(S2))
         .child(
             row()
                 .w_full()
+                .pt(S3)
                 .gap(S2)
                 .center_y()
-                .child(field(runs, k).grow(1.0).min_w(0.0))
-                .child(start.build(k)),
+                .child(tag(RUNS, theme::ABOUT, k.fg.neutral).a11y_hidden())
+                .child(field(runs, k).w(theme::NUMBER)),
         )
         .child(wrong(of_runs))
-        .children(back);
-    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
+        .child(
+            row()
+                .w_full()
+                .pt(S4)
+                .gap(S2)
+                .child(start.build(k))
+                .children(back),
+        );
     let limit = session.cost().limit.is_none();
-    let limit =
-        limit.then(|| note("비용 한도가 없습니다. 자리를 비운다면 비용 패널에서 한도도 정하세요"));
-    let about = col()
+    let limit = limit.then(|| {
+        let words = "비용 한도가 없습니다. 자리를 비운다면 비용 패널에서 한도도 정하세요.";
+        panel::said(&WARNING, k.fg.warning, words, k)
+    });
+    let says = col()
         .w_full()
-        .gap(S2)
-        .child(note(
-            "에이전트가 정한 횟수까지 스스로 이어 갑니다. 승인은 지금처럼 하나씩 묻습니다. \
-             작업을 중단하면 목표도 끝납니다",
+        .gap(S3)
+        .child(about(
+            "정한 횟수까지 스스로 이어 갑니다. 승인은 하나씩 묻고, 작업을 중단하면 목표도 끝납니다.",
+            k,
         ))
         .children(limit);
-    [form, about]
+    [form, says]
 }
 
 /// The goal that there is, what is said of it, and what can be done with it.
 fn standing<S: 'static>(goal: &Goal, plans: bool, k: &Kit, port: Port<S, Page>) -> Vec<El> {
-    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
+    // What goes on shows how far it is, and what is over says why.
+    let state = match goal.why_over() {
+        None => col()
+            .gap(S2)
+            .child(paragraph(goal.count(), theme::UI, k.fg.neutral))
+            .child(progress(k, goal.runs(), goal.most())),
+        Some(why) => col()
+            .child(paragraph(why, theme::UI, k.fg.neutral))
+            .child(about(goal.count(), k)),
+    };
     let words = col()
         .key("goal words")
         .w_full()
-        .gap(S1)
+        .gap(S3)
         .child(paragraph(
             goal.text().as_str(),
-            theme::UI_STRONG,
+            theme::BODY_STRONG,
             k.fg.neutral,
         ))
-        .child(paragraph(goal.state(), theme::NOTE, k.fg.muted).role("status"));
+        .child(state.w_full().role("status").label(goal.state()));
     let mut content = vec![words];
     content.extend(goal.claim().map(|claim| claimed(claim, goal.over(), k)));
     content.extend(
@@ -215,22 +231,37 @@ fn standing<S: 'static>(goal: &Goal, plans: bool, k: &Kit, port: Port<S, Page>) 
     let ask = port.ask;
     // Each button has a key of its own, so that what takes the place of another does not take the
     // keyboard from it: a press that was meant to end the goal must not begin it anew.
-    let order = |words: &'static str, order: Order| {
-        button(words, k)
+    let order = |button: Button, words: &'static str, order: Order| {
+        button
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 ask(state, Request::Send(Command::Order(order.clone())), tx);
             })
             .build(k)
             .key(words)
     };
-    let buttons = row().w_full().gap(S2).flex_wrap();
-    let (buttons, below) = if goal.goes() {
-        let buttons = buttons.child(order("목표 끝내기", Order::EndGoal));
-        let below = "도는 실행은 마칩니다. 바로 멈추려면 중단을 누르세요";
-        (buttons, below)
+    let row = || row().w_full().gap(S2);
+    let buttons = if goal.goes() {
+        let end = order(
+            secondary_danger("목표 끝내기", k),
+            "목표 끝내기",
+            Order::EndGoal,
+        );
+        let below = "끝내도 지금 실행은 마칩니다. 바로 멈추려면 중단을 누르세요.";
+        col()
+            // So far down that what comes when the goal is over, and begins it anew, is above it: a
+            // second click on the same place must not press that.
+            .gap(S5)
+            .items_start()
+            .child(about(below, k))
+            .child(end)
     } else if plans {
-        let buttons = buttons.child(order("치우기", Order::EndGoal));
-        (buttons, PLANNING)
+        let away = secondary("치우기", k);
+        let away = order(away, "치우기", Order::EndGoal);
+        row()
+            .center_y()
+            .gap(S4)
+            .child(about(PLANNING, k).grow(1.0))
+            .child(away)
     } else {
         let again = Order::Goal {
             text: goal.text().as_str().to_owned(),
@@ -240,20 +271,20 @@ fn standing<S: 'static>(goal: &Goal, plans: bool, k: &Kit, port: Port<S, Page>) 
             ask(state, Request::Send(Command::Order(again.clone())), tx);
         });
         let get_mut = port.get_mut;
-        let new = button("새 목표 정하기", k).on_press(move |state: &mut S, tx: &mut Tx| {
+        let new = secondary("새 목표 정하기", k).on_press(move |state: &mut S, tx: &mut Tx| {
             let page = get_mut(state);
             (page.anew, page.wrong) = (true, None);
             tx.focus(TEXT, tx.by_keys());
         });
-        // It stands last: a second click on where the goal was ended must not find it.
-        let buttons = buttons
+        let buttons = row()
+            .flex_wrap()
+            .child(go_on.build(k).key("이어 가기"))
             .child(new.build(k).key("새 목표 정하기"))
-            .child(order("치우기", Order::EndGoal))
-            .child(go_on.build(k).key("이어 가기"));
-        (buttons, "이어 가면 실행을 처음부터 다시 셉니다")
+            .child(order(quiet("치우기", k), "치우기", Order::EndGoal));
+        let below = about("이어 가면 실행을 처음부터 다시 셉니다.", k);
+        col().w_full().gap(S2).child(buttons).child(below)
     };
-    let buttons = col().key("goal buttons").w_full().gap(S2).child(buttons);
-    content.push(buttons.child(note(below)));
+    content.push(col().key("goal buttons").w_full().child(buttons));
     content
 }
 
@@ -266,13 +297,13 @@ fn claimed(claim: &Claim, over: Option<Over>, k: &Kit) -> El {
     };
     // The state above says it of this one already.
     let told = claim.reached && over == Some(Over::Claimed);
-    let unchecked = (!told).then(|| paragraph("확인한 것은 아닙니다", theme::NOTE, k.fg.muted));
+    let unchecked = (!told).then(|| about("PieCrust가 확인한 내용은 아닙니다", k));
     said(title, &claim.why, k).children(unchecked)
 }
 
 /// Words from inside, under what they are.
 fn said(title: &'static str, words: &Text, k: &Kit) -> El {
     let words = words.as_str().trim();
-    let words = (!words.is_empty()).then(|| boxed(k, paragraph(words, theme::NOTE, k.fg.neutral)));
+    let words = (!words.is_empty()).then(|| quoted(k, paragraph(words, theme::UI, k.fg.neutral)));
     panel::section(title, Some(source_mark(Source::Inside, k)), k).children(words)
 }

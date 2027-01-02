@@ -12,6 +12,8 @@ use crate::shared::kit::{Key, KeyEvent, KitEnv, Mods, clipboard, theme};
 
 const MODEL: &str = "모델, Claude Sonnet 4.6";
 const PAGE: &str = "MiniMax의 API key";
+const REPLACE: &str = "API key 바꾸기";
+const TERMINAL: &str = "터미널에서 넣기";
 
 impl Ui {
     /// The page of the maker without a key, from the menu of the models.
@@ -56,6 +58,32 @@ fn models(models: impl IntoIterator<Item = (String, String)>) -> Event {
     Event::Reported(Report::Models(models.collect()))
 }
 
+#[test]
+fn cp30_gui_chosen_model_has_no_mark_at_the_end_of_its_row() {
+    for size in [USUAL, SMALL] {
+        let mut ui = Ui::new(size);
+        ui.events(fixtures::status());
+        ui.click("button", MODEL);
+        let all = ui.window.elements();
+        let row = all.iter().find(|element| {
+            let name = element.accessible_name.as_deref();
+            element.role == "menuitemradio" && name == Some("Claude Sonnet 4.6")
+        });
+        let [x, y, width, height] = row.unwrap().rect;
+        let marks = all.iter().filter(|element| {
+            element.role == "icon" && element.rect[1] >= y && element.rect[1] < y + height
+        });
+        let inside = marks.filter(|mark| mark.rect[0] > x && mark.rect[0] < x + width);
+        let ends: Vec<f32> = inside.map(|mark| mark.rect[0] + mark.rect[2]).collect();
+        let [end] = ends[..] else { panic!("{ends:?}") };
+        assert!(
+            (x + width - end - 6.0).abs() < 1.0,
+            "{end} of {}",
+            x + width
+        );
+    }
+}
+
 /// A model of a maker without a key would answer nothing, and a user who puts a key in without
 /// knowing who gets the conversation has not chosen that.
 #[test]
@@ -72,11 +100,11 @@ fn cp30_gui_maker_without_a_key_looks_usable() {
     for name in &rest {
         assert!(!offered.contains(&name.to_string()), "{offered:?}");
     }
-    assert_eq!(ui.names("menuitem"), [without()]);
+    assert_eq!(ui.names("menuitem"), [without(), REPLACE.into()]);
     assert_eq!(headings(&ui), ["Anthropic"]);
     ui.click("menuitem", &without());
     let mut listed = ui.names("menuitem");
-    listed.retain(|name| *name != without());
+    listed.retain(|name| *name != without() && name != REPLACE);
     assert_eq!(listed, rest);
     assert!(!ui.shows(keys::UNTRIED));
     // It can be chosen, and its ink is not that of a choice.
@@ -116,6 +144,15 @@ fn cp30_gui_maker_without_a_key_looks_usable() {
     ui.click("menuitemradio", "MiniMax M4");
     let order = Order::Model("MiniMax-M4".into());
     assert_eq!(ui.sent(), [Command::Order(order)]);
+
+    // A key that is wrong can be replaced, and only where there is one.
+    ui.click("button", MODEL);
+    ui.click("menuitem", REPLACE);
+    let mut listed = ui.names("menuitem");
+    listed.retain(|name| *name != without_of(1) && name != REPLACE);
+    assert_eq!(listed, ["Anthropic", MINIMAX.name]);
+    ui.click("menuitem", MINIMAX.name);
+    assert_eq!(ui.names("dialog"), [PAGE]);
 }
 
 #[test]
@@ -124,10 +161,16 @@ fn cp30_gui_choice_of_a_maker_without_a_key_changes_the_model() {
     ui.events(fixtures::status());
     ui.open_key_page();
     assert_eq!(ui.sent(), []);
-    // The menu gives the keyboard back to its button, and the page shall have it.
-    assert_eq!(ui.keyboard(), "닫기");
-    for key in [Key::Enter, Key::Escape] {
-        ui.press(key);
+    // The menu gives the keyboard back to its button, and the field shall have it.
+    assert!(ui.window.core().has_secure_focus());
+    // Nothing is in it yet.
+    ui.press(Key::Enter);
+    assert_eq!(ui.names("dialog"), [PAGE]);
+    for closes in [
+        |ui: &mut Ui| ui.press(Key::Escape),
+        |ui: &mut Ui| ui.click("button", "닫기"),
+    ] {
+        closes(&mut ui);
         assert_eq!(ui.names("dialog"), [""; 0]);
         assert_eq!(ui.keyboard(), "메시지");
         assert!(ui.names("button").contains(&MODEL.into()));
@@ -136,10 +179,9 @@ fn cp30_gui_choice_of_a_maker_without_a_key_changes_the_model() {
     }
 }
 
-/// It is what the user reads before they give a company their code, and no key goes through the
-/// window.
+/// It is what the user reads before they give a company their code.
 #[test]
-fn cp30_gui_key_page_leaves_a_part_out_or_takes_a_key() {
+fn cp30_gui_key_page_leaves_a_part_out() {
     let squashed = |text: &str| {
         let text = text.split_whitespace().collect::<String>();
         text.replace('`', "")
@@ -147,24 +189,31 @@ fn cp30_gui_key_page_leaves_a_part_out_or_takes_a_key() {
     for size in [USUAL, SMALL, (360.0, 480.0)] {
         let mut ui = Ui::new(size);
         ui.events(fixtures::status());
-        // A narrow window has the models and the efforts in one menu.
-        let fields = ui.names("textbox");
         ui.open_key_page();
+        // First the step that the page is for.
+        let [_, y, _, height] = ui.rect("저장");
+        assert!(y > 0.0 && y + height <= size.1, "{size:?}");
+        assert!(!ui.shows("security add") && !ui.shows("secret-tool store"));
+        ui.tab_to(TERMINAL);
+        ui.press(Key::Enter);
+        // The keyboard has scrolled the card.
+        let mut above = f32::MIN;
         let shown = squashed(&ui.texts().concat());
-        let mut above = 0.0;
         for (title, words) in keys::page(&MINIMAX) {
             let elements = ui.window.elements();
             let head = elements
                 .iter()
                 .find(|element| element.text.as_deref() == Some(title));
-            let [_, y, _, _] = head.unwrap_or_else(|| panic!("{title}")).rect;
-            assert!(y > above, "{title}");
-            above = y;
+            // That of the last part is the line that opens it.
+            if title != "API key 넣기" {
+                let [_, y, _, _] = head.unwrap_or_else(|| panic!("{title}")).rect;
+                assert!(y > above, "{title}");
+                above = y;
+            }
             for line in words.lines() {
                 assert!(shown.contains(&squashed(line)), "{title}: {line}");
             }
         }
-        assert_eq!(ui.names("textbox"), fields, "{size:?}");
         assert_eq!(ui.names("link"), [""; 0]);
         assert_eq!(ui.window.take_url_requests(), [""; 0]);
         // It scrolls inside the card, and the way out stays in sight.
@@ -172,13 +221,7 @@ fn cp30_gui_key_page_leaves_a_part_out_or_takes_a_key() {
         assert!(y > 0.0 && y + height <= size.1, "{size:?}");
         let clipboard = clipboard::memory();
         ui.window.use_clipboard(&clipboard);
-        // By the keyboard, which brings it into sight where the card is low.
-        for _ in 0..4 {
-            if ui.keyboard() == "명령 복사" {
-                break;
-            }
-            ui.press(Key::Tab);
-        }
+        ui.tab_to("명령 복사");
         ui.press(Key::Enter);
         assert_eq!(
             clipboard.text().map(|text| text.to_string()),

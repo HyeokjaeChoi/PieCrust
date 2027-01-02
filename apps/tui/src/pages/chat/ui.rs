@@ -5,6 +5,7 @@ use std::sync::Arc;
 use piecrust_client::attach::{Attachment, Tray};
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::parts;
+use piecrust_client::points::REVIVE;
 use piecrust_client::size;
 use piecrust_client::slash::Offer;
 use piecrust_client::voice::Dictation;
@@ -601,7 +602,7 @@ fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: (Op
             paint_clipped(buffer, inner, &note, theme::BUSY);
         }
         Part::WayBack => {
-            paint_clipped(buffer, inner, "되돌리기 취소: /fork", theme::QUIET);
+            paint_clipped(buffer, inner, &format!("{REVIVE}: /fork"), theme::QUIET);
         }
         Part::Gap => {}
     }

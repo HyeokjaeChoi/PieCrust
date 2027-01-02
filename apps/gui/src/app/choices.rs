@@ -46,6 +46,16 @@ struct Named {
     default: String,
 }
 
+/// The letter on the key that types this Hangul on the Korean keyboard of two sets. rune for
+/// macOS names a key with Cmd by what it types without Cmd.
+pub(super) fn latin(hangul: char) -> Option<char> {
+    // The last seven are with Shift.
+    "ㅁㅠㅊㅇㄷㄹㅎㅗㅑㅓㅏㅣㅡㅜㅐㅔㅂㄱㄴㅅㅕㅍㅈㅌㅛㅋㅃㅉㄸㄲㅆㅒㅖ"
+        .chars()
+        .zip("abcdefghijklmnopqrstuvwxyzqwertop".chars())
+        .find_map(|(typed, letter)| (typed == hangul).then_some(letter))
+}
+
 /// A letter with the command key, and Shift with a letter only: the other signs need it on some
 /// keyboards and not on others.
 pub(super) fn chord(letter: char, shift: bool) -> String {
@@ -112,6 +122,8 @@ pub(super) struct Choices {
     /// one. It is set here alone, so that the words never come without their row.
     problem: Option<(Option<&'static str>, String)>,
     pub(super) takes_key: Option<&'static str>,
+    /// The settings show the page of the shortcuts.
+    pub(super) shortcuts: bool,
     /// What the diagnosis found, once it is there.
     pub(super) checks: Option<Vec<Check>>,
 }
@@ -143,6 +155,7 @@ impl Choices {
             outside: Rc::new(system),
             problem: None,
             takes_key: None,
+            shortcuts: false,
             checks: None,
             steps: Steps::default(),
         };
@@ -199,9 +212,10 @@ impl Choices {
     pub(super) fn change(&mut self, change: Change) {
         self.problem = None;
         self.takes_key = None;
-        if let Change::Capture(takes) = change {
-            self.takes_key = takes;
-            return;
+        match change {
+            Change::Capture(takes) => return self.takes_key = takes,
+            Change::Shortcuts(shown) => return self.shortcuts = shown,
+            _ => {}
         }
         let at = match change {
             Change::Key(id, _) => Some(id),
@@ -224,7 +238,7 @@ impl Choices {
                 let done = rebind(&actions, &mut settings.keys, reserved, id, chord);
                 refused = done.err();
             }
-            Change::Capture(_) => {}
+            Change::Capture(_) | Change::Shortcuts(_) => {}
         };
         let kept = match &self.file {
             Some(file) => file.change(apply),
@@ -249,8 +263,9 @@ impl Choices {
         self.problem = Some((Some(id), why.to_owned()));
     }
 
-    /// Nothing is waited for, and nothing is left to say.
+    /// Nothing is waited for, nothing is left to say, and the settings begin at their first page.
     pub(super) fn forget(&mut self) {
+        self.shortcuts = false;
         (self.problem, self.takes_key) = (None, None);
     }
 
@@ -270,6 +285,7 @@ impl Choices {
             Shortcut {
                 id: named.id,
                 name: named.name,
+                panel: !COMMANDS.iter().any(|(id, ..)| *id == named.id),
                 caps: chord.map(caps).unwrap_or_default(),
                 chosen: chord != Some(&*named.default),
             }
@@ -278,6 +294,7 @@ impl Choices {
             settings: &self.settings,
             shortcuts: shortcuts.collect(),
             takes_key: self.takes_key,
+            keys: self.shortcuts,
             problem: self.problem.as_ref().map(|(at, why)| (*at, why.as_str())),
         }
     }

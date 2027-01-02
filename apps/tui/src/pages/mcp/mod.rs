@@ -73,9 +73,9 @@ type Line = (String, Style, u16);
 
 fn server(shown: McpServer, picked: bool, opened: Option<&str>, lines: &mut Vec<Line>) {
     let style = match shown.tone {
-        Tone::Good => theme::GOOD,
+        Tone::Good | Tone::Runs => theme::GOOD,
         Tone::Bad => theme::BAD,
-        Tone::Plain => theme::PLAIN,
+        Tone::Plain | Tone::Off => theme::PLAIN,
     };
     let mark = if picked { theme::PICKED } else { "" };
     let name = format!("{mark}{} · {}", shown.name, shown.place);

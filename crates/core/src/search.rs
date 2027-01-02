@@ -30,6 +30,8 @@ pub fn switch(session: &Session) -> Option<Switch> {
     (on || by.is_some()).then(|| Switch {
         name: "웹 검색".to_owned(),
         about: by.map(warning).unwrap_or_default(),
+        note: String::new(),
+        prices: Vec::new(),
         on,
         order: Order::Search(order),
     })

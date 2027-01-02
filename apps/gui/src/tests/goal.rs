@@ -218,8 +218,13 @@ fn cp31_gui_goal_that_goes_cannot_be_ended() {
         assert!(!buttons.iter().any(|name| name == other), "{other}");
     }
     assert!(ui.shows("바로 멈추려면 중단을 누르세요"));
+    let [_, ended, _, _] = ui.rect(END);
     ui.click("button", END);
     assert_eq!(ui.sent(), [Command::Order(Order::EndGoal)]);
+    // A second click on the same place does not begin it anew.
+    ui.events([Event::Ordered(Order::EndGoal)]);
+    let [_, top, _, height] = ui.rect(AGAIN);
+    assert!(top + height <= ended, "{top} {height} {ended}");
 }
 
 #[test]
@@ -242,21 +247,23 @@ fn cp31_gui_goal_that_is_over_is_unseen_or_cannot_be_gone_on_with_or_cleared() {
 
 #[test]
 fn cp31_gui_what_the_agent_says_of_the_goal_reads_as_checked() {
-    for (says, state, why) in [
+    for (says, state, unchecked, why) in [
         (
             fixtures::REACHED,
             "에이전트가 이루었다고 말했습니다",
+            UNCHECKED,
             "cargo test -p parser: 4 passed",
         ),
         (
             fixtures::STUCK,
             "에이전트가 사용자 없이는 더 못 한다고 말했습니다",
+            "PieCrust가 확인한 내용은 아닙니다",
             "CRLF 파일의 예제가 없습니다",
         ),
     ] {
         let ui = open(fixtures::goal_session(2, Some(says)));
         assert!(ui.shows(state) && ui.shows(why), "{:#?}", ui.texts());
-        assert!(ui.shows(UNCHECKED), "{:#?}", ui.texts());
+        assert!(ui.shows(unchecked), "{:#?}", ui.texts());
         assert!(ui.shows("샌드박스 안의 내용"), "{:#?}", ui.texts());
     }
 }
@@ -344,6 +351,9 @@ fn cp31_gui_line_above_the_input_does_not_open_the_goal() {
         ui.click("button", line);
         assert!(ui.names("region").iter().any(|name| name == PANEL));
         assert_eq!(ui.sent(), []);
+        // The panel says why it is over. The line says no more than that, and is heard in full.
+        assert!(says.is_none() || ui.shows("멈춤 3/5"), "{:#?}", ui.texts());
+        assert!(ui.names("button").contains(line), "{line}");
     }
 }
 

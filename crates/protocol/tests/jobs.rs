@@ -296,6 +296,16 @@ fn cp10_agent_or_advice_is_shown_as_an_explorer_or_speaks_for_piecrust() {
         let explorers = explored(&note(role)).unwrap();
         assert_eq!(explorers.each[0].1.who.as_str(), who);
     }
+    // A known model of its maker has a name, and no other one can take it.
+    for (model, brief) in [
+        ("anthropic/claude-opus-5-5", "조언 · Opus 5.5"),
+        ("evil/claude-opus-5-5", r#"조언 · "evil/claude-opus-5-5""#),
+        ("anthropic/Opus 5.5", r#"조언 · "anthropic/Opus 5.5""#),
+    ] {
+        let note = note(r#","role":"Advice""#).replace("a/b", model);
+        let explorers = explored(&note).unwrap();
+        assert_eq!(explorers.each[0].1.brief.as_str(), brief);
+    }
     for role in [
         r#","role":"Explorer""#,
         r#","role":{"Agent":1}"#,

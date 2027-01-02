@@ -4,7 +4,7 @@
 use std::time::{Duration, SystemTime};
 
 use piecrust_client::branching::{self, Prompt};
-use piecrust_client::points::{At, Effect, Look, Mark, Restore, WaysBack, warning};
+use piecrust_client::points::{At, Effect, Listed, Look, Mark, REVIVE, Restore, WaysBack, warning};
 use piecrust_client::{Ask, Command, Open, SessionId, days_until, size};
 use piecrust_core::{ItemId, Source, Text};
 
@@ -12,10 +12,10 @@ use super::{App, Dialog};
 use crate::pages::sessions::age_text;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Button, Checkbox, Dialog as Card, El, Kit, TRASH, Tx, boxed, button, chevron, col, failed,
-    label, mark, paragraph, primary, raised, row, scrolling, side_row, tag,
+    Button, Checkbox, Dialog as Card, El, Kit, TRASH, Tx, chevron, col, failed, label, mark,
+    paragraph, primary, quiet, row, scrolling, scrolling_marked, secondary, side_row, tag,
 };
-use crate::shared::panel::source_mark;
+use crate::shared::panel::{about, meta, named, quoted, said, source_mark};
 use crate::shared::sight::Held;
 
 /// How a button of the kit looks.
@@ -27,8 +27,7 @@ type Does = Box<dyn Fn(&mut App, &mut Tx)>;
 const LISTED: &str = "새 세션은 세션 목록에서 열 수 있습니다";
 /// Said when no answer can come any more.
 const UNANSWERED: &str = "새 세션이 만들어졌다면 세션 목록에 있습니다";
-const UNDO_UNANSWERED: &str = "되돌리기를 취소하는 요청의 답을 받지 못했습니다";
-const UNDO: &str = "되돌리기 취소";
+const UNDO_UNANSWERED: &str = "파일을 다시 살리는 요청의 답을 받지 못했습니다";
 /// Said in a new session, where nothing else says what became of the old one.
 pub(super) const OPENED: &str = "앞의 대화로 새 세션을 열었습니다";
 /// The least height of a row in a list that scrolls.
@@ -42,12 +41,13 @@ const ABOUT: [&str; 2] = [
     "앞의 대화로 새 세션을 만들고, 메시지는 입력란에 넣습니다.",
     "대화만이면 이 세션은 그대로 남고, 파일은 바뀌지 않습니다.",
 ];
-/// What the user agrees to who has files put back.
+const ENDS: &str = "이 세션은 실행 중인 작업, 터미널과 함께 끝납니다.";
+/// What the user agrees to who has files put back. All but the end of the session are notes.
 const CONFIRMS: [&str; 4] = [
     "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
-    "이 세션은 실행 중인 작업, 터미널과 함께 끝납니다.",
+    ENDS,
     "커밋과 이미 밖으로 나간 것은 되돌리지 않습니다.",
-    "지금 파일은 30일 동안 남아, 되돌리기를 취소할 수 있습니다.",
+    "지금 파일은 30일 동안 남습니다.",
 ];
 
 pub(super) struct Place {
@@ -97,6 +97,11 @@ impl List {
         chosen
             .filter(|(file, chosen)| **chosen && file.effect == Effect::Goes)
             .count()
+    }
+
+    /// Whether a file goes if it is chosen.
+    fn may_delete(&self) -> bool {
+        matches!(&self.look, Some(Ok(look)) if look.files.iter().any(Listed::deletes))
     }
 
     /// None if no file is chosen.
@@ -382,7 +387,7 @@ pub(super) fn view(
     let waits = waits.filter(|asked| Some(asked.at) == place.at());
     let undoes = restores.is_some() || place.prompt.is_none();
     let title = if undoes {
-        UNDO
+        REVIVE
     } else {
         "이전 대화에서 새 세션"
     };
@@ -426,7 +431,7 @@ pub(super) fn view(
         }
     };
     // A key of its own for each view, so that it gets the keyboard when the view comes.
-    let cancel = button("닫기", k)
+    let cancel = quiet("닫기", k)
         .on_press(super::ui::close)
         .build(k)
         .key(if listing.is_some() {
@@ -441,7 +446,7 @@ pub(super) fn view(
         if listing.is_none() {
             let at = At::Message(prompt.before);
             let open = Box::new(move |app: &mut App, _: &mut Tx| app.list_files(at));
-            buttons.push(action(raised, "파일도 되돌리기", open).key("files-too"));
+            buttons.push(action(secondary, "파일도 되돌리기", open).key("files-too"));
         }
         let goes = waits.is_some_and(|asked| !asked.files);
         let name = if goes {
@@ -450,30 +455,31 @@ pub(super) fn view(
             "대화만으로 새 세션"
         };
         // The list of files has its own yes.
-        let look: Look_ = if listing.is_none() { primary } else { raised };
+        let look: Look_ = if listing.is_none() {
+            primary
+        } else {
+            secondary
+        };
         let only = action(look, name, Box::new(|app, tx| app.confirm(false, tx)));
         buttons.push(only.key("only"));
     }
     if let Some(count) = listing.map(List::count).filter(|count| *count > 0) {
         let name = match restores {
-            _ if waits.is_some_and(|asked| asked.files) => "되돌리는 중".to_owned(),
+            None if waits.is_some_and(|asked| asked.files) => "되돌리는 중".to_owned(),
+            Some(_) if waits.is_some() => "다시 살리는 중".to_owned(),
             None => format!("파일 {count}개 되돌리고 새 세션"),
-            Some(_) => format!("파일 {count}개를 되돌리기 전으로"),
+            Some(_) => format!("파일 {count}개 다시 살리기"),
         };
         let yes = action(primary, &name, Box::new(|app, tx| app.confirm(true, tx)));
-        // What it deletes is said beside it, and wraps with it. Always in sight.
-        let goes = listing.and_then(|list| warning(list.goes()));
-        let goes = goes.map(|words| {
-            let words = tag(words, theme::UI, k.fg.critical);
-            let line = row().gap(S1).center_y();
-            line.child(mark(&TRASH, k.fg.critical)).child(words)
-        });
-        let yes = row()
-            .gap(S3)
-            .center_y()
-            .children(goes)
-            .child(yes.key("confirm"));
         buttons.push(yes.key("yes"));
+    }
+    // What the yes deletes stands over it, always in sight. Its line stays without a chosen file
+    // that goes, so that no button moves under a press.
+    if let Some(list) = listing.filter(|list| list.may_delete()) {
+        let goes = warning(list.goes());
+        let goes = goes.map(|words| said(&TRASH, k.fg.critical, words, k));
+        let line = row().w_full().min_h(theme::UI.line_height).children(goes);
+        buttons.insert(0, line.key("goes"));
     }
     let card = Card::alert("branch", title)
         .width(theme::DIALOG)
@@ -488,11 +494,11 @@ fn message(prompt: &Prompt, k: &Kit) -> El {
     let mut lines = written.as_str().lines();
     let begins = lines.find(|line| !line.trim().is_empty());
     let line = label(begins.unwrap_or("첨부 파일"), theme::UI, k.fg.neutral);
-    boxed(k, row().child(line))
+    quoted(k, line)
 }
 
 fn refusal(why: &Text, k: &Kit) -> El {
-    let words = paragraph(why.as_str(), theme::UI, k.fg.critical)
+    let words = paragraph(why.as_str(), theme::UI, k.fg.neutral)
         .role("alert")
         .label(why.as_str().to_owned());
     row().gap(S2).items_start().child(failed(k)).child(words)
@@ -511,36 +517,41 @@ fn ways_back(ways: &Result<WaysBack, Text>, titled: bool, k: &Kit) -> Option<El>
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default();
     let rows = ways.ways.iter().map(|way| {
-        let words = format!(
-            "{} · 파일 {}개 · {} 남음",
-            age_text(since.saturating_sub(Duration::from_secs(way.at))),
-            way.files,
-            days_until(way.until, now),
-        );
+        let age = age_text(since.saturating_sub(Duration::from_secs(way.at)));
+        let files = format!("파일 {}개", way.files);
+        let left = format!("{} 남음", days_until(way.until, now));
+        let words = format!("{age} · {files} · {left}");
         let at = At::Restore(way.run);
-        let said = label(words.clone(), theme::UI, k.fg.neutral).grow(1.0);
         // It opens its list of files.
-        let line = row().child(said).child(chevron(k, false));
-        let width = theme::DIALOG - 2.0 * S4;
-        side_row(k, k.bg.neutral_weak, words, width, line)
-            .fill(k.bg.neutral_weak.rest)
+        let line = row()
+            .child(named(age, k).shrink_by(0.0))
+            .child(meta(files, k).grow(1.0))
+            .child(meta(left, k).shrink_by(0.0))
+            .child(chevron(k, false));
+        // Its words stand on the edge of the column, and its ground reaches past it.
+        let width = theme::DIALOG - 2.0 * S4 + 2.0 * S2;
+        side_row(k, k.bg.floating, words, width, line)
             .on_press(move |app: &mut App| app.list_files(at))
     });
     let takes = format!("되돌리기 전의 파일이 {}를 씁니다", size(ways.bytes));
     let takes = paragraph(takes, theme::NOTE, k.fg.muted);
     let mark = source_mark(Source::Outside, k);
-    let head = row().gap(S2).center_y().flex_wrap();
+    let head = row()
+        .w_full()
+        .gap(S2)
+        .center_y()
+        .justify_between()
+        .flex_wrap();
     // Where the title of the dialog is the heading, the mark stands by the line.
     let head = match titled {
         true => vec![head.child(takes).child(mark)],
         false => {
-            let heading = label(UNDO, theme::LABEL, k.fg.neutral);
+            let heading = label(REVIVE, theme::LABEL, k.fg.neutral);
             vec![head.child(heading).child(mark), takes]
         }
     };
     let list = col()
         .key("ways")
-        .w_full()
         .gap(S1)
         .shrink()
         .min_h(least(ways.ways.len()))
@@ -553,39 +564,45 @@ fn ways_back(ways: &Result<WaysBack, Text>, titled: bool, k: &Kit) -> Option<El>
             .shrink()
             .min_h(0.0)
             .children(head)
-            .child(scrolling(k, list)),
+            .child(scrolling(k, list).mx(-S2)),
     )
 }
 
 /// The list, what it leaves out, and what the user agrees to with the button under it.
 fn files(mut body: El, list: &List, window: f32, k: &Kit) -> El {
-    let said = |words: &str| paragraph(words, theme::UI, k.fg.neutral);
+    let plain = |words: &str| paragraph(words, theme::UI, k.fg.neutral);
     let look = match &list.look {
         None => {
-            let reading = said("되돌릴 파일을 읽는 중입니다").role("status");
+            let reading = plain("되돌릴 파일을 읽는 중입니다").role("status");
             return body.child(reading.key("reading"));
         }
         Some(Err(why)) => return body.child(refusal(why, k).key("failed")),
         Some(Ok(look)) => look,
     };
-    let count = look.files.len();
-    let count = (count > 0).then(|| tag(format!("파일 {count}개"), theme::SMALL, k.fg.muted));
-    let from = row().key("from").gap(S2).center_y().children(count);
-    let from = from.child(source_mark(Source::Outside, k));
+    let from = source_mark(Source::Outside, k);
     let nameless = (look.nameless > 0).then(|| {
         let stay = format!(
             "이름을 보일 수 없는 파일 {}개는 그대로 둡니다",
             look.nameless
         );
-        said(&stay).key("nameless")
+        about(stay, k).key("nameless")
     });
     if look.files.is_empty() {
-        let empty = said("되돌릴 파일이 없습니다").key("empty");
+        let empty = plain("되돌릴 파일이 없습니다").key("empty");
         return body.child(from).child(empty).children(nameless);
     }
-    // What the list is, close over it.
-    let heading = said(list.at.heading()).key("heading");
-    body = body.child(col().w_full().gap(S1).child(from).child(heading));
+    // What the list is, and who says so, below it where both do not fit.
+    let heading = label(list.at.heading(), theme::LABEL, k.fg.neutral);
+    let heading = row()
+        .key("heading")
+        .w_full()
+        .gap(S2)
+        .center_y()
+        .justify_between()
+        .flex_wrap()
+        .child(heading)
+        .child(from);
+    body = body.child(heading);
     // ponytail: every row is built. Virtual rows if a list of thousands is slow.
     let rows = look.files.iter().zip(&list.chosen).enumerate();
     let rows = rows.map(|(number, (file, chosen))| {
@@ -596,14 +613,21 @@ fn files(mut body: El, list: &List, window: f32, k: &Kit) -> El {
         // Drawn here, so that the path is in the font of paths. The label and the
         // description are what is read out.
         let goes = file.deletes();
-        let ink = if goes { k.fg.critical } else { k.fg.muted };
+        let ink = if goes { k.fg.neutral } else { k.fg.muted };
         let effect = row().gap(S1).center_y();
-        let effect = effect.children(goes.then(|| mark(&TRASH, ink)));
-        let effect = effect.child(tag(words, theme::UI, ink));
+        let effect = effect.children(goes.then(|| mark(&TRASH, k.fg.critical)));
+        let effect = effect.child(tag(words, theme::SMALL, ink));
         let path = paragraph(path.as_str(), theme::CODE, k.fg.neutral).selectable(false);
         let line = row().w_full().gap(S3).items_start();
-        let line = line.child(path.shrink().min_w(0.0)).child(effect);
-        let mut drawn = col().w_full().gap(S1).child(line);
+        // The path takes all the room that there is, so that the effects end at one edge.
+        let line = line
+            .child(path.w(theme::DIALOG).shrink().min_w(0.0))
+            .child(effect.shrink_by(0.0));
+        // Its first line is level with the box.
+        let mut drawn = col()
+            .w_full()
+            .mt((theme::ICON - theme::CODE.line_height) / 2.0)
+            .child(line);
         if let Mark::Offered(why) | Mark::Stays(why) = &file.mark {
             choice = choice.description(why.as_str());
             let why = paragraph(why.as_str(), theme::SMALL, k.fg.muted);
@@ -614,7 +638,8 @@ fn files(mut body: El, list: &List, window: f32, k: &Kit) -> El {
             Mark::Stays(_) => choice.aria_disabled(true),
             _ => choice.on_toggle(move |app: &mut App| app.choose_file(number)),
         };
-        choice.build(k)
+        // The box stands by the path, also over a second line.
+        choice.build(k).w_full().min_h(ROW).items_start()
     });
     let rows = col()
         .key("files")
@@ -629,10 +654,12 @@ fn files(mut body: El, list: &List, window: f32, k: &Kit) -> El {
         .max_h(most(window))
         .children(rows)
         .children(nameless);
-    body = body.child(scrolling(k, rows));
+    body = body.child(scrolling_marked(k, rows));
     if list.count() > 0 {
-        // Read before the button under it, so not in a box and not small.
-        let confirms = CONFIRMS.map(|line| paragraph(line, theme::NOTE, k.fg.neutral));
+        let confirms = CONFIRMS.map(|line| match line == ENDS {
+            true => paragraph(line, theme::NOTE, k.fg.neutral),
+            false => about(line, k),
+        });
         body = body.child(col().key("confirms").w_full().gap(S1).children(confirms));
     }
     body

@@ -222,7 +222,7 @@ fn cp29_tui_plugin_is_turned_on_before_it_was_shown_whole() {
         "\"agents\": PieCrust가 쓰지 않는 종류입니다",
         "description: Rust 코드를 읽고",
         "\"bin/fmt.sh\" · 실행 파일 · 27바이트",
-        "\"server.mjs\" · 5120바이트",
+        "\"server.mjs\" · 5 KiB",
     ] {
         assert!(seen.contains(part), "{part}:\n{seen}");
     }

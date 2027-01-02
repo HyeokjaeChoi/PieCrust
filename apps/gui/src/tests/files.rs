@@ -140,7 +140,10 @@ fn cp12_gui_search_misses_what_is_being_typed() {
     // The panel does not hide the message any more. It still knows the file, and the way back.
     ui.files();
     ui.answer();
+    // Two ways back, one above the other, would be told apart by nobody.
+    assert!(!ui.names("button").contains(&"돌아가기".into()));
     ui.click("button", "파일 목록으로");
+    assert!(ui.names("button").contains(&"돌아가기".into()));
     assert!(ui.names("textbox").contains(&"파일 이름 찾기".into()));
 }
 

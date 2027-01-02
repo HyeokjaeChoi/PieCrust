@@ -316,6 +316,16 @@ impl Session {
     /// Its goal, whether it plans, whether it searches the web and has images made, and what is to do, in one
     /// line. Nothing if there is none of it.
     pub fn aim(&self) -> Option<String> {
+        let mut parts = self.ways();
+        // Nothing moves while it waits, so that is said where a long line is not cut.
+        let first = usize::from(self.waits_for_money());
+        parts.splice(first..first, self.goal.as_ref().map(Goal::line));
+        parts.extend(self.status.todo_line());
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+
+    /// The same without the goal and what is to do, each part alone. What it waits for is the first.
+    pub fn ways(&self) -> Vec<String> {
         let plans = match self.proposal() {
             Some(_) => Some("계획 모드 · 제안한 계획이 기다립니다"),
             None => self.plans.then_some("계획 모드"),
@@ -328,13 +338,8 @@ impl Session {
         let searches = switched("웹 검색", &self.searches, self.search_waits);
         let images = switched(images::NAME, &self.images, self.images_wait);
         let waits = self.waits_for_money().then(|| MONEY_WAITS.to_owned());
-        let goal = self.goal.as_ref().map(Goal::line);
-        // Nothing moves meanwhile, so that is said where a long line is not cut.
-        let parts = waits.into_iter().chain(goal);
-        let parts = parts.chain(plans.map(str::to_owned));
-        let parts = parts.chain(searches).chain(images);
-        let parts: Vec<String> = parts.chain(self.status.todo_line()).collect();
-        (!parts.is_empty()).then(|| parts.join(" · "))
+        let parts = waits.into_iter().chain(plans.map(str::to_owned));
+        parts.chain(searches).chain(images).collect()
     }
 
     pub fn queue(&self) -> &Queue {

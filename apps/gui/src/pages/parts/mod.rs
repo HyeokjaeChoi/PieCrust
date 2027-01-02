@@ -11,12 +11,14 @@ use piecrust_client::parts::{self, Look, Made, Part, Reading, StartParts, State}
 use piecrust_client::{Ask, Command, Found, Open, SessionEntry, SessionId, Yes};
 use piecrust_core::{Session, Source, Text};
 
-use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Copied, El, Kit, LiveRegion, Tx, boxed, button, col, copy_button, glyphs, icon_button,
-    meanwhile, paragraph, quiet, row,
+    Copied, El, Kit, LiveRegion, Stands, Tx, WARNING, coded, col, copy_button, glyphs, icon_button,
+    meanwhile, paragraph, primary, quiet, row, secondary, secondary_danger, stands,
 };
-use crate::shared::panel::{self, Top, panel, source_mark};
+use crate::shared::panel::{
+    self, Top, about, acts, fact, panel, quoted, ruled, said, source_mark, wrote,
+};
 use crate::shared::sight::{Sight, pressed_at};
 use crate::shared::{Port, Request};
 
@@ -195,7 +197,6 @@ impl Page {
 
     /// The texts, what a start means and the button, or why there is none.
     fn offer<S: 'static>(&self, proposal: &[Part], k: &Kit, port: Port<S, Page>) -> Vec<El> {
-        let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
         let placed = move |key: String| {
             move |state: &mut S, rect: [f32; 4]| {
                 (port.get_mut)(state).boxes.insert(key.clone(), rect);
@@ -203,8 +204,8 @@ impl Page {
         };
         let texts = proposal.iter().enumerate().map(|(at, part)| {
             let title = paragraph(part.title.as_str(), theme::UI_STRONG, k.fg.neutral);
-            let text = paragraph(part.text.as_str(), theme::NOTE, k.fg.neutral);
-            let exact = boxed(k, col().w_full().gap(S1).child(title).child(text));
+            let text = paragraph(part.text.as_str(), theme::UI, k.fg.neutral);
+            let exact = quoted(k, col().gap(S1).child(title).child(text)).w_full();
             exact
                 .key(format!("text {at}"))
                 .on_layout(placed(words(part)))
@@ -212,35 +213,43 @@ impl Page {
         let mark = Some(source_mark(Source::Inside, k));
         let proposed = panel::section("제안한 파트", mark, k)
             .gap(S4)
-            .child(paragraph(parts::WARNING, theme::NOTE, k.fg.warning))
             .children(texts);
+        let warning = said(&WARNING, k.fg.warning, parts::WARNING, k);
+        // How much it is, before all that there is to read.
+        let brief = |look: &Look| {
+            let words = paragraph(parts::brief(look), theme::UI_STRONG, k.fg.neutral);
+            let mark = Some(source_mark(Source::Outside, k));
+            panel::section("시작할 세션", mark, k).child(words)
+        };
 
         let mark = Some(source_mark(Source::Outside, k));
-        let means = panel::section("시작하면", mark, k).gap(S4);
+        let means = panel::section("시작하면", mark, k);
         let look = match &self.look {
             Some(look) if self.asked == proposal => look,
-            _ => return vec![proposed, means.child(meanwhile(note(ASKING)))],
+            _ => return vec![warning, proposed, means.child(meanwhile(about(ASKING, k)))],
         };
         let look = match look {
             Ok(look) => look,
             Err(why) => {
-                let why = paragraph(why.as_str(), theme::NOTE, k.fg.warning);
-                return vec![proposed, means.child(why)];
+                let why = said(&WARNING, k.fg.warning, why.as_str(), k);
+                return vec![warning, proposed, means.child(why)];
             }
         };
         let facts = parts::facts(look);
-        let lines = facts.iter().map(|fact| note(fact));
+        let lines = facts.iter().map(|words| match words.split_once(": ") {
+            Some((name, words)) => fact(name, words, k),
+            None => paragraph(words.as_str(), theme::UI, k.fg.neutral),
+        });
         let lines = col()
             .key("facts")
             .w_full()
-            .gap(S1)
             .children(lines)
             .on_layout(placed(facts.join("\n")));
         let shown = StartParts {
             parts: proposal.to_vec(),
             shown: look.clone(),
         };
-        let start = button(&parts::start(look.missing.len()), k)
+        let start = primary(&parts::start(look.missing.len()), k)
             .aria_disabled(!(self.open && !self.starting))
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 let at = pressed_at(tx);
@@ -250,23 +259,23 @@ impl Page {
             })
             .build(k);
         let waits = if self.starting {
-            Some(note(STARTING))
+            Some(about(STARTING, k))
         } else {
-            (!self.reading.read()).then(|| note(parts::UNREAD))
+            (!self.reading.read()).then(|| about(parts::UNREAD, k))
         };
         let costs = look.share.is_none().then(|| {
-            let costs = quiet(k, k.bg.default, COSTS.to_owned(), COSTS.to_owned());
-            let costs = costs.on_press(move |state: &mut S, tx: &mut Tx| {
-                (port.ask)(state, Request::Open("cost"), tx);
-            });
-            row().child(costs)
+            quiet(COSTS, k)
+                .on_press(move |state: &mut S, tx: &mut Tx| {
+                    (port.ask)(state, Request::Open("cost"), tx);
+                })
+                .build(k)
         });
+        let buttons = row().w_full().flex_wrap().pt(S3).gap(S1);
         let means = means
             .child(lines)
-            .child(row().child(start))
-            .children(waits)
-            .children(costs);
-        vec![proposed, means]
+            .child(buttons.child(start).children(costs))
+            .children(waits);
+        vec![brief(look).child(warning.pt(S2)), proposed, means]
     }
 
     /// One line for each part that there is, and what is said about all of them.
@@ -290,16 +299,18 @@ impl Page {
             .map(|(at, (part, entry))| {
                 let title = part.title.as_str();
                 let state = entry.map_or(State::NotStarted, State::of);
-                let ink = match state {
-                    State::Waits(_) => k.fg.accent,
-                    _ => k.fg.muted,
+                let sign = match state {
+                    State::Waits(_) => Stands::Waits,
+                    State::Running => Stands::Runs,
+                    State::NotStarted => Stands::Open,
+                    State::Ended => Stands::Stopped,
                 };
                 let branch = entry.and_then(|entry| entry.branch.as_ref());
                 let branch = branch.map(|branch| format!(" · {}", branch.as_str()));
                 let below = format!("{state}{}", branch.unwrap_or_default());
                 let why = entry.and_then(|entry| self.errors.get(&entry.id));
-                let why = why.map(|why| paragraph(why.as_str(), theme::NOTE, k.fg.critical));
-                let actions = entry.map(|entry| {
+                let why = why.map(|why| said(&WARNING, k.fg.critical, why.as_str(), k));
+                let actions = entry.iter().flat_map(|entry| {
                     let open = Command::Open(Open::Existing(entry.id.to_string()));
                     let open = icon_button(k, &glyphs::ARROW_RIGHT, &format!("{OPEN}: {title}"))
                         .help(OPEN)
@@ -308,7 +319,7 @@ impl Page {
                         .build(k);
                     let begin = (state == State::NotStarted).then(|| {
                         let ids = parts::not_started(sessions);
-                        button(BEGIN, k)
+                        secondary(BEGIN, k)
                             .on_press(send(Command::OpenParts(ids)))
                             .build(k)
                             .label(format!("{BEGIN}: {title}"))
@@ -323,27 +334,22 @@ impl Page {
                             })
                             .build(k)
                     });
-                    row().gap(S1).children(begin).children(copy).child(open)
+                    [begin, copy.map(acts), Some(open)].into_iter().flatten()
                 });
-                let below = row()
-                    .w_full()
-                    .gap(S2)
-                    .center_y()
-                    .child(paragraph(below, theme::SMALL, ink).grow(1.0).min_w(0.0))
-                    .children(actions);
+                let sign = stands(sign, k);
+                let title = coded(title, theme::UI, k.fg.neutral);
+                let below = paragraph(below, theme::SMALL, k.fg.subtle);
+                let why = why.map(|why| why.pb(S2));
                 col()
                     .key(format!("part {at}"))
                     .w_full()
-                    .gap(S1)
-                    .child(boxed(k, paragraph(title, theme::NOTE, k.fg.neutral)))
-                    .child(below)
+                    .child(wrote(k, Some(sign), title, Some(below), actions))
                     .children(why)
             });
         let mark = Some(source_mark(Source::Inside, k));
         panel::section("파트", mark, k)
-            .gap(S4)
-            .children(lines)
-            .child(paragraph(parts::RESULTS, theme::NOTE, k.fg.muted))
+            .child(ruled(lines, k))
+            .child(about(parts::RESULTS, k).pt(S1))
     }
 }
 
@@ -368,11 +374,11 @@ pub(crate) fn view<S: 'static>(
     };
     let mut content = Vec::new();
     if let Some(why) = &page.trouble {
-        let why = paragraph(why.as_str(), theme::NOTE, k.fg.critical);
+        let why = said(&WARNING, k.fg.critical, why.as_str(), k);
         content.push(why.live_region(LiveRegion::Polite));
     }
     match parts::proposal(session) {
-        None => content.push(paragraph(NOTHING, theme::NOTE, k.fg.muted)),
+        None => content.push(about(NOTHING, k)),
         Some(proposal) => {
             let sessions = parts::sessions(entries, lead, &proposal);
             // The button is for the parts that are still to be made.
@@ -390,7 +396,7 @@ pub(crate) fn view<S: 'static>(
     }
     if parts::running(entries, lead).next().is_some() {
         let lead = lead.to_owned();
-        let end = button(parts::END_ALL, k)
+        let end = secondary_danger(parts::END_ALL, k)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 let end = Command::EndParts(lead.clone());
                 ask(state, Request::Send(end), tx);

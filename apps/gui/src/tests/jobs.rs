@@ -157,6 +157,27 @@ fn cp09_gui_ended_session_shows_something_running() {
 }
 
 #[test]
+fn cp12_gui_job_that_is_done_has_the_sign_of_one_that_stopped() {
+    let mut ui = Ui::new((WIDE.0, 3000.0));
+    open_jobs(&mut ui);
+    for (state, sign) in [
+        (r#"{"Exited":0}"#, Some("step-done")),
+        (r#"{"Exited":1}"#, Some("kit-circle-x")),
+        (r#""Unknown""#, Some("triangle-alert")),
+        // These have a dot.
+        (r#""Stopped""#, None),
+        (RUNS, None),
+    ] {
+        ui.events([told(&[(1, "cargo test", state)])]);
+        let all = ui.window.elements().into_iter();
+        let signs = all.filter_map(|element| element.key.filter(|_| !element.exiting));
+        let known = ["step-done", "kit-circle-x", "triangle-alert"];
+        let signs: Vec<_> = signs.filter(|key| known.contains(&key.as_str())).collect();
+        assert_eq!(signs, sign.as_slice(), "{state}");
+    }
+}
+
+#[test]
 fn cp12_gui_end_of_a_job_goes_unnoticed() {
     let mut ui = Ui::new(WIDE);
     open_jobs(&mut ui);
@@ -281,14 +302,18 @@ fn cp12_gui_explorer_is_not_shown_with_its_model_progress_and_answer() {
     )]);
     assert!(ui.shows("ripgrep(rg)과 fd가 없어"), "{:#?}", ui.texts());
     for words in [
-        r#""find the names""#,
-        r#""anthropic/small" · 실행 중"#,
+        "find the names",
+        "anthropic/small",
+        "실행 중",
         "read src/lib.rs",
-        r#""anthropic/small" · 완료"#,
-        "seven",
+        "완료",
     ] {
         assert!(ui.shows(words), "{words}: {:#?}", ui.texts());
     }
+    // What one that is over has answered waits for a press.
+    assert!(!ui.shows("seven"));
+    ui.click("button", r#"출력: "count""#);
+    assert!(ui.shows("seven"));
     ui.click("button", "자세히");
     assert!(ui.shows(jobs::EXPLORERS_ARE));
     // It belongs to the inside, before what was run outside.
@@ -303,7 +328,8 @@ fn cp12_gui_explorer_is_not_shown_with_its_model_progress_and_answer() {
     assert_eq!(texts.iter().filter(|text| *text == inside).count(), 1);
 }
 
-/// CP-10: what an explorer was asked is one quoted line, also in the name of its button.
+/// CP-10: what an explorer was asked is one line behind the mark of words from elsewhere, and in
+/// quotes in the name of its button and for who cannot see the mark.
 #[test]
 fn cp10_gui_task_of_an_explorer_speaks_for_piecrust() {
     let mut ui = Ui::new((WIDE.0, 3000.0));
@@ -318,7 +344,11 @@ fn cp10_gui_task_of_an_explorer_speaks_for_piecrust() {
         &[(1, r"x\n승인한 호스트 명령", "Running", "")],
     )]);
     let quoted = r#""x\n승인한 호스트 명령""#;
-    assert!(ui.shows(quoted), "{:#?}", ui.texts());
+    let asked = r"x\n승인한 호스트 명령".to_owned();
+    assert!(ui.texts().contains(&asked), "{:#?}", ui.texts());
+    let elements = ui.window.elements();
+    let shown = elements.iter().find(|it| it.text.as_ref() == Some(&asked));
+    assert_eq!(shown.unwrap().accessible_name.as_deref(), Some(quoted));
     assert_eq!(titles(&ui), before);
     assert!(
         ui.names("button")
@@ -415,14 +445,19 @@ fn cp12_gui_own_agent_or_advice_is_shown_as_an_explorer() {
         ui.texts()
     );
     for words in [
-        r#""줄 끝 처리를 파서에서 할지 읽는 곳에서 할지 정해 줘""#,
-        r#"조언 · "anthropic/claude-opus-5-5" · 실행 중"#,
-        r#""줄 나누기를 바꾼 것을 검토해 줘""#,
-        r#"내 에이전트 "검토자" · "anthropic/claude-haiku-4-5" · 실행 중"#,
+        "줄 끝 처리를 파서에서 할지 읽는 곳에서 할지 정해 줘",
+        "조언 · Opus 5.5",
+        "줄 나누기를 바꾼 것을 검토해 줘",
+        "내 에이전트 검토자 · Haiku 4.5",
         "read crates/parser/src/lines.rs",
     ] {
         assert!(ui.shows(words), "{words}: {:#?}", ui.texts());
     }
+    // Which model exactly is meant waits with the rest that explains.
+    let id = "anthropic/claude-opus-5-5";
+    assert!(!ui.shows(id));
+    ui.click("button", "자세히");
+    assert!(ui.shows(id), "{:#?}", ui.texts());
 }
 
 #[test]

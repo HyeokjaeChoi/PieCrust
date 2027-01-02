@@ -108,7 +108,7 @@ Almost all of it is pi's own start. When S3 measured only pi inside the sandbox 
 | What | Now |
 |---|---|
 | Reading the key from the Keychain, the product binary | Only compiled. The owner's key is needed. The order in which the key is asked for was checked with a fake function. A start refused because of the policy, the workspace or a program's location does not ask for the key (`cp06_key_is_read_for_a_session_that_is_refused`) |
-| A real model | Not run. To be seen in S5 |
+| A real model | Run in S5, by an example and not by the product binary: [s5-prompt-cache.md](s5-prompt-cache.md) |
 | Linux, Windows | There are no tests of an assembled session. Compiling on this machine with `cfg` changed, `one_turn` and the product binary printed the reason and exited with 1. This is not a run on those OSes |
 | A very large commit left by a dead session | The next start brings it out only for up to 25 seconds. On this machine 1 GB took 15 seconds. Beyond that the directory stays and you are told at every start. Commits of finished turns are already out |
 | The session process is stopped by a signal during the start | Commits just brought out of a dead session are in the repository but do not show on screen |

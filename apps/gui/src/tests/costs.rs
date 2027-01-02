@@ -40,13 +40,28 @@ fn switches(cost: &Cost) -> Vec<Switch> {
 }
 
 /// Whether each checkbox is on, by its name, as a screen reader hears it.
-fn checks(ui: &Ui) -> Vec<(String, bool)> {
-    fn walk(node: &serde_json::Value, found: &mut Vec<(String, bool)>) {
-        if node["role"] == "check-box" {
+/// What can be on or off, as a screen reader hears it.
+pub(super) fn checks(ui: &Ui, role: &str) -> Vec<(String, bool)> {
+    fn walk(node: &serde_json::Value, role: &str, found: &mut Vec<(String, bool)>) {
+        if node["role"] == role {
             let states = node["states"].as_array().into_iter().flatten();
             let on = states.into_iter().any(|state| state == "checked");
             found.push((node["name"].as_str().unwrap().to_owned(), on));
         }
+        for child in node["children"].as_array().into_iter().flatten() {
+            walk(child, role, found);
+        }
+    }
+    let tree = ui.window.accessibility_json().to_string();
+    let mut found = Vec::new();
+    walk(&serde_json::from_str(&tree).unwrap(), role, &mut found);
+    found
+}
+
+/// What a screen reader says of things besides their names.
+fn heard(ui: &Ui) -> Vec<String> {
+    fn walk(node: &serde_json::Value, found: &mut Vec<String>) {
+        found.extend(node["description"].as_str().map(str::to_owned));
         for child in node["children"].as_array().into_iter().flatten() {
             walk(child, found);
         }
@@ -60,14 +75,27 @@ fn checks(ui: &Ui) -> Vec<(String, bool)> {
 #[test]
 fn cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch() {
     let cost = fixtures::costs();
-    let ui = counted(HIGH, cost.clone());
-    let mut words = cost.lines();
-    words.push(Cost::note());
+    let mut ui = counted(HIGH, cost.clone());
+    // That it is an estimate is said where the sum is.
+    assert!(ui.shows("지금까지 쓴 금액 (추정)"));
+    // What is good to know besides waits at the end.
+    ui.click("button", "자세히");
+    let mut words = vec![cost.sum(), Cost::note()];
+    for (name, value) in cost.facts() {
+        words.extend([name.to_owned(), value]);
+    }
     for group in cost.groups() {
-        words.extend([group.title.to_owned(), group.note]);
+        words.extend([group.title.to_owned(), group.note, group.more.to_owned()]);
     }
     for switch in switches(&cost) {
-        words.extend([switch.name, switch.about]);
+        // Each price stands for itself, and a screen reader hears all of them as sentences.
+        assert!(heard(&ui).contains(&switch.about), "{}", switch.about);
+        words.push(switch.name);
+        for (what, price) in switch.prices {
+            assert!(switch.about.contains(&price), "{price}: {}", switch.about);
+            words.extend([what, price]);
+        }
+        words.extend((!switch.note.is_empty()).then_some(switch.note));
     }
     let seen = ui.texts();
     for words in words {
@@ -78,7 +106,7 @@ fn cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch() {
         .into_iter()
         .map(|switch| (switch.name, switch.on))
         .collect();
-    assert_eq!(checks(&ui), shown);
+    assert_eq!(checks(&ui, "check-box"), shown);
     // Nothing is wrong, so the icon has no sign.
     assert!(ui.names("button").contains(&PANEL.into()));
 }
@@ -87,19 +115,19 @@ fn cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch() {
 fn cp26_gui_switch_of_the_costs_sends_another_order_or_shows_its_own_state() {
     let cost = fixtures::costs();
     let mut ui = counted(HIGH, cost.clone());
-    let shown = checks(&ui);
+    let shown = checks(&ui, "check-box");
     for switch in switches(&cost) {
         ui.click("checkbox", &switch.name);
         assert_eq!(ui.sent(), [Command::Order(switch.order)], "{}", switch.name);
     }
     // Only the session process turns one, and says so with the next costs.
-    assert_eq!(checks(&ui), shown);
+    assert_eq!(checks(&ui, "check-box"), shown);
     ui.events([Event::Costs(Cost {
         fast: Vec::new(),
         ..cost
     })]);
-    assert!(!checks(&ui).contains(&("Opus 5.5".into(), true)));
-    assert!(checks(&ui).contains(&("Opus 5".into(), true)));
+    assert!(!checks(&ui, "check-box").contains(&("Opus 5.5".into(), true)));
+    assert!(checks(&ui, "check-box").contains(&("Opus 5".into(), true)));
 }
 
 #[test]
@@ -276,7 +304,7 @@ fn cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation() {
         ui.chord(Key::Command('e'), open);
         // Beside the conversation the panel leaves it the keyboard, until a press in the panel.
         let mut elements = ui.window.elements().into_iter();
-        let words = elements.find(|element| element.path.ends_with("/지금까지/#0"));
+        let words = elements.find(|element| element.path.ends_with("/이 세션의 한도/#0"));
         press_at(&mut ui, words.unwrap().rect);
         let panel = lies(&ui, "/panel body/");
         ui.press(Key::PageDown);
@@ -293,20 +321,27 @@ fn cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation() {
 
 #[test]
 fn cp26_gui_switch_for_advice_says_no_price_or_sends_another_order() {
-    const NAME: &str = "더 센 모델에게 조언받기";
+    const NAME: &str = "더 강한 모델에게 조언받기";
     let off = fixtures::costs();
-    let about = off.groups()[2].switches[0].about.clone();
-    assert!(about.contains("Opus 5.5에게 약 $"), "{about}");
+    let switch = off.groups()[2].switches[0].clone();
+    assert!(switch.about.contains("Opus 5.5에게 약 $"), "{switch:?}");
     let mut ui = counted(HIGH, off.clone());
-    assert!(ui.texts().contains(&about), "{:#?}", ui.texts());
-    assert!(checks(&ui).contains(&(NAME.into(), false)));
+    assert!(heard(&ui).contains(&switch.about), "{:#?}", heard(&ui));
+    let texts = ui.texts();
+    for (who, price) in &switch.prices {
+        let at = texts.iter().position(|text| text == who);
+        assert_eq!(texts.get(at.unwrap() + 1), Some(price), "{texts:#?}");
+    }
+    assert!(switch.prices[1].0.contains("→ Opus 5.5") && switch.prices[1].1.contains('$'));
+    assert!(texts.contains(&switch.note), "{texts:#?}");
+    assert!(checks(&ui, "check-box").contains(&(NAME.into(), false)));
     ui.click("checkbox", NAME);
     assert_eq!(ui.sent(), [Command::Order(Order::Advice(true))]);
     ui.events([Event::Costs(Cost {
         advice: true,
         ..off
     })]);
-    assert!(checks(&ui).contains(&(NAME.into(), true)));
+    assert!(checks(&ui, "check-box").contains(&(NAME.into(), true)));
     ui.click("checkbox", NAME);
     assert_eq!(ui.sent(), [Command::Order(Order::Advice(false))]);
 }

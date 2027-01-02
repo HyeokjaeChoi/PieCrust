@@ -10,7 +10,7 @@ The LLM key and git token are kept in the macOS Keychain, Windows Credential Man
 
 ## Consequences
 
-- The user has to make a separate fine-grained token narrowed to repositories and without the Workflows permission. That GitHub rejects such a push was confirmed only from documentation.
+- The user has to make a separate fine-grained token narrowed to repositories and without the Workflows permission. GitHub refuses such a push and leaves the branch where it was. This was seen on 2027-01-02 with the token of an Actions run, which can never have that permission, and not with a personal token ([record](../evidence/m0-s4-approvals-push-llm.md)).
 - On Linux, `secret-tool` is asked first and waited for up to 30 seconds. "Not there" is an answer too. The file is read only when `secret-tool` is absent, gives an error or does not finish in time. This keeps a deleted key from coming back to life out of an old file.
 - That file is in `~/.local/share/piecrust/` under the name of the credential. The LLM key is `anthropic-api-key`, the git token `github-token`. It is PieCrust's directory, the same as the policy file's, so it is not opened to the sandbox, and starting is refused if the workspace or policy opens that place. PieCrust does not create this file. The user creates it, and the guidance message says the key stays in plain text.
 - The file must belong to the user with mode 0600, and the directory too must belong to the user with 0700. If either is a symlink or fails the conditions, starting is refused. The judgment is made on the opened file, so it cannot change after the check.

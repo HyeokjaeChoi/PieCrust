@@ -394,9 +394,9 @@ fn cp12_tui_own_agent_or_advice_is_shown_as_an_explorer() {
     );
     for words in [
         r#""줄 끝 처리를 파서에서 할지 읽는 곳에서 할지 정해 줘""#,
-        r#"조언 · "anthropic/claude-opus-5-5" · 실행 중"#,
+        "조언 · Opus 5.5 · 실행 중",
         r#""줄 나누기를 바꾼 것을 검토해 줘""#,
-        r#"내 에이전트 "검토자" · "anthropic/claude-haiku-4-5" · 실행 중"#,
+        r#"내 에이전트 "검토자" · Haiku 4.5 · 실행 중"#,
         "read crates/parser/src/lines.rs",
     ] {
         assert!(ui.screen().contains(words), "{words}:\n{}", ui.screen());

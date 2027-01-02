@@ -82,6 +82,27 @@ fn cp17_gui_kept_text_is_not_what_was_shown() {
     }
 }
 
+/// The marks of inline code belong to what a yes is for, and to nothing else.
+#[test]
+fn cp17_gui_proposal_loses_its_backticks_or_a_saved_note_keeps_them() {
+    let mut ui = Ui::after(WIDE, fixtures::remembering_session());
+    for start in ["작업", "기억 제안 테스트는"] {
+        let names = ui.names("button");
+        if let Some(name) = names.iter().rfind(|name| name.starts_with(start)) {
+            ui.click("button", name);
+        }
+    }
+    let code = "테스트는 cargo test -p parser로 돌린다.";
+    // In the row of the call and in what it unfolds.
+    let shown = |ui: &Ui| ui.texts().iter().filter(|text| *text == code).count();
+    assert_eq!(shown(&ui), 2, "{:#?}", ui.texts());
+    ui.memory_key();
+    ui.update(Update::Found(LIST, Found::Memory(Ok(fixtures::memory()))));
+    // This one is saved already, and its proposal with it.
+    assert_eq!(shown(&ui), 4, "{:#?}", ui.texts());
+    assert!(ui.texts().contains(&fixtures::PROPOSALS[1].to_owned()));
+}
+
 #[test]
 fn cp17_gui_click_after_the_list_moved_keeps_another_proposal() {
     let mut ui = Ui::noting(WIDE, &fixtures::PROPOSALS);
@@ -250,7 +271,6 @@ fn cp17_gui_note_is_forgotten_without_a_press() {
         "지워진 세션",
         "저장됨",
         "비밀은 넣지 마세요",
-        "남은 공간 15 KiB",
     ] {
         assert!(ui.shows(text), "{text}");
     }
@@ -261,13 +281,16 @@ fn cp17_gui_note_is_forgotten_without_a_press() {
     );
     let gone = "이 저장소의 main에는 직접 push하지 않는다.";
     assert_eq!(ui.asked(), [Remember::Forget(gone.into())]);
+    // With one note of a session, what takes all of them away would say the same twice.
+    let first = fixtures::PROPOSALS[0];
+    let all = format!("이 세션에서 온 것 모두 지우기: {first}");
+    assert!(!ui.names("button").contains(&all));
     let mut fewer = fixtures::memory();
-    fewer.entries.pop();
+    fewer.entries[1].session = fewer.entries[0].session.clone();
     ui.update(Update::Found(LIST, Found::Memory(Ok(fewer))));
     assert!(ui.shows("제안한 대화에는 남아 있습니다"));
     ui.seconds(2);
-    let first = fixtures::PROPOSALS[0];
-    ui.click("button", &format!("이 세션에서 온 것 모두 지우기: {first}"));
+    ui.click("button", &all);
     let from = Remember::ForgetFrom(piecrust_client::SessionId::new(1));
     assert_eq!(ui.asked(), [from]);
     // A failure leaves the notes on the screen.
@@ -278,7 +301,7 @@ fn cp17_gui_note_is_forgotten_without_a_press() {
     ui.wheel(2000.0);
     assert!(!ui.shows("글은 에이전트가 쓴 것"));
     ui.click("button", "자세히");
-    assert!(ui.shows("글은 에이전트가 쓴 것"));
+    assert!(ui.shows("글은 에이전트가 쓴 것") && ui.shows("남은 공간"));
 }
 
 #[test]

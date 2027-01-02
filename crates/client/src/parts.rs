@@ -63,7 +63,18 @@ pub fn start(missing: usize) -> String {
     format!("세션 {missing}개 시작")
 }
 
-/// What a start means, one fact on each line, below the texts. All of it comes from outside.
+/// What a start makes, with which model and for how much, in one line to stand above the texts.
+pub fn brief(look: &Look) -> String {
+    let cost = look.share.map_or_else(
+        || "비용 한도 없음".to_owned(),
+        |share| format!("파트마다 {}까지", dollars(share)),
+    );
+    let model = name(look.model.as_str());
+    format!("세션 {}개 · {model} · {cost}", look.missing.len())
+}
+
+/// What a start means, one fact on each line, below the texts: a name, a colon and what it is.
+/// All of it comes from outside.
 pub fn facts(look: &Look) -> Vec<String> {
     let names = |ids: &[Text]| {
         let names: Vec<String> = ids.iter().map(|id| name(id.as_str())).collect();
@@ -86,7 +97,7 @@ pub fn facts(look: &Look) -> Vec<String> {
         (!look.fast.is_empty()).then(|| format!("빠른 모드({})", names(&look.fast))),
         (!look.fallbacks.is_empty())
             .then(|| format!("거부할 때 대신 답할 모델({})", names(&look.fallbacks))),
-        look.advice.then(|| "더 센 모델의 조언".to_owned()),
+        look.advice.then(|| "더 강한 모델의 조언".to_owned()),
     ];
     let with: Vec<String> = with.into_iter().flatten().collect();
     if !with.is_empty() {
@@ -97,21 +108,19 @@ pub fn facts(look: &Look) -> Vec<String> {
             "비용 한도: 파트마다 {0}, 이 세션에 {0}. 파트가 쓰지 않은 금액은 돌아오지 않습니다.",
             dollars(share)
         ),
-        None => {
-            "비용 한도가 없습니다. 파트마다 한도 없이 비용이 듭니다. 먼저 비용 패널에서 한도를 \
+        None => "비용 한도: 없습니다. 파트마다 한도 없이 비용이 듭니다. 먼저 비용 패널에서 한도를 \
                  정할 수 있습니다."
-                .to_owned()
-        }
-    });
-    facts.push(match look.uncommitted {
-        Some(0) => "커밋하지 않은 파일이 없습니다.".to_owned(),
-        Some(count) => format!(
-            "커밋하지 않은 파일 {count}개는 파트에 없습니다. 먼저 커밋하거나 그대로 시작할 수 있습니다."
-        ),
-        None => "커밋하지 않은 파일이 있는지 확인하지 못했습니다. 있다면 파트에는 없습니다."
             .to_owned(),
     });
-    facts.push("승인은 파트마다 따로 묻습니다.".to_owned());
+    facts.push(match look.uncommitted {
+        Some(0) => "커밋 안 한 파일: 없습니다.".to_owned(),
+        Some(count) => format!(
+            "커밋 안 한 파일: {count}개는 파트에 없습니다. 먼저 커밋하거나 그대로 시작할 수 있습니다."
+        ),
+        None => "커밋 안 한 파일: 있는지 확인하지 못했습니다. 있다면 파트에는 없습니다."
+            .to_owned(),
+    });
+    facts.push("승인: 파트마다 따로 묻습니다.".to_owned());
     facts
 }
 
@@ -357,8 +366,8 @@ mod tests {
             "대신 답할 모델(Opus 5)",
             "조언",
             "파트마다 $1.25, 이 세션에 $1.25",
-            "커밋하지 않은 파일 3개는 파트에 없습니다",
-            "승인은 파트마다",
+            "커밋 안 한 파일: 3개는 파트에 없습니다",
+            "승인: 파트마다",
         ] {
             assert!(said.contains(word), "{word}: {said}");
         }
@@ -369,6 +378,10 @@ mod tests {
         };
         let said = facts(&without).join("\n");
         assert!(said.contains("한도 없이") && said.contains("확인하지 못했습니다"));
+        // The line above the texts says the same.
+        let line = "세션 2개 · Opus 5.5 · 파트마다 $1.25까지";
+        assert_eq!(brief(&look()), line);
+        assert!(brief(&without).ends_with(" · 비용 한도 없음"));
     }
 
     fn entry(running: bool, waits: bool, approvals: u32) -> SessionEntry {

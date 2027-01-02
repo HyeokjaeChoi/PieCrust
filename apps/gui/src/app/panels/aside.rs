@@ -15,7 +15,7 @@ pub(super) const PANEL: Panel = Panel {
     name: aside::NAME,
     icon: &ASIDE,
     key: ("Y", true),
-    width: (240.0, 320.0, 640.0),
+    width: (240.0, 360.0, 640.0),
     sign: None,
     read: |app| {
         app.look(Ask::Aside(AsideAsk::Look));

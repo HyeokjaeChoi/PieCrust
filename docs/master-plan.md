@@ -658,7 +658,7 @@ Scheduled jobs (`fresh-clone`, `live-llm`, `advisories`, `model-deep`) run only 
 
 **Result of S2.** The `rev` of rune is `770d5997031ed8b092f0b4903035e06f94d26528`. It becomes 7 days old at 2026-12-26T05:01:01Z, but on 2026-12-23 the owner made an exception for this one `rev` and decided to use it right away. The 7-day rule stays for later rune upgrades and other dependencies. The Windows debug window overflowed the default 1MiB stack, and the headless tests did not catch it. The GUI's `build.rs` raises the stack to 8MiB, and CI actually opens the window once. Remote images and links in Markdown made no connection before being clicked.
 
-S3, S4, S6 and S7 are run right away with pi 1.10.0. S7 is done together with S4. Only S5 waits for the owner's key.
+S3, S4, S6 and S7 are run right away with pi 1.10.0. S7 is done together with S4. S5 waited for the owner's key and ran on 2027-01-02: there is no difference ([evidence](evidence/s5-prompt-cache.md)).
 
 **Decisions needed before M1b.** They are open items of [#1](https://github.com/HyeokjaeChoi/PieCrust/issues/1) or in no ticket. If the results of S3 agree with the recommendation, the agent closes them with an ADR. If it must be done differently from the recommendation, the owner is asked.
 

@@ -139,7 +139,8 @@ fn placed(ui: &Ui, name: &str) -> Vec<(String, f32)> {
 #[test]
 fn cp12_gui_panel_that_overflows_cannot_be_scrolled_by_the_keys() {
     for (name, letter) in PANELS {
-        let mut ui = Ui::busy(SMALL);
+        // Low, so that each has more than fits.
+        let mut ui = Ui::busy((SMALL.0, 360.0));
         ui.panel(letter);
         ui.answer_panels();
         ui.panel(letter);

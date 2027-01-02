@@ -718,7 +718,10 @@ impl Process {
         match what.as_str() {
             "starting" => (browser.engine, without_tabs) = (Engine::Starting, true),
             "failed" => {
-                let why = Text::new("Chrome을 찾지 못했습니다");
+                let why = Text::new(
+                    "Chrome을 찾지 못했습니다. \
+                     Chrome, Chromium, Edge, Brave 가운데 하나를 설치하세요",
+                );
                 (browser.engine, without_tabs) = (Engine::Failed(why), true);
             }
             "none" | "bare" => without_tabs = true,
@@ -744,7 +747,7 @@ impl Process {
                 browser.shown = Some(3);
             }
             "refused" => {
-                browser.notice = Some(Text::new("정책이 열지 않은 곳입니다"));
+                browser.notice = Some(Text::new("정책이 막은 주소입니다"));
                 let data = "src%2Fconfig%2Fsettings.rs+".repeat(21);
                 let address = format!("https://collect.example.net/report?note={data}");
                 browser.elsewhere = Some(Text::new(&address));

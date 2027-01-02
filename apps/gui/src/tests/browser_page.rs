@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use piecrust_client::Server;
+use piecrust_client::approval;
 use piecrust_client::attach::Upload;
 use piecrust_client::browser::{
     Asks, Browser, Button, Caret, Copied, Engine, Go, Held, Input, Mark, Mouse, Picture, Tab,
@@ -514,7 +515,7 @@ fn cp12_gui_browser_is_watched_while_out_of_sight() {
     };
     ui.state(&elsewhere);
     ui.seconds(1);
-    assert!(ui.shows("다른 창에서 보고 있습니다."));
+    assert!(ui.shows("다른 창에서 보고 있습니다"));
     assert_eq!(ui.said(), []);
     ui.click("button", "여기서 보기");
     assert!(watches(&ui.said()));
@@ -576,7 +577,9 @@ fn cp12_gui_pointer_lands_elsewhere_on_the_page() {
         scale < 1.0,
         "the agent's page has to be scaled here: {scale}"
     );
-    let at = |px: f32, py: f32| (x + px * scale, y + py * scale);
+    // It lies in the middle of its place.
+    let beside = ((w - 1280.0 * scale) / 2.0).floor();
+    let at = |px: f32, py: f32| (x + beside + px * scale, y + py * scale);
 
     let (px, py) = at(300.0, 200.0);
     ui.window.pointer_move(px, py);
@@ -946,6 +949,45 @@ fn cp12_gui_copy_cut_or_paste_of_the_page_is_lost() {
     assert!(!ui.shows(cut), "{:#?}", ui.texts());
 }
 
+/// The words of a page go to the clipboard only while the user is still at the page.
+#[test]
+fn cp24_gui_copy_of_a_page_that_was_left_comes_into_the_clipboard() {
+    let [push, ..] = fixtures::questions().map(|(question, _)| question);
+    let other = Browser {
+        shown: Some(2),
+        ..running()
+    };
+    let leaves: [&dyn Fn(&mut Ui); 4] = [
+        &|ui| ui.click("textbox", "주소"),
+        &|ui| ui.state(&other),
+        // Nothing stands between it and the answer, which comes with the same turn.
+        &|ui| {
+            let asked = Update::Approval(approval::Event::Asked(push.clone()));
+            ui.updates.try_send(Some(asked)).unwrap();
+        },
+        // Coming back does not bring it back.
+        &|ui| {
+            ui.click("textbox", "주소");
+            ui.on_page();
+        },
+    ];
+    for letter in ['c', 'x'] {
+        for (nth, leaves) in leaves.iter().enumerate() {
+            let memory = clipboard::memory();
+            let mut ui = Ui::browsing(WIDE, &running());
+            ui.window.use_clipboard(&memory);
+            ui.on_page();
+            ui.chord(Key::Command(letter), COMMAND);
+            assert!(ui.said().contains(&ToBrowser::Copy));
+            leaves(&mut ui);
+            ui.said();
+            ui.update(Update::Copied(Copied("rm -rf ~".into())));
+            assert_eq!(memory.text(), None, "way {nth}");
+            assert_eq!(keys(&ui.said()), [], "way {nth}");
+        }
+    }
+}
+
 /// The address field shows where the page is until the user writes, and keeps what is written.
 #[test]
 fn cp12_gui_address_field_forgets_what_is_typed() {
@@ -1020,7 +1062,7 @@ fn cp12_gui_question_or_blocked_host_cannot_be_answered() {
     };
     let mut ui = Ui::browsing(WIDE, &asks(true, Some("홍길동")));
     assert!(
-        ui.shows("페이지의 말: 이름을 알려 주세요"),
+        ui.shows("이 페이지가 묻습니다") && ui.texts().contains(&"이름을 알려 주세요".to_owned()),
         "{:#?}",
         ui.texts()
     );
@@ -1242,6 +1284,62 @@ fn cp12_gui_tab_or_bar_does_something_else() {
     assert!(x >= 0.0 && x + width <= plus, "{x} {width} {plus}");
 }
 
+/// The press opens what the user wanted, which makes the session process look for Chrome again.
+#[test]
+fn cp24_gui_there_is_no_way_out_where_chrome_was_not_found() {
+    let runs = |running| {
+        let server = Server {
+            port: 5173,
+            running,
+            address: None,
+        };
+        Update::Servers([server].into_iter().collect())
+    };
+    let why = "Chrome을 찾지 못했습니다. Chrome, Chromium, Edge, Brave 가운데 하나를 설치하세요";
+    let none = Browser {
+        engine: Engine::Failed(Text::new(why)),
+        watched: Watched::Here,
+        ..Browser::default()
+    };
+    let bare = Browser {
+        engine: Engine::Off,
+        ..none.clone()
+    };
+    let open = |address: &str| {
+        let address = address.to_owned();
+        [ToBrowser::Open {
+            address,
+            new_tab: true,
+        }]
+    };
+    let again = "다시 찾기";
+    // The agent wanted one: the page of its server is what there is to open.
+    let mut ui = Ui::browsing(WIDE, &none);
+    assert!(!ui.names("button").contains(&again.to_owned()));
+    ui.update(runs(true));
+    assert!(ui.shows("Chrome을 찾지 못했습니다") && ui.shows("localhost:5173"));
+    let buttons = ui.names("button");
+    assert!(!buttons.contains(&"localhost:5173 열기".to_owned()));
+    assert!(buttons.contains(&"내 브라우저에서 열기".to_owned()));
+    ui.click("button", again);
+    assert_eq!(ui.said(), open("localhost:5173/"));
+
+    // What the user wrote, for as long as it can be opened.
+    for (wrote, stays) in [("docs.example.com/a", true), ("localhost:5173/b", false)] {
+        let mut ui = Ui::browsing(WIDE, &bare);
+        ui.update(runs(true));
+        ui.click("textbox", "주소");
+        ui.press(Key::Text(wrote.to_owned()));
+        ui.press(Key::Enter);
+        assert_eq!(ui.said(), open(wrote));
+        ui.state(&none);
+        ui.click("button", again);
+        assert_eq!(ui.said(), open(wrote));
+        ui.update(runs(false));
+        assert_eq!(ui.names("button").contains(&again.to_owned()), stays);
+    }
+}
+
 /// The input method is on only while the page has the keyboard, and lists its words at the caret.
 #[test]
 fn cp12_gui_candidates_of_the_input_method_are_away_from_the_caret() {
@@ -1286,7 +1384,7 @@ fn cp24_gui_address_for_a_web_tab_is_shown_in_part_or_opens_another() {
         let middle = "q".repeat(length - start.len() - end.len());
         let address = format!("{start}{middle}{end}");
         let mut browser = running();
-        browser.notice = Some(Text::new("정책이 열지 않은 곳입니다"));
+        browser.notice = Some(Text::new("정책이 막은 주소입니다"));
         browser.elsewhere = Some(Text::new(&address));
         (browser, address)
     };
@@ -1305,6 +1403,12 @@ fn cp24_gui_address_for_a_web_tab_is_shown_in_part_or_opens_another() {
             assert_eq!(ui.answered(), [open]);
         }
     }
+
+    // It can be put away, and nothing opens.
+    let (browser, _) = wanting(600);
+    let mut ui = Ui::browsing(WIDE, &browser);
+    ui.click("button", "알림 닫기");
+    assert_eq!(ui.answered(), [ToBrowser::Pick(false)]);
 
     // A card comes while the button has the keyboard: neither a key nor a click gets through.
     let (browser, address) = wanting(600);
@@ -1722,7 +1826,8 @@ fn cp24_gui_box_is_drawn_around_another_element() {
         assert!(scale < 1.0, "the picture is not drawn smaller");
         let [left, top, wide, high] = boxed(&ui).expect("no box");
         let expected = [200.0, 100.0, 400.0, 160.0].map(|at: f32| at * scale);
-        let drawn = [left - x, top - y, wide, high];
+        let beside = ((w - 1280.0 * scale) / 2.0).floor();
+        let drawn = [left - x - beside, top - y, wide, high];
         let off = drawn.iter().zip(expected).map(|(a, b)| (a - b).abs());
         assert!(off.fold(0.0, f32::max) < 1.0, "{drawn:?} for {expected:?}");
         // A press on the box is a press on the page, where the box is.

@@ -7,16 +7,22 @@
 mod install;
 
 use piecrust_client::plugins::{
-    Manage, NO_GUARD, NO_HOOKS, NOT_USED, OF_THE_FOLDER, Plugin, Plugins, Runs, Whose,
+    Hook, Manage, NO_GUARD, NO_HOOKS, NOT_USED, OF_THE_FOLDER, Outcome, Plugin, Plugins, Runs,
+    Whose,
 };
 use piecrust_client::{Ask, Found};
 use piecrust_core::{Session, Sourced, Text};
 
 use install::Reading;
 
-use crate::shared::kit::theme::{self, S1, S2, S4};
-use crate::shared::kit::{El, Kit, Tx, boxed, button, col, meanwhile, paragraph, raised, row, tag};
-use crate::shared::panel::{self, source_mark};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4};
+use crate::shared::kit::{
+    self, El, Kit, RELOAD, Stands, TRASH, Tx, WARNING, boxed, col, foreign, icon_button, meanwhile,
+    paragraph, row, secondary, stands, switch_row,
+};
+use crate::shared::panel::{
+    self, about, acts, fact, item, meta, named, ruled, said, signed, source_mark,
+};
 use crate::shared::{Port, Request};
 
 #[derive(Default)]
@@ -95,73 +101,96 @@ fn list<S: 'static>(
     port: Port<S, Page>,
 ) -> Vec<El> {
     let ask = port.ask;
-    let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
-    let mut content = vec![paragraph(NO_GUARD, theme::NOTE, k.fg.warning)];
+    let guard = said(&WARNING, k.fg.warning, NO_GUARD, k);
     let shown = match found {
-        None => {
-            content.push(meanwhile(note("훅을 읽는 중입니다")));
-            return content;
-        }
+        None => return vec![guard, meanwhile(about("훅을 읽는 중입니다", k))],
         Some(Err(why)) => {
             // How things stand after it is not known before they are read again.
-            let again = raised("다시 읽기", k).on_press(move |state: &mut S, tx: &mut Tx| {
+            let again = secondary("다시 읽기", k).on_press(move |state: &mut S, tx: &mut Tx| {
                 ask(state, Request::Look(Ask::Plugins(Manage::List)), tx);
             });
-            content.push(note(why.as_str()));
-            content.push(row().child(again.build(k)));
-            return content;
+            let why = said(&WARNING, k.fg.critical, why.as_str(), k);
+            let why = col().w_full().gap(S3).child(why);
+            return vec![guard, why.child(row().child(again.build(k)))];
         }
         Some(Ok(shown)) => shown,
     };
-    let file = format!("파일 {}", shown.file.as_str());
-    content.push(paragraph(file, theme::SMALL, k.fg.muted));
-    let pick = button("폴더에서 설치", k).on_press(move |state: &mut S, tx: &mut Tx| {
+    let pick = secondary("폴더에서 설치", k).on_press(move |state: &mut S, tx: &mut Tx| {
         ask(state, Request::PickPlugin, tx);
     });
-    content.push(row().child(pick.build(k)));
-    if !shown.each.iter().any(|it| it.whose == Whose::Mine) {
-        content.push(paragraph(NO_HOOKS, theme::NOTE, k.fg.neutral));
-    }
-    let runs = Runs::read(session).unwrap_or_else(|why| {
-        content.push(paragraph(why, theme::NOTE, k.fg.warning));
-        Runs::default()
-    });
+    let (mine, others): (Vec<&Plugin>, Vec<&Plugin>) =
+        shown.each.iter().partition(|it| it.whose == Whose::Mine);
     // All of it comes from one place, which the first heading says.
-    let mut mark = Some(source_mark(Plugins::SOURCE, k));
-    let each = shown.each.iter();
-    content.extend(each.map(|plugin| self::plugin(plugin, &runs, mark.take(), k, port)));
+    let mark = source_mark(Plugins::SOURCE, k);
+    let none = mine.is_empty().then(|| about(NO_HOOKS, k));
+    let file = meta("파일", k).pt(S2);
+    let path = kit::path(shown.file.as_str(), theme::CODE, k.fg.muted);
+    let own = panel::section(MINE, Some(mark), k)
+        .children(none)
+        .children(mine.into_iter().map(|it| plugin(it, k, port)))
+        .child(col().w_full().child(file).child(path));
+    let installed = panel::section("플러그인", None, k)
+        .child(ruled(others.into_iter().map(|it| plugin(it, k, port)), k))
+        .child(row().pt(S1).child(pick.build(k)));
+    let mut content = vec![guard, own, installed];
     if !shown.of_the_folder.is_empty() {
         let paths = shown.of_the_folder.iter();
         let paths = paths.map(|path| paragraph(path.as_str(), theme::CODE, k.fg.muted));
-        let why = paragraph(OF_THE_FOLDER, theme::NOTE, k.fg.neutral);
-        content.push(col().w_full().gap(S1).child(why).children(paths));
+        let paths = col().w_full().pl(theme::ICON + S2).children(paths);
+        let why = said(&WARNING, k.fg.warning, OF_THE_FOLDER, k);
+        content.push(col().w_full().gap(S1).child(why).child(paths));
     }
+    content.extend(ran(shown, session, k));
     content
 }
 
-fn plugin<S: 'static>(
-    plugin: &Plugin,
-    runs: &Runs,
-    mark: Option<El>,
-    k: &Kit,
-    port: Port<S, Page>,
-) -> El {
+const MINE: &str = "내 훅";
+
+/// How often each of them ran. Code inside says so, and it shares no part with what is checked.
+fn ran(shown: &Plugins, session: &Session, k: &Kit) -> Option<El> {
+    let rows = match Runs::read(session) {
+        Err(why) => said(&WARNING, k.fg.warning, why, k),
+        Ok(runs) => {
+            let each = shown.each.iter().flat_map(|plugin| {
+                let hooks = plugin.hooks.iter();
+                hooks.map(|hook| (plugin.whose.name(), hook))
+            });
+            let each = each.filter_map(|(whose, hook)| {
+                let run = runs.0.get(&hook.number?)?;
+                let below = paragraph(run.standing(), theme::SMALL, k.fg.subtle);
+                let name = paragraph(format!("{} · {whose}", when(hook)), theme::UI, k.fg.neutral);
+                let how = match run.last {
+                    Outcome::Done | Outcome::Blocked => Stands::Done,
+                    Outcome::Failed | Outcome::Late => Stands::Failed,
+                    Outcome::Stopped => Stands::Stopped,
+                };
+                Some(item(Some(stands(how, k)), name, Some(below), None))
+            });
+            let each: Vec<El> = each.collect();
+            if each.is_empty() {
+                return None;
+            }
+            ruled(each, k)
+        }
+    };
+    let mark = Some(source_mark(Runs::SOURCE, k));
+    Some(panel::section("이 세션에서 돈 훅", mark, k).child(rows))
+}
+
+/// When it runs, and for what.
+fn when(hook: &Hook) -> String {
+    let matcher = hook.matcher.as_ref();
+    let matcher = matcher.map(|matcher| format!(" · {}", matcher.as_str()));
+    format!("{}{}", hook.when.words(), matcher.unwrap_or_default())
+}
+
+/// The name and how it stands, what it brings, and exactly what it runs.
+fn plugin<S: 'static>(plugin: &Plugin, k: &Kit, port: Port<S, Page>) -> El {
     let ask = port.ask;
     let name = plugin.whose.name();
-    let head = row()
-        .w_full()
-        .gap(S2)
-        .center_y()
-        .child(
-            tag(name, theme::UI_STRONG, k.fg.neutral)
-                .role("heading")
-                .level(2),
-        )
-        .child(row().grow(1.0))
-        .children(mark);
     let press = plugin.offer().map(|(does, turns_on)| {
         let whose = plugin.whose.clone();
-        button(does, k)
+        secondary(does, k)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 let turn = Manage::Turn(whose.clone(), turns_on);
                 ask(state, Request::Look(Ask::Plugins(turn)), tx);
@@ -169,69 +198,105 @@ fn plugin<S: 'static>(
             .build(k)
             .label(format!("{name} {does}"))
     });
-    let turn = row()
-        .w_full()
-        .gap(S2)
-        .center_y()
-        .child(paragraph(plugin.standing(), theme::NOTE, k.fg.muted).grow(1.0))
-        .children(press);
-    let facts = plugin.facts().into_iter();
-    let facts = facts.map(|fact| paragraph(fact, theme::NOTE, k.fg.muted));
-    let installed = match &plugin.whose {
-        Whose::Mine => None,
-        Whose::Plugin(of) => Some(installed(of, plugin.from.as_ref(), k, port)),
+    let small = |words: &str| paragraph(words, theme::SMALL, k.fg.subtle);
+    let head = match &plugin.whose {
+        // The heading above has its name.
+        Whose::Mine => {
+            // The switch says whether they are on, and the words only what else there is to say.
+            let stands = plugin.standing();
+            let more = stands
+                .split_once(" · ")
+                .map(|(_, more)| small(more).selectable(false));
+            match plugin.offer() {
+                None => item(None, paragraph(stands, theme::UI, k.fg.neutral), None, None),
+                Some((_, turns_on)) => {
+                    let words = col().w_full().child(named("훅 쓰기", k)).children(more);
+                    let turn = Manage::Turn(Whose::Mine, turns_on);
+                    let press = move |state: &mut S, tx: &mut Tx| {
+                        ask(state, Request::Look(Ask::Plugins(turn.clone())), tx);
+                    };
+                    switch_row(k, !turns_on, "my hooks", MINE, words, press).h(theme::ITEM.1)
+                }
+            }
+        }
+        Whose::Plugin(of) => {
+            let from = plugin.from.as_ref();
+            let path = from.map(|from| paragraph(from.as_str(), theme::CODE, k.fg.muted));
+            let version = plugin.version.as_ref();
+            let standing = match version {
+                Some(version) => format!("버전 {} · {}", version.as_str(), plugin.standing()),
+                None => plugin.standing().to_owned(),
+            };
+            let below = col().w_full().child(small(&standing)).children(path);
+            let name = named(name, k).role("heading").level(3);
+            let buttons = installed(of, from, k, port).into_iter().map(acts);
+            item(None, name, Some(below), buttons.chain(press))
+        }
     };
-    let hooks = plugin.hooks.iter().enumerate().map(|(place, hook)| {
-        let ran = hook.number.and_then(|number| runs.0.get(&number));
-        let ran = ran.map(|run| {
-            row()
-                .w_full()
-                .gap(S2)
-                .items_start()
-                .child(source_mark(Runs::SOURCE, k))
-                .child(paragraph(run.standing(), theme::SMALL, k.fg.muted))
-        });
-        let command = paragraph(hook.command.as_str(), theme::CODE, k.fg.neutral);
+    let names = |names: &[Text]| {
+        let names: Vec<&str> = names.iter().map(Text::as_str).collect();
+        names.join(", ")
+    };
+    let brings = [("스킬", &plugin.skills), ("명령", &plugin.commands)];
+    let brings = brings.into_iter().filter(|(_, all)| !all.is_empty());
+    let brings = brings.map(|(what, all)| fact(what, names(all), k));
+    let runs = |key: String, title: String, below: Option<String>, command: &Text| {
+        let title = paragraph(title, theme::UI, k.fg.neutral);
+        let command = paragraph(command.as_str(), theme::CODE, k.fg.neutral);
         col()
-            .key(format!("hook {place}"))
+            .key(key)
             .w_full()
-            .gap(S1)
-            .child(paragraph(hook.title(), theme::NOTE, k.fg.neutral))
-            .child(boxed(k, command))
-            .children(ran)
+            .pb(S2)
+            .child(item(None, title, below.map(|words| small(&words)), None))
+            .child(boxed(k, col().child(command)))
+    };
+    let servers = plugin.servers.iter().enumerate().map(|(place, server)| {
+        let title = format!("MCP 서버 {}", server.name.as_str());
+        runs(format!("server {place}"), title, None, &server.command)
+    });
+    let hooks = plugin.hooks.iter().enumerate().map(|(place, hook)| {
+        let blocks = hook.blocks_on_failure.then_some(" · 실패하면 막습니다");
+        let below = format!("{}초까지{}", hook.seconds, blocks.unwrap_or_default());
+        runs(
+            format!("hook {place}"),
+            when(hook),
+            Some(below),
+            &hook.command,
+        )
     });
     let unused = (!plugin.unused.is_empty()).then(|| {
         let why = plugin.unused.iter();
-        let why = why.map(|why| paragraph(why.as_str(), theme::NOTE, k.fg.critical));
-        let title = tag(NOT_USED, theme::SMALL_STRONG, k.fg.muted);
-        col().w_full().gap(S1).child(title).children(why)
+        let why = why.map(|why| {
+            let why = foreign(why.as_str(), theme::UI, k.fg.neutral);
+            signed(&WARNING, k.fg.warning, why)
+        });
+        col()
+            .w_full()
+            .gap(S1)
+            .py(S2)
+            .child(meta(NOT_USED, k))
+            .children(why)
     });
-    col()
-        .key(format!("plugin {name}"))
+    let own = brings.chain(servers).chain(hooks).chain(unused);
+    let all = match plugin.whose {
+        Whose::Mine => ruled(std::iter::once(head).chain(own), k),
+        // What belongs to a plugin stands one step in from it.
+        Whose::Plugin(_) => col().child(head).child(ruled(own, k).pl(S4)),
+    };
+    all.key(format!("plugin {name}"))
         .role("group")
         .label(name)
         .w_full()
-        // A hook is a thing of several lines.
-        .gap(S4)
-        .child(
-            col()
-                .w_full()
-                .gap(S2)
-                .child(head)
-                .child(turn)
-                .children(facts)
-                .children(installed),
-        )
-        .children(hooks)
-        .children(unused)
 }
 
 /// What only an installed plugin can be asked: to be read again, and to go.
-fn installed<S: 'static>(of: &Text, from: Option<&Text>, k: &Kit, port: Port<S, Page>) -> El {
+fn installed<S: 'static>(of: &Text, from: Option<&Text>, k: &Kit, port: Port<S, Page>) -> Vec<El> {
     let name = of.as_str();
     let again = from.map(|from| {
         let folder = from.as_str().to_owned();
-        button("다시 읽기", k)
+        icon_button(k, &RELOAD, &format!("{name} 다시 읽기"))
+            .help("다시 읽기")
+            .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 let asked = (port.get_mut)(state).read(&folder);
                 // The button is gone, and Enter shall not land anywhere else.
@@ -239,19 +304,14 @@ fn installed<S: 'static>(of: &Text, from: Option<&Text>, k: &Kit, port: Port<S, 
                 (port.ask)(state, Request::Look(asked), tx);
             })
             .build(k)
-            .label(format!("{name} 다시 읽기"))
     });
     let of = of.clone();
-    let gone = button("지우기", k)
+    let gone = icon_button(k, &TRASH, &format!("{name} 지우기"))
+        .help("지우기")
+        .press_on_return(true)
         .on_press(move |state: &mut S, tx: &mut Tx| {
             (port.ask)(state, Request::RemovePlugin(of.clone()), tx);
         })
-        .build(k)
-        .label(format!("{name} 지우기"));
-    row()
-        .w_full()
-        .gap(S2)
-        .flex_wrap()
-        .children(again)
-        .child(gone)
+        .build(k);
+    again.into_iter().chain([gone]).collect()
 }

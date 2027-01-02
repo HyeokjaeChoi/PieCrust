@@ -76,18 +76,36 @@ pub(crate) fn copies_words(conversation: El) -> El {
         .selection_copy_html(|_| None)
 }
 
+fn options() -> Options {
+    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
+}
+
+/// The words without the marks of inline code, and where the code is in them. Everything else of
+/// Markdown stays as it was written.
+pub(crate) fn unmarked(source: &str) -> (String, Vec<Range<usize>>) {
+    let (mut words, mut code, mut next) = (String::new(), Vec::new(), 0);
+    for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
+        if let Event::Code(part) = event {
+            words.push_str(source.get(next..range.start).unwrap_or_default());
+            code.push(words.len()..words.len() + part.len());
+            words.push_str(&part);
+            next = range.end;
+        }
+    }
+    words.push_str(source.get(next..).unwrap_or_default());
+    (words, code)
+}
+
 /// Where the joiners go: in the words that are shown, not in code, not in an address and not in
 /// what is only syntax.
 fn keep_words(source: &str) -> Vec<InputEdit> {
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut edits = Vec::new();
     // The words are found once: a long one may come as thousands of pieces of text.
     let words = words(source);
     // The letter that is shown just before, also over the marks of bold text or of code.
     let mut before = None;
     let mut in_code = false;
-    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+    for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
         match event {
             Event::Text(_) if !in_code => {
                 let at = range.start;
@@ -175,7 +193,7 @@ fn joined(before: char, after: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{JOINER, LONGEST_WORD, keep_words};
+    use super::{JOINER, LONGEST_WORD, keep_words, unmarked};
 
     thread_local! {
         /// The bytes of the source that the joiners have read.
@@ -195,6 +213,27 @@ mod tests {
         assert_eq!(keep_words(&"가".repeat(LONGEST_WORD + 1)).len(), 0);
         let three = format!("{0} {0}\n{0}", "가".repeat(LONGEST_WORD));
         assert_eq!(keep_words(&three).len(), 3 * (LONGEST_WORD - 1));
+    }
+
+    #[test]
+    fn cp12_gui_inline_code_keeps_its_marks_or_loses_other_words() {
+        for (source, words, code) in [
+            (
+                "테스트는 `cargo test`로",
+                "테스트는 cargo test로",
+                vec!["cargo test"],
+            ),
+            ("``a`b`` *c* [d](e)", "a`b *c* [d](e)", vec!["a`b"]),
+            ("1. `가`\n2. `나`", "1. 가\n2. 나", vec!["가", "나"]),
+            // No code for the conversation either.
+            ("하나뿐인 ` 표", "하나뿐인 ` 표", vec![]),
+            ("```\n`x`\n```", "```\n`x`\n```", vec![]),
+        ] {
+            let (shown, at) = unmarked(source);
+            assert_eq!(shown, words, "{source:?}");
+            let parts: Vec<&str> = at.into_iter().map(|at| shown.get(at).unwrap()).collect();
+            assert_eq!(parts, code, "{source:?}");
+        }
     }
 
     /// Not in seconds. `[` is a piece of text by itself, and 50,000 of them took five seconds.
