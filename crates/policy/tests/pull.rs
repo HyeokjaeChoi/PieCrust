@@ -747,6 +747,9 @@ fn cp33_log_closes_its_fence_or_loses_its_mark() {
     assert!(whole.starts_with(&cut) && count(&whole) == (16 << 10) - 3);
     let cut_before = long((16 << 10) + 1);
     assert!(cut_before.starts_with(&cut) && count(&cut_before) == (16 << 10) - 3);
+    // Cleaning makes this one shorter, so that what is left fits.
+    let windows = format!("{}\r\n", "y".repeat(100)).repeat(180);
+    assert!(for_agent(&job, commit(), &windows).starts_with(&cut));
     assert!(for_agent(&job, commit(), "").ends_with("\n\n```\n\n```\n"));
 }
 

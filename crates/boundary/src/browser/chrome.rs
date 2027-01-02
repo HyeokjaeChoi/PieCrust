@@ -334,6 +334,9 @@ pub(super) fn switches(proxy: &str) -> Vec<String> {
         // The user's keychain is none of its business.
         "--use-mock-keychain",
         "--password-store=basic",
+        // Otherwise macOS does not run a page for seconds while other programs keep it busy. Chrome
+        // takes even the page that the user looks at for a hidden one.
+        "--disable-renderer-backgrounding",
         "--mute-audio",
         "--disable-speech-api",
         "--deny-permission-prompts",
@@ -611,7 +614,15 @@ impl Chrome {
     ) -> Result<Value, Problem> {
         let (tell, answer) = oneshot::channel();
         self.change(|state| state.order(tab, method, params, What::Answer(tell)))?;
-        match timeout(self.patience(), answer).await {
+        #[cfg(test)]
+        let since = Instant::now();
+        let answer = timeout(self.patience(), answer).await;
+        // The only word of why a test failed, when the runner was too slow for Chrome.
+        #[cfg(test)]
+        if !matches!(answer, Ok(Ok(_))) {
+            eprintln!("{method}: no answer in {:?}", since.elapsed());
+        }
+        match answer {
             Ok(Ok(Ok(answer))) => Ok(answer),
             Ok(Ok(Err(error))) => {
                 let error = cut(&error, SHORT);
