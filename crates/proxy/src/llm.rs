@@ -2,19 +2,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::task::{Context, Poll};
+use std::time::Duration;
 
-use http_body_util::{BodyExt, Either, Full, Limited};
-use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::{Body, Bytes, Incoming};
 use hyper::client::conn::http1::SendRequest;
 use hyper::header::{
     ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HOST, HeaderValue,
     TRANSFER_ENCODING, USER_AGENT,
 };
 use hyper::http::response::Parts;
-use hyper::{Request, Response, StatusCode, Uri};
+use hyper::{Request, StatusCode, Uri};
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::llm::{self, Refusal, Upstream};
 use piecrust_policy::makers::{self, Maker, NOT_CHOSEN, Way};
@@ -22,6 +21,7 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::timeout;
 
+use crate::git::{Writer, stream};
 use crate::spending::Open;
 use crate::{Answer, Shared, refusal, sole, tunnel};
 
@@ -151,41 +151,38 @@ fn chosen(shared: &Shared, maker: &'static Maker) -> Result<(), Answer> {
     Err(refusal(StatusCode::FORBIDDEN, &message))
 }
 
-/// The body of the API's answer, passed on as it arrives. The connection to the API lives
-/// in here, so it closes when the client has gone and this is dropped.
-pub(crate) struct Relay {
-    body: Incoming,
-    open: Box<Open>,
-    _connection: JoinSet<()>,
-}
-
-impl Body for Relay {
-    type Data = Bytes;
-    type Error = hyper::Error;
-
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, hyper::Error>>> {
-        let polled = Pin::new(&mut self.body).poll_frame(cx);
-        if let Poll::Ready(Some(Ok(frame))) = &polled
-            && let Some(piece) = frame.data_ref()
-        {
-            self.open.feed(piece);
+/// Passes on the API's answer as it arrives. This always ends, and what is held for the request is
+/// settled then: also when the API or the client is silent for too long. The connection to the API
+/// lives in here, so it closes too when the client has gone and this is dropped.
+async fn pass(
+    silence: Duration,
+    mut from: Incoming,
+    connection: JoinSet<()>,
+    mut to: Writer,
+    mut open: Open,
+) {
+    let is_whole = loop {
+        let data = match timeout(silence, from.frame()).await {
+            Ok(None) => break true,
+            Ok(Some(Ok(frame))) => frame.into_data().unwrap_or_default(),
+            Ok(Some(Err(_))) | Err(_) => break false,
+        };
+        open.feed(&data);
+        // The client may leave as soon as it has the last piece.
+        if from.is_end_stream() {
+            open.whole();
         }
-        // Nobody asks once more for the end of a body whose length was known.
-        if matches!(polled, Poll::Ready(None)) || self.body.is_end_stream() {
-            self.open.whole();
+        if !matches!(timeout(silence, to.send_data(data)).await, Ok(Ok(()))) {
+            break false;
         }
-        polled
+    };
+    if is_whole {
+        open.whole();
     }
-
-    fn is_end_stream(&self) -> bool {
-        self.body.is_end_stream()
-    }
-
-    fn size_hint(&self) -> SizeHint {
-        self.body.size_hint()
+    drop((open, connection));
+    if !is_whole {
+        // The client sees an answer that was cut, not one that ended.
+        to.abort(io::ErrorKind::UnexpectedEof.into());
     }
 }
 
@@ -316,6 +313,7 @@ pub(crate) struct Ready {
     sender: SendRequest<Full<Bytes>>,
     request: Request<Full<Bytes>>,
     connection: JoinSet<()>,
+    silence: Duration,
 }
 
 /// A new request to this maker, made of constants and what the user has written down, its key, and a
@@ -361,6 +359,7 @@ pub(crate) async fn ready(
         sender,
         request,
         connection,
+        silence: shared.limits.api_silence,
     })
 }
 
@@ -371,10 +370,14 @@ impl Ready {
         open: &mut Open,
     ) -> Result<(Parts, Incoming, JoinSet<()>), Answer> {
         open.sent();
-        let (head, body) = self
-            .sender
-            .send_request(self.request)
-            .await
+        let answered = timeout(self.silence, self.sender.send_request(self.request)).await;
+        let (head, body) = answered
+            .map_err(|_| {
+                refusal(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "The request timed out: the LLM API said nothing for too long",
+                )
+            })?
             .map_err(|_| unreachable())?
             .into_parts();
         if !head.status.is_success() {
@@ -410,11 +413,13 @@ async fn send(
     chosen(shared, maker)?;
     shared.models.ask(model, open.instead());
     let (head, body, connection) = request.send(&mut open).await?;
-    let mut answer = Response::new(Either::Right(Either::Left(Relay {
-        body,
-        open: Box::new(open),
-        _connection: connection,
-    })));
+    let silence = shared.limits.api_silence;
+    let length = body.size_hint().exact();
+    let mut answer = stream("", move |to| pass(silence, body, connection, to, open));
+    answer.headers_mut().remove(CONTENT_TYPE);
+    if let Some(length) = length {
+        answer.headers_mut().insert(CONTENT_LENGTH, length.into());
+    }
     *answer.status_mut() = head.status;
     for name in PASSED_ON {
         for value in head.headers.get_all(name) {

@@ -907,6 +907,11 @@ async fn begin(
         (Some(maker), Ok(model)) => json!({ "defaultProvider": maker.id, "defaultModel": model }),
         _ => json!({}),
     };
+    // pi waits for an answer for ever: a request may wait in the proxy until it fits the limit of
+    // the costs, and that is no silence. The proxy ends one whose API says nothing for too long.
+    if let Some(defaults) = defaults.as_object_mut() {
+        defaults.insert("httpIdleTimeoutMs".to_owned(), json!(0));
+    }
     if let (Some(effort), Some(defaults)) = (choice.effort, defaults.as_object_mut()) {
         defaults.insert("defaultThinkingLevel".to_owned(), json!(effort));
     }

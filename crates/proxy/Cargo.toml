@@ -36,6 +36,8 @@ secrecy = "0.10.3"
 [dev-dependencies]
 # A certificate authority that lives for one test, for the fake LLM API.
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring"] }
+# The clock of a test, for how long an API may be silent.
+tokio = { version = "1.54.2", default-features = false, features = ["test-util"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
 [lints]

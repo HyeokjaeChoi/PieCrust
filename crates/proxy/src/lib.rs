@@ -388,6 +388,10 @@ struct Limits {
     /// From one reading of the same CI to the next, by itself and after a press of the user.
     ci_pause: Duration,
     ci_press: Duration,
+    /// How long the LLM API may be silent from the moment in which a request goes out, and how long
+    /// a client may not read its answer. pi has no such limit of its own, because a request can
+    /// wait here before it goes out. What is held for a request is free after that at the latest.
+    api_silence: Duration,
     /// For the LLM API to answer a web search, and the bytes of the answer.
     search_time: Duration,
     search_answer: usize,
@@ -459,6 +463,7 @@ impl Limits {
         log_answer: 8 << 20,
         ci_pause: Duration::from_secs(30),
         ci_press: Duration::from_secs(3),
+        api_silence: Duration::from_secs(300),
         search_time: Duration::from_secs(120),
         search_answer: 4 << 20,
         image_time: Duration::from_secs(180),
@@ -564,8 +569,8 @@ enum Door {
     Pages(Arc<browser::Pass>),
 }
 
-/// An answer to the client: made here, the LLM API's passed on, or git's.
-type Answer = Response<Either<Full<Bytes>, Either<llm::Relay, git::Stream>>>;
+/// An answer to the client: whole, or passed on as it comes.
+type Answer = Response<Either<Full<Bytes>, git::Stream>>;
 
 impl Proxy {
     /// Listens on a loopback port that the system picks, with a new session token.

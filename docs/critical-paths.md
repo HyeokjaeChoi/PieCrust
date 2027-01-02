@@ -2284,6 +2284,8 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-26 | `cp26_answers_that_are_cut_off_cost_nothing` | all |
 | CP-26 | `cp26_what_the_api_has_counted_of_an_answer_that_is_cut_off_is_not_read` | all |
 | CP-26 | `cp26_beginning_of_an_answer_is_believed_that_says_nothing_yet` | all |
+| CP-26 | `cp26_silent_api_keeps_the_turn_and_the_money_for_ever` | all |
+| CP-26 | `cp26_client_that_reads_nothing_keeps_the_money_for_ever` | all |
 | CP-26 | `cp26_request_is_sent_before_its_cost_is_written_down` | all |
 | CP-26 | `cp26_answer_that_the_session_ends_with_is_lost` | all |
 | CP-26 | `cp26_request_runs_beside_another_one_that_holds_the_rest` | all |
