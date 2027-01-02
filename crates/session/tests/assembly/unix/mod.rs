@@ -51,10 +51,16 @@ mod ui;
 mod undo;
 mod unread;
 
-use std::io::{self, Write};
-use std::process::ExitCode;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs;
+use std::io::{self, Write as _};
+use std::os::unix::process::CommandExt as _;
+use std::process::{Command, ExitCode};
+use std::time::{Duration, Instant};
 
 use fixture::Tried;
+use piecrust_boundary::steps;
 use piecrust_testkit::CountingAllocator;
 
 #[global_allocator]
@@ -518,12 +524,71 @@ pub(crate) fn main() -> ExitCode {
         [ui::UI_PROCESS, home, workspace] => {
             ui::be_a_ui(home, workspace).map(|()| ExitCode::SUCCESS)
         }
+        _ if !arguments.contains(&"--list") && steps_file().is_none() => {
+            Err(fixture::said(with_steps()))
+        }
         _ => run(&arguments).map(|()| ExitCode::SUCCESS),
     };
     done.unwrap_or_else(|error| {
         drop(writeln!(io::stderr(), "{error}"));
         ExitCode::FAILURE
     })
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the tests and the session processes have no other way to agree on it"
+)]
+fn steps_file() -> Option<OsString> {
+    std::env::var_os(steps::FILE)
+}
+
+/// Becomes this program again, with a file for the steps of its sessions, which it and every
+/// session process that it starts find in the environment. Returns only if that fails.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test program itself, with one variable more"
+)]
+fn with_steps() -> io::Error {
+    let file = std::env::temp_dir().join(format!("piecrust-steps-{}", std::process::id()));
+    match std::env::current_exe() {
+        Ok(program) => Command::new(program)
+            .args(std::env::args_os().skip(1))
+            .env(steps::FILE, file)
+            .exec(),
+        Err(error) => error,
+    }
+}
+
+/// What the sessions of a test that took this long did in that time. Steps lie in one another and
+/// beside each other, so the sum says nothing.
+fn tell_steps(name: &str, took: Duration) -> io::Result<()> {
+    let Some(file) = steps_file() else {
+        return Ok(());
+    };
+    let said = fs::read_to_string(&file).unwrap_or_default();
+    drop(fs::remove_file(&file));
+    if took < Duration::from_secs(4) {
+        return Ok(());
+    }
+    let mut steps: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+    for line in said.lines() {
+        if let Some((micros, step)) = line.split_once(' ') {
+            steps
+                .entry(step)
+                .or_default()
+                .push(micros.parse().unwrap_or(0));
+        }
+    }
+    let mut out = format!("steps of {name}, {:.1} s:\n", took.as_secs_f64());
+    for (step, mut times) in steps {
+        times.sort_unstable();
+        let (count, all) = (times.len(), times.iter().sum::<u64>() / 1000);
+        let (median, longest) = (times[count / 2] / 1000, times[count - 1] / 1000);
+        out +=
+            &format!("    {step}: {count} times, {all} ms, median {median}, longest {longest}\n");
+    }
+    io::stdout().write_all(out.as_bytes())
 }
 
 fn run(arguments: &[&str]) -> Tried {
@@ -578,10 +643,13 @@ fn run(arguments: &[&str]) -> Tried {
             writeln!(io::stdout(), "test {name} ... skipped").map_err(fixture::said)?;
             continue;
         }
+        let begun = Instant::now();
         let done = test();
+        let took = begun.elapsed();
         // A log that names no test is no evidence that one has run.
         let word = if done.is_ok() { "ok" } else { "FAILED" };
         writeln!(io::stdout(), "test {name} ... {word}").map_err(fixture::said)?;
+        tell_steps(name, took).map_err(fixture::said)?;
         failed.extend(done.err().map(|error| format!("{name} failed: {error}\n")));
     }
     let all = failed.concat();

@@ -25,6 +25,7 @@ use crate::repositories;
 use crate::start::{
     O_DIRECTORY, O_NOFOLLOW, O_NOFOLLOW_ANY, O_NONBLOCK, private_file, replace, small_text,
 };
+use crate::steps::step;
 
 /// Where pi writes its record of the conversation, in the session directory.
 pub(crate) const RECORD: &str = "sessions/record.jsonl";
@@ -123,7 +124,10 @@ impl Directory {
         let recorded = keep_record(&self.path);
         // Both can take long, and the user waits.
         let (brought, disarmed) = thread::scope(|scope| {
-            let disarming = scope.spawn(|| repositories::disarm(&self.path, until));
+            let disarming = scope.spawn(|| {
+                let _step = step("end: repositories of the session");
+                repositories::disarm(&self.path, until)
+            });
             let brought = commits.and_then(|commits| match commits {
                 Some(commits) => commits.bring_all_out_within(patience()),
                 None => Ok(Vec::new()),
@@ -154,6 +158,7 @@ impl Directory {
             stays = Some(Stays::Record(error.to_string()));
         }
         if stays.is_none() {
+            let _step = step("end: removal");
             let removed = piecrust_sandbox::remove(&self.path, patience());
             stays = removed.err().map(|error| Stays::Files(error.to_string()));
         }

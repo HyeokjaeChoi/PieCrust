@@ -38,6 +38,7 @@ use piecrust_sandbox::{Reading, Work, read_repository};
 
 use crate::commits::{Brought, Kept, Landed, NotBrought};
 use crate::repository::{Answer, Host, beside, make, problem, write_whole};
+use crate::steps::step;
 
 /// The largest bundle that is taken, in bytes.
 const BUNDLE_LIMIT: u64 = 2 << 30;
@@ -426,6 +427,7 @@ impl Commits {
     }
 
     fn bring(&self, all: bool, patience: Duration) -> Result<Vec<Brought>, NotBrought> {
+        let _step = step("commits out");
         let broken = |_| NotBrought::Failed("앞선 시도가 도중에 끊겼습니다".to_owned());
         let mut session = self.0.lock().map_err(broken)?;
         session.host.until = Instant::now() + patience;
@@ -694,6 +696,7 @@ impl Session {
             developer_dir: &self.developer_dir,
             helper: &self.helper,
         };
+        let _step = step("a git in a sandbox");
         let mut running = read_repository(&reading, arguments).map_err(problem)?;
         if let Some(mut stdin) = running.stdin.take().filter(|_| !input.is_empty()) {
             // git answers before it has read everything. This ends when git does.

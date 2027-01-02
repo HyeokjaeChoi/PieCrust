@@ -31,6 +31,7 @@ use piecrust_policy::path::commit_touches_closed;
 
 use crate::commits::WithoutGit;
 use crate::start::alternates;
+use crate::steps::step;
 
 /// The longest file of a git directory that is read whole, in bytes: `shallow`, `alternates`.
 pub(crate) const SMALL: u64 = 16 << 20;
@@ -204,6 +205,7 @@ pub(crate) fn answer(command: Command, input: Stdio, until: Instant) -> io::Resu
 
 /// The same, if it says no more than this.
 fn answer_of(mut command: Command, input: Stdio, limit: u64, until: Instant) -> io::Result<Answer> {
+    let _step = step("a git outside");
     let mut child = command.stdin(input).stderr(Stdio::piped()).spawn()?;
     let read = read_all(
         child.stdout.take(),

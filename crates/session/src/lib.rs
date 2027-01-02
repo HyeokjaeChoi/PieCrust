@@ -1591,9 +1591,11 @@ fn log(logged: &mut usize, rejected: &Rejected) {
 /// Reads until the pipe ends or the session does.
 fn read_records(mut stdout: ChildStdout, records: &mpsc::Sender<Records>) {
     let mut decoder = Decoder::default();
+    let mut silent = piecrust_boundary::steps::step("pi to its first word");
     let mut buffer = vec![0; READ];
     let mut taken = 0_usize;
     while let Some(read) = read_some(&mut stdout, &mut buffer) {
+        drop(silent.take());
         taken = taken.saturating_add(read.len());
         let decoded = decoder.feed(read);
         if decoded.is_empty() {

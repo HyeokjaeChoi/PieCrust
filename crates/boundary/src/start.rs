@@ -57,6 +57,7 @@ use crate::searches::search;
 #[cfg(target_os = "linux")]
 use crate::secret::{NoSecret, secret, there};
 use crate::skills;
+use crate::steps::step;
 use crate::terminal::{Terminal, shell};
 use crate::versions::versions;
 use crate::{
@@ -269,12 +270,15 @@ struct Ending(Option<Inside>);
 impl Inside {
     /// The one order in which a session goes, once its proxy is closed.
     fn end(self) -> (Ended, Left) {
+        let _step = step("end, all of it");
+        let killing = step("end: nothing runs inside");
         let mut ended = self.running.end().unwrap_or(Ended::SurvivorsPossible);
         // Before the directory goes: the shell works in it too.
         if self.terminal.end() {
             ended = Ended::SurvivorsPossible;
         }
         self.seat.end();
+        drop(killing);
         let run_dir = self.directory.path.parent().map(Path::to_owned);
         let until = Instant::now() + END_PATIENCE;
         let left = self.directory.take_away(Ok(self.commits.ok()), until);
@@ -490,6 +494,7 @@ async fn part<T: Send + 'static>(
 /// Starts one session. Call it inside the tokio runtime that the session lives on, and shut that
 /// runtime down in the background after [`Refusal::TooSlow`]: something may still hang.
 pub async fn start(start: Start) -> Result<Started, NotStarted> {
+    let _step = step("start, all of it");
     let mut earlier = Vec::new();
     let mut restored = None;
     match begin(start, &mut earlier, &mut restored).await {
@@ -555,6 +560,7 @@ async fn begin(
     let node_dir = programs.node.clone();
     let node = node_dir.join("bin/node");
     let home = environment.home.clone();
+    let first = step("start: directories and policy");
     let (prepared, left) =
         part(move || prepare(&workspace, &apart, &state_dir, &run_dir, &own, programs)).await?;
     let Prepared {
@@ -565,6 +571,8 @@ async fn begin(
         servers,
         apart,
     } = prepared;
+    drop(first);
+    let sweeping = step("start: what earlier sessions left");
     // A command whose session process and watcher were killed may still work in the workspace.
     #[cfg(target_os = "linux")]
     part(|| {
@@ -576,6 +584,7 @@ async fn begin(
     // because one of them may have held the record that goes in here.
     let (developer_dir, helper) = (inputs.developer_dir.clone(), inputs.helper.clone());
     *earlier = part(move || sweep(left, &developer_dir, &helper)).await?;
+    drop(sweeping);
     let writes = [&inputs.git_dir, &inputs.run_dir, &inputs.session_dir];
     let commands = Commands::new(
         &policy,
@@ -593,6 +602,7 @@ async fn begin(
     let is_apart = apart.is_some();
     let (goes_on, policy, mut inputs, commits, uses_lfs, commands, asked, programs) =
         part(move || {
+            let _step = step("start: git");
             let goes_on = match &kept {
                 Some(record) => continue_record(record, &inputs.session_dir)?,
                 None => false,
@@ -725,6 +735,7 @@ async fn begin(
     let (tell, unasked) = mpsc::channel(WAITING_NEWS);
     let lines = tell.clone();
     let (approvals, driver) = part(move || {
+        let _step = step("start: journal");
         let approving = Approvals::start(
             session.clone(),
             &journal,
@@ -1013,6 +1024,7 @@ async fn begin(
         let policy = policy
             .lock()
             .map_err(|_| Refusal::Proxy("정책을 잃었습니다".to_owned()))?;
+        let probe = step("start: probe of the sandbox");
         let (cleared, known) = thread::scope(|scope| {
             // In a large workspace this takes longer than the probe.
             let look = scope.spawn(|| {
@@ -1024,6 +1036,7 @@ async fn begin(
             });
             (piecrust_sandbox::clear(&inputs, &policy), look.join())
         });
+        drop(probe);
         let https_proxy = https_proxy.expose_secret();
         let for_servers = servers::environment(&inputs.session_dir, https_proxy, &policy);
         drop(policy);

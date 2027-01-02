@@ -52,6 +52,7 @@ use crate::index::{self, Held};
 use crate::repository::{make, small, write};
 use crate::run_dir::lock_until;
 use crate::start::{O_NOFOLLOW, replace, small_text};
+use crate::steps::step;
 
 pub(crate) const FOLDER: &str = "points";
 const RUNS: &str = "points.json";
@@ -1003,6 +1004,7 @@ impl Taking<'_> {
         arguments: &[&str],
         limit: u64,
     ) -> Result<(i32, Vec<u8>), String> {
+        let _step = step("a git in a sandbox");
         let files = &self.points.files;
         let reading = Reading {
             git_dir: &self.git_dir,
@@ -1068,6 +1070,7 @@ impl Taking<'_> {
 
     /// Takes the files as they are now.
     fn take(&mut self) -> Result<Taken, String> {
+        let _step = step("the files before or after a run");
         // A file that goes between the look and the step makes git give up.
         let mut tries = 3;
         loop {
