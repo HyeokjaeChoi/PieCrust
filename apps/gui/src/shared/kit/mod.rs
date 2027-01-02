@@ -33,7 +33,7 @@ pub(crate) use parts::{
     dialog_pops, disclosure, dot, edged, failed, faint_button, field, floating, foreign, gives,
     grip, icon_button, inline, interface_words, keycaps, label, lines, lines_field, listed, live,
     mark, meanwhile, named, of_a_key, panel, paragraph, path, picker, popping, pressable, primary,
-    progress, quiet, quiet_item, scrolling, scrolling_marked, scrolls, seal, search_field,
+    progress, quiet, quiet_item, remedy, scrolling, scrolling_marked, scrolls, seal, search_field,
     secondary, secondary_danger, shown_with, side_row, signed, stands, starts, step, step_line,
     step_stands, still, stumbled, swapping, switch_item, switch_row, tabs, tag, told, unfolding,
     waiting_item, waits_for_another, with_code,

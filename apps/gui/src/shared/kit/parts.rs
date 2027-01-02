@@ -1333,6 +1333,34 @@ pub(crate) fn copyable<S: 'static>(
     boxed(k, row().gap(theme::S2).center_y().child(words).child(copy)).pr(theme::S1)
 }
 
+/// What is to be done, with its command in a box of its own. The command may be all of it, or end
+/// the sentence after a colon.
+pub(crate) fn remedy<S: 'static>(
+    k: &Kit,
+    words: &str,
+    steps: &Steps,
+    of: impl Fn(&mut S) -> &mut Steps + 'static,
+) -> El {
+    if command(words) {
+        return copyable(k, words, steps, of);
+    }
+    match words.split_once(": ").filter(|(_, last)| command(last)) {
+        Some((sentence, last)) => col()
+            .w_full()
+            .gap(theme::S2)
+            .child(paragraph(format!("{sentence}:"), theme::NOTE, k.fg.neutral))
+            .child(copyable(k, last, steps, of)),
+        None => paragraph(words, theme::NOTE, k.fg.neutral),
+    }
+}
+
+/// Whether what to do is only a command, such as `chmod 700 'a folder'`, and no sentence, which
+/// is Korean. A folder in quotes may have any name.
+fn command(fix: &str) -> bool {
+    let unquoted = fix.split('\'').next().unwrap_or_default();
+    !unquoted.chars().any(|c| ('가'..='힣').contains(&c))
+}
+
 /// The maker whose key a message of PieCrust misses or cannot read.
 pub(crate) fn of_a_key(message: &str) -> Option<&'static Maker> {
     makers::all().find(|maker| {

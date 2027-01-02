@@ -126,8 +126,8 @@ impl fmt::Display for Unfit {
 impl Unfit {
     pub(super) fn for_user(&self) -> String {
         match self {
-            Self::NotThere => "이 컴퓨터에 Chrome, Chromium, Edge, Brave가 없습니다. \
-                               하나를 설치하세요"
+            Self::NotThere => "Chrome을 찾지 못했습니다. \
+                               Chrome, Chromium, Edge, Brave 가운데 하나를 설치하세요"
                 .to_owned(),
             Self::TooOld(product) => {
                 format!("브라우저가 너무 오래되었습니다: {product}. {OLDEST} 이상이어야 합니다")

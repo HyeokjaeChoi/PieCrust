@@ -50,14 +50,15 @@ impl Drop for Secret {
 /// What the user has typed or pasted, as the key of this maker. Else why it cannot be one, and no
 /// part of it is in the words.
 pub fn key(typed: &str, maker: &Maker) -> Result<Secret, String> {
-    let typed = typed.trim();
-    if typed.is_empty() {
-        return Err("API key를 붙여 넣으세요.".to_owned());
-    }
+    // Before the blanks go: the field holds one letter more than a key has, and cuts the rest.
     if typed.len() > MAX_KEY {
         return Err(format!(
             "API key가 아닙니다. {MAX_KEY}자보다 깁니다. key만 복사했는지 확인하세요."
         ));
+    }
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Err("API key를 붙여 넣으세요.".to_owned());
     }
     if !typed.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err(

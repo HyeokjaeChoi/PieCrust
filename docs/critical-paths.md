@@ -773,6 +773,8 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-11 | `cp11_question_stays_when_it_is_settled_or_its_session_is_gone` | all |
 | CP-11 | `cp11_gui_approval_leaves_out_something_that_was_asked_for` | macos |
 | CP-11 | `cp11_gui_approval_leaves_out_something_that_was_asked_for` | linux |
+| CP-11 | `cp11_gui_answer_that_has_the_keyboard_is_not_seen` | macos |
+| CP-11 | `cp11_gui_answer_that_has_the_keyboard_is_not_seen` | linux |
 | CP-13 | `cp13_gui_key_or_press_from_before_the_question_answers_it` | macos |
 | CP-13 | `cp13_gui_key_or_press_from_before_the_question_answers_it` | linux |
 | CP-13 | `cp13_gui_press_that_waited_for_a_window_that_stood_still_answers` | all |
@@ -2515,6 +2517,9 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-24 | `cp24_page_that_chrome_refuses_for_a_moment_is_not_read` | linux |
 | CP-24 | `cp24_chrome_that_starts_slowly_is_given_up` | linux |
 | CP-24 | `cp24_click_opens_a_window_that_nobody_sees` | linux |
+| CP-24 | `cp24_chrome_that_was_installed_after_the_first_try_is_not_found` | macos |
+| CP-24 | `cp24_chrome_that_was_installed_after_the_first_try_is_not_found` | linux |
+| CP-24 | `cp24_gui_there_is_no_way_out_where_chrome_was_not_found` | all |
 | CP-24 | `cp24_address_leads_elsewhere_than_it_was_read` | all |
 | CP-24 | `cp24_address_opens_a_file_or_a_page_of_chrome` | all |
 | CP-24 | `cp24_page_text_ends_its_own_fence` | all |
@@ -3374,3 +3379,6 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-10 | `cp10_gui_field_is_there_without_a_store` | all |
 | CP-13 | `cp13_gui_approval_waits_unseen_behind_the_field_of_a_key` | all |
 | CP-30 | `cp30_gui_stored_key_starts_no_session` | all |
+| CP-10 | `cp10_gui_long_key_is_cut_and_stored` | all |
+| CP-10 | `cp10_gui_server_opens_in_the_browser_while_a_key_is_typed` | all |
+| CP-10 | `cp10_gui_text_from_inside_gets_the_button_of_the_key` | all |

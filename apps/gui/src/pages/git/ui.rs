@@ -270,6 +270,7 @@ fn offer<S: 'static>(push: &Push, written: bool, k: &Kit, port: Port<S, Page>) -
             (port.ask)(state, request, tx);
         })
         .build(k)
+        .key(name.clone())
         .label(name);
     row()
         .w_full()

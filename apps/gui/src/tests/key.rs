@@ -3,10 +3,11 @@
 use piecrust_client::approval::{Ending, Event as Approval};
 use piecrust_client::pull::PullFound;
 use piecrust_client::{Ask, Found, State};
-use piecrust_core::keys;
 use piecrust_core::makers::{MAKERS, MINIMAX, Maker};
+use piecrust_core::{Block, keys};
 use piecrust_testkit::fixtures;
 
+use super::browser::server;
 use super::*;
 
 const KEY: &str = "FAKE-0123456789";
@@ -98,11 +99,17 @@ fn cp10_gui_key_goes_anywhere_but_into_the_store() {
         assert!(!ui.tells().contains("FAKE"), "{:#?}", ui.texts());
         drop(store);
         assert_eq!(ui.stored(1), [(maker.account(), KEY.to_owned())]);
-        // The page is gone and says what comes next, and its field has nothing any more.
-        assert_eq!(ui.names("dialog"), [""; 0]);
+        // The field is gone, and the page says what comes next.
         assert!(ui.shows("key를 저장했습니다"), "{:#?}", ui.texts());
         assert!(!ui.window.core().has_secure_focus());
-        assert!(!ui.tells().contains("FAKE"));
+        assert!(!format!("{:?}", ui.window.accessibility_tree()).contains("PasswordInput"));
+        // It keeps the keyboard, or a key that is pasted again stands in the conversation.
+        assert_eq!(ui.keyboard(), "닫기");
+        ui.paste(KEY);
+        assert!(!ui.tells().contains("FAKE") && !ui.window.state.chat().has_draft());
+        ui.press(Key::Enter);
+        assert_eq!(ui.names("dialog"), [""; 0]);
+        assert!(!ui.tells().contains("FAKE") && !ui.window.state.chat().has_draft());
         assert_eq!(ui.sent(), []);
     }
     // What was typed and not stored is gone with the page, too.
@@ -139,7 +146,7 @@ fn cp10_gui_refusal_of_the_store_is_not_shown_or_loses_the_key() {
     assert!(ui.window.core().has_secure_focus());
     ui.press(Key::Enter);
     assert_eq!(ui.stored(2), [of_minimax(KEY), of_minimax(KEY)]);
-    assert_eq!(ui.names("dialog"), [""; 0]);
+    assert!(ui.shows("key를 저장했습니다") && !ui.shows(why));
 
     // Whoever has closed the page hears of it all the same.
     ui.click("button", "닫기");
@@ -311,6 +318,12 @@ fn cp30_gui_stored_key_starts_no_session() {
         assert_eq!(began, [Some(open.clone()), Some(open)], "{size:?}");
         drop(links);
         assert_eq!(ui.window.state.seat(), State::Opening);
+        // What the new session brings leaves the page and its keyboard alone.
+        ui.update(attached(9, "~/work", Session::default()));
+        assert!(ui.shows("key를 저장했습니다. 세션을 시작합니다."));
+        assert_eq!(ui.keyboard(), "닫기");
+        ui.press(Key::Enter);
+        assert_eq!(ui.keyboard(), "메시지");
     }
 }
 
@@ -327,4 +340,67 @@ fn cp10_gui_field_is_there_without_a_store() {
     assert!(ui.shows(&keys::command(&MINIMAX)), "{:#?}", ui.texts());
     ui.asks(&fixtures::questions()[0].0);
     assert!(ui.is_asking());
+}
+
+/// The field cuts what is too long without a word. Then half a key takes the place of a whole one.
+#[test]
+fn cp10_gui_long_key_is_cut_and_stored() {
+    for blank in ["", " ", "   ", "\t"] {
+        let mut ui = Ui::new(USUAL);
+        ui.open_field(&MINIMAX);
+        ui.paste(&format!("{blank}{}", "k".repeat(1100)));
+        ui.press(Key::Enter);
+        assert!(
+            ui.shows("1024자보다 깁니다"),
+            "{blank:?}: {:#?}",
+            ui.texts()
+        );
+        assert_eq!(ui.stored(0), [], "{blank:?}");
+    }
+}
+
+/// The user's browser comes to the front, and the rest of the key goes to a page that code in the
+/// sandbox serves.
+#[test]
+fn cp10_gui_server_opens_in_the_browser_while_a_key_is_typed() {
+    let address = "http://p-1.localhost:5100/";
+    let mut ui = Ui::new(WIDE);
+    ui.events([Event::Announced(MISSING.into())]);
+    ui.servers([server(5173, true, None)]);
+    ui.open_servers();
+    ui.say_yes();
+    ui.open_field(&MINIMAX);
+    ui.paste("FAKE-01234");
+    ui.offered(5173, address);
+    assert_eq!(ui.opened(), Vec::<String>::new());
+    assert!(ui.window.core().has_secure_focus());
+    ui.press(Key::Escape);
+    assert!(ui.shows("API key 창이 열려 있어"), "{:#?}", ui.texts());
+    // It is offered now, so one press opens it.
+    ui.servers([server(5173, true, Some(address))]);
+    ui.click("button", "내 브라우저에서 열기");
+    assert_eq!(ui.opened(), [address]);
+}
+
+/// Code in the sandbox writes what PieCrust says of a missing key, and the button leads the user to
+/// a field for a key that they never wanted to put in.
+#[test]
+fn cp10_gui_text_from_inside_gets_the_button_of_the_key() {
+    let has = |ui: &Ui| ui.names("button").contains(&"API key 넣기".into());
+    let inside = [
+        // What PieCrust announces has words from inside behind its own.
+        vec![Event::Announced(format!("거부함 · {MISSING}"))],
+        vec![Event::Announced(format!("거부함\n{MISSING}"))],
+        vec![Event::HarnessStderr(MISSING.into())],
+        fixtures::prompt(MISSING),
+        fixtures::message(&[Block::Answer(MISSING.into())]),
+    ];
+    for events in inside {
+        let mut ui = Ui::new(USUAL);
+        ui.events(events.clone());
+        assert!(!has(&ui), "{events:?}");
+    }
+    let mut ui = Ui::new(USUAL);
+    ui.events([Event::Announced(MISSING.into())]);
+    assert!(has(&ui));
 }

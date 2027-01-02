@@ -24,11 +24,15 @@ The program gets an empty environment (on Linux only the two variables that say 
 - Each command is a process of its own, and the window says "stored" only after that process has said so. The status in its words decides (`-25299`), not the exit code, which is only the last byte of the status.
 - A refusal is shown on the page, and what was typed stays in the field for another try. If the old key is already gone by then, the page says that too. What the program itself wrote is never shown, because nobody promises that it does not repeat its input.
 - After 3 seconds the page says that the system may be asking for a password. After 120 seconds the program is stopped, and the page says that it is not known whether the key was stored.
+- **After a success the page stays, without its field.** It says what comes next, and `닫기` has the keyboard. With the keyboard back in the conversation, a user who pastes a second time would leave the key there in plain sight.
 - If the page is closed meanwhile, the result comes as a line above the input.
-- **Spaces and line breaks around the key are cut off.** Anything else than 1 to 1024 visible ASCII characters is no key.
+- **"Stored" means that the program reported no error.** The window does not look whether the entry is there. `find-generic-password` without `-w` would do that without the secret, but we could not rule out that it brings up a second dialog, and it says only that some entry has the name. Of `secret-tool` we do not know whether it reports an error when the user dismisses the dialog of the Secret Service.
+- **If the window ends between deleting the old key and adding the new one, neither is there, and nothing says so.** The next session reports that the key is missing.
+- Deleting takes the first entry of that name in the user's search list, and adding uses the default keychain. With several keychains these can differ. Then the message about another window can be wrong, but the window never says "stored" wrongly because of it.
+- **Spaces and line breaks around the key are cut off.** Anything else than 1 to 1024 visible ASCII characters is no key. The length is that of what was pasted, blanks included: the field holds 1025 characters and cuts the rest, so what was cut is always refused.
 - **The key of another maker is refused** where its beginning tells: `sk-ant-`, `sk-or-`, `xai-`, `AIza`. Otherwise it would be sent to the wrong company. Nothing else is guessed.
 - A key that is merely wrong shows when the maker answers 401. The window does not try it, since that would be a request to the maker that nobody asked for.
-- Two windows: the last one wins. If both replace at once, a window tries three times and then says so.
+- Two windows: the last one wins, and both say that the key is stored. If both replace at once, a window tries three times and then says so.
 - Removing stays a command (README). The window has no button for it.
 - A session that did not start for want of a key starts as soon as the key is stored, without a new app. In a session that runs, the harness already has its list of makers, so the window says to end and reopen the session or to start a new one.
 
@@ -44,10 +48,11 @@ The program gets an empty environment (on Linux only the two variables that say 
 
 ## Why nothing from inside opens, fills or covers the field
 
-- Only the user's press on `API key 넣기` or on a maker in the menu opens the page. There is no event, command, tool, link or slash command of the agent for it. The button stands only under a line of PieCrust itself, and never under text of the agent.
+- Only the user's press on `API key 넣기` or on a maker in the menu opens the page. There is no event, command, tool, link or slash command of the agent for it. The button stands only under a line that begins with the words of PieCrust itself, and never under text of the agent or the error output of pi.
 - The page shows a maker from PieCrust's own table or from `models.toml`, and nothing that came from inside. The field always starts empty, and the program has no way to fill it.
 - The sandbox cannot see the window, and nothing tells it that the page is open.
-- **While the page is open, nothing that comes by itself opens over it or takes the keyboard.** Otherwise the rest of a key would be typed into the conversation. That goes for an approval, the end of the connection, another session, a notification and a log.
+- **A page in the built-in browser can paint something that looks like this page,** and what is typed there goes into the sandbox. The real one covers the whole window and has the maker's name in its title. A page stays inside the frame of its panel.
+- **While the page is open, nothing that comes by itself opens over it or takes the keyboard.** Otherwise the rest of a key would be typed into the conversation. That goes for an approval, the end of the connection, another session, a notification and a log, and for a server that the user wanted in their own browser: it does not open there until they press again. A search in the conversation and a closing panel can still change what is behind the page. It keeps the keyboard.
 - **An approval therefore waits, and must not run out unseen.** The page says that one waits and until when, the title of the window counts it, and Escape closes the page at any time. Then the approval opens.
 - The field is a secure one of the toolkit: dots instead of letters, no copy, no cut, no undo, no spell check and no dictation. On macOS the window turns on secure keyboard entry while the field has the keyboard, so that other programs do not see the keys. The toolkit turns it off when the window or the field loses the keyboard and when the page closes.
 - A screen reader hears a password field with the name `API key`, and not what is in it.
@@ -58,6 +63,7 @@ The text of the field is overwritten when the page closes and when the key is st
 
 - The clipboard, when the key was pasted. PieCrust does not empty the clipboard of the user.
 - Copies that the toolkit and the system make of a key press or of pasted text on the way to the field.
+- The last key that was pressed, one letter, until the next one. A paste is not in it.
 
 Against a program of the same user outside the sandbox, this protects no more than the command did. Such a program could also replace `piecrust-gui`.
 
@@ -94,12 +100,13 @@ With a made-up key and a maker that has none yet. Replace `/Users/you/PieCrust` 
 2. `cd /Users/you/PieCrust && cargo build --workspace --release` ends without an error.
 3. `/Users/you/PieCrust/target/release/piecrust-gui` opens the window. In the menu of the models choose `API key가 없는 제공사`, then DeepSeek. The field has the keyboard.
 4. In a terminal run `sleep 5; /usr/sbin/ioreg -l -w 0 | /usr/bin/grep -c SecureInput` and click into the field within the 5 seconds. It prints 1 or more. Run it again and stay in the terminal: it prints 0, unless another program has a field for a password open.
-5. Paste `FAKE-check-1` and press Enter. The page closes and the window says that the key is stored.
+5. Paste `FAKE-check-1` and press Enter. The page says that the key is stored, and `닫기` has the keyboard. Press it.
 6. The command of step 1 now lists an entry with `"acct"<blob>="deepseek-api-key"`.
 7. Open the page again, paste `FAKE-check-2`, press Enter. It is stored, and step 1 lists one entry with a new `mdat`.
 8. `/usr/bin/security find-generic-password -s PieCrust -a deepseek-api-key -w` makes macOS ask. Press Deny. If it prints `FAKE-check-2` without asking, the access list is wrong.
 9. Lock the login keychain in the app Keychain Access, and store `FAKE-check-3` in the window. macOS asks for the password. Cancel. The page says that nothing was stored, and step 1 still lists the entry. Unlock the keychain.
-10. `/usr/bin/security delete-generic-password -s PieCrust -a deepseek-api-key`, and step 1 says `could not be found` again.
+10. Open the page again, click into the field, and press Cmd+Q. The command of step 4, run in the terminal, prints 0. Open the window again and close it from the field with its red button: 0 again.
+11. `/usr/bin/security delete-generic-password -s PieCrust -a deepseek-api-key`, and step 1 says `could not be found` again.
 
 On Ubuntu and WSL2 the same with `secret-tool search service PieCrust account deepseek-api-key` (it prints the key) and `secret-tool clear service PieCrust account deepseek-api-key`.
 
@@ -118,14 +125,15 @@ None new. The dialog for a file, the process and the pipe are `std`, and the fie
 ## Tests
 
 - Nowhere but in the store, no argument, no variable, no Debug text, and the access list of the entry: `cp10_key_is_in_an_argument_or_others_read_it_unasked`, `cp10_key_is_in_the_debug_text`, `cp10_gui_key_goes_anywhere_but_into_the_store`.
-- One line is one command: `cp10_key_or_name_is_more_than_one_command_to_security`, a property, and `cp10_longest_key_is_cut_or_a_maker_cannot_be_named`.
+- One line is one command: `cp10_key_or_name_is_more_than_one_command_to_security`, a property, and `cp10_longest_key_is_cut_or_a_maker_cannot_be_named`, `cp10_gui_long_key_is_cut_and_stored`.
 - Replacing: `cp10_replaced_key_is_lost_or_keeps_its_old_readers`.
 - A refusal: `cp10_refusal_of_the_store_is_taken_for_a_yes_or_shows_the_key`, `cp10_gui_refusal_of_the_store_is_not_shown_or_loses_the_key`.
 - What is no key of this maker: `cp10_field_takes_what_is_no_key_of_this_maker`.
-- Nothing else opens it, fills it or takes the keyboard: `cp10_gui_something_else_opens_fills_or_leaves_the_field_of_the_key`, `cp13_gui_approval_waits_unseen_behind_the_field_of_a_key`.
+- Nothing else opens it, fills it or takes the keyboard: `cp10_gui_something_else_opens_fills_or_leaves_the_field_of_the_key`, `cp10_gui_text_from_inside_gets_the_button_of_the_key`, `cp10_gui_server_opens_in_the_browser_while_a_key_is_typed`, `cp13_gui_approval_waits_unseen_behind_the_field_of_a_key`.
 - The first start: `cp30_gui_stored_key_starts_no_session`. The rest of the page: `cp30_gui_key_page_leaves_a_part_out`.
 - No way to the real store from a test, and no field without one: `cp10_test_gets_the_store_of_the_system`, `cp10_gui_field_is_there_without_a_store`.
 - No test: the real Keychain and Secret Service, and what macOS asks. The tests play the program with a script.
+- No test on Linux without `secret-tool`: that the program of the test gets no store. There it would get none anyway.
 - No test: that memory is overwritten. Looking at it afterwards needs `unsafe`.
 - No test: that secure keyboard entry is turned on and off. The toolkit does not ask macOS for it in a test.
 - No test: that a break inside a pasted key is noticed. The field of one line drops it, and the joined key gets the maker's 401.

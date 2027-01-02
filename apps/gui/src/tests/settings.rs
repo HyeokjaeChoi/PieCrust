@@ -521,7 +521,7 @@ fn cp12_gui_command_of_a_key_that_is_missing_later_cannot_be_copied() {
     let clipboard = clipboard::memory();
     ui.window.use_clipboard(&clipboard);
     assert!(
-        ui.shows("PieCrust 알림") && !ui.shows("까닭"),
+        ui.names("note").contains(&"PieCrust 알림".into()) && !ui.shows("까닭"),
         "{:#?}",
         ui.texts()
     );

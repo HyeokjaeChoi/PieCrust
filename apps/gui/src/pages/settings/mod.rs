@@ -6,8 +6,8 @@ use piecrust_client::{Check, Health, Settings, StatusPart, Theme};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, Kit, SegmentedControl, Steps, Tx, WARNING, col, commanded, copyable, el, failed, glyphs,
-    inline, keycaps, label, mark, meanwhile, paragraph, row, secondary, still, switch_item, tabs,
+    El, Kit, SegmentedControl, Steps, Tx, WARNING, col, commanded, el, failed, glyphs, inline,
+    keycaps, label, mark, meanwhile, paragraph, remedy, row, secondary, still, switch_item, tabs,
     unfolding, waits_for_another,
 };
 use crate::shared::panel::{acts, meta, named, ruled, section};
@@ -77,9 +77,12 @@ fn problem(shown: &Shown<'_>, at: Option<&str>, k: &Kit) -> El {
 
 fn general<S: 'static>(shown: &Shown<'_>, k: &Rc<Kit>, ask: Ask<S>) -> Vec<El> {
     let settings = shown.settings;
-    let theme = Theme::ALL.iter().position(|theme| *theme == settings.theme);
-    let themes = SegmentedControl::new(&Theme::ALL.map(Theme::words), theme)
+    let chosen = Theme::ALL.iter().position(|theme| *theme == settings.theme);
+    let themes = SegmentedControl::new(&Theme::ALL.map(Theme::words), chosen)
         .label("테마")
+        // The chosen one is told from the others without colour too.
+        .icon(chosen.unwrap_or_default(), &glyphs::CHECK)
+        .width(Some(theme::CHOICES))
         .on_pick(move |state: &mut S, at, tx| {
             if let Some(theme) = Theme::ALL.get(at) {
                 ask(state, Request::Change(Change::Theme(*theme)), tx);
@@ -203,13 +206,6 @@ fn shortcut<S: 'static>(shown: &Shown<'_>, shortcut: &Shortcut, k: &Kit, ask: As
         .child(problem(shown, Some(shortcut.id), k))
 }
 
-/// Whether what to do is only a command, such as `chmod 700 'a folder'`, and no sentence, which
-/// is Korean. A folder in quotes may have any name.
-fn command(fix: &str) -> bool {
-    let unquoted = fix.split('\'').next().unwrap_or_default();
-    !unquoted.chars().any(|c| ('가'..='힣').contains(&c))
-}
-
 /// Nothing while the answer is on its way.
 pub(crate) fn diagnosis<S: 'static>(
     checks: Option<&[Check]>,
@@ -242,18 +238,7 @@ pub(crate) fn diagnosis<S: 'static>(
             }) {
                 return key;
             }
-            if command(words) {
-                return copyable(k, words, steps, of);
-            }
-            // The command may end the sentence, after a colon.
-            match words.split_once(": ").filter(|(_, last)| command(last)) {
-                Some((sentence, last)) => col()
-                    .w_full()
-                    .gap(S2)
-                    .child(paragraph(format!("{sentence}:"), theme::NOTE, k.fg.neutral))
-                    .child(copyable(k, last, steps, of)),
-                None => paragraph(words, theme::NOTE, k.fg.neutral),
-            }
+            remedy(k, words, steps, of)
         });
         // The sentence of the remedy may say it, and once is enough.
         let said = check.said.as_str();

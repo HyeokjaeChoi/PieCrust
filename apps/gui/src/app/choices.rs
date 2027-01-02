@@ -46,6 +46,16 @@ struct Named {
     default: String,
 }
 
+/// The letter on the key that types this Hangul on the Korean keyboard of two sets. rune for
+/// macOS names a key with Cmd by what it types without Cmd.
+pub(super) fn latin(hangul: char) -> Option<char> {
+    // The last seven are with Shift.
+    "ㅁㅠㅊㅇㄷㄹㅎㅗㅑㅓㅏㅣㅡㅜㅐㅔㅂㄱㄴㅅㅕㅍㅈㅌㅛㅋㅃㅉㄸㄲㅆㅒㅖ"
+        .chars()
+        .zip("abcdefghijklmnopqrstuvwxyzqwertop".chars())
+        .find_map(|(typed, letter)| (typed == hangul).then_some(letter))
+}
+
 /// A letter with the command key, and Shift with a letter only: the other signs need it on some
 /// keyboards and not on others.
 pub(super) fn chord(letter: char, shift: bool) -> String {

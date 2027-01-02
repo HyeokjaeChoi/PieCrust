@@ -114,6 +114,7 @@ pub struct FakeAnthropic {
 struct Shared {
     script: Mutex<VecDeque<Reply>>,
     requests: Mutex<Vec<Request>>,
+    bodies: Mutex<Vec<Vec<u8>>>,
     /// One message for each client that left during a [`Reply::Hang`].
     left: SyncSender<()>,
 }
@@ -144,6 +145,7 @@ impl FakeAnthropic {
         let shared = Arc::new(Shared {
             script: Mutex::new(script.into_iter().collect()),
             requests: Mutex::default(),
+            bodies: Mutex::default(),
             left: sender,
         });
         let server = Arc::clone(&shared);
@@ -186,6 +188,11 @@ impl FakeAnthropic {
     /// Every request so far, in the order they arrived.
     pub fn requests(&self) -> Vec<Request> {
         lock(&self.shared.requests).clone()
+    }
+
+    /// The body of each of them, byte for byte.
+    pub fn bodies(&self) -> Vec<Vec<u8>> {
+        lock(&self.shared.bodies).clone()
     }
 
     /// From now on these replies, in place of what is left of the script.
@@ -237,6 +244,7 @@ impl Shared {
         let number = {
             let mut requests = lock(&self.requests);
             requests.push(request);
+            lock(&self.bodies).push(body);
             requests.len()
         };
         if !known {

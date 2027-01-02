@@ -9,5 +9,5 @@ mod ui;
 
 pub(crate) use model::Chat;
 pub(crate) use ui::{
-    Around, branch, focus, focus_on_key, headed, scroll, scroll_to_end, view, without_a_key,
+    Around, branch, focus, focus_on_way, has_no_input, headed, scroll, scroll_to_end, view,
 };

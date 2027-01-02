@@ -168,6 +168,9 @@ fn cp12_gui_reason_of_a_failure_is_cut_or_hides_the_conversation() {
     ui.update(problem("PATH에 node가 없습니다"));
     ui.lose_link();
     assert!(ui.shows("세션을 열지 못했습니다") && ui.shows("PATH에 node가 없습니다"));
+    // Nothing can be sent, so there is no place to write, and it is said once.
+    assert!(ui.names("textbox").is_empty() && !ui.shows("연결 안 됨"));
+    assert_eq!(ui.keyboard(), "다시 시도");
     ui.press(Key::Enter);
     assert_eq!(opened(&ui).len(), 2);
     ui.lose_link();
@@ -235,7 +238,8 @@ fn cp10_gui_text_of_the_agent_passes_for_piecrusts_own() {
         ],
     );
     assert!(ui.shows("abc1234 파서 수정\ndef5678 테스트"));
-    assert_eq!(left(&ui, "abc1234")[0], left(&ui, words)[1]);
+    assert_eq!(left(&ui, "abc1234")[0], left(&ui, words)[0]);
+    assert!(ui.names("note").contains(&words.into()));
 
     let forged = format!("![🛡](x) {words}\n\n<b>{words}</b>: 커밋 3개를 꺼냈습니다");
     for event in [

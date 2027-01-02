@@ -14,8 +14,8 @@ use piecrust_core::{FilePath, Source, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    Align, EXTERNAL, El, KeyEvent, Kit, Tx, WARNING, Waker, col, el, icon_button, live, mark,
-    meanwhile, paragraph, path, primary, quiet, row, secondary, tag,
+    Align, EXTERNAL, El, KeyEvent, Kit, Tx, WARNING, Waker, col, el, icon_button, live, meanwhile,
+    paragraph, path, primary, quiet, row, secondary, tag,
 };
 use crate::shared::panel::{self, Top, about, item, panel, said};
 use crate::shared::sight::Sight;
@@ -28,6 +28,8 @@ pub(crate) const NAME: &str = "브라우저";
 const BODY: &str = "browser page";
 /// The key of the list of the servers.
 const SERVERS: &str = "servers";
+/// The key of the button that looks for Chrome again.
+const AGAIN: &str = "browser again";
 
 #[derive(Default)]
 pub(crate) struct Page {
@@ -40,6 +42,8 @@ pub(crate) struct Page {
     /// The file that the user asked to see, until this window watches: the session process obeys
     /// only the window that does.
     wanted: Option<FilePath>,
+    /// What the user opened last, which is tried again where there was no Chrome.
+    last: Option<ToBrowser>,
     /// The browser as the session process last told of it.
     browser: Browser,
     chrome: chrome::State,
@@ -201,7 +205,9 @@ impl Page {
         }
         // Behind the `Watch` that may have just been said.
         if self.screen.watches() && self.browser.watched == Watched::Here {
-            say.extend(self.wanted.take().map(ToBrowser::View));
+            let view = self.wanted.take().map(ToBrowser::View);
+            self.last = view.clone().or(self.last.take());
+            say.extend(view);
         }
         (say, changed)
     }
@@ -213,6 +219,28 @@ impl Page {
         let here = self.browser.watched != Watched::Elsewhere;
         let runs = !matches!(self.browser.engine, Engine::Starting | Engine::Failed(_));
         self.screen.drawn_jpeg(tab.id).filter(|_| here && runs)
+    }
+
+    /// What makes the session process look for Chrome again: it does before it opens anything. It
+    /// does not where the server that is asked for does not run.
+    fn again(&self, servers: &Servers) -> Option<ToBrowser> {
+        let runs = |port| {
+            let mut list = servers.list().iter();
+            list.any(|server| server.running && server.port == port)
+        };
+        let last = self.last.as_ref().filter(|last| match last {
+            ToBrowser::Open { address, .. } => {
+                let whole = match address.contains("://") {
+                    true => address.clone(),
+                    false => format!("http://{address}"),
+                };
+                server_of(&whole).is_none_or(|(port, _)| runs(port))
+            }
+            _ => true,
+        });
+        let first = || servers.list().iter().find(|server| server.running);
+        last.cloned()
+            .or_else(|| first().map(|server| at(server.port)))
     }
 
     /// The tab whose page the panel is about: none while the user asked for a new one.
@@ -251,10 +279,28 @@ pub(crate) fn chord<S: 'static>(
     true
 }
 
-/// To the page if one is shown, and else to the first button of a server, if one has a button.
+/// The page of a server, in a tab of its own.
+fn at(port: u16) -> ToBrowser {
+    ToBrowser::Open {
+        address: format!("localhost:{port}/"),
+        new_tab: true,
+    }
+}
+
+/// Opens what the user wrote or chose.
+fn open<S: 'static>(state: &mut S, port: Port<S, Page>, what: ToBrowser, tx: &mut Tx) {
+    (port.get_mut)(state).last = Some(what.clone());
+    (port.ask)(state, Request::Browser(what), tx);
+}
+
+/// To the page if one is shown, to the way out if there is no Chrome, and else to the first button
+/// of a server, if one has a button.
 pub(crate) fn focus(servers: &Servers, page: &Page, tx: &mut Tx) {
     if matches!(page.place(false), Place::Page) {
         return panel::focus(Some(BODY), tx);
+    }
+    if matches!(page.place(false), Place::Failed(_)) && page.again(servers).is_some() {
+        return panel::focus(Some(AGAIN), tx);
     }
     let mut list = servers.list().iter();
     let any = list.any(|server| server.running || server.address.is_some());
@@ -393,17 +439,29 @@ fn place<S: 'static>(
         }
         Place::Failed(why) => {
             let why = chrome::cut(why.as_str(), chrome::WORDS);
-            if servers.list().is_empty() {
-                let why = paragraph(why, theme::UI, k.fg.neutral).align(Align::Center);
-                return sized(centred([mark(&WARNING, k.fg.warning), why]), port);
-            }
-            let why = said(&WARNING, k.fg.warning, why, k);
-            col()
-                .w_full()
-                .h_full()
-                .min_h(0.0)
-                .child(col().w_full().px(S4).mt(S2).child(why))
-                .child(servers_list(servers, page, k, port))
+            let (title, rest) = match why.split_once(". ") {
+                Some((title, rest)) => (title, Some(rest)),
+                None => (why, None),
+            };
+            let middle = |words: El| words.align(Align::Center);
+            let again = page.again(servers).map(|again| {
+                primary("다시 찾기", k)
+                    .on_press(move |state: &mut S, tx: &mut Tx| {
+                        open(state, port, again.clone(), tx);
+                    })
+                    .build(k)
+                    .key(AGAIN)
+                    .mt(S2)
+            });
+            let words = [
+                Some(panel::named(title, k)),
+                rest.map(|rest| about(rest, k)),
+            ];
+            let words = words.into_iter().flatten().map(middle).chain(again);
+            let content = col().child(centred(words).grow(1.0).py(theme::SECTION));
+            let listed = !servers.list().is_empty();
+            let list = listed.then(|| listed_servers(servers, page, k, port, false));
+            panel::body(k, "브라우저가 없는 까닭", content.children(list))
         }
         Place::Servers => servers_list(servers, page, k, port),
         Place::Page => {
@@ -463,10 +521,25 @@ fn servers_list<S: 'static>(servers: &Servers, page: &Page, k: &Kit, port: Port<
         let words = words.map(|words| words.align(Align::Center));
         return centred([none].into_iter().chain(words));
     }
+    let content = listed_servers(servers, page, k, port, true);
+    panel::body(k, "실행 중인 서버", content)
+}
+
+/// `opens` says that there is a browser to open one in.
+fn listed_servers<S: 'static>(
+    servers: &Servers,
+    page: &Page,
+    k: &Kit,
+    port: Port<S, Page>,
+    opens: bool,
+) -> El {
+    let note = |words: &str| about(words, k);
+    let list = servers.list();
     let of = |port: u16| page.why.as_ref().filter(|why| why.0 == port);
     let full = list.len() >= MAX_SERVERS;
     let full = full.then(|| note(&format!("{MAX_SERVERS}개까지만 보입니다")));
-    let content = col()
+    col()
+        .w_full()
         .px(S4)
         .py(S4)
         .gap(S4)
@@ -477,15 +550,14 @@ fn servers_list<S: 'static>(servers: &Servers, page: &Page, k: &Kit, port: Port<
                 .gap(S2)
                 .children(list.iter().map(|server| {
                     let why = of(server.port).map(|why| warned(why, k));
-                    one(server, k, port).children(why)
+                    one(server, k, port, opens).children(why)
                 })),
         )
         .children(servers.hint().map(note))
-        .children(full);
-    panel::body(k, "실행 중인 서버", content)
+        .children(full)
 }
 
-fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
+fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>, opens: bool) -> El {
     let number = server.port;
     let name = format!("localhost:{number}");
     let state = if server.running {
@@ -497,21 +569,16 @@ fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
         let address = Text::new(address);
         paragraph(address.as_str(), theme::SMALL.mono(), k.fg.subtle)
     });
-    let here = server.running.then(|| {
+    let here = (server.running && opens).then(|| {
         secondary("열기", k)
             .on_press(move |state: &mut S, tx: &mut Tx| {
-                let address = format!("localhost:{number}/");
-                let open = ToBrowser::Open {
-                    address,
-                    new_tab: true,
-                };
-                (port.ask)(state, Request::Browser(open), tx);
+                open(state, port, at(number), tx);
             })
             .build(k)
             // Each server has one: its name says which.
             .label(format!("{name} 열기"))
     });
-    let open = server.running.then(|| {
+    let outside = server.running.then(|| {
         icon_button(k, &EXTERNAL, "내 브라우저에서 열기")
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| {
@@ -538,7 +605,7 @@ fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
         .center_y()
         .child(path(&name, theme::CODE, ink))
         .child(tag(state, theme::SMALL, k.fg.subtle));
-    let head = item(None, title, address, here.into_iter().chain(open));
+    let head = item(None, title, address, here.into_iter().chain(outside));
     col()
         .key(name.clone())
         .role("group")
