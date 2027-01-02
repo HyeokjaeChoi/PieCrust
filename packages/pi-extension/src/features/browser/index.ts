@@ -4,6 +4,8 @@ const OPEN = `Open an address in your own tab of a browser without a window, and
 shows.
 - localhost:<port> is a server that runs in the sandbox, not one on the user's computer. Start it \
 first, in the background.
+- The user can open an HTML file, an SVG or a picture of the workspace with one button. A page that \
+you make for them should need nothing from outside (no CDN) and no server.
 - For an https host that the policy does not open yet, PieCrust asks the user, so an answer can \
 take long.
 - There is one tab: opening replaces its page.

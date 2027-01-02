@@ -54,6 +54,11 @@ impl State {
         self.fresh
     }
 
+    /// A new tab that was asked for is given up.
+    pub(super) fn show_tab(&mut self) {
+        self.fresh = false;
+    }
+
     /// Takes what is new of the browser.
     pub(super) fn follow(&mut self, old: &Browser, new: &Browser) {
         let switched = old.shown != new.shown;
@@ -239,7 +244,9 @@ pub(super) fn bar<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
             .on_press(go(Go::Reload))
     };
     let again = again.press_on_return(true).build(k);
-    let address = tab.map(|tab| tab.address.as_str().replace('\n', ""));
+    // The user's own browser does not know the name of a file of the workspace.
+    let address = tab.filter(|tab| !tab.shows_a_file());
+    let address = address.map(|tab| tab.address.as_str().replace('\n', ""));
     // Not there without an address: the list of the servers has one of the same name for each.
     let outside = address
         .filter(|address| !address.is_empty())
@@ -362,6 +369,7 @@ pub(super) fn status<S: 'static>(page: &Page, tab: &Tab, k: &Kit, port: Port<S, 
         "웹 · 에이전트는 이 탭을 보지 못합니다".to_owned()
     } else {
         let place = match own_name(tab.address.as_str()) {
+            _ if tab.shows_a_file() => "워크스페이스의 파일",
             Some(_) => "샌드박스 안의 서버",
             None => "바깥 페이지",
         };

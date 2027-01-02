@@ -19,7 +19,7 @@
 //! # Ok(()) }
 //! ```
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use crate::domain::Host;
 use crate::llm::{Json, parse, quote};
@@ -28,6 +28,10 @@ use crate::llm::{Json, parse, quote};
 pub const SIZE_LIMIT: usize = 8 << 10;
 /// The bytes of an address as it is asked for.
 const ADDRESS_LIMIT: usize = 2048;
+
+/// What the address of a file of the workspace begins with. Only the listener for the pages of the
+/// project answers it, and [`address`] refuses it: nobody but the user opens one.
+pub const FILES: &str = "http://files.localhost/";
 
 /// What the agent asks of its browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,6 +185,62 @@ pub fn answer(failed: bool, text: &str, picture: Option<&str>) -> String {
     }
     body.push('}');
     body
+}
+
+/// The address of this file of the workspace. Chrome has nothing to change in it.
+pub fn address_of(path: &str) -> String {
+    let mut address = FILES.to_owned();
+    for byte in path.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                address.push(char::from(byte));
+            }
+            _ => drop(write!(address, "%{byte:02X}")),
+        }
+    }
+    address
+}
+
+/// The path that an address of a file names. Nothing is said yet about whether it leads out of the
+/// workspace.
+pub fn file_at(address: &str) -> Option<String> {
+    let path = address.strip_prefix(FILES)?;
+    let path = path
+        .split(['?', '#'])
+        .next()
+        .filter(|path| !path.is_empty())?;
+    let mut parts = path.split('%');
+    let mut bytes = parts.next()?.as_bytes().to_vec();
+    for part in parts {
+        let (code, rest) = part.split_at_checked(2)?;
+        // `from_str_radix` takes a sign.
+        let digits = code.bytes().all(|byte| byte.is_ascii_hexdigit());
+        bytes.push(u8::from_str_radix(code, 16).ok().filter(|_| digits)?);
+        bytes.extend_from_slice(rest.as_bytes());
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// What a file is sent as, by the end of its name. `None` for what no page shows or uses.
+pub fn kind_of(path: &str) -> Option<&'static str> {
+    let (_, ending) = path.rsplit_once('.')?;
+    Some(match ending.to_ascii_lowercase().as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" | "map" => "application/json",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        _ => return None,
+    })
 }
 
 /// Where an address leads.

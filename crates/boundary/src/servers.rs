@@ -95,9 +95,9 @@ impl Servers {
     }
 
     /// A way out for the pages of a browser. Reads a file, like [`offer`](Self::offer).
-    pub(crate) fn pages(&self, way: proxy::Way) -> io::Result<proxy::Pages> {
-        self.proxy
-            .pages(way, |port| Ok(ports(&self.run_dir)?.contains(&port)))
+    pub(crate) fn pages(&self, way: proxy::Way, reader: proxy::Reader) -> io::Result<proxy::Pages> {
+        let taken = |port| Ok(ports(&self.run_dir)?.contains(&port));
+        self.proxy.pages(way, reader, taken)
     }
 
     /// The ports on which something runs now.

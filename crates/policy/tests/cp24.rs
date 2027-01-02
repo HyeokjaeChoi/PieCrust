@@ -2,7 +2,9 @@
 //!
 //! Each name says what is broken when the test fails.
 
-use piecrust_policy::browser::{Act, KEYS, Place, Refusal, Request, address, answer, wrap};
+use piecrust_policy::browser::{
+    Act, FILES, KEYS, Place, Refusal, Request, address, address_of, answer, file_at, wrap,
+};
 use piecrust_policy::domain::Host;
 use proptest::collection::vec;
 use proptest::prelude::{Strategy, any};
@@ -92,6 +94,8 @@ fn cp24_address_opens_a_file_or_a_page_of_chrome() {
         ("https://[::ffff:127.0.0.1]/", NoHost),
         ("https://[fe80::1]/", NoHost),
         ("https://a.localhost/", NoHost),
+        ("http://files.localhost/a.html", NoHost),
+        ("files.localhost/a.html", NoHost),
         ("https://localhost./", NoHost),
         ("https://intranet/", NoHost),
         ("https://한글.kr/", NoHost),
@@ -142,6 +146,17 @@ proptest! {
             prop_assert!(front.is_some_and(|front| text.starts_with(&front)), "{}", text);
             prop_assert_eq!(address(text), Ok(read.clone()));
         }
+    }
+
+    /// Chrome leaves these signs as they are, so it asks for the address that the tab was sent to.
+    #[test]
+    fn cp24_address_of_a_file_leads_to_another(path in "\\PC{1,40}", more in "[?#]\\PC{0,9}") {
+        let at = address_of(&path);
+        let rest = at.strip_prefix(FILES).expect("another host");
+        let plain = |c: char| c.is_ascii_alphanumeric() || "/-_.~%".contains(c);
+        prop_assert!(rest.chars().all(plain), "{}", at);
+        prop_assert_eq!(file_at(&at), Some(path.clone()));
+        prop_assert_eq!(file_at(&format!("{at}{more}")), Some(path));
     }
 
     /// The mark is made up after the page has spoken, so the page does not know it.

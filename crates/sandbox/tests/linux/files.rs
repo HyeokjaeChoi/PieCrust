@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{Read, Write};
 
 use piecrust_sandbox::{
-    Ended, MAX_ENTRIES, MAX_FILE, State, Work, encode_change, read_files, write_files,
+    Ended, MAX_ENTRIES, MAX_FILE, MAX_PAGE, State, Work, encode_change, read_files, write_files,
 };
 
 use crate::fixture::{Machine, PLAIN, SECRET, Tried, said};
@@ -248,5 +248,43 @@ fn cp04_discard_writes_what_the_sandbox_closes() -> Tried {
     machine.outside("mkdir -p e/f/g e/h; umask 022; printf x > e/f/g/file")?;
     assert_eq!(put(&machine, &[("e/f/g/file", file("x"), None)])?, "+|");
     assert_eq!(machine.outside("ls e")?, "h\n");
+    Ok(())
+}
+
+/// A page of the workspace names any path that it likes, also one that the agent has just made a
+/// link of.
+#[test]
+fn cp24_page_gets_a_file_that_the_policy_closes_or_a_link_leads_to() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    machine.outside(
+        "mkdir -p keys sub; echo SECRET > keys/id; echo SECRET > sub/.env; echo inner > sub/file
+         ln -s \"$ROOT/home/.ssh/key\" key; ln -s \"$ROOT/home/.ssh\" folder; ln -s .env env; ln -s sub within
+         head -c 1100000 /dev/zero > big; head -c 10485761 /dev/zero > huge",
+    )?;
+    let closed = format!("!{}|", libc::EPERM);
+    for path in [".env", "sub/.env", "keys/id", ".git/HEAD"] {
+        assert_eq!(read(&machine, &["page", path])?, closed, "{path}");
+    }
+    let key = machine.path("home/.ssh/key");
+    assert_eq!(read(&machine, &["page", "key"])?, format!("l{key}|"));
+    assert_eq!(read(&machine, &["page", "env"])?, "l.env|");
+    for path in [
+        "folder/key",
+        "within/file",
+        "/etc/passwd",
+        "../state/token",
+        "",
+    ] {
+        let refused = read(&machine, &["page", path])?;
+        assert!(refused.starts_with('!'), "{path}: {refused}");
+    }
+    // The twins: a whole file, and as much of a larger one as anybody takes.
+    assert_eq!(read(&machine, &["page", "sub/file"])?, "f6|inner\n");
+    let big = read(&machine, &["page", "big"])?;
+    assert_eq!(big.len(), "f1100000|".len() + 1_100_000);
+    let huge = read(&machine, &["page", "huge"])?;
+    assert_eq!(huge.len(), "f10485761|".len() + MAX_PAGE);
     Ok(())
 }

@@ -10,6 +10,10 @@
 //! A page of the [`Web`](Way::Web) gets to every host with a public address, and to nothing in
 //! the sandbox. Neither gets to the real loopback, also not on the policy's `loopback_ports`.
 //!
+//! The listener of the project also answers [`FILES`](browser::FILES) itself, with files of the
+//! workspace. A page of another origin gets none of them, and neither does one that a server sent
+//! the browser to: see [`Pages::view`].
+//!
 //! The first message of a TLS connection is not read here, as it is for the sandbox. It is
 //! Chrome that names the host in it, not the page, and Chrome hides the name with what looks like
 //! an Encrypted ClientHello.
@@ -20,24 +24,32 @@ use std::sync::{Arc, Mutex};
 
 use http_body_util::{Either, Full};
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{CONTENT_TYPE, HeaderValue, PROXY_AUTHORIZATION};
+use hyper::header::{
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, HeaderValue,
+    PROXY_AUTHORIZATION, X_CONTENT_TYPE_OPTIONS,
+};
 use hyper::{Method, Request, Response, StatusCode};
 use piecrust_policy::browser::{self, SIZE_LIMIT, answer};
 use piecrust_policy::domain::Host;
 use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::{Semaphore, mpsc, watch};
-use tokio::task::JoinSet;
+use tokio::task::{JoinSet, spawn_blocking};
+use tokio::time::timeout;
 
 use crate::host_command::{Requester, body, last_word};
 use crate::{
-    Answer, Connection, Door, Next, Shared, accept, base64, busy, random, refusal, same, serve,
-    sole, tunnel,
+    Answer, Connection, Door, Next, Shared, accept, base64, busy, git, random, refusal, same,
+    serve, sole, tunnel,
 };
 
 /// The one request target.
 pub(crate) const TARGET: &str = "/browser";
 /// Whom the pages come from, for the proxy authentication.
 const USER: &str = "page";
+/// What the browser's owner puts on the request for a file that the user opens.
+const VIEW: &str = "x-piecrust-view";
+/// The bytes of a file that are on their way at once.
+const PIECE: usize = 64 << 10;
 const NOBODY: &str = "There is no browser in this session.";
 const LOST: &str = "The browser gave no answer.";
 
@@ -99,6 +111,10 @@ pub enum Way {
     Web,
 }
 
+/// Reads a whole file of the workspace for a page. The path is what a page made of it, so it may
+/// lead anywhere. It blocks, and the error is a sentence for the user.
+pub type Reader = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
+
 /// The way out of the pages. Dropping it closes the listener and every connection.
 pub struct Pages {
     shared: Arc<Shared>,
@@ -125,7 +141,15 @@ pub(crate) struct Pass {
     /// The path of a page that this listener answers itself, and what the page says.
     probe: String,
     word: String,
+    view: SecretString,
+    files: Option<Files>,
     pub(crate) places: Arc<Semaphore>,
+}
+
+/// The files of the workspace, for the pages of the project.
+struct Files {
+    reader: Reader,
+    places: Arc<Semaphore>,
 }
 
 impl Pages {
@@ -133,6 +157,7 @@ impl Pages {
         shared: Arc<Shared>,
         stalled: watch::Sender<bool>,
         way: Way,
+        reader: Reader,
         taken: impl Fn(u16) -> io::Result<bool>,
     ) -> io::Result<Self> {
         let (listeners, port) = serve::listen_apart(&shared, taken)?;
@@ -144,6 +169,11 @@ impl Pages {
             password: password.into(),
             probe: random::<16>()?,
             word: random::<16>()?,
+            view: random::<32>()?.into(),
+            files: (way == Way::Project).then(|| Files {
+                reader,
+                places: Arc::new(Semaphore::new(shared.limits.files)),
+            }),
             places: Arc::new(Semaphore::new(shared.limits.pages)),
         });
         let mut accepting = JoinSet::new();
@@ -178,6 +208,13 @@ impl Pages {
         )
     }
 
+    /// A header for the request for a file that the user opens, and for no other. Chrome says of a
+    /// tab that it was sent there by nobody's page, also where a server or a service worker has
+    /// sent it on. So that alone opens no file.
+    pub fn view(&self) -> (&'static str, &SecretString) {
+        (VIEW, &self.pass.view)
+    }
+
     /// Asks the user about a host, as a connection from the sandbox to it does, and waits for as
     /// long as they take. After `Ok` the policy has to be asked again.
     pub async fn ask(&self, host: Host) -> Result<(), &'static str> {
@@ -207,6 +244,15 @@ pub(crate) async fn from_page(
         page.headers_mut().insert(CONTENT_TYPE, kind);
         return Ok(page);
     }
+    if let Some(files) = &pass.files
+        && request.uri().to_string().starts_with(browser::FILES)
+    {
+        let mut answer = file(shared, &request, pass, files).await;
+        let headers = answer.headers_mut();
+        headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return Ok(answer);
+    }
     if pass.way == Way::Project
         && let Some(port) = serve::target(shared, &request)
     {
@@ -234,4 +280,64 @@ pub(crate) async fn from_page(
             Err(refusal(StatusCode::FORBIDDEN, message))
         }
     }
+}
+
+/// A file of the workspace, for a page of the workspace itself or because the user opens it.
+async fn file(shared: &Shared, request: &Request<Incoming>, pass: &Pass, files: &Files) -> Answer {
+    let given = |name| sole(request.headers(), name);
+    let view = pass.view.expose_secret().as_bytes();
+    let may = match given("sec-fetch-site") {
+        // Such a script would answer in the place of this listener from then on.
+        _ if given("sec-fetch-dest") == Some(b"serviceworker") => false,
+        Some(b"same-origin") => true,
+        Some(b"none") => given(VIEW).is_some_and(|given| same(given, view)),
+        _ => false,
+    };
+    if !may {
+        let why = "워크스페이스의 파일은 파일 패널에서 열거나 워크스페이스의 페이지에서만 읽습니다";
+        return git::text(StatusCode::FORBIDDEN, why);
+    }
+    if !matches!(*request.method(), Method::GET | Method::HEAD) {
+        let why = "워크스페이스의 파일은 읽기만 합니다";
+        return git::text(StatusCode::METHOD_NOT_ALLOWED, why);
+    }
+    let Some(path) = browser::file_at(&request.uri().to_string()) else {
+        return git::text(StatusCode::NOT_FOUND, "파일의 주소가 아닙니다");
+    };
+    let place = Arc::clone(&files.places).acquire_owned();
+    let Ok(Ok(place)) = timeout(shared.limits.file_time, place).await else {
+        let why = "한꺼번에 너무 많은 파일을 읽습니다. 다시 여세요";
+        return git::text(StatusCode::SERVICE_UNAVAILABLE, why);
+    };
+    let kind = browser::kind_of(&path);
+    let reader = Arc::clone(&files.reader);
+    // The place goes along: the reader goes on when nobody waits for it any more.
+    let read = spawn_blocking(move || (reader(&path), place));
+    let (bytes, place) = match read.await {
+        Ok((Ok(bytes), place)) => (Bytes::from(bytes), place),
+        Ok((Err(why), _)) => return git::text(StatusCode::NOT_FOUND, &why),
+        Err(_) => return git::text(StatusCode::INTERNAL_SERVER_ERROR, "파일을 읽지 못했습니다"),
+    };
+    let length = HeaderValue::from(bytes.len());
+    let only_head = request.method() == Method::HEAD;
+    let mut answer = git::stream(
+        kind.unwrap_or("application/octet-stream"),
+        move |mut writer| async move {
+            let _place = place;
+            let mut left = if only_head { Bytes::new() } else { bytes };
+            while !left.is_empty() {
+                let piece = left.split_to(PIECE.min(left.len()));
+                if writer.send_data(piece).await.is_err() {
+                    return;
+                }
+            }
+        },
+    );
+    let headers = answer.headers_mut();
+    headers.insert(CONTENT_LENGTH, length);
+    if kind.is_none() {
+        let apart = HeaderValue::from_static("attachment");
+        headers.insert(CONTENT_DISPOSITION, apart);
+    }
+    answer
 }

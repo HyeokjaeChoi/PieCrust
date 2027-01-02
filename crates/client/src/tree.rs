@@ -116,6 +116,16 @@ impl Opened {
         }
     }
 
+    /// Whether the built-in browser shows this file: a page or a picture by its ending, that was
+    /// read as a file.
+    pub fn shows_in_browser(&self) -> bool {
+        const ENDINGS: [&str; 8] = ["html", "htm", "svg", "png", "jpg", "jpeg", "gif", "webp"];
+        let read = matches!(self.found, Some(Ok(File::Text { .. } | File::Binary(_))));
+        let name = self.path.as_str().rsplit_once('.');
+        let ending = name.map_or("", |(_, ending)| ending);
+        read && ENDINGS.iter().any(|it| ending.eq_ignore_ascii_case(it))
+    }
+
     /// Whether anything of the file is known.
     pub fn is_read(&self) -> bool {
         matches!(self.found, Some(Ok(_)))

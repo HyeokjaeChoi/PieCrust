@@ -31,6 +31,7 @@ The `브라우저` ("browser") entry on the right rail (⇧⌘U) shows the serve
 
 - The address decides the kind. `localhost:…` is a project tab, anything else is a web tab. If the tab being viewed is of the other kind, it opens in a new tab. A new window is the same kind as the tab that opened it.
 - `◎` puts the screen into the conversation, `⌖` picks an element.
+- A page or picture of the workspace opens as a project tab with `브라우저로 보기` in the files panel ([ADR 0027](adr/0027-view-of-pages-and-pictures.md)). The line then says `프로젝트 · 워크스페이스의 파일`, and `↗` is not there.
 
 ### TUI
 
@@ -61,6 +62,7 @@ There are four kinds of listener, all on `127.0.0.1`. The first is the session's
 | 위와 같은데 `<p>`가 `loopback_ports`에 있음 | **진짜 `127.0.0.1:<p>`** | 502 | 403 | 403 |
 | `CONNECT <host>:443` | 정책, 승인 | 정책이나 승인에 있으면 열고, 없으면 403. **묻지 않는다** | 연다 | 403 |
 | `GET /…`, `Host: p-<16 hex>.localhost:<port>` | 403 | 403 | 403 | 표 |
+| `GET`, `HEAD http://files.localhost/<path>` ([ADR 0027](adr/0027-view-of-pages-and-pictures.md)) | 403 | the file, to a page of the same name and to what the user opened. Otherwise 403 | 403 | 403 |
 | 그 밖의 모든 것 | 그 요청의 규칙 | 403 | 403 | 403 |
 
 - `localhost`로 치는 글자는 `localhost`, `127.0.0.1`, `[::1]` 셋뿐이다. 표에 없으면 502다.
@@ -133,6 +135,7 @@ The tab used for the check is closed and the agent is given a new tab. `Page.res
 | 이동 | 프로젝트 탭 | 웹 탭 |
 |---|---|---|
 | 탭 전체가 `localhost:<p>`로 | 잇는다 | `Aborted`, 한 줄 |
+| Whole tab to `files.localhost` | continue in a tab that the user opened with a file, otherwise `Aborted`, one line | `Aborted`, one line |
 | Whole tab to an https host in the policy or approvals | continue | continue |
 | Whole tab to another https host | `Aborted`, one line | continue |
 | 탭 전체가 그 밖의 것으로 | `Aborted`, 한 줄 | `Aborted`, 한 줄 |

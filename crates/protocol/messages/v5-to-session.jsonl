@@ -57,6 +57,7 @@
 {"Browser":{"Watch":{"width":400,"height":600}}}
 {"Browser":"Leave"}
 {"Browser":{"Open":{"address":"MARKER-OF-A-PASSWORD","new_tab":true}}}
+{"Browser":{"View":"out/page 1.html"}}
 {"Browser":{"Show":1}}
 {"Browser":{"Close":1}}
 {"Browser":{"Reply":[7,"MARKER-OF-A-PASSWORD"]}}

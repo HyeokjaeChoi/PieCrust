@@ -105,6 +105,11 @@ impl Screen {
         self.focused
     }
 
+    /// Whether this window has said `Watch`, and no `Leave` after it.
+    pub(super) fn watches(&self) -> bool {
+        self.watching.is_some()
+    }
+
     /// Another window watches, or the link is gone.
     pub(super) fn unwatched(&mut self) {
         self.watching = None;
