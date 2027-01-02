@@ -12,7 +12,7 @@ use piecrust_boundary::Files;
 use piecrust_boundary::index::{self, About};
 use piecrust_boundary::points::Points;
 use piecrust_core::cost::dollars;
-use piecrust_core::{Event, Item, Session, Text, Turn, step};
+use piecrust_core::{Event, Item, Session, Text, Turn, goal, step};
 use piecrust_pi::{EntryKind, MAX_LINE};
 use piecrust_protocol::branch::Branch;
 use piecrust_protocol::{MAX_NAME, Places, SessionId, attach};
@@ -139,7 +139,9 @@ fn make(
     // Before the session is there: one that says nothing of its files must not be opened.
     if let Some(files) = asked.files.clone() {
         let points = points.ok_or("이 세션에서는 파일을 되돌릴 수 없습니다")?;
-        points.order(&held, files).inspect_err(|_| held.unmake())?;
+        points.order(&held, files).inspect_err(|_| {
+            held.unmake();
+        })?;
     }
     // The file is written after the screen, or not at all if the disk is full. Only what holds in
     // this session is handed on.
@@ -168,12 +170,14 @@ fn make(
             from,
             // They share it, as they would share the user's own.
             apart: earlier.apart,
+            // It is the user's own, and no part of anybody's work.
+            part: None,
         },
     )?;
     Ok(asked.id.clone())
 }
 
-fn rests(session: &Session) -> bool {
+pub(super) fn rests(session: &Session) -> bool {
     session.turn() == Turn::Idle && !session.works()
 }
 
@@ -252,8 +256,13 @@ fn read(file: &File) -> io::Result<Record> {
             number += 1;
             ids.insert(entry.id, number);
             match entry.kind {
+                // The screen shows the words of the user for the first run of a goal, and no
+                // message for the later ones.
+                EntryKind::User { text, .. }
+                    if goal::read(&text).is_some_and(|(run, _)| run != 1) => {}
                 EntryKind::User { text, images } => {
-                    record.texts.push(Text::new(&text));
+                    let words = goal::read(&text).map_or(text.as_str(), |(_, words)| words);
+                    record.texts.push(Text::new(words));
                     record.lines.push(Line {
                         at,
                         entry: number,

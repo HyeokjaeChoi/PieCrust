@@ -8,8 +8,10 @@ use piecrust_core::status::CommandOrigin;
 use piecrust_core::{Item, Text, Turn};
 use piecrust_protocol::plugins::{Candidate, Manage, Plugin, Plugins, Turned, Whose};
 use piecrust_protocol::{Ask, Found};
-use serde_json::json;
+use serde_json::{Value, json};
 
+use super::agents::{agents, requests, run};
+use super::explore::found;
 use super::fixture::{
     Open, Place, Root, Tried, bash, check, done, on_runtime, outputs, said, same,
 };
@@ -203,6 +205,39 @@ pub(crate) fn cp29_plugin_is_run_while_it_is_installed() -> Tried {
         same("after it was removed", shown.each.len(), 0)?;
         same("copies", copies(&place)?.len(), 0)?;
         check(from.exists(), "the user's folder is gone", "")?;
+        open.end().await.map(drop)
+    })
+}
+
+/// A plugin that is turned on blocks a command in an agent of the user as in the conversation.
+pub(crate) fn cp29_hook_of_a_plugin_does_not_hold_in_an_agent() -> Tried {
+    let root = Root::new()?;
+    let script = [
+        run("fixes", "fix it"),
+        bash("touch blocked"),
+        found("I could not"),
+        done(),
+    ];
+    let place = Place::new(&root, "a", script)?;
+    agents(&place.path(""))?;
+    let from = folder(&place, "src", "ONE")?;
+    let blocks = "if grep -q 'touch blocked'; then echo MARKER-PLUGIN >&2; exit 2; fi";
+    fs::write(from.join("bin/run.sh"), blocks).map_err(said)?;
+    on_runtime(async {
+        let open = place.open().await?;
+        turned_on(&open, &from).await?;
+        open.end().await?;
+
+        let open = place.open().await?;
+        open.turn().await?;
+        let ran = place.path("ws/blocked");
+        check(!ran.exists(), "the agent ran it", &ran)?;
+        let all: String = requests(&place).iter().map(Value::to_string).collect();
+        check(
+            all.contains("[Hook kit] MARKER-PLUGIN"),
+            "the agent was not told",
+            &all,
+        )?;
         open.end().await.map(drop)
     })
 }

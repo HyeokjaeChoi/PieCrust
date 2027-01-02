@@ -1,6 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use piecrust_client::git::Git;
+use piecrust_client::pull;
 use piecrust_core::Text;
 
 use crate::shared::kit::Copied;
@@ -15,6 +16,9 @@ pub(super) enum Part {
     Cut,
     Pushes,
     Push(usize),
+    /// The pushes that a pull request is offered for.
+    Offers,
+    Offer(usize),
     KeptOnes,
     Kept(usize),
     Rest,
@@ -54,6 +58,8 @@ fn parts(git: &Git) -> Vec<Part> {
     parts.extend(git.cut.is_some().then_some(Part::Cut));
     parts.push(Part::Pushes);
     parts.extend((0..git.pushes.len()).map(Part::Push));
+    parts.push(Part::Offers);
+    parts.extend((0..pull::offered(git).len()).map(Part::Offer));
     if !git.kept.is_empty() {
         parts.push(Part::KeptOnes);
         parts.extend((0..git.kept.len()).map(Part::Kept));

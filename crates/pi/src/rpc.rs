@@ -221,6 +221,9 @@ fn response(line: &str) -> Result<Option<Event>, Rejected> {
         return Ok(None);
     }
     // As [`encode`] gave it to a prompt.
+    if response.id.as_deref() == Some(TO_EXTENSION) {
+        return Ok(None);
+    }
     let number = response.id.and_then(|id| id.parse().ok());
     let number = number.ok_or(Rejected::Malformed(KIND));
     Ok(match (response.command.as_ref(), response.success) {
@@ -435,6 +438,8 @@ const TO_EXTENSION: &str = "piecrust";
 /// The id of [`reconnect`]. A prompt has a number.
 const RECONNECT: &str = "reconnect";
 
+/// A word of `PieCrust` to its extension, which takes it before the model could see it. No event
+/// says what came of it.
 pub(crate) fn to_extension(word: &str) -> Vec<u8> {
     line(&Command {
         id: Some(TO_EXTENSION),
@@ -510,8 +515,12 @@ pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
             | Order::RefusePlan
             | Order::Fast { .. }
             | Order::Fallback { .. }
+            | Order::Advice(_)
             | Order::Limit(_)
-            | Order::Search(_),
+            | Order::Search(_)
+            | Order::Images(_)
+            | Order::Goal { .. }
+            | Order::EndGoal,
         ) => Vec::new(),
         Effect::Ask(Question::Models) => line(&Command::new("get_available_models")),
         Effect::Ask(Question::Uses) => {

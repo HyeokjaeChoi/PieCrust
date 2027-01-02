@@ -161,8 +161,13 @@ impl Desk {
             | Update::Approval(_)
             | Update::Found(..)
             | Update::Servers(_)
+            | Update::Browser(_)
+            | Update::Picture(_)
+            | Update::Copied(_)
+            | Update::Taken(_)
             | Update::Kept(..)
             | Update::Diagnosis(_)
+            | Update::PartOpened(..)
             | Update::Sessions(_) => {}
         }
     }

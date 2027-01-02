@@ -86,8 +86,10 @@ impl Host {
             policy: Arc::clone(&policy),
             packs: self.directory.join("packs"),
             questions,
+            browser: mpsc::channel(1).0,
             spending: Spending::new(Ledger::default(), Arc::new(|_| Ok(()))).0,
             search: Search::new(None, Arc::new(|_| Ok(()))),
+            images: Pictures::new(None, Arc::new(|_| Ok(()))),
             outside: outside.into(),
         };
         let proxy = Proxy::start(config).await.unwrap();

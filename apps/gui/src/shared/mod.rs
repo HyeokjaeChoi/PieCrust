@@ -6,10 +6,11 @@ pub(crate) mod sight;
 
 use kit::Tx;
 use piecrust_client::approval::Answer;
+use piecrust_client::browser::ToBrowser;
 use piecrust_client::{Ask, Command, SessionId, SignInCard, State, StatusPart, Theme, slash};
 use piecrust_core::cost::Switch;
 use piecrust_core::makers::Maker;
-use piecrust_core::{ItemId, Text};
+use piecrust_core::{FilePath, ItemId, Text};
 
 /// What a page needs to know of the link to the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,15 +60,23 @@ impl slash::Own for Own {
     fn names(&self) -> [&'static str; 2] {
         self.names
     }
+
+    fn takes_words(&self) -> bool {
+        matches!(self.names[1], "goal" | "btw")
+    }
 }
 
 /// What a page wants from the app.
 pub(crate) enum Request {
+    /// The keyboard moved by itself to something that a press would do.
+    Moved,
     Send(Command),
     /// One of its own commands, by its English name. It is written in the input.
     Run(&'static str),
     /// The same, but the input has something else.
     Open(&'static str),
+    /// One of its own commands with the words that follow its name in the input.
+    With(&'static str, String),
     /// Stop the run, if one goes on.
     Stop,
     /// End one job inside, by its number.
@@ -92,6 +101,21 @@ pub(crate) enum Request {
     Export(SessionId),
     /// Show the address, and open it only if the user says so.
     OpenLink(String),
+    /// For the browser of the session process. What goes to its page is dropped while an approval
+    /// card is open.
+    Browser(ToBrowser),
+    /// Something of a page into the message that is being written: words behind what is there, a
+    /// picture under this name into its tray. The keyboard stays, and the user sends it or not.
+    TakeIn {
+        words: Option<String>,
+        picture: Option<(&'static str, Vec<u8>)>,
+    },
+    /// A page of the repository on GitHub that the engine made, or a constant. It opens at once.
+    Visit(String),
+    /// The page of the pull request of this repository and branch, in the panel of the branches.
+    Pull(Text, Text),
+    /// Back to the page of the branches.
+    ClosePull,
     /// The user wants the server on this port of the sandbox in their own browser.
     Browse(u16),
     /// The user wants to see where they sign in at an MCP server.
@@ -100,6 +124,10 @@ pub(crate) enum Request {
     Key(&'static Maker),
     /// The switch of the web search was pressed, as it stood then. Off is sent, on is asked first.
     Search(Box<Switch>),
+    /// The switch of the images was pressed while it was on, or not. Off is sent, on is asked first.
+    Images(bool),
+    /// Opens this file of the workspace in the panel of the files.
+    Show(FilePath),
     /// Something for the panel that asks. If nobody can be asked, the panel hears why.
     Look(Ask),
     /// Puts the words for a file into the message that is being written, and goes there.

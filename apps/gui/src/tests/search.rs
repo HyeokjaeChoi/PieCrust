@@ -3,7 +3,8 @@
 use piecrust_client::approval::Event as Approval;
 use piecrust_client::{Ask, Command, Found, Update};
 use piecrust_core::search::switch;
-use piecrust_core::{Event, Session, Text};
+use piecrust_core::status::{Model, Order, Report};
+use piecrust_core::{Event, Session, Text, step};
 use piecrust_testkit::fixtures;
 use piecrust_testkit::replay::attached;
 
@@ -24,7 +25,7 @@ fn awaits() -> Event {
     Event::SearchAwaits("Anthropic".into())
 }
 
-fn found(found: Result<(), &str>) -> Update {
+pub(super) fn found(found: Result<(), &str>) -> Update {
     let known = found.map(|()| Box::new(fixtures::environment()));
     Update::Found(
         Ask::Environment,
@@ -32,10 +33,26 @@ fn found(found: Result<(), &str>) -> Update {
     )
 }
 
+/// What the harness says can be chosen.
+pub(super) fn listed(id: &str) -> Event {
+    let model = Model {
+        id: Text::new(id),
+        name: Text::new(id),
+    };
+    Event::Reported(Report::Models(vec![model]))
+}
+
+/// What the user reads before the yes, with a key for Anthropic.
+fn about() -> String {
+    let mut session = Session::default();
+    drop(step(&mut session, listed("claude-sonnet-5-5")));
+    switch(&session).unwrap().about
+}
+
 impl Ui {
     /// The panel, before anything is known of the environment. By its command, because a low
     /// window has no icon for it.
-    fn panel_of_the_environment(size: (f32, f32)) -> Self {
+    pub(super) fn panel_of_the_environment(size: (f32, f32)) -> Self {
         let mut ui = Self::new(size);
         ui.write("/environment");
         ui.press(Key::Enter);
@@ -52,16 +69,17 @@ impl Ui {
 #[test]
 fn cp27_gui_search_is_on_without_the_users_word_or_all_that_it_means() {
     const MORE: &str = "아래에 내용이 더 있습니다";
-    let turn_on = [Command::Order(switch(false).order)];
+    let turn_on = [Command::Order(Order::Search(Some("anthropic".into())))];
     for size in [LOW, SMALL, USUAL] {
         let mut ui = Ui::panel_of_the_environment(size);
+        ui.events([listed("claude-sonnet-5-5")]);
         ui.update(found(Ok(())));
         // Neither Enter nor Esc agrees to it, and the keyboard goes back to the switch.
         for key in [Key::Enter, Key::Escape] {
             ui.click("switch", SWITCH);
             assert!(ui.asks_to_search(), "{size:?}");
             assert_eq!(ui.keyboard(), "취소", "{size:?}");
-            assert!(ui.shows(&switch(false).about), "{size:?}");
+            assert!(ui.shows(&about()), "{size:?}");
             ui.press(key);
             assert!(!ui.asks_to_search(), "{size:?}");
             assert_eq!(ui.keyboard(), SWITCH, "{size:?}");
@@ -101,6 +119,13 @@ fn cp27_gui_search_is_on_without_the_users_word_or_all_that_it_means() {
         assert_eq!(ui.sent(), turn_on, "{size:?}");
         assert_eq!(ui.keyboard(), SWITCH, "{size:?}");
     }
+    // Without a key of a company that searches there is no switch, and it says why.
+    let mut ui = Ui::panel_of_the_environment(USUAL);
+    ui.events([listed("MiniMax-M4")]);
+    ui.update(found(Ok(())));
+    assert_eq!(ui.names("switch"), [""; 0]);
+    assert!(ui.shows("웹 검색에는 Anthropic이나 OpenAI의 API key가 있어야 합니다."));
+    assert!(!ui.shows("꺼져 있습니다"));
 }
 
 /// Another screen of the same session has answered, there is nobody left to do it, or what the
@@ -109,6 +134,7 @@ fn cp27_gui_search_is_on_without_the_users_word_or_all_that_it_means() {
 fn cp27_gui_question_about_the_search_stays_when_it_means_nothing() {
     let asked = || {
         let mut ui = Ui::panel_of_the_environment(WIDE);
+        ui.events([listed("claude-sonnet-5-5")]);
         ui.update(found(Ok(())));
         ui.click("switch", SWITCH);
         assert!(ui.asks_to_search());
@@ -153,6 +179,7 @@ fn cp27_gui_switch_says_on_while_the_key_is_only_being_read() {
     const WAITS: &str = "켜는 중 · Anthropic의 API key를 읽고 있습니다";
     const ON: &str = "켜져 있습니다 · Anthropic";
     let mut ui = Ui::panel_of_the_environment(USUAL);
+    ui.events([listed("claude-sonnet-5-5")]);
     let mut known = fixtures::environment();
     known.searches = Some(Vec::new());
     let known = Found::Environment(Ok(Box::new(known)));
@@ -185,7 +212,7 @@ fn cp27_gui_switch_says_on_while_the_key_is_only_being_read() {
 /// Turning it off has to be possible whatever else is wrong.
 #[test]
 fn cp27_gui_search_cannot_be_turned_off_while_the_environment_is_unread() {
-    let off = [Command::Order(switch(true).order)];
+    let off = [Command::Order(Order::Search(None))];
     for size in [USUAL, SMALL] {
         for known in [None, Some(Err("정책을 잃었습니다")), Some(Ok(()))] {
             for event in [on(), awaits()] {

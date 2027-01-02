@@ -5,15 +5,15 @@
 //! size.
 
 use piecrust_policy::cost::{FAST, all_stand_ins};
-use piecrust_policy::makers::{self, MAKERS, Maker};
-use piecrust_policy::search;
+use piecrust_policy::makers::{self, Maker};
 use serde::{Deserialize, Serialize};
 
 use crate::source::{Source, Sourced};
 use crate::transcript::Text;
+use crate::{images, search};
 
 /// Models that can be offered, and bytes of the name or the id of one.
-const MAX_MODELS: usize = 64;
+const MAX_MODELS: usize = 96;
 const MAX_NAME: usize = 200;
 const MAX_EFFORTS: usize = 7;
 const MAX_COMMANDS: usize = 128;
@@ -271,11 +271,25 @@ pub enum Order {
         model: String,
         on: bool,
     },
+    /// Let the agent ask a stronger model of the same maker for advice, or no longer.
+    Advice(bool),
     /// The session may cost so much, in millionths of a dollar. `None` is no limit.
     Limit(Option<u64>),
     /// Let the maker with this name search the web for the agent from now on, or nobody. The user
     /// has confirmed [`search::switch`](crate::search::switch).
     Search(Option<String>),
+    /// Let the maker with this name make images for the agent from now on, or nobody. The user has
+    /// confirmed what [`images::choices`](crate::images::choices) says of it.
+    Images(Option<String>),
+    /// Go on by itself for this until the agent says that it is reached, for so many runs at most.
+    /// The session process sees to it, and the harness is told nothing.
+    Goal {
+        text: String,
+        runs: u32,
+    },
+    /// No longer go on for the goal. The run that goes on is not stopped. One that is over goes
+    /// out of sight.
+    EndGoal,
 }
 
 /// What the harness tells only when it is asked. The answer is a [`Report`].
@@ -339,6 +353,11 @@ impl Status {
         ))
     }
 
+    /// Who gets the conversation, as the harness says.
+    pub(crate) fn maker(&self) -> Option<&'static Maker> {
+        makers::of(self.model.as_ref()?.id.as_str())
+    }
+
     /// What can be chosen, by the company that gets the conversation then. The harness is told only
     /// of makers whose key is there, so one without models has none. If code inside says something
     /// else, a choice still opens nothing without the key.
@@ -347,7 +366,7 @@ impl Status {
             let is_its = |model: &&Model| makers::of(model.id.as_str()) == Some(maker);
             (maker, self.models.iter().filter(is_its).collect())
         };
-        MAKERS.into_iter().map(of).collect()
+        makers::all().map(of).collect()
     }
 
     /// Whether the harness can be told this.
@@ -360,8 +379,16 @@ impl Status {
             Order::RefusePlan => self.note(PLAN).is_some(),
             Order::Fast { model, .. } => FAST.contains(&model.as_str()),
             Order::Fallback { model, .. } => all_stand_ins().contains(model.as_str()),
-            Order::Limit(_) => true,
-            Order::Search(by) => by.as_ref().is_none_or(|by| by == search::BY.id),
+            Order::Advice(_) | Order::Limit(_) | Order::Goal { .. } | Order::EndGoal => true,
+            // The company that the user has read. It may be another one by now.
+            Order::Search(by) => by.as_deref().is_none_or(|by| {
+                let now = search::by(self, self.maker());
+                now.is_some_and(|now| now.maker.id == by)
+            }),
+            Order::Images(by) => by.as_deref().is_none_or(|by| {
+                let by = images::named(by);
+                by.is_some_and(|by| images::has_key(self, by.maker))
+            }),
         }
     }
 

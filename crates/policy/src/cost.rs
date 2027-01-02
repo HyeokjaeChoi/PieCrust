@@ -68,7 +68,8 @@ pub(crate) const fn price(input: u64, write: u64, read: u64, output: u64) -> Pri
 pub struct Model {
     pub id: &'static str,
     pub name: &'static str,
-    pub price: Price,
+    /// `None` if the user has not written down what a model of their own server costs.
+    pub price: Option<Price>,
     /// The most tokens that one image has, 0 for a model that gets none. `None` if its maker does not
     /// say.
     pub image: Option<u64>,
@@ -81,12 +82,14 @@ pub struct Model {
     pub binds: bool,
     /// With more tokens of input than this, the whole request costs that.
     pub long: Option<(u64, Price)>,
+    /// Behind a router: the one place where it may be served, by the router's name for it.
+    pub server: Option<&'static str>,
 }
 
 impl Model {
     /// What is held for each request, however short it is, if nothing in it bounds the answer.
     pub fn least(&self) -> Option<u64> {
-        let answer = self.longest.saturating_mul(self.price.output);
+        let answer = self.longest.saturating_mul(self.price?.output);
         (answer > 0).then(|| answer.div_ceil(1_000))
     }
 }
@@ -95,12 +98,13 @@ pub(crate) const fn model(id: &'static str, name: &'static str, price: Price) ->
     Model {
         id,
         name,
-        price,
+        price: Some(price),
         image: Some(IMAGE),
         window: u64::MAX,
         longest: 0,
         binds: false,
         long: None,
+        server: None,
     }
 }
 
@@ -272,7 +276,7 @@ impl Tokens {
 fn cost(model: &str, fast: bool, tokens: &Tokens) -> Option<u64> {
     let known = known(model)?;
     let long = known.long.filter(|(most, _)| tokens.prompt() > *most);
-    let price = long.map_or(known.price, |(_, price)| price);
+    let price = long.map_or(known.price, |(_, price)| Some(price))?;
     let times = if fast { FAST_TIMES } else { 1 };
     let parts = [
         (tokens.input, price.input),
@@ -299,6 +303,9 @@ pub struct Choices {
     pub fast: BTreeSet<&'static str>,
     /// These may answer where the API lets them, of [`all_stand_ins`].
     pub fallbacks: BTreeSet<&'static str>,
+    /// The agent may ask [`advisor`](makers::advisor) of its model. No request says that it is
+    /// one for advice, so the harness is only not given the tool, and no request is refused.
+    pub advice: bool,
 }
 
 impl Choices {
@@ -382,6 +389,8 @@ pub struct Hold {
     /// How many times it may search.
     searches: u64,
     mark: Option<u64>,
+    /// For an image, whether `amount` is the most that it can cost. It is an estimate if not.
+    image: Option<bool>,
 }
 
 impl Hold {
@@ -413,6 +422,9 @@ pub enum NotSent {
     /// It has an image that was not counted yet, and the maker of its model does not say how many
     /// tokens an image can be, so no limit can hold.
     Image,
+    /// It asks for a new image, and the documents of its maker only estimate what one costs, so no
+    /// limit can hold.
+    Estimated,
     /// What was spent is not known, and the user has not said how to go on.
     Damaged,
     /// The cost could not be written down.
@@ -440,6 +452,11 @@ impl fmt::Display for NotSent {
                 "out of budget: the user set a limit for the session, and nobody knows how much \
                  an image can cost with this model"
             }
+            Self::Estimated => {
+                "out of budget: the user set a limit for the session, and the documents of the \
+                 company that makes the images give no upper bound for what one costs. The user \
+                 can let xAI make them, whose price is fixed, or take the limit away"
+            }
             Self::Damaged => {
                 "out of budget: the record of what the session has cost is damaged, and only the \
                  user can say how to go on"
@@ -457,8 +474,13 @@ impl fmt::Display for NotSent {
 pub enum End {
     /// The API gave no answer that costs anything.
     Free,
+    /// The API refused the request, and its maker may take this much all the same. It is less
+    /// than what is held for a request there.
+    Fee(u64),
     /// The usage of every attempt, by the model that made it.
     Counted(Vec<(String, Tokens)>),
+    /// The cost of an image, in millionths of a dollar.
+    Paid(u64),
     /// The answer came to its end, and does not say what it costs in a form that is read here.
     Unsaid,
     /// The answer was cut off, and the API had not said yet what it costs. Whether it goes on
@@ -487,6 +509,8 @@ pub struct Kept {
     pub choices: Choices,
     /// When answers were cut off by something else than the user, of those that were guessed last.
     pub cuts: Vec<Duration>,
+    /// What other sessions got of the limit, each as a limit of its own. It does not come back.
+    pub given: u64,
 }
 
 #[derive(Debug, Default)]
@@ -501,7 +525,11 @@ pub struct Ledger {
     /// How many tokens the API has counted for what begins like this, the last one last.
     counted: VecDeque<(u64, u64)>,
     cuts: VecDeque<Duration>,
+    given: u64,
 }
+
+/// What a share of the limit is rounded down to.
+const CENT: u64 = 10_000;
 
 impl Ledger {
     pub fn new(kept: Kept) -> Self {
@@ -511,6 +539,7 @@ impl Ledger {
             uncounted: kept.uncounted,
             guessed: kept.guessed,
             cuts: kept.cuts.into(),
+            given: kept.given,
             rules: Rules {
                 choices: kept.choices,
                 ..Rules::default()
@@ -539,6 +568,7 @@ impl Ledger {
             guessed: self.guessed,
             choices: self.rules.choices.clone(),
             cuts: self.cuts.iter().copied().collect(),
+            given: self.given,
         }
     }
 
@@ -563,6 +593,53 @@ impl Ledger {
     pub fn set_limit(&mut self, limit: Option<u64>) {
         self.limit = limit;
         self.damaged = false;
+    }
+
+    /// Of the limit, without looking at what is held. `None` is no limit.
+    fn left(&self) -> Option<u64> {
+        let left = self.limit?.saturating_sub(self.spent);
+        Some(left.saturating_sub(self.given))
+    }
+
+    /// What this session and each of so many others get, if what is left is divided equally now.
+    /// `None` without a limit. Nobody gets less than a cent: then there is nothing to divide.
+    pub fn share(&self, others: u64) -> Result<Option<u64>, NotSent> {
+        if self.damaged {
+            return Err(NotSent::Damaged);
+        }
+        let Some(left) = self.left() else {
+            return Ok(None);
+        };
+        let left = left.saturating_sub(self.held);
+        let all = others.saturating_add(1);
+        match left / all / CENT * CENT {
+            0 => Err(NotSent::Limit {
+                needs: all.saturating_mul(CENT),
+                left,
+            }),
+            share => Ok(Some(share)),
+        }
+    }
+
+    /// Takes this much out of what is left, for the limit of another session.
+    pub fn give(&mut self, amount: u64) -> Result<(), NotSent> {
+        if self.damaged {
+            return Err(NotSent::Damaged);
+        }
+        if let Some(left) = self.left() {
+            let left = left.saturating_sub(self.held);
+            if amount > left {
+                let needs = amount;
+                return Err(NotSent::Limit { needs, left });
+            }
+        }
+        self.given = self.given.saturating_add(amount);
+        Ok(())
+    }
+
+    /// The other session was not made after all.
+    pub fn take_back(&mut self, amount: u64) {
+        self.given = self.given.saturating_sub(amount);
     }
 
     /// What the input can have at the most for the model that is asked, and whether an image in it
@@ -612,8 +689,9 @@ impl Ledger {
             fallbacks: ask.fallbacks.len(),
             searches: 0,
             mark: ask.parts.last().map(|part| part.mark),
+            image: None,
         };
-        let Some(limit) = self.limit else {
+        let Some(left) = self.left() else {
             // What has no price is counted at once, for the same reason as the rest is held.
             match hold.most(ask.max_tokens) {
                 Some(amount) => hold.amount = amount,
@@ -622,7 +700,6 @@ impl Ledger {
             self.held = self.held.saturating_add(hold.amount);
             return Ok(hold);
         };
-        let left = limit.saturating_sub(self.spent);
         let free = left.saturating_sub(self.held);
         let least = LEAST.max(ask.budget.saturating_add(1_024));
         let least = least.min(ask.max_tokens);
@@ -673,10 +750,42 @@ impl Ledger {
             fallbacks: 0,
             searches: 1,
             mark: None,
+            image: None,
         };
-        let needs = hold.most(output).ok_or(NotSent::Unpriced)?;
-        if let Some(limit) = self.limit {
-            let left = limit.saturating_sub(self.spent);
+        hold.amount = hold.most(output).ok_or(NotSent::Unpriced)?;
+        self.hold(hold)
+    }
+
+    /// Whether a request for one image of this maker may be sent. `amount` is the most that
+    /// it can cost if it `bounds` that, or else an estimate.
+    pub(crate) fn admit_image(
+        &mut self,
+        maker: &str,
+        amount: u64,
+        bounds: bool,
+    ) -> Result<Hold, NotSent> {
+        if self.damaged {
+            return Err(NotSent::Damaged);
+        }
+        if self.limit.is_some() && !bounds {
+            return Err(NotSent::Estimated);
+        }
+        self.hold(Hold {
+            chain: vec![(maker.to_owned(), 0)],
+            fast: false,
+            amount,
+            max_tokens: 0,
+            fallbacks: 0,
+            searches: 0,
+            mark: None,
+            image: Some(bounds),
+        })
+    }
+
+    /// Holds all of it or nothing.
+    fn hold(&mut self, hold: Hold) -> Result<Hold, NotSent> {
+        let needs = hold.amount;
+        if let Some(left) = self.left() {
             if needs > left {
                 return Err(NotSent::Limit { needs, left });
             }
@@ -684,7 +793,6 @@ impl Ledger {
                 return Err(NotSent::Busy { needs });
             }
         }
-        hold.amount = needs;
         self.held = self.held.saturating_add(needs);
         Ok(hold)
     }
@@ -697,7 +805,7 @@ impl Ledger {
             self.uncounted = self.uncounted.saturating_sub(1);
         }
         let known = match &end {
-            End::Free | End::Unsaid => None,
+            End::Free | End::Unsaid | End::Paid(_) | End::Fee(_) => None,
             End::Counted(attempts) => attempts.first().map(|(model, tokens)| (model, tokens)),
             End::Cut { by, begun, .. } => {
                 let begins = makers::of(hold.asked()).is_some_and(|maker| maker.way.begins());
@@ -716,7 +824,14 @@ impl Ledger {
         let mut in_full = false;
         let cost = match end {
             End::Free => return false,
+            End::Fee(fee) => {
+                self.guessed = self.guessed.saturating_add(1);
+                Some(fee)
+            }
             End::Counted(attempts) => hold.counted(&attempts),
+            End::Paid(cost) => Some(cost),
+            // An estimate is not counted as if it was the cost.
+            End::Unsaid if hold.image == Some(false) => None,
             End::Unsaid => {
                 self.guessed = self.guessed.saturating_add(1);
                 hold.most(hold.max_tokens)
@@ -764,6 +879,9 @@ impl Hold {
     /// and only then refuses. The next one reads the request and all of these answers, and writes
     /// it to the cache. `None` if one has no price.
     fn most(&self, max_tokens: u64) -> Option<u64> {
+        if self.image.is_some() {
+            return Some(self.amount);
+        }
         let mut chain = self.chain.iter().zip(0_u64..);
         chain.try_fold(0_u64, |sum, ((model, input), before)| {
             let answers = by_another(before.saturating_mul(max_tokens));

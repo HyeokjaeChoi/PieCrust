@@ -345,7 +345,7 @@ fn in_chat(usage: &Json<'_>) -> Option<Tokens> {
 }
 
 /// One that is left out or `null` is none.
-fn part(value: Option<&Json<'_>>) -> Option<u64> {
+pub(crate) fn part(value: Option<&Json<'_>>) -> Option<u64> {
     match value {
         None | Some(Json::Null) => Some(0),
         Some(value) => value.count(),
@@ -354,7 +354,7 @@ fn part(value: Option<&Json<'_>>) -> Option<u64> {
 
 /// The same for the Responses kind. If it does not say what was written to the cache, all of the rest
 /// may have been.
-fn in_responses(usage: &Json<'_>) -> Option<Tokens> {
+pub(crate) fn in_responses(usage: &Json<'_>) -> Option<Tokens> {
     let details = match usage.member("input_tokens_details") {
         None | Some(Json::Null) => None,
         Some(value @ Json::Object(_)) => Some(value),

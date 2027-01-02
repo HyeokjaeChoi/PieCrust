@@ -1,10 +1,11 @@
 use std::rc::Rc;
 
-use piecrust_client::attach::{listed, written};
+use piecrust_client::attach::{Waiting, listed, written};
 use piecrust_client::files::{Files, Mark};
+use piecrust_client::pull::LOG_UNREAD;
 use piecrust_client::slash::Offer;
 use piecrust_client::{Command, OPENING, State, VimKey, latin, size, tool_row};
-use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
+use piecrust_core::{FilePath, Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
 
 use super::aim;
 use super::call::{Drawn, about};
@@ -17,11 +18,12 @@ use crate::shared::kit::{
     FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, NEW_FROM, PAPERCLIP, Picture, Placement,
     PopupItem, PopupList, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed, button,
     card as kit_card, col, commanded, copies_words, disclosure, dot, edged, el, failed,
-    faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark, paragraph, path,
-    popping, pressable, prose, raised, row, scrolling, step_line, swapping, tag, thumbnail,
-    unfolding, waits_for_another,
+    faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark, meanwhile,
+    paragraph, path, popping, pressable, prose, raised, row, scrolling, step_line, swapping, tag,
+    thumbnail, unfolding, waits_for_another,
 };
 use crate::shared::panel::details;
+use crate::shared::sight::pressed_at;
 use crate::shared::{Port, Request};
 
 pub(super) const TRANSCRIPT: &str = "transcript";
@@ -82,7 +84,9 @@ pub(crate) fn view<S: 'static>(
         .key("chat")
         .role("main")
         .label("대화")
-        .on_drop_files(move |state: &mut S, paths, _| (port.get_mut)(state).attach_paths(paths))
+        .on_drop_files(move |state: &mut S, paths, tx: &mut Tx| {
+            (port.get_mut)(state).attach_paths(paths, pressed_at(tx));
+        })
         .w_full()
         .h_full()
         .min_h(0.0)
@@ -628,7 +632,12 @@ impl<S: 'static> Row<S> {
                 (called, about, theme::CODE, "")
             }
         };
-        let about = about.as_str();
+        // Its line says what came of it, once it did.
+        let made = made_image(tool);
+        let about = match made {
+            Some(_) => "",
+            None => about.as_str(),
+        };
         let called = called
             .truncate()
             // What it works on is cut, not its name.
@@ -653,8 +662,49 @@ impl<S: 'static> Row<S> {
             None => format!("{name} {about}, {state}"),
         };
         let head = disclosure(k, spoken, unfolded.is_some(), line).on_press(self.toggle(id));
+        let head = match made {
+            Some((written, facts)) => self.made(head, written, facts),
+            None => head,
+        };
         let detail = unfolded.map(|unfolded| self.call(chat, id, tool, unfolded));
         col().items_start().child(head).child(unfolding(detail))
+    }
+
+    /// The line of an image that was made: its file, which opens in the panel of the files if it
+    /// is in the workspace, its size and what it cost.
+    fn made(&self, head: El, written: &str, facts: String) -> El {
+        let k = &*self.k;
+        let file = match FilePath::new(written) {
+            Some(file) => {
+                let ask = self.port.ask;
+                let link = row()
+                    .role("link")
+                    .label(format!("{written} 파일 열기"))
+                    .focusable(true)
+                    .press_on_return()
+                    .h(theme::TOOL_ROW)
+                    .min_w(0.0)
+                    .px(S1)
+                    .center_y()
+                    .radius(k.radius.md)
+                    .child(path(written, theme::CODE, k.fg.accent));
+                pressable(k, k.bg.default, link).on_press(move |state: &mut S, tx: &mut Tx| {
+                    ask(state, Request::Show(file.clone()), tx);
+                })
+            }
+            // Outside the workspace: the panel has no such file.
+            None => row()
+                .min_w(0.0)
+                .px(S1)
+                .child(path(written, theme::CODE, k.fg.subtle)),
+        };
+        row()
+            .w_full()
+            .gap(S1)
+            .center_y()
+            .child(head.shrink_by(0.0))
+            .child(file)
+            .child(tag(facts, theme::SMALL, k.fg.subtle))
     }
 
     fn event(
@@ -755,6 +805,35 @@ fn refused(problem: &str) -> Option<&'static str> {
         "401" => "API key를 모델 제공자가 받지 않았습니다.",
         _ => return None,
     })
+}
+
+/// The file and the facts of an image that was made, from what the tool `make_image` gave back:
+/// `art/fox.png · 1024 × 1024 px · about $0.040`. Code inside wrote it, so only numbers pass for
+/// facts. `None` for anything else.
+fn made_image(tool: &Tool) -> Option<(&str, String)> {
+    if tool.name.as_str() != "make_image" || tool.state != ToolState::Succeeded {
+        return None;
+    }
+    let (rest, price) = tool.output.as_str().trim_end().rsplit_once(" · ")?;
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let price = match price.strip_prefix("about $") {
+        Some(dollars) => {
+            let (whole, cents) = dollars.split_once('.')?;
+            (digits(whole) && digits(cents)).then(|| format!("약 ${dollars}"))?
+        }
+        None => (price == "cost unknown").then(|| "비용 모름".to_owned())?,
+    };
+    let sized = rest.rsplit_once(" · ").filter(|(_, size)| {
+        let sides = size.strip_suffix(" px");
+        let sides = sides.and_then(|sides| sides.split_once(" × "));
+        sides.is_some_and(|(wide, high)| digits(wide) && digits(high))
+    });
+    let (path, facts) = match sized {
+        Some((path, size)) => (path, format!("{size} · {price}")),
+        None => (rest, price),
+    };
+    let bare = !path.is_empty() && !path.contains('\n') && !path.contains(" · ");
+    bare.then_some((path, facts))
 }
 
 type Whole<S> = Box<dyn Fn(&S) -> &str>;
@@ -915,8 +994,9 @@ fn composer<S: 'static>(
             }
             // The field would paste the words only, and an image or a file not at all.
             if key.edit_command() == Some('v') {
+                let named = pressed_at(tx);
                 tx.read_clipboard(move |state: &mut S, content, _| {
-                    (port.get_mut)(state).pasted(content);
+                    (port.get_mut)(state).pasted(content, named);
                 });
                 return true;
             }
@@ -983,7 +1063,8 @@ fn composer<S: 'static>(
     };
     let mut parts = [
         ("above", above(chat, k, port)),
-        ("aim", aim::line(&chat.session, k)),
+        ("proposed", aim::proposed(&chat.session, k, port)),
+        ("aim", aim::line(&chat.session, k, port)),
         ("asked", asked(chat, k, port)),
         ("files", attached(chat, k, port)),
         // The nearest to the input is what the next Enter does.
@@ -1085,7 +1166,7 @@ fn choose<S: 'static>(port: Port<S, Chat>, tx: &mut Tx) {
         move |state: &mut S, chosen, tx| {
             let chat = (port.get_mut)(state);
             match chosen {
-                Ok(Some(paths)) => chat.attach_paths(&paths),
+                Ok(Some(paths)) => chat.attach_paths(&paths, pressed_at(tx)),
                 Ok(None) => {}
                 Err(_) => chat.say("파일 선택 창을 열 수 없습니다. 파일을 끌어다 놓으세요"),
             }
@@ -1192,7 +1273,7 @@ fn attached<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El>
             let allow = format!("비밀로 보이지만 보내기: {}", name.as_str());
             icon_button(k, &glyphs::CHECK, &allow)
                 .on_press(move |state: &mut S, tx: &mut Tx| {
-                    (port.get_mut)(state).allow(at);
+                    (port.get_mut)(state).allow(at, pressed_at(tx));
                     focus(tx);
                 })
                 .build(k)
@@ -1223,8 +1304,40 @@ fn attached<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El>
             chip
         }
     });
-    let chips: Vec<El> = chips.collect();
+    let mut chips: Vec<El> = chips.collect();
+    chips.extend(
+        chat.reading()
+            .into_iter()
+            .map(|waiting| reading(k, port, waiting)),
+    );
     (!chips.is_empty()).then(|| row().w_full().flex_wrap().gap(S2).pb(S2).children(chips))
+}
+
+/// A file that is still being read, behind those that are there.
+fn reading<S: 'static>(k: &Kit, port: Port<S, Chat>, waiting: Waiting) -> El {
+    let name = Text::new(&waiting.name);
+    let words = format!("{} · 읽는 중", name.as_str());
+    let stop = format!("첨부 그만두기: {}", name.as_str());
+    let stop =
+        faint_button(k, &glyphs::CLOSE, &stop).on_press(move |state: &mut S, tx: &mut Tx| {
+            (port.get_mut)(state).stop_reading(waiting.id);
+            focus(tx);
+        });
+    let sign = el().size(theme::THUMBNAIL, theme::THUMBNAIL).center();
+    let chip = row()
+        .key(format!("reading {}", waiting.id))
+        .role("group")
+        .label(words.clone())
+        .max_w_full()
+        .h(theme::BUTTON)
+        .gap(S2)
+        .center_y()
+        .pl(S1)
+        .radius(k.radius.md)
+        .child(sign.child(dot(k.fg.accent)))
+        .child(tag(words, theme::SMALL, k.fg.muted))
+        .child(stop.build(k));
+    meanwhile(kit_card(k, chip))
 }
 
 fn send<S>(state: &mut S, port: Port<S, Chat>, steers: bool, tx: &mut Tx) {
@@ -1232,7 +1345,12 @@ fn send<S>(state: &mut S, port: Port<S, Chat>, steers: bool, tx: &mut Tx) {
     if (port.get_mut)(state).stop_dictating() {
         return;
     }
-    let seat = (port.get)(state).seat;
+    let pressed = pressed_at(tx);
+    let chat = (port.get_mut)(state);
+    if chat.log.holds(pressed) {
+        return chat.say(LOG_UNREAD);
+    }
+    let seat = chat.seat;
     let instead = match seat.state {
         _ if seat.opening => None,
         State::Lost => Some(Request::Again),

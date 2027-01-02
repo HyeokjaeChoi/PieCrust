@@ -6,7 +6,9 @@ import { test } from "node:test";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+import { parts } from "../src/features/parts/index.ts";
 import { onlyReads, plan } from "../src/features/plan/index.ts";
+import { proposePullRequest } from "../src/features/pull-request/index.ts";
 import { remember } from "../src/features/remember/index.ts";
 import { todo } from "../src/features/todo/index.ts";
 
@@ -145,4 +147,31 @@ test("a note that is too long to keep is proposed", async () => {
   // What is around the text is not kept, so it does not count.
   await pi.call({ text: `\n${"x\n".repeat(20)}` });
   await assert.rejects(async () => pi.call({ text: "x\n".repeat(21) }), /20 lines/);
+});
+
+test("a proposal of parts that the user could not start is taken", async () => {
+  const proposal = load((pi) => parts(pi, "/nowhere"));
+  const call = async (...texts: string[]) => proposal.call({ parts: texts.map((text) => ({ title: "one", text })) });
+  assert.match(JSON.stringify(await call("a", "가".repeat(2730))), /Nothing runs yet/);
+  for (const text of ["가".repeat(2731), "/skill:x", " \n/x", "  "]) {
+    await assert.rejects(call("a", text), /^Error: Part 2: /);
+  }
+  await assert.rejects(async () => proposal.call({ parts: [{ title: "a\nb", text: "x" }] }), /one line/);
+});
+
+test("a session in a folder of its own is offered the tool for parts", () => {
+  const folder = mkdtempSync(join(tmpdir(), "piecrust-parts-"));
+  try {
+    writeFileSync(join(folder, "apart"), "");
+    assert.equal(load((pi) => parts(pi, join(folder, "apart"))).call({ parts: [] }), undefined);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});
+
+test("a pull request that the form cannot hold is proposed, or one is opened", async () => {
+  const pi = load(proposePullRequest);
+  const { content } = (await pi.call({ title: "Fix it", body: "a\nb" })) as { content: { text: string }[] };
+  assert.match(content[0]?.text ?? "", /Nothing was sent/);
+  await assert.rejects(async () => pi.call({ title: "a\nb", body: "" }), /one line/);
 });

@@ -69,12 +69,18 @@ impl fmt::Display for SessionId {
 /// The name of the policy file in [`Places::policy`].
 pub const POLICY_FILE: &str = "policy.toml";
 
+/// The name of the file in [`Places::kept`] where the user writes down servers of their own that
+/// answer as a model. Every process that names models reads it once, before anything else.
+pub const MODELS_FILE: &str = "models.toml";
+/// Bytes of it. Nobody writes a longer one by hand.
+pub const MAX_MODELS_FILE: u64 = 64 * 1024;
+
 /// PieCrust's own directories. No sandbox may reach into either:
 ///
 /// - `~/Library/Application Support/PieCrust`, on Linux `~/.local/share/piecrust`: what stays.
 ///   `workspaces/<path>/policy.toml` is the policy of a workspace, with `%2F` for every `/` in its
 ///   path; `sessions/<id>/` what is kept of a session, with its lock; `window` how the window is
-///   laid out.
+///   laid out; `models.toml` the servers of the user's own that answer as a model.
 /// - `~/.piecrust`: what goes with the process: `<id>.sock`, `<id>.token`, and the directories
 ///   that the sandboxes write in. It is short because the path of a socket must be.
 ///

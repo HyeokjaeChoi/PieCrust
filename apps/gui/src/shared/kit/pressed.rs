@@ -10,6 +10,9 @@ macro_rules! pressed {
     ($name:ident, $variant:ty) => {
         pub(crate) struct $name {
             inner: rune_kit::$name,
+            /// By which rune knows it again. Without one the keyboard stays at its place in the
+            /// tree, whatever button comes to stand there.
+            key: Option<String>,
             /// Nothing moves under the pointer while it answers an approval.
             answers: bool,
             disabled: bool,
@@ -20,6 +23,7 @@ macro_rules! pressed {
             pub(super) fn of(inner: rune_kit::$name) -> Self {
                 Self {
                     inner,
+                    key: None,
                     answers: false,
                     disabled: false,
                     aria_disabled: false,
@@ -67,7 +71,10 @@ macro_rules! pressed {
 
             pub(crate) fn build(self, k: &Kit) -> El {
                 let still = self.answers || self.disabled || self.aria_disabled;
-                let button = self.inner.build(k);
+                let mut button = self.inner.build(k);
+                if let Some(key) = self.key {
+                    button = button.key(key);
+                }
                 if still {
                     button
                 } else {
@@ -129,3 +136,18 @@ impl IconButton {
         self
     }
 }
+
+macro_rules! named {
+    ($name:ident) => {
+        impl $name {
+            /// For one whose name says what it does, which is another button under another name.
+            pub(super) fn named(mut self, name: &str) -> Self {
+                self.key = Some(format!("press {name}"));
+                self
+            }
+        }
+    };
+}
+
+named!(Button);
+named!(IconButton);

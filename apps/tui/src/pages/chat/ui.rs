@@ -1,7 +1,10 @@
 //! How the conversation looks.
 
+use std::sync::Arc;
+
 use piecrust_client::attach::{Attachment, Tray};
 use piecrust_client::files::{Files, Mark};
+use piecrust_client::parts;
 use piecrust_client::size;
 use piecrust_client::slash::Offer;
 use piecrust_client::voice::Dictation;
@@ -36,6 +39,8 @@ pub(crate) struct About<'a> {
     pub(crate) seconds: Option<u64>,
     /// At the right end of the line over the input.
     pub(crate) status: &'a str,
+    /// The agent has proposed to divide the work.
+    pub(crate) proposed: bool,
 }
 
 impl Chat {
@@ -120,7 +125,8 @@ impl Chat {
             waiting
                 .push("샌드박스 안에서 바로 실행 · 계획 중에도 됨 · 결과는 모델도 봄".to_owned());
         }
-        waiting.extend(attached(&self.tray, most.into()));
+        let (lines, drawn) = attached(&self.tray, &self.reading(), most.into());
+        waiting.extend(lines);
         waiting.extend(self.voice.as_ref().and_then(|voice| {
             let get = voice.offers_install().then_some(". 받기: /받아쓰기 받기");
             voice.status().map(|line| line + get.unwrap_or_default())
@@ -128,15 +134,22 @@ impl Chat {
         let under = input_rows + 1 + waiting.len();
         // Fast mode costs more, so it is said first, where a long line is not cut.
         let plan = session.aim();
-        let command = if session.plans() || session.status().todo_line().is_some() {
+        let parts = about.proposed.then(|| parts::PROPOSED.to_owned());
+        let command = if parts.is_some() {
+            "/나누기"
+        } else if session.goal().is_some() {
+            "/목표"
+        } else if session.plans() || session.status().todo_line().is_some() {
             "/할 일"
-        } else if session.searches().is_some() {
+        } else if session.searches().is_some() || session.images().is_some() {
             "/실행 환경"
         } else {
             "/비용"
         };
         let fast = session.is_fast().then(|| "빠른 모드".to_owned());
-        let words: Vec<String> = fast.into_iter().chain(plan).collect();
+        let words: Vec<String> = fast.into_iter().chain(parts).chain(plan).collect();
+        // One that does not fit into the page is not to be seen.
+        let all_fit = usize::from(area.height) >= under;
         // Only where it leaves a line of the conversation.
         let aim =
             (!words.is_empty() && usize::from(area.height) > under + 1).then(|| words.join(" · "));
@@ -165,6 +178,7 @@ impl Chat {
             let place = indent(row(area, above + 1 + at), theme::INDENT);
             paint_clipped(buffer, place, line, theme::QUIET);
         }
+        self.drawn = if all_fit { drawn } else { Vec::new() };
         let input = |at| row(area, above + 1 + waiting.len() + at);
         if let Some(find) = &self.find {
             draw_find(frame, input(0), find);
@@ -448,11 +462,12 @@ fn asked(question: Option<&Asked>, answers: bool, width: usize) -> Vec<String> {
     lines
 }
 
-/// The files that go with the next message, above the input.
-fn attached(tray: &Tray, most: usize) -> Vec<String> {
+/// The files that go with the next message, above the input, and those among them that a line
+/// says something of.
+fn attached(tray: &Tray, reading: &[String], most: usize) -> (Vec<String>, Vec<Arc<[u8]>>) {
     let files = tray.files();
-    if files.is_empty() {
-        return Vec::new();
+    if files.is_empty() && reading.is_empty() {
+        return Default::default();
     }
     let shown = most.min(4);
     let line = |file: &Attachment| {
@@ -463,16 +478,20 @@ fn attached(tray: &Tray, most: usize) -> Vec<String> {
         } else {
             ""
         };
-        format!("{kind} · {}{secret}", label.as_str())
+        let line = format!("{kind} · {}{secret}", label.as_str());
+        (line, Some(Arc::clone(&file.bytes)))
     };
-    // One that waits for a yes is never among those left out.
+    let read = |name: &String| (format!("읽는 중 · {}", Text::new(name).as_str()), None);
+    // One that waits for a yes is never among those left out, and one that is being read is not
+    // before one that is ready.
     let secrets = files.iter().filter(|file| file.secret);
     let others = files.iter().filter(|file| !file.secret);
-    let mut lines: Vec<String> = secrets.chain(others).take(shown).map(line).collect();
-    let more = files.len().saturating_sub(shown);
+    let lines = secrets.map(line).chain(reading.iter().map(read));
+    let (mut lines, drawn): (Vec<_>, Vec<_>) = lines.chain(others.map(line)).take(shown).unzip();
+    let more = (files.len() + reading.len()).saturating_sub(shown);
     let more = (more > 0).then(|| format!("외 {more}개 · "));
     lines.push(format!("{}/첨부 -: 첨부 빼기", more.unwrap_or_default()));
-    lines
+    (lines, drawn.into_iter().flatten().collect())
 }
 
 /// Room for a list of so many rows below a line, at the end of `space`.

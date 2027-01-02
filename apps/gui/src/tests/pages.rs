@@ -607,19 +607,19 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             "실행 환경",
             'g',
             Some(Ask::Environment),
-            ("웹 검색", "요청에 쓴 모델", 10),
+            ("웹 검색", "요청에 쓴 모델", 11),
         ),
         (
             "브랜치",
             'b',
             Some(Ask::Git),
-            ("이 세션의 커밋", "따로 보관한 커밋", 3),
+            ("이 세션의 커밋", "따로 보관한 커밋", 4),
         ),
         (
             "지침과 기억",
             'i',
             Some(Ask::Instructions),
-            ("AGENTS.md · 내 전역", "PieCrust가 덧붙인 설명", 5),
+            ("AGENTS.md · 내 전역", "PieCrust가 덧붙인 설명", 7),
         ),
     ] {
         // High enough to build all of it.
@@ -827,7 +827,7 @@ fn cp04_gui_copies_another_command_than_the_shown_one() {
     known.commits.clear();
     known.kept.truncate(1);
     for dark in [false, true] {
-        let mut ui = Ui::with(WIDE, dark, Session::default());
+        let mut ui = Ui::with((WIDE.0, 1400.0), dark, Session::default());
         let clipboard = clipboard::memory();
         ui.window.use_clipboard(&clipboard);
         ui.click("button", "브랜치");

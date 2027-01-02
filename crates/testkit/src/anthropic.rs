@@ -31,6 +31,9 @@ pub enum Reply {
     Instead(&'static str, Vec<Block>),
     /// Has searched the web for these words, and says what it found in one piece.
     Searched(&'static str),
+    /// Has made the image [`IMAGE`], and says what it has cost: four cents by xAI, a little more
+    /// by `OpenAI`, and a little less by Google.
+    Image,
     /// The model's safety check refuses before it answers anything.
     Refusal,
     /// Streams the blocks, then keeps the connection open and silent until the client leaves.
@@ -40,6 +43,9 @@ pub enum Reply {
     /// An HTTP error with Anthropic's JSON body: the status and the error type.
     Error(u16, &'static str),
 }
+
+/// A PNG of one pixel, in base64.
+pub const IMAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 #[derive(Debug, Clone)]
 pub enum Block {
@@ -224,8 +230,9 @@ impl Shared {
         let chats = path.ends_with("/chat/completions");
         let responds = path.ends_with("/responses");
         let generates = path.contains(":streamGenerateContent");
+        let pictures = path.ends_with("/images/generations") || path.ends_with(":generateContent");
         let known = request.method == "POST"
-            && (chats || responds || generates || path.starts_with("/v1/messages"));
+            && (chats || responds || generates || pictures || path.starts_with("/v1/messages"));
         let model = request.model().to_owned();
         let number = {
             let mut requests = lock(&self.requests);
@@ -260,6 +267,64 @@ impl Shared {
             }
             Some(Reply::Instead(model, blocks)) => {
                 Stream::open(&mut client, number, model, form)?.message(&blocks)
+            }
+            // Google names the model in the path.
+            Some(Reply::Image) if model.is_empty() => {
+                let part = json!({"inlineData": {"mimeType": "image/png", "data": IMAGE}});
+                let body = json!({
+                    "candidates": [{"content": {"parts": [part]}, "finishReason": "STOP"}],
+                    "usageMetadata": {
+                        "promptTokenCount": 20,
+                        "thoughtsTokenCount": 400,
+                        "candidatesTokenCount": 1120,
+                        "totalTokenCount": 1540,
+                    },
+                });
+                send(&mut client, "200 OK", &body)
+            }
+            Some(Reply::Image) => {
+                let usage = if model.starts_with("grok") {
+                    json!({"cost_in_usd_ticks": 400_000_000})
+                } else {
+                    json!({
+                        "input_tokens": 20,
+                        "input_tokens_details": {"text_tokens": 20, "image_tokens": 0},
+                        "output_tokens": 1449,
+                        "total_tokens": 1469,
+                    })
+                };
+                let body = json!({"data": [{"b64_json": IMAGE}], "usage": usage});
+                send(&mut client, "200 OK", &body)
+            }
+            Some(Reply::Searched(words)) if form == Form::Responses => {
+                let action = json!({"type": "search", "query": words, "queries": [words]});
+                let cited = json!({
+                    "type": "url_citation",
+                    "start_index": 0,
+                    "end_index": 11,
+                    "url": "https://example.com/release",
+                    "title": "Release notes",
+                });
+                let text = json!({
+                    "type": "output_text",
+                    "text": "Version 2.0 is out.",
+                    "annotations": [cited],
+                });
+                let body = json!({
+                    "model": model,
+                    "status": "completed",
+                    "output": [
+                        {"type": "web_search_call", "id": "ws", "status": "completed", "action": action},
+                        {"type": "message", "role": "assistant", "content": [text]},
+                    ],
+                    "usage": {
+                        "input_tokens": 1000,
+                        "input_tokens_details": {"cached_tokens": 0},
+                        "output_tokens": 100,
+                        "total_tokens": 1100,
+                    },
+                });
+                send(&mut client, "200 OK", &body)
             }
             Some(Reply::Searched(words)) => {
                 let result = json!({
@@ -458,6 +523,17 @@ impl<'a, C: Write> Stream<'a, C> {
                     let thinking = json!([{"type": "text", "text": text}]);
                     let part = json!({"type": "thinking", "thinking": thinking});
                     self.piece(&json!({"content": [part]}), None)?;
+                }
+                // OpenRouter says it twice: as text, and as a piece that pi gives back as it came.
+                Block::Thinking(text) if makers::of(self.model) == Some(&makers::OPENROUTER) => {
+                    let detail = json!({
+                        "type": "reasoning.text", "text": text, "format": "unknown",
+                        "index": 0, "signature": null,
+                    });
+                    self.piece(
+                        &json!({"reasoning": text, "reasoning_details": [detail]}),
+                        None,
+                    )?;
                 }
                 Block::Thinking(text) => {
                     self.piece(&json!({"reasoning_content": text}), None)?;

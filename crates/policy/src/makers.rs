@@ -15,8 +15,12 @@
 //! # Ok::<(), &str>(())
 //! ```
 
+pub mod own;
+
 use crate::cost::{MODELS, Model, Price, model, price};
 use crate::domain::Host;
+
+pub use own::Own;
 
 /// What the documents call a million tokens may be a little more.
 const MILLION: u64 = 1 << 20;
@@ -48,7 +52,12 @@ pub struct Maker {
     pub models: &'static [Model],
     /// Whether anybody has used it with a real key. Every list says so until then.
     pub tried: bool,
+    /// Set for a server that the user has written down, which is no company of this table.
+    pub own: Option<Own>,
     pub terms: Terms,
+    /// In millionths of a dollar, what it takes for a request that its rules block, where its
+    /// documents name such a fee.
+    pub refusal_fee: Option<u64>,
 }
 
 /// What kind of API a maker has.
@@ -178,6 +187,18 @@ pub struct Terms {
     pub read: &'static str,
 }
 
+impl Terms {
+    /// Those of a server that nobody has any documents of.
+    const NONE: Self = Self {
+        place: None,
+        kept: None,
+        training: None,
+        limits: None,
+        sources: &[],
+        read: "",
+    };
+}
+
 pub static ANTHROPIC: Maker = Maker {
     id: "anthropic",
     name: "Anthropic",
@@ -192,6 +213,8 @@ pub static ANTHROPIC: Maker = Maker {
     },
     models: &MODELS,
     tried: true,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("보관은 미국, 처리는 여러 나라"),
         kept: Some(
@@ -242,6 +265,8 @@ pub static MINIMAX: Maker = Maker {
         },
     ],
     tried: false,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some(
             "보관은 미국. 처리를 다른 회사에 맡길 수 있고, 어느 나라에서 하는지는 문서에서 찾지 못함. \
@@ -301,6 +326,8 @@ pub static OPENAI: Maker = Maker {
         },
     ],
     tried: false,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: None,
         kept: Some("남용을 살피려고 30일까지. 법이나 안전 때문에 더 둘 수 있음"),
@@ -343,6 +370,9 @@ pub static XAI: Maker = Maker {
         ..model("grok-4.7", "Grok 4.7", price(2_000, 2_000, 500, 6_000))
     }],
     tried: false,
+    own: None,
+    // $0.05, of docs.grok.com/developers/pricing, read on 2027-01-02.
+    refusal_fee: Some(50_000),
     terms: Terms {
         place: Some("처리하는 곳을 정하지 않음. 요청마다 다를 수 있음"),
         kept: Some("30일"),
@@ -387,6 +417,8 @@ pub static META: Maker = Maker {
         },
     ],
     tried: false,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: None,
         kept: Some("기간이 적혀 있지 않음. 서비스와 안전에 필요한 동안 둔다고 함"),
@@ -430,6 +462,8 @@ pub static GOOGLE: Maker = Maker {
         ),
     ],
     tried: false,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some(
             "처리하는 곳은 적혀 있지 않음. 기록은 Google의 시설이 있는 어느 나라에든 잠시 둘 수 있다고 함",
@@ -497,6 +531,8 @@ pub static DEEPSEEK: Maker = Maker {
         },
     ],
     tried: false,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("처리와 보관은 중국"),
         kept: None,
@@ -540,6 +576,8 @@ pub static MOONSHOT: Maker = Maker {
         },
     ],
     tried: false,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("사는 나라 밖의 서버일 수 있다고만 함"),
         kept: Some("기간이 적혀 있지 않음. 필요한 동안 둔다고 함"),
@@ -580,6 +618,8 @@ pub static ZAI: Maker = Maker {
         },
     ],
     tried: false,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("처리는 보통 싱가포르. 다른 나라의 계열사나 맡긴 회사로 갈 수 있음"),
         kept: Some("기간이 적혀 있지 않음. API를 제공하고 남용을 살피는 데 필요한 동안 둔다고 함"),
@@ -624,6 +664,8 @@ pub static ALIBABA: Maker = Maker {
         },
     ],
     tried: false,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some(
             "보관은 싱가포르, 처리는 여러 나라. 작업 공간의 범위가 Global이면 중국 본토도 들어감",
@@ -659,6 +701,8 @@ pub static MISTRAL: Maker = Maker {
         )
     }],
     tried: false,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: None,
         kept: None,
@@ -698,6 +742,8 @@ pub static XIAOMI: Maker = Maker {
         },
     ],
     tried: false,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("보관은 유럽과 싱가포르. 처리하는 곳은 찾지 못함. 회사는 싱가포르"),
         kept: Some("서비스가 끝나거나 요청하면 지운다고 함. 기간은 적혀 있지 않음"),
@@ -736,6 +782,8 @@ pub static STEPFUN: Maker = Maker {
         },
     ],
     tried: false,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("서버는 미국. 다른 나라의 계열사나 맡긴 회사로 갈 수 있음. 회사는 홍콩"),
         kept: Some("기간이 적혀 있지 않음. 필요한 동안 둔다고 함"),
@@ -768,6 +816,8 @@ pub static UPSTAGE: Maker = Maker {
         ..model("solar-pro-4", "Solar Pro 4", price(300, 300, 60, 1_200))
     }],
     tried: false,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: Some("한국의 회사. 처리하는 곳은 찾지 못함"),
         kept: Some("넣은 것은 저장하지 않는다고 함. 서비스에 필요하고 따로 밝힌 때는 예외"),
@@ -814,6 +864,8 @@ pub static SUBQUADRATIC: Maker = Maker {
         },
     ],
     tried: false,
+    own: None,
+    refusal_fee: None,
     terms: Terms {
         place: None,
         kept: Some("60일 안에 지움. 약관을 어긴 것으로 걸리거나 법이 요구하면 더 둘 수 있음"),
@@ -827,8 +879,133 @@ pub static SUBQUADRATIC: Maker = Maker {
     },
 };
 
+/// It serves no model itself. Each has the one company that may, and its name says which where that
+/// is not its maker. Its documents say of most models that the number bounds the thinking too, and
+/// not of which, so the longest answer counts. The prices are those without a discount.
+pub static OPENROUTER: Maker = Maker {
+    id: "openrouter",
+    name: "OpenRouter",
+    family: "",
+    host: "openrouter.ai",
+    others: &[],
+    target: "/api/v1/chat/completions",
+    key: BEARER,
+    way: NEWER_CHAT,
+    models: &[
+        Model {
+            image: Some(0),
+            window: MILLION,
+            longest: 131_072,
+            server: Some("amazon-bedrock/global"),
+            ..model(
+                "amazon/ergo-1.0",
+                "Amazon Ergo 1.0",
+                price(1_000, 1_000, 30, 3_000),
+            )
+        },
+        Model {
+            image: Some(0),
+            window: MILLION,
+            longest: 921_600,
+            server: Some("baidu"),
+            ..model(
+                "baidu/ernie-5.5-flash-preview",
+                "Baidu ERNIE 5.5 Flash Preview",
+                price(280, 280, 28, 1_130),
+            )
+        },
+        Model {
+            image: None,
+            window: 192_000,
+            longest: 64_000,
+            server: Some("cohere/fp8"),
+            ..model(
+                "cohere/command-a-plus",
+                "Cohere Command A+",
+                price(300, 300, 150, 1_500),
+            )
+        },
+        Model {
+            image: None,
+            window: 262_144,
+            longest: 235_929,
+            server: Some("deepinfra/fp4"),
+            ..model(
+                "inclusionai/ling-3.2-flash",
+                "InclusionAI Ling 3.2 Flash (DeepInfra)",
+                price(300, 300, 60, 900),
+            )
+        },
+        Model {
+            image: None,
+            window: MILLION,
+            longest: 943_718,
+            server: Some("coreweave/nvfp4"),
+            ..model(
+                "nvidia/nemotron-3.5-super-vl",
+                "NVIDIA Nemotron 3.5 Super VL (CoreWeave)",
+                price(150, 150, 20, 470),
+            )
+        },
+        Model {
+            image: Some(0),
+            window: MILLION,
+            longest: 131_072,
+            server: Some("reflection"),
+            ..model(
+                "reflection/beam-1.0-501b-a23b",
+                "Reflection Beam 1.0",
+                price(125, 125, 15, 400),
+            )
+        },
+        Model {
+            image: None,
+            window: MILLION,
+            longest: 65_536,
+            server: Some("tencent/fp4"),
+            ..model("tencent/hy4", "Tencent Hy4", price(834, 834, 42, 2_501))
+        },
+        Model {
+            image: None,
+            window: MILLION,
+            longest: 943_718,
+            server: Some("fireworks"),
+            ..model(
+                "thinkingmachines/inkling-2-small",
+                "Thinking Machines Inkling 2 Small (Fireworks)",
+                price(300, 300, 30, 1_000),
+            )
+        },
+    ],
+    tried: false,
+    own: None,
+    refusal_fee: None,
+    terms: Terms {
+        place: Some(
+            "OpenRouter를 지나 모델마다 정해진 회사 하나로 감. 이름의 괄호가 그 회사이고, 괄호가 없으면 모델을 만든 회사. Baidu는 중국, Tencent는 싱가포르, Cohere는 캐나다, 나머지는 미국 회사",
+        ),
+        kept: Some(
+            "OpenRouter는 계정에서 켜지 않으면 내용을 적지 않음. 모델을 돌리는 회사도 저장하지 않는다고 표시돼 있음. Baidu와 Tencent에는 그 표시가 없음",
+        ),
+        training: Some(
+            "내용을 모으거나 학습에 쓰는 곳에는 보내지 말라고 요청마다 적음. 그런 곳인지는 OpenRouter가 아는 만큼임",
+        ),
+        limits: Some(
+            "크레딧을 살 때 수수료(카드 5.5%, 최소 $0.80)가 더 붙고, 여기서 세는 비용에는 들지 않음. 계정에서 바꾸지 못하게 켠 plugin은 PieCrust가 끌 수 없음",
+        ),
+        sources: &[
+            "openrouter.ai/docs/faq",
+            "openrouter.ai/docs/guides/routing/provider-selection",
+            "openrouter.ai/docs/guides/features/plugins",
+            "openrouter.ai/api/v1/endpoints/zdr",
+            "openrouter.ai/api/v1/providers",
+        ],
+        read: "2026-12-26",
+    },
+};
+
 /// No two of them have a model of the same name.
-pub static MAKERS: [&Maker; 15] = [
+pub static MAKERS: [&Maker; 16] = [
     &ANTHROPIC,
     &OPENAI,
     &GOOGLE,
@@ -844,6 +1021,7 @@ pub static MAKERS: [&Maker; 15] = [
     &STEPFUN,
     &UPSTAGE,
     &SUBQUADRATIC,
+    &OPENROUTER,
 ];
 
 /// The models of the makers that pi does not know, in the form of its `models.json`. pi hears how to
@@ -851,9 +1029,25 @@ pub static MAKERS: [&Maker; 15] = [
 pub const FOR_PI: &str = include_str!("makers/pi.json");
 
 impl Maker {
-    /// The name under which the user keeps its key.
+    /// What a refusal with this status may cost. Which status a blocked request gets is not
+    /// documented, so only those count as free that say nothing of the request's content.
+    pub fn fee_for_refusal(&self, status: u16) -> Option<u64> {
+        self.refusal_fee
+            .filter(|_| !matches!(status, 401 | 402 | 404 | 429 | 500..=599))
+    }
+
+    /// The name under which the user keeps its key. That of a server of the user's own has the whole
+    /// address, so the key goes nowhere else after the user has changed the address in the file.
     pub fn account(&self) -> String {
-        format!("{}-api-key", self.id)
+        match self.own {
+            Some(own) => format!("llm:{}", own.address),
+            None => format!("{}-api-key", self.id),
+        }
+    }
+
+    /// Whether it gets no key at all.
+    pub fn is_keyless(&self) -> bool {
+        self.own.is_some_and(|own| !own.key)
     }
 
     /// How a list calls its model with this id. pi has names too, but they come from inside, and by
@@ -868,7 +1062,8 @@ impl Maker {
         })
     }
 
-    /// Its model with this id, or with this id and the date of a snapshot.
+    /// Its model with this id, or with this id and the date of a snapshot. A server of the user's own
+    /// has only what the user has written down.
     pub fn model(&self, id: &str) -> Option<&'static Model> {
         let find = |id: &str| self.models.iter().find(|model| model.id == id);
         let undated = || {
@@ -877,8 +1072,14 @@ impl Maker {
             let is_date = is_date && date.bytes().all(|digit| digit.is_ascii_digit());
             find(id).filter(|_| is_date)
         };
-        find(id).or_else(undated)
+        let own = self.own.is_some();
+        find(id).or_else(|| if own { None } else { undated() })
     }
+}
+
+/// Those of the table, and the servers that the user has written down.
+pub fn all() -> impl Iterator<Item = &'static Maker> {
+    MAKERS.into_iter().chain(own::servers())
 }
 
 /// The maker that a request target names, and then nothing but what pi asks such an API for.
@@ -887,19 +1088,36 @@ pub fn at(target: &str) -> Option<&'static Maker> {
         let behind = target.strip_prefix(maker.id);
         behind.is_some_and(|target| maker.way.asked(target).is_some())
     };
-    MAKERS.into_iter().find(asked)
+    all().find(asked)
 }
 
 /// The maker with this name.
 pub fn named(id: &str) -> Option<&'static Maker> {
-    MAKERS.into_iter().find(|maker| maker.id == id)
+    all().find(|maker| maker.id == id)
 }
 
 /// The maker of the model with this id.
 pub fn of(model: &str) -> Option<&'static Maker> {
-    MAKERS
-        .into_iter()
-        .find(|maker| maker.model(model).is_some())
+    all().find(|maker| maker.model(model).is_some())
+}
+
+/// Whom a weaker model of the same maker can ask for advice, the weaker ones first (ADR 0024). An
+/// older model can cost more than a newer one that is stronger, so they are named here, and the
+/// price only tells which of them are above the one that asks. Opus 5.6 is newer than Opus 5.5 and
+/// costs the same, but it is not in the list of pi 1.10.0: the user cannot choose it, and pi would
+/// ask it with the settings of another model. It takes the place of Opus 5.5 with a pi that has it.
+const ADVISORS: [&str; 3] = ["claude-opus-5-5", "claude-fable-5-2", "MiniMax-M4"];
+
+/// The model that gives advice to this one. It is of the same maker, so what goes there goes to
+/// nobody whom the user has not chosen. `None` if there is no stronger one.
+pub fn advisor(of: &str) -> Option<&'static Model> {
+    let maker = self::of(of)?;
+    // Of a model without a price nobody knows that another one is stronger.
+    let own = maker.model(of)?.price?;
+    ADVISORS
+        .iter()
+        .filter_map(|id| maker.model(id))
+        .find(|advisor| advisor.price.is_some_and(|price| price.output > own.output))
 }
 
 /// Whether this is the API of a maker, in any spelling that `Host` reads as its name, or that of a
@@ -911,7 +1129,5 @@ pub(crate) fn has_api_at(host: &Host) -> bool {
         let before = host.strip_suffix(api);
         before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
     };
-    MAKERS
-        .iter()
-        .any(|maker| at(maker.host) || maker.others.iter().any(|other| at(other)))
+    all().any(|maker| at(maker.host) || maker.others.iter().any(|other| at(other)))
 }

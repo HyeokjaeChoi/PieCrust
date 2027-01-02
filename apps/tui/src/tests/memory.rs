@@ -279,6 +279,7 @@ fn cp17_tui_note_names_another_session_than_its_own() {
         last_used: 1,
         running: true,
         approvals: 0,
+        part: None,
     };
     page.ui.update(Update::Sessions(vec![entry]));
     let screen = page.ui.screen();

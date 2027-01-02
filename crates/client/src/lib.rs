@@ -23,6 +23,10 @@
 //!         Update::Returned(prompt) => { /* back into the input box */ }
 //!         Update::Found(ask, found) => { /* draw the diff, or what else was asked for */ }
 //!         Update::Servers(servers) => { /* `piecrust_client::Servers` keeps them */ }
+//!         Update::Browser(browser) => { /* draw it, while its panel is open */ }
+//!         Update::Picture(picture) => { /* draw it, then say `ToBrowser::Drawn` */ }
+//!         Update::Copied(words) => { /* into the clipboard */ }
+//!         Update::Taken(taken) => { /* `taken.quoted()` into the draft */ }
 //!         Update::Sessions(entries) => { /* draw the list */ }
 //!         Update::Kept(asked, answer) => { /* ask for the list again, or show the answer */ }
 //!         Update::Diagnosis(checks) => { /* show them */ }
@@ -51,6 +55,7 @@
 mod asked;
 mod asking;
 pub mod attach;
+pub mod beside;
 pub mod branching;
 mod desk;
 mod installing;
@@ -62,7 +67,9 @@ mod mcp;
 pub mod memory;
 mod naming;
 mod notice;
+pub mod parts;
 mod pause;
+pub mod pull;
 #[cfg(unix)]
 mod reach;
 mod recall;
@@ -98,20 +105,23 @@ pub use mcp::{
 pub use naming::{Named, Naming};
 pub use notice::{Before, Notice, Watch};
 pub use pause::Pause;
+use piecrust_core::makers::own;
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
+pub use piecrust_protocol::browser;
 pub use piecrust_protocol::diff::{
     Changed, Kind as DiffKind, REST, Row as DiffRow, read as read_diff, rows as diff_rows,
 };
 pub use piecrust_protocol::doctor::{Check, Health};
 pub use piecrust_protocol::servers::{MAX_SERVERS, OFFER_WARNING, Server, could_not_listen};
 pub use piecrust_protocol::{
-    Ask, Changes, Environment, Found, Section, SessionEntry, WebSearch, approval, branch::Branch,
-    files, git, instructions, jobs, mcp::Mcp, plugins, points, review,
+    Ask, Changes, Environment, Found, NewImage, Section, SessionEntry, WebSearch, approval, aside,
+    branch::Branch, files, git, instructions, jobs, mcp::Mcp, plugins, points, review,
 };
 pub use piecrust_protocol::{
     Hit, Kept, KeptAnswer, MAX_NAME, MAX_PROMPT, SessionId, Weighed, heading,
 };
+use piecrust_protocol::{MAX_MODELS_FILE, MODELS_FILE, Places};
 pub use recall::Recall;
 pub use reviewing::{Comment, Comments, Seen};
 pub use servers::{Servers, open_address};
@@ -160,10 +170,22 @@ impl Config {
             }
         };
         program("piecrust-inside")?;
-        Ok(Self {
-            program: program("piecrust-session")?,
-            home: std::env::home_dir().ok_or("이 사용자에게 홈 폴더가 없습니다")?,
-        })
+        let program = program("piecrust-session")?;
+        let home = std::env::home_dir().ok_or("이 사용자에게 홈 폴더가 없습니다")?;
+        add_own_servers(&Places::new(&home));
+        Ok(Self { program, home })
+    }
+}
+
+/// So that a UI has names and prices for the models of the user's own servers. It says nothing about
+/// a file that is wrong: the session process does, and does not start with it.
+pub fn add_own_servers(places: &Places) {
+    let file = places.kept().join(MODELS_FILE);
+    let found = file.metadata();
+    if found.is_ok_and(|found| found.is_file() && found.len() <= MAX_MODELS_FILE)
+        && let Ok(text) = std::fs::read_to_string(file)
+    {
+        drop(own::add(&text));
     }
 }
 
@@ -223,12 +245,24 @@ pub enum Update {
     /// All servers in the sandbox, whenever something about them has changed. After each
     /// [`Attached`](Self::Attached) there is none until this comes. [`Servers`] keeps them.
     Servers(Vec<Server>),
+    /// The browser of the panel, whenever something about it has changed. Forget it with every
+    /// [`Attached`](Self::Attached), and say again that you watch.
+    Browser(Box<browser::Browser>),
+    /// What the page looks like, while this UI watches. Say [`Drawn`](browser::ToBrowser::Drawn)
+    /// to each, or no more come.
+    Picture(browser::Picture),
+    /// The answer to [`Copy`](browser::ToBrowser::Copy).
+    Copied(browser::Copied),
+    /// What [`Pick`](browser::ToBrowser::Pick) was for.
+    Taken(browser::Taken),
     /// The answer to [`Command::ListSessions`], the last used first.
     Sessions(Vec<SessionEntry>),
     /// The answer to [`Command::Kept`]. Ask for the list again after a name or a deletion.
     Kept(Kept, KeptAnswer),
     /// The answer to [`Command::Diagnose`].
     Diagnosis(Vec<Check>),
+    /// For each part of [`Command::OpenParts`], one after another: it runs now, or why not.
+    PartOpened(SessionId, Result<(), Text>),
     /// The session runs in a process of another build and cannot be shown. [`Command::Restart`]
     /// ends that process with everything that runs in it, and continues in a new one.
     OtherBuild,
@@ -259,6 +293,8 @@ pub enum Command {
         steers: bool,
         files: Vec<attach::Upload>,
     },
+    /// To the browser of the panel. It does nothing while the link is down.
+    Browser(browser::ToBrowser),
     /// Stops the run, everything queued and every request that waits for an approval. While the
     /// session is idle it stops what earlier runs left running, a server for example, so do not
     /// send it by accident then. It names the run that the UI shows, by [`Session::run`], and does
@@ -289,6 +325,13 @@ pub enum Command {
     /// done, and the link goes on meanwhile. A deletion that has begun is not stopped by the end
     /// of the UI.
     Kept(Kept),
+    /// Opens each of these sessions and leaves it at once, so that it goes on by itself: the parts of
+    /// [`Made::Sessions`](parts::Made::Sessions), or those that did not start. The link and its
+    /// session stay as they are. [`Update::PartOpened`] comes for each.
+    OpenParts(Vec<SessionId>),
+    /// Ends every running part of the session with this id, and no other session, as
+    /// [`End`](Self::End) does. [`Update::Sessions`] says what runs afterwards.
+    EndParts(String),
     /// Leaves this session and shows another one. If that fails, this one stays.
     Open(Open),
     /// Looks what would stop a session in this folder, without a key being read.

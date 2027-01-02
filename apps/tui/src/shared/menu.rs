@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use crossterm::event::KeyEvent;
+use piecrust_client::beside::Beside;
+use piecrust_client::browser::Browser;
 use piecrust_client::{Ask, Check, Command, Found, Servers, SessionEntry, Settings, slash};
 use piecrust_core::{Session, Source};
 use ratatui::Frame;
@@ -11,6 +13,7 @@ use ratatui::layout::Rect;
 
 use super::consent::Consent;
 use super::keys::Key;
+use super::team::Team;
 use super::{Place, Reply};
 
 /// One line of the only table of them, `MENU` of the app.
@@ -28,12 +31,18 @@ impl slash::Own for Entry {
     fn names(&self) -> [&'static str; 2] {
         self.names
     }
+
+    fn takes_words(&self) -> bool {
+        matches!(self.does, Does::Begin(_))
+    }
 }
 
 pub(crate) enum Does {
     /// Puts this into the input, for the user to finish.
     Write(&'static str),
     Open(fn() -> Box<dyn Overlay>),
+    /// The same, with the words that the user has written behind the command. Empty if none.
+    Begin(fn(&str) -> Box<dyn Overlay>),
     Go(Place),
     Send(fn() -> Command),
 }
@@ -147,6 +156,14 @@ pub(crate) trait Overlay {
 
     /// The servers of the session: when it opens, and whenever they may have changed.
     fn servers(&mut self, _servers: &Servers) {}
+
+    /// The proposal of parts and what became of it: when it opens, and whenever that changed.
+    fn team(&mut self, _team: &Team) {}
+
+    /// The browser of the panel: when it opens, and whenever it has changed.
+    fn browser(&mut self, _browser: &Browser) {}
+    /// The side questions: when it opens, and whenever they may have changed.
+    fn beside(&mut self, _beside: &Beside) {}
 
     /// Where all of what is on the screen comes from. `None` while it shows nothing of the
     /// session, and if its sections say it themselves.

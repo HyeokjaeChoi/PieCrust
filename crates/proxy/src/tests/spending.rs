@@ -694,3 +694,103 @@ fn cp26_code_inside_hides_behind_a_user_who_has_stopped_the_work() {
     assert_eq!(in_full(PATIENCE, true), 5);
     assert_eq!(in_full(Duration::ZERO, false), 5);
 }
+
+/// What a part gets is on the disk before there is a part, and not out of the limit if it could
+/// not be written.
+#[test]
+fn cp34_killed_division_leaves_more_to_spend() {
+    let records = Records::default();
+    let (spending, _news) = Spending::new(Ledger::default(), records.keep());
+    spending.change(|ledger| ledger.set_limit(Some(DOLLAR)));
+    assert_eq!(spending.share(3), Ok(Some(DOLLAR / 4)));
+    for given in [DOLLAR / 4, DOLLAR / 2] {
+        assert_eq!(spending.give(DOLLAR / 4), Ok(()));
+        // The next process begins with this.
+        assert_eq!(records.last().map(|kept| kept.given), Some(given));
+        assert_eq!(spending.account().borrow().given, given);
+    }
+    records.full.store(true, Ordering::Relaxed);
+    assert_eq!(spending.give(DOLLAR / 4), Err(NotSent::NotKept));
+    assert_eq!(spending.account().borrow().given, DOLLAR / 2);
+    records.full.store(false, Ordering::Relaxed);
+    assert_eq!(spending.give(DOLLAR / 4), Ok(()));
+    spending.take_back(DOLLAR / 4);
+    assert_eq!(records.last().map(|kept| kept.given), Some(DOLLAR / 2));
+}
+
+#[test]
+fn cp32_stopped_aside_marks_the_main_run() {
+    let records = Records::default();
+    let (spending, _news) = Spending::with(Ledger::default(), records.keep(), PATIENCE);
+    spending.change(|ledger| ledger.set_limit(Some(100 * DOLLAR)));
+    let tick = || {
+        let now = Instant::now();
+        while Instant::now() == now {}
+    };
+    let cut = |aside: bool, stop: Option<bool>| {
+        let mut open = admit(&spending).unwrap();
+        if aside {
+            open.mark_aside();
+        }
+        let most = spending.account().borrow().held;
+        let before = spending.account().borrow().spent;
+        open.sent();
+        tick();
+        match stop {
+            Some(true) => spending.stopped_aside(),
+            Some(false) => spending.stopped(),
+            None => {}
+        }
+        drop(open);
+        spending.account().borrow().spent - before == most
+    };
+    // Exhaust the three unstopped cuts.
+    for _ in 0..3 {
+        assert!(!cut(false, None));
+    }
+    assert!(cut(false, None));
+    // Aborting the main run does not excuse a side question.
+    assert!(cut(true, Some(false)));
+    // Dropping a side question does not excuse the main run.
+    assert!(cut(false, Some(true)));
+    // A second side-question cut does not reuse the token consumed by the first.
+    let records = Records::default();
+    let (spending, _news) = Spending::with(Ledger::default(), records.keep(), PATIENCE);
+    spending.change(|ledger| ledger.set_limit(Some(100 * DOLLAR)));
+    let cut_main = || {
+        let mut open = admit(&spending).unwrap();
+        let most = spending.account().borrow().held;
+        let before = spending.account().borrow().spent;
+        open.sent();
+        drop(open);
+        spending.account().borrow().spent - before == most
+    };
+    for _ in 0..3 {
+        assert!(!cut_main());
+    }
+    assert!(cut_main());
+    let mut first = admit(&spending).unwrap();
+    first.mark_aside();
+    first.sent();
+    let mut completed = admit(&spending).unwrap();
+    completed.mark_aside();
+    completed.sent();
+    let mut second = admit(&spending).unwrap();
+    second.mark_aside();
+    second.sent();
+    let most = spending.account().borrow().held / 3;
+    tick();
+    spending.stopped_aside();
+    // A side question that finishes normally must not eat the dropped question's token.
+    completed.feed(
+        br#"{"type":"message","model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":1}}"#,
+    );
+    completed.whole();
+    drop(completed);
+    let before = spending.account().borrow().spent;
+    drop(first);
+    assert_ne!(spending.account().borrow().spent - before, most);
+    let before = spending.account().borrow().spent;
+    drop(second);
+    assert_eq!(spending.account().borrow().spent - before, most);
+}

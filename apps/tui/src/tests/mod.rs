@@ -2,6 +2,8 @@
 //! test fails. They look at words and places, not at colours and signs.
 
 mod approval;
+mod aside;
+mod attach;
 mod branch;
 mod browser;
 mod budget;
@@ -10,13 +12,17 @@ mod code;
 mod connection;
 mod cost;
 mod files;
+mod goal;
 mod guidance;
+mod images;
 mod input;
 mod jobs;
 mod makers;
 mod memory;
 mod other_pages;
+mod parts;
 mod plugins;
+mod pull;
 mod redraw;
 mod review;
 mod search;
@@ -107,6 +113,27 @@ impl Ui {
     fn draw(&mut self) {
         self.terminal.draw(|frame| self.app.draw(frame)).unwrap();
         self.app.written();
+    }
+
+    /// Turns of the loop until the files that were named have been read.
+    fn read(&mut self) {
+        let end = Instant::now() + std::time::Duration::from_secs(30);
+        while self.app.waits_for_reads() {
+            assert!(
+                Instant::now() < end,
+                "a file is not read: {}",
+                self.screen()
+            );
+            std::thread::yield_now();
+        }
+        self.app.tick(self.now);
+        self.draw();
+    }
+
+    /// The same, and what came has been in sight for a while.
+    fn read_and_seen(&mut self) {
+        self.read();
+        self.at(self.now + piecrust_client::attach::SEEN);
     }
 
     /// Takes the turns until then that the app has asked for, as the loop does.

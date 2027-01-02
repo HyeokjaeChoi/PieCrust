@@ -7,11 +7,12 @@ use piecrust_client::git::{Commit, Git, Kept, Place, Push, Pushed, Upstream, Wro
 use piecrust_client::jobs::{Commands, EXPLORERS, Job, NOTE, State};
 use piecrust_core::cost::Cost;
 use piecrust_core::status::{Command, CommandOrigin, Context, Effort, Model, Order, Report, Usage};
-use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Text};
+use piecrust_core::{Block, Event, FilePath, MessageEnd, PromptAnswer, Session, Text, step};
+use piecrust_protocol::aside::{Aside, Asides, State as Answered};
 use piecrust_protocol::diff::shown;
 use piecrust_protocol::files::{Change, Entry, File, Files, Folder, Kind};
 use piecrust_protocol::instructions::{
-    Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
+    Agent, Change as Since, Instruction, Instructions, Origin, Part, Skill, Trust,
 };
 use piecrust_protocol::mcp::{
     Mcp, Place as ServerPlace, Ready, Remote, Server, SignIn, State as ServerState, Step, Token,
@@ -22,8 +23,11 @@ use piecrust_protocol::plugins::{
     self, Candidate, Hook, Plugin, Plugins, Shown, Turned, When, Whose, Words,
 };
 use piecrust_protocol::points::{Effect, Listed, Look, Mark, WayBack, WaysBack};
+use piecrust_protocol::pull::{
+    self, Actions, Checks, Form, Job as FailedJob, Opening, Pull, PullAsk, PullFound, Statuses,
+};
 use piecrust_protocol::terminal::{BOLD, Run, Screen};
-use piecrust_protocol::{Changes, Environment, SessionId, WebSearch};
+use piecrust_protocol::{Changes, Environment, NewImage, SessionId, WebSearch};
 
 /// With text that would like to be a member of its own, and a sign that no screen draws.
 pub const MCP_ARGUMENTS: &str = r#"{"title":"로그인 오류, \"priority\": 1","body":"첫 줄\n둘째 줄\u202e","labels":["bug","한 줄에 다 들어가지 않는 긴 이름표 한 줄에 다 들어가지 않는 긴 이름표 끝"],"parent":{}}"#;
@@ -358,6 +362,145 @@ pub fn remembering(texts: &[&str]) -> Vec<Event> {
     events
 }
 
+/// A proposal of three parts, the second long enough to scroll.
+pub fn team() -> [(String, String); 3] {
+    let long: Vec<String> = (1..=30)
+        .map(|at| {
+            format!("{at}. 줄 나누기를 쓰는 곳을 하나 골라 CRLF 파일로도 같은 답이 나오는지 본다.")
+        })
+        .collect();
+    [
+        (
+            "파서 고치기".to_owned(),
+            "src/parser.rs의 줄 나누기를 `lines()`로 바꾼다.".to_owned(),
+        ),
+        ("쓰는 곳 살피기".to_owned(), long.join("\n")),
+        (
+            "테스트 더하기".to_owned(),
+            "줄바꿈으로 끝나는 파일과 아닌 파일의 줄 수를 비교하는 테스트를 더한다.".to_owned(),
+        ),
+    ]
+}
+
+/// The tool `propose_parts` called for [`team`].
+pub fn team_session() -> Vec<Event> {
+    dividing(&team())
+}
+
+/// The tool `propose_parts` called once for these parts, as title and text.
+pub fn dividing(parts: &[(String, String)]) -> Vec<Event> {
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|(title, text)| serde_json::json!({ "title": title, "text": text }))
+        .collect();
+    let (call, name) = ("0".to_owned(), "propose_parts".to_owned());
+    let input = serde_json::json!({ "parts": parts }).to_string();
+    let mut events = prompt("이 작업을 나눠서 해 줘");
+    events.extend(message(&[Block::Tool {
+        call: call.clone(),
+        name: name.clone(),
+        input: input.clone(),
+    }]));
+    events.push(Event::ToolStarted {
+        call: call.clone(),
+        name,
+        input,
+    });
+    events.push(Event::ToolFinished {
+        call,
+        output: "Proposed.".into(),
+        failed: false,
+    });
+    events.push(Event::RunSettled);
+    events
+}
+
+/// The session of [`short_session`], then this many runs for a goal of five. The last one goes on,
+/// or the agent says this of the goal in it.
+pub fn goal_session(runs: usize, says: Option<&str>) -> Vec<Event> {
+    let text = "파서 테스트를 모두 통과시켜 줘. 끝나면 cargo clippy에도 경고가 없어야 해.";
+    let mut events = short_session();
+    events.push(Event::Ordered(Order::Goal {
+        text: text.to_owned(),
+        runs: 5,
+    }));
+    let mut session = Session::default();
+    for event in events.clone() {
+        step(&mut session, event);
+    }
+    for run in 1..=runs {
+        let effects = step(&mut session, Event::GoalNext);
+        events.push(Event::GoalNext);
+        let sent = effects.into_iter().find_map(|effect| match effect {
+            piecrust_core::Effect::SendPrompt(number, text) => Some((number, text)),
+            _ => None,
+        });
+        let Some((number, text)) = sent else {
+            break;
+        };
+        let mut of_run = vec![
+            Event::PromptAnswered(number, PromptAnswer::Started),
+            Event::RunStarted,
+            Event::UserMessage(text),
+        ];
+        of_run.extend(message(&[Block::Answer(
+            "CRLF 테스트를 더했고 모두 통과합니다. 다음은 clippy입니다.".into(),
+        )]));
+        if run < runs {
+            of_run.push(Event::RunSettled);
+        } else if let Some(says) = says {
+            of_run.push(Event::Reported(Report::Note {
+                key: "goal".into(),
+                text: Some(says.into()),
+            }));
+            of_run.extend([Event::RunSettled, Event::GoalNext]);
+        }
+        for event in &of_run {
+            step(&mut session, event.clone());
+        }
+        events.extend(of_run);
+    }
+    events
+}
+
+/// What the agent says of the goal of [`goal_session`].
+pub const REACHED: &str = "reached\ncargo test -p parser: 4 passed\ncargo clippy: 경고 없음";
+pub const STUCK: &str = "stuck\nCRLF 파일의 예제가 없습니다. 하나를 저장소에 넣어 주세요.";
+
+/// A side question that is answered, one that is being answered, and one that is not.
+pub fn asides() -> Asides {
+    let aside = |id, question: &str, answer: &str, state| Aside {
+        id,
+        question: Text::new(question),
+        answer: Text::new(answer),
+        state,
+    };
+    let failed = "429: too many requests";
+    Asides {
+        version: 1,
+        all: vec![
+            aside(
+                1,
+                "retry_after는 초야, 밀리초야?",
+                "초입니다. `src/retry.rs`의 `retry_after`가 `Duration::from_secs`로 읽습니다.",
+                Answered::Done,
+            ),
+            aside(
+                2,
+                "이 상수는 어디서 왔어?",
+                "",
+                Answered::Failed(Text::new(failed)),
+            ),
+            aside(
+                3,
+                "지금까지 바꾼 파일은?",
+                "`src/retry.rs`와",
+                Answered::Answers,
+            ),
+        ],
+    }
+}
+
 /// The notes that the user keeps: one of this session and one of a session that is gone.
 pub fn memory() -> Memory {
     let note = |text: &str, session, kept| Note {
@@ -456,6 +599,20 @@ pub fn instructions() -> Instructions {
                 hash: Text::new("2"),
                 given: false,
                 trust: Trust::Off,
+            },
+        ],
+        agents: vec![
+            Agent {
+                name: Text::new("검토자"),
+                about: Text::new("바뀐 코드를 읽고 빠진 것을 찾는다."),
+                model: Some(Text::new("Claude Haiku 4.5")),
+                tools: ["read", "grep", "web_search"].map(Text::new).to_vec(),
+            },
+            Agent {
+                name: Text::new("테스트-고치기"),
+                about: Text::new("실패하는 테스트를 고치고 다시 돌린다."),
+                model: None,
+                tools: ["read", "bash", "edit"].map(Text::new).to_vec(),
             },
         ],
     }
@@ -837,13 +994,18 @@ pub fn jobs() -> Event {
 }
 
 /// The explorers, as the extension reports them: one that reads, one that has answered and one at
-/// its limit, on a machine without ripgrep.
+/// its limit, on a machine without ripgrep. With them an agent of the user's own that works and a
+/// question for advice.
 pub fn explorers() -> Event {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(0, |now| now.as_secs());
     let since = |ago: u64| now.saturating_sub(ago);
     let note = format!(
         r#"{{"missing":["rg"],"explorers":[
+        {{"id":5,"role":"Advice","model":"anthropic/claude-opus-5-5","command":"줄 끝 처리를 파서에서 할지 읽는 곳에서 할지 정해 줘","state":"Running","since":{},"until":null,
+        "output":[]}},
+        {{"id":4,"role":{{"Agent":"검토자"}},"model":"anthropic/claude-haiku-4-5","command":"줄 나누기를 바꾼 것을 검토해 줘","state":"Running","since":{},"until":null,
+        "output":["grep split(","read crates/parser/src/lines.rs"]}},
         {{"id":3,"model":"anthropic/claude-haiku-4-5","command":"parser의 오류를 사용자에게 보여 주는 곳을 모두 찾아 줘","state":"Running","since":{},"until":null,
         "output":["find **/*.rs","read crates/parser/src/error.rs"]}},
         {{"id":2,"model":"anthropic/claude-haiku-4-5","command":"시험 이름 규칙이 어디에 적혀 있는지 찾아 줘","state":"Done","since":{},"until":{},
@@ -851,6 +1013,8 @@ pub fn explorers() -> Event {
         {{"id":1,"model":"anthropic/claude-sonnet-4-5","command":"모든 TODO를 모아 줘","state":"Limit","since":{},"until":{},
         "output":["read src/lib.rs","지금까지 7개를 찾았습니다.","40 turns · 182300 tokens · $0.6120"]}}
         ]}}"#,
+        since(8),
+        since(19),
         since(42),
         since(230),
         since(188),
@@ -983,6 +1147,19 @@ pub fn two_makers() -> Event {
     Event::Reported(Report::Models(models.to_vec()))
 }
 
+/// The models of a user with the key of one company that makes images.
+pub fn painters() -> Event {
+    let models = [
+        ("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+        ("gpt-6-luna", "GPT-6 Luna"),
+    ];
+    let models = models.map(|(id, name)| Model {
+        id: Text::new(id),
+        name: Text::new(name),
+    });
+    Event::Reported(Report::Models(models.to_vec()))
+}
+
 /// What a session has cost with a limit, a fast model and another model that has answered.
 pub fn costs() -> Cost {
     let texts = |ids: &[&str]| ids.iter().map(|id| Text::new(id)).collect();
@@ -1021,6 +1198,13 @@ pub fn environment() -> Environment {
             words: Text::new("winnow 1.0 migration"),
             left: Some(true),
             instead: texts(&["winnow 1.0 guide"]),
+        }]),
+        images: Some(vec![NewImage {
+            at: u64::MAX,
+            words: Text::new("a small flat icon of a parser, two colors"),
+            by: Text::new("OpenAI"),
+            left: Some(true),
+            cost: Some(43_570),
         }]),
     }
 }
@@ -1604,5 +1788,105 @@ pub fn tools() -> Vec<Event> {
             failed,
         }));
     }
+    events
+}
+
+/// A small JPEG of a made-up page, 640 by 480, in base64.
+pub const PAGE_JPEG: &str = include_str!("page.jpg.b64");
+/// What GitHub would answer about the pushed branch of [`git`], made up.
+pub fn pull(ask: &PullAsk) -> PullFound {
+    let page = |rest: &str| format!("https://github.com/owner/parser/{rest}");
+    let commit = || Text::new(&"a2".repeat(20));
+    match ask {
+        PullAsk::Form { repository, branch } => PullFound::Form(Ok(Box::new(Form {
+            id: "1".into(),
+            repository: repository.clone(),
+            branch: branch.clone(),
+            base: Text::new("develop"),
+            public: true,
+            commit: commit(),
+            pushed: None,
+            open: None,
+        }))),
+        PullAsk::Open(wanted) => PullFound::Open(Opening::Opened {
+            pull: Pull {
+                number: 12,
+                title: Text::new(&wanted.title),
+                base: Text::new(&wanted.base),
+                draft: wanted.draft,
+                page: page("pull/12"),
+            },
+            moved: false,
+        }),
+        PullAsk::Checks { .. } => PullFound::Checks(Ok(Box::new(Checks {
+            commit: commit(),
+            pushed: None,
+            open: Ok(None),
+            actions: Ok(Actions {
+                line: Text::new("실행 2개: 실패 1, 진행 중 1"),
+                runs: vec![
+                    pull::Run {
+                        name: Text::new("ci"),
+                        standing: Text::new("실패"),
+                        mark: pull::Mark::Bad,
+                        page: page("actions/runs/1"),
+                        failed: Ok(vec![FailedJob {
+                            id: 7,
+                            name: Text::new("test"),
+                            step: Some(Text::new("cargo nextest")),
+                            page: page("actions/runs/1/job/7"),
+                        }]),
+                    },
+                    pull::Run {
+                        name: Text::new("docs"),
+                        standing: Text::new("진행 중"),
+                        mark: pull::Mark::Other,
+                        page: page("actions/runs/2"),
+                        failed: Ok(Vec::new()),
+                    },
+                ],
+                left_out: None,
+            }),
+            statuses: Ok(Statuses {
+                line: Text::new("커밋 상태 1개: 성공 1"),
+                all: vec![pull::Status {
+                    name: Text::new("deploy/preview"),
+                    standing: Text::new("성공"),
+                    mark: pull::Mark::Good,
+                    about: Text::new("미리보기"),
+                    link: Some("https://preview.example.com/parser".into()),
+                }],
+            }),
+            at: 1_798_761_600,
+            paused: None,
+            goes_on: true,
+        }))),
+        PullAsk::Log { job, .. } => {
+            PullFound::Log(Ok(format!("job {job}의 로그입니다\nassertion failed\n")))
+        }
+    }
+}
+
+/// A conversation in which the agent has proposed a text for a pull request.
+pub fn proposing(title: &str, body: &str) -> Vec<Event> {
+    let mut events = prompt("PR에 쓸 글을 제안해 줘");
+    let (call, name) = ("propose".to_owned(), pull::PROPOSE.to_owned());
+    let input = serde_json::json!({ "title": title, "body": body }).to_string();
+    events.extend(message(&[Block::Tool {
+        call: call.clone(),
+        name: name.clone(),
+        input: input.clone(),
+    }]));
+    events.push(Event::ToolStarted {
+        call: call.clone(),
+        name,
+        input,
+    });
+    events.push(Event::ToolFinished {
+        call,
+        output: "Proposed.".into(),
+        failed: false,
+    });
+    events.push(Event::RunSettled);
     events
 }

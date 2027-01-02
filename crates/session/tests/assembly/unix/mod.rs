@@ -1,3 +1,4 @@
+mod agents;
 mod apart;
 mod approvals;
 mod attach;
@@ -13,10 +14,14 @@ mod cp09;
 mod cp11;
 mod cp15;
 mod cp16;
+mod cp24;
 mod cp25;
 mod cp26;
 mod cp27;
 mod cp30;
+mod cp31;
+mod cp32;
+mod cp35;
 mod doctor;
 mod explore;
 mod files;
@@ -31,8 +36,10 @@ mod kept;
 mod mcp;
 mod mcp_remote;
 mod memory;
+mod parts;
 mod plugins;
 mod program;
+mod pull;
 mod push;
 mod question;
 mod review;
@@ -48,6 +55,10 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use fixture::Tried;
+use piecrust_testkit::CountingAllocator;
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 type Test = (&'static str, fn() -> Tried);
 
@@ -85,6 +96,23 @@ tests! {
         cp21_model_hears_what_was_cut_off
         cp21_branch_changes_the_earlier_session
         cp21_branch_is_made_twice_or_half;
+    parts:
+        cp34_proposal_starts_something_without_the_user
+        cp34_part_gets_another_text_than_the_shown_one
+        cp34_five_parts_or_one_are_started
+        cp34_part_starts_parts
+        cp34_parts_begin_at_different_commits
+        cp34_two_presses_make_two_teams
+        cp34_killed_lead_makes_a_part_twice_or_never
+        cp34_task_is_sent_twice
+        cp34_part_ends_before_its_task_is_sent
+        cp34_part_runs_with_another_model_than_the_shown_one
+        cp34_part_has_an_approved_host_of_the_lead
+        cp34_part_changes_the_folder_or_branch_of_another
+        cp34_uncommitted_files_are_unsaid
+        cp34_team_starts_in_plan_mode
+        cp34_part_that_fails_takes_another_along
+        cp34_end_of_all_ends_another_session;
     undo:
         cp04_recording_of_files_runs_a_program
         cp04_undo_brings_back_a_repository_that_runs_a_program
@@ -96,6 +124,7 @@ tests! {
         cp21_terminal_writes_while_files_are_put_back
         cp21_undo_beside_another_session_changes_its_files
         cp21_undo_overwrites_what_changed_since_it_was_shown
+        cp21_undo_leaves_out_what_an_agent_of_the_user_changed
         cp21_undo_takes_a_change_of_the_user_along
         #[cfg(target_os = "macos")] cp21_undo_without_room_begins_all_the_same
         cp21_slow_recording_holds_up_the_run_or_is_not_said
@@ -175,6 +204,13 @@ tests! {
         cp12_tree_or_search_misses_a_file_or_marks_the_wrong_one
         cp12_workspace_without_git_has_no_files_to_find
         cp09_pipe_in_place_of_a_file_holds_up_the_list_of_files;
+    agents:
+        cp04_agent_of_the_user_gets_more_than_its_file_says_or_one_of_the_folder_is_used
+        cp08_agent_that_changes_files_outlives_a_stop_or_its_session
+        cp16_cost_of_an_agent_or_of_advice_is_left_out
+        cp19_agent_changes_a_file_while_the_session_only_plans_in_a_child
+        cp29_hook_of_the_user_does_not_hold_in_an_agent
+        cp30_advice_is_asked_unbidden_or_gets_the_conversation;
     explore:
         cp08_explorer_outlives_a_stop_of_the_user_or_of_its_run
         cp08_explorer_outlives_its_session
@@ -202,10 +238,12 @@ tests! {
         cp29_field_of_a_hook_is_lost_on_its_way
         cp29_panel_shows_another_state_than_the_hooks_have
         cp12_words_of_a_hook_look_like_words_of_the_user
+        cp31_written_prompt_goes_past_the_hooks_as_a_run_of_a_goal
         cp08_hook_outlives_a_stopped_run
         cp12_line_that_stops_hooks_is_swallowed_when_the_user_types_it;
     plugins:
         cp29_plugin_is_run_while_it_is_installed
+        cp29_hook_of_a_plugin_does_not_hold_in_an_agent
         cp29_yes_to_one_content_turns_on_another
         cp29_changed_plugin_is_loaded_without_a_yes
         cp29_plugin_reads_through_a_link_or_out_of_its_folder
@@ -217,6 +255,10 @@ tests! {
         cp16_chosen_model_or_effort_is_not_used_or_forgotten
         cp16_model_that_code_inside_asks_is_not_shown
         cp16_model_that_was_chosen_before_the_first_prompt_is_forgotten;
+    cp24:
+        cp24_page_of_a_server_inside_is_not_shown_or_its_browser_stays
+        cp24_page_of_a_server_inside_does_not_come_into_the_panel
+        cp24_browser_outlives_a_killed_session_process;
     cp25:
         cp25_server_in_a_session_is_not_found_or_outlives_it
         cp25_server_of_a_job_is_not_found
@@ -238,7 +280,8 @@ tests! {
         cp27_next_session_searches_by_itself
         cp27_search_stays_on_while_pi_does_not_read
         cp27_key_that_comes_late_turns_the_search_on_again
-        cp27_switch_names_another_company_than_the_one_that_gets_the_words;
+        cp27_switch_names_another_company_than_the_one_that_gets_the_words
+        cp27_search_goes_on_over_a_company_that_the_user_did_not_read;
     cp30:
         cp30_conversation_reaches_a_maker_before_the_user_chooses_it_or_not_after
         cp30_session_opens_the_maker_that_pi_names
@@ -257,7 +300,32 @@ tests! {
         cp30_conversation_with_a_chat_maker_breaks_off_or_is_not_counted
         cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_there
         cp30_conversation_with_google_breaks_off_or_is_stored_there
-        cp30_session_without_its_first_key_does_not_open_or_sends_unasked;
+        cp30_conversation_over_a_router_goes_to_another_company
+        cp30_session_without_its_first_key_does_not_open_or_sends_unasked
+        cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked;
+    cp31:
+        cp31_goal_runs_past_its_number_or_shows_our_words_as_the_users
+        cp31_word_of_the_agent_does_not_end_the_goal_or_passes_for_a_fact
+        cp31_goal_goes_on_after_a_stop
+        cp31_goal_goes_on_without_a_ui_or_in_the_next_process
+        cp31_side_question_near_the_limit_ends_the_goal
+        cp31_stop_between_two_runs_is_lost
+        cp31_continuation_run_refills_unasked_mcp_calls
+        cp31_files_of_a_later_run_stay_or_count_as_the_users
+        cp31_end_while_the_next_run_waits_for_the_files_never_comes;
+    cp32:
+        cp32_side_question_enters_the_conversation_or_disturbs_the_run
+        cp32_tool_call_of_a_side_question_is_carried_out
+        cp32_side_question_passes_the_limit_of_the_costs
+        cp32_stop_of_a_run_or_of_a_side_question_hits_the_other
+        cp32_side_question_with_full_u64_id_answers_and_stops;
+    cp35:
+        cp35_code_inside_turns_the_images_on
+        cp35_switch_names_another_company_than_the_one_that_gets_the_words
+        cp35_next_session_makes_images_by_itself
+        cp35_image_is_made_in_plan_mode
+        cp35_image_replaces_a_file_or_is_paid_without_a_place
+        cp35_image_is_written_outside_the_workspace;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token
@@ -372,6 +440,9 @@ tests! {
         cp04_real_pi_command_of_the_user_runs_outside_or_is_not_told_to_the_model;
     question:
         cp09_real_pi_question_of_the_model_gets_no_answer_or_a_wrong_one;
+    pull:
+        cp33_pull_request_from_a_session_needs_no_push_or_is_not_told
+        cp33_lost_answer_reaches_the_user_as_a_refusal;
     push:
         cp02_push_without_anybody_to_ask_is_sent_or_waits
         cp03_session_starts_without_knowing_what_was_done
@@ -464,12 +535,20 @@ fn run(arguments: &[&str]) -> Tried {
             .map_err(fixture::said);
     }
     let asked = |name: &str| !arguments.contains(&"--exact") || arguments.contains(&name);
+    // As `cargo test` does it: for a machine that lacks what a test needs.
+    let skipped = |name: &str| {
+        let mut pairs = arguments.windows(2);
+        pairs.any(|pair| matches!(pair, ["--skip", part] if name.contains(part)))
+    };
     piecrust_boundary::harden().map_err(|refusal| refusal.to_string())?;
     if let [host_command::SESSION_PROCESS, root] = *arguments {
         return host_command::be_the_session_process(root.as_ref());
     }
     if let [cp08::SESSION_PROCESS, root] = *arguments {
         return cp08::be_the_session_process(root.as_ref());
+    }
+    if let [cp24::SESSION_PROCESS, root] = *arguments {
+        return cp24::be_the_session_process(root.as_ref());
     }
     if let [git::DOOMED, root, script] = *arguments {
         return git::be_doomed(root.as_ref(), script);
@@ -489,6 +568,10 @@ fn run(arguments: &[&str]) -> Tried {
     }
     let mut failed = Vec::new();
     for (name, test) in TESTS.iter().filter(|(name, _)| asked(name)) {
+        if skipped(name) {
+            writeln!(io::stdout(), "test {name} ... skipped").map_err(fixture::said)?;
+            continue;
+        }
         let done = test();
         // A log that names no test is no evidence that one has run.
         let word = if done.is_ok() { "ok" } else { "FAILED" };

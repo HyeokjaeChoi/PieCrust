@@ -19,6 +19,7 @@ use crate::shared::kit::{
     Color, El, Ime, ImePurpose, Key, KeyEvent, Kit, Span, TextSelection, Tx, WheelEvent, button,
     col, danger, el, label, meanwhile, paragraph, rich, row, tag,
 };
+use crate::shared::sight;
 
 pub(crate) const NAME: &str = "터미널";
 /// Its key too: the keyboard goes into it by this name.
@@ -37,7 +38,9 @@ pub(crate) struct Page {
     /// The keys go to the shell.
     pub(crate) focused: bool,
     /// The question whether the shell is to end is asked.
-    ending: bool,
+    pub(crate) ending: bool,
+    /// The yes of that question.
+    pub(crate) held: sight::Held,
     /// The rows and columns that fit in its place, as last laid out.
     size: Option<(u16, u16)>,
     /// What of the turns of the wheel was less than a line.
@@ -272,7 +275,8 @@ fn head<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
         Shell::Runs if page.ending => end_question(k, port),
         Shell::Runs => {
             let end = button("끝내기", k).on_press(move |state: &mut S, tx: &mut Tx| {
-                (port.get_mut)(state).ending = true;
+                let page = (port.get_mut)(state);
+                (page.ending, page.held) = (true, sight::Held::default());
                 // Enter agrees to nothing.
                 tx.focus(KEEP, tx.focus_visible());
             });
@@ -330,6 +334,10 @@ fn end_question<S: 'static>(k: &Kit, port: Port<S, Page>) -> Vec<El> {
     let answer = move |ends: bool| {
         move |state: &mut S, tx: &mut Tx| {
             let page = (port.get_mut)(state);
+            // The question stays until somebody can have read it.
+            if ends && !page.held.meant(tx) {
+                return;
+            }
             page.ending = false;
             if ends {
                 page.wanted.extend(page.terminal.close());

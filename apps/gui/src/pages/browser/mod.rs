@@ -1,14 +1,32 @@
-//! The servers that run in the sandbox, and the way of one of them into the user's own browser.
+//! The browser of the panel: the tabs of the browser that the session process has, the page of
+//! the one that is shown, and the servers in the sandbox with the way of one of them into the
+//! user's own browser. All that a page wrote is drawn as text that cannot disguise itself.
 
-use piecrust_client::{Ask, Found, MAX_SERVERS, Server, Servers};
+mod chrome;
+mod screen;
+
+use std::time::Duration;
+
+use piecrust_client::browser::{Browser, Engine, Go, Picture, Tab, ToBrowser, Watched};
+use piecrust_client::memory::HOLD;
+use piecrust_client::{Ask, Found, MAX_SERVERS, Server, Servers, Standing};
 use piecrust_core::{Source, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4, S5};
-use crate::shared::kit::{El, Kit, Tx, boxed, button, col, paragraph, row, tag};
+use crate::shared::kit::{
+    El, KeyEvent, Kit, Tx, Waker, boxed, button, col, el, paragraph, row, tag,
+};
 use crate::shared::panel::{self, Top, panel};
+use crate::shared::sight::Sight;
 use crate::shared::{Port, Request};
 
+pub(crate) use screen::{copied, ime};
+
 pub(crate) const NAME: &str = "브라우저";
+/// The key of the page, which takes the keyboard.
+const BODY: &str = "browser page";
+/// The key of the list of the servers.
+const SERVERS: &str = "servers";
 
 #[derive(Default)]
 pub(crate) struct Page {
@@ -16,6 +34,21 @@ pub(crate) struct Page {
     pub(crate) asked: Option<u16>,
     /// Which server the last try was for, and why it failed.
     pub(crate) why: Option<(u16, Text)>,
+    /// The port that the user's own browser goes to, and what the address had behind it.
+    behind: Option<(u16, String)>,
+    /// The browser as the session process last told of it.
+    browser: Browser,
+    chrome: chrome::State,
+    screen: screen::Screen,
+    /// The shown tab that was last brought into sight among the others.
+    revealed: Option<u32>,
+    /// What the window says itself, where the session process says its notices.
+    pub(crate) said: Option<Text>,
+    /// How long the page's question has been in sight, and whether its yes counted at the last
+    /// turn.
+    standing: Standing,
+    pub(crate) sight: Sight,
+    counts: bool,
 }
 
 impl Page {
@@ -25,7 +58,7 @@ impl Page {
             Found::Offered(port, offered) => {
                 let asked = self.asked.take_if(|asked| *asked == port).is_some();
                 match offered {
-                    Ok(address) => return asked.then_some((port, address)),
+                    Ok(address) => return asked.then(|| (port, self.whole(port, &address))),
                     Err(why) => self.why = Some((port, why)),
                 }
             }
@@ -36,45 +69,344 @@ impl Page {
         }
         None
     }
+
+    /// The address that the user's own browser opens for the offered server on this port.
+    pub(crate) fn whole(&mut self, port: u16, address: &str) -> String {
+        match self.behind.take_if(|(to, _)| *to == port) {
+            Some((_, behind)) => format!("{}{behind}", address.trim_end_matches('/')),
+            None => address.to_owned(),
+        }
+    }
+
+    /// Forgets all that a session has told, and keeps what is this window's own.
+    pub(crate) fn forgotten(self) -> Self {
+        Self {
+            screen: self.screen.forgotten(),
+            ..Self::default()
+        }
+    }
+
+    /// Nothing is offered any more, and what is still on its way opens nothing.
+    pub(crate) fn unoffered(&mut self) {
+        self.asked = None;
+        self.why = None;
+        self.behind = None;
+    }
+
+    /// Wakes the window when a picture has been read.
+    pub(crate) fn wakes(&mut self, waker: Waker) {
+        self.screen.wakes(waker);
+    }
+
+    pub(crate) fn take(&mut self, browser: Browser) {
+        // Another question, or the same one of another tab.
+        if self.browser.asks != browser.asks || self.browser.shown != browser.shown {
+            self.away();
+        }
+        self.chrome.follow(&self.browser, &browser);
+        if browser.watched == Watched::Elsewhere {
+            self.screen.unwatched();
+        }
+        self.browser = browser;
+    }
+
+    pub(crate) fn pictured(&mut self, picture: Picture) {
+        self.screen.arrived(picture);
+    }
+
+    /// The link is gone: nothing that was said over it holds.
+    pub(crate) fn unwatched(&mut self) {
+        self.screen.unwatched();
+    }
+
+    /// The page's question is not in sight.
+    fn away(&mut self) {
+        self.standing.gone();
+        self.sight.lose();
+    }
+
+    /// Runs with every turn of the window. The yes of a page's question counts as every other yes
+    /// does: only after the question has been in sight. `seen` is whether nothing stands over it,
+    /// and `sight` finds this page again. Returns whether its button is another way now.
+    pub(crate) fn tick<S: 'static>(
+        &mut self,
+        now: f64,
+        seen: bool,
+        sight: impl Fn(&mut S) -> &mut Sight + 'static,
+        tx: &mut Tx,
+    ) -> bool {
+        let at = Duration::try_from_secs_f64(now).unwrap_or_default();
+        if self.standing.stood_still(at, HOLD) {
+            self.sight.lose();
+        }
+        if seen && self.browser.asks.is_some() && !self.chrome.fresh() {
+            if self.sight.turn(now, tx, move |state| Some(sight(state))) {
+                self.standing.on_screen(at);
+            }
+            if let Some(opens) = self.standing.opens_at(HOLD).filter(|opens| *opens > at) {
+                tx.wake_at(opens.as_secs_f64());
+            }
+        } else {
+            self.away();
+        }
+        let counts = self.standing.is_meant(at, HOLD);
+        std::mem::replace(&mut self.counts, counts) != counts
+    }
+
+    /// Runs before each frame and after each event. Returns what the browser is to hear.
+    pub(crate) fn follow(
+        &mut self,
+        seen: bool,
+        covered: bool,
+        now: f64,
+        tx: &mut Tx,
+    ) -> (Vec<ToBrowser>, bool) {
+        // More tabs than fit scroll: one that comes to be shown is brought into sight.
+        let shown = self.browser.shown.filter(|_| seen);
+        if std::mem::replace(&mut self.revealed, shown) != shown
+            && let Some(id) = shown
+        {
+            tx.scroll_into_view(chrome::tab_key(id));
+        }
+        let sight = screen::Sight {
+            seen,
+            covered,
+            elsewhere: self.browser.watched == Watched::Elsewhere,
+            shown: self.browser.shown,
+        };
+        self.screen.follow(sight, now, tx)
+    }
+
+    /// The picture that the panel draws now, as it came. Without one there is no page to take
+    /// anything from.
+    fn on_screen(&self) -> Option<&[u8]> {
+        let tab = self.shown_tab()?;
+        let here = self.browser.watched != Watched::Elsewhere;
+        let runs = !matches!(self.browser.engine, Engine::Starting | Engine::Failed(_));
+        self.screen.drawn_jpeg(tab.id).filter(|_| here && runs)
+    }
+
+    /// The tab whose page the panel is about: none while the user asked for a new one.
+    fn shown_tab(&self) -> Option<&Tab> {
+        if self.chrome.fresh() {
+            return None;
+        }
+        let shown = self.browser.shown?;
+        self.browser.tabs.iter().find(|tab| tab.id == shown)
+    }
 }
 
-const SERVERS: &str = "servers";
+/// What a chord with ⌘ (Ctrl off macOS) does while the keyboard is in the panel. The app's own
+/// shortcuts have had their turn. Returns whether it was for the panel.
+pub(crate) fn chord<S: 'static>(
+    state: &mut S,
+    port: Port<S, Page>,
+    letter: char,
+    key: &KeyEvent,
+    tx: &mut Tx,
+) -> bool {
+    let tell = |state: &mut S, message, tx: &mut Tx| {
+        (port.ask)(state, Request::Browser(message), tx);
+    };
+    let on_page = (port.get)(state).screen.is_focused();
+    match letter {
+        'l' => chrome::write(&mut (port.get_mut)(state).chrome, tx),
+        'r' => tell(state, ToBrowser::Go(Go::Reload), tx),
+        '[' => tell(state, ToBrowser::Go(Go::Back), tx),
+        ']' => tell(state, ToBrowser::Go(Go::Forward), tx),
+        // The system's: quit, close, hide, minimize.
+        'q' | 'w' | 'h' | 'm' => return false,
+        _ if on_page => screen::chord(state, port, letter, key, tx),
+        _ => return false,
+    }
+    true
+}
 
-/// To the first button of a server, if one has a button.
-pub(crate) fn focus(servers: &Servers, tx: &mut Tx) {
+/// To the page if one is shown, and else to the first button of a server, if one has a button.
+pub(crate) fn focus(servers: &Servers, page: &Page, tx: &mut Tx) {
+    if matches!(page.place(false), Place::Page) {
+        return panel::focus(Some(BODY), tx);
+    }
     let mut list = servers.list().iter();
     let any = list.any(|server| server.running || server.address.is_some());
     panel::focus(any.then_some(SERVERS), tx);
 }
 
+/// What stands below the bar.
+enum Place<'a> {
+    /// An approval card is open.
+    Covered,
+    /// Another window watches.
+    Elsewhere,
+    Starting,
+    /// Why, above the servers.
+    Failed(&'a Text),
+    /// The servers: no tab is shown.
+    Servers,
+    Page,
+}
+
+impl Page {
+    fn place(&self, card: bool) -> Place<'_> {
+        match &self.browser.engine {
+            _ if card => Place::Covered,
+            _ if self.browser.watched == Watched::Elsewhere => Place::Elsewhere,
+            Engine::Starting => Place::Starting,
+            Engine::Failed(why) => Place::Failed(why),
+            _ if self.shown_tab().is_none() => Place::Servers,
+            _ => Place::Page,
+        }
+    }
+}
+
+/// The address at one of the names that mean the machine itself, without that name. In the
+/// browser of the session process that is the sandbox.
+fn own_name(address: &str) -> Option<(&str, &str)> {
+    let (scheme, rest) = address.split_once("://")?;
+    let rest = ["localhost", "127.0.0.1", "[::1]"]
+        .iter()
+        .find_map(|host| rest.strip_prefix(host))?;
+    (rest.is_empty() || rest.starts_with([':', '/', '?', '#'])).then_some((scheme, rest))
+}
+
+/// The port of the server of the sandbox that an address is of, and what stands behind it.
+fn server_of(address: &str) -> Option<(u16, &str)> {
+    let (scheme, rest) = own_name(address)?;
+    if scheme != "http" {
+        return None;
+    }
+    match rest.strip_prefix(':') {
+        Some(rest) => {
+            let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            let (port, behind) = rest.split_at(end);
+            Some((port.parse().ok()?, behind))
+        }
+        None => Some((80, rest)),
+    }
+}
+
+/// `card` says that an approval card is open, beside which no page is drawn.
 pub(crate) fn view<S: 'static>(
     servers: &Servers,
     page: &Page,
     k: &Kit,
     port: Port<S, Page>,
     covers: Option<f32>,
+    card: bool,
 ) -> El {
+    let shown = page.shown_tab();
+    // Nothing of a tab of the web is from the sandbox, and its status line says what it is. An
+    // engine that failed shows the servers instead of it.
+    let web = shown.is_some_and(|tab| tab.web) && !matches!(page.browser.engine, Engine::Failed(_));
     let top = Top {
         name: NAME,
         summary: None,
-        // That a server runs is the word of code in the sandbox.
-        source: Some(Source::Inside),
+        // That a server runs is the word of code in the sandbox, and so is what its pages show.
+        source: (!web).then_some(Source::Inside),
         covers,
     };
+    let what = page.place(card);
+    // At the row of its server, and up here while that row is not in sight: then no scrolling
+    // takes it out of sight.
+    let listed = matches!(what, Place::Servers | Place::Failed(_));
+    let why = page.why.as_ref();
+    let why = why.filter(|why| !listed || servers.list().iter().all(|server| server.port != why.0));
+    let why = why.map(|why| {
+        let words = warned(why, k);
+        col().key("browser why").w_full().px(S4).mt(S1).child(words)
+    });
+    let tabs = (!page.browser.tabs.is_empty()).then(|| chrome::tabs(page, k, port));
+    let status = shown.map(|tab| chrome::status(page, tab, k, port));
+    let list = shown.and_then(|_| chrome::list(page, k, port));
+    // Clear of the mark above: of the tabs, or without any of the address and its ring.
+    let above = if page.browser.tabs.is_empty() {
+        S2
+    } else {
+        0.0
+    };
+    // What comes and goes above has keys: the keyboard stays where it is.
+    panel(top, k, port.ask, None)
+        .children(why)
+        .children(tabs.map(|tabs| tabs.key("browser tabs row").mt(S2)))
+        .child(chrome::bar(page, k, port).key("browser bar").mt(above))
+        .children(status.map(|status| status.key("browser status")))
+        .children(list)
+        .children(chrome::notice(page, k))
+        .children(chrome::elsewhere(page, k, port).map(|open| open.key("browser elsewhere")))
+        .children(chrome::question(page, k, port).map(|asks| asks.key("browser question")))
+        .child(place(servers, page, k, port, what))
+}
+
+fn warned((port, why): &(u16, Text), k: &Kit) -> El {
+    let words = format!("localhost:{port}: {}", why.as_str());
+    paragraph(words, theme::NOTE, k.fg.warning)
+}
+
+/// Where the page is, or what there is instead of it. Its size is that of the page.
+fn place<S: 'static>(
+    servers: &Servers,
+    page: &Page,
+    k: &Kit,
+    port: Port<S, Page>,
+    what: Place<'_>,
+) -> El {
+    let words = |words: &str| {
+        col()
+            .w_full()
+            .h_full()
+            .px(S4)
+            .center()
+            .gap(S2)
+            .child(paragraph(words, theme::NOTE, k.fg.muted))
+    };
+    let content = match what {
+        // One plain colour: nothing that a page draws stands beside what is to be decided.
+        Place::Covered => el().w_full().h_full().fill(k.bg.neutral_weak.rest),
+        Place::Elsewhere => {
+            let here = button("여기서 보기", k)
+                .on_press(move |state: &mut S, tx: &mut Tx| {
+                    if let Some(watch) = (port.get_mut)(state).screen.watch_here() {
+                        (port.ask)(state, Request::Browser(watch), tx);
+                    }
+                })
+                .build(k);
+            words("다른 창에서 보고 있습니다.").child(here)
+        }
+        Place::Starting => words("브라우저를 띄우고 있습니다"),
+        Place::Failed(why) => {
+            let why = chrome::cut(why.as_str(), chrome::WORDS);
+            let why = paragraph(why, theme::NOTE, k.fg.warning);
+            col()
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .child(col().w_full().px(S4).mt(S2).child(why))
+                .child(servers_list(servers, page, k, port))
+        }
+        Place::Servers => servers_list(servers, page, k, port),
+        Place::Page => screen::view(page, k, port),
+    };
+    col()
+        .key("browser place")
+        .w_full()
+        .grow(1.0)
+        .min_h(theme::PAGE_LEAST)
+        // The ring around it stays clear of the words above.
+        .mt(S1)
+        .on_layout_tx(move |state: &mut S, [_, _, width, height], _| {
+            (port.get_mut)(state).screen.sized(width, height);
+        })
+        .child(content)
+}
+
+fn servers_list<S: 'static>(servers: &Servers, page: &Page, k: &Kit, port: Port<S, Page>) -> El {
     let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
     let list = servers.list();
-    // At the row of its server, and above the list if that server has gone from it.
-    let warned = |(port, why): &(u16, Text)| {
-        let words = format!("localhost:{port}: {}", why.as_str());
-        paragraph(words, theme::NOTE, k.fg.warning)
-    };
     let of = |port: u16| page.why.as_ref().filter(|why| why.0 == port);
-    let gone = page.why.as_ref();
-    let gone = gone.filter(|why| list.iter().all(|server| server.port != why.0));
-    let why = gone.map(|why| col().w_full().px(S4).mt(S1).child(warned(why)));
     let none = list.is_empty().then(|| {
         note(
-            "샌드박스 안에서 실행 중인 서버가 없습니다. 에이전트에게 개발 서버를 켜 달라고 하세요.",
+            "샌드박스 안에서 실행 중인 서버가 없습니다. 에이전트에게 개발 서버를 켜 달라고 하거나 \
+             위에 localhost의 서버나 웹 주소를 적으세요.",
         )
     });
     let full = list.len() >= MAX_SERVERS;
@@ -90,15 +422,13 @@ pub(crate) fn view<S: 'static>(
                 .w_full()
                 .gap(S5)
                 .children(list.iter().map(|server| {
-                    let why = of(server.port).map(warned);
+                    let why = of(server.port).map(|why| warned(why, k));
                     one(server, k, port).children(why)
                 })),
         )
         .children(servers.hint().map(note))
         .children(full);
-    panel(top, k, port.ask, None)
-        .children(why)
-        .child(panel::body(k, "실행 중인 서버", content))
+    panel::body(k, "실행 중인 서버", content)
 }
 
 fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
@@ -120,9 +450,24 @@ fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
         let words = paragraph(address.as_str(), theme::CODE, k.fg.neutral);
         boxed(k, col().child(words))
     });
+    let here = server.running.then(|| {
+        button("열기", k)
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                let address = format!("localhost:{number}/");
+                let open = ToBrowser::Open {
+                    address,
+                    new_tab: true,
+                };
+                (port.ask)(state, Request::Browser(open), tx);
+            })
+            .build(k)
+            // Each server has one: its name says which.
+            .label(format!("localhost:{number} 열기"))
+    });
     let open = server.running.then(|| {
         button("내 브라우저에서 열기", k)
             .on_press(move |state: &mut S, tx: &mut Tx| {
+                (port.get_mut)(state).behind = None;
                 (port.ask)(state, Request::Browse(number), tx);
             })
             .build(k)
@@ -139,6 +484,7 @@ fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
         .flex_wrap()
         .gap(S2)
         .mt(S1)
+        .children(here)
         .children(open)
         .children(withdraw);
     col()

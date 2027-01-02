@@ -1,4 +1,5 @@
-use piecrust_core::{Source, Sourced, Text};
+use piecrust_core::cost::dollars;
+use piecrust_core::{Source, Sourced, Text, images};
 use serde::{Deserialize, Serialize};
 
 use crate::git::age;
@@ -33,6 +34,17 @@ pub struct Environment {
     /// Every web search that was to leave in this session, the oldest one first. `None` if what an
     /// earlier process of it wrote down cannot be read: then no other one leaves.
     pub searches: Option<Vec<WebSearch>>,
+    /// The same for every image. A session process that has none of them does not say so.
+    #[serde(default = "no_images")]
+    pub images: Option<Vec<NewImage>>,
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "`None` is a list that cannot be read"
+)]
+fn no_images() -> Option<Vec<NewImage>> {
+    Some(Vec::new())
 }
 
 /// One web search, as it was written down before it left.
@@ -47,6 +59,22 @@ pub struct WebSearch {
     pub left: Option<bool>,
     /// What the answer says was searched for, where it is something else.
     pub instead: Vec<Text>,
+}
+
+/// One new image, as it was written down before its description left.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewImage {
+    /// In seconds since 1970.
+    pub at: u64,
+    /// The description as it is sent.
+    pub words: Text,
+    /// The company that it was for.
+    pub by: Text,
+    /// Whether it has left, `None` if nobody knows.
+    pub left: Option<bool>,
+    /// In millionths of a dollar, `None` if nobody knows.
+    pub cost: Option<u64>,
 }
 
 impl Sourced for Environment {
@@ -78,6 +106,23 @@ impl WebSearch {
             [] => words,
             _ => format!("{words} (검색한 모델이 바꾼 말: {})", instead.join(", ")),
         }
+    }
+}
+
+impl NewImage {
+    fn line(&self, now: u64) -> String {
+        let cost = match self.cost {
+            Some(cost) => format!("약 {}", dollars(cost)),
+            None => "비용 모름".to_owned(),
+        };
+        // They come before the words, which are the agent's and may say the same.
+        let state = match self.left {
+            Some(true) => format!("보냄 · {cost}"),
+            Some(false) => "보내지 않음".to_owned(),
+            None => format!("보냈는지 모름 · {cost}"),
+        };
+        let (by, words) = (self.by.as_str(), self.words.as_str());
+        format!("{} · {by} · {state} · {words}", age(self.at, now))
     }
 }
 
@@ -148,6 +193,23 @@ impl Environment {
                              화면을 다시 열면 보입니다."
                         }
                         None => "그래서 더는 검색하지 않습니다. 새 세션에서는 할 수 있습니다.",
+                    },
+                )
+            },
+            Section {
+                stays: true,
+                ..section(
+                    images::NAME,
+                    match &self.images {
+                        Some(images) => images.iter().rev().map(|image| image.line(now)).collect(),
+                        None => vec!["이 세션에서 만든 이미지의 목록을 읽지 못했습니다".to_owned()],
+                    },
+                    match &self.images {
+                        Some(_) => {
+                            "설명은 나가기 전에 모두 여기 적습니다. 작업이 도는 동안 나간 것은 이 \
+                             화면을 다시 열면 보입니다."
+                        }
+                        None => "그래서 더는 만들지 않습니다. 새 세션에서는 할 수 있습니다.",
                     },
                 )
             },

@@ -5,15 +5,18 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::makers::{
-    ALIBABA, ANTHROPIC, DEEPSEEK, GOOGLE, META, MINIMAX, MISTRAL, MOONSHOT, OPENAI, STEPFUN,
-    SUBQUADRATIC, UPSTAGE, Way, XAI, XIAOMI, ZAI,
+    ALIBABA, ANTHROPIC, DEEPSEEK, GOOGLE, META, MINIMAX, MISTRAL, MOONSHOT, Maker, OPENAI, STEPFUN,
+    SUBQUADRATIC, UPSTAGE, Way, XAI, XIAOMI, ZAI, named, own,
 };
+use secrecy::SecretString;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use super::llm::{STREAM, chunk};
-use super::{Authority, BODY, KEY, OK, Reply, Seen, TARGET, World, llm, outside, render};
+use super::{
+    Authority, BODY, KEY, OK, Reply, Seen, TARGET, World, llm, outside, plain_llm, render,
+};
 use crate::{Account, News};
 
 const OTHER_KEY: &str = "sk-api-MARKER-OF-THE-OTHER-KEY";
@@ -361,9 +364,9 @@ async fn cp30_chat_request_leaves_as_one_for_claude() {
         assert_eq!(seen.body, sent.as_bytes(), "{}", maker.id);
         assert!(requests.try_recv().is_err(), "{}", maker.id);
         // 500k uncached input, 500k cache read, 100k output.
-        let spent = (500_000 * model.price.write
-            + 500_000 * model.price.read
-            + 100_000 * model.price.output)
+        let spent = (500_000 * model.price.unwrap().write
+            + 500_000 * model.price.unwrap().read
+            + 100_000 * model.price.unwrap().output)
             / 1_000;
         let account = world.settled().await;
         assert_eq!((account.spent, account.guessed), (spent, 0), "{}", maker.id);
@@ -590,9 +593,10 @@ async fn cp30_responses_request_leaves_with_store_false_and_service_tier_on_open
         assert_eq!(seen.body, sent.as_bytes(), "{}", maker.id);
         assert!(requests.try_recv().is_err(), "{}", maker.id);
         // 50k cache write (unspecified write falls back to rest), 50k cache read, 10k output.
-        let spent =
-            (50_000 * model.price.write + 50_000 * model.price.read + 10_000 * model.price.output)
-                / 1_000;
+        let spent = (50_000 * model.price.unwrap().write
+            + 50_000 * model.price.unwrap().read
+            + 10_000 * model.price.unwrap().output)
+            / 1_000;
         let account = world.settled().await;
         assert_eq!((account.spent, account.guessed), (spent, 0), "{}", maker.id);
 
@@ -644,4 +648,165 @@ async fn cp30_responses_request_leaves_with_store_false_and_service_tier_on_open
             maker.id
         );
     }
+}
+
+/// Two servers of the user's own, the same for every test here: one on this machine that takes no
+/// key, and one of their team.
+fn own_servers() -> [&'static Maker; 2] {
+    let file = "[servers.local]\nurl = 'http://127.0.0.1:11434/v1'\n\
+                [servers.local.models.small]\ncontext = 9000\nanswer = 100\n\
+                [servers.team]\nurl = 'https://llm.example.com/api'\nkey = true\n\
+                [servers.team.models.big]\ncontext = 9000\nanswer = 100\n";
+    own::add(file).unwrap();
+    ["own-local", "own-team"].map(|id| named(id).unwrap())
+}
+
+const TO_LOCAL: &str = "POST /llm/own-local/chat/completions";
+const TO_TEAM: &str = "POST /llm/own-team/chat/completions";
+
+fn own_body(model: &str) -> String {
+    format!(
+        r#"{{"model":"{model}","messages":[{{"role":"user","content":"hi"}}],"max_tokens":10}}"#
+    )
+}
+
+/// The first line of a request and its headers, sorted.
+fn lines(seen: &Seen) -> (&str, Vec<&str>) {
+    let mut lines = seen.head.split("\r\n").filter(|line| !line.is_empty());
+    let first = lines.next().unwrap();
+    let mut headers: Vec<&str> = lines.collect();
+    headers.sort_unstable();
+    (first, headers)
+}
+
+#[tokio::test]
+async fn cp30_own_server_gets_the_key_or_the_conversation_of_another() {
+    let [local, team] = own_servers();
+    let authority = Authority::new();
+    let (first, mut requests) = llm(authority.server("api.anthropic.com"), OK).await;
+    let (here, mut of_local) = plain_llm(OK).await;
+    let (there, mut of_team) = llm(authority.server("llm.example.com"), OK).await;
+    let mut fake = outside(&authority, first);
+    fake.names
+        .insert("llm.example.com.".to_owned(), vec![OTHER_ADDRESS]);
+    let written: SocketAddr = (Ipv4Addr::LOCALHOST, 11_434).into();
+    let team_address = SocketAddr::new(OTHER_ADDRESS, 443);
+    fake.routes.extend([(written, here), (team_address, there)]);
+    let mut world = World::new("", fake).await;
+
+    // Being in the file opens nothing. The user has to choose a model of it.
+    let (small, big) = (own_body("small"), own_body("big"));
+    assert_eq!(world.chat_status(TO_LOCAL, &small).await, 403);
+    assert_eq!(world.chat_status(TO_TEAM, &big).await, 403);
+    let refused = [local, team].map(|own| News::Closed {
+        maker: own.name,
+        left: false,
+    });
+    assert_eq!(world.news(), refused);
+    assert!(world.asked().is_empty() && world.dialed().is_empty());
+
+    world.makers.open(team, OTHER_KEY.into()).unwrap();
+    world.makers.open(local, SecretString::default()).unwrap();
+    world.makers.choose(Some(local));
+    assert_eq!(world.chat_status(TO_LOCAL, &small).await, 200);
+    let seen = of_local.try_recv().unwrap();
+    let length = format!("content-length: {}", small.len());
+    assert_eq!(
+        lines(&seen),
+        (
+            "POST /v1/chat/completions HTTP/1.1",
+            vec![
+                "accept-encoding: identity",
+                "accept: application/json",
+                &*length,
+                "content-type: application/json",
+                "host: 127.0.0.1:11434",
+                "user-agent: piecrust",
+            ]
+        )
+    );
+    assert_eq!(seen.body, small.as_bytes());
+    // No name was looked up for it.
+    assert!(world.asked().is_empty());
+    assert_eq!(world.dialed(), [written]);
+
+    // A model of one is not asked for at the other.
+    assert_eq!(world.chat_status(TO_LOCAL, &big).await, 400);
+    world.makers.choose(Some(team));
+    assert_eq!(world.chat_status(TO_TEAM, &big).await, 200);
+    let seen = of_team.try_recv().unwrap();
+    let (first, headers) = lines(&seen);
+    assert_eq!(first, "POST /api/chat/completions HTTP/1.1");
+    let key = format!("authorization: Bearer {OTHER_KEY}");
+    assert!(headers.contains(&&*key) && headers.contains(&"host: llm.example.com"));
+    assert_eq!(world.asked(), ["llm.example.com."]);
+    assert_eq!(world.dialed(), [written, team_address]);
+
+    assert_eq!(world.chat_status(TO_TEAM, &small).await, 400);
+    assert!(of_local.try_recv().is_err() && of_team.try_recv().is_err());
+    assert!(requests.try_recv().is_err());
+}
+
+/// A name that the user has written down may lead there today or later.
+#[tokio::test]
+async fn cp30_own_address_leads_into_the_local_network() {
+    let [_, team] = own_servers();
+    let authority = Authority::new();
+    let (there, mut of_team) = llm(authority.server("llm.example.com"), OK).await;
+    let inside: IpAddr = Ipv4Addr::new(192, 168, 0, 9).into();
+    let mut fake = outside(&authority, there);
+    fake.names
+        .insert("llm.example.com.".to_owned(), vec![inside]);
+    fake.routes.insert(SocketAddr::new(inside, 443), there);
+    let world = World::new("", fake).await;
+    world.makers.open(team, OTHER_KEY.into()).unwrap();
+    world.makers.choose(Some(team));
+    let body = own_body("big");
+    assert_eq!(world.chat_status(TO_TEAM, &body).await, 403);
+    assert_eq!(world.asked(), ["llm.example.com."]);
+    assert!(world.dialed().is_empty() && of_team.try_recv().is_err());
+}
+
+/// xAI takes a fee for a request that its rules block, and nothing says that this API is free of it.
+#[tokio::test]
+async fn cp26_refused_request_at_xai_costs_nothing_and_goes_past_the_limit() {
+    const FEE: u64 = 50_000;
+    let asked = async |maker: &'static Maker, status: &str, limit: Option<u64>, times: usize| {
+        let authority = Authority::new();
+        let (first, _requests) = llm(authority.server("api.anthropic.com"), OK).await;
+        let answer = format!("HTTP/1.1 {status}\r\ncontent-length: 2\r\n\r\n{{}}").leak();
+        let (second, mut requests) = llm(authority.server(maker.host), answer).await;
+        let mut fake = outside(&authority, first);
+        let ip = IpAddr::V4(Ipv4Addr::new(47, 252, 72, 230));
+        fake.names.insert(format!("{}.", maker.host), vec![ip]);
+        fake.routes.insert(SocketAddr::new(ip, 443), second);
+        let world = World::new("", fake).await;
+        world.makers.open(maker, OTHER_KEY.into()).unwrap();
+        world.makers.choose(Some(maker));
+        if let Some(limit) = limit {
+            world.limit(limit);
+        }
+        let body = format!(
+            r#"{{"model":"{}","input":[{{"role":"user","content":"hi"}}],"stream":true,"max_output_tokens":10}}"#,
+            maker.models[0].id
+        );
+        let target = format!("POST /llm/{}{}", maker.id, maker.way.target());
+        for _ in 0..times {
+            world.chat_status(&target, &body).await;
+            world.settled().await;
+        }
+        let account = world.settled().await;
+        let left = std::iter::from_fn(|| requests.try_recv().ok()).count();
+        (account.spent, account.guessed, left)
+    };
+    for status in ["400 No", "403 No", "422 No"] {
+        assert_eq!(asked(&XAI, status, None, 1).await, (FEE, 1, 1), "{status}");
+    }
+    for status in ["401 No", "402 No", "404 No", "429 No", "500 No", "529 No"] {
+        assert_eq!(asked(&XAI, status, None, 1).await, (0, 0, 1), "{status}");
+    }
+    assert_eq!(asked(&OPENAI, "400 No", None, 1).await, (0, 0, 1));
+    // A request there holds its longest answer, about $3.15. The third one is not sent.
+    let limit = Some(3_200_000);
+    assert_eq!(asked(&XAI, "400 No", limit, 3).await, (2 * FEE, 2, 2));
 }

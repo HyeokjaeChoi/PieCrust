@@ -23,10 +23,14 @@
 //!   the user has turned the search on for this session ([`Search`]). The sandbox gives the words
 //!   alone. `piecrust_policy::search` writes a new request to the LLM API for them, and what comes
 //!   back are titles, addresses and text.
+//! - **Images**: `POST /image`, in the same way ([`Pictures`]). The sandbox gives a description and a
+//!   shape. `piecrust_policy::images` writes the request to the image API of the company that the
+//!   user has chosen for this, and what comes back is one image.
 //! - **MCP**: `POST /mcp/<server>`, with the session token as its API key too. PieCrust speaks
 //!   MCP here itself. A call of a tool is a [`Question`]. It goes to the server as a new request
 //!   with the user's token once it is approved, or once the owner of the proxy lets one go whose
 //!   tool the user has allowed by name.
+//! - **The browser**: `POST /browser` in the same way brings a [`PageRequest`].
 //!
 //! Beside them is the table of the servers in the sandbox (`serve.rs`): `GET /serve/<port>`
 //! enters one, and requests to this proxy for `http://localhost:<port>` or with
@@ -88,14 +92,18 @@
 //!
 //! use piecrust_policy::cost::Ledger;
 //! use piecrust_policy::makers::ANTHROPIC;
-//! use piecrust_proxy::{Config, Makers, Outside, Proxy, Search, Spending};
+//! use piecrust_proxy::{Config, Makers, Outside, Pictures, Proxy, Search, Spending};
 //! use secrecy::ExposeSecret;
 //!
 //! let (questions, mut asked) = tokio::sync::mpsc::channel(4);
+//! // This session has no browser, and the agent is told so.
+//! let (browser, _) = tokio::sync::mpsc::channel(1);
 //! // Every change of what the session has cost is written down before a request is sent.
 //! let (spending, news) = Spending::new(Ledger::default(), Arc::new(|kept| Ok(())));
 //! // And every web search before it leaves. The user turns it on.
 //! let search = Search::new(Some(Vec::new()), Arc::new(|listed| Ok(())));
+//! // And every image.
+//! let images = Pictures::new(Some(Vec::new()), Arc::new(|listed| Ok(())));
 //! // The user has chosen a model of this maker. No other one is reached.
 //! let makers = Makers::default();
 //! makers.open(&ANTHROPIC, "the user's key".into())?;
@@ -109,8 +117,10 @@
 //!     policy: Arc::new(Mutex::new(policy)),
 //!     packs: private,
 //!     questions,
+//!     browser,
 //!     spending,
 //!     search: search.clone(),
+//!     images: images.clone(),
 //!     outside: Outside::real(),
 //! })
 //! .await?;
@@ -153,16 +163,20 @@
 #[cfg(all(feature = "fake-outside", not(debug_assertions)))]
 compile_error!("the feature fake-outside is for tests, and this is a release build");
 
+mod browser;
 mod git;
 mod host_command;
+mod images;
 mod llm;
 mod mcp;
 mod outside;
+mod pull;
 mod search;
 mod serve;
 #[cfg(any(test, feature = "fake-outside"))]
 mod shelf;
 mod spending;
+mod switched;
 #[cfg(test)]
 #[expect(clippy::indexing_slicing, reason = "a test may panic")]
 mod tests;
@@ -200,8 +214,10 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::ClientConfig;
 use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 
+pub use crate::browser::{PageRequest, Pages, Way};
 pub use crate::git::{Client, HeldPush};
 pub use crate::host_command::{CommandQuestion, Requester};
+pub use crate::images::{KeepPictures, Pictures};
 pub use crate::llm::{Makers, Models};
 pub use crate::mcp::held::{Caller, HeldCall};
 pub use crate::mcp::oauth::{Ready as SignInReady, SignIns, Step as SignInStep};
@@ -213,16 +229,19 @@ pub use crate::mcp::{
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
+pub use crate::pull::{Form as PullForm, Looked, Opening, Pulls, Wanted as WantedPull};
 pub use crate::search::{KeepSearches, Search};
 pub use crate::serve::{Server, Servers};
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::shelf::Shelf;
 pub use crate::spending::{Account, Keep, News, Spending};
+pub use crate::switched::{KeepList, Switch};
 pub use crate::tunnel::HostQuestion;
 use crate::tunnel::Tunnel;
 
 /// The user's token for GitHub, `None` if there is none, or why it cannot be read. It is sent to
-/// `github.com` only, with git's requests for a repository that the policy lists.
+/// `github.com` with git's requests for a repository that the policy lists, and to
+/// `api.github.com` with what the user causes in [`Pulls`]. Nowhere else.
 ///
 /// The first such request of a session asks for it, once and on a thread of its own: the system
 /// may put a question before the user.
@@ -248,10 +267,14 @@ pub struct Config {
     /// Where the proxy asks. Once the other end is dropped, everything that would be asked
     /// about is refused.
     pub questions: mpsc::Sender<Question>,
+    /// Where the agent's requests for its browser go. Once the other end is dropped, there is none.
+    pub browser: mpsc::Sender<PageRequest>,
     /// What the user pays for, and what that has cost.
     pub spending: Spending,
     /// Whether the agent may search the web, and what it has searched for.
     pub search: Search,
+    /// Whether the agent may have images made, and which ones it had.
+    pub images: Pictures,
     pub outside: Outside,
 }
 
@@ -278,6 +301,7 @@ pub struct Proxy {
     stalled: watch::Receiver<bool>,
     models: llm::Models,
     mcp: mcp::Servers,
+    pulls: pull::Pulls,
     offers: Arc<serve::Offers>,
     /// The task that accepts connections. It owns every connection's task, and dropping
     /// a `JoinSet` stops its tasks.
@@ -347,13 +371,25 @@ struct Limits {
     kept: Duration,
     /// Connections to all offered servers together that have not named one yet.
     strangers: usize,
+    /// Connections of the browser for the pages of one [`Way`].
+    pages: usize,
     /// From one sign of life to the next while a host command or an MCP call waits or runs.
     breath: Duration,
     /// How long GitHub may take nothing or say nothing during a request.
     git_idle: Duration,
+    /// For an answer of the API of GitHub, and its bytes. And the bytes of a log.
+    api_time: Duration,
+    api_answer: usize,
+    log_answer: usize,
+    /// From one reading of the same CI to the next, by itself and after a press of the user.
+    ci_pause: Duration,
+    ci_press: Duration,
     /// For the LLM API to answer a web search, and the bytes of the answer.
     search_time: Duration,
     search_answer: usize,
+    /// The same for an image.
+    image_time: Duration,
+    image_answer: usize,
     /// Request bodies held at once, in KiB, read or about to be read.
     bodies_kib: usize,
     /// Resolving a name and connecting, and again for the TLS handshake.
@@ -374,8 +410,10 @@ impl Limits {
     /// may outlive its client: 2 * 2 more. A host command has its connection and three for the
     /// program: 8 * 4 more. A request of MCP has its connection and one to the server: 32 * 2
     /// more. Servers in the sandbox wait with 32 * 8, their clients have two each, 2 * 128, and an
-    /// offered one has three for its listener: 32 * 3, and 32 strangers. A sign-in has a listener,
-    /// 16 visitors and one request: 18 more. That is 1,174 + 64 in all.
+    /// offered one has three for its listener: 32 * 3, and 32 strangers. Pages of the project and
+    /// of the web have two for each connection and three for their listener: 2 * (2 * 64 + 3). A
+    /// sign-in has a listener, 16 visitors and one request: 18 more. The API of GitHub has one.
+    /// That is 1,501 in all.
     /// macOS gives a process 256 for everything, so its
     /// owner has to raise that first, as `piecrust_sandbox::harden_process` does. With too few
     /// of them the proxy goes on as [`Proxy::stalled`] says.
@@ -407,10 +445,18 @@ impl Limits {
         joined: 128,
         kept: Duration::from_secs(1),
         strangers: 32,
+        pages: 64,
         breath: Duration::from_secs(60),
         git_idle: Duration::from_secs(300),
+        api_time: Duration::from_secs(10),
+        api_answer: 2 << 20,
+        log_answer: 8 << 20,
+        ci_pause: Duration::from_secs(30),
+        ci_press: Duration::from_secs(3),
         search_time: Duration::from_secs(120),
         search_answer: 4 << 20,
+        image_time: Duration::from_secs(180),
+        image_answer: 16 << 20,
         bodies_kib: 64 << 10,
         dial_time: Duration::from_secs(10),
         tunnel_grace: Duration::from_secs(10),
@@ -446,7 +492,7 @@ struct Shared {
     proxy_authorization: SecretString,
     makers: Makers,
     git_token: GitToken,
-    /// The `Authorization` for GitHub, once somebody has asked for it.
+    /// The token for GitHub, once somebody has asked for it.
     git_authorization: OnceLock<watch::Receiver<Option<git::Authorization>>>,
     policy: Arc<Mutex<Policy>>,
     models: llm::Models,
@@ -475,10 +521,12 @@ struct Shared {
     advertised: Mutex<Advertised>,
     packs: PathBuf,
     questions: mpsc::Sender<Question>,
+    browser: mpsc::Sender<PageRequest>,
     /// Closed once the [`Proxy`] is dropped, for what no connection's task owns.
     proxy: watch::Receiver<()>,
     spending: Spending,
     search: Search,
+    images: Pictures,
 }
 
 /// What a connection holds while its one request is answered.
@@ -493,6 +541,8 @@ struct Connection {
 
 enum Next {
     Tunnel(Tunnel),
+    /// The same, unread.
+    Relay(Tunnel),
     Wait(serve::Waiting),
     Join(serve::Joined),
 }
@@ -504,6 +554,8 @@ enum Door {
     Session,
     /// One for the user's own browser, with one server behind it.
     Offered(Arc<serve::Offered>),
+    /// One for the browser that shows pages.
+    Pages(Arc<browser::Pass>),
 }
 
 /// An answer to the client: made here, the LLM API's passed on, or git's.
@@ -565,11 +617,14 @@ impl Proxy {
             advertised: Mutex::default(),
             packs: config.packs,
             questions: config.questions,
+            browser: config.browser,
             proxy,
             spending: config.spending,
             search: config.search,
+            images: config.images,
         });
         let mcp = mcp::Servers::new(&shared);
+        let pulls = pull::Pulls::new(&shared);
         let git_config = git::config(port, shared.proxy_authorization.expose_secret());
         let (tell, stalled) = watch::channel(false);
         let mut accepting = JoinSet::new();
@@ -582,6 +637,7 @@ impl Proxy {
             stalled,
             models,
             mcp,
+            pulls,
             offers,
             _accepting: accepting,
             _here: here,
@@ -619,6 +675,11 @@ impl Proxy {
     /// What is known of the remote MCP servers. It goes on as the proxy does.
     pub fn mcp(&self) -> mcp::Servers {
         self.mcp.clone()
+    }
+
+    /// Where the user opens pull requests and reads CI. It goes on as the proxy does.
+    pub fn pulls(&self) -> Pulls {
+        self.pulls.clone()
     }
 
     /// The servers in the sandbox.
@@ -689,6 +750,7 @@ async fn accept(
     let places = match door {
         Door::Session => Arc::new(Semaphore::new(shared.limits.pending)),
         Door::Offered(_) => Arc::clone(&shared.strangers),
+        Door::Pages(ref pass) => Arc::clone(&pass.places),
     };
     let mut connections = JoinSet::new();
     let mut spare = Some(spare);
@@ -783,6 +845,7 @@ async fn serve(shared: Arc<Shared>, stream: TcpStream, place: OwnedSemaphorePerm
     };
     match state.next {
         Some(Next::Tunnel(tunnel)) => tunnel.carry(&shared, client, &read_buf).await,
+        Some(Next::Relay(tunnel)) => tunnel.carry_unread(&shared, client, &read_buf).await,
         // It gives the place back as soon as the connection is somebody else's.
         Some(Next::Wait(waiting)) => return waiting.carry(client, &read_buf, state.place).await,
         Some(Next::Join(joined)) => joined.carry(client, &read_buf).await,
@@ -812,6 +875,7 @@ async fn answer(
     let answer = match door {
         Door::Session => route(shared, connection, request).await,
         Door::Offered(offered) => serve::from_outside(shared, connection, request, offered).await,
+        Door::Pages(pass) => browser::from_page(shared, connection, request, pass).await,
     };
     Ok(answer.unwrap_or_else(|refused| refused))
 }
@@ -901,6 +965,10 @@ async fn route(
         admit(shared, connection, &shared.commands).await?;
         return host_command::ask(shared, request).await;
     }
+    if request.uri() == browser::TARGET {
+        admit(shared, connection, &shared.commands).await?;
+        return browser::ask(shared, request).await;
+    }
     if request.uri().path().starts_with(mcp::PREFIX) {
         admit(shared, connection, &shared.mcp_places).await?;
         return mcp::serve(shared, request).await;
@@ -909,9 +977,12 @@ async fn route(
         return serve::wait(shared, connection, &request).await;
     }
     admit(shared, connection, &shared.requests).await?;
-    // It is a request to the LLM API too.
+    // They are requests to the API of a maker too.
     if request.uri() == search::TARGET {
         return search::ask(shared, request).await;
+    }
+    if request.uri() == images::TARGET {
+        return images::ask(shared, request).await;
     }
     llm::forward(shared, request).await
 }

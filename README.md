@@ -48,7 +48,7 @@ cd <프로젝트 폴더>
 
 비용 패널(⇧⌘E, Linux는 Ctrl+Shift+E, 터미널 화면에서는 `/비용`)에서 세션의 비용 한도를 정하고, 가격이 2배인 빠른 모드와 거부할 때 대신 답할 모델을 켠다. 처음에는 모두 꺼져 있다. 비용은 샌드박스 밖에서 셈한 **추정**이고, 한도를 넘을 수 있는 요청은 보내지 않는다. 계정 전체의 한도는 각 제공사의 콘솔에 있다([ADR 0015](docs/adr/0015-cost-limit.md)).
 
-모델은 터미널 화면의 `/모델`에서 제공사별로 고른다. API key가 없는 제공사를 고르면 누가 무엇을 받는지와 API key를 넣는 명령이 나온다. 대화는 세션에서 고른 모델의 제공사에만 간다([ADR 0019](docs/adr/0019-model-makers.md)).
+모델은 터미널 화면의 `/모델`에서 제공사별로 고른다. API key가 없는 제공사를 고르면 누가 무엇을 받는지와 API key를 넣는 명령이 나온다. 대화는 세션에서 고른 모델의 제공사에만 간다([ADR 0019](docs/adr/0019-model-makers.md)). A model that runs on this computer, or another server, appears in the list once it is written into `models.toml` ([how](docs/adr/0019-model-makers.md#직접-적은-주소)).
 
 화면을 닫아도 도는 작업은 끝까지 돈다. 쉬는 세션은 마지막 화면이 닫히면 끝나고, 에이전트가 띄운 서버도 그때 끝난다. 대화는 남아서 다시 열면 이어진다.
 
@@ -98,7 +98,7 @@ piecrust -p "…" --json                                # 한 줄에 사건 하�
 piecrust -p "어제 바뀐 것을 요약해" --at 09:00         # 예약 파일을 출력하고 켜고 끄는 법을 알려 준다
 ```
 
-지금 폴더에서 새 세션을 만들고, 끝나면 세션과 그 안에서 띄운 것을 모두 끝낸다. 대화는 목록에 남는다. **승인할 사람이 없으므로 승인이 필요한 일은 모두 거절하고**, 무엇을 거절했는지 stderr에 적는다. 승인하거나 샌드박스를 끄는 옵션은 없다. `--web-search`는 이 실행에서만 웹 검색을 켠다. 에이전트가 정한 검색어가 묻지 않고 Anthropic으로 나가고, 한 번에 $0.01 넘게 든다. 정책이 이미 허락하는 일은 된다. 계획 모드인 세션을 이어서 하면 계획 모드가 그대로이고 답으로 계획이 나온다. 끄는 것은 화면에서 한다. **pipe와 파일에서는 답이 모델이 쓴 그대로다.** 제어 문자도 남으니 `| cat`이나 `| tee`로 terminal에 잇거나 log를 그대로 열 때는 모델의 글임을 알고 본다. PieCrust의 줄은 stderr에 있다. 종료 코드는 0 끝남, 1 실패, 2 잘못된 인수, 3 거절한 것이 있음, 4 시간이나 비용 한도(도는 다른 요청이 남은 금액을 잡아 두어 답을 받지 못한 것도), 130/143 Ctrl+C나 TERM이다. `--max-cost 1`은 세션의 비용 한도를 지금까지 쓴 것에 $1을 더한 금액으로 정한다. 추정한 비용이 한도를 넘을 수 있는 요청은 보내지 않고 멈추며, 한도는 실행이 끝나도 세션에 남는다. `--model`, `--effort`, `--resume <ID>`와 전체 옵션은 `piecrust --help`에 있다. `kill -9`로 죽이면 세션 프로세스는 화면 없는 세션처럼 남아서 돈다.
+지금 폴더에서 새 세션을 만들고, 끝나면 세션과 그 안에서 띄운 것을 모두 끝낸다. 대화는 목록에 남는다. **승인할 사람이 없으므로 승인이 필요한 일은 모두 거절하고**, 무엇을 거절했는지 stderr에 적는다. 승인하거나 샌드박스를 끄는 옵션은 없다. `--web-search`는 이 실행에서만 웹 검색을 켠다. 에이전트가 정한 검색어가 묻지 않고 Anthropic이나 OpenAI(대화하는 모델의 제공사가 먼저다)로 나가고, 한 번에 $0.01 넘게 든다. `--images <회사>`는 이 실행에서만 이미지 만들기를 켠다. 에이전트가 쓴 설명이 묻지 않고 그 회사로 나가고, 한 장에 약 $0.04가 든다. 정책이 이미 허락하는 일은 된다. 계획 모드인 세션을 이어서 하면 계획 모드가 그대로이고 답으로 계획이 나온다. 끄는 것은 화면에서 한다. **pipe와 파일에서는 답이 모델이 쓴 그대로다.** 제어 문자도 남으니 `| cat`이나 `| tee`로 terminal에 잇거나 log를 그대로 열 때는 모델의 글임을 알고 본다. PieCrust의 줄은 stderr에 있다. 종료 코드는 0 끝남, 1 실패, 2 잘못된 인수, 3 거절한 것이 있음, 4 시간이나 비용 한도(도는 다른 요청이 남은 금액을 잡아 두어 답을 받지 못한 것도), 130/143 Ctrl+C나 TERM이다. `--max-cost 1`은 세션의 비용 한도를 지금까지 쓴 것에 $1을 더한 금액으로 정한다. 추정한 비용이 한도를 넘을 수 있는 요청은 보내지 않고 멈추며, 한도는 실행이 끝나도 세션에 남는다. `--model`, `--effort`, `--resume <ID>`와 전체 옵션은 `piecrust --help`에 있다. `kill -9`로 죽이면 세션 프로세스는 화면 없는 세션처럼 남아서 돈다.
 
 `--json`의 줄은 `type`으로 가른다. 글의 제어 문자는 언제나 지운다. 첫 줄의 `format`이 1인 동안 아래 필드는 없어지거나 뜻이 바뀌지 않고, 새 `type`과 필드는 더해질 수 있다.
 
@@ -173,6 +173,22 @@ PieCrust 폴더(macOS는 `~/Library/Application Support/PieCrust`, Linux는 `~/.
 
 `/review`(`/검토`)는 이 세션이 바꾼 것을 살펴보게 하고, `/init`(`/지침 초안`)은 `AGENTS.md`를 제안하게 한다.
 
+## Own agents and advice
+
+Put an agent of your own into `agents/<name>.md` in the PieCrust folder. For example `agents/reviewer.md`:
+```markdown
+---
+name: reviewer
+description: Reviews the changed code
+model: claude-haiku-4-5
+tools: read, grep, bash
+---
+Read what was changed and write down only the problems.
+```
+- The tools are `read`, `ls`, `grep`, `find`, `bash`, `edit`, `write` and `web_search`. Without a `tools` line an agent only reads. One with `bash`, `edit` or `write` runs alone. It cannot call another agent, ask you, run a host command or use MCP. Plan mode, approvals, the cost limit and your tool hooks hold for it too. At most 32 files of up to 64 KiB each. An agent ends after 100 answers or 30 minutes. `model` must be one of the maker chosen now; without it the agent has the model of the one that calls it. Agents in `.claude/agents` and `.agents/agents` of the repository are only named, in the panel for instructions and memory (`지침과 기억`). A change takes effect in the next session.
+- A `#` after a value starts a comment in this format, and such a file is refused. Put comments on a line of their own, and quote a value that contains `#`.
+- **Advice** is off, and you turn it on for each session in the cost panel. Then the agent may ask a stronger model of the same maker, at most three times for one message of yours (Haiku and Sonnet ask Opus 5.5, Opus asks Fable 5.2, MiniMax M3.1 Flash asks M4). Only what the agent writes and the files it picks are sent. The conversation is not, and no other company is asked.
+
 ## 승인
 
 push, 정책에 없는 도메인, 호스트 명령은 에이전트가 부탁하면 화면이 묻는다. **승인은 화면에 나온 그 일 한 번에 대한 것이다.** 묻는 글은 에이전트가 고른 값이 들어 있으므로 끝까지 읽는다. 30분 동안 답이 없으면 거절이다. 승인을 끄는 설정과 "항상 허용"은 없다.
@@ -216,6 +232,8 @@ denied_paths = []                              # 닫을 곳(절대 경로)
 
 token은 [fine-grained token](https://github.com/settings/personal-access-tokens/new)을 권한다. **Repository access**는 정책에 적은 저장소만, **Permissions**는 Contents의 Read and write만 주고 **Workflows는 주지 않으며**, 만료일을 둔다. Workflows 권한이 없으면 GitHub가 workflow 파일을 바꾼 push를 거부한다고 문서에 적혀 있다(직접 시험하지는 않았다). `gh auth token`의 token은 보통 모든 저장소에 쓸 수 있으므로 쓰지 않는다. token이 없으면 fetch와 push가 모두 실패한다. 명령이 token을 묻는다.
 
+To open pull requests and see their CI in PieCrust, give the token three more permissions: **Pull requests: Read and write**, **Actions: Read-only** and **Commit statuses: Read-only**. [This link](https://github.com/settings/personal-access-tokens/new?name=PieCrust&contents=write&pull_requests=write&actions=read&statuses=read) fills them in. Pushes work without them. PieCrust sends these requests only when you press something, and code in the sandbox cannot cause one ([ADR 0023](docs/adr/0023-pull-requests.md)).
+
 ```sh
 security add-generic-password -s PieCrust -a github-token -T "" -w              # macOS
 secret-tool store --label=PieCrust service PieCrust account github-token        # Linux, WSL2
@@ -244,13 +262,34 @@ secret-tool store --label=PieCrust service PieCrust account github-token        
 
 에이전트가 샌드박스 안에서 띄운 개발 서버는 두 화면의 브라우저 목록에 나온다(GUI ⇧⌘U, TUI `/브라우저`). 사용자가 골라 확인하면 자기 브라우저로 열린다.
 
-- **연 페이지에는 샌드박스의 제한이 없다.** 에이전트가 쓴 페이지가 인터넷과 이 컴퓨터의 다른 서비스에 닿을 수 있고, 열려 있는 동안 안의 코드도 그 페이지를 거쳐 밖에 닿을 수 있다. 다 보면 페이지를 닫고 `그만 내주기`를 누른다. 세션이 끝나면 주소도 닫힌다.
+- **A page you open has none of the sandbox's limits.** A page the agent wrote can reach the internet and other services on this computer, and while it is open, code inside can reach the outside through that page. When you are done, close the page and press `공유 중지` ("stop sharing"). The address also closes when the session ends.
 - **macOS에서는 Node로 도는 서버만 된다.** 안에서는 아무도 port를 듣지 못하므로, Node에 끼운 파일이 대신 이어 준다. Python, Go, Ruby, Bun, Deno와 esbuild의 `--serve`, workerd는 뜨지 않는다. Linux와 WSL2에서는 모두 된다.
 - **macOS에서 Next.js의 Turbopack은 PostCSS 설정(Tailwind)이 있으면 뜨지 않는다.** `next dev --webpack`과 `next build --webpack`을 쓴다. `next.config`의 `experimental.turbopackPluginRuntimeStrategy: 'forceWorkerThreads'`로도 개발 서버가 뜨지만, Next.js는 이 설정에서 Node가 알려진 결함으로 죽을 수 있다고 경고한다.
 - **macOS의 안에서 Node가 아닌 프로그램은 `http://127.0.0.1:5173`이 아니라 `http://localhost:5173`으로 부른다.** Go로 만든 client는 `localhost`를 부를 때 proxy를 쓰지 않아서 둘 다 안 된다.
 - **macOS에서 `NODE_OPTIONS`를 덮어쓰는 script의 서버는 뜨지 않는다.** 있던 값을 남기고 더한다(`NODE_OPTIONS="$NODE_OPTIONS --inspect"`).
 - 서버는 32개까지 보인다. macOS에서 일꾼이 8개를 넘는 `cluster`는 아홉째부터 `ENOBUFS`로 실패하고, `req.socket.localPort`는 부른 port가 아니다. 안에서 `https`로 띄운 서버는 목록에는 나와도 열리지 않는다.
 - **webpack-dev-server는 연 페이지를 저절로 고치지 않는다.** 그 페이지가 주소에 보이는 port가 아니라 서버 자신의 port를 부르기 때문이다. 새로 고치면 바뀐 것이 보인다. 저절로 바뀌게 하려면 설정의 `devServer`에 `client: { webSocketURL: 'auto://0.0.0.0:0/ws' }`를 더한다. vite, Next.js, astro는 그대로 된다.
+
+## The agent's browser
+
+The agent opens a page it made in a headless browser and sees its text, its picture and console errors. It uses the Chrome installed on this computer (159 or later; Chromium, Edge and Brave are also found); without one, only this feature is missing. PieCrust does not download it.
+
+- **It does not mix with your Chrome.** It starts with an empty profile for each session and the profile is deleted when the session ends. Your logins, history and extensions are not used.
+- **A page reaches only the same places as the sandbox.** `localhost` is the server inside the sandbox, and outside it only https to the hosts the policy opens. When the agent tries to open a new host, you are asked for domain approval. A new host that the page calls by itself is blocked without asking.
+- **Every time it starts, it checks that Chrome keeps these limits, and does not use it if it does not.** Leaks through name lookup cannot be checked at start and are checked only in tests.
+- **The agent clicks, types and scrolls in its own tab like a person. It does not ask for each action.** The page reaches the same places as `curl` inside, and your logins are not there. It can also submit forms to hosts the policy opens.
+- Downloads, new windows, file pickers and the text inside a frame of another site do not work. Neither does anything that uses this computer, such as the camera, Bluetooth or screen sharing.
+- The model reads the page's text and pictures, and they go to the LLM maker.
+
+In the GUI's `브라우저` ("browser") panel (⇧⌘U) you can also open tabs in the same Chrome and click and type. You see the agent's tab here too. The TUI's `/브라우저` shows the tabs' titles and addresses, blocked places and errors, and the errors can be put into the conversation. It does not draw the picture.
+
+- **The address decides the kind of tab.** `localhost` (also `127.0.0.1`, `[::1]`) is a project tab, and any other address is a web tab. The agent is not told whether you have tabs.
+- **A project tab shares cookies with the agent's tab.** So you cannot enter text into an outside page that appears in a project tab. When it tries to go somewhere the policy does not open, the address is shown, and if you press, it opens in a web tab.
+- **A web tab does not follow the policy and opens any https address on the internet.** It keeps its cookies separately, so log in here. It does not reach the servers inside the sandbox, this computer or the local network. The login disappears when the session ends or 1 minute after you close the last tab.
+- When a page calls a blocked host, the panel shows its name, and from there you can ask to allow it. If allowed, it is opened to the whole sandbox.
+- You can put the visible screen, a picked element and the page's errors into the conversation's input box. You see all of it before sending, and once sent it goes to the LLM maker. A web tab's content also reaches the agent only when you put it into the draft and send it.
+- The page is hidden while an approval card is up.
+- What is in the panel is a picture of the page. If you need a screen reader or developer tools, use `내 브라우저에서 열기` ("open in my browser").
 
 ## 안의 터미널
 
@@ -271,7 +310,7 @@ secret-tool store --label=PieCrust service PieCrust account github-token        
 - **화면과 세션 프로세스는 샌드박스 밖에서 사용자 권한으로 돈다.** 글꼴, Markdown, GPU 코드의 메모리 결함이 공격당하면 사용자의 파일에 닿을 수 있다. GUI가 쓰는 [rune](https://github.com/anomalyco/rune)은 아직 릴리스가 없는 새 라이브러리다.
 - **에이전트가 읽을 수 있는 것은 LLM 제공자에게 간다.** 워크스페이스의 파일과 git에 들어간 적이 있는 내용이 모두 그렇다.
 - **워크스페이스에 덫이 남을 수 있다.** 에이전트가 고친 `Makefile`, 스크립트, 편집기 설정은 나중에 내가 돌리면 내 권한으로 돈다. 돌리기 전에 `git diff`를 본다.
-- **열어 준 곳을 거쳐 나가는 것은 막지 못한다.** 허용하거나 승인한 도메인, `loopback_ports`, 켠 웹 검색이 그렇다.
+- **열어 준 곳을 거쳐 나가는 것은 막지 못한다.** 허용하거나 승인한 도메인, `loopback_ports`, 켠 웹 검색과 이미지 만들기가 그렇다.
 - **macOS의 샌드박스는 Apple이 deprecated로 적은 `sandbox-exec`에 기댄다.** macOS를 올린 뒤에 막아야 할 것을 못 막으면 세션이 시작하지 않는다.
 - **WSL2는 CI만 시험했다.** 위의 Windows 절을 본다.
 

@@ -3,6 +3,7 @@
 훅은 에이전트가 일하는 정해진 때에 도는 사용자의 명령이고, 플러그인은 스킬, 명령, 훅, MCP 서버를 묶은 폴더다. 둘 다 **샌드박스 안에서만** 돈다. 밖에서 도는 훅은 없다. 다른 도구들은 대개 훅을 사용자의 모든 권한으로 돌린다([Claude Code](https://code.claude.com/docs/en/plugins/security)). Copilot CLI는 샌드박스를 켜면 사용자, 저장소, 플러그인의 훅을 [그 안에서](https://docs.github.com/en/copilot/reference/hooks-reference) 돌린다. 밖의 훅은 한 번 허락하면 계속 묻지 않는 호스트 명령이고, [ADR 0004](0004-boundary-crossings.md)가 거부한 것이다. 훅이 push나 새 도메인, 호스트 명령을 원하면 안의 다른 코드처럼 그때마다 승인 화면이 뜬다.
 
 - **훅은 편의이고 안전장치가 아니다.** 훅을 부르는 것은 안의 확장이라 안의 코드가 건너뛰거나 결과를 꾸밀 수 있다. 지켜야 하는 것은 정책과 승인에 둔다. 화면이 그렇게 말한다.
+- **Own agents and explorers** ([ADR 0024](0024-own-agents-and-advice.md)). `PreToolUse` and `PostToolUse` also run for the tools of an own agent; the other three do not. No hook runs for the tools of an explorer, which loads no extension and only has tools that read, so a hook that blocks reading a file does not hold there.
 - **훅은 막거나 덧붙일 수만 있다.** 도구 호출과 사용자의 메시지를 막고, 모델에게 줄 글을 더하고, 끝내려는 에이전트를 몇 번 더 일하게 한다. 승인에 답하기, 도구의 인수나 결과를 바꾸기는 받지 않는다. 화면에 보인 것과 실제로 돈 것이 달라지기 때문이다.
 - **사용자의 것만 돈다.** 사용자가 PieCrust의 폴더에 둔 `hooks/`와 사용자가 설치한 플러그인이다. 저장소에 든 훅은 있다고만 알리고 돌리지 않는다. [ADR 0011](0011-mcp-servers.md)의 MCP 설정과 같다. 쓰고 싶으면 그 폴더를 플러그인으로 설치한다.
 - **설치는 폴더를 복사하는 것이고, 아무것도 실행하지 않는다.** 사본은 샌드박스가 쓰지 못하는 곳에 있다. 사용자는 읽어 둔 이름, 온 곳, 모든 명령을 보고 켜고, 사본은 보인 그대로 쓴다. 켠 것은 그 내용의 해시에 묶이고, 원래 폴더가 바뀌어도 사본은 그대로다. 갱신은 폴더를 다시 골라 달라진 것을 보고 켜는 일이다. 켜기 전까지 새 내용은 쓰지 않는다.

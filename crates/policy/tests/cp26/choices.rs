@@ -131,6 +131,7 @@ fn cp26_choice_of_the_user_is_not_kept() {
         guessed: 5,
         choices: Choices::of([OPUS], ["claude-opus-5"]),
         cuts: vec![NOW],
+        given: 6,
     };
     let mut ledger = Ledger::new(kept.clone());
     assert_eq!(ledger.kept(), kept);

@@ -1,12 +1,15 @@
 //! Where the reader is in the conversation, and what the keys do.
 
 use crossterm::event::{KeyEvent, KeyModifiers};
-use piecrust_client::attach::Tray;
+use piecrust_client::attach::{Attachment, Reader, SHOWN_AFTER, STILL_READING, Tray};
 use piecrust_client::files::Files;
+use piecrust_client::pull::Unread;
 use piecrust_client::slash::{self, Meaning, Offer, meaning, offers};
 use piecrust_client::voice::Dictation;
-use piecrust_client::{Ask, Command, Naming, Recall, Vim, VimKey, latin};
+use piecrust_client::{Ask, Command, MAX_PROMPT, Naming, Recall, Vim, VimKey, latin};
 use piecrust_core::{Asked, Event, Item, ItemId, Session, Text, Turn};
+use std::sync::Arc;
+use std::time::Duration;
 
 use super::find::Find;
 use super::layout::{Row, Shelf, can_unfold};
@@ -77,8 +80,16 @@ pub(crate) struct Chat {
     pub(super) width: usize,
     /// The files that go with the next prompt.
     pub(crate) tray: Tray,
+    /// Reads the files that the user names, off the thread of the loop.
+    pub(crate) reader: Reader,
+    /// Those of them that are shown as being read.
+    shown_reading: Vec<u64>,
+    /// The files of the tray that the last frame shows.
+    pub(super) drawn: Vec<Arc<[u8]>>,
     /// Voice input. `None` in a UI that was given none.
     pub(super) voice: Option<Dictation>,
+    /// A log that was put into the input, until the user has had it in sight.
+    pub(crate) log: Unread,
     /// The input before dictated words came, and the text with them.
     dictated: Option<(Draft, String)>,
     /// The dictated words are to be sent: the conversation by voice.
@@ -90,7 +101,7 @@ pub(crate) struct Chat {
 
 /// The path behind `/첨부` or `/attach`, as a terminal writes a file that was dropped on it: in
 /// quotes, or with `\` before blanks. On Windows `\` separates folders, and a terminal quotes.
-fn attached_path(written: &str) -> Option<String> {
+pub(crate) fn attached_path(written: &str) -> Option<String> {
     let rest = written.strip_prefix("/첨부 ");
     let rest = rest.or_else(|| written.strip_prefix("/attach "))?.trim();
     let quoted = ['\'', '"']
@@ -158,6 +169,7 @@ impl Chat {
         self.drop_dictation();
         *self = Self {
             voice: self.voice.take(),
+            log: std::mem::take(&mut self.log),
             draft: std::mem::take(&mut self.draft),
             commands: self.commands,
             vim: self.vim.take().map(|mut vim| {
@@ -167,8 +179,56 @@ impl Chat {
             height: self.height,
             width: self.width,
             tray: std::mem::take(&mut self.tray),
+            reader: std::mem::take(&mut self.reader),
+            shown_reading: std::mem::take(&mut self.shown_reading),
             ..Self::default()
         };
+    }
+
+    /// Takes all files off: those of the tray, and those that are being read. Says what to tell
+    /// the user, where it is another workspace than the one they were picked for.
+    pub(crate) fn leave_files(&mut self) -> Option<String> {
+        let read = self.reader.cancel_all();
+        self.tray.leave(read)
+    }
+
+    /// The names of the files that are shown as being read.
+    pub(super) fn reading(&self) -> Vec<String> {
+        let mut waiting = self.reader.waiting();
+        waiting.retain(|it| self.shown_reading.contains(&it.id));
+        waiting.into_iter().map(|it| it.name).collect()
+    }
+
+    /// Call it with every turn. Returns whether another file is shown as being read, or none.
+    pub(crate) fn turn_files(&mut self, now: Duration, covered: bool) -> bool {
+        if covered {
+            self.tray.unseen();
+        } else {
+            self.tray.turn(now);
+        }
+        let waiting = self.reader.waiting().into_iter();
+        let long = waiting.filter(|it| it.named + SHOWN_AFTER <= now);
+        let shown: Vec<u64> = long.map(|it| it.id).collect();
+        let changed = shown != self.shown_reading;
+        self.shown_reading = shown;
+        changed
+    }
+
+    /// When the files need a turn after `now`, without a key.
+    pub(crate) fn files_change_at(&self, now: Duration) -> Option<Duration> {
+        let waiting = self.reader.waiting().into_iter();
+        let shows = waiting.map(|it| it.named + SHOWN_AFTER);
+        shows
+            .filter(|at| *at > now)
+            .chain(self.tray.opens_at(now))
+            .min()
+    }
+
+    /// The last frame has reached the terminal.
+    pub(crate) fn files_written(&mut self, now: Duration) {
+        let drawn = &self.drawn;
+        let shows = |file: &Attachment| drawn.iter().any(|it| Arc::ptr_eq(it, &file.bytes));
+        self.tray.on_screen(now, shows);
     }
 
     /// Call it after each event of the session.
@@ -279,7 +339,8 @@ impl Chat {
             return None;
         }
         let elsewhere = self.picked.is_some() || self.find.is_some();
-        if card || elsewhere || session.question().is_some() {
+        let reads = self.reader.is_reading();
+        if card || elsewhere || reads || self.log.waits() || session.question().is_some() {
             if let Some(voice) = &mut self.voice {
                 voice.kept_back();
             }
@@ -418,10 +479,24 @@ impl Chat {
         }
     }
 
+    /// Words of a page behind what is in the input, as [`returned`](Self::returned) puts them. If
+    /// that would be more than can be sent, nothing changes.
+    pub(crate) fn quote(&mut self, words: &str) -> Result<(), &'static str> {
+        if self.draft.text().len() + words.len() >= MAX_PROMPT {
+            return Err("넣으면 256KiB가 넘어 넣지 않았습니다. 쓰던 글은 그대로입니다");
+        }
+        self.returned(words);
+        Ok(())
+    }
+
     /// The session did not take a prompt. It and its files are in the composer again.
     pub(crate) fn refused(&mut self, prompt: &str) {
         self.returned(prompt);
         self.tray.returned();
+    }
+
+    pub(crate) fn written(&self) -> &str {
+        self.draft.text()
     }
 
     pub(crate) fn has_draft(&self) -> bool {
@@ -617,7 +692,9 @@ impl Chat {
     }
 
     fn submit(&mut self, session: &Session, steers: bool) -> Reply {
-        let files = !self.tray.files().is_empty();
+        // A file that is still being read counts as a file.
+        let reads = self.reader.is_reading();
+        let files = reads || !self.tray.files().is_empty();
         if self.draft.text().trim().is_empty() && !files {
             // In the conversation by voice, Enter in the empty input is the press that listens.
             if self.is_conversing() && session.question().is_none() {
@@ -639,6 +716,7 @@ impl Chat {
         match meaning(self.draft.text(), self.commands, session) {
             Meaning::Prompt => {}
             Meaning::Own(entry) => return Reply::Run(entry),
+            Meaning::With(entry, words) => return Reply::Begin(entry, words.to_owned()),
             Meaning::Unknown => {
                 return Reply::Say("없는 명령이라 보내지 않았습니다. /도움말에 목록이 있습니다");
             }
@@ -650,6 +728,7 @@ impl Chat {
             Turn::Idle if !session.takes_prompts() => {
                 Reply::Say("앞의 대화를 요약하는 중입니다. 끝난 뒤에 보낼 수 있습니다")
             }
+            Turn::Idle | Turn::Waiting | Turn::Running if reads => Reply::Say(STILL_READING),
             Turn::Running
                 if !steers
                     && !files
