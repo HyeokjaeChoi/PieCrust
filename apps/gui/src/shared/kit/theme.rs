@@ -222,12 +222,11 @@ pub(crate) fn spring(pair: SpringPair, enters: bool) -> Spring {
     if enters { pair.enter } else { pair.exit }
 }
 
-// A Hangul syllable has up to three times the strokes of a Latin letter in the same box, so it
-// looks thin where text is small or grey. There it gets size, a darker grey or Medium. What is
-// read stays Regular. These are the three weights that the files have.
+// The files have these two weights and nothing between them. Bold is for titles and for the one
+// word that a line is about. What is pressed is told by its ground, and a name over a list by its
+// place, so both stay Regular.
 const REGULAR: f32 = 400.0;
-const MEDIUM: f32 = 500.0;
-const STRONG: f32 = 600.0;
+const STRONG: f32 = 700.0;
 
 pub(crate) const TITLE: TextStyle = TextStyle::new(26.0, STRONG).lh(34.0).tracking(-0.52);
 pub(crate) const APPROVAL_TITLE: TextStyle = TextStyle::new(20.0, STRONG).lh(28.0).tracking(-0.2);
@@ -244,12 +243,11 @@ pub(crate) const UI: TextStyle = TextStyle::new(14.0, REGULAR).lh(20.0);
 /// Sentences in panels and dialogs.
 pub(crate) const NOTE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22.0);
 /// What is pressed: the words of a button, a line that opens.
-pub(crate) const LABEL: TextStyle = TextStyle::new(14.0, MEDIUM).lh(20.0);
+pub(crate) const LABEL: TextStyle = TextStyle::new(14.0, REGULAR).lh(20.0);
 pub(crate) const UI_STRONG: TextStyle = TextStyle::new(14.0, STRONG).lh(20.0);
-/// A fact in one line, in the smallest text there is. Its digits are all as wide.
-pub(crate) const SMALL: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0).features("'tnum' 1");
-pub(crate) const SMALL_STRONG: TextStyle =
-    TextStyle::new(12.0, STRONG).lh(18.0).features("'tnum' 1");
+/// A fact in one line, in the smallest text there is. All digits of the font are as wide.
+pub(crate) const SMALL: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0);
+pub(crate) const SMALL_STRONG: TextStyle = TextStyle::new(12.0, STRONG).lh(18.0);
 /// The count on an icon, the one thing smaller than that. Its tooltip says it in words.
 pub(crate) const COUNT: TextStyle = TextStyle::new(10.0, STRONG).lh(14.0);
 pub(crate) const DOT: f32 = 6.0;

@@ -17,6 +17,8 @@ pub(crate) mod theme;
 mod words;
 
 pub(crate) use code::{diff_colours, syntax_theme};
+#[cfg(test)]
+pub(crate) use fonts::gaps;
 pub(crate) use fonts::{FAMILIES, FILES as FONTS, not_ours};
 pub(crate) use icons::{
     ARROW_DOWN, ARROW_LEFT, ARROW_UP, ASIDE, AT_SIGN, BOOK, BOT, BOX, BRANCH, COINS, COLUMNS,
