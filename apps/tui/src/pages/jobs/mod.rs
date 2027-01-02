@@ -194,7 +194,13 @@ impl Page {
                     lines.push(line("띄운 것이 없습니다", theme::PLAIN));
                 }
                 for (id, one) in &explorers.each {
-                    brief(&mut lines, Id::Explorer(*id), &one.job, Some(&one.who), now);
+                    brief(
+                        &mut lines,
+                        Id::Explorer(*id),
+                        &one.job,
+                        Some(&one.brief),
+                        now,
+                    );
                 }
             }
         }

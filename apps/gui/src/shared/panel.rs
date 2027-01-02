@@ -6,8 +6,8 @@ use piecrust_core::Source;
 use super::Request;
 use super::kit::theme::{self, S1, S2, S3, S4};
 use super::kit::{
-    self, ARROW_LEFT, Color, El, Icon, Kit, SHIELD, Tx, col, disclosure, icon_button, label,
-    paragraph, row, scrolling, tag, unfolding,
+    self, ARROW_LEFT, Color, El, Icon, IntoPressHandler, Kit, SHIELD, Tx, col, disclosure,
+    icon_button, label, paragraph, row, scrolling, tag, unfolding,
 };
 
 /// The key of what scrolls in a panel.
@@ -242,11 +242,11 @@ pub(crate) fn item(
 
 /// An [`item`] that shows and hides what belongs to it below. All of it can be pressed, and
 /// `beside` stands at its end for what is pressed on its own.
-pub(crate) fn opens<S: 'static>(
+pub(crate) fn opens<M>(
     k: &Kit,
     name: impl Into<String>,
     open: bool,
-    flip: impl Fn(&mut S) + 'static,
+    flip: impl IntoPressHandler<M>,
     item: El,
     beside: Option<El>,
     content: Option<El>,
@@ -290,6 +290,19 @@ pub(crate) fn opens<S: 'static>(
         .w_full()
         .child(head)
         .child(unfolding(content.filter(|_| open)))
+}
+
+/// Words in quotation marks, as [`piecrust_core::quoted`] writes them, behind the line in the place
+/// of the marks. What does not show is still an escape, and a screen reader hears the marks.
+pub(crate) fn theirs(k: &Kit, words: &str) -> El {
+    let bare = words.strip_prefix('"').and_then(|it| it.strip_suffix('"'));
+    let bare = paragraph(bare.unwrap_or(words), theme::UI, k.fg.neutral);
+    quoted(k, bare.label(words))
+}
+
+/// The sign of a row that failed, where the others have a dot: another shape in the same size.
+pub(crate) fn fails(k: &Kit) -> El {
+    kit::mark(&kit::glyphs::CLOSE, k.fg.critical)
 }
 
 /// What a row of a list is, in one line.

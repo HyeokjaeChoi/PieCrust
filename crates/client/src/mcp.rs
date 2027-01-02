@@ -17,7 +17,7 @@ pub const NOT_READ: &str = "이 폴더에 MCP 설정이 있습니다. PieCrust�
 pub const COMMAND_NOTE: &str =
     "command에 적은 글은 모두 샌드박스 안에서 읽힙니다. 비밀을 적지 마세요.";
 /// Before the names of [`McpServer::missing`].
-pub const MISSING_TOOLS: &str = "allow에 적었지만 서버에 없는 도구:";
+pub const MISSING_TOOLS: &str = "설정의 allow에 적은 도구가 서버에 없습니다:";
 /// Below the servers.
 pub const SCHEMA_NOTE: &str = "모델은 도구의 설명과 입력 형식에 서버가 적은 글을 읽습니다. 입력 형식은 여기에 보이지 않습니다.";
 
@@ -201,8 +201,8 @@ fn inside(name: &str, command: &[Text], note: Option<&str>) -> McpServer {
     };
     if report.state == "failed" {
         shown.advice = Some(
-            "이 세션에는 이 서버의 도구가 없습니다. 프로그램과 그 파일이 정책의 read_paths에 있는지 \
-             보세요."
+            "이 세션에는 이 서버의 도구가 없습니다. 정책 파일의 read_paths에 이 프로그램의 경로가 \
+             없다면 넣으세요."
                 .to_owned(),
         );
     }

@@ -4,12 +4,12 @@ use piecrust_client::Command;
 use piecrust_core::status::{Order, Step};
 use piecrust_core::{Session, Source};
 
-use crate::shared::kit::theme::{self, S2, S4};
+use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    Button, El, Kit, STEP_DONE, STEP_NOW, STEP_OPEN, Tx, col, copies_words, el, label, listed,
+    Button, El, Kit, STEP_DONE, STEP_NOW, STEP_OPEN, Tx, col, copies_words, label, listed,
     paragraph, primary, prose, quiet, row, secondary, switch_row, turning, waits_for_another,
 };
-use crate::shared::panel::{self, Top, details, panel, source_mark};
+use crate::shared::panel::{self, Top, about, details, item, meta, panel, rows, source_mark};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "할 일";
@@ -54,11 +54,10 @@ pub(crate) fn view<S: 'static>(
         let page = (port.get_mut)(state);
         page.details = !page.details;
     };
-    let why = paragraph(
+    let why = about(
         "push, 새 호스트, 호스트 명령은 PieCrust가 막습니다. 파일을 바꾸지 않는 것은 에이전트 안의 \
          확장이 지키는 것이라 보장이 아닙니다.",
-        theme::NOTE,
-        k.fg.muted,
+        k,
     );
     let content = col()
         .px(S4)
@@ -85,14 +84,11 @@ fn does<S: 'static>(
 
 fn mode<S: 'static>(session: &Session, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) -> El {
     let plans = session.plans();
-    let now = if plans {
-        "켜짐. 에이전트에게 읽고 계획만 하게 합니다."
-    } else {
-        "꺼짐"
-    };
-    let name = label(MODE, theme::UI_STRONG, k.fg.neutral)
+    let name = label(MODE, theme::UI, k.fg.neutral)
         .role("heading")
         .level(2);
+    let does = meta("에이전트가 읽기만 하고 계획을 먼저 제안합니다", k);
+    let words = col().shrink().min_w(0.0).gap(S1).child(name).child(does);
     let press = move |state: &mut S, tx: &mut Tx| {
         ask(
             state,
@@ -105,8 +101,7 @@ fn mode<S: 'static>(session: &Session, k: &Kit, ask: fn(&mut S, Request, &mut Tx
         .role("group")
         .label(MODE)
         .w_full()
-        .child(switch_row(k, plans, "plan mode", MODE, name, press))
-        .child(paragraph(now, theme::NOTE, k.fg.muted))
+        .child(switch_row(k, plans, "plan mode", MODE, words, press).h(theme::ITEM.1))
 }
 
 fn proposal<S: 'static>(
@@ -136,7 +131,7 @@ fn proposal<S: 'static>(
     let mark = source_mark(Source::Inside, k);
     let proposal = panel::section("에이전트가 제안한 계획", Some(mark), k)
         .child(markdown(&plan, k, ask))
-        .child(buttons);
+        .child(buttons.pt(S2));
     // It is gone at once, as the steps below it move up over its place.
     Some(waits_for_another(proposal))
 }
@@ -156,7 +151,7 @@ fn markdown<S: 'static>(plan: &str, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) 
 fn steps(session: &Session, mark: Option<El>, k: &Kit) -> El {
     let steps = session.status().todo();
     let none = steps.is_empty();
-    let none = none.then(|| paragraph("아직 적은 것이 없습니다", theme::NOTE, k.fg.muted));
+    let none = none.then(|| about("아직 적은 것이 없습니다", k));
     // The first step comes where this was.
     let none = none.map(waits_for_another);
     let line = |(at, (step, words)): (usize, (Step, &str))| {
@@ -165,24 +160,14 @@ fn steps(session: &Session, mark: Option<El>, k: &Kit) -> El {
             Step::Doing => ("지금", k.fg.neutral, &STEP_NOW, k.fg.accent),
             Step::Open => ("남음", k.fg.neutral, &STEP_OPEN, k.fg.subtle),
         };
-        // At the first line of the words.
-        let sign = el()
-            .size(theme::ICON, theme::ICON)
-            .mt((theme::NOTE.line_height - theme::ICON) / 2.0)
-            .a11y_hidden()
-            .child(turning(sign, ink));
-        let line = row()
+        let words_of = paragraph(words, theme::UI, color);
+        let line = item(Some(turning(sign, ink).a11y_hidden()), words_of, None, None)
             .key(format!("step {at}"))
             .role("listitem")
-            .label(format!("{state}, {words}"))
-            .w_full()
-            .gap(S2)
-            .items_start()
-            .child(sign)
-            .child(paragraph(words, theme::NOTE, color).grow(1.0));
+            .label(format!("{state}, {words}"));
         listed(line)
     };
     panel::section("에이전트의 할 일", mark, k)
         .children(none)
-        .children(steps.into_iter().enumerate().map(line))
+        .child(rows(steps.into_iter().enumerate().map(line)))
 }

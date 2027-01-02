@@ -7,6 +7,7 @@
 
 use std::borrow::Cow;
 
+use piecrust_core::cost::of_maker;
 use piecrust_core::{STOP_JOB, Session, Source, Sourced, Text, Turn, quoted};
 use serde::{Deserialize, Serialize};
 
@@ -57,6 +58,10 @@ pub struct Explorer {
     /// Which one of the user's agents it is, or that it gives advice, and its model. What is in
     /// quotes was chosen by code inside, like the task. All of it is on one line.
     pub who: Text,
+    /// The same with the name of the model in the place of its identifier, if it is a known one.
+    pub brief: Text,
+    /// Then also that name with the identifier.
+    pub model: Option<(&'static str, Text)>,
     /// Its task in the place of the command, and what it did and answered in that of the output.
     pub job: Job,
 }
@@ -246,15 +251,28 @@ impl Explorers {
         };
         let note: Note = serde_json::from_str(note.as_str()).map_err(|_| UNREADABLE)?;
         let each = |mut one: Told| {
-            let model = quoted(&one.model.take().ok_or(UNREADABLE)?);
-            let who = Text::new(&match one.role.take() {
-                None => model,
-                Some(Role::Agent(name)) => format!("내 에이전트 {} · {model}", quoted(&name)),
-                Some(Role::Advice) => format!("조언 · {model}"),
-            });
+            let id = one.model.take().ok_or(UNREADABLE)?;
+            let known = of_maker(&id);
+            let role = one.role.take();
+            let who = |model: &str| {
+                Text::new(&match &role {
+                    None => model.to_owned(),
+                    Some(Role::Agent(name)) => format!("내 에이전트 {} · {model}", quoted(name)),
+                    Some(Role::Advice) => format!("조언 · {model}"),
+                })
+            };
+            let whole = who(&quoted(&id));
+            let brief = known.map_or_else(|| whole.clone(), who);
             one.command = quoted(&one.command);
-            let (id, job) = one.job(session);
-            Ok::<_, &str>((id, Explorer { who, job }))
+            let model = known.map(|name| (name, Text::new(&id)));
+            let (number, job) = one.job(session);
+            let one = Explorer {
+                who: whole,
+                brief,
+                model,
+                job,
+            };
+            Ok::<_, &str>((number, one))
         };
         Ok(Self {
             missing: note.missing,

@@ -321,7 +321,7 @@ fn cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation() {
 
 #[test]
 fn cp26_gui_switch_for_advice_says_no_price_or_sends_another_order() {
-    const NAME: &str = "더 센 모델에게 조언받기";
+    const NAME: &str = "더 강한 모델에게 조언받기";
     let off = fixtures::costs();
     let switch = off.groups()[2].switches[0].clone();
     assert!(switch.about.contains("Opus 5.5에게 약 $"), "{switch:?}");

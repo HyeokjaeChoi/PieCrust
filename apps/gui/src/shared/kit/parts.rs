@@ -96,6 +96,34 @@ pub(crate) fn literal(words: &str, font: TextStyle, color: rune::Color) -> El {
     paragraph(words, font, color).spans(spans.collect::<Vec<_>>())
 }
 
+/// A sentence of ours with names in it that somebody else chose, as `quoted` writes them. They
+/// stand in the code font, without the marks around them. What does not show is still an escape in
+/// them, and a screen reader hears the marks.
+pub(crate) fn foreign(words: &str, font: TextStyle, color: rune::Color) -> El {
+    let (mut all, mut spans, mut begun) = (String::new(), Vec::new(), None);
+    let mut rest = words.chars();
+    while let Some(letter) = rest.next() {
+        match (letter, begun) {
+            ('"', None) => begun = Some(all.len()),
+            ('"', Some(from)) => {
+                spans.push(Span::new(from, all.len()).mono());
+                begun = None;
+            }
+            (letter, _) => {
+                all.push(letter);
+                // In a name it stands before what is no end of it.
+                if begun.is_some() && letter == '\\' {
+                    all.extend(rest.next());
+                }
+            }
+        }
+    }
+    if begun.is_some() {
+        return paragraph(words, font, color);
+    }
+    paragraph(all, font, color).spans(spans).label(words)
+}
+
 /// Where the Korean words are that a line should not break, as it does not break Latin ones. rune
 /// would let them run over the edge, so the long ones are not here.
 fn korean_words(text: &str) -> Vec<Range<usize>> {

@@ -309,7 +309,7 @@ fn cp26_fast_mode_is_not_said_or_is_said_when_it_is_off() {
 
 #[test]
 fn cp26_tui_switch_for_advice_says_no_price_or_sends_another_order() {
-    const NAME: &str = "더 센 모델에게 조언받기";
+    const NAME: &str = "더 강한 모델에게 조언받기";
     let off = fixtures::costs();
     let on = Cost {
         advice: true,

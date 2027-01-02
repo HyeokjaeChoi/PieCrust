@@ -10,10 +10,10 @@ use piecrust_core::{Sourced, Text, quoted};
 use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    self, El, Kit, Tx, WARNING, boxed, col, meanwhile, paragraph, row, secondary,
+    self, El, Kit, Tx, WARNING, boxed, col, foreign, meanwhile, paragraph, row, secondary,
 };
 use crate::shared::panel::{
-    self, Top, about, details, item, meta, named, opens, panel, ruled, said, source_mark,
+    self, Top, about, details, item, meta, named, opens, panel, ruled, said, signed, source_mark,
 };
 
 pub(crate) const NAME: &str = "지침과 기억";
@@ -190,7 +190,10 @@ fn sections<S: 'static>(
         vec![paragraph(shown.own.as_str(), theme::UI, k.fg.neutral)],
     );
     let why = shown.left_out.iter();
-    let why = why.map(|why| said(&WARNING, k.fg.critical, why.as_str(), k).pt(S2));
+    let why = why.map(|why| {
+        let why = foreign(why.as_str(), theme::UI, k.fg.neutral);
+        signed(&WARNING, k.fg.critical, why).pt(S2)
+    });
     // All of it comes from one place, which the first heading says.
     let mark = Some(source_mark(Instructions::SOURCE, k));
     let given = panel::section("에이전트가 받은 지침", mark, k)
@@ -212,7 +215,8 @@ fn sections<S: 'static>(
         let each = shown.skills.iter().map(|skill| {
             let key = format!("skill {:?} {}", skill.origin, skill.name.as_str());
             let below = format!("{} · {}", skill.place(), skill.state());
-            let name = named(quoted(skill.name.as_str()), k);
+            let name =
+                foreign(&quoted(skill.name.as_str()), theme::UI, k.fg.neutral).selectable(false);
             let row = item(
                 None,
                 name,
@@ -248,7 +252,7 @@ fn agent(agent: &Agent, k: &Kit) -> El {
         .child(small(agent.about.as_str(), k.fg.subtle));
     item(
         None,
-        named(quoted(agent.name.as_str()), k),
+        panel::theirs(k, &quoted(agent.name.as_str())),
         Some(below),
         None,
     )
@@ -282,7 +286,7 @@ fn switch<S: 'static>(
 /// All the files of a skill, then what the user cannot have seen of it and the button.
 fn held_by(skill: &Skill, on: Option<El>, k: &Kit) -> Vec<El> {
     let others = skill.others.iter().flat_map(|part| {
-        let title = paragraph(part.title(), theme::SMALL, k.fg.neutral)
+        let title = foreign(&part.title(), theme::SMALL, k.fg.neutral)
             .role("heading")
             .level(3);
         let text = part.text.as_ref().and_then(|text| held(text, k));
@@ -290,7 +294,10 @@ fn held_by(skill: &Skill, on: Option<El>, k: &Kit) -> Vec<El> {
     });
     let files = [held(&skill.text, k)].into_iter().chain(others).flatten();
     let unseen = skill.unseen();
-    let unseen = unseen.map(|words| said(&WARNING, k.fg.warning, words, k));
+    let unseen = unseen.map(|words| {
+        let words = foreign(&words, theme::UI, k.fg.neutral);
+        signed(&WARNING, k.fg.warning, words)
+    });
     let on = on.map(|on| row().child(on));
     files.chain(unseen).chain(on).collect()
 }

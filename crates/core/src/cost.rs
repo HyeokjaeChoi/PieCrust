@@ -253,12 +253,12 @@ impl Cost {
             },
             Group {
                 title: "조언",
-                note: "에이전트가 어려운 질문을 같은 회사의 더 센 모델에게 묻습니다. 메시지마다 \
+                note: "에이전트가 어려운 질문을 같은 회사의 더 강한 모델에게 묻습니다. 메시지마다 \
                        세 번까지입니다."
                     .to_owned(),
                 more: "에이전트가 고른 글과 파일만 갑니다. 끄면 에이전트에게 이 도구가 없습니다.",
                 switches: vec![Switch {
-                    name: "더 센 모델에게 조언받기".to_owned(),
+                    name: "더 강한 모델에게 조언받기".to_owned(),
                     about: advice(),
                     note: format!(
                         "글과 파일 {}만 토큰, 답 {}천 토큰인 질문 하나의 비용입니다. 비용 한도에 \
@@ -352,6 +352,13 @@ fn each(price: Price, times: u64) -> [String; 2] {
 /// The name of a model for the user, or else its id.
 pub fn name(id: &str) -> String {
     known(id).map_or(id, |model| model.name).to_owned()
+}
+
+/// The name of a model that is written as `maker/id`, if it is a known one of this maker.
+pub fn of_maker(written: &str) -> Option<&'static str> {
+    let (maker, id) = written.split_once('/')?;
+    let known = known(id)?;
+    (makers::of(id)?.id == maker).then_some(known.name)
 }
 
 /// `$1.50`, and more digits for what is less than a cent.
