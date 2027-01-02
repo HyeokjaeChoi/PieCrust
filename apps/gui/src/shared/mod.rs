@@ -118,6 +118,8 @@ pub(crate) enum Request {
     Pull(Text, Text),
     /// Back to the page of the branches.
     ClosePull,
+    /// Back to the tree that the open file is in the place of.
+    CloseFile,
     /// The user wants the server on this port of the sandbox in their own browser.
     Browse(u16),
     /// The user wants to see where they sign in at an MCP server.

@@ -14,6 +14,8 @@ use super::kit::{
 pub(crate) const BODY: &str = "panel body";
 /// The key of the title.
 const TITLE: &str = "panel title";
+/// The key of the button that leaves a page inside a panel.
+pub(crate) const BACK: &str = "panel back";
 /// The key of the row of tabs, in a panel that has one.
 pub(crate) const TABS: &str = "panel tabs";
 /// The key of the buttons at the end of the bar.
@@ -81,7 +83,8 @@ pub(crate) fn inner<S: 'static>(
     let back = icon_button(k, &ARROW_LEFT, name)
         .press_on_return(true)
         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, to(), tx))
-        .build(k);
+        .build(k)
+        .key(BACK);
     barred(top, Some(back), k, None)
 }
 

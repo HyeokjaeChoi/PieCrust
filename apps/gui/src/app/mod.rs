@@ -43,6 +43,7 @@ use crate::features::approval::{self, Approval};
 use crate::pages::browser;
 use crate::pages::chat::{self, Chat};
 use crate::pages::environment;
+use crate::pages::files;
 use crate::pages::pull;
 use crate::pages::sessions::{self, Sessions};
 use crate::pages::terminal;
@@ -1066,6 +1067,10 @@ impl App {
                 if let Some(page) = &mut self.beside.pull {
                     page.shown = false;
                 }
+            }
+            Request::CloseFile => {
+                self.beside.files.close();
+                files::focus(tx);
             }
             Request::Browse(port) => self.browse(port, tx),
             Request::SignIn(card) => self.dialog = Some(Dialog::SignIn(card, Yes::default())),

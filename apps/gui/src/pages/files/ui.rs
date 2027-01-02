@@ -8,9 +8,8 @@ use piecrust_core::Sourced;
 use super::model::Page;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    ARROW_LEFT, AT_SIGN, El, GLOBE, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
-    chevron, col, dot, el, field, glyphs, icon_button, label, mark, paragraph, path, row, side_row,
-    tag,
+    AT_SIGN, El, GLOBE, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx, chevron, col,
+    dot, el, field, glyphs, icon_button, label, mark, paragraph, path, row, side_row, tag,
 };
 use crate::shared::panel::{self, Top, about, panel};
 use crate::shared::{Port, Request};
@@ -18,8 +17,6 @@ use crate::shared::{Port, Request};
 pub(crate) const NAME: &str = "파일";
 const SEARCH: &str = "파일 이름 찾기";
 const BOTH: &str = "tree and file";
-/// The way from a file to the tree, where that is not beside it.
-const BACK: &str = "file back";
 
 /// Gives the keyboard to the first control of the tree, or of the file that is in its place.
 pub(crate) fn focus(tx: &mut Tx) {
@@ -42,10 +39,17 @@ pub(crate) fn view<S: 'static>(
         source: page.tree.is_read().then_some(Files::SOURCE),
         covers,
     };
-    let panel = panel(top, k, port.ask, None);
     let both = width >= theme::TREE + theme::DIFF;
     let file = page.tree.file();
-    let shown = file.map(|file| content(page, file, both, k, port));
+    // A file in the place of the tree has one way back, in the bar: the next one leaves the panel.
+    let panel = match file.is_some() && !both {
+        true => {
+            let back = ("파일 목록으로", (|| Request::CloseFile) as fn() -> Request);
+            panel::inner(top, k, back, port.ask)
+        }
+        false => panel(top, k, port.ask, None),
+    };
+    let shown = file.map(|file| content(page, file, k, port));
     let tree = (both || shown.is_none()).then(|| {
         let tree = tree(page, k, port);
         if shown.is_some() {
@@ -149,7 +153,7 @@ fn press<S: 'static>(state: &mut S, entry: &RowEntry, port: Port<S, Page>, tx: &
     }
     // Where the file takes the place of the tree, the rows are gone and the keyboard with them.
     if entry.kind != Kind::Folder {
-        tx.focus_when_shown(BACK, tx.focus_visible());
+        tx.focus_when_shown(panel::BACK, tx.focus_visible());
     }
 }
 
@@ -232,25 +236,9 @@ fn at_end(mark: Option<Mark>, says: &'static str, k: &Kit) -> Option<El> {
     Some(sign.help(says).a11y_hidden())
 }
 
-/// An open file, with the way back to the tree if that is not beside it.
-fn content<S: 'static>(
-    page: &Page,
-    file: &Opened,
-    both: bool,
-    k: &Rc<Kit>,
-    port: Port<S, Page>,
-) -> El {
+/// An open file.
+fn content<S: 'static>(page: &Page, file: &Opened, k: &Rc<Kit>, port: Port<S, Page>) -> El {
     let shown = file.path.shown();
-    let back = (!both).then(|| {
-        icon_button(k, &ARROW_LEFT, "파일 목록으로")
-            .press_on_return(true)
-            .on_press(move |state: &mut S, tx: &mut Tx| {
-                (port.get_mut)(state).close();
-                focus(tx);
-            })
-            .build(k)
-            .key(BACK)
-    });
     let view = file.shows_in_browser().then(|| {
         let path = file.path.clone();
         icon_button(k, &GLOBE, "브라우저로 보기")
@@ -267,11 +255,10 @@ fn content<S: 'static>(
     let head = row()
         .w_full()
         .h(theme::BAR)
-        .pl(if both { S4 } else { S2 })
+        .pl(S4)
         .pr(S2)
         .gap(S2)
         .center_y()
-        .children(back)
         .child(
             path(shown.as_str(), theme::CODE, k.fg.neutral)
                 .role("heading")
