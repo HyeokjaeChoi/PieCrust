@@ -9,7 +9,7 @@ use crate::shared::kit::{
     Button, El, Kit, STEP_DONE, STEP_NOW, STEP_OPEN, Tx, col, copies_words, label, listed,
     paragraph, primary, prose, quiet, row, secondary, switch_row, turning, waits_for_another,
 };
-use crate::shared::panel::{self, Top, about, details, item, meta, panel, rows, source_mark};
+use crate::shared::panel::{self, Top, about, details, item, meta, panel, rows};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "할 일";
@@ -42,13 +42,10 @@ pub(crate) fn view<S: 'static>(
     let top = Top {
         name: NAME,
         summary: None,
-        // Each section says it itself.
-        source: None,
+        source: Some(Source::Inside),
         covers,
     };
     let proposal = proposal(session, k, ask);
-    // The steps come from where the plan above them does.
-    let mark = proposal.is_none().then(|| source_mark(Source::Inside, k));
     let content = [Some(mode(session, k, ask)), proposal];
     let flip = move |state: &mut S| {
         let page = (port.get_mut)(state);
@@ -65,7 +62,7 @@ pub(crate) fn view<S: 'static>(
         .gap(theme::SECTION)
         .children(content.into_iter().flatten())
         // The rows of another session take the place of these, and do not move among them.
-        .child(waits_for_another(steps(session, mark, k)).key(format!("steps of {attached}")))
+        .child(waits_for_another(steps(session, k)).key(format!("steps of {attached}")))
         .child(details(page.details, k, flip, [why]));
     panel(top, k, ask, None).child(panel::body(k, "할 일의 내용", content))
 }
@@ -128,8 +125,7 @@ fn proposal<S: 'static>(
         .child(does(quiet("계획 버리기", k), k, ask, || {
             Request::Send(Command::Order(Order::RefusePlan))
         }));
-    let mark = source_mark(Source::Inside, k);
-    let proposal = panel::section("에이전트가 제안한 계획", Some(mark), k)
+    let proposal = panel::section("에이전트가 제안한 계획", None, k)
         .child(markdown(&plan, k, ask))
         .child(buttons.pt(S2));
     // It is gone at once, as the steps below it move up over its place.
@@ -148,7 +144,7 @@ fn markdown<S: 'static>(plan: &str, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) 
         .child(words)
 }
 
-fn steps(session: &Session, mark: Option<El>, k: &Kit) -> El {
+fn steps(session: &Session, k: &Kit) -> El {
     let steps = session.status().todo();
     let none = steps.is_empty();
     let none = none.then(|| about("아직 적은 것이 없습니다", k));
@@ -167,7 +163,7 @@ fn steps(session: &Session, mark: Option<El>, k: &Kit) -> El {
             .label(format!("{state}, {words}"));
         listed(line)
     };
-    panel::section("에이전트의 할 일", mark, k)
+    panel::section("에이전트의 할 일", None, k)
         .children(none)
         .child(rows(steps.into_iter().enumerate().map(line)))
 }

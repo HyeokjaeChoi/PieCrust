@@ -210,8 +210,7 @@ impl Page {
                 .key(format!("text {at}"))
                 .on_layout(placed(words(part)))
         });
-        let mark = Some(source_mark(Source::Inside, k));
-        let proposed = panel::section("제안한 파트", mark, k)
+        let proposed = panel::section("제안한 파트", None, k)
             .gap(S4)
             .children(texts);
         let warning = said(&WARNING, k.fg.warning, parts::WARNING, k);
@@ -345,8 +344,7 @@ impl Page {
                     .child(item(Some(sign), title, Some(below), actions))
                     .children(why)
             });
-        let mark = Some(source_mark(Source::Inside, k));
-        panel::section("파트", mark, k)
+        panel::section("파트", None, k)
             .child(ruled(lines, k))
             .child(about(parts::RESULTS, k).pt(S1))
     }
@@ -364,11 +362,12 @@ pub(crate) fn view<S: 'static>(
     covers: Option<f32>,
 ) -> El {
     let ask = port.ask;
+    let proposal = parts::proposal(session);
     let top = Top {
         name: NAME,
         summary: None,
-        // Each section says it itself.
-        source: None,
+        // The agent wrote the proposal. What was checked says so itself.
+        source: proposal.is_some().then_some(Source::Inside),
         covers,
     };
     let mut content = Vec::new();
@@ -376,7 +375,7 @@ pub(crate) fn view<S: 'static>(
         let why = said(&WARNING, k.fg.critical, why.as_str(), k);
         content.push(why.live_region(LiveRegion::Polite));
     }
-    match parts::proposal(session) {
+    match proposal {
         None => content.push(about(NOTHING, k)),
         Some(proposal) => {
             let sessions = parts::sessions(entries, lead, &proposal);

@@ -35,7 +35,7 @@ pub(crate) struct Top {
     pub(crate) name: &'static str,
     /// Beside the name.
     pub(crate) summary: Option<Summary>,
-    /// Of everything in the panel.
+    /// Of everything in the panel whose section does not say another one, see [`source_of`].
     /// `None` if its sections say it themselves.
     pub(crate) source: Option<Source>,
     /// The panel hides the conversation. It needs a way out, and its bar starts that far from the
@@ -186,6 +186,20 @@ pub(crate) fn section(title: &'static str, mark: Option<El>, k: &Kit) -> El {
         .w_full()
         .gap(S1)
         .child(head.child(heading).children(mark))
+}
+
+/// What the bar says of a panel of parts from these places, and each part that is from another one
+/// says so itself. Only a panel whose every part was checked is called that: what nobody marked is
+/// never taken for checked.
+pub(crate) fn source_of(parts: impl IntoIterator<Item = Source>) -> Option<Source> {
+    let mut parts = parts.into_iter().peekable();
+    parts.peek()?;
+    let checked = parts.all(|part| part == Source::Outside);
+    Some(if checked {
+        Source::Outside
+    } else {
+        Source::Inside
+    })
 }
 
 /// Where what follows comes from: a short word, and the whole sentence for who asks. What was

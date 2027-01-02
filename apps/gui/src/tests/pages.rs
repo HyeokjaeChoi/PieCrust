@@ -12,7 +12,7 @@ use piecrust_testkit::replay::{checks, found};
 
 use super::*;
 use crate::shared::kit::{ElementInfo, KitEnv, theme};
-use piecrust_core::step;
+use piecrust_core::{Source, step};
 use piecrust_testkit::{FakeVoice, fixtures};
 
 #[test]
@@ -2305,6 +2305,89 @@ fn team() -> Vec<Part> {
     parts
         .map(|(title, text)| Part::new(&title, &text))
         .collect()
+}
+
+/// A part says where it comes from, or the bar says it of all that do not. Where a panel has no such
+/// word in its bar, what stands above a part says it.
+#[test]
+fn cp10_gui_part_of_a_panel_loses_where_it_comes_from() {
+    use Source::{Inside, Outside};
+    let marks = |ui: &Ui| -> Vec<(Source, f32)> {
+        let elements = ui.window.elements().into_iter();
+        let notes = elements.filter(|element| element.role == "note" && !element.exiting);
+        let marks = notes.filter_map(|note| {
+            let name = note.accessible_name?;
+            let source = [Inside, Outside]
+                .into_iter()
+                .find(|it| it.words() == name)?;
+            let [_, y, _, height] = note.rect;
+            Some((source, y + height / 2.0))
+        });
+        marks.collect()
+    };
+    let parts = |letter, events: Vec<Event>, ask: Option<Ask>, parts: &[(&str, Source)]| {
+        let mut ui = Ui::with((WIDE.0, 3000.0), false, Session::default());
+        ui.events(events);
+        let mods = Mods {
+            shift: true,
+            ..COMMAND
+        };
+        ui.chord(Key::Command(letter), mods);
+        if let Some(ask) = ask {
+            ui.update(Update::Found(ask.clone(), found(&ask)));
+        }
+        let marks = marks(&ui);
+        let bar = marks.iter().find(|(_, y)| *y < theme::BAR);
+        for (part, source) in parts {
+            let elements = ui.window.elements();
+            let named = |element: &&ElementInfo| {
+                let words = element
+                    .text
+                    .as_deref()
+                    .or(element.accessible_name.as_deref());
+                words == Some(*part) && element.rect[0] > WIDE.0 / 2.0 && element.rect[3] < 40.0
+            };
+            let heading = elements.iter().find(named);
+            let [_, y, _, height] = heading.unwrap_or_else(|| panic!("no {part}")).rect;
+            let own = marks.iter().find(|(_, at)| (y..=y + height).contains(at));
+            let above = marks.iter().rfind(|(_, at)| *at < y);
+            let said = own.or(bar).or(above).map(|(source, _)| *source);
+            assert_eq!(said, Some(*source), "{letter} {part}: {marks:?}");
+            // Once is enough.
+            assert!(own.is_none() || bar.is_none() || own.map(|it| it.0) != bar.map(|it| it.0));
+        }
+    };
+    let git = [
+        ("main", Outside),
+        ("이 세션의 커밋", Inside),
+        ("이 세션의 push", Outside),
+        ("따로 보관한 커밋", Inside),
+    ];
+    parts('b', fixtures::short_session(), Some(Ask::Git), &git);
+    let jobs = [
+        ("안에서 돌린 작업", Inside),
+        ("승인한 호스트 명령", Outside),
+    ];
+    parts('j', vec![fixtures::jobs()], Some(Ask::Commands), &jobs);
+    let mcp = [("로컬", Inside), ("원격", Outside)];
+    parts('k', fixtures::status(), Some(Ask::Mcp), &mcp);
+    let team = [
+        ("제안한 파트", Inside),
+        ("시작할 세션", Outside),
+        ("시작하면", Outside),
+    ];
+    let asked = Ask::Parts(self::team());
+    parts('p', fixtures::team_session(), Some(asked), &team);
+    let steps = [("에이전트의 할 일", Inside)];
+    parts('l', fixtures::planning_session(), None, &steps);
+    let goal = [("에이전트가 사용자에게 바라는 것", Inside)];
+    let stuck = fixtures::goal_session(2, Some(fixtures::STUCK));
+    parts('o', stuck, None, &goal);
+    let given = [("에이전트가 받은 지침", Inside)];
+    parts('i', Vec::new(), Some(Ask::Instructions), &given);
+    let saved = [("저장한 기억", Inside)];
+    let list = Some(Ask::Memory(Remember::List));
+    parts('m', fixtures::remembering_session(), list, &saved);
 }
 
 /// One button of a surface is solid. The others are words, with an edge where they stand alone.

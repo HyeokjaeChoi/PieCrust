@@ -11,7 +11,7 @@ use crate::shared::kit::{
     glyphs, mark, meanwhile, paragraph, path, row, secondary, tag, unfolding,
 };
 use crate::shared::panel::{
-    self, Top, about, details, item, meta, named, panel, quoted, said, source_mark,
+    self, Top, about, details, item, meta, named, panel, quoted, said, source_mark, source_of,
 };
 use crate::shared::{Port, Request};
 
@@ -34,8 +34,8 @@ pub(crate) fn view<S: 'static>(
     let top = Top {
         name: NAME,
         summary: None,
-        // Its parts say it: what a commit says of itself is from inside.
-        source: None,
+        // What a commit says of itself is from inside, and what is not says so.
+        source: page.git().and_then(source),
         covers,
     };
     let note = |words: &str| col().w_full().px(S4).child(about(words, k));
@@ -46,6 +46,21 @@ pub(crate) fn view<S: 'static>(
     };
     let content = col().py(S4).child(body);
     panel(top, k, port.ask, None).child(panel::body(k, "저장소의 상태", content))
+}
+
+/// Of the whole panel.
+fn source(git: &Git) -> Option<Source> {
+    let wrote = !git.commits.is_empty() || !git.kept.is_empty();
+    source_of(
+        [Some(Git::SOURCE), wrote.then_some(Wrote::SOURCE)]
+            .into_iter()
+            .flatten(),
+    )
+}
+
+/// Of a part that nobody inside has written, where the panel has such parts too.
+fn checked(git: &Git, k: &Kit) -> Option<El> {
+    (source(git) != Some(Git::SOURCE)).then(|| source_mark(Git::SOURCE, k))
 }
 
 fn parts<S: 'static>(page: &Page, written: bool, k: &Rc<Kit>, port: Port<S, Page>) -> El {
@@ -81,12 +96,10 @@ fn part<S: 'static>(
     port: Port<S, Page>,
 ) -> Option<El> {
     // The rows follow it as parts of their own.
-    let title = |words: &'static str, source: Option<Source>| {
-        let mark = source.map(|source| source_mark(source, k));
+    let title = |words: &'static str, mark: Option<El>| {
         let title = panel::section(words, mark, k);
         title.pt(theme::SECTION).pb(S1)
     };
-    let (outside, inside) = (Some(Git::SOURCE), Some(Wrote::SOURCE));
     let below = |words: &str| paragraph(words, theme::SMALL, k.fg.subtle).w_full().pt(S2);
     Some(match part {
         Part::Standing => standing(git, k, port),
@@ -96,16 +109,16 @@ fn part<S: 'static>(
             said(&WARNING, k.fg.warning, words, k).pt(S4)
         }
         Part::None(words) => col().w_full().pt(S4).child(about(words, k)),
-        Part::Commits => title("이 세션의 커밋", inside),
+        Part::Commits => title("이 세션의 커밋", None),
         Part::Commit(at) => commit(git.commits.get(at)?, page.now, k),
         Part::Cut => below(git.cut.as_ref()?.as_str()),
         Part::Pushes => {
             // Said once where it is that of all.
             let all = only_repository(git).map(|all| meta(all.as_str(), k));
-            title("이 세션의 push", outside).children(all)
+            title("이 세션의 push", checked(git, k)).children(all)
         }
         Part::Push(at) => push(git, git.pushes.get(at)?, written, k, port),
-        Part::KeptOnes => title("따로 보관한 커밋", inside).child(about(git::KEPT, k)),
+        Part::KeptOnes => title("따로 보관한 커밋", None).child(about(git::KEPT, k)),
         Part::Kept(at) => kept(git.kept.get(at)?, page, k, port),
         Part::Rest => below(&git.rest()?),
         Part::Details => {
@@ -139,7 +152,10 @@ fn standing<S: 'static>(git: &Git, k: &Kit, port: Port<S, Page>) -> El {
                 .child(at)
         }
     };
-    let title = line(title, source_mark(Git::SOURCE, k));
+    let title = match checked(git, k) {
+        Some(mark) => line(title, mark),
+        None => title,
+    };
     let asks = [
         ("커밋 요청", git::ASK_FOR_A_COMMIT),
         ("PR에 쓸 글 요청", git::ASK_FOR_A_PR),

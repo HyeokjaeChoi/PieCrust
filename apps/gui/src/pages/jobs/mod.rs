@@ -19,7 +19,7 @@ use crate::shared::kit::{
     paragraph, row, waits_for_another,
 };
 use crate::shared::panel::{
-    self, Top, about, details, fact, fails, item, opens, panel, ruled, said, source_mark,
+    self, Top, about, details, fact, fails, item, opens, panel, ruled, said, source_mark, source_of,
 };
 use crate::shared::{Port, Request};
 
@@ -104,13 +104,6 @@ pub(crate) fn view<S: 'static>(
     port: Port<S, Page>,
     covers: Option<f32>,
 ) -> El {
-    let top = Top {
-        name: NAME,
-        summary: None,
-        // Each section says its own.
-        source: None,
-        covers,
-    };
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let list = List {
         now: now.map_or(0, |now| now.as_secs()),
@@ -137,13 +130,19 @@ pub(crate) fn view<S: 'static>(
             host_commands(page.found.as_ref(), session, &list),
         ),
     ];
-    // Where the one above comes from. A section says it only where that changes.
-    let mut from = None;
+    let from = shown.iter().filter(|(_, _, content)| content.is_some());
+    let from = source_of(from.map(|(_, source, _)| *source));
+    let top = Top {
+        name: NAME,
+        summary: None,
+        source: from,
+        covers,
+    };
     let shown: Vec<El> = shown
         .into_iter()
         .filter_map(|(title, source, content)| {
             let content = content?;
-            let mark = (from.replace(source) != Some(source)).then(|| source_mark(source, k));
+            let mark = (from != Some(source)).then(|| source_mark(source, k));
             Some(panel::section(title, mark, k).child(ruled(content, k)))
         })
         .collect();

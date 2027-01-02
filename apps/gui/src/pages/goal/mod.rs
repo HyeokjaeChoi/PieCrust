@@ -11,7 +11,7 @@ use crate::shared::kit::{
     Button, El, Kit, LiveRegion, TextArea, TextEdit, TextInput, Tx, WARNING, col, field,
     lines_field, paragraph, primary, progress, quiet, row, secondary, secondary_danger, tag,
 };
-use crate::shared::panel::{self, Top, about, field_name, panel, quoted, source_mark};
+use crate::shared::panel::{self, Top, about, field_name, panel, quoted};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "목표";
@@ -99,11 +99,13 @@ pub(crate) fn view<S: 'static>(
     port: Port<S, Page>,
     covers: Option<f32>,
 ) -> El {
+    let words = session.goal().filter(|_| !page.shows_form(session));
+    let words = words.is_some_and(|goal| goal.claim().is_some() || goal.failed().is_some());
     let top = Top {
         name: NAME,
         summary: None,
-        // What is from inside says it itself.
-        source: None,
+        // What the agent says of it, or the answer that failed.
+        source: words.then_some(Source::Inside),
         covers,
     };
     let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
@@ -304,5 +306,5 @@ fn claimed(claim: &Claim, over: Option<Over>, k: &Kit) -> El {
 fn said(title: &'static str, words: &Text, k: &Kit) -> El {
     let words = words.as_str().trim();
     let words = (!words.is_empty()).then(|| quoted(k, paragraph(words, theme::UI, k.fg.neutral)));
-    panel::section(title, Some(source_mark(Source::Inside, k)), k).children(words)
+    panel::section(title, None, k).children(words)
 }

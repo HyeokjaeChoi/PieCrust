@@ -16,7 +16,7 @@ use crate::shared::kit::{
 };
 use crate::shared::panel::{
     self, Top, about, details, fails, item, meta, named, opens, panel, ruled, said, signed,
-    source_mark,
+    source_mark, source_of,
 };
 use crate::shared::{Port, Request};
 
@@ -55,11 +55,15 @@ pub(crate) fn view<S: 'static>(
     port: Port<S, Page>,
     covers: Option<f32>,
 ) -> El {
-    // Each group of servers says itself where what it shows comes from.
+    let servers = match &page.found {
+        Some(Ok(mcp)) => mcp_servers(mcp, status),
+        _ => Vec::new(),
+    };
+    let from = source_of(servers.iter().map(|server| server.from));
     let top = Top {
         name: NAME,
         summary: None,
-        source: None,
+        source: from,
         covers,
     };
     let content = match &page.found {
@@ -70,7 +74,7 @@ pub(crate) fn view<S: 'static>(
                 let page = (port.get_mut)(state);
                 page.details = !page.details;
             };
-            let mut content = listed(page, mcp, status, k, port);
+            let mut content = listed(page, mcp, &servers, from, k, port);
             content.push(details(page.details, k, flip, [about(SCHEMA_NOTE, k)]));
             content
         }
@@ -83,16 +87,16 @@ pub(crate) fn view<S: 'static>(
 fn listed<S: 'static>(
     page: &Page,
     mcp: &Mcp,
-    status: &Status,
+    servers: &[McpServer],
+    of_all: Option<Source>,
     k: &Kit,
     port: Port<S, Page>,
 ) -> Vec<El> {
-    let servers = mcp_servers(mcp, status);
     let group = |title, from: Source| {
         let here = servers.iter().filter(|server| server.from == from);
         let here: Vec<El> = here.map(|server| one(server, page, k, port)).collect();
         // All that is said of them comes from one place.
-        let mark = Some(source_mark(from, k));
+        let mark = (of_all != Some(from)).then(|| source_mark(from, k));
         (!here.is_empty()).then(|| panel::section(title, mark, k).child(ruled(here, k)))
     };
     let groups = [
