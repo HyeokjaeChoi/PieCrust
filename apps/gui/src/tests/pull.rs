@@ -1,7 +1,7 @@
 //! The page of a pull request. Nothing is sent before every word of it was in sight, and the CI is
 //! read only while somebody looks.
 
-use piecrust_client::pull::{LOG_UNREAD, LOOK_AGAIN, PullAsk, UNREAD, Wanted};
+use piecrust_client::pull::{LOG_UNREAD, LOOK_AGAIN, Opening, PullAsk, PullFound, UNREAD, Wanted};
 use piecrust_testkit::replay::found;
 
 use super::*;
@@ -261,6 +261,31 @@ fn cp33_gui_pull_request_that_may_be_out_is_offered_again() {
         }
         assert_eq!(super::goal::value(&ui, "제목"), "t");
     }
+}
+
+/// Only the answer was lost, and the form that is read next names the pull request.
+#[test]
+fn cp33_gui_pull_request_that_is_out_is_said_to_be_unseen() {
+    let mut ui = Ui::pulling((WIDE.0, 2000.0), "t", "b");
+    ui.confirm();
+    ui.seconds_pass(2);
+    ui.click("button", OPEN);
+    let sent = ui.pulls();
+    let open = sent.iter().find(|ask| matches!(ask, PullAsk::Open(_)));
+    let PullFound::Open(Opening::Opened { pull, .. }) = fixtures::pull(open.unwrap()) else {
+        panic!("{sent:?}");
+    };
+    ui.update(attached(9, "~/work", Session::default()));
+    assert!(ui.shows("열렸는지 모릅니다"));
+    for ask in ui.pulls() {
+        let mut found = fixtures::pull(&ask);
+        if let PullFound::Form(Ok(form)) = &mut found {
+            form.open = Some(pull.clone());
+        }
+        ui.update(Update::Found(Ask::Pull(ask), Found::Pull(found)));
+    }
+    assert!(ui.shows("열린 PR #12"), "{:#?}", ui.texts());
+    assert!(!ui.shows("열렸는지 모릅니다"), "{:#?}", ui.texts());
 }
 
 #[test]

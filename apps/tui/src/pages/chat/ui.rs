@@ -504,8 +504,8 @@ fn attached(
         let line = format!("읽는 중 · {}", Text::new(name).as_str());
         (vec![line.clone()], line, None)
     };
-    // One that waits for a yes is never among those left out, and one that is being read is not
-    // before one that is ready.
+    // One that waits for a yes comes first. In a very low terminal there may be no row for it: then
+    // it is not drawn, and only what was drawn can be confirmed.
     let secrets = files.iter().filter(|file| file.secret);
     let others = files.iter().filter(|file| !file.secret);
     let lines = secrets.map(line).chain(reading.iter().map(read));

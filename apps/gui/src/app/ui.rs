@@ -311,6 +311,7 @@ fn keeps_keyboard(place: &'static str) -> impl Fn(&mut App, bool, &mut Tx) {
 
 /// Lies over a menu that the keys have, until the pointer moves. rune gives the keyboard to the row
 /// that comes to lie under the pointer, and then Enter would take another one than the arrows chose.
+/// It holds off only that: a press and the wheel go to what is below.
 fn resting_pointer() -> El {
     el().key("resting pointer")
         .absolute(0.0, 0.0)
@@ -318,6 +319,7 @@ fn resting_pointer() -> El {
         .h_full()
         .modal_exempt(true)
         .hit()
+        .wheel_passes_below()
         .on_pointer_move(|app: &mut App, _| app.rests = false)
 }
 

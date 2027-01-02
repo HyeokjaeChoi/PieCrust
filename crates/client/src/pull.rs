@@ -353,6 +353,10 @@ impl Opener {
                 if self.is_mine(repository, branch) =>
             {
                 self.confirm = None;
+                // The one that may be out is there: it is shown itself.
+                let is_out = form.as_ref().is_ok_and(|form| form.open.is_some());
+                let unknown = |said: &mut Opening| matches!(said, Opening::Unknown { .. });
+                self.outcome.take_if(|said| is_out && unknown(said));
                 self.form = Some(form);
             }
             (

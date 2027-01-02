@@ -298,7 +298,31 @@ fn cp12_gui_resting_pointer_picks_in_the_menu_of_the_models() {
         assert_eq!(ui.keyboard(), name);
         ui.press(Key::Escape);
         ui.press(Key::Escape);
+        // A press is meant, also of one that has not moved.
+        ui.window.pointer_move(x, y);
+        open(&mut ui);
+        drop(ui.sent());
+        ui.window.pointer_down(x, y);
+        ui.window.pointer_up(x, y);
+        ui.settle();
+        let sent = ui.sent();
+        let id = format!(
+            "claude-sonnet-4-6-202601{:0>2}",
+            name.replace("Sonnet ", "")
+        );
+        assert_eq!(sent, [Command::Order(Order::Model(id))], "at {name}");
     }
+    // So is the wheel, and the keys still go on from where they were.
+    ui.events(chosen_of(40, 2));
+    open(&mut ui);
+    let ([x, y, width, height], _) = ui.row("Sonnet 4");
+    ui.press(Key::Escape);
+    ui.window.pointer_move(x + width / 2.0, y + height / 2.0);
+    open(&mut ui);
+    ui.window.wheel(x + width / 2.0, y + height / 2.0, -60.0);
+    ui.settle();
+    assert!(ui.row("Sonnet 4").0[1] < y - 30.0);
+    assert_eq!(ui.keyboard(), "Sonnet 2");
 }
 
 /// A list that ends between two rows looks as if it were whole, and one over the input hides what
