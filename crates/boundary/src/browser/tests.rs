@@ -284,6 +284,8 @@ impl World {
     /// The same, and it is the browser from now on.
     async fn use_with(&self, program: &Path, more: &[&str]) {
         let more: Vec<String> = more.iter().map(ToString::to_string).collect();
+        // As every start does, so that nobody takes this one for what is left of the last.
+        let _one = self.browser.desk.starting.acquire().await;
         let running = self.start(program, &more).await.unwrap();
         self.browser.desk.now().running = Some(running);
     }
