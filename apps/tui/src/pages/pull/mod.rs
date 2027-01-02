@@ -717,9 +717,9 @@ impl Overlay for Page {
             });
         }
         if !confirming {
-            // What arrives above it does not move the mark to something else.
+            // What arrives above it does not move a mark that the user has moved.
             let marked = self.acts.get(self.picked);
-            if acts.get(self.picked) != marked {
+            if self.picked > 0 && acts.get(self.picked) != marked {
                 let at = acts.iter().position(|act| Some(act) == marked);
                 self.picked = at.unwrap_or(self.picked);
             }

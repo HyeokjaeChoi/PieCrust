@@ -37,11 +37,7 @@ struct Page {
 impl Page {
     /// Opened from the page of branches, with its form and CI answered.
     fn open(height: u16, title: &str, body: &str) -> Self {
-        Self::sized(80, height, title, body)
-    }
-
-    fn sized(width: u16, height: u16, title: &str, body: &str) -> Self {
-        let mut ui = Ui::after(width, height, fixtures::proposing(title, body));
+        let mut ui = Ui::after(80, height, fixtures::proposing(title, body));
         let now = Instant::now();
         ui.at(now);
         ui.command("/브랜치");
@@ -160,7 +156,8 @@ fn cp33_long_line_loses_a_letter_on_the_screen() {
 #[test]
 fn cp33_window_without_room_for_a_letter_counts_as_read() {
     let sent = (3..16).map(|width| {
-        let mut page = Page::sized(width, 60, "제목", "본문");
+        let mut page = Page::open(60, "제목", "본문");
+        page.ui.resize(width, 60);
         page.confirm();
         let seen = page.read();
         page.pass(HOLD);
