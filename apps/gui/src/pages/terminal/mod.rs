@@ -14,11 +14,12 @@ use piecrust_client::terminal::{
 use piecrust_core::Sourced;
 
 use crate::shared::Port;
-use crate::shared::kit::theme::{self, CELL, S2, S4};
+use crate::shared::kit::theme::{self, CELL, S1, S2, S4};
 use crate::shared::kit::{
     Color, El, Ime, ImePurpose, Key, KeyEvent, Kit, Span, TextSelection, Tx, WheelEvent, col,
-    danger, el, label, meanwhile, paragraph, quiet, rich, row, secondary, tag,
+    danger, el, glyphs, label, mark, meanwhile, quiet, rich, row, secondary, tag,
 };
+use crate::shared::panel::{about, said};
 use crate::shared::sight;
 
 pub(crate) const NAME: &str = "터미널";
@@ -220,7 +221,7 @@ pub(crate) fn view<S: 'static>(
 ) -> El {
     let why = match page.terminal.shell() {
         Shell::Failed(why) => {
-            let words = paragraph(format!("! {why}"), theme::NOTE, k.fg.critical);
+            let words = said(&glyphs::CIRCLE_X, k.fg.critical, why, k);
             Some(col().w_full().px(S4).pb(S2).child(words))
         }
         _ => None,
@@ -253,12 +254,17 @@ fn head<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
     let back = page.terminal.screen().map_or(0, |screen| screen.back);
     // Here it moves nothing of the screen: a line of its own would resize the shell.
     let state = match (page.terminal.note(), &shell) {
-        (Some(note), _) => Some((note.to_owned(), k.fg.critical)),
-        (None, Shell::Ended(status)) => Some((format!("끝남 · {status}"), k.fg.muted)),
-        (None, Shell::Runs) if back > 0 => Some((format!("{back}줄 위"), k.fg.muted)),
+        (Some(note), _) => Some((note.to_owned(), true)),
+        (None, Shell::Ended(status)) => Some((format!("끝남 · {status}"), false)),
+        (None, Shell::Runs) if back > 0 => Some((format!("{back}줄 위"), false)),
         _ => None,
     };
-    let warning = paragraph(terminal::WARNING, theme::NOTE, k.fg.muted);
+    let state = state.map(|(words, failed)| {
+        let sign = failed.then(|| mark(&glyphs::CIRCLE_X, k.fg.critical));
+        let words = label(words, theme::SMALL, k.fg.muted);
+        row().gap(S1).center_y().children(sign).child(words)
+    });
+    let warning = about(terminal::WARNING, k);
     // Where it comes from, and that it is no ground for an approval, is told of the sentence. In
     // a narrow window the pointer lies on it after the press that asks, and would hide the question.
     let warning = if page.ending {
@@ -324,7 +330,7 @@ fn head<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
                 .role("heading")
                 .level(1),
         )
-        .children(state.map(|(words, color)| label(words, theme::SMALL, color)))
+        .children(state)
         .child(warning)
         .children(does)
 }
@@ -347,7 +353,7 @@ fn end_question<S: 'static>(k: &Kit, port: Port<S, Page>) -> Vec<El> {
     };
     let words = "실행 중인 프로그램도 끝납니다";
     vec![
-        label(words, theme::NOTE, k.fg.neutral),
+        label(words, theme::UI, k.fg.neutral),
         quiet("취소", k).on_press(answer(false)).build(k).key(KEEP),
         danger("끝내기", k).on_press(answer(true)).build(k),
     ]
@@ -389,7 +395,7 @@ fn screen<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>, covered: fn(&S)
     let Some(screen) = page.terminal.screen().filter(|_| shell != Shell::Opens) else {
         let opens = (shell == Shell::Opens).then(|| {
             let words = "터미널을 여는 중입니다";
-            meanwhile(paragraph(words, theme::NOTE, k.fg.muted))
+            meanwhile(about(words, k))
         });
         return area.children(opens);
     };

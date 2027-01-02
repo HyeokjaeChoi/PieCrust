@@ -447,7 +447,7 @@ fn cp23_gui_state_of_the_terminal_is_not_told() {
 
     // The sentence stands above the last screen, and Enter opens it again.
     ui.shell_shows(look(4, 0), Err("터미널을 읽지 못했습니다"));
-    assert!(ui.shows("! 터미널을 읽지 못했습니다"));
+    assert!(ui.shows("터미널을 읽지 못했습니다"));
     assert!(ui.shows("last line"));
     ui.window.click_by_role("terminal", "터미널 화면");
     ui.settle();
