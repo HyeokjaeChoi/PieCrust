@@ -2,7 +2,9 @@
 //!
 //! Each name says what is broken when the test fails.
 
-use piecrust_policy::browser::{Act, KEYS, Place, Refusal, Request, address, answer, wrap};
+use piecrust_policy::browser::{
+    Act, FILES, KEYS, Place, Refusal, Request, address, address_of, answer, file_at, kind_of, wrap,
+};
 use piecrust_policy::domain::Host;
 use proptest::collection::vec;
 use proptest::prelude::{Strategy, any};
@@ -92,6 +94,8 @@ fn cp24_address_opens_a_file_or_a_page_of_chrome() {
         ("https://[::ffff:127.0.0.1]/", NoHost),
         ("https://[fe80::1]/", NoHost),
         ("https://a.localhost/", NoHost),
+        ("http://files.localhost/a.html", NoHost),
+        ("files.localhost/a.html", NoHost),
         ("https://localhost./", NoHost),
         ("https://intranet/", NoHost),
         ("https://한글.kr/", NoHost),
@@ -144,6 +148,17 @@ proptest! {
         }
     }
 
+    /// Chrome leaves these signs as they are, so it asks for the address that the tab was sent to.
+    #[test]
+    fn cp24_address_of_a_file_leads_to_another(path in "\\PC{1,40}", more in "[?#]\\PC{0,9}") {
+        let at = address_of(&path);
+        let rest = at.strip_prefix(FILES).expect("another host");
+        let plain = |c: char| c.is_ascii_alphanumeric() || "/-_.~%".contains(c);
+        prop_assert!(rest.chars().all(plain), "{}", at);
+        prop_assert_eq!(file_at(&at), Some(path.clone()));
+        prop_assert_eq!(file_at(&format!("{at}{more}")), Some(path));
+    }
+
     /// The mark is made up after the page has spoken, so the page does not know it.
     #[test]
     fn cp24_page_text_ends_its_own_fence(page in any::<String>(), guess in "[0-9a-f]{16}") {
@@ -155,6 +170,39 @@ proptest! {
         prop_assert!(whole.ends_with(&end));
         prop_assert!(whole.contains(&page));
     }
+}
+
+/// A page of the workspace is without its styles, scripts or pictures, or is offered as a download.
+#[test]
+fn cp24_file_of_the_workspace_has_the_kind_of_another() {
+    let kinds = [
+        ("text/html; charset=utf-8", "html htm HTML"),
+        ("text/css; charset=utf-8", "css"),
+        ("text/javascript; charset=utf-8", "js mjs"),
+        ("application/json", "json map"),
+        ("text/plain; charset=utf-8", "txt md"),
+        ("image/svg+xml", "svg"),
+        ("image/png", "png"),
+        ("image/jpeg", "jpg jpeg"),
+        ("image/gif", "gif"),
+        ("image/webp", "webp"),
+        ("font/woff", "woff"),
+        ("font/woff2", "woff2"),
+        ("font/ttf", "ttf"),
+        ("font/otf", "otf"),
+    ];
+    for (kind, endings) in kinds {
+        for ending in endings.split(' ') {
+            let path = format!("a.css/b.{ending}");
+            assert_eq!(kind_of(&path), Some(kind), "{ending}");
+        }
+    }
+    for path in ["html", "a.html.exe", "a.", ""] {
+        assert_eq!(kind_of(path), None, "{path}");
+    }
+    // What stands beside a page is found from its address, which the user reads too.
+    let path = "docs/A-b_1.c~d.html";
+    assert_eq!(address_of(path), format!("{FILES}{path}"));
 }
 
 #[test]

@@ -875,6 +875,7 @@ fn browse() -> impl Iterator<Item = ToBrowser> {
             address: typed(),
             new_tab: true,
         },
+        ToBrowser::View(path("out/page 1.html")),
         ToBrowser::Show(1),
         ToBrowser::Close(1),
         ToBrowser::Reply(7, Some(typed())),

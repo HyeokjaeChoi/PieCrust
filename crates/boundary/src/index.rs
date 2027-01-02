@@ -281,9 +281,12 @@ impl Held {
     /// Says whether it is certain that the list will not have it.
     pub fn unmake(&self) -> bool {
         // First, because it puts the session into the list, and on the disk too.
-        let about = match fs::remove_file(self.directory.join(ABOUT)) {
+        let about = self.directory.join(ABOUT);
+        let about = match fs::remove_file(&about) {
             Ok(()) => File::open(&self.directory).and_then(|directory| directory.sync_all()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            // What is no file was there before, and the list does not read it.
+            Err(_) if fs::metadata(&about).is_ok_and(|there| !there.is_file()) => Ok(()),
             Err(error) => Err(error),
         };
         if about.is_err() {
@@ -361,6 +364,9 @@ fn read<T: DeserializeOwned>(file: &Path, limit: u64) -> Option<T> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt as _;
+
     use super::*;
 
     #[test]
@@ -377,10 +383,19 @@ mod tests {
         fs::write(&about, "{}").unwrap();
         fs::write(&costs, "{}").unwrap();
         assert!(held.unmake() && !about.exists() && !costs.exists());
-        // One that cannot be removed.
+        // No session of the list.
         fs::create_dir(&about).unwrap();
         fs::write(&costs, "{}").unwrap();
-        assert!(!held.unmake() && costs.exists());
+        assert!(held.unmake() && !costs.exists());
+        fs::remove_dir(&about).unwrap();
+        // One that cannot be removed.
+        fs::write(&about, "{}").unwrap();
+        fs::write(&costs, "{}").unwrap();
+        let mode = |mode| fs::set_permissions(&held.directory, Permissions::from_mode(mode));
+        mode(0o500).unwrap();
+        let gone = held.unmake();
+        mode(0o700).unwrap();
+        assert!(!gone && about.exists() && costs.exists());
         fs::remove_dir_all(&home).unwrap();
     }
 }

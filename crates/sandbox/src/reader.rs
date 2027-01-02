@@ -14,6 +14,7 @@
 //!   many it left out. Folders come first.
 //! - For a file: `f` with its size and then, up to the end, its first bytes; `l` with where the
 //!   link says that it leads; or `o` for a pipe, a socket or a device, which it does not open.
+//! - `page <path>` writes the same with more of the bytes, for the browser.
 //! - `whole <path>...` writes all of each as a [`State`], or `!` and why not: see [`Why`].
 
 use std::ffi::{OsStr, OsString};
@@ -26,7 +27,7 @@ use std::process::ExitCode;
 
 use piecrust_policy::display::composed;
 
-use crate::{MAX_CHANGED, MAX_ENTRIES, MAX_FILE, State, encode_state};
+use crate::{MAX_CHANGED, MAX_ENTRIES, MAX_FILE, MAX_PAGE, State, encode_state};
 
 /// Why something is not shown. `None` for a link on the way.
 pub(crate) type Closed = Option<i32>;
@@ -81,7 +82,8 @@ fn is_cover(there: &Metadata) -> bool {
 pub(crate) fn read(what: &OsStr, paths: &[OsString]) -> Option<io::Result<ExitCode>> {
     let read = match (what.to_str()?, paths) {
         ("folders", _) => folders(paths),
-        ("file", [path]) => file(path),
+        ("file", [path]) => file(path, MAX_FILE),
+        ("page", [path]) => file(path, MAX_PAGE),
         ("whole", _) => whole(paths),
         _ => return None,
     };
@@ -106,10 +108,10 @@ fn folders(paths: &[OsString]) -> io::Result<()> {
     to.flush()
 }
 
-fn file(path: &OsStr) -> io::Result<()> {
+fn file(path: &OsStr, most: usize) -> io::Result<()> {
     let root = std::env::current_dir()?;
     let mut to = io::stdout().lock();
-    match content(&root, path.as_ref()) {
+    match content(&root, path.as_ref(), most) {
         Ok((kind, said, bytes)) => {
             token(&mut to, kind, &said)?;
             to.write_all(&bytes)?;
@@ -250,7 +252,7 @@ fn folder(root: &Path, path: &Path) -> Result<(Entries, usize), Closed> {
     Ok((entries, left_out))
 }
 
-fn content(root: &Path, path: &Path) -> Result<(u8, Vec<u8>, Vec<u8>), Closed> {
+fn content(root: &Path, path: &Path, most: usize) -> Result<(u8, Vec<u8>, Vec<u8>), Closed> {
     let name = path.file_name().ok_or(None)?;
     enter(root, path.parent().ok_or(None)?)?;
     let there = fs::symlink_metadata(name).map_err(closed)?;
@@ -278,7 +280,7 @@ fn content(root: &Path, path: &Path) -> Result<(u8, Vec<u8>, Vec<u8>), Closed> {
         return Ok((b'o', Vec::new(), Vec::new()));
     }
     let mut bytes = Vec::new();
-    let mut first = file.take(MAX_FILE as u64);
+    let mut first = file.take(most as u64);
     first.read_to_end(&mut bytes).map_err(closed)?;
     Ok((of, found.len().to_string().into_bytes(), bytes))
 }
@@ -324,7 +326,7 @@ pub(crate) mod tests {
             let mut seen = [0; 4];
             for _ in 0..30_000 {
                 for path in ["file", "folder/file"] {
-                    match content(&ws, path.as_ref()) {
+                    match content(&ws, path.as_ref(), MAX_FILE) {
                         Ok((b'f', _, bytes)) => {
                             assert_eq!(bytes, b"inside");
                             seen[0] += 1;

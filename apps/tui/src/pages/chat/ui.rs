@@ -249,7 +249,7 @@ impl Chat {
                 ..place
             };
             let end = paint_clipped(buffer, half, &format!("/{name}"), theme::PLAIN);
-            let about_from = (end - place.x + theme::HINT_GAP).max(theme::COMMAND);
+            let about_from = (end.saturating_sub(place.x) + theme::HINT_GAP).max(theme::COMMAND);
             paint_clipped(buffer, indent(place, about_from), &about, theme::QUIET);
         }
     }

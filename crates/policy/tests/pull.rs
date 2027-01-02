@@ -365,6 +365,8 @@ fn cp33_answer_that_says_nothing_counts_as_a_refusal() {
         sent(&answer(499, "{}")),
         Sent::Refused(Trouble::Refused(String::new()))
     );
+    let silent = Trouble::Refused(String::new());
+    assert_eq!(silent.to_string(), "GitHub가 거절했습니다");
     let long = json!({"message": "가".repeat(501)});
     let cut = Trouble::Refused(format!("{}…", "가".repeat(500)));
     assert_eq!(sent(&answer(400, long)), Sent::Refused(cut));

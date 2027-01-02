@@ -8,13 +8,15 @@
 use std::fs::File as Opened;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use piecrust_core::{FilePath, Text};
 use piecrust_protocol::files::{
     Change, Entry, File, Files as Listed, Folder, Folders, Kind, MAX_FOLDERS,
 };
-use piecrust_sandbox::{MAX_FILE, Reading, Work, read_files, read_repository};
+use piecrust_proxy::Reader;
+use piecrust_sandbox::{MAX_FILE, MAX_PAGE, Reading, Work, read_files, read_repository};
 
 use crate::Commits;
 use crate::bring_out::{Names, Part, closed, collect, partly};
@@ -29,6 +31,9 @@ pub(crate) const NAMES_LIMIT: u64 = 16 << 20;
 const ROOM: usize = 48 << 20;
 /// Bytes of names in some folders: as many as there can be, each with the longest name.
 const FOLDERS_LIMIT: u64 = 64 << 20;
+/// For a whole file on its way to a page.
+const PAGE_TIME: Duration = Duration::from_secs(10);
+const BROKEN: &str = "파일을 읽지 못했습니다";
 /// A file that holds a NUL this far from its beginning is no text, as git says.
 const LOOKS_BINARY: usize = 8000;
 
@@ -74,6 +79,21 @@ impl Files {
     pub fn file(&self, path: &FilePath, patience: Duration) -> Result<File, String> {
         let limit = MAX_FILE as u64 + 4096;
         file(&self.read(&["file", path.as_str()], limit, patience)?)
+    }
+
+    /// All of a file, for the browser. What [`file`](Self::file) does not open is not in here
+    /// either.
+    pub fn page(&self, path: &FilePath, patience: Duration) -> Result<Vec<u8>, String> {
+        let limit = MAX_PAGE as u64 + 4096;
+        page(&self.read(&["page", path.as_str()], limit, patience)?)
+    }
+
+    /// The same for the listener of the browser's pages.
+    pub(crate) fn reader(self) -> Reader {
+        Arc::new(move |path: &str| {
+            let path = FilePath::new(path).ok_or("워크스페이스의 파일이 아닙니다")?;
+            self.page(&path, PAGE_TIME)
+        })
     }
 
     /// pi's record of the running session. Code inside writes it, also while it is read. `None`
@@ -296,19 +316,13 @@ fn folders(paths: &[FilePath], answer: &[u8]) -> Folders {
 
 /// An answer to `file`.
 fn file(answer: &[u8]) -> Result<File, String> {
-    let broken = || "파일을 읽지 못했습니다".to_owned();
-    let end = answer
-        .iter()
-        .position(|byte| *byte == 0)
-        .ok_or_else(broken)?;
-    let (said, bytes) = answer.split_at_checked(end).ok_or_else(broken)?;
-    let bytes = bytes.get(1..).unwrap_or_default();
+    let (said, bytes) = head(answer)?;
     match said.split_first() {
         Some((b'f', size)) => {
             let size = std::str::from_utf8(size)
                 .ok()
                 .and_then(|size| size.parse().ok());
-            Ok(shown(bytes, size.ok_or_else(broken)?))
+            Ok(shown(bytes, size.ok_or(BROKEN)?))
         }
         Some((b'l', target)) => {
             let target =
@@ -317,8 +331,39 @@ fn file(answer: &[u8]) -> Result<File, String> {
         }
         Some((b'o', _)) => Ok(File::Other),
         Some((b'!', why)) => Err(closed_because(why).as_str().to_owned()),
-        _ => Err(broken()),
+        _ => Err(BROKEN.to_owned()),
     }
+}
+
+/// An answer to `page`.
+fn page(answer: &[u8]) -> Result<Vec<u8>, String> {
+    let (said, bytes) = head(answer)?;
+    match said.split_first() {
+        Some((b'f', size)) => {
+            let size = std::str::from_utf8(size)
+                .ok()
+                .and_then(|size| size.parse().ok());
+            match size {
+                Some(0..=MAX_PAGE) => Ok(bytes.to_vec()),
+                Some(_) => Err("10 MiB보다 커서 브라우저로 보지 않습니다".to_owned()),
+                None => Err(BROKEN.to_owned()),
+            }
+        }
+        Some((b'l', _)) => Err(closed_because(b"").as_str().to_owned()),
+        Some((b'o', _)) => Err("파일이 아니라서 열지 않습니다".to_owned()),
+        // EISDIR, which means here what it says.
+        Some((b'!', b"21")) => Err("폴더의 목록은 보여 주지 않습니다".to_owned()),
+        Some((b'!', why)) => Err(closed_because(why).as_str().to_owned()),
+        _ => Err(BROKEN.to_owned()),
+    }
+}
+
+/// The first word of an answer about one file, and its bytes.
+fn head(answer: &[u8]) -> Result<(&[u8], &[u8]), String> {
+    let end = answer.iter().position(|byte| *byte == 0);
+    let parts = end.and_then(|end| answer.split_at_checked(end));
+    let (said, bytes) = parts.ok_or(BROKEN)?;
+    Ok((said, bytes.get(1..).unwrap_or_default()))
 }
 
 /// The beginning of a file of this size. One line stays one line, so that the numbers beside them

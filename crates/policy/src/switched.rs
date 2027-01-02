@@ -12,8 +12,6 @@ use crate::cost::{Hold, Ledger, NotSent};
 use crate::host_command::is_line;
 use crate::makers::Maker;
 
-const MINUTE: Duration = Duration::from_secs(60);
-
 /// Why nothing leaves, whatever it was to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
@@ -40,15 +38,17 @@ pub trait Listed: Clone + fmt::Debug + Send + Sync + 'static {
     /// What the sandbox has chosen.
     type Words: Sync;
     type Refusal: From<Stop> + fmt::Display;
-    const EACH_MINUTE: usize;
     const EACH_SESSION: usize;
 
     /// Before it leaves. `at` is since 1970.
     fn new(words: &Self::Words, by: &'static Self::By, at: Duration) -> Self;
-    fn at(&self) -> Duration;
     /// Whether it has left, `None` if nobody knows: no answer has come, or this process ended
     /// before it could write down what became of it.
     fn left(&mut self) -> &mut Option<bool>;
+    /// Whether the last ones are too recent for one more at `now`.
+    fn too_fast(_listed: &[Self], _now: Duration) -> bool {
+        false
+    }
     /// Holds the most that one can cost, as far as that is known.
     fn hold(by: &Self::By, ledger: &mut Ledger) -> Result<Hold, NotSent>;
     /// The maker, the target and the whole body of the request.
@@ -107,9 +107,8 @@ impl<E: Listed> Switched<E> {
     }
 
     /// Who gets it if one more may leave now. Then no other may before [`end`](Self::end). `now` is
-    /// since 1970. If the clock goes back, the last minute lasts longer.
+    /// since 1970.
     pub fn begin(&mut self, now: Duration) -> Result<&'static E::By, E::Refusal> {
-        let recent = |one: &&E| now.saturating_sub(one.at()) < MINUTE;
         let by = self.on.ok_or(Stop::Off)?;
         let stop = if self.lost {
             Stop::Lost
@@ -117,7 +116,7 @@ impl<E: Listed> Switched<E> {
             Stop::Busy
         } else if self.listed.len() >= E::EACH_SESSION {
             Stop::TooMany
-        } else if self.listed.iter().filter(recent).count() >= E::EACH_MINUTE {
+        } else if E::too_fast(&self.listed, now) {
             Stop::TooFast
         } else if self.plans {
             Stop::Plans

@@ -10,7 +10,7 @@
 
 use std::fmt;
 
-use piecrust_core::Text;
+use piecrust_core::{FILES, FilePath, Text};
 use serde::{Deserialize, Serialize};
 
 /// The shortest and the longest side of the place that a page is shown in.
@@ -45,6 +45,8 @@ pub enum ToBrowser {
         address: String,
         new_tab: bool,
     },
+    /// Shows a file of the workspace in a tab of the project. **Only the user may cause this.**
+    View(FilePath),
     /// Shows this tab.
     Show(u32),
     Close(u32),
@@ -202,7 +204,7 @@ pub struct Tab {
     /// Written by the page.
     pub title: Text,
     /// Where the tab is, from Chrome. A page of the sandbox is at `localhost`, which is not the
-    /// user's own.
+    /// user's own, and one of the workspace at [`FILES`].
     pub address: Text,
     pub loading: bool,
     pub back: bool,
@@ -272,6 +274,13 @@ pub struct Taken {
     pub jpeg: String,
 }
 
+impl Tab {
+    /// Whether it shows a file of the workspace, and not a page of a server.
+    pub fn shows_a_file(&self) -> bool {
+        !self.web && self.address.as_str().starts_with(FILES)
+    }
+}
+
 impl Taken {
     /// For the draft of the user.
     pub fn quoted(&self) -> String {
@@ -319,6 +328,7 @@ impl fmt::Debug for ToBrowser {
             Self::Watch { .. } => "Watch",
             Self::Leave => "Leave",
             Self::Open { .. } => "Open",
+            Self::View(_) => "View",
             Self::Show(_) => "Show",
             Self::Close(_) => "Close",
             Self::Go(_) => "Go",

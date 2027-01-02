@@ -10,7 +10,7 @@ use std::process::{Child, Command, Stdio};
 
 use piecrust_client::browser::{Held, Input, ToBrowser, Watched};
 use piecrust_client::{Command as Order, Update};
-use piecrust_core::Turn;
+use piecrust_core::{FilePath, Turn};
 use piecrust_testkit::{Block, Reply};
 
 use super::cp25::serve;
@@ -18,7 +18,7 @@ use super::fixture::{
     Place, Root, Tried, arrived, bash, check, done, listener, named_pipe, on_runtime, outputs,
     outside, patiently, said, same,
 };
-use super::ui::Home;
+use super::ui::{Home, Ui};
 
 /// The first argument of a session process that a test kills.
 pub(crate) const SESSION_PROCESS: &str = "browse-until-killed";
@@ -119,7 +119,10 @@ pub(crate) fn cp24_page_of_a_server_inside_is_not_shown_or_its_browser_stays() -
 pub(crate) fn cp24_page_of_a_server_inside_does_not_come_into_the_panel() -> Tried {
     let root = Root::new()?;
     let (decoy, port) = listener()?;
-    let home = Home::new(&root, [bash(&serve(port)), done()])?;
+    let made = "ln -s page.html link; mkdir sub; head -c 10485761 /dev/zero > huge.png; true";
+    let home = Home::new(&root, [bash(&serve(port)), bash(made), done()])?;
+    home.write("ws/page.html", "<title>-</title>of the workspace\n")?;
+    home.write("ws/.env", "MARK\n")?;
     let mut ui = home.open(home.new_session())?;
     ui.turn()?;
     let page = format!("http://localhost:{port}/shown");
@@ -172,19 +175,50 @@ pub(crate) fn cp24_page_of_a_server_inside_does_not_come_into_the_panel() -> Tri
             ..Held::default()
         },
     };
-    ui.send(Order::Browser(ToBrowser::Input(all)))?;
-    ui.send(Order::Browser(ToBrowser::Copy))?;
-    let copied = loop {
-        let next = ui.next().map_err(|why| format!("no text: {why}"))?;
-        if let Update::Copied(text) = next {
-            break text.0;
+    let copied = |ui: &mut Ui| -> Tried<String> {
+        ui.send(Order::Browser(ToBrowser::Input(all.clone())))?;
+        ui.send(Order::Browser(ToBrowser::Copy))?;
+        loop {
+            let next = ui.next().map_err(|why| format!("no text: {why}"))?;
+            if let Update::Copied(text) = next {
+                return Ok(text.0.trim_end().to_owned());
+            }
         }
     };
-    same(
-        "text",
-        copied.trim_end().to_owned(),
-        format!("inside localhost:{port} /shown"),
-    )?;
+    let shown = format!("inside localhost:{port} /shown");
+    same("text", copied(&mut ui)?, shown)?;
+
+    // A file of the workspace, by the reader that the files panel has too: nothing that is closed
+    // to the sandbox, and nothing by way of a link.
+    for (path, text) in [
+        ("page.html", "of the workspace"),
+        (".env", "PieCrust: 샌드박스가 닫아 둔 곳이라 열지 않습니다"),
+        ("link", "PieCrust: link를 지나는 길이라 열지 않습니다"),
+        ("sub", "PieCrust: 폴더의 목록은 보여 주지 않습니다"),
+        (
+            "huge.png",
+            "PieCrust: 10 MiB보다 커서 브라우저로 보지 않습니다",
+        ),
+    ] {
+        let file = FilePath::new(path).ok_or("no path")?;
+        ui.send(Order::Browser(ToBrowser::View(file)))?;
+        let there = format!("http://files.localhost/{path}");
+        loop {
+            let next = ui.next().map_err(|why| format!("{path}: {why}"))?;
+            if let Update::Picture(new) = &next {
+                ui.send(Order::Browser(ToBrowser::Drawn(new.number)))?;
+            }
+            let Update::Browser(browser) = next else {
+                continue;
+            };
+            let mut tabs = browser.tabs.iter();
+            let shown = tabs.find(|tab| Some(tab.id) == browser.shown);
+            if shown.is_some_and(|tab| !tab.loading && tab.address.as_str() == there) {
+                break;
+            }
+        }
+        same(path, copied(&mut ui)?, text.to_owned())?;
+    }
 
     ui.end()?;
     home.wait_for_the_end(&ui.id)?;

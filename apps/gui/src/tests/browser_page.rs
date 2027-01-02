@@ -8,7 +8,7 @@ use piecrust_client::browser::{
     Asks, Browser, Button, Caret, Copied, Engine, Go, Held, Input, Mark, Mouse, Picture, Tab,
     Taken, ToBrowser, Watched,
 };
-use piecrust_core::Source;
+use piecrust_core::{FILES, Source};
 use piecrust_testkit::fixtures::PAGE_JPEG;
 
 use super::pages::named;
@@ -40,7 +40,7 @@ fn tab(id: u32, of_agent: bool, title: &str, address: &str) -> Tab {
 }
 
 /// The user's tab, which is shown, and the agent's.
-fn running() -> Browser {
+pub(super) fn running() -> Browser {
     Browser {
         engine: Engine::Running,
         watched: Watched::Here,
@@ -109,18 +109,18 @@ fn mice(said: &[ToBrowser]) -> Vec<(Mouse, u16, u16, Button, u8)> {
     said.iter().filter_map(mouse).collect()
 }
 
-fn watches(said: &[ToBrowser]) -> bool {
+pub(super) fn watches(said: &[ToBrowser]) -> bool {
     let watch = |message: &ToBrowser| matches!(message, ToBrowser::Watch { .. });
     !said.is_empty() && said.iter().all(watch)
 }
 
 impl Ui {
-    fn state(&mut self, browser: &Browser) {
+    pub(super) fn state(&mut self, browser: &Browser) {
         self.update(Update::Browser(Box::new(browser.clone())));
     }
 
     /// What went to the browser since the last call.
-    fn said(&mut self) -> Vec<ToBrowser> {
+    pub(super) fn said(&mut self) -> Vec<ToBrowser> {
         let message = |command| match command {
             Command::Browser(message) => Some(message),
             _ => None,
@@ -183,7 +183,7 @@ impl Ui {
         said
     }
 
-    fn rect_of(&self, role: &str, name: &str) -> Option<[f32; 4]> {
+    pub(super) fn rect_of(&self, role: &str, name: &str) -> Option<[f32; 4]> {
         let mut elements = self.window.elements().into_iter();
         let found = elements.find(|element| {
             !element.exiting
@@ -232,7 +232,7 @@ impl Ui {
         (x + w / 2.0, y + h / 2.0)
     }
 
-    fn press_at(&mut self, x: f32, y: f32) {
+    pub(super) fn press_at(&mut self, x: f32, y: f32) {
         self.window.pointer_move(x, y);
         self.window.pointer_down(x, y);
         self.window.pointer_up(x, y);
@@ -1386,6 +1386,25 @@ fn cp24_gui_tab_of_the_web_is_taken_for_one_of_the_project() {
         "{:#?}",
         ui.texts()
     );
+}
+
+#[test]
+fn cp24_gui_file_looks_like_a_page_of_a_server() {
+    let mut browser = running();
+    let address = format!("{FILES}docs/report.html");
+    browser.tabs = vec![tab(1, false, "보고서", &address)];
+    for size in [WIDE, SMALL] {
+        let ui = Ui::browsing(size, &browser);
+        let shown = ui.texts();
+        let line = "프로젝트 · 워크스페이스의 파일".to_owned();
+        assert!(shown.contains(&line), "{shown:#?}");
+        assert!(!ui.shows("바깥 페이지") && !ui.shows("샌드박스 안의 서버"));
+        // A page of the workspace is the word of code in the sandbox, as that of its servers is.
+        assert!(ui.shows(Source::Inside.words()), "{shown:#?}");
+        // The user's own browser does not know the name.
+        assert_eq!(ui.rect_of("button", "내 브라우저에서 열기"), None);
+        assert!(ui.rect_of("button", "새로 고침").is_some());
+    }
 }
 
 /// What a page wrote comes into the message that is being written, all of it where the user sees

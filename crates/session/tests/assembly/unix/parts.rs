@@ -276,7 +276,7 @@ pub(crate) fn cp34_parts_begin_at_different_commits() -> Tried {
     for id in &ids {
         // The user goes on meanwhile.
         commit(&home)?;
-        same("opened", ui.opens(&[id.clone()])?, vec![Ok(())])?;
+        same("opened", ui.opens(std::slice::from_ref(id))?, vec![Ok(())])?;
         let (folder, _) = of(&home, id.as_str())?;
         let start = home.host_in(&folder, "git rev-parse HEAD")?;
         same("the commit of a part", start, moved.clone())?;
@@ -500,7 +500,11 @@ pub(crate) fn cp34_part_changes_the_folder_or_branch_of_another() -> Tried {
     let [first, second] = ids.as_slice() else {
         return Err(said(ids));
     };
-    same("opened", ui.opens(&[second.clone()])?, vec![Ok(())])?;
+    same(
+        "opened",
+        ui.opens(std::slice::from_ref(second))?,
+        vec![Ok(())],
+    )?;
     until_asked(&home, 1)?;
     let (theirs, branch) = of(&home, second.as_str())?;
     // The rules of the sandbox go by the real path.
@@ -548,7 +552,11 @@ pub(crate) fn cp34_uncommitted_files_are_unsaid() -> Tried {
         return Err("asked again".to_owned());
     };
     let first = ids.first().ok_or("no part")?;
-    same("opened", ui.opens(&[first.clone()])?, vec![Ok(())])?;
+    same(
+        "opened",
+        ui.opens(std::slice::from_ref(first))?,
+        vec![Ok(())],
+    )?;
     let (folder, _) = of(&home, first.as_str())?;
     let there = home.host_in(&folder, "cat plain; ls new two 2>/dev/null || true")?;
     same("in the part", &*there, "1")?;
@@ -599,7 +607,11 @@ pub(crate) fn cp34_part_that_fails_takes_another_along() -> Tried {
     same("waiting", waiting, vec![Some(true), Some(false)])?;
     // It is there to be started again.
     home.host(&format!("git branch -qD piecrust/{short}"))?;
-    same("opened", ui.opens(&[first.clone()])?, vec![Ok(())])?;
+    same(
+        "opened",
+        ui.opens(std::slice::from_ref(first))?,
+        vec![Ok(())],
+    )?;
     until_asked(&home, 2)?;
     ui.end()
 }

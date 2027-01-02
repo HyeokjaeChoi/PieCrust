@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use piecrust_client::browser::ToBrowser;
 use piecrust_client::files::{Files, Kind, Mark};
 use piecrust_client::{Opened, Row, RowEntry};
 use piecrust_core::Sourced;
@@ -7,7 +8,7 @@ use piecrust_core::Sourced;
 use super::model::Page;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    AT_SIGN, Color, El, FOLDERS, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
+    AT_SIGN, Color, El, FOLDERS, GLOBE, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
     chevron, col, el, field, icon_button, label, paragraph, path, row, side_row, tag,
 };
 use crate::shared::panel::{self, Top, panel};
@@ -234,6 +235,16 @@ fn content<S: 'static>(
             .build(k)
             .key(BACK)
     });
+    let view = file.shows_in_browser().then(|| {
+        let path = file.path.clone();
+        icon_button(k, &GLOBE, "브라우저로 보기")
+            .press_on_return(true)
+            .on_press(move |state: &mut S, tx: &mut Tx| {
+                let view = ToBrowser::View(path.clone());
+                (port.ask)(state, Request::Browser(view), tx);
+            })
+            .build(k)
+    });
     let mark = page.tree.mark(&file.path);
     let words = file.path.mention();
     let head = row()
@@ -251,6 +262,7 @@ fn content<S: 'static>(
                 .grow(1.0),
         )
         .children(mark.map(|mark| tag(mark.words(), theme::SMALL, ink_of(Some(mark), k))))
+        .children(view)
         .child(
             icon_button(k, &AT_SIGN, "대화에 넣기")
                 .press_on_return(true)

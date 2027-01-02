@@ -129,7 +129,8 @@ fn cp34_tui_parts_start_before_all_of_them_were_on_the_screen() {
 fn cp34_tui_window_without_room_for_a_letter_counts_as_read() {
     let given = [("가", "나"), ("다", "라")].map(|(title, text)| (title.into(), text.into()));
     let sent = (3..16).map(|width| {
-        let mut page = Page::sized(width, 120, &given);
+        // All of it is on the screen, however narrow that is.
+        let mut page = Page::sized(width, 2000, &given);
         let seen = page.ui.screen();
         page.wait();
         for _ in 0..4 {

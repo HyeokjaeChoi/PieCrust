@@ -274,6 +274,8 @@ pub struct Work<'a> {
 
 /// How much of a file [`read_files`] hands out, in bytes.
 pub const MAX_FILE: usize = 1024 * 1024;
+/// The same where a page of the browser asks for all of it. Nobody shows more.
+pub const MAX_PAGE: usize = 10 << 20;
 /// How many entries of one folder it names.
 pub const MAX_ENTRIES: usize = 2000;
 

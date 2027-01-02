@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use piecrust_core::Text;
 use piecrust_policy::Policy;
-use piecrust_policy::browser::{Place, Refusal, address};
+use piecrust_policy::browser::{FILES, Place, Refusal, address};
 use piecrust_policy::tunnel::{Denial, target};
 use piecrust_protocol::browser::{Asks, Caret, Cursor};
 use piecrust_proxy::{Pages, Way};
@@ -46,6 +46,8 @@ const TRAP: Duration = Duration::from_secs(2);
 /// The points of the agent's pages.
 pub(super) const WIDTH: u16 = 1280;
 pub(super) const HEIGHT: u16 = 800;
+/// Why a file of the workspace is not opened from here.
+pub(super) const NOT_HERE: &str = "워크스페이스의 파일은 파일 패널에서 엽니다";
 /// The characters of an address or a title in a line. The host of an address comes first.
 pub(super) const SHORT: usize = 200;
 /// The characters of a whole address.
@@ -277,6 +279,8 @@ pub(super) struct Tab {
     pub(super) address: String,
     /// The last page that it asked for.
     pub(super) wanted: String,
+    /// The address of the file of the workspace that the user opened in it, or nothing.
+    pub(super) file: String,
     /// How many pages have come.
     pub(super) pages: u32,
     pub(super) title: String,
@@ -711,9 +715,14 @@ impl Chrome {
         let to = text(message, "/params/request/url");
         let frame = text(message, "/params/frameId");
         let tab = state.tabs.iter_mut().find(|tab| tab.target == frame);
+        let mut opens = false;
         let whole = tab.map(|tab| {
             let (own, _) = self.pages.of(tab.way).probe();
-            let refused = (to != own).then(|| refuses(tab.way, &to, &self.policy));
+            // A page of the workspace may go to others of it. Which page asks, only the listener
+            // sees.
+            let file = !tab.file.is_empty() && to.starts_with(FILES);
+            opens = file && to == tab.file;
+            let refused = (to != own && !file).then(|| refuses(tab.way, &to, &self.policy));
             let refused = refused.flatten();
             if refused.is_none() {
                 tab.wanted.clone_from(&to);
@@ -731,7 +740,19 @@ impl Chrome {
             }
         }
         let Some((number, Some(refused))) = whole else {
-            let go_on = json!({ "requestId": request });
+            let headers = |given: &serde_json::Map<String, Value>| {
+                let (name, word) = self.pages.project.view();
+                let ours = json!({ "name": name, "value": word.expose_secret() });
+                let given = given.iter();
+                let given = given.map(|(name, value)| json!({ "name": name, "value": value }));
+                given.chain([ours]).collect::<Value>()
+            };
+            let given = message.pointer("/params/request/headers");
+            let given = given.and_then(Value::as_object).filter(|_| opens);
+            let go_on = match given.map(headers) {
+                Some(headers) => json!({ "requestId": request, "headers": headers }),
+                None => json!({ "requestId": request }),
+            };
             return state.order(None, "Fetch.continueRequest", go_on, What::Nothing);
         };
         let agent = refused.agent;
@@ -774,6 +795,10 @@ fn refuses(way: Way, to: &str, policy: &Mutex<Policy>) -> Option<Refused> {
             elsewhere,
         })
     };
+    if to.starts_with(FILES) {
+        let agent = "a file of the workspace, which only the user opens";
+        return refused(agent.to_owned(), NOT_HERE, None);
+    }
     let to = match address(to) {
         Ok(to) => to,
         Err(refusal) => return refused(refusal.to_string(), for_user(refusal), None),
@@ -1312,6 +1337,10 @@ pub(super) fn is_outside(at: &str, policy: &Mutex<Policy>) -> bool {
     let from = at.find("://").map_or(0, |colon| colon + 3);
     let behind = at.get(from..).and_then(|rest| rest.find(['/', '?', '#']));
     let origin = behind.and_then(|end| at.get(..from + end)).unwrap_or(at);
+    // The workspace is no more outside than a server in the sandbox.
+    if FILES.strip_suffix('/') == Some(origin) {
+        return false;
+    }
     match address(origin) {
         Ok(address) => match address.place() {
             Place::Inside(_) => false,

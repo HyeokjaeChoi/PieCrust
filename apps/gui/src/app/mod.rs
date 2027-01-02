@@ -454,10 +454,23 @@ impl App {
         changed
     }
 
+    /// The press on the button of a file: the panel of the browser comes forward, and hears which
+    /// file it is to ask for.
+    fn view_file(&mut self, file: FilePath, tx: &mut Tx) {
+        if !self.approval.is_open() && !self.desk.is_opening() {
+            self.beside.browser.view_file(file);
+            self.open("browser", tx);
+        }
+    }
+
     /// Says what the browser of the session process is to hear of this window by itself: that it
     /// watches, where the pointer has gone, and what was drawn.
     fn follow_browser(&mut self, now: f64, tx: &mut Tx) -> bool {
         let seen = panels::sees_browser(&self.layout);
+        // Nor does a press wait over into another session.
+        if self.desk.is_opening() {
+            self.beside.browser.unasked();
+        }
         let covered = self.approval.is_open();
         let asked = seen && !covered && self.dialog.is_none() && !self.panel_covered();
         let asked = asked && self.choices.in_front;
@@ -1010,6 +1023,7 @@ impl App {
                     chat::scroll_to_end(tx);
                 }
             }
+            Request::Browser(ToBrowser::View(file)) => self.view_file(file, tx),
             Request::Browser(message) => self.tell(message),
             // Beside an open card nothing goes into the message either.
             Request::TakeIn { .. } if self.approval.is_open() => {}
