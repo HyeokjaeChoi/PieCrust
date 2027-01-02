@@ -11,6 +11,7 @@
 )]
 
 use std::cell::{Cell, RefCell};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Debug, Display};
 use std::fs;
@@ -1101,8 +1102,14 @@ impl World<'_> {
         how: u8,
     ) -> Tried<bool> {
         let count = sent.len();
-        let parts = [0, 1, count / 4, count / 2, count * 3 / 4, count];
+        // The one that the first sequence draws is early: the writer does not wait for the kill.
+        let parts = [0, 1, count * 3 / 4, count / 2, count / 4, count];
         let wanted = parts[usize::from(how) % parts.len()];
+        // As the writer takes them. Only the last one is looked at, as a look at all of them takes as
+        // long as the writer needs for some.
+        let mut files: Vec<&String> = sent.iter().collect();
+        files.sort_by_key(|path| (then.contains_key(*path), Reverse(*path)));
+        let last = wanted.checked_sub(1).and_then(|at| files.get(at));
         let (config, workspace) = (self.home.config(), self.home.workspace());
         let id = &self.model.sessions[session].id;
         let mut process = Program::new(&config.program)
@@ -1113,11 +1120,11 @@ impl World<'_> {
             .spawn()
             .map_err(said)?;
         let until = Instant::now() + PATIENCE;
-        let new = |path: &&String| {
+        let is_old = |path: &&String| {
             let now = fs::read_to_string(workspace.join(path.as_str())).ok();
-            now.as_ref() == then.get(*path)
+            now.as_ref() != then.get(*path)
         };
-        while sent.iter().filter(new).count() < wanted
+        while last.is_some_and(is_old)
             && process.try_wait().map_err(said)?.is_none()
             && Instant::now() < until
         {}
