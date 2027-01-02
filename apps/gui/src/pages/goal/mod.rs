@@ -8,8 +8,8 @@ use piecrust_core::{Session, Source, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Button, El, Kit, LiveRegion, TextArea, TextEdit, TextInput, Tx, col, field, lines_field,
-    paragraph, primary, progress, quiet, row, secondary, secondary_danger, tag,
+    Button, El, Kit, LiveRegion, TextArea, TextEdit, TextInput, Tx, WARNING, col, field,
+    lines_field, paragraph, primary, progress, quiet, row, secondary, secondary_danger, tag,
 };
 use crate::shared::panel::{self, Top, about, field_name, panel, quoted, source_mark};
 use crate::shared::{Port, Request};
@@ -185,14 +185,12 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Port<S, Page>
         );
     let limit = session.cost().limit.is_none();
     let limit = limit.then(|| {
-        about(
-            "비용 한도가 없습니다. 자리를 비운다면 비용 패널에서 한도도 정하세요.",
-            k,
-        )
+        let words = "비용 한도가 없습니다. 자리를 비운다면 비용 패널에서 한도도 정하세요.";
+        panel::said(&WARNING, k.fg.warning, words, k)
     });
     let says = col()
         .w_full()
-        .gap(S2)
+        .gap(S3)
         .child(about(
             "정한 횟수까지 스스로 이어 갑니다. 승인은 하나씩 묻고, 작업을 중단하면 목표도 끝납니다.",
             k,
@@ -241,8 +239,8 @@ fn standing<S: 'static>(goal: &Goal, plans: bool, k: &Kit, port: Port<S, Page>) 
             .build(k)
             .key(words)
     };
-    let buttons = row().w_full().gap(S2).flex_wrap();
-    let (buttons, below) = if goal.goes() {
+    let row = || row().w_full().gap(S2);
+    let buttons = if goal.goes() {
         // At the right edge: when the goal is over, a second click on the same place must not
         // begin it anew.
         let end = order(
@@ -250,13 +248,19 @@ fn standing<S: 'static>(goal: &Goal, plans: bool, k: &Kit, port: Port<S, Page>) 
             "목표 끝내기",
             Order::EndGoal,
         );
-        let buttons = buttons.justify_end().child(end);
-        let below = "도는 실행은 마칩니다. 바로 멈추려면 중단을 누르세요.";
-        (buttons, below)
+        let below = "끝내도 지금 실행은 마칩니다. 바로 멈추려면 중단을 누르세요.";
+        col()
+            .gap(S2)
+            .child(about(below, k))
+            .child(row().w_full().justify_end().child(end))
     } else if plans {
         let away = secondary("치우기", k);
-        let buttons = buttons.child(order(away, "치우기", Order::EndGoal));
-        (buttons, PLANNING)
+        let away = order(away, "치우기", Order::EndGoal);
+        row()
+            .center_y()
+            .gap(S4)
+            .child(about(PLANNING, k).grow(1.0))
+            .child(away)
     } else {
         let again = Order::Goal {
             text: goal.text().as_str().to_owned(),
@@ -271,14 +275,15 @@ fn standing<S: 'static>(goal: &Goal, plans: bool, k: &Kit, port: Port<S, Page>) 
             (page.anew, page.wrong) = (true, None);
             tx.focus(TEXT, tx.by_keys());
         });
-        let buttons = buttons
+        let buttons = row()
+            .flex_wrap()
             .child(go_on.build(k).key("이어 가기"))
             .child(new.build(k).key("새 목표 정하기"))
             .child(order(quiet("치우기", k), "치우기", Order::EndGoal));
-        (buttons, "이어 가면 실행을 처음부터 다시 셉니다.")
+        let below = about("이어 가면 실행을 처음부터 다시 셉니다.", k);
+        col().w_full().gap(S2).child(buttons).child(below)
     };
-    let buttons = col().key("goal buttons").w_full().gap(S2).child(buttons);
-    content.push(buttons.child(about(below, k)));
+    content.push(col().key("goal buttons").w_full().child(buttons));
     content
 }
 
@@ -291,7 +296,7 @@ fn claimed(claim: &Claim, over: Option<Over>, k: &Kit) -> El {
     };
     // The state above says it of this one already.
     let told = claim.reached && over == Some(Over::Claimed);
-    let unchecked = (!told).then(|| about("확인한 것은 아닙니다", k));
+    let unchecked = (!told).then(|| about("PieCrust가 확인한 내용은 아닙니다", k));
     said(title, &claim.why, k).children(unchecked)
 }
 

@@ -58,12 +58,26 @@ pub(super) fn checks(ui: &Ui, role: &str) -> Vec<(String, bool)> {
     found
 }
 
+/// What a screen reader says of things besides their names.
+fn heard(ui: &Ui) -> Vec<String> {
+    fn walk(node: &serde_json::Value, found: &mut Vec<String>) {
+        found.extend(node["description"].as_str().map(str::to_owned));
+        for child in node["children"].as_array().into_iter().flatten() {
+            walk(child, found);
+        }
+    }
+    let tree = ui.window.accessibility_json().to_string();
+    let mut found = Vec::new();
+    walk(&serde_json::from_str(&tree).unwrap(), &mut found);
+    found
+}
+
 #[test]
 fn cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch() {
     let cost = fixtures::costs();
     let mut ui = counted(HIGH, cost.clone());
     // That it is an estimate is said where the sum is.
-    assert!(ui.shows("지금까지 쓴 금액의 추정"));
+    assert!(ui.shows("지금까지 쓴 금액 (추정)"));
     // What is good to know besides waits at the end.
     ui.click("button", "자세히");
     let mut words = vec![cost.sum(), Cost::note()];
@@ -74,7 +88,14 @@ fn cp26_gui_costs_panel_leaves_out_a_number_a_note_or_a_switch() {
         words.extend([group.title.to_owned(), group.note, group.more.to_owned()]);
     }
     for switch in switches(&cost) {
-        words.extend([switch.name, switch.about]);
+        // Each price stands for itself, and a screen reader hears all of them as sentences.
+        assert!(heard(&ui).contains(&switch.about), "{}", switch.about);
+        words.push(switch.name);
+        for (what, price) in switch.prices {
+            assert!(switch.about.contains(&price), "{price}: {}", switch.about);
+            words.extend([what, price]);
+        }
+        words.extend((!switch.note.is_empty()).then_some(switch.note));
     }
     let seen = ui.texts();
     for words in words {
@@ -283,7 +304,7 @@ fn cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation() {
         ui.chord(Key::Command('e'), open);
         // Beside the conversation the panel leaves it the keyboard, until a press in the panel.
         let mut elements = ui.window.elements().into_iter();
-        let words = elements.find(|element| element.path.ends_with("/한도/#0"));
+        let words = elements.find(|element| element.path.ends_with("/이 세션의 한도/#0"));
         press_at(&mut ui, words.unwrap().rect);
         let panel = lies(&ui, "/panel body/");
         ui.press(Key::PageDown);
@@ -302,10 +323,17 @@ fn cp26_gui_page_keys_in_a_side_panel_scroll_the_conversation() {
 fn cp26_gui_switch_for_advice_says_no_price_or_sends_another_order() {
     const NAME: &str = "더 센 모델에게 조언받기";
     let off = fixtures::costs();
-    let about = off.groups()[2].switches[0].about.clone();
-    assert!(about.contains("Opus 5.5에게 약 $"), "{about}");
+    let switch = off.groups()[2].switches[0].clone();
+    assert!(switch.about.contains("Opus 5.5에게 약 $"), "{switch:?}");
     let mut ui = counted(HIGH, off.clone());
-    assert!(ui.texts().contains(&about), "{:#?}", ui.texts());
+    assert!(heard(&ui).contains(&switch.about), "{:#?}", heard(&ui));
+    let texts = ui.texts();
+    for (who, price) in &switch.prices {
+        let at = texts.iter().position(|text| text == who);
+        assert_eq!(texts.get(at.unwrap() + 1), Some(price), "{texts:#?}");
+    }
+    assert!(switch.prices[1].0.contains("→ Opus 5.5") && switch.prices[1].1.contains('$'));
+    assert!(texts.contains(&switch.note), "{texts:#?}");
     assert!(checks(&ui, "check-box").contains(&(NAME.into(), false)));
     ui.click("checkbox", NAME);
     assert_eq!(ui.sent(), [Command::Order(Order::Advice(true))]);

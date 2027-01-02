@@ -58,7 +58,12 @@ impl Sourced for Cost {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Switch {
     pub name: String,
+    /// All of it in sentences.
     pub about: String,
+    /// The same without the prices, for a UI that has room for these in columns.
+    pub note: String,
+    /// What each price is for, and the price.
+    pub prices: Vec<(String, String)>,
     pub on: bool,
     /// Turns it to the other side.
     pub order: Order,
@@ -179,7 +184,7 @@ impl Cost {
             facts.push(("파트에 나눠 준 금액", dollars(self.given)));
         }
         if self.guessed > 0 {
-            facts.push(("비용을 몰라 어림한 답", format!("{}개", self.guessed)));
+            facts.push(("어림한 답", format!("{}개", self.guessed)));
         }
         if self.uncounted > 0 {
             facts.push(("가격을 몰라 빠진 요청", format!("{}개", self.uncounted)));
@@ -203,6 +208,8 @@ impl Cost {
             Switch {
                 name: name(id),
                 about: known(id).map_or_else(String::new, |model| price(model.price, FAST_TIMES)),
+                note: String::new(),
+                prices: prices(id, FAST_TIMES),
                 on,
                 order: Order::Fast {
                     model: (*id).to_owned(),
@@ -220,6 +227,8 @@ impl Cost {
             Switch {
                 name: name(id),
                 about: format!("{} 대신. {price}", asked.join(", ")),
+                note: format!("{} 대신", asked.join(", ")),
+                prices: prices(id, 1),
                 on,
                 order: Order::Fallback {
                     model: id.to_owned(),
@@ -251,6 +260,17 @@ impl Cost {
                 switches: vec![Switch {
                     name: "더 센 모델에게 조언받기".to_owned(),
                     about: advice(),
+                    note: format!(
+                        "글과 파일 {}만 토큰, 답 {}천 토큰인 질문 하나의 비용입니다. 비용 한도에 \
+                         들어갑니다.",
+                        QUESTION / 10_000,
+                        ANSWER / 1_000
+                    ),
+                    prices: advisors()
+                        .map(|(by, asked, costs)| {
+                            (format!("{by} → {asked}"), format!("약 {costs}"))
+                        })
+                        .collect(),
                     on: self.advice,
                     order: Order::Advice(!self.advice),
                 }],
@@ -262,8 +282,8 @@ impl Cost {
     pub fn note() -> String {
         format!(
             "{PRICES_OF} API 문서의 가격으로 샌드박스 밖에서 셈한 추정이고, 청구액과 다를 수 \
-             있습니다. 한도는 세션 전체의 금액입니다. 계정 전체의 한도는 각 제공사의 \
-             콘솔에서 정하세요."
+             있습니다. 비용을 알 수 없는 답은 어림해서 더합니다. 한도는 세션 전체의 금액입니다. 계정 \
+             전체의 한도는 각 제공사의 콘솔에서 정하세요."
         )
     }
 }
@@ -272,10 +292,10 @@ impl Cost {
 const QUESTION: u64 = 20_000;
 const ANSWER: u64 = 4_000;
 
-/// Who is asked for advice, and what one question costs then.
-fn advice() -> String {
+/// Who asks for advice, whom they ask, and what one question costs then.
+fn advisors() -> impl Iterator<Item = (String, &'static str, String)> {
     let models = || MAKERS.iter().flat_map(|maker| maker.models);
-    let asked = models().filter_map(|asked| {
+    models().filter_map(move |asked| {
         let by = |model: &&Model| advisor(model.id) == Some(asked);
         let mut by: Vec<_> = models()
             .filter(by)
@@ -285,8 +305,12 @@ fn advice() -> String {
         let price = asked.price?;
         let costs = QUESTION * price.input + ANSWER * price.output;
         let costs = dollars(costs.div_ceil(1_000));
-        (!by.is_empty()).then(|| format!("{}: {}에게 약 {costs}.", by.join(", "), asked.name))
-    });
+        (!by.is_empty()).then(|| (by.join(", "), asked.name, costs))
+    })
+}
+
+fn advice() -> String {
+    let asked = advisors().map(|(by, asked, costs)| format!("{by}: {asked}에게 약 {costs}."));
     let asked: Vec<_> = asked.collect();
     format!(
         "질문 하나의 비용(글과 파일 {QUESTION} 토큰, 답 {ANSWER} 토큰일 때): {} 비용 한도에 들어갑니다.",
@@ -308,13 +332,21 @@ fn price(price: Option<Price>, times: u64) -> String {
     let Some(price) = price else {
         return "값을 모름".to_owned();
     };
+    let [input, output] = each(price, times);
+    format!("100만 토큰에 입력 {input}, 출력 {output}")
+}
+
+/// Of a million tokens, sent and received.
+fn prices(id: &str, times: u64) -> Vec<(String, String)> {
+    let price = known(id).and_then(|model| model.price);
+    let amounts = price.map_or_else(|| ["모름", "모름"].map(str::to_owned), |it| each(it, times));
+    let names = ["입력", "출력"].map(str::to_owned);
+    names.into_iter().zip(amounts).collect()
+}
+
+fn each(price: Price, times: u64) -> [String; 2] {
     // It is in thousandths of a dollar.
-    let of = |amount: u64| dollars(amount * times * 1_000);
-    format!(
-        "100만 토큰에 입력 {}, 출력 {}",
-        of(price.input),
-        of(price.output)
-    )
+    [price.input, price.output].map(|amount| dollars(amount * times * 1_000))
 }
 
 /// The name of a model for the user, or else its id.

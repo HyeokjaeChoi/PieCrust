@@ -63,6 +63,8 @@ pub(crate) const APPROVAL_LEAST: f32 = 320.0;
 pub(crate) const FIELD: f32 = 112.0;
 /// The names of facts in a list of them. What they are begins at one edge.
 pub(crate) const TERM: f32 = 96.0;
+/// A column of prices.
+pub(crate) const PRICE: f32 = 64.0;
 /// The width of a shortcut in the list of them.
 pub(crate) const KEYS: f32 = 128.0;
 pub(crate) const INPUT_ROWS: (usize, usize) = (1, 6);

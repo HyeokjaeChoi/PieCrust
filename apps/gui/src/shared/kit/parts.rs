@@ -85,6 +85,17 @@ pub(crate) fn coded(words: &str, font: TextStyle, color: rune::Color) -> El {
     paragraph(all, font, color).spans(spans)
 }
 
+/// The same with the marks left in, for words that are shown letter for letter.
+pub(crate) fn literal(words: &str, font: TextStyle, color: rune::Color) -> El {
+    let marks: Vec<usize> = words.match_indices('`').map(|(at, _)| at).collect();
+    let paired = marks.len() % 2 == 0;
+    let spans = marks.chunks_exact(2).filter_map(|pair| match pair {
+        [from, to] if paired => Some(Span::new(*from, to + 1).mono()),
+        _ => None,
+    });
+    paragraph(words, font, color).spans(spans.collect::<Vec<_>>())
+}
+
 /// Where the Korean words are that a line should not break, as it does not break Latin ones. rune
 /// would let them run over the edge, so the long ones are not here.
 fn korean_words(text: &str) -> Vec<Range<usize>> {
@@ -296,16 +307,32 @@ pub(crate) fn check<S: 'static>(
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let words = |words: &str, font, color| paragraph(words, font, color).selectable(false);
-    // The middle of its first line is at the middle of the box.
     let text = col()
-        .w_full()
-        .mt((theme::CHECK - theme::UI.line_height) / 2.0)
         .child(words(name, theme::UI, k.fg.neutral))
         .child(words(about, theme::ABOUT, k.fg.muted));
+    check_row(k, name, about, text, on, toggle)
+}
+
+/// The same with other words beside the box, such as prices in columns. Assistive technology
+/// hears `name` and `about`.
+pub(crate) fn check_row<S: 'static>(
+    k: &Kit,
+    name: &str,
+    about: &str,
+    content: El,
+    on: bool,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    // The middle of its first line is at the middle of the box.
+    // The box gives its words no more room than they ask for.
+    let content = content
+        .w(theme::MEASURE)
+        .max_w_full()
+        .mt((theme::CHECK - theme::UI.line_height) / 2.0);
     Checkbox::new(on)
         .label(name)
         .description(about)
-        .content(text)
+        .content(content)
         // So that it is no wider than its place.
         .wrap_anywhere()
         .on_toggle_tx(toggle)

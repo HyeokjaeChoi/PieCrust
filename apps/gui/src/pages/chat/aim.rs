@@ -3,7 +3,6 @@
 
 use piecrust_client::parts;
 use piecrust_core::Session;
-use piecrust_core::goal::Goal;
 
 use super::model::Chat;
 use crate::shared::kit::theme::{self, S1, S4};
@@ -20,7 +19,7 @@ pub(super) fn proposed<S: 'static>(session: &Session, k: &Kit, port: Port<S, Cha
 }
 
 /// With a goal it opens the panel of the goal. `beside` is whether that is open: it has the words
-/// of the goal, and here stays how far it is.
+/// of the goal and why it is over, and here stays how far it is.
 pub(super) fn line<S: 'static>(
     session: &Session,
     beside: bool,
@@ -37,7 +36,10 @@ pub(super) fn line<S: 'static>(
     // never cut.
     let gives = |words| label(words, theme::NOTE, k.fg.muted).shrink_by(theme::FIRST);
     let whole: Vec<String> = goal
-        .map(Goal::state)
+        .map(|goal| match beside && !goal.goes() {
+            true => format!("멈춤 {}/{}", goal.runs(), goal.most()),
+            false => goal.state(),
+        })
         .into_iter()
         .chain(session.ways())
         .collect();
