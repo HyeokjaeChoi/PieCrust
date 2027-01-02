@@ -133,8 +133,8 @@ struct Session {
     spending: Spending,
     news: mpsc::Receiver<News>,
     disk: Disk,
-    /// By their number, with the model that was asked.
-    running: BTreeMap<String, (String, Open)>,
+    /// By their number, with the model that was asked and the place that it had.
+    running: BTreeMap<String, (String, Open, Place)>,
     waiting: BTreeMap<String, Place>,
 }
 
@@ -201,7 +201,7 @@ impl Session {
                 if reaches {
                     open.sent();
                 }
-                self.running.insert(id.to_owned(), (model, open));
+                self.running.insert(id.to_owned(), (model, open, place));
                 vec!["sent".to_owned()]
             }
             Err(why) => vec![format!("refused {}", reason(why))],
@@ -209,7 +209,7 @@ impl Session {
     }
 
     fn ends(&mut self, id: &str, end: &str, cost: &str) -> Vec<String> {
-        let (model, mut open) = self.running.remove(id).unwrap();
+        let (model, mut open, _place) = self.running.remove(id).unwrap();
         let written = || number(cost) * TOKENS - 1;
         match end {
             "Unreached" => {}

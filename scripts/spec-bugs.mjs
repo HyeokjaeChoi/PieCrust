@@ -256,7 +256,7 @@ const SPENDING_RUST = [
   ['whoever asks again goes to the end', NOTICES, '        if self.number.is_none() {\n', '        self.leave(now);\n        if self.number.is_none() {\n'],
   ['whoever leaves keeps the place', NOTICES, 'now.waiting.retain(|other| *other != number);', 'let _ = (now, number);'],
   ['nobody hears that one has left', NOTICES, 'self.leave(&mut now);\n            spending.show(&now);', 'self.leave(&mut now);'],
-  ['whoever is refused keeps the place', NOTICES, '        place.leave(&mut now);\n', '        if admitted.is_ok() {\n            place.leave(&mut now);\n        }\n'],
+  ['whoever is sent keeps the place', NOTICES, '        place.leave(&mut now);\n', ''],
   ['requests beside each other pass the limit', LEDGER, 'let free = left.saturating_sub(self.held);', 'let free = left;'],
   ['a request that has to wait is over the limit', LEDGER, 'match needs <= left {', 'match needs <= free {'],
   ['a killed process forgets what ran', LEDGER, 'spent: self.spent.saturating_add(self.held),', 'spent: self.spent,'],
