@@ -358,6 +358,11 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-08 | `cp08_dead_process_of_the_host_counts_as_a_survivor` | macos |
 | CP-08 | `cp08_time_in_which_the_last_ones_are_asked_does_not_count` | macos |
 | CP-08 | `cp08_watcher_starts_with_a_lifeline_that_never_closes` | macos |
+| CP-08 | `cp08_child_of_a_process_that_was_gone_when_asked_is_not_found` | macos |
+| CP-08 | `cp08_process_counts_as_gone_when_the_table_cannot_be_read` | macos |
+| CP-08 | `cp08_process_that_began_during_a_long_look_is_not_asked` | macos |
+| CP-08 | `cp08_process_is_not_in_the_table_of_the_system` | macos |
+| CP-08 | `cp08_process_outlives_a_session_that_cannot_see_the_table` | macos |
 | CP-05 | `cp05_absent_read_or_write_path_starts_a_session_on_disk` | macos |
 | CP-05 | `cp05_absent_denied_path_stops_a_session_on_disk` | macos |
 | CP-05 | `cp05_sandbox_without_rules_for_an_absent_denied_path_starts_a_session` | macos |
@@ -2200,9 +2205,11 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-26 | `cp26_gui_typed_limit_is_lost_or_wrong_words_are_sent` | all |
 | CP-26 | `cp26_gui_damaged_record_shows_no_way_on_or_sends_another_order` | all |
 | CP-26 | `cp26_gui_trouble_with_the_costs_is_unseen_or_cannot_be_read` | all |
+| CP-26 | `cp26_gui_wait_for_money_is_hidden_or_cannot_be_stopped` | all |
 | CP-26 | `cp26_gui_model_runs_at_twice_the_price_without_saying_so` | all |
 | CP-26 | `cp26_gui_costs_panel_does_not_fit_a_narrow_window` | all |
 | CP-26 | `cp26_cost_panel_leaves_out_a_line_a_note_or_a_switch` | all |
+| CP-26 | `cp26_wait_for_money_is_hidden_or_cannot_be_stopped` | all |
 | CP-26 | `cp26_enter_sends_another_order_than_that_of_the_picked_line` | all |
 | CP-26 | `cp26_enter_from_before_the_panel_costs_more` | all |
 | CP-26 | `cp26_panel_shows_an_old_state_or_the_mark_moves_to_another_choice` | all |
@@ -2238,6 +2245,7 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-26 | `cp26_price_is_misread` | all |
 | CP-26 | `cp26_estimate_looks_like_a_bill_or_leaves_something_out` | all |
 | CP-26 | `cp26_trouble_with_the_costs_is_not_told` | all |
+| CP-26 | `cp26_request_that_waits_for_money_is_not_seen` | all |
 | CP-26 | `cp26_choice_that_costs_more_is_offered_without_its_price_or_orders_another_one` | all |
 | CP-26 | `cp26_fast_mode_is_shown_for_another_model_or_changed_by_the_order_alone` | all |
 | CP-26 | `cp26_code_inside_turns_fast_mode_on` | all |
@@ -2291,9 +2299,15 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-26 | `cp26_answers_that_are_cut_off_cost_nothing` | all |
 | CP-26 | `cp26_what_the_api_has_counted_of_an_answer_that_is_cut_off_is_not_read` | all |
 | CP-26 | `cp26_beginning_of_an_answer_is_believed_that_says_nothing_yet` | all |
+| CP-26 | `cp26_silent_api_keeps_the_turn_and_the_money_for_ever` | all |
+| CP-26 | `cp26_client_that_reads_nothing_keeps_the_money_for_ever` | all |
 | CP-26 | `cp26_request_is_sent_before_its_cost_is_written_down` | all |
 | CP-26 | `cp26_answer_that_the_session_ends_with_is_lost` | all |
 | CP-26 | `cp26_request_runs_beside_another_one_that_holds_the_rest` | all |
+| CP-26 | `cp26_request_that_has_waited_is_sent_with_an_older_choice` | all |
+| CP-26 | `cp26_request_that_has_waited_goes_to_a_maker_that_is_not_chosen` | all |
+| CP-26 | `cp26_long_answer_or_a_long_wait_is_taken_for_silence` | all |
+| CP-26 | `cp26_client_that_leaves_with_the_last_piece_pays_a_guess` | all |
 | CP-26 | `cp26_cost_that_cannot_be_written_down_is_forgotten` | all |
 | CP-26 | `cp26_damaged_record_is_replaced_before_the_user_has_said_how_to_go_on` | all |
 | CP-26 | `cp26_code_inside_hides_behind_a_user_who_has_stopped_the_work` | all |
@@ -2758,6 +2772,7 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-31 | `cp31_goal_goes_on_after_an_error` | all |
 | CP-31 | `cp31_goal_goes_on_against_the_limit_of_the_costs` | all |
 | CP-31 | `cp31_side_question_holds_the_money_and_ends_the_goal` | all |
+| CP-31 | `cp31_run_that_failed_after_its_wait_waits_or_goes_again` | all |
 | CP-31 | `cp31_goal_goes_on_in_plan_mode` | all |
 | CP-31 | `cp31_reopened_or_branched_session_goes_on_by_itself` | all |
 | CP-31 | `cp31_second_goal_takes_the_place_of_one_that_goes` | all |

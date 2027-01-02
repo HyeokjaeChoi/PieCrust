@@ -379,3 +379,51 @@ fn issue_208_cost_same_batch_down_and_enter_sends_nothing() {
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), limit(None));
 }
+
+#[test]
+fn cp26_wait_for_money_is_hidden_or_cannot_be_stopped() {
+    let waits = |busy| {
+        Event::Costs(Cost {
+            busy,
+            ..fixtures::costs()
+        })
+    };
+    for (width, height) in [(80, 24), (60, 12)] {
+        let mut ui = Ui::after(width, height, [Event::RunStarted, waits(true)]);
+        let screen = ui.screen();
+        // What it waits for is there on a narrow screen too.
+        let words = "다른 요청이 남은 금액을 잡고 있어";
+        assert!(screen.contains(words), "{screen}");
+        assert!(screen.contains("Esc 중단"), "{screen}");
+        ui.events([waits(false)]);
+        assert!(!ui.screen().contains("다른 요청"), "{}", ui.screen());
+        ui.events([waits(true)]);
+        ui.key(KeyCode::Esc, NONE);
+        assert!(matches!(ui.sent()[..], [Command::Abort(_)]));
+    }
+
+    // It comes before all else that the line says, which a narrow screen cuts.
+    let parts = [("하나", "첫째"), ("둘", "둘째")].map(|(a, b)| (a.to_owned(), b.to_owned()));
+    let mut events = fixtures::dividing(&parts);
+    let model = Model {
+        id: Text::new("claude-opus-5-5"),
+        name: Text::new("Claude Opus 5.5"),
+    };
+    let effort = Effort::Medium;
+    let model = Some(model);
+    events.push(Event::Reported(Report::Uses { model, effort }));
+    events.extend([Event::RunStarted, waits(false)]);
+    let mut ui = Ui::after(60, 24, events);
+    assert!(
+        ui.screen().contains("빠른 모드 · 에이전트가"),
+        "{}",
+        ui.screen()
+    );
+    ui.events([waits(true)]);
+    let (row, _) = ui.find("다른 요청이 남은 금액을 잡고 있어").unwrap();
+    let line = ui.rows().swap_remove(row);
+    assert!(
+        line.contains("/비용") && !line.contains("/나누기"),
+        "{line}"
+    );
+}

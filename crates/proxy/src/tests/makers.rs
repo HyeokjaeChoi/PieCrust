@@ -5,17 +5,20 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use piecrust_policy::cost::NotSent;
 use piecrust_policy::makers::{
-    ALIBABA, ANTHROPIC, DEEPSEEK, GOOGLE, META, MINIMAX, MISTRAL, MOONSHOT, Maker, OPENAI, STEPFUN,
-    SUBQUADRATIC, UPSTAGE, Way, XAI, XIAOMI, ZAI, named, own,
+    ALIBABA, ANTHROPIC, DEEPSEEK, GOOGLE, META, MINIMAX, MISTRAL, MOONSHOT, Maker, OPENAI,
+    OPENROUTER, STEPFUN, SUBQUADRATIC, UPSTAGE, Way, XAI, XIAOMI, ZAI, named, own,
 };
 use secrecy::SecretString;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
+use tokio::time::{self, Instant};
+use tokio_rustls::server::TlsStream;
 
-use super::llm::{STREAM, chunk};
+use super::llm::{STREAM, chunk, watched};
 use super::{
-    Authority, BODY, KEY, OK, Reply, Seen, TARGET, World, llm, outside, plain_llm, render,
+    Authority, BODY, KEY, OK, Reply, Seen, TARGET, World, find, llm, outside, plain_llm,
+    read_request, render, tls_server,
 };
 use crate::{Account, News};
 
@@ -809,4 +812,125 @@ async fn cp26_refused_request_at_xai_costs_nothing_and_goes_past_the_limit() {
     // A request there holds its longest answer, about $3.15. The third one is not sent.
     let limit = Some(3_200_000);
     assert_eq!(asked(&XAI, "400 No", limit, 3).await, (2 * FEE, 2, 2));
+}
+
+/// pi itself waits for ever, because a request may wait for money here. So every kind of API has to
+/// end by itself when it is dead, and then nothing is held for it any more.
+#[tokio::test]
+async fn cp26_silent_api_keeps_the_turn_and_the_money_for_ever() {
+    let makers = [
+        &ANTHROPIC,
+        &MINIMAX,
+        &OPENAI,
+        &DEEPSEEK,
+        &MISTRAL,
+        &GOOGLE,
+        &OPENROUTER,
+    ];
+    let begun = format!("{STREAM}{}", chunk("data: {}\n\n"));
+    for (maker, answer) in makers
+        .iter()
+        .flat_map(|maker| [(maker, ""), (maker, &*begun)])
+    {
+        let case = format!("{} {answer:?}", maker.id);
+        let authority = Authority::new();
+        let acceptor = authority.server(maker.host);
+        let (address, mut events) = watched(acceptor, answer.to_owned()).await;
+        let mut fake = outside(&authority, address);
+        let ip = fake.names.remove("api.anthropic.com.").unwrap();
+        fake.names.insert(format!("{}.", maker.host), ip);
+        let world = World::new("", fake).await;
+        world.makers.open(maker, OTHER_KEY.into()).unwrap();
+        world.makers.choose(Some(maker));
+
+        let model = maker.models[0].id;
+        let field = maker.way.maximum();
+        let (target, body) = match maker.way {
+            Way::Messages { .. } => (
+                maker.way.target().to_owned(),
+                BODY.replace("claude-opus-5-5", model),
+            ),
+            Way::Responses => (
+                maker.way.target().to_owned(),
+                format!(
+                    r#"{{"model":"{model}","input":[{{"role":"user","content":"hi"}}],"stream":true,"{field}":10}}"#
+                ),
+            ),
+            Way::Chat { .. } | Way::Mistral { .. } => (
+                maker.way.target().to_owned(),
+                format!(
+                    r#"{{"model":"{model}","messages":[{{"role":"user","content":"hi"}}],"stream":true,"store":false,"{field}":10}}"#
+                ),
+            ),
+            Way::Google => (
+                format!("/models/{model}:streamGenerateContent?alt=sse"),
+                r#"{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":10}}"#.to_owned(),
+            ),
+        };
+        let headers = match maker.way {
+            Way::Messages { .. } => world.pi(body.len()),
+            Way::Google => world.google(body.len()),
+            _ => world.chat(body.len()),
+        };
+        let target = format!("POST /llm/{}{target}", maker.id);
+        let mut client = world.connect().await;
+        let request = render(&target, &headers, &body);
+        client.write_all(&request).await.unwrap();
+        let mut arrived = Vec::new();
+        while !answer.is_empty() && find(&arrived, b"data: {}").is_none() {
+            assert!(client.read_buf(&mut arrived).await.unwrap() > 0, "{case}");
+        }
+        assert_eq!(events.recv().await, Some("request"), "{case}");
+
+        // From here on the clock moves only when nobody has anything left to do.
+        time::pause();
+        let since = Instant::now();
+        client.read_to_end(&mut arrived).await.unwrap();
+        let waited = since.elapsed().as_secs();
+        time::resume();
+        assert!((299..=310).contains(&waited), "{case}: {waited} s");
+        let reply = Reply::parse(&arrived);
+        if answer.is_empty() {
+            assert_eq!(reply.status, 504, "{case}");
+            // pi tries again after these words.
+            assert!(reply.body.contains("timed out"), "{case}: {reply:?}");
+        } else {
+            assert!(
+                !arrived.ends_with(b"0\r\n\r\n"),
+                "{case}: as if it were whole"
+            );
+        }
+        assert_eq!(events.recv().await, Some("closed"), "{case}");
+        world.settled().await;
+    }
+}
+
+/// The API goes on and on, and nobody takes what it says.
+#[tokio::test]
+async fn cp26_client_that_reads_nothing_keeps_the_money_for_ever() {
+    let authority = Authority::new();
+    let (events, mut watching) = mpsc::channel(1);
+    let serve = move |mut stream: TlsStream<TcpStream>| {
+        let events = events.clone();
+        async move {
+            read_request(&mut stream).await;
+            stream.write_all(STREAM.as_bytes()).await.unwrap();
+            events.send("request").await.unwrap();
+            let piece = chunk(&"data: {}\n\n".repeat(1_000));
+            while stream.write_all(piece.as_bytes()).await.is_ok() {}
+            events.send("closed").await.unwrap();
+        }
+    };
+    let address = tls_server(authority.server("api.anthropic.com"), serve).await;
+    let world = World::new("", outside(&authority, address)).await;
+    let mut client = world.connect().await;
+    client.write_all(&world.request(BODY)).await.unwrap();
+    assert_eq!(watching.recv().await, Some("request"));
+    time::pause();
+    let since = Instant::now();
+    assert_eq!(watching.recv().await, Some("closed"));
+    let waited = since.elapsed().as_secs();
+    time::resume();
+    assert!((299..=310).contains(&waited), "{waited} s");
+    assert!(world.settled().await.spent > 0);
 }

@@ -239,7 +239,7 @@ impl Page {
             };
             lines.push(line(goal.state(), style));
         }
-        if session.goal_waits() {
+        if session.waits_for_money() {
             lines.push(line(WAITS, theme::BUSY));
         }
         if session.plans() {

@@ -19,7 +19,7 @@ use serde_json::Value;
 use super::branch::mine;
 use super::cp32::{asked, put};
 use super::fixture::{Root, Tried, bash, check, done, named_pipe, said, same};
-use super::ui::{Home, Ui, words};
+use super::ui::{Home, words};
 use super::undo::{listed, waits, writes};
 
 const TEXT: &str = "make the tests pass";
@@ -229,11 +229,11 @@ pub(crate) fn cp31_end_while_the_next_run_waits_for_the_files_never_comes() -> T
     ui.end()
 }
 
-/// A session with a goal of two runs whose first one came to nothing, because a side question holds
-/// what is left of the limit. It waits for that.
-fn crowded(root: &Root) -> Tried<(Home, Ui)> {
+/// A side question holds what is left of the limit, and the first run of a goal waits for that.
+pub(crate) fn cp31_side_question_near_the_limit_ends_the_goal() -> Tried {
+    let root = Root::new()?;
     let hangs = Reply::Hang(vec![Block::Text("a")]);
-    let home = Home::new(root, [hangs, done(), done()])?;
+    let home = Home::new(&root, [hangs, done(), done()])?;
     let mut ui = home.open(home.new_session())?;
     put(&mut ui, 1, "why?")?;
     ui.until(|session| session.cost().held > 0)?;
@@ -243,37 +243,39 @@ fn crowded(root: &Root) -> Tried<(Home, Ui)> {
     ui.send(Command::Order(Order::Limit(Some(limit))))?;
     ui.until(|session| session.cost().limit == Some(limit))?;
     ui.send(goal(2))?;
-    ui.until(Session::goal_waits)?;
+    ui.until(|session| session.cost().busy)?;
     same("requests", asked(&home).len(), 1)?;
     let line = ui.session.aim().unwrap_or_default();
     check(line.contains("기다립니다"), "the line", line)?;
-    Ok((home, ui))
-}
 
-pub(crate) fn cp31_side_question_near_the_limit_ends_the_goal() -> Tried {
-    let root = Root::new()?;
-    let (home, mut ui) = crowded(&root)?;
     ui.send(Command::Ask(Ask::Aside(AsideAsk::Drop(1))))?;
     ui.until(|session| over(session).is_some())?;
-    // The first run came to nothing, and the second one took its place.
     same("why", over(&ui.session), Some(Over::Runs))?;
-    same("requests", runs(&home), vec![None, Some(2)])?;
+    same("requests", runs(&home), vec![None, Some(1), Some(2)])?;
     ui.end()
 }
 
+/// The next run waits for the files, which another program has.
 pub(crate) fn cp31_stop_between_two_runs_is_lost() -> Tried {
     let root = Root::new()?;
-    let (home, mut ui) = crowded(&root)?;
+    let home = Home::new(&root, [waits(), writes("a", "agent"), done(), done()])?;
+    home.holds_runs()?;
+    let mut ui = home.open(home.new_session())?;
+    ui.send(goal(2))?;
+    ui.until_turn(Turn::Waiting)?;
+    let taking = home.taking_within()?;
+    ui.until_turn(Turn::Idle)?;
+    same("why", over(&ui.session), None)?;
+    let before = asked(&home).len();
     let run = ui.session.run();
     check(run > 0, "no run", run)?;
     // The user has pressed while the run went on that is over by now.
     ui.send(Command::Abort(run - 1))?;
     ui.until(|session| over(session).is_some() && session.turn() == Turn::Idle)?;
     same("why", over(&ui.session), Some(Over::Stopped))?;
-    ui.send(Command::Ask(Ask::Aside(AsideAsk::Drop(1))))?;
-    ui.until(|session| session.cost().held == 0)?;
+    drop(taking);
     ui.turn()?;
-    same("requests", asked(&home).len(), 2)?;
+    same("requests", asked(&home).len(), before + 1)?;
     ui.end()
 }
 

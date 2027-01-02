@@ -197,9 +197,9 @@ impl Goal {
         }
     }
 
-    /// Another request holds what is left of the limit.
-    pub(crate) fn crowded(&mut self) {
-        self.crowded = true;
+    /// Whether another request holds what is left of the limit.
+    pub(crate) fn crowded(&mut self, is: bool) {
+        self.crowded = is;
     }
 
     /// How the last answer ended.

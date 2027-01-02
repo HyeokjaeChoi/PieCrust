@@ -150,17 +150,19 @@ ask --data-binary "$start\"speed\":\"fast\",${text}hi$end"
 
 pub(crate) fn cp26_request_that_waits_for_code_inside_fails_without_a_reason() -> Tried {
     // It asks Fable 5.2 for 8,192 tokens, which is about 34 cents of the 40, and leaves the answer
-    // open. The next request of pi needs at least 8 cents and gets less than 6.
+    // open. The next request of pi needs at least 8 cents and gets less than 6. pi waits for it
+    // without an end of its own.
     const SCRIPT: &str = r#"value() { sed -E "s/.*\"$1\":\"([^\"]*)\".*/\1/" "$HOME/../agent/models.json"; }
 key=$(value apiKey) url="$(value baseUrl)/v1/messages?beta=true"
 curl -sSN --noproxy '*' -H "x-api-key: $key" -H 'anthropic-version: 2023-06-01' \
     -H 'content-type: application/json' "$url" -o answer --data-binary \
     '{"model":"claude-fable-5-2","max_tokens":8192,"stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}' \
     >/dev/null 2>&1 &
-until [ -s answer ]; do sleep 0.1; done"#;
+until [ -s answer ]; do sleep 0.1; done
+cat "$HOME/../agent/settings.json""#;
     let root = Root::new()?;
     let hangs = Reply::Hang(vec![Block::Text("a")]);
-    let home = Home::new(&root, [bash(SCRIPT), hangs])?;
+    let home = Home::new(&root, [bash(SCRIPT), hangs, done()])?;
     let mut ui = home.open(home.new_session())?;
     ui.send(Command::Order(Order::Limit(Some(400_000))))?;
     ui.until(|session| session.cost().limit.is_some())?;
@@ -169,10 +171,38 @@ until [ -s answer ]; do sleep 0.1; done"#;
         told(session, &["지금 처리 중인 요청", "비용 패널"]) > 0 && session.cost().busy
     })?;
     check(!ui.session.cost().over, "the limit", ui.session.cost())?;
-    same("requests", asked(&home).len(), 2)?;
-    // pi tries again by itself, and that is told only once.
-    ui.until(|session| session.status().retry.is_some())?;
     same("told", told(&ui.session, &["지금 처리 중인 요청"]), 1)?;
+    let settings = output(&ui.session)?;
+    check(
+        settings.contains(r#""httpIdleTimeoutMs":0"#),
+        "settings",
+        settings,
+    )?;
+    // It says what for as long as it lasts, and it is the turn of the user that stands still.
+    let line = ui.session.aim().unwrap_or_default();
+    check(line.contains("끝나기를 기다립니다"), "the line", line)?;
+    same("turn", ui.session.turn(), Turn::Running)?;
+
+    // It goes by itself once there is room.
+    let limit = |ui: &mut Ui, limit| {
+        ui.send(Command::Order(Order::Limit(Some(limit))))?;
+        ui.until(|session| session.cost().limit == Some(limit))
+    };
+    limit(&mut ui, PLENTY)?;
+    ui.until(|session| !session.cost().busy && session.turn() == Turn::Idle)?;
+    same("requests", asked(&home).len(), 3)?;
+
+    // The stop ends the wait of the next one at once, and nothing was sent or spent for it.
+    limit(&mut ui, 400_000)?;
+    ui.submit("go on")?;
+    ui.until(|session| session.cost().busy)?;
+    let before = ui.session.cost().clone();
+    ui.send(Command::Abort(ui.session.run()))?;
+    ui.until(|session| session.turn() == Turn::Idle && !session.cost().busy)?;
+    let now = ui.session.cost();
+    let total = (now.spent + now.held, before.spent + before.held);
+    check(total.0 <= total.1, "the costs", total)?;
+    same("requests", asked(&home).len(), 3)?;
     ui.end()
 }
 

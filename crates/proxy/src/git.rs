@@ -87,7 +87,7 @@ impl hyper::body::Body for Stream {
     }
 }
 
-type Writer = Sender<Bytes, io::Error>;
+pub(crate) type Writer = Sender<Bytes, io::Error>;
 
 pub(crate) fn stream<Work>(kind: &str, work: impl FnOnce(Writer) -> Work) -> Answer
 where
@@ -99,10 +99,10 @@ where
     answer(
         StatusCode::OK,
         kind,
-        Either::Right(Either::Right(Stream {
+        Either::Right(Stream {
             body,
             _work: working,
-        })),
+        }),
     )
 }
 
@@ -116,7 +116,7 @@ fn answer<Content>(status: StatusCode, kind: &str, content: Content) -> Response
     answer
 }
 
-fn whole(content: impl Into<Bytes>) -> Either<Full<Bytes>, Either<crate::llm::Relay, Stream>> {
+fn whole(content: impl Into<Bytes>) -> Either<Full<Bytes>, Stream> {
     Either::Left(Full::new(content.into()))
 }
 

@@ -297,14 +297,23 @@ curl -sSN --noproxy '*' -H "x-api-key: $(value apiKey)" -H 'anthropic-version: 2
     Reply::Message(vec![Block::tool("bash", input)])
 }
 
-/// What asks past pi holds 34 cents of the 40 and never ends, so pi waits for the rest in vain.
+/// What asks past pi holds 34 cents of the 45, so pi waits for the rest. Three answers were cut off
+/// before, so this one counts in full, and pi has waited in vain.
 #[test]
 fn cp26_headless_run_that_waited_in_vain_does_not_name_the_limit() -> Tried {
-    let aside = "-o answer >/dev/null 2>&1 &\nuntil [ -s answer ]; do sleep 0.1; done";
-    let hangs = Reply::Hang(vec![Block::Text("a")]);
-    let home = RealHome::new([past_pi("", 8_192, aside), hangs])?;
+    let before = "program=$(command -v curl)
+curl() {
+    for time in 1 1 1; do \"$program\" --max-time $time \"$@\" >/dev/null 2>&1; done
+    rm answer; touch ready
+    \"$program\" --max-time 10 \"$@\"
+}";
+    let aside =
+        "-o answer >/dev/null 2>&1 &\nuntil [ -e ready ] && [ -s answer ]; do sleep 0.1; done";
+    let hangs = || Reply::Hang(vec![Block::Text("a")]);
+    let asks = past_pi(before, 8_192, aside);
+    let home = RealHome::new([asks, hangs(), hangs(), hangs(), hangs()])?;
     let Some(home) = home else { return Ok(()) };
-    let (code, out, err) = run(&home, &["-p", "x", "--max-cost", "0.4", "--json"])?;
+    let (code, out, err) = run(&home, &["-p", "x", "--max-cost", "0.45", "--json"])?;
     assert_eq!(code, 4, "{out}{err}");
     let all = events(&out);
     let end = all.last().unwrap();
@@ -313,7 +322,7 @@ fn cp26_headless_run_that_waited_in_vain_does_not_name_the_limit() -> Tried {
         event["type"] == "notice" && event.to_string().contains("지금 처리 중인 요청")
     };
     assert_eq!(all.iter().filter(said).count(), 1, "{out}");
-    assert_eq!(home.model.requests().len(), 2);
+    assert_eq!(home.model.requests().len(), 5);
     Ok(())
 }
 

@@ -5,7 +5,7 @@
 /// These are the rules from a request inside the sandbox until it goes out to the model, and of what the user hears (ADR 0015).
 ///
 /// 1. A request sets aside its cost at its most expensive, and goes out only after that is written to disk. If it does not fit in what is
-///    left of the limit after what was spent and what other requests set aside, it does not go out.
+///    left of the limit after what was spent, it does not go out. If it would fit without what other requests set aside, it waits.
 /// 2. When the answer ends, the set-aside amount is replaced by what the API says. If it says nothing, all of the set-aside amount counts as spent.
 ///    A cut-off answer is estimated. When the user did not stop it and there is a limit, it is estimated only up to `CUTS` times, and
 ///    after that all of the set-aside amount is counted. The user is told then. Only a request that went out before the user
@@ -15,15 +15,25 @@
 /// 4. If there is a limit and it cannot be written, it does not go out. Without a limit it goes out, and it shows that it could not be written.
 /// 5. If the record is damaged, nothing goes out until the user sets or removes a limit, and the damaged record
 ///    is left as it is.
-/// 6. The user is sure to hear the reason for a request that could not go out because of the limit. Once is enough until the user
+/// 6. The user is sure to hear the reason for a request that could not go out because of the limit, or that waits. Once is enough until the user
 ///    does something. No amount of other news takes this news's place. When one kind of news
 ///    is over `EACH`, it says once that there is more.
 /// 7. The mark "the limit is reached" goes away only when the user does something. It stays even if code inside gets a small request
 ///    through.
 ///
+/// 8. Requests that wait go out in the order in which they came, and a new one stands behind them. While one waits it costs nothing and sets
+///    nothing aside. Its client can leave at any moment: the user stops the work, or the connection breaks.
+/// 9. Nobody waits for nothing. The first one waits only while a request runs that has set aside what it needs, and looks again after every
+///    change of what is shown of the account, as all that wait do. Then it goes out or is refused. That every request that runs ends is the work of the proxy.
+///
 /// Not here: the calculation of cost (tables and tokens), fast mode, fallback models, time. `CUTS` is a number per hour,
 /// but here no hour passes, nor do the 10 seconds after the user stops. Unread news filling up is not here either.
 /// That an answer is never more expensive than the set-aside amount is taken as true here.
+///
+/// Two more take from the limit and never wait. They add nothing that the events here do not do already. A web search or an image is refused
+/// while anybody waits, and else when it does not fit beside what runs: that is a request that comes and whose client leaves at once, or one
+/// that runs. What the user gives to another session comes out of what is free, before those that wait: that is a lower limit for them,
+/// and a higher one if the other session is not made.
 ///
 /// Rust counterparts: `policy::cost::Ledger` for the money, `proxy::spending` for what is told.
 module spending {
@@ -52,6 +62,8 @@ module spending {
     | Counted(int)          // what the API says
     | Unsaid                // a whole answer that says nothing of its cost
     | Cut(int)              // broken off. A guess by the time that it took
+  /// A request with its number, in the order in which they came.
+  type Place = { id: int, ask: Ask }
   type Why = OverLimit | Busy | Unpriced | Damaged | NotKept
   type News =
     | Asked(Model)
@@ -70,25 +82,28 @@ module spending {
     pending: int,           // of those, the ones that still run
     guessed: int,
     cuts: int,              // answers cut inside that were guessed under a limit
-    stopped: int,           // the last request that was sent when the user stopped the work
+    stopped: Set[int],      // ran when the user stopped the work
     damaged: bool,
     unkept: bool,           // the last write failed
     over: bool,
-    busy: int,              // the dearest request that others kept from being sent. 0 is none
+    waiting: List[Place],
     told: Set[News],        // since the user did something, and every `Asked`
   }
 
   /// `works` says whether the disk takes what is written in this step.
   type Event =
-    | Arrived({ ask: Ask, works: bool })
+    | Arrived({ id: int, ask: Ask, works: bool })
+    | Again({ id: int, ask: Ask, works: bool }) // one that waits looks again
+    | Left(int)             // the client of one that waits
     | Ended({ id: int, ask: Ask, end: End, works: bool })
     | LimitSet({ limit: Limit, works: bool })
     | Spoke
-    | Stopped(int)          // the last request that was sent
+    | Stopped(Set[int])     // the requests that run
     | Closed(bool)          // the session ends by itself and writes once more, if the disk takes it
 
   type Effect =
     | Send
+    | Wait
     | Refuse(Why)
     | Write(Kept)           // tried. Before `Send` in the same step, and else at some later time
     | Tell(News)
@@ -139,22 +154,44 @@ module spending {
     held: l.held - ask.needs,
     pending: l.pending - if (ask.needs == 0) 1 else 0,
   }
-  /// It is sent. One that cost less says nothing about one that had to wait.
   pure def admit(l: Ledger, ask: Ask, works: bool): Decision =
     if (not(works) and l.limit != NoLimit) refuse(l, ask, NotKept).save(works)
-    else ignore({ ...hold(l, ask), busy: if (ask.needs >= l.busy) 0 else l.busy }).save(works).also(Send)
+    else ignore(hold(l, ask)).save(works).also(Send)
 
-  pure def arrive(l: Ledger, ask: Ask, works: bool): Decision =
+  pure def stand(l: Ledger, ask: Ask): Decision =
+    ignore(l).also(Wait).tell(NotSent({ model: ask.model, why: Busy }))
+  pure def wait(l: Ledger, place: Place): Decision = stand({ ...l, waiting: l.waiting.append(place) }, place.ask)
+  pure def leave(l: Ledger, id: int): Ledger = { ...l, waiting: l.waiting.select(other => other.id != id) }
+
+  /// Nobody came before it.
+  pure def decide(l: Ledger, place: Place, works: bool): Decision = {
+    val ask = place.ask
     if (l.damaged) refuse(l, ask, Damaged)
     else match l.limit {
       | NoLimit => admit(l, ask, works)
       | UpTo(limit) =>
           if (ask.needs == 0) refuse(l, ask, Unpriced)
           else if (l.spent + l.held + ask.needs <= limit) admit(l, ask, works)
-          else if (l.spent + ask.needs <= limit)
-            refuse({ ...l, busy: if (ask.needs > l.busy) ask.needs else l.busy }, ask, Busy)
+          else if (l.spent + ask.needs <= limit) wait(l, place)
           else refuse({ ...l, over: true }, ask, OverLimit)
     }
+  }
+  pure def arrive(l: Ledger, place: Place, works: bool): Decision =
+    if (l.waiting.length() > 0) wait(l, place) else decide(l, place, works)
+  /// It keeps its place if it has to wait on.
+  pure def again(l: Ledger, place: Place, works: bool): Decision = {
+    val d = decide(leave(l, place.id), place, works)
+    if (l.waiting.head().id != place.id or d.effects.contains(Wait)) stand(l, place.ask) else d
+  }
+
+  /// What the proxy shows of the account. Whoever waits looks again when this changes.
+  type Shown = {
+    limit: Limit, spent: int, held: int, uncounted: int, guessed: int, damaged: bool, unkept: bool, over: bool, waiting: int,
+  }
+  pure def shown(l: Ledger): Shown = {
+    limit: l.limit, spent: l.spent, held: l.held, uncounted: kept(l).uncounted, guessed: l.guessed,
+    damaged: l.damaged, unkept: l.unkept, over: l.over, waiting: l.waiting.length(),
+  }
 
   /// A request without a price costs an amount that nobody knows.
   pure def spend(l: Ledger, ask: Ask, cost: int): Ledger =
@@ -168,7 +205,7 @@ module spending {
       | Counted(cost) => ignore(spend(l, ask, cost))
       | Unsaid => ignore(spend({ ...l, guessed: l.guessed + 1 }, ask, ask.needs))
       | Cut(guess) => {
-          val counts = id > l.stopped and l.limit != NoLimit
+          val counts = not(l.stopped.contains(id)) and l.limit != NoLimit
           val after = { ...l, guessed: l.guessed + 1 }
           if (counts and l.cuts >= CUTS) ignore(spend(after, ask, ask.needs)).tell(InFull)
           else ignore(spend({ ...after, cuts: l.cuts + if (counts) 1 else 0 }, ask, guess))
@@ -178,17 +215,19 @@ module spending {
 
   /// The user did something, so what was told before may be told again.
   pure def beginAnew(l: Ledger): Ledger =
-    { ...l, over: false, busy: 0, told: l.told.filter(n => alike(n, Asked(Own))) }
+    { ...l, over: false, told: l.told.filter(n => alike(n, Asked(Own))) }
 
   pure def onEvent(l: Ledger, event: Event): Decision = match event {
-    | Arrived(a) => arrive(l, a.ask, a.works)
+    | Arrived(a) => arrive(l, { id: a.id, ask: a.ask }, a.works)
+    | Again(a) => again(l, { id: a.id, ask: a.ask }, a.works)
+    | Left(id) => ignore(leave(l, id))
     | Ended(e) => {
         val d = settle(l, e.id, e.ask, e.end)
         (if (e.end == Unreached) d else d.tell(Asked(e.ask.model))).save(e.works)
       }
     | LimitSet(s) => ignore({ ...beginAnew(l), limit: s.limit, damaged: false }).save(s.works)
     | Spoke => ignore(beginAnew(l))
-    | Stopped(last) => ignore({ ...l, stopped: last })
+    | Stopped(ids) => ignore({ ...l, stopped: ids })
     | Closed(works) => ignore(l).save(works)
   }
 
@@ -201,7 +240,7 @@ module spending {
     }
     {
       limit: k.limit, spent: k.spent, held: 0, uncounted: k.uncounted, pending: 0, guessed: k.guessed,
-      cuts: k.cuts, stopped: 0, damaged: r == Unreadable, unkept: false, over: false, busy: 0, told: Set(),
+      cuts: k.cuts, stopped: Set(), damaged: r == Unreadable, unkept: false, over: false, waiting: List(), told: Set(),
     }
   }
 
@@ -215,7 +254,8 @@ module spending {
 
   type Fault =
     | PastTheLimit
-    | NothingInTheWay       // refused, though it had to be sent, or for another reason
+    | NothingInTheWay       // refused or waits, though it had to be sent, or for another reason
+    | OutOfTurn             // before one that came earlier
     | SentUnwritten         // a request under a limit, before its cost was on the disk
     | WrittenWrong          // other numbers than these, or nothing though they have changed
     | Forgotten             // a restart counts less than was spent
@@ -226,9 +266,11 @@ module spending {
   type Watch = {
     life: int,
     dying: bool,
-    sent: int,
+    came: int,              // requests that were sent or had to wait
     names: int,             // that were made up so far
     running: int -> Ask,
+    waiting: int -> Ask,
+    woken: Set[int],        // what is shown has changed since these have looked
     limit: Limit,           // as the user set it, or found it after a restart
     damaged: bool,
     // What the answers that ended cost. One that was cut off may have cost all that was held for
@@ -242,7 +284,6 @@ module spending {
     broken: bool,           // the last write failed
     unwritten: bool,        // since a request was sent without its record, none was sent with one
     over: bool,
-    busy: int,
     heard: Set[News],       // since the user did something, and every `Asked`
     faults: Set[Fault],
   }
@@ -276,6 +317,11 @@ module spending {
     cuts: w.guesses,
   })
 
+  /// It no longer waits.
+  pure def gone(w: Watch, id: int): Watch =
+    { ...w, waiting: w.waiting.keys().exclude(Set(id)).mapBy(other => w.waiting.get(other)) }
+  pure def first(w: Watch): int = w.waiting.keys().fold(0, (acc, id) => if (acc == 0 or id < acc) id else acc)
+
   pure def noteNews(w: Watch, es: Set[Effect]): Watch = {
     val news = toldIn(es)
     { ...w, heard: w.heard.union(news) }.blame(news.intersect(w.heard) != Set(), ToldTwice)
@@ -285,6 +331,11 @@ module spending {
     if (why == Unpriced) w.heard.contains(More) or w.heard.contains(NotSent({ model: model, why: why }))
     else w.heard.exists(n => match n { | NotSent(it) => it.why == why | _ => false })
 
+  /// Whether requests that run have set aside what this one needs.
+  pure def isHeld(w: Watch, ask: Ask): bool = match w.limit {
+    | NoLimit => false
+    | UpTo(limit) => w.spent + ask.needs <= limit and w.spent + heldBy(w) + ask.needs > limit
+  }
   /// The reason why it must not be sent, from what was spent and what runs. A set of at most one.
   pure def inTheWay(w: Watch, ask: Ask, works: bool): Set[Why] =
     if (w.damaged) Set(Damaged)
@@ -293,35 +344,37 @@ module spending {
       | UpTo(limit) =>
           if (ask.needs == 0) Set(Unpriced)
           else if (w.spent + ask.needs > limit) Set(OverLimit)
-          else if (w.spent + heldBy(w) + ask.needs > limit) Set(Busy)
-          else if (not(works)) Set(NotKept)
+          else if (not(works) and not(isHeld(w, ask))) Set(NotKept)
           else Set()
     }
 
-  pure def noteArrival(before: Watch, id: int, ask: Ask, works: bool, found: Record, es: Set[Effect]): Watch = {
-    val w = { ...before, names: match ask.model {
+  /// What became of a request that came or has looked again.
+  pure def noteAnswer(before: Watch, id: int, ask: Ask, works: bool, found: Record, es: Set[Effect]): Watch = {
+    val w = { ...gone(before, id), names: match ask.model {
       | Own => before.names
       | Invented(n) => if (n > before.names) n else before.names
     } }
     val reasons = inTheWay(w, ask, works)
+    val isFirst = w.waiting.keys().forall(other => other > id)
+    val came = if (id > w.came) id else w.came
     if (es.contains(Send)) {
       val after = {
         ...w,
-        sent: w.sent + 1,
+        came: came,
         running: w.running.put(id, ask),
         unwritten: not(works) and (w.unwritten or w.limit == NoLimit),
-        busy: if (ask.needs >= w.busy) 0 else w.busy,
       }
       after
-        .blame(reasons.exists(why => why != NotKept), PastTheLimit)
+        .blame(reasons.exists(why => why != NotKept) or isHeld(w, ask), PastTheLimit)
         .blame(w.limit != NoLimit and found != truth(after), SentUnwritten)
+        .blame(not(isFirst), OutOfTurn)
     }
     else es.fold(w, (acc, e) => match e {
-      | Refuse(why) => {
-          ...acc,
-          over: acc.over or why == OverLimit,
-          busy: if (why == Busy and ask.needs > acc.busy) ask.needs else acc.busy,
-        }.blame(not(reasons.contains(why)), NothingInTheWay).blame(not(heardWhy(acc, ask.model, why)), Untold(why))
+      | Wait => { ...acc, came: came, waiting: acc.waiting.put(id, ask) }
+          .blame(isFirst and (reasons != Set() or not(isHeld(w, ask))), NothingInTheWay)
+          .blame(not(heardWhy(acc, ask.model, Busy)), Untold(Busy))
+      | Refuse(why) => { ...acc, over: acc.over or why == OverLimit }
+          .blame(not(reasons.contains(why)), NothingInTheWay).blame(not(heardWhy(acc, ask.model, why)), Untold(why))
       | _ => acc
     })
   }
@@ -348,7 +401,7 @@ module spending {
   }
 
   pure def noteUser(w: Watch): Watch =
-    { ...w, over: false, busy: 0, heard: w.heard.filter(n => alike(n, Asked(Own))) }
+    { ...w, over: false, heard: w.heard.filter(n => alike(n, Asked(Own))) }
 
   /// One event. `id` is of the request, and 0 for the user. Nobody waits for a write that comes
   /// after the event. If it is `late`, the process is killed before it is done.
@@ -356,6 +409,8 @@ module spending {
     val d = onEvent(ledger, event)
     val works = match event {
       | Arrived(a) => a.works
+      | Again(a) => a.works
+      | Left(_) => true
       | Ended(e) => e.works
       | LimitSet(s) => s.works
       | Spoke => true
@@ -363,16 +418,22 @@ module spending {
       | Closed(it) => it
     }
     val tried = writtenIn(d.effects)
+    val wakes = shown(d.ledger) != shown(ledger)
     val found = tried.filter(_ => works and not(late))
       .fold(disk, (_, record) => record)
     val w = match event {
-      | Arrived(a) => watch.noteNews(d.effects).noteArrival(id, a.ask, a.works, found, d.effects)
+      | Arrived(a) => watch.noteNews(d.effects).noteAnswer(id, a.ask, a.works, found, d.effects)
+      | Again(a) => { ...watch, woken: watch.woken.exclude(Set(id)) }.noteNews(d.effects).noteAnswer(id, a.ask, a.works, found, d.effects)
+      | Left(_) => gone(watch, id)
       | Ended(e) => watch.noteNews(d.effects).noteEnd(id, e.end)
       | LimitSet(s) => { ...noteUser(watch), limit: s.limit, damaged: false }.noteNews(d.effects)
       | Spoke => noteUser(watch).noteNews(d.effects)
       | Stopped(_) => { ...watch, mayBeCut: watch.running.keys() }
       | Closed(_) => watch
     }
+    // What it has changed by waiting is no news to itself.
+    val others = w.waiting.keys().exclude(if (d.effects.contains(Wait)) Set(id) else Set())
+    val woken = if (wakes) others else w.woken.intersect(others)
     all {
       not(watch.dying),
       works or watch.fails < FAILS and tried != Set(),
@@ -381,8 +442,8 @@ module spending {
       input' = if (FOR_REPLAY) Deliver({ id: id, event: event }) else Boot,
       effects' = if (FOR_REPLAY) d.effects else Set(),
       disk' = found,
-      watch' = (if (tried == Set()) w
-        else { ...w, broken: not(works), fails: w.fails + if (works) 0 else 1, dying: late }
+      watch' = (if (tried == Set()) { ...w, woken: woken }
+        else { ...w, woken: woken, broken: not(works), fails: w.fails + if (works) 0 else 1, dying: late }
       ).blame(not(w.damaged) and tried != Set(truth(w)) and (tried != Set() or truth(w) != truth(watch)), WrittenWrong),
     }
   }
@@ -393,8 +454,8 @@ module spending {
     effects' = Set(),
     disk' = Readable(NOTHING),
     watch' = {
-      life: 1, dying: false, sent: 0, names: 0, running: Map(), limit: NoLimit, damaged: false, spent: 0,
-      guesses: 0, mayBeCut: Set(), uncounted: 0, guessed: 0, fails: 0, broken: false, unwritten: false, over: false, busy: 0,
+      life: 1, dying: false, came: 0, names: 0, running: Map(), waiting: Map(), woken: Set(), limit: NoLimit, damaged: false, spent: 0,
+      guesses: 0, mayBeCut: Set(), uncounted: 0, guessed: 0, fails: 0, broken: false, unwritten: false, over: false,
       heard: Set(), faults: Set(),
     },
   }
@@ -405,10 +466,19 @@ module spending {
     nondet ask = which.oneOf()
     nondet works = disks.oneOf()
     all {
-      watch.sent < REQUESTS,
+      watch.came < REQUESTS,
       watch.running.keys().size() < TOGETHER,
-      deliver(watch.sent + 1, Arrived({ ask: ask, works: works }), false),
+      deliver(watch.came + 1, Arrived({ id: watch.came + 1, ask: ask, works: works }), false),
     }
+  }
+  action looksAgain(ids: Set[int], disks: Set[bool]): bool = {
+    nondet id = ids.oneOf()
+    nondet works = disks.oneOf()
+    deliver(id, Again({ id: id, ask: watch.waiting.get(id), works: works }), false)
+  }
+  action leaves(ids: Set[int]): bool = {
+    nondet id = ids.oneOf()
+    deliver(id, Left(id), false)
   }
   action ended(ids: Set[int], how: Set[End], disks: Set[bool], lates: Set[bool]): bool = {
     nondet id = ids.oneOf()
@@ -425,10 +495,10 @@ module spending {
     deliver(0, LimitSet({ limit: limit, works: works }), late)
   }
   action speak: bool = deliver(0, Spoke, false)
-  action stop: bool = all { watch.running != Map(), deliver(0, Stopped(watch.sent), false) }
+  action stop: bool = all { watch.running != Map(), deliver(0, Stopped(watch.running.keys()), false) }
   action close(disks: Set[bool]): bool = {
     nondet works = disks.oneOf()
-    all { watch.running == Map(), deliver(0, Closed(works), false) }
+    all { watch.running == Map(), watch.waiting == Map(), deliver(0, Closed(works), false) }
   }
 
   /// The process is killed. What ran may cost all that was held for it. From then on the numbers
@@ -449,6 +519,8 @@ module spending {
         life: watch.life + 1,
         dying: false,
         running: Map(),
+        waiting: Map(),
+        woken: Set(),
         limit: said.limit,
         damaged: found == Unreadable,
         spent: said.spent,
@@ -459,7 +531,6 @@ module spending {
         broken: false,
         unwritten: false,
         over: false,
-        busy: 0,
         heard: Set(),
       }.blame(found != Unreadable and not(watch.damaged) and
         if (watch.broken or watch.dying) not(watch.unwritten) and (said.spent < due.spent or said.uncounted < due.uncounted)
@@ -476,6 +547,8 @@ module spending {
 
   action step = any {
     arrives(named, ANY),
+    looksAgain(watch.woken, ANY),
+    leaves(watch.waiting.keys()),
     ended(watch.running.keys(), ENDS, ANY, ANY),
     setLimit(limits, ANY, ANY),
     speak,
@@ -492,7 +565,7 @@ module spending {
   invariant refusedForAReason = not(watch.faults.contains(NothingInTheWay))
   /// 1 and 4.
   invariant writtenBeforeSent = not(watch.faults.contains(SentUnwritten))
-  /// 2. What runs is held for, and what has ended is counted or guessed, not twice and not less
+  /// 2 and 8. What runs is held for, what waits is not, and what has ended is counted or guessed, not twice and not less
   /// than ADR 0015 lets go.
   invariant everyEndIsCounted = and {
     ledger.held == heldBy(watch),
@@ -517,7 +590,13 @@ module spending {
     watch.heard.forall(n => watch.heard.filter(other => alike(other, n)).size() <= EACH)
   /// 7.
   invariant overUntilTheUserActs = ledger.over == watch.over
-  invariant busyUntilOneAsDearIsSent = ledger.busy == watch.busy
+  /// 8.
+  invariant servedInOrder = not(watch.faults.contains(OutOfTurn))
+  invariant whoLeftIsGone =
+    ledger.waiting.foldl(Set(), (acc, place) => acc.union(Set(place.id))) == watch.waiting.keys()
+  /// 9. With that every wait ends, because every request that runs does.
+  invariant nobodyWaitsForNothing = watch.waiting == Map() or watch.woken.contains(first(watch)) or
+    heldBy(watch) > 0 and isHeld(watch, watch.waiting.get(first(watch)))
 
   // Reachable states, so that an empty model fails.
   def heardOf(why: Why): bool = watch.heard.exists(n => match n { | NotSent(it) => it.why == why | _ => false })
@@ -525,7 +604,9 @@ module spending {
   observation twoRunBesideEachOther = watch.running.keys().size() == 2 and watch.limit != NoLimit
   observation refusedByTheLimit = watch.over
   observation cheapOneAfterARefusal = watch.over and watch.running != Map()
-  observation waitsForAnother = watch.busy > 0
+  observation waitsForAnother = watch.waiting != Map() and watch.woken == Set()
+  observation twoWait = watch.waiting.keys().size() == 2
+  observation secondOneWaitsAlone = watch.waiting.keys().size() == 1 and watch.came > 2 and first(watch) == watch.came
   observation unpricedUnderALimit = heardOf(Unpriced)
   observation diskIsFull = heardOf(NotKept)
   observation stoppedByTheUser = watch.guessed > watch.guesses and watch.limit != NoLimit and watch.mayBeCut != Set()
