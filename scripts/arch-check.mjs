@@ -68,7 +68,7 @@ const CRATES = {
   },
   'piecrust-session': {
     deps: ['piecrust-boundary', 'piecrust-core', 'piecrust-pi', 'piecrust-protocol', 'serde_json', 'tokio'],
-    dev: ['piecrust-client', 'piecrust-proxy', 'piecrust-sandbox', 'piecrust-testkit'],
+    dev: ['piecrust-client', 'piecrust-proxy', 'piecrust-sandbox', 'piecrust-testkit', 'secrecy'],
   },
 };
 const CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index';

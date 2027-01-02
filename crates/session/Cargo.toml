@@ -35,5 +35,9 @@ piecrust-proxy = { version = "0.0.0", path = "../proxy", features = ["fake-outsi
 piecrust-sandbox = { version = "0.0.0", path = "../sandbox" }
 piecrust-testkit = { version = "0.0.0", path = "../testkit" }
 
+[target.'cfg(unix)'.dev-dependencies]
+# The example `prompt_cache` gives the key to a pi that it starts itself.
+secrecy = "0.10.3"
+
 [lints]
 workspace = true
