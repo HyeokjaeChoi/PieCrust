@@ -258,8 +258,7 @@ fn cp12_session_cannot_be_found_or_another_one_opens() {
     ui.draw();
     let (row, _) = ui.find("질문 1").unwrap();
     let about = &ui.rows()[row + 1];
-    // Its process lives, and nobody has said that a run goes on.
-    for part in ["열려 있음", "1시간 전", "~/work/s1"] {
+    for part in ["지금 열린 세션", "1시간 전", "~/work/s1"] {
         assert!(about.contains(part), "{about}");
     }
     let (row, _) = ui.find("질문 0").unwrap();
