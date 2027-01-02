@@ -38,6 +38,12 @@ impl Folder {
         Dictation::with(engine, &self.0.join("made"))
     }
 
+    /// Until the recorder has written the sound of this recording.
+    fn hears(&self) {
+        let wrote = self.0.join("recorder.wrote");
+        until("the sound", || fs::remove_file(&wrote).ok());
+    }
+
     fn left(&self) -> usize {
         fs::read_dir(self.0.join("made")).map_or(0, Iterator::count)
     }
@@ -49,8 +55,9 @@ impl Drop for Folder {
     }
 }
 
-/// A tenth of a second of silence and more, then it records on.
-const RECORDS: &str = "/usr/bin/head -c 32000 /dev/zero; exec /bin/sleep 30";
+/// A tenth of a second of silence and more, then it records on. What it has written is read to the
+/// end, also when it is stopped right after that.
+const RECORDS: &str = "/usr/bin/head -c 32000 /dev/zero; : >\"$0.wrote\"; exec /bin/sleep 30";
 
 fn until<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -79,8 +86,8 @@ fn issue_73_what_was_said_becomes_one_clean_line() {
         "for last; do :; done; /usr/bin/head -c 4 \"$last\"; printf '\\n run\\t \\033tests\\n'";
     let mut dictation = folder.dictation(RECORDS, whisper);
     listening(&mut dictation);
-    // The recorder has had the time to write. A recording of nothing says nothing.
-    thread::park_timeout(Duration::from_millis(300));
+    // A recording of nothing says nothing.
+    folder.hears();
     dictation.toggle();
     let words = until("the words", || dictation.poll());
     assert_eq!(words, "RIFF run ␛tests");
@@ -209,7 +216,7 @@ fn issue_73_dropping_the_dictation_waits_until_whisper_is_gone() {
     let whisper = format!("echo $$ > {}; exec /bin/sleep 30", pid.display());
     let mut dictation = folder.dictation(RECORDS, &whisper);
     listening(&mut dictation);
-    thread::park_timeout(Duration::from_millis(300));
+    folder.hears();
     dictation.toggle();
     let pid = until("whisper", || {
         fs::read_to_string(&pid).ok()?.trim().parse::<u32>().ok()
@@ -449,9 +456,9 @@ fn answer(session: &mut Session, text: &str) {
 }
 
 /// Listening, with sound in the recording.
-fn listens(dictation: &mut Dictation) {
+fn listens(folder: &Folder, dictation: &mut Dictation) {
     listening(dictation);
-    thread::park_timeout(Duration::from_millis(300));
+    folder.hears();
 }
 
 /// The process that reads, once it has been given `words`.
@@ -610,7 +617,7 @@ fn issue_107_words_are_sent_only_if_a_press_ended_them() {
     let folder = Folder::new("talk-send");
     let session = Session::default();
     let mut dictation = talking(&folder, &session);
-    listens(&mut dictation);
+    listens(&folder, &mut dictation);
     dictation.toggle();
     until("the words", || dictation.poll());
     assert!(dictation.sends_now());
@@ -619,16 +626,17 @@ fn issue_107_words_are_sent_only_if_a_press_ended_them() {
     dictation.limit = Duration::from_secs(2);
     dictation.toggle();
     until("the words", || dictation.poll());
+    folder.hears();
     assert!(!dictation.sends_now());
     // A card ends it.
     dictation.limit = LIMIT;
-    listens(&mut dictation);
+    listens(&folder, &mut dictation);
     dictation.cut();
     until("the words", || dictation.poll());
     assert!(!dictation.sends_now());
     // Without the conversation nothing is sent by a press either.
     dictation.converse(&session);
-    listens(&mut dictation);
+    listens(&folder, &mut dictation);
     dictation.toggle();
     until("the words", || dictation.poll());
     assert!(!dictation.sends_now());
