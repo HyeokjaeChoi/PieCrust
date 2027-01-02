@@ -87,7 +87,7 @@ fn budget_long_conversation_fills_memory() {
 #[test]
 fn budget_running_work_draws_more_than_once_a_second() {
     let mut ui = Ui::after(80, 24, fixtures::prompt("시작"));
-    let mut now = Instant::now() + Duration::from_secs(5);
+    let mut now = ui.now + Duration::from_secs(5);
     ui.app.tick(now);
     ui.draw();
     let mut frames = 0;
