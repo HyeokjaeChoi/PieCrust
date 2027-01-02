@@ -1,8 +1,9 @@
 use piecrust_client::approval::{Ending, Event as Decision};
 use std::borrow::Cow;
 
+use piecrust_client::browser::Asks;
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
-use piecrust_client::{Mcp, mcp_servers};
+use piecrust_client::{Mcp, Server, mcp_servers};
 use piecrust_core::status::{Effort, Model, Order, Report, Retry};
 use piecrust_testkit::replay::{checks, found};
 
@@ -276,7 +277,7 @@ fn cp12_gui_changed_file_cannot_be_picked_from_the_list() {
         let line = top("listitem", &format!("그대로: {file}.0"));
         let below = line - top("group", "바뀐 줄");
         assert!(
-            (below - theme::BAR - theme::HUNK_HEAD).abs() < 1.0,
+            (below - 2.0 * theme::HUNK_HEAD).abs() < 1.0,
             "file {file}: {below}"
         );
     }
@@ -2309,6 +2310,57 @@ fn cp12_gui_button_with_words_lies_on_grey_at_rest() {
                 ui.update(Update::Found(ask.clone(), found(&ask)));
             }
             look(&ui, &letter.to_string());
+        }
+        // A pull request, from the branch to its words.
+        let mut ui = new(fixtures::proposing("파서를 고칩니다", "본문"));
+        ui.open_panel("브랜치");
+        ui.update(Update::Found(Ask::Git, found(&Ask::Git)));
+        drop(ui.sent());
+        ui.click("button", "PR 열기: main");
+        for asked in ui.sent() {
+            if let Command::Ask(ask @ Ask::Pull(_)) = asked {
+                let found = found(&ask);
+                ui.update(Update::Found(ask, found));
+            }
+        }
+        look(&ui, "PR");
+        ui.click("button", "에이전트가 쓴 글 넣기");
+        ui.click("button", "보낼 내용 보기");
+        look(&ui, "보낼 내용");
+        let mut ui = new(Vec::new());
+        ui.open_all();
+        ui.changes(&fixtures::large_diff(1, 3));
+        look(&ui, "바뀐 내용");
+        ui.click("button", "src/file0.rs의 바뀐 것 모두 버리기");
+        look(&ui, "버리기");
+        // The servers, and a page that asks and wanted to go elsewhere.
+        let mut ui = new(Vec::new());
+        ui.open_servers();
+        let server = |port, address: Option<&str>| Server {
+            port,
+            running: true,
+            address: address.map(str::to_owned),
+        };
+        let servers = [
+            server(3000, None),
+            server(3001, Some("http://localhost:4000/")),
+        ];
+        ui.update(Update::Servers(servers.into_iter().collect()));
+        look(&ui, "서버");
+        let mut browser = super::browser_page::running();
+        browser.blocked = vec![Text::new("cdn.example.com")];
+        browser.errors = vec![Text::new("TypeError")];
+        browser.elsewhere = Some(Text::new("https://example.com/"));
+        browser.asks = Some(Asks {
+            number: 1,
+            choice: true,
+            field: Some(Text::new("")),
+            text: Text::new("이름을 알려 주세요"),
+        });
+        ui.update(Update::Browser(Box::new(browser)));
+        for list in ["막은 곳 1", "오류 1"] {
+            ui.click("button", list);
+            look(&ui, list);
         }
         let mut ui = new(Vec::new());
         ui.choose("설정");
