@@ -328,3 +328,20 @@ fn cp10_gui_field_is_there_without_a_store() {
     ui.asks(&fixtures::questions()[0].0);
     assert!(ui.is_asking());
 }
+
+/// The field cuts what is too long without a word. Then half a key takes the place of a whole one.
+#[test]
+fn cp10_gui_long_key_is_cut_and_stored() {
+    for blank in ["", " ", "   ", "\t"] {
+        let mut ui = Ui::new(USUAL);
+        ui.open_field(&MINIMAX);
+        ui.paste(&format!("{blank}{}", "k".repeat(1100)));
+        ui.press(Key::Enter);
+        assert!(
+            ui.shows("1024자보다 깁니다"),
+            "{blank:?}: {:#?}",
+            ui.texts()
+        );
+        assert_eq!(ui.stored(0), [], "{blank:?}");
+    }
+}
