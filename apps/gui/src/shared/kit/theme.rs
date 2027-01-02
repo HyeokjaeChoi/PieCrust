@@ -269,6 +269,9 @@ pub(crate) const PROGRESS: f32 = 4.0;
 /// The shield of the card that asks for a yes.
 pub(crate) const SEAL: f32 = 20.0;
 pub(crate) const CODE: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0).mono();
+/// What a Hangul syllable of the code font gives up of each of its two cells, as a part of the
+/// size: they are 1.056, and it needs 0.892, as in the font of the text.
+pub(crate) const HANGUL_IN_CODE: f32 = -0.082;
 /// The shell. Its lines stand close, as those of a terminal do.
 pub(crate) const TERMINAL: TextStyle = TextStyle::new(13.0, REGULAR).lh(18.0).mono();
 /// The width of a Latin letter in it and the height of a line. A Hangul syllable is two cells.

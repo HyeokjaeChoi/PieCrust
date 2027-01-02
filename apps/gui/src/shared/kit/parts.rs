@@ -7,8 +7,9 @@ use std::rc::Rc;
 use piecrust_core::makers::MAKERS;
 use piecrust_core::status::Step;
 use rune::{
-    Anim, Color, Cursor, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase, ScrollSpec, Span,
-    Spring, TextHighlight, TextStyle, Transition, Tx, col, el, icon, row, text,
+    Anim, Color, Cursor, El, Family, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase,
+    ScrollSpec, Span, SpanStyle, Spring, TextHighlight, TextStyle, Transition, Tx, col, el, icon,
+    row, text,
 };
 use rune_kit::headless::{TabItem, Tabs};
 use rune_kit::{
@@ -24,6 +25,7 @@ use super::theme::{self, Ground, Kit};
 pub(crate) fn label(words: impl Into<String>, font: TextStyle, color: rune::Color) -> El {
     let words = words.into();
     text(words.clone())
+        .span_styles(hangul_in(&words, font))
         .help_when_truncated(words)
         .font(font)
         .color(color)
@@ -39,14 +41,47 @@ pub(crate) fn path(path: &str, font: TextStyle, color: rune::Color) -> El {
 
 /// One line that is always whole, such as a state.
 pub(crate) fn tag(words: impl Into<String>, font: TextStyle, color: rune::Color) -> El {
-    text(words.into()).font(font).color(color)
+    let words = words.into();
+    let hangul = hangul_in(&words, font);
+    text(words).span_styles(hangul).font(font).color(color)
+}
+
+/// The Hangul of words in a code font at its own width, and not two cells wide as the font has it.
+/// Latin letters stay on their cells. The terminal and the diff are grids and do not come here, and
+/// what a yes is for keeps its columns (CP-13).
+fn hangul_in(words: &str, font: TextStyle) -> Vec<SpanStyle> {
+    match font.family {
+        Family::Mono if font != theme::APPROVAL_VALUE => {
+            own_width(words, 0..words.len(), font.size)
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The same for a part of `words` that is in the code font. rune puts a wide letter into two cells
+/// and in their middle, and takes the spacing for each of them.
+fn own_width(words: &str, code: Range<usize>, size: f32) -> Vec<SpanStyle> {
+    let part = words.get(code.clone()).unwrap_or_default();
+    if part.is_ascii() {
+        return Vec::new();
+    }
+    let other = |letter: char| !matches!(letter, '가'..='힣' | 'ㄱ'..='ㆎ');
+    let runs = part.split(other).filter(|run| !run.is_empty());
+    let runs = runs.filter_map(|run| {
+        let at = part.substr_range(run)?;
+        let at = SpanStyle::new(code.start + at.start, code.start + at.end);
+        Some(at.letter_spacing(theme::HANGUL_IN_CODE * size))
+    });
+    runs.collect()
 }
 
 /// Text that wraps, inside a long word too, and that can be selected.
 pub(crate) fn paragraph(words: impl Into<String>, font: TextStyle, color: rune::Color) -> El {
     let words = words.into();
     let whole = korean_words(&words);
+    let hangul = hangul_in(&words, font);
     text(words)
+        .span_styles(hangul)
         .font(font)
         .color(color)
         .wrap_anywhere()
@@ -56,16 +91,30 @@ pub(crate) fn paragraph(words: impl Into<String>, font: TextStyle, color: rune::
         .min_w(0.0)
 }
 
+/// Prose in which the parts at `code` are in the code font.
+fn with_code(words: String, code: Vec<Range<usize>>, font: TextStyle, color: rune::Color) -> El {
+    let hangul = code.iter().cloned();
+    let hangul = hangul.flat_map(|part| own_width(&words, part, font.size));
+    let hangul: Vec<_> = hangul.collect();
+    let spans = code
+        .into_iter()
+        .map(|part| Span::new(part.start, part.end).mono());
+    let spans: Vec<_> = spans.collect();
+    paragraph(words, font, color)
+        .spans(spans)
+        .span_styles(hangul)
+}
+
 /// Prose that ends in names from code. The names are in the code font, and the prose is not.
 pub(crate) fn named(words: &str, names: &[String], font: TextStyle, color: rune::Color) -> El {
     let mut all = words.to_owned();
     let mut spans = Vec::new();
     for (nth, name) in names.iter().enumerate() {
         all.push_str(if nth == 0 { " " } else { ", " });
-        spans.push(Span::new(all.len(), all.len() + name.len()).mono());
+        spans.push(all.len()..all.len() + name.len());
         all.push_str(name);
     }
-    paragraph(all, font, color).spans(spans)
+    with_code(all, spans, font, color)
 }
 
 /// Text in which the words between backticks are names from code: they stand in the code font,
@@ -78,11 +127,11 @@ pub(crate) fn coded(words: &str, font: TextStyle, color: rune::Color) -> El {
     let mut spans = Vec::new();
     for (nth, part) in words.split('`').enumerate() {
         if nth % 2 == 1 {
-            spans.push(Span::new(all.len(), all.len() + part.len()).mono());
+            spans.push(all.len()..all.len() + part.len());
         }
         all.push_str(part);
     }
-    paragraph(all, font, color).spans(spans)
+    with_code(all, spans, font, color)
 }
 
 /// The same with the marks left in, for words that are shown letter for letter.
@@ -92,8 +141,8 @@ pub(crate) fn literal(words: &str, font: TextStyle, color: rune::Color) -> El {
         (pairs, []) => pairs.iter(),
         _ => [].iter(),
     };
-    let spans = spans.map(|[from, to]| Span::new(*from, to + 1).mono());
-    paragraph(words, font, color).spans(spans.collect::<Vec<_>>())
+    let code = spans.map(|[from, to]| *from..to + 1).collect();
+    with_code(words.to_owned(), code, font, color)
 }
 
 /// A sentence of ours with names in it that somebody else chose, as `quoted` writes them. They
@@ -106,7 +155,7 @@ pub(crate) fn foreign(words: &str, font: TextStyle, color: rune::Color) -> El {
         match (letter, begun) {
             ('"', None) => begun = Some(all.len()),
             ('"', Some(from)) => {
-                spans.push(Span::new(from, all.len()).mono());
+                spans.push(from..all.len());
                 begun = None;
             }
             (letter, _) => {
@@ -121,7 +170,7 @@ pub(crate) fn foreign(words: &str, font: TextStyle, color: rune::Color) -> El {
     if begun.is_some() {
         return paragraph(words, font, color);
     }
-    paragraph(all, font, color).spans(spans).label(words)
+    with_code(all, spans, font, color).label(words)
 }
 
 /// Where the Korean words are that a line should not break, as it does not break Latin ones. rune
