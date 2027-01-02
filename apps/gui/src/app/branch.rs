@@ -37,18 +37,12 @@ const ROW: f32 = 20.0;
 const PITCH: f32 = ROW + S2;
 /// What a window with the list of files needs for all that is not the list.
 const AROUND: f32 = 464.0;
-const ABOUT: [&str; 2] = [
-    "앞의 대화로 새 세션을 만들고, 메시지는 입력란에 넣습니다.",
-    "대화만이면 이 세션은 그대로 남고, 파일은 바뀌지 않습니다.",
-];
+const ABOUT: &str = "앞의 대화로 새 세션을 만들고, 메시지는 입력란에 넣습니다. 대화만이면 이 세션은 \
+                     그대로 남고, 파일은 바뀌지 않습니다.";
 const ENDS: &str = "이 세션은 실행 중인 작업, 터미널과 함께 끝납니다.";
-/// What the user agrees to who has files put back. All but the end of the session are notes.
-const CONFIRMS: [&str; 4] = [
-    "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
-    ENDS,
-    "커밋과 이미 밖으로 나간 것은 되돌리지 않습니다.",
-    "지금 파일은 30일 동안 남습니다.",
-];
+/// The rest of what the user agrees to who has files put back.
+const NOTES: &str = "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다. 커밋과 \
+                     이미 밖으로 나간 것은 되돌리지 않습니다. 지금 파일은 30일 동안 남습니다.";
 
 pub(super) struct Place {
     /// The yes of what it shows now. Anew whenever that changes.
@@ -403,8 +397,7 @@ pub(super) fn view(
     match listing {
         None => {
             if place.prompt.is_some() {
-                let about = ABOUT.map(|line| paragraph(line, theme::NOTE, k.fg.muted));
-                body = body.child(col().key("about").w_full().gap(S1).children(about));
+                body = body.child(paragraph(ABOUT, theme::NOTE, k.fg.muted).key("about"));
             }
             if place.prompt.is_none()
                 && matches!(&place.ways, Some(Ok(ways)) if ways.ways.is_empty())
@@ -656,11 +649,9 @@ fn files(mut body: El, list: &List, window: f32, k: &Kit) -> El {
         .children(nameless);
     body = body.child(scrolling_marked(k, rows));
     if list.count() > 0 {
-        let confirms = CONFIRMS.map(|line| match line == ENDS {
-            true => paragraph(line, theme::NOTE, k.fg.neutral),
-            false => about(line, k),
-        });
-        body = body.child(col().key("confirms").w_full().gap(S1).children(confirms));
+        let ends = paragraph(ENDS, theme::NOTE, k.fg.neutral);
+        let confirms = col().key("confirms").w_full().gap(S1);
+        body = body.child(confirms.child(ends).child(about(NOTES, k)));
     }
     body
 }

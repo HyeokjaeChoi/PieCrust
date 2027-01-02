@@ -22,11 +22,10 @@ const WAY: &str = "1분 전 · 파일 3개 · 30일 남음";
 const OTHERS: &str = "이전 내용으로 · Cargo.lock";
 const STAYS: &str = "그대로 둡니다 · docs/latest";
 const CHOSEN: [&str; 3] = ["src/parser.rs", "src/lines.rs", "tests/windows.txt"];
-const CONFIRMS: [&str; 4] = [
-    "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
+const CONFIRMS: [&str; 2] = [
     "이 세션은 실행 중인 작업, 터미널과 함께 끝납니다.",
-    "커밋과 이미 밖으로 나간 것은 되돌리지 않습니다.",
-    "지금 파일은 30일 동안 남습니다.",
+    "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다. 커밋과 이미 밖으로 \
+     나간 것은 되돌리지 않습니다. 지금 파일은 30일 동안 남습니다.",
 ];
 
 fn asked_points(ui: &Ui) -> At {
