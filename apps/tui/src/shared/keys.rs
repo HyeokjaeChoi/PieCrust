@@ -2,8 +2,8 @@
 //! that it compares keys with, so the two cannot drift apart.
 //!
 //! No binding is a bare letter: with a Korean input source the terminal sends `ㅂ` for `q`. `?`,
-//! `[` and `]` are the same in both, and each letter, `x` on the page of jobs and `s` and `a` on
-//! the page of memory, is bound with what the Korean one sends in its place. Raw mode turns off the terminal's own meaning of Ctrl+S.
+//! `[` and `]` are the same in both, and each letter, `x` on the pages of jobs and of side
+//! questions and `s` and `a` on the page of memory, is bound with what the Korean one sends in its place. Raw mode turns off the terminal's own meaning of Ctrl+S.
 //!
 //! Ctrl+Y, Ctrl+N and Ctrl+X answer an approval and must not agree to anything elsewhere.
 
@@ -275,7 +275,8 @@ pub(crate) const PREVIOUS_FILE: Key = key(
 pub(crate) const NEXT_HUNK: Key = key("]", "다음 묶음", &[(KeyCode::Char(']'), NONE)]);
 pub(crate) const PREVIOUS_HUNK: Key = key("[", "이전 묶음", &[(KeyCode::Char('['), NONE)]);
 
-/// On a job that runs. With a Korean input source the same key types `ㅌ`.
+/// On a job that runs, and on a side question. With a Korean input source the same key types
+/// `ㅌ`.
 pub(crate) const STOP_JOB: Key = key(
     "x",
     "멈추기",
@@ -347,6 +348,23 @@ pub(crate) const DISCARD: Key = key(
     "Delete",
     "버리기",
     &[(KeyCode::Backspace, NONE), (KeyCode::Delete, NONE)],
+);
+// On the page of the plugins.
+pub(crate) const INSTALL: Key = key(
+    "i",
+    "폴더에서 설치",
+    &[(KeyCode::Char('i'), NONE), (KeyCode::Char('ㅑ'), NONE)],
+);
+pub(crate) const READ_AGAIN: Key = key(
+    "r",
+    "다시 읽기",
+    &[(KeyCode::Char('r'), NONE), (KeyCode::Char('ㄱ'), NONE)],
+);
+/// Not Enter, which would turn on what somebody only wanted to look at.
+pub(crate) const TURN_ON: Key = key(
+    "s",
+    "확인하고 켜기",
+    &[(KeyCode::Char('s'), NONE), (KeyCode::Char('ㄴ'), NONE)],
 );
 /// On the page of memory, and only for what is picked there.
 pub(crate) const KEEP_NOTE: Key = key(

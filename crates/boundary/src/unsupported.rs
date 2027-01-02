@@ -9,6 +9,7 @@ use std::time::Duration;
 #[cfg(not(unix))]
 use piecrust_core::{FilePath, Text};
 use piecrust_policy::makers::Maker;
+use piecrust_policy::search::By;
 #[cfg(not(unix))]
 use piecrust_protocol::files;
 #[cfg(not(unix))]
@@ -174,6 +175,14 @@ impl Hooks {
     ) -> Result<piecrust_protocol::plugins::Plugins, String> {
         match self.0 {}
     }
+
+    pub fn folder(&self, _path: &str) -> Result<piecrust_protocol::plugins::Candidate, String> {
+        match self.0 {}
+    }
+
+    pub fn file(&self, _hash: &Text, _path: &Text) -> Result<Text, String> {
+        match self.0 {}
+    }
 }
 
 /// Never made on this system.
@@ -239,6 +248,10 @@ impl Started {
         match self.never {}
     }
 
+    pub async fn advice(&self, _on: bool) -> io::Result<()> {
+        match self.never {}
+    }
+
     pub fn opening(&self, _model: &str) -> Option<std::future::Ready<Result<(), Refusal>>> {
         match self.never {}
     }
@@ -247,11 +260,14 @@ impl Started {
         match self.never {}
     }
 
-    pub fn opening_search(&self) -> Option<std::future::Ready<Result<(), Refusal>>> {
+    pub fn opening_search(
+        &self,
+        _by: &'static By,
+    ) -> Option<std::future::Ready<Result<(), Refusal>>> {
         match self.never {}
     }
 
-    pub fn search(&self, _on: bool) {
+    pub fn search(&self, _by: Option<&'static By>) {
         match self.never {}
     }
 

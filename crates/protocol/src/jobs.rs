@@ -12,11 +12,12 @@ use serde::{Deserialize, Serialize};
 
 /// The name of the note.
 pub const NOTE: &str = "jobs";
-/// The name of the note about the explorers, which are a second model inside.
+/// The name of the note about the explorers, which are a second model inside. The user's own agents
+/// and the models that give advice are in it too: they are run, shown and stopped the same way.
 pub const EXPLORERS: &str = "explore";
 /// Over the explorers. They run with the rights of the agent, so this promises nothing.
-pub const EXPLORERS_ARE: &str =
-    "읽기만 하도록 꾸민 탐색자입니다. 샌드박스와 권한은 에이전트와 같습니다.";
+pub const EXPLORERS_ARE: &str = "에이전트가 부른 탐색자, 내 에이전트, 조언입니다. 탐색자와 조언은 읽기만 하도록 꾸몄습니다. \
+     샌드박스와 권한은 모두 에이전트와 같습니다.";
 
 /// Under the jobs inside, because the list says less than everything.
 pub const NOT_ALL: &str =
@@ -53,10 +54,19 @@ impl Sourced for Explorers {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Explorer {
-    /// In quotes and on one line, like the task: code inside chose both.
-    pub model: Text,
+    /// Which one of the user's agents it is, or that it gives advice, and its model. What is in
+    /// quotes was chosen by code inside, like the task. All of it is on one line.
+    pub who: Text,
     /// Its task in the place of the command, and what it did and answered in that of the output.
     pub job: Job,
+}
+
+/// What one of [`Explorers`] is that is no explorer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+enum Role {
+    /// One of the user's own, with this name.
+    Agent(String),
+    Advice,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -177,6 +187,7 @@ struct Told {
     output: Vec<String>,
     /// An explorer says which.
     model: Option<String>,
+    role: Option<Role>,
 }
 
 impl Told {
@@ -235,10 +246,15 @@ impl Explorers {
         };
         let note: Note = serde_json::from_str(note.as_str()).map_err(|_| UNREADABLE)?;
         let each = |mut one: Told| {
-            let model = Text::new(&quoted(&one.model.take().ok_or(UNREADABLE)?));
+            let model = quoted(&one.model.take().ok_or(UNREADABLE)?);
+            let who = Text::new(&match one.role.take() {
+                None => model,
+                Some(Role::Agent(name)) => format!("내 에이전트 {} · {model}", quoted(&name)),
+                Some(Role::Advice) => format!("조언 · {model}"),
+            });
             one.command = quoted(&one.command);
             let (id, job) = one.job(session);
-            Ok::<_, &str>((id, Explorer { model, job }))
+            Ok::<_, &str>((id, Explorer { who, job }))
         };
         Ok(Self {
             missing: note.missing,

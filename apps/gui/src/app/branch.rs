@@ -12,13 +12,16 @@ use super::{App, Dialog};
 use crate::pages::sessions::age_text;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Button, Checkbox, Dialog as Card, El, Kit, TRASH, boxed, button, chevron, col, failed, label,
-    mark, paragraph, primary, raised, row, scrolling, side_row, tag,
+    Button, Checkbox, Dialog as Card, El, Kit, TRASH, Tx, boxed, button, chevron, col, failed,
+    label, mark, paragraph, primary, raised, row, scrolling, side_row, tag,
 };
 use crate::shared::panel::source_mark;
+use crate::shared::sight::Held;
 
 /// How a button of the kit looks.
 type Look_ = fn(&str, &Kit) -> Button;
+/// What a press on one does.
+type Does = Box<dyn Fn(&mut App, &mut Tx)>;
 
 /// Said when the answer came after the user had closed the place.
 const LISTED: &str = "새 세션은 세션 목록에서 열 수 있습니다";
@@ -48,6 +51,8 @@ const CONFIRMS: [&str; 4] = [
 ];
 
 pub(super) struct Place {
+    /// The yes of what it shows now. Anew whenever that changes.
+    pub(super) held: Held,
     /// The message that a new session begins before. None where only putting back can be undone.
     prompt: Option<Prompt>,
     /// The times that files were put back. None until they have come.
@@ -151,6 +156,7 @@ impl App {
 
     fn open_place(&mut self, prompt: Option<Prompt>, ways: Option<Result<WaysBack, Text>>) {
         self.dialog = Some(Dialog::Branch(Box::new(Place {
+            held: Held::default(),
             prompt,
             ways,
             list: None,
@@ -187,6 +193,7 @@ impl App {
                     _ => None,
                 };
                 place.ways = Some(ways);
+                place.held = Held::default();
                 if let Some(run) = only {
                     self.list_files(At::Restore(run));
                 }
@@ -209,6 +216,7 @@ impl App {
         }
         let sent = self.desk.send(Command::Ask(Ask::Points(at)));
         place.refused = None;
+        place.held = Held::default();
         place.list = Some(List {
             at,
             look: sent.err().map(|why| Err(Text::new(why))),
@@ -225,6 +233,7 @@ impl App {
             let files = look.iter().flat_map(|look| &look.files);
             list.chosen = files.map(|file| file.mark == Mark::Chosen).collect();
             list.look = Some(look);
+            place.held = Held::default();
         }
     }
 
@@ -241,11 +250,11 @@ impl App {
     }
 
     /// The yes of the place. It stays until the answer is there.
-    fn confirm(&mut self, files: bool) {
+    fn confirm(&mut self, files: bool, tx: &Tx) {
         let Some(Dialog::Branch(place)) = &mut self.dialog else {
             return;
         };
-        if self.branching.is_some() {
+        if self.branching.is_some() || !place.held.meant(tx) {
             return;
         }
         let restore = place
@@ -409,7 +418,7 @@ pub(super) fn view(
     let refused = place.refused.as_ref();
     body = body.children(refused.map(|why| refusal(why, k).key("refused")));
 
-    let action = |look: Look_, name: &str, on_press: Box<dyn Fn(&mut App)>| {
+    let action = |look: Look_, name: &str, on_press: Does| {
         if waits.is_some() {
             look(name, k).aria_disabled(true).build(k)
         } else {
@@ -431,7 +440,7 @@ pub(super) fn view(
     if let Some(prompt) = talk {
         if listing.is_none() {
             let at = At::Message(prompt.before);
-            let open = Box::new(move |app: &mut App| app.list_files(at));
+            let open = Box::new(move |app: &mut App, _: &mut Tx| app.list_files(at));
             buttons.push(action(raised, "파일도 되돌리기", open).key("files-too"));
         }
         let goes = waits.is_some_and(|asked| !asked.files);
@@ -442,7 +451,7 @@ pub(super) fn view(
         };
         // The list of files has its own yes.
         let look: Look_ = if listing.is_none() { primary } else { raised };
-        let only = action(look, name, Box::new(|app| app.confirm(false)));
+        let only = action(look, name, Box::new(|app, tx| app.confirm(false, tx)));
         buttons.push(only.key("only"));
     }
     if let Some(count) = listing.map(List::count).filter(|count| *count > 0) {
@@ -451,7 +460,7 @@ pub(super) fn view(
             None => format!("파일 {count}개 되돌리고 새 세션"),
             Some(_) => format!("파일 {count}개를 되돌리기 전으로"),
         };
-        let yes = action(primary, &name, Box::new(|app| app.confirm(true)));
+        let yes = action(primary, &name, Box::new(|app, tx| app.confirm(true, tx)));
         // What it deletes is said beside it, and wraps with it. Always in sight.
         let goes = listing.and_then(|list| warning(list.goes()));
         let goes = goes.map(|words| {

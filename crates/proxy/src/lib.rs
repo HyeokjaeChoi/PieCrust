@@ -915,7 +915,7 @@ async fn route(
     }
     // pi has a client for each kind of API, and not each sends its key like the one for Claude.
     let (name, start) =
-        llm::maker(request.uri()).map_or(ANTHROPIC.key, |maker| maker.way.key_from_pi());
+        llm::asked(request.uri()).map_or(ANTHROPIC.key, |(maker, _)| maker.way.key_from_pi());
     let given = sole(request.headers(), name);
     let given = given.and_then(|given| given.strip_prefix(start.as_bytes()));
     if !given.is_some_and(|given| same(given, shared.token.expose_secret().as_bytes())) {

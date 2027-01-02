@@ -28,9 +28,19 @@ pub(crate) const ENTRY: Entry = Entry {
 };
 
 /// What the user reads before the search is on.
-#[derive(Default)]
 struct Confirm {
+    /// What the words on the screen are about. The yes is for this and nothing else.
+    of: Switch,
     consent: Consent,
+}
+
+impl Confirm {
+    fn about(of: &Switch) -> Self {
+        Self {
+            of: of.clone(),
+            consent: Consent::default(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -64,6 +74,8 @@ impl Page {
                 None => "웹 검색이 꺼져 있습니다".to_owned(),
             };
             lines.extend([(state, theme::STRONG), (String::new(), theme::PLAIN)]);
+        } else if let Some(missing) = search::missing(session) {
+            lines.extend([(missing, theme::QUIET), (String::new(), theme::PLAIN)]);
         }
         let chosen = session.status().model.as_ref().map(|model| &model.id);
         for section in environment.sections(chosen, self.now) {
@@ -140,7 +152,7 @@ impl Overlay for Page {
             if switch.on {
                 return Reply::Send(Command::Order(switch.order.clone()));
             }
-            self.confirm = Some(Confirm::default());
+            self.confirm = Some(Confirm::about(switch));
             return Reply::Redraw;
         };
         if keys::ESCAPE.is(key) {
@@ -159,14 +171,22 @@ impl Overlay for Page {
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
-        let switch = search::switch(session.searches().is_some());
-        self.switch = Some(switch).filter(|switch| session.takes(&switch.order));
+        let switch = search::switch(session);
+        self.switch = switch.filter(|switch| session.takes(&switch.order));
         // Somebody else has turned it on, or the session is over.
         let asks = |switch: &&Switch| !switch.on;
         let Some(asked) = self.switch.as_ref().filter(asks) else {
             self.confirm = None;
             return self.draw_all(frame, area, session);
         };
+        // Of another company the user has read nothing yet: it is asked anew.
+        if self
+            .confirm
+            .as_ref()
+            .is_some_and(|confirm| confirm.of != *asked)
+        {
+            self.confirm = Some(Confirm::about(asked));
+        }
         match &mut self.confirm {
             Some(confirm) => confirm.draw(frame.buffer_mut(), area, &asked.about),
             None => self.draw_all(frame, area, session),

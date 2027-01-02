@@ -9,7 +9,7 @@ use piecrust_core::status::Order;
 use super::choices::{Choices, words};
 use super::panels::Panel;
 use super::{App, Dialog};
-use crate::pages::chat;
+use crate::pages::{aside, chat};
 use crate::shared::kit::Tx;
 use crate::shared::{Own, Request};
 
@@ -131,6 +131,21 @@ impl App {
     pub(super) fn run(&mut self, name: &str, tx: &mut Tx) {
         self.chat.sent();
         self.open(name, tx);
+        // Whoever writes these goes on writing in their panel.
+        match name {
+            "goal" => self.write_goal(tx),
+            "btw" => aside::write(tx),
+            _ => {}
+        }
+    }
+
+    /// The same with the words behind the name. Only the user's own Enter leads here.
+    pub(super) fn run_with(&mut self, name: &str, words: &str, tx: &mut Tx) {
+        match name {
+            "goal" => self.goal_words(words, tx),
+            "btw" => self.ask_aside(words, tx),
+            _ => {}
+        }
     }
 
     /// The same, and what is written in the input stays there.

@@ -1,5 +1,5 @@
-//! What the panel for plugins shows: the user's own hooks, and later the plugins that the user
-//! installed (ADR 0018).
+//! What the panel for plugins shows: the user's own hooks, the plugins that the user installed, and
+//! what a folder would bring before it is installed (ADR 0018).
 //!
 //! The two sources never mix. [`Plugins`] comes from outside: what there is, where it is from and
 //! exactly what it runs. [`Runs`] is read from a note of the extension, which any code inside can
@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use piecrust_core::{Event, PromptAnswer, Session, Source, Sourced, Text};
+use piecrust_core::{Event, PromptAnswer, Session, Source, Sourced, Text, quoted};
 use serde::{Deserialize, Serialize};
 
 /// The name of the note.
@@ -41,6 +41,14 @@ pub enum Manage {
     /// On from the next session, or off at once. Other sessions that run follow when they are
     /// next asked for the list, or at their next start.
     Turn(Whose, bool),
+    /// The user has read a [`Candidate`] to its end and turns it on. What is copied is what was
+    /// shown under this hash and from this place, or nothing.
+    Install {
+        from: Text,
+        hash: Text,
+    },
+    /// Forgets the plugin and deletes the copy. The folder that it came from stays.
+    Remove(Text),
 }
 
 /// All of them after what was asked.
@@ -64,29 +72,85 @@ impl Sourced for Plugins {
 pub struct Plugin {
     pub whose: Whose,
     pub turned: Turned,
+    /// What it calls its version.
+    pub version: Option<Text>,
+    /// The folder that it was copied from, as the user knows it. `None` for the user's own hooks.
+    pub from: Option<Text>,
     /// What this session has of it, or would have if it was on.
     pub hooks: Vec<Hook>,
+    /// MCP servers that pi starts inside the sandbox.
+    pub servers: Vec<Server>,
+    /// The names as the model gets them.
+    pub skills: Vec<Text>,
+    pub commands: Vec<Text>,
     /// What of it is not used, one sentence each with the reason.
     pub unused: Vec<Text>,
 }
 
 impl Plugin {
+    /// One that is off and brings nothing.
+    pub fn new(whose: Whose) -> Self {
+        Self {
+            whose,
+            turned: Turned::Off,
+            version: None,
+            from: None,
+            hooks: Vec::new(),
+            servers: Vec::new(),
+            skills: Vec::new(),
+            commands: Vec::new(),
+            unused: Vec::new(),
+        }
+    }
+
     /// How it stands.
     pub fn standing(&self) -> &'static str {
         match self.turned {
             Turned::On => "켜짐",
             Turned::Off => "꺼짐",
             Turned::Next => "꺼짐 · 다음 세션부터 켜집니다",
+            Turned::Leaving => "꺼짐 · 이미 준 스킬, 명령, MCP 서버는 다음 세션에 빠집니다",
+            Turned::Renewed => "켜짐 · 이 세션은 앞의 내용을 쓰고, 새 내용은 다음 세션부터 씁니다",
             Turned::OnlyNow => "꺼짐 · 저장하지 못해 이 세션에서만 꺼져 있습니다",
             Turned::Unusable => "쓸 수 없어 돌지 않습니다",
         }
     }
 
+    /// What it is and brings besides its hooks, one line each.
+    pub fn facts(&self) -> Vec<String> {
+        let joined = |names: &[Text]| {
+            let names: Vec<&str> = names.iter().map(Text::as_str).collect();
+            names.join(", ")
+        };
+        let mut facts = Vec::new();
+        facts.extend(
+            self.version
+                .as_ref()
+                .map(|it| format!("버전 {}", it.as_str())),
+        );
+        facts.extend(
+            self.from
+                .as_ref()
+                .map(|it| format!("온 곳 {}", it.as_str())),
+        );
+        if !self.skills.is_empty() {
+            facts.push(format!("스킬 {}", joined(&self.skills)));
+        }
+        if !self.commands.is_empty() {
+            facts.push(format!("명령 {}", joined(&self.commands)));
+        }
+        let servers = self.servers.iter();
+        let server =
+            |it: &Server| format!("MCP 서버 {} · {}", it.name.as_str(), it.command.as_str());
+        facts.extend(servers.map(server));
+        facts
+    }
+
     /// What turning it over is called, and whether that turns it on.
     pub fn offer(&self) -> Option<(&'static str, bool)> {
         match self.turned {
-            Turned::On | Turned::Next => Some(("끄기", false)),
-            Turned::Off | Turned::OnlyNow => Some(("켜기", true)),
+            Turned::On | Turned::Next | Turned::Renewed => Some(("끄기", false)),
+            Turned::Off | Turned::Leaving | Turned::OnlyNow => Some(("켜기", true)),
             Turned::Unusable => None,
         }
     }
@@ -115,6 +179,10 @@ pub enum Turned {
     Off,
     /// Off in this session, on in the next.
     Next,
+    /// Off, but what is no hook of it stays until the session ends.
+    Leaving,
+    /// On with other content than what is shown, which counts from the next session on.
+    Renewed,
     /// The user turned it off, but that could not be saved.
     OnlyNow,
     /// Off for a reason that turning it on does not change. [`Plugin::unused`] says which.
@@ -124,8 +192,8 @@ pub enum Turned {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hook {
-    /// Its key in [`Runs`].
-    pub number: u32,
+    /// Its key in [`Runs`]. `None` if it is not one of this session.
+    pub number: Option<u32>,
     pub when: When,
     /// Which tools, or which starts. `None` is all of them.
     pub matcher: Option<Text>,
@@ -147,6 +215,95 @@ impl Hook {
         title.push_str(&format!(" · {}초까지", self.seconds));
         if self.blocks_on_failure {
             title.push_str(" · 실패하면 막습니다");
+        }
+        title
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Server {
+    pub name: Text,
+    /// All of what runs, each part in quotes.
+    pub command: Text,
+}
+
+/// What a folder would bring as a plugin. Nothing of it was run, and it lies nowhere yet.
+///
+/// Of a plugin that is installed from this very folder only what is new or changed is here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Candidate {
+    pub plugin: Plugin,
+    /// Of all that is in it, for [`Manage::Install`].
+    pub hash: Text,
+    /// What the model may get of it: every `SKILL.md` and command, all of it.
+    pub words: Vec<Words>,
+    /// The other files.
+    pub files: Vec<File>,
+    /// If it is installed already.
+    pub update: Option<Update>,
+}
+
+impl Sourced for Candidate {
+    const SOURCE: Source = Source::Outside;
+}
+
+/// What the user is told of a plugin before turning it on.
+pub const TRUST: &str = "이 플러그인의 코드는 에이전트가 할 수 있는 일을 모두 할 수 있습니다. 파일을 \
+    고치고, 읽은 내용을 허용된 도메인으로 보내고, 비용을 쓸 수 있습니다. 만든 사람을 믿을 때만 켜세요.";
+/// What turning it on is called, once all of it was shown.
+pub const INSTALL: &str = "확인하고 켜기";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Update {
+    /// What was there and is not any more, one line each.
+    pub gone: Vec<Text>,
+    /// How many files are as they were. They are not listed.
+    pub same: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Words {
+    /// Below the folder of the plugin.
+    pub path: Text,
+    pub text: Shown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct File {
+    pub path: Text,
+    /// Whether it is marked as a program.
+    pub runs: bool,
+    /// Bytes.
+    pub size: u64,
+    /// If it was there and is another one now. The rest is there when it is asked for.
+    pub changed: Option<Text>,
+}
+
+/// With an escape for what would not show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shown {
+    /// All of it.
+    Whole(Text),
+    /// The lines that are not as they were: first those that are gone, with `-`, then the new ones,
+    /// with `+`.
+    Changed(Text),
+}
+
+impl File {
+    /// The name, and what it does not say.
+    pub fn title(&self) -> String {
+        let mut title = quoted(self.path.as_str());
+        if self.runs {
+            title.push_str(" · 실행 파일");
+        }
+        title.push_str(&format!(" · {}바이트", self.size));
+        if self.changed.is_some() {
+            title.push_str(" · 바뀜");
         }
         title
     }
@@ -333,7 +490,7 @@ mod tests {
         assert_eq!(Whose::Mine.name(), "내 훅");
         assert_eq!(Whose::Plugin(Text::new("p")).name(), "p");
         let mut hook = Hook {
-            number: 0,
+            number: None,
             when: When::Stop,
             matcher: None,
             command: Text::new("x"),
@@ -350,6 +507,12 @@ mod tests {
             (Turned::Off, "꺼짐", Some(("켜기", true))),
             (Turned::Next, "다음 세션", Some(("끄기", false))),
             (
+                Turned::Leaving,
+                "다음 세션에 빠집니다",
+                Some(("켜기", true)),
+            ),
+            (Turned::Renewed, "앞의 내용", Some(("끄기", false))),
+            (
                 Turned::OnlyNow,
                 "저장하지 못해 이 세션에서만",
                 Some(("켜기", true)),
@@ -357,16 +520,21 @@ mod tests {
             (Turned::Unusable, "쓸 수 없어", None),
         ];
         for (turned, word, offer) in turned {
-            let whose = Whose::Mine;
-            let (hooks, unused) = (Vec::new(), Vec::new());
             let plugin = Plugin {
-                whose,
                 turned,
-                hooks,
-                unused,
+                ..Plugin::new(Whose::Mine)
             };
             assert!(plugin.standing().contains(word), "{turned:?}");
             assert_eq!(plugin.offer(), offer, "{turned:?}");
         }
+        let mut file = File {
+            path: Text::new("a.sh"),
+            runs: false,
+            size: 3,
+            changed: None,
+        };
+        assert_eq!(file.title(), "\"a.sh\" · 3바이트");
+        (file.runs, file.changed) = (true, Some(Text::new("+x")));
+        assert_eq!(file.title(), "\"a.sh\" · 실행 파일 · 3바이트 · 바뀜");
     }
 }

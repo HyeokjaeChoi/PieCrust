@@ -2,6 +2,7 @@
 //! when it fails.
 
 use piecrust_core::cost::{Cost, amount, dollars, fast, name};
+use piecrust_core::makers::own;
 use piecrust_core::status::{Effort, Model, Order, Report};
 use piecrust_core::{Event, Session, Source, Sourced, Text, step};
 
@@ -85,6 +86,30 @@ fn cp26_model_that_the_limit_may_block_is_chosen_without_a_word() {
     }
 }
 
+/// Nothing is sent, and the user could not know why, nor what to do about it.
+#[test]
+fn cp26_own_model_that_the_limit_blocks_is_chosen_without_a_word() {
+    own::add(
+        "[servers.a]\nurl = 'http://127.0.0.1:1/'\n\
+         [servers.a.models.unknown]\ncontext = 1000000\nanswer = 100000\n\
+         [servers.a.models.priced]\ncontext = 1000000\nanswer = 100000\ninput = 1\noutput = 10\n\
+         [servers.a.models.free]\ncontext = 1000000\nanswer = 100000\ninput = 0\noutput = 0\n",
+    )
+    .unwrap();
+    let limited = Cost {
+        limit: Some(1_000),
+        ..Cost::default()
+    };
+    let unknown = limited.warning("unknown").unwrap();
+    assert!(unknown.starts_with("unknown의 값을 모릅니다"), "{unknown}");
+    assert!(unknown.contains("요청을 보내지 않습니다") && unknown.contains("models.toml"));
+    let priced = limited.warning("priced").unwrap();
+    assert!(priced.starts_with("priced의 서버가 "), "{priced}");
+    assert!(priced.contains("$1.00") && !priced.contains("문서"));
+    assert_eq!(limited.warning("free"), None);
+    assert_eq!(Cost::default().warning("unknown"), None);
+}
+
 #[test]
 fn cp26_estimate_looks_like_a_bill_or_leaves_something_out() {
     assert_eq!(Cost::SOURCE, Source::Outside);
@@ -151,7 +176,7 @@ fn cp26_choice_that_costs_more_is_offered_without_its_price_or_orders_another_on
         fallbacks: vec![Text::new("claude-opus-4-8")],
         ..cost()
     };
-    let [fast_mode, instead] = chosen.groups();
+    let [fast_mode, instead, _] = chosen.groups();
     assert!(fast_mode.note.contains("가격은 2배"));
     assert_eq!(fast(), "빠른 모드, 가격 2배");
     let fast_mode: Vec<_> = fast_mode
@@ -221,6 +246,35 @@ fn cp26_choice_that_costs_more_is_offered_without_its_price_or_orders_another_on
         ]
     );
     assert_eq!([name(OPUS), name("gpt-x")], ["Opus 5.5", "gpt-x"]);
+}
+
+#[test]
+fn cp26_advice_is_offered_without_its_price_or_as_if_it_were_on() {
+    for on in [false, true] {
+        let cost = Cost {
+            advice: on,
+            ..cost()
+        };
+        let [_, _, advice] = cost.groups();
+        let [switch] = &advice.switches[..] else {
+            panic!("{advice:?}");
+        };
+        assert_eq!((switch.on, &switch.order), (on, &Order::Advice(!on)));
+        // 20,000 tokens in and 4,000 out, by the prices of each.
+        assert_eq!(
+            switch.about,
+            "질문 하나의 비용(글과 파일 20000 토큰, 답 4000 토큰일 때): Opus: Fable 5.2에게 약 \
+             $0.32. Sonnet, Haiku: Opus 5.5에게 약 $0.16. MiniMax M3.1: MiniMax M4에게 약 $0.03. \
+             비용 한도에 들어갑니다."
+        );
+        assert!(advice.note.contains("같은 회사") && advice.note.contains("세 번까지"));
+    }
+    let mut session = Session::default();
+    let order = Order::Advice(true);
+    assert!(session.takes(&order) && !session.cost().advice);
+    // Nothing goes to the harness, and nothing is said before it is done.
+    assert_eq!(step(&mut session, Event::Ordered(order)), []);
+    assert!(!session.cost().advice);
 }
 
 /// The harness says which model it uses, and only the session process which one is fast.

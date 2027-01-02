@@ -244,3 +244,17 @@ pub(crate) static SEEN: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M3.5 8.5L6.5 11.5L12.5 5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+
+/// The goal.
+pub(crate) static TARGET: Icon = Icon {
+    name: "target",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" fill="none"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></g>"#,
+};
+
+/// A side question.
+pub(crate) static ASIDE: Icon = Icon {
+    name: "message-circle-question-mark",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></g>"#,
+};

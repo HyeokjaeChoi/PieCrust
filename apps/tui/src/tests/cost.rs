@@ -306,6 +306,37 @@ fn cp26_fast_mode_is_not_said_or_is_said_when_it_is_off() {
 }
 
 #[test]
+fn cp26_tui_switch_for_advice_says_no_price_or_sends_another_order() {
+    const NAME: &str = "더 센 모델에게 조언받기";
+    let off = fixtures::costs();
+    let on = Cost {
+        advice: true,
+        ..off.clone()
+    };
+    let at = orders(&off)
+        .iter()
+        .position(|order| *order == Order::Advice(true));
+    let about = off.groups()[2].switches[0].about.clone();
+    assert!(about.contains("Opus 5.5에게 약 $"), "{about}");
+    let mut ui = open(100, 60, off);
+    ui.wait();
+    let shown = format!("{NAME} 꺼짐 {about}");
+    assert!(said(&ui).contains(&shown), "{}", ui.screen());
+    // Both choices about the limit stand above the switches.
+    for _ in 0..at.unwrap() + 2 {
+        ui.key(KeyCode::Down, NONE);
+    }
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Order(Order::Advice(true))]);
+    ui.events([Event::Costs(on)]);
+    ui.wait();
+    let shown = format!("{NAME} 켜짐");
+    assert!(said(&ui).contains(&shown), "{}", ui.screen());
+    ui.key(KeyCode::Enter, NONE);
+    assert_eq!(ui.sent(), [Command::Order(Order::Advice(false))]);
+}
+
+#[test]
 fn cp26_enter_from_before_the_panel_costs_more() {
     let cost = fixtures::costs();
     let mut ui = open(100, 60, cost.clone());

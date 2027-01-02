@@ -68,7 +68,8 @@ pub(crate) const fn price(input: u64, write: u64, read: u64, output: u64) -> Pri
 pub struct Model {
     pub id: &'static str,
     pub name: &'static str,
-    pub price: Price,
+    /// `None` if the user has not written down what a model of their own server costs.
+    pub price: Option<Price>,
     /// The most tokens that one image has, 0 for a model that gets none. `None` if its maker does not
     /// say.
     pub image: Option<u64>,
@@ -81,12 +82,14 @@ pub struct Model {
     pub binds: bool,
     /// With more tokens of input than this, the whole request costs that.
     pub long: Option<(u64, Price)>,
+    /// Behind a router: the one place where it may be served, by the router's name for it.
+    pub server: Option<&'static str>,
 }
 
 impl Model {
     /// What is held for each request, however short it is, if nothing in it bounds the answer.
     pub fn least(&self) -> Option<u64> {
-        let answer = self.longest.saturating_mul(self.price.output);
+        let answer = self.longest.saturating_mul(self.price?.output);
         (answer > 0).then(|| answer.div_ceil(1_000))
     }
 }
@@ -95,12 +98,13 @@ pub(crate) const fn model(id: &'static str, name: &'static str, price: Price) ->
     Model {
         id,
         name,
-        price,
+        price: Some(price),
         image: Some(IMAGE),
         window: u64::MAX,
         longest: 0,
         binds: false,
         long: None,
+        server: None,
     }
 }
 
@@ -272,7 +276,7 @@ impl Tokens {
 fn cost(model: &str, fast: bool, tokens: &Tokens) -> Option<u64> {
     let known = known(model)?;
     let long = known.long.filter(|(most, _)| tokens.prompt() > *most);
-    let price = long.map_or(known.price, |(_, price)| price);
+    let price = long.map_or(known.price, |(_, price)| Some(price))?;
     let times = if fast { FAST_TIMES } else { 1 };
     let parts = [
         (tokens.input, price.input),
@@ -299,6 +303,9 @@ pub struct Choices {
     pub fast: BTreeSet<&'static str>,
     /// These may answer where the API lets them, of [`all_stand_ins`].
     pub fallbacks: BTreeSet<&'static str>,
+    /// The agent may ask [`advisor`](makers::advisor) of its model. No request says that it is
+    /// one for advice, so the harness is only not given the tool, and no request is refused.
+    pub advice: bool,
 }
 
 impl Choices {
@@ -457,6 +464,9 @@ impl fmt::Display for NotSent {
 pub enum End {
     /// The API gave no answer that costs anything.
     Free,
+    /// The API refused the request, and its maker may take this much all the same. It is less
+    /// than what is held for a request there.
+    Fee(u64),
     /// The usage of every attempt, by the model that made it.
     Counted(Vec<(String, Tokens)>),
     /// The answer came to its end, and does not say what it costs in a form that is read here.
@@ -697,7 +707,7 @@ impl Ledger {
             self.uncounted = self.uncounted.saturating_sub(1);
         }
         let known = match &end {
-            End::Free | End::Unsaid => None,
+            End::Free | End::Unsaid | End::Fee(_) => None,
             End::Counted(attempts) => attempts.first().map(|(model, tokens)| (model, tokens)),
             End::Cut { by, begun, .. } => {
                 let begins = makers::of(hold.asked()).is_some_and(|maker| maker.way.begins());
@@ -716,6 +726,10 @@ impl Ledger {
         let mut in_full = false;
         let cost = match end {
             End::Free => return false,
+            End::Fee(fee) => {
+                self.guessed = self.guessed.saturating_add(1);
+                Some(fee)
+            }
             End::Counted(attempts) => hold.counted(&attempts),
             End::Unsaid => {
                 self.guessed = self.guessed.saturating_add(1);

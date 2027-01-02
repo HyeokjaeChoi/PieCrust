@@ -51,6 +51,7 @@
 //! ([`Item::Announcement`](piecrust_core::Item::Announcement)), which pi cannot make.
 #![forbid(unsafe_code)]
 
+mod asides;
 mod asks;
 mod attached;
 #[cfg(unix)]
@@ -81,10 +82,13 @@ use piecrust_boundary::{
     McpToken, NotBrought, Notes, Outside, Panel, Programs, Refusal, Servers, Settle, SignIns,
     Started, Surroundings, Terminal, UserEnvironment, WithoutGit, not_chosen,
 };
+use piecrust_core::keys::OWN;
 use piecrust_core::makers::{self, Maker};
+use piecrust_core::search::{self, By};
 use piecrust_core::status::{self, CommandOrigin, Compacted, Order, Question, Report};
-use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, search, step};
-use piecrust_pi::{Decoder, Image, Rejected, encode, encode_with, reconnect, to_extension};
+use piecrust_core::{Effect, Event, Item, STOP_JOB, Session, Turn, goal, step};
+use piecrust_pi::{Decoder, Image, Rejected, aside, encode, encode_with, reconnect, to_extension};
+use piecrust_protocol::aside::AsideAsk;
 use piecrust_protocol::attach::Upload;
 use piecrust_protocol::instructions::Instructions;
 #[cfg(unix)]
@@ -93,6 +97,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
+use asides::Side;
 use news::News;
 pub use programs::{environment, programs};
 #[cfg(unix)]
@@ -116,6 +121,8 @@ const WAITING_READS: usize = 1;
 const WAITING_WRITES: usize = 64;
 const NO_ROOM: &str = "pi가 지금 입력을 받지 않아 방금 고른 것을 전하지 못했습니다. 바뀐 것은 없습니다. \
     잠시 뒤에 다시 고르세요.";
+const NO_GOAL: &str = "목표를 정하지 않았습니다. 이미 가고 있는 목표가 있거나, 계획 모드이거나, 글이 \
+    너무 깁니다.";
 /// How long pi gets to confirm an abort. Measured, it takes some milliseconds.
 const STOP_PATIENCE: Duration = Duration::from_secs(5);
 /// How long a line about a request waits for the prompt that it was for. pi reports the prompt first,
@@ -187,6 +194,8 @@ enum Command {
     /// Names the run that it means.
     Abort(u64),
     Order(Order),
+    /// Puts a side question or ends one. The answer says why not.
+    Aside(AsideAsk, oneshot::Sender<Result<(), String>>),
     /// Asks to hear when every command before it is done, also a choice that waits for its key.
     #[cfg(unix)]
     Decided(oneshot::Sender<()>),
@@ -215,6 +224,8 @@ pub struct Handle {
     browser: Panel,
     hooks: Hooks,
     commands: mpsc::Sender<Command>,
+    coming: Coming,
+    side: Side,
     session: watch::Receiver<Session>,
 }
 
@@ -258,10 +269,12 @@ impl Handle {
         steers: bool,
         images: Vec<(String, Image)>,
     ) -> Result<(), String> {
+        // No run of a goal overtakes it from here on.
+        let _coming = self.coming.one();
         // Until the loop has it, no other prompt takes the files.
         #[cfg(unix)]
         let going = match &self.recorder {
-            Some(recorder) => recorder.before(&self.session).await,
+            Some(recorder) => recorder.before(&self.session, false).await,
             None => None,
         };
         let (answer, answered) = oneshot::channel();
@@ -343,6 +356,31 @@ impl Handle {
     }
 }
 
+/// Counts the prompts of the user that the loop does not have yet.
+#[derive(Debug, Clone)]
+struct Coming(Arc<watch::Sender<usize>>);
+
+struct OneComes(Coming);
+
+impl Coming {
+    fn one(&self) -> OneComes {
+        self.0.send_modify(|count| *count += 1);
+        OneComes(self.clone())
+    }
+}
+
+impl Drop for OneComes {
+    fn drop(&mut self) {
+        let Self(Coming(count)) = self;
+        count.send_modify(|count| *count -= 1);
+    }
+}
+
+#[cfg(unix)]
+type Held = points::Held;
+#[cfg(not(unix))]
+type Held = ();
+
 /// Why the loop is over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reason {
@@ -379,6 +417,8 @@ enum Next {
     NotOpened(String),
     /// The same for the web search.
     NotSearching(String),
+    /// The files are taken, or not in time, and the next run for the goal can begin.
+    GoalReady(Option<Held>),
     /// A server whose tools pi has asked for before the user signed in at it.
     Late(String),
 }
@@ -401,6 +441,12 @@ struct Loop {
     opening: Option<Opening>,
     /// The same for the switch of the web search.
     opening_search: Option<Opening>,
+    /// Takes the files before the next run for the goal.
+    readying: Option<Opening>,
+    /// The prompts that go before that run.
+    coming: watch::Receiver<usize>,
+    /// The side questions, which the session knows nothing of.
+    side: Side,
     /// Who waits until that is decided.
     undecided: Vec<oneshot::Sender<()>>,
     /// The UIs in other processes. `None` for a session that only its [`Handle`]s use.
@@ -510,6 +556,8 @@ fn begin(
     });
     #[cfg(not(unix))]
     drop(tell);
+    let (coming_in, coming) = watch::channel(0);
+    let side = Side::default();
     let handle = Handle {
         approvals: started.approvals.clone(),
         commits: started.commits().ok_or(none),
@@ -527,6 +575,8 @@ fn begin(
         browser: started.panel(),
         hooks: started.hooks(),
         commands: commands_in,
+        coming: Coming(Arc::new(coming_in)),
+        side: side.clone(),
         session: seen,
     };
     let mut running = Loop {
@@ -537,6 +587,9 @@ fn begin(
         model: started.model.clone().ok(),
         opening: None,
         opening_search: None,
+        readying: None,
+        coming,
+        side,
         undecided: Vec::new(),
         // The other one is closed.
         before_push: std::mem::replace(&mut started.brought, mpsc::channel(1).1),
@@ -587,6 +640,9 @@ impl Loop {
         if self.session.borrow().plans() {
             self.plan(&started, true).await;
         }
+        if self.session.borrow().cost().advice {
+            self.advice(&started, true).await;
+        }
         let reason = tokio::select! {
             biased;
             () = started.way_out_lost() => Reason::WayOutLost,
@@ -597,6 +653,7 @@ impl Loop {
         if let Some(served) = &mut self.served {
             served.close();
         }
+        self.side.close();
         // The one end of a session. It blocks for as long as the killing takes.
         self.records.close();
         let ending = spawn_blocking(move || started.end());
@@ -605,6 +662,9 @@ impl Loop {
             self.tell(commits);
         }
         let ended = ending.await;
+        // A next run of a goal that waits for the files is not asked any more, so it would keep
+        // its place before the recording below, and the session would never end.
+        self.readying = None;
         // Of a run that the end has cut short, and of one that is not done with it yet. The user
         // need not wait for that, and a prompt that holds it up gets its answer only below.
         #[cfg(unix)]
@@ -751,6 +811,7 @@ impl Loop {
         loop {
             // Before the next command, and also after a choice that has come to nothing.
             self.decide(started);
+            self.further();
             let is_over = |(until, _): &(Instant, _)| *until <= Instant::now();
             if !self.session.borrow().is_unsure() || self.early.as_ref().is_some_and(is_over) {
                 self.explain_early();
@@ -791,6 +852,8 @@ impl Loop {
                 early,
                 opening,
                 opening_search,
+                readying,
+                coming,
                 ..
             } = self;
             let waited_enough = async {
@@ -833,11 +896,14 @@ impl Loop {
                             Some(lines) = point_news.recv() => Next::News(Some(lines)),
                             chosen = opened(opening) => chosen,
                             switched = opened(opening_search) => switched,
+                            ready = opened(readying) => ready,
                             name = surroundings.sign_ins().late(), if asks_again => {
                                 Next::Late(name.to_string())
                             }
                         }
                     } => Some(next),
+                    // One less may be the last that a goal waited for.
+                    Ok(()) = coming.changed() => None,
                 }
             };
             let next = match deadline {
@@ -883,19 +949,37 @@ impl Loop {
                     continue;
                 }
                 Next::NotSearching(why) => {
-                    self.search(started, false);
+                    self.search(started, None);
                     self.explain(format!("웹 검색을 켜지 못했습니다. {why}"));
                     continue;
+                }
+                Next::GoalReady(held) => {
+                    self.show_costs();
+                    let runs = self.session.borrow().goal_next() == Some(goal::Next::Run);
+                    if runs && self.is_clear() && self.is_watched() {
+                        // The files stay taken until the run has begun.
+                        let _taken = held;
+                        self.step(Event::GoalNext)
+                    } else {
+                        #[cfg(unix)]
+                        if let (Some(recorder), Some(held)) = (&self.recorder, held) {
+                            recorder.unused(held);
+                        }
+                        continue;
+                    }
                 }
                 Next::Late(server) => reconnect(&server),
                 Next::Command(Some(Command::Abort(run))) => {
                     // A command of the user is no run: stopping it leaves what runs have left.
-                    let (now, compacts) = {
+                    let (now, compacts, goes) = {
                         let session = self.session.borrow();
                         let compacts = session.status().compacting.is_some();
-                        (session.run(), compacts || session.shell_runs())
+                        let goes = session.goal().is_some_and(goal::Goal::goes);
+                        (session.run(), compacts || session.shell_runs(), goes)
                     };
                     match turn {
+                        // Whichever run of the goal the user has seen, no other may follow.
+                        Turn::Idle if goes => self.aborted = Settle::New,
                         // The run that it was for has ended by itself.
                         Turn::Idle if run != now => continue,
                         // The user means that and not what an earlier run left.
@@ -927,6 +1011,33 @@ impl Loop {
                 Next::Command(Some(Command::Decided(answer))) => {
                     self.undecided.push(answer);
                     continue;
+                }
+                Next::Command(Some(Command::Aside(ask, answer))) => {
+                    let puts = matches!(ask, AsideAsk::Put { .. });
+                    if puts && !self.has_room() {
+                        drop(answer.send(Err(NO_ROOM.to_owned())));
+                        continue;
+                    }
+                    let asked = self.side.asked(&ask, &self.session.borrow());
+                    if matches!(&asked, Ok(told) if !told.is_empty())
+                        && let Some(costs) = &self.costs
+                    {
+                        if puts {
+                            // Do not clear over/busy that a running goal still has to inspect.
+                            if !self.session.borrow().goal().is_some_and(goal::Goal::goes) {
+                                costs.asked_again();
+                                self.show_costs();
+                            }
+                        } else {
+                            costs.stopped_aside();
+                        }
+                    }
+                    let (told, asked) = match asked {
+                        Ok(told) => (told, Ok(())),
+                        Err(why) => (Vec::new(), Err(why)),
+                    };
+                    drop(answer.send(asked));
+                    told
                 }
                 Next::Command(Some(Command::Reply(id, answer))) => {
                     self.step(Event::Reply { id, answer })
@@ -975,7 +1086,14 @@ impl Loop {
                 }
                 Next::Command(Some(Command::Order(order))) => {
                     if !self.session.borrow().takes(&order) {
+                        if matches!(order, Order::Goal { .. }) {
+                            self.explain(NO_GOAL.to_owned());
+                        }
                         continue;
+                    }
+                    // One act of the user, like a prompt. The runs that follow from it are none.
+                    if matches!(order, Order::Goal { .. }) {
+                        self.approvals.prompted().await;
                     }
                     // pi is told nothing of the others, so they hold whether it reads or not: the
                     // plan mode, for example, and a lower limit.
@@ -1012,27 +1130,32 @@ impl Loop {
                         let before = self.model.replace(model.clone());
                         self.decide(started);
                         let before = before.as_deref().and_then(makers::of);
-                        let maker = makers::of(model).filter(|maker| before != Some(*maker));
-                        if let Some(maker) = maker {
+                        let maker = makers::of(model);
+                        if let Some(maker) = maker.filter(|_| maker != before) {
                             self.explain(goes_to(maker));
                         }
+                        self.ask_again(started, maker);
                     }
                     if let Order::Search(by) = &order {
-                        let opens = by.as_ref().and_then(|_| started.opening_search());
+                        let by = by.as_deref().and_then(search::named);
+                        let opens = by.and_then(|by| started.opening_search(by));
                         let opens = opens.map(|opens| then(opens, &order, Next::NotSearching));
                         self.opening_search = opens;
-                        if self.opening_search.is_some() {
+                        if let Some(by) = by.filter(|_| self.opening_search.is_some()) {
                             // Nothing leaves before the key is there. The user sees that it
                             // waits, and can turn it off again.
-                            drop(self.step(Event::SearchAwaits(search::BY.name.to_owned())));
+                            drop(self.step(Event::SearchAwaits(by.maker.name.to_owned())));
                         } else {
-                            self.search(started, by.is_some());
+                            self.search(started, by);
                         }
                         continue;
                     }
                     // Before any screen says that it plans, and after all say that it does not.
                     if let Order::Plan(true) = order {
                         self.plan(started, true).await;
+                    }
+                    if let Order::Advice(on) = order {
+                        self.advice(started, on).await;
                     }
                     if let Some(costs) = &self.costs {
                         costs.order(&order);
@@ -1084,6 +1207,53 @@ impl Loop {
         }
     }
 
+    /// Ends the goal of the user, or gets its next run ready, once nothing else goes first.
+    fn further(&mut self) {
+        let rests = {
+            let session = self.session.borrow();
+            session.turn() == Turn::Idle && session.goal().is_some_and(goal::Goal::goes)
+        };
+        if !rests || self.readying.is_some() || !self.is_clear() {
+            return;
+        }
+        // Before anybody decides by them.
+        self.show_costs();
+        let next = self.session.borrow().goal_next();
+        match next {
+            // It tells pi nothing.
+            Some(goal::Next::End(_)) => drop(self.step(Event::GoalNext)),
+            Some(goal::Next::Run) if self.is_watched() => {
+                #[cfg(unix)]
+                let recorder = self.recorder.clone();
+                #[cfg(unix)]
+                let session = self.session.subscribe();
+                #[cfg(unix)]
+                let goes_on = session.borrow().goal().is_some_and(|goal| goal.runs() > 0);
+                self.readying = Some(Box::pin(async move {
+                    #[cfg(unix)]
+                    let held = match recorder {
+                        Some(recorder) => recorder.before(&session, goes_on).await,
+                        None => None,
+                    };
+                    #[cfg(not(unix))]
+                    let held = None;
+                    Next::GoalReady(held)
+                }));
+            }
+            Some(goal::Next::Run) | None => {}
+        }
+    }
+
+    /// Whether the user has sent nothing that the loop does not have yet.
+    fn is_clear(&mut self) -> bool {
+        *self.coming.borrow_and_update() == 0 && self.commands.is_empty()
+    }
+
+    /// Whoever holds only a [`Handle`] watches.
+    fn is_watched(&self) -> bool {
+        self.served.as_ref().is_none_or(Served::watched)
+    }
+
     /// So that a session that is opened again knows what its model already has.
     fn keep_sent(&self) {
         if let Some(served) = &self.served {
@@ -1123,6 +1293,15 @@ impl Loop {
         self.step(Event::Abort)
     }
 
+    async fn advice(&mut self, started: &Started, on: bool) {
+        if let Err(error) = started.advice(on).await {
+            self.explain(format!(
+                "조언을 켜거나 끈 것을 에이전트에게 알리지 못했습니다: {error}. 비용 한도는 그대로 \
+                 적용됩니다."
+            ));
+        }
+    }
+
     async fn plan(&mut self, started: &Started, plans: bool) {
         if let Err(error) = started.plan(plans).await {
             self.explain(format!(
@@ -1133,14 +1312,37 @@ impl Loop {
     }
 
     /// The screen says that it searches for as long as a search can leave.
-    fn search(&mut self, started: &Started, on: bool) {
-        if !on {
-            started.search(false);
+    fn search(&mut self, started: &Started, by: Option<&'static By>) {
+        if by.is_none() {
+            started.search(None);
         }
-        drop(self.step(Event::Searches(on.then(|| search::BY.name.to_owned()))));
-        if on {
-            started.search(true);
+        drop(self.step(Event::Searches(by.map(|by| by.maker.name.to_owned()))));
+        if by.is_some() {
+            started.search(by);
         }
+    }
+
+    /// Turns the web search off if another company does it beside a conversation with this one. The
+    /// user has not read that the words go there.
+    fn ask_again(&mut self, started: &Started, maker: Option<&Maker>) {
+        let next = {
+            let session = self.session.borrow();
+            let Some(on) = session.searches() else {
+                return;
+            };
+            let next = search::by(session.status(), maker);
+            if next.is_some_and(|next| next.maker.name == on.as_str()) {
+                return;
+            }
+            next
+        };
+        // Nor does one that still waits for its key.
+        self.opening_search = None;
+        self.search(started, None);
+        let next = next.map_or_else(String::new, |next| {
+            format!(" 다시 켜면 {}에서 검색합니다.", next.maker.name)
+        });
+        self.explain(format!("모델의 제공사가 바뀌어 웹 검색을 껐습니다.{next}"));
     }
 
     /// Says it if the limit may stop each request to the model that is used from now on.
@@ -1177,6 +1379,15 @@ impl Loop {
             record.map_err(|rejected| log(logged, &rejected)).ok()
         };
         let events = records.decoded.into_iter().filter_map(understood);
+        // Before the state and every screen, which know nothing of a side question.
+        let side = &self.side;
+        let events = events.filter(|event| match event {
+            Event::Reported(Report::Note { key, text }) if key == aside::KEY => {
+                side.said(text.as_deref().unwrap_or_default());
+                false
+            }
+            _ => true,
+        });
         let events: Vec<Event> = events.collect();
         let compacted = |event: &Event| {
             matches!(
@@ -1297,10 +1508,16 @@ fn then(
 }
 
 fn goes_to(maker: &Maker) -> String {
-    format!(
-        "여기부터 {}의 모델입니다. 다음 요청부터 지금까지의 대화도 함께 그 회사로 갑니다.",
-        maker.name
-    )
+    let name = maker.name;
+    match maker.own {
+        Some(_) => format!(
+            "여기부터 직접 적은 서버 {name}의 모델입니다. 다음 요청부터 지금까지의 대화도 함께 그 \
+             서버로 갑니다. {OWN}"
+        ),
+        None => format!(
+            "여기부터 {name}의 모델입니다. 다음 요청부터 지금까지의 대화도 함께 그 회사로 갑니다."
+        ),
+    }
 }
 
 /// Waits until the key of a maker is read, and for ever if none is asked for.

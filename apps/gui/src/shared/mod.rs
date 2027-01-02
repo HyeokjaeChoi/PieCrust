@@ -8,9 +8,9 @@ use kit::Tx;
 use piecrust_client::approval::Answer;
 use piecrust_client::browser::ToBrowser;
 use piecrust_client::{Ask, Command, SessionId, SignInCard, State, StatusPart, Theme, slash};
-use piecrust_core::ItemId;
 use piecrust_core::cost::Switch;
 use piecrust_core::makers::Maker;
+use piecrust_core::{ItemId, Text};
 
 /// What a page needs to know of the link to the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,15 +60,23 @@ impl slash::Own for Own {
     fn names(&self) -> [&'static str; 2] {
         self.names
     }
+
+    fn takes_words(&self) -> bool {
+        matches!(self.names[1], "goal" | "btw")
+    }
 }
 
 /// What a page wants from the app.
 pub(crate) enum Request {
+    /// The keyboard moved by itself to something that a press would do.
+    Moved,
     Send(Command),
     /// One of its own commands, by its English name. It is written in the input.
     Run(&'static str),
     /// The same, but the input has something else.
     Open(&'static str),
+    /// One of its own commands with the words that follow its name in the input.
+    With(&'static str, String),
     /// Stop the run, if one goes on.
     Stop,
     /// End one job inside, by its number.
@@ -132,6 +140,10 @@ pub(crate) enum Request {
     Change(Change),
     /// Looks at the machine, and shows what it finds.
     Diagnose,
+    /// Ask for a folder that may be a plugin, and read it.
+    PickPlugin,
+    /// Ask whether the plugin of this name goes.
+    RemovePlugin(Text),
 }
 
 /// What the card of the settings asks for.

@@ -19,12 +19,12 @@ mod words;
 pub(crate) use code::{diff_colours, syntax_theme};
 pub(crate) use fonts::{FAMILIES, FILES as FONTS, not_ours};
 pub(crate) use icons::{
-    ARROW_DOWN, ARROW_LEFT, ARROW_UP, AT_SIGN, BOOK, BOT, BOX, BRANCH, COINS, COLUMNS, COMMIT,
-    EXTERNAL, FILE_DIFF, FOLDERS, GLOBE, LIST_CHECKS, MORE, NEW_FROM, PLUG, PULL_REQUEST, RELOAD,
-    SEEN, SHIELD, SIDEBAR, SQUARE_PLAY, SQUARES, STEP_DONE, STEP_NOW, STEP_OPEN, STOP, TERMINAL,
-    TO_INPUT, TRASH, UNDO, WARNING, WRITE,
+    ARROW_DOWN, ARROW_LEFT, ARROW_UP, ASIDE, AT_SIGN, BOOK, BOT, BOX, BRANCH, COINS, COLUMNS,
+    COMMIT, EXTERNAL, FILE_DIFF, FOLDERS, GLOBE, LIST_CHECKS, MORE, NEW_FROM, PLUG, PULL_REQUEST,
+    RELOAD, SEEN, SHIELD, SIDEBAR, SQUARE_PLAY, SQUARES, STEP_DONE, STEP_NOW, STEP_OPEN, STOP,
+    TERMINAL, TO_INPUT, TRASH, UNDO, WARNING, WRITE,
 };
-pub(crate) use icons::{CAMERA, CORNER_DOWN_RIGHT, CROSSHAIR, MIC, PAPERCLIP};
+pub(crate) use icons::{CAMERA, CORNER_DOWN_RIGHT, CROSSHAIR, MIC, PAPERCLIP, TARGET};
 pub(crate) use parts::{
     Copied, Edge, Sign, Steps, answer, arrives, boxed, button, card, check, chevron,
     choosing_button, coded, commanded, copy_button, copyable, danger, dialog_pops, disclosure, dot,

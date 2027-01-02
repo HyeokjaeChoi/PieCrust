@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use piecrust_core::Text;
 use piecrust_core::cost::{Cost, dollars, name};
 use piecrust_core::status::Order;
-use piecrust_policy::cost::{Ledger, NotSent};
+use piecrust_policy::cost::{Ledger, NotSent, known};
+use piecrust_policy::llm::shown;
 use piecrust_proxy::{Account, News, Spending};
 use tokio::sync::{mpsc, watch};
 
@@ -38,7 +39,8 @@ pub fn not_chosen(model: &str) -> String {
     format!(
         "고르지 않은 모델 {}에 요청이 나갔습니다. 서브에이전트나 샌드박스 안의 코드가 보낸 것일 수 \
          있고, 비용에 들어갑니다.",
-        name(model)
+        // Code inside makes up names.
+        known(model).map_or_else(|| shown(model), |known| known.name.to_owned())
     )
 }
 
@@ -55,6 +57,7 @@ impl Costs {
             guessed: account.guessed,
             fast: texts(&account.choices.fast),
             fallbacks: texts(&account.choices.fallbacks),
+            advice: account.choices.advice,
             last: last.map(|(asked, by)| (Text::new(asked), Text::new(by))),
             over: account.over,
             busy: account.busy,
@@ -87,14 +90,16 @@ impl Costs {
                 let change = |ledger: &mut Ledger| ledger.choices().switch_fallback(model, *on);
                 self.spending.change(change);
             }
+            Order::Advice(on) => self.spending.change(|ledger| ledger.choices().advice = *on),
             Order::Limit(limit) => self.spending.change(|ledger| ledger.set_limit(*limit)),
-            // It makes a request of its own.
-            Order::Compact => self.asked_again(),
+            // They make requests of their own.
+            Order::Compact | Order::Goal { .. } => self.asked_again(),
             Order::Model(_)
             | Order::Effort(_)
             | Order::Plan(_)
             | Order::RefusePlan
-            | Order::Search(_) => {}
+            | Order::Search(_)
+            | Order::EndGoal => {}
         }
     }
 
@@ -106,6 +111,11 @@ impl Costs {
     /// The user has stopped the work. Call it before anything inside breaks off because of that.
     pub fn stopped(&self) {
         self.spending.stopped();
+    }
+
+    /// The user has dropped an open side question.
+    pub fn stopped_aside(&self) {
+        self.spending.stopped_aside();
     }
 }
 
@@ -248,5 +258,6 @@ mod tests {
         );
         // A name of code inside is shown as it is, and it was made harmless before.
         assert!(not_chosen("gpt-x").contains("모델 gpt-x에 요청"));
+        assert!(not_chosen("a\u{1b}b").contains("모델 a?b에 요청"));
     }
 }

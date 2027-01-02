@@ -75,9 +75,11 @@ impl Models {
 /// Before the name of a maker in the path of a request.
 pub(crate) const PREFIX: &str = "/llm/";
 
-/// The maker whose API a request asks for.
-pub(crate) fn maker(uri: &Uri) -> Option<&'static Maker> {
-    makers::at(uri.path_and_query()?.as_str().strip_prefix(PREFIX)?)
+/// The maker whose API a request asks for, and what it asks there.
+pub(crate) fn asked(uri: &Uri) -> Option<(&'static Maker, &str)> {
+    let target = uri.path_and_query()?.as_str().strip_prefix(PREFIX)?;
+    let maker = makers::at(target)?;
+    Some((maker, target.strip_prefix(maker.id)?))
 }
 
 /// The makers that the user has chosen a model of in this session, with their keys, and the one that
@@ -201,7 +203,7 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
     if head.uri.scheme().is_some() || head.uri.authority().is_some() {
         return Err(not_found());
     }
-    let maker = maker(&head.uri).ok_or_else(not_found)?;
+    let (maker, target) = asked(&head.uri).ok_or_else(not_found)?;
     chosen(shared, maker)?;
 
     // One length, in digits. hyper has dropped a length that came with a transfer
@@ -259,7 +261,7 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
         maker,
         &llm::Request {
             method: head.method.as_str(),
-            target: maker.way.target(),
+            target,
             headers: &headers,
             body: &body,
         },
@@ -274,6 +276,7 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
             &format!("PieCrust refused this request: {other}"),
         ),
     })?;
+    let aside = checked.is_aside();
     let spending = shared.spending.clone();
     let admitted = spawn_blocking(move || spending.admit(checked)).await;
     let lost = |_| {
@@ -282,7 +285,7 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
             "PieCrust could not count the request",
         )
     };
-    let (upstream, open) = admitted.map_err(lost)?.map_err(|why| {
+    let (upstream, mut open) = admitted.map_err(lost)?.map_err(|why| {
         let status = match why {
             NotSent::Busy { .. } => StatusCode::TOO_MANY_REQUESTS,
             NotSent::Limit { .. }
@@ -293,6 +296,9 @@ pub(crate) async fn forward(shared: &Shared, request: Request<Incoming>) -> Resu
         };
         refusal(status, &format!("PieCrust refused this request: {why}"))
     })?;
+    if aside {
+        open.mark_aside();
+    }
     send(shared, maker, upstream, open).await
 }
 
@@ -311,23 +317,28 @@ pub(crate) struct Ready {
     connection: JoinSet<()>,
 }
 
-/// A new request to this maker, made of constants, its key and a body that the policy wrote.
+/// A new request to this maker, made of constants and what the user has written down, its key, and a
+/// target and a body that the policy wrote.
 /// Nothing of the client's request is copied into it.
 pub(crate) async fn ready(
     shared: &Shared,
     keys: &Makers,
     maker: &'static Maker,
+    target: &str,
     betas: &BTreeSet<&'static str>,
     body: Vec<u8>,
 ) -> Result<Ready, Answer> {
     let (name, key) = keys.header(maker).ok_or_else(unreachable)?;
-    let connected = tunnel::https(shared, maker.host).await;
+    let connected = match maker.own.and_then(|own| own.local) {
+        Some(address) => tunnel::local(shared, address).await,
+        None => tunnel::https(shared, maker.host).await,
+    };
     let (sender, connection) = connected.map_err(|refused| refused.unwrap_or_else(unreachable))?;
 
     let betas: Vec<&str> = betas.iter().copied().collect();
     let mut request = Request::new(Full::new(Bytes::from(body)));
     *request.method_mut() = hyper::Method::POST;
-    *request.uri_mut() = hyper::Uri::from_static(maker.target);
+    *request.uri_mut() = target.parse().map_err(|_| unreachable())?;
     let headers = request.headers_mut();
     headers.insert(HOST, HeaderValue::from_static(maker.host));
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
@@ -342,7 +353,9 @@ pub(crate) async fn ready(
         let betas = HeaderValue::from_str(&betas.join(",")).map_err(|_| unreachable())?;
         headers.insert("anthropic-beta", betas);
     }
-    headers.insert(name, key);
+    if !maker.is_keyless() {
+        headers.insert(name, key);
+    }
     Ok(Ready {
         sender,
         request,
@@ -364,7 +377,7 @@ impl Ready {
             .map_err(|_| unreachable())?
             .into_parts();
         if !head.status.is_success() {
-            open.free();
+            open.refused(head.status.as_u16());
         }
         // A redirect is not followed and not passed on: the key and the body stay with one host.
         let encoded = head
@@ -385,10 +398,16 @@ async fn send(
     mut open: Open,
 ) -> Result<Answer, Answer> {
     let keys = &shared.makers;
-    let request = ready(shared, keys, maker, &upstream.betas, upstream.body).await?;
+    let Upstream {
+        target,
+        betas,
+        model,
+        body,
+    } = upstream;
+    let request = ready(shared, keys, maker, &target, &betas, body).await?;
     // The body and the connection take a while, and the user may have chosen another one since.
     chosen(shared, maker)?;
-    shared.models.ask(upstream.model, open.instead());
+    shared.models.ask(model, open.instead());
     let (head, body, connection) = request.send(&mut open).await?;
     let mut answer = Response::new(Either::Right(Either::Left(Relay {
         body,

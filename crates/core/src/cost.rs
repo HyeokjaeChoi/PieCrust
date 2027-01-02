@@ -4,8 +4,9 @@
 //! comes from inside, and all of it is an estimate.
 
 use piecrust_policy::cost::{
-    FAST, FAST_TIMES, MODELS, PRICES_OF, Price, all_stand_ins, known, stand_ins,
+    FAST, FAST_TIMES, MODELS, Model, PRICES_OF, Price, all_stand_ins, known, stand_ins,
 };
+use piecrust_policy::makers::{self, MAKERS, advisor};
 use serde::{Deserialize, Serialize};
 
 use crate::source::{Source, Sourced};
@@ -28,6 +29,9 @@ pub struct Cost {
     pub fast: Vec<Text>,
     /// Those that may answer when another one refuses.
     pub fallbacks: Vec<Text>,
+    /// The agent may ask a stronger model for advice.
+    #[serde(default)]
+    pub advice: bool,
     /// The model that was asked last, and the one that answered.
     pub last: Option<(Text, Text)>,
     /// Since the user did something last, a request was not sent because it may have cost more than
@@ -89,10 +93,22 @@ impl Cost {
         }
     }
 
+    /// Whether the user has to do something before the next request can be sent.
+    pub(crate) fn holds_back(&self) -> bool {
+        self.over || self.damaged || (self.unkept && self.limit.is_some())
+    }
+
     /// What the user reads who has a limit and chooses this model, if that may come as a surprise.
     pub fn warning(&self, id: &str) -> Option<String> {
         let left = self.limit?.saturating_sub(self.spent);
         let model = known(id)?;
+        if model.price.is_none() {
+            return Some(format!(
+                "{}의 값을 모릅니다. 그래서 한도가 있는 동안 요청을 보내지 않습니다. models.toml에 값을 \
+                 적고 세션을 다시 열거나 한도를 없애세요.",
+                model.name
+            ));
+        }
         let answers = model.least().map(|least| {
             let now = match left > least {
                 true => format!(
@@ -105,9 +121,13 @@ impl Cost {
                     dollars(left)
                 ),
             };
+            let why = match makers::of(id).and_then(|maker| maker.own) {
+                Some(_) => "서버가 답의 길이를 제한할 때 생각의 길이도 제한하는지 알 수 없습니다",
+                None => "문서에는 답의 길이를 제한하면 생각의 길이도 제한되는지 나와 있지 않습니다",
+            };
             format!(
-                "{}의 문서에는 답의 길이를 제한하면 생각의 길이도 제한되는지 나와 있지 않습니다. \
-                 그래서 요청마다 가장 긴 답의 비용 {}에 보내는 대화의 비용을 더해 잡아 둡니다. {now}",
+                "{}의 {why}. 그래서 요청마다 가장 긴 답의 비용 {}에 보내는 대화의 비용을 더해 잡아 \
+                 둡니다. {now}",
                 model.name,
                 dollars(least)
             )
@@ -156,13 +176,13 @@ impl Cost {
     }
 
     /// What can be turned on, and what that costs.
-    pub fn groups(&self) -> [Group; 2] {
+    pub fn groups(&self) -> [Group; 3] {
         let on = |chosen: &[Text], id: &str| chosen.iter().any(|other| other.as_str() == id);
         let fast = FAST.iter().map(|id| {
             let on = on(&self.fast, id);
             Switch {
                 name: name(id),
-                about: known(id).map_or_else(String::new, |model| price(&model.price, FAST_TIMES)),
+                about: known(id).map_or_else(String::new, |model| price(model.price, FAST_TIMES)),
                 on,
                 order: Order::Fast {
                     model: (*id).to_owned(),
@@ -176,7 +196,7 @@ impl Cost {
                 .iter()
                 .filter(|model| stand_ins(model.id).contains(&id));
             let asked: Vec<&str> = asked.map(|model| model.name).collect();
-            let price = known(id).map_or_else(String::new, |model| price(&model.price, 1));
+            let price = known(id).map_or_else(String::new, |model| price(model.price, 1));
             Switch {
                 name: name(id),
                 about: format!("{} 대신. {price}", asked.join(", ")),
@@ -204,6 +224,19 @@ impl Cost {
                     .to_owned(),
                 switches: fallbacks.collect(),
             },
+            Group {
+                title: "조언",
+                note: "에이전트가 어려운 질문 하나를 같은 회사의 더 센 모델에게 물을 수 있습니다. \
+                       메시지 하나에 세 번까지이고, 에이전트가 고른 글과 파일만 갑니다. 끄면 \
+                       에이전트에게 이 도구가 없습니다."
+                    .to_owned(),
+                switches: vec![Switch {
+                    name: "더 센 모델에게 조언받기".to_owned(),
+                    about: advice(),
+                    on: self.advice,
+                    order: Order::Advice(!self.advice),
+                }],
+            },
         ]
     }
 
@@ -217,12 +250,46 @@ impl Cost {
     }
 }
 
+/// Tokens of a question with some files, and of an answer that was thought about: an example.
+const QUESTION: u64 = 20_000;
+const ANSWER: u64 = 4_000;
+
+/// Who is asked for advice, and what one question costs then.
+fn advice() -> String {
+    let models = || MAKERS.iter().flat_map(|maker| maker.models);
+    let asked = models().filter_map(|asked| {
+        let by = |model: &&Model| advisor(model.id) == Some(asked);
+        let mut by: Vec<_> = models()
+            .filter(by)
+            .map(|model| family(model.name))
+            .collect();
+        by.dedup();
+        let price = asked.price?;
+        let costs = QUESTION * price.input + ANSWER * price.output;
+        let costs = dollars(costs.div_ceil(1_000));
+        (!by.is_empty()).then(|| format!("{}: {}에게 약 {costs}.", by.join(", "), asked.name))
+    });
+    let asked: Vec<_> = asked.collect();
+    format!(
+        "질문 하나의 비용(글과 파일 {QUESTION} 토큰, 답 {ANSWER} 토큰일 때): {} 비용 한도에 들어갑니다.",
+        asked.join(" ")
+    )
+}
+
+/// The name without its version.
+fn family(name: &str) -> &str {
+    name.rsplit_once(' ').map_or(name, |(family, _)| family)
+}
+
 /// Beside a model that runs in fast mode.
 pub fn fast() -> String {
     format!("빠른 모드, 가격 {FAST_TIMES}배")
 }
 
-fn price(price: &Price, times: u64) -> String {
+fn price(price: Option<Price>, times: u64) -> String {
+    let Some(price) = price else {
+        return "값을 모름".to_owned();
+    };
     // It is in thousandths of a dollar.
     let of = |amount: u64| dollars(amount * times * 1_000);
     format!(

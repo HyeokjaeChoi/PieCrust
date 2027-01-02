@@ -67,7 +67,10 @@ fn cp15_environment_is_not_there_or_out_of_date() {
     ui.key(KeyCode::End, NONE);
     assert!(!ui.screen().contains("다릅니다"), "{}", ui.screen());
     ui.events(fixtures::status());
-    ui.key(KeyCode::End, NONE);
+    // With the models the switch of the search has come too, above all of it.
+    while ui.screen().contains("아래로") {
+        ui.key(KeyCode::PageDown, NONE);
+    }
     assert!(ui.screen().contains("다릅니다"), "{}", ui.screen());
     ui.ctrl('g');
     assert!(!ui.screen().contains("요청에 쓴 모델"), "{}", ui.screen());

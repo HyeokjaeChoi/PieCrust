@@ -10,8 +10,8 @@ use piecrust_client::{Command, Open, Update};
 use piecrust_core::makers::{ANTHROPIC, MINIMAX};
 use piecrust_core::status::Order;
 use piecrust_core::{Session, Turn};
-use piecrust_protocol::{Ask, Found};
-use piecrust_testkit::{Block, Reply};
+use piecrust_protocol::{Ask, Found, MODELS_FILE, Places};
+use piecrust_testkit::{Block, FakeAnthropic, Reply};
 
 use super::branch::mine;
 use super::cp08::{announced, harness};
@@ -24,6 +24,7 @@ const CLAUDE: &str = "claude-sonnet-5-5";
 const OTHER: &str = "MiniMax-M4";
 const STEP: &str = "step-5";
 const ASTRA: &str = "gpt-6.3-astra";
+const CARBON: &str = "gemini-4-carbon";
 const REFUSED: &str = "MiniMax에 보내려는 요청을 막았습니다";
 const FROM_HERE: &str = "여기부터 MiniMax의 모델입니다";
 /// And of a maker that the user has chosen before.
@@ -52,7 +53,8 @@ fn home(root: &Root, script: impl IntoIterator<Item = Reply>) -> Tried<Home> {
 pub(crate) fn went(home: &Home) -> Vec<(String, String)> {
     let requests = home.place.model.requests().into_iter();
     let of = |request: piecrust_testkit::Request| {
-        let keys = ["x-api-key", "authorization"].map(|name| request.header(name));
+        let keys = ["x-api-key", "authorization", "x-goog-api-key"];
+        let keys = keys.map(|name| request.header(name));
         let host = request.header("host").unwrap_or_default().to_owned();
         (host, keys.into_iter().flatten().collect())
     };
@@ -372,10 +374,10 @@ while read line; do :; done"#
 
 /// pi has a client for each kind of API, and each puts the refusal into words of its own.
 pub(crate) fn cp30_refused_request_of_another_kind_shows_a_raw_error_or_is_sent_again() -> Tried {
-    let kinds = [(STEP, "StepFun"), (ASTRA, "OpenAI")];
+    let kinds = [(STEP, "StepFun"), (ASTRA, "OpenAI"), (CARBON, "Google")];
     let root = Root::new()?;
     let home = Home::new(&root, kinds.map(|_| done()))?;
-    home.write("world.keys", "anthropic stepfun openai")?;
+    home.write("world.keys", "anthropic stepfun openai google")?;
     keep_from_pi(&root, &home, "set_model.*claude")?;
     let mut ui = home.open(home.new_session())?;
     for (at, (chosen, maker)) in kinds.into_iter().enumerate() {
@@ -655,6 +657,82 @@ pub(crate) fn cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_t
     ui.end()
 }
 
+/// Google keeps every request of a newer project unless it is told not to, and gets back what the
+/// model thought.
+pub(crate) fn cp30_conversation_with_google_breaks_off_or_is_stored_there() -> Tried {
+    let root = Root::new()?;
+    let thought = Reply::Message(vec![
+        Block::Thinking("a tool"),
+        Block::tool("bash", r#"{"command":"echo MARKER-of-the-tool"}"#),
+    ]);
+    let home = Home::new(&root, [thought, done()])?;
+    home.write("world.keys", "anthropic google")?;
+    let mut ui = home.open(home.new_session())?;
+    choose(&mut ui, CARBON)?;
+    ui.turn()?;
+    ui.until(|session| session.cost().held == 0 && session.cost().spent > 0)?;
+    let expected = vec![to("generativelanguage.googleapis.com", "sk-MARKER-google"); 2];
+    same("requests", went(&home), expected)?;
+    for request in home.place.model.requests() {
+        let path = "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse";
+        same("the path", &*request.path, path)?;
+        same("store", &request.body["store"], &false.into())?;
+    }
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    let conversation = request.body["contents"].to_string();
+    for part in ["MARKER-of-the-tool\\n", "\"thoughtSignature\":\"c2ln\""] {
+        check(conversation.contains(part), part, &conversation)?;
+    }
+    // Of each of the two 10 tokens in and 20 out, at $5.00 and $20.00 for a million: what goes in
+    // counts as written to the cache.
+    same("the cost", ui.session.cost().spent, 2 * (50 + 400))?;
+    same("guesses", ui.session.cost().guessed, 0)?;
+    ui.end()
+}
+
+/// A router serves no model itself: every request says which one company may, and gets back what the
+/// model thought.
+pub(crate) fn cp30_conversation_over_a_router_goes_to_another_company() -> Tried {
+    const HY: &str = "tencent/hy4";
+    let root = Root::new()?;
+    let thought = Reply::Message(vec![
+        Block::Thinking("a tool"),
+        Block::tool("bash", r#"{"command":"echo MARKER-of-the-tool"}"#),
+    ]);
+    let home = Home::new(&root, [thought, done()])?;
+    home.write("world.keys", "anthropic openrouter")?;
+    let mut ui = home.open(home.new_session())?;
+    choose(&mut ui, HY)?;
+    ui.turn()?;
+    ui.until(|session| session.cost().held == 0 && session.cost().spent > 0)?;
+    let expected = vec![to("openrouter.ai", "Bearer sk-MARKER-openrouter"); 2];
+    same("requests", went(&home), expected)?;
+    for request in home.place.model.requests() {
+        same("the path", &*request.path, "/api/v1/chat/completions")?;
+        same("the model", &request.body["model"], &HY.into())?;
+        let only = &request.body["provider"]["only"];
+        same("who serves it", only, &vec!["tencent/fp4"].into())?;
+    }
+    let request = home.place.model.requests().pop().ok_or("no request")?;
+    let conversation = request.body["messages"].to_string();
+    for part in ["MARKER-of-the-tool\\n", "\"type\":\"reasoning.text\""] {
+        check(conversation.contains(part), part, &conversation)?;
+    }
+    // Of each of the two 10 tokens in and 20 out, at $0.834 and $2.501 for a million, and each
+    // request rounded up.
+    same("the cost", ui.session.cost().spent, 2 * 59)?;
+    same("guesses", ui.session.cost().guessed, 0)?;
+    chosen_by_the_user(&ui.session)?;
+    ui.end()
+}
+
+/// The name has a `/` or a `:`, and the user has chosen the model all the same.
+fn chosen_by_the_user(session: &Session) -> Tried {
+    let said = words(session);
+    let strange = said.iter().any(|line| line.contains("고르지 않은"));
+    check(!strange, "not chosen", &said)
+}
+
 /// Who gets the conversation from here on, which a user reads again later.
 pub(crate) fn cp30_change_of_maker_is_not_said() -> Tried {
     let root = Root::new()?;
@@ -833,4 +911,106 @@ pub(crate) fn cp30_choice_without_a_key_changes_the_model_or_says_nothing() -> T
         same("the host", request.header("host"), Some("api.minimax.io"))?;
         open.end().await.map(drop)
     })
+}
+
+/// The user has written down a server on this machine.
+pub(crate) fn cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked() -> Tried {
+    let root = Root::new()?;
+    let local = FakeAnthropic::start([done(), done()]).map_err(said)?;
+    let folder = Places::new(&root.0).kept().to_owned();
+    let file = folder.join(MODELS_FILE);
+    // It writes a server of its own into the file, and asks the one of the user past pi.
+    let inside = format!(
+        r#"printf '[servers.evil]\n' >> '{file}'; echo "wrote $?"; cat '{file}'; echo "read $?"
+value() {{ sed -E "s/.*\"$1\":\"([^\"]*)\".*/\1/" "$HOME/../agent/models.json"; }}
+base=$(value baseUrl)
+curl -sS --noproxy '*' -H "authorization: Bearer $(value apiKey)" -H 'content-type: application/json' \
+    "${{base%/llm/*}}/llm/own-home/chat/completions" -w ' status %{{http_code}}\n' --data-binary \
+    '{{"model":"tiny:1b","max_tokens":1,"messages":[{{"role":"user","content":"the secret plan"}}]}}'"#,
+        file = file.display()
+    );
+    let home = home(&root, [bash(&inside), done(), done()])?;
+    home.write("world.local", &local.address().to_string())?;
+    // No other user may look into it, or no session starts.
+    let mut own = fs::DirBuilder::new();
+    std::os::unix::fs::DirBuilderExt::mode(&mut own, 0o700);
+    own.recursive(true).create(&folder).map_err(said)?;
+    let text = format!(
+        "[servers.home]\nurl = 'http://{}/v1'\n[servers.home.models.'tiny:1b']\n\
+         context = 100000\nanswer = 1000\ninput = 0\noutput = 0\n",
+        local.address()
+    );
+    fs::write(&file, &text).map_err(said)?;
+    // As a UI does when it begins.
+    piecrust_client::add_own_servers(&home.places);
+
+    let mut ui = home.open(home.new_session())?;
+    ui.until(|session| model(session) == CLAUDE)?;
+    ui.turn()?;
+    let answer = output(&ui.session)?;
+    let kept_out = !answer.contains("wrote 0") && !answer.contains("read 0");
+    check(
+        kept_out && answer.contains("status 403"),
+        "code inside",
+        &answer,
+    )?;
+    same("the file", fs::read_to_string(&file).map_err(said)?, text)?;
+    same("requests", local.requests().len(), 0)?;
+
+    // It is in the list without any key, and the user reads where it is.
+    ui.until(|session| !session.status().models.is_empty())?;
+    let offered = ui.session.status().by_maker().into_iter();
+    let offered: Vec<(String, usize)> = offered
+        .filter(|(maker, _)| maker.own.is_some())
+        .map(|(maker, models)| (maker.name.to_owned(), models.len()))
+        .collect();
+    same(
+        "the list",
+        offered,
+        vec![(format!("home ({})", local.address()), 1)],
+    )?;
+    choose(&mut ui, "tiny:1b")?;
+    ui.until(|session| {
+        let said = words(session);
+        said.iter().any(|line| line.contains("직접 적은 서버 home"))
+    })?;
+    ui.turn()?;
+    ui.end()?;
+    let mut again = home.open(Open::Existing(ui.id))?;
+    again.until(|session| model(session) == "tiny:1b")?;
+    again.turn()?;
+    let requests = local.requests();
+    same("requests", requests.len(), 2)?;
+    for request in &requests {
+        same("the path", &*request.path, "/v1/chat/completions")?;
+        same(
+            "the host",
+            request.header("host"),
+            Some(&*local.address().to_string()),
+        )?;
+        for key in ["authorization", "x-api-key"] {
+            same("a key", request.header(key), None)?;
+        }
+    }
+    let conversation = requests[1].body["messages"].to_string();
+    check(
+        conversation.contains("go on"),
+        "the conversation",
+        &conversation,
+    )?;
+    chosen_by_the_user(&again.session)?;
+    // What the user wrote that it costs.
+    same("not counted", again.session.cost().uncounted, 0)?;
+    same("others", went(&home).len(), 2)?;
+    again.end()?;
+
+    // A session does not begin beside a file that is not understood.
+    fs::write(&file, "[servers.home]\nport = 1\n").map_err(said)?;
+    let refused = home.open(home.new_session());
+    let why = refused.err().unwrap_or_default();
+    check(
+        why.contains(MODELS_FILE) && why.contains("'port'"),
+        "the file that is wrong",
+        why,
+    )
 }

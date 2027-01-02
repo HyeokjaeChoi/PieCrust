@@ -1,8 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
-use piecrust_client::attach::{Attachment, Folders, Picked, Tray, listed, pick, written};
+use piecrust_client::attach::{
+    Attachment, Folders, Picked, Reader, SHOWN_AFTER, STILL_READING, Tray, Waiting, listed, written,
+};
 use piecrust_client::files::Files;
 use piecrust_client::plugins;
 use piecrust_client::points::WAY_BACK;
@@ -18,6 +21,7 @@ use super::find::Find;
 use super::harness::{self, Menus};
 use crate::shared::kit::theme::FEW_STEPS;
 use crate::shared::kit::{ClipboardContent, Picture, Pictures, Steps, TextEdit, Tx, Waker, starts};
+use crate::shared::sight::Sight;
 use crate::shared::{Own, Request, Seat};
 
 const NO_ROOM: &str = "넣으면 256KiB가 넘어 넣지 않았습니다. 쓰던 글은 그대로입니다";
@@ -97,6 +101,12 @@ pub(crate) struct Chat {
     answers: Option<String>,
     /// The files that go with the next prompt.
     pub(super) tray: Tray,
+    /// Reads the files that the user names, off the thread of the window.
+    reader: Reader,
+    /// Those of them that are shown as being read.
+    shown_reading: Vec<u64>,
+    /// Whether the files above the input have reached the screen as they are.
+    sight: Sight,
     /// Beside the files of the tray, the small picture of each that is an image.
     pub(super) pictures: Vec<Option<Picture>>,
     /// `None` without a window: then no picture is made.
@@ -135,7 +145,12 @@ impl Chat {
         // Files were judged by the folder they were picked for, and another one does not get them
         // unasked. Without a folder there is no other one yet: a session of another build.
         let other = !folder.workspace.as_os_str().is_empty() && folder != self.folder;
-        let left = other.then(|| self.tray.leave()).flatten();
+        let left = other.then(|| {
+            let read = self.reader.cancel_all();
+            self.tray.leave(read)
+        });
+        let left = left.flatten();
+        self.tray.moved();
         let folder = if other {
             folder
         } else {
@@ -159,6 +174,8 @@ impl Chat {
             status: std::mem::take(&mut self.status),
             // What was about to be sent stays with the input.
             tray: std::mem::take(&mut self.tray),
+            reader: std::mem::take(&mut self.reader),
+            shown_reading: std::mem::take(&mut self.shown_reading),
             pictures: std::mem::take(&mut self.pictures),
             decoder: self.decoder.clone(),
             // Told again only of what moves.
@@ -189,20 +206,16 @@ impl Chat {
         self.report(hint);
     }
 
-    /// The window is there, and wakes when a picture is ready.
+    /// The window is there, and wakes when a file is read or a picture is ready.
     pub(crate) fn decodes(&mut self, waker: Waker) {
+        self.reader.wakes(waker.clone());
         self.decoder = Some(Rc::new(Pictures::new(waker)));
     }
 
-    /// Files that the user picked, dropped or pasted. Text of the workspace becomes its path.
-    pub(crate) fn attach_paths(&mut self, paths: &[PathBuf]) {
-        for path in paths {
-            match pick(path, &self.folder) {
-                Ok(Picked::Mention(file)) => self.mention(&file),
-                Ok(Picked::File(file)) => drop(self.attach_file(file)),
-                Err(why) => self.tell(Text::new(&why)),
-            }
-        }
+    /// Whether a file that was named has not come yet.
+    #[cfg(test)]
+    pub(crate) fn waits_for_reads(&self) -> bool {
+        !self.reader.waiting().is_empty()
     }
 
     /// Returns why it is not in the tray, which the input says as well.
@@ -215,20 +228,34 @@ impl Chat {
         why
     }
 
+    #[cfg(test)]
+    pub(crate) fn reads_with(&mut self, read: piecrust_client::attach::ReadFile) {
+        self.reader.reads_with(read);
+    }
+
+    /// Files that the user picked, dropped or pasted at `named`. Text of the workspace becomes
+    /// its path. They only are handed over here, and come in [`files`](Self::files).
+    pub(crate) fn attach_paths(&mut self, paths: &[PathBuf], named: Duration) {
+        for path in paths {
+            self.reader.read(path, String::new(), &self.folder, named);
+        }
+    }
+
     /// An image or files are attached, and words go into the input.
-    pub(super) fn pasted(&mut self, content: &ClipboardContent) {
+    pub(super) fn pasted(&mut self, content: &ClipboardContent, named: Duration) {
         if !content.files().is_empty() {
-            self.attach_paths(content.files());
+            self.attach_paths(content.files(), named);
         } else if let Some(image) = content.image() {
             let name = "붙여넣은 그림.png".to_owned();
-            self.attach_file(Attachment::new(name, image.png().to_vec()));
+            self.reader.bytes(name, image.png().to_vec(), named);
         } else if !content.text().is_empty() {
             self.draft.insert(content.text());
         }
     }
 
-    pub(super) fn allow(&mut self, at: usize) {
-        self.tray.allow(at);
+    pub(super) fn allow(&mut self, at: usize, pressed: Duration) {
+        self.tray.allow(at, pressed);
+        self.sight.lose();
     }
 
     pub(super) fn detach(&mut self, at: usize) {
@@ -236,12 +263,96 @@ impl Chat {
         self.look_at_tray();
     }
 
+    /// Ends the reading of one file.
+    pub(super) fn stop_reading(&mut self, id: u64) {
+        self.reader.cancel(id);
+    }
+
+    /// Those that are shown as being read.
+    pub(super) fn reading(&self) -> Vec<Waiting> {
+        let mut waiting = self.reader.waiting();
+        waiting.retain(|it| self.shown_reading.contains(&it.id));
+        waiting
+    }
+
+    /// Call it with every turn of the window. Takes in what has been read, shows what takes
+    /// longer, and says since when the files above the input are in sight. `covered`: something
+    /// is over them. Returns whether the screen changes.
+    pub(crate) fn files<S: 'static>(
+        &mut self,
+        now: f64,
+        covered: bool,
+        tx: &mut Tx,
+        sight: impl Fn(&mut S) -> &mut Sight + 'static,
+    ) -> bool {
+        let clock = Duration::try_from_secs_f64(now).unwrap_or_default();
+        let done = self.reader.take();
+        let mut changed = !done.is_empty();
+        for done in done {
+            match done.picked {
+                Ok(Picked::Mention(file)) => self.mention(&file),
+                Ok(Picked::File(file)) => {
+                    if let Err(why) = self.tray.add_named(file, done.named) {
+                        self.tell(Text::new(&why));
+                    }
+                }
+                Err(why) => self.tell(Text::new(&why)),
+            }
+        }
+        if changed {
+            self.look_at_tray();
+        }
+
+        let mut shown = Vec::new();
+        for waiting in self.reader.waiting() {
+            let at = waiting.named + SHOWN_AFTER;
+            if at <= clock {
+                shown.push(waiting.id);
+            } else {
+                tx.wake_at(at.as_secs_f64());
+            }
+        }
+        if shown != self.shown_reading {
+            self.shown_reading = shown;
+            self.tray.moved();
+            self.sight.lose();
+            changed = true;
+        }
+
+        if covered {
+            self.tray.unseen();
+            self.sight.lose();
+        } else if self.tray.files().iter().any(|file| file.secret) {
+            if self.tray.turn(clock) {
+                self.sight.lose();
+            }
+            if self.sight.turn(now, tx, move |state| Some(sight(state))) {
+                self.tray.on_screen(clock, |_| true);
+            }
+            if let Some(at) = self.tray.opens_at(clock) {
+                tx.wake_at(at.as_secs_f64());
+            }
+        }
+        changed | self.decoder.as_ref().is_some_and(|it| it.advance())
+    }
+
+    pub(crate) fn sight(&mut self) -> &mut Sight {
+        &mut self.sight
+    }
+
+    /// The files above the input may not stand where they did, or were not looked at.
+    pub(crate) fn files_moved(&mut self) {
+        self.tray.moved();
+        self.sight.lose();
+    }
+
     /// The files of the tray changed. The same bytes are decoded once, as long as a picture of
     /// them is held.
     fn look_at_tray(&mut self) {
+        self.sight.lose();
         let decoder = self.decoder.as_deref();
-        let picture = |file: &Attachment| decoder?.of(&file.bytes);
-        self.pictures = self.tray.files().iter().map(picture).collect();
+        let files = self.tray.files().iter();
+        self.pictures = files.map(|file| decoder?.of(&file.bytes)).collect();
     }
 
     /// The pictures that go with a prompt of the conversation, as far as this window sent it.
@@ -430,13 +541,16 @@ impl Chat {
             return None;
         }
         let away = self.seat.opening || self.seat.state != State::Attached;
-        if card || away || self.session.question().is_some() {
+        let held = card || away || self.reader.is_reading() || self.session.question().is_some();
+        let request = if held { None } else { self.submit(false) };
+        // Words that were heard begin no goal and ask no side question: only a press does.
+        if held || matches!(request, Some(Request::With(..))) {
             if let Some(voice) = &mut self.voice {
                 voice.kept_back();
             }
             return None;
         }
-        self.submit(false)
+        request
     }
 
     /// Ends a recording, whose words still come. Returns whether there was one.
@@ -924,6 +1038,9 @@ impl Chat {
         match meaning(&self.draft.text, &self.own, &self.session) {
             Meaning::Prompt => {}
             Meaning::Own(own) => return Some(Request::Run(own.names[1])),
+            Meaning::With(own, words) => {
+                return Some(Request::With(own.names[1], words.to_owned()));
+            }
             Meaning::Unknown => {
                 self.say("없는 명령이라 보내지 않았습니다. /를 쓰면 명령이 보입니다");
                 return None;
@@ -941,7 +1058,9 @@ impl Chat {
         self.note = why.map(problem);
         let prompt = self.draft.text.as_str();
         let goes = matches!(self.session.turn(), Turn::Waiting | Turn::Running);
-        let files = !self.tray.files().is_empty();
+        // A file that is still being read counts as a file.
+        let reads = self.reader.is_reading();
+        let files = reads || !self.tray.files().is_empty();
         let command = if files {
             Command::Attach {
                 text: prompt.into(),
@@ -961,6 +1080,10 @@ impl Chat {
             let id = asked.id.clone();
             let answer = Some(prompt.into());
             return Some(Request::Send(Command::Reply { id, answer }));
+        }
+        if reads {
+            self.told = Some(Text::new(STILL_READING));
+            return None;
         }
         if let Some(why) = self.tray.held() {
             self.told = Some(Text::new(&why));
@@ -1000,7 +1123,16 @@ impl Chat {
             }
         }
         self.tray.sent();
+        self.sight.lose();
         self.pictures.clear();
+        self.draft.clear();
+        self.start_over();
+        self.note = None;
+    }
+
+    /// What is written went into a panel. The files stay with the next message.
+    pub(crate) fn taken(&mut self) {
+        self.close_voice_note();
         self.draft.clear();
         self.start_over();
         self.note = None;

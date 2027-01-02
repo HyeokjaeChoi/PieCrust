@@ -178,7 +178,10 @@ impl Approval {
             self.sight.lose();
         }
         let of = port.get_mut;
-        if self.sight.turn(now, tx, move |state| &mut of(state).sight) {
+        if self
+            .sight
+            .turn(now, tx, move |state| Some(&mut of(state).sight))
+        {
             self.asking.on_screen(self.clock(), self.end);
         }
         if let Some(at) = self.asking.opens_at().map(|at| at.as_secs_f64())

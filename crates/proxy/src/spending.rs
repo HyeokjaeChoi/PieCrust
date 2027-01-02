@@ -3,6 +3,7 @@
 //! `piecrust_policy::cost` decides. This holds its ledger for the requests that run beside each
 //! other, has each change written down, and tells the owner of the proxy.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::io;
 use std::mem::{Discriminant, discriminant, take};
@@ -11,8 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_policy::cost::{Choices, End, Hold, Kept, Ledger, NotSent, same, stand_ins};
 use piecrust_policy::llm::{Checked, Upstream, shown};
-use piecrust_policy::makers::Maker;
-use piecrust_policy::search;
+use piecrust_policy::makers::{self, Maker};
+use piecrust_policy::search::{self, By};
 use piecrust_policy::usage::Meter;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -128,6 +129,8 @@ struct Now {
     busy: Option<u64>,
     /// When the user stopped the work the last time.
     stopped: Option<Instant>,
+    /// When the user dropped open side questions, oldest first.
+    stopped_aside: VecDeque<Instant>,
     told: Vec<News>,
 }
 
@@ -158,6 +161,7 @@ impl Spending {
             over: false,
             busy: None,
             stopped: None,
+            stopped_aside: VecDeque::new(),
             told: Vec::new(),
         };
         let spending = Self(Arc::new(Shared {
@@ -197,6 +201,15 @@ impl Spending {
     /// The user has stopped the work. What breaks off now was not cut off by code inside.
     pub fn stopped(&self) {
         self.now().stopped = Some(Instant::now());
+    }
+
+    /// The user has dropped an open side question. Only one side-question request that began
+    /// before this and actually breaks off may settle as stopped by the user.
+    pub fn stopped_aside(&self) {
+        let mut now = self.now();
+        let stopping = self.0.stopping;
+        now.stopped_aside.retain(|at| at.elapsed() < stopping);
+        now.stopped_aside.push_back(Instant::now());
     }
 
     /// Waits until the requests of a proxy that was dropped are settled, and writes down what they
@@ -256,9 +269,9 @@ impl Spending {
 
     /// The same for a web search. The agent hears why one does not leave. What the user is told of
     /// the limit is about the requests of the conversation, and stays as it is. It blocks.
-    pub(crate) fn admit_search(&self) -> Result<Open, NotSent> {
+    pub(crate) fn admit_search(&self, by: &By) -> Result<Open, NotSent> {
         let mut now = self.now();
-        let hold = search::hold(&mut now.ledger)?;
+        let hold = search::hold(by, &mut now.ledger)?;
         self.open(now, hold, Some(End::Unsaid))
     }
 
@@ -280,7 +293,9 @@ impl Spending {
             said,
             sent: None,
             free: false,
+            fee: None,
             whole: false,
+            aside: false,
         };
         match self.save() || !limited {
             true => Ok(open),
@@ -388,10 +403,19 @@ pub(crate) struct Open {
     sent: Option<Instant>,
     /// The API has refused it.
     free: bool,
+    /// What it costs all the same.
+    fee: Option<u64>,
     whole: bool,
+    /// A side question of the user, matched against [`Now::stopped_aside`] instead of
+    /// [`Now::stopped`].
+    aside: bool,
 }
 
 impl Open {
+    pub(crate) fn mark_aside(&mut self) {
+        self.aside = true;
+    }
+
     pub(crate) fn instead(&self) -> impl Iterator<Item = &str> {
         self.hold.iter().flat_map(Hold::instead)
     }
@@ -400,7 +424,15 @@ impl Open {
         self.sent = Some(Instant::now());
     }
 
+    /// The API has refused it with this status. It costs nothing, unless its maker takes a fee.
+    pub(crate) fn refused(&mut self, status: u16) {
+        self.free = true;
+        let maker = self.hold.as_ref().and_then(|hold| makers::of(hold.asked()));
+        self.fee = maker.and_then(|maker| maker.fee_for_refusal(status));
+    }
+
     /// It costs nothing.
+    #[cfg(test)]
     pub(crate) fn free(&mut self) {
         self.free = true;
     }
@@ -433,13 +465,11 @@ impl Drop for Open {
         let mut end = End::Free;
         // The model of a web search is PieCrust's own choice, and no news.
         if self.sent.is_some() && self.said.is_none() {
-            spending.tell(&mut now, News::Asked(shown(&asked)));
+            // As it was asked, so that it can be told from a chosen one. What is drawn is cleaned.
+            // No model that can be chosen has a longer name than this.
+            spending.tell(&mut now, News::Asked(asked.chars().take(129).collect()));
         }
         if let Some(sent) = self.sent.filter(|_| !self.free) {
-            // One that was sent later is not what the user has stopped.
-            let by_user = now
-                .stopped
-                .is_some_and(|stopped| sent < stopped && stopped.elapsed() < spending.0.stopping);
             if let Some(by) = self.meter.answered() {
                 let other = !same(&asked, by);
                 let (asked, by) = (shown(&asked), shown(by));
@@ -455,12 +485,32 @@ impl Drop for Open {
                 spending.tell(&mut now, News::Refused { model, chosen });
             }
             end = self.said.take().unwrap_or_else(|| {
-                let end = take(&mut self.meter).end_of(self.whole, sent.elapsed(), by_user);
+                // One that was sent later is not what the user has stopped. A main-run abort does
+                // not mark unrelated side questions as stopped by the user, and vice versa.
+                let main_stopped = !self.aside
+                    && now.stopped.is_some_and(|stopped| {
+                        sent < stopped && stopped.elapsed() < spending.0.stopping
+                    });
+                let mut end =
+                    take(&mut self.meter).end_of(self.whole, sent.elapsed(), main_stopped);
+                if self.aside
+                    && let End::Cut { by_user, .. } = &mut end
+                {
+                    let stopping = spending.0.stopping;
+                    now.stopped_aside.retain(|at| at.elapsed() < stopping);
+                    if let Some(index) = now.stopped_aside.iter().position(|at| sent < *at) {
+                        now.stopped_aside.remove(index);
+                        *by_user = true;
+                    }
+                }
                 if end == End::Unsaid {
                     spending.tell(&mut now, News::Unsaid(shown(&asked)));
                 }
                 end
             });
+        }
+        if let Some(fee) = self.fee {
+            end = End::Fee(fee);
         }
         // If it goes back, the last cuts count for longer.
         let clock = SystemTime::now().duration_since(UNIX_EPOCH);

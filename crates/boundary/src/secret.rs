@@ -117,7 +117,7 @@ fn look_for(program: &Path, patience: Duration, directory: &Path, account: &str)
         // The attributes of the item.
         .stderr(Stdio::null())
         .spawn();
-    let in_file = || directory.join(account).is_file();
+    let in_file = || in_file(directory, account).is_file();
     let Ok(mut child) = spawned else {
         return Some(in_file());
     };
@@ -238,6 +238,11 @@ fn lookup(
     })
 }
 
+/// Where the file of a secret lies. An address has slashes, and no percent sign.
+fn in_file(directory: &Path, account: &str) -> PathBuf {
+    directory.join(account.replace('/', "%2F"))
+}
+
 /// Everything is judged by what has been opened, and no link is followed.
 fn from_file(directory: &Path, user: u32, account: &str) -> Result<SecretString, NoSecret> {
     let open = |path: &Path, flags: i32, mode: u32| -> Result<File, NoSecret> {
@@ -266,8 +271,7 @@ fn from_file(directory: &Path, user: u32, account: &str) -> Result<SecretString,
         Ok(file)
     };
     open(directory, O_DIRECTORY, 0o700)?;
-    // An address of an MCP server has slashes, and no percent sign.
-    let path = directory.join(account.replace('/', "%2F"));
+    let path = in_file(directory, account);
     let file = open(&path, 0, 0o600)?;
     let mut secret = String::new();
     file.take(MAX_SECRET + 1)

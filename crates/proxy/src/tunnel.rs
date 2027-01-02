@@ -13,7 +13,7 @@ use piecrust_policy::browser::{self, Address, Place};
 use piecrust_policy::domain::Host;
 use piecrust_policy::tls::{self, Refusal};
 use piecrust_policy::tunnel::{Denial, is_public, target};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{oneshot, watch};
@@ -71,8 +71,34 @@ where
     let stream = open(shared, host).await?;
     let name = ServerName::try_from(host.to_owned()).map_err(|_| None)?;
     let secured = timeout(shared.limits.dial_time, shared.tls.connect(name, stream)).await;
-    let secured = secured.map_err(|_| None)?.map_err(|_| None)?;
-    let (sender, connection) = http1::handshake(TokioIo::new(secured))
+    speak(secured.map_err(|_| None)?.map_err(|_| None)?).await
+}
+
+/// HTTP/1.1 with a server on this machine that the user has written down. Nothing is looked up, and
+/// nothing leaves the machine, so there is no TLS.
+pub(crate) async fn local<Content>(
+    shared: &Shared,
+    address: SocketAddr,
+) -> Result<(SendRequest<Content>, JoinSet<()>), Option<Answer>>
+where
+    Content: Body<Data: Send, Error: Into<Box<dyn Error + Send + Sync>>> + Send + 'static,
+{
+    if !address.ip().is_loopback() {
+        return Err(None);
+    }
+    let dialed = timeout(shared.limits.dial_time, shared.outside.dial(address)).await;
+    speak(dialed.map_err(|_| None)?.map_err(|_| None)?).await
+}
+
+/// The connection ends when the set is dropped.
+async fn speak<Content, Stream>(
+    stream: Stream,
+) -> Result<(SendRequest<Content>, JoinSet<()>), Option<Answer>>
+where
+    Content: Body<Data: Send, Error: Into<Box<dyn Error + Send + Sync>>> + Send + 'static,
+    Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (sender, connection) = http1::handshake(TokioIo::new(stream))
         .await
         .map_err(|_| None)?;
     let mut driver = JoinSet::new();

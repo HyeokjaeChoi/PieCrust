@@ -9,7 +9,9 @@ use std::collections::BTreeSet;
 use piecrust_policy::Policy;
 use piecrust_policy::cost::Ledger;
 use piecrust_policy::llm::{Refusal, Request, TARGET, Upstream, check};
-use piecrust_policy::makers::{ANTHROPIC, FOR_PI, MAKERS, MINIMAX, Maker, Way, at, named, of};
+use piecrust_policy::makers::{
+    ANTHROPIC, FOR_PI, MAKERS, MINIMAX, Maker, Way, advisor, at, named, of,
+};
 use piecrust_policy::path::PathFlavor;
 use piecrust_policy::tunnel::{Denial, target};
 
@@ -55,6 +57,13 @@ fn cp30_key_of_a_maker_goes_to_a_host_that_is_not_its_own() {
             "/v1/responses",
             BEARER,
             "openai-api-key",
+        ),
+        (
+            "google",
+            "generativelanguage.googleapis.com",
+            "/v1beta/models/{model}:streamGenerateContent?alt=sse",
+            ("x-goog-api-key", ""),
+            "google-api-key",
         ),
         (
             "xai",
@@ -139,6 +148,13 @@ fn cp30_key_of_a_maker_goes_to_a_host_that_is_not_its_own() {
             "/v1/chat/completions",
             BEARER,
             "subquadratic-api-key",
+        ),
+        (
+            "openrouter",
+            "openrouter.ai",
+            "/api/v1/chat/completions",
+            BEARER,
+            "openrouter-api-key",
         ),
     ];
     let row = |maker: &'static Maker| (maker.id, maker.host, maker.target, maker.key);
@@ -234,6 +250,7 @@ fn cp30_request_target_leads_to_another_maker() {
             "anthropic" | "minimax" => messages,
             "mistral" => "/v1/chat/completions",
             "openai" | "xai" | "meta" => "/responses",
+            "google" => "/models/gemini-4-neon:streamGenerateContent?alt=sse",
             _ => "/chat/completions",
         };
         assert_eq!(at(&format!("{}{target}", maker.id)), Some(maker));
@@ -263,6 +280,7 @@ fn cp30_token_of_the_session_is_looked_for_in_another_header() {
     for maker in MAKERS {
         let expected = match maker.id {
             "anthropic" | "minimax" => ("x-api-key", ""),
+            "google" => ("x-goog-api-key", ""),
             _ => ("authorization", "Bearer "),
         };
         assert_eq!(maker.way.key_from_pi(), expected, "{}", maker.id);
@@ -317,6 +335,7 @@ fn cp30_tunnel_to_a_maker_is_opened() {
         "api.anthropic.com",
         "api.openai.com",
         "eu.api.openai.com",
+        "generativelanguage.googleapis.com",
         "api.grok.com",
         "us.api.grok.com",
         "api.x.ai",
@@ -339,10 +358,13 @@ fn cp30_tunnel_to_a_maker_is_opened() {
         "api.stepfun.com",
         "api.upstage.ai",
         "api.subq.ai",
+        "openrouter.ai",
+        "eu.openrouter.ai",
     ];
     let listed = format!("domains = {hosts:?}");
     let wild = "domains = ['*.anthropic.com', '*.minimax.io', '*.aliyuncs.com', '*.mistral.ai', \
-                '*.openai.com', '*.grok.com', '*.x.ai', '*.meta.ai']";
+                '*.openai.com', '*.googleapis.com', '*.grok.com', '*.x.ai', '*.meta.ai', \
+                '*.openrouter.ai']";
     // What the policy file can say, or as much of that as it takes.
     let policies: Vec<Policy> = [&*listed, wild, ""]
         .into_iter()
@@ -361,11 +383,51 @@ fn cp30_tunnel_to_a_maker_is_opened() {
             "platform.minimax.io",
             "docs.anthropic.com",
             "minimax.io",
+            "storage.googleapis.com",
             // It ends like a host of a maker and is not one of its regions.
             "myapi.meta.ai",
         ] {
             let decided = target(policy, &format!("{host}:443"));
             assert_ne!(decided, Err(Denial::LlmHost), "{host}");
+        }
+    }
+}
+
+/// What goes with a question goes to the maker that the user has chosen, and to a model that is
+/// above the one that asks.
+#[test]
+fn cp30_advice_comes_from_another_maker_or_from_a_weaker_model() {
+    for (asks, asked) in [
+        ("claude-haiku-4-5", Some("claude-opus-5-5")),
+        ("claude-haiku-5-5", Some("claude-opus-5-5")),
+        // It costs more than the newer Sonnet, and is still below.
+        ("claude-sonnet-4-6", Some("claude-opus-5-5")),
+        ("claude-sonnet-5-5", Some("claude-opus-5-5")),
+        ("claude-sonnet-5-5-20260101", Some("claude-opus-5-5")),
+        ("claude-sonnet-5-6", Some("claude-opus-5-5")),
+        // Older ones cost more than Opus 5.5.
+        ("claude-opus-4-5", Some("claude-fable-5-2")),
+        ("claude-opus-5", Some("claude-fable-5-2")),
+        ("claude-opus-5-5", Some("claude-fable-5-2")),
+        ("claude-opus-5-6", Some("claude-fable-5-2")),
+        ("claude-fable-5", None),
+        ("claude-fable-5-2", None),
+        ("claude-mythos-5-2", None),
+        ("MiniMax-M3.1-Flash", Some("MiniMax-M4")),
+        ("MiniMax-M4", None),
+        ("claude-opus-9", None),
+        ("", None),
+    ] {
+        assert_eq!(advisor(asks).map(|model| model.id), asked, "{asks}");
+    }
+    for maker in MAKERS {
+        for model in maker.models {
+            let Some(asked) = advisor(model.id) else {
+                continue;
+            };
+            assert_eq!(of(asked.id), Some(maker), "{}", model.id);
+            let [asked, asks] = [asked, model].map(|model| model.price.expect("a price").output);
+            assert!(asked > asks, "{}", model.id);
         }
     }
 }
