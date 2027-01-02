@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind};
 use piecrust_client::approval::{Answer, Event as Approval};
 use piecrust_client::{Command, Desk, Open, Update};
-use piecrust_core::{Block, Event, Session};
+use piecrust_core::{Block, Event, Session, step};
 use piecrust_testkit::replay::{FarEnd, attached, id, link};
-use piecrust_testkit::{CountingAllocator, fixtures};
+use piecrust_testkit::{CountingAllocator, fixtures, report_times};
 use ratatui::Viewport;
 use ratatui::layout::Rect;
 
@@ -377,4 +377,78 @@ fn budget_file_that_is_read_waits_for_the_next_key_to_show() {
     running.send(Message::Stop(0));
     assert_eq!(running.ui.join().unwrap(), 0);
     std::fs::remove_file(path).unwrap();
+}
+
+/// A session with this many turns, a question, a tool call and an answer each, and an open answer
+/// of this many bytes at its end.
+fn streaming(turns: usize, open: usize) -> Session {
+    let mut session = Session::default();
+    let mut events = fixtures::long_session(turns);
+    events.extend(fixtures::stream_without_breaks(1));
+    let line = "문단의 한 줄과 `code`가 있습니다. Some words in English as well.\n\n";
+    events.push(Event::BlockGrew {
+        block: 0,
+        text: line.repeat(open / line.len()),
+    });
+    for event in events {
+        step(&mut session, event);
+    }
+    session
+}
+
+/// From an update to the cells of its frame, before they are written to a terminal.
+#[test]
+fn budget_report_tui_frames() {
+    for (turns, open) in [
+        (33, 0),
+        (333, 0),
+        (3333, 0),
+        (20_000, 0),
+        (33, 20_000),
+        (33, 200_000),
+    ] {
+        let what = format!("TUI, {} items, open answer of {open} bytes", turns * 3);
+        let mut ui = Ui::begin(200, 50, Some(Open::Existing(id(1))));
+        let whole = attached(1, "~/work", streaming(turns, open));
+        let begun = Instant::now();
+        ui.update(whole);
+        report_times(&format!("{what}: first frame"), vec![begun.elapsed()]);
+        let calls = CountingAllocator::calls();
+        let pieces = (0..200).map(|piece| {
+            let grew = Event::BlockGrew {
+                block: 0,
+                text: format!("조각{piece} "),
+            };
+            let begun = Instant::now();
+            ui.update(Update::Event(grew));
+            begun.elapsed()
+        });
+        report_times(&format!("{what}: piece to frame"), pieces.collect());
+        let calls = (CountingAllocator::calls() - calls) / 200;
+        println!("measure: {what}: {calls} allocations for a piece");
+        let keys = (0..200).map(|_| {
+            let begun = Instant::now();
+            ui.write("a");
+            begun.elapsed()
+        });
+        report_times(&format!("{what}: key to frame"), keys.collect());
+        let scrolled = (0..300).map(|_| {
+            let begun = Instant::now();
+            ui.key(KeyCode::PageUp, NONE);
+            begun.elapsed()
+        });
+        report_times(&format!("{what}: page up"), scrolled.collect());
+        for _ in 0..10 {
+            ui.key(KeyCode::Home, CTRL);
+        }
+        let pieces = (0..200).map(|_| {
+            let begun = Instant::now();
+            ui.update(Update::Event(Event::BlockGrew {
+                block: 0,
+                text: "조각 ".into(),
+            }));
+            begun.elapsed()
+        });
+        report_times(&format!("{what}: piece while at the top"), pieces.collect());
+    }
 }

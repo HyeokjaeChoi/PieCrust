@@ -636,6 +636,38 @@ mod tests {
         assert_eq!(parser.screen().scrollback(), 0);
     }
 
+    /// How fast the thread of the terminal works out what programs write.
+    #[test]
+    fn budget_report_terminal_takes_a_flood() {
+        let lines = b"src/lexer.rs:41: some output of a build, with \x1b[31mcolour\x1b[0m here\r\n";
+        for (name, piece) in [
+            ("lines of a build", &lines[..]),
+            ("yes", b"y\r\n"),
+            ("Hangul", "한글 출력입니다\r\n".as_bytes()),
+        ] {
+            let flood = piece.repeat((16 << 20) / piece.len());
+            let (rows, columns) = size(50, 200);
+            let mut parser = Parser::new(rows, columns, usize::from(MAX_BACK));
+            let begun = Instant::now();
+            flood.chunks(READ).for_each(|read| parser.process(read));
+            let alone = begun.elapsed();
+            let terminal = Terminal::new(Box::new(|_, _| Err(String::new())), || {});
+            let begun = Instant::now();
+            let shown = tokio::sync::Mutex::new(parser);
+            for output in flood.chunks(READ).flat_map(|read| read.chunks(PIECE)) {
+                shown.blocking_lock().process(output);
+                terminal.0.version.send_modify(|version| *version += 1);
+            }
+            let whole = begun.elapsed();
+            let rate = |taken: Duration| (flood.len() >> 20) as f64 / taken.as_secs_f64();
+            println!(
+                "measure: terminal, {name}: {:.0} MiB/s, of the parser alone {:.0}",
+                rate(whole),
+                rate(alone)
+            );
+        }
+    }
+
     /// What a reader or the clipboard may take for the end of a line.
     fn ends_a_line(sign: char) -> bool {
         matches!(

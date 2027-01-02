@@ -1,4 +1,6 @@
 use piecrust_core::status::Report;
+use piecrust_core::step;
+use piecrust_testkit::report_times;
 
 use super::*;
 
@@ -66,4 +68,80 @@ fn budget_gui_piece_of_text_costs_more_in_a_longer_conversation() {
         long < short + short / 5,
         "{short} in 20 turns, {long} in 200"
     );
+}
+
+/// A session with this many turns, a question, a tool call and an answer each, and an open answer
+/// of this many bytes at its end.
+fn streaming(turns: usize, open: usize) -> Session {
+    let mut session = Session::default();
+    let mut events = fixtures::long_session(turns);
+    events.extend(fixtures::stream_without_breaks(1));
+    let line = "문단의 한 줄과 `code`가 있습니다. Some words in English as well.\n\n";
+    events.push(Event::BlockGrew {
+        block: 0,
+        text: line.repeat(open / line.len()),
+    });
+    for event in events {
+        step(&mut session, event);
+    }
+    session
+}
+
+/// From an update to the end of its frame, without the GPU. The window has the usual size.
+#[test]
+fn budget_report_gui_frames() {
+    for (turns, open) in [(33, 0), (333, 0), (3333, 0), (33, 20_000), (33, 200_000)] {
+        let what = format!("GUI, {} items, open answer of {open} bytes", turns * 3);
+        let mut ui = Ui::begin(USUAL, false, Some(Open::Existing(id(9))));
+        let held = CountingAllocator::live();
+        let whole = attached(9, "~/work", streaming(turns, open));
+        let of_session = CountingAllocator::live() - held;
+        ui.updates.try_send(Some(whole)).unwrap();
+        let begun = Instant::now();
+        ui.window.frame(FRAME);
+        report_times(&format!("{what}: first frame"), vec![begun.elapsed()]);
+        ui.settle();
+        let of_ui = CountingAllocator::live() - held - of_session;
+        println!("measure: {what}: heap {of_session} bytes of the session, {of_ui} of the window");
+
+        let calls = CountingAllocator::calls();
+        let pieces = (0..200).map(|piece| {
+            let grew = Event::BlockGrew {
+                block: 0,
+                text: format!("조각{piece} "),
+            };
+            let begun = Instant::now();
+            ui.updates.try_send(Some(Update::Event(grew))).unwrap();
+            ui.window.frame(FRAME);
+            begun.elapsed()
+        });
+        report_times(&format!("{what}: piece to frame"), pieces.collect());
+        let calls = (CountingAllocator::calls() - calls) / 200;
+        println!("measure: {what}: {calls} allocations for a piece");
+
+        let still = (0..200).map(|_| {
+            let begun = Instant::now();
+            ui.window.frame(FRAME);
+            begun.elapsed()
+        });
+        report_times(&format!("{what}: frame without a change"), still.collect());
+        let keys = (0..100).map(|_| {
+            let begun = Instant::now();
+            ui.window.ime(Ime::Commit("a".into()));
+            ui.window.frame(FRAME);
+            begun.elapsed()
+        });
+        report_times(&format!("{what}: key to frame"), keys.collect());
+        let scrolled = (0..300).map(|_| {
+            let begun = Instant::now();
+            let core = ui.window.core_mut();
+            core.wheel(USUAL.0 * 0.6, USUAL.1 / 3.0, 120.0);
+            ui.window.frame(FRAME);
+            begun.elapsed()
+        });
+        report_times(
+            &format!("{what}: frame while scrolling"),
+            scrolled.collect(),
+        );
+    }
 }
