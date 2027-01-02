@@ -899,7 +899,6 @@ fn cp23_gui_colour_of_the_terminal_is_hard_to_read_or_one_of_an_approval() {
         let asks = [
             k.fg.warning,
             k.bg.warning_weak,
-            k.bg.informative_weak,
             k.bg.critical_weak,
             solid.rest,
             solid.hover,

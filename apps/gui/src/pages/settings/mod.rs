@@ -6,8 +6,8 @@ use piecrust_client::{Check, Health, Settings, StatusPart, Theme};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    El, Kit, SegmentedControl, Steps, Tx, WARNING, button, col, commanded, copyable, failed,
-    glyphs, keycaps, label, mark, meanwhile, paragraph, quiet, row, still, switch_row, tag,
+    El, Kit, SegmentedControl, Steps, Tx, WARNING, col, commanded, copyable, failed, glyphs,
+    inline, keycaps, label, mark, meanwhile, paragraph, row, secondary, still, switch_row, tag,
     unfolding, waits_for_another,
 };
 use crate::shared::{Change, Request};
@@ -123,7 +123,7 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, wide: bool, k: &Rc<Kit>, ask: 
         // Without a ground: there are as many as rows.
         let act = |key: &str, words: &str, then| {
             let name = format!("{} {words}", shortcut.name);
-            quiet(k, k.bg.floating, name, words.to_owned())
+            inline(k, k.bg.floating, name, words.to_owned())
                 .on_press(change(ask, then))
                 .key(key.to_owned())
         };
@@ -168,7 +168,7 @@ pub(crate) fn view<S: 'static>(shown: &Shown<'_>, wide: bool, k: &Rc<Kit>, ask: 
         .w_full()
         .child(problem(None))
         .child(col().w_full().gap(S1).children(shortcuts));
-    let diagnose = button("진단 열기", k)
+    let diagnose = secondary("진단 열기", k)
         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Diagnose, tx))
         .build(k);
     col()
@@ -258,7 +258,7 @@ pub(crate) fn diagnosis<S: 'static>(
 
 /// Stands below the checks, in the foot of their card.
 pub(crate) fn diagnose_again<S: 'static>(k: &Kit, ask: Ask<S>) -> El {
-    button("다시 확인", k)
+    secondary("다시 확인", k)
         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Diagnose, tx))
         .build(k)
         .autofocus()

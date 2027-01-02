@@ -11,7 +11,9 @@ use piecrust_core::{Sourced, Text, quoted};
 
 use super::Page;
 use crate::shared::kit::theme::{self, S1, S2, S4};
-use crate::shared::kit::{El, Kit, LiveRegion, Tx, boxed, button, col, meanwhile, paragraph, row};
+use crate::shared::kit::{
+    El, Kit, LiveRegion, Tx, boxed, col, meanwhile, paragraph, primary, row, secondary,
+};
 use crate::shared::panel::{self, source_mark};
 use crate::shared::{Port, Request};
 
@@ -107,7 +109,7 @@ pub(super) fn problem(reading: &Reading, k: &Kit) -> Option<El> {
 
 /// What stands in the body of the panel in place of the list.
 pub(super) fn view<S: 'static>(reading: &Reading, k: &Kit, port: Port<S, Page>) -> Vec<El> {
-    let leave = button("그만두기", k).on_press(move |state: &mut S, tx: &mut Tx| {
+    let leave = secondary("그만두기", k).on_press(move |state: &mut S, tx: &mut Tx| {
         (port.get_mut)(state).reading = None;
         panel::focus(None, tx);
     });
@@ -145,7 +147,7 @@ pub(super) fn view<S: 'static>(reading: &Reading, k: &Kit, port: Port<S, Page>) 
         content.push(col().key("read").w_full().gap(S2).children(each));
     }
     if let Some(offer) = reading.installing.offer() {
-        let yes = button(offer, k).aria_disabled(!reading.counts).on_press(
+        let yes = primary(offer, k).aria_disabled(!reading.counts).on_press(
             move |state: &mut S, tx: &mut Tx| {
                 let reading = (port.get_mut)(state).reading.as_mut();
                 let ask = reading.and_then(|it| it.installing.install(it.now));
@@ -168,7 +170,7 @@ fn file<S: 'static>(reading: &Reading, path: &Text, k: &Kit, port: Port<S, Page>
     };
     let name = format!("{} {words}", quoted(path.as_str()));
     let path = path.clone();
-    button(words, k)
+    secondary(words, k)
         .on_press(move |state: &mut S, tx: &mut Tx| {
             let reading = (port.get_mut)(state).reading.as_mut();
             if let Some(ask) = reading.and_then(|it| it.open(&path)) {

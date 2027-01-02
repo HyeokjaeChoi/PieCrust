@@ -49,7 +49,7 @@ use crate::pages::terminal;
 use crate::shared::kit::theme::{PATIENCE, S2, SMALLEST, WINDOW};
 use crate::shared::kit::{
     AppSpec, Copied, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Ime, Key, KeyEvent,
-    MenuState, Spring, Steps, TextEdit, Tx, Window, on_click, speak_korean,
+    MenuState, Sign, Spring, Steps, TextEdit, Tx, Window, on_click, speak_korean,
 };
 use crate::shared::sight::{Held, Sight, hold, pressed_at};
 use crate::shared::{Change, Port, Request, Seat, panel};
@@ -525,12 +525,9 @@ impl App {
     }
 
     /// What the icons of the panels show.
-    fn signs(&self) -> Vec<Option<(Option<usize>, bool)>> {
+    fn signs(&self) -> Vec<Option<Sign>> {
         let shown = |panel: &Panel| panel.sign.and_then(|sign| sign(self));
-        let panels = self.layout.panels.iter();
-        panels
-            .map(|panel| shown(panel).map(|sign| (sign.count, sign.urgent)))
-            .collect()
+        self.layout.panels.iter().map(shown).collect()
     }
 
     /// The pages show what the desk knows.

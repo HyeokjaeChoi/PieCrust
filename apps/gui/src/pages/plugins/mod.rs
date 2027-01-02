@@ -15,7 +15,10 @@ use piecrust_core::{Session, Sourced, Text};
 use install::Reading;
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
-use crate::shared::kit::{El, Kit, Tx, boxed, button, col, meanwhile, paragraph, raised, row, tag};
+use crate::shared::kit::{
+    El, Kit, RELOAD, TRASH, Tx, boxed, col, icon_button, meanwhile, paragraph, quiet, row,
+    secondary, tag,
+};
 use crate::shared::panel::{self, source_mark};
 use crate::shared::{Port, Request};
 
@@ -104,7 +107,7 @@ fn list<S: 'static>(
         }
         Some(Err(why)) => {
             // How things stand after it is not known before they are read again.
-            let again = raised("다시 읽기", k).on_press(move |state: &mut S, tx: &mut Tx| {
+            let again = secondary("다시 읽기", k).on_press(move |state: &mut S, tx: &mut Tx| {
                 ask(state, Request::Look(Ask::Plugins(Manage::List)), tx);
             });
             content.push(note(why.as_str()));
@@ -115,7 +118,7 @@ fn list<S: 'static>(
     };
     let file = format!("파일 {}", shown.file.as_str());
     content.push(paragraph(file, theme::SMALL, k.fg.muted));
-    let pick = button("폴더에서 설치", k).on_press(move |state: &mut S, tx: &mut Tx| {
+    let pick = secondary("폴더에서 설치", k).on_press(move |state: &mut S, tx: &mut Tx| {
         ask(state, Request::PickPlugin, tx);
     });
     content.push(row().child(pick.build(k)));
@@ -161,6 +164,7 @@ fn plugin<S: 'static>(
         .children(mark);
     let press = plugin.offer().map(|(does, turns_on)| {
         let whose = plugin.whose.clone();
+        let button = if turns_on { secondary } else { quiet };
         button(does, k)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 let turn = Manage::Turn(whose.clone(), turns_on);
@@ -169,18 +173,19 @@ fn plugin<S: 'static>(
             .build(k)
             .label(format!("{name} {does}"))
     });
+    let installed = match &plugin.whose {
+        Whose::Mine => Vec::new(),
+        Whose::Plugin(of) => installed(of, plugin.from.as_ref(), k, port),
+    };
     let turn = row()
         .w_full()
-        .gap(S2)
+        .gap(S1)
         .center_y()
         .child(paragraph(plugin.standing(), theme::NOTE, k.fg.muted).grow(1.0))
+        .children(installed)
         .children(press);
     let facts = plugin.facts().into_iter();
     let facts = facts.map(|fact| paragraph(fact, theme::NOTE, k.fg.muted));
-    let installed = match &plugin.whose {
-        Whose::Mine => None,
-        Whose::Plugin(of) => Some(installed(of, plugin.from.as_ref(), k, port)),
-    };
     let hooks = plugin.hooks.iter().enumerate().map(|(place, hook)| {
         let ran = hook.number.and_then(|number| runs.0.get(&number));
         let ran = ran.map(|run| {
@@ -219,19 +224,20 @@ fn plugin<S: 'static>(
                 .gap(S2)
                 .child(head)
                 .child(turn)
-                .children(facts)
-                .children(installed),
+                .children(facts),
         )
         .children(hooks)
         .children(unused)
 }
 
 /// What only an installed plugin can be asked: to be read again, and to go.
-fn installed<S: 'static>(of: &Text, from: Option<&Text>, k: &Kit, port: Port<S, Page>) -> El {
+fn installed<S: 'static>(of: &Text, from: Option<&Text>, k: &Kit, port: Port<S, Page>) -> Vec<El> {
     let name = of.as_str();
     let again = from.map(|from| {
         let folder = from.as_str().to_owned();
-        button("다시 읽기", k)
+        icon_button(k, &RELOAD, &format!("{name} 다시 읽기"))
+            .help("다시 읽기")
+            .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 let asked = (port.get_mut)(state).read(&folder);
                 // The button is gone, and Enter shall not land anywhere else.
@@ -239,19 +245,14 @@ fn installed<S: 'static>(of: &Text, from: Option<&Text>, k: &Kit, port: Port<S, 
                 (port.ask)(state, Request::Look(asked), tx);
             })
             .build(k)
-            .label(format!("{name} 다시 읽기"))
     });
     let of = of.clone();
-    let gone = button("지우기", k)
+    let gone = icon_button(k, &TRASH, &format!("{name} 지우기"))
+        .help("지우기")
+        .press_on_return(true)
         .on_press(move |state: &mut S, tx: &mut Tx| {
             (port.ask)(state, Request::RemovePlugin(of.clone()), tx);
         })
-        .build(k)
-        .label(format!("{name} 지우기"));
-    row()
-        .w_full()
-        .gap(S2)
-        .flex_wrap()
-        .children(again)
-        .child(gone)
+        .build(k);
+    again.into_iter().chain([gone]).collect()
 }

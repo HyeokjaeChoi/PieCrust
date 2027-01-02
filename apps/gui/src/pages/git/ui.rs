@@ -7,10 +7,10 @@ use piecrust_core::{Source, Sourced};
 use super::model::{Page, Part};
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    COMMIT, El, GrowthSpec, Icon, Kit, PULL_REQUEST, Tx, boxed, button, col, copy_button, el,
-    icon_button, meanwhile, paragraph, row, tag,
+    COMMIT, El, GrowthSpec, Icon, Kit, PULL_REQUEST, Tx, boxed, col, copy_button, el, icon_button,
+    meanwhile, paragraph, row, secondary, tag,
 };
-use crate::shared::panel::{self, Top, panel};
+use crate::shared::panel::{self, Top, panel, quoted};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "브랜치";
@@ -169,16 +169,6 @@ fn part<S: 'static>(
     })
 }
 
-/// What a commit says of itself stands behind a line: whoever made it chose the words, and they
-/// may read like ours.
-fn quoted(k: &Kit, content: El) -> El {
-    col()
-        .gap(theme::HAIR)
-        .pl(S2)
-        .border_sides([0.0, 0.0, 0.0, theme::QUOTE], k.stroke.contrast)
-        .child(content)
-}
-
 fn wrote(wrote: &Wrote, now: u64, k: &Kit) -> El {
     let subject = paragraph(wrote.subject.as_str(), theme::UI, k.fg.neutral);
     let rest = format!("{} · {}", wrote.age(now), wrote.changed());
@@ -248,7 +238,7 @@ fn offer<S: 'static>(push: &Push, written: bool, k: &Kit, port: Port<S, Page>) -
     let (repository, branch) = (push.repository.clone(), push.branch.clone());
     let words = format!("{} · {}", repository.as_str(), branch.as_str());
     let name = format!("{}: {}", pull::OPEN, branch.as_str());
-    let open = button(pull::OPEN, k)
+    let open = secondary(pull::OPEN, k)
         .on_press(move |state: &mut S, tx: &mut Tx| {
             let request = Request::Pull(repository.clone(), branch.clone());
             (port.ask)(state, request, tx);

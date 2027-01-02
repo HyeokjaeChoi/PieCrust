@@ -13,10 +13,10 @@ use piecrust_core::{Session, Source, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    Copied, El, Kit, LiveRegion, Tx, boxed, button, col, copy_button, glyphs, icon_button,
-    meanwhile, paragraph, quiet, row,
+    Copied, El, Kit, LiveRegion, Tx, col, copy_button, glyphs, icon_button, inline, meanwhile,
+    paragraph, primary, row, secondary, secondary_danger,
 };
-use crate::shared::panel::{self, Top, panel, source_mark};
+use crate::shared::panel::{self, Top, panel, quoted, source_mark};
 use crate::shared::sight::{Sight, pressed_at};
 use crate::shared::{Port, Request};
 
@@ -204,7 +204,7 @@ impl Page {
         let texts = proposal.iter().enumerate().map(|(at, part)| {
             let title = paragraph(part.title.as_str(), theme::UI_STRONG, k.fg.neutral);
             let text = paragraph(part.text.as_str(), theme::NOTE, k.fg.neutral);
-            let exact = boxed(k, col().w_full().gap(S1).child(title).child(text));
+            let exact = quoted(k, col().gap(S1).child(title).child(text)).w_full();
             exact
                 .key(format!("text {at}"))
                 .on_layout(placed(words(part)))
@@ -240,7 +240,7 @@ impl Page {
             parts: proposal.to_vec(),
             shown: look.clone(),
         };
-        let start = button(&parts::start(look.missing.len()), k)
+        let start = primary(&parts::start(look.missing.len()), k)
             .aria_disabled(!(self.open && !self.starting))
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 let at = pressed_at(tx);
@@ -255,7 +255,7 @@ impl Page {
             (!self.reading.read()).then(|| note(parts::UNREAD))
         };
         let costs = look.share.is_none().then(|| {
-            let costs = quiet(k, k.bg.default, COSTS.to_owned(), COSTS.to_owned());
+            let costs = inline(k, k.bg.default, COSTS.to_owned(), COSTS.to_owned());
             let costs = costs.on_press(move |state: &mut S, tx: &mut Tx| {
                 (port.ask)(state, Request::Open("cost"), tx);
             });
@@ -308,7 +308,7 @@ impl Page {
                         .build(k);
                     let begin = (state == State::NotStarted).then(|| {
                         let ids = parts::not_started(sessions);
-                        button(BEGIN, k)
+                        secondary(BEGIN, k)
                             .on_press(send(Command::OpenParts(ids)))
                             .build(k)
                             .label(format!("{BEGIN}: {title}"))
@@ -335,7 +335,7 @@ impl Page {
                     .key(format!("part {at}"))
                     .w_full()
                     .gap(S1)
-                    .child(boxed(k, paragraph(title, theme::NOTE, k.fg.neutral)))
+                    .child(quoted(k, paragraph(title, theme::NOTE, k.fg.neutral)))
                     .child(below)
                     .children(why)
             });
@@ -390,7 +390,7 @@ pub(crate) fn view<S: 'static>(
     }
     if parts::running(entries, lead).next().is_some() {
         let lead = lead.to_owned();
-        let end = button(parts::END_ALL, k)
+        let end = secondary_danger(parts::END_ALL, k)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 let end = Command::EndParts(lead.clone());
                 ask(state, Request::Send(end), tx);

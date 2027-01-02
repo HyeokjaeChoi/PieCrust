@@ -5,16 +5,18 @@ use piecrust_core::Sourced;
 use piecrust_core::cost::{Cost, Group, Switch, amount};
 use piecrust_core::status::Order;
 
-use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, Kit, LiveRegion, TextEdit, TextInput, Tx, button, check, col, field, paragraph, row, tag,
+    El, Kit, LiveRegion, TextEdit, TextInput, Tx, check, col, field, paragraph, primary, row,
+    secondary,
 };
-use crate::shared::panel::{self, Top, panel};
+use crate::shared::panel::{self, Top, about, details, panel};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "비용";
 const LIMIT: &str = "한도(달러)";
 const LIMIT_SECTION: &str = "한도";
+const SPENT: &str = "지금까지 쓴 금액의 추정";
 
 #[derive(Default)]
 pub(crate) struct Page {
@@ -22,11 +24,15 @@ pub(crate) struct Page {
     field: TextEdit,
     /// What was sent off is no amount.
     wrong: bool,
+    /// The explanations are open.
+    details: bool,
 }
 
 /// To the field of the limit.
 pub(crate) fn focus(tx: &mut Tx) {
     panel::focus(Some(LIMIT_SECTION), tx);
+    // In a low window it lies below the edge.
+    tx.scroll_into_view(LIMIT_SECTION);
 }
 
 pub(crate) fn view<S: 'static>(
@@ -45,13 +51,31 @@ pub(crate) fn view<S: 'static>(
     let problem = cost
         .problem()
         .map(|words| paragraph(words, theme::NOTE, k.fg.warning));
-    let mut lines = cost.lines().into_iter();
-    // The first line is what was spent.
-    let spent = lines.next();
-    let so_far = panel::section("지금까지", None, k)
-        .children(spent.map(|line| paragraph(line, theme::DIALOG_TITLE, k.fg.neutral)))
-        .children(lines.map(|line| paragraph(line, theme::NOTE, k.fg.muted)));
-    let groups = cost.groups().map(|part| group(part, k, port.ask));
+    let facts = cost.facts();
+    let facts = facts
+        .into_iter()
+        .map(|(name, value)| panel::amount(name, value, k));
+    let so_far = col()
+        .key(SPENT)
+        .role("group")
+        .label(SPENT)
+        .w_full()
+        .child(about(SPENT, k))
+        .child(paragraph(cost.sum(), theme::TITLE, k.fg.neutral))
+        .child(col().w_full().pt(S3).gap(S2).children(facts));
+    let groups = cost.groups();
+    let more = groups.iter().map(|group| {
+        col()
+            .w_full()
+            .child(paragraph(group.title, theme::ABOUT, k.fg.neutral))
+            .child(about(group.more, k))
+    });
+    let more: Vec<_> = more.chain([about(Cost::note(), k)]).collect();
+    let groups = groups.map(|part| group(part, k, port.ask));
+    let flip = move |state: &mut S| {
+        let page = (port.get_mut)(state);
+        page.details = !page.details;
+    };
     let content = col()
         .px(S4)
         .py(S4)
@@ -60,7 +84,7 @@ pub(crate) fn view<S: 'static>(
         .child(so_far)
         .child(limit(page, cost, k, port))
         .children(groups)
-        .child(paragraph(Cost::note(), theme::NOTE, k.fg.muted));
+        .child(details(page.details, k, flip, more));
     panel(top, k, port.ask, None).child(panel::body(k, "비용의 내용", content))
 }
 
@@ -90,33 +114,30 @@ fn limit<S: 'static>(page: &Page, cost: &Cost, k: &Kit, port: Port<S, Page>) -> 
         .center_y()
         .child(field(input, k).grow(1.0).min_w(0.0))
         .child(
-            button("정하기", k)
+            primary("정하기", k)
                 .on_press(move |state: &mut S, tx: &mut Tx| set(state, port, tx))
                 .build(k),
         );
     let wrong = page
         .wrong
-        .then(|| paragraph("5나 0.5처럼 달러로 적으세요", theme::NOTE, k.fg.critical).pt(S1));
-    let written = col()
-        .w_full()
-        // The field has it as its name.
-        .child(tag(LIMIT, theme::SMALL, k.fg.muted).pb(S1).a11y_hidden())
-        .child(entry)
-        .child(
-            col()
-                .role("status")
-                .live_region(LiveRegion::Polite)
-                .w_full()
-                .children(wrong),
-        );
+        .then(|| paragraph("5나 0.5처럼 달러로 적으세요", theme::ABOUT, k.fg.critical).pt(S1));
+    let written = col().w_full().child(entry).child(
+        col()
+            .role("status")
+            .live_region(LiveRegion::Polite)
+            .w_full()
+            .children(wrong),
+    );
     let without = (cost.limit.is_some() || cost.damaged).then(|| {
-        let none = button("한도 없이 계속하기", k).on_press(move |state: &mut S, tx: &mut Tx| {
+        let none = secondary("한도 없이 계속하기", k);
+        let none = none.on_press(move |state: &mut S, tx: &mut Tx| {
             let order = Order::Limit(None);
             (port.ask)(state, Request::Send(Command::Order(order)), tx);
         });
         row().child(none.build(k))
     });
     panel::section(LIMIT_SECTION, None, k)
+        .child(about("이 세션 전체에 쓸 금액을 달러로 적습니다.", k))
         .child(written)
         .children(without)
 }
@@ -130,6 +151,6 @@ fn group<S: 'static>(part: Group, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) ->
         check(k, &switch.name, &switch.about, switch.on, toggle).key(switch.name)
     };
     panel::section(part.title, None, k)
-        .child(paragraph(part.note, theme::NOTE, k.fg.muted))
+        .child(about(part.note, k))
         .children(part.switches.into_iter().map(one))
 }

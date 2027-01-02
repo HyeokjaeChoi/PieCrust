@@ -14,7 +14,6 @@ pub(super) const PANEL: Panel = Panel {
     sign: Some(|app| {
         let waiting = app.sessions.waiting();
         (waiting > 0).then(|| Sign {
-            count: Some(waiting),
             urgent: true,
             words: format!("승인 대기 {waiting}"),
         })

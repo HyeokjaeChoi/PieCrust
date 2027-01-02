@@ -14,11 +14,11 @@ use crate::features::approval;
 use crate::pages::{chat, sessions, settings};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Button, Color, Cx, Dialog as Card, El, FocusGroupAxis, HelpSide, Kit, MORE, Menu, MenuItem,
-    Placement, RadioItem, SQUARES, ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, button, card,
-    choosing_button, coded, col, copy_button, copyable, danger, dialog_pops, dot, el, field, grip,
-    icon_button, keycaps, kit, label, mark, panel, paragraph, primary, row, scrolling, scrolls,
-    side_row, signed, tag, waiting_item, waits_for_another,
+    Button, Cx, Dialog as Card, El, FocusGroupAxis, HelpSide, Kit, MORE, Menu, MenuItem, Placement,
+    RadioItem, SQUARES, ScrollSpec, Sign, TextEdit, TextInput, Tx, WRITE, card, choosing_button,
+    coded, col, copy_button, copyable, danger, dialog_pops, dot, el, field, grip, icon_button,
+    keycaps, kit, label, mark, panel, paragraph, primary, quiet, row, scrolling, scrolls, side_row,
+    signed, tag, waiting_item, waits_for_another,
 };
 use crate::shared::{Change, Request};
 
@@ -84,11 +84,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
             above.push(page(if narrow {
                 (over.view)(app, k, place)
             } else {
-                let place = Place {
-                    width: place.width - S2,
-                    ..place
-                };
-                sheet(k, (over.view)(app, k, place), false)
+                sheet(k, (over.view)(app, k, place), Side::Left)
             }));
         } else {
             let alone = beside.is_none();
@@ -189,7 +185,7 @@ fn talking(app: &App, k: &Kit) -> El {
     } else {
         "음성 대화"
     };
-    let off = button("음성 대화 끄기", k).on_press(|app: &mut App, tx: &mut Tx| {
+    let off = quiet("음성 대화 끄기", k).on_press(|app: &mut App, tx: &mut Tx| {
         app.chat.converse();
         chat::focus(tx);
     });
@@ -222,18 +218,19 @@ fn bar(inset: f32) -> El {
 }
 
 /// What lies on the ground of the window: a sheet with the frame around it, which takes [`S2`] of
-/// the width of its column, and at the bottom of its height.
-fn sheet(k: &Kit, content: El, below: bool) -> El {
+/// the width of its column, and at the bottom of its height. At the left it takes the place of the
+/// conversation, which begins where the list ends.
+fn sheet(k: &Kit, content: El, at: Side) -> El {
     // The content is the sheet itself: a column in between would leave it no definite height.
     let sheet = content
         .grow(1.0)
         .min_h(0.0)
         .radius(k.radius.lg)
         .clip_rounded(k.radius.lg);
-    let around = if below {
-        col().w_full().grow(1.0).min_h(0.0).pb(S2)
-    } else {
-        col().h_full().pl(S2).py(S2)
+    let around = match at {
+        Side::Left => col().h_full().py(S2),
+        Side::Right => col().h_full().pl(S2).py(S2),
+        Side::Bottom => col().w_full().grow(1.0).min_h(0.0).pb(S2),
     };
     around.child(sheet)
 }
@@ -263,10 +260,10 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32, across: f32) -> El {
         let view = (shown.view)(app, k, place);
         let view = match side {
             Side::Left => view.w(place.width),
-            Side::Right => sheet(k, view.w(place.width), false),
+            Side::Right => sheet(k, view.w(place.width), side),
             // A narrow window has no frame.
             Side::Bottom if layout.narrow() => view.grow(1.0).min_h(0.0),
-            Side::Bottom => sheet(k, view, true),
+            Side::Bottom => sheet(k, view, side),
         };
         let (content, what) = if below {
             (col().w_full(), "높이")
@@ -324,7 +321,7 @@ fn resting_pointer() -> El {
 }
 
 /// The icon of a panel: the only way to it beside its shortcut, and the way back.
-fn opener(app: &App, k: &Kit, shown: &'static Panel, behind: Color) -> El {
+fn opener(app: &App, k: &Kit, shown: &'static Panel) -> El {
     let sign = shown.sign.and_then(|sign| sign(app));
     let name = match &sign {
         Some(sign) => format!("{}, {}", shown.name, sign.words),
@@ -332,9 +329,9 @@ fn opener(app: &App, k: &Kit, shown: &'static Panel, behind: Color) -> El {
     };
     let open = app.layout.shows(shown);
     let group = match shown.side {
-        Side::Left => "chosen at the left",
-        Side::Right => "chosen at the right",
-        Side::Bottom => "chosen at the bottom",
+        Side::Left => None,
+        Side::Right => Some("chosen at the right"),
+        Side::Bottom => Some("chosen at the bottom"),
     };
     let button = choosing_button(k, shown.icon, &name, group, open)
         .press_on_return(true)
@@ -349,22 +346,20 @@ fn opener(app: &App, k: &Kit, shown: &'static Panel, behind: Color) -> El {
         Side::Left => button,
         Side::Right | Side::Bottom => button.help_side(HelpSide::Left),
     };
-    // Its count lies on the tile of the chosen one, or else on what is behind the icon.
-    let ground = if open { k.bg.default.rest } else { behind };
-    signed(k, shown.id, button, sign.as_ref(), ground).key(format!("icon of {}", shown.id))
+    signed(k, button, sign.as_ref()).key(format!("icon of {}", shown.id))
 }
 
 /// The icons of the left side lie beside the buttons of the window, where a column of them would
 /// have to begin.
-fn openers(app: &App, k: &Kit, behind: Color) -> impl Iterator<Item = El> {
+fn openers(app: &App, k: &Kit) -> impl Iterator<Item = El> {
     let panels = app.layout.on(Side::Left);
-    panels.map(move |panel| opener(app, k, panel, behind))
+    panels.map(move |panel| opener(app, k, panel))
 }
 
 /// The icons of the right side: those that are needed often, the menu of the others, and below
 /// it the icon of the other that is open. So nothing moves under the pointer when it comes or goes.
 fn rail(app: &App, k: &Kit, layers: &mut Vec<El>) -> El {
-    let icon = |panel| opener(app, k, panel, k.bg.basement.rest);
+    let icon = |panel| opener(app, k, panel);
     // What lies at the bottom is needed often, too.
     let panels = || {
         app.layout
@@ -441,13 +436,11 @@ fn more_panels(app: &App, k: &Kit, layers: &mut Vec<El>) -> Option<El> {
         .press_on_return(true)
         .build(k)
         .help_side(HelpSide::Left);
-    // A dot and never a number: they count different things.
     let sign = urgent.map(|urgent| Sign {
-        count: None,
         urgent,
         words: String::new(),
     });
-    let button = signed(k, "panels", button, sign.as_ref(), k.bg.basement.rest);
+    let button = signed(k, button, sign.as_ref());
     let menu = Menu::new("panels")
         .label(NAME)
         .trigger(button)
@@ -477,7 +470,7 @@ pub(super) fn list(app: &App, k: &Rc<Kit>, place: Place) -> El {
         .key("sidebar")
         .h_full()
         .min_h(0.0)
-        .child(bar(place.inset).children(openers(app, k, k.bg.basement.rest)))
+        .child(bar(place.inset).children(openers(app, k)))
         .child(row().w_full().px(S2).child(new))
         .child(sessions::view(
             &app.sessions,
@@ -517,12 +510,7 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
     let attached = app.desk.state() == State::Attached;
     let branch = app.desk.branch().filter(|_| attached);
     let head = bar(inset)
-        .children(
-            alone
-                .then(|| openers(app, k, k.bg.default.rest))
-                .into_iter()
-                .flatten(),
-        )
+        .children(alone.then(|| openers(app, k)).into_iter().flatten())
         .children(alone.then(|| new.build(k)));
     let head = match folder {
         Some(folder) => {
@@ -559,13 +547,14 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
         // A column of icons beside it has its own space.
         .pr(if app.layout.narrow() { S2 } else { 0.0 })
         .child(more(app, k, layers))
-        .children(last.map(|last| opener(app, k, last, k.bg.default.rest)))
-        .children(below.map(|panel| opener(app, k, panel, k.bg.default.rest)));
+        .children(last.map(|last| opener(app, k, last)))
+        .children(below.map(|panel| opener(app, k, panel)));
     let around = chat::Around {
         head,
         narrow: app.layout.narrow(),
         row: app.layout.row(),
         placed,
+        goal: (app.layout.right()).is_some_and(|panel| panel.id == "goal"),
     };
     let view = chat::view(&app.chat, app.waited, around, k, App::chat_port(), layers);
     col()
@@ -700,7 +689,7 @@ fn framed_to(
 /// before it is opened.
 fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
     let buttons = vec![
-        button("취소", k).on_press(close).build(k).autofocus(),
+        quiet("취소", k).on_press(close).build(k).autofocus(),
         primary("내 브라우저에서 열기", k)
             .on_press(App::open_link)
             .build(k),
@@ -732,8 +721,8 @@ fn ask_about(address: &str, k: &Kit, layers: &mut Vec<El>) {
 /// and Enter agrees to nothing.
 fn offer(port: u16, k: &Kit, layers: &mut Vec<El>) {
     let buttons = vec![
-        button("취소", k).on_press(close).build(k).autofocus(),
-        button("열기", k).on_press(App::offer).build(k),
+        quiet("취소", k).on_press(close).build(k).autofocus(),
+        primary("열기", k).on_press(App::offer).build(k),
     ];
     let server = format!("샌드박스 안의 서버 localhost:{port}");
     let card = Card::alert("offer", "내 브라우저에서 열까요?")
@@ -754,7 +743,7 @@ fn answers(read: Option<bool>, more: &str, to_yes: Button, k: &Kit) -> Vec<El> {
     let more = (read == Some(false)).then(|| paragraph(more, theme::NOTE, k.fg.muted).w_full());
     // Their keys hold the keyboard at the no when the words before them go.
     let answers = [
-        button("취소", k)
+        quiet("취소", k)
             .on_press(close)
             .build(k)
             .key("no")
@@ -774,7 +763,7 @@ fn asking(name: &str, title: &str) -> Card {
 /// Where the user signs in at an MCP server, and who gets what of it.
 fn sign_in(card: &SignInCard, read: Option<bool>, k: &Kit, layers: &mut Vec<El>) {
     let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 열 수 있습니다";
-    let to_yes = button("브라우저에서 열기", k).on_press(App::open_sign_in);
+    let to_yes = primary("브라우저에서 열기", k).on_press(App::open_sign_in);
     let buttons = answers(read, more, to_yes, k);
     let lines = card.lines.iter().map(|(what, says)| {
         col()
@@ -804,7 +793,7 @@ fn sign_in(card: &SignInCard, read: Option<bool>, k: &Kit, layers: &mut Vec<El>)
 /// Enter does not give it.
 fn ask_to_search(asked: &Switch, read: Option<bool>, k: &Kit, layers: &mut Vec<El>) {
     let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 켤 수 있습니다";
-    let to_yes = button("켜기", k)
+    let to_yes = primary("켜기", k)
         .press_on_return(false)
         .on_press(App::turn_search_on);
     let buttons = answers(read, more, to_yes, k);
@@ -831,7 +820,7 @@ fn ask_to_paint(
         return;
     };
     let more = "아래에 내용이 더 있습니다. 끝까지 읽으면 켤 수 있습니다";
-    let to_yes = button("켜기", k)
+    let to_yes = primary("켜기", k)
         .press_on_return(false)
         .on_press(App::turn_images_on);
     let buttons = answers(read, more, to_yes, k);
@@ -932,7 +921,7 @@ fn key_page(app: &App, maker: &'static Maker, k: &Kit, layers: &mut Vec<El>) {
         .close_button(false)
         .on_close_tx(close);
     let content = col().w_full().child(facts).children(put);
-    let done = button("닫기", k).on_press(close).build(k).autofocus();
+    let done = quiet("닫기", k).on_press(close).build(k).autofocus();
     framed(card, k, content, vec![done], layers);
 }
 
@@ -981,7 +970,7 @@ fn ask(app: &App, question: &Question, k: &Kit, layers: &mut Vec<El>) {
     let which = which.map(|title| label(title, theme::BODY_STRONG, k.fg.neutral));
     let answered = question.clone();
     let buttons = vec![
-        button(no, k).on_press(close).build(k).autofocus(),
+        quiet(no, k).on_press(close).build(k).autofocus(),
         danger(yes, k)
             .on_press(move |app: &mut App, tx: &mut Tx| app.answer(answered.clone(), tx))
             .build(k),
@@ -1018,7 +1007,7 @@ fn name_it(name: &TextEdit, k: &Kit, layers: &mut Vec<El>) {
         .on_submit(App::rename)
         .autofocus();
     let buttons = vec![
-        button("그대로 두기", k).on_press(close).build(k),
+        quiet("그대로 두기", k).on_press(close).build(k),
         primary("이름 저장", k).on_press(App::rename).build(k),
     ];
     let card = Card::new("name", "세션 이름 바꾸기")

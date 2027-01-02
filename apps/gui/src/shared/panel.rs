@@ -4,10 +4,10 @@
 use piecrust_core::Source;
 
 use super::Request;
-use super::kit::theme::{self, S1, S2, S4};
+use super::kit::theme::{self, S1, S2, S3, S4};
 use super::kit::{
-    ARROW_LEFT, Color, El, Kit, Tx, col, disclosure, icon_button, label, paragraph, row, scrolling,
-    tag, unfolding,
+    self, ARROW_LEFT, Color, El, Icon, Kit, SHIELD, Tx, col, disclosure, icon_button, label,
+    paragraph, row, scrolling, tag, unfolding,
 };
 
 /// The key of what scrolls in a panel.
@@ -143,24 +143,29 @@ fn barred(top: Top, back: Option<El>, k: &Kit, buttons: impl IntoIterator<Item =
         .child(bar)
 }
 
-/// A part of a panel under its heading. `mark` says where the part comes from, if the bar does
-/// not say it of everything.
+/// A part of a panel under its label. `mark` says where the part comes from, if the bar does not
+/// say it of everything. Where the two do not fit beside each other it goes below.
 pub(crate) fn section(title: &'static str, mark: Option<El>, k: &Kit) -> El {
-    let heading = paragraph(title, theme::UI_STRONG, k.fg.neutral)
-        .selectable(false)
+    let heading = tag(title, theme::SMALL, k.fg.subtle)
         .role("heading")
         .level(2);
-    let head = row().w_full().min_h(theme::MARK).gap(S2).center_y();
+    let head = row()
+        .w_full()
+        .flex_wrap()
+        .gap(S2)
+        .center_y()
+        .justify_between();
     col()
         .key(title)
         .role("group")
         .label(title)
         .w_full()
-        .gap(S2)
-        .child(head.child(heading).child(row().grow(1.0)).children(mark))
+        .gap(S1)
+        .child(head.child(heading).children(mark))
 }
 
-/// Where what follows comes from: a short word, and the whole sentence for who asks. The words
+/// Where what follows comes from: a short word, and the whole sentence for who asks. What was
+/// checked outside has the shield of `PieCrust` with it, and nothing from inside has. The words
 /// beside it give way, and it is never cut: inside and outside differ in one letter near its end.
 pub(crate) fn source_mark(source: Source, k: &Kit) -> El {
     let words = source.words();
@@ -169,11 +174,134 @@ pub(crate) fn source_mark(source: Source, k: &Kit) -> El {
         .label(words)
         .help(words)
         .h(theme::MARK)
-        .px(S2)
+        .gap(S1)
         .center_y()
-        .radius(k.radius.sm)
-        .fill(k.bg.neutral_weak.rest)
+        .children((source == Source::Outside).then(|| kit::mark(&SHIELD, k.fg.muted)))
         .child(tag(source.label(), theme::SMALL, k.fg.muted))
+}
+
+/// What comes from the sandbox among words of `PieCrust`: it stands behind a line, as whoever
+/// wrote it chose the words, and they may read like ours.
+pub(crate) fn quoted(k: &Kit, content: El) -> El {
+    col()
+        .gap(theme::HAIR)
+        .pl(S2)
+        .border_sides([0.0, 0.0, 0.0, theme::QUOTE], k.stroke.contrast)
+        .child(content)
+}
+
+/// The rows of a part, one right below the other.
+pub(crate) fn rows(rows: impl IntoIterator<Item = El>) -> El {
+    col().w_full().children(rows)
+}
+
+/// The rows of a part whose rows have a second line, with a hairline between them.
+pub(crate) fn ruled(rows: impl IntoIterator<Item = El>, k: &Kit) -> El {
+    let rows = rows.into_iter().enumerate().map(|(at, row)| match at {
+        0 => row,
+        _ => row.border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.stroke.muted),
+    });
+    col().w_full().children(rows)
+}
+
+/// A row: one thing in one line, with [`named`] or a [`kit::path`], and below it what is said of
+/// it, with [`meta`]. `sign` has a column of its own: if one row of a list has one, the others
+/// give an empty one. `trailing` is a value, a switch or an icon button. What a row does is hidden
+/// with [`acts`] until the pointer or the keyboard is on it.
+pub(crate) fn item(
+    sign: Option<El>,
+    title: El,
+    meta: Option<El>,
+    trailing: impl IntoIterator<Item = El>,
+) -> El {
+    // The first line has the sign at its left and what trails at its right.
+    let line = || row().h(theme::UI.line_height).center_y();
+    let (one, two) = theme::ITEM;
+    let (height, below) = match meta {
+        Some(_) => (two, theme::SMALL.line_height),
+        None => (one, 0.0),
+    };
+    row()
+        .w_full()
+        .min_h(height)
+        .py((height - theme::UI.line_height - below) / 2.0)
+        .gap(S2)
+        .items_start()
+        .hover_group()
+        .children(sign.map(|sign| line().w(theme::ICON).child(sign)))
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .child(title)
+                .children(meta),
+        )
+        .children(trailing.into_iter().map(|part| line().child(part)))
+}
+
+/// What a row of a list is, in one line.
+pub(crate) fn named(words: impl Into<String>, k: &Kit) -> El {
+    label(words, theme::UI, k.fg.neutral)
+}
+
+/// What is said of a row below it, and a word at its end.
+pub(crate) fn meta(words: impl Into<String>, k: &Kit) -> El {
+    label(words, theme::SMALL, k.fg.subtle)
+}
+
+/// A button of an [`item`], which shows with the pointer on the row or the keyboard on the button.
+/// Its room is there without it, so nothing moves.
+pub(crate) fn acts(button: El) -> El {
+    button.group_opacity(0.0, 1.0)
+}
+
+/// A state that is a sentence. Only its sign has a colour.
+pub(crate) fn said(sign: &'static Icon, ink: Color, words: impl Into<String>, k: &Kit) -> El {
+    let sign = row()
+        .h(theme::UI.line_height)
+        .center_y()
+        .child(kit::mark(sign, ink));
+    row()
+        .w_full()
+        .gap(S2)
+        .items_start()
+        .child(sign)
+        .child(paragraph(words, theme::UI, k.fg.neutral))
+}
+
+/// What explains the part that it stands in, in few words.
+pub(crate) fn about(words: impl Into<String>, k: &Kit) -> El {
+    paragraph(words, theme::ABOUT, k.fg.muted)
+}
+
+/// What something is called, and what it is. All of them in a list begin at one edge. Something
+/// long, such as a path, is an [`item`] instead.
+pub(crate) fn fact(name: impl Into<String>, value: impl Into<String>, k: &Kit) -> El {
+    row()
+        .w_full()
+        .py(S1)
+        .gap(S3)
+        .items_start()
+        .child(paragraph(name, theme::UI, k.fg.muted).w(theme::TERM))
+        .child(paragraph(value, theme::UI, k.fg.neutral).grow(1.0))
+}
+
+/// A [`fact`] that is a number. All of them in a list end at one edge.
+pub(crate) fn amount(name: &str, value: impl Into<String>, k: &Kit) -> El {
+    row()
+        .w_full()
+        .py(S1)
+        .gap(S3)
+        .items_start()
+        .justify_between()
+        .child(paragraph(name, theme::UI, k.fg.muted))
+        .child(paragraph(value, theme::UI, k.fg.neutral))
+}
+
+/// The name over a field, which assistive technology has from the field itself.
+pub(crate) fn field_name(words: &str, k: &Kit) -> El {
+    tag(words, theme::ABOUT, k.fg.neutral).pb(S1).a11y_hidden()
 }
 
 /// The explanations that are worth keeping, closed at the end of a panel.

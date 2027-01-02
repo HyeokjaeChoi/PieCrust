@@ -213,7 +213,7 @@ fn cp12_gui_theme_or_status_line_is_not_what_was_chosen() {
     // The rest of the costs is one click away, and nothing that is written is lost.
     ui.write("아직");
     ui.click("button", "비용, 약 $1.23");
-    assert!(ui.shows("한도 $5.00, 남은 금액 $3.35") && ui.shows("아직"));
+    assert!(ui.shows("남은 금액") && ui.shows("$3.35") && ui.shows("아직"));
     ui.press(Key::Escape);
     ui.click("textbox", "메시지");
     ui.chord(Key::Command('a'), COMMAND);
@@ -256,7 +256,8 @@ fn cp12_gui_off_switch_or_words_of_a_card_cannot_be_told_from_their_ground() {
             .find(|element| element.path.ends_with("/비용/control"));
         let off = off.unwrap();
         let below = ground(&ui, off.path.strip_suffix("/control").unwrap());
-        let ratio = contrast(over(off.fill, below), below);
+        // Its edge, as the track is light.
+        let ratio = contrast(over(off.border_color.unwrap(), below), below);
         assert!(ratio >= 3.0, "dark {dark}: {ratio}");
         ui.press(Key::Escape);
         ui.choose("진단");

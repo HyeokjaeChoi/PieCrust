@@ -15,14 +15,15 @@ use super::harness;
 use super::model::{Chat, Fold, LONG_PROMPT, Taken, Tone, Unfolded};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, ARROW_UP, Align, AutoComplete, CORNER_DOWN_RIGHT, Color, El, FileDialogOptions,
-    FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, NEW_FROM, PAPERCLIP, Picture, Placement,
-    PopupItem, PopupList, RELOAD, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO, arrives, boxed,
-    button, card as kit_card, col, commanded, copies_words, copy_button, disclosure, dot, edged,
+    ARROW_DOWN, ARROW_UP, Align, AutoComplete, Button, CORNER_DOWN_RIGHT, Color, El,
+    FileDialogOptions, FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, NEW_FROM, PAPERCLIP,
+    Picture, Placement, PopupItem, PopupList, RELOAD, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO,
+    arrives, boxed, card as kit_card, col, commanded, copies_words, copy_button, disclosure, dot,
     el, failed, faint_button, floating, gives, glyphs, icon_button, label, lines, live, mark,
-    meanwhile, paragraph, path, popping, pressable, prose, raised, row, scrolling, step_line,
-    swapping, tag, thumbnail, unfolding, waits_for_another,
+    meanwhile, paragraph, path, popping, pressable, primary, prose, quiet, row, scrolling,
+    secondary, step_line, swapping, tag, thumbnail, unfolding, waits_for_another,
 };
+use crate::shared::panel::acts;
 use crate::shared::panel::details;
 use crate::shared::sight::pressed_at;
 use crate::shared::{Port, Request};
@@ -46,6 +47,8 @@ pub(crate) struct Around {
     pub(crate) row: f32,
     /// The bar says where the agent works, so the row below the input does not.
     pub(crate) placed: bool,
+    /// The panel of the goal is beside it.
+    pub(crate) goal: bool,
 }
 
 /// The key of the row of the buttons in the input.
@@ -112,7 +115,14 @@ pub(crate) fn view<S: 'static>(
                 .child(waits_for_another(kept(session, 0, port))),
         )
         .child(kept(
-            composer(chat, [narrow, around.narrow], placed, k, port, layers),
+            composer(
+                chat,
+                [narrow, around.narrow, around.goal],
+                placed,
+                k,
+                port,
+                layers,
+            ),
             1,
             port,
         ))
@@ -374,7 +384,7 @@ impl<S: 'static> Row<S> {
             Item::Announcement(text) => {
                 let ask = self.port.ask;
                 let undo = chat.undoes(id).then(|| {
-                    let undo = raised("되돌리기 취소", k)
+                    let undo = secondary("되돌리기 취소", k)
                         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Undo, tx));
                     row().pt(S1).child(undo.build(k))
                 });
@@ -399,7 +409,7 @@ impl<S: 'static> Row<S> {
                     paragraph(words, theme::NOTE, k.fg.neutral)
                 });
                 let again = chat.to_retry(id).map(|_| {
-                    let again = raised("다시 시도", k).on_press(self.again(id));
+                    let again = secondary("다시 시도", k).on_press(self.again(id));
                     row().pt(S1).child(again.build(k))
                 });
                 let event = match provider::refused(text.as_str()) {
@@ -444,9 +454,8 @@ impl<S: 'static> Row<S> {
                 .on_press(self.again(id))
                 .build(k)
         });
-        line.child(copy.build(k))
-            .children(again)
-            .group_opacity(if last { 1.0 } else { 0.0 }, 1.0)
+        let line = line.child(copy.build(k)).children(again);
+        if last { line } else { acts(line) }
     }
 
     /// Sends the message again that led to the problem or the answer.
@@ -548,7 +557,8 @@ impl<S: 'static> Row<S> {
             whole
         };
         let button = long.then(|| {
-            raised(if open { "접기" } else { "모두 보기" }, k)
+            quiet(if open { "접기" } else { "모두 보기" }, k)
+                .flush()
                 .on_press(self.toggle(id))
                 .build(k)
         });
@@ -902,8 +912,9 @@ const WHILE_IT_WORKS: &str = "Enter는 이 작업 뒤에 이어서, ⌘Enter는 
 
 fn composer<S: 'static>(
     chat: &Chat,
-    // The second is for the window, which no panel changes.
-    [narrow, bare]: [bool; 2],
+    // The second is for the window, which no panel changes. The last is whether the goal is beside
+    // it.
+    [narrow, bare, goal]: [bool; 3],
     // The bar says where the agent works.
     placed: bool,
     k: &Kit,
@@ -1097,7 +1108,7 @@ fn composer<S: 'static>(
     let parts = [
         ("above", above(chat, k, port)),
         ("proposed", aim::proposed(&chat.session, k, port)),
-        ("aim", aim::line(&chat.session, k, port)),
+        ("aim", aim::line(&chat.session, goal, k, port)),
         ("asked", asked(chat, k, port)),
         ("files", attached(chat, k, port)),
         // The nearest to the input is what the next Enter does.
@@ -1147,17 +1158,17 @@ fn dictation<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El
     let status = voice.status()?;
     // The dot of the recording is drawn, in its colour.
     let heard = status.strip_prefix("● ");
-    let act = |name, does: fn(&mut Chat)| {
+    let act = |button: Button, does: fn(&mut Chat)| {
         let press = move |state: &mut S, tx: &mut Tx| {
             does((port.get_mut)(state));
             focus(tx);
         };
-        raised(name, k).on_press(press).build(k)
+        button.on_press(press).build(k)
     };
     let get = voice
         .offers_install()
-        .then(|| act("받기", Chat::get_voice_model));
-    let close = (!voice.is_live()).then(|| act("닫기", Chat::close_voice_note));
+        .then(|| act(secondary("받기", k), Chat::get_voice_model));
+    let close = (!voice.is_live()).then(|| act(quiet("닫기", k), Chat::close_voice_note));
     // The seconds of a recording are not read out one by one.
     let said = if voice.is_live() {
         LiveRegion::Off
@@ -1246,8 +1257,14 @@ fn asked<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .gap(S3)
             // Its corners run beside those of the card, which lie `S2` outside them.
             .radius(k.radius.lg)
-            // A ground of its own on the card: it is something to press.
-            .fill(k.bg.neutral_weak.rest)
+            .border(
+                theme::HAIR,
+                if k.is_increased_contrast() {
+                    k.stroke.contrast
+                } else {
+                    k.stroke.weak
+                },
+            )
             .press_group();
         let words = row()
             .w_full()
@@ -1255,8 +1272,7 @@ fn asked<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             .child(tag(number, theme::SMALL, k.fg.muted))
             .child(paragraph(choice.as_str(), theme::UI, k.fg.neutral).grow(1.0));
         let line = line.child(gives(words, theme::MEASURE, theme::SIDE_ROW));
-        pressable(k, k.bg.neutral_weak, edged(k, line))
-            .on_press(reply(Some(choice.as_str().to_owned())))
+        pressable(k, k.bg.floating, line).on_press(reply(Some(choice.as_str().to_owned())))
     });
     let card = col()
         .role("group")
@@ -1579,7 +1595,7 @@ fn menu_key<S>(state: &mut S, port: Port<S, Chat>, key: &KeyEvent, tx: &mut Tx) 
 fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
     let told = chat.told.as_ref().map(Text::as_str);
     let ask = |words: &str, request: fn() -> Request| {
-        button(words, k)
+        primary(words, k)
             .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, request(), tx))
             .build(k)
     };
@@ -1628,10 +1644,11 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
         (State::Opening | State::Attached, _) => {}
     }
     if let Some(told) = told {
-        let button = button("닫기", k).on_press(move |state: &mut S, tx: &mut Tx| {
-            (port.get_mut)(state).told = None;
-            focus(tx);
-        });
+        let button =
+            icon_button(k, &glyphs::CLOSE, "닫기").on_press(move |state: &mut S, tx: &mut Tx| {
+                (port.get_mut)(state).told = None;
+                focus(tx);
+            });
         return Some(notice(
             k,
             "PieCrust가 알립니다",

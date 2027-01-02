@@ -9,7 +9,8 @@ use piecrust_core::status::Status;
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, Kit, Tx, boxed, button, col, meanwhile, named, paragraph, row, tag, waits_for_another,
+    Button, El, Kit, Tx, boxed, col, meanwhile, named, paragraph, quiet, row, secondary, tag,
+    waits_for_another,
 };
 use crate::shared::panel::{self, Top, details, panel, source_mark};
 use crate::shared::{Port, Request};
@@ -193,8 +194,8 @@ fn account<S: 'static>(
     port: Port<S, Page>,
 ) -> El {
     let note = |words: &str| paragraph(words, theme::NOTE, k.fg.neutral);
-    let press = |name: &str, request: Box<dyn Fn() -> Request>| {
-        button(name, k)
+    let press = |button: Button, request: Box<dyn Fn() -> Request>| {
+        button
             .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, request(), tx))
             .build(k)
     };
@@ -202,19 +203,25 @@ fn account<S: 'static>(
     let begins = now.begins.map(|words| {
         let name = name.clone();
         press(
-            words,
+            secondary(words, k),
             Box::new(move || Request::Look(Ask::McpSignIn(name.clone()))),
         )
     });
     let shows = now.card.clone().map(|card| {
         press(
-            "로그인 계속",
+            secondary("로그인 계속", k),
             Box::new(move || Request::SignIn(Box::new(card.clone()))),
         )
     });
     let ends = now.ends.then(|| {
+        // Alone in its row, words without an edge would read as text.
+        let alone = now.begins.is_none() && now.card.is_none();
         press(
-            SIGN_OUT,
+            if alone {
+                secondary(SIGN_OUT, k)
+            } else {
+                quiet(SIGN_OUT, k)
+            },
             Box::new(move || Request::Look(Ask::McpSignOut(name.clone()))),
         )
     });
@@ -223,7 +230,7 @@ fn account<S: 'static>(
         let words = "브라우저를 열지 못했습니다. 이 주소를 직접 여세요:";
         let page = Text::new(page);
         let page = paragraph(page.as_str(), theme::CODE, k.fg.neutral);
-        boxed(k, col().gap(S1).child(note(words)).child(page))
+        col().w_full().gap(S1).child(note(words)).child(page)
     });
     let buttons = [begins, shows, ends].into_iter().flatten();
     let buttons = row().w_full().flex_wrap().gap(S2).children(buttons);

@@ -93,14 +93,19 @@ pub struct Section {
 }
 
 impl WebSearch {
+    /// When it was, and whether the words have left if that is not certain.
+    pub fn state(&self, now: u64) -> String {
+        let at = age(self.at, now);
+        match self.left {
+            Some(true) => at,
+            Some(false) => format!("{at} · 나가지 않음"),
+            None => format!("{at} · 나갔는지 모름"),
+        }
+    }
+
     fn line(&self, now: u64) -> String {
-        // It comes before the words, which are the agent's and may say the same.
-        let left = match self.left {
-            Some(true) => "",
-            Some(false) => "나가지 않음 · ",
-            None => "나갔는지 모름 · ",
-        };
-        let words = format!("{} · {left}{}", age(self.at, now), self.words.as_str());
+        // The state comes before the words, which are the agent's and may say the same.
+        let words = format!("{} · {}", self.state(now), self.words.as_str());
         let instead: Vec<&str> = self.instead.iter().map(Text::as_str).collect();
         match &*instead {
             [] => words,
@@ -110,19 +115,23 @@ impl WebSearch {
 }
 
 impl NewImage {
-    fn line(&self, now: u64) -> String {
+    /// When it was, for whom, whether it has left and for how much.
+    pub fn state(&self, now: u64) -> String {
         let cost = match self.cost {
             Some(cost) => format!("약 {}", dollars(cost)),
             None => "비용 모름".to_owned(),
         };
-        // They come before the words, which are the agent's and may say the same.
         let state = match self.left {
             Some(true) => format!("보냄 · {cost}"),
             Some(false) => "보내지 않음".to_owned(),
             None => format!("보냈는지 모름 · {cost}"),
         };
-        let (by, words) = (self.by.as_str(), self.words.as_str());
-        format!("{} · {by} · {state} · {words}", age(self.at, now))
+        format!("{} · {}에 {state}", age(self.at, now), self.by.as_str())
+    }
+
+    fn line(&self, now: u64) -> String {
+        // The state comes before the words, which are the agent's and may say the same.
+        format!("{} · {}", self.state(now), self.words.as_str())
     }
 }
 
@@ -177,7 +186,7 @@ impl Environment {
                 "세션이 끝나면 다시 묻습니다.",
             ),
             Section {
-                stays: true,
+                stays: self.searches.is_none(),
                 ..section(
                     "웹 검색",
                     match &self.searches {
@@ -197,7 +206,7 @@ impl Environment {
                 )
             },
             Section {
-                stays: true,
+                stays: self.images.is_none(),
                 ..section(
                     images::NAME,
                     match &self.images {

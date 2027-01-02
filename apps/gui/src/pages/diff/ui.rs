@@ -10,8 +10,8 @@ use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     COLUMNS, Color, DiffLabel, DiffLook, DiffMode, DiffRowKind, DiffRowMeta, DiffView, El,
     FileStatus, GrowthSpec, HelpSide, Key, KeyEvent, Kit, LineKind, ScrollSpec, Side, TextArea,
-    TextStyle, Tx, button, col, disclosure, el, faint_button, icon_button, interface_words, label,
-    lines_field, meanwhile, paragraph, path, row, side_row, tag, unfolding,
+    TextStyle, Tx, col, disclosure, el, faint_button, icon_button, interface_words, label,
+    lines_field, meanwhile, paragraph, path, primary, quiet, row, side_row, tag, unfolding,
 };
 use crate::shared::kit::{SEEN, TO_INPUT, TRASH, UNDO, syntax_theme};
 use crate::shared::panel::{self, Summary, Top, panel, source_mark};
@@ -549,8 +549,8 @@ fn writing<S: 'static>(diff: &Diff, k: &Kit, port: Port<S, Diff>) -> El {
             get_mut(state).cancel();
             true
         });
-    let keep = button("남기기", k).on_press(move |state: &mut S| get_mut(state).save());
-    let leave = button("취소", k).on_press(move |state: &mut S| get_mut(state).cancel());
+    let keep = primary("남기기", k).on_press(move |state: &mut S| get_mut(state).save());
+    let leave = quiet("취소", k).on_press(move |state: &mut S| get_mut(state).cancel());
     col()
         .w_full()
         .px(S4)

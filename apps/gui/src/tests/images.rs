@@ -180,7 +180,7 @@ fn cp35_gui_images_cannot_be_turned_off_or_say_on_too_early() {
                 (Event::ImagesAwait("OpenAI".into()), waits),
                 (
                     Event::Images(Some("OpenAI".into())),
-                    "켜져 있습니다 · OpenAI",
+                    "이미지의 설명을 OpenAI에 보냅니다",
                 ),
             ] {
                 let mut ui = Ui::panel_of_the_environment(size);
@@ -201,7 +201,7 @@ fn cp35_gui_images_cannot_be_turned_off_or_say_on_too_early() {
     let mut ui = Ui::panel_of_the_environment(USUAL);
     ui.events([fixtures::painters()]);
     ui.update(found(Ok(())));
-    assert!(ui.shows("꺼져 있습니다") && ui.shows("a small flat icon of a parser"));
+    assert!(ui.shows("켜면 이미지의 설명을 밖으로") && ui.shows("a small flat icon of a parser"));
     let elements = ui.window.elements();
     let top = |name: &str| {
         let mut named = elements

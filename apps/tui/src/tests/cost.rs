@@ -41,10 +41,12 @@ fn cp26_cost_panel_leaves_out_a_line_a_note_or_a_switch() {
     assert!(header.starts_with("비용 "), "{header}");
     assert!(header.ends_with(Cost::SOURCE.label()), "{header}");
     let mut parts = vec!["지금까지".to_owned()];
-    parts.extend(cost.lines());
+    parts.push(format!("{} (추정)", cost.sum()));
+    let facts = cost.facts().into_iter();
+    parts.extend(facts.map(|(name, value)| format!("{name}: {value}")));
     parts.extend(["한도", "한도 정하기", "한도 없이 계속하기"].map(str::to_owned));
     for group in cost.groups() {
-        parts.extend([group.title.to_owned(), group.note]);
+        parts.extend([group.title, &group.note, group.more].map(str::to_owned));
         for switch in group.switches {
             let state = if switch.on { "켜짐" } else { "꺼짐" };
             parts.push(format!("{} {state} {}", switch.name, switch.about));
@@ -95,7 +97,7 @@ fn cp26_panel_shows_an_old_state_or_the_mark_moves_to_another_choice() {
     ui.app.update(Update::Event(Event::Costs(none.clone())));
     assert!(ui.app.needs_frame());
     ui.draw();
-    assert!(ui.screen().contains("한도 없음"), "{}", ui.screen());
+    assert!(ui.screen().contains("한도: 없음"), "{}", ui.screen());
     assert!(!ui.screen().contains("한도 없이"), "{}", ui.screen());
     // A second Enter does not switch on what costs more.
     ui.key(KeyCode::Enter, NONE);

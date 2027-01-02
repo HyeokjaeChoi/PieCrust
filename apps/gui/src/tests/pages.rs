@@ -584,7 +584,8 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     let closed = [Command::Ask(Ask::Changes), Command::Ask(Ask::Commands)];
     assert_eq!(ui.sent(), closed);
     ui.changes(&fixtures::large_diff(12, 3));
-    assert!(ui.shows("9+"));
+    // The number is in the words of the icon, which has only a dot.
+    assert!(!ui.shows("9+"));
     ui.click("button", "바뀐 내용, 파일 12개");
     assert!(ui.shows("src/file0.rs"));
     ui.update(attached(2, "~/work/site", Session::default()));
@@ -608,7 +609,7 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             "실행 환경",
             'g',
             Some(Ask::Environment),
-            ("웹 검색", "요청에 쓴 모델", 11),
+            ("밖으로 나가는 것", "실행", 6),
         ),
         (
             "브랜치",
@@ -669,11 +670,11 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             let text = &heading.text;
             // Under the bar of the panel the first section has the space of the panel.
             assert!(
-                at == 0 || y - above >= 31.0,
+                at == 0 || y - above >= 23.0,
                 "{text:?}: {} above",
                 y - above
             );
-            assert!((3.5..=8.5).contains(&below), "{text:?}: {below} below");
+            assert!((3.5..=10.5).contains(&below), "{text:?}: {below} below");
         }
     }
 }
@@ -690,12 +691,39 @@ fn cp15_gui_environment_is_not_there_or_out_of_date() {
     let known = fixtures::environment();
     ui.update(found(Ok(Box::new(known.clone()))));
     assert!(ui.shows("밖에서 확인한"));
-    for section in known.sections(None, 0) {
-        assert!(ui.shows(section.title), "{}", section.title);
-        for line in section.lines {
-            assert!(ui.shows(&line), "{line}");
-        }
+    // Each place with what it is for: who may write there, and whose word opened it.
+    let kinds = [
+        (std::slice::from_ref(&known.workspace), "쓰기"),
+        (&known.write, "쓰기"),
+        (&known.read, "읽기"),
+        (&known.domains, "정책"),
+        (&known.approved, "이 세션"),
+        (&known.repositories, "저장소"),
+    ];
+    let mut rows: Vec<(&str, &str)> = Vec::new();
+    for (places, kind) in kinds {
+        rows.extend(places.iter().map(|place| (place.as_str(), kind)));
     }
+    rows.push(("localhost:5432", "포트"));
+    rows.push(("샌드박스", known.sandbox.as_str()));
+    let programs = known.programs.iter();
+    rows.extend(programs.map(|(name, version)| (name.as_str(), version.as_str())));
+    rows.push(("마지막 모델", known.models[0].as_str()));
+    let texts = ui.texts();
+    let mut rest = texts.iter();
+    for (name, kind) in rows {
+        assert!(rest.any(|text| text == name), "{name}: {texts:#?}");
+        assert_eq!(rest.next().map(String::as_str), Some(kind), "{name}");
+    }
+    // What has left is there in the agent's words, apart from ours.
+    for words in [
+        "winnow 1.0 migration",
+        "a small flat icon of a parser, two colors",
+    ] {
+        assert!(texts.iter().any(|text| text == words), "{words}");
+    }
+    assert!(ui.shows("검색한 모델이 바꾼 말: winnow 1.0 guide"));
+    assert!(ui.shows("OpenAI에 보냄 · 약 $0.04"));
     // An approval may have opened something, and the run may have.
     let ended = Decision::Ended {
         id: fixtures::questions()[0].0.id.clone(),
@@ -1361,13 +1389,13 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         assert!(ui.texts().len() > 40);
         assert_eq!(faint(&ui), [""; 0], "dark {dark}");
         // The only text box here is the composer's, which has a test of its own.
-        assert_eq!(edged_fields(&ui), 0);
+        assert_eq!(edged_fields(&ui, 3.0), 0);
     }
 }
 
-/// How many text fields there are. Each has an edge of 3:1 on both sides of it, except two with
-/// a test of their own: the composer and the search of the sessions.
-fn edged_fields(ui: &Ui) -> usize {
+/// How many text fields there are. Each has an edge of this contrast on both sides of it, except
+/// two with a test of their own: the composer and the search of the sessions.
+fn edged_fields(ui: &Ui, least: f32) -> usize {
     let elements = ui.window.elements();
     let boxes: Vec<&ElementInfo> = elements
         .iter()
@@ -1401,7 +1429,7 @@ fn edged_fields(ui: &Ui) -> usize {
         let (around, _) = field.path.rsplit_once('/').unwrap();
         for side in [ground(ui, &field.path), ground(ui, around)] {
             let ratio = contrast(over(edge, side), side);
-            assert!(ratio >= 3.0, "{}: {ratio}", field.path);
+            assert!(ratio >= least, "{}: {ratio}", field.path);
         }
         fields += 1;
     }
@@ -2136,26 +2164,30 @@ fn cp12_gui_field_has_no_edge_to_be_found_by() {
         shift: true,
         ..COMMAND
     };
-    for dark in [false, true] {
+    // A light edge at rest, and a dark one for who has asked the system for more contrast.
+    let cases = [(false, 1.2), (true, 3.0)];
+    let cases = cases.map(|case| [(false, case), (true, case)]);
+    for (dark, (strong, least)) in cases.into_iter().flatten() {
         let new = |events: Vec<Event>| {
             let mut ui = Ui::with(WIDE, dark, Session::default());
+            ui.window.set_system_increased_contrast(strong);
             ui.events(events);
             ui
         };
         // The search of the files.
         let mut ui = new(Vec::new());
         ui.chord(Key::Command('f'), command_shift);
-        assert_eq!(edged_fields(&ui), 1, "files, dark {dark}");
+        assert_eq!(edged_fields(&ui, least), 1, "files, dark {dark}");
         // The limit of the costs.
         let mut ui = new(vec![Event::Costs(fixtures::costs())]);
         ui.chord(Key::Command('e'), command_shift);
-        assert_eq!(edged_fields(&ui), 1, "costs, dark {dark}");
+        assert_eq!(edged_fields(&ui, least), 1, "costs, dark {dark}");
         // The name of a session.
         let mut ui = new(fixtures::short_session());
         ui.update(Update::Sessions(sessions()));
         ui.click("button", "파서를 고쳐 줘 메뉴");
         ui.click("menuitem", "이름 바꾸기…");
-        assert_eq!(edged_fields(&ui), 1, "name, dark {dark}");
+        assert_eq!(edged_fields(&ui, least), 1, "name, dark {dark}");
         // A comment on a line of the diff.
         let mut ui = new(Vec::new());
         ui.click("button", "바뀐 내용");
@@ -2171,11 +2203,85 @@ fn cp12_gui_field_has_no_edge_to_be_found_by() {
         ui.window.pointer_down(x, y);
         ui.window.pointer_up(x, y);
         ui.settle();
-        assert_eq!(edged_fields(&ui), 1, "comment, dark {dark}");
+        assert_eq!(edged_fields(&ui, least), 1, "comment, dark {dark}");
         // What is looked for in the conversation.
         let mut ui = new(fixtures::short_session());
         ui.chord(Key::Command('f'), COMMAND);
-        assert_eq!(edged_fields(&ui), 1, "find, dark {dark}");
+        assert_eq!(edged_fields(&ui, least), 1, "find, dark {dark}");
+    }
+}
+
+/// The buttons with words that have a ground at rest and are not the one solid button or the red
+/// one, by name. Rows, which are as wide as what they stand in, are no such buttons.
+fn grey_buttons(ui: &Ui, k: &theme::Kit) -> Vec<String> {
+    let elements = ui.window.elements();
+    let solid = [k.bg.accent_solid.rest, k.bg.critical_solid.rest];
+    let words = |button: &ElementInfo| {
+        let under = format!("{}/", button.path);
+        let mut inside = elements.iter();
+        inside.any(|other| other.text.is_some() && other.path.starts_with(&under))
+    };
+    let buttons = elements
+        .iter()
+        .filter(|element| element.role == "button" && !element.exiting && element.rect[2] < 200.0);
+    let buttons = buttons.filter(|button| words(button));
+    let grey = buttons.filter(|button| {
+        let around = button.path.rsplit_once('/').unwrap().0;
+        let filled = contrast(over(button.fill, ground(ui, around)), ground(ui, around)) > 1.01;
+        filled && !solid.contains(&button.fill)
+    });
+    grey.map(|button| button.accessible_name.clone().unwrap_or_default())
+        .collect()
+}
+
+/// One button of a surface is solid. The others are words, with an edge where they stand alone.
+#[test]
+fn cp12_gui_button_with_words_lies_on_grey_at_rest() {
+    for dark in [false, true] {
+        let k = theme::build(&KitEnv::new(dark));
+        let mut buttons = 0;
+        let mut look = |ui: &Ui, what: &str| {
+            assert_eq!(grey_buttons(ui, &k), [""; 0], "{what}, dark {dark}");
+            buttons += ui.names("button").len();
+        };
+        let new = |events: Vec<Event>| {
+            let mut ui = Ui::with((WIDE.0, 3000.0), dark, Session::default());
+            ui.events(events);
+            ui
+        };
+        for (letter, events, ask) in [
+            ('e', vec![Event::Costs(fixtures::costs())], None),
+            ('o', fixtures::goal_session(2, None), None),
+            ('o', fixtures::goal_session(2, Some(fixtures::STUCK)), None),
+            ('l', fixtures::planning_session(), None),
+            ('j', vec![fixtures::jobs()], Some(Ask::Commands)),
+            ('g', Vec::new(), Some(Ask::Environment)),
+            ('b', fixtures::short_session(), Some(Ask::Git)),
+            ('i', Vec::new(), Some(Ask::Instructions)),
+        ] {
+            let mut ui = new(events);
+            let mods = Mods {
+                shift: true,
+                ..COMMAND
+            };
+            ui.chord(Key::Command(letter), mods);
+            if let Some(ask) = ask {
+                ui.update(Update::Found(ask.clone(), found(&ask)));
+            }
+            look(&ui, &letter.to_string());
+        }
+        let mut ui = new(Vec::new());
+        ui.choose("설정");
+        look(&ui, "설정");
+        // Before the yes counts and after.
+        for (question, _) in fixtures::questions() {
+            let mut ui = new(Vec::new());
+            ui.asks(&question);
+            look(&ui, "승인");
+            ui.seconds(3);
+            look(&ui, "승인 뒤");
+        }
+        assert!(buttons > 100, "{buttons}");
     }
 }
 

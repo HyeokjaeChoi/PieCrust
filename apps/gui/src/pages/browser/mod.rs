@@ -14,8 +14,8 @@ use piecrust_core::{FilePath, Source, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4, S5};
 use crate::shared::kit::{
-    EXTERNAL, El, KeyEvent, Kit, Tx, Waker, boxed, button, col, el, glyphs, icon_button, paragraph,
-    quiet, row, tag,
+    EXTERNAL, El, KeyEvent, Kit, Tx, Waker, col, el, glyphs, icon_button, inline, paragraph,
+    primary, row, tag,
 };
 use crate::shared::panel::{self, Top, panel};
 use crate::shared::sight::Sight;
@@ -389,7 +389,7 @@ fn place<S: 'static>(
         // One plain colour: nothing that a page draws stands beside what is to be decided.
         Place::Covered => el().w_full().h_full().fill(k.bg.neutral_weak.rest),
         Place::Elsewhere => {
-            let here = button("여기서 보기", k)
+            let here = primary("여기서 보기", k)
                 .on_press(move |state: &mut S, tx: &mut Tx| {
                     if let Some(watch) = (port.get_mut)(state).screen.watch_here() {
                         (port.ask)(state, Request::Browser(watch), tx);
@@ -467,8 +467,7 @@ fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
     };
     let address = server.address.as_deref().map(|address| {
         let address = Text::new(address);
-        let words = paragraph(address.as_str(), theme::CODE, k.fg.neutral);
-        boxed(k, col().child(words))
+        paragraph(address.as_str(), theme::CODE, k.fg.neutral)
     });
     let here = server.running.then(|| {
         // Each server has one: its name says which.
@@ -496,7 +495,7 @@ fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
     });
     let withdraw = server.address.is_some().then(|| {
         let words = "공유 중지".to_owned();
-        let withdraw = quiet(k, k.bg.default, words.clone(), words).on_press(
+        let withdraw = inline(k, k.bg.default, words.clone(), words).on_press(
             move |state: &mut S, tx: &mut Tx| {
                 (port.ask)(state, Request::Look(Ask::Withdraw(number)), tx);
             },

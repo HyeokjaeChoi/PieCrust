@@ -15,11 +15,11 @@ use piecrust_core::{Session, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4, SECTION};
 use crate::shared::kit::{
-    Copied, EXTERNAL, El, Icon, Kit, RELOAD, STEP_DONE, STEP_OPEN, TO_INPUT, TextArea, TextEdit,
-    TextInput, Tx, boxed, button, check, col, copy_button, el, failed, field, icon_button,
-    lines_field, mark, meanwhile, paragraph, primary, row, tag,
+    Button, Copied, EXTERNAL, El, Icon, Kit, RELOAD, STEP_DONE, STEP_OPEN, TO_INPUT, TextArea,
+    TextEdit, TextInput, Tx, check, col, copy_button, el, failed, field, icon_button, lines_field,
+    mark, meanwhile, paragraph, primary, row, secondary, tag,
 };
-use crate::shared::panel::{self, Top, source_mark};
+use crate::shared::panel::{self, Top, quoted, source_mark};
 use crate::shared::sight::{Sight, pressed_at};
 use crate::shared::{Port, Request};
 
@@ -203,10 +203,9 @@ fn commit<S: 'static>(
         .child(copy.build(k))
 }
 
-/// A button that asks the app for something. `name` is what assistive technology calls it.
+/// A button that asks the app for something.
 fn asks<S: 'static>(
-    words: &str,
-    name: String,
+    button: Button,
     request: impl Fn(&mut Page, &mut Tx) -> Option<Request> + 'static,
     k: &Kit,
     port: Press<S>,
@@ -216,8 +215,7 @@ fn asks<S: 'static>(
             (port.ask)(state, request, tx);
         }
     };
-    let button = button(words, k).on_press(press).build(k).label(name);
-    row().child(button)
+    row().child(button.on_press(press).build(k))
 }
 
 /// The same at the end of a row, as a sign. The pointer is told `words`.
@@ -244,7 +242,7 @@ fn sign<S: 'static>(
 fn link<S: 'static>(words: &str, page: &str, k: &Kit, port: Press<S>) -> El {
     let page = page.to_owned();
     let open = move |_: &mut Page, _: &mut Tx| Some(Request::Visit(page.clone()));
-    asks(words, words.to_owned(), open, k, port)
+    asks(secondary(words, k), open, k, port)
 }
 
 fn look(ask: PullAsk) -> Option<Request> {
@@ -334,8 +332,8 @@ fn confirmation<S: 'static>(page: &Page, k: &Kit, port: Press<S>) -> Vec<El> {
         return Vec::new();
     };
     let wanted = confirm.wanted();
-    // The words as the characters that are sent, on a ground of their own.
-    let exact = |words: &str| boxed(k, paragraph(words, theme::NOTE, k.fg.neutral));
+    // The words as the characters that are sent, apart from ours.
+    let exact = |words: &str| quoted(k, paragraph(words, theme::NOTE, k.fg.neutral));
     let body = match wanted.body.as_str() {
         "" => note("본문이 비어 있습니다", k),
         body => exact(body),
@@ -372,7 +370,7 @@ fn confirmation<S: 'static>(page: &Page, k: &Kit, port: Press<S>) -> Vec<El> {
             }
         })
         .build(k);
-    let back = button("고치기", k)
+    let back = secondary("고치기", k)
         .on_press(move |state: &mut S, _: &mut Tx| (port.get_mut)(state).state.confirm = None)
         .build(k);
     let unread = (!read).then(|| note(pull::UNREAD, k));
@@ -395,7 +393,7 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Press<S>) -> 
             let mut els: Vec<El> = said.into_iter().collect();
             els.extend(trouble(why, k, port));
             let again = |page: &mut Page, _: &mut Tx| look(page.state.reload());
-            els.push(asks("다시 읽기", "다시 읽기".into(), again, k, port));
+            els.push(asks(secondary("다시 읽기", k), again, k, port));
             return els;
         }
         Some(Ok(form)) => form,
@@ -427,7 +425,7 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Press<S>) -> 
             form.branch.as_str()
         );
         els.push(plain(words, k));
-        els.push(boxed(k, plain(open.title.as_str(), k)));
+        els.push(quoted(k, plain(open.title.as_str(), k)));
         els.push(link("열린 PR 보기", &open.page, k, port));
         return els;
     }
@@ -437,18 +435,12 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Press<S>) -> 
     }
     if page.state.writable().is_none() {
         let again = |page: &mut Page, _: &mut Tx| look(page.state.reload());
-        els.push(asks(
-            "양식 다시 열기",
-            "양식 다시 열기".into(),
-            again,
-            k,
-            port,
-        ));
+        els.push(asks(secondary("양식 다시 열기", k), again, k, port));
         return els;
     }
     let get_mut = port.get_mut;
     if let Some(written) = pull::written(session) {
-        let title = boxed(k, plain(written.title.as_str(), k));
+        let title = quoted(k, plain(written.title.as_str(), k));
         let fill = move |page: &mut Page, _: &mut Tx| {
             for (edit, words) in [
                 (&mut page.title, &written.title),
@@ -460,7 +452,7 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Press<S>) -> 
             }
             None
         };
-        let fill = asks(pull::FILL, pull::FILL.into(), fill, k, port).key(pull::FILL);
+        let fill = asks(secondary(pull::FILL, k), fill, k, port).key(pull::FILL);
         els.push(
             col()
                 .w_full()

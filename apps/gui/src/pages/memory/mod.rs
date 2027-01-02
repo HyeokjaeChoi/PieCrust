@@ -14,10 +14,10 @@ use piecrust_core::{Session, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    El, Kit, LiveRegion, TRASH, Tx, boxed, button, col, icon_button, label, meanwhile, paragraph,
-    quiet, row, tag,
+    El, Kit, LiveRegion, TRASH, Tx, col, icon_button, inline, label, meanwhile, paragraph, row,
+    secondary, tag,
 };
-use crate::shared::panel::{self, details, source_mark};
+use crate::shared::panel::{self, details, quoted, source_mark};
 use crate::shared::sight::{Sight, pressed_at};
 use crate::shared::{Port, Request};
 
@@ -225,9 +225,9 @@ fn first_line(text: &Text) -> &str {
     text.as_str().lines().next().unwrap_or_default()
 }
 
-/// The note as the characters that are kept, on a ground of their own.
+/// The note as the characters that are kept, behind the line of what is not ours.
 fn exact(text: &Text, k: &Kit) -> El {
-    boxed(k, paragraph(text.as_str(), theme::NOTE, k.fg.neutral))
+    quoted(k, paragraph(text.as_str(), theme::NOTE, k.fg.neutral)).w_full()
 }
 
 fn press<S: 'static>(asked: Remember, port: Port<S, Page>) -> impl Fn(&mut S, &mut Tx) + 'static {
@@ -259,7 +259,7 @@ fn kept<S: 'static>(entry: &Note, title: Option<String>, k: &Kit, port: Port<S, 
         .child(forget);
     let name = format!("{ALL}: {}", first_line(&entry.text));
     let from = Remember::ForgetFrom(entry.session.clone());
-    let from = quiet(k, k.bg.default, name, ALL.to_owned()).on_press(press(from, port));
+    let from = inline(k, k.bg.default, name, ALL.to_owned()).on_press(press(from, port));
     col()
         .key(format!("kept {}", entry.text.as_str()))
         .w_full()
@@ -281,7 +281,7 @@ fn offered<S: 'static>(
     } else {
         let name = format!("저장: {}", first_line(&proposal.text));
         let keep = Remember::Keep(proposal.text.as_str().to_owned());
-        button("저장", k)
+        secondary("저장", k)
             .aria_disabled(!(open && read))
             .on_press(press(keep, port))
             .build(k)
@@ -289,7 +289,7 @@ fn offered<S: 'static>(
     };
     let name = format!("숨기기: {}", first_line(&proposal.text));
     let text = proposal.text.as_str().to_owned();
-    let away = quiet(k, k.bg.default, name, "숨기기".to_owned()).on_press(
+    let away = inline(k, k.bg.default, name, "숨기기".to_owned()).on_press(
         move |state: &mut S, tx: &mut Tx| {
             (port.get_mut)(state).put_away(&text, pressed_at(tx));
         },

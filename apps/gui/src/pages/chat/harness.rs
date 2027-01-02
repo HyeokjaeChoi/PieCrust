@@ -9,7 +9,7 @@ use super::model::Chat;
 use super::ui::focus;
 use crate::shared::kit::theme::{self, S1, S2, S3};
 use crate::shared::kit::{
-    El, Kit, Menu, MenuEntry, MenuItem, MenuState, Placement, Tx, col, el, picker, quiet,
+    El, Kit, Menu, MenuEntry, MenuItem, MenuState, Placement, Tx, col, el, inline, picker,
     quiet_item, tag,
 };
 use crate::shared::{Port, Request};
@@ -207,7 +207,7 @@ pub(super) fn buttons<S: 'static>(
         let compact = MenuItem::new("대화 압축")
             .description("앞의 대화를 요약해 컨텍스트를 줄입니다")
             .aria_disabled(!chat.session.takes(&Order::Compact));
-        let trigger = quiet(k, k.bg.default, format!("토큰, {words}"), words);
+        let trigger = inline(k, k.bg.default, format!("토큰, {words}"), words);
         menu("토큰", trigger, |menus| &mut menus.usage, &chat.menus.usage)
             .placement(Placement::TopEnd)
             // Over the input, and the gap between it and the button.
@@ -223,7 +223,7 @@ pub(super) fn buttons<S: 'static>(
     // Its panel has the rest.
     let cost = StatusPart::Cost.of(&chat.session);
     let cost = cost.filter(|_| shows(StatusPart::Cost)).map(|words| {
-        quiet(k, k.bg.default, format!("비용, {words}"), words).on_press(
+        inline(k, k.bg.default, format!("비용, {words}"), words).on_press(
             move |state: &mut S, tx: &mut Tx| {
                 (port.ask)(state, Request::Open("cost"), tx);
             },

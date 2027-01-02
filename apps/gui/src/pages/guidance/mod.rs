@@ -8,7 +8,7 @@ use piecrust_core::{Sourced, Text, quoted};
 use crate::shared::Request;
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    El, Kit, SegmentedControl, Tx, boxed, button, col, meanwhile, paragraph, row, still, tag,
+    self, El, Kit, Tx, boxed, col, meanwhile, paragraph, quiet, row, secondary, tag,
 };
 use crate::shared::panel::{self, Top, details, panel, source_mark};
 
@@ -50,19 +50,18 @@ pub(crate) fn focus(tx: &mut Tx) {
 }
 
 pub(crate) fn tabs<S: 'static>(shown: Tab, k: &Kit, pick: fn(&mut S, Tab, &mut Tx)) -> El {
-    let tabs = SegmentedControl::new(&TABS, Some(shown as usize))
-        .label(NAME)
-        .as_tabs()
-        .fit()
-        .scrolls(false)
-        .on_pick(move |state: &mut S, at, tx: &mut Tx| {
-            let each = [Tab::Instructions, Tab::Notes, Tab::Hooks];
-            if let Some(&tab) = each.get(at) {
-                pick(state, tab, tx);
-            }
-        })
-        .build(&still(k));
-    row().key(panel::TABS).w_full().px(S4).py(S2).child(tabs)
+    let pick = move |state: &mut S, at, tx: &mut Tx| {
+        let each = [Tab::Instructions, Tab::Notes, Tab::Hooks];
+        if let Some(&tab) = each.get(at) {
+            pick(state, tab, tx);
+        }
+    };
+    row()
+        .key(panel::TABS)
+        .w_full()
+        .px(S4)
+        .border_sides([0.0, 0.0, theme::HAIR, 0.0], k.stroke.muted)
+        .child(kit::tabs(k, "guidance", NAME, &TABS, shown as usize, pick))
 }
 
 /// What the panel tells back about its instructions.
@@ -196,6 +195,7 @@ fn skill<S: 'static>(
     if let Some((words, on)) = skill.offer() {
         let name = skill.name.clone();
         let label = format!("{} {words}", quoted(skill.name.as_str()));
+        let button = if on { secondary } else { quiet };
         let press = button(words, k)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 ask(state, Request::Look(Ask::Skill(name.clone(), on)), tx);

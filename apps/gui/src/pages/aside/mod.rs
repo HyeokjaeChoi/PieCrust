@@ -9,10 +9,10 @@ use piecrust_core::Sourced;
 
 use crate::shared::kit::theme::{self, S1, S2, S4, S5};
 use crate::shared::kit::{
-    El, Kit, LiveRegion, STOP, TextArea, TextEdit, Tx, boxed, col, copies_words, faint_button,
-    glyphs, lines_field, meanwhile, paragraph, primary, prose, row, tag,
+    El, Kit, LiveRegion, STOP, TextArea, TextEdit, Tx, col, copies_words, faint_button, glyphs,
+    lines_field, meanwhile, paragraph, primary, prose, row, tag,
 };
-use crate::shared::panel::{self, Top, panel};
+use crate::shared::panel::{self, Top, panel, quoted};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "곁질문";
@@ -164,7 +164,7 @@ fn entry<S: 'static>(aside: &Aside, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) 
             .w_full()
             .gap(S1)
             .child(tag("받은 답", theme::SMALL, k.fg.muted))
-            .child(boxed(k, paragraph(came, theme::NOTE, k.fg.neutral)))
+            .child(quoted(k, paragraph(came, theme::NOTE, k.fg.neutral)))
     });
     let color = match aside.state {
         State::Failed(_) => k.fg.critical,

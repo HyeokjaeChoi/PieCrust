@@ -10,13 +10,13 @@ use rune::{
     Anim, Color, Cursor, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase, ScrollSpec, Span,
     Spring, TextHighlight, TextStyle, Transition, Tx, col, el, icon, row, text,
 };
+use rune_kit::headless::{TabItem, Tabs};
 use rune_kit::{
     ButtonSkin, ButtonVariant, Checkbox, ControlSize, IconButtonMetrics, IconButtonVariant,
-    Keybind, MenuItem, RollingText, ScrollBar, ScrollBarStyle, Switch, TextArea, TextAreaMetrics,
-    TextInput,
+    Keybind, MenuItem, ScrollBar, ScrollBarStyle, Switch, TextArea, TextAreaMetrics, TextInput,
 };
 
-use super::icons::{COPY, STEP_DONE, STEP_NOW, STEP_OPEN};
+use super::icons::{COPY, SHIELD, STEP_DONE, STEP_NOW, STEP_OPEN};
 use super::pressed::{Button, IconButton};
 use super::theme::{self, Ground, Kit};
 
@@ -117,37 +117,73 @@ pub(crate) fn mark(sign: &'static Icon, color: rune::Color) -> El {
     icon(sign, theme::ICON).color(color).a11y_hidden()
 }
 
-/// A button on a card whose ground is that of a button.
-pub(crate) fn raised(name: &str, k: &Kit) -> Button {
-    let Ground { hover, pressed, .. } = k.bg.neutral_weak;
-    let ground = Ground {
-        rest: hover,
-        hover: pressed,
-        pressed,
+/// The shield of the card that asks for a yes.
+pub(crate) fn seal(color: rune::Color) -> El {
+    icon(&SHIELD, theme::SEAL).color(color).a11y_hidden()
+}
+
+/// How much of something is done, as a thin line. Words beside it say the same.
+pub(crate) fn progress(k: &Kit, done: u32, of: u32) -> El {
+    let part = |share: u32, ink| {
+        let share = f32::from(u16::try_from(share).unwrap_or(u16::MAX));
+        el().h_full().grow(share).fill(ink)
     };
-    filled(name, k, ground, k.fg.neutral)
+    row()
+        .w_full()
+        .h(theme::PROGRESS)
+        .clip_rounded(theme::PROGRESS / 2.0)
+        .a11y_hidden()
+        .child(part(done.min(of), k.fg.accent))
+        .child(part(of.saturating_sub(done), k.stroke.muted))
 }
 
-/// A button with words. It has a ground, so that nobody takes it for a title, and an edge for
-/// whoever asks the system for more contrast.
-pub(crate) fn button(name: &str, k: &Kit) -> Button {
-    filled(name, k, k.bg.neutral_weak, k.fg.neutral)
-}
-
-/// The one button that a dialog is for.
+/// What a surface is for: solid ink, and one at most on each of them.
 pub(crate) fn primary(name: &str, k: &Kit) -> Button {
-    filled(name, k, k.bg.accent_solid, k.fg.on_accent)
+    worded(name, k, k.bg.accent_solid, k.fg.on_accent, None)
 }
 
-/// A button that ends or removes something.
+/// Another way that is as real as the first one: the ground of the surface inside a hairline.
+pub(crate) fn secondary(name: &str, k: &Kit) -> Button {
+    worded(name, k, bare(k), k.fg.neutral, Some(k.stroke.weak))
+}
+
+/// The way out, or what can wait: words alone. Only beside another button or in the head of a
+/// card, as words that stand alone in a column read as text. At the left edge it is [`flush`].
+///
+/// [`flush`]: Button::flush
+pub(crate) fn quiet(name: &str, k: &Kit) -> Button {
+    worded(name, k, bare(k), k.fg.muted, None)
+}
+
+/// [`secondary`], where it ends or removes something and nobody asks again.
+pub(crate) fn secondary_danger(name: &str, k: &Kit) -> Button {
+    worded(name, k, bare(k), k.fg.critical, Some(k.stroke.weak))
+}
+
+/// What ends or removes something for good, in the dialog that asks whether to.
 pub(crate) fn danger(name: &str, k: &Kit) -> Button {
-    filled(name, k, k.bg.critical_solid, Color::WHITE)
+    worded(name, k, k.bg.critical_solid, Color::WHITE, None)
 }
 
-fn filled(name: &str, k: &Kit, ground: Ground, ink: Color) -> Button {
-    let edge = k
-        .is_increased_contrast()
-        .then_some((1.0, k.stroke.contrast));
+/// No ground at rest. Under the pointer comes a little of the ink, which shows on whatever the
+/// button lies on.
+fn bare(k: &Kit) -> Ground {
+    let [hover, pressed] = theme::WASH.map(|part| k.fg.neutral.alpha(part));
+    Ground {
+        rest: Color::TRANSPARENT,
+        hover,
+        pressed,
+    }
+}
+
+/// A button with words. At rest it has solid ink, solid red or no ground at all, and never a grey
+/// one. Whoever asks the system for more contrast gets an edge around each of them.
+fn worded(name: &str, k: &Kit, ground: Ground, ink: Color, edge: Option<Color>) -> Button {
+    let edge = if k.is_increased_contrast() {
+        Some(k.stroke.contrast)
+    } else {
+        edge
+    };
     Button::of(rune_kit::Button::new(name))
         .named(name)
         .variant(ButtonVariant::Outline)
@@ -158,7 +194,7 @@ fn filled(name: &str, k: &Kit, ground: Ground, ink: Color) -> Button {
                 .pressed(ground.pressed)
                 .ink(ink)
                 .icon(ink)
-                .ring(edge)
+                .ring(edge.map(|edge| (theme::HAIR, edge)))
                 .shadows(Vec::new())
         })
         .press_on_return(true)
@@ -193,18 +229,26 @@ pub(crate) fn interface_words(k: &Kit) -> rune_kit::Kit {
     words
 }
 
-/// A field for one line: the ground of the page, with an edge that it is found by. Its ring is
-/// inside, where no scrolling body cuts it.
-pub(crate) fn field(input: TextInput, k: &Kit) -> El {
-    input
-        .plain()
-        .width(None)
-        .height(theme::BUTTON)
-        .build(k)
+/// The edge that a field is found by: light at rest, stronger under the pointer. In use its ring
+/// shows it, which is inside, where no scrolling body cuts it.
+fn field_edge(field: El, k: &Kit) -> El {
+    let rest = if k.is_increased_contrast() {
+        k.stroke.contrast
+    } else {
+        k.stroke.weak
+    };
+    field
         .fill(k.bg.default.rest)
-        .border(theme::HAIR, k.stroke.contrast)
+        .border(theme::HAIR, rest)
+        .hover_border(k.stroke.contrast)
         .radius(k.radius.md)
         .focus_within_ring(theme::RING, -theme::RING, k.fg.accent)
+}
+
+/// A field for one line.
+pub(crate) fn field(input: TextInput, k: &Kit) -> El {
+    let input = input.plain().width(None).height(theme::BUTTON);
+    field_edge(input.build(k), k)
 }
 
 /// A field that looks like the rows around it until the keyboard is in it.
@@ -225,6 +269,7 @@ pub(crate) fn search_field(input: TextInput, k: &Kit, key: &'static str) -> El {
     };
     let input = field(input, k)
         .border(edge, k.stroke.contrast)
+        .hover_border(k.stroke.contrast)
         .focus_within_ring(theme::RING, 0.0, k.fg.accent)
         .fill(Color::TRANSPARENT)
         .hover_fill(k.bg.basement.hover)
@@ -239,14 +284,7 @@ pub(crate) fn lines_field(input: TextArea, k: &Kit) -> El {
         style: theme::BODY,
         padding: theme::S2,
     });
-    input
-        .width(None)
-        .plain()
-        .build(&tight)
-        .border(theme::HAIR, k.stroke.contrast)
-        .fill(k.bg.default.rest)
-        .radius(k.radius.md)
-        .focus_within_ring(theme::RING, -theme::RING, k.fg.accent)
+    field_edge(input.width(None).plain().build(&tight), k)
 }
 
 /// A choice that is on or off, with what it means below its name. All of it can be pressed.
@@ -263,7 +301,7 @@ pub(crate) fn check<S: 'static>(
         .w_full()
         .mt((theme::CHECK - theme::UI.line_height) / 2.0)
         .child(words(name, theme::UI, k.fg.neutral))
-        .child(words(about, theme::NOTE, k.fg.muted));
+        .child(words(about, theme::ABOUT, k.fg.muted));
     Checkbox::new(on)
         .label(name)
         .description(about)
@@ -276,7 +314,8 @@ pub(crate) fn check<S: 'static>(
 }
 
 /// The words at the left and the switch at the right edge, and all of the row presses it.
-/// `words` is what assistive technology calls the switch, and `name` what is seen.
+/// `words` is what assistive technology calls the switch, and `name` what is seen. It does not make
+/// the row higher.
 pub(crate) fn switch_row<S: 'static>(
     k: &Kit,
     on: bool,
@@ -296,7 +335,7 @@ pub(crate) fn switch_row<S: 'static>(
         .justify_end()
         .child(
             row()
-                .pin(Some(0.0), Some(0.0), None, Some(0.0))
+                .pin(Some(0.0), Some(0.0), Some(theme::SWITCH), Some(0.0))
                 .center_y()
                 .child(name),
         )
@@ -310,11 +349,9 @@ pub(crate) fn quiet_item(k: &Kit, name: &str) -> MenuItem {
         .lead(label(name, k.ty.ui_compact, k.fg.muted))
 }
 
-/// A button that answers an approval: higher, and as wide as the others beside it.
-pub(crate) fn answer(name: &str, k: &Kit) -> Button {
-    button(name, k)
-        .control_size(ControlSize::ExtraLarge)
-        .answers()
+/// The same button as one that answers an approval: higher, and still under the pointer.
+pub(crate) fn answer(button: Button) -> Button {
+    button.control_size(ControlSize::ExtraLarge).answers()
 }
 
 /// The keys of a shortcut, each on a cap of its own.
@@ -460,10 +497,16 @@ pub(crate) fn choosing_button(
     k: &Kit,
     sign: &'static Icon,
     name: &str,
-    group: &'static str,
+    // None for one that shows a list beside the page: it chooses nothing, so it looks the same.
+    group: Option<&'static str>,
     chosen: bool,
 ) -> IconButton {
-    let ink = if chosen { k.fg.accent } else { k.fg.muted };
+    let tile = group.filter(|_| chosen);
+    let ink = if tile.is_some() {
+        k.fg.accent
+    } else {
+        k.fg.muted
+    };
     let (fill, ground) = (k.bg.default.rest, k.bg.neutral_weak);
     let radius = IconButtonMetrics::kit(k).large.radius;
     // As `edged` draws it, on the ground that slides to the chosen one.
@@ -476,7 +519,7 @@ pub(crate) fn choosing_button(
     let glyph = move |ink| {
         // As large as the button around the icon.
         let out = Some(-(theme::BUTTON - theme::ICON) / 2.0);
-        let ground = chosen.then(|| {
+        let ground = tile.map(|group| {
             el().key("chosen")
                 .pin(out, out, out, out)
                 .radius(radius)
@@ -498,59 +541,25 @@ pub(crate) fn choosing_button(
 }
 
 /// What an icon says about what is behind it.
+#[derive(PartialEq, Eq)]
 pub(crate) struct Sign {
-    /// A dot if there is nothing to count.
-    pub count: Option<usize>,
     /// It waits for the user, or is broken.
     pub urgent: bool,
     /// The same in words, for the tooltip and for assistive technology.
     pub words: String,
 }
 
-/// An icon button with its sign in the corner, on a ground that keeps it apart from the icon.
-/// `name` is the button's alone, and stays while the count changes.
-pub(crate) fn signed(
-    k: &Kit,
-    name: &str,
-    button: El,
-    sign: Option<&Sign>,
-    // A count lies on a chip of the ground behind it, which keeps it apart from the icon.
-    ground: rune::Color,
-) -> El {
+/// An icon button with its sign in the corner: a dot, whose number is in the words.
+pub(crate) fn signed(k: &Kit, button: El, sign: Option<&Sign>) -> El {
     let Some(sign) = sign else { return button };
     let color = if sign.urgent {
         k.fg.warning
     } else {
         k.fg.muted
     };
-    let mark = match sign.count {
-        Some(count) => {
-            let words = if count > 9 {
-                "9+".into()
-            } else {
-                count.to_string()
-            };
-            row()
-                .pin(None, Some(0.0), Some(0.0), None)
-                .h(theme::COUNT.line_height)
-                .min_w(theme::COUNT.line_height)
-                .px(3.0)
-                .center()
-                .radius(theme::COUNT.line_height / 2.0)
-                .fill(ground)
-                .child(
-                    RollingText::new(format!("count of {name}"), words)
-                        .font(theme::COUNT)
-                        .color(color)
-                        .build(k),
-                )
-        }
-        None => el()
-            .pin(None, Some(theme::S1), Some(theme::S1), None)
-            .size(theme::DOT, theme::DOT)
-            .radius(theme::DOT / 2.0)
-            .fill(color),
-    };
+    // Its middle is the corner of the icon.
+    let corner = (theme::BUTTON - theme::ICON - theme::DOT) / 2.0;
+    let mark = disc(theme::DOT, color).pin(None, Some(corner), Some(corner), None);
     let motion = Transition::scale(theme::SWAP_SCALE)
         .allow_small_scale()
         .combined(Transition::opacity())
@@ -665,10 +674,10 @@ pub(crate) fn turning(sign: &'static Icon, ink: Color) -> El {
         .transition(motion)
 }
 
-/// The one button of the input. Its sign changes with what it does, and it steps back while it
-/// can do nothing.
+/// The one button of the input. Its sign changes with what it does, and it is the sign alone while
+/// it can do nothing.
 pub(crate) fn swapping(sign: &'static Icon, name: &str, idle: bool, k: &Kit) -> IconButton {
-    let (resting, ink) = (k.bg.neutral_weak.rest, k.fg.subtle);
+    let (resting, ink) = (Color::TRANSPARENT, k.fg.subtle);
     let (ground, on) = (k.bg.accent_solid, k.fg.on_accent);
     let button = rune_kit::IconButton::from_el_with(move |ink| turning(sign, ink));
     IconButton::of(button)
@@ -825,7 +834,7 @@ pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: 
 
 /// A button among small words, which it looks like until the pointer is on it. `ground` is that
 /// of the layer it lies on.
-pub(crate) fn quiet(k: &Kit, ground: Ground, name: String, words: String) -> El {
+pub(crate) fn inline(k: &Kit, ground: Ground, name: String, words: String) -> El {
     let button = row()
         .role("button")
         .label(name)
@@ -880,12 +889,27 @@ pub(crate) fn side_row(
     pressable(k, ground, line)
 }
 
-/// `viewport` scrolls, fades at the edge that has more, and shows its scroll bar for as long as
-/// there is more. It takes no keyboard: [`scrolls`] reaches it from whatever has it.
+/// `viewport` scrolls, fades at the edge that has more, and shows a light scroll bar while it
+/// does or the pointer is over it, or all the time if the system is told so. It takes no keyboard:
+/// [`scrolls`] reaches it from whatever has it.
 pub(crate) fn scrolling(k: &Kit, viewport: El) -> El {
-    let bar = ScrollBarStyle::native(k.stroke.contrast, k.fg.muted)
-        .inside()
-        .always_visible();
+    if k.bars {
+        return scrolling_marked(k, viewport);
+    }
+    let bar = ScrollBarStyle::scroll_view(k)
+        .thumb(k.stroke.weak)
+        .thumb_hover(k.stroke.contrast);
+    with_bar(viewport, bar)
+}
+
+/// As [`scrolling`], with a bar that is there from the start, as below the edge lies what the user
+/// agrees to.
+pub(crate) fn scrolling_marked(k: &Kit, viewport: El) -> El {
+    let bar = ScrollBarStyle::native(k.stroke.contrast, k.fg.muted);
+    with_bar(viewport, bar.inside().always_visible())
+}
+
+fn with_bar(viewport: El, bar: ScrollBarStyle) -> El {
     viewport
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(theme::FADE)
@@ -914,7 +938,8 @@ pub(crate) fn scrolls(key: &KeyEvent, target: &str, tx: &mut Tx) -> bool {
     true
 }
 
-/// The ground of code and output.
+/// The ground of code and output, and of nothing else: it says that these letters are copied from
+/// elsewhere, one for one. A fact, a memory or a proposal lies on the page.
 pub(crate) fn boxed(k: &Kit, content: El) -> El {
     content
         .w_full()
@@ -924,12 +949,46 @@ pub(crate) fn boxed(k: &Kit, content: El) -> El {
         .fill(k.bg.neutral_weak.rest)
 }
 
+/// Words in a row of which one is chosen, as a line under it says. `pick` gets its place among
+/// `names`.
+pub(crate) fn tabs<S: 'static>(
+    k: &Kit,
+    key: &str,
+    label: &str,
+    names: &[&str],
+    chosen: usize,
+    pick: impl Fn(&mut S, usize, &mut Tx) + 'static,
+) -> El {
+    let (on, off) = (k.fg.neutral, k.fg.subtle);
+    let item = |name: &&str| TabItem::new(*name, *name);
+    Tabs::new(key)
+        .label(label)
+        .tablist(row().gap(theme::S4))
+        .tabs(names.iter().map(item))
+        .selected(chosen)
+        .render_tab(move |tab| {
+            let line = tab.selected.then(|| {
+                el().pin(Some(0.0), None, Some(0.0), Some(0.0))
+                    .h(theme::QUOTE)
+                    .fill(on)
+            });
+            let ink = if tab.selected { on } else { off };
+            row()
+                .h(theme::BUTTON)
+                .center_y()
+                .hover_group()
+                .child(tag(tab.label, theme::UI, ink).group_color(on))
+                .children(line)
+        })
+        .on_select_tx(move |state: &mut S, at, _: &str, tx: &mut Tx| pick(state, at, tx))
+        .build_tablist()
+}
+
 /// rune darkens a pressed segment of a segmented control. Here a press says nothing until the
-/// segment is chosen. The keyboard is always on the chosen one, whose ground the ring must show on.
+/// segment is chosen.
 pub(crate) fn still(k: &Kit) -> rune_kit::Kit {
     let mut still = rune_kit::Kit::clone(k);
     still.c.pressed = still.c.hover;
-    still.c.border_focus = k.fg.on_accent;
     still
 }
 

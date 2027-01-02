@@ -846,7 +846,7 @@ fn cp13_gui_code_font_is_not_ours_or_breaks_its_columns() {
     };
     // 528 of 1000 units for a Latin character, and twice that for a Hangul one.
     let column = 0.528 * 14.0;
-    for (text, columns) in [(r"a\|b한글", 8.0), ("47 KiB (48,213바이트)", 21.0)] {
+    for (text, columns) in [(r"a\|b한글", 8.0), ("github.com/example/shop-api", 27.0)] {
         assert!((width(text) - columns * column).abs() < 1.0, "{text}");
     }
 }

@@ -6,8 +6,8 @@ use piecrust_core::{Session, Source};
 
 use crate::shared::kit::theme::{self, S2, S4};
 use crate::shared::kit::{
-    El, Kit, STEP_DONE, STEP_NOW, STEP_OPEN, Tx, button, col, copies_words, el, label, listed,
-    paragraph, primary, prose, row, switch_row, turning, waits_for_another,
+    Button, El, Kit, STEP_DONE, STEP_NOW, STEP_OPEN, Tx, col, copies_words, el, label, listed,
+    paragraph, primary, prose, quiet, row, secondary, switch_row, turning, waits_for_another,
 };
 use crate::shared::panel::{self, Top, details, panel, source_mark};
 use crate::shared::{Port, Request};
@@ -73,12 +73,12 @@ pub(crate) fn view<S: 'static>(
 
 /// A button that sends this.
 fn does<S: 'static>(
-    words: &str,
+    button: Button,
     k: &Kit,
     ask: fn(&mut S, Request, &mut Tx),
     request: impl Fn() -> Request + 'static,
 ) -> El {
-    button(words, k)
+    button
         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, request(), tx))
         .build(k)
 }
@@ -127,10 +127,10 @@ fn proposal<S: 'static>(
                 })
                 .build(k),
         )
-        .child(does("고치기", k, ask, move || {
+        .child(does(secondary("고치기", k), k, ask, move || {
             Request::Edit(edited.clone())
         }))
-        .child(does("계획 버리기", k, ask, || {
+        .child(does(quiet("계획 버리기", k), k, ask, || {
             Request::Send(Command::Order(Order::RefusePlan))
         }));
     let mark = source_mark(Source::Inside, k);

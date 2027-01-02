@@ -68,7 +68,10 @@ pub struct Switch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub title: &'static str,
+    /// What the user has to know to choose.
     pub note: String,
+    /// What is good to know besides.
+    pub more: &'static str,
     pub switches: Vec<Switch>,
 }
 
@@ -147,43 +150,49 @@ impl Cost {
         (!lines.is_empty()).then(|| lines.join(" "))
     }
 
-    /// How it stands, one fact on each line.
-    pub fn lines(&self) -> Vec<String> {
+    /// What was spent, if it is known. It is an estimate.
+    pub fn sum(&self) -> String {
+        match self.damaged {
+            true => "모릅니다".to_owned(),
+            false => format!("약 {}", dollars(self.spent)),
+        }
+    }
+
+    /// How it stands beside that: what each fact is called, and what it is.
+    pub fn facts(&self) -> Vec<(&'static str, String)> {
         if self.damaged {
-            return vec!["모릅니다".to_owned()];
+            return Vec::new();
         }
-        let mut lines = vec![format!("약 {} (추정)", dollars(self.spent))];
-        if self.held > 0 {
-            lines.push(format!("진행 중인 요청에 최대 {}", dollars(self.held)));
-        }
-        lines.push(match self.limit {
+        let mut facts = Vec::new();
+        match self.limit {
             Some(limit) => {
                 let left = limit.saturating_sub(self.spent).saturating_sub(self.held);
                 let left = left.saturating_sub(self.given);
-                format!("한도 {}, 남은 금액 {}", dollars(limit), dollars(left))
+                facts.extend([("한도", dollars(limit)), ("남은 금액", dollars(left))]);
             }
-            None => "한도 없음".to_owned(),
-        });
+            None => facts.push(("한도", "없음".to_owned())),
+        }
+        if self.held > 0 {
+            facts.push(("진행 중인 요청", format!("최대 {}", dollars(self.held))));
+        }
         if self.given > 0 {
-            lines.push(format!(
-                "한도에서 파트에 나눠 준 금액 {}",
-                dollars(self.given)
-            ));
+            facts.push(("파트에 나눠 준 금액", dollars(self.given)));
         }
         if self.guessed > 0 {
-            lines.push(format!("비용을 알 수 없어 어림한 답 {}개", self.guessed));
+            facts.push(("비용을 몰라 어림한 답", format!("{}개", self.guessed)));
         }
         if self.uncounted > 0 {
-            lines.push(format!("가격을 몰라 빠진 요청 {}개", self.uncounted));
+            facts.push(("가격을 몰라 빠진 요청", format!("{}개", self.uncounted)));
         }
         if let Some((asked, by)) = &self.last {
             let (asked, by) = (name(asked.as_str()), name(by.as_str()));
-            lines.push(match asked == by {
-                true => format!("마지막 답: {by}"),
-                false => format!("마지막 답: {by} ({asked} 대신)"),
-            });
+            let by = match asked == by {
+                true => by,
+                false => format!("{by} ({asked} 대신)"),
+            };
+            facts.push(("마지막 답", by));
         }
-        lines
+        facts
     }
 
     /// What can be turned on, and what that costs.
@@ -221,26 +230,24 @@ impl Cost {
         [
             Group {
                 title: "빠른 모드",
-                note: format!(
-                    "켠 모델은 최대 2.5배 빠르게 답하고, 가격은 {FAST_TIMES}배입니다. 계정에 따라 \
-                     API가 거절할 수 있습니다."
-                ),
+                note: format!("최대 2.5배 빠르게 답하고, 가격은 {FAST_TIMES}배입니다."),
+                more: "계정에 따라 API가 거절할 수 있습니다.",
                 switches: fast.collect(),
             },
             Group {
                 title: "거부할 때 대신 답할 모델",
-                note: "모델의 안전 검사가 답을 거부할 때만 씁니다. API가 바쁘거나 오류가 날 때는 \
-                       쓰지 않습니다. 거부한 모델의 비용도 함께 듭니다. 답하던 중에 거부하면 pi가 \
-                       이어받지 못해 오류로 끝납니다."
+                note: "안전 검사가 답을 거부할 때만 씁니다. 거부한 모델의 비용도 함께 듭니다."
                     .to_owned(),
+                more: "API가 바쁘거나 오류가 날 때는 쓰지 않습니다. 답하던 중에 거부하면 pi가 이어받지 \
+                       못해 오류로 끝납니다.",
                 switches: fallbacks.collect(),
             },
             Group {
                 title: "조언",
-                note: "에이전트가 어려운 질문 하나를 같은 회사의 더 센 모델에게 물을 수 있습니다. \
-                       메시지 하나에 세 번까지이고, 에이전트가 고른 글과 파일만 갑니다. 끄면 \
-                       에이전트에게 이 도구가 없습니다."
+                note: "에이전트가 어려운 질문을 같은 회사의 더 센 모델에게 묻습니다. 메시지마다 \
+                       세 번까지입니다."
                     .to_owned(),
+                more: "에이전트가 고른 글과 파일만 갑니다. 끄면 에이전트에게 이 도구가 없습니다.",
                 switches: vec![Switch {
                     name: "더 센 모델에게 조언받기".to_owned(),
                     about: advice(),

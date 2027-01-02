@@ -10,8 +10,9 @@ use super::{Page, own_name, server_of};
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     ARROW_LEFT, BOT, CAMERA, CROSSHAIR, EXTERNAL, El, InputMode, Key, Kit, LiveRegion, RELOAD,
-    STOP, TextEdit, TextInput, Tx, boxed, button, col, disclosure, dot, faint_button, field,
-    glyphs, icon_button, label, paragraph, pressable, quiet, row, scrolling, tag, told,
+    STOP, TextEdit, TextInput, Tx, boxed, col, disclosure, dot, faint_button, field, glyphs,
+    icon_button, inline, label, paragraph, pressable, primary, quiet, row, scrolling, secondary,
+    tag, told,
 };
 use crate::shared::sight::pressed_at;
 use crate::shared::{Port, Request};
@@ -446,7 +447,7 @@ fn errors<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
     let words = errors.collect::<Vec<_>>().join("\n");
     let words = paragraph(words, theme::CODE, k.fg.neutral);
     let words = scrolls(k, "오류", theme::PAGE_LIST, [boxed(k, col().child(words))]);
-    let into = button("대화에 넣기", k)
+    let into = secondary("대화에 넣기", k)
         .on_press(move |state: &mut S, tx: &mut Tx| {
             if let Some(words) = (port.get)(state).browser.quoted_errors() {
                 let words = Some(words);
@@ -468,7 +469,7 @@ fn errors<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
 fn blocked<S: 'static>(host: &Text, k: &Kit, port: Port<S, Page>) -> El {
     let asked = host.as_str().to_owned();
     let name = line(host);
-    let ask = quiet(
+    let ask = inline(
         k,
         k.bg.default,
         format!("{name} 허용 묻기"),
@@ -520,7 +521,7 @@ pub(super) fn elsewhere<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -
     let words = paragraph(whole.replace('\n', "␊"), theme::CODE, k.fg.neutral);
     let words = boxed(k, col().child(words));
     let words = scrolls(k, "웹 탭에서 열 주소", theme::PAGE_SAYS, [words]);
-    let open = button("웹 탭에서 열기", k)
+    let open = primary("웹 탭에서 열기", k)
         .on_press(move |state: &mut S, tx: &mut Tx| {
             let open = ToBrowser::Open {
                 address: whole.clone(),
@@ -570,11 +571,11 @@ pub(super) fn question<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) ->
             .on_submit(send);
         col().w_full().px(S4).child(field(input, k).key(ANSWER))
     });
-    let yes = button("확인", k).on_press(reply(true)).build(k);
+    let yes = primary("확인", k).on_press(reply(true)).build(k);
     let yes = yes.aria_disabled(!page.counts);
     let no = asks
         .choice
-        .then(|| button("취소", k).on_press(reply(false)).build(k));
+        .then(|| quiet("취소", k).on_press(reply(false)).build(k));
     let buttons = row().w_full().px(S4).gap(S2).child(yes).children(no);
     Some(
         col()

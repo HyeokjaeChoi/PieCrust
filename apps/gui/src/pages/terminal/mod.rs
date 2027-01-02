@@ -16,8 +16,8 @@ use piecrust_core::Sourced;
 use crate::shared::Port;
 use crate::shared::kit::theme::{self, CELL, S2, S4};
 use crate::shared::kit::{
-    Color, El, Ime, ImePurpose, Key, KeyEvent, Kit, Span, TextSelection, Tx, WheelEvent, button,
-    col, danger, el, label, meanwhile, paragraph, rich, row, tag,
+    Color, El, Ime, ImePurpose, Key, KeyEvent, Kit, Span, TextSelection, Tx, WheelEvent, col,
+    danger, el, label, meanwhile, paragraph, quiet, rich, row, secondary, tag,
 };
 use crate::shared::sight;
 
@@ -274,7 +274,7 @@ fn head<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
     let does = match shell {
         Shell::Runs if page.ending => end_question(k, port),
         Shell::Runs => {
-            let end = button("끝내기", k).on_press(move |state: &mut S, tx: &mut Tx| {
+            let end = quiet("끝내기", k).on_press(move |state: &mut S, tx: &mut Tx| {
                 let page = (port.get_mut)(state);
                 (page.ending, page.held) = (true, sight::Held::default());
                 // Enter agrees to nothing.
@@ -283,7 +283,7 @@ fn head<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
             vec![end.help(ENDS).build(k).key("terminal end")]
         }
         Shell::Ended(_) | Shell::Failed(_) => {
-            let open = button("다시 열기", k).on_press(move |state: &mut S, tx: &mut Tx| {
+            let open = secondary("다시 열기", k).on_press(move |state: &mut S, tx: &mut Tx| {
                 let page = (port.get_mut)(state);
                 page.wanted.extend(page.terminal.open());
                 tx.focus(SCREEN, false);
@@ -348,7 +348,7 @@ fn end_question<S: 'static>(k: &Kit, port: Port<S, Page>) -> Vec<El> {
     let words = "실행 중인 프로그램도 끝납니다";
     vec![
         label(words, theme::NOTE, k.fg.neutral),
-        button("취소", k).on_press(answer(false)).build(k).key(KEEP),
+        quiet("취소", k).on_press(answer(false)).build(k).key(KEEP),
         danger("끝내기", k).on_press(answer(true)).build(k),
     ]
 }

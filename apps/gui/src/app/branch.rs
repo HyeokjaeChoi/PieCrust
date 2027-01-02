@@ -12,8 +12,8 @@ use super::{App, Dialog};
 use crate::pages::sessions::age_text;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    Button, Checkbox, Dialog as Card, El, Kit, TRASH, Tx, boxed, button, chevron, col, failed,
-    label, mark, paragraph, primary, raised, row, scrolling, side_row, tag,
+    Button, Checkbox, Dialog as Card, El, Kit, TRASH, Tx, chevron, col, failed, label, mark,
+    paragraph, primary, quiet, row, scrolling, scrolling_marked, secondary, side_row, tag,
 };
 use crate::shared::panel::source_mark;
 use crate::shared::sight::Held;
@@ -426,7 +426,7 @@ pub(super) fn view(
         }
     };
     // A key of its own for each view, so that it gets the keyboard when the view comes.
-    let cancel = button("닫기", k)
+    let cancel = quiet("닫기", k)
         .on_press(super::ui::close)
         .build(k)
         .key(if listing.is_some() {
@@ -441,7 +441,7 @@ pub(super) fn view(
         if listing.is_none() {
             let at = At::Message(prompt.before);
             let open = Box::new(move |app: &mut App, _: &mut Tx| app.list_files(at));
-            buttons.push(action(raised, "파일도 되돌리기", open).key("files-too"));
+            buttons.push(action(secondary, "파일도 되돌리기", open).key("files-too"));
         }
         let goes = waits.is_some_and(|asked| !asked.files);
         let name = if goes {
@@ -450,7 +450,11 @@ pub(super) fn view(
             "대화만으로 새 세션"
         };
         // The list of files has its own yes.
-        let look: Look_ = if listing.is_none() { primary } else { raised };
+        let look: Look_ = if listing.is_none() {
+            primary
+        } else {
+            secondary
+        };
         let only = action(look, name, Box::new(|app, tx| app.confirm(false, tx)));
         buttons.push(only.key("only"));
     }
@@ -488,7 +492,7 @@ fn message(prompt: &Prompt, k: &Kit) -> El {
     let mut lines = written.as_str().lines();
     let begins = lines.find(|line| !line.trim().is_empty());
     let line = label(begins.unwrap_or("첨부 파일"), theme::UI, k.fg.neutral);
-    boxed(k, row().child(line))
+    row().w_full().child(line)
 }
 
 fn refusal(why: &Text, k: &Kit) -> El {
@@ -522,8 +526,7 @@ fn ways_back(ways: &Result<WaysBack, Text>, titled: bool, k: &Kit) -> Option<El>
         // It opens its list of files.
         let line = row().child(said).child(chevron(k, false));
         let width = theme::DIALOG - 2.0 * S4;
-        side_row(k, k.bg.neutral_weak, words, width, line)
-            .fill(k.bg.neutral_weak.rest)
+        side_row(k, k.bg.floating, words, width, line)
             .on_press(move |app: &mut App| app.list_files(at))
     });
     let takes = format!("되돌리기 전의 파일이 {}를 씁니다", size(ways.bytes));
@@ -629,7 +632,7 @@ fn files(mut body: El, list: &List, window: f32, k: &Kit) -> El {
         .max_h(most(window))
         .children(rows)
         .children(nameless);
-    body = body.child(scrolling(k, rows));
+    body = body.child(scrolling_marked(k, rows));
     if list.count() > 0 {
         // Read before the button under it, so not in a box and not small.
         let confirms = CONFIRMS.map(|line| paragraph(line, theme::NOTE, k.fg.neutral));

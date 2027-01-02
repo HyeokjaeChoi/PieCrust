@@ -12,7 +12,7 @@ pub(super) const PANEL: Panel = Panel {
     name: cost::NAME,
     icon: &COINS,
     key: ("E", true),
-    width: (240.0, 320.0, 640.0),
+    width: (240.0, 360.0, 640.0),
     sign: Some(sign),
     // All of it comes with the session.
     read: |_| {},
@@ -33,7 +33,6 @@ const PORT: Port<App, Page> = Port {
 
 fn sign(app: &App) -> Option<Sign> {
     app.chat.session().cost().problem().map(|_| Sign {
-        count: None,
         urgent: true,
         words: "확인 필요".into(),
     })
