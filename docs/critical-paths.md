@@ -2464,7 +2464,8 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-24 | `cp24_text_of_a_page_is_lost_or_out_of_order` | macos |
 | CP-24 | `cp24_text_of_a_page_is_lost_or_out_of_order` | linux |
 | CP-24 | `cp24_browser_that_the_sandbox_can_change_is_started` | macos |
-| CP-24 | `cp24_end_of_the_browser_kills_a_process_that_is_not_surely_its_own` | all |
+| CP-24 | `cp24_end_of_the_browser_kills_a_process_that_is_not_surely_its_own` | macos |
+| CP-24 | `cp24_end_of_the_browser_kills_a_process_that_is_not_surely_its_own` | linux |
 | CP-24 | `cp24_browser_that_the_sandbox_can_change_is_started` | linux |
 | CP-24 | `cp24_message_of_chrome_has_no_end` | macos |
 | CP-24 | `cp24_message_of_chrome_has_no_end` | linux |
