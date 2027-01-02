@@ -395,3 +395,23 @@ fn cp12_waiting_prompt_or_refusal_goes_unnoticed() {
     assert!(ui.screen().contains("모델이 없음"));
     assert!(!ui.screen().contains("시작하는 중"));
 }
+
+#[test]
+fn cp12_tui_refusal_of_the_provider_is_shown_as_it_came_alone() {
+    for width in [40, 80] {
+        let mut ui = Ui::new(width, 24);
+        let came = r#"429 {"type":"error","error":{"type":"rate_limit_error"}}"#;
+        ui.events([Event::Problem(came.into()), Event::RunSettled]);
+        let rows = ui.rows();
+        let at = |words: &str| rows.iter().position(|row| row.contains(words));
+        let means = at("요청 한도에 걸렸습니다").unwrap();
+        // What came stands behind a mark, as all that is not ours.
+        let came = at("│ 429").unwrap();
+        assert!(means < came, "{rows:#?}");
+    }
+    let mut ui = Ui::new(80, 24);
+    ui.events([Event::Problem(
+        "429 PieCrust refused this request: busy".into(),
+    )]);
+    assert!(!ui.screen().contains("요청 한도"), "{}", ui.screen());
+}

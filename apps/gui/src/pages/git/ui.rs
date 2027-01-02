@@ -139,7 +139,7 @@ fn part<S: 'static>(
                 .w_full()
                 .gap(S1)
                 .pb(S2)
-                .child(paragraph(first, theme::BODY_STRONG, k.fg.neutral))
+                .child(paragraph(first, theme::UI_STRONG, k.fg.neutral))
                 .children(lines.map(|line| muted(&line)))
                 .child(sources)
         }
@@ -180,7 +180,7 @@ fn quoted(k: &Kit, content: El) -> El {
 }
 
 fn wrote(wrote: &Wrote, now: u64, k: &Kit) -> El {
-    let subject = paragraph(wrote.subject.as_str(), theme::BODY, k.fg.neutral);
+    let subject = paragraph(wrote.subject.as_str(), theme::UI, k.fg.neutral);
     let rest = format!("{} · {}", wrote.age(now), wrote.changed());
     quoted(k, subject)
         .w_full()

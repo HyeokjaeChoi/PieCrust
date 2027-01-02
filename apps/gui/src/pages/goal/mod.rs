@@ -6,7 +6,7 @@ use piecrust_core::goal::{Claim, Goal, MAX_GOAL, MOST_RUNS, Over, USUAL_RUNS};
 use piecrust_core::status::Order;
 use piecrust_core::{Session, Source, Text};
 
-use crate::shared::kit::theme::{self, S1, S2, S4, S5};
+use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     El, Kit, LiveRegion, TextArea, TextEdit, TextInput, Tx, boxed, button, col, field, lines_field,
     paragraph, primary, row, tag,
@@ -107,7 +107,7 @@ pub(crate) fn view<S: 'static>(
         covers,
     };
     let note = |words: &str| paragraph(words, theme::NOTE, k.fg.muted);
-    let content = col().px(S4).py(S4).gap(S5);
+    let content = col().px(S4).py(S4).gap(theme::SECTION);
     let content = match session.goal() {
         _ if page.shows_form(session) => content.children(form(page, session, k, port)),
         Some(goal) => content.children(standing(goal, session.plans(), k, port)),
@@ -198,9 +198,13 @@ fn standing<S: 'static>(goal: &Goal, plans: bool, k: &Kit, port: Port<S, Page>) 
     let words = col()
         .key("goal words")
         .w_full()
-        .gap(S2)
-        .child(paragraph(goal.text().as_str(), theme::UI, k.fg.neutral))
-        .child(paragraph(goal.state(), theme::UI_STRONG, k.fg.neutral).role("status"));
+        .gap(S1)
+        .child(paragraph(
+            goal.text().as_str(),
+            theme::UI_STRONG,
+            k.fg.neutral,
+        ))
+        .child(paragraph(goal.state(), theme::NOTE, k.fg.muted).role("status"));
     let mut content = vec![words];
     content.extend(goal.claim().map(|claim| claimed(claim, goal.over(), k)));
     content.extend(
@@ -268,18 +272,7 @@ fn claimed(claim: &Claim, over: Option<Over>, k: &Kit) -> El {
 
 /// Words from inside, under what they are.
 fn said(title: &'static str, words: &Text, k: &Kit) -> El {
-    let heading = tag(title, theme::UI_STRONG, k.fg.neutral)
-        .role("heading")
-        .level(2);
     let words = words.as_str().trim();
     let words = (!words.is_empty()).then(|| boxed(k, paragraph(words, theme::NOTE, k.fg.neutral)));
-    col()
-        .key(title)
-        .role("group")
-        .label(title)
-        .w_full()
-        .gap(S2)
-        .child(heading)
-        .child(row().child(source_mark(Source::Inside, k)))
-        .children(words)
+    panel::section(title, Some(source_mark(Source::Inside, k)), k).children(words)
 }

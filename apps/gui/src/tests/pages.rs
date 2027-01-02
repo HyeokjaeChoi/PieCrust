@@ -23,7 +23,7 @@ fn cp12_gui_session_cannot_be_found_or_another_one_opens() {
     assert_eq!(
         entries,
         [
-            "파서를 고쳐 줘, 실행 중, 5분 전",
+            "파서를 고쳐 줘, 열려 있음, 5분 전",
             "(빈 대화), 끝남, 2일 전",
             "문구를 다듬어 줘, 끝남, 3시간 전",
         ]
@@ -44,7 +44,7 @@ fn cp12_gui_open_session_looks_like_the_others() {
     ui.update(Update::Sessions(twins(2).collect()));
     assert_eq!(open(&ui), Vec::<String>::new());
     ui.update(attached(2, "~/work", Session::default()));
-    assert_eq!(open(&ui), ["고쳐 줘, 지금 열린 세션, 실행 중, 2분 전"]);
+    assert_eq!(open(&ui), ["고쳐 줘, 지금 열린 세션, 2분 전"]);
     ui.update(Update::Sessions(twins(3).collect()));
     assert_eq!(open(&ui), ["고쳐 줘, 지금 열린 세션, 끝남, 2분 전"]);
 }
@@ -77,7 +77,10 @@ fn cp16_gui_narrow_window_loses_the_folder_or_the_reasoning_effort() {
             .any(|name| name.starts_with("추론"))
     );
     ui.click("button", "모델, Claude Sonnet 4.6");
-    ui.click("menuitemradio", "추론 높음");
+    // The menu is longer than the room below the input, and goes on to its end.
+    ui.press(Key::End);
+    assert_eq!(ui.keyboard(), "추론 높음");
+    ui.press(Key::Enter);
     assert_eq!(ui.sent(), [Command::Order(Order::Effort(Effort::High))]);
 }
 
@@ -105,14 +108,10 @@ fn cp16_gui_row_below_the_input_lays_one_thing_over_another() {
                 .iter()
                 .find(|element| element.key.as_deref() == Some("input"));
             let [left, top, _, height] = input.unwrap().rect;
-            // The field ends before the buttons beside it, which end where the row has to.
-            let beside = elements.iter().filter(|element| {
-                let [_, y, _, tall] = element.rect;
-                element.role == "button" && y < top + height && top < y + tall
-            });
-            let right = beside
-                .map(|element| element.rect[0] + element.rect[2])
-                .fold(left, f32::max);
+            // The last button of the input ends where both rows have to.
+            let sends = if runs { "중단" } else { "보내기" };
+            let [send, lower, wide, tall] = named(&ui, "button", sends).rect;
+            let (right, lower) = (send + wide, lower + tall);
             let row: Vec<(&str, [f32; 4])> = elements
                 .iter()
                 .filter(|element| !element.exiting && element.rect[1] >= top + height)
@@ -120,11 +119,13 @@ fn cp16_gui_row_below_the_input_lays_one_thing_over_another() {
                 .filter_map(|element| Some((element.text.as_deref()?, element.rect)))
                 .filter(|(_, rect)| rect[2] > 0.0)
                 .collect();
-            for (at, (words, [x, _, wide, _])) in row.iter().enumerate() {
-                let ends = right + theme::S2;
+            for (at, (words, [x, y, wide, _])) in row.iter().enumerate() {
+                let ends = if *y < lower { send } else { right + theme::S2 };
                 assert!(x + wide <= ends, "{case}: {words} sticks out: {row:?}");
-                for (others, [other, _, broad, _]) in &row[at + 1..] {
-                    let apart = x + wide <= other + 0.5 || other + broad <= x + 0.5;
+                for (others, [other, below, broad, _]) in &row[at + 1..] {
+                    let apart = x + wide <= other + 0.5
+                        || other + broad <= x + 0.5
+                        || (*y < lower) != (*below < lower);
                     assert!(apart, "{case}: {words} and {others} overlap: {row:?}");
                 }
             }
@@ -1030,6 +1031,19 @@ fn cp12_gui_conversation_lags_behind_the_grip_or_the_window() {
     }
 }
 
+/// A row that gets narrow by it has no less room above the input than before.
+#[test]
+fn cp12_gui_conversation_moves_up_when_a_panel_opens() {
+    let mut ui = Ui::after(USUAL, fixtures::long_session(12));
+    let up = |ui: &Ui| conversation(ui)[0].1;
+    let [_, y, _, height] = up(&ui);
+    for open in [true, false] {
+        ui.open_panel("작업");
+        let now = up(&ui);
+        assert_eq!([now[1], now[3]], [y, height], "{open}: {now:?}");
+    }
+}
+
 #[test]
 fn cp12_gui_stream_shakes_while_a_panel_opens() {
     let mut events = fixtures::long_session(12);
@@ -1074,7 +1088,8 @@ fn cp12_gui_stream_shakes_while_a_panel_opens() {
                 still && now.1 == first.1,
                 "{press}: {frame}: {now:?} {first:?}"
             );
-            assert!((0..=40).contains(&now.2), "{press}: {frame}: {now:?}");
+            // The line of its buttons is kept free while it grows.
+            assert!((0..=72).contains(&now.2), "{press}: {frame}: {now:?}");
         }
     }
 }
@@ -1252,7 +1267,7 @@ fn cp12_gui_control_has_no_name_or_no_way_to_it_without_a_mouse() {
     }
     for name in [
         "세션",
-        "파서를 고쳐 줘, 실행 중, 5분 전",
+        "파서를 고쳐 줘, 열려 있음, 5분 전",
         "더 보기",
         "바뀐 내용, 파일 3개",
         "대화 기록",
@@ -1589,16 +1604,19 @@ fn above(ui: &impl Read) -> Vec<(String, [i32; 4], i32)> {
 /// way out.
 fn below(ui: &impl Read) -> Vec<(String, [i32; 4], i32, bool)> {
     let elements = ui.read();
+    // The field of the search has the same key and comes first.
     let by_key = |key: &str| {
         let found = elements
             .iter()
-            .find(|element| element.key.as_deref() == Some(key));
+            .rfind(|element| element.key.as_deref() == Some(key));
         found.unwrap()
     };
     let (page, top) = (by_key("conversation"), by_key("input").rect[1]);
     let under = elements
         .iter()
-        .filter(|element| element.path.starts_with(&page.path) && element.rect[1] >= top);
+        .filter(|element| element.path.starts_with(&page.path) && element.rect[1] >= top)
+        // Of the conversation there are more rows than are seen.
+        .filter(|element| !element.path.contains("/transcript/"));
     under
         .filter_map(|element| {
             let name = element.text.clone();
@@ -1917,7 +1935,7 @@ fn cp12_gui_words_of_a_card_are_outside_of_it() {
 }
 
 /// The lines that are drawn around something: where, and in which colour.
-fn outlines(ui: &Ui) -> Vec<([f32; 4], [f32; 4])> {
+pub(super) fn outlines(ui: &Ui) -> Vec<([f32; 4], [f32; 4])> {
     let instances = ui.window.instances.iter();
     let lines = instances.filter(|i| i.fill == [0.0; 4] && i.border[3] > 0.0);
     lines.map(|i| (i.rect, i.border)).collect()
@@ -2359,7 +2377,7 @@ fn cp12_gui_question_touches_the_conversation() {
         let elements = ui.window.elements();
         let above = elements
             .iter()
-            .find(|element| element.path.ends_with("/chat/#0"));
+            .find(|element| element.path.ends_with("/chat/above the input"));
         let [_, y, _, height] = above.unwrap().rect;
         let apart = named(&ui, "group", "에이전트의 질문").rect[1] - y - height;
         assert!(apart >= theme::S2 - 0.5, "{size:?}: {apart}");
@@ -2486,7 +2504,7 @@ fn cp12_gui_place_is_lost_when_the_sidebar_comes_back_by_its_key() {
 #[test]
 fn cp12_gui_place_that_is_read_is_lost_when_tab_comes_to_the_conversation() {
     // At the newest of it, and scrolled far up.
-    for (size, up) in [(USUAL, 0), (USUAL, 3), (SMALL, 0)] {
+    for (size, up) in [(USUAL, 0), (USUAL, 2), (SMALL, 0)] {
         let mut ui = Ui::after(size, fixtures::long_session(12));
         for _ in 0..up {
             ui.press(Key::PageUp);

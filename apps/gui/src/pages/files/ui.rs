@@ -238,6 +238,7 @@ fn content<S: 'static>(
     let view = file.shows_in_browser().then(|| {
         let path = file.path.clone();
         icon_button(k, &GLOBE, "브라우저로 보기")
+            .help("브라우저로 보기. 페이지라면 이 워크스페이스의 파일을 읽을 수 있습니다")
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 let view = ToBrowser::View(path.clone());

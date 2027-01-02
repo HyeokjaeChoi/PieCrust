@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::KeyEvent;
 use piecrust_client::pull::{self, Checks, Mark, Opener, Opening, PullAsk, Trouble, Written};
-use piecrust_client::{Ask, Command, Found, Yes, utc};
+use piecrust_client::{Ask, Command, Found, Yes};
 use piecrust_core::{Session, Source, Sourced, Text};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
@@ -143,7 +143,10 @@ fn trouble(lines: &mut Vec<Line>, why: &Trouble) {
 /// What may help against it.
 fn links(lines: &mut Vec<Line>, why: &Trouble) {
     if let Some(until) = why.until {
-        lines.push(quiet(format!("{}까지 요청을 보내지 않습니다", utc(until))));
+        lines.push(quiet(format!(
+            "{}까지 요청을 보내지 않습니다",
+            pull::end_of(until)
+        )));
     }
     if let Some(page) = &why.token_page {
         lines.push(act("권한이 있는 token 만들기", Act::Open(page.clone())));
@@ -157,9 +160,12 @@ fn checks(lines: &mut Vec<Line>, checks: &Checks) {
     lines.push(quiet(Checks::SOURCE.label()));
     lines.push(plain(format!("커밋 {}", checks.commit.as_str())));
     lines.extend(checks.other_commit().map(|words| line(words, theme::BUSY)));
-    lines.push(quiet(format!("읽은 시각 {}", utc(checks.at))));
+    lines.push(quiet(format!("읽은 시각 {}", pull::moment(checks.at))));
     if let Some(until) = checks.paused {
-        let words = format!("GitHub가 쉬라고 해서 {}까지 읽지 않습니다", utc(until));
+        let words = format!(
+            "GitHub가 쉬라고 해서 {}까지 읽지 않습니다",
+            pull::end_of(until)
+        );
         lines.push(line(words, theme::BUSY));
     }
     match &checks.open {

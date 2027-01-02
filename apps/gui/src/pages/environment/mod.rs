@@ -8,7 +8,7 @@ use piecrust_core::images::{self, Choice};
 use piecrust_core::{Session, Sourced, Text, search};
 
 use crate::shared::kit::theme::{self, S2, S4};
-use crate::shared::kit::{El, Kit, Tx, col, label, meanwhile, paragraph, switch_row, tag};
+use crate::shared::kit::{El, Kit, Tx, col, label, meanwhile, paragraph, switch_row};
 use crate::shared::panel::{self, Top, details, panel};
 use crate::shared::{Port, Request};
 
@@ -139,28 +139,13 @@ pub(crate) fn view<S: 'static>(
             let more = details(page.details, k, flip, notes);
             let rest = sections.iter();
             let rest = rest.filter(|part| ![SEARCH, images::NAME].contains(&part.title));
-            let rest = rest.map(|part| section(part, k));
+            let rest = rest
+                .map(|part| panel::section(part.title, None, k).children(body(part, "없음", k)));
             switched.into_iter().chain(rest).chain([more]).collect()
         }
     };
     let content = col().px(S4).py(S4).gap(theme::SECTION).children(content);
     panel(top, k, port.ask, None).child(panel::body(k, "실행 환경의 내용", content))
-}
-
-fn section(part: &Section, k: &Kit) -> El {
-    group(part.title)
-        .child(title(part.title, k))
-        .children(body(part, "없음", k))
-}
-
-fn group(name: &'static str) -> El {
-    col().key(name).role("group").label(name).w_full().gap(S2)
-}
-
-fn title(words: &str, k: &Kit) -> El {
-    tag(words, theme::UI_STRONG, k.fg.neutral)
-        .role("heading")
-        .level(2)
 }
 
 /// The lines of a section, or `empty` when it has none, and its note if it stays.
@@ -202,17 +187,6 @@ fn reaching<S: 'static>(
     k: &Kit,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    // The row of the switch is higher than its words, which is room enough under them.
-    let room = if it.on.is_some() { 0.0 } else { S2 };
-    let head = match it.on {
-        Some(on) => {
-            let name = label(it.name, theme::UI_STRONG, k.fg.neutral)
-                .role("heading")
-                .level(2);
-            switch_row(k, on, it.key, it.name, name, press)
-        }
-        None => title(it.name, k),
-    };
     let state = match it.by {
         Some(by) if it.waits => {
             format!("켜는 중 · {}의 API key를 읽고 있습니다", by.as_str())
@@ -221,15 +195,23 @@ fn reaching<S: 'static>(
         // Why there is no switch says more than that it is off.
         None => it.missing.unwrap_or_else(|| "꺼져 있습니다".to_owned()),
     };
-    // The state belongs to the switch, so it is closer to it than the list, and quieter.
-    let switched =
-        col()
-            .w_full()
-            .gap(room)
-            .child(head)
-            .child(paragraph(state, theme::NOTE, k.fg.muted));
-    let went = part.into_iter();
-    group(it.name)
-        .child(switched)
-        .children(went.flat_map(|part| body(part, it.none, k)))
+    let state = paragraph(state, theme::NOTE, k.fg.muted);
+    let part = part.into_iter();
+    let went = part.flat_map(|part| body(part, it.none, k));
+    let Some(on) = it.on else {
+        return panel::section(it.name, None, k).child(state).children(went);
+    };
+    let name = label(it.name, theme::UI_STRONG, k.fg.neutral)
+        .role("heading")
+        .level(2);
+    // The row of the switch is higher than its words, which is room enough under them.
+    let switched = switch_row(k, on, it.key, it.name, name, press);
+    col()
+        .key(it.name)
+        .role("group")
+        .label(it.name)
+        .w_full()
+        .gap(S2)
+        .child(col().w_full().child(switched).child(state))
+        .children(went)
 }

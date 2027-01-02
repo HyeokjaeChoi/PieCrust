@@ -57,7 +57,7 @@ pub struct Done {
     pub words: String,
     /// When the user named it.
     pub named: Duration,
-    name: String,
+    pub name: String,
     pub picked: Result<Picked, String>,
 }
 

@@ -172,7 +172,8 @@ impl fmt::Display for State {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotStarted => f.write_str("시작하지 않음"),
-            Self::Running => f.write_str("실행 중"),
+            // Whether it works now or waits for its next message, this list cannot know.
+            Self::Running => f.write_str("열려 있음"),
             Self::Waits(count) => write!(f, "승인 대기 {count}"),
             Self::Ended => f.write_str("끝남"),
         }
@@ -393,8 +394,8 @@ mod tests {
     fn cp34_part_looks_successful_or_its_state_is_another() {
         for (running, waits, approvals, said) in [
             (false, true, 0, "시작하지 않음"),
-            (true, true, 0, "실행 중"),
-            (true, false, 0, "실행 중"),
+            (true, true, 0, "열려 있음"),
+            (true, false, 0, "열려 있음"),
             (true, false, 2, "승인 대기 2"),
             (false, false, 0, "끝남"),
         ] {

@@ -28,7 +28,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     cx.focus_ring(theme::RING, theme::RING, k.fg.accent);
     cx.help_look(theme::help_look(k));
     // A control that goes takes the keyboard with it: the toolkit would hand it to the next one,
-    // which may do something else.
+    // which may do something else. A panel gives it to its title.
     cx.no_focus_rescue();
     let (width, height) = cx.window_size();
     let layout = &app.layout;
@@ -52,6 +52,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
             .grow(1.0)
             .min_w(0.0)
             .min_h(0.0)
+            .on_focus_within_change(keeps_keyboard("page"))
             .child(waits_for_another(content).grow(1.0))
     };
 
@@ -132,6 +133,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         dialog_pops(&mut layers);
     }
     sessions::menu(&app.sessions, k, App::sessions_port(), &mut layers);
+    layers.extend((app.rests && app.chat.menus.is_open()).then(resting_pointer));
     approval::view(
         &app.approval,
         app.chat.workspace(),
@@ -152,7 +154,9 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         .on_layout_tx(|_: &mut App, _, _: &mut Tx| {})
         .on_window_focus(|app: &mut App, active, _: &mut Tx| app.window_is_in_front(active))
         .on_paste(|app: &mut App, pasted, _: &mut Tx| panels::paste(app, pasted))
-        .on_any_press(|app: &mut App, _, _, _| app.strays = false)
+        .on_any_press(|app: &mut App, _, _, _| {
+            (app.strays, app.by_keys, app.rests) = (false, false, false);
+        })
         .child(
             col()
                 .w_full()
@@ -291,7 +295,32 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32, across: f32) -> El {
         Side::Right => "right",
         Side::Bottom => "bottom",
     };
-    panel(key, size, side, k.bg.basement.rest, content)
+    panel(key, size, side, k.bg.basement.rest, content).on_focus_within_change(keeps_keyboard(key))
+}
+
+/// For a place where a panel is. A card has rules of its own.
+fn keeps_keyboard(place: &'static str) -> impl Fn(&mut App, bool, &mut Tx) {
+    move |app, within, tx| {
+        // A press beside the controls takes the keyboard away, and that is meant.
+        if !within && app.by_keys {
+            app.lost = Some(place);
+            tx.request_poll();
+        }
+    }
+}
+
+/// Lies over a menu that the keys have, until the pointer moves. rune gives the keyboard to the row
+/// that comes to lie under the pointer, and then Enter would take another one than the arrows chose.
+/// It holds off only that: a press and the wheel go to what is below.
+fn resting_pointer() -> El {
+    el().key("resting pointer")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .modal_exempt(true)
+        .hit()
+        .wheel_passes_below()
+        .on_pointer_move(|app: &mut App, _| app.rests = false)
 }
 
 /// The icon of a panel: the only way to it beside its shortcut, and the way back.
@@ -483,18 +512,17 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
     let last = app.layout.narrow().then(|| app.layout.last());
     // With no such column in sight, the open sheet shows here how to close it.
     let below = app.layout.bottom().filter(|_| app.layout.narrow());
-    // What the icons of the bar lie on.
-    let lies = if chat::sheet(&app.chat) && !app.layout.narrow() {
-        k.bg.default.rest
-    } else {
-        k.bg.basement.rest
-    };
     let placed = folder.is_some();
     // A folder of its own is on a branch. It is shown when the folder is.
     let attached = app.desk.state() == State::Attached;
     let branch = app.desk.branch().filter(|_| attached);
     let head = bar(inset)
-        .children(alone.then(|| openers(app, k, lies)).into_iter().flatten())
+        .children(
+            alone
+                .then(|| openers(app, k, k.bg.default.rest))
+                .into_iter()
+                .flatten(),
+        )
         .children(alone.then(|| new.build(k)));
     let head = match folder {
         Some(folder) => {
@@ -531,8 +559,8 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
         // A column of icons beside it has its own space.
         .pr(if app.layout.narrow() { S2 } else { 0.0 })
         .child(more(app, k, layers))
-        .children(last.map(|last| opener(app, k, last, lies)))
-        .children(below.map(|panel| opener(app, k, panel, lies)));
+        .children(last.map(|last| opener(app, k, last, k.bg.default.rest)))
+        .children(below.map(|panel| opener(app, k, panel, k.bg.default.rest)));
     let around = chat::Around {
         head,
         narrow: app.layout.narrow(),

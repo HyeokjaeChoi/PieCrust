@@ -5,7 +5,7 @@ use piecrust_core::Sourced;
 use piecrust_core::cost::{Cost, Group, Switch, amount};
 use piecrust_core::status::Order;
 
-use crate::shared::kit::theme::{self, S1, S2, S4, S5};
+use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     El, Kit, LiveRegion, TextEdit, TextInput, Tx, button, check, col, field, paragraph, row, tag,
 };
@@ -48,34 +48,20 @@ pub(crate) fn view<S: 'static>(
     let mut lines = cost.lines().into_iter();
     // The first line is what was spent.
     let spent = lines.next();
-    let so_far = section("지금까지", k)
+    let so_far = panel::section("지금까지", None, k)
         .children(spent.map(|line| paragraph(line, theme::DIALOG_TITLE, k.fg.neutral)))
         .children(lines.map(|line| paragraph(line, theme::NOTE, k.fg.muted)));
     let groups = cost.groups().map(|part| group(part, k, port.ask));
     let content = col()
         .px(S4)
         .py(S4)
-        .gap(S5)
+        .gap(theme::SECTION)
         .children(problem)
         .child(so_far)
         .child(limit(page, cost, k, port))
         .children(groups)
         .child(paragraph(Cost::note(), theme::NOTE, k.fg.muted));
     panel(top, k, port.ask, None).child(panel::body(k, "비용의 내용", content))
-}
-
-fn section(title: &'static str, k: &Kit) -> El {
-    col()
-        .key(title)
-        .role("group")
-        .label(title)
-        .w_full()
-        .gap(S2)
-        .child(
-            tag(title, theme::UI_STRONG, k.fg.neutral)
-                .role("heading")
-                .level(2),
-        )
 }
 
 /// What the button and Enter do with what is written.
@@ -130,7 +116,9 @@ fn limit<S: 'static>(page: &Page, cost: &Cost, k: &Kit, port: Port<S, Page>) -> 
         });
         row().child(none.build(k))
     });
-    section(LIMIT_SECTION, k).child(written).children(without)
+    panel::section(LIMIT_SECTION, None, k)
+        .child(written)
+        .children(without)
 }
 
 fn group<S: 'static>(part: Group, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) -> El {
@@ -141,7 +129,7 @@ fn group<S: 'static>(part: Group, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) ->
         };
         check(k, &switch.name, &switch.about, switch.on, toggle).key(switch.name)
     };
-    section(part.title, k)
+    panel::section(part.title, None, k)
         .child(paragraph(part.note, theme::NOTE, k.fg.muted))
         .children(part.switches.into_iter().map(one))
 }

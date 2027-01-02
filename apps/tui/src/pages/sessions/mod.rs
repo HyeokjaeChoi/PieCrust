@@ -412,7 +412,8 @@ impl Sessions {
         frame: &mut Frame,
         area: Rect,
         folder: Option<&str>,
-        open: Option<&str>,
+        // The session that is open here, and whether its run goes on.
+        open: Option<(&str, bool)>,
     ) {
         let place = row(area, 0);
         let field = indent(place, theme::INDENT);
@@ -466,8 +467,9 @@ impl Sessions {
                 }
                 _ => {
                     let age = age(self.arrived, entry.last_used);
-                    let is_open = Some(entry.id.as_str()) == open;
-                    draw_state(buffer, about, entry, is_open, &age);
+                    let works =
+                        open.and_then(|(id, works)| (id == entry.id.as_str()).then_some(works));
+                    draw_state(buffer, about, entry, works, &age);
                 }
             }
             match &self.does {
@@ -525,17 +527,29 @@ fn draw_choice(buffer: &mut Buffer, area: Rect, action: Action) {
     }
 }
 
-fn draw_state(buffer: &mut Buffer, area: Rect, entry: &SessionEntry, open: bool, age: &str) {
+/// `open` is there for the session that is open here, and says whether its run goes on. Of
+/// another one nobody here knows that, only that its process lives.
+fn draw_state(
+    buffer: &mut Buffer,
+    area: Rect,
+    entry: &SessionEntry,
+    open: Option<bool>,
+    age: &str,
+) {
     let waiting = format!("승인 대기 {}", entry.approvals);
     let (state, style) = match entry.running {
         true if entry.approvals > 0 => (waiting.as_str(), theme::BUSY),
-        true => ("실행 중", theme::GOOD),
+        true if open == Some(true) => ("실행 중", theme::GOOD),
+        true if open.is_some() => ("", theme::QUIET),
+        true => ("열려 있음", theme::QUIET),
         false => ("끝남", theme::QUIET),
     };
     let rest = |x: u16| indent(area, x - area.x);
     let mut x = paint(buffer, area, state, style);
-    if open {
-        x = paint(buffer, rest(x), " · ", theme::QUIET);
+    if open.is_some() {
+        if !state.is_empty() {
+            x = paint(buffer, rest(x), " · ", theme::QUIET);
+        }
         x = paint(buffer, rest(x), "지금 열린 세션", theme::ACCENT);
     }
     let about = format!(" · {age} · ");

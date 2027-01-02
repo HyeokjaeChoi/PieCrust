@@ -71,6 +71,8 @@ pub(crate) enum Request {
     /// The keyboard moved by itself to something that a press would do.
     Moved,
     Send(Command),
+    /// An earlier message of the user again, as it was. What is written now stays.
+    Resend(String),
     /// One of its own commands, by its English name. It is written in the input.
     Run(&'static str),
     /// The same, but the input has something else.

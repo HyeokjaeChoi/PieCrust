@@ -139,11 +139,11 @@ The page of the UIs has these tests, each seen failing once: `cp34_tui_` and `cp
 
 No new dependency.
 
-## 검사
+## Tests
 
 - The division: `cp34_lead_and_parts_together_pass_the_limit` (any order of requests, answers, divisions and kills), `cp34_request_uses_money_that_was_given_away`, `cp34_damaged_record_is_divided`, `cp34_killed_division_leaves_more_to_spend`, `cp34_part_that_could_not_be_taken_away_counts_as_gone`, `cp34_cost_panel_hides_what_was_given`.
 - What may be proposed and what a start means: `cp34_five_parts_or_one_are_checked_as_a_team`, `cp34_part_would_get_another_text_than_the_shown_one`, `cp34_another_proposal_is_taken_for_the_same_team`, `cp34_start_that_means_something_else_looks_the_same`, and the tool itself in `packages/pi-extension/test/plan-and-todo.test.ts`.
 - What both UIs say: `cp34_shown_proposal_is_not_the_newest_that_can_be_started`, `cp34_something_that_a_start_means_is_unsaid`, `cp34_part_looks_successful_or_its_state_is_another`, `cp34_session_of_another_lead_or_proposal_is_taken_for_a_part`, `cp34_button_counts_before_all_of_it_was_on_the_screen`.
 - Whole sessions with the real pi and the fake model, in `crates/session/tests/assembly/unix/parts.rs`: every other `cp34_` row of `docs/critical-paths.md`.
-- 검사 없음: whether a proposed division is a good one. That is the model's work and the user's judgement.
-- 검사 없음: a lead that is killed at each single step of making a part. The test kills it once, as soon as the first part is there, and checks the sum of the limits.
+- No test: whether a proposed division is a good one. That is the model's work and the user's judgement.
+- No test: a lead that is killed at each single step of making a part. The test kills it once, as soon as the first part is there, and checks the sum of the limits.

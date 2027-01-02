@@ -78,6 +78,20 @@ fn cp12_gui_command_of_vim_writes_into_the_input_or_loses_it() {
     assert!(ui.shows("입력 모드"));
 }
 
+/// The buttons stand in the input, whose keys are for what is written.
+#[test]
+fn cp12_gui_key_on_a_button_in_the_input_sends_the_message() {
+    let (mut ui, _home) = vim(super::makers::chosen_of(3, 1).to_vec());
+    keys(&mut ui, "foo");
+    ui.press(Key::Escape);
+    ui.tab_to("모델, Sonnet 1");
+    ui.press(Key::Up);
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), []);
+    assert_eq!(draft(&ui), "foo");
+    assert_eq!(ui.names("menu"), ["모델"]);
+}
+
 #[test]
 fn cp12_gui_korean_composition_is_broken_by_vim() {
     let (mut ui, _home) = vim(fixtures::stream_without_breaks(1));

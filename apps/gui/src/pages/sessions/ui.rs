@@ -8,8 +8,8 @@ use super::model::{Line, Sessions};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     El, FocusGroupAxis, GrowthSpec, InputMode, Key, Kit, LiveRegion, MORE, MenuItem, PointerPress,
-    ScrollSpec, TextInput, Tx, col, context_menu, edged, el, icon_button, label, live, paragraph,
-    path, raised, row, search_field, side_row, tag, waits,
+    ScrollSpec, TextInput, Tx, col, context_menu, edged, el, icon_button, label, paragraph, path,
+    raised, row, search_field, side_row, tag,
 };
 use crate::shared::{Port, Request};
 
@@ -251,11 +251,8 @@ fn list<S: 'static>(
 
 fn workspace(k: &Kit, sessions: &Sessions, entry: &SessionEntry) -> El {
     let whole = entry.workspace.as_str();
-    let name = path(
-        sessions.workspace_name(whole),
-        theme::SMALL_LABEL,
-        k.fg.neutral,
-    );
+    // Quieter than the sessions under it, which are what the list is for.
+    let name = path(sessions.workspace_name(whole), theme::SMALL, k.fg.subtle);
     row()
         .w_full()
         .px(S2)
@@ -287,15 +284,18 @@ fn entry<S: 'static>(
     });
     let age = sessions.age(entry);
     let open = sessions.open.as_deref() == Some(entry.id.as_str());
+    // What its process has said, and never words from inside. Of another session nobody here knows
+    // whether a run goes on, only that its process lives.
     let state = match (entry.running, entry.approvals) {
-        (false, _) => "끝남".to_owned(),
-        (true, 0) => "실행 중".to_owned(),
-        (true, waiting) => format!("승인 대기 {waiting}"),
+        (false, _) => Some("끝남".to_owned()),
+        (true, 0) if !open => Some("열려 있음".to_owned()),
+        (true, 0) => sessions.works.then(|| "실행 중".to_owned()),
+        (true, waiting) => Some(format!("승인 대기 {waiting}")),
     };
     let mut name = title.to_owned();
     for part in [
         open.then_some("지금 열린 세션"),
-        Some(&state),
+        state.as_deref(),
         Some(&age),
         line.as_deref(),
     ]
@@ -305,11 +305,12 @@ fn entry<S: 'static>(
         name = format!("{name}, {part}");
     }
     // What goes on matters more than when.
-    let aside = match (entry.running, entry.approvals) {
+    let aside = match state.filter(|_| entry.running) {
         // "1일" alone reads as a date.
-        (false, _) => tag(age, theme::SMALL, k.fg.subtle),
-        (true, 0) => live(k).help(state.clone()),
-        (true, waiting) => waits(k, waiting as usize).help(state.clone()),
+        None => tag(age, theme::SMALL, k.fg.subtle),
+        Some(state) if entry.approvals > 0 => tag(state, theme::SMALL, k.fg.warning),
+        Some(state) if open => tag(state, theme::SMALL, k.fg.accent),
+        Some(state) => tag(state, theme::SMALL, k.fg.subtle),
     };
     let ink = if open || entry.running {
         k.fg.neutral
