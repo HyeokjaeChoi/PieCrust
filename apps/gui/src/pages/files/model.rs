@@ -56,7 +56,7 @@ impl Page {
         }
     }
 
-    pub(super) fn close(&mut self) {
+    pub(crate) fn close(&mut self) {
         self.version += 1;
         self.tree.close();
     }

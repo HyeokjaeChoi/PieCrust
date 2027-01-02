@@ -6,11 +6,11 @@
 //! run commands, and the agent could change them for the next session.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use piecrust_core::{FilePath, Text};
@@ -26,6 +26,7 @@ use crate::mcp::from_home;
 use crate::plugins::{
     self, Brought, COPIES, Content, Entry, Held, RECORD, Record, Taken, alone, record,
 };
+use crate::run_dir::lock_until;
 use crate::skills::{Part, copy, mine, own_files};
 use crate::start::{O_NOFOLLOW, private_file, replace_on_disk};
 
@@ -36,8 +37,7 @@ const LIST: &str = "hooks.json";
 const MINE: &str = "";
 /// Guards `plugins.json` across sessions.
 const RECORD_LOCK: &str = "plugins.lock";
-const LOCK_TRIES: usize = 100;
-const LOCK_WAIT: Duration = Duration::from_millis(20);
+const LOCK_PATIENCE: Duration = Duration::from_secs(2);
 /// Below the session directory: the copy, what the extension runs, and what of that is off.
 const COPY: &str = "ro/own";
 const GIVEN: &str = "ro/hooks.json";
@@ -605,22 +605,18 @@ fn lock_record(kept: &Path) -> io::Result<File> {
         .mode(0o600)
         .custom_flags(O_NOFOLLOW)
         .open(kept.join(RECORD_LOCK))?;
-    let (_nobody, waits) = mpsc::sync_channel::<()>(0);
-    for _ in 0..LOCK_TRIES {
-        match lock.try_lock() {
-            Ok(()) => return Ok(lock),
-            Err(TryLockError::WouldBlock) => drop(waits.recv_timeout(LOCK_WAIT)),
-            Err(TryLockError::Error(error)) => return Err(error),
-        }
+    match lock_until(&lock, Instant::now() + LOCK_PATIENCE)? {
+        true => Ok(lock),
+        false => Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "다른 세션이 플러그인 기록을 바꾸고 있습니다",
+        )),
     }
-    Err(io::Error::new(
-        io::ErrorKind::WouldBlock,
-        "다른 세션이 플러그인 기록을 바꾸고 있습니다",
-    ))
 }
 
 #[cfg(test)]
 mod egm_tests {
+    use std::fs::TryLockError;
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;

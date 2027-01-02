@@ -80,15 +80,16 @@ const keptText = ({ limit, spent, uncounted, guessed, cuts }) =>
 function spendingLine({ input, ledger, effects }) {
   const said = effects['#set'].map(({ tag, value }) => ({
     Send: () => 'sent',
+    Wait: () => 'waits',
     Refuse: () => `refused ${value.tag}`,
     Write: () => `wrote ${keptText(value)}`,
     Tell: () => ['told', value.tag, ...(value.tag === 'Asked' ? [modelText(value.value)]
       : value.tag === 'NotSent' ? [modelText(value.value.model), value.value.why.tag] : [])].join(' '),
   })[tag]());
-  const { limit, spent, held, uncounted, pending, guessed, busy } = ledger;
+  const { limit, spent, held, uncounted, pending, guessed, waiting } = ledger;
   const account = [`limit ${limitText(limit)}`, `spent ${num(spent)}`, `held ${num(held)}`,
     `uncounted ${num(uncounted) + num(pending)}`, `guessed ${num(guessed)}`,
-    ...['damaged', 'unkept', 'over'].filter((name) => ledger[name]), ...(num(busy) > 0 ? ['busy'] : [])];
+    ...['damaged', 'unkept', 'over'].filter((name) => ledger[name]), ...(waiting.length > 0 ? [`waiting ${waiting.length}`] : [])];
   return `${spendingInput(input)} -> ${[account.join(' '), ...said.sort()].join(', ')}`;
 }
 
@@ -99,12 +100,15 @@ function spendingInput({ tag, value }) {
   const disk = event.value.works ?? event.value ? 'works' : 'full';
   switch (event.tag) {
     case 'Arrived':
-      return ['arrived', num(id), modelText(event.value.ask.model), num(event.value.ask.needs), disk].join(' ');
+    case 'Again':
+      return [event.tag.toLowerCase(), num(id), modelText(event.value.ask.model), num(event.value.ask.needs), disk].join(' ');
     case 'Ended': {
       const { tag: how, value: it } = event.value.end;
       const cost = how === 'Counted' || how === 'Cut' ? [num(it)] : [];
       return ['ended', num(id), how, ...cost, disk].join(' ');
     }
+    case 'Left':
+      return `left ${num(id)}`;
     case 'LimitSet':
       return ['limit', limitText(event.value.limit), disk].join(' ');
     case 'Spoke':
@@ -121,8 +125,8 @@ function spendingInput({ tag, value }) {
 /// The event, what holds before it, and the effects, without numbers.
 function spendingArms(states) {
   const plain = (line) => line.replaceAll(/ (made)-\d+/g, ' $1').replaceAll(/ \d+/g, '');
-  const mark = ({ limit, pending, held, cuts, damaged, unkept, over, busy }) =>
-    [limit.tag, damaged, unkept, over, num(busy) > 0, num(held) > 0, num(pending) > 0, num(cuts) > 2].join(' ');
+  const mark = ({ limit, pending, held, cuts, damaged, unkept, over, waiting }) =>
+    [limit.tag, damaged, unkept, over, Math.min(waiting.length, 2), num(held) > 0, num(pending) > 0, num(cuts) > 2].join(' ');
   return states.slice(1).map((state, i) => `${mark(states[i].ledger)} ${plain(spendingLine(state))}`);
 }
 

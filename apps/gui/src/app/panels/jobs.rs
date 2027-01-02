@@ -5,16 +5,16 @@ use crate::app::App;
 use crate::pages::jobs;
 pub(super) use crate::pages::jobs::Page;
 use crate::shared::Port;
-use crate::shared::kit::{SQUARE_PLAY, Sign, col};
+use crate::shared::kit::{LIST_PLAY, Sign, col};
 
 pub(super) const PANEL: Panel = Panel {
     id: "jobs",
     side: Side::Right,
     often: true,
     name: jobs::NAME,
-    icon: &SQUARE_PLAY,
+    icon: &LIST_PLAY,
     key: ("J", true),
-    width: (240.0, 320.0, 640.0),
+    width: (240.0, 360.0, 640.0),
     sign: Some(sign),
     read: |app| {
         app.look(Ask::Commands);
@@ -47,7 +47,6 @@ fn running(app: &App) -> usize {
 fn sign(app: &App) -> Option<Sign> {
     let count = running(app);
     (count > 0).then(|| Sign {
-        count: Some(count),
         urgent: false,
         words: format!("실행 중 {count}"),
     })

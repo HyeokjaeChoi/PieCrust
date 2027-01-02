@@ -107,6 +107,16 @@ impl World {
     }
 
     async fn raw(name: &str, policy: &str, pages: Vec<Page>) -> Self {
+        Self::among(name, policy, pages, folders).await
+    }
+
+    /// The same, with the folders for programs that are made of the directory of this test.
+    async fn among(
+        name: &str,
+        policy: &str,
+        pages: Vec<Page>,
+        folders: fn(&Path) -> Vec<PathBuf>,
+    ) -> Self {
         let directory = place(name);
         let github = FakeGitHub::start(directory.join("server"), |_| Fate::Answered).unwrap();
         let fake = Fake {
@@ -154,7 +164,7 @@ impl World {
             },
             policy,
             reach: Reach::new(&read(""), "/nowhere", &[]).unwrap(),
-            home: directory.clone(),
+            folders: folders(&directory),
         };
         let mut listed = proxy.servers().list();
         let serves = listed.wait_for(|servers| servers.iter().any(|server| server.running));
@@ -1176,12 +1186,13 @@ async fn cp24_new_window_sends_a_request() {
 }
 
 /// The known limit: Chrome tells of a new window after the page has asked for it, and what is
-/// pressed in between is lost. It gets to no other tab, and not into the same one later.
+/// pressed in between may be lost. It gets to no other tab, and not twice into the same one.
 #[tokio::test]
 async fn cp24_input_before_chrome_tells_of_a_new_window_goes_to_another_tab() {
     let page = "<title>-</title><style>button { position: absolute; left: 0; width: 200px; height: 40px }</style>
 <button style='top:0' onclick=\"window.open('/other')\">One</button>
-<button style='top:50px' onclick=\"document.title += 'two'\">Two</button>";
+<button style='top:50px' onclick=\"document.title += 'two'\">Two</button>
+<button style='top:100px' onclick=\"document.title += 'three'\">Three</button>";
     let other =
         "<title>other</title><script>onmousedown = () => document.title = 'got it';</script>";
     let pages = [("/", page), ("/other", other)];
@@ -1211,9 +1222,11 @@ async fn cp24_input_before_chrome_tells_of_a_new_window_goes_to_another_tab() {
         (state.gone == 1 && state.tab(first)?.down.unanswered == 0).then_some(())
     };
     chrome.wait(until, answered).await.expect("no answer");
-    // Once, and so the press from before never came.
-    ui.clicks(20, 70, 1);
-    ui.titled("-two").await;
+    // Chrome mostly gives the press from before to nobody, and now and then to this page after
+    // all: never twice. What is pressed next comes behind it.
+    ui.clicks(20, 120, 1);
+    let came = |ui: &Ui| matches!(ui.title(), "-three" | "-twothree");
+    ui.until("the next press", came).await;
     ui.back_to(new).await;
     ui.titled("other").await;
 }
@@ -1909,6 +1922,26 @@ async fn cp24_agent_hears_of_a_tab_of_the_user() {
     ui.open("/mine", "my-page").await;
 }
 
+/// The button of the panel opens anew what was wanted, and nothing else looks for a Chrome.
+#[tokio::test]
+async fn cp24_chrome_that_was_installed_after_the_first_try_is_not_found() {
+    let pages = vec![("/", html("<title>here</title>"))];
+    let only = |directory: &Path| vec![directory.join("programs")];
+    let world = World::among("installed", "", pages, only).await;
+    let mut ui = Ui::watching(&world, 800, 600);
+    let none = |ui: &Ui| matches!(&ui.seen.engine, Engine::Failed(why) if why.as_str().starts_with("Chrome을 찾지 못했습니다. "));
+    for _ in 0..2 {
+        ui.goes(&format!("localhost:{PORT}/"), true);
+        ui.until("no Chrome", none).await;
+    }
+    assert!(ui.seen.tabs.is_empty());
+    let program = world.directory.join("programs").join(PROGRAMS[0]);
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    script(program, &format!("exec '{}' \"$@\"", real().display()));
+    ui.open("/", "here").await;
+    assert_eq!(ui.seen.engine, Engine::Running);
+}
+
 /// On a busy machine a process of Chrome stayed after its pipes had closed. Here one always does.
 #[tokio::test]
 async fn cp24_chrome_without_a_tab_runs_on() {
@@ -2283,7 +2316,7 @@ async fn cp24_input_of_the_user_does_something_else() {
     ui.clicks(20, 270, 1);
     ui.until("the host", |ui| {
         let closed = |host: &Text| host.as_str() == "not-open.example";
-        ui.seen.blocked.iter().any(closed) && ui.notice() == "정책이 열지 않은 곳입니다"
+        ui.seen.blocked.iter().any(closed) && ui.notice() == "정책이 막은 주소입니다"
     })
     .await;
     let elsewhere = ui.seen.elsewhere.as_ref().map(Text::as_str);
@@ -2976,9 +3009,12 @@ navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorke
     ui.hands.obey(ToBrowser::Show(tab.id));
     ui.until("the tab of the file", |ui| ui.seen.shown == Some(tab.id))
         .await;
+    let secret = format!("{FILES}/secret.html");
     for path in ["/sent", "/by-worker"] {
+        // From a page that is elsewhere: the tries before have ended at the same address.
+        ui.goes(&inside("/plain"), false);
+        ui.titled("plain").await;
         ui.goes(&inside(path), false);
-        let secret = format!("{FILES}/secret.html");
         ui.until(path, |ui| ui.is_at(&secret)).await;
         let text = ui.evaluate(&world, "document.body.innerText").await;
         assert!(text.contains("파일 패널에서 열거나"), "{path}: {text}");

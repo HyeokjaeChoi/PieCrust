@@ -30,10 +30,10 @@ impl Ui {
         }
     }
 
-    /// Listening, and the recorder has had the time to write.
-    fn listens(&mut self) {
+    /// Listening, and the recorder has written.
+    fn listens(&mut self, voice: &FakeVoice) {
         self.until("listening", |ui| ui.shows("듣는 중"));
-        thread::park_timeout(Duration::from_millis(300));
+        voice.hears();
     }
 
     /// Frames for this long.
@@ -53,7 +53,7 @@ fn issue_73_gui_dictated_words_are_sent_or_cannot_be_taken_back() {
     ui.window.state.listens(Some(voice.dictation()));
     ui.write("cargo");
     ui.click("button", "받아쓰기");
-    ui.listens();
+    ui.listens(&voice);
     // Enter ends the recording and sends nothing.
     ui.press(Key::Enter);
     ui.until("the words", |ui| ui.window.state.draft().contains("돌려"));
@@ -75,7 +75,7 @@ fn issue_73_gui_escape_stops_the_run_in_place_of_the_recording() {
             ..COMMAND
         },
     );
-    ui.listens();
+    ui.listens(&voice);
     ui.press(Key::Escape);
     assert!(!ui.shows("듣는 중"));
     assert_eq!(ui.sent(), []);
@@ -116,7 +116,7 @@ fn issue_73_gui_question_that_comes_while_recording_is_answered_by_the_words() {
     let mut ui = Ui::after(USUAL, fixtures::stream_without_breaks(1));
     ui.window.state.listens(Some(voice.dictation()));
     ui.click("button", "받아쓰기");
-    ui.listens();
+    ui.listens(&voice);
     ui.events([Event::Asked {
         id: "q1".into(),
         question: "어느 쪽을 고칠까요?".into(),
@@ -138,7 +138,7 @@ fn issue_73_gui_enter_right_after_the_words_sends_nothing() {
     let mut ui = Ui::new(USUAL);
     ui.window.state.listens(Some(voice.dictation()));
     ui.click("button", "받아쓰기");
-    ui.listens();
+    ui.listens(&voice);
     ui.press(Key::Enter);
     ui.until("the words", |ui| ui.window.state.draft().contains("rm"));
     // Nobody has read them yet.
@@ -176,7 +176,7 @@ fn issue_73_gui_words_that_came_under_an_approval_wait_for_enter() {
     let mut ui = Ui::new(USUAL);
     ui.window.state.listens(Some(voice.dictation()));
     ui.click("button", "받아쓰기");
-    ui.listens();
+    ui.listens(&voice);
     let [(question, _), ..] = fixtures::questions();
     ui.update(Update::Approval(Decision::Asked(question.clone())));
     // The card stays longer than the hold.
@@ -196,7 +196,7 @@ fn issue_73_gui_recording_goes_when_a_page_covers_the_conversation() {
     let mut ui = Ui::new(SMALL);
     ui.window.state.listens(Some(voice.dictation()));
     ui.click("button", "받아쓰기");
-    ui.listens();
+    ui.listens(&voice);
     ui.chord(Key::Command('b'), COMMAND);
     // Nothing starts where the conversation is not drawn.
     ui.chord(
@@ -219,7 +219,7 @@ fn issue_73_gui_recording_goes_when_a_dialog_covers_the_conversation() {
     let mut ui = Ui::new(USUAL);
     ui.window.state.listens(Some(voice.dictation()));
     ui.click("button", "받아쓰기");
-    ui.listens();
+    ui.listens(&voice);
     ui.chord(Key::Command('/'), COMMAND);
     ui.pass(Duration::from_millis(500));
     ui.press(Key::Escape);
@@ -275,17 +275,17 @@ fn issue_107_gui_in_the_conversation_the_next_press_sends() {
     let heard = Command::Submit("테스트를 돌려 줘 ".into());
     // By the button, and by Enter.
     ui.click("button", "말하기");
-    ui.listens();
+    ui.listens(&voice);
     ui.click("button", "말 끝내고 보내기");
     assert_eq!(ui.sends(), std::slice::from_ref(&heard));
     ui.click("button", "말하기");
-    ui.listens();
+    ui.listens(&voice);
     ui.press(Key::Enter);
     assert_eq!(ui.sends(), [heard]);
     ui.click("button", "음성 대화 끄기");
     assert!(!ui.says_it_talks(), "{:#?}", ui.texts());
     ui.click("button", "받아쓰기");
-    ui.listens();
+    ui.listens(&voice);
     ui.press(Key::Enter);
     ui.until("the words", |ui| ui.window.state.draft().contains("돌려"));
     ui.pass(Duration::from_millis(300));
@@ -301,7 +301,7 @@ fn issue_107_gui_words_that_no_press_ended_are_not_sent() {
     // With other words in the input, the press sends nothing.
     ui.write("cargo");
     ui.click("button", "말하기");
-    ui.listens();
+    ui.listens(&voice);
     ui.press(Key::Enter);
     ui.until("the words", |ui| ui.window.state.draft().contains("들은"));
     ui.pass(Duration::from_millis(300));
@@ -313,7 +313,7 @@ fn issue_107_gui_words_that_no_press_ended_are_not_sent() {
     ui.window.state.listens(Some(voice.dictation()));
     ui.converse();
     ui.click("button", "말하기");
-    ui.listens();
+    ui.listens(&voice);
     let [(question, _), ..] = fixtures::questions();
     ui.update(Update::Approval(Decision::Asked(question.clone())));
     ui.update(Update::Approval(Decision::Approved(question.id)));
@@ -334,7 +334,7 @@ fn cp32_gui_words_that_were_heard_ask_a_side_question_or_begin_a_goal() {
         ui.window.state.listens(Some(voice.dictation()));
         ui.converse();
         ui.click("button", "말하기");
-        ui.listens();
+        ui.listens(&voice);
         // The press that sends what was heard, in the conversation by voice.
         ui.press(Key::Enter);
         ui.until("the words", |ui| !ui.window.state.draft().is_empty());
@@ -390,7 +390,7 @@ fn cp07_gui_words_by_voice_go_without_a_file_that_is_still_being_read() {
     ui.settle();
     let lets = reads.begins("note.txt").unwrap();
     ui.click("button", "말하기");
-    ui.listens();
+    ui.listens(&voice);
     ui.click("button", "말 끝내고 보내기");
     ui.until("the words", |ui| ui.window.state.draft().contains("파일"));
     ui.pass(Duration::from_millis(300));

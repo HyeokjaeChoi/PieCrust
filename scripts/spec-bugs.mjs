@@ -1,6 +1,7 @@
 // Shows that the checks of the specifications can fail. Puts one bug at a time into a copy:
 //   of the specification: the model checker has to find it by the invariant named here, and
-//     random runs of the broken specification must not replay on the real code, if it has a pure one
+//     random runs of the broken specification must not replay on the real code, if it has a pure one.
+//     `ONLY_FEWER` marks the bugs for which they must replay, and says why
 //   of the Rust code: the checked-in runs must not replay on it
 // Usage: spec-bugs.mjs <specification> [part of a bug's name]      Needs QUINT_HOME, see spec-setup.sh.
 //        spec-bugs.mjs --check      Only that each text to break is there once. The gate runs this.
@@ -175,6 +176,11 @@ const APPROVAL_RUST = [
     'result.is_none() && may_have_run(action)', '(result.is_none() || true) && may_have_run(action)'],
 ];
 
+// `shown` only says who looks again. Without a part of it somebody who waits does not look, and that
+// is a run of the sound specification too: there anybody may look later. So no run can differ from the
+// code. That the code wakes whoever waits is what the bugs of the same names in `SPENDING_RUST` show.
+const ONLY_FEWER = 'only fewer runs';
+
 // The first two are rules that the code had until they were found in review, and the next two are
 // faults that this specification found.
 const SPENDING_SPEC = [
@@ -183,11 +189,9 @@ const SPENDING_SPEC = [
     '    if (told.contains(gist(n)) or told.contains(one)) d\n',
     '    val one = n\n    if (told.contains(gist(n)) or told.size() >= EACH) d\n'],
   ['a cheap request takes the mark away', 'overUntilTheUserActs',
-    '...hold(l, ask), busy:', '...hold(l, ask), over: false, busy:'],
+    'ignore(hold(l, ask)).save', 'ignore({ ...hold(l, ask), over: false }).save'],
   ['a killed process forgets a request without a price', 'restartForgetsNothing',
     'uncounted: l.uncounted + l.pending', 'uncounted: l.uncounted'],
-  ['a request that is not sent ends the wait of another', 'busyUntilOneAsDearIsSent',
-    'refuse(l, ask, NotKept)', 'refuse({ ...l, busy: if (ask.needs >= l.busy) 0 else l.busy }, ask, NotKept)'],
   ['a restart forgets how many cut answers were guessed', 'everyEndIsCounted',
     'cuts: k.cuts, stopped', 'cuts: 0, stopped'],
   ['a killed process forgets what ran', 'restartForgetsNothing',
@@ -205,8 +209,8 @@ const SPENDING_SPEC = [
     'ignore(spend({ ...l, guessed: l.guessed + 1 }, ask, ask.needs))', 'ignore({ ...l, guessed: l.guessed + 1 })'],
   ['a request that the API refused stays held', 'everyEndIsCounted', '| Free => ignore(l)', '| Free => ignore(before)'],
   ['one more cut answer is guessed', 'everyEndIsCounted', 'l.cuts >= CUTS', 'l.cuts > CUTS'],
-  ['a request after the stop is taken for a stopped one', 'everyEndIsCounted', 'id > l.stopped', 'l.stopped == 0'],
-  ['an answer that the user stopped counts as cut inside', 'everyEndIsCounted', 'id > l.stopped and l.limit', 'l.limit'],
+  ['a request after the stop is taken for a stopped one', 'everyEndIsCounted', 'not(l.stopped.contains(id))', 'l.stopped == Set()'],
+  ['an answer that the user stopped counts as cut inside', 'everyEndIsCounted', 'not(l.stopped.contains(id)) and l.limit', 'l.limit'],
   ['nobody hears that cut answers count in full', 'fullCountIsTold',
     'ignore(spend(after, ask, ask.needs)).tell(InFull)', 'ignore(spend(after, ask, ask.needs))'],
   ['a damaged record is replaced', 'damagedRecordStays',
@@ -218,8 +222,24 @@ const SPENDING_SPEC = [
   ['a failed write is shown for ever', 'failedWriteIsShown', 'unkept: not(works)', 'unkept: d.ledger.unkept or not(works)'],
   ['a new limit is not written', 'recordSaysWhatIsTrue', 'damaged: false }).save(s.works)', 'damaged: false })'],
   ['what an answer cost is not written', 'recordSaysWhatIsTrue', '.save(e.works)', ''],
-  ['a cheaper request ends the wait of a dearer one', 'busyUntilOneAsDearIsSent',
-    'busy: if (ask.needs >= l.busy) 0 else l.busy }).save', 'busy: 0 }).save'],
+  ['a request that waits holds its money', 'everyEndIsCounted',
+    'stand({ ...l, waiting: l', 'stand({ ...hold(l, place.ask), waiting: l'],
+  ['nobody hears that a request waits', 'refusalIsTold', 'ignore(l).also(Wait).tell(NotSent({ model: ask.model, why: Busy }))', 'ignore(l).also(Wait)'],
+  ['a new request goes before those that wait', 'servedInOrder',
+    'if (l.waiting.length() > 0) wait(l, place) else decide(l, place, works)', 'decide(l, place, works)'],
+  ['one that waits goes before an earlier one', 'servedInOrder',
+    'if (l.waiting.head().id != place.id or d.effects', 'if (d.effects'],
+  ['one that has to wait on loses its place', 'servedInOrder', ' or d.effects.contains(Wait)', ''],
+  ['a request whose client has left still waits', 'whoLeftIsGone', 'ignore(leave(l, id))', 'ignore(l)'],
+  ['a stop while a request waits costs something', 'everyEndIsCounted',
+    'ignore(leave(l, id))', 'ignore({ ...leave(l, id), spent: l.spent + 1 })'],
+  ['nobody looks again when one before it has left', 'nobodyWaitsForNothing',
+    'waiting: l.waiting.length(),', 'waiting: 0,', ONLY_FEWER],
+  ['nobody looks again when a request has ended', 'nobodyWaitsForNothing',
+    'spent: l.spent, held: l.held,', 'spent: l.spent, held: 0,', ONLY_FEWER],
+  ['nobody looks again when the user changes the limit', 'nobodyWaitsForNothing',
+    'limit: l.limit, spent: l.spent, held', 'limit: NoLimit, spent: l.spent, held', ONLY_FEWER],
+  ['one that no longer fits at all waits on', 'nobodyWaitsForNothing', 'refuse({ ...l, over: true }, ask, OverLimit)', 'wait(l, place)'],
   ['a refusal is not told again after the user has spoken', 'refusalIsTold',
     'told: l.told.filter(n => alike(n, Asked(Own)))', 'told: l.told'],
   ['every message tells of the same models', 'newsAreFew',
@@ -237,10 +257,21 @@ const SPENDING_RUST = [
   ['made-up names silence the limit', NOTICES,
     '        let kind = now.told.iter().filter(|told| told.kind() == news.kind());\n        if kind.count() >= EACH {\n            return self.tell(now, News::More);\n        }\n',
     '        if now.told.len() >= EACH {\n            return;\n        }\n'],
-  ['a cheap request takes the mark away', NOTICES, 'let waited = now.busy;', 'let waited = now.busy;\n        now.over &= admitted.is_err();'],
+  ['a cheap request takes the mark away', NOTICES, 'now.over |= matches!(admitted,', 'now.over = matches!(admitted,'],
   ['a killed process forgets a request without a price', LEDGER,
     'None => self.uncounted = self.uncounted.saturating_add(1),\n            }\n            self.held', 'None => {}\n            }\n            self.held'],
-  ['a request that is not sent ends the wait of another', NOTICES, 'now.busy = now.busy.max(waited);', ''],
+  ['one that came later goes first', NOTICES, 'let is_next = first.is_none() || first == place.number;', 'let is_next = first.is_none() || true;'],
+  ['nobody hears that a request waits', NOTICES, '            self.tell(&mut now, News::NotSent { model, why });\n            // What changes', '            // What changes'],
+  ['whoever asks again goes to the end', NOTICES, '        if self.number.is_none() {\n', '        self.leave(now);\n        if self.number.is_none() {\n'],
+  ['whoever leaves keeps the place', NOTICES, 'now.waiting.retain(|other| *other != number);', 'let _ = (now, number);'],
+  ['nobody hears that one has left', NOTICES, 'self.leave(&mut now);\n            spending.show(&now);', 'self.leave(&mut now);'],
+  ['nobody looks again when one before it has left', NOTICES,
+    'let changed = *shown != account;', 'let changed = *shown != Account { waiting: shown.waiting, ..account.clone() };'],
+  ['nobody looks again when a request has ended', NOTICES,
+    'let changed = *shown != account;', 'let changed = *shown != Account { held: shown.held, ..account.clone() };'],
+  ['nobody looks again when the user changes the limit', NOTICES,
+    'let changed = *shown != account;', 'let changed = *shown != Account { limit: shown.limit, ..account.clone() };'],
+  ['whoever is sent keeps the place', NOTICES, '        place.leave(&mut now);\n', ''],
   ['requests beside each other pass the limit', LEDGER, 'let free = left.saturating_sub(self.held);', 'let free = left;'],
   ['a request that has to wait is over the limit', LEDGER, 'match needs <= left {', 'match needs <= free {'],
   ['a killed process forgets what ran', LEDGER, 'spent: self.spent.saturating_add(self.held),', 'spent: self.spent,'],
@@ -378,7 +409,7 @@ const report = (side, name, found) => {
 const sound = crate && copyOfCode();
 if (sound && replayFails(sound, join(root, 'specs', checkedIn))) throw new Error('the traces do not replay on the code without a bug');
 
-for (const [name, invariant, text, replacement] of SPEC.filter(([name]) => name.includes(only))) {
+for (const [name, invariant, text, replacement, runs] of SPEC.filter(([name]) => name.includes(only))) {
   const dir = mkdtempSync(join(tmpdir(), 'spec-bug-'));
   for (const file of [`${main}.qnt`, `${main}_check.qnt`, ...(sound ? [`${main}_replay.qnt`] : [])]) cpSync(join(root, 'specs', file), join(dir, file));
   plant(dir, `${main}.qnt`, text, replacement);
@@ -393,7 +424,9 @@ for (const [name, invariant, text, replacement] of SPEC.filter(([name]) => name.
     const traces = join(dir, 'traces');
     const made = run('node', [join(root, 'scripts/spec-traces.mjs'), main, traces, '5000000', '300'], { env: { ...process.env, SPECS: dir } });
     if (made.status !== 0) throw new Error(made.output);
-    found.replay = replayFails(sound, traces);
+    const fails = replayFails(sound, traces);
+    if (runs === ONLY_FEWER) found.onlyFewerRuns = !fails;
+    else found.replay = fails;
   }
   report('specification', name, found);
   rmSync(dir, { recursive: true });

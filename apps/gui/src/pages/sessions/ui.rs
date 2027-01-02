@@ -9,7 +9,7 @@ use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     El, FocusGroupAxis, GrowthSpec, InputMode, Key, Kit, LiveRegion, MORE, MenuItem, PointerPress,
     ScrollSpec, TextInput, Tx, col, context_menu, edged, el, icon_button, label, paragraph, path,
-    raised, row, search_field, side_row, tag,
+    row, search_field, secondary, side_row, tag,
 };
 use crate::shared::{Port, Request};
 
@@ -189,7 +189,7 @@ fn list<S: 'static>(
                 .items_start()
                 .child(note(NOT_LISTED, k.fg.muted))
                 .child(
-                    raised("다시 읽기", k)
+                    secondary("다시 읽기", k)
                         .on_press(move |state: &mut S, tx: &mut Tx| {
                             (port.ask)(state, Request::List, tx);
                         })
@@ -199,15 +199,7 @@ fn list<S: 'static>(
         // While it is on its way, a moment shows nothing.
         None if waited && (sessions.waits || opening) => Some(note("불러오는 중", k.fg.muted)),
         None => return page,
-        Some(entries) if entries.is_empty() => Some(
-            col()
-                .gap(S1)
-                .child(note("저장된 세션이 없습니다", k.fg.neutral))
-                .child(note(
-                    "메시지를 보내면 그 대화가 여기에 남습니다.",
-                    k.fg.muted,
-                )),
-        ),
+        Some(entries) if entries.is_empty() => Some(note("저장된 세션이 없습니다", k.fg.subtle)),
         Some(_) => None,
     };
     if let Some(note) = note {

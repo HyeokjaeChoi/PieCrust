@@ -412,6 +412,45 @@ fn cp31_side_question_holds_the_money_and_ends_the_goal() {
 }
 
 #[test]
+fn cp31_run_that_failed_after_its_wait_waits_or_goes_again() {
+    let costs = |held, busy| {
+        Event::Costs(Cost {
+            held,
+            busy,
+            ..Cost::default()
+        })
+    };
+    let mut session = after([order("x", 9)]);
+    run(&mut session, [costs(40, true), costs(20, false), failed()]);
+    assert!(!session.goal_waits());
+    assert_eq!(over(&mut session), Some(Over::Failed));
+}
+
+/// A turn that stands still says what for, in front of everything else, and that ends by itself.
+#[test]
+fn cp26_request_that_waits_for_money_is_not_seen() {
+    let costs = |busy| {
+        Event::Costs(Cost {
+            busy,
+            ..Cost::default()
+        })
+    };
+    let mut session = after([order("x", 9), Event::GoalNext, costs(true)]);
+    let aim = session.aim().unwrap();
+    assert!(
+        aim.starts_with("다른 요청이 남은 금액을 잡고 있어 끝나기를 기다립니다 · 목표:"),
+        "{aim}"
+    );
+    assert!(session.works());
+    step(&mut session, costs(false));
+    assert!(!session.aim().unwrap().contains("기다립니다"));
+    let mut session = after([costs(true)]);
+    assert!(session.aim().unwrap().contains("기다립니다"));
+    step(&mut session, costs(false));
+    assert_eq!(session.aim(), None);
+}
+
+#[test]
 fn cp31_goal_goes_on_in_plan_mode() {
     let plan = |on| Event::Ordered(Order::Plan(on));
     let mut session = after([plan(true), order("x", 9)]);

@@ -309,3 +309,20 @@ fn cp12_gui_state_of_a_row_in_the_menu_of_the_rail_moves_its_shortcut() {
         assert!(dot, "{open}: no dot");
     }
 }
+
+/// rune for macOS names a key with Cmd by the Hangul that it types.
+#[test]
+fn issue_15_gui_shortcut_is_lost_while_korean_is_typed() {
+    let mut ui = Ui::new(USUAL);
+    ui.click("textbox", "메시지");
+    ui.write("안녕");
+    // All of it goes, not the last letter.
+    ui.chord(Key::Command('ㅁ'), COMMAND);
+    ui.press(Key::Backspace);
+    assert_eq!(ui.window.state.draft(), "");
+    // Two of ours: a letter that Shift leaves alone, and one that it turns into another.
+    for (hangul, name) in [('ㅇ', "바뀐 내용"), ('ㅆ', "터미널")] {
+        ui.chord(Key::Command(hangul), SHIFTED);
+        assert!(has_region(&ui, name), "{name}");
+    }
+}

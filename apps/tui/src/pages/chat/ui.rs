@@ -5,6 +5,7 @@ use std::sync::Arc;
 use piecrust_client::attach::{Attachment, Tray};
 use piecrust_client::files::{Files, Mark};
 use piecrust_client::parts;
+use piecrust_client::points::REVIVE;
 use piecrust_client::size;
 use piecrust_client::slash::Offer;
 use piecrust_client::voice::Dictation;
@@ -136,10 +137,14 @@ impl Chat {
         waiting.extend(lines);
         waiting.extend(voice);
         let under = input_rows + 1 + waiting.len();
-        // Fast mode costs more, so it is said first, where a long line is not cut.
+        // What comes first is not cut on a narrow screen: why nothing moves, and then fast mode,
+        // which costs more.
         let plan = session.aim();
         let parts = about.proposed.then(|| parts::PROPOSED.to_owned());
-        let command = if parts.is_some() {
+        let waits = session.waits_for_money();
+        let command = if waits {
+            "/비용"
+        } else if parts.is_some() {
             "/나누기"
         } else if session.goal().is_some() {
             "/목표"
@@ -151,7 +156,10 @@ impl Chat {
             "/비용"
         };
         let fast = session.is_fast().then(|| "빠른 모드".to_owned());
-        let words: Vec<String> = fast.into_iter().chain(parts).chain(plan).collect();
+        let mut words: Vec<String> = fast.into_iter().chain(parts).chain(plan).collect();
+        if waits {
+            words.rotate_right(1);
+        }
         // One that does not fit into the page is not to be seen.
         let all_fit = usize::from(area.height) >= under;
         // Only where it leaves a line of the conversation.
@@ -594,7 +602,7 @@ fn draw_row(buffer: &mut Buffer, area: Rect, item: &Item, line: &Row, about: (Op
             paint_clipped(buffer, inner, &note, theme::BUSY);
         }
         Part::WayBack => {
-            paint_clipped(buffer, inner, "되돌리기 취소: /fork", theme::QUIET);
+            paint_clipped(buffer, inner, &format!("{REVIVE}: /fork"), theme::QUIET);
         }
         Part::Gap => {}
     }

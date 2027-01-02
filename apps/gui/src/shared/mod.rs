@@ -50,6 +50,8 @@ impl<S, P> Copy for Port<S, P> {}
 
 /// What the window does itself when it is written behind a `/`.
 pub(crate) struct Own {
+    /// What it stands under in the menu of all.
+    pub(crate) group: &'static str,
     /// What the menu shows, and the name for [`Request::Run`].
     pub(crate) names: [&'static str; 2],
     /// Does the same.
@@ -118,6 +120,8 @@ pub(crate) enum Request {
     Pull(Text, Text),
     /// Back to the page of the branches.
     ClosePull,
+    /// Back to the tree that the open file is in the place of.
+    CloseFile,
     /// The user wants the server on this port of the sandbox in their own browser.
     Browse(u16),
     /// The user wants to see where they sign in at an MCP server.
@@ -169,6 +173,8 @@ pub(crate) enum Change {
     Status(StatusPart, bool),
     /// The next shortcut is for this action, or for none.
     Capture(Option<&'static str>),
+    /// The page of the settings with the shortcuts, or the one with all else.
+    Shortcuts(bool),
     /// Another shortcut for this action, or its own again.
     Key(&'static str, Option<String>),
 }

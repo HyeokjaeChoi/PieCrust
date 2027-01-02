@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::spending::{OTHER, UNPRICED};
-use crate::spending::Open;
+use crate::spending::{Open, Place};
 use crate::{Account, News, Spending};
 
 /// What 1 in the specification costs: 2,000 tokens that the model writes, at the price that holds as
@@ -54,10 +54,18 @@ fn cp26_spending_differs_from_the_specification_on_a_recorded_run() {
                 }
                 ["arrived", id, model, needs, disk] => {
                     session.disk(disk);
-                    // Whether the API gets it is known only when it has ended.
-                    let lost = format!("ended {id} Unreached");
-                    let arrives = !trace.lines().skip(step).any(|line| line.starts_with(&lost));
-                    session.arrives(id, model, number(needs), arrives)
+                    let place = session.spending.place();
+                    session.asks(id, model, number(needs), arrives(trace, step, id), place)
+                }
+                ["again", id, model, needs, disk] => {
+                    session.disk(disk);
+                    let place = session.waiting.remove(id).unwrap();
+                    assert!(place.has_changed(), "{name} step {step}: nobody woke it");
+                    session.asks(id, model, number(needs), arrives(trace, step, id), place)
+                }
+                ["left", id] => {
+                    drop(session.waiting.remove(id).unwrap());
+                    vec![]
                 }
                 ["ended", id, end, .., disk] => {
                     session.disk(disk);
@@ -95,6 +103,12 @@ fn cp26_spending_differs_from_the_specification_on_a_recorded_run() {
     }
 }
 
+/// Whether the API gets it, which is known only when it has ended.
+fn arrives(trace: &str, step: usize, id: &str) -> bool {
+    let lost = format!("ended {id} Unreached");
+    !trace.lines().skip(step).any(|line| line.starts_with(&lost))
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "reads the recorded runs of the specification"
@@ -119,8 +133,9 @@ struct Session {
     spending: Spending,
     news: mpsc::Receiver<News>,
     disk: Disk,
-    /// By their number, with the model that was asked.
-    running: BTreeMap<String, (String, Open)>,
+    /// By their number, with the model that was asked and the place that it had.
+    running: BTreeMap<String, (String, Open, Place)>,
+    waiting: BTreeMap<String, Place>,
 }
 
 impl Session {
@@ -138,6 +153,7 @@ impl Session {
             news,
             disk,
             running: BTreeMap::new(),
+            waiting: BTreeMap::new(),
         }
     }
 
@@ -155,7 +171,14 @@ impl Session {
         };
     }
 
-    fn arrives(&mut self, id: &str, model: &str, needs: u64, reaches: bool) -> Vec<String> {
+    fn asks(
+        &mut self,
+        id: &str,
+        model: &str,
+        needs: u64,
+        reaches: bool,
+        mut place: Place,
+    ) -> Vec<String> {
         let model = id_of(model);
         let body = body(id, &model, needs);
         let request = llm::Request {
@@ -169,12 +192,16 @@ impl Session {
         };
         let maker = of(&model).unwrap_or(&OTHER);
         let checked = llm::check(maker, &request, &self.spending.rules()).unwrap();
-        match self.spending.admit(checked) {
-            Ok((_, mut open)) => {
+        match self.spending.admit(checked, &mut place) {
+            Ok(None) => {
+                self.waiting.insert(id.to_owned(), place);
+                vec!["waits".to_owned()]
+            }
+            Ok(Some((_, mut open))) => {
                 if reaches {
                     open.sent();
                 }
-                self.running.insert(id.to_owned(), (model, open));
+                self.running.insert(id.to_owned(), (model, open, place));
                 vec!["sent".to_owned()]
             }
             Err(why) => vec![format!("refused {}", reason(why))],
@@ -182,7 +209,7 @@ impl Session {
     }
 
     fn ends(&mut self, id: &str, end: &str, cost: &str) -> Vec<String> {
-        let (model, mut open) = self.running.remove(id).unwrap();
+        let (model, mut open, _place) = self.running.remove(id).unwrap();
         let written = || number(cost) * TOKENS - 1;
         match end {
             "Unreached" => {}
@@ -249,11 +276,13 @@ fn standing(account: &Account) -> String {
         (account.damaged, " damaged"),
         (account.unkept, " unkept"),
         (account.over, " over"),
-        (account.busy, " busy"),
     ] {
         text += if is { word } else { "" };
     }
-    text
+    match account.waiting {
+        0 => text,
+        waiting => format!("{text} waiting {waiting}"),
+    }
 }
 
 /// A request that may cost exactly this. The API has counted no other one that begins like it.
@@ -325,9 +354,9 @@ fn name(id: &str) -> String {
 fn reason(why: NotSent) -> &'static str {
     match why {
         NotSent::Limit { .. } => "OverLimit",
-        NotSent::Busy { .. } => "Busy",
         NotSent::Unpriced => "Unpriced",
         NotSent::Image | NotSent::Estimated => panic!("no request has or asks for an image"),
+        NotSent::Busy { .. } => "Busy",
         NotSent::Damaged => "Damaged",
         NotSent::NotKept => "NotKept",
     }

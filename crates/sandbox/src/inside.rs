@@ -16,7 +16,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Command, ExitCode};
 use std::sync::mpsc::sync_channel;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use piecrust_policy::launch::Outcome;
 
@@ -28,12 +28,16 @@ use crate::{Settle, os, reader, writer};
 const MISUSED: u8 = 78;
 /// What a shell reports for a program that could not be started.
 const NOT_STARTED: u8 = 127;
-/// Rounds of stop-and-kill before the watcher gives up. One round takes some 30 ms.
-pub(crate) const ROUNDS: usize = 500;
+/// Rounds of stop-and-kill before the watcher gives up, and the time that they get at least: one
+/// takes some 2 ms, and a process that was killed can take longer to go.
+const ROUNDS: usize = 500;
+const ROUNDS_TIME: Duration = Duration::from_secs(15);
 /// `BOOTSTRAP_NOT_PRIVILEGED`: how launchd answers a lookup that the sandbox refuses.
 const NOT_PRIVILEGED: i32 = 1100;
 /// macOS gives no pid at or above this.
-pub(crate) const PIDS: i32 = 100_000;
+const PIDS: i32 = 100_000;
+/// In this time the pids do not come round: that would be a fork every 2.5 us.
+const NOT_ROUND: Duration = Duration::from_millis(250);
 
 #[doc(hidden)]
 pub fn inside() -> ExitCode {
@@ -149,6 +153,7 @@ fn attempt(operation: &str, target: &str) -> Option<Outcome> {
             NOT_PRIVILEGED => Outcome::Refused,
             _ => Outcome::Unclear,
         },
+        "processes" => os::processes().map_or(Outcome::Unclear, |_| Outcome::Done),
         "semaphore" => outcome(&os::semaphore(&CString::new(target).ok()?)),
         _ => return None,
     })
@@ -298,7 +303,10 @@ fn settle(lifeline: &mut File) {
                 let session = os::session_of(pid);
                 session == own || new_only && settled.contains(&session)
             });
-        settled = others().map(os::session_of).collect();
+        settled = others(|_| false, 0)
+            .into_iter()
+            .map(os::session_of)
+            .collect();
         settled.sort_unstable();
         settled.dedup();
         // Something keeps coming back: then the session ends.
@@ -308,21 +316,246 @@ fn settle(lifeline: &mut File) {
     }
 }
 
-/// Every process that this one may signal.
-// ponytail: asks every pid, about 15 ms. No public call lists the members of a sandbox.
-fn others() -> impl Iterator<Item = i32> {
+pub(crate) fn rounds() -> impl Iterator<Item = usize> {
+    let until = Instant::now() + ROUNDS_TIME;
+    (0..).take_while(move |round| *round < ROUNDS || Instant::now() < until)
+}
+
+/// The processes of which `is_one` says yes, or `None` if there is no such process. If none comes
+/// back there was none at one moment while this looked, and so there is none that comes of one.
+///
+/// It goes by the table of the system, in a quarter of the time that asking every pid takes. What
+/// that cannot tell, every pid is asked for.
+pub(crate) fn look(is_one: impl Fn(i32) -> Option<bool>) -> Vec<i32> {
+    look_in(os::processes, is_one, Instant::now)
+}
+
+fn look_in(
+    table: impl Fn() -> Option<Vec<i32>>,
+    is_one: impl Fn(i32) -> Option<bool>,
+    clock: impl Fn() -> Instant,
+) -> Vec<i32> {
+    by_the_table(table, &is_one, clock).unwrap_or_else(|| {
+        // A child has a later pid than its parent, so none gets past this unasked. Only where the
+        // pids begin again at the low ones, and that is not twice in such a time.
+        let every = || (2..PIDS).filter(|pid| is_one(*pid) == Some(true)).collect();
+        let there: Vec<i32> = every();
+        if there.is_empty() { every() } else { there }
+    })
+}
+
+/// What [`look`] returns, or `None` where the table does not tell it.
+///
+/// A process can begin when the table is made, and who began it can be gone before it is asked, or
+/// before the system has written it down. So an empty answer counts only if every process that
+/// began meanwhile was asked too, and still there: pids are given in order. Who was only half begun
+/// before that is in the second table, or else its parent was there for all of the first. So both
+/// tables have to be read, and the pids may not have gone round meanwhile.
+///
+/// Some of the kind that the table shows are an answer, though others may have come since: whoever
+/// ends them looks again until there is none. Of a chain in which each begins the next and stays,
+/// nobody was left after 2 to 5 rounds. Not measured with thousands of processes.
+///
+/// The system may hold up the table while a process is in the middle of `execve`, and nothing here
+/// limits that. No such `execve` without an end is known.
+fn by_the_table(
+    table: impl Fn() -> Option<Vec<i32>>,
+    is_one: impl Fn(i32) -> Option<bool>,
+    clock: impl Fn() -> Instant,
+) -> Option<Vec<i32>> {
+    let begun = clock();
+    let before = os::next_pid()?;
+    for _ in 0..2 {
+        let mut there = table()?;
+        there.retain(|pid| is_one(*pid) == Some(true));
+        if !there.is_empty() {
+            return Some(there);
+        }
+    }
+    let after = os::next_pid()?;
+    if before >= after {
+        return None;
+    }
+    for pid in before + 1..after {
+        if is_one(pid)? {
+            return None;
+        }
+    }
+    // Code inside can stop this process, and then it could come round to the same pids. So the time
+    // counts until the last one was asked.
+    (clock().duration_since(begun) <= NOT_ROUND).then(Vec::new)
+}
+
+/// Sends the signal to every process that this one may signal and need not `spare`, and returns
+/// them. No public call lists the members of a sandbox. Each gets it as soon as it is found: one
+/// that forks without a pause would be gone a moment later.
+fn others(spare: impl Fn(i32) -> bool, signal: i32) -> Vec<i32> {
     let own = std::process::id().cast_signed();
-    (2..PIDS).filter(move |&pid| pid != own && os::signal(pid, 0).is_ok() && os::alive(pid))
+    look(|pid| match os::signal(pid, 0) {
+        _ if pid == own => Some(false),
+        Ok(()) if !os::alive(pid) => None,
+        Ok(()) => Some(!spare(pid) && os::signal(pid, signal).is_ok()),
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => None,
+        Err(_) => Some(false),
+    })
 }
 
 /// Stops, then kills, every process this one may signal and need not `spare`, until none is
 /// left. A stopped process cannot fork. One that forks while it is stopped is still there in
 /// the next round, and its child too.
 fn end_all(spare: impl Fn(i32) -> bool) -> bool {
-    let signalled = |signal| {
-        others()
-            .filter(|&pid| !spare(pid) && os::signal(pid, signal).is_ok())
-            .count()
-    };
-    (0..ROUNDS).any(|_| signalled(libc::SIGSTOP) + signalled(libc::SIGKILL) == 0)
+    rounds().any(|_| {
+        [libc::SIGSTOP, libc::SIGKILL]
+            .into_iter()
+            .any(|signal| others(&spare, signal).is_empty())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::process::Child;
+
+    use super::*;
+
+    /// A process that ends just before it is asked, and leaves a child that began after the table
+    /// was made. So does the child, some times over.
+    #[test]
+    fn cp08_child_of_a_process_that_was_gone_when_asked_is_not_found() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a harmless program stands for the one inside"
+        )]
+        let begin = || Command::new("/bin/sleep").arg("600").spawn().unwrap();
+        let end = |mut child: Child| {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        };
+        for times in 0..7 {
+            let there = RefCell::new(begin());
+            let left = Cell::new(times);
+            let seen = look(|pid| {
+                let is = pid == there.borrow().id().cast_signed();
+                if is && left.get() > 0 {
+                    left.set(left.get() - 1);
+                    let child = begin();
+                    end(there.replace(child));
+                    return None;
+                }
+                is.then_some(true)
+                    .or_else(|| os::alive(pid).then_some(false))
+            });
+            let is = there.borrow().id().cast_signed();
+            end(there.into_inner());
+            assert_eq!(seen, [is], "after {times}");
+        }
+    }
+
+    /// The system refuses the table, or more processes begin between the two calls for it than
+    /// there is room for.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a harmless program stands for the one inside"
+    )]
+    fn cp08_process_counts_as_gone_when_the_table_cannot_be_read() {
+        let begin = || Command::new("/bin/sleep").arg("600").spawn().unwrap();
+        let children = RefCell::new(vec![begin()]);
+        let one = children.borrow()[0].id().cast_signed();
+        let is_one = |pid| {
+            let is = (pid == one).then_some(true);
+            is.or_else(|| os::alive(pid).then_some(false))
+        };
+        let refused = look_in(|| None, is_one, Instant::now);
+        // The second table is refused: whoever ended between the two looks is no answer.
+        let times = Cell::new(0);
+        let second = look_in(
+            || {
+                times.set(times.get() + 1);
+                (times.get() == 1).then(Vec::new)
+            },
+            is_one,
+            Instant::now,
+        );
+        let grown = os::processes_after(|| {
+            let more = (0..100).map(|_| begin());
+            children.borrow_mut().extend(more);
+        });
+        for mut child in children.into_inner() {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert_eq!((refused, second), (vec![one], vec![one]));
+        assert_eq!(grown, None);
+    }
+
+    /// Code inside can stop the watcher and go once round all pids meanwhile.
+    #[test]
+    fn cp08_process_that_began_during_a_long_look_is_not_asked() {
+        let (_clock, tick) = sync_channel::<()>(0);
+        let asked = Cell::new(0);
+        let nobody = look_in(
+            || {
+                assert!(tick.recv_timeout(NOT_ROUND).is_err());
+                Some(Vec::new())
+            },
+            |_| {
+                asked.set(asked.get() + 1);
+                Some(false)
+            },
+            Instant::now,
+        );
+        assert!(nobody.is_empty());
+        assert!(asked.get() >= PIDS - 2, "{} questions", asked.get());
+    }
+
+    /// The same while those are asked that began meanwhile. The clock is not a real one, and stands
+    /// still until then.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a harmless program is the one that began meanwhile"
+    )]
+    fn cp08_time_in_which_the_last_ones_are_asked_does_not_count() {
+        let children = RefCell::new(Vec::new());
+        let now = Cell::new(Instant::now());
+        let asked = Cell::new(0);
+        let nobody = look_in(
+            || {
+                let child = Command::new("/bin/sleep").arg("600").spawn().unwrap();
+                children.borrow_mut().push(child);
+                Some(Vec::new())
+            },
+            |_| {
+                asked.set(asked.get() + 1);
+                now.set(now.get() + 2 * NOT_ROUND);
+                Some(false)
+            },
+            || now.get(),
+        );
+        for mut child in children.into_inner() {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert!(nobody.is_empty());
+        assert!(asked.get() >= PIDS - 2, "{} questions", asked.get());
+    }
+
+    /// Nobody of a kind is there, and that is known without asking every pid.
+    #[test]
+    fn budget_end_of_a_program_asks_every_pid() {
+        // Another program may begin and end at any moment, and then every pid is right.
+        let least = (0..50).map(|_| {
+            let asked = Cell::new(0);
+            let there = look(|pid| {
+                asked.set(asked.get() + 1);
+                let gone = os::signal(pid, 0).is_err_and(|e| e.raw_os_error() == Some(libc::ESRCH));
+                (!gone).then_some(false)
+            });
+            assert!(there.is_empty());
+            asked.get()
+        });
+        let least = least.min().unwrap();
+        assert!(least < PIDS / 2, "{least} questions");
+    }
 }

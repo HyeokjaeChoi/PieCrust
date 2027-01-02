@@ -254,7 +254,7 @@ Built. `policy::browser` reads the request, and the sentences given to the model
 | A page opened in the user's browser touches local services, or code inside reaches the internet through that page | **it is not stopped.** It is opened only when the user presses, and only after a sentence has been shown. The agent cannot order it |
 | A page gets out through a Chrome vulnerability | Chrome's sandbox and automatic updates. If it gets out, it has the user's rights. **Remains** |
 | A crafted image targets the UI's decoder | the image is re-made by Chrome. rune's decoder is Rust, accepts only JPEG and has a size limit |
-| Chrome or the profile is left behind | it ends when the pipe closes. The next start deletes the folder |
+| Chrome or the profile is left behind | it ends when the pipe closes. The session's end also waits for Chrome's crash handler, which leaves Chrome's process group, and kills it if it stays. Where the session process is killed nobody waits: the handler goes by itself. The next start deletes the folder |
 | Typed text is left in the log | `Input`'s `Debug` writes only the kind |
 
 ---

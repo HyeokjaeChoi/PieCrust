@@ -18,7 +18,6 @@ pub(super) const PANEL: Panel = Panel {
     sign: Some(|app| {
         let files = app.beside.changes.files();
         (files > 0).then(|| Sign {
-            count: Some(files),
             urgent: false,
             words: format!("파일 {files}개"),
         })

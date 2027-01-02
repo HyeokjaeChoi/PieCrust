@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, mpsc};
+use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
 use piecrust_policy::makers::{ANTHROPIC, MINIMAX};
@@ -669,6 +670,13 @@ pub(super) async fn watched_llm(
     authority: &Authority,
     answer: String,
 ) -> (SocketAddr, mpsc::Receiver<&'static str>) {
+    watched(authority.server("api.anthropic.com"), answer).await
+}
+
+pub(super) async fn watched(
+    acceptor: TlsAcceptor,
+    answer: String,
+) -> (SocketAddr, mpsc::Receiver<&'static str>) {
     let (events, watching) = mpsc::channel(4);
     let serve = move |mut stream: TlsStream<TcpStream>| {
         let (events, answer) = (events.clone(), answer.clone());
@@ -683,10 +691,7 @@ pub(super) async fn watched_llm(
             events.send("closed").await.unwrap();
         }
     };
-    (
-        tls_server(authority.server("api.anthropic.com"), serve).await,
-        watching,
-    )
+    (tls_server(acceptor, serve).await, watching)
 }
 
 #[tokio::test]

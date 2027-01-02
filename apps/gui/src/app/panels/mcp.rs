@@ -14,7 +14,7 @@ pub(super) const PANEL: Panel = Panel {
     name: mcp::NAME,
     icon: &PLUG,
     key: ("K", true),
-    width: (240.0, 320.0, 640.0),
+    width: (240.0, 360.0, 640.0),
     sign: None,
     read: |app| {
         app.look(Ask::Mcp);

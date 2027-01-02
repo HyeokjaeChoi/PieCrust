@@ -71,7 +71,7 @@ Picking a message sent earlier and opening a new session with the conversation u
 _Avoid_: branch (`포크`, `분기`, `브랜치`)
 
 **undo** (`되돌리기`):
-Forking and also returning the workspace's files to how they were before that message was sent. What will change is shown first, and only the chosen files are changed. The undo can be cancelled within 30 days. Commits and what has already gone outside are not undone.
+Forking and also returning the workspace's files to how they were before that message was sent. What will change is shown first, and only the chosen files are changed. The undo can be cancelled within 30 days; on screen that is called `되돌린 파일을 다시 살리기` ("bring the files back"). Commits and what has already gone outside are not undone.
 _Avoid_: rollback, checkpoint, reset (`롤백`, `체크포인트`, `리셋`)
 
 **explorer** (`탐색자`):

@@ -40,8 +40,8 @@ pub struct Cost {
     /// Since the user did something last, a request was not sent because it may have cost more than
     /// is left of the limit.
     pub over: bool,
-    /// A request was not sent because others that run hold what is left of the limit, and none as
-    /// dear was sent since.
+    /// A request waits until others that run no longer hold what is left of the limit. It goes out
+    /// by itself then.
     pub busy: bool,
     /// The record of the session cannot be read. No request is sent before the user has set a
     /// limit, or none.
@@ -58,7 +58,12 @@ impl Sourced for Cost {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Switch {
     pub name: String,
+    /// All of it in sentences.
     pub about: String,
+    /// The same without the prices, for a UI that has room for these in columns.
+    pub note: String,
+    /// What each price is for, and the price.
+    pub prices: Vec<(String, String)>,
     pub on: bool,
     /// Turns it to the other side.
     pub order: Order,
@@ -68,7 +73,10 @@ pub struct Switch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub title: &'static str,
+    /// What the user has to know to choose.
     pub note: String,
+    /// What is good to know besides.
+    pub more: &'static str,
     pub switches: Vec<Switch>,
 }
 
@@ -89,8 +97,8 @@ impl Cost {
                  시작하세요.",
             ),
             (false, false, false, true) => Some(
-                "한도까지 남은 금액을 지금 실행 중인 요청이 잡아 두고 있어 요청을 보내지 않았습니다. 그 \
-                 요청이 끝난 뒤 다시 시도하거나 한도를 올리세요.",
+                "한도까지 남은 금액을 지금 실행 중인 요청이 잡아 두고 있어 다음 요청이 기다립니다. 그 \
+                 요청이 끝나면 저절로 보냅니다. 기다리지 않으려면 중단하거나 한도를 올리세요.",
             ),
             (false, false, false, false) => None,
         }
@@ -147,43 +155,49 @@ impl Cost {
         (!lines.is_empty()).then(|| lines.join(" "))
     }
 
-    /// How it stands, one fact on each line.
-    pub fn lines(&self) -> Vec<String> {
+    /// What was spent, if it is known. It is an estimate.
+    pub fn sum(&self) -> String {
+        match self.damaged {
+            true => "모릅니다".to_owned(),
+            false => format!("약 {}", dollars(self.spent)),
+        }
+    }
+
+    /// How it stands beside that: what each fact is called, and what it is.
+    pub fn facts(&self) -> Vec<(&'static str, String)> {
         if self.damaged {
-            return vec!["모릅니다".to_owned()];
+            return Vec::new();
         }
-        let mut lines = vec![format!("약 {} (추정)", dollars(self.spent))];
-        if self.held > 0 {
-            lines.push(format!("진행 중인 요청에 최대 {}", dollars(self.held)));
-        }
-        lines.push(match self.limit {
+        let mut facts = Vec::new();
+        match self.limit {
             Some(limit) => {
                 let left = limit.saturating_sub(self.spent).saturating_sub(self.held);
                 let left = left.saturating_sub(self.given);
-                format!("한도 {}, 남은 금액 {}", dollars(limit), dollars(left))
+                facts.extend([("한도", dollars(limit)), ("남은 금액", dollars(left))]);
             }
-            None => "한도 없음".to_owned(),
-        });
+            None => facts.push(("한도", "없음".to_owned())),
+        }
+        if self.held > 0 {
+            facts.push(("진행 중인 요청", format!("최대 {}", dollars(self.held))));
+        }
         if self.given > 0 {
-            lines.push(format!(
-                "한도에서 파트에 나눠 준 금액 {}",
-                dollars(self.given)
-            ));
+            facts.push(("파트에 나눠 준 금액", dollars(self.given)));
         }
         if self.guessed > 0 {
-            lines.push(format!("비용을 알 수 없어 어림한 답 {}개", self.guessed));
+            facts.push(("어림한 답", format!("{}개", self.guessed)));
         }
         if self.uncounted > 0 {
-            lines.push(format!("가격을 몰라 빠진 요청 {}개", self.uncounted));
+            facts.push(("가격을 몰라 빠진 요청", format!("{}개", self.uncounted)));
         }
         if let Some((asked, by)) = &self.last {
             let (asked, by) = (name(asked.as_str()), name(by.as_str()));
-            lines.push(match asked == by {
-                true => format!("마지막 답: {by}"),
-                false => format!("마지막 답: {by} ({asked} 대신)"),
-            });
+            let by = match asked == by {
+                true => by,
+                false => format!("{by} ({asked} 대신)"),
+            };
+            facts.push(("마지막 답", by));
         }
-        lines
+        facts
     }
 
     /// What can be turned on, and what that costs.
@@ -194,6 +208,8 @@ impl Cost {
             Switch {
                 name: name(id),
                 about: known(id).map_or_else(String::new, |model| price(model.price, FAST_TIMES)),
+                note: String::new(),
+                prices: prices(id, FAST_TIMES),
                 on,
                 order: Order::Fast {
                     model: (*id).to_owned(),
@@ -211,6 +227,8 @@ impl Cost {
             Switch {
                 name: name(id),
                 about: format!("{} 대신. {price}", asked.join(", ")),
+                note: format!("{} 대신", asked.join(", ")),
+                prices: prices(id, 1),
                 on,
                 order: Order::Fallback {
                     model: id.to_owned(),
@@ -221,29 +239,38 @@ impl Cost {
         [
             Group {
                 title: "빠른 모드",
-                note: format!(
-                    "켠 모델은 최대 2.5배 빠르게 답하고, 가격은 {FAST_TIMES}배입니다. 계정에 따라 \
-                     API가 거절할 수 있습니다."
-                ),
+                note: format!("최대 2.5배 빠르게 답하고, 가격은 {FAST_TIMES}배입니다."),
+                more: "계정에 따라 API가 거절할 수 있습니다.",
                 switches: fast.collect(),
             },
             Group {
                 title: "거부할 때 대신 답할 모델",
-                note: "모델의 안전 검사가 답을 거부할 때만 씁니다. API가 바쁘거나 오류가 날 때는 \
-                       쓰지 않습니다. 거부한 모델의 비용도 함께 듭니다. 답하던 중에 거부하면 pi가 \
-                       이어받지 못해 오류로 끝납니다."
+                note: "안전 검사가 답을 거부할 때만 씁니다. 거부한 모델의 비용도 함께 듭니다."
                     .to_owned(),
+                more: "API가 바쁘거나 오류가 날 때는 쓰지 않습니다. 답하던 중에 거부하면 pi가 이어받지 \
+                       못해 오류로 끝납니다.",
                 switches: fallbacks.collect(),
             },
             Group {
                 title: "조언",
-                note: "에이전트가 어려운 질문 하나를 같은 회사의 더 센 모델에게 물을 수 있습니다. \
-                       메시지 하나에 세 번까지이고, 에이전트가 고른 글과 파일만 갑니다. 끄면 \
-                       에이전트에게 이 도구가 없습니다."
+                note: "에이전트가 어려운 질문을 같은 회사의 더 강한 모델에게 묻습니다. 메시지마다 \
+                       세 번까지입니다."
                     .to_owned(),
+                more: "에이전트가 고른 글과 파일만 갑니다. 끄면 에이전트에게 이 도구가 없습니다.",
                 switches: vec![Switch {
-                    name: "더 센 모델에게 조언받기".to_owned(),
+                    name: "더 강한 모델에게 조언받기".to_owned(),
                     about: advice(),
+                    note: format!(
+                        "글과 파일 {}만 토큰, 답 {}천 토큰인 질문 하나의 비용입니다. 비용 한도에 \
+                         들어갑니다.",
+                        QUESTION / 10_000,
+                        ANSWER / 1_000
+                    ),
+                    prices: advisors()
+                        .map(|(by, asked, costs)| {
+                            (format!("{by} → {asked}"), format!("약 {costs}"))
+                        })
+                        .collect(),
                     on: self.advice,
                     order: Order::Advice(!self.advice),
                 }],
@@ -255,8 +282,8 @@ impl Cost {
     pub fn note() -> String {
         format!(
             "{PRICES_OF} API 문서의 가격으로 샌드박스 밖에서 셈한 추정이고, 청구액과 다를 수 \
-             있습니다. 한도는 세션 전체의 금액입니다. 계정 전체의 한도는 각 제공사의 \
-             콘솔에서 정하세요."
+             있습니다. 비용을 알 수 없는 답은 어림해서 더합니다. 한도는 세션 전체의 금액입니다. 계정 \
+             전체의 한도는 각 제공사의 콘솔에서 정하세요."
         )
     }
 }
@@ -265,10 +292,10 @@ impl Cost {
 const QUESTION: u64 = 20_000;
 const ANSWER: u64 = 4_000;
 
-/// Who is asked for advice, and what one question costs then.
-fn advice() -> String {
+/// Who asks for advice, whom they ask, and what one question costs then.
+fn advisors() -> impl Iterator<Item = (String, &'static str, String)> {
     let models = || MAKERS.iter().flat_map(|maker| maker.models);
-    let asked = models().filter_map(|asked| {
+    models().filter_map(move |asked| {
         let by = |model: &&Model| advisor(model.id) == Some(asked);
         let mut by: Vec<_> = models()
             .filter(by)
@@ -278,8 +305,12 @@ fn advice() -> String {
         let price = asked.price?;
         let costs = QUESTION * price.input + ANSWER * price.output;
         let costs = dollars(costs.div_ceil(1_000));
-        (!by.is_empty()).then(|| format!("{}: {}에게 약 {costs}.", by.join(", "), asked.name))
-    });
+        (!by.is_empty()).then(|| (by.join(", "), asked.name, costs))
+    })
+}
+
+fn advice() -> String {
+    let asked = advisors().map(|(by, asked, costs)| format!("{by}: {asked}에게 약 {costs}."));
     let asked: Vec<_> = asked.collect();
     format!(
         "질문 하나의 비용(글과 파일 {QUESTION} 토큰, 답 {ANSWER} 토큰일 때): {} 비용 한도에 들어갑니다.",
@@ -301,18 +332,33 @@ fn price(price: Option<Price>, times: u64) -> String {
     let Some(price) = price else {
         return "값을 모름".to_owned();
     };
+    let [input, output] = each(price, times);
+    format!("100만 토큰에 입력 {input}, 출력 {output}")
+}
+
+/// Of a million tokens, sent and received.
+fn prices(id: &str, times: u64) -> Vec<(String, String)> {
+    let price = known(id).and_then(|model| model.price);
+    let amounts = price.map_or_else(|| ["모름", "모름"].map(str::to_owned), |it| each(it, times));
+    let names = ["입력", "출력"].map(str::to_owned);
+    names.into_iter().zip(amounts).collect()
+}
+
+fn each(price: Price, times: u64) -> [String; 2] {
     // It is in thousandths of a dollar.
-    let of = |amount: u64| dollars(amount * times * 1_000);
-    format!(
-        "100만 토큰에 입력 {}, 출력 {}",
-        of(price.input),
-        of(price.output)
-    )
+    [price.input, price.output].map(|amount| dollars(amount * times * 1_000))
 }
 
 /// The name of a model for the user, or else its id.
 pub fn name(id: &str) -> String {
     known(id).map_or(id, |model| model.name).to_owned()
+}
+
+/// The name of a model that is written as `maker/id`, if it is a known one of this maker.
+pub fn of_maker(written: &str) -> Option<&'static str> {
+    let (maker, id) = written.split_once('/')?;
+    let known = known(id)?;
+    (makers::of(id)?.id == maker).then_some(known.name)
 }
 
 /// `$1.50`, and more digits for what is less than a cent.

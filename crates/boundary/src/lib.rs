@@ -130,6 +130,8 @@ mod shim;
 mod skills;
 #[cfg(unix)]
 mod start;
+#[doc(hidden)]
+pub mod steps;
 #[cfg(unix)]
 mod terminal;
 #[cfg(not(unix))]

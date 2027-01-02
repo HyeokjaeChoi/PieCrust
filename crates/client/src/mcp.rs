@@ -17,7 +17,7 @@ pub const NOT_READ: &str = "이 폴더에 MCP 설정이 있습니다. PieCrust�
 pub const COMMAND_NOTE: &str =
     "command에 적은 글은 모두 샌드박스 안에서 읽힙니다. 비밀을 적지 마세요.";
 /// Before the names of [`McpServer::missing`].
-pub const MISSING_TOOLS: &str = "allow에 적었지만 서버에 없는 도구:";
+pub const MISSING_TOOLS: &str = "설정의 allow에 적은 도구가 서버에 없습니다:";
 /// Below the servers.
 pub const SCHEMA_NOTE: &str = "모델은 도구의 설명과 입력 형식에 서버가 적은 글을 읽습니다. 입력 형식은 여기에 보이지 않습니다.";
 
@@ -103,8 +103,13 @@ pub struct McpTool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
+    /// Nothing is known of it yet.
     Plain,
+    Runs,
+    /// It has answered.
     Good,
+    /// It is off, and nothing is wrong with it.
+    Off,
     Bad,
 }
 
@@ -191,18 +196,18 @@ fn inside(name: &str, command: &[Text], note: Option<&str>) -> McpServer {
     let count = report.tools.len() as u64 + report.more;
     (shown.state, shown.tone) = match report.state.as_str() {
         "starting" => ("시작하는 중".to_owned(), Tone::Plain),
-        "running" => (format!("실행 중 · 도구 {count}개"), Tone::Good),
+        "running" => (format!("실행 중 · 도구 {count}개"), Tone::Runs),
         "stopped" => (
             "꺼졌습니다. 도구를 부르면 다시 띄웁니다".to_owned(),
-            Tone::Plain,
+            Tone::Off,
         ),
         "failed" => ("시작하지 못했습니다".to_owned(), Tone::Bad),
         _ => ("알 수 없음".to_owned(), Tone::Bad),
     };
     if report.state == "failed" {
         shown.advice = Some(
-            "이 세션에는 이 서버의 도구가 없습니다. 프로그램과 그 파일이 정책의 read_paths에 있는지 \
-             보세요."
+            "이 세션에는 이 서버의 도구가 없습니다. 정책 파일의 read_paths에 이 프로그램의 경로가 \
+             없다면 넣으세요."
                 .to_owned(),
         );
     }
@@ -434,11 +439,11 @@ mod tests {
         assert_eq!(before[0].source, INSIDE);
         for (state, words, tone) in [
             ("starting", "시작하는 중", Tone::Plain),
-            ("running", "실행 중 · 도구 1개", Tone::Good),
+            ("running", "실행 중 · 도구 1개", Tone::Runs),
             (
                 "stopped",
                 "꺼졌습니다. 도구를 부르면 다시 띄웁니다",
-                Tone::Plain,
+                Tone::Off,
             ),
             ("failed", "시작하지 못했습니다", Tone::Bad),
             ("other", "알 수 없음", Tone::Bad),

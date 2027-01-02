@@ -165,6 +165,21 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     };
     ui.write("/");
     let all = [
+        "모델",
+        "대화 압축",
+        "검토",
+        "지침 초안",
+        "계획",
+        "갈라내기",
+        "대화에서 찾기",
+        "받아쓰기",
+        "음성대화",
+        "대화 내보내기",
+        "대화 가져오기",
+        "새 세션",
+        "다른 폴더에서 새 세션",
+        "전용 폴더에서 새 세션",
+        "세션 끝내기",
         "세션",
         "바뀐 내용",
         "파일",
@@ -180,22 +195,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "MCP 서버",
         "비용",
         "실행 환경",
-        "모델",
-        "대화 압축",
-        "검토",
-        "지침 초안",
-        "계획",
         "기억",
-        "새 세션",
-        "다른 폴더에서 새 세션",
-        "전용 폴더에서 새 세션",
-        "대화 내보내기",
-        "대화 가져오기",
-        "세션 끝내기",
-        "갈라내기",
-        "대화에서 찾기",
-        "받아쓰기",
-        "음성대화",
         "설정",
         "진단",
         "도움말과 단축키",
@@ -206,13 +206,16 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     let top = ui.names("option");
     assert!(top.len() >= 10 && top.len() <= all.len(), "{top:?}");
     assert_eq!(top, all[..top.len()]);
+    // What acts on the conversation stands first, and each group says what it is.
+    let place = |words: &str| ui.texts().iter().position(|text| text == words);
+    assert!(place("대화").is_some() && place("대화") < place("모델"));
     for _ in 1..all.len() {
         ui.press(Key::Down);
     }
     assert!(ui.shows("내 명령. 실패하는 테스트 고치기"));
     let bottom = ui.names("option");
     assert_eq!(bottom, all[all.len() - bottom.len()..]);
-    assert!(top.len() + bottom.len() >= all.len());
+    assert!(ui.shows("명령과 스킬"));
     // It follows a syllable that is not finished, and leaves Enter and Esc to the input method.
     for preedit in ["ㄷ", "도", "동"] {
         composes(&mut ui, preedit);
@@ -256,6 +259,9 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     ui.press(Key::Backspace);
     ui.write("/");
     ui.press(Key::Down);
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Order(Order::Compact)]);
+    ui.write("/바뀐");
     ui.press(Key::Enter);
     assert_eq!(ui.sent(), asked_for_the_diff());
     // The panel has the keyboard now.
@@ -693,7 +699,18 @@ fn cp10_gui_question_of_the_model_passes_for_an_approval() {
     let mut ui = running();
     ui.click("textbox", "메시지");
     ui.events([asked()]);
-    assert!(ui.shows("에이전트의 질문 · 샌드박스 안의 내용"));
+    // Whose words these are stands beside what it is.
+    let elements = ui.window.elements();
+    let middle = |words: &str| {
+        let mut elements = elements.iter();
+        let found = elements.find(|element| {
+            let text = element.text.as_deref().unwrap_or_default();
+            text.replace('\u{2060}', "") == words
+        });
+        found.map(|element| (element.rect[1] + element.rect[3] / 2.0).round())
+    };
+    let titled = middle("에이전트의 질문");
+    assert!(titled.is_some() && titled == middle("샌드박스 안의 내용"));
     assert!(ui.names("alertdialog").is_empty());
     let buttons = ui.names("button");
     // No button has a name that a button of an approval has.
@@ -797,8 +814,15 @@ pub(super) fn remove(folder: PathBuf) {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
-pub(super) fn drops(ui: &mut Ui, files: &[PathBuf]) {
+/// Names files and does not wait for them. The window hears of a drop with its next frame: before
+/// that there is nothing to wait for.
+pub(super) fn names(ui: &mut Ui, files: &[PathBuf]) {
     ui.window.drop_files(files.to_vec(), Some((600.0, 300.0)));
+    ui.frame(PresentedOutcome::Presented(None));
+}
+
+pub(super) fn drops(ui: &mut Ui, files: &[PathBuf]) {
+    names(ui, files);
     ui.read();
 }
 

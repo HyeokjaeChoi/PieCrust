@@ -523,6 +523,7 @@ fn cp04_gui_copy_is_not_seen_to_be_done() {
     ui.window.use_clipboard(&clipboard);
     ui.click("button", "브랜치");
     ui.update(one_kept());
+    ui.click("button", "가져오는 방법: 다른 방법을 시험한다");
     assert!(called(&ui, "복사했습니다").is_none());
     let name = "살펴보는 명령 복사";
     ui.click("button", name);
@@ -811,6 +812,8 @@ fn cp12_gui_wish_for_less_motion_is_answered_with_a_fade() {
         ("menu opens", |ui| press(ui, "button", "더 보기")),
         ("dialog closes", |ui| {
             press(ui, "menuitem", "도움말과 단축키");
+            // Or what lay under the dialog there comes under the pointer.
+            ui.window.pointer_move(0.0, 0.0);
             ui.settle();
             ui.window.key(KeyEvent {
                 key: Key::Escape,

@@ -37,7 +37,7 @@ use tokio::time::timeout;
 use crate::apart::{self, Apart};
 use crate::approvals::{self, Approvals, BringOut, Driver, Unasked};
 use crate::bring_out::{Commits, PRIVATE, denied_in};
-use crate::browser::{Browser, Launcher, Panel, Seat};
+use crate::browser::{self, Browser, Launcher, Panel, Seat};
 use crate::commits::{Brought, Left, NotBrought};
 use crate::costs::{Costs, Division, costs};
 use crate::hooks::{self, Hooks};
@@ -51,12 +51,13 @@ use crate::points::Points;
 use crate::repositories::{DotGit, remember};
 #[cfg(target_os = "linux")]
 use crate::repository::make as make_directory;
-use crate::repository::{Host, Unusable, git_of};
+use crate::repository::{Host, Unusable, beside, git_of};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
 use crate::searches::search;
 #[cfg(target_os = "linux")]
 use crate::secret::{NoSecret, secret, there};
 use crate::skills;
+use crate::steps::step;
 use crate::terminal::{Terminal, shell};
 use crate::versions::versions;
 use crate::{
@@ -255,6 +256,7 @@ pub struct Started {
 #[derive(Debug)]
 struct Inside {
     running: Running,
+    slow_end: bool,
     seat: Seat,
     terminal: Terminal,
     directory: Directory,
@@ -269,12 +271,15 @@ struct Ending(Option<Inside>);
 impl Inside {
     /// The one order in which a session goes, once its proxy is closed.
     fn end(self) -> (Ended, Left) {
+        let _step = step("end, all of it");
+        let killing = step("end: nothing runs inside");
         let mut ended = self.running.end().unwrap_or(Ended::SurvivorsPossible);
         // Before the directory goes: the shell works in it too.
         if self.terminal.end() {
             ended = Ended::SurvivorsPossible;
         }
         self.seat.end();
+        drop(killing);
         let run_dir = self.directory.path.parent().map(Path::to_owned);
         let until = Instant::now() + END_PATIENCE;
         let left = self.directory.take_away(Ok(self.commits.ok()), until);
@@ -490,6 +495,7 @@ async fn part<T: Send + 'static>(
 /// Starts one session. Call it inside the tokio runtime that the session lives on, and shut that
 /// runtime down in the background after [`Refusal::TooSlow`]: something may still hang.
 pub async fn start(start: Start) -> Result<Started, NotStarted> {
+    let _step = step("start, all of it");
     let mut earlier = Vec::new();
     let mut restored = None;
     match begin(start, &mut earlier, &mut restored).await {
@@ -555,6 +561,7 @@ async fn begin(
     let node_dir = programs.node.clone();
     let node = node_dir.join("bin/node");
     let home = environment.home.clone();
+    let first = step("start: directories and policy");
     let (prepared, left) =
         part(move || prepare(&workspace, &apart, &state_dir, &run_dir, &own, programs)).await?;
     let Prepared {
@@ -565,6 +572,8 @@ async fn begin(
         servers,
         apart,
     } = prepared;
+    drop(first);
+    let sweeping = step("start: what earlier sessions left");
     // A command whose session process and watcher were killed may still work in the workspace.
     #[cfg(target_os = "linux")]
     part(|| {
@@ -576,6 +585,7 @@ async fn begin(
     // because one of them may have held the record that goes in here.
     let (developer_dir, helper) = (inputs.developer_dir.clone(), inputs.helper.clone());
     *earlier = part(move || sweep(left, &developer_dir, &helper)).await?;
+    drop(sweeping);
     let writes = [&inputs.git_dir, &inputs.run_dir, &inputs.session_dir];
     let commands = Commands::new(
         &policy,
@@ -593,25 +603,33 @@ async fn begin(
     let is_apart = apart.is_some();
     let (goes_on, policy, mut inputs, commits, uses_lfs, commands, asked, programs) =
         part(move || {
+            let _step = step("start: git");
             let goes_on = match &kept {
                 Some(record) => continue_record(record, &inputs.session_dir)?,
                 None => false,
             };
             let git = git_of(&inputs.developer_dir);
-            let author = commands.author(&git, own.as_deref());
-            let excludes = commands.excludes(&git, own.as_deref());
-            let commits = match own {
+            let look = || {
+                beside(
+                    || commands.author(&git, own.as_deref()),
+                    || commands.excludes(&git, own.as_deref()),
+                )
+            };
+            let ((author, excludes), made) = beside(look, || match &own {
                 None => {
                     // The sandbox keeps the name taken. What is there before the look at the
                     // repositories counts as the user's, also if they run `git init` meanwhile.
                     #[cfg(target_os = "linux")]
                     make_directory(&inputs.git_dir)
                         .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
-                    Err(WithoutGit::NotTheRoot)
+                    Ok(Err(WithoutGit::NotTheRoot))
                 }
-                Some(own) => own_git(&own, &mut inputs, &policy, is_apart)?,
+                Some(own) => own_git(own, &mut inputs, &policy, is_apart),
+            });
+            let (commits, uses_lfs) = match made? {
+                Ok((commits, uses_lfs)) => (Ok(commits), uses_lfs),
+                Err(why) => (Err(why), false),
             };
-            let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
             let git = commits.as_ref().ok().map(Commits::git_version);
             let programs = versions(&node_dir, &cli, git);
             Ok((
@@ -718,6 +736,7 @@ async fn begin(
     let (tell, unasked) = mpsc::channel(WAITING_NEWS);
     let lines = tell.clone();
     let (approvals, driver) = part(move || {
+        let _step = step("start: journal");
         let approving = Approvals::start(
             session.clone(),
             &journal,
@@ -852,7 +871,7 @@ async fn begin(
         servers: servers.clone(),
         policy: Arc::clone(&policy),
         reach,
-        home: home.clone(),
+        folders: browser::folders(&home),
         reader: files.clone().reader(),
     };
     let browser = Browser::new(launcher, pages);
@@ -888,6 +907,11 @@ async fn begin(
         (Some(maker), Ok(model)) => json!({ "defaultProvider": maker.id, "defaultModel": model }),
         _ => json!({}),
     };
+    // pi waits for an answer for ever: a request may wait in the proxy until it fits the limit of
+    // the costs, and that is no silence. The proxy ends one whose API says nothing for too long.
+    if let Some(defaults) = defaults.as_object_mut() {
+        defaults.insert("httpIdleTimeoutMs".to_owned(), json!(0));
+    }
     if let (Some(effort), Some(defaults)) = (choice.effort, defaults.as_object_mut()) {
         defaults.insert("defaultThinkingLevel".to_owned(), json!(effort));
     }
@@ -1006,6 +1030,7 @@ async fn begin(
         let policy = policy
             .lock()
             .map_err(|_| Refusal::Proxy("정책을 잃었습니다".to_owned()))?;
+        let probe = step("start: probe of the sandbox");
         let (cleared, known) = thread::scope(|scope| {
             // In a large workspace this takes longer than the probe.
             let look = scope.spawn(|| {
@@ -1017,6 +1042,7 @@ async fn begin(
             });
             (piecrust_sandbox::clear(&inputs, &policy), look.join())
         });
+        drop(probe);
         let https_proxy = https_proxy.expose_secret();
         let for_servers = servers::environment(&inputs.session_dir, https_proxy, &policy);
         drop(policy);
@@ -1041,12 +1067,14 @@ async fn begin(
             let noted = directory.bring_record_to(&record);
             noted.map_err(|error| directory_problem(&directory.path, error))?;
         }
+        let slow_end = cleared.slow_end();
         let running = cleared
             .spawn(&node, &arguments, &environment)
             .map_err(|error| Refusal::Harness(error.to_string()))?;
         directory.used = true;
         Ok(Ending(Some(Inside {
             running,
+            slow_end,
             seat,
             terminal: of_inside,
             directory,
@@ -1341,7 +1369,7 @@ fn own_git(
     inputs: &mut Inputs,
     policy: &Policy,
     is_apart: bool,
-) -> Result<Result<Commits, WithoutGit>, Refusal> {
+) -> Result<Result<(Commits, bool), WithoutGit>, Refusal> {
     let git_dir = inputs.git_dir.clone();
     let mut make = || {
         let developer_dir = fs::canonicalize(&inputs.developer_dir)
@@ -1349,12 +1377,18 @@ fn own_git(
         let host = Host::ask(&developer_dir, own, &git_dir)?;
         let stores = host.stores(policy)?;
         let session = inputs.session_dir.join(PRIVATE);
-        host.private(&session, &alternates(&git_dir, &stores), policy)?;
-        if is_apart {
-            let list = inputs.session_dir.join("ro/closed");
-            host.leave_closed(&session, &denied_in(&inputs.workspace, policy), &list)?;
-        }
-        inputs.submodules = host.submodules(&inputs.workspace)?;
+        // What the repository says of itself does not wait for the session's own.
+        let asked = || beside(|| host.submodules(&inputs.workspace), || host.uses_lfs());
+        let ((submodules, uses_lfs), made) = beside(asked, || {
+            host.private(&session, &alternates(&git_dir, &stores), policy)?;
+            if is_apart {
+                let list = inputs.session_dir.join("ro/closed");
+                host.leave_closed(&session, &denied_in(&inputs.workspace, policy), &list)?;
+            }
+            Ok::<_, Unusable>(())
+        });
+        made?;
+        inputs.submodules = submodules?;
 
         let word = |path: &Path| {
             let not_text = || format!("{} is not UTF-8", path.display());
@@ -1384,7 +1418,7 @@ fn own_git(
             })
             .and_then(|mut file| file.write_all(shim.as_bytes()))
             .map_err(|error| format!("{}: {error}", programs.display()))?;
-        Ok(Commits::new(
+        let commits = Commits::new(
             host,
             &inputs.workspace,
             policy,
@@ -1392,7 +1426,8 @@ fn own_git(
             stores,
             &developer_dir,
             &inputs.helper,
-        )?)
+        )?;
+        Ok((commits, uses_lfs))
     };
     match make() {
         Ok(commits) => Ok(Ok(commits)),
@@ -1492,6 +1527,11 @@ impl Started {
     /// What the model was told beside the conversation when the session began.
     pub fn instructions(&self) -> &Instructions {
         &self.instructions
+    }
+
+    /// See [`piecrust_policy::launch::Permit::slow_end`]. Tell the user when it starts.
+    pub fn slow_end(&self) -> bool {
+        self.inside.0.as_ref().is_some_and(|inside| inside.slow_end)
     }
 
     /// Why the session has no git, if it has none. Tell the user when it starts.

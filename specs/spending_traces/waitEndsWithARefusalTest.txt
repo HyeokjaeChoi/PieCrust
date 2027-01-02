@@ -1,0 +1,6 @@
+boot -> limit none spent 0 held 0 uncounted 0 guessed 0
+limit 5 works -> limit 5 spent 0 held 0 uncounted 0 guessed 0, wrote 5 0 0 0 0
+arrived 1 own 3 works -> limit 5 spent 0 held 3 uncounted 0 guessed 0, sent, wrote 5 3 0 0 0
+arrived 2 own 3 works -> limit 5 spent 0 held 3 uncounted 0 guessed 0 waiting 1, told NotSent own Busy, waits
+ended 1 Unsaid works -> limit 5 spent 3 held 0 uncounted 0 guessed 1 waiting 1, told Asked own, wrote 5 3 0 1 0
+again 2 own 3 works -> limit 5 spent 3 held 0 uncounted 0 guessed 1 over, refused OverLimit, told NotSent own OverLimit

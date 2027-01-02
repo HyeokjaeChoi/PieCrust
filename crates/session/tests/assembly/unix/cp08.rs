@@ -885,3 +885,52 @@ pub(crate) fn cp08_turn_without_any_ui_never_ends() -> Tried {
     )?;
     ui.end()
 }
+
+/// The name of this program for a probe to which the system does not show its processes.
+#[cfg(target_os = "macos")]
+const WITHOUT_PROCESSES: &str = "without-processes";
+
+/// Whether this is the probe under that name. Then it has asked for a file that is not there in
+/// place of the processes, as this program again, and this returns only if that failed.
+#[cfg(target_os = "macos")]
+#[expect(clippy::disallowed_methods, reason = "runs this test program again")]
+pub(crate) fn sees_no_processes(arguments: &[String]) -> bool {
+    use std::os::unix::process::CommandExt;
+    let own = std::env::args_os().next().unwrap_or_default();
+    let probes = "process-table=processes:";
+    if !Path::new(&own).ends_with(WITHOUT_PROCESSES) || !arguments.iter().any(|one| one == probes) {
+        return false;
+    }
+    let other = |one: &String| one.replace(probes, "process-table=open:/nowhere");
+    drop(Command::new(own).args(arguments.iter().map(other)).exec());
+    true
+}
+
+/// The sandbox ends everything without the system's table of processes too, but slowly.
+#[cfg(target_os = "macos")]
+pub(crate) fn cp08_slow_end_is_not_told_or_told_at_every_start() -> Tried {
+    let root = Root::new()?;
+    let mut home = Home::new(&root, [done(), done(), done()])?;
+    let told = |session: &Session| {
+        let lines = announced(session);
+        let of_it = lines.iter().filter(|line| line.contains("프로세스 목록"));
+        of_it.count()
+    };
+    let mut usual = home.open(home.new_session())?;
+    usual.turn()?;
+    same("where they are shown", told(&usual.session), 0)?;
+    usual.end()?;
+
+    let program = root.0.join(WITHOUT_PROCESSES);
+    fs::copy(&home.config.program, &program).map_err(said)?;
+    home.config.program = program;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    same("at the first start", told(&ui.session), 1)?;
+    ui.end()?;
+    home.wait_for_the_end(&ui.id)?;
+    let mut again = home.open(Open::Existing(ui.id.clone()))?;
+    again.turn()?;
+    same("at the next start", told(&again.session), 1)?;
+    again.end()
+}

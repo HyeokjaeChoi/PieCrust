@@ -76,6 +76,8 @@ impl Ui {
             answers: 0,
             now: Instant::now(),
         };
+        // One clock for both: the app has taken its time a little earlier.
+        ui.app.tick(ui.now);
         ui.draw();
         ui
     }

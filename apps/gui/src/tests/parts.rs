@@ -6,6 +6,7 @@ use piecrust_core::Source;
 use piecrust_testkit::replay::{self, found};
 
 use super::*;
+use crate::shared::kit::ElementInfo;
 
 fn parts_of(given: &[(String, String)]) -> Vec<Part> {
     let parts = given.iter().map(|(title, text)| Part::new(title, text));
@@ -102,6 +103,32 @@ fn cp34_gui_parts_start_before_all_of_them_were_on_the_screen() {
     assert_eq!(ui.sent(), sent);
     // The look from before them is gone, and with it the button.
     assert!(!ui.names("button").contains(&start));
+}
+
+/// What is agreed to stands in one line above texts that may be very long, in sight at once.
+#[test]
+fn cp34_gui_number_model_or_cost_of_a_start_is_not_said_above_the_texts() {
+    for size in [WIDE, USUAL, SMALL] {
+        let (mut ui, parts) = Ui::teaming(size, &fixtures::team());
+        let [_, top, _, height] = ui.region("나누기");
+        for share in [Some(1_250_000), None] {
+            let look = Look {
+                share,
+                ..look(&parts)
+            };
+            let line = parts::brief(&look);
+            ui.update(answer(&parts, look));
+            let elements = ui.window.elements();
+            let shown = |words: &str| {
+                let is = |one: &&ElementInfo| !one.exiting && one.text.as_deref() == Some(words);
+                let found = elements.iter().find(is);
+                found.unwrap_or_else(|| panic!("{size:?} {words}")).rect
+            };
+            let [_, y, width, tall] = shown(&line);
+            assert!(top <= y && y + tall <= top + height, "{size:?} {line}");
+            assert!(width > 0.0 && y < shown(parts[0].title.as_str())[1]);
+        }
+    }
 }
 
 #[test]

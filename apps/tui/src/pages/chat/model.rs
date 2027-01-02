@@ -779,9 +779,9 @@ impl Chat {
     fn picking_key(&mut self, key: &KeyEvent, session: &Session, picked: ItemId) -> Reply {
         let transcript = session.transcript();
         let next = if keys::UP.is(key) {
-            transcript.iter().rev().find(|(id, _)| *id < picked)
+            transcript.before(picked).next()
         } else if keys::DOWN.is(key) {
-            transcript.iter().find(|(id, _)| *id > picked)
+            transcript.from(picked).find(|(id, _)| *id > picked)
         } else if keys::ESCAPE.is(key) || keys::PICK.is(key) {
             self.picked = None;
             return Reply::Redraw;
@@ -855,7 +855,7 @@ impl Chat {
             }
             left -= place.row;
             place.row = 0;
-            let Some((id, item)) = transcript.iter().rev().find(|(id, _)| *id < place.item) else {
+            let Some((id, item)) = transcript.before(place.item).next() else {
                 break;
             };
             place = Place {
@@ -864,7 +864,7 @@ impl Chat {
             };
         }
         if !up {
-            for (id, item) in transcript.iter().skip_while(|(id, _)| *id < top.item) {
+            for (id, item) in transcript.from(top.item) {
                 let row = if id == place.item { place.row } else { 0 };
                 let rows = self.shelf.rows(id, item).len();
                 place = Place {
@@ -905,8 +905,6 @@ impl Chat {
     }
 
     /// Works out what is on the screen. Looks only at the items there.
-    // ponytail: away from the end it first walks past the items before or behind, some ten
-    // nanoseconds each. Give core's transcript a lookup by id if 65,000 items turn out slow.
     fn settle(&mut self, session: &Session) {
         let transcript = session.transcript();
         self.shown.clear();
@@ -914,7 +912,7 @@ impl Chat {
         let mut at_end = true;
         if let Some(anchor) = self.anchor {
             let last = transcript.iter().next_back().map(|(id, _)| id);
-            for (id, item) in transcript.iter().skip_while(|(id, _)| *id < anchor.item) {
+            for (id, item) in transcript.from(anchor.item) {
                 if left == 0 {
                     break;
                 }

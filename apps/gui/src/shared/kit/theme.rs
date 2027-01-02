@@ -38,9 +38,8 @@ pub(crate) const GRIP_STEP: f32 = 16.0;
 pub(crate) const MEASURE: f32 = 720.0;
 /// The widest the ground of a message of the user gets, where it is as wide as its words.
 pub(crate) const PROMPT: f32 = MEASURE * 0.8;
-/// Room for two columns of code. A page over a window of the usual size has this much, with the
-/// frame before it.
-pub(crate) const SPLIT_DIFF: f32 = 800.0 - S2;
+/// Room for two columns of code. A page over a window of the usual size has this much.
+pub(crate) const SPLIT_DIFF: f32 = 800.0;
 /// The list of changed files, and the least width of the lines beside it.
 pub(crate) const FILES: f32 = 200.0;
 pub(crate) const DIFF: f32 = 400.0;
@@ -50,10 +49,12 @@ pub(crate) const TREE_INSET: f32 = 96.0;
 /// With as many files or fewer the list is not worth its room.
 pub(crate) const FEW_FILES: usize = 8;
 pub(crate) const DIALOG: f32 = 440.0;
-/// The card of the settings, and the column of the titles of its parts.
-pub(crate) const SETTINGS: f32 = 640.0;
-pub(crate) const SETTING_TITLE: f32 = 144.0;
+/// The card of the settings, and what of them is in view at once, on each of their pages.
+pub(crate) const SETTINGS: f32 = 520.0;
+pub(crate) const SETTINGS_TALL: f32 = 520.0;
 pub(crate) const SEGMENTED: f32 = 28.0;
+/// How wide three choices of one word are together, each with room for the check.
+pub(crate) const CHOICES: f32 = 288.0;
 pub(crate) const APPROVAL: f32 = 600.0;
 /// The space around the card of an approval, and the least width of its buttons.
 pub(crate) const APPROVAL_MARGIN: f32 = 24.0;
@@ -62,10 +63,16 @@ pub(crate) const ANSWER: f32 = 88.0;
 pub(crate) const APPROVAL_LEAST: f32 = 320.0;
 /// The names of the fields of an approval.
 pub(crate) const FIELD: f32 = 112.0;
-/// The short names of what is said of a maker, in small letters.
-pub(crate) const TERM: f32 = 72.0;
-/// The width of a shortcut in the list of them.
-pub(crate) const KEYS: f32 = 128.0;
+/// The same in a window that has less room.
+pub(crate) const FIELD_LEAST: f32 = 80.0;
+/// The id of a commit in the code font, whole.
+pub(crate) const ID: f32 = 280.0;
+/// The names of facts in a list of them. What they are begins at one edge.
+pub(crate) const TERM: f32 = 96.0;
+/// A line of the help.
+pub(crate) const HELP_ROW: f32 = 28.0;
+/// A column of prices.
+pub(crate) const PRICE: f32 = 64.0;
 pub(crate) const INPUT_ROWS: (usize, usize) = (1, 6);
 
 /// The most letters of a Korean word that a line keeps together.
@@ -84,7 +91,9 @@ pub(crate) const S3: f32 = 12.0;
 pub(crate) const S4: f32 = 16.0;
 pub(crate) const S5: f32 = 24.0;
 /// Above a section of a panel, so that each one reads as a block.
-pub(crate) const SECTION: f32 = 32.0;
+pub(crate) const SECTION: f32 = S5;
+/// A row of a list in a panel: with one line, and with what is said of it below.
+pub(crate) const ITEM: (f32, f32) = (32.0, 48.0);
 
 /// A line of the column at the side.
 pub(crate) const SIDE_ROW: f32 = 32.0;
@@ -93,8 +102,16 @@ pub(crate) const FOUND_ROW: f32 = 52.0;
 pub(crate) const TOOL_ROW: f32 = 28.0;
 /// The height of a button.
 pub(crate) const BUTTON: f32 = 32.0;
+/// How much of the ink is on the ground of a button without one, under the pointer and pressed.
+pub(crate) const WASH: [f32; 2] = [0.06, 0.1];
+/// From its edge to its words.
+pub(crate) const BUTTON_PAD: f32 = S3;
+/// A field for a short number.
+pub(crate) const NUMBER: f32 = 72.0;
 /// A row of the settings: a switch or a shortcut.
 pub(crate) const SETTING_ROW: f32 = 32.0;
+/// At the right edge of such a row, for the switch and the space before it.
+pub(crate) const SWITCH: f32 = 48.0;
 /// The highest that the reason of a notice gets before it scrolls.
 pub(crate) const NOTICE: f32 = 120.0;
 /// The same for one whose explanation the user opened: what fits the smallest window.
@@ -121,6 +138,8 @@ pub(crate) const FIRST: f32 = 1e6;
 /// A button in a row of small words.
 pub(crate) const QUIET: f32 = 24.0;
 pub(crate) const ICON: f32 = 16.0;
+/// The cap of a key with one sign, whatever its letter: the widest is that of the command key.
+pub(crate) const CAP: f32 = 24.0;
 /// The side of the box of a choice that is on or off.
 pub(crate) const CHECK: f32 = 16.0;
 /// How far the sign of PieCrust's own words is out in the margin: the icon and the gap to them.
@@ -132,7 +151,7 @@ pub(crate) const OUTPUT_LINES: usize = 17;
 /// The lines at the end of an output that a job shows.
 pub(crate) const JOB_LINES: usize = 8;
 /// How soft the edge is under which a list goes on.
-pub(crate) const FADE: f32 = 16.0;
+pub(crate) const FADE: f32 = 8.0;
 /// How strong the ink of the shell is where it asks for dim, and the ground of its caret, which
 /// lets the letter under it be read.
 pub(crate) const DIM_INK: f32 = 0.65;
@@ -156,10 +175,15 @@ pub(crate) const FEW_STEPS: usize = 2;
 pub(crate) const EMPTY_BELOW: f32 = 1.2;
 /// The line between two pages.
 pub(crate) const HAIR: f32 = 1.0;
-/// The line before words that come from the sandbox, among words that do not.
+/// The line before words that come from the sandbox, among words that do not. And the one under
+/// the tab that is chosen.
 pub(crate) const QUOTE: f32 = 2.0;
 /// The least width of the menu.
 pub(crate) const MENU: f32 = 208.0;
+/// One whose items have long names, or something after them.
+pub(crate) const WIDE_MENU: f32 = 264.0;
+/// From where the words of a menu begin to where the mark of an item does, less than its width.
+pub(crate) const MENU_MARK: f32 = 42.0;
 /// The menu of the slash commands, and at most.
 pub(crate) const COMMANDS: (f32, f32) = (400.0, 280.0);
 /// This far from the end the way back to it shows.
@@ -232,6 +256,8 @@ pub(crate) const TITLE: TextStyle = TextStyle::new(26.0, STRONG).lh(34.0).tracki
 pub(crate) const APPROVAL_TITLE: TextStyle = TextStyle::new(20.0, STRONG).lh(28.0).tracking(-0.2);
 /// A host, a path or an argument that is agreed to.
 pub(crate) const APPROVAL_VALUE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22.0).mono();
+/// What an approval warns of.
+pub(crate) const WARNS: TextStyle = TextStyle::new(14.0, REGULAR).lh(22.0);
 /// The title of a dialog, and a sum that stands for a panel.
 pub(crate) const DIALOG_TITLE: TextStyle = TextStyle::new(18.0, STRONG).lh(26.0).tracking(-0.18);
 /// The title of a panel, and of the conversation beside it.
@@ -242,16 +268,22 @@ pub(crate) const BODY_STRONG: TextStyle = TextStyle::new(16.0, STRONG).lh(26.0);
 pub(crate) const UI: TextStyle = TextStyle::new(14.0, REGULAR).lh(20.0);
 /// Sentences in panels and dialogs.
 pub(crate) const NOTE: TextStyle = TextStyle::new(14.0, REGULAR).lh(22.0);
+/// What explains something: a size below what it explains.
+pub(crate) const ABOUT: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0);
 /// What is pressed: the words of a button, a line that opens.
 pub(crate) const LABEL: TextStyle = TextStyle::new(14.0, REGULAR).lh(20.0);
 pub(crate) const UI_STRONG: TextStyle = TextStyle::new(14.0, STRONG).lh(20.0);
 /// A fact in one line, in the smallest text there is. All digits of the font are as wide.
 pub(crate) const SMALL: TextStyle = TextStyle::new(12.0, REGULAR).lh(18.0);
 pub(crate) const SMALL_STRONG: TextStyle = TextStyle::new(12.0, STRONG).lh(18.0);
-/// The count on an icon, the one thing smaller than that. Its tooltip says it in words.
-pub(crate) const COUNT: TextStyle = TextStyle::new(10.0, STRONG).lh(14.0);
 pub(crate) const DOT: f32 = 6.0;
+pub(crate) const PROGRESS: f32 = 4.0;
+/// The shield of the card that asks for a yes.
+pub(crate) const SEAL: f32 = 20.0;
 pub(crate) const CODE: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0).mono();
+/// What a Hangul syllable of the code font gives up of each of its two cells, as a part of the
+/// size: they are 1.056, and it needs 0.892, as in the font of the text.
+pub(crate) const HANGUL_IN_CODE: f32 = -0.082;
 /// The shell. Its lines stand close, as those of a terminal do.
 pub(crate) const TERMINAL: TextStyle = TextStyle::new(13.0, REGULAR).lh(18.0).mono();
 /// The width of a Latin letter in it and the height of a line. A Hangul syllable is two cells.
@@ -277,8 +309,6 @@ pub(crate) struct Bg {
     pub critical_weak: Color,
     /// Behind a mark that is on.
     pub positive_weak: Color,
-    /// Only the approval of a host, to keep the kinds of an approval apart.
-    pub informative_weak: Color,
     pub warning_weak: Color,
 }
 
@@ -313,6 +343,8 @@ pub(crate) struct Kit {
     pub fg: Fg,
     pub bg: Bg,
     pub stroke: Stroke,
+    /// The system shows its scroll bars for as long as there is more.
+    pub bars: bool,
     /// The inks and grounds of the shell, by their numbers from 1. None of them is a colour of
     /// the card of an approval.
     pub term: [Color; 16],
@@ -341,7 +373,7 @@ impl Kit {
             basement: ground([
                 (0xF6F6F6, 0x101010),
                 (0xECECEC, 0x1F1F1F),
-                (0xE2E2E2, 0x292929),
+                (0xE6E6E6, 0x292929),
             ]),
             default: ground([
                 (0xFFFFFF, 0x1A1A1A),
@@ -351,12 +383,12 @@ impl Kit {
             floating: ground([
                 (0xFFFFFF, 0x262626),
                 (0xF2F2F2, 0x303030),
-                (0xE8E8E8, 0x383838),
+                (0xE6E6E6, 0x383838),
             ]),
             neutral_weak: ground([
-                (0xF2F2F2, 0x303030),
-                (0xE9E9E9, 0x383838),
-                (0xDFDFDF, 0x3D3D3D),
+                (0xF2F2F2, 0x2E2E2E),
+                (0xECECEC, 0x343434),
+                (0xE6E6E6, 0x383838),
             ]),
             accent_solid: ground([
                 (0x171717, 0xEDEDED),
@@ -370,13 +402,12 @@ impl Kit {
             ]),
             critical_weak: one(0xFDF0F0, 0x322323),
             positive_weak: one(0xEDFAF6, 0x202926),
-            informative_weak: one(0xEFF6FF, 0x1B2A3D),
             warning_weak: one(0xFFF6DB, 0x2E2819),
         };
         let mut fg = Fg {
             neutral: one(0x171717, 0xEDEDED),
             muted: one(0x525252, 0xB4B4B4),
-            subtle: one(0x5E5E5E, 0xA8A8A8),
+            subtle: one(0x676767, 0xA2A2A2),
             disabled: one(0xADADAD, 0x5E5E5E),
             accent: blue,
             on_accent: one(0xFFFFFF, 0x141414),
@@ -422,6 +453,7 @@ impl Kit {
             fg,
             bg,
             stroke,
+            bars: env.increased_contrast,
             term,
         }
     }
@@ -436,7 +468,9 @@ pub(crate) fn kit<S>(cx: &Cx<S>, dark: Option<bool>) -> Rc<Kit> {
     // Not every system repaints a window in the scheme that it was told to have.
     env.dark = dark.unwrap_or(env.dark);
     let kit = THEME.with(|theme| theme.kit(&env));
-    Rc::new(Kit::over(kit, &env))
+    let mut kit = Kit::over(kit, &env);
+    kit.bars |= !cx.overlay_scroll_bars();
+    Rc::new(kit)
 }
 
 #[cfg(test)]
@@ -474,7 +508,7 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
     k.c.bg_deep = bg.basement.rest;
     k.c.layer_01 = bg.neutral_weak.rest;
     // The track of a switch that is off.
-    k.c.layer_04 = stroke.contrast;
+    k.c.layer_04 = stroke.weak;
     k.c.surface_raised = bg.floating.rest;
     // The row that the keyboard is on has to be seen in a menu too.
     k.c.hover = bg.floating.hover;
@@ -547,7 +581,9 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
     // The items of a menu take this one, and the words of a field.
     k.ty.ui_compact = UI;
     k.ty.small = SMALL;
-    k.ty.small_medium = SMALL_STRONG;
+    // The name of a group in a menu, which is a label as any other.
+    k.ty.small_medium = SMALL;
+    k.glyph.caret_right = &rune_kit::glyphs::CHEVRON_RIGHT;
     k.ty.body = BODY;
     k.ty.body_medium = BODY_STRONG;
     k.ty.text_small = UI;
@@ -566,11 +602,13 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
     k.metrics.button = Some(BySize {
         extra_large: ButtonMetrics {
             radius: k.radius.md,
+            padding_x: BUTTON_PAD,
             ..ButtonMetrics::kit(&k).extra_large
         },
         large: ButtonMetrics {
             height: BUTTON,
             radius: k.radius.md,
+            padding_x: BUTTON_PAD,
             ..ButtonMetrics::kit(&k).large
         },
         ..ButtonMetrics::kit(&k)
@@ -598,6 +636,8 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
         border_width: HAIR,
         border_color: Some(edge),
         padding: S1,
+        // rune marks with a dot what is chosen. `chosen` draws a check in its place.
+        check_color: Some(Color::TRANSPARENT),
         ..MenuMetrics::kit(&k)
     });
     // The list of commands and files takes this one.
@@ -643,11 +683,19 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
         inset: 2.0,
         ..SegmentedMetrics::kit(&k)
     });
-    k.metrics.switch_look = Some(SwitchLook::flat(&k));
+    // Its edge tells it from the page while it is off.
+    k.metrics.switch_look = Some(SwitchLook {
+        track_border: HAIR,
+        track_border_off: stroke.contrast,
+        ..SwitchLook::flat(&k)
+    });
     k.metrics.segmented_look = Some(SegmentedLook {
-        track_fill: bg.floating.pressed,
-        indicator_fill: bg.accent_solid.rest,
-        active_ink: fg.on_accent,
+        track_fill: Color::TRANSPARENT,
+        track_border_width: HAIR,
+        track_border_color: edge,
+        indicator_fill: bg.floating.rest,
+        indicator_border_width: 0.0,
+        active_ink: fg.neutral,
         inactive_ink: fg.muted,
         ..SegmentedLook::flat(&k)
     });

@@ -41,10 +41,12 @@ fn cp26_cost_panel_leaves_out_a_line_a_note_or_a_switch() {
     assert!(header.starts_with("비용 "), "{header}");
     assert!(header.ends_with(Cost::SOURCE.label()), "{header}");
     let mut parts = vec!["지금까지".to_owned()];
-    parts.extend(cost.lines());
+    parts.push(format!("{} (추정)", cost.sum()));
+    let facts = cost.facts().into_iter();
+    parts.extend(facts.map(|(name, value)| format!("{name}: {value}")));
     parts.extend(["한도", "한도 정하기", "한도 없이 계속하기"].map(str::to_owned));
     for group in cost.groups() {
-        parts.extend([group.title.to_owned(), group.note]);
+        parts.extend([group.title, &group.note, group.more].map(str::to_owned));
         for switch in group.switches {
             let state = if switch.on { "켜짐" } else { "꺼짐" };
             parts.push(format!("{} {state} {}", switch.name, switch.about));
@@ -95,7 +97,7 @@ fn cp26_panel_shows_an_old_state_or_the_mark_moves_to_another_choice() {
     ui.app.update(Update::Event(Event::Costs(none.clone())));
     assert!(ui.app.needs_frame());
     ui.draw();
-    assert!(ui.screen().contains("한도 없음"), "{}", ui.screen());
+    assert!(ui.screen().contains("한도: 없음"), "{}", ui.screen());
     assert!(!ui.screen().contains("한도 없이"), "{}", ui.screen());
     // A second Enter does not switch on what costs more.
     ui.key(KeyCode::Enter, NONE);
@@ -307,7 +309,7 @@ fn cp26_fast_mode_is_not_said_or_is_said_when_it_is_off() {
 
 #[test]
 fn cp26_tui_switch_for_advice_says_no_price_or_sends_another_order() {
-    const NAME: &str = "더 센 모델에게 조언받기";
+    const NAME: &str = "더 강한 모델에게 조언받기";
     let off = fixtures::costs();
     let on = Cost {
         advice: true,
@@ -376,4 +378,52 @@ fn issue_208_cost_same_batch_down_and_enter_sends_nothing() {
     assert_eq!(ui.sent(), []);
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), limit(None));
+}
+
+#[test]
+fn cp26_wait_for_money_is_hidden_or_cannot_be_stopped() {
+    let waits = |busy| {
+        Event::Costs(Cost {
+            busy,
+            ..fixtures::costs()
+        })
+    };
+    for (width, height) in [(80, 24), (60, 12)] {
+        let mut ui = Ui::after(width, height, [Event::RunStarted, waits(true)]);
+        let screen = ui.screen();
+        // What it waits for is there on a narrow screen too.
+        let words = "다른 요청이 남은 금액을 잡고 있어";
+        assert!(screen.contains(words), "{screen}");
+        assert!(screen.contains("Esc 중단"), "{screen}");
+        ui.events([waits(false)]);
+        assert!(!ui.screen().contains("다른 요청"), "{}", ui.screen());
+        ui.events([waits(true)]);
+        ui.key(KeyCode::Esc, NONE);
+        assert!(matches!(ui.sent()[..], [Command::Abort(_)]));
+    }
+
+    // It comes before all else that the line says, which a narrow screen cuts.
+    let parts = [("하나", "첫째"), ("둘", "둘째")].map(|(a, b)| (a.to_owned(), b.to_owned()));
+    let mut events = fixtures::dividing(&parts);
+    let model = Model {
+        id: Text::new("claude-opus-5-5"),
+        name: Text::new("Claude Opus 5.5"),
+    };
+    let effort = Effort::Medium;
+    let model = Some(model);
+    events.push(Event::Reported(Report::Uses { model, effort }));
+    events.extend([Event::RunStarted, waits(false)]);
+    let mut ui = Ui::after(60, 24, events);
+    assert!(
+        ui.screen().contains("빠른 모드 · 에이전트가"),
+        "{}",
+        ui.screen()
+    );
+    ui.events([waits(true)]);
+    let (row, _) = ui.find("다른 요청이 남은 금액을 잡고 있어").unwrap();
+    let line = ui.rows().swap_remove(row);
+    assert!(
+        line.contains("/비용") && !line.contains("/나누기"),
+        "{line}"
+    );
 }

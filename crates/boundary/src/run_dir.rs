@@ -10,12 +10,11 @@
 //! session process could then keep it from every later start. The run directory is closed inside.
 
 use std::collections::BTreeSet;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,6 +25,7 @@ use crate::repositories;
 use crate::start::{
     O_DIRECTORY, O_NOFOLLOW, O_NOFOLLOW_ANY, O_NONBLOCK, private_file, replace, small_text,
 };
+use crate::steps::step;
 
 /// Where pi writes its record of the conversation, in the session directory.
 pub(crate) const RECORD: &str = "sessions/record.jsonl";
@@ -37,7 +37,7 @@ const MAX_PATH: u64 = 1024;
 const MAX_RECORD: u64 = 256 << 20;
 /// How long the next process of a session waits for another start that removes what the last one
 /// left. Longer than a start does so.
-const LOCK_PATIENCE: Duration = Duration::from_secs(30);
+const LOCK_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 /// Directories that one start takes away at most. Each needs a descriptor meanwhile.
 const MOST_LEFT: usize = 64;
 /// The ports that may not be given again, one in each line. Written before pi starts, so that a
@@ -70,16 +70,17 @@ impl Directory {
     /// Fails if it is not there.
     ///
     /// Another start may be at it and bring out the record, so this waits. It does not wait for
-    /// ever: that process may have been stopped.
+    /// ever: that process may have been stopped. Nobody goes on without the lock then. The other
+    /// one may do so later, and would put the old record in the place of the one that has grown.
     pub(crate) fn left(path: PathBuf) -> io::Result<Self> {
         let lock = open_lock(&path)?;
-        let same_lock = lock.try_clone()?;
-        let (locked, waiting) = mpsc::sync_channel(1);
-        thread::spawn(move || drop(locked.send(same_lock.lock())));
-        drop(waiting.recv_timeout(LOCK_PATIENCE));
+        let is_ours = lock_until(&lock, Instant::now() + LOCK_PATIENCE)?;
         if !is_directory(&path) {
             drop(fs::remove_file(lock_of(&path)));
             return Err(io::ErrorKind::NotFound.into());
+        }
+        if !is_ours {
+            return Err(io::Error::other("다른 세션이 붙잡고 있습니다"));
         }
         Ok(Self {
             path,
@@ -123,7 +124,10 @@ impl Directory {
         let recorded = keep_record(&self.path);
         // Both can take long, and the user waits.
         let (brought, disarmed) = thread::scope(|scope| {
-            let disarming = scope.spawn(|| repositories::disarm(&self.path, until));
+            let disarming = scope.spawn(|| {
+                let _step = step("end: repositories of the session");
+                repositories::disarm(&self.path, until)
+            });
             let brought = commits.and_then(|commits| match commits {
                 Some(commits) => commits.bring_all_out_within(patience()),
                 None => Ok(Vec::new()),
@@ -154,6 +158,7 @@ impl Directory {
             stays = Some(Stays::Record(error.to_string()));
         }
         if stays.is_none() {
+            let _step = step("end: removal");
             let removed = piecrust_sandbox::remove(&self.path, patience());
             stays = removed.err().map(|error| Stays::Files(error.to_string()));
         }
@@ -310,7 +315,7 @@ fn open_lock(directory: &Path) -> io::Result<File> {
         .open(lock_of(directory))
 }
 
-fn open_directory(path: &Path) -> io::Result<File> {
+pub(crate) fn open_directory(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
         .custom_flags(O_DIRECTORY | O_NOFOLLOW)
@@ -322,6 +327,22 @@ pub(crate) fn locked(run_dir: &Path) -> io::Result<File> {
     let lock = open_directory(run_dir)?;
     lock.lock()?;
     Ok(lock)
+}
+
+/// Takes this lock, and waits for another process that has it, but not beyond `until`. `false` if
+/// that one still has it.
+///
+/// It looks again and again. A thread that blocks in the system could not be called back: it would
+/// take the lock after everybody has given up.
+pub(crate) fn lock_until(lock: &File, until: Instant) -> io::Result<bool> {
+    const LOOK: Duration = Duration::from_millis(20);
+    loop {
+        match lock.try_lock() {
+            Err(TryLockError::WouldBlock) if Instant::now() < until => thread::park_timeout(LOOK),
+            Err(TryLockError::WouldBlock) => return Ok(false),
+            taken => return taken.map(|()| true).map_err(io::Error::from),
+        }
+    }
 }
 
 /// The ports of sessions that live, that were killed, or that ended with possible survivors. Code

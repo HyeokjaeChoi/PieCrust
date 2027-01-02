@@ -37,7 +37,8 @@ use piecrust_policy::path::commit_touches_closed;
 use piecrust_sandbox::{Reading, Work, read_repository};
 
 use crate::commits::{Brought, Kept, Landed, NotBrought};
-use crate::repository::{Answer, Host, make, problem, write_whole};
+use crate::repository::{Answer, Host, beside, make, problem, write_whole};
+use crate::steps::step;
 
 /// The largest bundle that is taken, in bytes.
 const BUNDLE_LIMIT: u64 = 2 << 30;
@@ -401,11 +402,6 @@ impl Commits {
         })
     }
 
-    /// See [`Host::uses_lfs`]. Only for the start: it blocks while commits come out.
-    pub fn uses_lfs(&self) -> bool {
-        self.0.lock().is_ok_and(|session| session.host.uses_lfs())
-    }
-
     /// The file with what the user keeps out of this repository alone.
     pub(crate) fn excludes(&self) -> PathBuf {
         let session = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -431,6 +427,7 @@ impl Commits {
     }
 
     fn bring(&self, all: bool, patience: Duration) -> Result<Vec<Brought>, NotBrought> {
+        let _step = step("commits out");
         let broken = |_| NotBrought::Failed("앞선 시도가 도중에 끊겼습니다".to_owned());
         let mut session = self.0.lock().map_err(broken)?;
         session.host.until = Instant::now() + patience;
@@ -457,8 +454,9 @@ impl Commits {
 
 impl Session {
     fn bring_out(&mut self, all: bool) -> Result<Vec<Brought>, NotBrought> {
-        let mut listed = self.list()?;
-        let stash = if all { self.stash()? } else { Vec::new() };
+        let stash = || if all { self.stash() } else { Ok(Vec::new()) };
+        let (stash, listed) = beside(stash, || self.list());
+        let (mut listed, stash) = (listed?, stash?);
         listed.extend(stash.iter().cloned());
         if listed != self.seen {
             // ponytail: takes all commits of the session again each time, not only the new
@@ -541,6 +539,7 @@ impl Session {
 
     /// Every entry of the session's stash, the newest first.
     fn stash(&self) -> Result<Vec<(String, String)>, NotBrought> {
+        only_files_in(&self.session_dir.join(PRIVATE))?;
         let there = ["for-each-ref", "--format=%(objectname)", STASH];
         let entries = ["rev-list", "--walk-reflogs", STASH, "--"];
         let (found, newest) = self.confined(
@@ -697,6 +696,7 @@ impl Session {
             developer_dir: &self.developer_dir,
             helper: &self.helper,
         };
+        let _step = step("a git in a sandbox");
         let mut running = read_repository(&reading, arguments).map_err(problem)?;
         if let Some(mut stdin) = running.stdin.take().filter(|_| !input.is_empty()) {
             // git answers before it has read everything. This ends when git does.

@@ -48,6 +48,69 @@ pub(crate) fn alive(pid: i32) -> bool {
     unsafe { libc::getpgid(pid) != -1 }
 }
 
+/// Every process there is, as the system had them at one moment. `None` if it does not say all of
+/// them. It may say so inside the sandbox too, where `proc_listallpids` may not.
+pub(crate) fn processes() -> Option<Vec<i32>> {
+    processes_after(|| ())
+}
+
+/// The same, with something that happens between its two calls.
+pub(crate) fn processes_after(between: impl FnOnce()) -> Option<Vec<i32>> {
+    /// `struct kinfo_proc`, and `p_pid` in it: <sys/sysctl.h>, the same on both kinds of Mac.
+    const ENTRY: usize = 648;
+    const PID: std::ops::Range<usize> = 40..44;
+    /// For those that begin between the two calls. With more, the second fails.
+    const MORE: usize = 64 * ENTRY;
+    let ask = |into: *mut u8, size: &mut usize| {
+        let mut name = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_ALL];
+        // SAFETY: `name` holds the three integers whose count is passed. `into` is null, and then
+        // only the size is written, or writable for `size` bytes. The null pointer with length 0
+        // sets no new value.
+        done(unsafe {
+            let name = name.as_mut_ptr();
+            libc::sysctl(name, 3, into.cast(), size, std::ptr::null_mut(), 0)
+        })
+    };
+    let mut size = 0;
+    ask(std::ptr::null_mut(), &mut size).ok()?;
+    size += MORE;
+    between();
+    let mut table = vec![0_u8; size];
+    ask(table.as_mut_ptr(), &mut size).ok()?;
+    table.truncate(size);
+    let pid = |entry: &[u8; ENTRY]| Some(i32::from_ne_bytes(entry.get(PID)?.try_into().ok()?));
+    let mut pids: Vec<i32> = table.as_chunks().0.iter().filter_map(pid).collect();
+    // Else it is no table of processes as this knows it.
+    if !pids.contains(&std::process::id().cast_signed()) {
+        return None;
+    }
+    // The kernel itself, and launchd.
+    pids.retain(|pid| *pid > 1);
+    Some(pids)
+}
+
+/// The pid that the system gives now. macOS gives them in order, and begins again at the low ones.
+pub(crate) fn next_pid() -> Option<i32> {
+    // SAFETY: the child does nothing but what is in the next branch.
+    let pid = unsafe { libc::fork() };
+    if pid == 0 {
+        // SAFETY: _exit takes no lock and runs nothing of this program.
+        unsafe { libc::_exit(0) };
+    }
+    if pid < 0 {
+        return None;
+    }
+    // Code in the same sandbox may have stopped it, and then it would never end.
+    drop(signal(pid, libc::SIGKILL));
+    // SAFETY: a null pointer asks for no status.
+    while unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) } == -1 {
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return None;
+        }
+    }
+    Some(pid)
+}
+
 /// The session that a process belongs to, by the pid of the process that opened it. A pid is
 /// not given again while a session bears it.
 pub(crate) fn session_of(pid: i32) -> Option<i32> {
@@ -185,6 +248,21 @@ fn open_descriptors() -> io::Result<Vec<c_int>> {
     std::fs::read_dir("/dev/fd")?.map(number).collect()
 }
 
+/// The descriptors that this process has open. `None` if the system does not say all of them, or
+/// there are too many. It neither allocates nor takes a lock.
+fn open_in_child(into: &mut [libc::proc_fdinfo]) -> Option<&[libc::proc_fdinfo]> {
+    let size = c_int::try_from(size_of_val(into)).ok()?;
+    let buffer = into.as_mut_ptr().cast();
+    // This is no more than getpid.
+    let own = std::process::id().cast_signed();
+    // SAFETY: the buffer is writable for `size` bytes.
+    let written = unsafe { libc::proc_pidinfo(own, libc::PROC_PIDLISTFDS, 0, buffer, size) };
+    // 0 is an error. A full buffer may be one that was too small.
+    let written = usize::try_from(written).ok().filter(|_| written < size)?;
+    into.get(..written / size_of::<libc::proc_fdinfo>())
+        .filter(|open| !open.is_empty())
+}
+
 /// Makes the child lead a new session, without a controlling terminal, and hands it its end of
 /// the lifeline as descriptor 3. The caller keeps `lifeline` open until the child runs. No other
 /// descriptor above it that this process opened reaches the program: std marks its own, but a
@@ -193,19 +271,32 @@ fn open_descriptors() -> io::Result<Vec<c_int>> {
 pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
     let source = lifeline.as_raw_fd();
     let earlier = EARLIER_DESCRIPTORS.get().copied();
+    // The child must not allocate. More than these are rare, and take longer.
+    let mut open = [const {
+        libc::proc_fdinfo {
+            proc_fd: 0,
+            proc_fdtype: 0,
+        }
+    }; 1024];
     let enter = move || {
         // SAFETY: setsid takes no argument and touches no memory.
         if unsafe { libc::setsid() } == -1 {
             return Err(io::Error::last_os_error());
         }
-        // Before the limit sinks: a descriptor may lie above the new one. With no limit at all this
-        // is what the system lets one process have, some ten or hundred thousand quick calls.
-        // SAFETY: getdtablesize takes no argument and touches no memory.
-        let limit = unsafe { libc::getdtablesize() };
-        for descriptor in LIFELINE + 1..limit {
-            // SAFETY: F_SETFD takes an integer and touches no memory. Of a number that is not open
-            // it changes nothing.
-            unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) };
+        let close = |descriptor| {
+            if descriptor > LIFELINE {
+                // SAFETY: F_SETFD takes an integer and touches no memory. Of a number that is not
+                // open it changes nothing.
+                unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) };
+            }
+        };
+        // Before the limit sinks: a descriptor may lie above the new one.
+        match open_in_child(&mut open) {
+            Some(open) => open.iter().for_each(|open| close(open.proc_fd)),
+            // With no limit at all this is what the system lets one process have: some hundred
+            // thousand quick calls, which take 15 ms.
+            // SAFETY: getdtablesize takes no argument and touches no memory.
+            None => (0..unsafe { libc::getdtablesize() }).for_each(close),
         }
         if let Some(earlier) = earlier {
             // SAFETY: setrlimit reads one `rlimit` through a pointer that is valid for the call.
@@ -215,8 +306,8 @@ pub(crate) fn detach(command: &mut Command, lifeline: &UnixStream) {
         done(unsafe { libc::dup2(source, LIFELINE) })
     };
     // SAFETY: the closure runs in the forked child before exec. It calls only setsid,
-    // getdtablesize, fcntl, setrlimit and dup2, which are system calls that take no lock, and
-    // `last_os_error` reads errno without allocating.
+    // getpid, proc_pidinfo, getdtablesize, fcntl, setrlimit and dup2, which are system calls that
+    // take no lock, and `last_os_error` reads errno without allocating.
     unsafe { command.pre_exec(enter) };
 }
 
@@ -307,6 +398,21 @@ pub(crate) fn remove_variables(names: &[OsString]) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    /// The end of a session goes by it. Without it every pid is asked instead, which takes twenty
+    /// times as long.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a harmless program stands for the one inside"
+    )]
+    fn cp08_process_is_not_in_the_table_of_the_system() {
+        let mut child = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let there = processes();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(there.unwrap().contains(&child.id().cast_signed()));
+    }
+
     /// std marks every descriptor that it opens, and a library may not.
     #[test]
     #[expect(
@@ -330,6 +436,12 @@ mod tests {
             head.output().unwrap().stdout
         };
         assert_eq!(read(true), b"");
+        // More than the system can say at once.
+        let many: Vec<_> = (0..1100)
+            .map_while(|_| File::open("/dev/null").ok())
+            .collect();
+        assert_eq!(read(true), b"", "{} more", many.len());
+        drop(many);
         // The twin.
         assert_eq!(read(false), b"\0\0\0");
     }

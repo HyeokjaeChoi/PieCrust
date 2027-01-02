@@ -115,10 +115,15 @@ fn unfit(goal: &str) -> Option<&'static str> {
 fn limit(cost: &Cost) -> Option<String> {
     match cost.limit {
         None => Some(NO_LIMIT.to_owned()),
-        Some(_) => cost
-            .lines()
-            .into_iter()
-            .find(|fact| fact.starts_with("한도")),
+        Some(_) => {
+            let kept = ["한도", "남은 금액"];
+            let facts = cost.facts().into_iter();
+            let facts = facts.filter(|(name, _)| kept.contains(name));
+            let facts: Vec<String> = facts
+                .map(|(name, value)| format!("{name} {value}"))
+                .collect();
+            (!facts.is_empty()).then(|| facts.join(", "))
+        }
     }
 }
 
@@ -234,7 +239,7 @@ impl Page {
             };
             lines.push(line(goal.state(), style));
         }
-        if session.goal_waits() {
+        if session.waits_for_money() {
             lines.push(line(WAITS, theme::BUSY));
         }
         if session.plans() {

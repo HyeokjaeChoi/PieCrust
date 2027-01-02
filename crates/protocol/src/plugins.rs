@@ -301,7 +301,7 @@ impl File {
         if self.runs {
             title.push_str(" · 실행 파일");
         }
-        title.push_str(&format!(" · {}바이트", self.size));
+        title.push_str(&format!(" · {}", crate::size(self.size)));
         if self.changed.is_some() {
             title.push_str(" · 바뀜");
         }
@@ -536,5 +536,7 @@ mod tests {
         assert_eq!(file.title(), "\"a.sh\" · 3바이트");
         (file.runs, file.changed) = (true, Some(Text::new("+x")));
         assert_eq!(file.title(), "\"a.sh\" · 실행 파일 · 3바이트 · 바뀜");
+        file.size = 5120;
+        assert!(file.title().contains(" · 5 KiB · "), "{}", file.title());
     }
 }

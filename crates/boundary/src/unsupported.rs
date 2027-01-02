@@ -287,6 +287,10 @@ impl Started {
         match self.never {}
     }
 
+    pub fn slow_end(&self) -> bool {
+        match self.never {}
+    }
+
     pub fn without_git(&self) -> Option<&WithoutGit> {
         match self.never {}
     }

@@ -1,13 +1,13 @@
 //! The buttons that pages get: those of `rune_kit`, which also shrink a little while pressed.
 //! Their methods have the names and signatures of `rune_kit`, with what pages use of them.
 
-use rune::{El, Icon, IntoPressHandler};
+use rune::{Color, El, Icon, IntoPressHandler};
 use rune_kit::{ButtonSkin, ButtonVariant, ControlSize, IconButtonVariant};
 
 use super::theme::{self, Kit};
 
 macro_rules! pressed {
-    ($name:ident, $variant:ty) => {
+    ($name:ident, $variant:ty, $disabled:expr) => {
         pub(crate) struct $name {
             inner: rune_kit::$name,
             /// By which rune knows it again. Without one the keyboard stays at its place in the
@@ -17,6 +17,8 @@ macro_rules! pressed {
             answers: bool,
             disabled: bool,
             aria_disabled: bool,
+            flush: bool,
+            skin: Option<Box<dyn FnOnce(ButtonSkin) -> ButtonSkin>>,
         }
 
         impl $name {
@@ -27,6 +29,8 @@ macro_rules! pressed {
                     answers: false,
                     disabled: false,
                     aria_disabled: false,
+                    flush: false,
+                    skin: None,
                 }
             }
 
@@ -60,7 +64,7 @@ macro_rules! pressed {
                 mut self,
                 skin: impl FnOnce(ButtonSkin) -> ButtonSkin + 'static,
             ) -> Self {
-                self.inner = self.inner.skin_with(skin);
+                self.skin = Some(Box::new(skin));
                 self
             }
 
@@ -70,10 +74,22 @@ macro_rules! pressed {
             }
 
             pub(crate) fn build(self, k: &Kit) -> El {
-                let still = self.answers || self.disabled || self.aria_disabled;
-                let mut button = self.inner.build(k);
+                let disabled = self.disabled || self.aria_disabled;
+                let still = self.answers || disabled;
+                let mut inner = self.inner;
+                if let Some(skin) = self.skin {
+                    let off = disabled.then(|| $disabled(k));
+                    inner = inner.skin_with(move |rest| match off {
+                        Some(off) => off(skin(rest)),
+                        None => skin(rest),
+                    });
+                }
+                let mut button = inner.build(k);
                 if let Some(key) = self.key {
                     button = button.key(key);
+                }
+                if self.flush {
+                    button = button.ml(-theme::BUTTON_PAD);
                 }
                 if still {
                     button
@@ -112,8 +128,33 @@ macro_rules! pressed {
     };
 }
 
-pressed!(Button, ButtonVariant);
-pressed!(IconButton, IconButtonVariant);
+/// A button with words that does nothing now: faint words, and a light edge in place of a ground.
+/// It is as large as it will be.
+fn faint(k: &Kit) -> impl FnOnce(ButtonSkin) -> ButtonSkin + use<> {
+    let (ink, edge) = if k.is_increased_contrast() {
+        (k.fg.subtle, k.stroke.contrast)
+    } else {
+        (k.fg.disabled, k.stroke.weak)
+    };
+    move |skin| {
+        let edge = (skin.fill.a > 0.0 || skin.ring.is_some()).then_some((theme::HAIR, edge));
+        skin.fill(Color::TRANSPARENT)
+            .hover(Color::TRANSPARENT)
+            .pressed(Color::TRANSPARENT)
+            .ink(ink)
+            .icon(ink)
+            .ring(edge)
+            .disabled_opacity(1.0)
+    }
+}
+
+/// An icon fades as rune has it.
+fn as_rune(_: &Kit) -> impl FnOnce(ButtonSkin) -> ButtonSkin + use<> {
+    |skin| skin
+}
+
+pressed!(Button, ButtonVariant, faint);
+pressed!(IconButton, IconButtonVariant, as_rune);
 
 #[expect(dead_code, reason = "as above")]
 impl Button {
@@ -124,6 +165,13 @@ impl Button {
 }
 
 impl Button {
+    /// At the left edge of a column the words of a button without a ground stand on the edge, and
+    /// the ground that comes under the pointer reaches out from there.
+    pub(crate) fn flush(mut self) -> Self {
+        self.flush = true;
+        self
+    }
+
     pub(super) fn answers(mut self) -> Self {
         self.answers = true;
         self

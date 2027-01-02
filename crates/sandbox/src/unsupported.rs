@@ -79,6 +79,10 @@ pub fn inside() -> ExitCode {
 }
 
 impl Cleared {
+    pub fn slow_end(&self) -> bool {
+        match self.0 {}
+    }
+
     pub fn spawn(
         self,
         _program: &Path,

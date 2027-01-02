@@ -1,14 +1,18 @@
 use piecrust_client::approval::{Ending, Event as Decision};
 use std::borrow::Cow;
 
+use piecrust_client::browser::{Asks, Browser, Engine, Watched};
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
-use piecrust_client::{Mcp, mcp_servers};
+use piecrust_client::memory::Remember;
+use piecrust_client::parts::Part;
+use piecrust_client::plugins::Manage;
+use piecrust_client::{Mcp, Server, mcp_servers};
 use piecrust_core::status::{Effort, Model, Order, Report, Retry};
 use piecrust_testkit::replay::{checks, found};
 
 use super::*;
 use crate::shared::kit::{ElementInfo, KitEnv, theme};
-use piecrust_core::step;
+use piecrust_core::{Source, step};
 use piecrust_testkit::{FakeVoice, fixtures};
 
 #[test]
@@ -170,7 +174,7 @@ fn cp12_gui_diff_shows_other_lines_than_git() {
         ..fixtures::changes("")
     };
     ui.update(Update::Found(Ask::Changes, Found::Changes(Ok(hides))));
-    ui.click("button", "안 보이는 것 1개");
+    ui.click("button", "표시하지 않은 항목 1개");
     assert!(ui.shows("새 파일이나 폴더: 1개"));
 }
 
@@ -188,11 +192,11 @@ fn cp13_gui_what_the_diff_leaves_out_is_not_said() {
         })),
     ));
     // Whose words these are, and how much the session hid, are in sight while the rest is not.
-    assert!(ui.shows(Changes::SOURCE.words()) && ui.shows("안 보이는 것 2개"));
+    assert!(ui.shows(Changes::SOURCE.words()) && ui.shows("표시하지 않은 항목 2개"));
     assert!(!ui.shows(Changes::LEFT_OUT) && !ui.shows(".gitignore"));
-    ui.click("button", "안 보이는 것 2개");
+    ui.click("button", "표시하지 않은 항목 2개");
     assert!(ui.shows(Changes::LEFT_OUT) && ui.shows("새 파일이나 폴더: 2개"));
-    ui.click("button", "안 보이는 것 2개");
+    ui.click("button", "표시하지 않은 항목 2개");
     assert!(!ui.shows(Changes::LEFT_OUT) && ui.shows(Changes::SOURCE.words()));
 }
 
@@ -209,7 +213,7 @@ fn cp12_gui_diff_hides_that_something_is_missing() {
         })),
     ));
     assert!(ui.shows("너무 깁니다. 여기까지만"));
-    ui.click("button", "안 보이는 것");
+    ui.click("button", "표시하지 않은 항목");
     assert!(ui.shows(Changes::LEFT_OUT));
     assert!(ui.shows("다 확인하지 못했습니다"));
     // There is none, and that does not look like a workspace without a change.
@@ -276,7 +280,7 @@ fn cp12_gui_changed_file_cannot_be_picked_from_the_list() {
         let line = top("listitem", &format!("그대로: {file}.0"));
         let below = line - top("group", "바뀐 줄");
         assert!(
-            (below - theme::BAR - theme::HUNK_HEAD).abs() < 1.0,
+            (below - 2.0 * theme::HUNK_HEAD).abs() < 1.0,
             "file {file}: {below}"
         );
     }
@@ -584,7 +588,8 @@ fn cp12_gui_open_diff_stays_behind_the_run() {
     let closed = [Command::Ask(Ask::Changes), Command::Ask(Ask::Commands)];
     assert_eq!(ui.sent(), closed);
     ui.changes(&fixtures::large_diff(12, 3));
-    assert!(ui.shows("9+"));
+    // The number is in the words of the icon, which has only a dot.
+    assert!(!ui.shows("9+"));
     ui.click("button", "바뀐 내용, 파일 12개");
     assert!(ui.shows("src/file0.rs"));
     ui.update(attached(2, "~/work/site", Session::default()));
@@ -608,19 +613,19 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             "실행 환경",
             'g',
             Some(Ask::Environment),
-            ("웹 검색", "요청에 쓴 모델", 11),
+            ("밖으로 나가는 것", "실행", 6),
         ),
         (
             "브랜치",
             'b',
             Some(Ask::Git),
-            ("이 세션의 커밋", "따로 보관한 커밋", 4),
+            ("이 세션의 커밋", "따로 보관한 커밋", 3),
         ),
         (
             "지침과 기억",
             'i',
             Some(Ask::Instructions),
-            ("AGENTS.md · 내 전역", "PieCrust가 덧붙인 설명", 7),
+            ("에이전트가 받은 지침", "스킬", 3),
         ),
     ] {
         // High enough to build all of it.
@@ -669,11 +674,11 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             let text = &heading.text;
             // Under the bar of the panel the first section has the space of the panel.
             assert!(
-                at == 0 || y - above >= 31.0,
+                at == 0 || y - above >= 23.0,
                 "{text:?}: {} above",
                 y - above
             );
-            assert!((3.5..=8.5).contains(&below), "{text:?}: {below} below");
+            assert!((3.5..=10.5).contains(&below), "{text:?}: {below} below");
         }
     }
 }
@@ -690,12 +695,39 @@ fn cp15_gui_environment_is_not_there_or_out_of_date() {
     let known = fixtures::environment();
     ui.update(found(Ok(Box::new(known.clone()))));
     assert!(ui.shows("밖에서 확인한"));
-    for section in known.sections(None, 0) {
-        assert!(ui.shows(section.title), "{}", section.title);
-        for line in section.lines {
-            assert!(ui.shows(&line), "{line}");
-        }
+    // Each place with what it is for: who may write there, and whose word opened it.
+    let kinds = [
+        (std::slice::from_ref(&known.workspace), "쓰기"),
+        (&known.write, "쓰기"),
+        (&known.read, "읽기"),
+        (&known.domains, "정책"),
+        (&known.approved, "이 세션"),
+        (&known.repositories, "저장소"),
+    ];
+    let mut rows: Vec<(&str, &str)> = Vec::new();
+    for (places, kind) in kinds {
+        rows.extend(places.iter().map(|place| (place.as_str(), kind)));
     }
+    rows.push(("localhost:5432", "포트"));
+    rows.push(("샌드박스", known.sandbox.as_str()));
+    let programs = known.programs.iter();
+    rows.extend(programs.map(|(name, version)| (name.as_str(), version.as_str())));
+    rows.push(("마지막 모델", known.models[0].as_str()));
+    let texts = ui.texts();
+    let mut rest = texts.iter();
+    for (name, kind) in rows {
+        assert!(rest.any(|text| text == name), "{name}: {texts:#?}");
+        assert_eq!(rest.next().map(String::as_str), Some(kind), "{name}");
+    }
+    // What has left is there in the agent's words, apart from ours.
+    for words in [
+        "winnow 1.0 migration",
+        "a small flat icon of a parser, two colors",
+    ] {
+        assert!(texts.iter().any(|text| text == words), "{words}");
+    }
+    assert!(ui.shows("검색한 모델이 바꾼 말: winnow 1.0 guide"));
+    assert!(ui.shows("OpenAI에 보냄") && ui.shows("약 $0.04"));
     // An approval may have opened something, and the run may have.
     let ended = Decision::Ended {
         id: fixtures::questions()[0].0.id.clone(),
@@ -751,19 +783,68 @@ fn cp03_gui_git_panel_hides_a_result_or_shows_an_old_one() {
     known.cut = Some(Text::new("커밋이 더 있습니다"));
     known.more_kept = 251;
     ui.update(git(Ok(Box::new(known.clone()))));
-    let mut lines = known.standing();
-    lines.extend(known.commits.iter().map(ToString::to_string));
-    lines.extend(known.pushes.iter().map(ToString::to_string));
-    lines.extend(
-        known
-            .kept
-            .iter()
-            .flat_map(|kept| [kept.look(), kept.take()]),
+    // All the commands of the kept commits, each shown with a press on its own.
+    let commands = known.kept.iter().flat_map(|kept| {
+        ui.click(
+            "button",
+            &format!("가져오는 방법: {}", kept.wrote.subject.as_str()),
+        );
+        let commands = [kept.look(), kept.take()];
+        for command in &commands {
+            assert!(ui.shows(command), "{command}: {:#?}", ui.texts());
+        }
+        commands
+    });
+    let commands: Vec<String> = commands.collect();
+    ui.click(
+        "button",
+        &format!("가져오는 방법: {}", known.kept[0].wrote.subject.as_str()),
     );
-    lines.extend(known.rest());
     let seen = ui.texts();
-    for line in lines {
+    let first = commands.iter().take(2).cloned();
+    let lines = known.standing().into_iter().skip(1);
+    for line in lines.chain(first).chain(known.rest()) {
         assert!(seen.contains(&line), "{line}: {seen:#?}");
+    }
+    // A row says all of it to who cannot see it, and shows the id and what tells it from others.
+    let wrote = known.commits.iter().map(|commit| {
+        let subject = commit.wrote.subject.as_str().to_owned();
+        (commit.to_string(), &commit.id, subject)
+    });
+    let pushes = known.pushes.iter().map(|push| {
+        assert!(
+            seen.contains(&push.repository.as_str().to_owned()),
+            "{seen:#?}"
+        );
+        (push.to_string(), &push.id, push.ended.to_string())
+    });
+    let kept = known.kept.iter().map(|kept| {
+        let subject = kept.wrote.subject.as_str().to_owned();
+        (kept.to_string(), &kept.id, subject)
+    });
+    for (row, id, words) in wrote.chain(pushes).chain(kept) {
+        let whole = ui.rect_of("group", &row);
+        let [x, y, w, h] = whole.unwrap_or_else(|| panic!("{row}: {:#?}", ui.names("group")));
+        let inside = |element: &ElementInfo| {
+            let [left, top, ..] = element.rect;
+            (x..x + w).contains(&left) && (y..y + h).contains(&top)
+        };
+        let shown = ui.window.elements().into_iter().filter(inside);
+        let shown = shown.filter_map(|element| element.text);
+        let shown: Vec<String> = shown.map(|text| text.replace('\u{2060}', "")).collect();
+        let id = id.as_str().get(..10).unwrap();
+        for wanted in [id, words.as_str()] {
+            assert!(shown.contains(&wanted.to_owned()), "{wanted}: {shown:?}");
+        }
+    }
+    for words in [
+        "main",
+        "세션 안에만 있음",
+        "따로 보관됨",
+        "브랜치에 없음",
+        "push됨",
+    ] {
+        assert!(seen.contains(&words.to_owned()), "{words}: {seen:#?}");
     }
     // The few words about who says what carry the whole sentence.
     use piecrust_core::Sourced;
@@ -833,6 +914,7 @@ fn cp04_gui_copies_another_command_than_the_shown_one() {
         ui.window.use_clipboard(&clipboard);
         ui.click("button", "브랜치");
         ui.update(git(Ok(Box::new(known.clone()))));
+        ui.click("button", "가져오는 방법: 다른 방법을 시험한다");
         assert_eq!(faint(&ui), [""; 0], "dark {dark}");
         for (name, command) in [
             ("살펴보는 명령 복사", known.kept[0].look()),
@@ -850,6 +932,10 @@ fn cp16_gui_model_or_cost_cannot_be_seen_or_chosen() {
     let mut ui = Ui::new(USUAL);
     assert!(!ui.shows("Claude"));
     ui.events(fixtures::status());
+    // Before the first message there is nothing to count.
+    assert!(!ui.shows("컨텍스트"));
+    ui.events(fixtures::short_session());
+    ui.sent();
     ui.click("button", USAGE);
     assert!(ui.shows("안의 내용") && ui.shows("입력 1.2k, 출력 9.8k"));
     ui.press(Key::Escape);
@@ -876,7 +962,7 @@ fn cp16_gui_model_or_cost_cannot_be_seen_or_chosen() {
     assert_eq!(ui.sent(), []);
     assert_eq!(ui.window.state.draft(), "다음 일");
     ui.press(Key::Escape);
-    assert_eq!(ui.sent(), [Command::Abort(0)]);
+    assert_eq!(ui.sent(), [Command::Abort(1)]);
 
     let mut ui = Ui::after(USUAL, fixtures::prompt("시작"));
     ui.events(fixtures::status());
@@ -1361,13 +1447,13 @@ fn cp12_gui_words_or_controls_cannot_be_told_from_their_ground() {
         assert!(ui.texts().len() > 40);
         assert_eq!(faint(&ui), [""; 0], "dark {dark}");
         // The only text box here is the composer's, which has a test of its own.
-        assert_eq!(edged_fields(&ui), 0);
+        assert_eq!(edged_fields(&ui, 3.0), 0);
     }
 }
 
-/// How many text fields there are. Each has an edge of 3:1 on both sides of it, except two with
-/// a test of their own: the composer and the search of the sessions.
-fn edged_fields(ui: &Ui) -> usize {
+/// How many text fields there are. Each has an edge of this contrast on both sides of it, except
+/// two with a test of their own: the composer and the search of the sessions.
+fn edged_fields(ui: &Ui, least: f32) -> usize {
     let elements = ui.window.elements();
     let boxes: Vec<&ElementInfo> = elements
         .iter()
@@ -1401,7 +1487,7 @@ fn edged_fields(ui: &Ui) -> usize {
         let (around, _) = field.path.rsplit_once('/').unwrap();
         for side in [ground(ui, &field.path), ground(ui, around)] {
             let ratio = contrast(over(edge, side), side);
-            assert!(ratio >= 3.0, "{}: {ratio}", field.path);
+            assert!(ratio >= least, "{}: {ratio}", field.path);
         }
         fields += 1;
     }
@@ -1826,23 +1912,31 @@ fn cp12_gui_mcp_panel_leaves_out_a_server_or_what_became_of_it() {
         step(&mut session, event);
     }
     for server in mcp_servers(&known, session.status()) {
-        for words in [&server.name, &server.state, &server.how] {
-            assert!(ui.shows(words), "{words}: {:#?}", ui.texts());
+        assert!(ui.shows(&server.name) && ui.shows(&server.state));
+        if !server.tools.is_empty() {
+            ui.click("button", &format!("{}의 도구", server.name));
         }
+        assert!(ui.shows(&server.how), "{}: {:#?}", server.how, ui.texts());
         for tool in &server.tools {
             assert!(ui.shows(&tool.name), "{}: {:#?}", tool.name, ui.texts());
         }
     }
     assert!(ui.shows(".cursor/mcp.json") && ui.shows("EPERM"));
-    // What is said of the names is prose, in the font and the color of a warning.
+    // What is said of the names is prose, and its sign has the color of a warning.
     let elements = ui.window.elements();
     let said = elements.iter().find(|element| {
         let text = element.text.as_deref();
-        text == Some("allow에 적었지만 서버에 없는 도구: get_isue")
+        text == Some("설정의 allow에 적은 도구가 서버에 없습니다: get_isue")
     });
     let said = said.unwrap_or_else(|| panic!("{:#?}", ui.texts()));
     let k = theme::build(&KitEnv::new(false));
-    assert_eq!(said.text_color, Some(k.fg.warning), "{said:#?}");
+    assert_eq!(said.text_color, Some(k.fg.neutral), "{said:#?}");
+    let beside = |element: &&ElementInfo| {
+        let [x, y, ..] = element.rect;
+        element.role == "icon" && x < said.rect[0] && (y - said.rect[1]).abs() < 8.0
+    };
+    let sign = elements.iter().rfind(beside);
+    assert_eq!(sign.and_then(|sign| sign.text_color), Some(k.fg.warning));
     let size = said.text_style.as_ref().map(|style| style.size);
     assert_eq!(size, Some(theme::NOTE.size), "{said:#?}");
 }
@@ -2136,26 +2230,30 @@ fn cp12_gui_field_has_no_edge_to_be_found_by() {
         shift: true,
         ..COMMAND
     };
-    for dark in [false, true] {
+    // A light edge at rest, and a dark one for who has asked the system for more contrast.
+    let cases = [(false, 1.2), (true, 3.0)];
+    let cases = cases.map(|case| [(false, case), (true, case)]);
+    for (dark, (strong, least)) in cases.into_iter().flatten() {
         let new = |events: Vec<Event>| {
             let mut ui = Ui::with(WIDE, dark, Session::default());
+            ui.window.set_system_increased_contrast(strong);
             ui.events(events);
             ui
         };
         // The search of the files.
         let mut ui = new(Vec::new());
         ui.chord(Key::Command('f'), command_shift);
-        assert_eq!(edged_fields(&ui), 1, "files, dark {dark}");
+        assert_eq!(edged_fields(&ui, least), 1, "files, dark {dark}");
         // The limit of the costs.
         let mut ui = new(vec![Event::Costs(fixtures::costs())]);
         ui.chord(Key::Command('e'), command_shift);
-        assert_eq!(edged_fields(&ui), 1, "costs, dark {dark}");
+        assert_eq!(edged_fields(&ui, least), 1, "costs, dark {dark}");
         // The name of a session.
         let mut ui = new(fixtures::short_session());
         ui.update(Update::Sessions(sessions()));
         ui.click("button", "파서를 고쳐 줘 메뉴");
         ui.click("menuitem", "이름 바꾸기…");
-        assert_eq!(edged_fields(&ui), 1, "name, dark {dark}");
+        assert_eq!(edged_fields(&ui, least), 1, "name, dark {dark}");
         // A comment on a line of the diff.
         let mut ui = new(Vec::new());
         ui.click("button", "바뀐 내용");
@@ -2171,11 +2269,291 @@ fn cp12_gui_field_has_no_edge_to_be_found_by() {
         ui.window.pointer_down(x, y);
         ui.window.pointer_up(x, y);
         ui.settle();
-        assert_eq!(edged_fields(&ui), 1, "comment, dark {dark}");
+        assert_eq!(edged_fields(&ui, least), 1, "comment, dark {dark}");
         // What is looked for in the conversation.
         let mut ui = new(fixtures::short_session());
         ui.chord(Key::Command('f'), COMMAND);
-        assert_eq!(edged_fields(&ui), 1, "find, dark {dark}");
+        assert_eq!(edged_fields(&ui, least), 1, "find, dark {dark}");
+    }
+}
+
+/// The buttons with words that have a ground at rest and are not the one solid button or the red
+/// one, by name. Rows, which are as wide as what they stand in, are no such buttons.
+fn grey_buttons(ui: &Ui, k: &theme::Kit) -> Vec<String> {
+    let elements = ui.window.elements();
+    let solid = [k.bg.accent_solid.rest, k.bg.critical_solid.rest];
+    let words = |button: &ElementInfo| {
+        let under = format!("{}/", button.path);
+        let mut inside = elements.iter();
+        inside.any(|other| other.text.is_some() && other.path.starts_with(&under))
+    };
+    let buttons = elements
+        .iter()
+        .filter(|element| element.role == "button" && !element.exiting && element.rect[2] < 200.0);
+    let buttons = buttons.filter(|button| words(button));
+    let grey = buttons.filter(|button| {
+        let around = button.path.rsplit_once('/').unwrap().0;
+        let filled = contrast(over(button.fill, ground(ui, around)), ground(ui, around)) > 1.01;
+        filled && !solid.contains(&button.fill)
+    });
+    grey.map(|button| button.accessible_name.clone().unwrap_or_default())
+        .collect()
+}
+
+fn team() -> Vec<Part> {
+    let parts = fixtures::team().into_iter();
+    parts
+        .map(|(title, text)| Part::new(&title, &text))
+        .collect()
+}
+
+/// A part says where it comes from, or the bar says it of all that do not. Where a panel has no such
+/// word in its bar, what stands above a part says it.
+#[test]
+fn cp10_gui_part_of_a_panel_loses_where_it_comes_from() {
+    use Source::{Inside, Outside};
+    let marks = |ui: &Ui| -> Vec<(Source, f32)> {
+        let elements = ui.window.elements().into_iter();
+        let notes = elements.filter(|element| element.role == "note" && !element.exiting);
+        let marks = notes.filter_map(|note| {
+            let name = note.accessible_name?;
+            let source = [Inside, Outside]
+                .into_iter()
+                .find(|it| it.words() == name)?;
+            let [_, y, _, height] = note.rect;
+            Some((source, y + height / 2.0))
+        });
+        marks.collect()
+    };
+    let parts = |letter, events: Vec<Event>, ask: Option<Ask>, parts: &[(&str, Source)]| {
+        let mut ui = Ui::with((WIDE.0, 3000.0), false, Session::default());
+        ui.events(events);
+        let mods = Mods {
+            shift: true,
+            ..COMMAND
+        };
+        ui.chord(Key::Command(letter), mods);
+        if let Some(ask) = ask {
+            ui.update(Update::Found(ask.clone(), found(&ask)));
+        }
+        let marks = marks(&ui);
+        let bar = marks.iter().find(|(_, y)| *y < theme::BAR);
+        for (part, source) in parts {
+            let elements = ui.window.elements();
+            let named = |element: &&ElementInfo| {
+                let words = element
+                    .text
+                    .as_deref()
+                    .or(element.accessible_name.as_deref());
+                words == Some(*part) && element.rect[0] > WIDE.0 / 2.0 && element.rect[3] < 40.0
+            };
+            let heading = elements.iter().find(named);
+            let [_, y, _, height] = heading.unwrap_or_else(|| panic!("no {part}")).rect;
+            let own = marks.iter().find(|(_, at)| (y..=y + height).contains(at));
+            let above = marks.iter().rfind(|(_, at)| *at < y);
+            let said = own.or(bar).or(above).map(|(source, _)| *source);
+            assert_eq!(said, Some(*source), "{letter} {part}: {marks:?}");
+            // Once is enough.
+            assert!(own.is_none() || bar.is_none() || own.map(|it| it.0) != bar.map(|it| it.0));
+        }
+    };
+    let git = [
+        ("main", Outside),
+        ("이 세션의 커밋", Inside),
+        ("이 세션의 push", Outside),
+        ("따로 보관한 커밋", Inside),
+    ];
+    parts('b', fixtures::short_session(), Some(Ask::Git), &git);
+    let jobs = [
+        ("안에서 돌린 작업", Inside),
+        ("승인한 호스트 명령", Outside),
+    ];
+    parts('j', vec![fixtures::jobs()], Some(Ask::Commands), &jobs);
+    let mcp = [("로컬", Inside), ("원격", Outside)];
+    parts('k', fixtures::status(), Some(Ask::Mcp), &mcp);
+    let team = [
+        ("제안한 파트", Inside),
+        ("시작할 세션", Outside),
+        ("시작하면", Outside),
+    ];
+    let asked = Ask::Parts(self::team());
+    parts('p', fixtures::team_session(), Some(asked), &team);
+    let steps = [("에이전트의 할 일", Inside)];
+    parts('l', fixtures::planning_session(), None, &steps);
+    let goal = [("에이전트가 사용자에게 바라는 것", Inside)];
+    let stuck = fixtures::goal_session(2, Some(fixtures::STUCK));
+    parts('o', stuck, None, &goal);
+    let given = [("에이전트가 받은 지침", Inside)];
+    parts('i', Vec::new(), Some(Ask::Instructions), &given);
+    let saved = [("저장한 기억", Inside)];
+    let list = Some(Ask::Memory(Remember::List));
+    parts('m', fixtures::remembering_session(), list, &saved);
+}
+
+/// Words from elsewhere stand behind a line, and ours below them without it, on the same edge.
+#[test]
+fn cp12_gui_line_under_a_title_from_inside_stands_out_of_its_edge() {
+    let places = [
+        ('m', Ask::Memory(Remember::List), "테스트는 ", "2025년 12월"),
+        ('g', Ask::Environment, "winnow 1.0 migration", "검색한 모델"),
+        ('g', Ask::Environment, "a small flat", "방금 · OpenAI"),
+        ('j', Ask::Commands, "줄 나누기를 바꾼 것을", "내 에이전트 "),
+        ('i', Ask::Instructions, "검토자", "도구: read"),
+    ];
+    for width in [WIDE.0, SMALL.0] {
+        for (letter, ask, title, below) in &places {
+            let mut ui = Ui::new((width, 3000.0));
+            ui.events([fixtures::explorers()]);
+            let mods = Mods {
+                shift: true,
+                ..COMMAND
+            };
+            ui.chord(Key::Command(*letter), mods);
+            ui.update(Update::Found(ask.clone(), found(ask)));
+            let elements = ui.window.elements();
+            let edge = |words: &str| {
+                let begins = |one: &&ElementInfo| {
+                    let text = one.text.as_deref().unwrap_or_default();
+                    text.replace('\u{2060}', "").starts_with(words)
+                };
+                let found = elements.iter().rfind(begins);
+                found
+                    .unwrap_or_else(|| panic!("{words}: {:#?}", ui.texts()))
+                    .rect[0]
+            };
+            let (title, below) = (edge(title), edge(below));
+            assert!(
+                (title - below).abs() < 0.5,
+                "{letter} {width}: {title} {below}"
+            );
+        }
+    }
+}
+
+/// One button of a surface is solid. The others are words, with an edge where they stand alone.
+#[test]
+fn cp12_gui_button_with_words_lies_on_grey_at_rest() {
+    for dark in [false, true] {
+        let k = theme::build(&KitEnv::new(dark));
+        let mut buttons = 0;
+        let mut look = |ui: &Ui, what: &str| {
+            assert_eq!(grey_buttons(ui, &k), [""; 0], "{what}, dark {dark}");
+            buttons += ui.names("button").len();
+        };
+        let new = |events: Vec<Event>| {
+            let mut ui = Ui::with((WIDE.0, 3000.0), dark, Session::default());
+            ui.events(events);
+            ui
+        };
+        for (letter, events, ask) in [
+            ('e', vec![Event::Costs(fixtures::costs())], None),
+            ('o', fixtures::goal_session(2, None), None),
+            ('o', fixtures::goal_session(2, Some(fixtures::STUCK)), None),
+            ('l', fixtures::planning_session(), None),
+            ('j', vec![fixtures::jobs()], Some(Ask::Commands)),
+            ('g', Vec::new(), Some(Ask::Environment)),
+            ('b', fixtures::short_session(), Some(Ask::Git)),
+            ('i', Vec::new(), Some(Ask::Instructions)),
+            (
+                'm',
+                fixtures::remembering_session(),
+                Some(Ask::Memory(Remember::List)),
+            ),
+            ('k', fixtures::status(), Some(Ask::Mcp)),
+            ('p', fixtures::team_session(), Some(Ask::Parts(team()))),
+        ] {
+            let mut ui = new(events);
+            let mods = Mods {
+                shift: true,
+                ..COMMAND
+            };
+            ui.chord(Key::Command(letter), mods);
+            if let Some(ask) = ask {
+                ui.update(Update::Found(ask.clone(), found(&ask)));
+            }
+            look(&ui, &letter.to_string());
+        }
+        // A pull request, from the branch to its words.
+        let mut ui = new(fixtures::proposing("파서를 고칩니다", "본문"));
+        ui.open_panel("브랜치");
+        ui.update(Update::Found(Ask::Git, found(&Ask::Git)));
+        drop(ui.sent());
+        ui.click("button", "PR 열기: main");
+        for asked in ui.sent() {
+            if let Command::Ask(ask @ Ask::Pull(_)) = asked {
+                let found = found(&ask);
+                ui.update(Update::Found(ask, found));
+            }
+        }
+        look(&ui, "PR");
+        ui.click("button", "에이전트가 쓴 글 넣기");
+        ui.click("button", "보낼 내용 보기");
+        look(&ui, "보낼 내용");
+        let mut ui = new(Vec::new());
+        ui.open_all();
+        ui.changes(&fixtures::large_diff(1, 3));
+        look(&ui, "바뀐 내용");
+        ui.click("button", "src/file0.rs의 바뀐 것 모두 버리기");
+        look(&ui, "버리기");
+        // The servers, and a page that asks and wanted to go elsewhere.
+        let mut ui = new(Vec::new());
+        ui.open_servers();
+        let server = |port, address: Option<&str>| Server {
+            port,
+            running: true,
+            address: address.map(str::to_owned),
+        };
+        let servers = [
+            server(3000, None),
+            server(3001, Some("http://localhost:4000/")),
+        ];
+        ui.update(Update::Servers(servers.into_iter().collect()));
+        look(&ui, "서버");
+        ui.update(Update::Browser(Box::new(Browser {
+            engine: Engine::Failed(Text::new("Chrome을 찾지 못했습니다")),
+            watched: Watched::Here,
+            ..Browser::default()
+        })));
+        look(&ui, "Chrome 없음");
+        let mut browser = super::browser_page::running();
+        browser.blocked = vec![Text::new("cdn.example.com")];
+        browser.errors = vec![Text::new("TypeError")];
+        browser.elsewhere = Some(Text::new("https://example.com/"));
+        browser.asks = Some(Asks {
+            number: 1,
+            choice: true,
+            field: Some(Text::new("")),
+            text: Text::new("이름을 알려 주세요"),
+        });
+        ui.update(Update::Browser(Box::new(browser)));
+        for list in ["막은 곳 1", "오류 1"] {
+            ui.click("button", list);
+            look(&ui, list);
+        }
+        let mut ui = new(fixtures::status());
+        ui.chord(
+            Key::Command('i'),
+            Mods {
+                shift: true,
+                ..COMMAND
+            },
+        );
+        ui.click("tab", "훅");
+        let list = Ask::Plugins(Manage::List);
+        ui.update(Update::Found(list.clone(), found(&list)));
+        look(&ui, "훅");
+        let mut ui = new(Vec::new());
+        ui.choose("설정");
+        look(&ui, "설정");
+        // Before the yes counts and after.
+        for (question, _) in fixtures::questions() {
+            let mut ui = new(Vec::new());
+            ui.asks(&question);
+            look(&ui, "승인");
+            ui.seconds(3);
+            look(&ui, "승인 뒤");
+        }
+        assert!(buttons > 100, "{buttons}");
     }
 }
 
@@ -2347,7 +2725,8 @@ fn cp12_gui_bar_does_not_say_which_session_is_open() {
     };
     let said = |name: &str| (name.to_owned(), name.to_owned());
     let mut ui = Ui::new(WIDE);
-    assert_eq!(heading(&ui), said("새 세션"));
+    // One without a name and a message is the page itself, which says where it works.
+    assert!(ui.shows("에서 무엇을 할까요?") && ui.names("heading").len() == 1);
     ui.events([Event::UserMessage("파서를 고쳐 줘".into())]);
     ui.update(listed(None));
     // What was asked first, then where it works, once: nothing below the input.
@@ -2498,6 +2877,32 @@ fn cp12_gui_place_is_lost_when_the_sidebar_comes_back_by_its_key() {
         let focused = elements.iter().find(|element| element.focused).unwrap();
         assert_eq!(focused.accessible_name.as_deref(), Some("세션"), "{size:?}");
         assert!(focused.focus_visible, "{focused:#?}");
+    }
+}
+
+/// A row that is measured above what is read does not push it, and none is missing where the wheel
+/// has just come.
+#[test]
+fn cp12_gui_conversation_moves_after_a_page_was_turned() {
+    let last = |ui: &Ui| conversation(ui).pop();
+    for pages in 1..8 {
+        let mut ui = Ui::after(USUAL, fixtures::long_session(12));
+        for _ in 0..pages {
+            ui.press(Key::PageUp);
+        }
+        let before = last(&ui);
+        ui.press(Key::Tab);
+        assert_eq!(last(&ui), before, "{pages} pages");
+    }
+    let mut ui = Ui::after(USUAL, fixtures::long_session(12));
+    let (width, height) = USUAL;
+    for _ in 0..30 {
+        ui.window.core_mut().wheel(width / 2.0, height / 2.0, 170.0);
+        ui.window.frame(FRAME);
+        let rows = conversation(&ui);
+        // Between two messages of this conversation there is never so much room.
+        let first = rows.iter().skip(2).map(|(_, rect)| rect[1]).min();
+        assert!(first.is_some_and(|top| top < 56 + 200), "{rows:?}");
     }
 }
 

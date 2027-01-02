@@ -197,9 +197,9 @@ impl Goal {
         }
     }
 
-    /// Another request holds what is left of the limit.
-    pub(crate) fn crowded(&mut self) {
-        self.crowded = true;
+    /// Whether another request holds what is left of the limit.
+    pub(crate) fn crowded(&mut self, is: bool) {
+        self.crowded = is;
     }
 
     /// How the last answer ended.
@@ -211,14 +211,23 @@ impl Goal {
 
     /// How it stands, in a few words. What the agent said is told as that.
     pub fn state(&self) -> String {
-        let (runs, most) = (self.runs, self.most);
-        let Some(over) = self.over else {
-            return match runs {
-                0 => format!("곧 시작합니다. 실행 {most}번까지"),
-                _ => format!("실행 {runs}/{most}"),
-            };
-        };
-        let why = match over {
+        match self.why_over() {
+            Some(why) => format!("{why} ({})", self.count()),
+            None => self.count(),
+        }
+    }
+
+    /// How many runs there were, and may be.
+    pub fn count(&self) -> String {
+        match (self.runs, self.over) {
+            (0, None) => format!("곧 시작합니다. 실행 {}번까지", self.most),
+            _ => format!("실행 {}/{}", self.runs, self.most),
+        }
+    }
+
+    /// Why it does not go on.
+    pub fn why_over(&self) -> Option<&'static str> {
+        Some(match self.over? {
             Over::Claimed if self.claim.as_ref().is_some_and(|claim| claim.reached) => {
                 "에이전트가 이루었다고 말했습니다. 확인한 것은 아닙니다"
             }
@@ -230,12 +239,16 @@ impl Goal {
             Over::Failed => "모델의 답을 받지 못해 멈췄습니다",
             Over::Plans => "계획 모드를 켜서 끝났습니다",
             Over::Closed => "세션이 닫혀 끝났습니다",
-        };
-        format!("{why} (실행 {runs}/{most})")
+        })
     }
 
     /// The same with the goal itself, in one line.
     pub fn line(&self) -> String {
+        format!("{} · {}", self.named(), self.state())
+    }
+
+    /// The beginning of the goal, after the word for it.
+    pub fn named(&self) -> String {
         let text = self.text.as_str();
         let first = text.lines().next().unwrap_or_default();
         let mut shown: String = first.chars().take(SHOWN).collect();
@@ -247,7 +260,7 @@ impl Goal {
         } else {
             "끝난 목표"
         };
-        format!("{word}: {shown} · {}", self.state())
+        format!("{word}: {shown}")
     }
 }
 

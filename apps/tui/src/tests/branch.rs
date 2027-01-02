@@ -3,7 +3,7 @@
 use crossterm::event::KeyCode;
 use piecrust_client::approval::Event as Approval;
 use piecrust_client::attach::ATTACHED_MARK;
-use piecrust_client::points::{At, Look, Lost, WAY_BACK, WaysBack};
+use piecrust_client::points::{At, Look, Lost, REVIVE, WAY_BACK, WaysBack};
 use piecrust_client::{Ask, Command, Found, Kept, KeptAnswer, Open, SessionId, Update, Weighed};
 use piecrust_core::{Event, Item, ItemId, Session, Source, Text, step};
 use piecrust_testkit::fixtures;
@@ -281,7 +281,7 @@ const SENTENCES: [&str; 4] = [
     "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
     "이 세션은 실행 중인 작업, 터미널과 함께 끝납니다.",
     "커밋과 이미 밖으로 나간 것은 되돌리지 않습니다.",
-    "지금 파일은 30일 동안 남아, 되돌리기를 취소할 수 있습니다.",
+    "지금 파일은 30일 동안 남습니다.",
 ];
 const BUTTON: &str = "파일 3개 되돌리고 새 세션";
 
@@ -524,7 +524,7 @@ fn way() -> Ui {
 fn cp21_ways_back_are_missing_or_shown_when_there_are_none() {
     let ui = way();
     for said in [
-        "되돌리기 취소",
+        REVIVE,
         "되돌리기 전의 파일이 3.0 MiB를 씁니다",
         "1분 전 되돌림 · 파일 3개 · 30일 남음",
         "2일 전 되돌림 · 파일 1개 · 28일 남음",
@@ -548,7 +548,7 @@ fn cp21_way_back_undoes_another_or_does_not_restart_its_own_session() {
         let ask = ask_files(ui, KeyCode::Enter);
         assert_eq!(ask, Ask::Points(At::Restore(4)));
         list(ui, &ask, Ok(fixtures::look()));
-        assert!(says(ui, "파일 3개를 되돌리기 전으로"), "{}", ui.screen());
+        assert!(says(ui, "파일 3개 다시 살리기"), "{}", ui.screen());
         ui.wait();
         ui.key(KeyCode::Enter, NONE);
         let sent = ui.sent();
@@ -724,10 +724,7 @@ fn cp21_row_says_what_was_done_and_not_what_will_happen() {
     list(&mut ui, &ask, Ok(fixtures::look()));
     let screen = ui.screen();
     assert!(screen.contains("되돌리기 전 내용으로"), "{screen}");
-    assert!(
-        says(&ui, "되돌리기를 취소하면 파일이 이렇게 바뀝니다"),
-        "{screen}"
-    );
+    assert!(says(&ui, "다시 살리면 파일이 이렇게 바뀝니다"), "{screen}");
 }
 
 #[test]
@@ -745,7 +742,7 @@ fn cp21_yes_deletes_files_without_saying_so() {
 
 #[test]
 fn cp21_way_back_is_not_offered_where_it_was_said() {
-    const HOW: &str = "되돌리기 취소: /fork";
+    const HOW: &str = "되돌린 파일을 다시 살리기: /fork";
     let mut ui = Ui::with(80, 24, said(&["첫 질문"]));
     ui.events([Event::Announced(
         "에이전트의 커밋 1개를 저장소로 꺼냈습니다.".into(),

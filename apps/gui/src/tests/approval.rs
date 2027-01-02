@@ -846,7 +846,7 @@ fn cp13_gui_code_font_is_not_ours_or_breaks_its_columns() {
     };
     // 528 of 1000 units for a Latin character, and twice that for a Hangul one.
     let column = 0.528 * 14.0;
-    for (text, columns) in [(r"a\|b한글", 8.0), ("47 KiB (48,213바이트)", 21.0)] {
+    for (text, columns) in [(r"a\|b한글", 8.0), ("github.com/example/shop-api", 27.0)] {
         assert!((width(text) - columns * column).abs() < 1.0, "{text}");
     }
 }
@@ -1049,4 +1049,22 @@ fn cp11_gui_words_under_a_value_are_taken_for_a_part_of_it() {
     // It has a ground of its own, and a value has none but that of the card.
     assert_eq!(says("漢").effective_fill, value.effective_fill);
     assert_ne!(ours.effective_fill, value.effective_fill);
+}
+
+/// The mouse was used last, so the system shows no ring by itself.
+#[test]
+fn cp11_gui_answer_that_has_the_keyboard_is_not_seen() {
+    for question in questions() {
+        let mut ui = Ui::new(USUAL);
+        ui.click("textbox", "메시지");
+        ui.asks(&question);
+        ui.seconds(3);
+        assert_eq!(ui.keyboard(), REFUSE);
+        let [x, y, w, h] = ui.rect(REFUSE);
+        let rings = super::pages::outlines(&ui);
+        let around = |[left, top, wide, high]: [f32; 4]| {
+            left < x && top < y && left + wide > x + w && top + high > y + h && wide < w + 20.0
+        };
+        assert!(rings.iter().any(|(rect, _)| around(*rect)), "{rings:?}");
+    }
 }

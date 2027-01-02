@@ -1,6 +1,8 @@
 //! Putting files back from the place where a session is branched, and undoing that.
 
-use piecrust_client::points::{At, Effect, Listed, Look, Mark, Restore, WAY_BACK, WaysBack};
+use piecrust_client::points::{
+    At, Effect, Listed, Look, Mark, REVIVE, Restore, WAY_BACK, WaysBack,
+};
 use piecrust_client::{Ask, Command, Found, Open, SessionId, Update};
 use piecrust_core::{Event, FilePath, Source, Text};
 use piecrust_testkit::fixtures;
@@ -12,19 +14,18 @@ use super::*;
 const FILES_TOO: &str = "파일도 되돌리기";
 const ONLY: &str = "대화만으로 새 세션";
 const THREE: &str = "파일 3개 되돌리고 새 세션";
-const THREE_BACK: &str = "파일 3개를 되돌리기 전으로";
+const THREE_BACK: &str = "파일 3개 다시 살리기";
 const TITLE: &str = "이전 대화에서 새 세션";
 const PUTTING: &str = "되돌리는 중";
-const UNDO: &str = "되돌리기 취소";
+const UNDO: &str = REVIVE;
 const WAY: &str = "1분 전 · 파일 3개 · 30일 남음";
 const OTHERS: &str = "이전 내용으로 · Cargo.lock";
 const STAYS: &str = "그대로 둡니다 · docs/latest";
 const CHOSEN: [&str; 3] = ["src/parser.rs", "src/lines.rs", "tests/windows.txt"];
-const CONFIRMS: [&str; 4] = [
-    "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
+const CONFIRMS: [&str; 2] = [
     "이 세션은 실행 중인 작업, 터미널과 함께 끝납니다.",
-    "커밋과 이미 밖으로 나간 것은 되돌리지 않습니다.",
-    "지금 파일은 30일 동안 남아, 되돌리기를 취소할 수 있습니다.",
+    "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다. 커밋과 이미 밖으로 \
+     나간 것은 되돌리지 않습니다. 지금 파일은 30일 동안 남습니다.",
 ];
 
 fn asked_points(ui: &Ui) -> At {
@@ -320,7 +321,7 @@ fn cp21_gui_second_confirm_puts_the_files_back_twice() {
     listed_way(&mut ui);
     ui.click("button", THREE_BACK);
     taken_back(&ui);
-    ui.click("button", PUTTING);
+    ui.click("button", "다시 살리는 중");
     assert_eq!(ui.sent(), []);
 }
 

@@ -94,7 +94,7 @@ pub(crate) struct Launcher {
     pub(crate) servers: Servers,
     pub(crate) policy: Arc<Mutex<Policy>>,
     pub(crate) reach: Reach,
-    pub(crate) home: PathBuf,
+    pub(crate) folders: Vec<PathBuf>,
     /// The files of the workspace, for the pages of the project.
     pub(crate) reader: Reader,
 }
@@ -781,8 +781,12 @@ impl Hands {
             ToBrowser::Copy => Job::Copy,
             order => {
                 drop(now);
-                if let Some(chrome) = chrome {
-                    chrome.obey(order);
+                match chrome {
+                    Some(chrome) => chrome.obey(order),
+                    // What was said is over all the same.
+                    None => {
+                        self.desk.changed.send_replace(());
+                    }
                 }
                 return;
             }
@@ -798,10 +802,11 @@ impl Hands {
 impl Launcher {
     async fn start(&self, changed: Arc<watch::Sender<()>>) -> Result<Running, Unfit> {
         // Also what is left of one whose start was cut off.
-        let (seat, reach, home) = (self.seat.clone(), self.reach.clone(), self.home.clone());
+        let (seat, reach) = (self.seat.clone(), self.reach.clone());
+        let folders = self.folders.clone();
         let looked = spawn_blocking(move || {
             let cleared = seat.clear();
-            cleared.map(|()| program(&reach, &folders(&home)))
+            cleared.map(|()| program(&reach, &folders))
         });
         let found = match looked.await {
             Ok(Ok(found)) => found,
@@ -828,7 +833,7 @@ impl Launcher {
 }
 
 /// Where programs of the system and of the user are.
-fn folders(home: &Path) -> Vec<PathBuf> {
+pub(crate) fn folders(home: &Path) -> Vec<PathBuf> {
     match cfg!(target_os = "macos") {
         true => vec!["/Applications".into(), home.join("Applications")],
         false => vec!["/usr/bin".into()],

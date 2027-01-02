@@ -61,6 +61,7 @@ pub mod branching;
 mod desk;
 mod installing;
 mod kept;
+mod key_store;
 mod layout;
 #[cfg(unix)]
 mod link;
@@ -97,6 +98,7 @@ pub use asking::{Asking, Card, Field, Line, Part, TYPED_ON, Yes, utc};
 pub use desk::{Desk, Dial, State};
 pub use installing::{Installing, Looks, Paragraph};
 pub use kept::{days_until, export_name, last_in, size, what_goes};
+pub use key_store::{KeyStore, system_keys};
 pub use layout::LayoutFile;
 #[cfg(unix)]
 pub use link::diagnose;

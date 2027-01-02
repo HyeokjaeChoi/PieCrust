@@ -14,7 +14,7 @@ pub(super) const PANEL: Panel = Panel {
     name: goal::NAME,
     icon: &TARGET,
     key: ("O", true),
-    width: (240.0, 320.0, 640.0),
+    width: (240.0, 360.0, 640.0),
     sign: None,
     // All of it comes with the session.
     read: |_| {},

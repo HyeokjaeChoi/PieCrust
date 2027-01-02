@@ -116,12 +116,39 @@ The spike describes tags, deletions and several refs so that it could test them.
 
 ### Token permissions
 
-From GitHub's documentation, **not tested**, since no token was created or changed:
+From GitHub's documentation, since no token was created or changed. The refusal of a workflow file was seen later, see below; the rest is **not tested**:
 
 - Push over HTTPS: "Contents" read and write on that repository ([GitHub Apps, same permission set](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app)). "Metadata" read comes with it.
 - Files under `.github/workflows` also need "Workflows". Without it GitHub refuses the push; users report the message `refusing to allow a Personal Access Token to create or update workflow ... without workflow scope` ([example](https://discourse.nixos.org/t/cant-add-changes-to-nixpkgs/76058)). It is a normal `remote rejected` line, so it should reach the user unchanged.
 - For classic and OAuth tokens there is an [exception](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps): a workflow file is accepted without the scope if the same path and content already exist on another branch.
 - A `gh` login usually has the wide `repo` scope, which covers every repository. A fine-grained token without "Workflows" is the better default.
+
+**Seen on 2027-01-02: a workflow file without the permission.** The token was the `GITHUB_TOKEN` of an [Actions run](https://github.com/HyeokjaeChoi/PieCrust/actions/runs/53260475532) with `contents: write`, which can never have "Workflows". **It was not a personal token.** With one of those GitHub is expected to say "Personal Access Token" in place of "GitHub App" and may name the permission differently. The run used two temporary branches, which are deleted.
+
+| Push, in the form of request that PieCrust writes | GitHub | Branch after it |
+|---|---|---|
+| New branch with a workflow file | refused | not there |
+| New branch with an ordinary file, same token | accepted | at the new commit |
+| Workflow file added to that branch | refused | where it was |
+| Two workflow files in two commits | refused, names one of them | where it was |
+| Workflow file with a name of 184 characters | refused, names it in full | where it was |
+
+Every refusal is status 200 with `unpack ok`, and this on band 1 (the reason is one line):
+
+```
+ng refs/heads/check/workflow-push-target refusing to allow a GitHub App to create or update workflow `.github/workflows/piecrust-check.yml` without `workflows` permission
+```
+
+What PieCrust makes of it, in the same run: git in the real sandbox, the real proxy and a real approval. A stand-in for github.com in the test passed each request on to GitHub and added the token, so the session did not have it, and PieCrust's own TLS connection to GitHub was not part of this.
+
+- The user: `승인했지만 실패함 · git push · <branch> · <repository>: refusing to allow a GitHub App to create or update workflow ...`, with the whole reason.
+- The agent, from git: `! [remote rejected] main -> check/workflow-push-target (refusing to allow ...)`, exit code 1.
+- The git panel: `거부됨`, and the commit does not count as pushed. An ordinary push just before it was `완료`.
+- It was sent once.
+
+`cp03_refusal_of_a_workflow_by_github_is_called_done_or_loses_its_reason` repeats this with the recorded bytes.
+
+One limit: PieCrust shows 200 characters of a reason. With a path of more than 107 characters the end, "without `workflows` permission", is cut without a mark. "refusing to allow a GitHub App to create or update workflow" and the start of the path stay.
 
 ## 3. Domain approvals: how long tools wait
 
@@ -207,7 +234,7 @@ Headers: `x-api-key`, `anthropic-version: 2023-06-01`, `anthropic-beta`, `anthro
 
 ## Not tested
 
-- A push without the "Workflows" permission. It needs a second token; the owner can check it by pushing a workflow file with a fine-grained token.
+- A push of a workflow file with a personal token that lacks "Workflows". It was seen with the token of Actions only ([above](#token-permissions)).
 - The real Anthropic API: that it accepts the re-encoded body with prompt caching and bound thinking blocks.
 - The other providers pi supports. The list above is for `anthropic` with an API key only.
 - Waits longer than 420 s against GitHub, and longer than 1800 s locally; sleep of the Mac during a wait.

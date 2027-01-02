@@ -406,6 +406,7 @@ fn cp13_gui_key_from_before_the_list_came_again_turns_on_a_skill() {
     ui.shift_key('i');
     ui.update(Update::Found(Ask::Instructions, found(&Ask::Instructions)));
     drop(ui.sent());
+    ui.click("button", "\"deploy\" · 이 폴더의 스킬");
     let buttons = ui.names("button");
     let on = buttons.iter().find(|name| name.ends_with("켜기")).unwrap();
     ui.tab_to(on);
@@ -417,6 +418,8 @@ fn cp13_gui_key_from_before_the_list_came_again_turns_on_a_skill() {
 #[test]
 fn cp13_gui_second_enter_compacts_the_conversation() {
     let mut ui = Ui::after(USUAL, fixtures::status());
+    ui.events(fixtures::short_session());
+    ui.sent();
     let button = ui.names("button");
     let button = button.iter().find(|name| name.starts_with("토큰")).unwrap();
     ui.tab_to(button);
@@ -565,7 +568,7 @@ fn cp13_gui_key_turns_the_hooks_the_other_way() {
     ui.shift_key('i');
     ui.click("tab", "훅");
     ui.update(hooks(Turned::Off));
-    ui.tab_to("내 훅 켜기");
+    ui.tab_to("내 훅");
     drop(ui.sent());
     ui.arrives(hooks(Turned::On));
     ui.keys(&[Key::Enter]);

@@ -12,8 +12,9 @@ use std::error::Error;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-use piecrust_testkit::{Block, RealHome, Reply, Shell, Signal};
+use piecrust_testkit::{Block, RealHome, Reply, Shell, Signal, report_times};
 
 type Tried = Result<(), Box<dyn Error>>;
 
@@ -343,5 +344,87 @@ fn cp12_reason_why_no_session_starts_is_not_said() -> Tried {
     fs::remove_file(home.path().join("bin/piecrust-session"))?;
     let (status, raw) = said(&[])?;
     assert!(status == "1" && raw.contains("piecrust-session"), "{raw}");
+    Ok(())
+}
+
+/// From the start of the program to what the user can work with.
+#[test]
+fn budget_report_start_and_attach() -> Tried {
+    const TURNS: usize = 40;
+    let line = "긴 답의 한 줄입니다. English as well.\n\n".repeat(200);
+    let answer = |turn| says(Box::leak(format!("{line}끝 {turn}.").into_boxed_str()));
+    let home = RealHome::new((0..TURNS).map(answer))?;
+    let Some(home) = home else { return Ok(()) };
+    let begin = |arguments: &[&str], shows: &[&str]| -> std::io::Result<(Shell, Vec<Duration>)> {
+        let begun = Instant::now();
+        let mut shell = start(&home, arguments)?;
+        let mut times = Vec::new();
+        for text in shows {
+            shell.until_shows(text);
+            times.push(begun.elapsed());
+        }
+        Ok((shell, times))
+    };
+    let mut alone = Vec::new();
+    for _ in 0..10 {
+        let begun = Instant::now();
+        start(&home, &["--version"])?.over();
+        alone.push(begun.elapsed());
+    }
+    report_times("TUI: --version, with the shell around it", alone);
+    let (mut first, mut ready) = (Vec::new(), Vec::new());
+    for _ in 0..8 {
+        let (shell, times) = begin(&[], &["PieCrust", "샌드박스 안"])?;
+        first.push(times[0]);
+        ready.push(times[1]);
+        end(shell);
+    }
+    report_times("TUI: start to the first frame", first);
+    report_times("TUI: start to a new session", ready);
+    let (mut shell, _) = begin(&[], &["샌드박스 안"])?;
+    let mut answers = Vec::new();
+    for turn in 0..TURNS {
+        shell.write(&format!("질문 {turn}"));
+        shell.until_shows(&format!("질문 {turn}"));
+        let begun = Instant::now();
+        shell.write("\r");
+        shell.until_shows(&format!("끝 {turn}."));
+        answers.push(begun.elapsed());
+    }
+    report_times("TUI: Enter to the end of an answer of 10 KB", answers);
+    let last = format!("끝 {}.", TURNS - 1);
+    let id = id_after_leaving(shell);
+    let (mut again, mut attached) = (Vec::new(), Vec::new());
+    // Its process ends when its last UI goes, and the next UI waits for that.
+    for _ in 0..8 {
+        let (shell, times) = begin(&["--resume", &id], &[&last])?;
+        again.push(times[0]);
+        id_after_leaving(shell);
+    }
+    report_times(
+        "TUI: start to a session that was left just now, 40 turns",
+        again,
+    );
+    let (stays, _) = begin(&["--resume", &id], &[&last])?;
+    for _ in 0..8 {
+        let (shell, times) = begin(&["--resume", &id], &[&last])?;
+        attached.push(times[0]);
+        id_after_leaving(shell);
+    }
+    report_times("TUI: start to a session that runs, 40 turns", attached);
+    id_after_leaving(stays);
+    let (mut shown, mut resumed) = (Vec::new(), Vec::new());
+    for _ in 0..5 {
+        end(begin(&["--resume", &id], &[&last])?.0);
+        let (shell, times) = begin(&["--resume", &id], &[&last, "샌드박스 안"])?;
+        shown.push(times[0]);
+        resumed.push(times[1]);
+        id_after_leaving(shell);
+    }
+    report_times(
+        "TUI: start to the words of a session that was over, 40 turns",
+        shown,
+    );
+    report_times("TUI: start to that session ready", resumed);
     Ok(())
 }

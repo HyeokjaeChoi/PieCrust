@@ -5,8 +5,9 @@ use ring::digest::{SHA256, digest};
 use super::Approval;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
-    ARROW_DOWN, Color, Dialog, El, Kit, LiveRegion, SHIELD, ScrollSpec, Tx, WARNING, answer, boxed,
-    button, col, icon_button, mark, not_ours, paragraph, row, tag,
+    ARROW_DOWN, Color, Dialog, El, Kit, LiveRegion, SHIELD, ScrollSpec, TextStyle, Tx, WARNING,
+    answer, col, el, icon_button, mark, not_ours, paragraph, primary, quiet, row, seal, secondary,
+    tag,
 };
 use crate::shared::{Port, Request};
 
@@ -28,12 +29,12 @@ impl Approval {
     }
 }
 
-/// How far an action reaches, as the ground and the ink of its card. The words say it too.
-fn colors(what: &What, k: &Kit) -> (Color, Color) {
+/// How far an action reaches, as the ink of the signs on its card. The words say it too.
+fn ink(what: &What, k: &Kit) -> Color {
     match what {
-        What::Push { .. } | What::McpCall { .. } => (k.bg.warning_weak, k.fg.warning),
-        What::Host { .. } => (k.bg.informative_weak, k.fg.informative),
-        What::Command { .. } => (k.bg.critical_weak, k.fg.critical),
+        What::Push { .. } | What::McpCall { .. } => k.fg.warning,
+        What::Host { .. } => k.fg.informative,
+        What::Command { .. } => k.fg.critical,
     }
 }
 
@@ -44,7 +45,7 @@ pub(crate) fn band<S: 'static>(
     port: Port<S, Approval>,
 ) -> Option<El> {
     let card = approval.asking.card("").filter(|_| !approval.open)?;
-    let (ground, ink) = colors(&approval.asking.question()?.what, k);
+    let ink = ink(&approval.asking.question()?.what, k);
     let words = format!("PieCrust 승인 대기 · {} · {}", card.kind, card.until);
     Some(
         row()
@@ -54,7 +55,6 @@ pub(crate) fn band<S: 'static>(
             .py(S2)
             .gap(S3)
             .center_y()
-            .fill(ground)
             .child(mark(&SHIELD, ink))
             .child(
                 paragraph(words, theme::UI_STRONG, k.fg.neutral)
@@ -62,7 +62,7 @@ pub(crate) fn band<S: 'static>(
                     .grow(1.0),
             )
             .child(
-                button("승인 보기", k)
+                primary("승인 보기", k)
                     .on_press(move |state: &mut S, _: &mut Tx| (port.get_mut)(state).show())
                     .build(k),
             ),
@@ -85,17 +85,16 @@ pub(crate) fn view<S: 'static>(
     if !approval.open {
         return;
     }
-    let (ground, ink) = colors(&asked.what, k);
+    let ink = ink(&asked.what, k);
     let title = format!("PieCrust 승인 · {}", card.kind);
     let ask = |request: fn() -> Request| {
         move |state: &mut S, tx: &mut Tx| (port.ask)(state, request(), tx)
     };
-    let words = |words: &str| paragraph(words, theme::BODY, k.fg.neutral).w_full();
+    let words = |words: &str| paragraph(words, theme::WARNS, k.fg.neutral).w_full();
+    // How long the yes holds. What Enter does stands right below, by the answers.
     let list = |lines: &[String]| {
-        col()
-            .w_full()
-            .gap(S2)
-            .children(lines.iter().map(|l| words(l)))
+        let line = |line: &String| paragraph(line, theme::ABOUT, k.fg.muted).w_full();
+        col().w_full().children(lines.iter().map(line))
     };
     let stands_out = |lines: &[String], unseen: &[Option<String>]| {
         let line = |(at, line): (usize, &String)| {
@@ -104,13 +103,24 @@ pub(crate) fn view<S: 'static>(
             row()
                 .w_full()
                 .gap(S2)
-                .child(mark(&WARNING, ink).mt(S1))
+                // One sign for all of them. The others begin where its words do.
+                .child(
+                    row()
+                        .w(theme::ICON)
+                        .h(theme::WARNS.line_height)
+                        .center_y()
+                        .children((at == 0).then(|| mark(&WARNING, ink))),
+                )
                 .child(says.children(unseen.map(|words| not_drawn(words, k))))
         };
         let lines = lines.iter().enumerate().map(line);
-        (lines.len() > 0).then(|| boxed(k, col().gap(S2).children(lines)).fill(ground))
+        (lines.len() > 0).then(|| col().w_full().gap(S2).children(lines))
     };
-    let narrow = width < theme::APPROVAL + 2.0 * theme::APPROVAL_MARGIN;
+    let inside = (width - 2.0 * theme::APPROVAL_MARGIN).min(theme::APPROVAL) - 2.0 * S5;
+    let names = [theme::FIELD, theme::FIELD_LEAST];
+    let names = names
+        .into_iter()
+        .find(|names| inside - names - S3 >= theme::ID);
     let [of_fields, of_warnings] = approval.unseen.get_or_init(|| {
         let values = card.fields.iter().map(|one| unseen("값", &one.value));
         // One of them ends with a path that decides, and it is not among the values.
@@ -118,22 +128,20 @@ pub(crate) fn view<S: 'static>(
         [values.collect(), warnings.collect()]
     });
     let fields = card.fields.iter().zip(of_fields);
-    let fields = fields.map(|(one, unseen)| field(one, unseen.as_deref(), narrow, k));
+    let fields = fields.map(|(one, unseen)| field(one, unseen.as_deref(), names, k));
     let fields = col().gap(S2).children(fields);
 
     let head = row()
         .w_full()
         .pl(S5)
         .pr(S3)
-        .py(S2)
+        .pt(S3)
         .gap(S2)
         .center_y()
-        .fill(ground)
-        .corners([k.radius.xl, k.radius.xl, 0.0, 0.0])
-        .child(mark(&SHIELD, ink))
+        .child(seal(ink))
         .child(paragraph(&title, theme::UI_STRONG, k.fg.neutral).grow(1.0))
         .child(
-            button("나중에", k)
+            quiet("나중에", k)
                 .help("답하지 않고 내려 둡니다. Esc")
                 .on_press(ask(|| Request::PutDown))
                 .build(k),
@@ -154,8 +162,8 @@ pub(crate) fn view<S: 'static>(
             col()
                 .w_full()
                 .px(S5)
-                .py(S4)
-                .gap(S4)
+                .pt(S3)
+                .gap(if names == Some(theme::FIELD) { S5 } else { S4 })
                 .child(
                     col()
                         .w_full()
@@ -172,7 +180,7 @@ pub(crate) fn view<S: 'static>(
                         )),
                 )
                 .children(stands_out(&card.first, &[]))
-                .child(boxed(k, fields))
+                .child(fields)
                 .children(stands_out(&card.warnings, of_warnings))
                 .child(list(&card.last)),
         );
@@ -180,11 +188,11 @@ pub(crate) fn view<S: 'static>(
     let yes = approval.yes();
     let small = height < theme::APPROVAL_LEAST;
     let note = approval.note.unwrap_or(match yes {
-        _ if small => "창을 키우면 승인할 수 있습니다",
-        _ if approval.has_more() => "아래에 내용이 더 있습니다. 끝까지 읽으면 승인할 수 있습니다",
-        Yes::Blocked => "지금은 거부만 할 수 있습니다",
-        Yes::Answered => "답을 보냈습니다",
-        Yes::Unread | Yes::TooEarly | Yes::Counts => "Enter로는 승인되지 않습니다",
+        _ if small => "창을 키우면 승인할 수 있습니다.",
+        _ if approval.has_more() => "아래에 내용이 더 있습니다. 끝까지 읽으면 승인할 수 있습니다.",
+        Yes::Blocked => "지금은 거부만 할 수 있습니다.",
+        Yes::Answered => "답을 보냈습니다.",
+        Yes::Unread | Yes::TooEarly | Yes::Counts => "Enter로는 승인되지 않습니다.",
     });
     let way_down = approval.has_more().then(|| {
         icon_button(k, &ARROW_DOWN, "아래 내용 보기")
@@ -195,28 +203,40 @@ pub(crate) fn view<S: 'static>(
             // The keyboard has Page Down, and stays on "거부".
             .focusable(false)
     });
-    let stop = answer("거부하고 작업 중단", k).on_press(ask(|| Request::RefuseAndStop));
-    let refuse = answer("거부", k).on_press(ask(|| Request::Answer(Answer::Deny)));
-    let approve = answer(card.yes, k)
+    let stop =
+        answer(quiet("거부하고 작업 중단", k).flush()).on_press(ask(|| Request::RefuseAndStop));
+    let refuse = answer(secondary("거부", k)).on_press(ask(|| Request::Answer(Answer::Deny)));
+    let approve = answer(primary(card.yes, k))
         .aria_disabled(small || yes != Yes::Counts)
         .on_press(ask(|| Request::Answer(Answer::Approve)));
     let answers = col()
         .key(approval.key("answers"))
         .w_full()
         .px(S5)
-        .pt(S3)
         .pb(S5)
-        .gap(S3)
-        .border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.stroke.muted)
+        .gap(S5)
+        .child(
+            // Where the question goes on below, or its last line and the note read as one. It has
+            // its room also without the line: the answers do not move.
+            el().w_full()
+                .h(theme::HAIR)
+                .mb(S3 - S5)
+                .fill(if approval.has_more() {
+                    k.stroke.weak
+                } else {
+                    Color::TRANSPARENT
+                }),
+        )
         .child(
             // As high with the way down as without it: the answers do not move.
             row()
                 .w_full()
-                .min_h(theme::BUTTON)
-                .gap(S2)
-                .center_y()
-                .child(paragraph(note, theme::NOTE, k.fg.muted).grow(1.0))
-                .children(way_down),
+                .pr(theme::BUTTON + S2)
+                .child(paragraph(note, theme::ABOUT, k.fg.muted).grow(1.0))
+                .children(way_down.map(|down| {
+                    let above = (theme::ABOUT.line_height - theme::BUTTON) / 2.0;
+                    down.pin(None, Some(above), Some(0.0), None)
+                })),
         )
         .child(
             // Without room beside each other, the two answers go below what also ends the work.
@@ -229,8 +249,16 @@ pub(crate) fn view<S: 'static>(
                     row()
                         .grow(1.0)
                         .justify_end()
-                        .gap(S2)
-                        .child(refuse.build(k).min_w(theme::ANSWER).autofocus())
+                        // The ring around one stays clear of the other.
+                        .gap(S3)
+                        .child(
+                            refuse
+                                .build(k)
+                                .min_w(theme::ANSWER)
+                                .autofocus()
+                                // Also when the card came while the mouse was in use.
+                                .focus_ring_always(),
+                        )
                         .child(approve.build(k).min_w(theme::ANSWER)),
                 ),
         );
@@ -285,36 +313,72 @@ fn unseen(of: &str, value: &str) -> Option<String> {
 
 /// What [`unseen`] says, on the ground of what is not of the value.
 fn not_drawn(words: &str, k: &Kit) -> El {
-    paragraph(words, theme::NOTE, k.fg.neutral)
+    let ground = k.bg.neutral_weak.pressed;
+    row()
         .w_full()
         .mt(S1)
         .px(S2)
         .py(S1)
+        .gap(S2)
+        .items_start()
         .radius(k.radius.xs)
-        .fill(k.bg.neutral_weak.pressed)
-}
-
-/// In a narrow window the name stands above, so that a value has the same room for its columns.
-fn field(field: &Field, unseen: Option<&str>, narrow: bool, k: &Kit) -> El {
-    if narrow { col() } else { row().gap(S3) }
-        .role("group")
-        .label(field.name.clone())
-        .w_full()
-        .child(paragraph(field.name.clone(), theme::NOTE, k.fg.muted).w(theme::FIELD))
+        // A value can have these words in it, but no ground.
+        .fill(ground)
         .child(
-            col()
+            row()
+                .h(theme::NOTE.line_height)
+                .center_y()
+                .child(mark(&WARNING, k.fg.warning)),
+        )
+        .child(
+            paragraph(words, theme::NOTE, k.fg.neutral)
                 .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .children(field.lines.iter().map(|one| line(one, k)))
-                .children(unseen.map(|words| not_drawn(words, k))),
+                .fill(ground),
         )
 }
 
+/// The name has a column of its own, `names` wide. Without room for it beside an id of 40
+/// characters it stands above.
+fn field(field: &Field, unseen: Option<&str>, names: Option<f32>, k: &Kit) -> El {
+    // Its lines are cut to so many letters, and none of them may break.
+    let names = names.filter(|names| *names == theme::FIELD || field.name != "인수");
+    match names {
+        Some(_) => row().gap(S3),
+        None => col(),
+    }
+    .role("group")
+    .label(field.name.clone())
+    .w_full()
+    .child(paragraph(field.name.clone(), theme::NOTE, k.fg.muted).w(names.unwrap_or(theme::FIELD)))
+    .child(
+        col()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .children(
+                field
+                    .lines
+                    .iter()
+                    .map(|one| line(one, looks(&field.name, k), k)),
+            )
+            .children(unseen.map(|words| not_drawn(words, k))),
+    )
+}
+
+/// How the value of the field with this name is written. Where a push goes decides more than the
+/// two ids, and a size is counted by `PieCrust` and is no code.
+fn looks(name: &str, k: &Kit) -> (TextStyle, Color) {
+    match name {
+        "이전 SHA" | "새 SHA" => (theme::CODE, k.fg.muted),
+        "올리는 크기" | "인수의 크기" => (theme::WARNS, k.fg.neutral),
+        _ => (theme::APPROVAL_VALUE, k.fg.neutral),
+    }
+}
+
 /// Nothing of a value is cut. What is not of the value stands on another ground.
-fn line(line: &Line, k: &Kit) -> El {
+fn line(line: &Line, (font, color): (TextStyle, Color), k: &Kit) -> El {
     let parts = line.parts.iter().map(|part| match part {
-        Part::Value(text) => paragraph(text.as_str(), theme::APPROVAL_VALUE, k.fg.neutral),
+        Part::Value(text) => paragraph(text.as_str(), font, color),
         // The space in front of a line needs no ground.
         Part::Ours(text) if text.trim().is_empty() => {
             tag(text.as_str(), theme::APPROVAL_VALUE, k.fg.muted)

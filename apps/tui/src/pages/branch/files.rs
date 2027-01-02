@@ -21,7 +21,7 @@ const SENTENCES: [&str; 4] = [
     "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
     "이 세션은 실행 중인 작업, 터미널과 함께 끝납니다.",
     "커밋과 이미 밖으로 나간 것은 되돌리지 않습니다.",
-    "지금 파일은 30일 동안 남아, 되돌리기를 취소할 수 있습니다.",
+    "지금 파일은 30일 동안 남습니다.",
 ];
 const SMALL: &str = "창이 작아 되돌리기를 확인할 수 없습니다. 창을 키우세요";
 /// Rows of the list for which the sentences run on in one paragraph.
@@ -191,7 +191,11 @@ impl Files {
             Offer::Nothing => {}
             Offer::Conversation => hints.push(keys::ENTER.to("대화만")),
             Offer::Files => {
-                hints.push(keys::ENTER.to("되돌리기").once(self.consent.counts()));
+                let does = match self.of {
+                    Of::Message(_) => "되돌리기",
+                    Of::Way(_) => "다시 살리기",
+                };
+                hints.push(keys::ENTER.to(does).once(self.consent.counts()));
             }
         }
         if !self.listed().is_empty() {
@@ -276,7 +280,7 @@ impl Files {
             Some(Ok(_)) => {
                 let label = match self.of {
                     Of::Message(_) => format!("파일 {count}개 되돌리고 새 세션"),
-                    Of::Way(_) => format!("파일 {count}개를 되돌리기 전으로"),
+                    Of::Way(_) => format!("파일 {count}개 다시 살리기"),
                 };
                 (
                     SENTENCES.to_vec(),

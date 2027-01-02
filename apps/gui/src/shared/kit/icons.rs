@@ -108,10 +108,10 @@ pub(crate) static NEW_FROM: Icon = Icon {
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h8"/><path d="M12 8v8"/></g>"#,
 };
 
-pub(crate) static SQUARE_PLAY: Icon = Icon {
-    name: "square-play",
+pub(crate) static LIST_PLAY: Icon = Icon {
+    name: "list-video",
     view: 24.0,
-    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="m9 8 6 4-6 4Z"/></g>"#,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 5H3"/><path d="M10 12H3"/><path d="M10 19H3"/><path d="m15 11.5 6 4-6 4Z"/></g>"#,
 };
 
 pub(crate) static SQUARES: Icon = Icon {
@@ -125,18 +125,6 @@ pub(crate) static FORK: Icon = Icon {
     name: "git-fork",
     view: 24.0,
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></g>"#,
-};
-
-pub(crate) static COMMIT: Icon = Icon {
-    name: "git-commit-horizontal",
-    view: 24.0,
-    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M3 12h6"/><path d="M15 12h6"/></g>"#,
-};
-
-pub(crate) static PULL_REQUEST: Icon = Icon {
-    name: "git-pull-request",
-    view: 24.0,
-    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/></g>"#,
 };
 
 pub(crate) static GLOBE: Icon = Icon {
@@ -221,6 +209,18 @@ pub(crate) static BOT: Icon = Icon {
     name: "bot",
     view: 24.0,
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></g>"#,
+};
+/// Through what was seen in a page, as strong as the signs beside it. The way out of a panel is an
+/// arrow.
+pub(crate) static BACK: Icon = Icon {
+    name: "back",
+    view: 24.0,
+    body: r#"<path d="M15 4.5L7.5 12L15 19.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+pub(crate) static FORWARD: Icon = Icon {
+    name: "forward",
+    view: 24.0,
+    body: r#"<path d="M9 4.5L16.5 12L9 19.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 pub(crate) static RELOAD: Icon = Icon {
     name: "rotate-cw",

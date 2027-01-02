@@ -491,13 +491,13 @@ pub(super) mod planned {
     pub(crate) static PLANNED: [Panel; 15] = [
         sessions::PANEL,
         Panel {
-            sign: Some(|_| Some(sign(Some(3), "바뀐 파일 3"))),
+            sign: Some(|_| Some(sign("바뀐 파일 3"))),
             ..changes::PANEL
         },
         files::PANEL,
         git::PANEL,
         Panel {
-            sign: Some(|_| Some(sign(Some(2), "실행 중 2"))),
+            sign: Some(|_| Some(sign("실행 중 2"))),
             ..jobs::PANEL
         },
         terminal::PANEL,
@@ -509,7 +509,7 @@ pub(super) mod planned {
         parts::PANEL,
         Panel {
             sign: Some(|_| {
-                let lost = sign(None, "연결 끊김 1");
+                let lost = sign("연결 끊김 1");
                 Some(Sign {
                     urgent: true,
                     ..lost
@@ -521,9 +521,8 @@ pub(super) mod planned {
         environment::PANEL,
     ];
 
-    fn sign(count: Option<usize>, words: &str) -> Sign {
+    fn sign(words: &str) -> Sign {
         Sign {
-            count,
             urgent: false,
             words: words.into(),
         }

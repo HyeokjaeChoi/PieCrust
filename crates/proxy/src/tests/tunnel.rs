@@ -56,12 +56,12 @@ fn server_name(name: &str) -> Vec<u8> {
     [&extension, name].concat()
 }
 
-fn hello(name: &str) -> Vec<u8> {
+pub(super) fn hello(name: &str) -> Vec<u8> {
     hello_with(&server_name(name))
 }
 
 /// The start of a ServerHello up to its `random`, which is as much as the proxy reads.
-fn server_hello(random: [u8; 32]) -> Vec<u8> {
+pub(super) fn server_hello(random: [u8; 32]) -> Vec<u8> {
     record(
         22,
         &[&[2, 0, 0, 38, 3, 3][..], &random, &[0, 0x13, 0x01, 0]].concat(),
@@ -74,7 +74,7 @@ const RETRY: [u8; 32] = [
     0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
 ];
 
-async fn read_record(stream: &mut TcpStream) -> Vec<u8> {
+pub(super) async fn read_record(stream: &mut TcpStream) -> Vec<u8> {
     let mut record = vec![0; 5];
     stream.read_exact(&mut record).await.unwrap();
     let length = usize::from(u16::from_be_bytes([record[3], record[4]]));

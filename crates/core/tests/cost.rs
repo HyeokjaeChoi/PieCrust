@@ -114,10 +114,15 @@ fn cp26_own_model_that_the_limit_blocks_is_chosen_without_a_word() {
 fn cp26_estimate_looks_like_a_bill_or_leaves_something_out() {
     assert_eq!(Cost::SOURCE, Source::Outside);
     assert_eq!(cost().problem(), None);
-    assert_eq!(
-        cost().lines(),
-        ["약 $1.23 (추정)", "한도 $5.00, 남은 금액 $3.77"]
-    );
+    let facts = |cost: &Cost| -> Vec<String> {
+        let facts = cost.facts().into_iter();
+        facts
+            .map(|(name, value)| format!("{name}: {value}"))
+            .collect()
+    };
+    // Every UI writes the word for an estimate beside it.
+    assert_eq!(cost().sum(), "약 $1.23");
+    assert_eq!(facts(&cost()), ["한도: $5.00", "남은 금액: $3.77"]);
     let everything = Cost {
         held: 4_000_000,
         uncounted: 2,
@@ -126,25 +131,25 @@ fn cp26_estimate_looks_like_a_bill_or_leaves_something_out() {
         ..cost()
     };
     assert_eq!(
-        everything.lines(),
+        facts(&everything),
         [
-            "약 $1.23 (추정)",
-            "진행 중인 요청에 최대 $4.00",
-            "한도 $5.00, 남은 금액 $0.00",
-            "비용을 알 수 없어 어림한 답 3개",
-            "가격을 몰라 빠진 요청 2개",
+            "한도: $5.00",
+            "남은 금액: $0.00",
+            "진행 중인 요청: 최대 $4.00",
+            "어림한 답: 3개",
+            "가격을 몰라 빠진 요청: 2개",
             "마지막 답: Opus 5 (Fable 5.2 대신)",
         ]
     );
     let answered = |asked, by| {
         let last = Some((Text::new(asked), Text::new(by)));
-        Cost { last, ..cost() }.lines().pop().unwrap()
+        facts(&Cost { last, ..cost() }).pop().unwrap()
     };
     assert_eq!(answered(OPUS, OPUS), "마지막 답: Opus 5.5");
     let dated = "claude-haiku-4-5-20251001";
     assert_eq!(answered("claude-haiku-4-5", dated), "마지막 답: Haiku 4.5");
-    let open = Cost::default().lines();
-    assert_eq!(open, ["약 $0.00 (추정)", "한도 없음"]);
+    assert_eq!(Cost::default().sum(), "약 $0.00");
+    assert_eq!(facts(&Cost::default()), ["한도: 없음"]);
     // The day of the prices is in it, and where a limit for all of the account is set.
     let note = Cost::note();
     for word in ["2026-12-25", "추정", "다를 수", "각 제공사의"] {
@@ -166,7 +171,10 @@ fn cp26_trouble_with_the_costs_is_not_told() {
     cost.damaged = true;
     assert!(cost.problem().unwrap().contains("한도 없이 계속하기"));
     // It is not known, so there is no number that looks like it.
-    assert_eq!(cost.lines(), ["모릅니다"]);
+    assert_eq!(
+        (cost.sum(), cost.facts()),
+        ("모릅니다".to_owned(), Vec::new())
+    );
 }
 
 #[test]
@@ -207,7 +215,7 @@ fn cp26_choice_that_costs_more_is_offered_without_its_price_or_orders_another_on
         ]
     );
     // Not when the API is busy, and not for nothing.
-    assert!(instead.note.contains("거부할 때만") && instead.note.contains("쓰지 않습니다"));
+    assert!(instead.note.contains("거부할 때만") && instead.more.contains("쓰지 않습니다"));
     assert!(instead.note.contains("거부한 모델의 비용도"));
     let instead: Vec<_> = instead
         .switches
@@ -323,10 +331,16 @@ fn cp34_cost_panel_hides_what_was_given() {
         given: 2_500_000,
         ..cost()
     };
-    let shown = given.lines().join("\n");
-    assert!(shown.contains("파트에 나눠 준 금액 $2.50"), "{shown}");
-    assert!(shown.contains("$1.27"), "what is left: {shown}");
-    assert!(!cost().lines().concat().contains("나눠 준"));
+    let shown = given.facts();
+    let given = ("파트에 나눠 준 금액", "$2.50".to_owned());
+    let left = ("남은 금액", "$1.27".to_owned());
+    assert!(shown.contains(&given) && shown.contains(&left), "{shown:?}");
+    assert!(
+        !cost()
+            .facts()
+            .iter()
+            .any(|(name, _)| name.contains("나눠 준"))
+    );
     // The dearest answer of this model costs $0.58, which fits only without the parts.
     let left = |given| Cost { given, ..cost() };
     let blocked = |cost: Cost| cost.warning("glm-5.4").unwrap().contains("보내지 못합니다");

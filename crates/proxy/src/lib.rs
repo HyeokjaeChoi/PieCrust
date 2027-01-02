@@ -175,6 +175,7 @@ mod search;
 mod serve;
 #[cfg(any(test, feature = "fake-outside"))]
 mod shelf;
+mod socket;
 mod spending;
 mod switched;
 #[cfg(test)]
@@ -226,14 +227,15 @@ pub use crate::mcp::{
     Known as McpKnown, McpToken, PREFIX as MCP_PREFIX, Servers as McpServers, State as McpState,
     Token as McpTokenState,
 };
-#[cfg(any(test, feature = "fake-outside"))]
-pub use crate::outside::Fake;
 pub use crate::outside::Outside;
+#[cfg(any(test, feature = "fake-outside"))]
+pub use crate::outside::{Clocks, Fake};
 pub use crate::pull::{Form as PullForm, Looked, Opening, Pulls, Wanted as WantedPull};
 pub use crate::search::{KeepSearches, Search};
 pub use crate::serve::{Server, Servers};
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::shelf::Shelf;
+use crate::socket::Socket;
 pub use crate::spending::{Account, Keep, News, Spending};
 pub use crate::switched::{KeepList, Switch};
 pub use crate::tunnel::HostQuestion;
@@ -388,6 +390,10 @@ struct Limits {
     /// From one reading of the same CI to the next, by itself and after a press of the user.
     ci_pause: Duration,
     ci_press: Duration,
+    /// How long the LLM API may be silent from the moment in which a request goes out, and how long
+    /// a client may not read its answer. pi has no such limit of its own, because a request can
+    /// wait here before it goes out. An answer that goes on may take longer than that in all.
+    api_silence: Duration,
     /// For the LLM API to answer a web search, and the bytes of the answer.
     search_time: Duration,
     search_answer: usize,
@@ -459,6 +465,7 @@ impl Limits {
         log_answer: 8 << 20,
         ci_pause: Duration::from_secs(30),
         ci_press: Duration::from_secs(3),
+        api_silence: Duration::from_secs(300),
         search_time: Duration::from_secs(120),
         search_answer: 4 << 20,
         image_time: Duration::from_secs(180),
@@ -537,6 +544,7 @@ struct Shared {
 
 /// What a connection holds while its one request is answered.
 struct Connection {
+    client: Socket,
     /// Its place among those that have yet to show the token, and then among the others.
     place: OwnedSemaphorePermit,
     /// Whether it has shown the token.
@@ -564,8 +572,8 @@ enum Door {
     Pages(Arc<browser::Pass>),
 }
 
-/// An answer to the client: made here, the LLM API's passed on, or git's.
-type Answer = Response<Either<Full<Bytes>, Either<llm::Relay, git::Stream>>>;
+/// An answer to the client: whole, or passed on as it comes.
+type Answer = Response<Either<Full<Bytes>, git::Stream>>;
 
 impl Proxy {
     /// Listens on a loopback port that the system picks, with a new session token.
@@ -826,7 +834,9 @@ async fn shortage(
 
 /// One connection, one request. A second request on the same connection is never read.
 async fn serve(shared: Arc<Shared>, stream: TcpStream, place: OwnedSemaphorePermit, door: Door) {
+    let client = Socket::new(stream);
     let state = Mutex::new(Connection {
+        client: client.clone(),
         place,
         known: false,
         next: None,
@@ -838,15 +848,18 @@ async fn serve(shared: Arc<Shared>, stream: TcpStream, place: OwnedSemaphorePerm
         .max_headers(shared.limits.headers)
         .timer(TokioTimer::new())
         .header_read_timeout(shared.limits.head_time)
-        .serve_connection(TokioIo::new(stream), service);
+        .serve_connection(TokioIo::new(client), service);
     // hyper answers, well or not, and gives the socket back unclosed.
     let _answered = poll_fn(|context| connection.poll_without_shutdown(context)).await;
     let Parts { io, read_buf, .. } = connection.into_parts();
-    let client = io.into_inner();
+    drop(io);
 
     // The place is held until this function returns. A client without the token is not worth
     // waiting for: any program could sit on the places for asking.
     let Ok(state) = state.into_inner() else {
+        return;
+    };
+    let Some(client) = state.client.into_inner() else {
         return;
     };
     match state.next {
@@ -990,7 +1003,8 @@ async fn route(
     if request.uri() == images::TARGET {
         return images::ask(shared, request).await;
     }
-    llm::forward(shared, request).await
+    let client = connection.lock().map_err(|_| busy())?.client.clone();
+    llm::forward(shared, &client, request).await
 }
 
 /// Whether a request to a proxy has the session token.

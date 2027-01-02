@@ -8,6 +8,7 @@ use piecrust_core::{Event, Session, Text, step};
 use piecrust_testkit::fixtures;
 use piecrust_testkit::replay::attached;
 
+use super::costs::checks;
 use super::{SMALL, USUAL, Ui, WIDE};
 use crate::shared::kit::Key;
 
@@ -79,7 +80,7 @@ fn cp27_gui_search_is_on_without_the_users_word_or_all_that_it_means() {
             ui.click("switch", SWITCH);
             assert!(ui.asks_to_search(), "{size:?}");
             assert_eq!(ui.keyboard(), "취소", "{size:?}");
-            assert!(ui.shows(&about()), "{size:?}");
+            assert!(ui.warns(&about()), "{size:?}");
             ui.press(key);
             assert!(!ui.asks_to_search(), "{size:?}");
             assert_eq!(ui.keyboard(), SWITCH, "{size:?}");
@@ -177,14 +178,17 @@ fn cp27_gui_question_about_the_search_stays_when_it_means_nothing() {
 #[test]
 fn cp27_gui_switch_says_on_while_the_key_is_only_being_read() {
     const WAITS: &str = "켜는 중 · Anthropic의 API key를 읽고 있습니다";
-    const ON: &str = "켜져 있습니다 · Anthropic";
     let mut ui = Ui::panel_of_the_environment(USUAL);
     ui.events([listed("claude-sonnet-5-5")]);
     let mut known = fixtures::environment();
     known.searches = Some(Vec::new());
     let known = Found::Environment(Ok(Box::new(known)));
     ui.update(Update::Found(Ask::Environment, known));
-    assert!(ui.shows("꺼져 있습니다") && ui.shows("나간 검색어 없음"));
+    let on_now = |ui: &Ui| {
+        let found = checks(ui, "switch");
+        found.iter().find(|(name, _)| name == SWITCH).unwrap().1
+    };
+    assert!(!on_now(&ui) && ui.shows("켜면 검색어를 밖으로 보냅니다"));
     assert!(!ui.shows("웹 검색 켜"));
     // The first section of the panel.
     let elements = ui.window.elements();
@@ -197,16 +201,21 @@ fn cp27_gui_switch_says_on_while_the_key_is_only_being_read() {
     assert!(top(SWITCH) < top("샌드박스"));
     for (event, state, above_the_input) in [
         (awaits(), WAITS, "웹 검색 켜는 중 (Anthropic)"),
-        (on(), ON, "웹 검색 켜짐 (Anthropic)"),
+        (
+            on(),
+            "검색어를 Anthropic에 보냅니다 · 나간 검색어 없음",
+            "웹 검색 켜짐 (Anthropic)",
+        ),
     ] {
         ui.events([event]);
         assert!(ui.shows(state), "{:#?}", ui.texts());
-        assert_eq!(ui.shows(ON), state == ON);
-        assert!(!ui.shows("꺼져 있습니다"));
+        // Nothing says that it is on before the key is there.
+        assert_eq!(ui.shows(WAITS), state == WAITS);
+        assert!(on_now(&ui));
         assert!(ui.shows(above_the_input), "{above_the_input}");
     }
     ui.events([Event::Searches(None)]);
-    assert!(ui.shows("꺼져 있습니다") && !ui.shows("웹 검색 켜"));
+    assert!(!on_now(&ui) && !ui.shows("웹 검색 켜"));
 }
 
 /// Turning it off has to be possible whatever else is wrong.
