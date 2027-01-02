@@ -51,7 +51,9 @@ pub struct Own {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnError {
     Syntax(String),
-    UnknownKey(String),
+    /// The line, and the name if it is one of [`SETTINGS`]: another one may be a key that the user
+    /// put there.
+    UnknownKey(usize, Option<&'static str>),
     /// Not a table, a text, a truth value or a number as it belongs there.
     WrongType(String),
     /// A key that would take a secret into the file.
@@ -78,7 +80,12 @@ impl fmt::Display for OwnError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Syntax(problem) => write!(f, "TOML이 아닙니다: {problem}"),
-            Self::UnknownKey(key) => write!(f, "'{key}'라는 설정은 없습니다"),
+            Self::UnknownKey(line, Some(key)) => {
+                write!(f, "{line}번째 줄: '{key}'라는 설정은 여기에 없습니다")
+            }
+            Self::UnknownKey(line, None) => {
+                write!(f, "{line}번째 줄: 알 수 없는 이름의 설정이 있습니다")
+            }
             Self::WrongType(key) => write!(f, "'{key}'의 형이 틀렸습니다"),
             Self::Secret => f.write_str(
                 "'key'에는 true나 false만 적으세요. API key는 이 파일에 적지 않고 시스템의 저장소에 \
@@ -125,6 +132,20 @@ impl fmt::Display for OwnError {
     }
 }
 
+/// The names that mean something somewhere in the file.
+const SETTINGS: [&str; 8] = [
+    "servers", "url", "key", "models", "context", "answer", "input", "output",
+];
+
+fn line(text: &str, at: usize) -> usize {
+    1 + text.get(..at).unwrap_or_default().matches('\n').count()
+}
+
+fn unknown(text: &str, at: usize, name: &str) -> OwnError {
+    let ours = SETTINGS.into_iter().find(|ours| *ours == name);
+    OwnError::UnknownKey(line(text, at), ours)
+}
+
 static OWN: OnceLock<&'static [Maker]> = OnceLock::new();
 
 /// Those of this process.
@@ -149,21 +170,24 @@ fn keep(text: String) -> &'static str {
 pub fn parse(text: &str) -> Result<Vec<Maker>, OwnError> {
     // Not the line itself, which may hold a key that the user put there.
     let table = DeTable::parse(text).map_err(|error| {
-        let before = error.span().and_then(|span| text.get(..span.start));
-        let line = 1 + before.unwrap_or_default().matches('\n').count();
+        let line = line(text, error.span().map_or(0, |span| span.start));
         OwnError::Syntax(format!("{line}번째 줄: {}", error.message()))
     })?;
     let mut servers = Vec::new();
     for (key, value) in table.get_ref() {
-        let key = key.get_ref().as_ref();
+        let (at, key) = (key.span().start, key.get_ref().as_ref());
         if key != "servers" {
-            return Err(OwnError::UnknownKey(key.to_owned()));
+            return Err(unknown(text, at, key));
         }
         let each = value.get_ref().as_table();
         for (name, value) in each.ok_or_else(|| OwnError::WrongType(key.to_owned()))? {
-            let name = name.get_ref().as_ref();
+            let (at, name) = (name.span().start, name.get_ref().as_ref());
+            // A line `x = 1` here is no server, whatever it is.
+            if value.get_ref().as_table().is_none() {
+                return Err(unknown(text, at, name));
+            }
             let name = Name::parse(name).ok_or_else(|| OwnError::Name(name.to_owned()))?;
-            servers.push(server(name.as_str(), value.get_ref())?);
+            servers.push(server(text, name.as_str(), value.get_ref())?);
         }
     }
     let models = servers.iter().map(|server| server.models.len());
@@ -181,11 +205,11 @@ pub fn parse(text: &str) -> Result<Vec<Maker>, OwnError> {
     Ok(servers)
 }
 
-fn server(name: &str, value: &DeValue<'_>) -> Result<Maker, OwnError> {
+fn server(text: &str, name: &str, value: &DeValue<'_>) -> Result<Maker, OwnError> {
     let wrong_type = |key: &str| OwnError::WrongType(key.to_owned());
     let (mut place, mut with_key, mut models) = (None, false, Vec::new());
     for (key, value) in value.as_table().ok_or_else(|| wrong_type(name))? {
-        let (key, value) = (key.get_ref().as_ref(), value.get_ref());
+        let (at, key, value) = (key.span().start, key.get_ref().as_ref(), value.get_ref());
         match key {
             "url" => {
                 place = Some(address(
@@ -197,10 +221,13 @@ fn server(name: &str, value: &DeValue<'_>) -> Result<Maker, OwnError> {
             "key" => with_key = value.as_bool().ok_or(OwnError::Secret)?,
             "models" => {
                 for (id, value) in value.as_table().ok_or_else(|| wrong_type(key))? {
-                    models.push(model(id.get_ref(), value.get_ref())?);
+                    if value.get_ref().as_table().is_none() {
+                        return Err(unknown(text, id.span().start, id.get_ref()));
+                    }
+                    models.push(model(text, id.get_ref(), value.get_ref())?);
                 }
             }
-            _ => return Err(OwnError::UnknownKey(key.to_owned())),
+            _ => return Err(unknown(text, at, key)),
         }
     }
     let missing = |what| OwnError::Missing(format!("서버 {name}"), what);
@@ -260,7 +287,7 @@ fn address(name: &str, url: &str) -> Result<(String, String, Option<SocketAddr>)
     Ok((host, path.trim_end_matches('/').to_owned(), local))
 }
 
-fn model(id: &str, value: &DeValue<'_>) -> Result<Model, OwnError> {
+fn model(text: &str, id: &str, value: &DeValue<'_>) -> Result<Model, OwnError> {
     let plain = (1..=MAX_ID).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_graphic());
     if !plain {
         return Err(OwnError::Id(id.to_owned()));
@@ -268,7 +295,7 @@ fn model(id: &str, value: &DeValue<'_>) -> Result<Model, OwnError> {
     let (mut context, mut answer, mut input, mut output) = (None, None, None, None);
     let table = value.as_table();
     for (key, value) in table.ok_or_else(|| OwnError::WrongType(id.to_owned()))? {
-        let (key, value) = (key.get_ref().as_ref(), value.get_ref());
+        let (at, key, value) = (key.span().start, key.get_ref().as_ref(), value.get_ref());
         let tokens = || tokens(value).ok_or_else(|| OwnError::Tokens(id.to_owned()));
         let dollars = || thousandths(value).ok_or_else(|| OwnError::Price(id.to_owned()));
         match key {
@@ -276,7 +303,7 @@ fn model(id: &str, value: &DeValue<'_>) -> Result<Model, OwnError> {
             "answer" => answer = Some(tokens()?),
             "input" => input = Some(dollars()?),
             "output" => output = Some(dollars()?),
-            _ => return Err(OwnError::UnknownKey(key.to_owned())),
+            _ => return Err(unknown(text, at, key)),
         }
     }
     let missing = |what| OwnError::Missing(format!("모델 {id}"), what);
@@ -522,13 +549,19 @@ mod tests {
             ("[".to_owned(), "TOML"),
             ("url = 1".to_owned(), "'url'라는"),
             ("servers = 1".to_owned(), "'servers'의 형"),
-            ("[servers]\na = 1".to_owned(), "'a'의 형"),
+            ("[servers]\na = 1".to_owned(), "2번째 줄: 알 수 없는"),
             ("[servers.A]".to_owned(), "서버 이름 'A'"),
             ("[servers.a]\nurl = 1".to_owned(), "'url'의 형"),
             ("[servers.a]\nkey = 'secret'".to_owned(), "true나 false"),
-            ("[servers.a]\nheaders = {}".to_owned(), "'headers'라는"),
+            (
+                "[servers.a]\nheaders = {}".to_owned(),
+                "2번째 줄: 알 수 없는",
+            ),
             ("[servers.a]\nmodels = 1".to_owned(), "'models'의 형"),
-            ("[servers.a.models]\nm = 1".to_owned(), "'m'의 형"),
+            (
+                "[servers.a.models]\nm = 1".to_owned(),
+                "2번째 줄: 알 수 없는",
+            ),
             ("[servers.a]\n".to_owned(), "서버 a: url"),
             (
                 "[servers.a]\nurl = 'http://127.0.0.1:1/'".to_owned(),
@@ -540,7 +573,7 @@ mod tests {
             (model(&long), "128자"),
             (with_model("m", "answer = 1"), "모델 m: context"),
             (with_model("m", "context = 1"), "모델 m: answer"),
-            (with_model("m", "images = true"), "'images'라는"),
+            (with_model("m", "images = true"), "알 수 없는"),
             (with_model("m", "context = 1\nanswer = 2"), "더 클 수 없"),
             (with_model("m", "context = 0\nanswer = 1"), "더 클 수 없"),
             (

@@ -166,6 +166,27 @@ fn cp30_tunnel_to_an_own_server_is_opened() {
     assert!(target(&policy, "www.example.com:443").is_ok());
 }
 
+/// A key that was written as the name of a setting is not said again.
+#[test]
+fn cp30_unknown_name_in_the_file_of_own_servers_is_repeated_in_the_error() {
+    for table in [
+        "",
+        "[servers]",
+        "[servers.a]",
+        "[servers.a.models]",
+        "[servers.a.models.m]",
+    ] {
+        let file = format!("{table}\nsk-SECRET = 1\n");
+        let said = piecrust_policy::makers::own::parse(&file)
+            .expect_err("no such setting")
+            .to_string();
+        assert!(
+            said.contains("2번째 줄") && !said.contains("SECRET"),
+            "{table}: {said}"
+        );
+    }
+}
+
 /// What is wrong is said without the line, which may hold a key that the user put there.
 #[test]
 fn cp30_key_that_was_written_into_the_file_is_repeated_in_the_error() {
