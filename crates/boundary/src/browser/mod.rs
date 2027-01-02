@@ -784,7 +784,9 @@ impl Hands {
                 match chrome {
                     Some(chrome) => chrome.obey(order),
                     // What was said is over all the same.
-                    None => drop(self.desk.changed.send_replace(())),
+                    None => {
+                        self.desk.changed.send_replace(());
+                    }
                 }
                 return;
             }

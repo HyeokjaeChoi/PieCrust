@@ -818,7 +818,7 @@ fn cp03_gui_git_panel_hides_a_result_or_shows_an_old_one() {
         let shown: Vec<String> = shown.filter_map(|element| element.text).collect();
         for push in &known.pushes {
             let ended = push.ended.to_string();
-            let id = push.id.as_str()[..10].to_owned();
+            let id = push.id.as_str().get(..10).unwrap().to_owned();
             if row == push.to_string() {
                 assert!(shown.contains(&ended) && shown.contains(&id), "{shown:?}");
             }
