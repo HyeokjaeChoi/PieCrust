@@ -171,7 +171,7 @@ fn cp12_gui_diff_shows_other_lines_than_git() {
         ..fixtures::changes("")
     };
     ui.update(Update::Found(Ask::Changes, Found::Changes(Ok(hides))));
-    ui.click("button", "안 보이는 것 1개");
+    ui.click("button", "표시하지 않은 항목 1개");
     assert!(ui.shows("새 파일이나 폴더: 1개"));
 }
 
@@ -189,11 +189,11 @@ fn cp13_gui_what_the_diff_leaves_out_is_not_said() {
         })),
     ));
     // Whose words these are, and how much the session hid, are in sight while the rest is not.
-    assert!(ui.shows(Changes::SOURCE.words()) && ui.shows("안 보이는 것 2개"));
+    assert!(ui.shows(Changes::SOURCE.words()) && ui.shows("표시하지 않은 항목 2개"));
     assert!(!ui.shows(Changes::LEFT_OUT) && !ui.shows(".gitignore"));
-    ui.click("button", "안 보이는 것 2개");
+    ui.click("button", "표시하지 않은 항목 2개");
     assert!(ui.shows(Changes::LEFT_OUT) && ui.shows("새 파일이나 폴더: 2개"));
-    ui.click("button", "안 보이는 것 2개");
+    ui.click("button", "표시하지 않은 항목 2개");
     assert!(!ui.shows(Changes::LEFT_OUT) && ui.shows(Changes::SOURCE.words()));
 }
 
@@ -210,7 +210,7 @@ fn cp12_gui_diff_hides_that_something_is_missing() {
         })),
     ));
     assert!(ui.shows("너무 깁니다. 여기까지만"));
-    ui.click("button", "안 보이는 것");
+    ui.click("button", "표시하지 않은 항목");
     assert!(ui.shows(Changes::LEFT_OUT));
     assert!(ui.shows("다 확인하지 못했습니다"));
     // There is none, and that does not look like a workspace without a change.

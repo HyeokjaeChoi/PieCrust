@@ -46,8 +46,8 @@ pub(crate) fn view<S: 'static>(
     let lines_width = if list { width - theme::FILES } else { width };
     // What is not in a diff is one press away, with the count of what the session hid in sight.
     let words = match changes.and_then(|changes| changes.hidden) {
-        Some(count) if count > 0 => format!("안 보이는 것 {count}개"),
-        _ => "안 보이는 것".to_owned(),
+        Some(count) if count > 0 => format!("표시하지 않은 항목 {count}개"),
+        _ => "표시하지 않은 항목".to_owned(),
     };
     let toggle = disclosure(
         k,
