@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use piecrust_client::git::{self, Commit, Git, Kept, Place, Push, Pushed, Wrote};
 use piecrust_client::pull;
-use piecrust_core::{Sourced, Text};
+use piecrust_core::{Source, Sourced, Text};
 
 use super::model::{Page, Part};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
@@ -34,8 +34,8 @@ pub(crate) fn view<S: 'static>(
     let top = Top {
         name: NAME,
         summary: None,
-        // What a commit says of itself is set apart, under a mark of its own.
-        source: page.git().map(|_| Git::SOURCE),
+        // Its parts say it: what a commit says of itself is from inside.
+        source: None,
         covers,
     };
     let note = |words: &str| col().w_full().px(S4).child(about(words, k));
@@ -81,12 +81,12 @@ fn part<S: 'static>(
     port: Port<S, Page>,
 ) -> Option<El> {
     // The rows follow it as parts of their own.
-    let title = |words: &'static str, mark: Option<El>| {
+    let title = |words: &'static str, source: Option<Source>| {
+        let mark = source.map(|source| source_mark(source, k));
         let title = panel::section(words, mark, k);
         title.pt(theme::SECTION).pb(S1)
     };
-    // Once, over the first of their words. Each of them stands behind the line.
-    let inside = |first: bool| first.then(|| source_mark(Wrote::SOURCE, k));
+    let (outside, inside) = (Some(Git::SOURCE), Some(Wrote::SOURCE));
     let below = |words: &str| paragraph(words, theme::SMALL, k.fg.subtle).w_full().pt(S2);
     Some(match part {
         Part::Standing => standing(git, k, port),
@@ -96,16 +96,13 @@ fn part<S: 'static>(
             said(&WARNING, k.fg.warning, words, k).pt(S4)
         }
         Part::None(words) => col().w_full().pt(S4).child(about(words, k)),
-        Part::Commits => title("이 세션의 커밋", inside(true)),
-        Part::Commit(at) => lined(at, commit(git.commits.get(at)?, page.now, k), k),
+        Part::Commits => title("이 세션의 커밋", inside),
+        Part::Commit(at) => commit(git.commits.get(at)?, page.now, k),
         Part::Cut => below(git.cut.as_ref()?.as_str()),
-        Part::Pushes => title("이 세션의 push", None),
-        Part::Push(at) => lined(at, push(git, git.pushes.get(at)?, written, k, port), k),
-        Part::KeptOnes => {
-            let mark = inside(git.commits.is_empty());
-            title("따로 보관한 커밋", mark).child(about(git::KEPT, k))
-        }
-        Part::Kept(at) => lined(at, kept(git.kept.get(at)?, page, k, port), k),
+        Part::Pushes => title("이 세션의 push", outside),
+        Part::Push(at) => push(git, git.pushes.get(at)?, written, k, port),
+        Part::KeptOnes => title("따로 보관한 커밋", inside).child(about(git::KEPT, k)),
+        Part::Kept(at) => kept(git.kept.get(at)?, page, k, port),
         Part::Rest => below(&git.rest()?),
         Part::Details => {
             let flip = move |state: &mut S| {
@@ -121,14 +118,6 @@ fn part<S: 'static>(
     })
 }
 
-/// The row at this place of its list, as [`panel::ruled`] has it: these are built one by one.
-fn lined(at: usize, row: El, k: &Kit) -> El {
-    match at {
-        0 => row,
-        _ => row.border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.stroke.muted),
-    }
-}
-
 /// Where the repository is, and what can be asked of the agent.
 fn standing<S: 'static>(git: &Git, k: &Kit, port: Port<S, Page>) -> El {
     let mut lines = git.standing().into_iter();
@@ -138,9 +127,15 @@ fn standing<S: 'static>(git: &Git, k: &Kit, port: Port<S, Page>) -> El {
         Some(branch) => {
             let at = git.head.as_ref();
             let at = at.map_or_else(|| meta("아직 커밋이 없습니다", k), |head| hash(head, k));
-            line(of_branch(branch, k), at)
+            row()
+                .w_full()
+                .gap(S2)
+                .center_y()
+                .child(of_branch(branch, k))
+                .child(at)
         }
     };
+    let title = line(title, source_mark(Git::SOURCE, k));
     let asks = [
         ("커밋 요청", git::ASK_FOR_A_COMMIT),
         ("PR에 쓸 글 요청", git::ASK_FOR_A_PR),
