@@ -37,7 +37,7 @@ use piecrust_policy::path::commit_touches_closed;
 use piecrust_sandbox::{Reading, Work, read_repository};
 
 use crate::commits::{Brought, Kept, Landed, NotBrought};
-use crate::repository::{Answer, Host, make, problem, write_whole};
+use crate::repository::{Answer, Host, beside, make, problem, write_whole};
 
 /// The largest bundle that is taken, in bytes.
 const BUNDLE_LIMIT: u64 = 2 << 30;
@@ -452,8 +452,9 @@ impl Commits {
 
 impl Session {
     fn bring_out(&mut self, all: bool) -> Result<Vec<Brought>, NotBrought> {
-        let mut listed = self.list()?;
-        let stash = if all { self.stash()? } else { Vec::new() };
+        let stash = || if all { self.stash() } else { Ok(Vec::new()) };
+        let (stash, listed) = beside(stash, || self.list());
+        let (mut listed, stash) = (listed?, stash?);
         listed.extend(stash.iter().cloned());
         if listed != self.seen {
             // ponytail: takes all commits of the session again each time, not only the new
@@ -536,6 +537,7 @@ impl Session {
 
     /// Every entry of the session's stash, the newest first.
     fn stash(&self) -> Result<Vec<(String, String)>, NotBrought> {
+        only_files_in(&self.session_dir.join(PRIVATE))?;
         let there = ["for-each-ref", "--format=%(objectname)", STASH];
         let entries = ["rev-list", "--walk-reflogs", STASH, "--"];
         let (found, newest) = self.confined(
