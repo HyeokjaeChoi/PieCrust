@@ -36,6 +36,8 @@ const ROUNDS_TIME: Duration = Duration::from_secs(15);
 const NOT_PRIVILEGED: i32 = 1100;
 /// macOS gives no pid at or above this.
 const PIDS: i32 = 100_000;
+/// In this time the pids do not come round: that would be a fork every 2.5 us.
+const NOT_ROUND: Duration = Duration::from_millis(250);
 
 #[doc(hidden)]
 pub fn inside() -> ExitCode {
@@ -151,6 +153,7 @@ fn attempt(operation: &str, target: &str) -> Option<Outcome> {
             NOT_PRIVILEGED => Outcome::Refused,
             _ => Outcome::Unclear,
         },
+        "processes" => os::processes().map_or(Outcome::Unclear, |_| Outcome::Done),
         "semaphore" => outcome(&os::semaphore(&CString::new(target).ok()?)),
         _ => return None,
     })
@@ -321,32 +324,60 @@ pub(crate) fn rounds() -> impl Iterator<Item = usize> {
 /// The processes of which `is_one` says yes, or `None` if there is no such process. If none comes
 /// back there was none at one moment while this looked, and so there is none that comes of one.
 ///
-/// It goes by the table of the system, in a quarter of the time that asking every pid takes. But a
-/// process can begin when the table is made, and who began it can be gone before it is asked, or
+/// It goes by the table of the system, in a quarter of the time that asking every pid takes. What
+/// that cannot tell, every pid is asked for.
+pub(crate) fn look(is_one: impl Fn(i32) -> Option<bool>) -> Vec<i32> {
+    look_in(os::processes, is_one)
+}
+
+fn look_in(table: impl Fn() -> Option<Vec<i32>>, is_one: impl Fn(i32) -> Option<bool>) -> Vec<i32> {
+    by_the_table(table, &is_one).unwrap_or_else(|| {
+        // A child has a later pid than its parent, so none gets past this unasked. Only where the
+        // pids begin again at the low ones, and that is not twice in such a time.
+        let every = || (2..PIDS).filter(|pid| is_one(*pid) == Some(true)).collect();
+        let there: Vec<i32> = every();
+        if there.is_empty() { every() } else { there }
+    })
+}
+
+/// What [`look`] returns, or `None` where the table does not tell it.
+///
+/// A process can begin when the table is made, and who began it can be gone before it is asked, or
 /// before the system has written it down. So an empty answer counts only if every process that
 /// began meanwhile was asked too, and still there: pids are given in order. Who was only half begun
-/// before that is in the second table, or else its parent was there for all of the first.
-pub(crate) fn look(is_one: impl Fn(i32) -> Option<bool>) -> Vec<i32> {
-    let yes = |pid: &i32| is_one(*pid) == Some(true);
-    let before = os::next_pid();
+/// before that is in the second table, or else its parent was there for all of the first. So both
+/// tables have to be read, and the pids may not have gone round meanwhile.
+///
+/// Some of the kind that the table shows are an answer, though others may have come since: whoever
+/// ends them looks again until there is none. Of a chain in which each begins the next and stays,
+/// nobody was left after 2 to 5 rounds. Not measured with thousands of processes.
+///
+/// The system may hold up the table while a process is in the middle of `execve`, and nothing here
+/// limits that. No such `execve` without an end is known.
+fn by_the_table(
+    table: impl Fn() -> Option<Vec<i32>>,
+    is_one: impl Fn(i32) -> Option<bool>,
+) -> Option<Vec<i32>> {
+    let begun = Instant::now();
+    let before = os::next_pid()?;
     for _ in 0..2 {
-        let there: Vec<i32> = os::processes().into_iter().flatten().filter(yes).collect();
+        let mut there = table()?;
+        there.retain(|pid| is_one(*pid) == Some(true));
         if !there.is_empty() {
-            return there;
+            return Some(there);
         }
     }
-    let meanwhile = before.zip(os::next_pid()).filter(|(from, to)| from < to);
-    if let Some((before, after)) = meanwhile {
-        let asked: Option<Vec<bool>> = (before + 1..after).map(&is_one).collect();
-        if asked.is_some_and(|asked| !asked.contains(&true)) {
-            return Vec::new();
+    let after = os::next_pid()?;
+    // Code inside can stop this process, and then it could come round to the same pids.
+    if before >= after || begun.elapsed() > NOT_ROUND {
+        return None;
+    }
+    for pid in before + 1..after {
+        if is_one(pid)? {
+            return None;
         }
     }
-    // A child has a later pid than its parent, so none gets past this unasked. Only where the pids
-    // begin again at the low ones, and that is not twice in such a time.
-    let every = || (2..PIDS).filter(yes).collect::<Vec<i32>>();
-    let there = every();
-    if there.is_empty() { every() } else { there }
+    Some(Vec::new())
 }
 
 /// Sends the signal to every process that this one may signal and need not `spare`, and returns
@@ -412,6 +443,62 @@ mod tests {
             end(there.into_inner());
             assert_eq!(seen, [is], "after {times}");
         }
+    }
+
+    /// The system refuses the table, or more processes begin between the two calls for it than
+    /// there is room for.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a harmless program stands for the one inside"
+    )]
+    fn cp08_process_counts_as_gone_when_the_table_cannot_be_read() {
+        let begin = || Command::new("/bin/sleep").arg("600").spawn().unwrap();
+        let children = RefCell::new(vec![begin()]);
+        let one = children.borrow()[0].id().cast_signed();
+        let is_one = |pid| {
+            let is = (pid == one).then_some(true);
+            is.or_else(|| os::alive(pid).then_some(false))
+        };
+        let refused = look_in(|| None, is_one);
+        // The second table is refused: whoever ended between the two looks is no answer.
+        let times = Cell::new(0);
+        let second = look_in(
+            || {
+                times.set(times.get() + 1);
+                (times.get() == 1).then(Vec::new)
+            },
+            is_one,
+        );
+        let grown = os::processes_after(|| {
+            let more = (0..100).map(|_| begin());
+            children.borrow_mut().extend(more);
+        });
+        for mut child in children.into_inner() {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert_eq!((refused, second), (vec![one], vec![one]));
+        assert_eq!(grown, None);
+    }
+
+    /// Code inside can stop the watcher and go once round all pids meanwhile.
+    #[test]
+    fn cp08_process_that_began_during_a_long_look_is_not_asked() {
+        let (_clock, tick) = sync_channel::<()>(0);
+        let asked = Cell::new(0);
+        let nobody = look_in(
+            || {
+                assert!(tick.recv_timeout(NOT_ROUND).is_err());
+                Some(Vec::new())
+            },
+            |_| {
+                asked.set(asked.get() + 1);
+                Some(false)
+            },
+        );
+        assert!(nobody.is_empty());
+        assert!(asked.get() >= PIDS - 2, "{} questions", asked.get());
     }
 
     /// Nobody of a kind is there, and that is known without asking every pid.

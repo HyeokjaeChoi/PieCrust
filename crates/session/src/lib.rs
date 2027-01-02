@@ -113,6 +113,8 @@ const LARGE_FILES: &str = "이 저장소는 git LFS를 쓰는데, 세션 안의 
     에이전트가 고치거나 더한 큰 파일은 보통 파일로 커밋됩니다. 안에서 git switch나 git \
     stash로 꺼낸 큰 파일은 폴더에서 짧은 포인터로 바뀝니다. 세션 밖에서 `git lfs pull`을 하면 \
     돌아옵니다. LFS로 올리는 요청은 거부합니다.";
+const SLOW_END: &str = "이 시스템은 샌드박스 안에서 프로세스 목록을 보여 주지 않습니다. 명령이나 세션을 끝낼 \
+    때 번호를 하나씩 모두 확인하므로 조금 더 걸립니다. 남는 프로세스는 그대로 없습니다.";
 /// One read of a pipe.
 const READ: usize = 64 << 10;
 /// Reads that wait for the loop, decoded. One can end a record of
@@ -518,6 +520,8 @@ fn begin(
     // Each process compares with the one before it, so this is said once for a change.
     let changed = started.instructions().announcement();
     let no_memory = started.no_memory.clone().filter(|line| !known(line));
+    let slow_end = started.slow_end().then(|| SLOW_END.to_owned());
+    let slow_end = slow_end.filter(|line| !known(line));
     // At every start: what an earlier one said may have changed since.
     let no_hooks = started.hooks().at_start().map(str::to_owned);
     // As long as it is so.
@@ -635,6 +639,7 @@ fn begin(
         .into_iter()
         .chain(changed)
         .chain(no_memory)
+        .chain(slow_end)
         .chain(no_model)
         .chain(no_hooks)
         .chain(model.and_then(|model| cost.warning(model)));

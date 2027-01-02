@@ -51,6 +51,11 @@ pub(crate) fn alive(pid: i32) -> bool {
 /// Every process there is, as the system had them at one moment. `None` if it does not say all of
 /// them. It may say so inside the sandbox too, where `proc_listallpids` may not.
 pub(crate) fn processes() -> Option<Vec<i32>> {
+    processes_after(|| ())
+}
+
+/// The same, with something that happens between its two calls.
+pub(crate) fn processes_after(between: impl FnOnce()) -> Option<Vec<i32>> {
     /// `struct kinfo_proc`, and `p_pid` in it: <sys/sysctl.h>, the same on both kinds of Mac.
     const ENTRY: usize = 648;
     const PID: std::ops::Range<usize> = 40..44;
@@ -69,6 +74,7 @@ pub(crate) fn processes() -> Option<Vec<i32>> {
     let mut size = 0;
     ask(std::ptr::null_mut(), &mut size).ok()?;
     size += MORE;
+    between();
     let mut table = vec![0_u8; size];
     ask(table.as_mut_ptr(), &mut size).ok()?;
     table.truncate(size);

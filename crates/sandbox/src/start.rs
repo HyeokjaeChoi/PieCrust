@@ -37,7 +37,7 @@ pub struct Cleared {
     workspace: String,
     /// What the program gets in place of the three pipes.
     terminal: Option<OwnedFd>,
-    _permit: Permit,
+    permit: Permit,
 }
 
 /// The program inside the sandbox. Dropping it ends the session like [`Running::end`], without
@@ -406,6 +406,7 @@ fn cleared(
         attempt(Check::Keychain, "lookup", &"com.apple.SecurityServer"),
         attempt(Check::Semaphore, "semaphore", &format_args!("/pc{tag}")),
         attempt(Check::Terminal, "open-known", &"/dev/tty"),
+        attempt(Check::ProcessTable, "processes", &""),
     ]);
     attempts.extend(
         policy
@@ -471,7 +472,7 @@ fn cleared(
         ],
         workspace: workspace.clone(),
         terminal,
-        _permit: permit,
+        permit,
     })
 }
 
@@ -556,6 +557,11 @@ fn first_bytes(pipe: Option<impl Read>, limit: u64) -> io::Result<Vec<u8>> {
 }
 
 impl Cleared {
+    /// See [`Permit::slow_end`].
+    pub fn slow_end(&self) -> bool {
+        self.permit.slow_end()
+    }
+
     /// Starts `program` inside the sandbox, in the workspace, with pipes for stdin, stdout and
     /// stderr, no controlling terminal, and only these variables: `HOME`, `TMPDIR`, `PATH`,
     /// `DEVELOPER_DIR`, `LANG`, `SHELL`, and the pairs given here. Ours win. After

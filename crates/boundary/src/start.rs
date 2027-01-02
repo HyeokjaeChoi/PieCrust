@@ -256,6 +256,7 @@ pub struct Started {
 #[derive(Debug)]
 struct Inside {
     running: Running,
+    slow_end: bool,
     seat: Seat,
     terminal: Terminal,
     directory: Directory,
@@ -1061,12 +1062,14 @@ async fn begin(
             let noted = directory.bring_record_to(&record);
             noted.map_err(|error| directory_problem(&directory.path, error))?;
         }
+        let slow_end = cleared.slow_end();
         let running = cleared
             .spawn(&node, &arguments, &environment)
             .map_err(|error| Refusal::Harness(error.to_string()))?;
         directory.used = true;
         Ok(Ending(Some(Inside {
             running,
+            slow_end,
             seat,
             terminal: of_inside,
             directory,
@@ -1519,6 +1522,11 @@ impl Started {
     /// What the model was told beside the conversation when the session began.
     pub fn instructions(&self) -> &Instructions {
         &self.instructions
+    }
+
+    /// See [`piecrust_policy::launch::Permit::slow_end`]. Tell the user when it starts.
+    pub fn slow_end(&self) -> bool {
+        self.inside.0.as_ref().is_some_and(|inside| inside.slow_end)
     }
 
     /// Why the session has no git, if it has none. Tell the user when it starts.

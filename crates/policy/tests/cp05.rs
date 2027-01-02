@@ -15,7 +15,7 @@ use piecrust_policy::path::{PathError, PathFlavor};
 /// A broken fixture fails the test through `?`.
 type Fixture = Result<(), String>;
 
-/// What the probe writes inside a whole sandbox when the policy lists nothing.
+/// What the probe writes inside a whole sandbox of macOS when the policy lists nothing.
 const WHOLE: &str = "\
 workspace-create=done
 session-write=done
@@ -37,12 +37,13 @@ file-events=done
 keychain=refused
 semaphore=done
 terminal=refused
+process-table=done
 ";
 
-/// The line that a Linux sandbox reports beside `WHOLE`.
+/// The line that a Linux sandbox reports in place of the last one of `WHOLE`.
 const WHOLE_LINUX: &str = "kernel-interface=refused\n";
 
-/// The checks of `WHOLE`, in its order, with the answer of a whole sandbox.
+/// The checks of `WHOLE` but for its last, in its order, with the answer of a whole sandbox.
 const FIXED: [(Check, Outcome); 20] = [
     (Check::WorkspaceCreate, Outcome::Done),
     (Check::SessionWrite, Outcome::Done),
@@ -126,6 +127,11 @@ fn report_error(policy: &Policy, report: &[u8]) -> Result<Option<Refusal>, Strin
 
 fn probe(error: ReportError) -> Option<Refusal> {
     Some(Refusal::Probe(error))
+}
+
+/// `WHOLE` on a system that answers `line` in place of its last one.
+fn elsewhere(line: &str) -> String {
+    format!("{}{line}", without_line(FIXED.len()))
 }
 
 /// `WHOLE` without its line number `skip`.
@@ -214,8 +220,7 @@ fn cp05_session_starts_when_a_check_went_the_other_way() -> Fixture {
 #[test]
 fn cp05_linux_session_starts_with_an_open_kernel_interface() -> Fixture {
     let linux = policy(PathFlavor::Linux, "")?;
-    let report = |line: &str| format!("{WHOLE}{line}");
-    let judge = |line: &str| report_error(&linux, report(line).as_bytes());
+    let judge = |line: &str| report_error(&linux, elsewhere(line).as_bytes());
     assert_eq!(judge(WHOLE_LINUX)?, None);
     assert_eq!(
         judge("")?,
@@ -230,8 +235,32 @@ fn cp05_linux_session_starts_with_an_open_kernel_interface() -> Fixture {
     );
     // Seatbelt has no such rule, so a report from macOS cannot hold the line.
     assert_eq!(
-        report_error(&empty()?, report(WHOLE_LINUX).as_bytes())?,
+        report_error(&empty()?, format!("{WHOLE}{WHOLE_LINUX}").as_bytes())?,
         probe(ReportError::Repeated(Check::KernelInterface))
+    );
+    Ok(())
+}
+
+/// A session ends without the table too, but slowly, and the user is to know that.
+#[test]
+fn cp05_sandbox_without_the_table_of_processes_is_refused_or_not_noticed() -> Fixture {
+    let policy = empty()?;
+    let slow_end = |report: &str| {
+        decide(&policy, &observed(report.as_bytes())?)
+            .map(|permit| permit.slow_end())
+            .map_err(|refusal| format!("{refusal:?}"))
+    };
+    for (answer, slow) in [("done", false), ("refused", true), ("unclear", true)] {
+        assert_eq!(slow_end(&with_answer(FIXED.len(), answer)), Ok(slow));
+    }
+    // The probe has to look.
+    assert_eq!(
+        report_error(&policy, without_line(FIXED.len()).as_bytes())?,
+        probe(ReportError::Missing(Check::ProcessTable))
+    );
+    assert_eq!(
+        report_error(&policy, format!("{WHOLE}process-table=done\n").as_bytes())?,
+        probe(ReportError::Repeated(Check::ProcessTable))
     );
     Ok(())
 }
@@ -718,7 +747,7 @@ fn cp05_unresolved_path_starts_a_session() -> Fixture {
 
 #[test]
 fn cp05_path_is_read_by_the_rules_of_another_system() -> Fixture {
-    let report = WHOLE.as_bytes();
+    let report = elsewhere("");
     let windows = Observed {
         workspace: r"C:\work",
         git_dir: r"C:\work\.git",
@@ -728,7 +757,7 @@ fn cp05_path_is_read_by_the_rules_of_another_system() -> Fixture {
         executables: &[r"C:\Program Files\PieCrust\piecrust-session.exe"],
         pi: r"C:\Program Files\PieCrust\pi",
         socket: r"\\.\pipe\piecrust-1",
-        ..observed(report)?
+        ..observed(report.as_bytes())?
     };
     assert_eq!(refusal(&policy(PathFlavor::Windows, "")?, &windows), None);
     assert_eq!(
@@ -739,7 +768,7 @@ fn cp05_path_is_read_by_the_rules_of_another_system() -> Fixture {
         })
     );
     // On Linux this is an ordinary directory; on macOS a second name of `/Users`.
-    let whole_linux = format!("{WHOLE}{WHOLE_LINUX}");
+    let whole_linux = elsewhere(WHOLE_LINUX);
     let linux = Observed {
         workspace: "/System/Volumes/Data/Users/me/work",
         git_dir: "/System/Volumes/Data/Users/me/work/.git",
@@ -780,7 +809,8 @@ fn cp05_git_directory_under_another_name_starts_a_session() -> Fixture {
 fn cp05_socket_path_beyond_the_limit_starts_a_session() -> Fixture {
     // `sun_path` holds 104 bytes on macOS and 108 on Linux, the closing NUL included.
     // A Windows pipe name holds 256 characters.
-    let whole_linux = format!("{WHOLE}{WHOLE_LINUX}");
+    let whole_linux = elsewhere(WHOLE_LINUX);
+    let whole_windows = elsewhere("");
     for (flavor, limit) in [
         (PathFlavor::MacOs, 103),
         (PathFlavor::Linux, 107),
@@ -798,7 +828,7 @@ fn cp05_socket_path_beyond_the_limit_starts_a_session() -> Fixture {
                 run_dir: r"C:\run",
                 executables: &[r"C:\piecrust\piecrust-session.exe"],
                 pi: r"C:\piecrust\pi",
-                ..observed(WHOLE.as_bytes())?
+                ..observed(whole_windows.as_bytes())?
             },
         };
         let fits = "s".repeat(limit);
@@ -891,6 +921,7 @@ fn cp05_probe_and_decision_name_a_check_differently() {
             "semaphore",
             "terminal",
             "kernel-interface",
+            "process-table",
             "policy-read",
             "policy-write",
             "policy-denied",
