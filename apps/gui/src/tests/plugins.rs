@@ -97,6 +97,26 @@ fn cp29_gui_words_of_a_hook_look_like_piecrust() {
 }
 
 #[test]
+fn cp29_gui_hook_of_a_plugin_stands_where_the_plugin_does() {
+    let mut ui = Ui::after((WIDE.0, 3000.0), fixtures::status());
+    ui.hooks_tab();
+    ui.update(plugins(fixtures::plugins()));
+    let all = ui.window.elements();
+    let left = |words: &str| {
+        let found = all.iter().rfind(|one| one.text.as_deref() == Some(words));
+        found.unwrap_or_else(|| panic!("{words}")).rect[0]
+    };
+    let plugin = left("rust-kit");
+    for own in [
+        "스킬",
+        "MCP 서버 crates",
+        "\"${CLAUDE_PLUGIN_ROOT}/bin/fmt.sh\"",
+    ] {
+        assert!(left(own) >= plugin + 16.0, "{own}: {} {plugin}", left(own));
+    }
+}
+
+#[test]
 fn cp29_gui_hooks_are_shown_on_while_they_are_off_or_turned_the_wrong_way() {
     let mut ui = Ui::new(WIDE);
     ui.hooks_tab();

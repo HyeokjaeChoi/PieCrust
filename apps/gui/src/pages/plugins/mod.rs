@@ -15,7 +15,7 @@ use piecrust_core::{Session, Sourced, Text};
 
 use install::Reading;
 
-use crate::shared::kit::theme::{self, S1, S2, S3};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
     self, El, Kit, RELOAD, Stands, TRASH, Tx, WARNING, boxed, col, foreign, icon_button, meanwhile,
     paragraph, row, secondary, stands, switch_row,
@@ -273,20 +273,20 @@ fn plugin<S: 'static>(plugin: &Plugin, k: &Kit, port: Port<S, Page>) -> El {
         col()
             .w_full()
             .gap(S1)
-            .pb(S2)
+            .py(S2)
             .child(meta(NOT_USED, k))
             .children(why)
     });
-    col()
-        .key(format!("plugin {name}"))
+    let own = brings.chain(servers).chain(hooks).chain(unused);
+    let all = match plugin.whose {
+        Whose::Mine => ruled(std::iter::once(head).chain(own), k),
+        // What belongs to a plugin stands one step in from it.
+        Whose::Plugin(_) => col().child(head).child(ruled(own, k).pl(S4)),
+    };
+    all.key(format!("plugin {name}"))
         .role("group")
         .label(name)
         .w_full()
-        .child(head)
-        .children(brings)
-        .children(servers)
-        .children(hooks)
-        .children(unused)
 }
 
 /// What only an installed plugin can be asked: to be read again, and to go.
