@@ -1890,3 +1890,24 @@ pub fn proposing(title: &str, body: &str) -> Vec<Event> {
     events.push(Event::RunSettled);
     events
 }
+
+/// A diff of at least so many bytes, as git writes it.
+pub fn long_diff(bytes: usize) -> String {
+    let mut diff = String::new();
+    let mut file = 0;
+    while diff.len() < bytes {
+        file += 1;
+        diff += &format!(
+            "diff --git a/src/f{file}.rs b/src/f{file}.rs\nindex 1111111..2222222 100644\n\
+             --- a/src/f{file}.rs\n+++ b/src/f{file}.rs\n@@ -1,80 +1,80 @@\n"
+        );
+        for line in 0..40 {
+            diff += &format!(
+                "     let value_{line} = compute({line}, \"한글 문자열\");\n\
+                 -    let old_{line} = value_{line} + 1;\n\
+                 +    let new_{line} = value_{line} + 2;\n"
+            );
+        }
+    }
+    diff
+}

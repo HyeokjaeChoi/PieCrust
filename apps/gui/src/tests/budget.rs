@@ -145,3 +145,31 @@ fn budget_report_gui_frames() {
         );
     }
 }
+
+/// The second is the longest that a session sends.
+#[test]
+fn budget_report_gui_long_diff() {
+    for bytes in [100_000, 1 << 20] {
+        let what = format!("GUI, diff of {bytes} bytes");
+        let mut ui = Ui::new(WIDE);
+        ui.click("button", "바뀐 내용");
+        let changes = fixtures::changes(&fixtures::long_diff(bytes));
+        let found = Update::Found(Ask::Changes, Found::Changes(Ok(changes)));
+        let begun = Instant::now();
+        ui.updates.try_send(Some(found)).unwrap();
+        ui.window.frame(FRAME);
+        report_times(&format!("{what}: first frame"), vec![begun.elapsed()]);
+        ui.settle();
+        let scrolled = (0..300).map(|_| {
+            let begun = Instant::now();
+            let core = ui.window.core_mut();
+            core.wheel(WIDE.0 * 0.8, WIDE.1 / 2.0, -120.0);
+            ui.window.frame(FRAME);
+            begun.elapsed()
+        });
+        report_times(
+            &format!("{what}: frame while scrolling"),
+            scrolled.collect(),
+        );
+    }
+}

@@ -3,9 +3,9 @@
 
 use std::time::Instant;
 
-use piecrust_core::{Session, step};
+use piecrust_core::{Session, Text, step};
 use piecrust_pi::Decoder;
-use piecrust_protocol::{Incoming, MAX_TO_UI, ToUi, encode};
+use piecrust_protocol::{Attached, Incoming, MAX_TO_UI, SessionId, ToUi, encode};
 use piecrust_testkit::{fixtures, report_times};
 
 #[test]
@@ -46,4 +46,36 @@ fn budget_report_line_of_pi_to_an_event_in_a_ui() {
     }
     assert!(times.len() > 100, "{}", times.len());
     report_times("line of pi to an event in a UI, 500 turns", times);
+}
+
+/// What the two processes do with the whole session when a UI comes to it. The last of these is
+/// more than a transcript keeps, which is 16 MiB.
+#[test]
+fn budget_report_ui_comes_to_a_long_session() {
+    for turns in [333, 3333, 20_000] {
+        let mut session = Session::default();
+        for event in fixtures::long_session(turns) {
+            step(&mut session, event);
+        }
+        let (mut sends, mut reads, mut bytes) = (Vec::new(), Vec::new(), 0);
+        for _ in 0..10 {
+            let attached = Attached {
+                id: SessionId::new(1),
+                workspace: Text::new("~/work"),
+                next: 0,
+                session: session.clone(),
+            };
+            let begun = Instant::now();
+            let sent = encode(&ToUi::Attached(Box::new(attached))).unwrap();
+            sends.push(begun.elapsed());
+            bytes = sent.len();
+            let begun = Instant::now();
+            let read = Incoming::<ToUi>::new(MAX_TO_UI).next(&mut &*sent);
+            reads.push(begun.elapsed());
+            assert!(matches!(read, Ok(Some(ToUi::Attached(_)))));
+        }
+        let what = format!("session of {turns} turns, {bytes} bytes");
+        report_times(&format!("{what}: written for a UI"), sends);
+        report_times(&format!("{what}: read by it"), reads);
+    }
 }

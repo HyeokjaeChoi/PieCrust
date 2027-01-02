@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind};
 use piecrust_client::approval::{Answer, Event as Approval};
-use piecrust_client::{Command, Desk, Open, Update};
+use piecrust_client::{Ask, Command, Desk, Found, Open, Update};
 use piecrust_core::{Block, Event, Session, step};
 use piecrust_testkit::replay::{FarEnd, attached, id, link};
 use piecrust_testkit::{CountingAllocator, fixtures, report_times};
@@ -462,5 +462,26 @@ fn budget_report_tui_frames() {
             begun.elapsed()
         });
         report_times(&format!("{what}: piece while at the top"), pieces.collect());
+    }
+}
+
+/// The second is the longest that a session sends.
+#[test]
+fn budget_report_tui_long_diff() {
+    for bytes in [100_000, 1 << 20] {
+        let what = format!("TUI, diff of {bytes} bytes");
+        let mut ui = Ui::new(200, 50);
+        ui.ctrl('t');
+        let changes = fixtures::changes(&fixtures::long_diff(bytes));
+        let begun = Instant::now();
+        ui.update(Update::Found(Ask::Changes, Found::Changes(Ok(changes))));
+        report_times(&format!("{what}: first frame"), vec![begun.elapsed()]);
+        assert!(ui.screen().contains("value_0"));
+        let scrolled = (0..300).map(|_| {
+            let begun = Instant::now();
+            ui.key(KeyCode::PageDown, NONE);
+            begun.elapsed()
+        });
+        report_times(&format!("{what}: page down"), scrolled.collect());
     }
 }
