@@ -3374,3 +3374,6 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-10 | `cp10_gui_field_is_there_without_a_store` | all |
 | CP-13 | `cp13_gui_approval_waits_unseen_behind_the_field_of_a_key` | all |
 | CP-30 | `cp30_gui_stored_key_starts_no_session` | all |
+| CP-10 | `cp10_gui_long_key_is_cut_and_stored` | all |
+| CP-10 | `cp10_gui_server_opens_in_the_browser_while_a_key_is_typed` | all |
+| CP-10 | `cp10_gui_text_from_inside_gets_the_button_of_the_key` | all |
