@@ -556,7 +556,8 @@ pub(crate) fn cp31_written_prompt_goes_past_the_hooks_as_a_run_of_a_goal() -> Tr
         let sent = format!("\n{words}");
         same("the user", said_by(&session, of_user), vec![sent.clone()])?;
         let expected = vec![sent, "[Hook mine] FROM-PROMPT".to_owned()];
-        same("the model", heard(&place)?, expected)
+        same("the model", heard(&place)?, expected)?;
+        open.end().await.map(drop)
     })
 }
 
