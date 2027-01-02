@@ -99,6 +99,8 @@ pub(crate) struct App {
     strays: bool,
     /// The last press was one of a key and not of the pointer.
     by_keys: bool,
+    /// The pointer has not moved since the last key.
+    rests: bool,
     /// Where a control was that had the keyboard and is gone.
     lost: Option<&'static str>,
     inbox: Inbox,
@@ -295,6 +297,7 @@ fn window(
         first_key: None,
         strays: false,
         by_keys: false,
+        rests: false,
         lost: None,
         inbox,
         desk,
@@ -1018,6 +1021,8 @@ impl App {
                 let sent = self.desk.send(Command::Submit(message));
                 if self.sent(sent) {
                     chat::scroll_to_end(tx);
+                } else {
+                    self.chat.not_resent();
                 }
             }
             Request::Browser(ToBrowser::View(file)) => self.view_file(file, tx),
@@ -1742,7 +1747,7 @@ impl App {
     /// Esc stops the reading first, wherever the keyboard is but at a shell. A card gets it all
     /// the same, once somebody can have seen it.
     fn hushed(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
-        self.by_keys = true;
+        (self.by_keys, self.rests) = (true, true);
         let at = self.since_first_key(tx);
         let paused = self.pause.press(Some(key.clone()), at, at);
         if self.approval.drops(&key.key, paused, tx) {

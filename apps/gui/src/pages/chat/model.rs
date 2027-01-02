@@ -1036,35 +1036,28 @@ impl Chat {
     /// answer `at`. Only at the last one, while nothing runs and no message came after it.
     pub(super) fn to_retry(&self, at: ItemId) -> Option<&str> {
         let ready = self.session.turn() == Turn::Idle
+            && !self.goes_on()
             && self.seat.state == State::Attached
             && !self.seat.opening
-            && self.note.is_none()
             && self.retried != Some(at);
         if !ready {
             return None;
         }
         let mut newer = self.session.transcript().iter().rev();
-        let item = loop {
+        loop {
             match newer.next()? {
-                (id, item) if id == at => break item,
+                (id, _) if id == at => break,
                 (_, Item::User(_) | Item::Problem(_)) => return None,
                 _ => {}
             }
-        };
+        }
         let said = newer.find_map(|(_, item)| match item {
             Item::User(text) => Some(text),
             _ => None,
         });
-        if matches!(item, Item::Answer(..)) {
-            // The harness tells what the message was. An answer that is there is asked for anew
-            // only with what this window has sent itself, letter for letter.
-            return self
-                .said
-                .as_deref()
-                .filter(|words| said == Some(&Text::new(words)));
-        }
-        // A message that was cut would not be the same one.
-        said.filter(|text| text.dropped() == 0).map(Text::as_str)
+        // The harness tells what the message was, with the files and the text of a template in it.
+        // So only what this window has sent itself goes again, letter for letter.
+        (self.said.as_deref()).filter(|words| said == Some(&Text::new(words)))
     }
 
     /// Whether the announcement at `at` is the newest one that says that files were put back and
@@ -1083,6 +1076,11 @@ impl Chat {
         let message = self.to_retry(at)?.to_owned();
         self.retried = Some(at);
         Some(Request::Resend(message))
+    }
+
+    /// It could not be sent, so the button is there again.
+    pub(crate) fn not_resent(&mut self) {
+        self.retried = None;
     }
 
     /// What to send, if it can be sent now. The draft stays until the app says that it is sent.

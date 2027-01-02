@@ -128,6 +128,33 @@ fn cp12_tui_words_about_a_file_are_cut_in_a_narrow_terminal() {
 }
 
 #[test]
+fn cp12_tui_files_take_the_input_off_a_low_terminal() {
+    let folder = to_attach("low");
+    let mut ui = beside(&folder);
+    for n in 0..4 {
+        let file = format!("server{n}.pem");
+        #[expect(clippy::disallowed_methods, reason = "the test prepares files to name")]
+        std::fs::write(folder.join(&file), file.as_bytes()).unwrap();
+        name(&mut ui, &folder, &file);
+        ui.read();
+    }
+    for columns in [30, 80] {
+        for rows in 5..24 {
+            ui.resize(columns, rows);
+            let screen = ui.screen();
+            assert!(
+                screen.contains("메시지를 입력"),
+                "{columns} x {rows}:\n{screen}"
+            );
+            // Each of them can be confirmed, for what to do is said.
+            let words: String = screen.split_whitespace().collect();
+            assert!(words.contains("한번더"), "{columns} x {rows}:\n{screen}");
+        }
+    }
+    remove(folder);
+}
+
+#[test]
 fn cp07_tui_prompt_goes_without_a_file_that_is_still_being_read() {
     let folder = to_attach("early");
     let asked = Event::Asked {

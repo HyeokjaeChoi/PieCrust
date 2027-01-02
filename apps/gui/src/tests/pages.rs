@@ -1031,6 +1031,19 @@ fn cp12_gui_conversation_lags_behind_the_grip_or_the_window() {
     }
 }
 
+/// A row that gets narrow by it has no less room above the input than before.
+#[test]
+fn cp12_gui_conversation_moves_up_when_a_panel_opens() {
+    let mut ui = Ui::after(USUAL, fixtures::long_session(12));
+    let up = |ui: &Ui| conversation(ui)[0].1;
+    let [_, y, _, height] = up(&ui);
+    for open in [true, false] {
+        ui.open_panel("작업");
+        let now = up(&ui);
+        assert_eq!([now[1], now[3]], [y, height], "{open}: {now:?}");
+    }
+}
+
 #[test]
 fn cp12_gui_stream_shakes_while_a_panel_opens() {
     let mut events = fixtures::long_session(12);

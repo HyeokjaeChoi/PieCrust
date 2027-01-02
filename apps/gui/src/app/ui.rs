@@ -133,6 +133,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         dialog_pops(&mut layers);
     }
     sessions::menu(&app.sessions, k, App::sessions_port(), &mut layers);
+    layers.extend((app.rests && app.chat.menus.is_open()).then(resting_pointer));
     approval::view(
         &app.approval,
         app.chat.workspace(),
@@ -153,7 +154,9 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         .on_layout_tx(|_: &mut App, _, _: &mut Tx| {})
         .on_window_focus(|app: &mut App, active, _: &mut Tx| app.window_is_in_front(active))
         .on_paste(|app: &mut App, pasted, _: &mut Tx| panels::paste(app, pasted))
-        .on_any_press(|app: &mut App, _, _, _| (app.strays, app.by_keys) = (false, false))
+        .on_any_press(|app: &mut App, _, _, _| {
+            (app.strays, app.by_keys, app.rests) = (false, false, false);
+        })
         .child(
             col()
                 .w_full()
@@ -304,6 +307,18 @@ fn keeps_keyboard(place: &'static str) -> impl Fn(&mut App, bool, &mut Tx) {
             tx.request_poll();
         }
     }
+}
+
+/// Lies over a menu that the keys have, until the pointer moves. rune gives the keyboard to the row
+/// that comes to lie under the pointer, and then Enter would take another one than the arrows chose.
+fn resting_pointer() -> El {
+    el().key("resting pointer")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .modal_exempt(true)
+        .hit()
+        .on_pointer_move(|app: &mut App, _| app.rests = false)
 }
 
 /// The icon of a panel: the only way to it beside its shortcut, and the way back.

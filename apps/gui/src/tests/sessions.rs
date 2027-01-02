@@ -691,6 +691,13 @@ fn cp21_gui_branch_opens_over_what_the_user_went_on_to() {
 #[test]
 fn cp21_gui_branch_cannot_be_done_with_the_keyboard() {
     let mut ui = Ui::with(SMALL, false, three_prompts());
+    // It is read after the message that it is about.
+    let elements = ui.window.elements();
+    let of = |what: &dyn Fn(&ElementInfo) -> bool| elements.iter().position(what).unwrap();
+    let last = elements
+        .iter()
+        .rposition(|element| element.accessible_name.as_deref() == Some(ON_MESSAGE));
+    assert!(Some(of(&|element| element.text.as_deref() == Some("셋째 질문"))) < last);
     let open = |ui: &mut Ui| {
         for _ in 0..50 {
             ui.press(Key::Tab);

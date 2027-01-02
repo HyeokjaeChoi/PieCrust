@@ -125,12 +125,16 @@ impl Chat {
             waiting
                 .push("샌드박스 안에서 바로 실행 · 계획 중에도 됨 · 결과는 모델도 봄".to_owned());
         }
-        let (lines, drawn) = attached(&self.tray, &self.reading(), most.into(), self.width);
-        waiting.extend(lines);
-        waiting.extend(self.voice.as_ref().and_then(|voice| {
+        let voice = self.voice.as_ref().and_then(|voice| {
             let get = voice.offers_install().then_some(". 받기: /받아쓰기 받기");
             voice.status().map(|line| line + get.unwrap_or_default())
-        }));
+        });
+        // The files take what the input leaves, or it would be past the edge.
+        let taken = input_rows + 1 + waiting.len() + usize::from(voice.is_some());
+        let room = usize::from(area.height).saturating_sub(taken);
+        let (lines, drawn) = attached(&self.tray, &self.reading(), [most.into(), room], self.width);
+        waiting.extend(lines);
+        waiting.extend(voice);
         let under = input_rows + 1 + waiting.len();
         // Fast mode costs more, so it is said first, where a long line is not cut.
         let plan = session.aim();
@@ -463,16 +467,16 @@ fn asked(question: Option<&Asked>, answers: bool, width: usize) -> Vec<String> {
 }
 
 /// The files that go with the next message, above the input, and those among them that a line
-/// says something of.
+/// says something of. At `most` so many files, in so many rows.
 fn attached(
     tray: &Tray,
     reading: &[String],
-    most: usize,
+    [most, room]: [usize; 2],
     columns: usize,
 ) -> (Vec<String>, Vec<Arc<[u8]>>) {
     const SECRET: &str = "비밀로 보입니다. 보내려면 같은 /첨부를 한 번 더";
     let files = tray.files();
-    if files.is_empty() && reading.is_empty() {
+    if files.is_empty() && reading.is_empty() || room == 0 {
         return Default::default();
     }
     let shown = most.min(4);
@@ -491,23 +495,39 @@ fn attached(
                 lines.push(format!("  {words}"));
             });
         }
-        (lines, Some(Arc::clone(&file.bytes)))
+        // Where there is no room for that, what to do stands before the name, which may be cut.
+        let short = format!("비밀 · 한 번 더 /첨부 · {}", label.as_str());
+        let short = if file.secret { short } else { lines[0].clone() };
+        (lines, short, Some(Arc::clone(&file.bytes)))
     };
     let read = |name: &String| {
         let line = format!("읽는 중 · {}", Text::new(name).as_str());
-        (vec![line], None)
+        (vec![line.clone()], line, None)
     };
     // One that waits for a yes is never among those left out, and one that is being read is not
     // before one that is ready.
     let secrets = files.iter().filter(|file| file.secret);
     let others = files.iter().filter(|file| !file.secret);
     let lines = secrets.map(line).chain(reading.iter().map(read));
-    let (lines, drawn): (Vec<_>, Vec<_>) = lines.chain(others.map(line)).take(shown).unzip();
-    let mut lines = lines.concat();
-    let more = (files.len() + reading.len()).saturating_sub(shown);
-    let more = (more > 0).then(|| format!("외 {more}개 · "));
-    lines.push(format!("{}/첨부 -: 첨부 빼기", more.unwrap_or_default()));
-    (lines, drawn.into_iter().flatten().collect())
+    let (mut shown_lines, mut drawn, mut more) = (Vec::new(), Vec::new(), 0);
+    for (at, (lines, short, file)) in lines.chain(others.map(line)).enumerate() {
+        // The last row says how many more there are. The first file is there in any case.
+        let left = room.saturating_sub(1).max(1) - shown_lines.len();
+        if at >= shown || left == 0 {
+            more += 1;
+            continue;
+        }
+        match lines.len() <= left {
+            true => shown_lines.extend(lines),
+            false => shown_lines.push(short),
+        }
+        drawn.extend(file);
+    }
+    if shown_lines.len() < room {
+        let more = (more > 0).then(|| format!("외 {more}개 · "));
+        shown_lines.push(format!("{}/첨부 -: 첨부 빼기", more.unwrap_or_default()));
+    }
+    (shown_lines, drawn)
 }
 
 /// Room for a list of so many rows below a line, at the end of `space`.

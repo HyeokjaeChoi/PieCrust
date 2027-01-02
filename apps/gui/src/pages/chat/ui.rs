@@ -48,6 +48,9 @@ pub(crate) struct Around {
     pub(crate) placed: bool,
 }
 
+/// The key of the row of the buttons in the input.
+const ACTIONS: &str = "actions";
+
 /// `waited` is whether the start already took longer than anyone overlooks.
 pub(crate) fn view<S: 'static>(
     chat: &Chat,
@@ -109,7 +112,7 @@ pub(crate) fn view<S: 'static>(
                 .child(waits_for_another(kept(session, 0, port))),
         )
         .child(kept(
-            composer(chat, narrow, placed, k, port, layers),
+            composer(chat, [narrow, around.narrow], placed, k, port, layers),
             1,
             port,
         ))
@@ -554,8 +557,8 @@ impl<S: 'static> Row<S> {
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Branch(id), tx))
             .build(k)
-            // On the middle of the last line.
-            .mb(S1)
+            // On the middle of the last line. It is read after the message that it is about.
+            .pin(Some(0.0), None, None, Some(S1))
             .group_opacity(0.0, 1.0);
         // What was asked starts a part of the conversation. It is as wide as its words and lies at
         // the right, where the input ends, so that who said what is seen without reading.
@@ -582,10 +585,9 @@ impl<S: 'static> Row<S> {
             .label("내 메시지")
             .hover_group()
             .max_w_full()
-            .items_end()
-            .gap(S2)
-            .child(branch)
-            .child(band.min_w(0.0));
+            .pl(theme::BUTTON + S2)
+            .child(band.min_w(0.0))
+            .child(branch);
         col().w_full().items_end().pt(S5).pb(S2).child(said)
     }
 
@@ -900,7 +902,8 @@ const WHILE_IT_WORKS: &str = "Enter는 이 작업 뒤에 이어서, ⌘Enter는 
 
 fn composer<S: 'static>(
     chat: &Chat,
-    narrow: bool,
+    // The second is for the window, which no panel changes.
+    [narrow, bare]: [bool; 2],
     // The bar says where the agent works.
     placed: bool,
     k: &Kit,
@@ -994,6 +997,10 @@ fn composer<S: 'static>(
             if key.key == Key::Enter && !breaks && (port.get)(state).holds_enter() {
                 return true;
             }
+            // The rest is for the field, and its buttons hear the key only after this.
+            if tx.focus_within(ACTIONS) {
+                return false;
+            }
             let plain = !key.mods.cmd && !key.mods.ctrl && !key.mods.alt && !key.mods.shift;
             if plain
                 && matches!(key.key, Key::Up | Key::Down)
@@ -1045,7 +1052,7 @@ fn composer<S: 'static>(
             // By name, so that one that goes is not taken for the one beside it and left past the
             // edge of the input.
             row()
-                .key("actions")
+                .key(ACTIONS)
                 .w_full()
                 .mt(S2)
                 .mb(-S2)
@@ -1076,7 +1083,7 @@ fn composer<S: 'static>(
         // button in it has its own ring. (A ring for the key "input" would also light up for
         // every other field: the last part of the path of each is "input".)
         .focus_visible_within_ring(theme::HAIR, -theme::HAIR, k.stroke.contrast)
-        .focus_within_ring_except("actions")
+        .focus_within_ring_except(ACTIONS)
         .on_layout(move |state: &mut S, rect: [f32; 4]| {
             (port.get_mut)(state).menus.input = rect[3];
         });
@@ -1100,7 +1107,7 @@ fn composer<S: 'static>(
     measured(
         col()
             // Or the first of these would begin right at the edge of the conversation.
-            .pt(if narrow && parts.iter().all(|(_, part)| part.is_none()) {
+            .pt(if bare && parts.iter().all(|(_, part)| part.is_none()) {
                 0.0
             } else {
                 S2

@@ -35,6 +35,10 @@ impl Menus {
         self.makers = false;
     }
 
+    pub(crate) fn is_open(&self) -> bool {
+        self.model.is_open() || self.effort.is_open() || self.usage.is_open()
+    }
+
     /// For another session: all are closed, and the input is as tall as it was. The toolkit tells
     /// only what changes.
     pub(super) fn anew(&self) -> Self {

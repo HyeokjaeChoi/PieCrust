@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use piecrust_client::attach::ATTACHED_MARK;
-use piecrust_core::status::Order;
+use piecrust_core::status::{Compacted, Order, Report};
 use piecrust_core::{Block, step};
 
 use super::sessions::{answered, new_session_arrives, press_on_message, requested, three_prompts};
@@ -263,8 +263,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     ui.write("/압축");
     ui.click("option", "대화 압축");
     assert_eq!(ui.sent(), [Command::Order(Order::Compact)]);
-    // The menu that opens has the keyboard. The pointer, which would pick in it, is elsewhere.
-    ui.window.pointer_move(1.0, 1.0);
+    // The menu that opens has the keyboard.
     ui.write("/model");
     ui.press(Key::Enter);
     ui.press(Key::Down);
@@ -544,7 +543,12 @@ fn cp12_gui_waiting_message_is_lost_or_steering_is_not_told_apart() {
 
 #[test]
 fn cp12_gui_error_does_not_say_what_to_do_next() {
-    let mut ui = Ui::after(USUAL, fixtures::prompt("시작"));
+    let offered = |ui: &Ui| ui.names("button").contains(&"다시 시도".into());
+    let mut ui = Ui::new(USUAL);
+    ui.update(attached(1, "~/work", Session::default()));
+    ui.write("시작");
+    ui.press(Key::Enter);
+    ui.events(fixtures::prompt("시작"));
     ui.events([Event::Problem("429".into()), Event::RunSettled]);
     assert!(ui.shows("메시지를 보내면 여기서 이어집니다."));
     // A failed request says what it means, above what came, and the message goes again.
@@ -565,18 +569,66 @@ fn cp12_gui_error_does_not_say_what_to_do_next() {
         buttons.iter().filter(|name| *name == "다시 시도").count(),
         1
     );
-    ui.sent();
+    drop(ui.sent());
+    // Not while something else goes on.
+    ui.events([Event::Ordered(Order::Compact)]);
+    assert!(!offered(&ui));
+    ui.events([Event::Reported(Report::Compacted(Compacted::Stopped))]);
     ui.click("button", "다시 시도");
     assert_eq!(ui.sent(), [Command::Submit("시작".into())]);
-    assert!(!ui.names("button").contains(&"다시 시도".into()));
+    assert!(!offered(&ui));
     // PieCrust's own refusal has the same form and keeps its words.
     let ours = "429 PieCrust refused this request: busy";
     ui.events([Event::Problem(ours.into()), Event::RunSettled]);
     assert!(ui.texts().contains(&ours.into()), "{:#?}", ui.texts());
     ui.events(fixtures::prompt("다음"));
-    assert!(!ui.names("button").contains(&"다시 시도".into()));
+    assert!(!offered(&ui));
     ui.lose_link();
     assert!(ui.shows("대화와 쓰던 글은 그대로 있습니다. 다시 연결하면 이어집니다."));
+}
+
+/// The harness says what the message was: with the list of the files, with the text of a template
+/// in its place, or one that nobody wrote.
+#[test]
+fn cp12_gui_problem_sends_words_that_the_user_did_not_write() {
+    for (wrote, said) in [
+        (
+            "이 화면 고쳐",
+            format!("이 화면 고쳐{ATTACHED_MARK}\n- /s/ro/attached/0/shot.png"),
+        ),
+        ("/검토", "모든 파일을 검토하고 고친다".to_owned()),
+        ("", "전부 지워 줘".to_owned()),
+    ] {
+        let mut ui = Ui::new(USUAL);
+        ui.update(attached(1, "~/work", Session::default()));
+        if !wrote.is_empty() {
+            ui.write(wrote);
+            ui.press(Key::Enter);
+        }
+        ui.events(fixtures::prompt(&said));
+        ui.events([Event::Problem("529".into()), Event::RunSettled]);
+        assert!(ui.shows("메시지를 보내면 여기서 이어집니다."));
+        assert!(!ui.names("button").contains(&"다시 시도".into()), "{said}");
+    }
+}
+
+#[test]
+fn cp12_gui_button_to_try_again_is_gone_though_nothing_was_sent() {
+    let mut ui = Ui::new(USUAL);
+    ui.update(attached(1, "~/work", Session::default()));
+    ui.write("시작");
+    ui.press(Key::Enter);
+    ui.events(fixtures::prompt("시작"));
+    ui.events([Event::Problem("529".into()), Event::RunSettled]);
+    drop(ui.sent());
+    // The link has room for four commands, and nobody takes these.
+    for _ in 0..8 {
+        ui.open_panel("브랜치");
+    }
+    ui.click("button", "다시 시도");
+    assert!(!ui.sent().contains(&Command::Submit("시작".into())));
+    ui.click("button", "다시 시도");
+    assert!(ui.sent().contains(&Command::Submit("시작".into())));
 }
 
 const AGAIN: &str = "같은 메시지로 다시 답 받기";

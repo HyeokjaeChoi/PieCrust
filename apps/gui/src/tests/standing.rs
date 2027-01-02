@@ -37,7 +37,7 @@ impl Ui {
             .unwrap_or_default()
     }
 
-    fn tab_to(&mut self, name: &str) {
+    pub(super) fn tab_to(&mut self, name: &str) {
         for _ in 0..200 {
             if self.focused() == name {
                 return;

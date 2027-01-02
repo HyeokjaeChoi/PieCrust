@@ -189,7 +189,7 @@ fn cp30_gui_key_page_leaves_a_part_out_or_takes_a_key() {
 }
 
 /// Many models of one maker, with the one at `chosen` in use.
-fn chosen_of(many: u32, chosen: u32) -> [Event; 3] {
+pub(super) fn chosen_of(many: u32, chosen: u32) -> [Event; 3] {
     let name = |day: u32| format!("Sonnet {day}");
     let id = |day: u32| format!("claude-sonnet-4-6-202601{day:02}");
     let listed = models((1..=many).map(|day| (id(day), name(day))));
@@ -264,6 +264,40 @@ fn cp16_gui_chosen_model_is_out_of_sight_in_a_long_menu() {
         ui.click("button", "모델, Sonnet 3");
         let ([_, _, _, height], seen) = ui.row("Sonnet 1");
         assert_eq!(seen, height, "{size:?}");
+    }
+}
+
+/// rune gives the keyboard to what comes to lie under the pointer.
+#[test]
+fn cp12_gui_resting_pointer_picks_in_the_menu_of_the_models() {
+    let mut ui = Ui::new(USUAL);
+    ui.events(chosen_of(5, 2));
+    let open = |ui: &mut Ui| {
+        ui.write("/model");
+        ui.press(Key::Enter);
+    };
+    open(&mut ui);
+    let rows: Vec<_> = (1..=5)
+        .map(|nth| (format!("Sonnet {nth}"), ui.row(&format!("Sonnet {nth}")).0))
+        .collect();
+    ui.press(Key::Escape);
+    for (name, [x, y, width, height]) in rows {
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        ui.window.pointer_move(x, y);
+        open(&mut ui);
+        assert_eq!(ui.keyboard(), "Sonnet 2", "at {name}");
+        // The first arrow may only light up the row that has the keyboard.
+        ui.press(Key::Down);
+        if ui.keyboard() == "Sonnet 2" {
+            ui.press(Key::Down);
+        }
+        assert_eq!(ui.keyboard(), "Sonnet 3", "at {name}");
+        // One that moves picks.
+        ui.window.pointer_move(x + 1.0, y);
+        ui.settle();
+        assert_eq!(ui.keyboard(), name);
+        ui.press(Key::Escape);
+        ui.press(Key::Escape);
     }
 }
 
