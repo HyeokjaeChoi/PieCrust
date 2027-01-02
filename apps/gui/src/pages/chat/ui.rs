@@ -586,7 +586,7 @@ impl<S: 'static> Row<S> {
             .gap(S2)
             .child(branch)
             .child(band.min_w(0.0));
-        col().w_full().items_end().pt(S5).pb(S2).child(said)
+        col().w_full().items_end().pt(S3).pb(S2).child(said)
     }
 
     fn thinking(&self, chat: &Chat, id: ItemId, text: &Text, progress: Progress) -> El {
