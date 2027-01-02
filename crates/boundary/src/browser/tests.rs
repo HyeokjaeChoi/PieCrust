@@ -21,7 +21,7 @@ use piecrust_policy::path::PathFlavor;
 use piecrust_protocol::browser::{
     Button, Cursor, Go, Held, Input, MAX_TYPED, Mark, Mouse, Picture, Tab as TabSeen, Taken,
 };
-use piecrust_proxy::{Config, Fake, HostQuestion, Proxy, Question, Search, Spending};
+use piecrust_proxy::{Config, Fake, HostQuestion, Pictures, Proxy, Question, Search, Spending};
 use piecrust_testkit::{FakeGitHub, Fate};
 use secrecy::ExposeSecret;
 use serde_json::{Value, json};
@@ -133,6 +133,7 @@ impl World {
             browser,
             spending: Spending::new(Ledger::default(), Arc::new(|_| Ok(()))).0,
             search: Search::new(None, Arc::new(|_| Ok(()))),
+            images: Pictures::new(None, Arc::new(|_| Ok(()))),
             outside: fake.into(),
         };
         let proxy = Proxy::start(config).await.unwrap();
