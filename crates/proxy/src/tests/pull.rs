@@ -2,7 +2,7 @@
 //! with what, and what does not. `policy/tests/pull.rs` has what the answers mean.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use piecrust_policy::push::Push;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 use tokio_rustls::server::TlsStream;
 
 use super::git::{LISTED, NEW, OLD, TOKEN};
@@ -139,6 +139,8 @@ struct Fixture {
     world: World,
     api: Requests,
     logs: Requests,
+    /// It stands still, however long the machine takes.
+    clock: Arc<AtomicU64>,
 }
 
 const QUICK: Limits = Limits {
@@ -167,9 +169,21 @@ impl Fixture {
             fake.names.insert(format!("{host}."), vec![address]);
             fake.routes.insert(SocketAddr::new(address, 443), route);
         }
+        let clock = Arc::new(AtomicU64::new(1_800_000_000));
+        fake.clock = Some(Arc::clone(&clock));
         change(&mut fake);
         let world = World::with(policy, fake, limits).await;
-        Self { world, api, logs }
+        Self {
+            world,
+            api,
+            logs,
+            clock,
+        }
+    }
+
+    /// Lets so much time go by.
+    fn later(&self, time: Duration) {
+        self.clock.fetch_add(time.as_secs(), Ordering::SeqCst);
     }
 
     fn pulls(&self) -> Pulls {
@@ -408,10 +422,6 @@ async fn cp33_branch_that_moved_is_sent_unsaid() {
 
 /// A pause of GitHub's holds for everything, and ends by itself.
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the pause is counted in whole seconds of the clock of this machine"
-)]
 async fn cp33_reading_goes_on_past_the_limit_of_github() {
     let limited = Arc::new(AtomicBool::new(false));
     let is_limited = Arc::clone(&limited);
@@ -444,7 +454,11 @@ async fn cp33_reading_goes_on_past_the_limit_of_github() {
     assert_eq!(fixture.open(&form).await, Opening::NotSent(until));
     assert_eq!(fixture.api.count(), before + 1);
 
-    sleep(Duration::from_secs(3)).await;
+    // Until its last second.
+    fixture.later(Duration::from_secs(1));
+    assert!(fixture.look(true).await.paused.is_some());
+    assert_eq!(fixture.api.count(), before + 1);
+    fixture.later(Duration::from_secs(1));
     assert!(fixture.look(true).await.paused.is_none());
     assert!(fixture.api.count() > before + 1);
     // Nothing had left, so the form is still good.
@@ -452,10 +466,6 @@ async fn cp33_reading_goes_on_past_the_limit_of_github() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the pause is counted in whole seconds of the clock of this machine"
-)]
 async fn cp33_every_window_reads_the_same_ci_again() {
     let running = Arc::new(AtomicBool::new(true));
     let is_running = Arc::clone(&running);
@@ -467,31 +477,32 @@ async fn cp33_every_window_reads_the_same_ci_again() {
         }
         _ => well(seen),
     };
-    // The clock is read in whole seconds, and the next one may begin between two looks.
-    let limits = Limits {
-        ci_pause: Duration::from_secs(3),
-        ci_press: Duration::from_secs(3),
-        ..Limits::PRODUCT
-    };
-    let fixture = Fixture::with(limits, LISTED, answers, |_| None, |_| {}).await;
-    let looks = [
-        fixture.look(false).await,
-        fixture.look(false).await,
-        fixture.look(true).await,
-    ];
-    assert!(looks.iter().all(|look| look.goes_on && *look == looks[0]));
+    let Limits {
+        ci_pause, ci_press, ..
+    } = Limits::PRODUCT;
+    let fixture = Fixture::with(Limits::PRODUCT, LISTED, answers, |_| None, |_| {}).await;
+    let first = fixture.look(false).await;
+    assert!(first.goes_on);
+    fixture.later(ci_press - Duration::from_secs(1));
+    assert_eq!(fixture.look(true).await, first);
     assert_eq!(fixture.api.count(), 4, "{:?}", fixture.api.targets());
+    fixture.later(Duration::from_secs(1));
+    assert!(fixture.look(true).await.goes_on);
+    assert_eq!(fixture.api.count(), 8);
+    fixture.later(ci_pause - Duration::from_secs(1));
+    assert!(fixture.look(false).await.goes_on);
+    assert_eq!(fixture.api.count(), 8);
     running.store(false, Ordering::Relaxed);
-    sleep(Duration::from_millis(3100)).await;
+    fixture.later(Duration::from_secs(1));
     let ended = fixture.look(false).await;
     assert!(!ended.goes_on);
-    assert_eq!(fixture.api.count(), 9);
+    assert_eq!(fixture.api.count(), 13);
     // It has ended: only the user can want it again.
-    sleep(Duration::from_millis(3100)).await;
+    fixture.later(ci_pause);
     assert_eq!(fixture.look(false).await, ended);
-    assert_eq!(fixture.api.count(), 9);
+    assert_eq!(fixture.api.count(), 13);
     fixture.look(true).await;
-    assert_eq!(fixture.api.count(), 14);
+    assert_eq!(fixture.api.count(), 18);
 }
 
 /// An answer that has not changed costs nothing of the user's limit.

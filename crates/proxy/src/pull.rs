@@ -30,8 +30,7 @@ use secrecy::SecretString;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
-use crate::mcp::oauth::seconds;
-use crate::{Shared, git, random, sole, tunnel};
+use crate::{Outside, Shared, git, random, sole, tunnel};
 
 /// Forms that can still be sent, and branches whose CI is remembered. There is one of each for
 /// every window at most.
@@ -206,7 +205,7 @@ impl Pulls {
             let checks = Err(Trouble::Unreachable);
             return Looked {
                 checks,
-                at: seconds(),
+                at: Outside::real().seconds(),
                 paused: None,
                 goes_on: false,
             };
@@ -225,7 +224,7 @@ impl Pulls {
         let (commit, job) = shown.ok_or(Trouble::Unreadable)?;
         let request = head.ask_log(&job).ok_or(Trouble::Unreadable)?;
         let answer = self.desk.ask(&shared, &request).await?;
-        let place = pull::read_log_place(&answer, seconds())?;
+        let place = pull::read_log_place(&answer, shared.outside.seconds())?;
         let log = log(&shared, &place).await?;
         Ok(pull::for_agent(&job, commit, &log))
     }
@@ -244,8 +243,9 @@ impl Desk {
     }
 
     /// Until when GitHub wants no request.
-    fn paused(&self) -> Option<u64> {
-        self.state().paused.filter(|until| *until > seconds())
+    fn paused(&self, shared: &Shared) -> Option<u64> {
+        let now = shared.outside.seconds();
+        self.state().paused.filter(|until| *until > now)
     }
 
     /// What was read of this branch last.
@@ -256,7 +256,7 @@ impl Desk {
 
     async fn form(&self, shared: &Shared, head: &Head) -> Result<Form, Trouble> {
         let answer = self.ask(shared, &head.ask_repository()).await?;
-        let about = head.read_repository(&answer, seconds())?;
+        let about = head.read_repository(&answer, shared.outside.seconds())?;
         let (commit, open) = self.now(shared, head).await?;
         let id = random::<16>().map_err(|_| Trouble::Unreachable)?;
         let form = Form {
@@ -280,13 +280,13 @@ impl Desk {
     /// Where the branch is on GitHub, and its open pull request.
     async fn now(&self, shared: &Shared, head: &Head) -> Result<(ObjectId, Option<Pull>), Trouble> {
         let answer = self.ask(shared, &head.ask_commit()).await?;
-        let commit = head.read_commit(&answer, seconds())?;
+        let commit = head.read_commit(&answer, shared.outside.seconds())?;
         Ok((commit, self.pull(shared, head).await?))
     }
 
     async fn pull(&self, shared: &Shared, head: &Head) -> Result<Option<Pull>, Trouble> {
         let answer = self.ask(shared, &head.ask_open()).await?;
-        head.read_open(&answer, seconds())
+        head.read_open(&answer, shared.outside.seconds())
     }
 
     async fn open<Kept: Future<Output = bool>>(
@@ -371,19 +371,21 @@ impl Desk {
             moved: pull.commit != seen,
             pull,
         };
-        Ok(match head.read_sent(answer.as_ref(), seconds()) {
-            Sent::Opened(pull) => opened(pull),
-            Sent::Refused(trouble) => Opening::Refused(trouble),
-            // There was none just before, so one that is there now is this one.
-            Sent::Unknown => match self.pull(shared, head).await {
-                Ok(Some(pull)) => opened(pull),
-                Ok(None) | Err(_) => Opening::Unknown,
+        Ok(
+            match head.read_sent(answer.as_ref(), shared.outside.seconds()) {
+                Sent::Opened(pull) => opened(pull),
+                Sent::Refused(trouble) => Opening::Refused(trouble),
+                // There was none just before, so one that is there now is this one.
+                Sent::Unknown => match self.pull(shared, head).await {
+                    Ok(Some(pull)) => opened(pull),
+                    Ok(None) | Err(_) => Opening::Unknown,
+                },
             },
-        })
+        )
     }
 
     async fn look(&self, shared: &Shared, head: &Head, pressed: bool) -> Looked {
-        let now = seconds();
+        let now = shared.outside.seconds();
         let old = self.read(head);
         let is_known = old.as_ref().is_some_and(|read| read.head == *head);
         let is_due = old.as_ref().is_none_or(|read| {
@@ -396,9 +398,9 @@ impl Desk {
         });
         let mut read = old;
         // What was seen before says more than that there is a pause.
-        if !is_known || is_due && self.paused().is_none() {
+        if !is_known || is_due && self.paused(shared).is_none() {
             let checks = self.checks(shared, head).await;
-            if !is_known || self.paused().is_none() {
+            if !is_known || self.paused(shared).is_none() {
                 let new = Read {
                     head: head.clone(),
                     at: now,
@@ -416,7 +418,7 @@ impl Desk {
             goes_on: pull::goes_on(&checks),
             checks,
             at,
-            paused: self.paused(),
+            paused: self.paused(shared),
         }
     }
 
@@ -431,20 +433,23 @@ impl Desk {
 
     async fn checks(&self, shared: &Shared, head: &Head) -> Result<Checks, Trouble> {
         let answer = self.ask(shared, &head.ask_commit()).await?;
-        let commit = head.read_commit(&answer, seconds())?;
+        let commit = head.read_commit(&answer, shared.outside.seconds())?;
         let open = self.pull(shared, head).await;
         let runs = self.ask(shared, &head.ask_runs(commit)).await;
-        let runs = runs.and_then(|answer| pull::read_runs(&answer, commit, seconds()));
+        let runs =
+            runs.and_then(|answer| pull::read_runs(&answer, commit, shared.outside.seconds()));
         let mut failed = Vec::new();
         let all = runs.iter().flat_map(|runs| runs.all.iter().enumerate());
         let red = all.filter(|(_, run)| run.standing == Standing::Failed);
         for (at, run) in red.take(MAX_FAILED) {
             let answer = self.ask(shared, &head.ask_jobs(run)).await;
-            let jobs = answer.and_then(|answer| pull::read_failed(&answer, seconds()));
+            let jobs =
+                answer.and_then(|answer| pull::read_failed(&answer, shared.outside.seconds()));
             failed.push((at, jobs));
         }
         let statuses = self.ask(shared, &head.ask_statuses(commit)).await;
-        let statuses = statuses.and_then(|answer| pull::read_statuses(&answer, commit, seconds()));
+        let statuses = statuses
+            .and_then(|answer| pull::read_statuses(&answer, commit, shared.outside.seconds()));
         Ok(Checks {
             commit,
             open,
@@ -466,7 +471,7 @@ impl Desk {
         shared: &Shared,
         request: &pull::Request,
     ) -> Result<Option<Answer>, Trouble> {
-        if let Some(until) = self.paused() {
+        if let Some(until) = self.paused(shared) {
             return Err(Trouble::Limited(until));
         }
         let authorized = git::authorize(shared).await;
@@ -503,7 +508,7 @@ impl Desk {
             location: text(LOCATION.as_str()),
             body,
         };
-        if let Some(until) = answer.pause(seconds()) {
+        if let Some(until) = answer.pause(shared.outside.seconds()) {
             self.state().paused = Some(until);
         }
         match (status, kept) {

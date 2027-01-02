@@ -1,4 +1,4 @@
-//! Everything beyond this machine: names, connections and the trust root.
+//! Everything beyond this machine: names, connections, the trust root and the time of day.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
@@ -37,6 +37,9 @@ pub struct Fake {
     pub asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     /// Every address that was connected to, in order.
     pub dialed: std::sync::Arc<std::sync::Mutex<Vec<SocketAddr>>>,
+    /// The seconds since 1970, which stand still until the test moves them. `None` is the clock of
+    /// this machine.
+    pub clock: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
 }
 
 #[cfg(any(test, feature = "fake-outside"))]
@@ -85,6 +88,18 @@ impl Outside {
                 TcpStream::connect(listener).await
             }
         }
+    }
+
+    /// The seconds since 1970.
+    pub(crate) fn seconds(&self) -> u64 {
+        #[cfg(any(test, feature = "fake-outside"))]
+        if let Kind::Fake(Fake {
+            clock: Some(clock), ..
+        }) = &self.0
+        {
+            return clock.load(std::sync::atomic::Ordering::SeqCst);
+        }
+        crate::mcp::oauth::seconds()
     }
 
     pub(crate) fn roots(&self) -> io::Result<RootCertStore> {
