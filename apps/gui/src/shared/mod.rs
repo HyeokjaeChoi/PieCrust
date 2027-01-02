@@ -10,7 +10,7 @@ use piecrust_client::browser::ToBrowser;
 use piecrust_client::{Ask, Command, SessionId, SignInCard, State, StatusPart, Theme, slash};
 use piecrust_core::cost::Switch;
 use piecrust_core::makers::Maker;
-use piecrust_core::{ItemId, Text};
+use piecrust_core::{FilePath, ItemId, Text};
 
 /// What a page needs to know of the link to the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +124,10 @@ pub(crate) enum Request {
     Key(&'static Maker),
     /// The switch of the web search was pressed, as it stood then. Off is sent, on is asked first.
     Search(Box<Switch>),
+    /// The switch of the images was pressed while it was on, or not. Off is sent, on is asked first.
+    Images(bool),
+    /// Opens this file of the workspace in the panel of the files.
+    Show(FilePath),
     /// Something for the panel that asks. If nobody can be asked, the panel hears why.
     Look(Ask),
     /// Puts the words for a file into the message that is being written, and goes there.

@@ -5,7 +5,7 @@ use piecrust_client::files::{Files, Mark};
 use piecrust_client::pull::LOG_UNREAD;
 use piecrust_client::slash::Offer;
 use piecrust_client::{Command, OPENING, State, VimKey, latin, size, tool_row};
-use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
+use piecrust_core::{FilePath, Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
 
 use super::aim;
 use super::call::{Drawn, about};
@@ -632,7 +632,12 @@ impl<S: 'static> Row<S> {
                 (called, about, theme::CODE, "")
             }
         };
-        let about = about.as_str();
+        // Its line says what came of it, once it did.
+        let made = made_image(tool);
+        let about = match made {
+            Some(_) => "",
+            None => about.as_str(),
+        };
         let called = called
             .truncate()
             // What it works on is cut, not its name.
@@ -657,8 +662,49 @@ impl<S: 'static> Row<S> {
             None => format!("{name} {about}, {state}"),
         };
         let head = disclosure(k, spoken, unfolded.is_some(), line).on_press(self.toggle(id));
+        let head = match made {
+            Some((written, facts)) => self.made(head, written, facts),
+            None => head,
+        };
         let detail = unfolded.map(|unfolded| self.call(chat, id, tool, unfolded));
         col().items_start().child(head).child(unfolding(detail))
+    }
+
+    /// The line of an image that was made: its file, which opens in the panel of the files if it
+    /// is in the workspace, its size and what it cost.
+    fn made(&self, head: El, written: &str, facts: String) -> El {
+        let k = &*self.k;
+        let file = match FilePath::new(written) {
+            Some(file) => {
+                let ask = self.port.ask;
+                let link = row()
+                    .role("link")
+                    .label(format!("{written} 파일 열기"))
+                    .focusable(true)
+                    .press_on_return()
+                    .h(theme::TOOL_ROW)
+                    .min_w(0.0)
+                    .px(S1)
+                    .center_y()
+                    .radius(k.radius.md)
+                    .child(path(written, theme::CODE, k.fg.accent));
+                pressable(k, k.bg.default, link).on_press(move |state: &mut S, tx: &mut Tx| {
+                    ask(state, Request::Show(file.clone()), tx);
+                })
+            }
+            // Outside the workspace: the panel has no such file.
+            None => row()
+                .min_w(0.0)
+                .px(S1)
+                .child(path(written, theme::CODE, k.fg.subtle)),
+        };
+        row()
+            .w_full()
+            .gap(S1)
+            .center_y()
+            .child(head.shrink_by(0.0))
+            .child(file)
+            .child(tag(facts, theme::SMALL, k.fg.subtle))
     }
 
     fn event(
@@ -759,6 +805,35 @@ fn refused(problem: &str) -> Option<&'static str> {
         "401" => "API key를 모델 제공자가 받지 않았습니다.",
         _ => return None,
     })
+}
+
+/// The file and the facts of an image that was made, from what the tool `make_image` gave back:
+/// `art/fox.png · 1024 × 1024 px · about $0.040`. Code inside wrote it, so only numbers pass for
+/// facts. `None` for anything else.
+fn made_image(tool: &Tool) -> Option<(&str, String)> {
+    if tool.name.as_str() != "make_image" || tool.state != ToolState::Succeeded {
+        return None;
+    }
+    let (rest, price) = tool.output.as_str().trim_end().rsplit_once(" · ")?;
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let price = match price.strip_prefix("about $") {
+        Some(dollars) => {
+            let (whole, cents) = dollars.split_once('.')?;
+            (digits(whole) && digits(cents)).then(|| format!("약 ${dollars}"))?
+        }
+        None => (price == "cost unknown").then(|| "비용 모름".to_owned())?,
+    };
+    let sized = rest.rsplit_once(" · ").filter(|(_, size)| {
+        let sides = size.strip_suffix(" px");
+        let sides = sides.and_then(|sides| sides.split_once(" × "));
+        sides.is_some_and(|(wide, high)| digits(wide) && digits(high))
+    });
+    let (path, facts) = match sized {
+        Some((path, size)) => (path, format!("{size} · {price}")),
+        None => (rest, price),
+    };
+    let bare = !path.is_empty() && !path.contains('\n') && !path.contains(" · ");
+    bare.then_some((path, facts))
 }
 
 type Whole<S> = Box<dyn Fn(&S) -> &str>;

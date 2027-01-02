@@ -23,6 +23,9 @@
 //!   the user has turned the search on for this session ([`Search`]). The sandbox gives the words
 //!   alone. `piecrust_policy::search` writes a new request to the LLM API for them, and what comes
 //!   back are titles, addresses and text.
+//! - **Images**: `POST /image`, in the same way ([`Pictures`]). The sandbox gives a description and a
+//!   shape. `piecrust_policy::images` writes the request to the image API of the company that the
+//!   user has chosen for this, and what comes back is one image.
 //! - **MCP**: `POST /mcp/<server>`, with the session token as its API key too. PieCrust speaks
 //!   MCP here itself. A call of a tool is a [`Question`]. It goes to the server as a new request
 //!   with the user's token once it is approved, or once the owner of the proxy lets one go whose
@@ -89,7 +92,7 @@
 //!
 //! use piecrust_policy::cost::Ledger;
 //! use piecrust_policy::makers::ANTHROPIC;
-//! use piecrust_proxy::{Config, Makers, Outside, Proxy, Search, Spending};
+//! use piecrust_proxy::{Config, Makers, Outside, Pictures, Proxy, Search, Spending};
 //! use secrecy::ExposeSecret;
 //!
 //! let (questions, mut asked) = tokio::sync::mpsc::channel(4);
@@ -99,6 +102,8 @@
 //! let (spending, news) = Spending::new(Ledger::default(), Arc::new(|kept| Ok(())));
 //! // And every web search before it leaves. The user turns it on.
 //! let search = Search::new(Some(Vec::new()), Arc::new(|listed| Ok(())));
+//! // And every image.
+//! let images = Pictures::new(Some(Vec::new()), Arc::new(|listed| Ok(())));
 //! // The user has chosen a model of this maker. No other one is reached.
 //! let makers = Makers::default();
 //! makers.open(&ANTHROPIC, "the user's key".into())?;
@@ -115,6 +120,7 @@
 //!     browser,
 //!     spending,
 //!     search: search.clone(),
+//!     images: images.clone(),
 //!     outside: Outside::real(),
 //! })
 //! .await?;
@@ -160,6 +166,7 @@ compile_error!("the feature fake-outside is for tests, and this is a release bui
 mod browser;
 mod git;
 mod host_command;
+mod images;
 mod llm;
 mod mcp;
 mod outside;
@@ -169,6 +176,7 @@ mod serve;
 #[cfg(any(test, feature = "fake-outside"))]
 mod shelf;
 mod spending;
+mod switched;
 #[cfg(test)]
 #[expect(clippy::indexing_slicing, reason = "a test may panic")]
 mod tests;
@@ -209,6 +217,7 @@ use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 pub use crate::browser::{PageRequest, Pages, Way};
 pub use crate::git::{Client, HeldPush};
 pub use crate::host_command::{CommandQuestion, Requester};
+pub use crate::images::{KeepPictures, Pictures};
 pub use crate::llm::{Makers, Models};
 pub use crate::mcp::held::{Caller, HeldCall};
 pub use crate::mcp::oauth::{Ready as SignInReady, SignIns, Step as SignInStep};
@@ -226,6 +235,7 @@ pub use crate::serve::{Server, Servers};
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::shelf::Shelf;
 pub use crate::spending::{Account, Keep, News, Spending};
+pub use crate::switched::{KeepList, Switch};
 pub use crate::tunnel::HostQuestion;
 use crate::tunnel::Tunnel;
 
@@ -263,6 +273,8 @@ pub struct Config {
     pub spending: Spending,
     /// Whether the agent may search the web, and what it has searched for.
     pub search: Search,
+    /// Whether the agent may have images made, and which ones it had.
+    pub images: Pictures,
     pub outside: Outside,
 }
 
@@ -375,6 +387,9 @@ struct Limits {
     /// For the LLM API to answer a web search, and the bytes of the answer.
     search_time: Duration,
     search_answer: usize,
+    /// The same for an image.
+    image_time: Duration,
+    image_answer: usize,
     /// Request bodies held at once, in KiB, read or about to be read.
     bodies_kib: usize,
     /// Resolving a name and connecting, and again for the TLS handshake.
@@ -440,6 +455,8 @@ impl Limits {
         ci_press: Duration::from_secs(3),
         search_time: Duration::from_secs(120),
         search_answer: 4 << 20,
+        image_time: Duration::from_secs(180),
+        image_answer: 16 << 20,
         bodies_kib: 64 << 10,
         dial_time: Duration::from_secs(10),
         tunnel_grace: Duration::from_secs(10),
@@ -509,6 +526,7 @@ struct Shared {
     proxy: watch::Receiver<()>,
     spending: Spending,
     search: Search,
+    images: Pictures,
 }
 
 /// What a connection holds while its one request is answered.
@@ -603,6 +621,7 @@ impl Proxy {
             proxy,
             spending: config.spending,
             search: config.search,
+            images: config.images,
         });
         let mcp = mcp::Servers::new(&shared);
         let pulls = pull::Pulls::new(&shared);
@@ -958,9 +977,12 @@ async fn route(
         return serve::wait(shared, connection, &request).await;
     }
     admit(shared, connection, &shared.requests).await?;
-    // It is a request to the LLM API too.
+    // They are requests to the API of a maker too.
     if request.uri() == search::TARGET {
         return search::ask(shared, request).await;
+    }
+    if request.uri() == images::TARGET {
+        return images::ask(shared, request).await;
     }
     llm::forward(shared, request).await
 }

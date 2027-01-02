@@ -518,6 +518,7 @@ pub(crate) fn encode(effect: &Effect, images: &[Image]) -> Vec<u8> {
             | Order::Advice(_)
             | Order::Limit(_)
             | Order::Search(_)
+            | Order::Images(_)
             | Order::Goal { .. }
             | Order::EndGoal,
         ) => Vec::new(),

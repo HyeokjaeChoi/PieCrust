@@ -21,6 +21,7 @@ mod cp27;
 mod cp30;
 mod cp31;
 mod cp32;
+mod cp35;
 mod doctor;
 mod explore;
 mod files;
@@ -318,6 +319,13 @@ tests! {
         cp32_side_question_passes_the_limit_of_the_costs
         cp32_stop_of_a_run_or_of_a_side_question_hits_the_other
         cp32_side_question_with_full_u64_id_answers_and_stops;
+    cp35:
+        cp35_code_inside_turns_the_images_on
+        cp35_switch_names_another_company_than_the_one_that_gets_the_words
+        cp35_next_session_makes_images_by_itself
+        cp35_image_is_made_in_plan_mode
+        cp35_image_replaces_a_file_or_is_paid_without_a_place
+        cp35_image_is_written_outside_the_workspace;
     cp04:
         cp04_command_reaches_the_ui_socket_or_its_token
         cp04_sandbox_without_the_socket_rule_gets_in_without_the_token

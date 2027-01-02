@@ -13,6 +13,7 @@
 //! - `costs.json`: what the session has cost and the limit that the user set, see
 //!   [`Costs`](crate::Costs).
 //! - `searches.json`: every web search of the session, written down before it leaves.
+//! - `images.json`: every image that the session had made, in the same way.
 //! - `approvals`: the [`journal`](crate::journal) of what the user was asked and what became of it.
 //!
 //! The list is made from `about.json` and `name` alone, never from what a sandbox wrote.
@@ -53,6 +54,7 @@ pub(crate) const VIEW: &str = "view.json";
 pub(crate) const RECORD: &str = "record.jsonl";
 pub(crate) const COSTS: &str = "costs.json";
 pub(crate) const SEARCHES: &str = "searches.json";
+pub(crate) const PICTURES: &str = "images.json";
 
 /// What the list shows of a session, and where its files are.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

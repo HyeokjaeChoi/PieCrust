@@ -30,7 +30,7 @@ fn model(id: &str) -> Model {
 }
 
 /// What the harness says can be chosen.
-fn listed(ids: &[&str]) -> Event {
+pub(super) fn listed(ids: &[&str]) -> Event {
     Event::Reported(Report::Models(ids.iter().map(|id| model(id)).collect()))
 }
 
@@ -48,7 +48,7 @@ impl Ui {
         Self::after(width, height, [listed(&["claude-sonnet-5-5"])])
     }
 
-    fn open_environment(&mut self) {
+    pub(super) fn open_environment(&mut self) {
         self.ctrl('g');
         let known = Ok(Box::new(fixtures::environment()));
         self.update(Update::Found(Ask::Environment, Found::Environment(known)));
@@ -56,7 +56,7 @@ impl Ui {
     }
 
     /// Whether all of this is on the screen, whatever its lines are.
-    fn has_whole(&self, text: &str) -> bool {
+    pub(super) fn has_whole(&self, text: &str) -> bool {
         let rows: String = self.rows().iter().map(|row| row.trim()).collect();
         let bare = |text: &str| text.replace(' ', "");
         bare(&rows).contains(&bare(text))

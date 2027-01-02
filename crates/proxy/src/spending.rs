@@ -13,7 +13,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use piecrust_policy::cost::{Choices, End, Hold, Kept, Ledger, NotSent, same, stand_ins};
 use piecrust_policy::llm::{Checked, Upstream, shown};
 use piecrust_policy::makers::{self, Maker};
-use piecrust_policy::search::{self, By};
 use piecrust_policy::usage::Meter;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -299,11 +298,22 @@ impl Spending {
         }
     }
 
-    /// The same for a web search. The agent hears why one does not leave. What the user is told of
-    /// the limit is about the requests of the conversation, and stays as it is. It blocks.
-    pub(crate) fn admit_search(&self, by: &By) -> Result<Open, NotSent> {
+    /// The same for a request that PieCrust writes itself, which is a web search or an image. The
+    /// agent hears why one does not leave. What the user is told of the limit is about the requests
+    /// of the conversation, and stays as it is. It blocks.
+    pub(crate) fn admit_own(
+        &self,
+        maker: &Maker,
+        hold: impl FnOnce(&mut Ledger) -> Result<Hold, NotSent>,
+    ) -> Result<Open, NotSent> {
         let mut now = self.now();
-        let hold = search::hold(by, &mut now.ledger)?;
+        let hold = hold(&mut now.ledger).inspect_err(|&why| {
+            // Only the user can choose another company, and may have set the limit later.
+            if why == NotSent::Estimated {
+                let model = maker.name.to_owned();
+                self.tell(&mut now, News::NotSent { model, why });
+            }
+        })?;
         self.open(now, hold, Some(End::Unsaid))
     }
 
@@ -429,7 +439,7 @@ pub(crate) struct Open {
     /// `None` once it is settled.
     hold: Option<Hold>,
     meter: Meter,
-    /// What a web search costs, which the meter does not read. Everything it can until its answer
+    /// What a web search or an image costs, which the meter does not read. Everything it can until its answer
     /// is there.
     said: Option<End>,
     /// `None` if the API has not got it.
@@ -475,8 +485,9 @@ impl Open {
         self.meter.feed(bytes);
     }
 
-    /// What the answer to a web search says.
+    /// What the answer to a web search or for an image says, whatever its status was.
     pub(crate) fn costs(&mut self, end: End) {
+        self.free = false;
         self.said = Some(end);
     }
 
@@ -496,7 +507,7 @@ impl Drop for Open {
         let asked = hold.asked().to_owned();
         let instead = hold.instead().count();
         let mut end = End::Free;
-        // The model of a web search is PieCrust's own choice, and no news.
+        // The model of a web search or an image is PieCrust's own choice, and no news.
         if self.sent.is_some() && self.said.is_none() {
             // As it was asked, so that it can be told from a chosen one. What is drawn is cleaned.
             // No model that can be chosen has a longer name than this.

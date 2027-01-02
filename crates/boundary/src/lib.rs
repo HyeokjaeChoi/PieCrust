@@ -94,6 +94,8 @@ mod files;
 mod hooks;
 pub mod host_command;
 #[cfg(unix)]
+mod images;
+#[cfg(unix)]
 pub mod index;
 #[cfg(unix)]
 mod instructions;
@@ -335,6 +337,8 @@ pub enum Refusal {
     /// What the session has searched the web for cannot be read, so the user could not see all of
     /// it.
     Searches,
+    /// The same for the images that it had made.
+    Images,
     /// The repository of the workspace is there, and git cannot use it.
     Repository {
         git_dir: PathBuf,
@@ -421,6 +425,9 @@ impl fmt::Display for Refusal {
             }
             Self::Searches => f.write_str(
                 "이 세션에서 검색한 목록을 읽을 수 없습니다. 새 세션에서는 켤 수 있습니다",
+            ),
+            Self::Images => f.write_str(
+                "이 세션에서 만든 이미지의 목록을 읽을 수 없습니다. 새 세션에서는 켤 수 있습니다",
             ),
             Self::Repository { git_dir, problem } => write!(
                 f,

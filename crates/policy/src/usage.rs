@@ -345,7 +345,7 @@ fn in_chat(usage: &Json<'_>) -> Option<Tokens> {
 }
 
 /// One that is left out or `null` is none.
-fn part(value: Option<&Json<'_>>) -> Option<u64> {
+pub(crate) fn part(value: Option<&Json<'_>>) -> Option<u64> {
     match value {
         None | Some(Json::Null) => Some(0),
         Some(value) => value.count(),

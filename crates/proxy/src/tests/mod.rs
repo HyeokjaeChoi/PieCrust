@@ -9,6 +9,7 @@ mod decisions;
 mod git;
 mod host_command;
 mod hostile;
+mod images;
 #[cfg(unix)]
 mod listener;
 mod llm;
@@ -34,6 +35,7 @@ use piecrust_policy::Policy;
 use piecrust_policy::approval::{Action, Answer, Approved, Effect, Event, UiId, step};
 use piecrust_policy::cost::{Kept, Ledger};
 use piecrust_policy::domain::Host;
+use piecrust_policy::images::Pictured;
 use piecrust_policy::makers::ANTHROPIC;
 use piecrust_policy::mcp::{Address, Name, Remote};
 use piecrust_policy::path::PathFlavor;
@@ -51,8 +53,8 @@ use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::server::TlsStream;
 
 use crate::{
-    Config, Fake, GitToken, Keep, Limits, Makers, McpToken, News, PageRequest, Proxy, Question,
-    Search, Shelf, Spending, provider,
+    Config, Fake, GitToken, Keep, Limits, Makers, McpToken, News, PageRequest, Pictures, Proxy,
+    Question, Search, Shelf, Spending, provider,
 };
 
 /// Stands for the user's key. It must show up at the fake LLM API and nowhere else.
@@ -165,11 +167,16 @@ struct World {
     records: Records,
     search: Search,
     keeping: Keeping,
+    images: Pictures,
+    picturing: Picturing,
     makers: Makers,
 }
 
 /// What a test does when the list of searches is written.
 type Keeping = Arc<Mutex<Box<dyn FnMut(&[Searched]) -> io::Result<()> + Send>>>;
+
+/// The same for the images.
+type Picturing = Arc<Mutex<Box<dyn FnMut(&[Pictured]) -> io::Result<()> + Send>>>;
 
 /// What was written down of the costs, the last one last.
 #[derive(Clone, Default)]
@@ -271,6 +278,10 @@ impl World {
         let keep = move |listed: &[Searched]| keep.lock().unwrap()(listed);
         let search = Search::new(Some(Vec::new()), Arc::new(keep));
         search.keys().open(&ANTHROPIC, KEY.into()).unwrap();
+        let picturing: Picturing = Arc::new(Mutex::new(Box::new(|_| Ok(()))));
+        let keep = Arc::clone(&picturing);
+        let keep = move |listed: &[Pictured]| keep.lock().unwrap()(listed);
+        let images = Pictures::new(Some(Vec::new()), Arc::new(keep));
         let makers = Makers::default();
         makers.open(&ANTHROPIC, KEY.into()).unwrap();
         makers.choose(Some(&ANTHROPIC));
@@ -286,6 +297,7 @@ impl World {
             browser: ask,
             spending: spending.clone(),
             search: search.clone(),
+            images: images.clone(),
             outside: fake.into(),
         };
         let proxy = Proxy::start_with(config, limits).await.unwrap();
@@ -303,6 +315,8 @@ impl World {
             records,
             search,
             keeping,
+            images,
+            picturing,
             makers,
         }
     }

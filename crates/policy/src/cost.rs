@@ -389,6 +389,8 @@ pub struct Hold {
     /// How many times it may search.
     searches: u64,
     mark: Option<u64>,
+    /// For an image, whether `amount` is the most that it can cost. It is an estimate if not.
+    image: Option<bool>,
 }
 
 impl Hold {
@@ -420,6 +422,9 @@ pub enum NotSent {
     /// It has an image that was not counted yet, and the maker of its model does not say how many
     /// tokens an image can be, so no limit can hold.
     Image,
+    /// It asks for a new image, and the documents of its maker only estimate what one costs, so no
+    /// limit can hold.
+    Estimated,
     /// What was spent is not known, and the user has not said how to go on.
     Damaged,
     /// The cost could not be written down.
@@ -447,6 +452,11 @@ impl fmt::Display for NotSent {
                 "out of budget: the user set a limit for the session, and nobody knows how much \
                  an image can cost with this model"
             }
+            Self::Estimated => {
+                "out of budget: the user set a limit for the session, and the documents of the \
+                 company that makes the images give no upper bound for what one costs. The user \
+                 can let xAI make them, whose price is fixed, or take the limit away"
+            }
             Self::Damaged => {
                 "out of budget: the record of what the session has cost is damaged, and only the \
                  user can say how to go on"
@@ -469,6 +479,8 @@ pub enum End {
     Fee(u64),
     /// The usage of every attempt, by the model that made it.
     Counted(Vec<(String, Tokens)>),
+    /// The cost of an image, in millionths of a dollar.
+    Paid(u64),
     /// The answer came to its end, and does not say what it costs in a form that is read here.
     Unsaid,
     /// The answer was cut off, and the API had not said yet what it costs. Whether it goes on
@@ -677,6 +689,7 @@ impl Ledger {
             fallbacks: ask.fallbacks.len(),
             searches: 0,
             mark: ask.parts.last().map(|part| part.mark),
+            image: None,
         };
         let Some(left) = self.left() else {
             // What has no price is counted at once, for the same reason as the rest is held.
@@ -737,8 +750,41 @@ impl Ledger {
             fallbacks: 0,
             searches: 1,
             mark: None,
+            image: None,
         };
-        let needs = hold.most(output).ok_or(NotSent::Unpriced)?;
+        hold.amount = hold.most(output).ok_or(NotSent::Unpriced)?;
+        self.hold(hold)
+    }
+
+    /// Whether a request for one image of this maker may be sent. `amount` is the most that
+    /// it can cost if it `bounds` that, or else an estimate.
+    pub(crate) fn admit_image(
+        &mut self,
+        maker: &str,
+        amount: u64,
+        bounds: bool,
+    ) -> Result<Hold, NotSent> {
+        if self.damaged {
+            return Err(NotSent::Damaged);
+        }
+        if self.limit.is_some() && !bounds {
+            return Err(NotSent::Estimated);
+        }
+        self.hold(Hold {
+            chain: vec![(maker.to_owned(), 0)],
+            fast: false,
+            amount,
+            max_tokens: 0,
+            fallbacks: 0,
+            searches: 0,
+            mark: None,
+            image: Some(bounds),
+        })
+    }
+
+    /// Holds all of it or nothing.
+    fn hold(&mut self, hold: Hold) -> Result<Hold, NotSent> {
+        let needs = hold.amount;
         if let Some(left) = self.left() {
             if needs > left {
                 return Err(NotSent::Limit { needs, left });
@@ -747,7 +793,6 @@ impl Ledger {
                 return Err(NotSent::Busy { needs });
             }
         }
-        hold.amount = needs;
         self.held = self.held.saturating_add(needs);
         Ok(hold)
     }
@@ -760,7 +805,7 @@ impl Ledger {
             self.uncounted = self.uncounted.saturating_sub(1);
         }
         let known = match &end {
-            End::Free | End::Unsaid | End::Fee(_) => None,
+            End::Free | End::Unsaid | End::Paid(_) | End::Fee(_) => None,
             End::Counted(attempts) => attempts.first().map(|(model, tokens)| (model, tokens)),
             End::Cut { by, begun, .. } => {
                 let begins = makers::of(hold.asked()).is_some_and(|maker| maker.way.begins());
@@ -784,6 +829,9 @@ impl Ledger {
                 Some(fee)
             }
             End::Counted(attempts) => hold.counted(&attempts),
+            End::Paid(cost) => Some(cost),
+            // An estimate is not counted as if it was the cost.
+            End::Unsaid if hold.image == Some(false) => None,
             End::Unsaid => {
                 self.guessed = self.guessed.saturating_add(1);
                 hold.most(hold.max_tokens)
@@ -831,6 +879,9 @@ impl Hold {
     /// and only then refuses. The next one reads the request and all of these answers, and writes
     /// it to the cache. `None` if one has no price.
     fn most(&self, max_tokens: u64) -> Option<u64> {
+        if self.image.is_some() {
+            return Some(self.amount);
+        }
         let mut chain = self.chain.iter().zip(0_u64..);
         chain.try_fold(0_u64, |sum, ((model, input), before)| {
             let answers = by_another(before.saturating_mul(max_tokens));

@@ -133,9 +133,9 @@ The recommended answer is used above. None of them widens what the sandbox, the 
 
 ## Order of work
 
-Two PRs: first the engine (division of the limit, proposing, making, starting and ending, with all that both UIs say in `client/src/parts.rs`), then the pages of both UIs. The line for `given` in the cost panel needs nothing of the UIs, because both draw the same lines.
+One PR: the engine (division of the limit, proposing, making, starting and ending, with all that both UIs say in `client/src/parts.rs`) and the pages of both UIs. The line for `given` in the cost panel needs nothing of the UIs, because both draw the same lines.
 
-The page of the UIs has these tests, each seen failing once: `cp34_tui_` and `cp34_gui_parts_start_before_all_of_them_were_on_the_screen`, `…_ended_part_looks_successful`, `…_waiting_approval_of_a_part_is_not_seen`, and `cp10_tui_` and `cp10_gui_text_of_a_part_speaks_for_piecrust`.
+The page of the UIs has these tests, each seen failing once: `cp34_tui_` and `cp34_gui_parts_start_before_all_of_them_were_on_the_screen`, `…_ended_part_looks_successful`, `…_waiting_approval_of_a_part_is_not_seen`, `cp34_tui_window_without_room_for_a_letter_counts_as_read`, and `cp10_tui_` and `cp10_gui_text_of_a_part_speaks_for_piecrust`.
 
 No new dependency.
 

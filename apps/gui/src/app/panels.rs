@@ -138,7 +138,7 @@ pub(super) struct Beside {
     changes: Diff,
     cost: cost::Page,
     environment: environment::Page,
-    files: files::Page,
+    pub(super) files: files::Page,
     git: git::Page,
     pub(super) pull: Option<pull::Page>,
     /// In the place of none, for what outlives a page that is gone.
