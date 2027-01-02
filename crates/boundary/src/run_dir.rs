@@ -15,7 +15,6 @@ use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -37,7 +36,7 @@ const MAX_PATH: u64 = 1024;
 const MAX_RECORD: u64 = 256 << 20;
 /// How long the next process of a session waits for another start that removes what the last one
 /// left. Longer than a start does so.
-const LOCK_PATIENCE: Duration = Duration::from_secs(30);
+const LOCK_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 /// Directories that one start takes away at most. Each needs a descriptor meanwhile.
 const MOST_LEFT: usize = 64;
 /// The ports that may not be given again, one in each line. Written before pi starts, so that a
@@ -70,16 +69,17 @@ impl Directory {
     /// Fails if it is not there.
     ///
     /// Another start may be at it and bring out the record, so this waits. It does not wait for
-    /// ever: that process may have been stopped.
+    /// ever: that process may have been stopped. Nobody goes on without the lock then. The other
+    /// one may do so later, and would put the old record in the place of the one that has grown.
     pub(crate) fn left(path: PathBuf) -> io::Result<Self> {
         let lock = open_lock(&path)?;
-        let same_lock = lock.try_clone()?;
-        let (locked, waiting) = mpsc::sync_channel(1);
-        thread::spawn(move || drop(locked.send(same_lock.lock())));
-        drop(waiting.recv_timeout(LOCK_PATIENCE));
+        let is_ours = lock_until(&lock, Instant::now() + LOCK_PATIENCE)?;
         if !is_directory(&path) {
             drop(fs::remove_file(lock_of(&path)));
             return Err(io::ErrorKind::NotFound.into());
+        }
+        if !is_ours {
+            return Err(io::Error::other("다른 세션이 붙잡고 있습니다"));
         }
         Ok(Self {
             path,

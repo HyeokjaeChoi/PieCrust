@@ -37,7 +37,7 @@ use crate::costs::hand_on;
 use crate::points::{RESTORE, RESTORED, restored};
 use crate::run_dir::Directory;
 use crate::start::{directory_problem, own_directory, replace, replace_on_disk, small_text, sweep};
-use crate::{Choice, Left, Programs, Refusal, Stays};
+use crate::{Choice, Left, NotRemoved, Programs, Refusal, Stays};
 
 /// A path and the beginning of a prompt.
 const MAX_ABOUT: u64 = 64 << 10;
@@ -362,7 +362,8 @@ impl Held {
         left: &SessionId,
         programs: &Programs,
     ) -> Result<Vec<Left>, Refusal> {
-        match Directory::left(run_dir.join(left.as_str())) {
+        let path = run_dir.join(left.as_str());
+        match Directory::left(path.clone()) {
             Ok(directory) => {
                 let directory = vec![directory];
                 let mut swept = sweep(directory, &programs.developer_dir, &programs.helper)?;
@@ -374,7 +375,14 @@ impl Held {
                 Ok(swept)
             }
             // Another start has done it.
-            Err(_) => Ok(Vec::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Ok(vec![Left {
+                not_removed: Some(NotRemoved {
+                    directory: path,
+                    because: Stays::Record(error.to_string()),
+                }),
+                ..Left::default()
+            }]),
         }
     }
 
@@ -453,6 +461,45 @@ mod tests {
         let held = hold(&places, &id).unwrap().unwrap();
         assert!(hold(&places, &id).unwrap().is_none() && is_running(&places, &id));
         drop(held);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// Another start that was stopped while it brings out the conversation may go on later. It would
+    /// put the old one in the place of what the session has added since.
+    #[test]
+    fn cp11_session_goes_on_while_another_start_has_its_conversation() {
+        let home = std::env::temp_dir().join(format!("piecrust-stopped-{}", std::process::id()));
+        drop(fs::remove_dir_all(&home));
+        fs::create_dir(&home).unwrap();
+        let (session, left) = (SessionId::new(1), SessionId::new(2));
+        let held = hold(&Places::new(&home), &session).unwrap().unwrap();
+        let directory = home.join(left.as_str());
+        fs::create_dir(&directory).unwrap();
+        let other = File::create(directory.with_extension("lock")).unwrap();
+        other.lock().unwrap();
+        let programs = Programs {
+            pi: home.clone(),
+            pi_cli: home.clone(),
+            node: home.clone(),
+            developer_dir: home.clone(),
+            helper: home.clone(),
+            executables: Vec::new(),
+        };
+        let recovered = held.recover(&home, &left, &programs).unwrap();
+        let [
+            Left {
+                not_removed: Some(stays),
+                ..
+            },
+        ] = &recovered[..]
+        else {
+            panic!("{recovered:?}");
+        };
+        assert!(matches!(&stays.because, Stays::Record(_)) && directory.exists());
+        // It is done by now.
+        fs::remove_dir(&directory).unwrap();
+        drop(other);
+        assert_eq!(held.recover(&home, &left, &programs).unwrap(), []);
         fs::remove_dir_all(&home).unwrap();
     }
 
