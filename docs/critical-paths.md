@@ -2523,6 +2523,7 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-24 | `cp24_chrome_that_was_installed_after_the_first_try_is_not_found` | macos |
 | CP-24 | `cp24_chrome_that_was_installed_after_the_first_try_is_not_found` | linux |
 | CP-24 | `cp24_gui_there_is_no_way_out_where_chrome_was_not_found` | all |
+| CP-24 | `cp24_gui_page_moves_for_its_question_or_hides_where_it_comes_from` | all |
 | CP-24 | `cp24_address_leads_elsewhere_than_it_was_read` | all |
 | CP-24 | `cp24_address_opens_a_file_or_a_page_of_chrome` | all |
 | CP-24 | `cp24_page_text_ends_its_own_fence` | all |
@@ -3387,3 +3388,4 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-10 | `cp10_gui_long_key_is_cut_and_stored` | all |
 | CP-10 | `cp10_gui_server_opens_in_the_browser_while_a_key_is_typed` | all |
 | CP-10 | `cp10_gui_text_from_inside_gets_the_button_of_the_key` | all |
+| CP-10 | `cp10_gui_part_of_a_panel_loses_where_it_comes_from` | all |
