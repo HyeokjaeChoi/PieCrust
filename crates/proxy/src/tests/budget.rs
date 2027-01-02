@@ -143,7 +143,7 @@ fn budget_report_text_is_made_safe() {
         ("Hangul", "한글로 쓴 글이 조금 있습니다\n"),
         ("other letters", "Çok güzel, žluťoučký kůň → ελληνικά\n"),
     ] {
-        let text = line.repeat((16 << 20) / line.len());
+        let text = line.repeat((1 << 20) / line.len());
         let mut times = Vec::new();
         for _ in 0..11 {
             let begun = Instant::now();

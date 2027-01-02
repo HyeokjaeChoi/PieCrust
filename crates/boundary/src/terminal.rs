@@ -645,7 +645,7 @@ mod tests {
             ("yes", b"y\r\n"),
             ("Hangul", "한글 출력입니다\r\n".as_bytes()),
         ] {
-            let flood = piece.repeat((16 << 20) / piece.len());
+            let flood = piece.repeat(piecrust_testkit::at_full_speed(16 << 20) / piece.len());
             let (rows, columns) = size(50, 200);
             let mut parser = Parser::new(rows, columns, usize::from(MAX_BACK));
             let begun = Instant::now();
@@ -659,7 +659,8 @@ mod tests {
                 terminal.0.version.send_modify(|version| *version += 1);
             }
             let whole = begun.elapsed();
-            let rate = |taken: Duration| (flood.len() >> 20) as f64 / taken.as_secs_f64();
+            let rate =
+                |taken: Duration| flood.len() as f64 / f64::from(1 << 20) / taken.as_secs_f64();
             println!(
                 "measure: terminal, {name}: {:.0} MiB/s, of the parser alone {:.0}",
                 rate(whole),

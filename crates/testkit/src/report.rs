@@ -19,3 +19,13 @@ pub fn report_times(name: &str, mut times: Vec<Duration>) {
         times.len()
     );
 }
+
+/// So much work in a build that is optimized. In any other the numbers say nothing, and a little
+/// shows that the test still runs.
+pub const fn at_full_speed(amount: usize) -> usize {
+    if cfg!(debug_assertions) {
+        amount / 50
+    } else {
+        amount
+    }
+}

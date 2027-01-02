@@ -47,7 +47,7 @@ pub use place::{GITHUB, NO_MAINTENANCE, Place, SERVER};
 pub use reads::HeldReads;
 #[cfg(unix)]
 pub use real::RealHome;
-pub use report::report_times;
+pub use report::{at_full_speed, report_times};
 #[cfg(unix)]
 pub use shell::{Shell, Signal};
 #[cfg(unix)]

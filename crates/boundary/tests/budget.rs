@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use piecrust_boundary::{index, kept};
 use piecrust_core::{Session, step};
 use piecrust_protocol::{Places, SessionId};
-use piecrust_testkit::{fixtures, report_times};
+use piecrust_testkit::{at_full_speed, fixtures, report_times};
 
 struct Home(PathBuf);
 
@@ -45,7 +45,7 @@ fn budget_report_list_and_search_of_sessions() {
     let places = Places::new(&home.0);
     let view = session(300);
     let bytes = serde_json::to_vec(&view).unwrap().len();
-    for number in 0..2000 {
+    for number in 0..at_full_speed(2000) as u64 {
         let held = index::hold(&places, &SessionId::new(number)).unwrap();
         let held = held.unwrap();
         let about = index::About {
@@ -61,7 +61,10 @@ fn budget_report_list_and_search_of_sessions() {
         };
         held.write_about(&about).unwrap();
         held.write_view(&view).unwrap();
-        if [400, 2000].contains(&(number + 1)) {
+        if [400, 2000]
+            .map(at_full_speed)
+            .contains(&(number as usize + 1))
+        {
             list_and_search(&places, number as usize + 1, bytes);
         }
     }
@@ -82,8 +85,8 @@ fn list_and_search(places: &Places, sessions: usize, bytes: usize) {
     for (name, words, hits) in [
         ("Hangul that is nowhere", "없는낱말", 0),
         ("English that is nowhere", "nowhere", 0),
-        ("words in every session", "답 299.11", 200),
-        ("English in every session", "english", 200),
+        ("words in every session", "답 299.11", sessions.min(200)),
+        ("English in every session", "english", sessions.min(200)),
     ] {
         let search = timed(&|| {
             let until = Instant::now() + Duration::from_secs(60);
