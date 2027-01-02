@@ -88,6 +88,9 @@ pub(crate) fn view<S: 'static>(
             .child(col().w_full().grow(1.0).center().px(S4).child(note));
     }
     let (of_head, of_below) = (k.clone(), k.clone());
+    // The path at the head of a file is written in this face, and paths stand in that of the code.
+    let mut words = interface_words(k);
+    words.ty.ui_medium = k.ty.mono;
     let lines = signed(rows(port), k, port, lines_width)
         .on_comment(move |state: &mut S, lines, tx: &mut Tx| {
             if (port.get_mut)(state).write(lines) {
@@ -104,7 +107,7 @@ pub(crate) fn view<S: 'static>(
         .syntax_theme(syntax_theme(k))
         // The list marks it.
         .on_visible_file(|_, _| ())
-        .build(state, &interface(k))
+        .build(state, &words)
         // A ring around all of it says nothing that the row of its cursor does not.
         .no_focus_ring()
         .label("바뀐 줄");
@@ -117,13 +120,6 @@ pub(crate) fn view<S: 'static>(
             .children(list.then(|| files(diff, k, port)))
             .child(col().w(lines_width).h_full().min_h(0.0).child(lines)),
     )
-}
-
-/// rune writes the path at the head of a file in this face, and paths stand in that of the code.
-fn interface(k: &Kit) -> rune_kit::Kit {
-    let mut words = interface_words(k);
-    words.ty.ui_medium = k.ty.mono;
-    words
 }
 
 /// The changed files. One that is pressed goes to the top of the lines.
