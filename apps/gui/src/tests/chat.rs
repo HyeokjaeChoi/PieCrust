@@ -797,8 +797,15 @@ pub(super) fn remove(folder: PathBuf) {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
-pub(super) fn drops(ui: &mut Ui, files: &[PathBuf]) {
+/// Names files and does not wait for them. The window hears of a drop with its next frame: before
+/// that there is nothing to wait for.
+pub(super) fn names(ui: &mut Ui, files: &[PathBuf]) {
     ui.window.drop_files(files.to_vec(), Some((600.0, 300.0)));
+    ui.frame(PresentedOutcome::Presented(None));
+}
+
+pub(super) fn drops(ui: &mut Ui, files: &[PathBuf]) {
+    names(ui, files);
     ui.read();
 }
 

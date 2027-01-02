@@ -6,7 +6,7 @@ use piecrust_testkit::HeldReads;
 
 use crate::shared::kit::theme;
 
-use super::chat::{attached_names, beside, drops, remove, to_attach};
+use super::chat::{attached_names, beside, drops, names, remove, to_attach};
 use super::*;
 
 const ALLOW: &str = "비밀로 보이지만 보내기: server.pem";
@@ -17,12 +17,6 @@ fn held(ui: &mut Ui) -> HeldReads {
     let (read, held) = HeldReads::new();
     ui.window.state.chat().reads_with(read);
     held
-}
-
-/// Names files and does not wait for them.
-fn names(ui: &mut Ui, files: &[std::path::PathBuf]) {
-    ui.window.drop_files(files.to_vec(), Some((600.0, 300.0)));
-    ui.frame(PresentedOutcome::Presented(None));
 }
 
 #[test]
