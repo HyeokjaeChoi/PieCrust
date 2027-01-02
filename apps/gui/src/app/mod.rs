@@ -46,7 +46,7 @@ use crate::pages::environment;
 use crate::pages::pull;
 use crate::pages::sessions::{self, Sessions};
 use crate::pages::terminal;
-use crate::shared::kit::theme::{PATIENCE, SMALLEST, WINDOW};
+use crate::shared::kit::theme::{PATIENCE, S2, SMALLEST, WINDOW};
 use crate::shared::kit::{
     AppSpec, Copied, FAMILIES, FONTS, FileDialogOptions, FileDialogResult, Ime, Key, KeyEvent,
     MenuState, Spring, Steps, TextEdit, Tx, Window, on_click, speak_korean,
@@ -1004,6 +1004,12 @@ impl App {
     fn ask(&mut self, request: Request, tx: &mut Tx) {
         match request {
             Request::Send(command) => self.send(command, tx),
+            Request::Resend(message) => {
+                let sent = self.desk.send(Command::Submit(message));
+                if self.sent(sent) {
+                    chat::scroll_to_end(tx);
+                }
+            }
             Request::Browser(message) => self.tell(message),
             // Beside an open card nothing goes into the message either.
             Request::TakeIn { .. } if self.approval.is_open() => {}
@@ -1612,7 +1618,8 @@ impl App {
 
     /// How much of the height of the window is neither for the conversation nor for a sheet.
     fn taken(&self) -> f32 {
-        self.chat.around() + self.foot
+        let margin = if self.layout.narrow() { 0.0 } else { S2 };
+        self.chat.around() + margin + self.foot
     }
 
     /// Leaves the page that hides the conversation, if one does.

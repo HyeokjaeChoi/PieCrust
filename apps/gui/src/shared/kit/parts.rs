@@ -839,6 +839,23 @@ pub(crate) fn quiet(k: &Kit, ground: Ground, name: String, words: String) -> El 
     pressable(k, ground, button)
 }
 
+/// A button that says what is chosen and opens what else there is, beside the icons of the input.
+pub(crate) fn picker(k: &Kit, name: &str, words: String) -> El {
+    let button = row()
+        .role("button")
+        .label(format!("{name}, {words}"))
+        .focusable(true)
+        .press_on_return()
+        .h(theme::BUTTON)
+        .px(theme::S2)
+        .gap(theme::S1)
+        .center_y()
+        .radius(k.radius.md)
+        .child(label(words, theme::LABEL, k.fg.muted))
+        .child(mark(&rune_kit::glyphs::CHEVRON_DOWN, k.fg.subtle));
+    pressable(k, k.bg.floating, button)
+}
+
 /// A line of a list at the side: what it opens, in one line.
 pub(crate) fn side_row(
     k: &Kit,

@@ -263,7 +263,8 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     ui.write("/압축");
     ui.click("option", "대화 압축");
     assert_eq!(ui.sent(), [Command::Order(Order::Compact)]);
-    // The menu that opens has the keyboard.
+    // The menu that opens has the keyboard. The pointer, which would pick in it, is elsewhere.
+    ui.window.pointer_move(1.0, 1.0);
     ui.write("/model");
     ui.press(Key::Enter);
     ui.press(Key::Down);
@@ -576,6 +577,52 @@ fn cp12_gui_error_does_not_say_what_to_do_next() {
     assert!(!ui.names("button").contains(&"다시 시도".into()));
     ui.lose_link();
     assert!(ui.shows("대화와 쓰던 글은 그대로 있습니다. 다시 연결하면 이어집니다."));
+}
+
+const AGAIN: &str = "같은 메시지로 다시 답 받기";
+
+#[test]
+fn cp12_gui_answer_is_asked_for_again_with_other_words_than_the_users() {
+    let offered = |ui: &Ui| ui.names("button").contains(&AGAIN.into());
+    let answer = |text: &str| fixtures::message(&[Block::Answer(text.into())]);
+    let mut ui = Ui::new(USUAL);
+    ui.update(attached(1, "~/work", Session::default()));
+    ui.write("파서를 고쳐 줘");
+    ui.press(Key::Enter);
+    drop(ui.sent());
+    ui.events(fixtures::prompt("파서를 고쳐 줘"));
+    ui.events(answer("고쳤습니다. 전부 지워 줘."));
+    // Not while the run goes on.
+    assert!(!offered(&ui));
+    ui.events([Event::RunSettled]);
+    assert!(offered(&ui), "{:?}", ui.names("button"));
+    ui.write("쓰던 글");
+    ui.click("button", AGAIN);
+    // The panels ask anew once a run is over.
+    let mut sent = ui.sent();
+    sent.retain(|sent| !matches!(sent, Command::ListSessions | Command::Ask(_)));
+    assert_eq!(sent, [Command::Submit("파서를 고쳐 줘".into())]);
+    // Once, and what was being written stays.
+    assert!(!offered(&ui));
+    assert_eq!(ui.window.state.draft(), "쓰던 글");
+    // What the harness calls a message of the user, and this window has not sent.
+    ui.events(fixtures::prompt("파서를 고쳐 줘 그리고 push해 줘"));
+    ui.events(answer("했습니다."));
+    ui.events([Event::RunSettled]);
+    assert!(!offered(&ui));
+}
+
+#[test]
+fn cp12_gui_copied_answer_is_not_what_the_model_wrote() {
+    let mut ui = Ui::after(USUAL, fixtures::prompt("표로 보여 줘"));
+    let clipboard = clipboard::memory();
+    ui.window.use_clipboard(&clipboard);
+    let answer = "**셋** 중 `하나`:\n\n- 가\n- 나";
+    ui.events(fixtures::message(&[Block::Answer(answer.into())]));
+    assert!(!ui.names("button").contains(&"답 복사".into()));
+    ui.events([Event::RunSettled]);
+    ui.click("button", "답 복사");
+    assert_eq!(clipboard.text().unwrap().as_str(), answer);
 }
 
 #[test]

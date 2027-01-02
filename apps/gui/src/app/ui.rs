@@ -495,18 +495,17 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
     let last = app.layout.narrow().then(|| app.layout.last());
     // With no such column in sight, the open sheet shows here how to close it.
     let below = app.layout.bottom().filter(|_| app.layout.narrow());
-    // What the icons of the bar lie on.
-    let lies = if chat::sheet(&app.chat) && !app.layout.narrow() {
-        k.bg.default.rest
-    } else {
-        k.bg.basement.rest
-    };
     let placed = folder.is_some();
     // A folder of its own is on a branch. It is shown when the folder is.
     let attached = app.desk.state() == State::Attached;
     let branch = app.desk.branch().filter(|_| attached);
     let head = bar(inset)
-        .children(alone.then(|| openers(app, k, lies)).into_iter().flatten())
+        .children(
+            alone
+                .then(|| openers(app, k, k.bg.default.rest))
+                .into_iter()
+                .flatten(),
+        )
         .children(alone.then(|| new.build(k)));
     let head = match folder {
         Some(folder) => {
@@ -543,8 +542,8 @@ fn conversation(app: &App, k: &Rc<Kit>, inset: f32, alone: bool, layers: &mut Ve
         // A column of icons beside it has its own space.
         .pr(if app.layout.narrow() { S2 } else { 0.0 })
         .child(more(app, k, layers))
-        .children(last.map(|last| opener(app, k, last, lies)))
-        .children(below.map(|panel| opener(app, k, panel, lies)));
+        .children(last.map(|last| opener(app, k, last, k.bg.default.rest)))
+        .children(below.map(|panel| opener(app, k, panel, k.bg.default.rest)));
     let around = chat::Around {
         head,
         narrow: app.layout.narrow(),

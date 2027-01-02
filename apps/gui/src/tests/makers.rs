@@ -6,8 +6,8 @@ use piecrust_core::status::{Effort, Model, Order, Report};
 use piecrust_core::{Event, Text, keys};
 use piecrust_testkit::fixtures;
 
-use super::pages::contrast;
-use super::{SMALL, USUAL, Ui};
+use super::pages::{contrast, named};
+use super::{SMALL, USUAL, Ui, WIDE};
 use crate::shared::kit::{Key, KeyEvent, KitEnv, Mods, clipboard, theme};
 
 const MODEL: &str = "모델, Claude Sonnet 4.6";
@@ -18,15 +18,27 @@ impl Ui {
     fn open_key_page(&mut self) {
         self.click("button", MODEL);
         // By the keyboard, which reaches a row that a small window has no room for.
-        for _ in 0..40 {
-            if self.keyboard() == MINIMAX.name {
-                break;
+        for name in [&without(), MINIMAX.name] {
+            for _ in 0..40 {
+                if self.keyboard() == name {
+                    break;
+                }
+                self.press(Key::Down);
             }
-            self.press(Key::Down);
+            self.press(Key::Enter);
         }
-        self.press(Key::Enter);
         assert_eq!(self.names("dialog"), [PAGE]);
     }
+}
+
+/// The row behind which the makers without a key are, with a key of Anthropic alone.
+fn without() -> String {
+    without_of(0)
+}
+
+/// The same with so many keys more.
+fn without_of(more: usize) -> String {
+    format!("API key가 없는 제공사 {}곳", MAKERS.len() - 1 - more)
 }
 
 /// The names of the groups of the menu.
@@ -60,9 +72,12 @@ fn cp30_gui_maker_without_a_key_looks_usable() {
     for name in &rest {
         assert!(!offered.contains(&name.to_string()), "{offered:?}");
     }
-    assert_eq!(ui.names("menuitem"), rest);
-    let without = format!("API key가 없는 제공사 {}곳", rest.len());
-    assert_eq!(headings(&ui), ["Anthropic", &without]);
+    assert_eq!(ui.names("menuitem"), [without()]);
+    assert_eq!(headings(&ui), ["Anthropic"]);
+    ui.click("menuitem", &without());
+    let mut listed = ui.names("menuitem");
+    listed.retain(|name| *name != without());
+    assert_eq!(listed, rest);
     assert!(!ui.shows(keys::UNTRIED));
     // It can be chosen, and its ink is not that of a choice.
     let elements = ui.window.elements();
@@ -94,7 +109,8 @@ fn cp30_gui_maker_without_a_key_looks_usable() {
     ])]);
     ui.click("button", MODEL);
     let title = format!("MiniMax · {}", keys::UNTRIED);
-    assert_eq!(headings(&ui)[..2], ["Anthropic", &title]);
+    assert_eq!(headings(&ui), ["Anthropic", &title]);
+    ui.click("menuitem", &without_of(1));
     assert!(!ui.names("menuitem").contains(&MINIMAX.name.into()));
     assert!(!ui.names("menuitemradio").contains(&"Another Model".into()));
     ui.click("menuitemradio", "MiniMax M4");
@@ -192,7 +208,7 @@ impl Ui {
     /// Where a row of the menu is, and how much of its height can be seen.
     fn row(&self, name: &str) -> ([f32; 4], f32) {
         let mut rows = self.window.elements().into_iter().filter(|element| {
-            element.role == "menuitemradio" && element.accessible_name.as_deref() == Some(name)
+            element.role.starts_with("menuitem") && element.accessible_name.as_deref() == Some(name)
         });
         let row = rows.next().unwrap();
         (row.rect, row.visible[3])
@@ -248,5 +264,35 @@ fn cp16_gui_chosen_model_is_out_of_sight_in_a_long_menu() {
         ui.click("button", "모델, Sonnet 3");
         let ([_, _, _, height], seen) = ui.row("Sonnet 1");
         assert_eq!(seen, height, "{size:?}");
+    }
+}
+
+/// A list that ends between two rows looks as if it were whole, and one over the input hides what
+/// is written.
+#[test]
+fn cp12_gui_menu_of_the_models_hides_its_end_or_the_input() {
+    let told = chosen_of(3, 1);
+    for size in [SMALL, USUAL, WIDE] {
+        for talks in [false, true] {
+            let mut ui = Ui::new(size);
+            if talks {
+                ui.events(fixtures::prompt("질문"));
+            }
+            ui.events(told.clone());
+            ui.click("button", "모델, Sonnet 1");
+            ui.settle();
+            let [_, menu, _, tall] = named(&ui, "menu", "모델").rect;
+            let [_, input, _, height] = named(&ui, "textbox", "메시지").rect;
+            let over = menu < input + height && input < menu + tall;
+            assert!(!over, "{size:?}, {talks}: {menu} {tall} {input}");
+            // At the start there is more room below the input.
+            assert_eq!(menu > input, !talks, "{size:?}");
+            let (row, seen) = ui.row(&without());
+            assert!(seen >= row[3] / 2.0, "{size:?}, {talks}: {seen} of {row:?}");
+            ui.click("menuitem", &without());
+            ui.settle();
+            let (row, seen) = ui.row("OpenRouter");
+            assert_eq!(seen, row[3], "{size:?}, {talks}");
+        }
     }
 }

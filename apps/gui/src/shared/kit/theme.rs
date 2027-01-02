@@ -66,9 +66,6 @@ pub(crate) const FIELD: f32 = 112.0;
 pub(crate) const TERM: f32 = 72.0;
 /// The width of a shortcut in the list of them.
 pub(crate) const KEYS: f32 = 128.0;
-/// How far the button of the input reaches into the space around the text, so that a single line
-/// is as high as the button.
-pub(crate) const BUTTON_REACH: f32 = 4.0;
 pub(crate) const INPUT_ROWS: (usize, usize) = (1, 6);
 
 /// The most letters of a Korean word that a line keeps together.
