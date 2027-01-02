@@ -282,8 +282,7 @@ tests! {
         cp30_conversation_with_a_responses_maker_breaks_off_or_is_stored_there
         cp30_conversation_with_google_breaks_off_or_is_stored_there
         cp30_conversation_over_a_router_goes_to_another_company
-        cp30_session_without_its_first_key_does_not_open_or_sends_unasked
-        cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked;
+        cp30_session_without_its_first_key_does_not_open_or_sends_unasked;
     cp31:
         cp31_goal_runs_past_its_number_or_shows_our_words_as_the_users
         cp31_word_of_the_agent_does_not_end_the_goal_or_passes_for_a_fact
@@ -481,6 +480,10 @@ tests! {
         issue_207_tools_come_only_with_the_next_session_after_the_sign_in
         cp07_mcp_server_at_a_denied_host_is_reached
         cp08_mcp_call_waits_on_after_an_abort;
+    // Last: it adds a server of the user to this process for good, and where all tests run in one
+    // process, as on WSL, every later one would have it among its providers.
+    cp30:
+        cp30_own_server_is_added_from_inside_or_gets_the_conversation_unasked;
 }
 
 pub(crate) fn main() -> ExitCode {
