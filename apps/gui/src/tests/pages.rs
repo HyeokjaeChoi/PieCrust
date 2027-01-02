@@ -803,11 +803,23 @@ fn cp03_gui_git_panel_hides_a_result_or_shows_an_old_one() {
     for line in lines.chain(first).chain(known.rest()) {
         assert!(seen.contains(&line), "{line}: {seen:#?}");
     }
-    // A row says all of it to who cannot see it, and shows how it ended and the id.
-    let rows = known.commits.iter().map(ToString::to_string);
-    let rows = rows.chain(known.pushes.iter().map(ToString::to_string));
-    let rows = rows.chain(known.kept.iter().map(ToString::to_string));
-    for row in rows {
+    // A row says all of it to who cannot see it, and shows the id and what tells it from others.
+    let wrote = known.commits.iter().map(|commit| {
+        let subject = commit.wrote.subject.as_str().to_owned();
+        (commit.to_string(), &commit.id, subject)
+    });
+    let pushes = known.pushes.iter().map(|push| {
+        assert!(
+            seen.contains(&push.repository.as_str().to_owned()),
+            "{seen:#?}"
+        );
+        (push.to_string(), &push.id, push.ended.to_string())
+    });
+    let kept = known.kept.iter().map(|kept| {
+        let subject = kept.wrote.subject.as_str().to_owned();
+        (kept.to_string(), &kept.id, subject)
+    });
+    for (row, id, words) in wrote.chain(pushes).chain(kept) {
         let whole = ui.rect_of("group", &row);
         let [x, y, w, h] = whole.unwrap_or_else(|| panic!("{row}: {:#?}", ui.names("group")));
         let inside = |element: &ElementInfo| {
@@ -815,13 +827,11 @@ fn cp03_gui_git_panel_hides_a_result_or_shows_an_old_one() {
             (x..x + w).contains(&left) && (y..y + h).contains(&top)
         };
         let shown = ui.window.elements().into_iter().filter(inside);
-        let shown: Vec<String> = shown.filter_map(|element| element.text).collect();
-        for push in &known.pushes {
-            let ended = push.ended.to_string();
-            let id = push.id.as_str().get(..10).unwrap().to_owned();
-            if row == push.to_string() {
-                assert!(shown.contains(&ended) && shown.contains(&id), "{shown:?}");
-            }
+        let shown = shown.filter_map(|element| element.text);
+        let shown: Vec<String> = shown.map(|text| text.replace('\u{2060}', "")).collect();
+        let id = id.as_str().get(..10).unwrap();
+        for wanted in [id, words.as_str()] {
+            assert!(shown.contains(&wanted.to_owned()), "{wanted}: {shown:?}");
         }
     }
     for words in [
