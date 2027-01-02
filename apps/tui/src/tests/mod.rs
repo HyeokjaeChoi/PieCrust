@@ -14,6 +14,7 @@ mod cost;
 mod files;
 mod goal;
 mod guidance;
+mod images;
 mod input;
 mod jobs;
 mod makers;

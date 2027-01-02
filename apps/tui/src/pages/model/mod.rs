@@ -11,10 +11,11 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+use crate::shared::key_page;
 use crate::shared::keys::Key;
 use crate::shared::menu::{Does, Entry, Overlay};
 use crate::shared::scroll::Scroll;
-use crate::shared::text::{indent, paint, paint_clipped, row, wrap};
+use crate::shared::text::{indent, paint, paint_clipped, row};
 use crate::shared::{Reply, keys, theme};
 
 pub(crate) const ENTRY: Entry = Entry {
@@ -150,35 +151,12 @@ impl Page {
         let picked = self.picked.as_ref()?;
         self.choices.iter().position(|choice| choice == picked)
     }
-
-    fn draw_about(&mut self, frame: &mut Frame, area: Rect, maker: &Maker) {
-        let area = indent(area, theme::INDENT);
-        let parts = maker_keys::page(maker);
-        let mut rows = Vec::new();
-        for (title, words) in &parts {
-            for (text, style, deep) in [
-                (*title, theme::STRONG, 0),
-                (words.as_str(), theme::PLAIN, theme::INDENT),
-            ] {
-                let width = usize::from(area.width.saturating_sub(deep));
-                wrap(text, 0, width, |start, end| {
-                    rows.push((text.get(start..end).unwrap_or_default(), style, deep));
-                });
-            }
-        }
-        self.scroll
-            .fit(rows.len(), usize::from(area.height).saturating_sub(1));
-        for (at, (text, style, deep)) in self.scroll.shown(&rows) {
-            let place = indent(row(area, at + 1), *deep);
-            paint(frame.buffer_mut(), place, text, *style);
-        }
-    }
 }
 
 impl Overlay for Page {
     fn title(&self) -> &'static str {
         match self.about {
-            Some(_) => "제공사의 API key",
+            Some(_) => key_page::TITLE,
             None => "모델",
         }
     }
@@ -189,8 +167,7 @@ impl Overlay for Page {
 
     fn hints(&self) -> Vec<Key> {
         if self.about.is_some() {
-            let own = [keys::ENTER.to("명령 복사"), keys::ESCAPE.to("목록으로")];
-            return own.into_iter().chain(self.scroll.hint()).collect();
+            return key_page::hints(&self.scroll);
         }
         let does = match self.place().and_then(|picked| self.choices.get(picked)) {
             None => return Vec::new(),
@@ -210,10 +187,7 @@ impl Overlay for Page {
                 (self.about, self.scroll) = (None, Scroll::default());
                 return Reply::Redraw;
             }
-            if keys::ENTER.is(key) {
-                return Reply::Copy(maker_keys::command(maker));
-            }
-            return self.scroll.key(key);
+            return key_page::key(key, maker, &mut self.scroll);
         }
         let at = self.place();
         let next = if keys::ENTER.is(key) {
@@ -245,7 +219,7 @@ impl Overlay for Page {
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, session: &Session) {
         if let Some(maker) = self.about {
-            return self.draw_about(frame, area, maker);
+            return key_page::draw(frame, area, maker, &mut self.scroll);
         }
         let narrow = area.width < theme::NUMBERS_FROM;
         let (rows, choices) = rows(session.status(), &session.cost().fast, narrow);

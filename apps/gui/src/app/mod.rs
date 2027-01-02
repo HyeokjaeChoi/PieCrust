@@ -32,9 +32,10 @@ use piecrust_client::{
     export_name, mcp_follow,
 };
 use piecrust_core::cost::Switch;
+use piecrust_core::images::{self, Choice};
 use piecrust_core::makers::Maker;
 use piecrust_core::status::{Order, Report};
-use piecrust_core::{Event, SECRETS, Session, Text, Turn};
+use piecrust_core::{Event, FilePath, SECRETS, Session, Text, Turn};
 
 use crate::features::approval::{self, Approval};
 use crate::pages::chat::{self, Chat};
@@ -116,6 +117,9 @@ enum Dialog {
     SignIn(Box<SignInCard>, Yes),
     /// Asks before the web search is turned on, with the switch whose words are shown.
     Search(Box<Switch>, Yes),
+    /// Asks before images are made, and of which company: those that were offered, and the marked
+    /// one.
+    Images(Vec<Choice>, usize, Yes),
     /// What becomes of what a maker gets, and how to put its key in.
     Key(&'static Maker),
     Shortcuts,
@@ -133,7 +137,9 @@ impl Dialog {
     fn held(&mut self) -> Option<&mut Held> {
         match self {
             Self::Link(_, held) | Self::Offer(_, held) | Self::Ask(_, held) => Some(held),
-            Self::SignIn(_, yes) | Self::Search(_, yes) => Some(&mut yes.held),
+            Self::SignIn(_, yes) | Self::Search(_, yes) | Self::Images(_, _, yes) => {
+                Some(&mut yes.held)
+            }
             Self::Branch(place) => Some(&mut place.held),
             Self::Key(_) | Self::Shortcuts | Self::Name(..) | Self::Settings | Self::Doctor => None,
         }
@@ -472,6 +478,7 @@ impl App {
                     | Dialog::Offer(..)
                     | Dialog::SignIn(..)
                     | Dialog::Search(..)
+                    | Dialog::Images(..)
             )
         ) {
             self.dialog = None;
@@ -624,11 +631,19 @@ impl App {
                 tx.animated();
             }
         }
-        // The switch that the question was asked with is not there any more: somebody else turned
-        // it on, or the session takes no order. Another session or an approval that came up has
-        // dropped the question above, and the keyboard stays with them.
-        let moot = matches!(&self.dialog, Some(Dialog::Search(asked, _))
-            if environment::switch(self.chat.session()).as_ref() != Some(asked.as_ref()));
+        // What the question was asked with is not there any more: somebody else turned it on, or
+        // the session takes no order. Another session or an approval that came up has dropped the
+        // question above, and the keyboard stays with them.
+        let session = self.chat.session();
+        let moot = match &self.dialog {
+            Some(Dialog::Search(asked, _)) => {
+                environment::switch(session).as_ref() != Some(asked.as_ref())
+            }
+            Some(Dialog::Images(asked, ..)) => {
+                environment::painters(session).as_ref() != Some(asked)
+            }
+            _ => false,
+        };
         if moot {
             self.close_dialog(tx);
         }
@@ -878,6 +893,9 @@ impl App {
             // Off is sent at once, and on is asked first.
             Request::Search(switch) if switch.on => self.send(Command::Order(switch.order), tx),
             Request::Search(switch) => self.dialog = Some(Dialog::Search(switch, Yes::default())),
+            Request::Images(true) => self.send(Command::Order(images::off()), tx),
+            Request::Images(false) => self.ask_to_paint(),
+            Request::Show(file) => self.show_file(file, tx),
             Request::Look(ask) => drop(self.look(ask)),
             Request::Mention(file) => {
                 self.chat.mention(&file);
@@ -1036,10 +1054,45 @@ impl App {
         }
     }
 
+    fn ask_to_paint(&mut self) {
+        let session = self.chat.session();
+        if let Some(choices) = environment::painters(session) {
+            let first = images::first(session);
+            self.dialog = Some(Dialog::Images(choices, first, Yes::default()));
+        }
+    }
+
+    /// Another company in the question about images: other words, so its yes begins anew.
+    fn mark_painter(&mut self, at: usize, tx: &mut Tx) {
+        let Some(Dialog::Images(_, picked, yes)) = &mut self.dialog else {
+            return;
+        };
+        if *picked != at {
+            (*picked, *yes) = (at, Yes::default());
+            // The list is new with the words, and the keyboard stays where it was.
+            tx.focus(ui::painter(at), tx.by_keys());
+        }
+    }
+
+    /// Opens the file in the panel of the files.
+    fn show_file(&mut self, file: FilePath, tx: &mut Tx) {
+        let ask = self.beside.files.open(file);
+        let Some(panel) = self.layout.of_id("files") else {
+            return;
+        };
+        // Opening the panel asks for its file, too.
+        match self.layout.shows(panel) {
+            true => drop(self.look(ask)),
+            false => self.toggle(panel, tx),
+        }
+    }
+
     /// Something of what the open dialog says lies below, or nothing any more. Returns whether that
     /// changes what it shows. What was read once stays read.
     fn dialog_goes_on(&mut self, more: bool) -> bool {
-        let Some(Dialog::SignIn(_, yes) | Dialog::Search(_, yes)) = &mut self.dialog else {
+        let Some(Dialog::SignIn(_, yes) | Dialog::Search(_, yes) | Dialog::Images(_, _, yes)) =
+            &mut self.dialog
+        else {
             return false;
         };
         let before = yes.read;
@@ -1074,6 +1127,19 @@ impl App {
             return;
         }
         let order = asked.order.clone();
+        self.close_dialog(tx);
+        self.send(Command::Order(order), tx);
+    }
+
+    /// The user has read what the images mean with the marked company and said yes.
+    fn turn_images_on(&mut self, tx: &mut Tx) {
+        let Some(Dialog::Images(choices, picked, yes)) = &self.dialog else {
+            return;
+        };
+        let marked = choices.get(*picked).filter(|_| yes.counts(tx));
+        let Some(order) = marked.map(Choice::order) else {
+            return;
+        };
         self.close_dialog(tx);
         self.send(Command::Order(order), tx);
     }
@@ -1267,17 +1333,27 @@ impl App {
             Some(
                 Dialog::Offer(..) | Dialog::SignIn(..) | Dialog::Ask(Question::RemovePlugin(_), _),
             ) => panel::focus(None, tx),
-            // Back to the switch, if its panel is still there.
-            Some(Dialog::Search(..))
-                if let Some(panel) = self.layout.of_id("environment")
-                    && self.layout.shows(panel) =>
-            {
-                match environment::switch(self.chat.session()) {
-                    Some(_) => tx.focus(environment::SWITCH, tx.by_keys()),
-                    None => panel::focus(None, tx),
-                }
+            // Opened from a panel that covers the conversation.
+            Some(Dialog::Key(_)) if self.layout.covers() => panel::focus(None, tx),
+            Some(Dialog::Search(..)) => {
+                let there = environment::switch(self.chat.session()).is_some();
+                self.back_to(there.then_some(environment::SWITCH), tx);
+            }
+            Some(Dialog::Images(..)) => {
+                let there = environment::images_switch(self.chat.session()).is_some();
+                self.back_to(there.then_some(environment::IMAGES_SWITCH), tx);
             }
             _ => chat::focus(tx),
+        }
+    }
+
+    /// Back to the switch, if its panel is still there.
+    fn back_to(&mut self, switch: Option<&'static str>, tx: &mut Tx) {
+        let panel = self.layout.of_id("environment");
+        match switch {
+            _ if !panel.is_some_and(|panel| self.layout.shows(panel)) => chat::focus(tx),
+            Some(switch) => tx.focus(switch, tx.by_keys()),
+            None => panel::focus(None, tx),
         }
     }
 

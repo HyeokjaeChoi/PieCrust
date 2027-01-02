@@ -6,9 +6,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use piecrust_core::Text;
 use piecrust_policy::Policy;
+use piecrust_policy::images::Pictured;
 use piecrust_policy::search::Searched;
-use piecrust_protocol::{Environment, WebSearch};
-use piecrust_proxy::{Models, Pulls, Search};
+use piecrust_protocol::{Environment, NewImage, WebSearch};
+use piecrust_proxy::{Models, Pictures, Pulls, Search};
 use tokio::sync::mpsc;
 
 use crate::approvals::Unasked;
@@ -23,6 +24,7 @@ pub struct Surroundings {
     pub(crate) programs: Vec<(Text, Text)>,
     pub(crate) models: Models,
     pub(crate) search: Search,
+    pub(crate) images: Pictures,
     pub(crate) mcp: Mcp,
     pub(crate) pulls: Pulls,
     /// Lines for the conversation that have to stand there before something goes out.
@@ -52,6 +54,7 @@ impl Surroundings {
             models: shown(self.models.seen()),
             instead: shown(self.models.instead()),
             searches: self.searches(),
+            images: self.images(),
         })
     }
 }
@@ -72,6 +75,19 @@ impl Surroundings {
         };
         let listed = self.search.listed().into_iter().map(search);
         (!self.search.is_lost()).then(|| listed.collect())
+    }
+
+    /// The same for the images.
+    fn images(&self) -> Option<Vec<NewImage>> {
+        let image = |pictured: Pictured| NewImage {
+            at: pictured.at.as_secs(),
+            words: Text::new(&pictured.words),
+            by: Text::new(&pictured.by),
+            left: pictured.left,
+            cost: pictured.cost,
+        };
+        let listed = self.images.listed().into_iter().map(image);
+        (!self.images.is_lost()).then(|| listed.collect())
     }
 
     /// What the sandbox may write. The paths of an [`Environment`] are for a person: drawn, one can

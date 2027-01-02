@@ -42,6 +42,7 @@
 | CP-33 **(새로 더함, 소유자 승인 전)** | A pull request opens only when the user presses the button after all of its text was on the screen, and what goes out is what was shown. Code inside cannot cause any request to GitHub's API. The only requests are those in the table of [ADR 0023](adr/0023-pull-requests.md), and only for a repository that the policy lists and this session has pushed to. The token goes only to `api.github.com` and follows no redirect. After a lost answer nothing is sent again by itself. CI is read only while its screen can be seen, and what is unknown or not visible is never called passed. Text from GitHub is cleaned before it is shown, and reaches the agent only when the user gives it, marked as the words of others. **Gaps:** the branch can move between the last look and the pull request. Checks of other apps are not visible | Words that the user has not read go out in their name. Two pull requests open. A failed CI passes for a good one | Compare what reaches a fake GitHub with what was shown. Lost answers, redirects, answers that lie | Properties of the requests and answers, no missed mutant | M7 |
 | CP-31 **(new, not yet approved by the owner)** | Only the user sets a goal, in a UI. Whether the next run is sent is decided outside the sandbox, and never more runs than the user set. A stop ends the goal also between two runs. No new run starts when no UI is attached, in plan mode, at the cost limit, after the model ended with an error, or after the session was opened again. A run that goes on does not stand in for an approval and does not fill the number of MCP calls that go out without asking again. That the goal is reached is shown only as the agent's word ([ADR 0022](adr/0022-goal-and-side-question.md)). **Gap:** the length of one run is not limited | It runs without end and spends money while the user is away. The user believes that it has stopped. The user believes that something is reached that is not | Unit and property tests of the order of states. With real pi and the fake model: one full round, a stop, a UI that leaves, opening again | 0 missed mutants | M7 |
 | CP-32 **(new, not yet approved by the owner)** | Only the user asks a side question, in a UI, and it goes to the chosen model within the cost limit. Question and answer do not enter the conversation, pi's record, the saved conversation or the next request. A tool that the model calls is not run. It does not stop or change a run that goes on ([ADR 0022](adr/0022-goal-and-side-question.md)). **Gap:** keeping it out of pi's record is the job of the extension inside | What was asked on the side turns the work in another direction or stays in the record. Money goes out that is not counted | With real pi and the fake model: ask during a run, and look at the requests that arrive and at the records on disk | 0 missed mutants | M7 |
+| CP-35 **(new, not yet approved by the owner)** | An image is made only while the user has turned it on in that session, only at the company named there, and not in plan mode. The inside decides only the description and one of three shapes. Every description that left is listed outside. No picture leaves. The number and the cost limit hold ([ADR 0026](adr/0026-making-images.md)), and a maker without a written upper bound gets nothing under a limit. The file is written with the rights of the sandbox. **Gap:** a secret in a description is not stopped, and the switch says so | Content of the folder leaves unnoticed. Money is spent past the limit | Before turning on, after turning off, another field, a long text. Compare what arrived at a fake API with the list | Property on the description, no missed mutant | M7 |
 
 CP-08의 macOS 부분: 떨어져 나간 자손에게도 Seatbelt 제한은 남지만, 열어 둔 port에는 계속 닿았다(S1). 다음 시작 때 찾아낼 수 있는지는 S3에서 본다. 세션 token은 세션 프로세스와 함께 사라지므로 다음 세션의 proxy를 쓸 수 없다. M1b부터는 샌드박스의 첫 프로세스가 세션이 끝나거나 세션 프로세스가 죽을 때 자기가 signal을 보낼 수 있는 프로세스, 곧 같은 샌드박스의 프로세스를 모두 죽인다. 그 프로세스를 먼저 죽인 자손만 남는다. 사용자가 중단하면 pi가 확인한 뒤에 같은 프로세스가 한 번 더 본다. macOS에서는 pi가 명령의 프로세스 그룹을 죽이는 순간 fork 중이던 자식이 빠져나가기 때문이다. pi가 마지막으로 쉬던 때에 없던 것은 모두 끝내고, 그 전 실행이 일부러 남긴 것(예: 개발 서버)은 둔다. pi가 쉰다고 말하는 동안의 중단은 그것까지 끝낸다. 쉰다는 말은 안쪽에서 위조할 수 있기 때문이다. 그것이 끝나야 다음 프롬프트가 pi에 간다. 남은 자손이 알던 port는 다른 세션이 받지 않고, 죽은 세션의 디렉터리는 다음 시작이 지운다. 살아 있는 세션은 자기 디렉터리의 잠금으로 가려낸다. **호스트 명령은 다르다.** 스스로 떨어져 나간 자손은 갇히지도 않은 채 남을 수 있다.
 
@@ -87,6 +88,8 @@ M7의 브라우저 1단계가 더한 것은 CP-25와 그 화면이다. `proxy`�
 
 M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `sandbox`의 시험은 진짜 셸을 진짜 장치에 띄워 다른 터미널을 노리고, 같은 일을 에이전트의 샌드박스와 샌드박스 밖에서도 해 본다. `boundary::terminal`의 시험은 격자와 키의 번호를 본다. 조립한 세션에서는 진짜 pi 옆에서 셸을 돌린다. 끝난 것은 이름 있는 pipe로 안다.
 M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. `assembly`의 테스트는 진짜 pi와 안의 도구로 검색하고, 안의 코드가 켜려고 하는 여러 모양과 다시 연 세션을 넣고, 가짜 API에 도착한 검색어를 사용자의 목록과 비교한다. TUI의 테스트는 켜는 질문이 다 보일 때만 켜지는지 본다. GUI의 테스트도 같고, 질문이 뜻을 잃으면 없어지는지, 환경을 읽지 못해도 끌 수 있는지 본다.
+
+The making of images in M7 adds CP-35 ([ADR 0026](adr/0026-making-images.md)). It is a new invariant that the owner has not approved yet. The tests of `policy::images` look at the request, the answer, the number and the price. Those of `proxy` compare what has arrived at three fake makers with the list, and turn the switch off while the list is written. Those of `assembly` use the real pi and the tool inside, and let code inside go past the tool.
 
 M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 첫 모델의 키가 없는 세션이 고르기 전에 아무 데도 보내지 않는지도 본다. `core`와 `tui`의 테스트는 문서가 말하지 않은 것을 화면이 그렇게 적는지, 키 없는 제공사를 고를 수 있는 것처럼 보이지 않는지 본다. `gui`의 테스트는 메뉴와 키 화면에서 같은 것을 보고, 키 화면에 입력란이 없는지 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`). Chat 프로토콜의 아홉 제공사는 `policy/tests/chat.rs`가 본다: 제공사가 스스로 찾거나 여는 도구와 주소가 어느 자리에서든 거부되는지, 답의 길이를 묶는 필드가 없으면 나가지 않는지, `usage`의 여러 모양을 바르게 세는지. Responses 프로토콜의 OpenAI, xAI, Meta는 `policy/tests/responses.rs`가 본다: 답을 저장하지 말라는 말이 언제나 붙는지, 대화 속에 든 도구 정의와 서버 도구의 항목이 거부되는지, 긴 입력의 값과 xAI의 묶이지 않는 생각을 세는지. `policy/tests/google.rs` covers `generateContent` of Google: that the tools Google runs itself and `fileData` are refused, that the model in the path leaves only under a name of the table, that `store: false` is always added, that nothing leaves without a number that bounds the answer, and that the `usage` that comes with every chunk counts the thinking too. `policy/tests/router.rs` covers OpenRouter: that it always writes the one company of the table and that nothing dearer than the table is taken, that a search switched on in the account is off, that a `provider` from inside and the tools OpenRouter runs itself are refused, and that the count uses the price and the longest answer of the table. One conversation of real pi is covered by `cp30_conversation_over_a_router_goes_to_another_company`.
 
@@ -3073,3 +3076,50 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-13 | `cp13_gui_click_as_the_question_comes_deletes_a_session` | all |
 | CP-13 | `cp13_gui_click_as_the_list_comes_puts_files_back` | all |
 | CP-13 | `cp13_gui_key_turns_the_hooks_the_other_way` | all |
+| CP-35 | `cp35_code_inside_turns_the_images_on` | macos |
+| CP-35 | `cp35_code_inside_turns_the_images_on` | linux |
+| CP-35 | `cp35_image_is_asked_for_before_the_user_turns_it_on` | all |
+| CP-35 | `cp35_image_is_made_without_the_switch_or_while_the_session_plans` | all |
+| CP-35 | `cp35_next_session_makes_images_by_itself` | macos |
+| CP-35 | `cp35_next_session_makes_images_by_itself` | linux |
+| CP-35 | `cp35_next_session_makes_images_by_itself_or_forgets_their_number` | macos |
+| CP-35 | `cp35_next_session_makes_images_by_itself_or_forgets_their_number` | linux |
+| CP-35 | `cp35_images_are_on_without_the_users_word_or_all_that_it_means` | all |
+| CP-35 | `cp35_gui_images_are_on_without_the_users_word_or_all_that_it_means` | all |
+| CP-35 | `cp35_gui_question_about_the_images_stays_when_it_means_nothing` | all |
+| CP-35 | `cp35_gui_images_cannot_be_turned_off_or_say_on_too_early` | all |
+| CP-35 | `cp35_headless_run_makes_images_unasked_or_does_not_say_who_gets_the_description` | all |
+| CP-35 | `cp35_headless_run_goes_on_without_the_images_or_with_another_company` | all |
+| CP-35 | `cp35_switch_names_another_company_than_the_one_that_gets_the_words` | macos |
+| CP-35 | `cp35_switch_names_another_company_than_the_one_that_gets_the_words` | linux |
+| CP-35 | `cp35_switch_offers_a_company_that_is_not_the_one_of_its_name` | all |
+| CP-35 | `cp35_choice_turns_on_another_company_than_the_marked_one` | all |
+| CP-35 | `cp35_yes_goes_to_a_company_whose_words_were_not_on_the_screen` | all |
+| CP-35 | `cp35_gui_choice_turns_on_another_company_than_the_marked_one` | all |
+| CP-35 | `cp35_gui_yes_goes_to_a_company_whose_words_were_not_on_the_screen` | all |
+| CP-35 | `cp35_key_of_the_images_goes_to_another_host_or_opens_the_conversation` | all |
+| CP-35 | `cp35_image_is_asked_for_after_the_user_has_changed_something` | all |
+| CP-35 | `cp35_image_is_made_in_plan_mode` | macos |
+| CP-35 | `cp35_image_is_made_in_plan_mode` | linux |
+| CP-35 | `cp35_more_than_the_description_leaves` | all |
+| CP-35 | `cp35_any_description_changes_the_request_or_leaves_unseen` | all |
+| CP-35 | `cp35_google_request_lets_the_maker_reach_out_or_store` | all |
+| CP-35 | `cp35_request_without_the_token_makes_an_image` | all |
+| CP-35 | `cp35_description_leaves_before_it_is_in_the_list` | all |
+| CP-35 | `cp35_images_go_on_past_their_number` | all |
+| CP-26 | `cp26_image_without_an_upper_bound_is_sent_under_a_limit` | all |
+| CP-26 | `cp26_cost_of_an_image_is_left_out_or_too_low` | all |
+| CP-26 | `cp26_answer_without_an_image_counts_less_than_the_fee` | all |
+| CP-26 | `cp26_thinking_of_an_image_is_left_out` | all |
+| CP-26 | `cp26_image_is_not_counted_where_it_is_made` | all |
+| CP-26 | `cp26_image_that_was_cut_off_costs_nothing` | all |
+| CP-26 | `cp26_image_that_nobody_waits_for_costs_nothing` | all |
+| CP-35 | `cp35_answer_names_an_address_that_is_opened` | all |
+| CP-35 | `cp35_answer_that_is_no_image_comes_inside` | all |
+| CP-35 | `cp35_drawing_of_a_thought_is_taken_for_the_image` | all |
+| CP-35 | `cp35_blocked_description_is_not_told_as_what_it_is` | all |
+| CP-35 | `cp35_image_replaces_a_file_or_is_paid_without_a_place` | macos |
+| CP-35 | `cp35_image_replaces_a_file_or_is_paid_without_a_place` | linux |
+| CP-35 | `cp35_image_is_written_outside_the_workspace` | macos |
+| CP-35 | `cp35_image_is_written_outside_the_workspace` | linux |
+| CP-35 | `cp35_gui_made_image_does_not_open_its_file` | all |

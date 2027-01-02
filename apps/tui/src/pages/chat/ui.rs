@@ -135,7 +135,7 @@ impl Chat {
             "/목표"
         } else if session.plans() || session.status().todo_line().is_some() {
             "/할 일"
-        } else if session.searches().is_some() {
+        } else if session.searches().is_some() || session.images().is_some() {
             "/실행 환경"
         } else {
             "/비용"

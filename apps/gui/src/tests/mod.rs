@@ -13,6 +13,7 @@ mod costs;
 mod files;
 mod goal;
 mod guidance;
+mod images;
 mod jobs;
 mod makers;
 mod memory;

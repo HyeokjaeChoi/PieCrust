@@ -54,7 +54,7 @@ pub(crate) use rune_kit::diff::{
 };
 pub(crate) use rune_kit::{
     Checkbox, Dialog, FindBar, Menu, MenuItem, MenuState, Placement, PopupItem, PopupList,
-    SegmentedControl, TextArea, TextInput, context_menu, glyphs,
+    RadioItem, SegmentedControl, TextArea, TextInput, context_menu, glyphs,
 };
 
 #[cfg(test)]
