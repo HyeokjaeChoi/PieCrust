@@ -22,7 +22,7 @@ use crate::{Standing, Yes, utc};
 /// The entry of a push and the button of the confirmation.
 pub const OPEN: &str = "PR 열기";
 /// To the confirmation, from the form.
-pub const REVIEW: &str = "확인 화면";
+pub const REVIEW: &str = "보낼 내용 보기";
 /// Beside a push if the agent has proposed a text.
 pub const WRITTEN: &str = "에이전트가 쓴 글이 있습니다";
 /// Puts the agent's text into the form.

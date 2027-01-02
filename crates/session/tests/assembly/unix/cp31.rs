@@ -20,7 +20,7 @@ use super::branch::mine;
 use super::cp32::{asked, put};
 use super::fixture::{Root, Tried, bash, check, done, named_pipe, said, same};
 use super::ui::{Home, Ui, words};
-use super::undo::{listed, writes};
+use super::undo::{listed, waits, writes};
 
 const TEXT: &str = "make the tests pass";
 
@@ -203,12 +203,13 @@ pub(crate) fn cp31_files_of_a_later_run_stay_or_count_as_the_users() -> Tried {
 /// changed is noted.
 pub(crate) fn cp31_end_while_the_next_run_waits_for_the_files_never_comes() -> Tried {
     let root = Root::new()?;
-    let home = Home::new(&root, [bash("sleep 1"), writes("a", "agent"), done()])?;
+    let home = Home::new(&root, [waits(), writes("a", "agent"), done()])?;
+    home.holds_runs()?;
     let mut ui = home.open(home.new_session())?;
     let mut other = home.open(Open::Existing(ui.id.clone()))?;
     ui.send(goal(2))?;
     ui.until_turn(Turn::Waiting)?;
-    let taking = home.taking()?;
+    let taking = home.taking_within()?;
     ui.until_turn(Turn::Idle)?;
     let [message] = mine(&ui.session)[..] else {
         return Err("not one message".to_owned());

@@ -7,13 +7,15 @@ use super::Request;
 use super::kit::theme::{self, S1, S2, S3, S4};
 use super::kit::{
     self, ARROW_LEFT, Color, El, Icon, IntoPressHandler, Kit, SHIELD, Tx, col, disclosure,
-    icon_button, label, paragraph, row, scrolling, tag, unfolding,
+    icon_button, label, paragraph, row, scrolling, shown_with, tag, unfolding,
 };
 
 /// The key of what scrolls in a panel.
 pub(crate) const BODY: &str = "panel body";
 /// The key of the title.
 const TITLE: &str = "panel title";
+/// The key of the button that leaves a page inside a panel.
+pub(crate) const BACK: &str = "panel back";
 /// The key of the row of tabs, in a panel that has one.
 pub(crate) const TABS: &str = "panel tabs";
 /// The key of the buttons at the end of the bar.
@@ -81,7 +83,8 @@ pub(crate) fn inner<S: 'static>(
     let back = icon_button(k, &ARROW_LEFT, name)
         .press_on_return(true)
         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, to(), tx))
-        .build(k);
+        .build(k)
+        .key(BACK);
     barred(top, Some(back), k, None)
 }
 
@@ -318,7 +321,7 @@ pub(crate) fn meta(words: impl Into<String>, k: &Kit) -> El {
 /// A button of an [`item`], which shows with the pointer on the row or the keyboard on the button.
 /// Its room is there without it, so nothing moves.
 pub(crate) fn acts(button: El) -> El {
-    button.group_opacity(0.0, 1.0)
+    shown_with(button)
 }
 
 /// A state that is a sentence. Only its sign has a colour.

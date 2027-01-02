@@ -37,6 +37,7 @@
 #![deny(clippy::indexing_slicing, clippy::wildcard_enum_match_arm)]
 
 pub mod cost;
+pub mod credential;
 mod file_path;
 pub mod find;
 pub mod goal;

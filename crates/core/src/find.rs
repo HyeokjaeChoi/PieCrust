@@ -58,19 +58,14 @@ impl Words {
             return Some(start..start + plain.len());
         }
         let first = *self.lower.first()?;
-        let mut starts = rest.char_indices().filter(|(_, c)| {
-            // Most characters are told apart without the table of cases.
-            let folded = if c.is_ascii() {
-                Some(c.to_ascii_lowercase())
-            } else {
-                c.to_lowercase().next()
-            };
-            folded == Some(first)
-        });
-        starts.find_map(|(at, _)| {
-            let length = self.length_at(rest.get(at..)?)?;
-            Some(from + at..from + at + length)
-        })
+        let mut at = from;
+        loop {
+            at += starts(text.get(at..)?, first)?;
+            if let Some(length) = self.length_at(text.get(at..)?) {
+                return Some(at..at + length);
+            }
+            at += text.get(at..)?.chars().next()?.len_utf8();
+        }
     }
 
     /// The bytes that the words take at the beginning of `text`, if they are there. A character
@@ -87,6 +82,27 @@ impl Words {
         }
         wanted.as_slice().is_empty().then_some(text.len())
     }
+}
+
+/// Where the first character is that becomes `first` in small letters, or begins with it.
+fn starts(text: &str, first: char) -> Option<usize> {
+    if !first.is_ascii() {
+        return text.find(|c: char| c.to_lowercase().next() == Some(first));
+    }
+    // Bytes are enough to look at, in most of a text. Only the sign of the kelvin and `İ` become a
+    // letter of ASCII beside that letter itself.
+    let other = match first {
+        'i' => "İ",
+        'k' => "\u{212a}",
+        _ => "",
+    };
+    let lead = other.bytes().next();
+    let mut bytes = text.bytes().enumerate();
+    let found = bytes.find(|&(at, byte)| {
+        byte.to_ascii_lowercase() == first as u8
+            || Some(byte) == lead && text.get(at..).is_some_and(|rest| rest.starts_with(other))
+    });
+    found.map(|(at, _)| at)
 }
 
 /// The line of `text` that `found` begins in, or the part of it around that place.

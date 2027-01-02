@@ -46,7 +46,7 @@ pub struct Cleared {
     /// The program does not get the three pipes.
     on_terminal: bool,
     environment: Vec<(&'static str, String)>,
-    _permit: Permit,
+    permit: Permit,
 }
 
 /// The program inside the sandbox. Dropping it ends the session like [`Running::end`], without
@@ -481,7 +481,7 @@ fn cleared(
         ],
         running,
         on_terminal,
-        _permit: permit,
+        permit,
     })
 }
 
@@ -794,6 +794,11 @@ fn start(
 }
 
 impl Cleared {
+    /// See [`Permit::slow_end`].
+    pub fn slow_end(&self) -> bool {
+        self.permit.slow_end()
+    }
+
     /// Starts `program` inside the sandbox, in the workspace, with pipes for stdin, stdout and
     /// stderr, no controlling terminal, and only these variables: `HOME`, `TMPDIR`, `PATH`,
     /// `LANG`, `SHELL` and the pairs given here. After [`clear_for_terminal`] it gets the terminal

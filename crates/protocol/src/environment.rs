@@ -93,19 +93,25 @@ pub struct Section {
 }
 
 impl WebSearch {
-    /// When it was, and whether the words have left if that is not certain.
-    pub fn state(&self, now: u64) -> String {
-        let at = age(self.at, now);
+    /// How long ago it was.
+    pub fn age(&self, now: u64) -> String {
+        age(self.at, now)
+    }
+
+    /// Whether the words have left, if that is not certain.
+    pub const fn state(&self) -> Option<&'static str> {
         match self.left {
-            Some(true) => at,
-            Some(false) => format!("{at} · 나가지 않음"),
-            None => format!("{at} · 나갔는지 모름"),
+            Some(true) => None,
+            Some(false) => Some("나가지 않음"),
+            None => Some("나갔는지 모름"),
         }
     }
 
     fn line(&self, now: u64) -> String {
         // The state comes before the words, which are the agent's and may say the same.
-        let words = format!("{} · {}", self.state(now), self.words.as_str());
+        let state = self.state();
+        let state = state.map_or_else(String::new, |state| format!(" · {state}"));
+        let words = format!("{}{state} · {}", self.age(now), self.words.as_str());
         let instead: Vec<&str> = self.instead.iter().map(Text::as_str).collect();
         match &*instead {
             [] => words,
@@ -115,23 +121,29 @@ impl WebSearch {
 }
 
 impl NewImage {
-    /// When it was, for whom, whether it has left and for how much.
+    /// When it was, for whom and whether it has left.
     pub fn state(&self, now: u64) -> String {
-        let cost = match self.cost {
-            Some(cost) => format!("약 {}", dollars(cost)),
-            None => "비용 모름".to_owned(),
-        };
         let state = match self.left {
-            Some(true) => format!("보냄 · {cost}"),
-            Some(false) => "보내지 않음".to_owned(),
-            None => format!("보냈는지 모름 · {cost}"),
+            Some(true) => "보냄",
+            Some(false) => "보내지 않음",
+            None => "보냈는지 모름",
         };
         format!("{} · {}에 {state}", age(self.at, now), self.by.as_str())
     }
 
+    /// What it costs, if it may have left.
+    pub fn price(&self) -> Option<String> {
+        (self.left != Some(false)).then(|| match self.cost {
+            Some(cost) => format!("약 {}", dollars(cost)),
+            None => "비용 모름".to_owned(),
+        })
+    }
+
     fn line(&self, now: u64) -> String {
         // The state comes before the words, which are the agent's and may say the same.
-        format!("{} · {}", self.state(now), self.words.as_str())
+        let price = self.price();
+        let price = price.map_or_else(String::new, |price| format!(" · {price}"));
+        format!("{}{price} · {}", self.state(now), self.words.as_str())
     }
 }
 

@@ -1,6 +1,6 @@
 //! What the user reads before the key of a maker is put in, the same in every UI, and the command
-//! that does it. The user runs that in a terminal: no UI and no channel ever carries a key
-//! (ADR 0019).
+//! that does it. The user runs that in a terminal, or puts the key into the field of the window,
+//! which hands it to the same store (ADR 0028). No channel ever carries a key.
 
 use piecrust_policy::makers::Maker;
 

@@ -418,6 +418,8 @@ fn cp13_gui_key_from_before_the_list_came_again_turns_on_a_skill() {
 #[test]
 fn cp13_gui_second_enter_compacts_the_conversation() {
     let mut ui = Ui::after(USUAL, fixtures::status());
+    ui.events(fixtures::short_session());
+    ui.sent();
     let button = ui.names("button");
     let button = button.iter().find(|name| name.starts_with("토큰")).unwrap();
     ui.tab_to(button);

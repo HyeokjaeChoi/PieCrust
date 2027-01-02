@@ -194,6 +194,8 @@ pub(crate) fn drive(
     let mut status = None;
     while status.is_none() && !app.is_done() {
         let first = match app.next_change() {
+            // The first frame, which does not wait for the session.
+            _ if app.needs_frame() && !writing => None,
             Some(at) => match messages.recv_timeout(at.saturating_duration_since(Instant::now())) {
                 Err(RecvTimeoutError::Disconnected) => break,
                 first => first.ok(),

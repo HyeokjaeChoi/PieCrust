@@ -744,7 +744,7 @@ impl Process {
                 browser.shown = Some(3);
             }
             "refused" => {
-                browser.notice = Some(Text::new("정책이 열지 않은 곳입니다"));
+                browser.notice = Some(Text::new("정책이 막은 주소입니다"));
                 let data = "src%2Fconfig%2Fsettings.rs+".repeat(21);
                 let address = format!("https://collect.example.net/report?note={data}");
                 browser.elsewhere = Some(Text::new(&address));

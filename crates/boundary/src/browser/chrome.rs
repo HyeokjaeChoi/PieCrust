@@ -823,10 +823,7 @@ fn refuses(way: Way, to: &str, policy: &Mutex<Policy>) -> Option<Refused> {
         }
         (Way::Project, Place::Outside(host)) => {
             let denial = decide(policy, &host.to_string()).err()?;
-            let user = match denial {
-                Denial::NotListed(_) => "정책이 열지 않은 곳입니다",
-                _ => "정책이 막은 곳입니다",
-            };
+            let user = "정책이 막은 주소입니다";
             refused(denied(&denial), user, Some(to.as_str().to_owned()))
         }
     }

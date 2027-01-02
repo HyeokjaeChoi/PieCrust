@@ -33,6 +33,19 @@ fn cp12_words_are_missed_or_taken_for_others() {
 }
 
 #[test]
+fn cp12_character_that_becomes_a_small_letter_is_missed() {
+    // No letter behind these has a small one.
+    for one in '\0'..'\u{20000}' {
+        // One that becomes several is found by all of them.
+        let typed: String = one.to_lowercase().collect();
+        if Words::new(&typed).is_some() {
+            let text = format!(" {one} ");
+            assert_eq!(found(&typed, &text), [one.to_string()], "{one:?}");
+        }
+    }
+}
+
+#[test]
 fn cp12_line_around_the_words_does_not_show_them() {
     let line = |text: &str, typed: &str| {
         let found = Words::new(typed).unwrap().find(text).last().unwrap();

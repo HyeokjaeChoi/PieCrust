@@ -67,7 +67,7 @@ fn cp35_gui_images_are_on_without_the_users_word_or_all_that_it_means() {
             ui.click("switch", SWITCH);
             assert!(ui.asks_to_paint(), "{size:?}");
             assert_eq!(ui.keyboard(), "취소", "{size:?}");
-            assert!(ui.shows(&about("OpenAI")), "{size:?}");
+            assert!(ui.warns(&about("OpenAI")), "{size:?}");
             ui.press(key);
             assert!(!ui.asks_to_paint(), "{size:?}");
             assert_eq!(ui.keyboard(), SWITCH, "{size:?}");
@@ -121,7 +121,7 @@ fn cp35_gui_images_are_on_without_the_users_word_or_all_that_it_means() {
 fn cp35_gui_choice_turns_on_another_company_than_the_marked_one() {
     for size in [LOW, USUAL] {
         let mut ui = Ui::asked_to_paint(size);
-        assert!(ui.shows(&about("OpenAI")) && !ui.shows(&about("Google")));
+        assert!(ui.warns(&about("OpenAI")) && !ui.warns(&about("Google")));
         // All that it means with the first one was in sight.
         ui.press(Key::End);
         ui.press(Key::Home);
@@ -132,7 +132,7 @@ fn cp35_gui_choice_turns_on_another_company_than_the_marked_one() {
         ui.window.click_by_role("button", YES);
         ui.settle();
         assert_eq!(ui.sent(), [], "{size:?}");
-        assert!(ui.shows(&about("Google")) && !ui.shows(&about("OpenAI")));
+        assert!(ui.warns(&about("Google")) && !ui.warns(&about("OpenAI")));
         assert_eq!(ui.shows(MORE), size == LOW, "{size:?}");
         if size == LOW {
             ui.click("button", YES);
@@ -163,7 +163,7 @@ fn cp35_gui_yes_goes_to_a_company_whose_words_were_not_on_the_screen() {
         }),
         effort: Effort::Off,
     })]);
-    assert!(ui.shows(&about("OpenAI")) && !ui.shows(&about("Google")));
+    assert!(ui.warns(&about("OpenAI")) && !ui.warns(&about("Google")));
     ui.click("button", YES);
     assert_eq!(ui.sent(), turn_on("openai"));
 }

@@ -356,6 +356,7 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-08 | `cp08_stopped_watcher_holds_the_session_process` | macos |
 | CP-08 | `cp08_dropped_session_leaves_a_stopped_watcher` | macos |
 | CP-08 | `cp08_dead_process_of_the_host_counts_as_a_survivor` | macos |
+| CP-08 | `cp08_time_in_which_the_last_ones_are_asked_does_not_count` | macos |
 | CP-08 | `cp08_watcher_starts_with_a_lifeline_that_never_closes` | macos |
 | CP-05 | `cp05_absent_read_or_write_path_starts_a_session_on_disk` | macos |
 | CP-05 | `cp05_absent_denied_path_stops_a_session_on_disk` | macos |
@@ -1205,6 +1206,8 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-01 | `cp01_yes_to_one_session_sends_the_push_of_another` | linux |
 | CP-03 | `cp03_killed_session_process_hides_a_push_or_repeats_it` | macos |
 | CP-03 | `cp03_killed_session_process_hides_a_push_or_repeats_it` | linux |
+| CP-03 | `cp03_refusal_of_a_workflow_by_github_is_called_done_or_loses_its_reason` | macos |
+| CP-03 | `cp03_refusal_of_a_workflow_by_github_is_called_done_or_loses_its_reason` | linux |
 | CP-11 | `cp11_process_of_another_build_is_not_noticed` | macos |
 | CP-11 | `cp11_process_of_another_build_is_not_noticed` | linux |
 | CP-11 | `cp11_prompts_that_come_back_hold_the_link` | macos |
@@ -1213,6 +1216,10 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-11 | `cp11_prompts_without_end_stop_the_session` | linux |
 | CP-11 | `cp11_start_of_another_session_loses_the_record_of_a_killed_one` | macos |
 | CP-11 | `cp11_start_of_another_session_loses_the_record_of_a_killed_one` | linux |
+| CP-11 | `cp11_question_whether_a_session_runs_keeps_its_process_out` | macos |
+| CP-11 | `cp11_question_whether_a_session_runs_keeps_its_process_out` | linux |
+| CP-11 | `cp11_session_goes_on_while_another_start_has_its_conversation` | macos |
+| CP-11 | `cp11_session_goes_on_while_another_start_has_its_conversation` | linux |
 | CP-11 | `cp11_start_that_fails_gives_no_reason` | macos |
 | CP-11 | `cp11_start_that_fails_gives_no_reason` | linux |
 | CP-11 | `cp11_two_uis_start_two_processes_for_one_session` | macos |
@@ -1849,6 +1856,8 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-21 | `cp21_branch_changes_the_earlier_session` | linux |
 | CP-21 | `cp21_branch_is_made_twice_or_half` | macos |
 | CP-21 | `cp21_branch_is_made_twice_or_half` | linux |
+| CP-21 | `cp21_list_that_is_read_meanwhile_keeps_a_branch_or_an_import_from_its_session` | macos |
+| CP-21 | `cp21_list_that_is_read_meanwhile_keeps_a_branch_or_an_import_from_its_session` | linux |
 | CP-21 | `cp21_branch_cuts_the_record_at_another_message` | macos |
 | CP-21 | `cp21_branch_cuts_the_record_at_another_message` | linux |
 | CP-21 | `cp21_branch_keeps_what_came_after_the_message` | all |
@@ -3007,6 +3016,7 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-33 | `cp33_reading_goes_on_past_the_limit_of_github` | all |
 | CP-33 | `cp33_every_window_reads_the_same_ci_again` | all |
 | CP-33 | `cp33_unchanged_answer_is_asked_for_without_its_tag` | all |
+| CP-33 | `cp33_clock_that_is_set_ends_a_pause_or_makes_an_old_ci_new` | all |
 | CP-06 | `cp06_github_token_follows_a_redirect` | all |
 | CP-33 | `cp33_log_comes_from_this_machine_or_without_an_end` | all |
 | CP-33 | `cp33_api_is_asked_although_it_must_not_be` | all |
@@ -3107,7 +3117,7 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-27 | `cp27_gui_search_cannot_be_turned_off_while_the_environment_is_unread` | all |
 | CP-30 | `cp30_gui_maker_without_a_key_looks_usable` | all |
 | CP-30 | `cp30_gui_choice_of_a_maker_without_a_key_changes_the_model` | all |
-| CP-30 | `cp30_gui_key_page_leaves_a_part_out_or_takes_a_key` | all |
+| CP-30 | `cp30_gui_key_page_leaves_a_part_out` | all |
 | CP-16 | `cp16_gui_chosen_model_is_out_of_sight_in_a_long_menu` | all |
 | CP-30 | `cp30_own_server_is_read_otherwise_than_written` | all |
 | CP-30 | `cp30_own_address_is_taken_that_leads_into_the_local_network` | all |
@@ -3344,3 +3354,23 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-33 | `cp33_gui_pull_request_that_may_be_out_is_offered_again` | all |
 | CP-33 | `cp33_gui_pull_request_that_is_out_is_said_to_be_unseen` | all |
 | CP-12 | `cp12_gui_button_with_words_lies_on_grey_at_rest` | all |
+| CP-12 | `cp12_gui_conversation_moves_after_a_page_was_turned` | all |
+| CP-33 | `cp33_gui_log_that_no_display_showed_is_sent` | all |
+| CP-10 | `cp10_key_or_name_is_more_than_one_command_to_security` | all |
+| CP-10 | `cp10_longest_key_is_cut_or_a_maker_cannot_be_named` | all |
+| CP-10 | `cp10_field_takes_what_is_no_key_of_this_maker` | all |
+| CP-10 | `cp10_key_is_in_the_debug_text` | all |
+| CP-10 | `cp10_key_is_in_an_argument_or_others_read_it_unasked` | macos |
+| CP-10 | `cp10_key_is_in_an_argument_or_others_read_it_unasked` | linux |
+| CP-10 | `cp10_replaced_key_is_lost_or_keeps_its_old_readers` | macos |
+| CP-10 | `cp10_replaced_key_is_lost_or_keeps_its_old_readers` | linux |
+| CP-10 | `cp10_refusal_of_the_store_is_taken_for_a_yes_or_shows_the_key` | macos |
+| CP-10 | `cp10_refusal_of_the_store_is_taken_for_a_yes_or_shows_the_key` | linux |
+| CP-10 | `cp10_test_gets_the_store_of_the_system` | macos |
+| CP-10 | `cp10_test_gets_the_store_of_the_system` | linux |
+| CP-10 | `cp10_gui_key_goes_anywhere_but_into_the_store` | all |
+| CP-10 | `cp10_gui_refusal_of_the_store_is_not_shown_or_loses_the_key` | all |
+| CP-10 | `cp10_gui_something_else_opens_fills_or_leaves_the_field_of_the_key` | all |
+| CP-10 | `cp10_gui_field_is_there_without_a_store` | all |
+| CP-13 | `cp13_gui_approval_waits_unseen_behind_the_field_of_a_key` | all |
+| CP-30 | `cp30_gui_stored_key_starts_no_session` | all |

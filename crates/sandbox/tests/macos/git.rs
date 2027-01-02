@@ -707,3 +707,41 @@ fn cp04_git_that_takes_files_runs_a_program_or_writes_elsewhere() -> Tried {
     );
     Ok(())
 }
+
+#[test]
+fn budget_report_confined_git() -> Tried {
+    let Some(machine) = Machine::with_git()? else {
+        return Ok(());
+    };
+    machine.host(
+        "git clone -q --bare . \"$ROOT/look\"; git -C \"$ROOT/look\" config core.bare false",
+    )?;
+    let mut times = Vec::new();
+    for _ in 0..40 {
+        let begun = std::time::Instant::now();
+        let mut running = read_repository(
+            &Reading {
+                git_dir: &machine.root.join("look"),
+                work: Some(Work {
+                    root: &machine.root.join("ws"),
+                    denied: &["keys".to_owned()],
+                    repositories: true,
+                }),
+                stores: &[],
+                developer_dir: &machine.inputs.developer_dir,
+                helper: &machine.inputs.helper,
+            },
+            &["ls-files", "-o", "-m"],
+        )
+        .map_err(said)?;
+        let ended = running.wait().map_err(said)?;
+        assert_eq!(ended, Ended::Exited(0));
+        times.push(begun.elapsed());
+    }
+    times.sort_unstable();
+    println!(
+        "measure: a git in a sandbox of its own: median {:?}, p95 {:?}, max {:?}",
+        times[20], times[37], times[39]
+    );
+    Ok(())
+}

@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 /// How the announcement ends that says what came of putting files back, if there is a way back. A
 /// UI knows it by this, to offer that way beside it.
 pub const WAY_BACK: &str = "되돌리기 전의 파일은 30일 동안 남습니다";
+/// That way: the files as they were before they were put back.
+pub const REVIVE: &str = "되돌린 파일을 다시 살리기";
 
 /// Which files are meant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,7 +25,7 @@ impl At {
     pub fn heading(self) -> &'static str {
         match self {
             Self::Message(_) => "되돌리면 파일이 이렇게 바뀝니다",
-            Self::Restore(_) => "되돌리기를 취소하면 파일이 이렇게 바뀝니다",
+            Self::Restore(_) => "다시 살리면 파일이 이렇게 바뀝니다",
         }
     }
 }

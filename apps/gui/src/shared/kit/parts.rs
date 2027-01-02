@@ -4,7 +4,7 @@ use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
 use std::rc::Rc;
 
-use piecrust_core::makers::MAKERS;
+use piecrust_core::makers::{self, Maker};
 use piecrust_core::status::Step;
 use rune::{
     Anim, Color, Cursor, El, Family, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase,
@@ -14,7 +14,7 @@ use rune::{
 use rune_kit::headless::{TabItem, Tabs};
 use rune_kit::{
     ButtonSkin, ButtonVariant, Checkbox, ControlSize, IconButtonMetrics, IconButtonVariant,
-    Keybind, MenuItem, ScrollBar, ScrollBarStyle, Switch, TextArea, TextAreaMetrics, TextInput,
+    MenuItem, ScrollBar, ScrollBarStyle, Switch, TextArea, TextAreaMetrics, TextInput,
 };
 
 use super::icons::{COPY, SHIELD, STEP_DONE, STEP_NOW, STEP_OPEN};
@@ -445,6 +445,23 @@ pub(crate) fn switch_row<S: 'static>(
         )
 }
 
+/// A switch with its name, and below that what it does, in one line.
+pub(crate) fn switch_item<S: 'static>(
+    k: &Kit,
+    on: bool,
+    key: &str,
+    name: &str,
+    about: Option<&str>,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let (one, two) = theme::ITEM;
+    let height = if about.is_some() { two } else { one };
+    let about = about.map(|about| label(about, theme::SMALL, k.fg.subtle));
+    let title = label(name, theme::UI, k.fg.neutral).a11y_hidden();
+    let words = col().shrink().min_w(0.0).child(title).children(about);
+    switch_row(k, on, key, name, words, toggle).h(height)
+}
+
 /// A row of a menu that leads somewhere and is no choice: its words are quieter than those of the
 /// choices. rune has no quieter ink for one label, so they come before an empty one.
 pub(crate) fn quiet_item(k: &Kit, name: &str) -> MenuItem {
@@ -460,7 +477,23 @@ pub(crate) fn answer(button: Button) -> Button {
 
 /// The keys of a shortcut, each on a cap of its own.
 pub(crate) fn keycaps(keys: &[&str], k: &Kit) -> El {
-    Keybind::new(keys).build(k)
+    // rune gives each cap the width of its letter, so they would not line up below each other.
+    let caps = keys.iter().map(|key| {
+        row()
+            .min_w(theme::CAP)
+            .h(theme::SMALL.line_height)
+            .px(6.0)
+            .center()
+            .radius(k.radius.xs)
+            .border(theme::HAIR, k.stroke.weak)
+            .child(tag(*key, theme::SMALL, k.fg.muted))
+            .a11y_hidden()
+    });
+    row()
+        .role("group")
+        .label(keys.join(" "))
+        .gap(2.0)
+        .children(caps)
 }
 
 /// What opens and closes below its line. A part that moves gets no other motion.
@@ -587,6 +620,19 @@ pub(crate) fn failed(k: &Kit) -> El {
     mark(&rune_kit::glyphs::CIRCLE_X, k.fg.critical)
 }
 
+/// Shows with the pointer on the `hover_group` around it or the keyboard in it. At once, as it is
+/// looked for there, and as who wants less motion wants no fade either.
+pub(crate) fn shown_with(hover: El) -> El {
+    hover
+        .group_opacity(0.0, 1.0)
+        .group_motion(Anim::INSTANT, Anim::INSTANT)
+}
+
+/// A step went wrong, and the work went on.
+pub(crate) fn stumbled(k: &Kit) -> El {
+    mark(&rune_kit::glyphs::CIRCLE_X, k.fg.subtle)
+}
+
 fn ghost(button: rune_kit::IconButton, name: &str) -> IconButton {
     IconButton::of(button)
         .variant(IconButtonVariant::Ghost)
@@ -661,8 +707,8 @@ pub(crate) fn signed(k: &Kit, button: El, sign: Option<&Sign>) -> El {
     } else {
         k.fg.muted
     };
-    // Its middle is the corner of the icon.
-    let corner = (theme::BUTTON - theme::ICON - theme::DOT) / 2.0;
+    // It lies on the corner of what is drawn, which ends 2 inside the box of the icon.
+    let corner = (theme::BUTTON - theme::ICON - theme::DOT) / 2.0 + 2.0;
     let mark = disc(theme::DOT, color).pin(None, Some(corner), Some(corner), None);
     let motion = Transition::scale(theme::SWAP_SCALE)
         .allow_small_scale()
@@ -912,13 +958,25 @@ pub(crate) fn gives(content: El, width: f32, height: f32) -> El {
 /// The line that shows and hides what belongs to it. Its words start where all text starts, and
 /// the ground under the pointer reaches out from there.
 pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: El) -> El {
+    opening(k, name, open, content, chevron(k, open))
+}
+
+/// [`disclosure`] for one of many lines that end at different places. Its sign shows with the
+/// pointer on the line or the keyboard on it, and while the line is open.
+pub(crate) fn step(k: &Kit, name: impl Into<String>, open: bool, content: El) -> El {
+    let sign = chevron(k, open);
+    let sign = if open { sign } else { shown_with(sign) };
+    opening(k, name, open, content, sign).hover_group()
+}
+
+fn opening(k: &Kit, name: impl Into<String>, open: bool, content: El, sign: El) -> El {
     let inner = row()
         .shrink()
         .min_w(0.0)
         .gap(theme::S1)
         .center_y()
         .child(content.shrink().min_w(0.0))
-        .child(chevron(k, open));
+        .child(sign);
     let line = row()
         .role("button")
         .label(name)
@@ -1229,39 +1287,54 @@ pub(crate) fn copyable<S: 'static>(
     boxed(k, row().gap(theme::S2).center_y().child(words).child(copy)).pr(theme::S1)
 }
 
-/// The message of the missing key of a maker: a sentence, the command on a line of its own, and then what
-/// explains it, which stays closed. Nothing for any other words.
+/// The maker whose key a message of PieCrust misses or cannot read.
+pub(crate) fn of_a_key(message: &str) -> Option<&'static Maker> {
+    makers::all().find(|maker| {
+        let rest = message.strip_prefix(maker.name);
+        rest.is_some_and(|rest| rest.starts_with("의 API key"))
+    })
+}
+
+/// The message of the missing key of a maker: a sentence, then what `put` makes for it, which
+/// leads to the field. The command for a terminal and what explains it stay closed. Nothing for any
+/// other words.
 pub(crate) fn commanded<S: 'static>(
     k: &Kit,
     message: &str,
     steps: &Steps,
     of: impl Fn(&mut S) -> &mut Steps + Clone + 'static,
+    put: impl FnOnce(&'static Maker) -> El,
 ) -> Option<El> {
-    let of_a_key = MAKERS.iter().any(|maker| {
-        let rest = message.strip_prefix(maker.name);
-        rest.is_some_and(|rest| rest.starts_with("의 API key"))
-    });
-    let mut lines = of_a_key.then(|| message.splitn(3, '\n'))?;
+    const NAME: &str = "터미널에서 넣기";
+    let maker = of_a_key(message)?;
+    let mut lines = message.splitn(3, '\n');
     let (sentence, command) = (lines.next()?, lines.next()?);
-    let command = copyable(k, command, steps, of.clone());
-    let rest = lines.next().map(|rest| {
-        let line = label("자세히", theme::NOTE, k.fg.muted);
-        let head = disclosure(k, "자세히", steps.open, line)
-            .on_press(move |state: &mut S| of(state).open ^= true);
-        let rest = steps.open.then(|| unbroken(rest, theme::NOTE, k.fg.muted));
+    // The end of it is about the command.
+    let end = [" 다시 넣으려면 터미널", " 터미널에서 이 명령"];
+    let end = end.iter().find_map(|end| sentence.split_once(end));
+    let sentence = end.map_or(sentence, |(sentence, _)| sentence);
+    let line = label(NAME, theme::NOTE, k.fg.muted);
+    let toggles = of.clone();
+    let head = disclosure(k, NAME, steps.open, line)
+        .on_press(move |state: &mut S| toggles(state).open ^= true);
+    let rest = steps.open.then(|| {
+        let rest = lines.next();
+        let rest = rest.map(|rest| unbroken(rest, theme::NOTE, k.fg.muted));
         col()
             .w_full()
-            .items_start()
-            .child(head)
-            .child(unfolding(rest))
+            .gap(theme::S2)
+            .child(copyable(k, command, steps, of))
+            .children(rest)
     });
     Some(
         col()
             .w_full()
             .gap(theme::S2)
+            .items_start()
             .child(paragraph(sentence, theme::NOTE, k.fg.neutral))
-            .child(command)
-            .children(rest),
+            .child(put(maker))
+            .child(head)
+            .child(unfolding(rest)),
     )
 }
 

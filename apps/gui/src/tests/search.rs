@@ -80,7 +80,7 @@ fn cp27_gui_search_is_on_without_the_users_word_or_all_that_it_means() {
             ui.click("switch", SWITCH);
             assert!(ui.asks_to_search(), "{size:?}");
             assert_eq!(ui.keyboard(), "취소", "{size:?}");
-            assert!(ui.shows(&about()), "{size:?}");
+            assert!(ui.warns(&about()), "{size:?}");
             ui.press(key);
             assert!(!ui.asks_to_search(), "{size:?}");
             assert_eq!(ui.keyboard(), SWITCH, "{size:?}");

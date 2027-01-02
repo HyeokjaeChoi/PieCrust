@@ -18,12 +18,17 @@ use crate::tls;
 /// A request with its body as it came.
 pub type GitRequest = Request<Vec<u8>>;
 
+/// The type of the answer to a push.
+const PUSHED: &str = "application/x-git-receive-pack-result";
+
 /// What becomes of a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fate {
     Answered,
     /// It is carried out, and the connection closes without an answer.
     Lost,
+    /// Nothing is carried out, and this is the answer to the push.
+    Refused(&'static [u8]),
 }
 
 /// Runs until the test process ends.
@@ -60,8 +65,10 @@ impl FakeGitHub {
                     let fate = decide(&request);
                     let protocol = request.header("git-protocol");
                     let (method, path) = (&request.method, &request.path);
-                    let answered = git_backend(repositories, method, path, protocol, &request.body);
-                    let (status, kind, body) = answered?;
+                    let (status, kind, body) = match fate {
+                        Fate::Refused(answer) => (200, PUSHED.to_owned(), answer.to_vec()),
+                        _ => git_backend(repositories, method, path, protocol, &request.body)?,
+                    };
                     if fate == Fate::Lost {
                         return Ok(());
                     }

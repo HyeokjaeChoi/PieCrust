@@ -65,6 +65,11 @@ impl Approval {
         self.asking.question().is_some()
     }
 
+    /// Until when it waits, if one does, as the card says it.
+    pub(crate) fn until(&self) -> Option<String> {
+        self.asking.card("").map(|card| card.until)
+    }
+
     /// Returns whether another question is there now, or none.
     pub(crate) fn take(&mut self, event: Event) -> bool {
         let other = self.asking.take(event);

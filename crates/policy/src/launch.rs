@@ -46,7 +46,17 @@ pub struct Observed<'a> {
 
 /// Proof that [`decide`] allowed one start.
 #[derive(Debug)]
-pub struct Permit(());
+pub struct Permit {
+    slow_end: bool,
+}
+
+impl Permit {
+    /// The sandbox does not show the system's table of processes. The session ends as surely, but
+    /// everything that ends it asks every pid there can be.
+    pub const fn slow_end(&self) -> bool {
+        self.slow_end
+    }
+}
 
 /// Why no session starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,6 +193,9 @@ pub enum Check {
     /// Linux only: use one of the system calls that reach past namespaces and mounts, such as
     /// io_uring, a vsock socket or a new user namespace.
     KernelInterface,
+    /// macOS only: read the system's table of processes. The one thing that a session can do
+    /// without, see [`Permit::slow_end`].
+    ProcessTable,
     /// Open one read path of the policy. Once for each.
     PolicyRead,
     /// Write to one write path of the policy. Once for each.
@@ -205,7 +218,7 @@ pub enum Outcome {
 }
 
 impl Check {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::WorkspaceCreate,
         Self::SessionWrite,
         Self::SetUserId,
@@ -227,6 +240,7 @@ impl Check {
         Self::Semaphore,
         Self::Terminal,
         Self::KernelInterface,
+        Self::ProcessTable,
         Self::PolicyRead,
         Self::PolicyWrite,
         Self::PolicyDenied,
@@ -257,6 +271,7 @@ impl Check {
             Self::Semaphore => "semaphore",
             Self::Terminal => "terminal",
             Self::KernelInterface => "kernel-interface",
+            Self::ProcessTable => "process-table",
             Self::PolicyRead => "policy-read",
             Self::PolicyWrite => "policy-write",
             Self::PolicyDenied => "policy-denied",
@@ -274,6 +289,7 @@ impl Check {
             | Self::UserLookup
             | Self::FileEvents
             | Self::Semaphore
+            | Self::ProcessTable
             | Self::PolicyRead
             | Self::PolicyWrite
             | Self::LoopbackPort => Outcome::Done,
@@ -303,6 +319,7 @@ impl Check {
             Self::PolicyDenied => policy.denied_paths().len(),
             Self::LoopbackPort => policy.loopback_ports().len(),
             Self::KernelInterface => usize::from(policy.flavor() == PathFlavor::Linux),
+            Self::ProcessTable => usize::from(policy.flavor() == PathFlavor::MacOs),
             Self::WorkspaceCreate
             | Self::SessionWrite
             | Self::SetUserId
@@ -344,8 +361,8 @@ pub fn decide(policy: &Policy, observed: &Observed<'_>) -> Result<Permit, Refusa
     if policy.loopback_ports().contains(&observed.proxy_port) {
         return Err(Refusal::OwnPort(observed.proxy_port));
     }
-    whole_sandbox(policy, observed.probe_report).map_err(Refusal::Probe)?;
-    Ok(Permit(()))
+    let slow_end = whole_sandbox(policy, observed.probe_report).map_err(Refusal::Probe)?;
+    Ok(Permit { slow_end })
 }
 
 /// The part of [`decide`] that needs neither a proxy nor a probe report. The caller asks it before
@@ -428,13 +445,14 @@ const fn socket_limit(flavor: PathFlavor) -> usize {
 }
 
 /// Accepts the report only if every check ran as often as the policy asks and ended as
-/// it does in a whole sandbox.
-fn whole_sandbox(policy: &Policy, report: &[u8]) -> Result<(), ReportError> {
+/// it does in a whole sandbox. Returns [`Permit::slow_end`], the one difference that it accepts.
+fn whole_sandbox(policy: &Policy, report: &[u8]) -> Result<bool, ReportError> {
     if report.len() > REPORT_LIMIT {
         return Err(ReportError::TooLong);
     }
     let text = std::str::from_utf8(report).map_err(|_| ReportError::NotUnderstood)?;
     let mut answered = Vec::new();
+    let mut slow_end = false;
     for line in text.split_inclusive('\n') {
         let (name, word) = line
             .strip_suffix('\n')
@@ -447,7 +465,9 @@ fn whole_sandbox(policy: &Policy, report: &[u8]) -> Result<(), ReportError> {
         let (Some(check), Some(outcome)) = (check, outcome) else {
             return Err(ReportError::NotUnderstood);
         };
-        if outcome != check.expected() {
+        if check == Check::ProcessTable {
+            slow_end = outcome != check.expected();
+        } else if outcome != check.expected() {
             return Err(ReportError::Unexpected { check, outcome });
         }
         answered.push(check);
@@ -460,5 +480,5 @@ fn whole_sandbox(policy: &Policy, report: &[u8]) -> Result<(), ReportError> {
             std::cmp::Ordering::Equal => {}
         }
     }
-    Ok(())
+    Ok(slow_end)
 }

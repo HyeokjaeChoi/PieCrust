@@ -631,7 +631,7 @@ In English: "A new session opens before this message. The present session stays 
 
 - Both lists can be expanded to see every name.
 - The new session is named `<앞 이름> (갈라냄)` ("<earlier name> (forked)"), and the text of that message is in the input box.
-- If files were restored, the start of the conversation says "파일 7개를 되돌렸습니다" ("7 files were restored") with `되돌리기 취소` ("cancel the undo"). Pressing it goes through the same list, and **the earlier session** opens with the files from before the undo.
+- If files were restored, the start of the conversation says "파일 7개를 되돌렸습니다" ("7 files were restored") with `되돌린 파일을 다시 살리기` ("bring the files back"). Pressing it goes through the same list, and **the earlier session** opens with the files from before the undo.
 - If there is no point, it says why and only forks the conversation: "도는 중에 보낸 메시지입니다" ("this message was sent while a run was going"), "그때는 첫 저장이 끝나지 않았습니다" ("the first save had not finished then"), "30일이 지났습니다" ("30 days have passed"), "이 폴더는 커서 담지 않습니다" ("this folder is too large, so it is not taken").
 
 ### What runs where
@@ -691,7 +691,7 @@ If there are more than 10 thousand files to change, it is not done. The diffs co
 
 The cut is made by reading, outside, the record opened with `run_dir::open_record` line by line as JSON and copying up to just before the nth line whose `type` is `message` and `role` is `user`. If the text of that line differs from the text on screen, it refuses. An `Ask` can arrive twice, so the UI picks the new ID and sends it, and if it already exists, the same answer is given.
 
-`되돌리기 취소` ("cancel the undo") takes the same path. The forked session's process takes the earlier session's lock and writes `restore.json` in its folder.
+`되돌린 파일을 다시 살리기` ("bring the files back") takes the same path. The forked session's process takes the earlier session's lock and writes `restore.json` in its folder.
 
 ```rust
 // protocol/src/branch.rs — Ask::Branch, Found::Branch(Result<Box<Branch>, Text>)

@@ -459,6 +459,22 @@ pub(crate) fn cp09_git_directory_of_the_session_hides_what_is_known_outside() ->
     Ok(())
 }
 
+/// The look at the branches refuses the pipe at once. That at the stash goes on beside it, and the
+/// answer waits for both.
+pub(crate) fn cp09_pipe_in_the_git_directory_holds_up_the_look_at_the_stash() -> Tried {
+    let machine = Machine::new()?;
+    let mut started = machine.begin(
+        "P=$(git rev-parse --absolute-git-dir); mkfifo $P/late
+         printf '[include]\\n\\tpath=late\\n' >> $P/config; echo ready",
+    )?;
+    super::git::ready(&mut started)?;
+    let commits = started.commits().ok_or("no git")?;
+    let begun = Instant::now();
+    let brought = commits.bring_all_out_within(PATIENCE);
+    check(brought.is_err(), "the pipe", "was taken")?;
+    check(begun.elapsed() < PATIENCE / 2, "the pipe", begun.elapsed())
+}
+
 pub(crate) fn cp10_session_takes_its_commits_back_or_claims_those_of_the_user() -> Tried {
     let machine = Machine::new()?;
     machine.host(

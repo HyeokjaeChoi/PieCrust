@@ -49,9 +49,9 @@ pub(crate) const TREE_INSET: f32 = 96.0;
 /// With as many files or fewer the list is not worth its room.
 pub(crate) const FEW_FILES: usize = 8;
 pub(crate) const DIALOG: f32 = 440.0;
-/// The card of the settings, and the column of the titles of its parts.
-pub(crate) const SETTINGS: f32 = 640.0;
-pub(crate) const SETTING_TITLE: f32 = 144.0;
+/// The card of the settings, and what of them is in view at once, on each of their pages.
+pub(crate) const SETTINGS: f32 = 520.0;
+pub(crate) const SETTINGS_TALL: f32 = 520.0;
 pub(crate) const SEGMENTED: f32 = 28.0;
 pub(crate) const APPROVAL: f32 = 600.0;
 /// The space around the card of an approval, and the least width of its buttons.
@@ -61,12 +61,18 @@ pub(crate) const ANSWER: f32 = 88.0;
 pub(crate) const APPROVAL_LEAST: f32 = 320.0;
 /// The names of the fields of an approval.
 pub(crate) const FIELD: f32 = 112.0;
+/// The same in a window that has less room.
+pub(crate) const FIELD_LEAST: f32 = 80.0;
+/// The id of a commit in the code font, whole.
+pub(crate) const ID: f32 = 280.0;
+/// Between the two lines at the end of an approval.
+pub(crate) const FOOTNOTES: f32 = 2.0;
 /// The names of facts in a list of them. What they are begins at one edge.
 pub(crate) const TERM: f32 = 96.0;
+/// A line of the help.
+pub(crate) const HELP_ROW: f32 = 28.0;
 /// A column of prices.
 pub(crate) const PRICE: f32 = 64.0;
-/// The width of a shortcut in the list of them.
-pub(crate) const KEYS: f32 = 128.0;
 pub(crate) const INPUT_ROWS: (usize, usize) = (1, 6);
 
 /// The most letters of a Korean word that a line keeps together.
@@ -132,6 +138,8 @@ pub(crate) const FIRST: f32 = 1e6;
 /// A button in a row of small words.
 pub(crate) const QUIET: f32 = 24.0;
 pub(crate) const ICON: f32 = 16.0;
+/// The cap of a key with one sign, whatever its letter: the widest is that of the command key.
+pub(crate) const CAP: f32 = 24.0;
 /// The side of the box of a choice that is on or off.
 pub(crate) const CHECK: f32 = 16.0;
 /// How far the sign of PieCrust's own words is out in the margin: the icon and the gap to them.

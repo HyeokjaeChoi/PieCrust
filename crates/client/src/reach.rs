@@ -178,9 +178,8 @@ impl Reach {
         !self.is_held(id) && !self.places.token(id).exists()
     }
 
-    /// Whether a session process has the lock. Asking takes it for a moment, together with others
-    /// who ask. A process that starts in that moment ends with [`TAKEN`], and `open` starts
-    /// another one.
+    /// Whether a session process has the lock. Asking shares it for a moment, and a process that
+    /// starts in that moment waits until the askers are gone.
     fn is_held(&self, id: &SessionId) -> bool {
         let lock = File::open(self.places.lock(id));
         lock.is_ok_and(|lock| matches!(lock.try_lock_shared(), Err(TryLockError::WouldBlock)))

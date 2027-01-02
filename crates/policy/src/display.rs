@@ -55,7 +55,25 @@ impl DisplayText {
     /// What is already there stays, with one exception: a `␍` at the end goes when `\n` follows.
     pub fn push(&mut self, untrusted: &str) {
         self.text.reserve(untrusted.len());
-        for c in untrusted.chars() {
+        let mut rest = untrusted;
+        loop {
+            // Nearly all of a text, so it goes as a whole, up to the end of the line.
+            let room = MAX_LINE - self.column;
+            let plain = rest.chars().take(room).take_while(|c| is_plain(*c));
+            let (count, length) = plain.fold((0, 0), |(count, length), c| {
+                (count + 1, length + c.len_utf8())
+            });
+            if let Some((plain, after)) = rest.split_at_checked(length).filter(|_| count > 0) {
+                self.text.push_str(plain);
+                self.column += count;
+                self.marks = 0;
+                rest = after;
+            }
+            let mut chars = rest.chars();
+            let Some(c) = chars.next() else {
+                return;
+            };
+            rest = chars.as_str();
             match c {
                 '\n' | '\u{2028}' | '\u{2029}' => self.line_break(),
                 '\t' => (0..4).for_each(|_| self.character(' ')),
@@ -194,12 +212,20 @@ pub fn composed(name: &str) -> String {
     name.nfc().collect()
 }
 
+/// Whether it is drawn as it is, and begins anew what marks may follow: printable ASCII, a syllable
+/// of Hangul or a Chinese character. Others may be as well, and are asked about one by one.
+fn is_plain(c: char) -> bool {
+    matches!(c, ' '..='~' | '가'..='힣' | '一'..='鿿')
+}
+
 /// Joiners and variation selectors only choose the form of their neighbours.
 fn is_form_selector(c: char) -> bool {
     matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
 }
 
 fn is_invisible(c: char) -> bool {
+    #[cfg(test)]
+    tests::ASKED.set(tests::ASKED.get() + 1);
     /// C1 controls, noncharacters, and format characters that Unicode does not call ignorable.
     const OTHERS: [RangeInclusive<char>; 4] = [
         '\u{80}'..='\u{9f}',
@@ -233,5 +259,85 @@ fn visible(c: char) -> char {
         '\u{2800}' => ' ',
         _ if c.is_whitespace() => ' ',
         _ => c,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::collection::vec;
+    use proptest::prelude::{Strategy, any};
+    use proptest::sample::select;
+    use proptest::test_runner::Config;
+    use proptest::{prop_assert_eq, prop_oneof, proptest};
+
+    use super::*;
+
+    thread_local! {
+        /// How many characters were looked up one by one.
+        pub(super) static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn cp10_plain_character_is_one_that_the_screen_must_not_show_as_it_is() {
+        for c in ('\0'..=char::MAX).filter(|c| is_plain(*c)) {
+            assert!(
+                !is_form_selector(c) && !is_invisible(c) && !is_mark(c),
+                "{c:?}"
+            );
+            assert_eq!(visible(c), c);
+        }
+    }
+
+    /// Each took a walk through all ranges and two lookups in tables, and a UI that attaches to a
+    /// long session, or a flood of output, has millions of them.
+    #[test]
+    fn budget_plain_text_is_looked_up_character_by_character() {
+        ASKED.set(0);
+        let line = "그대로 보이는 글 and plain text, 漢字 { let x = 1; }\n".repeat(1000);
+        assert_eq!(DisplayText::new(&line).as_str(), line);
+        assert_eq!(ASKED.get(), 0);
+    }
+
+    /// As [`DisplayText::push`] was before it took plain text as a whole.
+    fn one_by_one(untrusted: &str) -> DisplayText {
+        let mut shown = DisplayText::default();
+        for c in untrusted.chars() {
+            match c {
+                '\n' | '\u{2028}' | '\u{2029}' => shown.line_break(),
+                '\t' => (0..4).for_each(|_| shown.character(' ')),
+                _ if is_form_selector(c) => {}
+                _ if is_invisible(c) => shown.character(char::REPLACEMENT_CHARACTER),
+                _ if is_mark(c) => shown.mark(c),
+                _ => shown.character(visible(c)),
+            }
+        }
+        shown
+    }
+
+    /// Plain text up to the end of a line and beyond, with everything between that means something.
+    fn hostile() -> impl Strategy<Value = String> {
+        let characters = "\r\n\t\u{1b}␍\u{202e}\u{2066}\u{200b}\u{200d}\u{fe0f}\u{feff}\u{2028}\u{2029}\u{301}\
+                          \u{1161}\u{11a8}\u{3164}\u{ad}\u{a0}\u{3000}\u{7f}\u{85}~ 가힣一\u{9fff}\u{a000}é🙂\u{e0041}";
+        let piece = prop_oneof![
+            4 => select(characters.chars().collect::<Vec<_>>()).prop_map(String::from),
+            1 => any::<char>().prop_map(String::from),
+            1 => "[ -~]{0,8}",
+            1 => (MAX_LINE - 3..MAX_LINE + 3).prop_map(|count| "가".repeat(count)),
+            1 => (MAX_LINE - 3..MAX_LINE + 3).prop_map(|count| "x".repeat(count)),
+        ];
+        vec(piece, 0..16).prop_map(|pieces| pieces.concat())
+    }
+
+    proptest! {
+        #![proptest_config(Config { failure_persistence: None, cases: 2000, ..Config::default() })]
+
+        #[test]
+        fn cp10_plain_text_taken_as_a_whole_hides_what_one_by_one_shows(
+            pieces in vec(hostile(), 0..4),
+        ) {
+            let mut shown = DisplayText::default();
+            pieces.iter().for_each(|piece| shown.push(piece));
+            prop_assert_eq!(shown, one_by_one(&pieces.concat()));
+        }
     }
 }

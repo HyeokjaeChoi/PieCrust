@@ -8,17 +8,15 @@ use piecrust_core::Sourced;
 use super::model::Page;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    AT_SIGN, Color, El, FOLDERS, GLOBE, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx,
-    chevron, col, el, field, icon_button, label, paragraph, path, row, side_row, tag,
+    AT_SIGN, El, GLOBE, GrowthSpec, Key, KeyEvent, Kit, ScrollSpec, TextInput, Tx, chevron, col,
+    dot, el, field, glyphs, icon_button, label, mark, paragraph, path, row, side_row, tag,
 };
-use crate::shared::panel::{self, Top, panel};
+use crate::shared::panel::{self, Top, about, panel};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "파일";
 const SEARCH: &str = "파일 이름 찾기";
 const BOTH: &str = "tree and file";
-/// The way from a file to the tree, where that is not beside it.
-const BACK: &str = "file back";
 
 /// Gives the keyboard to the first control of the tree, or of the file that is in its place.
 pub(crate) fn focus(tx: &mut Tx) {
@@ -41,10 +39,17 @@ pub(crate) fn view<S: 'static>(
         source: page.tree.is_read().then_some(Files::SOURCE),
         covers,
     };
-    let panel = panel(top, k, port.ask, None);
     let both = width >= theme::TREE + theme::DIFF;
     let file = page.tree.file();
-    let shown = file.map(|file| content(page, file, both, k, port));
+    // A file in the place of the tree has one way back, in the bar: the next one leaves the panel.
+    let panel = match file.is_some() && !both {
+        true => {
+            let back = ("파일 목록으로", (|| Request::CloseFile) as fn() -> Request);
+            panel::inner(top, k, back, port.ask)
+        }
+        false => panel(top, k, port.ask, None),
+    };
+    let shown = file.map(|file| content(page, file, k, port));
     let tree = (both || shown.is_none()).then(|| {
         let tree = tree(page, k, port);
         if shown.is_some() {
@@ -114,7 +119,7 @@ fn tree<S: 'static>(page: &Page, k: &Rc<Kit>, port: Port<S, Page>) -> El {
         )
         .virtual_rows_version(page.version);
     let note = page.tree.note();
-    let note = note.map(|note| paragraph(note, theme::NOTE, k.fg.muted));
+    let note = note.map(|note| about(note, k));
     col()
         .key("tree")
         .role("navigation")
@@ -148,7 +153,7 @@ fn press<S: 'static>(state: &mut S, entry: &RowEntry, port: Port<S, Page>, tx: &
     }
     // Where the file takes the place of the tree, the rows are gone and the keyboard with them.
     if entry.kind != Kind::Folder {
-        tx.focus_when_shown(BACK, tx.focus_visible());
+        tx.focus_when_shown(panel::BACK, tx.focus_visible());
     }
 }
 
@@ -156,13 +161,15 @@ fn of_tree<S: 'static>(page: &Page, line: &Row, k: &Kit, port: Port<S, Page>) ->
     let inset = (line.depth as f32 * S4).min(theme::TREE_INSET);
     let words = line.words.as_str();
     let Some(entry) = line.entry.clone() else {
-        let note = paragraph(words, theme::NOTE, k.fg.muted);
-        return col().w_full().px(S2).py(S1).pl(S2 + inset).child(note);
+        // Where the names beside it begin.
+        let names = S2 + inset + 2.0 * (theme::ICON + S2);
+        let note = col().w_full().py(S1).pl(names).pr(S2);
+        return note.child(about(words, k));
     };
-    let about = entry.about();
+    let says = entry.about();
     let is_open = page.tree.file().is_some_and(|file| file.path == entry.path);
     let mut name = words.to_owned();
-    for part in [about, is_open.then_some("지금 보는 파일")]
+    for part in [says, is_open.then_some("지금 보는 파일")]
         .into_iter()
         .flatten()
     {
@@ -178,23 +185,30 @@ fn of_tree<S: 'static>(page: &Page, line: &Row, k: &Kit, port: Port<S, Page>) ->
     } else {
         label(words, theme::UI, ink)
     };
-    let sign = if entry.kind == Kind::Folder {
+    let folds = entry.kind == Kind::Folder;
+    let chevron = if folds {
         Some(chevron(k, entry.open))
     } else {
         // The names of files and folders start at one edge.
         (!found).then(|| el().w(theme::ICON))
     };
+    let sign = match entry.kind {
+        Kind::Folder if entry.open => &glyphs::FOLDER_OPEN,
+        Kind::Folder => &glyphs::FOLDER,
+        _ => &glyphs::FILE,
+    };
     let content = row()
-        .children(sign)
+        .children(chevron)
+        .child(mark(sign, k.fg.subtle))
         .child(words.grow(1.0))
-        .children(about.map(|about| tag(about, theme::SMALL, ink_of(entry.mark, k))));
+        .children(says.and_then(|says| at_end(entry.mark, says, k)));
     let ground = if is_open {
         k.bg.neutral_weak
     } else {
         k.bg.default
     };
     let line = side_row(k, ground, name, theme::FILES, content).pl(S2 + inset);
-    let line = if entry.kind == Kind::Folder {
+    let line = if folds {
         line.expanded(entry.open)
     } else {
         line
@@ -207,34 +221,24 @@ fn of_tree<S: 'static>(page: &Page, line: &Row, k: &Kit, port: Port<S, Page>) ->
     line.on_press(move |state: &mut S, tx: &mut Tx| press(state, &entry, port, tx))
 }
 
-fn ink_of(mark: Option<Mark>, k: &Kit) -> Color {
-    match mark {
-        Some(Mark::Added) => k.fg.positive,
-        // Not the accent, which is that of what is chosen and of what is at work.
-        Some(Mark::Modified | Mark::Within) => k.fg.neutral,
-        Some(Mark::Ignored) | None => k.fg.subtle,
-    }
+/// What git says of a row, as one letter or a dot. `says` has it in words.
+fn at_end(mark: Option<Mark>, says: &'static str, k: &Kit) -> Option<El> {
+    let sign = match mark {
+        Some(Mark::Added) => tag("A", theme::SMALL, k.fg.positive),
+        Some(Mark::Modified) => tag("M", theme::SMALL, k.fg.muted),
+        Some(Mark::Within) => dot(k.fg.subtle),
+        // The ink of the name says it.
+        Some(Mark::Ignored) => return None,
+        None => return Some(tag(says, theme::SMALL, k.fg.subtle)),
+    };
+    // All of them stand in one column.
+    let sign = row().w(theme::ICON).center().child(sign);
+    Some(sign.help(says).a11y_hidden())
 }
 
-/// An open file, with the way back to the tree if that is not beside it.
-fn content<S: 'static>(
-    page: &Page,
-    file: &Opened,
-    both: bool,
-    k: &Rc<Kit>,
-    port: Port<S, Page>,
-) -> El {
+/// An open file.
+fn content<S: 'static>(page: &Page, file: &Opened, k: &Rc<Kit>, port: Port<S, Page>) -> El {
     let shown = file.path.shown();
-    let back = (!both).then(|| {
-        icon_button(k, &FOLDERS, "파일 목록으로")
-            .press_on_return(true)
-            .on_press(move |state: &mut S, tx: &mut Tx| {
-                (port.get_mut)(state).close();
-                focus(tx);
-            })
-            .build(k)
-            .key(BACK)
-    });
     let view = file.shows_in_browser().then(|| {
         let path = file.path.clone();
         icon_button(k, &GLOBE, "브라우저로 보기")
@@ -251,18 +255,17 @@ fn content<S: 'static>(
     let head = row()
         .w_full()
         .h(theme::BAR)
-        .pl(if both { S4 } else { S2 })
+        .pl(S4)
         .pr(S2)
         .gap(S2)
         .center_y()
-        .children(back)
         .child(
-            path(shown.as_str(), theme::UI_STRONG, k.fg.neutral)
+            path(shown.as_str(), theme::CODE, k.fg.neutral)
                 .role("heading")
                 .level(2)
                 .grow(1.0),
         )
-        .children(mark.map(|mark| tag(mark.words(), theme::SMALL, ink_of(Some(mark), k))))
+        .children(mark.map(|mark| tag(mark.words(), theme::SMALL, k.fg.subtle)))
         .children(view)
         .child(
             icon_button(k, &AT_SIGN, "대화에 넣기")
@@ -272,10 +275,9 @@ fn content<S: 'static>(
                 })
                 .build(k),
         );
-    let note = file.note().map(|note| {
-        let note = paragraph(note, theme::NOTE, k.fg.muted);
-        col().w_full().px(S4).pb(S2).child(note)
-    });
+    let note = file
+        .note()
+        .map(|note| col().w_full().px(S4).pb(S2).child(about(note, k)));
     col()
         .key("file")
         .grow(1.0)

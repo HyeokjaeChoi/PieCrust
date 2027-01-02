@@ -195,6 +195,20 @@ impl Transcript {
             .map(|(at, item)| (ItemId(self.forgotten + at as u64), item))
     }
 
+    /// Every item from this one on, oldest first. What is before it costs nothing.
+    pub fn from(&self, id: ItemId) -> impl Iterator<Item = (ItemId, &Item)> {
+        let at = self.place(id);
+        let first = self.forgotten + at as u64;
+        let items = self.items.range(at..).enumerate();
+        items.map(move |(at, item)| (ItemId(first + at as u64), item))
+    }
+
+    /// Every item before this one, newest first. What is behind it costs nothing.
+    pub fn before(&self, id: ItemId) -> impl Iterator<Item = (ItemId, &Item)> {
+        let items = self.items.range(..self.place(id)).enumerate().rev();
+        items.map(|(at, item)| (ItemId(self.forgotten + at as u64), item))
+    }
+
     pub fn get(&self, id: ItemId) -> Option<&Item> {
         self.items.get(self.position(id)?)
     }
@@ -239,6 +253,12 @@ impl Transcript {
 
     fn position(&self, id: ItemId) -> Option<usize> {
         usize::try_from(id.0.checked_sub(self.forgotten)?).ok()
+    }
+
+    /// Where the item is, or the nearest place where there are items.
+    fn place(&self, id: ItemId) -> usize {
+        let at = usize::try_from(id.0.saturating_sub(self.forgotten));
+        at.unwrap_or(usize::MAX).min(self.items.len())
     }
 
     fn shrink(&mut self) {

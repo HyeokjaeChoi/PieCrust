@@ -53,7 +53,7 @@ impl Real {
         // Before rune brings one that does nothing. A full channel is a window that is awake.
         inbox.open(Arc::new(move || _ = wake.try_send(())));
         let (desk, ended) = real_desk(forward, move |open| connect(config.clone(), open), open);
-        let window = test_window(inbox, desk, None, Rc::new(|_| {}))
+        let window = test_window(inbox, desk, None, Rc::new(|_| {}), None)
             .headless_runtime(USUAL, Env::new(false, 1.0));
         let ui = Ui {
             size: USUAL,
@@ -62,6 +62,7 @@ impl Real {
             links: Links::default(),
             outside: Rc::default(),
             clicks: Box::new(|_| {}),
+            keys: Arc::default(),
             answers: 0,
         };
         Self { ui, woken, ended }
@@ -69,7 +70,7 @@ impl Real {
 
     fn new(home: &RealHome) -> Self {
         let mut ui = Self::start(home, Some(Open::New(home.workspace())));
-        ui.until_shows("무엇을 만들까요?");
+        ui.until_shows("ws에서 무엇을 할까요?");
         ui
     }
 
