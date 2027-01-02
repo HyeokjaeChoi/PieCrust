@@ -4,7 +4,7 @@
 use std::time::{Duration, SystemTime};
 
 use piecrust_client::branching::{self, Prompt};
-use piecrust_client::points::{At, Effect, Listed, Look, Mark, Restore, WaysBack, warning};
+use piecrust_client::points::{At, Effect, Listed, Look, Mark, REVIVE, Restore, WaysBack, warning};
 use piecrust_client::{Ask, Command, Open, SessionId, days_until, size};
 use piecrust_core::{ItemId, Source, Text};
 
@@ -27,8 +27,7 @@ type Does = Box<dyn Fn(&mut App, &mut Tx)>;
 const LISTED: &str = "새 세션은 세션 목록에서 열 수 있습니다";
 /// Said when no answer can come any more.
 const UNANSWERED: &str = "새 세션이 만들어졌다면 세션 목록에 있습니다";
-const UNDO_UNANSWERED: &str = "되돌리기를 취소하는 요청의 답을 받지 못했습니다";
-const UNDO: &str = "되돌리기 취소";
+const UNDO_UNANSWERED: &str = "파일을 다시 살리는 요청의 답을 받지 못했습니다";
 /// Said in a new session, where nothing else says what became of the old one.
 pub(super) const OPENED: &str = "앞의 대화로 새 세션을 열었습니다";
 /// The least height of a row in a list that scrolls.
@@ -42,12 +41,13 @@ const ABOUT: [&str; 2] = [
     "앞의 대화로 새 세션을 만들고, 메시지는 입력란에 넣습니다.",
     "대화만이면 이 세션은 그대로 남고, 파일은 바뀌지 않습니다.",
 ];
-/// What the user agrees to who has files put back.
+const ENDS: &str = "이 세션은 실행 중인 작업, 터미널과 함께 끝납니다.";
+/// What the user agrees to who has files put back. All but the end of the session are notes.
 const CONFIRMS: [&str; 4] = [
     "에이전트가 일하는 동안 사용자가 고친 파일도 이 목록에 있을 수 있습니다.",
-    "이 세션은 실행 중인 작업, 터미널과 함께 끝납니다.",
+    ENDS,
     "커밋과 이미 밖으로 나간 것은 되돌리지 않습니다.",
-    "지금 파일은 30일 동안 남아, 되돌리기를 취소할 수 있습니다.",
+    "지금 파일은 30일 동안 남습니다.",
 ];
 
 pub(super) struct Place {
@@ -387,7 +387,7 @@ pub(super) fn view(
     let waits = waits.filter(|asked| Some(asked.at) == place.at());
     let undoes = restores.is_some() || place.prompt.is_none();
     let title = if undoes {
-        UNDO
+        REVIVE
     } else {
         "이전 대화에서 새 세션"
     };
@@ -465,9 +465,10 @@ pub(super) fn view(
     }
     if let Some(count) = listing.map(List::count).filter(|count| *count > 0) {
         let name = match restores {
-            _ if waits.is_some_and(|asked| asked.files) => "되돌리는 중".to_owned(),
+            None if waits.is_some_and(|asked| asked.files) => "되돌리는 중".to_owned(),
+            Some(_) if waits.is_some() => "다시 살리는 중".to_owned(),
             None => format!("파일 {count}개 되돌리고 새 세션"),
-            Some(_) => format!("파일 {count}개를 되돌리기 전으로"),
+            Some(_) => format!("파일 {count}개 다시 살리기"),
         };
         let yes = action(primary, &name, Box::new(|app, tx| app.confirm(true, tx)));
         buttons.push(yes.key("yes"));
@@ -545,7 +546,7 @@ fn ways_back(ways: &Result<WaysBack, Text>, titled: bool, k: &Kit) -> Option<El>
     let head = match titled {
         true => vec![head.child(takes).child(mark)],
         false => {
-            let heading = label(UNDO, theme::LABEL, k.fg.neutral);
+            let heading = label(REVIVE, theme::LABEL, k.fg.neutral);
             vec![head.child(heading).child(mark), takes]
         }
     };
@@ -655,8 +656,10 @@ fn files(mut body: El, list: &List, window: f32, k: &Kit) -> El {
         .children(nameless);
     body = body.child(scrolling_marked(k, rows));
     if list.count() > 0 {
-        // Read before the button under it, so not in a box and not small.
-        let confirms = CONFIRMS.map(|line| paragraph(line, theme::NOTE, k.fg.neutral));
+        let confirms = CONFIRMS.map(|line| match line == ENDS {
+            true => paragraph(line, theme::NOTE, k.fg.neutral),
+            false => about(line, k),
+        });
         body = body.child(col().key("confirms").w_full().gap(S1).children(confirms));
     }
     body

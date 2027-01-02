@@ -244,12 +244,12 @@ impl Cost {
             },
             Group {
                 title: "조언",
-                note: "에이전트가 어려운 질문을 같은 회사의 더 센 모델에게 묻습니다. 메시지마다 \
+                note: "에이전트가 어려운 질문을 같은 회사의 더 강한 모델에게 묻습니다. 메시지마다 \
                        세 번까지입니다."
                     .to_owned(),
                 more: "에이전트가 고른 글과 파일만 갑니다. 끄면 에이전트에게 이 도구가 없습니다.",
                 switches: vec![Switch {
-                    name: "더 센 모델에게 조언받기".to_owned(),
+                    name: "더 강한 모델에게 조언받기".to_owned(),
                     about: advice(),
                     on: self.advice,
                     order: Order::Advice(!self.advice),

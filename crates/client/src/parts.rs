@@ -86,7 +86,7 @@ pub fn facts(look: &Look) -> Vec<String> {
         (!look.fast.is_empty()).then(|| format!("빠른 모드({})", names(&look.fast))),
         (!look.fallbacks.is_empty())
             .then(|| format!("거부할 때 대신 답할 모델({})", names(&look.fallbacks))),
-        look.advice.then(|| "더 센 모델의 조언".to_owned()),
+        look.advice.then(|| "더 강한 모델의 조언".to_owned()),
     ];
     let with: Vec<String> = with.into_iter().flatten().collect();
     if !with.is_empty() {

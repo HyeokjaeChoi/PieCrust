@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use crossterm::event::KeyEvent;
 use piecrust_client::branching::{self, Prompt};
-use piecrust_client::points::WaysBack;
+use piecrust_client::points::{REVIVE, WaysBack};
 use piecrust_client::{Ask, Command, Found, days_until, size};
 use piecrust_core::{ItemId, Session, Source, Text};
 use ratatui::Frame;
@@ -30,7 +30,7 @@ pub(crate) const ENTRY: Entry = Entry {
 
 const ABOUT: &str = "고른 메시지 앞까지의 대화로 새 세션을 만들고, 그 메시지는 입력란에 \
                      둡니다. 이 세션은 남고 파일은 그대로입니다";
-const ABOUT_WAY: &str = "Enter로 파일 목록을 보고, 되돌리기 전으로 돌릴 것을 고릅니다";
+const ABOUT_WAY: &str = "Enter로 파일 목록을 보고, 다시 살릴 것을 고릅니다";
 
 /// What the mark can be on.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -115,11 +115,11 @@ impl Page {
         if !self.ways.ways.is_empty() {
             // Where they come from is not cut: it has a row of its own where there is no room.
             let label = Source::Outside.label();
-            let title = format!("되돌리기 취소 · {label}");
+            let title = format!("{REVIVE} · {label}");
             if width(&title) <= columns {
                 lines.push(line(title, theme::STRONG));
             } else {
-                lines.push(line("되돌리기 취소", theme::STRONG));
+                lines.push(line(REVIVE, theme::STRONG));
                 lines.push(line(label, theme::QUIET));
             }
             let takes = size(self.ways.bytes);
@@ -160,7 +160,7 @@ impl Page {
 impl Overlay for Page {
     fn title(&self) -> &'static str {
         match &self.files {
-            Some(Files { of: Of::Way(_), .. }) => "되돌리기 취소",
+            Some(Files { of: Of::Way(_), .. }) => REVIVE,
             _ => "이전 대화에서 새 세션",
         }
     }
@@ -213,7 +213,7 @@ impl Overlay for Page {
                 keys::ENTER.to("대화만"),
                 keys::ACTIONS.to("파일도 되돌리기"),
             ],
-            Some(Spot::Way(_)) => vec![keys::ENTER.to("되돌리기 취소")],
+            Some(Spot::Way(_)) => vec![keys::ENTER.to("다시 살리기")],
             None => return Vec::new(),
         };
         hints.extend([keys::UP.to("위로"), keys::DOWN.to("아래로")]);

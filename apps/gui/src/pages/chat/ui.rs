@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use piecrust_client::attach::{Waiting, listed, written};
 use piecrust_client::files::{Files, Mark};
+use piecrust_client::points::REVIVE;
 use piecrust_client::provider;
 use piecrust_client::pull::LOG_UNREAD;
 use piecrust_client::slash::Offer;
@@ -391,7 +392,7 @@ impl<S: 'static> Row<S> {
             Item::Announcement(text) => {
                 let ask = self.port.ask;
                 let undo = chat.undoes(id).then(|| {
-                    let undo = secondary("되돌리기 취소", k)
+                    let undo = secondary(REVIVE, k)
                         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Undo, tx));
                     row().pt(S1).child(undo.build(k))
                 });

@@ -82,7 +82,7 @@ impl Pending {
         match self.prompt {
             Some(_) => "새 세션 요청의 답을 받지 못했습니다. 만들어졌다면 세션 목록에 있습니다",
             None => {
-                "되돌리기 취소의 답을 받지 못했습니다. 접수됐다면 다음에 시작할 때 이루어집니다"
+                "파일을 다시 살리는 요청의 답을 받지 못했습니다. 접수됐다면 다음에 시작할 때 살립니다"
             }
         }
     }
@@ -503,7 +503,7 @@ impl App {
             Ok(id) if here => self.go_to(id.to_string(), pending),
             Ok(_) => self.tell(Told::Hint(match pending.prompt {
                 Some(_) => "새 세션은 세션 목록에 있습니다",
-                None => "되돌리기 취소는 그 세션을 다음에 시작할 때 이루어집니다",
+                None => "되돌린 파일은 그 세션을 다음에 시작할 때 다시 살립니다",
             })),
         }
     }

@@ -678,10 +678,10 @@ fn framed_to(
     match buttons.is_empty() {
         true => card.build(k, layers),
         false => {
-            // They wrap in a narrow window.
+            // They wrap in a narrow window, and the ring around one stays clear of the next.
             let buttons = row()
                 .w_full()
-                .gap(S2)
+                .gap(S3)
                 .flex_wrap()
                 .justify_end()
                 .center_y()

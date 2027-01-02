@@ -13,7 +13,7 @@ use rune::{
 use rune_kit::headless::{TabItem, Tabs};
 use rune_kit::{
     ButtonSkin, ButtonVariant, Checkbox, ControlSize, IconButtonMetrics, IconButtonVariant,
-    Keybind, MenuItem, ScrollBar, ScrollBarStyle, Switch, TextArea, TextAreaMetrics, TextInput,
+    MenuItem, ScrollBar, ScrollBarStyle, Switch, TextArea, TextAreaMetrics, TextInput,
 };
 
 use super::icons::{COPY, SHIELD, STEP_DONE, STEP_NOW, STEP_OPEN};
@@ -373,7 +373,23 @@ pub(crate) fn answer(button: Button) -> Button {
 
 /// The keys of a shortcut, each on a cap of its own.
 pub(crate) fn keycaps(keys: &[&str], k: &Kit) -> El {
-    Keybind::new(keys).build(k)
+    // rune gives each cap the width of its letter, so they would not line up below each other.
+    let caps = keys.iter().map(|key| {
+        row()
+            .min_w(theme::CAP)
+            .h(theme::SMALL.line_height)
+            .px(6.0)
+            .center()
+            .radius(k.radius.xs)
+            .border(theme::HAIR, k.stroke.weak)
+            .child(tag(*key, theme::SMALL, k.fg.muted))
+            .a11y_hidden()
+    });
+    row()
+        .role("group")
+        .label(keys.join(" "))
+        .gap(2.0)
+        .children(caps)
 }
 
 /// What opens and closes below its line. A part that moves gets no other motion.
