@@ -113,8 +113,8 @@ const LARGE_FILES: &str = "이 저장소는 git LFS를 쓰는데, 세션 안의 
     에이전트가 고치거나 더한 큰 파일은 보통 파일로 커밋됩니다. 안에서 git switch나 git \
     stash로 꺼낸 큰 파일은 폴더에서 짧은 포인터로 바뀝니다. 세션 밖에서 `git lfs pull`을 하면 \
     돌아옵니다. LFS로 올리는 요청은 거부합니다.";
-const SLOW_END: &str = "이 시스템은 샌드박스 안에서 프로세스 목록을 보여 주지 않습니다. 그래서 명령이나 세션을 \
-    끝낼 때 번호를 하나씩 모두 확인하느라 조금 더 걸립니다. 남은 프로세스가 없는지는 똑같이 확인합니다.";
+const SLOW_END: &str = "이 Mac에서는 샌드박스가 프로세스 목록을 읽지 못해, 명령이나 세션을 끝낼 때 조금 더 \
+    걸립니다. 남은 프로세스가 없는지는 똑같이 확인합니다.";
 /// One read of a pipe.
 const READ: usize = 64 << 10;
 /// Reads that wait for the loop, decoded. One can end a record of
