@@ -2093,6 +2093,7 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-24 | `cp24_outside_page_loads_a_file_of_the_workspace` | all |
 | CP-24 | `cp24_web_tab_or_the_sandbox_reaches_the_files_by_name` | all |
 | CP-24 | `cp24_file_is_sent_as_another_kind_or_without_end` | all |
+| CP-24 | `cp24_file_of_the_workspace_has_the_kind_of_another` | all |
 | CP-25 | `cp25_server_of_a_job_is_not_found` | macos |
 | CP-25 | `cp25_server_of_a_job_is_not_found` | linux |
 | CP-04 | `cp04_skill_of_the_user_brings_what_is_not_theirs` | macos |

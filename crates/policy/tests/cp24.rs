@@ -3,7 +3,7 @@
 //! Each name says what is broken when the test fails.
 
 use piecrust_policy::browser::{
-    Act, FILES, KEYS, Place, Refusal, Request, address, address_of, answer, file_at, wrap,
+    Act, FILES, KEYS, Place, Refusal, Request, address, address_of, answer, file_at, kind_of, wrap,
 };
 use piecrust_policy::domain::Host;
 use proptest::collection::vec;
@@ -170,6 +170,39 @@ proptest! {
         prop_assert!(whole.ends_with(&end));
         prop_assert!(whole.contains(&page));
     }
+}
+
+/// A page of the workspace is without its styles, scripts or pictures, or is offered as a download.
+#[test]
+fn cp24_file_of_the_workspace_has_the_kind_of_another() {
+    let kinds = [
+        ("text/html; charset=utf-8", "html htm HTML"),
+        ("text/css; charset=utf-8", "css"),
+        ("text/javascript; charset=utf-8", "js mjs"),
+        ("application/json", "json map"),
+        ("text/plain; charset=utf-8", "txt md"),
+        ("image/svg+xml", "svg"),
+        ("image/png", "png"),
+        ("image/jpeg", "jpg jpeg"),
+        ("image/gif", "gif"),
+        ("image/webp", "webp"),
+        ("font/woff", "woff"),
+        ("font/woff2", "woff2"),
+        ("font/ttf", "ttf"),
+        ("font/otf", "otf"),
+    ];
+    for (kind, endings) in kinds {
+        for ending in endings.split(' ') {
+            let path = format!("a.css/b.{ending}");
+            assert_eq!(kind_of(&path), Some(kind), "{ending}");
+        }
+    }
+    for path in ["html", "a.html.exe", "a.", ""] {
+        assert_eq!(kind_of(path), None, "{path}");
+    }
+    // What stands beside a page is found from its address, which the user reads too.
+    let path = "docs/A-b_1.c~d.html";
+    assert_eq!(address_of(path), format!("{FILES}{path}"));
 }
 
 #[test]

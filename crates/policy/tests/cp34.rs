@@ -122,6 +122,8 @@ fn cp34_request_uses_money_that_was_given_away() {
     // More than there is, after the user has lowered the limit.
     let left = 0;
     assert_eq!(refused(11 * most), Some(NotSent::Limit { needs, left }));
+    // All of it can be given away.
+    assert_eq!(with(Some(limit), 0, 0).give(limit), Ok(()));
     let why = with(Some(limit), 0, 0).give(limit + 1);
     let (needs, left) = (limit + 1, limit);
     assert_eq!(why, Err(NotSent::Limit { needs, left }));
