@@ -36,7 +36,8 @@ fn cp12_gui_plan_or_list_of_steps_is_not_shown_or_its_buttons_do_another_thing()
     for size in [WIDE, SMALL] {
         let mut ui = planning(size);
         // Above the composer, before any panel is open.
-        assert!(ui.shows("계획 모드 · 제안한 계획이 기다립니다"));
+        // What waits for the user is alone there, and the list of steps is in its panel.
+        assert!(ui.texts().contains(&"제안한 계획이 기다립니다".into()));
         ui.write("쓰던 글");
         shortcut(&mut ui, 'l');
         drop(ui.sent());

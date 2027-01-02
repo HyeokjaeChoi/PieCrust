@@ -218,8 +218,13 @@ fn cp31_gui_goal_that_goes_cannot_be_ended() {
         assert!(!buttons.iter().any(|name| name == other), "{other}");
     }
     assert!(ui.shows("바로 멈추려면 중단을 누르세요"));
+    let [_, ended, _, _] = ui.rect(END);
     ui.click("button", END);
     assert_eq!(ui.sent(), [Command::Order(Order::EndGoal)]);
+    // A second click on the same place does not begin it anew.
+    ui.events([Event::Ordered(Order::EndGoal)]);
+    let [_, top, _, height] = ui.rect(AGAIN);
+    assert!(top + height <= ended, "{top} {height} {ended}");
 }
 
 #[test]

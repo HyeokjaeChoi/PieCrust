@@ -1572,10 +1572,10 @@ impl App {
 
     /// The keyboard goes to the input, unless a key is being typed.
     fn to_input(&self, tx: &mut Tx) {
-        match chat::without_a_key(&self.chat) {
+        match chat::has_no_input(&self.chat) {
             _ if self.takes_a_key() => {}
-            Some(_) => chat::focus_on_key(tx),
-            None => chat::focus(tx),
+            true => chat::focus_on_way(tx),
+            false => chat::focus(tx),
         }
     }
 

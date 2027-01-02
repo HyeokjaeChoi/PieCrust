@@ -6,7 +6,8 @@ use super::Approval;
 use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     ARROW_DOWN, Color, Dialog, El, Kit, LiveRegion, SHIELD, ScrollSpec, TextStyle, Tx, WARNING,
-    answer, col, icon_button, mark, not_ours, paragraph, primary, quiet, row, seal, secondary, tag,
+    answer, col, el, icon_button, mark, not_ours, paragraph, primary, quiet, row, seal, secondary,
+    tag,
 };
 use crate::shared::{Port, Request};
 
@@ -102,11 +103,13 @@ pub(crate) fn view<S: 'static>(
             row()
                 .w_full()
                 .gap(S2)
+                // One sign for all of them. The others begin where its words do.
                 .child(
                     row()
+                        .w(theme::ICON)
                         .h(theme::WARNS.line_height)
                         .center_y()
-                        .child(mark(&WARNING, ink)),
+                        .children((at == 0).then(|| mark(&WARNING, ink))),
                 )
                 .child(says.children(unseen.map(|words| not_drawn(words, k))))
         };
@@ -160,7 +163,6 @@ pub(crate) fn view<S: 'static>(
                 .w_full()
                 .px(S5)
                 .pt(S3)
-                .pb(theme::FOOTNOTES)
                 .gap(if names == Some(theme::FIELD) { S5 } else { S4 })
                 .child(
                     col()
@@ -214,8 +216,19 @@ pub(crate) fn view<S: 'static>(
         .pb(S5)
         .gap(S5)
         .child(
-            // One block with what the question ends with. As high with the way down as without it:
-            // the answers do not move.
+            // Where the question goes on below, or its last line and the note read as one. It has
+            // its room also without the line: the answers do not move.
+            el().w_full()
+                .h(theme::HAIR)
+                .mb(S3 - S5)
+                .fill(if approval.has_more() {
+                    k.stroke.weak
+                } else {
+                    Color::TRANSPARENT
+                }),
+        )
+        .child(
+            // As high with the way down as without it: the answers do not move.
             row()
                 .w_full()
                 .pr(theme::BUTTON + S2)
@@ -238,7 +251,14 @@ pub(crate) fn view<S: 'static>(
                         .justify_end()
                         // The ring around one stays clear of the other.
                         .gap(S3)
-                        .child(refuse.build(k).min_w(theme::ANSWER).autofocus())
+                        .child(
+                            refuse
+                                .build(k)
+                                .min_w(theme::ANSWER)
+                                .autofocus()
+                                // Also when the card came while the mouse was in use.
+                                .focus_ring_always(),
+                        )
                         .child(approve.build(k).min_w(theme::ANSWER)),
                 ),
         );
@@ -293,13 +313,28 @@ fn unseen(of: &str, value: &str) -> Option<String> {
 
 /// What [`unseen`] says, on the ground of what is not of the value.
 fn not_drawn(words: &str, k: &Kit) -> El {
-    paragraph(words, theme::NOTE, k.fg.neutral)
+    let ground = k.bg.neutral_weak.pressed;
+    row()
         .w_full()
         .mt(S1)
         .px(S2)
         .py(S1)
+        .gap(S2)
+        .items_start()
         .radius(k.radius.xs)
-        .fill(k.bg.neutral_weak.pressed)
+        // A value can have these words in it, but no ground.
+        .fill(ground)
+        .child(
+            row()
+                .h(theme::NOTE.line_height)
+                .center_y()
+                .child(mark(&WARNING, k.fg.warning)),
+        )
+        .child(
+            paragraph(words, theme::NOTE, k.fg.neutral)
+                .grow(1.0)
+                .fill(ground),
+        )
 }
 
 /// The name has a column of its own, `names` wide. Without room for it beside an id of 40

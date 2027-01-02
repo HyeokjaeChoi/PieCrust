@@ -111,7 +111,7 @@ pub(crate) struct Chat {
     /// The files that go with the next prompt.
     pub(super) tray: Tray,
     /// Reads the files that the user names, off the thread of the window.
-    reader: Reader,
+    pub(super) reader: Reader,
     /// Those of them that are shown as being read.
     shown_reading: Vec<u64>,
     /// Whether the files above the input have reached the screen as they are.

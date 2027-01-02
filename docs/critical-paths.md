@@ -773,6 +773,8 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-11 | `cp11_question_stays_when_it_is_settled_or_its_session_is_gone` | all |
 | CP-11 | `cp11_gui_approval_leaves_out_something_that_was_asked_for` | macos |
 | CP-11 | `cp11_gui_approval_leaves_out_something_that_was_asked_for` | linux |
+| CP-11 | `cp11_gui_answer_that_has_the_keyboard_is_not_seen` | macos |
+| CP-11 | `cp11_gui_answer_that_has_the_keyboard_is_not_seen` | linux |
 | CP-13 | `cp13_gui_key_or_press_from_before_the_question_answers_it` | macos |
 | CP-13 | `cp13_gui_key_or_press_from_before_the_question_answers_it` | linux |
 | CP-13 | `cp13_gui_press_that_waited_for_a_window_that_stood_still_answers` | all |

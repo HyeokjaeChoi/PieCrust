@@ -332,13 +332,16 @@ impl Status {
     /// The same in one line, while something of it is left.
     pub fn todo_line(&self) -> Option<String> {
         let steps = self.todo();
-        let done = steps.iter().filter(|(step, _)| *step == Step::Done).count();
-        if done == steps.len() {
-            return None;
-        }
         let doing = steps.iter().find(|(step, _)| *step == Step::Doing);
         let doing = doing.map_or_else(String::new, |(_, text)| format!(" · 지금: {text}"));
-        Some(format!("에이전트의 할 일 {done}/{}{doing}", steps.len()))
+        Some(format!("{}{doing}", self.todo_count()?))
+    }
+
+    /// How many of them are done, while something is left.
+    pub fn todo_count(&self) -> Option<String> {
+        let steps = self.todo();
+        let done = steps.iter().filter(|(step, _)| *step == Step::Done).count();
+        (done < steps.len()).then(|| format!("에이전트의 할 일 {done}/{}", steps.len()))
     }
 
     /// What it does beside answering, for the line that says what goes on.

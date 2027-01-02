@@ -5,8 +5,8 @@ use piecrust_client::parts;
 use piecrust_core::Session;
 
 use super::model::Chat;
-use crate::shared::kit::theme::{self, S1, S4};
-use crate::shared::kit::{El, Kit, Tx, inline, label, paragraph, pressable, row};
+use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::{El, Kit, Tx, inline, paragraph, pressable, row};
 use crate::shared::{Port, Request};
 
 pub(super) fn proposed<S: 'static>(session: &Session, k: &Kit, port: Port<S, Chat>) -> Option<El> {
@@ -15,11 +15,14 @@ pub(super) fn proposed<S: 'static>(session: &Session, k: &Kit, port: Port<S, Cha
     let open = move |state: &mut S, tx: &mut Tx| (port.ask)(state, Request::Open("parts"), tx);
     let button = inline(k, k.bg.default, words.clone(), words).on_press(open);
     let line = row().key("proposed").w_full().px(S4).pb(S1);
-    Some(line.child(button))
+    // Its words begin on the edge of the text, and its ground reaches out.
+    Some(line.child(button.ml(-S2)))
 }
 
-/// With a goal it opens the panel of the goal. `beside` is whether that is open: it has the words
-/// of the goal and why it is over, and here stays how far it is.
+/// What waits for the user comes alone. Else it is how far the goal and the steps are, without the
+/// words of either, which the panels have: nothing here is cut. That words leave the sandbox is
+/// said in any case. With a goal it opens the panel of the goal. `beside` is whether that is open:
+/// it says why the goal is over.
 pub(super) fn line<S: 'static>(
     session: &Session,
     beside: bool,
@@ -27,41 +30,21 @@ pub(super) fn line<S: 'static>(
     port: Port<S, Chat>,
 ) -> Option<El> {
     let aim = session.aim()?;
-    let goal = session.goal();
-    let named = goal.map(|goal| match beside {
-        true => "목표".to_owned(),
-        false => goal.named(),
+    let goal = session.goal().map(|goal| match beside && !goal.goes() {
+        true => format!("목표 · 멈춤 {}/{}", goal.runs(), goal.most()),
+        false => format!("목표 · {}", goal.state()),
     });
-    // What the agent wrote gives way. Why a goal is over, and that words leave the sandbox, is
-    // never cut.
-    let gives = |words| label(words, theme::NOTE, k.fg.muted).shrink_by(theme::FIRST);
-    let whole: Vec<String> = goal
-        .map(|goal| match beside && !goal.goes() {
-            true => format!("멈춤 {}/{}", goal.runs(), goal.most()),
-            false => goal.state(),
-        })
-        .into_iter()
-        .chain(session.ways())
-        .collect();
-    let after = |words: String, first: bool| match first {
-        true => words,
-        false => format!("\u{a0}· {words}"),
-    };
-    let (alone, nothing) = (named.is_none(), whole.is_empty());
-    let whole = (!nothing).then(|| {
-        let words = after(whole.join(" · "), alone);
-        paragraph(words, theme::NOTE, k.fg.muted).selectable(false)
+    let todo = session.status().todo_count();
+    let plan = session.proposal().is_some();
+    let (goal, todo) = if plan { (None, None) } else { (goal, todo) };
+    // A plan that waits says the mode too.
+    let ways = session.ways().into_iter().map(|way| match plan {
+        true => way.trim_start_matches("계획 모드 · ").to_owned(),
+        false => way,
     });
-    let todo = session.status().todo_line();
-    let todo = todo.map(|words| gives(after(words, alone && nothing)));
-    let line = row()
-        .key("aim")
-        .w_full()
-        .px(S4)
-        .pb(S1)
-        .children(named.map(gives))
-        .children(whole)
-        .children(todo);
+    let words: Vec<String> = goal.into_iter().chain(ways).chain(todo).collect();
+    let words = paragraph(words.join(" · "), theme::NOTE, k.fg.muted).selectable(false);
+    let line = row().key("aim").w_full().px(S4).pb(S1).child(words);
     if session.goal().is_none() {
         return Some(line);
     }

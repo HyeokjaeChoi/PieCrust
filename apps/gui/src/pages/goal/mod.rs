@@ -6,7 +6,7 @@ use piecrust_core::goal::{Claim, Goal, MAX_GOAL, MOST_RUNS, Over, USUAL_RUNS};
 use piecrust_core::status::Order;
 use piecrust_core::{Session, Source, Text};
 
-use crate::shared::kit::theme::{self, S1, S2, S3, S4};
+use crate::shared::kit::theme::{self, S1, S2, S3, S4, S5};
 use crate::shared::kit::{
     Button, El, Kit, LiveRegion, TextArea, TextEdit, TextInput, Tx, WARNING, col, field,
     lines_field, paragraph, primary, progress, quiet, row, secondary, secondary_danger, tag,
@@ -241,8 +241,6 @@ fn standing<S: 'static>(goal: &Goal, plans: bool, k: &Kit, port: Port<S, Page>) 
     };
     let row = || row().w_full().gap(S2);
     let buttons = if goal.goes() {
-        // At the right edge: when the goal is over, a second click on the same place must not
-        // begin it anew.
         let end = order(
             secondary_danger("목표 끝내기", k),
             "목표 끝내기",
@@ -250,9 +248,12 @@ fn standing<S: 'static>(goal: &Goal, plans: bool, k: &Kit, port: Port<S, Page>) 
         );
         let below = "끝내도 지금 실행은 마칩니다. 바로 멈추려면 중단을 누르세요.";
         col()
-            .gap(S2)
+            // So far down that what comes when the goal is over, and begins it anew, is above it: a
+            // second click on the same place must not press that.
+            .gap(S5)
+            .items_start()
             .child(about(below, k))
-            .child(row().w_full().justify_end().child(end))
+            .child(end)
     } else if plans {
         let away = secondary("치우기", k);
         let away = order(away, "치우기", Order::EndGoal);

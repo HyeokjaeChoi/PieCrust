@@ -53,6 +53,8 @@ pub(crate) const DIALOG: f32 = 440.0;
 pub(crate) const SETTINGS: f32 = 520.0;
 pub(crate) const SETTINGS_TALL: f32 = 520.0;
 pub(crate) const SEGMENTED: f32 = 28.0;
+/// How wide three choices of one word are together, each with room for the check.
+pub(crate) const CHOICES: f32 = 288.0;
 pub(crate) const APPROVAL: f32 = 600.0;
 /// The space around the card of an approval, and the least width of its buttons.
 pub(crate) const APPROVAL_MARGIN: f32 = 24.0;
@@ -65,8 +67,6 @@ pub(crate) const FIELD: f32 = 112.0;
 pub(crate) const FIELD_LEAST: f32 = 80.0;
 /// The id of a commit in the code font, whole.
 pub(crate) const ID: f32 = 280.0;
-/// Between the two lines at the end of an approval.
-pub(crate) const FOOTNOTES: f32 = 2.0;
 /// The names of facts in a list of them. What they are begins at one edge.
 pub(crate) const TERM: f32 = 96.0;
 /// A line of the help.
@@ -683,8 +683,7 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
         track_border_width: HAIR,
         track_border_color: edge,
         indicator_fill: bg.floating.rest,
-        indicator_border_width: HAIR,
-        indicator_border_color: fg.neutral,
+        indicator_border_width: 0.0,
         active_ink: fg.neutral,
         inactive_ink: fg.muted,
         ..SegmentedLook::flat(&k)
