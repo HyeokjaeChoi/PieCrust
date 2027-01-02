@@ -686,7 +686,8 @@ impl App {
             Update::Browser(browser) => self.beside.browser.take(*browser),
             Update::Picture(picture) => self.beside.browser.pictured(picture),
             Update::Copied(FromPage(text)) => {
-                browser::copied(self, panels::BROWSER_PORT, &text, tx);
+                let card = self.approval.is_open();
+                browser::copied(self, panels::BROWSER_PORT, &text, card, tx);
             }
             // Of a session that is being left, and the input stays for the next one.
             Update::Taken(_) if self.desk.is_opening() => {}

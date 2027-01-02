@@ -116,6 +116,11 @@ impl Screen {
         self.settles = None;
     }
 
+    /// The user is not at the page any more: what was to be copied from it comes too late.
+    pub(super) fn forgets_copy(&mut self) {
+        self.cutting = None;
+    }
+
     pub(super) fn watch_here(&mut self) -> Option<ToBrowser> {
         let size = self.size()?;
         self.watching = Some(size);
@@ -152,6 +157,7 @@ impl Screen {
         }
         // One, whoever sees it first: since a `Watch` something may be down at the page.
         if card || moved && !focused {
+            self.forgets_copy();
             say.extend(self.let_go().map(ToBrowser::Input));
         }
         say.extend(self.moved.take().map(ToBrowser::Input));
@@ -606,13 +612,21 @@ pub(super) fn chord<S: 'static>(
     }
 }
 
-/// The text that was selected in the page, for a copy or a cut that was asked for.
-pub(crate) fn copied<S: 'static>(state: &mut S, port: Port<S, Page>, text: &str, tx: &mut Tx) {
+/// The text that was selected in the page, for a copy or a cut that was asked for. Only while the
+/// user is still there: `card` says that an approval card is open, of which this turn may be the
+/// first.
+pub(crate) fn copied<S: 'static>(
+    state: &mut S,
+    port: Port<S, Page>,
+    text: &str,
+    card: bool,
+    tx: &mut Tx,
+) {
     let screen = &mut (port.get_mut)(state).screen;
     let Some(cut) = screen.cutting.take() else {
         return;
     };
-    if text.is_empty() {
+    if text.is_empty() || card || !tx.focus_within(BODY) {
         return;
     }
     tx.copy(text);

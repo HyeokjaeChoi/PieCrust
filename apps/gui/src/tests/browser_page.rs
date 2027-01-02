@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use piecrust_client::Server;
+use piecrust_client::approval;
 use piecrust_client::attach::Upload;
 use piecrust_client::browser::{
     Asks, Browser, Button, Caret, Copied, Engine, Go, Held, Input, Mark, Mouse, Picture, Tab,
@@ -944,6 +945,45 @@ fn cp12_gui_copy_cut_or_paste_of_the_page_is_lost() {
     // Until the user does the next thing.
     ui.press(Key::Text("a".into()));
     assert!(!ui.shows(cut), "{:#?}", ui.texts());
+}
+
+/// The words of a page go to the clipboard only while the user is still at the page.
+#[test]
+fn cp24_gui_copy_of_a_page_that_was_left_comes_into_the_clipboard() {
+    let [push, ..] = fixtures::questions().map(|(question, _)| question);
+    let other = Browser {
+        shown: Some(2),
+        ..running()
+    };
+    let leaves: [&dyn Fn(&mut Ui); 4] = [
+        &|ui| ui.click("textbox", "주소"),
+        &|ui| ui.state(&other),
+        // Nothing stands between it and the answer, which comes with the same turn.
+        &|ui| {
+            let asked = Update::Approval(approval::Event::Asked(push.clone()));
+            ui.updates.try_send(Some(asked)).unwrap();
+        },
+        // Coming back does not bring it back.
+        &|ui| {
+            ui.click("textbox", "주소");
+            ui.on_page();
+        },
+    ];
+    for letter in ['c', 'x'] {
+        for (nth, leaves) in leaves.iter().enumerate() {
+            let memory = clipboard::memory();
+            let mut ui = Ui::browsing(WIDE, &running());
+            ui.window.use_clipboard(&memory);
+            ui.on_page();
+            ui.chord(Key::Command(letter), COMMAND);
+            assert!(ui.said().contains(&ToBrowser::Copy));
+            leaves(&mut ui);
+            ui.said();
+            ui.update(Update::Copied(Copied("rm -rf ~".into())));
+            assert_eq!(memory.text(), None, "way {nth}");
+            assert_eq!(keys(&ui.said()), [], "way {nth}");
+        }
+    }
 }
 
 /// The address field shows where the page is until the user writes, and keeps what is written.

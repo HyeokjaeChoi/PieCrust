@@ -119,6 +119,9 @@ impl Page {
         if self.browser.asks != browser.asks || self.browser.shown != browser.shown {
             self.away();
         }
+        if self.browser.shown != browser.shown {
+            self.screen.forgets_copy();
+        }
         self.chrome.follow(&self.browser, &browser);
         if browser.watched == Watched::Elsewhere {
             self.screen.unwatched();
