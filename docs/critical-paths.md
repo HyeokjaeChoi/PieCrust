@@ -2517,6 +2517,9 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-24 | `cp24_page_that_chrome_refuses_for_a_moment_is_not_read` | linux |
 | CP-24 | `cp24_chrome_that_starts_slowly_is_given_up` | linux |
 | CP-24 | `cp24_click_opens_a_window_that_nobody_sees` | linux |
+| CP-24 | `cp24_chrome_that_was_installed_after_the_first_try_is_not_found` | macos |
+| CP-24 | `cp24_chrome_that_was_installed_after_the_first_try_is_not_found` | linux |
+| CP-24 | `cp24_gui_there_is_no_way_out_where_chrome_was_not_found` | all |
 | CP-24 | `cp24_address_leads_elsewhere_than_it_was_read` | all |
 | CP-24 | `cp24_address_opens_a_file_or_a_page_of_chrome` | all |
 | CP-24 | `cp24_page_text_ends_its_own_fence` | all |
