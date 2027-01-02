@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use branch::{Branching, Place};
 #[cfg(test)]
 pub(crate) use choices::Outside;
-use choices::{Choices, chord};
+use choices::{Choices, chord, latin};
 pub(crate) use inbox::{Forward, Inbox};
 use key_page::{KeyPage, Keys};
 use panels::{Beside, Layout, PANELS, Panel, Side};
@@ -1792,6 +1792,16 @@ impl App {
     /// Esc stops the reading first, wherever the keyboard is but at a shell. A card gets it all
     /// the same, once somebody can have seen it.
     fn hushed(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        // The fields and the shortcuts know the letter on the key, not the Hangul beside it.
+        if let Key::Command(letter) = key.key
+            && let Some(letter) = latin(letter)
+        {
+            tx.send_key(KeyEvent {
+                key: Key::Command(letter),
+                mods: key.mods,
+            });
+            return true;
+        }
         (self.by_keys, self.rests) = (true, true);
         let at = self.since_first_key(tx);
         let paused = self.pause.press(Some(key.clone()), at, at);
