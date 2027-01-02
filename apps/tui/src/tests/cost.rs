@@ -377,3 +377,26 @@ fn issue_208_cost_same_batch_down_and_enter_sends_nothing() {
     ui.key(KeyCode::Enter, NONE);
     assert_eq!(ui.sent(), limit(None));
 }
+
+#[test]
+fn cp26_wait_for_money_is_hidden_or_cannot_be_stopped() {
+    let waits = |busy| {
+        Event::Costs(Cost {
+            busy,
+            ..fixtures::costs()
+        })
+    };
+    for (width, height) in [(80, 24), (60, 12)] {
+        let mut ui = Ui::after(width, height, [Event::RunStarted, waits(true)]);
+        let screen = ui.screen();
+        // What it waits for is there on a narrow screen too.
+        let words = "다른 요청이 남은 금액을 잡고 있어";
+        assert!(screen.contains(words), "{screen}");
+        assert!(screen.contains("Esc 중단"), "{screen}");
+        ui.events([waits(false)]);
+        assert!(!ui.screen().contains("다른 요청"), "{}", ui.screen());
+        ui.events([waits(true)]);
+        ui.key(KeyCode::Esc, NONE);
+        assert!(matches!(ui.sent()[..], [Command::Abort(_)]));
+    }
+}

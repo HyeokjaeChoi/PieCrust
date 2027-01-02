@@ -2193,9 +2193,11 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-26 | `cp26_gui_typed_limit_is_lost_or_wrong_words_are_sent` | all |
 | CP-26 | `cp26_gui_damaged_record_shows_no_way_on_or_sends_another_order` | all |
 | CP-26 | `cp26_gui_trouble_with_the_costs_is_unseen_or_cannot_be_read` | all |
+| CP-26 | `cp26_gui_wait_for_money_is_hidden_or_cannot_be_stopped` | all |
 | CP-26 | `cp26_gui_model_runs_at_twice_the_price_without_saying_so` | all |
 | CP-26 | `cp26_gui_costs_panel_does_not_fit_a_narrow_window` | all |
 | CP-26 | `cp26_cost_panel_leaves_out_a_line_a_note_or_a_switch` | all |
+| CP-26 | `cp26_wait_for_money_is_hidden_or_cannot_be_stopped` | all |
 | CP-26 | `cp26_enter_sends_another_order_than_that_of_the_picked_line` | all |
 | CP-26 | `cp26_enter_from_before_the_panel_costs_more` | all |
 | CP-26 | `cp26_panel_shows_an_old_state_or_the_mark_moves_to_another_choice` | all |

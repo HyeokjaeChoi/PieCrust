@@ -310,3 +310,23 @@ fn cp26_gui_switch_for_advice_says_no_price_or_sends_another_order() {
     ui.click("checkbox", NAME);
     assert_eq!(ui.sent(), [Command::Order(Order::Advice(false))]);
 }
+
+#[test]
+fn cp26_gui_wait_for_money_is_hidden_or_cannot_be_stopped() {
+    const LINE: &str = "다른 요청이 남은 금액을 잡고 있어 끝나기를 기다립니다";
+    let waits = |busy| {
+        Event::Costs(Cost {
+            busy,
+            ..fixtures::costs()
+        })
+    };
+    for size in [WIDE, SMALL] {
+        let mut ui = Ui::after(size, [Event::RunStarted, waits(true)]);
+        assert!(ui.shows(LINE));
+        ui.events([waits(false)]);
+        assert!(!ui.shows(LINE));
+        ui.events([waits(true)]);
+        ui.click("button", "작업 중단");
+        assert!(matches!(ui.sent()[..], [Command::Abort(_)]));
+    }
+}

@@ -141,6 +141,8 @@ impl Chat {
         let parts = about.proposed.then(|| parts::PROPOSED.to_owned());
         let command = if parts.is_some() {
             "/나누기"
+        } else if session.waits_for_money() {
+            "/비용"
         } else if session.goal().is_some() {
             "/목표"
         } else if session.plans() || session.status().todo_line().is_some() {
