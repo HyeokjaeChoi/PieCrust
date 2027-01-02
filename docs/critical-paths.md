@@ -1205,6 +1205,8 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-01 | `cp01_yes_to_one_session_sends_the_push_of_another` | linux |
 | CP-03 | `cp03_killed_session_process_hides_a_push_or_repeats_it` | macos |
 | CP-03 | `cp03_killed_session_process_hides_a_push_or_repeats_it` | linux |
+| CP-03 | `cp03_refusal_of_a_workflow_by_github_is_called_done_or_loses_its_reason` | macos |
+| CP-03 | `cp03_refusal_of_a_workflow_by_github_is_called_done_or_loses_its_reason` | linux |
 | CP-11 | `cp11_process_of_another_build_is_not_noticed` | macos |
 | CP-11 | `cp11_process_of_another_build_is_not_noticed` | linux |
 | CP-11 | `cp11_prompts_that_come_back_hold_the_link` | macos |
