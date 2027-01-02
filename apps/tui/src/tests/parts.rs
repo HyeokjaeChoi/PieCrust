@@ -46,7 +46,7 @@ struct Page {
 
 impl Page {
     fn open(height: u16, given: &[(String, String)]) -> Self {
-        let mut ui = Ui::after(80, height, fixtures::proposing(given));
+        let mut ui = Ui::after(80, height, fixtures::dividing(given));
         let now = Instant::now();
         ui.at(now);
         ui.command("/나누기");

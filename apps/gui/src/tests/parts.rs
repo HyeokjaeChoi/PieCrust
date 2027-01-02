@@ -33,7 +33,7 @@ impl Ui {
     fn proposed(size: (f32, f32), given: &[(String, String)]) -> Self {
         let mut ui = Self::begin(size, false, Some(Open::Existing(id(1))));
         ui.update(attached(1, "~/work", Session::default()));
-        ui.events(fixtures::proposing(given));
+        ui.events(fixtures::dividing(given));
         drop(ui.sent());
         ui
     }

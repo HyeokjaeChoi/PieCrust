@@ -381,11 +381,11 @@ pub fn team() -> [(String, String); 3] {
 
 /// The tool `propose_parts` called for [`team`].
 pub fn team_session() -> Vec<Event> {
-    proposing(&team())
+    dividing(&team())
 }
 
 /// The tool `propose_parts` called once for these parts, as title and text.
-pub fn proposing(parts: &[(String, String)]) -> Vec<Event> {
+pub fn dividing(parts: &[(String, String)]) -> Vec<Event> {
     let parts: Vec<_> = parts
         .iter()
         .map(|(title, text)| serde_json::json!({ "title": title, "text": text }))
