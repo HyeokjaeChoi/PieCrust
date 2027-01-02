@@ -99,7 +99,11 @@ fn part<S: 'static>(
         Part::Commits => title("이 세션의 커밋", inside),
         Part::Commit(at) => commit(git.commits.get(at)?, page.now, k),
         Part::Cut => below(git.cut.as_ref()?.as_str()),
-        Part::Pushes => title("이 세션의 push", outside),
+        Part::Pushes => {
+            // Said once where it is that of all.
+            let all = only_repository(git).map(|all| meta(all.as_str(), k));
+            title("이 세션의 push", outside).children(all)
+        }
         Part::Push(at) => push(git, git.pushes.get(at)?, written, k, port),
         Part::KeptOnes => title("따로 보관한 커밋", inside).child(about(git::KEPT, k)),
         Part::Kept(at) => kept(git.kept.get(at)?, page, k, port),
@@ -220,6 +224,12 @@ fn commit(commit: &Commit, now: u64, k: &Kit) -> El {
     col().w_full().child(row).children(because)
 }
 
+fn only_repository(git: &Git) -> Option<&Text> {
+    let first = &git.pushes.first()?.repository;
+    let same = git.pushes.iter().all(|push| push.repository == *first);
+    same.then_some(first)
+}
+
 fn push<S: 'static>(git: &Git, push: &Push, written: bool, k: &Kit, port: Port<S, Page>) -> El {
     let (sign, ink): (&Icon, _) = match push.ended {
         Pushed::Running => (&glyphs::CLOCK, k.fg.subtle),
@@ -229,11 +239,16 @@ fn push<S: 'static>(git: &Git, push: &Push, written: bool, k: &Kit, port: Port<S
         Pushed::Unknown => (&WARNING, k.fg.warning),
     };
     let state = stands(Some(mark(sign, ink)), &push.ended.to_string(), k);
-    let lines = [
-        of_branch(&push.branch, k),
-        meta(push.repository.as_str(), k),
-    ];
-    let row = two(lines, state, &push.id, push.to_string(), k);
+    let branch = of_branch(&push.branch, k);
+    let row = if only_repository(git).is_some() {
+        let state = row().gap(S3).center_y().child(state);
+        let words = line(branch, state.child(hash(&push.id, k)));
+        let row = item(None, words, None, None).role("group");
+        row.label(push.to_string())
+    } else {
+        let lines = [branch, meta(push.repository.as_str(), k)];
+        two(lines, state, &push.id, push.to_string(), k)
+    };
     let offered = pull::offered(git).into_iter();
     let offer = offered
         .filter(|offered| std::ptr::eq(*offered, push))
