@@ -78,3 +78,7 @@
 {"Browser":{"Input":{"Preedit":"MARKER-OF-A-PASSWORD"}}}
 {"Browser":{"Input":{"Commit":"MARKER-OF-A-PASSWORD"}}}
 {"Browser":{"Input":"LetGo"}}
+{"Ask":{"Pull":{"Form":{"repository":{"shown":"github.com/o/n","dropped":0},"branch":{"shown":"fix","dropped":0}}}}}
+{"Ask":{"Pull":{"Open":{"form":"f","base":"main","title":"가","body":"a\nb","draft":true}}}}
+{"Ask":{"Pull":{"Checks":{"repository":{"shown":"github.com/o/n","dropped":0},"branch":{"shown":"fix","dropped":0},"pressed":true}}}}
+{"Ask":{"Pull":{"Log":{"repository":{"shown":"github.com/o/n","dropped":0},"branch":{"shown":"fix","dropped":0},"job":9}}}}

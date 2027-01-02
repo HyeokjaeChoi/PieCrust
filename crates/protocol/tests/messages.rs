@@ -32,6 +32,10 @@ use piecrust_protocol::plugins::{
     Update, When, Whose, Words,
 };
 use piecrust_protocol::points::{At, Effect, Listed, Look, Mark, Restore, WayBack, WaysBack};
+use piecrust_protocol::pull::{
+    Actions, Checks, Form, Job as FailedJob, Mark as Colour, Opening, Pull, PullAsk, PullFound,
+    Run as Workflow, Status, Statuses, Trouble, Wanted,
+};
 use piecrust_protocol::review::{Discard, Discarded, Hunk, Review};
 use piecrust_protocol::servers::Server;
 use piecrust_protocol::terminal::{BOLD, COLORS, INVERSE, Modes, Run, Screen, TerminalAsk};
@@ -1254,6 +1258,7 @@ fn cp11_message_changes_without_a_new_version() {
     to_session.extend(branches().map(ToSession::Ask));
     to_session.extend([Ask::WaysBack, take_back()].map(ToSession::Ask));
     to_session.extend(browse().map(ToSession::Browser));
+    to_session.extend(pulls().map(ToSession::Ask));
     let changes = |cut, hidden| {
         let changes = Changes {
             diff: Text::new("+가\n"),
@@ -1334,6 +1339,7 @@ fn cp11_message_changes_without_a_new_version() {
         Found::Plugins(Ok(Box::new(plugins()))),
     ));
     to_ui.push(failed(asked));
+    to_ui.extend(pulls_found());
     to_ui.extend(looked_at());
     for kind in &to_session {
         // The same trick as above: a new kind needs an example.
@@ -1352,6 +1358,12 @@ fn cp11_message_changes_without_a_new_version() {
             ToSession::Ask(Ask::Terminal(_)) => {}
             ToSession::Ask(Ask::Offer(_) | Ask::Withdraw(_) | Ask::Aside(_) | Ask::Plugins(_)) => {}
             ToSession::Ask(Ask::PluginFolder(_) | Ask::PluginFile { .. }) => {}
+            ToSession::Ask(Ask::Pull(
+                PullAsk::Form { .. }
+                | PullAsk::Open(_)
+                | PullAsk::Checks { .. }
+                | PullAsk::Log { .. },
+            )) => {}
             ToSession::Answer { .. } | ToSession::Pong => {}
         }
     }
@@ -1374,6 +1386,12 @@ fn cp11_message_changes_without_a_new_version() {
                 | Found::Asides(_)
                 | Found::Plugins(_) => {}
                 Found::PluginFolder(_) | Found::PluginFile(..) => {}
+                Found::Pull(
+                    PullFound::Form(_)
+                    | PullFound::Open(_)
+                    | PullFound::Checks(_)
+                    | PullFound::Log(_),
+                ) => {}
             },
         }
     }
@@ -1401,6 +1419,212 @@ fn cp11_message_changes_without_a_new_version() {
     assert!(seen(
         |item| matches!(item, Item::Tool(tool) if item.is_open() && tool.output.as_str().is_empty())
     ));
+}
+
+fn pulls() -> [Ask; 4] {
+    let (repository, branch) = (Text::new("github.com/o/n"), Text::new("fix"));
+    let of = || (repository.clone(), branch.clone());
+    let (form, checks, log) = (of(), of(), of());
+    [
+        PullAsk::Form {
+            repository: form.0,
+            branch: form.1,
+        },
+        PullAsk::Open(Box::new(Wanted {
+            form: "f".to_owned(),
+            base: "main".to_owned(),
+            title: "가".to_owned(),
+            body: "a\nb".to_owned(),
+            draft: true,
+        })),
+        PullAsk::Checks {
+            repository: checks.0,
+            branch: checks.1,
+            pressed: true,
+        },
+        PullAsk::Log {
+            repository: log.0,
+            branch: log.1,
+            job: 9,
+        },
+    ]
+    .map(Ask::Pull)
+}
+
+/// Every answer to each of them, and what it is when the session cannot give one.
+fn pulls_found() -> Vec<ToUi> {
+    let text = Text::new;
+    let trouble = || Trouble {
+        why: text("no"),
+        token_page: Some("https://github.com/t".to_owned()),
+        pull_page: Some("https://github.com/o/n/pull/new/fix".to_owned()),
+        until: Some(7),
+    };
+    let pull = || Pull {
+        number: 7,
+        title: text("가"),
+        base: text("main"),
+        draft: false,
+        page: "https://github.com/o/n/pull/7".to_owned(),
+    };
+    let form = || Form {
+        id: "f".to_owned(),
+        repository: text("github.com/o/n"),
+        branch: text("fix"),
+        base: text("main"),
+        public: true,
+        commit: text("1c"),
+        pushed: Some(text("0c")),
+        open: Some(pull()),
+    };
+    let run = |mark, failed| Workflow {
+        name: text("CI (push)"),
+        standing: text("실패"),
+        mark,
+        page: "https://github.com/o/n/actions/runs/5".to_owned(),
+        failed,
+    };
+    let job = FailedJob {
+        id: 9,
+        name: text("test"),
+        step: Some(text("run")),
+        page: "https://github.com/o/n/actions/runs/5/job/9".to_owned(),
+    };
+    let checks = Checks {
+        commit: text("1c"),
+        pushed: None,
+        open: Ok(Some(pull())),
+        actions: Ok(Actions {
+            line: text("1개 실패"),
+            runs: vec![
+                run(Colour::Bad, Ok(vec![job])),
+                run(Colour::Good, Ok(vec![])),
+                run(Colour::Other, Err(trouble())),
+            ],
+            left_out: Some(text("more")),
+        }),
+        statuses: Ok(Statuses {
+            line: text("1개 통과"),
+            all: vec![Status {
+                name: text("deploy"),
+                standing: text("통과"),
+                mark: Colour::Good,
+                about: text("done"),
+                link: Some("https://ci.example.com/1".to_owned()),
+            }],
+        }),
+        at: 5,
+        paused: Some(7),
+        goes_on: true,
+    };
+    let unread = Checks {
+        open: Err(trouble()),
+        actions: Err(trouble()),
+        statuses: Err(trouble()),
+        ..checks.clone()
+    };
+    let [for_form, for_open, for_checks, for_log] = pulls();
+    let openings = [
+        Opening::NotSent(trouble()),
+        Opening::Changed(Box::new(form())),
+        Opening::Opened {
+            pull: pull(),
+            moved: true,
+        },
+        Opening::Refused(trouble()),
+        Opening::Unknown {
+            page: Some("https://github.com/o/n/pulls".to_owned()),
+        },
+    ];
+    let mut all = vec![
+        (&for_form, PullFound::Form(Ok(Box::new(form())))),
+        (&for_checks, PullFound::Checks(Ok(Box::new(checks)))),
+        (&for_checks, PullFound::Checks(Ok(Box::new(unread)))),
+        (&for_log, PullFound::Log(Ok("log".to_owned()))),
+    ];
+    all.extend(openings.map(|opening| (&for_open, PullFound::Open(opening))));
+    let all = all.into_iter();
+    let found = all.map(|(ask, answer)| found(ask.clone(), Found::Pull(answer)));
+    let mut found: Vec<ToUi> = found.collect();
+    found.extend([&for_form, &for_open, &for_checks, &for_log].map(|ask| failed(ask.clone())));
+    found
+}
+
+/// What the user reads before and after they press the button.
+#[test]
+fn cp33_sentence_about_a_pull_request_is_missing_or_false() {
+    let text = Text::new;
+    let form = |public, pushed| Form {
+        id: String::new(),
+        repository: text("github.com/o/n"),
+        branch: text("fix"),
+        base: text("main"),
+        public,
+        commit: text("1c"),
+        pushed,
+        open: None,
+    };
+    let closed = form(false, None);
+    assert_eq!(
+        closed.notices(),
+        [
+            "`github.com/o/n`에 PR이 열리고, 이 저장소를 볼 수 있는 사람이 모두 봅니다.",
+            "본문의 `@이름`은 그 사람에게 알림을 보냅니다. `Closes #번호`는 병합될 때 그 이슈를 닫습니다.",
+            "PR이 열리면 이 저장소의 workflow가 돌 수 있습니다.",
+            "PieCrust는 커밋의 내용을 확인하지 않았습니다.",
+        ]
+    );
+    let open = form(true, Some(text("0c"))).notices();
+    assert_eq!(
+        open[..2],
+        [
+            "`github.com/o/n`에 PR이 열리고, 누구나 봅니다.",
+            "이 브랜치는 지금 GitHub에서 1c에 있고, 이 세션이 push한 것은 0c입니다.",
+        ]
+    );
+    assert_eq!(open[2..], closed.notices()[1..]);
+
+    let pull = Pull {
+        number: 7,
+        title: text("a"),
+        base: text("main"),
+        draft: false,
+        page: String::new(),
+    };
+    let why = || Trouble {
+        why: text("왜"),
+        token_page: None,
+        pull_page: None,
+        until: None,
+    };
+    let taken = Form {
+        open: Some(pull.clone()),
+        ..closed.clone()
+    };
+    let opened = |moved| Opening::Opened {
+        pull: pull.clone(),
+        moved,
+    };
+    for (opening, has, has_not) in [
+        (Opening::NotSent(why()), "보내지 않았습니다. 왜", "열었"),
+        (
+            Opening::Changed(closed.into()),
+            "브랜치가 움직였습니다",
+            "이미",
+        ),
+        (Opening::Changed(taken.into()), "열린 PR이 이미", "움직"),
+        (opened(false), "PR을 열었습니다: #7.", "다른 커밋"),
+        (opened(true), "본 것과 다른 커밋", "않았"),
+        (Opening::Refused(why()), "열리지 않았습니다. 왜", "모릅"),
+        (
+            Opening::Unknown { page: None },
+            "열렸는지 모릅니다",
+            "열었습니다",
+        ),
+    ] {
+        let words = opening.words();
+        assert!(words.contains(has) && !words.contains(has_not), "{words}");
+    }
 }
 
 fn plugins() -> Plugins {

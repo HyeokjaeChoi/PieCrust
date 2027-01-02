@@ -1,6 +1,7 @@
 //! Keys and clicks that were given before what they agree to was on the screen, and the keyboard
 //! that comes to rest by itself on a button that does something.
 
+use piecrust_client::browser::ToBrowser;
 use piecrust_client::jobs;
 use piecrust_client::points::{At, Look};
 use piecrust_client::review::{Discarded, Review};
@@ -114,6 +115,16 @@ fn cp13_gui_keys_from_before_the_question_open_a_link() {
     assert_eq!(ui.window.take_url_requests(), Vec::<String>::new());
 }
 
+/// The open panel of the browser says by itself that it looks, before anything is pressed. After
+/// this nothing at all may be sent.
+fn panel_watches(ui: &Ui) {
+    let sent = ui.sent();
+    assert!(
+        matches!(sent[..], [Command::Browser(ToBrowser::Watch { .. })]),
+        "{sent:?}"
+    );
+}
+
 /// The window stood still. What was pressed in that time comes to it afterwards.
 #[test]
 fn cp13_gui_keys_from_a_stand_open_a_server() {
@@ -128,6 +139,7 @@ fn cp13_gui_keys_from_a_stand_open_a_server() {
         .into_iter()
         .collect(),
     ));
+    panel_watches(&ui);
     ui.window.click_by_role("button", "내 브라우저에서 열기");
     ui.window.frame(FRAME);
     for key in [Key::Tab, Key::Enter] {
@@ -352,6 +364,7 @@ fn cp13_gui_key_withdraws_where_it_was_to_open() {
     let mut ui = Ui::new(WIDE);
     ui.shift_key('u');
     ui.update(Update::Servers([server(true)].into_iter().collect()));
+    panel_watches(&ui);
     ui.tab_to("내 브라우저에서 열기");
     ui.arrives(Update::Servers([server(false)].into_iter().collect()));
     ui.keys(&[Key::Enter]);

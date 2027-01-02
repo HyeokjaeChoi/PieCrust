@@ -39,7 +39,7 @@ mod voice;
 
 pub use allocations::CountingAllocator;
 pub use anthropic::{Block, FakeAnthropic, Reply, Request};
-pub use github::{FakeGitHub, Fate, GitRequest, feed, git_backend};
+pub use github::{FakeApi, FakeGitHub, Fate, GitRequest, feed, git_backend};
 pub use mcp::{Account, FakeMcp};
 #[cfg(unix)]
 pub use place::{GITHUB, NO_MAINTENANCE, Place, SERVER};

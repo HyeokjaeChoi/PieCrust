@@ -140,27 +140,23 @@ fn result(service: &str, content: impl Into<Bytes>) -> Answer {
     answer(StatusCode::OK, &kind, whole(content))
 }
 
-/// The value of the header, or why there is none.
+/// The user's token, or why there is none.
 pub(crate) type Authorization = Result<SecretString, String>;
+
+/// Why there is none, if the user has stored none.
+pub(crate) const NO_TOKEN: &str = "this session has no token for GitHub";
 
 /// Returns once the user's token is known. The first caller asks for it and everybody waits for
 /// that one answer, whatever it is. If each asked, code in the sandbox could put the question of
 /// the system before the user until they say yes.
-async fn authorize(shared: &Arc<Shared>) -> Result<(), String> {
+pub(crate) async fn authorize(shared: &Shared) -> Result<(), String> {
     let asked = shared.git_authorization.get_or_init(|| {
         let (tell, told) = watch::channel(None);
         let ask = Arc::clone(&shared.git_token);
         // A client that leaves meanwhile does not take the answer along.
         spawn_blocking(move || {
-            let token = ask().and_then(|token| {
-                token.ok_or_else(|| "this session has no token for GitHub".to_owned())
-            });
-            // GitHub takes a token of any kind as the password of any user.
-            let basic = |token: SecretString| {
-                let pair = SecretString::from(format!("x-access-token:{}", token.expose_secret()));
-                format!("Basic {}", base64(pair.expose_secret().as_bytes())).into()
-            };
-            tell.send_replace(Some(token.map(basic)));
+            let token = ask().and_then(|token| token.ok_or_else(|| NO_TOKEN.to_owned()));
+            tell.send_replace(Some(token));
         });
         told
     });
@@ -278,21 +274,31 @@ fn is(headers: &HeaderMap, kind: &str) -> bool {
         && !headers.contains_key(CONTENT_ENCODING)
 }
 
+/// The header made of the token, which nothing shows. `None` before [`authorize`].
+pub(crate) fn header(
+    shared: &Shared,
+    form: impl FnOnce(&str) -> SecretString,
+) -> Option<HeaderValue> {
+    let known = shared.git_authorization.get()?.borrow();
+    let token = known.as_ref()?.as_ref().ok()?;
+    let mut value = HeaderValue::from_str(form(token.expose_secret()).expose_secret()).ok()?;
+    value.set_sensitive(true);
+    Some(value)
+}
+
+/// git's form of it. GitHub takes a token of any kind as the password of any user.
+fn basic(token: &str) -> SecretString {
+    let pair = SecretString::from(format!("x-access-token:{token}"));
+    format!("Basic {}", base64(pair.expose_secret().as_bytes())).into()
+}
+
 /// A `GET` with what every request to GitHub has.
 fn request<Content>(
     shared: &Shared,
     path: &str,
     content: Content,
 ) -> Result<Request<Content>, &'static str> {
-    let mut authorization = match shared.git_authorization.get().map(watch::Receiver::borrow) {
-        Some(known) => match &*known {
-            Some(Ok(value)) => HeaderValue::from_str(value.expose_secret()),
-            _ => return Err(UNREACHABLE),
-        },
-        None => return Err(UNREACHABLE),
-    }
-    .map_err(|_| UNREACHABLE)?;
-    authorization.set_sensitive(true);
+    let authorization = header(shared, basic).ok_or(UNREACHABLE)?;
     let mut request = Request::new(content);
     *request.uri_mut() = path.parse().map_err(|_| UNREACHABLE)?;
     let headers = request.headers_mut();

@@ -68,6 +68,7 @@ pub mod memory;
 mod naming;
 mod notice;
 mod pause;
+pub mod pull;
 #[cfg(unix)]
 mod reach;
 mod recall;

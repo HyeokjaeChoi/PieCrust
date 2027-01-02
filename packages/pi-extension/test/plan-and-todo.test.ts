@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { onlyReads, plan } from "../src/features/plan/index.ts";
+import { proposePullRequest } from "../src/features/pull-request/index.ts";
 import { remember } from "../src/features/remember/index.ts";
 import { todo } from "../src/features/todo/index.ts";
 
@@ -145,4 +146,11 @@ test("a note that is too long to keep is proposed", async () => {
   // What is around the text is not kept, so it does not count.
   await pi.call({ text: `\n${"x\n".repeat(20)}` });
   await assert.rejects(async () => pi.call({ text: "x\n".repeat(21) }), /20 lines/);
+});
+
+test("a pull request that the form cannot hold is proposed, or one is opened", async () => {
+  const pi = load(proposePullRequest);
+  const { content } = (await pi.call({ title: "Fix it", body: "a\nb" })) as { content: { text: string }[] };
+  assert.match(content[0]?.text ?? "", /Nothing was sent/);
+  await assert.rejects(async () => pi.call({ title: "a\nb", body: "" }), /one line/);
 });

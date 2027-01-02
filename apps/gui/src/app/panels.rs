@@ -33,7 +33,7 @@ use piecrust_client::{Ask, Found, LayoutFile};
 
 use super::App;
 use crate::pages::diff::Diff;
-use crate::pages::{memory, plugins};
+use crate::pages::{memory, plugins, pull};
 use crate::shared::kit::theme::{MEASURE, PAGE, RAIL, S5, TALK, TWO_COLUMNS, WINDOW};
 use crate::shared::kit::{El, Icon, Ime, KeyEvent, Kit, Sign, Tx, scrolls};
 use crate::shared::panel;
@@ -111,9 +111,10 @@ pub(super) fn tick(app: &mut App, now: f64, tx: &mut Tx) -> bool {
     let runs = jobs::counts(app);
     let copied = app.beside.git.copied.tick(now);
     let moved = app.tick_memory(now, tx);
+    let pulled = app.tick_pull(now, tx);
     let counts = app.tick_plugins(now, tx);
     let went = terminal::tick(app, tx);
-    app.beside.jobs.tick(now, runs, tx) || copied || moved || counts || went
+    app.beside.jobs.tick(now, runs, tx) || copied || moved || pulled || counts || went
 }
 
 /// Words of the input method that no field took.
@@ -137,6 +138,9 @@ pub(super) struct Beside {
     environment: environment::Page,
     files: files::Page,
     git: git::Page,
+    pub(super) pull: Option<pull::Page>,
+    /// In the place of none, for what outlives a page that is gone.
+    no_pull: pull::Page,
     goal: goal::Page,
     guidance: guidance::Page,
     jobs: jobs::Page,
@@ -190,6 +194,11 @@ impl Beside {
                 self.plugins.arrived(ask, found);
             }
             found @ Found::Terminal(_) => self.terminal.arrived(ask, found),
+            Found::Pull(found) => {
+                if let (Some(page), Ask::Pull(ask)) = (&mut self.pull, ask) {
+                    page.arrived(ask, found);
+                }
+            }
             Found::Branch(_) | Found::Points(..) | Found::WaysBack(_) | Found::TakeBack(_) => {}
             found @ (Found::Offered(..) | Found::Withdrawn(..)) => {
                 return self.browser.arrived(found);

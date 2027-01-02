@@ -163,6 +163,7 @@ mod host_command;
 mod llm;
 mod mcp;
 mod outside;
+mod pull;
 mod search;
 mod serve;
 #[cfg(any(test, feature = "fake-outside"))]
@@ -219,6 +220,7 @@ pub use crate::mcp::{
 #[cfg(any(test, feature = "fake-outside"))]
 pub use crate::outside::Fake;
 pub use crate::outside::Outside;
+pub use crate::pull::{Form as PullForm, Looked, Opening, Pulls, Wanted as WantedPull};
 pub use crate::search::{KeepSearches, Search};
 pub use crate::serve::{Server, Servers};
 #[cfg(any(test, feature = "fake-outside"))]
@@ -228,7 +230,8 @@ pub use crate::tunnel::HostQuestion;
 use crate::tunnel::Tunnel;
 
 /// The user's token for GitHub, `None` if there is none, or why it cannot be read. It is sent to
-/// `github.com` only, with git's requests for a repository that the policy lists.
+/// `github.com` with git's requests for a repository that the policy lists, and to
+/// `api.github.com` with what the user causes in [`Pulls`]. Nowhere else.
 ///
 /// The first such request of a session asks for it, once and on a thread of its own: the system
 /// may put a question before the user.
@@ -286,6 +289,7 @@ pub struct Proxy {
     stalled: watch::Receiver<bool>,
     models: llm::Models,
     mcp: mcp::Servers,
+    pulls: pull::Pulls,
     offers: Arc<serve::Offers>,
     /// The task that accepts connections. It owns every connection's task, and dropping
     /// a `JoinSet` stops its tasks.
@@ -365,6 +369,13 @@ struct Limits {
     breath: Duration,
     /// How long GitHub may take nothing or say nothing during a request.
     git_idle: Duration,
+    /// For an answer of the API of GitHub, and its bytes. And the bytes of a log.
+    api_time: Duration,
+    api_answer: usize,
+    log_answer: usize,
+    /// From one reading of the same CI to the next, by itself and after a press of the user.
+    ci_pause: Duration,
+    ci_press: Duration,
     /// For the LLM API to answer a web search, and the bytes of the answer.
     search_time: Duration,
     search_answer: usize,
@@ -390,7 +401,8 @@ impl Limits {
     /// more. Servers in the sandbox wait with 32 * 8, their clients have two each, 2 * 128, and an
     /// offered one has three for its listener: 32 * 3, and 32 strangers. Pages of the project and
     /// of the web have two for each connection and three for their listener: 2 * (2 * 64 + 3). A
-    /// sign-in has a listener, 16 visitors and one request: 18 more. That is 1,500 in all.
+    /// sign-in has a listener, 16 visitors and one request: 18 more. The API of GitHub has one.
+    /// That is 1,501 in all.
     /// macOS gives a process 256 for everything, so its
     /// owner has to raise that first, as `piecrust_sandbox::harden_process` does. With too few
     /// of them the proxy goes on as [`Proxy::stalled`] says.
@@ -427,6 +439,11 @@ impl Limits {
         file_time: Duration::from_secs(10),
         breath: Duration::from_secs(60),
         git_idle: Duration::from_secs(300),
+        api_time: Duration::from_secs(10),
+        api_answer: 2 << 20,
+        log_answer: 8 << 20,
+        ci_pause: Duration::from_secs(30),
+        ci_press: Duration::from_secs(3),
         search_time: Duration::from_secs(120),
         search_answer: 4 << 20,
         bodies_kib: 64 << 10,
@@ -464,7 +481,7 @@ struct Shared {
     proxy_authorization: SecretString,
     makers: Makers,
     git_token: GitToken,
-    /// The `Authorization` for GitHub, once somebody has asked for it.
+    /// The token for GitHub, once somebody has asked for it.
     git_authorization: OnceLock<watch::Receiver<Option<git::Authorization>>>,
     policy: Arc<Mutex<Policy>>,
     models: llm::Models,
@@ -594,6 +611,7 @@ impl Proxy {
             search: config.search,
         });
         let mcp = mcp::Servers::new(&shared);
+        let pulls = pull::Pulls::new(&shared);
         let git_config = git::config(port, shared.proxy_authorization.expose_secret());
         let (tell, stalled) = watch::channel(false);
         let mut accepting = JoinSet::new();
@@ -606,6 +624,7 @@ impl Proxy {
             stalled,
             models,
             mcp,
+            pulls,
             offers,
             _accepting: accepting,
             _here: here,
@@ -643,6 +662,11 @@ impl Proxy {
     /// What is known of the remote MCP servers. It goes on as the proxy does.
     pub fn mcp(&self) -> mcp::Servers {
         self.mcp.clone()
+    }
+
+    /// Where the user opens pull requests and reads CI. It goes on as the proxy does.
+    pub fn pulls(&self) -> Pulls {
+        self.pulls.clone()
     }
 
     /// The servers in the sandbox.

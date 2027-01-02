@@ -15,7 +15,7 @@
 | CP-03 | push, 호스트 명령, 묻는 MCP 호출은 승인 하나에 많아야 한 번 수행된다. 시작한 뒤 결과를 모르면 알리고 다시 하지 않는다 | 같은 행동이 두 번 일어난다 | 기록, 수행, 결과 사이에서 세션 프로세스를 죽이는 component 테스트 | Quint, 기록을 임의 위치에서 자르는 property, mutant 0 | M3 |
 | CP-04 | 샌드박스가 하네스 전체를 가둔다: 쓰기, 읽기, 네트워크, socket, handle, 바깥 프로세스, 정책 파일, 승인 기록, **UI 프로토콜의 socket과 token, Docker socket, 시뮬레이터 서비스**. **호스트의 git도 지킨다**: 세션은 호스트의 `.git`에 쓰지 못한다. 세션이 남긴 저장소나 ref 때문에 사용자의 다음 git 명령이 프로그램을 돌리거나 워크스페이스 밖에 쓰지 않는다. commit은 검사한 것만 나오고, 사용자의 branch는 앞으로만 옮기며, 나오지 못한 commit은 지우지 않고 알린다 | 제품의 약속이 모두 사라진다. 안쪽이 자기 요청을 승인한다. 사용자의 `git checkout .`이 심은 명령을 돌린다 | 실제 OS 탈출 시험 (4.5절) | 정책에 적은 port는 붙고 옆 port는 안 붙는 짝 시험. 공개된 탈출 사례 추가 | M1b macOS, M2a UI socket, M4 나머지 OS |
 | CP-05 | 샌드박스가 없거나 **일부만** 적용되면 pi를 띄우지 않는다. 실행 파일이 워크스페이스 안에 있어도 같다 | 보호받는다고 착각한다 | 세션마다 새 샌드박스에서 작은 probe를 먼저 돌린다. 규칙을 하나씩 뺀 구성이 모두 거부되는지 본다 | 시작 판정의 mutant 0 | M1b, 모든 OS |
-| CP-06 | 호스트의 비밀이 샌드박스에 없다: LLM 키, git 자격 증명, 환경 변수의 token, OS 자격 증명 저장소, ssh-agent, 부모의 환경, MCP 서버의 token, OAuth의 code와 verifier와 refresh token. proxy는 세션 token과 정해진 경로, 허용된 저장소가 아니면 아무것도 붙이지 않는다. 모델 제공사마다 키가 따로이고, 자기 제공사의 host에만 붙는다(CP-30). LLM 요청으로 도메인 정책 밖의 host에 닿지 못한다. 사용자가 켠 웹 검색은 밖에서 만든 다른 요청이다(CP-27). 로그와 오류에도 없다 | 비밀 유출, 키 도용, 다른 비공개 저장소 읽기 | 표식 비밀을 심고 안쪽과 로그를 검색. token 없음, 다른 경로, 인증 header 추가, redirect, 목록 밖 저장소의 fetch. `web_fetch`, `mcp_servers`, 메시지 안의 서버 도구 정의, URL 이미지가 든 요청 | LLM 본문, host, 저장소, 경로 판정 property | M1b LLM, M3 git |
+| CP-06 | 호스트의 비밀이 샌드박스에 없다: LLM 키, git 자격 증명, 환경 변수의 token, OS 자격 증명 저장소, ssh-agent, 부모의 환경, MCP 서버의 token, OAuth의 code와 verifier와 refresh token. proxy는 세션 token과 정해진 경로, 허용된 저장소가 아니면 아무것도 붙이지 않는다. 모델 제공사마다 키가 따로이고, 자기 제공사의 host에만 붙는다(CP-30). LLM 요청으로 도메인 정책 밖의 host에 닿지 못한다. 사용자가 켠 웹 검색은 밖에서 만든 다른 요청이다(CP-27). The git token also goes to `api.github.com`, for requests that are made outside on the user's press, and never along with a redirect (CP-33). 로그와 오류에도 없다 | 비밀 유출, 키 도용, 다른 비공개 저장소 읽기 | 표식 비밀을 심고 안쪽과 로그를 검색. token 없음, 다른 경로, 인증 header 추가, redirect, 목록 밖 저장소의 fetch. `web_fetch`, `mcp_servers`, 메시지 안의 서버 도구 정의, URL 이미지가 든 요청 | LLM 본문, host, 저장소, 경로 판정 property | M1b LLM, M3 git |
 | CP-07 | 거부가 이긴다. 다른 표기로 우회되지 않는다. 정책 파일은 세션 시작 때 한 번 읽고, 그 뒤에 넓어지는 것은 승인된 도메인뿐이다. 정책이나 이 세션이 거부한 host는 열리지 않는다. 모델 제공사의 API로 가는 터널은 정책 파일에 적어도 열리지 않는다 | 조용한 과다 허용 | 풀린 경로를 넣는 단위 테스트. symlink와 바꿔치기는 파일을 여는 crate의 component 테스트 | property, mutant 0(세 OS 규칙) | M1a 판정, M1b 파일, M3 도메인 |
 | CP-08 | 중단을 확인한 뒤에는 새 수행이 없다. MCP 호출은 묻는 것도 묻지 않는 것도 그렇다. **세션 프로세스**가 `kill -9`로 죽으면 샌드박스와 호스트 명령의 협조적인 자손은 끝난다. 샌드박스의 적대적인 자손은 Linux와 Windows에서 끝나고, macOS에서는 남더라도 갇힌 채 proxy를 잃는다. 정책에 적은 loopback port에는 계속 닿는다. UI가 죽는 것은 세션을 끝내지 않는다 | "중지"가 중지하지 않는다 | 실제 자식 프로세스 component 테스트. `setsid`와 이중 fork를 하는 probe. UI를 `kill -9`한 뒤 다시 붙기 | 승인과 중단의 경합을 Quint로 | M1b macOS, M2a UI, M3 경합과 호스트 명령, M4 나머지 OS |
 | CP-09 | pi RPC 해석: LF만으로 나눈다 ([rpc.md](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc.md)). 쪼개진 입력, 모르는 사건, 깨진 JSON, 너무 긴 줄을 견딘다 | 멈춤, 충돌, 오독 | 바이트 단위 테스트, 실제 pi와의 계약 테스트 | 임의로 쪼개는 property | M1b |
@@ -28,7 +28,7 @@
 | CP-16 **(새로 더함, 소유자 승인 전)** | 고른 모델과 추론 강도를 pi가 쓰고, 세션을 다시 열어도 남는다. 보이는 모델과 추론 강도는 pi가 하는 말이고, 안의 코드는 고르지 않은 모델에도 요청할 수 있다. 그래서 실행 환경 패널은 proxy가 보낸 요청의 모델을 보이고, 마지막 것이 고른 모델과 다르면 그렇게 말한다. pi가 내놓지 않은 것은 고를 수 없다. 압축하는 동안 프롬프트를 잃지 않고 압축을 멈출 수 있다. token은 pi의 값 그대로다. 비용은 CP-26이다 | 사용자가 모르는 모델에 돈을 쓴다. 쓴 글이 사라진다 | 상태 전이 단위. 진짜 pi와 가짜 모델로 고르고 다시 열기 | 놓친 mutant 0 | M7 |
 | CP-17 **(새로 더함, 소유자 승인 전)** | 안에서 온 글은 사용자가 누를 때만 다음 세션으로 간다. 저장되는 글은 화면에 보인 글 전체다. 목록이 움직인 직후나 글 전체가 화면에 온 적 없는 누름은 받지 않는다. 저장한 글은 system prompt에서 제 줄을 벗어나지 못한다. 지운 글은 다음 세션에 없다. 기억은 권한이 아니다 | 한 번의 injection이 영구가 된다. 읽지 않은 글을 저장한다 | 저장 규칙 단위. 두 화면에서 움직인 목록과 긴 글. 진짜 pi와 가짜 모델로 제안하고 저장하고 지우기 | 놓친 mutant 0 | M7 |
 | CP-18 **(새로 더함, 소유자 승인 전)** | 사용자가 `mcp.toml`에 적은 MCP 서버와, 사용자가 내용을 읽고 켠 플러그인의 로컬 서버만 뜬다(플러그인의 서버에 관한 이 규칙만 소유자가 2026-12-27에 승인했다. `env`가 있는 것과 원격 서버는 플러그인에서 쓰지 않고, 이름이 겹치면 `mcp.toml`이 이긴다). 로컬 서버는 pi와 같은 샌드박스 안에서만 돈다. `mcp.toml`에는 token 값, `env`, `headers`를 받는 key가 없다. `command`에 적은 글은 모두 샌드박스 안에서 읽힌다 | 저장소가 사용자의 컴퓨터에서 프로그램을 띄운다. 비밀이 안에서 읽힌다 | 진짜 pi와 시험 서버로 저장소의 설정 넷, 안에서 읽고 쓰기, 설정 고치기를 본다. parser 단위 | parser의 놓친 mutant 0 | M7 |
-| CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청과 그때의 token 갱신, 사용자가 직접 누른 로그인과 로그아웃, 사용자가 켠 웹 검색(CP-27) 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
+| CP-19 **(새로 더함, 소유자 승인 전)** | 계획 모드인 동안 사용자의 자격 증명을 실은 것은 pi의 LLM 요청, 열린 저장소를 읽는 git 요청, 원격 MCP 서버의 도구 목록을 세션에 한 번 묻는 요청과 그때의 token 갱신, 사용자가 직접 누른 로그인과 로그아웃, 사용자가 켠 웹 검색(CP-27), a pull request that the user opens and CI that the user reads (CP-33) 말고는 밖으로 나가지 않는다. push, 새 host, 호스트 명령, 원격 MCP 서버를 부르는 일은 묻지도 시작하지도 않고, `allow`에 적은 MCP 도구도 같다. 샌드박스 밖에서 거부한다. 강제하는 것은 세션 프로세스다. 파일을 바꾸지 않는 것은 확장이 지키는 것이라 안의 코드가 돌아갈 수 있고, 화면과 문서가 그렇게 적는다. 계획 모드는 사용자만 켜고 끈다 | 계획만 하는 줄 알고 자리를 비운 사이에 사용자의 이름으로 밖에 무엇이 나가거나 파일이 바뀐다. 보장이라고 믿는다 | 승인 상태 순서 단위. 상태 전이 단위. 진짜 pi와 가짜 모델 | 놓친 mutant 0 | M7 |
 | CP-20 **(새로 더함, 소유자 승인 전)** | 안에서 온 것 가운데 원격 MCP 서버에 닿는 것은 승인했거나 `allow`에 이름이 있는 호출의 도구 이름과 인수뿐이다. **`allow`에 이름이 있는 호출은 승인도 승인 기록도 없이 나간다.** 대신 대화에 한 줄이 먼저 남고, 사용자의 메시지 하나에 정한 수까지만 나가고, 중단한 뒤와 계획하는 동안에는 나가지 않는다. 서버의 답에서 안에 닿는 것은 도구의 목록과 그 호출의 결과뿐이다 | 안의 코드가 사용자의 이름으로 묻지 않은 일을 한다. 서버가 안으로 요청을 보낸다 | 표의 줄마다 어긋나는 가짜 서버, 진짜 pi로 한 바퀴 | 놓친 mutant 0(요청과 답의 해석) | M7 |
 | CP-21 **(새로 더함, 소유자 승인 전)** | 갈라내기와 되돌리기는 사용자의 파일, commit, 대화를 잃지 않는다. 앞 세션은 그대로 남고, 새 세션의 모델은 고른 메시지부터를 모른다. 파일은 사용자가 본 목록에서 고른 것만, 본 그대로일 때만 바뀐다. 에이전트의 편집 도구가 고치지 않은 파일은 처음에 골라 두지 않는다. 바꾸기 전에 돌아가는 길이 디스크에 있고, 30일 동안 남는다. 도중에 멈추면(kill, 가득 찬 디스크) 다음 시작이 무엇이 되돌아갔고 무엇이 아닌지 말하고, 그 상태에서도 취소할 수 있다 | 사용자의 일이 사라진다. 되돌렸다고 믿는다 | 진짜 세션을 단계마다 `kill -9`, 작은 디스크, 그 사이 바뀐 파일, 이상한 이름, 옆 세션 | 고르는 규칙의 property, mutant 0(`policy::points`) | M7 |
 | CP-22 **(새로 더함, 소유자 승인 전)** | 원격 MCP 서버의 로그인은 사용자가 누를 때만 시작하고, 브라우저는 로그인하는 곳과 token을 받는 곳, 다르면 결과를 받는 곳까지 보인 뒤 한 번 더 누를 때만 열린다. 그 로그인에 온 답만 받는다. token은 그 주소의 서버에만, refresh token은 그것을 준 로그인 서버에만 간다. 갱신은 모든 세션에서 한 번에 하나다. 로그아웃하면 이 컴퓨터에 남는 것이 없다 | 안의 코드나 다른 프로그램이 사용자의 이름으로 로그인한다. 다른 서비스의 token이 서버에 간다. 갱신이 겹쳐 로그인이 끊긴다 | loopback의 가짜 로그인 서버와 메모리의 가짜 저장소로 틀린 답, 바꿔치기, redirect, 안쪽 주소, 동시 갱신, 단계 사이의 죽음을 만든다. 진짜 로그인 서버와 진짜 Keychain은 시험하지 않는다 | parser의 놓친 mutant 0 | M7 |
@@ -40,6 +40,7 @@
 | CP-28 **(새로 더함, 소유자 승인 전)** | ACP로 붙은 편집기에서는 아무것도 승인되지 않는다. 무엇을 보내도 같고, 승인을 기다린다는 말과 답이 없어 거절됐다는 말은 편집기에 보인다. 편집기가 주는 파일 기능, 터미널, MCP 서버는 쓰지 않는다. 편집기가 보낸 내용은 첨부 파일의 규칙을 지나고, `file:` 주소가 닫힌 파일이면 들어가지 않는다. stdout에는 프로토콜만 나가고, 안에서 온 글은 그림이나 HTML 태그로 그려지지 않는다. 편집기가 죽어도 도는 일은 끝까지 돈다. **빈틈:** 사용자의 권한으로 도는 악의적인 편집기는 막지 못한다. `file:`이 아닌 주소에서 닫힌 파일을 찾는 것과 PieCrust의 줄에 다는 표시는 도움일 뿐이다([ADR 0017](adr/0017-editors-over-acp.md)) | 편집기의 설정이 사용자 대신 승인한다. 샌드박스가 막은 파일이 안으로 들어간다 | 가짜 편집기를 pipe로 이어 진짜 세션 프로세스, 샌드박스, pi로 돌린다. 허락하는 답을 꾸며 보내고, 깨진 줄과 너무 긴 줄을 보내고, 도중에 죽이고, 둘을 붙인다 | 심은 버그를 시험이 잡는다 | M7 |
 | CP-29 **(새로 더함, 소유자 승인 전)** | 훅과 플러그인은 pi와 같은 샌드박스 안에서만 돌고, 사용자가 자기 폴더에 두었거나 이름, 온 곳, 명령을 보고 켠 바로 그 내용만 돈다. 저장소의 훅은 돌지 않는다. 훅은 승인에 답하지 못하고, 정책을 넓히지 못하고, 밖의 경고를 지우지 못한다. 훅의 말은 PieCrust의 말이나 사용자의 말로 그려지지 않는다. 훅은 안전장치가 아니고 화면이 그렇게 말한다([ADR 0018](adr/0018-hooks-and-plugins.md)) | 저장소를 여는 것만으로 남의 명령이 돈다. 에이전트가 다음 세션에 남는다. 훅의 허락으로 묻지 않은 일이 나간다 | 진짜 pi와 가짜 모델로 저장소의 설정, 안에서의 쓰기, 읽기, 네트워크, `allow`를 준 뒤의 승인을 본다. parser 단위와 property | parser의 놓친 mutant 0 | M7 |
 | CP-30 **(새로 더함, 소유자 승인 전)** | 세션의 내용은 사용자가 그 세션에서 **마지막으로 고른** 모델의 제공사에만 간다. 고른 때부터 그렇고, pi가 아직 받아들이지 않았거나 실패했어도 앞의 제공사로 새 요청이 나가지 않는다. 키를 읽는 동안에는 아무 데도 가지 않는다. 이미 오고 있는 답은 끝까지 온다. pi나 안의 코드가 하는 말은 아무것도 열지 않는다. 갈라내거나 다시 연 세션도 사용자가 마지막으로 고른 모델로 가고, 그 모델이 표에 없어졌으면 고를 때까지 아무 데도 가지 않는다. 키는 표에 적힌 자기 제공사의 host와 경로에만 붙고, 그 제공사의 모델에만 쓴다. 표에 없는 모델과 모르는 필드는 나가지 않는다([ADR 0019](adr/0019-model-makers.md)). | 고르지 않은 회사로 코드가 나간다. 키가 다른 회사로 간다 | 제공사마다 표식 키를 심고 도착한 요청을 비교. 거짓말하는 pi, 고른 모델을 받아들이지 않는 pi, 안에서 고친 세션 파일. 진짜 pi와 가짜 서버로 표의 모델 전부 | mutant 0 | M7 |
+| CP-33 **(새로 더함, 소유자 승인 전)** | A pull request opens only when the user presses the button after all of its text was on the screen, and what goes out is what was shown. Code inside cannot cause any request to GitHub's API. The only requests are those in the table of [ADR 0023](adr/0023-pull-requests.md), and only for a repository that the policy lists and this session has pushed to. The token goes only to `api.github.com` and follows no redirect. After a lost answer nothing is sent again by itself. CI is read only while its screen can be seen, and what is unknown or not visible is never called passed. Text from GitHub is cleaned before it is shown, and reaches the agent only when the user gives it, marked as the words of others. **Gaps:** the branch can move between the last look and the pull request. Checks of other apps are not visible | Words that the user has not read go out in their name. Two pull requests open. A failed CI passes for a good one | Compare what reaches a fake GitHub with what was shown. Lost answers, redirects, answers that lie | Properties of the requests and answers, no missed mutant | M7 |
 | CP-31 **(new, not yet approved by the owner)** | Only the user sets a goal, in a UI. Whether the next run is sent is decided outside the sandbox, and never more runs than the user set. A stop ends the goal also between two runs. No new run starts when no UI is attached, in plan mode, at the cost limit, after the model ended with an error, or after the session was opened again. A run that goes on does not stand in for an approval and does not fill the number of MCP calls that go out without asking again. That the goal is reached is shown only as the agent's word ([ADR 0022](adr/0022-goal-and-side-question.md)). **Gap:** the length of one run is not limited | It runs without end and spends money while the user is away. The user believes that it has stopped. The user believes that something is reached that is not | Unit and property tests of the order of states. With real pi and the fake model: one full round, a stop, a UI that leaves, opening again | 0 missed mutants | M7 |
 | CP-32 **(new, not yet approved by the owner)** | Only the user asks a side question, in a UI, and it goes to the chosen model within the cost limit. Question and answer do not enter the conversation, pi's record, the saved conversation or the next request. A tool that the model calls is not run. It does not stop or change a run that goes on ([ADR 0022](adr/0022-goal-and-side-question.md)). **Gap:** keeping it out of pi's record is the job of the extension inside | What was asked on the side turns the work in another direction or stays in the record. Money goes out that is not counted | With real pi and the fake model: ask during a run, and look at the requests that arrive and at the records on disk | 0 missed mutants | M7 |
 
@@ -90,6 +91,8 @@ M7의 터미널이 더한 것은 CP-23과 다른 CP의 터미널 부분이다. `
 M7의 웹 검색이 더한 것은 CP-27이다([ADR 0020](adr/0020-web-search.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::search`의 테스트는 검색어, 횟수, 새로 쓴 요청, 답을 본다. `proxy`의 테스트는 가짜 API에 도착한 것을 목록과 비교하고, 목록을 적는 동안 끄거나 디스크가 찬 경우를 넣는다. `boundary`의 테스트는 디스크의 목록을 본다. `assembly`의 테스트는 진짜 pi와 안의 도구로 검색하고, 안의 코드가 켜려고 하는 여러 모양과 다시 연 세션을 넣고, 가짜 API에 도착한 검색어를 사용자의 목록과 비교한다. TUI의 테스트는 켜는 질문이 다 보일 때만 켜지는지 본다. GUI의 테스트도 같고, 질문이 뜻을 잃으면 없어지는지, 환경을 읽지 못해도 끌 수 있는지 본다.
 
 M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-makers.md)). 소유자가 아직 승인하지 않은 새 불변식이다. `policy::makers`의 테스트는 표를 본다: 제공사마다 host와 키의 header, 모델, 화면의 이름, 터널. `proxy`의 테스트는 가짜 서버 둘에 도착한 것을 비교하고, 열지 않은 제공사의 host를 묻지도 않는지 본다. `session`의 테스트는 진짜 pi로 모델을 바꾸고, 거짓말하는 pi와 안에서 고친 세션 파일로는 열리지 않는지, 키를 읽지 못하면 모델이 그대로인지 본다. pi가 고른 모델을 받아들이지 않게 해 두고 앞의 제공사로 나가지 않는지도 본다. 첫 모델의 키가 없는 세션이 고르기 전에 아무 데도 보내지 않는지도 본다. `core`와 `tui`의 테스트는 문서가 말하지 않은 것을 화면이 그렇게 적는지, 키 없는 제공사를 고를 수 있는 것처럼 보이지 않는지 본다. `gui`의 테스트는 메뉴와 키 화면에서 같은 것을 보고, 키 화면에 입력란이 없는지 본다. 표의 모델 전부는 `testkit`이 진짜 pi로 돌린다(`cp16_model_in_the_menu_sends_what_the_proxy_refuses`). Chat 프로토콜의 아홉 제공사는 `policy/tests/chat.rs`가 본다: 제공사가 스스로 찾거나 여는 도구와 주소가 어느 자리에서든 거부되는지, 답의 길이를 묶는 필드가 없으면 나가지 않는지, `usage`의 여러 모양을 바르게 세는지. Responses 프로토콜의 OpenAI, xAI, Meta는 `policy/tests/responses.rs`가 본다: 답을 저장하지 말라는 말이 언제나 붙는지, 대화 속에 든 도구 정의와 서버 도구의 항목이 거부되는지, 긴 입력의 값과 xAI의 묶이지 않는 생각을 세는지. `policy/tests/google.rs` covers `generateContent` of Google: that the tools Google runs itself and `fileData` are refused, that the model in the path leaves only under a name of the table, that `store: false` is always added, that nothing leaves without a number that bounds the answer, and that the `usage` that comes with every chunk counts the thinking too. `policy/tests/router.rs` covers OpenRouter: that it always writes the one company of the table and that nothing dearer than the table is taken, that a search switched on in the account is off, that a `provider` from inside and the tools OpenRouter runs itself are refused, and that the count uses the price and the longest answer of the table. One conversation of real pi is covered by `cp30_conversation_over_a_router_goes_to_another_company`.
+
+Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant that the owner has not approved yet. The tests of `policy::pull` look at the eight requests, at what each answer is taken for, and at the text for the agent. Those of `proxy` compare what reaches a fake API: nothing from inside, one pull request after a lost answer, no token along with a redirect, no request during a pause. The test of `session` goes the whole way with the real pi and sandbox, from a push that the user approves to the log of a failed job. No test connects to GitHub.
 
 | CP | 테스트 | OS |
 |---|---|---|
@@ -2969,6 +2972,56 @@ M7의 모델 제공사가 더한 것은 CP-30이다([ADR 0019](adr/0019-model-ma
 | CP-30 | `cp30_silent_credential_store_is_asked_for_one_maker_after_the_other` | macos |
 | CP-30 | `cp30_silent_credential_store_is_asked_for_one_maker_after_the_other` | linux |
 | CP-30 | `cp30_maker_without_a_key_looks_usable` | all |
+| CP-33 | `cp33_request_is_none_of_the_eight` | all |
+| CP-33 | `cp33_request_goes_to_a_repository_without_a_push` | all |
+| CP-33 | `cp33_pull_request_differs_from_what_was_shown` | all |
+| CP-33 | `cp33_pull_request_of_another_repository_counts` | all |
+| CP-33 | `cp33_answer_about_something_else_is_believed` | all |
+| CP-33 | `cp33_answer_that_says_nothing_counts_as_a_refusal` | all |
+| CP-06 | `cp06_missing_right_is_not_named` | all |
+| CP-33 | `cp33_limit_of_github_is_taken_for_a_refusal` | all |
+| CP-33 | `cp33_unknown_check_counts_as_passed` | all |
+| CP-33 | `cp33_list_that_goes_on_looks_whole` | all |
+| CP-33 | `cp33_ci_that_has_ended_is_read_again_and_again` | all |
+| CP-33 | `cp33_log_is_fetched_from_anywhere` | all |
+| CP-33 | `cp33_log_closes_its_fence_or_loses_its_mark` | all |
+| CP-33 | `cp33_log_closes_its_fence_once_it_is_cleaned_again` | all |
+| CP-33 | `cp33_any_answer_passes_or_opens_something` | all |
+| CP-33 | `cp33_any_log_leaves_its_fence` | all |
+| CP-33 | `cp33_any_draft_is_sent_as_shown` | all |
+| CP-33 | `cp33_code_inside_makes_a_request_to_the_api` | all |
+| CP-33 | `cp33_pull_request_leaves_without_its_form_or_its_line` | all |
+| CP-33 | `cp33_lost_answer_opens_a_second_pull_request` | all |
+| CP-33 | `cp33_window_that_closes_forgets_what_was_sent` | all |
+| CP-33 | `cp33_branch_that_moved_is_sent_unsaid` | all |
+| CP-33 | `cp33_reading_goes_on_past_the_limit_of_github` | all |
+| CP-33 | `cp33_every_window_reads_the_same_ci_again` | all |
+| CP-33 | `cp33_unchanged_answer_is_asked_for_without_its_tag` | all |
+| CP-06 | `cp06_github_token_follows_a_redirect` | all |
+| CP-33 | `cp33_log_comes_from_this_machine_or_without_an_end` | all |
+| CP-33 | `cp33_api_is_asked_although_it_must_not_be` | all |
+| CP-33 | `cp33_sentence_about_a_pull_request_is_missing_or_false` | all |
+| CP-33 | `cp33_pull_request_from_a_session_needs_no_push_or_is_not_told` | macos |
+| CP-33 | `cp33_pull_request_from_a_session_needs_no_push_or_is_not_told` | linux |
+| CP-33 | `cp33_lost_answer_reaches_the_user_as_a_refusal` | macos |
+| CP-33 | `cp33_lost_answer_reaches_the_user_as_a_refusal` | linux |
+| CP-33 | `cp33_proposed_text_is_not_the_newest_one_that_the_tool_took` | all |
+| CP-33 | `cp33_words_that_are_sent_differ_from_what_was_shown` | all |
+| CP-33 | `cp33_ci_is_read_again_by_itself_when_it_has_ended` | all |
+| CP-33 | `cp33_pull_request_is_sent_before_all_of_it_was_shown` | all |
+| CP-33 | `cp33_confirmation_that_was_edited_counts_as_read` | all |
+| CP-33 | `cp33_hostile_words_reach_the_screen_or_are_sent` | all |
+| CP-33 | `cp33_ci_is_read_while_nobody_looks` | all |
+| CP-33 | `cp33_log_of_a_failed_job_is_sent_unread` | all |
+| CP-33 | `cp33_long_line_loses_a_letter_on_the_screen` | all |
+| CP-33 | `cp33_window_without_room_for_a_letter_counts_as_read` | all |
+| CP-33 | `cp33_mark_moves_to_another_button_when_an_answer_comes` | all |
+| CP-33 | `cp33_press_from_before_the_log_sends_it` | all |
+| CP-33 | `cp33_gui_pull_request_is_sent_before_all_of_it_was_shown` | all |
+| CP-33 | `cp33_gui_confirmation_that_was_edited_counts_as_read` | all |
+| CP-33 | `cp33_gui_hostile_words_reach_the_screen_or_are_sent` | all |
+| CP-33 | `cp33_gui_ci_is_read_while_nobody_looks` | all |
+| CP-33 | `cp33_gui_log_of_a_failed_job_is_sent_unread` | all |
 | CP-04 | `cp04_folder_of_its_own_runs_what_the_repository_names` | macos |
 | CP-04 | `cp04_folder_of_its_own_runs_what_the_repository_names` | linux |
 | CP-04 | `cp04_session_in_a_folder_of_its_own_changes_the_users_or_another_branch` | macos |

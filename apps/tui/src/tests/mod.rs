@@ -20,6 +20,7 @@ mod makers;
 mod memory;
 mod other_pages;
 mod plugins;
+mod pull;
 mod redraw;
 mod review;
 mod search;

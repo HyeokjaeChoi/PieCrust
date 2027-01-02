@@ -196,6 +196,7 @@ trusted (user's rights)
                       core state, boundary, policy, approval records
                       approved host commands ──► docker, xcrun ... (no isolation)
                       proxy: checks the session token, LLM key per maker, git credentials, domains
+                      GitHub API for pull requests and CI, only on the user's press
         │ stdin/stdout/stderr all pipes              ▲ network: proxy, loopback ports written in the policy
 ────────┼───────────────── sandbox boundary ─────────┼────────────
         ▼                                             │
@@ -255,6 +256,8 @@ Why it is set up this way is in [ADR 0004](adr/0004-boundary-crossings.md).
 **What narrowing fetch makes impossible.** A fetch that gives only a commit ID, some submodules pinned to a commit that is not the tip of a branch or tag, and partial clone using `--filter`. A new partial clone receives everything, and an existing one cannot receive the missing files. git shows the reason.
 
 **What was confirmed** ([S4](evidence/m0-s4-approvals-push-llm.md)). GitHub accepted a push that was held for 420 seconds and then approved, and locally up to 1800 seconds worked. The remote is connected **after** approval. GitHub cuts off an upload that only starts and then stops at 10 seconds. A refusal is done with HTTP 200 and git's `ng` response. With 403 the user does not see the reason.
+
+**Pull requests and CI.** These are no `Action`, because nothing inside asks for them. The user opens a pull request for a pushed branch from a form, and the session process sends GitHub's API one of eight fixed requests. No route of the proxy leads there ([ADR 0023](adr/0023-pull-requests.md), CP-33).
 
 **Host commands**
 
@@ -848,6 +851,7 @@ The screen uses the alternate screen and the app holds the conversation record. 
 
 - **Runtime environment.** Paths read and written, allowed domains, hosts approved in this session, repositories that can be pushed to, ports, sandbox, program versions. All are values confirmed outside. Versions are read from installed files without running programs. Secrets and where they are do not show. The place to turn web search on and off and the list of this session's search queries are here too ([ADR 0020](adr/0020-web-search.md)).
 - **git.** The difference between branch and upstream (as of the last fetch), where this session's commits are and why they were kept aside, the result of push, the command to fetch kept commits. The result of push comes only from approval records. "Request a commit" and "request PR text" only put text into the input box. No branch switching, ref deletion or fetch.
+- **Pull requests and CI.** The user opens a pull request for a branch that this session has pushed, sees the GitHub Actions and commit statuses of its commit, and can hand the end of a failed log to the agent. The agent only proposes the title and body ([ADR 0023](adr/0023-pull-requests.md), CP-33).
 - **Model and cost.** Choose the model and reasoning effort, and see tokens, context, cost, compaction and retries. What is chosen stays in the session and is the same when reopened. Model and tokens are values pi says. Cost is an estimate that the proxy counts from the API's `usage`, and the proxy keeps the session's limit too. Only the fast mode and the fallback model for refusals that the user chose are written into requests by the proxy ([ADR 0015](adr/0015-cost-limit.md), CP-26).
 
 On top of that there is one more entrance that the six tracks share.
@@ -893,7 +897,7 @@ What M7 released is in section 8.10. The below stays left out.
 - Only the harness layer features in M7's list are made. ACP was put in in M7 ([ADR 0017](adr/0017-editors-over-acp.md)).
 - Terminal, subagents, MCP OAuth login. The owner has not decided yet. Web preview was decided to be added as a built-in browser ([design](design-browser.md)).
 - A mode that turns approvals off, an "always allow" button, interactive host commands.
-- Adding write paths or loopback ports during a session. git remotes outside GitHub. Server tools of the LLM API; only search is done with a request made outside ([ADR 0020](adr/0020-web-search.md)). The GitHub API through the proxy, Git LFS, tags, branch deletion.
+- Adding write paths or loopback ports during a session. git remotes outside GitHub. Server tools of the LLM API; only search is done with a request made outside ([ADR 0020](adr/0020-web-search.md)). Calls to the GitHub API from inside; the user's own pull requests and CI go out from outside ([ADR 0023](adr/0023-pull-requests.md)). Git LFS, tags, branch deletion.
 - A resident daemon that outlives sessions, remote access, a settings screen.
 - Coverage gates, screen pixel comparison, time-based performance gates, real model calls in PRs.
 - Regular CI for Intel macOS, arm64 Linux, arm64 Windows. Turned on when users of that platform appear.

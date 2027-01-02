@@ -135,6 +135,10 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/pi-extension/src/features/todo/index.ts"),
     ),
     (
+        "features/pull-request/index.ts",
+        include_str!("../../../packages/pi-extension/src/features/pull-request/index.ts"),
+    ),
+    (
         "features/remember/index.ts",
         include_str!("../../../packages/pi-extension/src/features/remember/index.ts"),
     ),
@@ -698,6 +702,7 @@ async fn begin(
         commits.has(commit)
     });
     let (tell, unasked) = mpsc::channel(WAITING_NEWS);
+    let lines = tell.clone();
     let (approvals, driver) = part(move || {
         let approving = Approvals::start(
             session.clone(),
@@ -815,6 +820,8 @@ async fn begin(
         models: proxy.models(),
         search: search.clone(),
         mcp: mcp.clone(),
+        pulls: proxy.pulls(),
+        lines,
     };
     let servers = Servers {
         proxy: proxy.servers(),

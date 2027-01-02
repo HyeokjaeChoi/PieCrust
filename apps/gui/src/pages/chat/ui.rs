@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use piecrust_client::attach::{Waiting, listed, written};
 use piecrust_client::files::{Files, Mark};
+use piecrust_client::pull::LOG_UNREAD;
 use piecrust_client::slash::Offer;
 use piecrust_client::{Command, OPENING, State, VimKey, latin, size, tool_row};
 use piecrust_core::{Item, ItemId, Progress, Sourced, Text, Tool, ToolState, Turn};
@@ -1268,7 +1269,12 @@ fn send<S>(state: &mut S, port: Port<S, Chat>, steers: bool, tx: &mut Tx) {
     if (port.get_mut)(state).stop_dictating() {
         return;
     }
-    let seat = (port.get)(state).seat;
+    let pressed = pressed_at(tx);
+    let chat = (port.get_mut)(state);
+    if chat.log.holds(pressed) {
+        return chat.say(LOG_UNREAD);
+    }
+    let seat = chat.seat;
     let instead = match seat.state {
         _ if seat.opening => None,
         State::Lost => Some(Request::Again),

@@ -613,7 +613,7 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             "브랜치",
             'b',
             Some(Ask::Git),
-            ("이 세션의 커밋", "따로 보관한 커밋", 3),
+            ("이 세션의 커밋", "따로 보관한 커밋", 4),
         ),
         (
             "지침과 기억",
@@ -827,7 +827,7 @@ fn cp04_gui_copies_another_command_than_the_shown_one() {
     known.commits.clear();
     known.kept.truncate(1);
     for dark in [false, true] {
-        let mut ui = Ui::with(WIDE, dark, Session::default());
+        let mut ui = Ui::with((WIDE.0, 1400.0), dark, Session::default());
         let clipboard = clipboard::memory();
         ui.window.use_clipboard(&clipboard);
         ui.click("button", "브랜치");
