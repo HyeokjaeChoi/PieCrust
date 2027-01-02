@@ -371,6 +371,7 @@ tests! {
         cp08_dropped_session_leaves_its_files
         cp08_files_of_a_session_outlive_it
         cp08_session_gets_a_port_that_a_survivor_knows
+        #[cfg(target_os = "macos")] cp08_slow_end_is_not_told_or_told_at_every_start
         cp08_survivor_reaches_files_or_the_next_session
         cp08_abort_leaves_the_command_running
         cp08_abort_that_comes_after_its_run_ends_a_server
@@ -520,6 +521,8 @@ pub(crate) fn main() -> ExitCode {
     let own: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = own.iter().map(String::as_str).collect();
     let done = match *arguments {
+        #[cfg(target_os = "macos")]
+        ["try", ..] if cp08::sees_no_processes(&own) => Err("cannot start again".to_owned()),
         ["try" | "watch" | "host" | "read" | "put", ..] => return piecrust_sandbox::inside(),
         // As a UI starts it. nextest asks for the tests with more than this one argument.
         ["serve", ..] | ["--list" | "--kept" | "--doctor"] => program::be_the_program(&own),
