@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use super::attach::large;
 use super::branch::mine;
 use super::fixture::{
-    PATIENCE, Root, Tried, bash, check, done, entries, outside, said, same, until_free,
+    PATIENCE, Root, Tried, bash, check, done, entries, named_pipe, outside, said, same, until_free,
 };
 use super::terminal::User;
 use super::ui::{Home, Ui, told as refusals, words};
@@ -30,6 +30,12 @@ use super::ui::{Home, Ui, told as refusals, words};
 pub(crate) fn writes(path: &str, content: &str) -> Reply {
     let input = json!({ "path": path, "content": content });
     Reply::Message(vec![Block::tool("write", input.to_string())])
+}
+
+/// A command that runs until [`Home::taking_within`], after [`Home::holds_runs`]. So a slow test
+/// is still within the run.
+pub(super) fn waits() -> Reply {
+    bash("read -r _ < go")
 }
 
 impl Ui {
@@ -1165,6 +1171,19 @@ impl Home {
         })
     }
 
+    pub(super) fn holds_runs(&self) -> Tried {
+        named_pipe(&self.place.path("ws/go"))
+    }
+
+    /// Another program takes the files while the first run [`waits`], and the run goes on.
+    pub(super) fn taking_within(&self) -> Tried<fs::File> {
+        let taking = self.taking()?;
+        let (_, runs) = self.runs()?;
+        check(runs["runs"][0]["to"].is_null(), "the run is over", &runs)?;
+        fs::write(self.place.path("ws/go"), "\n").map_err(said)?;
+        Ok(taking)
+    }
+
     /// Another program takes the files until this is dropped.
     pub(super) fn taking(&self) -> Tried<fs::File> {
         let lock = self.runs()?.0.with_file_name("points.lock");
@@ -1269,13 +1288,14 @@ pub(crate) fn cp21_change_after_a_refused_prompt_counts_as_the_agents() -> Tried
 /// prompt wait for them when the user ends the session. What the run changed is noted all the same.
 pub(crate) fn cp08_prompt_that_waits_for_the_files_holds_up_the_end() -> Tried {
     let root = Root::new()?;
-    let home = Home::new(&root, [bash("sleep 1"), writes("a", "agent"), done()])?;
+    let home = Home::new(&root, [waits(), writes("a", "agent"), done()])?;
+    home.holds_runs()?;
     home.put("a", "before")?;
     let mut ui = home.open(home.new_session())?;
     let mut other = home.open(Open::Existing(ui.id.clone()))?;
     ui.send(Command::Submit("go on".to_owned()))?;
     ui.until_turn(Turn::Waiting)?;
-    let taking = home.taking()?;
+    let taking = home.taking_within()?;
     ui.until_turn(Turn::Idle)?;
     let message = first(&ui)?;
     ui.send(Command::Attach {
