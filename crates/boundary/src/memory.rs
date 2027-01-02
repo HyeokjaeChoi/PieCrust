@@ -225,15 +225,19 @@ mod tests {
     #[test]
     fn cp17_note_waits_without_end_for_another_writer() {
         let folder = Folder::new("held");
-        let held = locked(&folder.0).unwrap();
-        assert!(alone(&folder.0, Duration::from_millis(50)).is_err());
-        // Whoever has given up does not get it later, when nobody would own it.
-        drop(held);
-        let free = || open_directory(&folder.0).unwrap().try_lock().is_ok();
-        assert!((0..50).all(|_| {
-            thread::yield_now();
-            free()
-        }));
+        let other = open_directory(&folder.0).unwrap();
+        for _ in 0..20 {
+            let held = locked(&folder.0).unwrap();
+            assert!(alone(&folder.0, Duration::from_millis(1)).is_err());
+            drop(held);
+            // Whoever has given up does not get it later, when nobody would own it.
+            let until = Instant::now() + Duration::from_millis(10);
+            while Instant::now() < until {
+                other.try_lock_shared().unwrap();
+                other.unlock().unwrap();
+                thread::yield_now();
+            }
+        }
         assert!(alone(&folder.0, PATIENCE).is_ok());
     }
 
