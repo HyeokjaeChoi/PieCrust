@@ -5,8 +5,8 @@ mod model;
 
 use std::convert::Infallible;
 use std::pin::Pin;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 use std::task::{Context, Poll};
 use std::thread;
 use std::time::Duration;
@@ -19,7 +19,7 @@ use piecrust_policy::makers::{ANTHROPIC, Maker, of};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use tokio::task::JoinSet;
+use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::{self, Instant, timeout};
 use tokio_rustls::server::TlsStream;
 
@@ -609,30 +609,23 @@ async fn cp26_request_that_has_waited_goes_to_a_maker_that_is_not_chosen() {
 /// An API that says something now and then is not silent, however long its answer takes, and who
 /// waits for the end of it does not wait for an API.
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "on a clock that stands still, which jumps to the end of each pause"
-)]
 async fn cp26_long_answer_or_a_long_wait_is_taken_for_silence() {
     let authority = Authority::new();
-    let is_slow = Arc::new(AtomicBool::new(true));
+    let (say, orders) = mpsc::channel::<()>(1);
+    let orders = Mutex::new(Some(orders));
     let serve = move |mut stream: TlsStream<TcpStream>| {
-        let pauses = if is_slow.swap(false, Ordering::Relaxed) {
-            5
-        } else {
-            0
-        };
+        // Only the first answer is a long one.
+        let orders = orders.lock().unwrap().take();
         async move {
             read_request(&mut stream).await;
             let whole = answer(OPUS, "end_turn", r#""output_tokens":7"#);
             let (begin, end) = whole.split_at(STREAM.len() + start(OPUS).len());
             stream.write_all(begin.as_bytes()).await.unwrap();
-            for _ in 0..pauses {
-                time::sleep(Duration::from_secs(200)).await;
-                stream
-                    .write_all(event("ping", "").as_bytes())
-                    .await
-                    .unwrap();
+            if let Some(mut orders) = orders {
+                while orders.recv().await.is_some() {
+                    let ping = event("ping", "");
+                    stream.write_all(ping.as_bytes()).await.unwrap();
+                }
             }
             stream.write_all(end.as_bytes()).await.unwrap();
         }
@@ -640,27 +633,40 @@ async fn cp26_long_answer_or_a_long_wait_is_taken_for_silence() {
     let address = tls_server(authority.server("api.anthropic.com"), serve).await;
     let world = World::new("", outside(&authority, address)).await;
     world.limit(40_000);
-    let mut clients = [world.connect().await, world.connect().await];
-    for (waiting, client) in clients.iter_mut().enumerate() {
-        client.write_all(&world.request(BODY)).await.unwrap();
-        let mut account = world.spending.account();
-        let runs = account.wait_for(|now| now.held > 0 && now.waiting == waiting);
-        timeout(PATIENCE, runs).await.unwrap().unwrap();
-    }
-    let since = Instant::now();
+    let [mut runs, mut waits] = [world.connect().await, world.connect().await];
+    runs.write_all(&world.request(BODY)).await.unwrap();
+    let mut arrived = Vec::new();
+    hears(&mut runs, &mut arrived, "message_start").await;
+    waits.write_all(&world.request(BODY)).await.unwrap();
+    world.waits(1).await;
+
+    // The clock moves only where the test says so: tokio lets it jump while nothing but sockets is
+    // waited for, and not while a blocking task runs.
     time::pause();
-    let [first, second] = &mut clients;
-    for client in [first, second] {
-        let mut arrived = Vec::new();
-        client.read_to_end(&mut arrived).await.unwrap();
-        time::resume();
-        assert!(since.elapsed() > Duration::from_secs(1_000));
-        assert_eq!(Reply::parse(&arrived).status, 200);
-        assert!(find(&arrived, b"message_stop").is_some(), "it was cut");
-        time::pause();
+    let (_still, until_the_end) = std::sync::mpsc::sync_channel::<()>(0);
+    spawn_blocking(move || until_the_end.recv());
+    for _ in 0..6 {
+        time::advance(Duration::from_secs(200)).await;
+        say.send(()).await.unwrap();
+        hears(&mut runs, &mut arrived, "ping").await;
     }
+    drop(say);
+    runs.read_to_end(&mut arrived).await.unwrap();
+    assert!(find(&arrived, b"message_stop").is_some(), "it was cut");
+    let reply = Reply::read(&mut waits).await;
+    assert_eq!(reply.status, 200);
+    assert!(reply.body.contains("message_stop"), "{}", reply.body);
     time::resume();
     assert_eq!(world.settled().await.guessed, 0);
+}
+
+/// Reads on until one more event with this name has come whole.
+async fn hears(client: &mut TcpStream, arrived: &mut Vec<u8>, name: &str) {
+    let from = arrived.len();
+    let end = format!("event: {name}\n");
+    while find(&arrived[from..], end.as_bytes()).is_none() || !arrived.ends_with(b"\n\n\r\n") {
+        assert_ne!(client.read_buf(arrived).await.unwrap(), 0, "it was cut");
+    }
 }
 
 /// All of an answer whose length is known, from an API that has not closed it yet.
