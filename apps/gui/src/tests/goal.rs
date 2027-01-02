@@ -2,7 +2,7 @@ use piecrust_core::cost::Cost;
 use piecrust_core::status::Order;
 use piecrust_core::step;
 
-use super::pages::inputs;
+use super::pages::{inputs, named, outlines};
 use super::*;
 
 const PANEL: &str = "목표";
@@ -84,6 +84,21 @@ pub(super) fn value(ui: &Ui, field: &str) -> String {
     let tree = ui.window.accessibility_json().to_string();
     let tree = serde_json::from_str(&tree).unwrap();
     find(&tree, field).unwrap_or_else(|| panic!("no field {field}: {tree:#}"))
+}
+
+#[test]
+fn cp12_gui_field_of_several_lines_hides_that_it_has_the_keyboard() {
+    let mut ui = open([]);
+    ui.click("textbox", RUNS);
+    let before = outlines(&ui);
+    ui.click("textbox", FIELD);
+    let [x, y, width, height] = named(&ui, "textbox", FIELD).rect;
+    let (x, y) = (x + width / 2.0, y + height / 2.0);
+    let around = |[left, top, width, height]: [f32; 4]| {
+        (left..left + width).contains(&x) && (top..top + height).contains(&y)
+    };
+    let new = outlines(&ui).into_iter().filter(|it| !before.contains(it));
+    assert_eq!(new.filter(|(rect, _)| around(*rect)).count(), 1);
 }
 
 #[test]

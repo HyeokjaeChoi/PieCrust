@@ -104,6 +104,8 @@ pub(crate) const NOTICE: f32 = 120.0;
 pub(crate) const NOTICE_OPENED: f32 = 260.0;
 /// A tab of the browser.
 pub(crate) const TAB: f32 = 160.0;
+/// The least of an address that tells one from another.
+pub(crate) const ADDRESS: f32 = 160.0;
 /// What a page says beside its picture, and a list of it, take no more room than this and scroll.
 pub(crate) const PAGE_SAYS: f32 = 96.0;
 pub(crate) const PAGE_LIST: f32 = 128.0;

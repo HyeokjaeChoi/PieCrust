@@ -263,18 +263,25 @@ pub(super) fn bar<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
                 .key("browser outside")
         });
     let [shot, pick] = take_from(page, k, port);
+    let takes = row()
+        .key("browser takes")
+        .gap(S1)
+        .children(shot)
+        .children(pick)
+        .children(outside);
+    // In a narrow panel what takes from the page goes below, so that the address can be read.
     row()
         .w_full()
         .px(S2)
         .gap(S1)
         .center_y()
+        .flex_wrap()
+        .justify_end()
         .child(back)
         .child(forward)
         .child(again)
-        .child(address_field(page, k, port).grow(1.0).min_w(0.0))
-        .children(shot)
-        .children(pick)
-        .children(outside)
+        .child(address_field(page, k, port).grow(1.0).min_w(theme::ADDRESS))
+        .child(takes)
 }
 
 /// The buttons that take something of the page into the message, only while a page is there.
@@ -387,7 +394,7 @@ pub(super) fn status<S: 'static>(page: &Page, tab: &Tab, k: &Kit, port: Port<S, 
     let line = row()
         .w_full()
         .px(S4)
-        .gap(S4)
+        .gaps(0.0, S4)
         .min_h(theme::TOOL_ROW)
         .center_y()
         .flex_wrap()

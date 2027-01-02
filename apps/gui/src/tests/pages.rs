@@ -1917,7 +1917,7 @@ fn cp12_gui_words_of_a_card_are_outside_of_it() {
 }
 
 /// The lines that are drawn around something: where, and in which colour.
-fn outlines(ui: &Ui) -> Vec<([f32; 4], [f32; 4])> {
+pub(super) fn outlines(ui: &Ui) -> Vec<([f32; 4], [f32; 4])> {
     let instances = ui.window.instances.iter();
     let lines = instances.filter(|i| i.fill == [0.0; 4] && i.border[3] > 0.0);
     lines.map(|i| (i.rect, i.border)).collect()

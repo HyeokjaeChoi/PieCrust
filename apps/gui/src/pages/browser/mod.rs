@@ -14,7 +14,8 @@ use piecrust_core::{Source, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4, S5};
 use crate::shared::kit::{
-    El, KeyEvent, Kit, Tx, Waker, boxed, button, col, el, paragraph, row, tag,
+    EXTERNAL, El, KeyEvent, Kit, Tx, Waker, boxed, button, col, el, glyphs, icon_button, paragraph,
+    quiet, row, tag,
 };
 use crate::shared::panel::{self, Top, panel};
 use crate::shared::sight::Sight;
@@ -439,19 +440,16 @@ fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
     } else {
         "멈춤"
     };
-    let head = row()
-        .w_full()
-        .gap(S2)
-        .center_y()
-        .child(tag(name.clone(), theme::UI_STRONG, k.fg.neutral))
-        .child(tag(state, theme::SMALL, k.fg.muted));
     let address = server.address.as_deref().map(|address| {
         let address = Text::new(address);
         let words = paragraph(address.as_str(), theme::CODE, k.fg.neutral);
         boxed(k, col().child(words))
     });
     let here = server.running.then(|| {
-        button("열기", k)
+        // Each server has one: its name says which.
+        icon_button(k, &glyphs::ARROW_RIGHT, &format!("{name} 열기"))
+            .help("열기")
+            .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 let address = format!("localhost:{number}/");
                 let open = ToBrowser::Open {
@@ -461,11 +459,10 @@ fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
                 (port.ask)(state, Request::Browser(open), tx);
             })
             .build(k)
-            // Each server has one: its name says which.
-            .label(format!("localhost:{number} 열기"))
     });
     let open = server.running.then(|| {
-        button("내 브라우저에서 열기", k)
+        icon_button(k, &EXTERNAL, "내 브라우저에서 열기")
+            .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| {
                 (port.get_mut)(state).behind = None;
                 (port.ask)(state, Request::Browse(number), tx);
@@ -473,20 +470,24 @@ fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
             .build(k)
     });
     let withdraw = server.address.is_some().then(|| {
-        button("공유 중지", k)
-            .on_press(move |state: &mut S, tx: &mut Tx| {
+        let words = "공유 중지".to_owned();
+        let withdraw = quiet(k, k.bg.default, words.clone(), words).on_press(
+            move |state: &mut S, tx: &mut Tx| {
                 (port.ask)(state, Request::Look(Ask::Withdraw(number)), tx);
-            })
-            .build(k)
+            },
+        );
+        row().w_full().ml(-S2).child(withdraw)
     });
-    let buttons = row()
+    let head = row()
         .w_full()
-        .flex_wrap()
+        .min_h(theme::BUTTON)
         .gap(S2)
-        .mt(S1)
+        .center_y()
+        .child(tag(name.clone(), theme::UI_STRONG, k.fg.neutral))
+        .child(tag(state, theme::SMALL, k.fg.muted))
+        .child(row().grow(1.0))
         .children(here)
-        .children(open)
-        .children(withdraw);
+        .children(open);
     col()
         .key(name.clone())
         .role("group")
@@ -495,5 +496,5 @@ fn one<S: 'static>(server: &Server, k: &Kit, port: Port<S, Page>) -> El {
         .gap(S1)
         .child(head)
         .children(address)
-        .child(buttons)
+        .children(withdraw)
 }

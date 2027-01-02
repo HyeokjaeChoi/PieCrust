@@ -311,20 +311,25 @@ fn cp12_gui_ring_of_a_page_is_cut_or_shows_for_the_mouse() {
         ui.chord(Key::Command(letter), mods);
         answer(&mut ui);
         has_the_keyboard(&ui, control);
-        let [left, top, wide, tall] = ui.region(name);
         let drawn = rings(&ui);
-        let [([x, y, width, height], [x0, y0, x1, y1])] = drawn[..] else {
-            panic!("{name}: {drawn:?}");
-        };
-        assert!(
-            x >= left && y >= top && x + width <= left + wide && y + height <= top + tall,
-            "{name}: {drawn:?} in {:?}",
-            ui.region(name)
-        );
-        assert!(
-            x >= x0 && y >= y0 && x + width <= x1 && y + height <= y1,
-            "{name}: {drawn:?}"
-        );
+        // A title is nothing to press.
+        if control == name {
+            assert_eq!(drawn, [], "{name}");
+        } else {
+            let [left, top, wide, tall] = ui.region(name);
+            let [([x, y, width, height], [x0, y0, x1, y1])] = drawn[..] else {
+                panic!("{name}: {drawn:?}");
+            };
+            assert!(
+                x >= left && y >= top && x + width <= left + wide && y + height <= top + tall,
+                "{name}: {drawn:?} in {:?}",
+                ui.region(name)
+            );
+            assert!(
+                x >= x0 && y >= y0 && x + width <= x1 && y + height <= y1,
+                "{name}: {drawn:?}"
+            );
+        }
 
         let mut ui = filled();
         // The icon also says what waits there.

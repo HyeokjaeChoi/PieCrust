@@ -246,6 +246,7 @@ pub(crate) fn lines_field(input: TextArea, k: &Kit) -> El {
         .border(theme::HAIR, k.stroke.contrast)
         .fill(k.bg.default.rest)
         .radius(k.radius.md)
+        .focus_within_ring(theme::RING, -theme::RING, k.fg.accent)
 }
 
 /// A choice that is on or off, with what it means below its name. All of it can be pressed.

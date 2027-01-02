@@ -15,7 +15,7 @@ use piecrust_core::{Session, Sourced, Text, Turn};
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     El, Kit, STOP, Tx, boxed, col, failed, icon_button, listed, live, meanwhile, paragraph, row,
-    tag, waits_for_another,
+    waits_for_another,
 };
 use crate::shared::panel::{self, Top, details, panel, source_mark};
 use crate::shared::{Port, Request};
@@ -132,7 +132,7 @@ pub(crate) fn view<S: 'static>(
         .filter_map(|(title, source, content)| {
             let content = content?;
             let mark = (from.replace(source) != Some(source)).then(|| source_mark(source, k));
-            Some(section(title, mark, k).child(things(content)))
+            Some(panel::section(title, mark, k).child(things(content)))
         })
         .collect();
     let shown = if shown.is_empty() {
@@ -160,20 +160,6 @@ pub(crate) fn view<S: 'static>(
         // The rows of another session take the place of these, and do not move among them.
         .child(waits_for_another(sections));
     panel(top, k, port.ask, None).child(panel::body(k, "작업의 내용", content))
-}
-
-fn section(title: &'static str, mark: Option<El>, k: &Kit) -> El {
-    let heading = tag(title, theme::UI_STRONG, k.fg.neutral)
-        .role("heading")
-        .level(2);
-    let head = row().w_full().gap(S2).center_y();
-    col()
-        .key(title)
-        .role("group")
-        .label(title)
-        .w_full()
-        .gap(S2)
-        .child(head.child(heading).child(row().grow(1.0)).children(mark))
 }
 
 fn jobs_inside<S: 'static>(
