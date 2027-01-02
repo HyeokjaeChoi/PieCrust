@@ -6,7 +6,7 @@ use piecrust_core::Source;
 use super::Request;
 use super::kit::theme::{self, S1, S2, S3, S4};
 use super::kit::{
-    self, ARROW_LEFT, Color, El, Icon, IntoPressHandler, Kit, SHIELD, Tx, col, disclosure,
+    self, ARROW_LEFT, Color, El, Icon, IntoPressHandler, Kit, SHIELD, Tx, col, disclosure, glyphs,
     icon_button, label, paragraph, row, scrolling, shown_with, tag, unfolding,
 };
 
@@ -35,10 +35,11 @@ pub(crate) struct Top {
     pub(crate) name: &'static str,
     /// Beside the name.
     pub(crate) summary: Option<Summary>,
-    /// Of everything in the panel. `None` if its sections say it themselves.
+    /// Of everything in the panel.
+    /// `None` if its sections say it themselves.
     pub(crate) source: Option<Source>,
-    /// The panel hides the conversation. It needs a way back, and its bar starts that far from
-    /// the edge.
+    /// The panel hides the conversation. It needs a way out, and its bar starts that far from the
+    /// edge.
     pub(crate) covers: Option<f32>,
 }
 
@@ -62,14 +63,26 @@ pub(crate) fn panel<S: 'static>(
     ask: fn(&mut S, Request, &mut Tx),
     buttons: impl IntoIterator<Item = El>,
 ) -> El {
+    with_tabs(top, k, ask, None, buttons)
+}
+
+/// The same with a row of tabs in its bar, beside the name. They get the room that is left.
+pub(crate) fn with_tabs<S: 'static>(
+    top: Top,
+    k: &Kit,
+    ask: fn(&mut S, Request, &mut Tx),
+    tabs: Option<El>,
+    buttons: impl IntoIterator<Item = El>,
+) -> El {
+    // A cross at the end: an arrow at the left goes back inside of a panel, or of a page in it.
     let leave = top.covers.map(|_| {
-        icon_button(k, &ARROW_LEFT, "돌아가기")
+        icon_button(k, &glyphs::CLOSE, "돌아가기")
             .shortcut("Esc")
             .press_on_return(true)
             .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Leave, tx))
             .build(k)
     });
-    barred(top, leave, k, buttons)
+    barred(top, None, k, tabs, buttons, leave)
 }
 
 /// A page inside a panel, which the button at its left leaves for the one before.
@@ -85,10 +98,17 @@ pub(crate) fn inner<S: 'static>(
         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, to(), tx))
         .build(k)
         .key(BACK);
-    barred(top, Some(back), k, None)
+    barred(top, Some(back), k, None, None, None)
 }
 
-fn barred(top: Top, back: Option<El>, k: &Kit, buttons: impl IntoIterator<Item = El>) -> El {
+fn barred(
+    top: Top,
+    back: Option<El>,
+    k: &Kit,
+    tabs: Option<El>,
+    buttons: impl IntoIterator<Item = El>,
+    leave: Option<El>,
+) -> El {
     let Top {
         name,
         summary,
@@ -131,10 +151,11 @@ fn barred(top: Top, back: Option<El>, k: &Kit, buttons: impl IntoIterator<Item =
         .children(back)
         // Clear of the ring around the way back.
         .child(title.ml(if inside { S1 } else { 0.0 }).mr(S1))
-        .child(row().grow(1.0).min_w(0.0).children(summary))
+        .child(row().grow(1.0).min_w(0.0).children(summary).children(tabs))
         // It comes and goes without moving anything, and nothing else is ever in its place.
         .children(source.map(|source| source_mark(source, k)))
-        .children(buttons);
+        .children(buttons)
+        .children(leave);
     col()
         .key(name)
         .role("region")

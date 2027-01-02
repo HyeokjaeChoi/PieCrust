@@ -1094,6 +1094,41 @@ fn cp12_gui_question_or_blocked_host_cannot_be_answered() {
     assert!(ui.shows("TypeError: x is null"), "{:#?}", ui.texts());
 }
 
+/// The question hangs over the page: the page under it is where and as large as it was. What says
+/// where the page comes from stays, also while an element is picked.
+#[test]
+fn cp24_gui_page_moves_for_its_question_or_hides_where_it_comes_from() {
+    let mark = Source::Inside.label();
+    for size in [WIDE, SMALL] {
+        let mut ui = Ui::browsing(size, &running());
+        let page = ui.page();
+        assert!(ui.shows(mark));
+        let mut browser = running();
+        browser.asks = Some(Asks {
+            number: 1,
+            choice: true,
+            field: Some(Text::new("홍길동")),
+            text: Text::new(&"이름을 알려 주세요\n".repeat(200)),
+        });
+        ui.state(&browser);
+        ui.settle();
+        assert_eq!(ui.page(), page);
+        let resized = |said: &ToBrowser| matches!(said, ToBrowser::Watch { .. });
+        assert!(!ui.said().iter().any(resized));
+        assert!(ui.shows(mark) && ui.names("textbox").contains(&"주소".to_owned()));
+        // All of it is ours, from the edge of the page on, and its buttons are in the window.
+        let [_, y, _, height] = ui.rect_of("button", "확인").unwrap();
+        assert!(y > page[1] && y + height <= size.1, "{y} {height} {size:?}");
+        ui.click("button", "취소");
+        assert_eq!(ui.answered(), [ToBrowser::Reply(1, None)]);
+
+        let mut picks = running();
+        picks.picks = true;
+        ui.state(&picks);
+        assert!(ui.shows(mark) && ui.shows("넣을 요소를 누르세요"));
+    }
+}
+
 /// A page may ask just as the user is about to press where its button comes up.
 #[test]
 fn cp24_gui_question_of_a_page_is_answered_yes_before_it_was_seen() {

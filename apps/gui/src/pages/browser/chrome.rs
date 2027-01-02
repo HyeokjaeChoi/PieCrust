@@ -4,17 +4,17 @@
 
 use piecrust_client::browser::{Browser, Go, Tab, ToBrowser, Watched};
 use piecrust_client::memory::HOLD;
-use piecrust_core::Text;
+use piecrust_core::{Source, Text};
 
 use super::{Page, own_name, server_of};
-use crate::shared::kit::theme::{self, S1, S2, S3, S4};
+use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     BACK, BOT, CAMERA, CROSSHAIR, EXTERNAL, El, FORWARD, InputMode, Key, Kit, LiveRegion, RELOAD,
     STOP, TextEdit, TextInput, Tx, WARNING, boxed, col, disclosure, dot, el, faint_button, field,
     glyphs, icon_button, inline, label, mark, paragraph, pressable, primary, quiet, row, scrolling,
     scrolling_marked, secondary, tag, told,
 };
-use crate::shared::panel::{acts, quoted, said};
+use crate::shared::panel::{acts, quoted, said, source_mark};
 use crate::shared::sight::pressed_at;
 use crate::shared::{Port, Request};
 
@@ -149,11 +149,11 @@ pub(super) fn tabs<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El 
         })
         .build(k);
     row()
-        .w_full()
-        .px(S2)
+        .key("browser tabs row")
+        .grow(1.0)
+        .min_w(0.0)
         .gap(S1)
         .center_y()
-        .border_sides([0.0, 0.0, theme::HAIR, 0.0], k.stroke.muted)
         .child(strip)
         .child(plus)
 }
@@ -377,7 +377,14 @@ fn address_field<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> El {
 }
 
 /// The one line that says whose tab it is and where its page is, and what went wrong in it.
-pub(super) fn status<S: 'static>(page: &Page, tab: &Tab, k: &Kit, port: Port<S, Page>) -> El {
+/// `from` is where all of its page comes from, which nothing takes out of sight.
+pub(super) fn status<S: 'static>(
+    page: &Page,
+    tab: &Tab,
+    from: Option<Source>,
+    k: &Kit,
+    port: Port<S, Page>,
+) -> El {
     let words = if tab.web {
         "웹 · 에이전트는 이 탭을 보지 못합니다".to_owned()
     } else {
@@ -422,8 +429,14 @@ pub(super) fn status<S: 'static>(page: &Page, tab: &Tab, k: &Kit, port: Port<S, 
         .child(tag(words, theme::SMALL, k.fg.muted))
         .children(blocked)
         .children(errors);
+    // Beside the line, so that nothing takes its place.
+    let from = from.map(|from| source_mark(from, k).h(theme::TOOL_ROW).shrink_by(0.0));
+    let around = |line: El| {
+        let line = line.grow(1.0).shrink().min_w(0.0);
+        row().w_full().pr(S4).child(line).children(from)
+    };
     if !page.browser.picks || page.on_screen().is_none() {
-        return line;
+        return around(line);
     }
     // In its place and of its size: the page does not move under the pointer.
     let picks = row()
@@ -436,7 +449,7 @@ pub(super) fn status<S: 'static>(page: &Page, tab: &Tab, k: &Kit, port: Port<S, 
         .role("status")
         .live_region(LiveRegion::Polite)
         .child(tag(PICKS, theme::SMALL, k.fg.neutral));
-    col().w_full().child(line.inert()).child(picks)
+    around(col().child(line.inert()).child(picks))
 }
 
 /// The list that is unfolded below the line.
@@ -589,8 +602,16 @@ pub(super) fn elsewhere<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -
     )
 }
 
-/// The question of a page, between our bar and the page, where the page can draw nothing. It is no
-/// approval and does not look like one, and it takes the keyboard from nothing.
+/// Above it is ours, and below it the page's.
+pub(super) fn edge(k: &Kit) -> El {
+    let edge = el().w_full().h(S1).fill(k.bg.basement.rest);
+    let edge = edge.border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.stroke.muted);
+    edge.a11y_hidden()
+}
+
+/// The question of a page. It hangs from our bar over the top of the page, as wide as both and with
+/// the edge of the page at its end: the page stays as it is, and can draw nothing above that edge.
+/// It is no approval and does not look like one, and it takes the keyboard from nothing.
 pub(super) fn question<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) -> Option<El> {
     let asks = page.browser.asks.as_ref()?;
     let whose = match asks.choice {
@@ -633,14 +654,15 @@ pub(super) fn question<S: 'static>(page: &Page, k: &Kit, port: Port<S, Page>) ->
     Some(
         col()
             .w_full()
-            .min_h(0.0)
-            .shrink()
+            .absolute(0.0, 0.0)
+            .max_h_full()
+            .fill(k.bg.default.rest)
             .pt(S1)
-            .pb(S3)
             .gap(S2)
             .child(whose)
             .child(words)
             .children(input)
-            .child(buttons),
+            .child(buttons)
+            .child(edge(k).mt(S1)),
     )
 }

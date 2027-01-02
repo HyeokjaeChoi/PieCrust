@@ -17,7 +17,7 @@ use crate::shared::kit::{
     Align, EXTERNAL, El, KeyEvent, Kit, Tx, WARNING, Waker, col, el, icon_button, live, meanwhile,
     paragraph, path, primary, quiet, row, secondary, tag,
 };
-use crate::shared::panel::{self, Top, about, item, panel, said};
+use crate::shared::panel::{self, Top, about, item, said};
 use crate::shared::sight::Sight;
 use crate::shared::{Port, Request};
 
@@ -378,7 +378,8 @@ pub(crate) fn view<S: 'static>(
         summary: None,
         // That a server runs is the word of code in the sandbox, and so is what its pages show.
         // Nothing of a tab of the web is from there, and its status line says what it is.
-        source: (!web).then_some(Source::Inside),
+        // With a tab the line about it has the mark, so that the tabs have the room up here.
+        source: (!web && shown.is_none()).then_some(Source::Inside),
         covers,
     };
     // At the row of its server, and up here while that row is not in sight: then no scrolling
@@ -391,19 +392,21 @@ pub(crate) fn view<S: 'static>(
         col().key("browser why").w_full().px(S4).mt(S1).child(words)
     });
     let tabs = (!page.browser.tabs.is_empty()).then(|| chrome::tabs(page, k, port));
-    let status = shown.map(|tab| chrome::status(page, tab, k, port));
+    let status = shown.map(|tab| {
+        let from = (!web).then_some(Source::Inside);
+        chrome::status(page, tab, from, k, port)
+    });
     let list = shown.and_then(|_| chrome::list(page, k, port));
+    let asks = chrome::question(page, k, port).map(|asks| asks.key("browser question"));
     // What comes and goes above has keys: the keyboard stays where it is.
-    panel(top, k, port.ask, None)
+    panel::with_tabs(top, k, port.ask, tabs, None)
         .children(why)
-        .children(tabs.map(|tabs| tabs.key("browser tabs row")))
-        .child(chrome::bar(page, k, port).key("browser bar").mt(S2))
+        .child(chrome::bar(page, k, port).key("browser bar"))
         .children(status.map(|status| status.key("browser status")))
         .children(list.map(|list| list.key("browser list")))
         .children(chrome::notice(page, k, port).map(|notice| notice.key("browser notice")))
         .children(chrome::elsewhere(page, k, port).map(|open| open.key("browser elsewhere")))
-        .children(chrome::question(page, k, port).map(|asks| asks.key("browser question")))
-        .child(place(servers, page, k, port, what))
+        .child(place(servers, page, k, port, what).children(asks))
 }
 
 fn warned((port, why): &(u16, Text), k: &Kit) -> El {
@@ -465,10 +468,7 @@ fn place<S: 'static>(
         }
         Place::Servers => servers_list(servers, page, k, port),
         Place::Page => {
-            // Above the line is ours, and below it the page's with the ring around it.
-            let edge = el().h(S1).fill(k.bg.basement.rest);
-            let edge = edge.border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.stroke.muted);
-            return framed(edge, screen::view(page, k, port), port);
+            return framed(chrome::edge(k), screen::view(page, k, port), port);
         }
     };
     sized(content, port)
