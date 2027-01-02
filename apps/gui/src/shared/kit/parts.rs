@@ -85,6 +85,45 @@ pub(crate) fn coded(words: &str, font: TextStyle, color: rune::Color) -> El {
     paragraph(all, font, color).spans(spans)
 }
 
+/// The same with the marks left in, for words that are shown letter for letter.
+pub(crate) fn literal(words: &str, font: TextStyle, color: rune::Color) -> El {
+    let marks: Vec<usize> = words.match_indices('`').map(|(at, _)| at).collect();
+    let spans = match marks.as_chunks::<2>() {
+        (pairs, []) => pairs.iter(),
+        _ => [].iter(),
+    };
+    let spans = spans.map(|[from, to]| Span::new(*from, to + 1).mono());
+    paragraph(words, font, color).spans(spans.collect::<Vec<_>>())
+}
+
+/// A sentence of ours with names in it that somebody else chose, as `quoted` writes them. They
+/// stand in the code font, without the marks around them. What does not show is still an escape in
+/// them, and a screen reader hears the marks.
+pub(crate) fn foreign(words: &str, font: TextStyle, color: rune::Color) -> El {
+    let (mut all, mut spans, mut begun) = (String::new(), Vec::new(), None);
+    let mut rest = words.chars();
+    while let Some(letter) = rest.next() {
+        match (letter, begun) {
+            ('"', None) => begun = Some(all.len()),
+            ('"', Some(from)) => {
+                spans.push(Span::new(from, all.len()).mono());
+                begun = None;
+            }
+            (letter, _) => {
+                all.push(letter);
+                // In a name it stands before what is no end of it.
+                if begun.is_some() && letter == '\\' {
+                    all.extend(rest.next());
+                }
+            }
+        }
+    }
+    if begun.is_some() {
+        return paragraph(words, font, color);
+    }
+    paragraph(all, font, color).spans(spans).label(words)
+}
+
 /// Where the Korean words are that a line should not break, as it does not break Latin ones. rune
 /// would let them run over the edge, so the long ones are not here.
 fn korean_words(text: &str) -> Vec<Range<usize>> {
@@ -296,16 +335,32 @@ pub(crate) fn check<S: 'static>(
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let words = |words: &str, font, color| paragraph(words, font, color).selectable(false);
-    // The middle of its first line is at the middle of the box.
     let text = col()
-        .w_full()
-        .mt((theme::CHECK - theme::UI.line_height) / 2.0)
         .child(words(name, theme::UI, k.fg.neutral))
         .child(words(about, theme::ABOUT, k.fg.muted));
+    check_row(k, name, about, text, on, toggle)
+}
+
+/// The same with other words beside the box, such as prices in columns. Assistive technology
+/// hears `name` and `about`.
+pub(crate) fn check_row<S: 'static>(
+    k: &Kit,
+    name: &str,
+    about: &str,
+    content: El,
+    on: bool,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    // The middle of its first line is at the middle of the box.
+    // The box gives its words no more room than they ask for.
+    let content = content
+        .w(theme::MEASURE)
+        .max_w_full()
+        .mt((theme::CHECK - theme::UI.line_height) / 2.0);
     Checkbox::new(on)
         .label(name)
         .description(about)
-        .content(text)
+        .content(content)
         // So that it is no wider than its place.
         .wrap_anywhere()
         .on_toggle_tx(toggle)

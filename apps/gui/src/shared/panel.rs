@@ -6,8 +6,8 @@ use piecrust_core::Source;
 use super::Request;
 use super::kit::theme::{self, S1, S2, S3, S4};
 use super::kit::{
-    self, ARROW_LEFT, Color, El, Icon, Kit, SHIELD, Tx, col, disclosure, icon_button, label,
-    paragraph, row, scrolling, shown_with, tag, unfolding,
+    self, ARROW_LEFT, Color, El, Icon, IntoPressHandler, Kit, SHIELD, Tx, col, disclosure,
+    icon_button, label, paragraph, row, scrolling, shown_with, tag, unfolding,
 };
 
 /// The key of what scrolls in a panel.
@@ -243,6 +243,71 @@ pub(crate) fn item(
         .children(trailing.into_iter().map(|part| line().child(part)))
 }
 
+/// An [`item`] that shows and hides what belongs to it below. All of it can be pressed, and
+/// `beside` stands at its end for what is pressed on its own.
+pub(crate) fn opens<M>(
+    k: &Kit,
+    name: impl Into<String>,
+    open: bool,
+    flip: impl IntoPressHandler<M>,
+    item: El,
+    beside: Option<El>,
+    content: Option<El>,
+) -> El {
+    let first = |part: El| {
+        let line = row().h(theme::UI.line_height).center_y();
+        line.my((theme::ITEM.0 - theme::UI.line_height) / 2.0)
+            .child(part)
+    };
+    let inner = row()
+        .w_full()
+        .gap(S2)
+        .items_start()
+        .child(item.grow(1.0).shrink().min_w(0.0))
+        .child(first(kit::chevron(k, open)));
+    let line = row()
+        .role("button")
+        .label(name)
+        .expanded(open)
+        .focusable(true)
+        .press_on_return()
+        .on_press(flip)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        // Its words stand where all do, and the ground under the pointer reaches out from there.
+        .mx(-S2)
+        .px(S2)
+        .radius(k.radius.md)
+        .hover_group()
+        .press_group()
+        .child(kit::gives(inner, theme::MEASURE, theme::ITEM.0));
+    let line = kit::pressable(k, k.bg.default, line);
+    let head = row()
+        .w_full()
+        .gap(S3)
+        .items_start()
+        .child(line)
+        .children(beside.map(first));
+    col()
+        .w_full()
+        .child(head)
+        .child(unfolding(content.filter(|_| open)))
+}
+
+/// Words in quotation marks, as [`piecrust_core::quoted`] writes them, behind the line in the place
+/// of the marks. What does not show is still an escape, and a screen reader hears the marks.
+pub(crate) fn theirs(k: &Kit, words: &str) -> El {
+    let bare = words.strip_prefix('"').and_then(|it| it.strip_suffix('"'));
+    let bare = paragraph(bare.unwrap_or(words), theme::UI, k.fg.neutral);
+    quoted(k, bare.label(words))
+}
+
+/// The sign of a row that failed, where the others have a dot: another shape in the same size.
+pub(crate) fn fails(k: &Kit) -> El {
+    kit::mark(&kit::glyphs::CLOSE, k.fg.critical)
+}
+
 /// What a row of a list is, in one line.
 pub(crate) fn named(words: impl Into<String>, k: &Kit) -> El {
     label(words, theme::UI, k.fg.neutral)
@@ -261,6 +326,11 @@ pub(crate) fn acts(button: El) -> El {
 
 /// A state that is a sentence. Only its sign has a colour.
 pub(crate) fn said(sign: &'static Icon, ink: Color, words: impl Into<String>, k: &Kit) -> El {
+    signed(sign, ink, paragraph(words, theme::UI, k.fg.neutral))
+}
+
+/// The same for a sentence with names from code in it.
+pub(crate) fn signed(sign: &'static Icon, ink: Color, sentence: El) -> El {
     let sign = row()
         .h(theme::UI.line_height)
         .center_y()
@@ -270,7 +340,7 @@ pub(crate) fn said(sign: &'static Icon, ink: Color, words: impl Into<String>, k:
         .gap(S2)
         .items_start()
         .child(sign)
-        .child(paragraph(words, theme::UI, k.fg.neutral))
+        .child(sentence)
 }
 
 /// What explains the part that it stands in, in few words.

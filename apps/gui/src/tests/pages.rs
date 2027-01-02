@@ -3,6 +3,9 @@ use std::borrow::Cow;
 
 use piecrust_client::browser::Asks;
 use piecrust_client::git::{ASK_FOR_A_COMMIT, ASK_FOR_A_PR, Git};
+use piecrust_client::memory::Remember;
+use piecrust_client::parts::Part;
+use piecrust_client::plugins::Manage;
 use piecrust_client::{Mcp, Server, mcp_servers};
 use piecrust_core::status::{Effort, Model, Order, Report, Retry};
 use piecrust_testkit::replay::{checks, found};
@@ -622,7 +625,7 @@ fn cp12_gui_sections_of_a_panel_run_into_each_other() {
             "지침과 기억",
             'i',
             Some(Ask::Instructions),
-            ("AGENTS.md · 내 전역", "PieCrust가 덧붙인 설명", 7),
+            ("에이전트가 받은 지침", "스킬", 3),
         ),
     ] {
         // High enough to build all of it.
@@ -1909,23 +1912,31 @@ fn cp12_gui_mcp_panel_leaves_out_a_server_or_what_became_of_it() {
         step(&mut session, event);
     }
     for server in mcp_servers(&known, session.status()) {
-        for words in [&server.name, &server.state, &server.how] {
-            assert!(ui.shows(words), "{words}: {:#?}", ui.texts());
+        assert!(ui.shows(&server.name) && ui.shows(&server.state));
+        if !server.tools.is_empty() {
+            ui.click("button", &format!("{}의 도구", server.name));
         }
+        assert!(ui.shows(&server.how), "{}: {:#?}", server.how, ui.texts());
         for tool in &server.tools {
             assert!(ui.shows(&tool.name), "{}: {:#?}", tool.name, ui.texts());
         }
     }
     assert!(ui.shows(".cursor/mcp.json") && ui.shows("EPERM"));
-    // What is said of the names is prose, in the font and the color of a warning.
+    // What is said of the names is prose, and its sign has the color of a warning.
     let elements = ui.window.elements();
     let said = elements.iter().find(|element| {
         let text = element.text.as_deref();
-        text == Some("allow에 적었지만 서버에 없는 도구: get_isue")
+        text == Some("설정의 allow에 적은 도구가 서버에 없습니다: get_isue")
     });
     let said = said.unwrap_or_else(|| panic!("{:#?}", ui.texts()));
     let k = theme::build(&KitEnv::new(false));
-    assert_eq!(said.text_color, Some(k.fg.warning), "{said:#?}");
+    assert_eq!(said.text_color, Some(k.fg.neutral), "{said:#?}");
+    let beside = |element: &&ElementInfo| {
+        let [x, y, ..] = element.rect;
+        element.role == "icon" && x < said.rect[0] && (y - said.rect[1]).abs() < 8.0
+    };
+    let sign = elements.iter().rfind(beside);
+    assert_eq!(sign.and_then(|sign| sign.text_color), Some(k.fg.warning));
     let size = said.text_style.as_ref().map(|style| style.size);
     assert_eq!(size, Some(theme::NOTE.size), "{said:#?}");
 }
@@ -2289,6 +2300,13 @@ fn grey_buttons(ui: &Ui, k: &theme::Kit) -> Vec<String> {
         .collect()
 }
 
+fn team() -> Vec<Part> {
+    let parts = fixtures::team().into_iter();
+    parts
+        .map(|(title, text)| Part::new(&title, &text))
+        .collect()
+}
+
 /// One button of a surface is solid. The others are words, with an edge where they stand alone.
 #[test]
 fn cp12_gui_button_with_words_lies_on_grey_at_rest() {
@@ -2313,6 +2331,13 @@ fn cp12_gui_button_with_words_lies_on_grey_at_rest() {
             ('g', Vec::new(), Some(Ask::Environment)),
             ('b', fixtures::short_session(), Some(Ask::Git)),
             ('i', Vec::new(), Some(Ask::Instructions)),
+            (
+                'm',
+                fixtures::remembering_session(),
+                Some(Ask::Memory(Remember::List)),
+            ),
+            ('k', fixtures::status(), Some(Ask::Mcp)),
+            ('p', fixtures::team_session(), Some(Ask::Parts(team()))),
         ] {
             let mut ui = new(events);
             let mods = Mods {
@@ -2376,6 +2401,18 @@ fn cp12_gui_button_with_words_lies_on_grey_at_rest() {
             ui.click("button", list);
             look(&ui, list);
         }
+        let mut ui = new(fixtures::status());
+        ui.chord(
+            Key::Command('i'),
+            Mods {
+                shift: true,
+                ..COMMAND
+            },
+        );
+        ui.click("tab", "훅");
+        let list = Ask::Plugins(Manage::List);
+        ui.update(Update::Found(list.clone(), found(&list)));
+        look(&ui, "훅");
         let mut ui = new(Vec::new());
         ui.choose("설정");
         look(&ui, "설정");

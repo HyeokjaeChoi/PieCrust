@@ -71,6 +71,8 @@ pub(crate) const FOOTNOTES: f32 = 2.0;
 pub(crate) const TERM: f32 = 96.0;
 /// A line of the help.
 pub(crate) const HELP_ROW: f32 = 28.0;
+/// A column of prices.
+pub(crate) const PRICE: f32 = 64.0;
 pub(crate) const INPUT_ROWS: (usize, usize) = (1, 6);
 
 /// The most letters of a Korean word that a line keeps together.

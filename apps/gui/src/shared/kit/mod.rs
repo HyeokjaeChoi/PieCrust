@@ -28,14 +28,15 @@ pub(crate) use icons::{
 };
 pub(crate) use icons::{CAMERA, CORNER_DOWN_RIGHT, CROSSHAIR, MIC, PAPERCLIP, TARGET};
 pub(crate) use parts::{
-    Copied, Edge, Sign, Steps, answer, arrives, boxed, card, check, chevron, choosing_button,
-    coded, commanded, copy_button, copyable, danger, dialog_pops, disclosure, dot, edged, failed,
-    faint_button, field, floating, gives, grip, icon_button, inline, interface_words, keycaps,
-    label, lines, lines_field, listed, live, mark, meanwhile, named, panel, paragraph, path,
-    picker, popping, pressable, primary, progress, quiet, quiet_item, scrolling, scrolling_marked,
-    scrolls, seal, search_field, secondary, secondary_danger, shown_with, side_row, signed, starts,
-    step, step_line, still, stumbled, swapping, switch_item, switch_row, tabs, tag, told, turning,
-    unfolding, waiting_item, waits_for_another,
+    Copied, Edge, Sign, Steps, answer, arrives, boxed, card, check, check_row, chevron,
+    choosing_button, coded, commanded, copy_button, copyable, danger, dialog_pops, disclosure, dot,
+    edged, failed, faint_button, field, floating, foreign, gives, grip, icon_button, inline,
+    interface_words, keycaps, label, lines, lines_field, listed, literal, live, mark, meanwhile,
+    named, panel, paragraph, path, picker, popping, pressable, primary, progress, quiet,
+    quiet_item, scrolling, scrolling_marked, scrolls, seal, search_field, secondary,
+    secondary_danger, shown_with, side_row, signed, starts, step, step_line, still, stumbled,
+    swapping, switch_item, switch_row, tabs, tag, told, turning, unfolding, waiting_item,
+    waits_for_another,
 };
 pub(crate) use pictures::{Picture, Pictures, Raw, page_picture, thumbnail};
 pub(crate) use prose::{copies_words, prose};
@@ -47,10 +48,10 @@ pub(crate) use words::speak_korean;
 pub(crate) use rune::{
     Align, App as Window, AppSpec, AutoComplete, ClipboardContent, Color, Cursor, Cx, Drag, El,
     FileDialogOptions, FileDialogResult, FocusGroupAxis, GrowthSpec, Icon, Ime, ImePurpose,
-    InputMode, Key, KeyEvent, LiveRegion, Mods, Phase, Pixels, PointerButton, PointerEvent,
-    PointerPress, PresentedOutcome, ScrollSpec, Side as HelpSide, Span, Spring, SurfaceFit,
-    TextEdit, TextHighlight, TextSelection, TextStyle, Tx, VirtualFill, Waker, WheelEvent, col,
-    dom_code, dom_key, el, rich, row,
+    InputMode, IntoPressHandler, Key, KeyEvent, LiveRegion, Mods, Phase, Pixels, PointerButton,
+    PointerEvent, PointerPress, PresentedOutcome, ScrollSpec, Side as HelpSide, Span, Spring,
+    SurfaceFit, TextEdit, TextHighlight, TextSelection, TextStyle, Tx, VirtualFill, Waker,
+    WheelEvent, col, dom_code, dom_key, el, rich, row,
 };
 pub(crate) use rune_kit::diff::{
     Annotation, DiffLabel, DiffLook, DiffMode, DiffRowKind, DiffRowMeta, DiffState, DiffView,

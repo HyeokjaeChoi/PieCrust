@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use piecrust_core::{Item, Session, Source, Sourced, Text, ToolState};
 pub use piecrust_protocol::memory::{Memory, Note, Remember};
@@ -237,13 +237,23 @@ pub fn room(memory: &Memory) -> String {
     format!("남은 공간 {}", crate::kept::size(memory.room as u64))
 }
 
-/// The day, where the user is, of seconds since 1970.
+/// The day, where the user is, of seconds since 1970. The year is there when it was a year ago.
 pub fn day(seconds: u64) -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    day_at(seconds, now.map_or(0, |now| now.as_secs()))
+}
+
+fn day_at(seconds: u64, now: u64) -> String {
+    const YEAR: u64 = 365 * 24 * 60 * 60;
     let at = i64::try_from(seconds).ok();
     let at = at.and_then(|at| OffsetDateTime::from_unix_timestamp(at).ok());
     let at = at.unwrap_or(OffsetDateTime::UNIX_EPOCH);
     let at = UtcOffset::local_offset_at(at).map_or(at, |offset| at.to_offset(offset));
-    format!("{}-{:02}-{:02}", at.year(), u8::from(at.month()), at.day())
+    let day = format!("{}월 {}일", u8::from(at.month()), at.day());
+    match now.saturating_sub(seconds) < YEAR {
+        true => day,
+        false => format!("{}년 {day}", at.year()),
+    }
 }
 
 #[cfg(test)]
@@ -314,6 +324,16 @@ mod tests {
     fn texts(proposals: &Proposals) -> Vec<(&str, bool)> {
         let each = proposals.shown.iter();
         each.map(|p| (p.text.as_str(), p.kept)).collect()
+    }
+
+    #[test]
+    fn cp17_old_note_looks_like_one_of_this_year() {
+        // Noon of the 23rd of December 2025 in London, so that it is that day nearly everywhere.
+        let (kept, day) = (1_766_491_200, 24 * 60 * 60);
+        let whole = day_at(kept, kept + 365 * day);
+        assert!(whole.starts_with("2025년 12월 2"), "{whole}");
+        let brief = day_at(kept, kept + 365 * day - 1);
+        assert_eq!(whole, format!("2025년 {brief}"));
     }
 
     #[test]
