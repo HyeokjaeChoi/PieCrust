@@ -19,7 +19,7 @@ use crate::shared::kit::{
     paragraph, row, waits_for_another,
 };
 use crate::shared::panel::{
-    self, Top, about, details, fact, fails, item, opens, panel, ruled, said, source_mark,
+    self, Top, about, details, fact, fails, item, opens, panel, ruled, said, source_mark, wrote,
 };
 use crate::shared::{Port, Request};
 
@@ -300,11 +300,6 @@ impl<S: 'static> List<'_, S> {
     ) -> El {
         let k = self.k;
         let words = job.command.as_str();
-        // A task is a sentence of the agent, and behind the line that says so it needs no marks.
-        let title = match who {
-            Some(_) => panel::theirs(k, words),
-            None => paragraph(words, theme::CODE, k.fg.neutral),
-        };
         let small = |words: &str| paragraph(words, theme::SMALL, k.fg.subtle);
         // A running time counts on in the same words. Another state is new ones.
         let stands = waits_for_another(small(&job.standing(self.now)));
@@ -334,7 +329,13 @@ impl<S: 'static> List<'_, S> {
         let name = first_line(words).to_owned();
         let whole = col().role("group").label(name.as_str()).w_full();
         let stop = job.runs().then(|| self.stop_button(job, stop.0, stop.1));
-        let row = item(Some(sign), title, Some(stands), stop);
+        // A task is a sentence of the agent, and behind the line that says so it needs no marks.
+        let row = if who.is_some() {
+            wrote(k, Some(sign), panel::theirs(k, words), Some(stands), stop)
+        } else {
+            let command = paragraph(words, theme::CODE, k.fg.neutral);
+            item(Some(sign), command, Some(stands), stop)
+        };
         if output.is_none() || job.runs() || job.failed() {
             return whole.child(row).children(output).key(key);
         }

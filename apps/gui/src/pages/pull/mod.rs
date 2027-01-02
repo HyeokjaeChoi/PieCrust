@@ -465,7 +465,8 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Press<S>) -> 
             open.base.as_str()
         );
         let title = quoted(k, plain(open.title.as_str(), k));
-        let words = paragraph(words, theme::SMALL, k.fg.subtle);
+        // Ours has no line and starts where the title does.
+        let words = paragraph(words, theme::SMALL, k.fg.subtle).pl(S2);
         els.push(col().w_full().gap(S1).child(title).child(words));
         els.push(link("열린 PR 보기", &open.page, k, port));
         return els;

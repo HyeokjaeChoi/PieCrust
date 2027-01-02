@@ -18,7 +18,7 @@ use crate::shared::kit::{
     quiet, row, secondary,
 };
 use crate::shared::panel::{
-    self, about, acts, details, item, meta, quoted, ruled, said, source_mark,
+    self, about, acts, details, meta, quoted, ruled, said, source_mark, wrote,
 };
 use crate::shared::sight::{Sight, pressed_at};
 use crate::shared::{Port, Request};
@@ -222,9 +222,9 @@ fn first_line(text: &Text) -> &str {
     text.as_str().lines().next().unwrap_or_default()
 }
 
-/// The note as the characters that are kept, behind the line of what is not ours.
+/// The note as the characters that are kept. It stands behind the line of what is not ours.
 fn exact(text: &Text, k: &Kit) -> El {
-    quoted(k, literal(text.as_str(), theme::UI, k.fg.neutral)).w_full()
+    literal(text.as_str(), theme::UI, k.fg.neutral)
 }
 
 fn press<S: 'static>(asked: Remember, port: Port<S, Page>) -> impl Fn(&mut S, &mut Tx) + 'static {
@@ -268,8 +268,8 @@ fn kept<S: 'static>(
         .center_y()
         .child(meta(below, k).grow(1.0))
         .children(from);
-    item(None, exact(&entry.text, k), Some(below), [acts(forget)])
-        .key(format!("kept {}", entry.text.as_str()))
+    let text = exact(&entry.text, k);
+    wrote(k, None, text, Some(below), [acts(forget)]).key(format!("kept {}", entry.text.as_str()))
 }
 
 fn offered<S: 'static>(
@@ -315,6 +315,10 @@ fn offered<S: 'static>(
         .w_full()
         .py(S3)
         .gap(S2)
-        .child(exact(&proposal.text, k).on_layout(placed))
+        .child(
+            quoted(k, exact(&proposal.text, k))
+                .w_full()
+                .on_layout(placed),
+        )
         .child(buttons)
 }

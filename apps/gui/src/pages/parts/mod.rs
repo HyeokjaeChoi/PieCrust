@@ -17,7 +17,7 @@ use crate::shared::kit::{
     meanwhile, paragraph, primary, quiet, row, secondary, secondary_danger,
 };
 use crate::shared::panel::{
-    self, Top, about, acts, fact, item, panel, quoted, ruled, said, source_mark,
+    self, Top, about, acts, fact, panel, quoted, ruled, said, source_mark, wrote,
 };
 use crate::shared::sight::{Sight, pressed_at};
 use crate::shared::{Port, Request};
@@ -336,13 +336,13 @@ impl Page {
                     [begin, copy.map(acts), Some(open)].into_iter().flatten()
                 });
                 let sign = row().w_full().justify_center().child(dot(ink));
-                let title = quoted(k, paragraph(title, theme::UI, k.fg.neutral));
+                let title = paragraph(title, theme::UI, k.fg.neutral);
                 let below = paragraph(below, theme::SMALL, k.fg.subtle);
                 let why = why.map(|why| why.pb(S2));
                 col()
                     .key(format!("part {at}"))
                     .w_full()
-                    .child(item(Some(sign), title, Some(below), actions))
+                    .child(wrote(k, Some(sign), title, Some(below), actions))
                     .children(why)
             });
         let mark = Some(source_mark(Source::Inside, k));

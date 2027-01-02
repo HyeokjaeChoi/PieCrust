@@ -243,6 +243,19 @@ pub(crate) fn item(
         .children(trailing.into_iter().map(|part| line().child(part)))
 }
 
+/// An [`item`] whose title somebody else wrote: it stands behind the line of [`quoted`]. What
+/// `PieCrust` says below it has no line and starts where the words of the title do.
+pub(crate) fn wrote(
+    k: &Kit,
+    sign: Option<El>,
+    title: El,
+    meta: Option<El>,
+    trailing: impl IntoIterator<Item = El>,
+) -> El {
+    let meta = meta.map(|meta| col().w_full().pl(S2).child(meta));
+    item(sign, quoted(k, title), meta, trailing)
+}
+
 /// An [`item`] that shows and hides what belongs to it below. All of it can be pressed, and
 /// `beside` stands at its end for what is pressed on its own.
 pub(crate) fn opens<M>(
@@ -295,12 +308,12 @@ pub(crate) fn opens<M>(
         .child(unfolding(content.filter(|_| open)))
 }
 
-/// Words in quotation marks, as [`piecrust_core::quoted`] writes them, behind the line in the place
-/// of the marks. What does not show is still an escape, and a screen reader hears the marks.
+/// Words in quotation marks, as [`piecrust_core::quoted`] writes them, for the title of [`wrote`]:
+/// its line is there in the place of the marks. What does not show is still an escape, and a
+/// screen reader hears the marks.
 pub(crate) fn theirs(k: &Kit, words: &str) -> El {
     let bare = words.strip_prefix('"').and_then(|it| it.strip_suffix('"'));
-    let bare = paragraph(bare.unwrap_or(words), theme::UI, k.fg.neutral);
-    quoted(k, bare.label(words))
+    paragraph(bare.unwrap_or(words), theme::UI, k.fg.neutral).label(words)
 }
 
 /// The sign of a row that failed, where the others have a dot: another shape in the same size.

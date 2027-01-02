@@ -10,7 +10,7 @@ use piecrust_core::{Session, Sourced, Text, search};
 use crate::shared::kit::theme::{self, S2, S4};
 use crate::shared::kit::{El, Kit, Tx, WARNING, col, meanwhile, paragraph, path, switch_item, tag};
 use crate::shared::panel::{
-    self, Top, about, details, fact, item, meta, panel, quoted, ruled, said,
+    self, Top, about, details, fact, item, meta, panel, ruled, said, wrote,
 };
 use crate::shared::{Port, Request};
 
@@ -168,7 +168,7 @@ fn model(part: &Section, k: &Kit) -> El {
 
 /// What the agent wrote, which has left. All of it can be read here.
 fn words(words: &Text, k: &Kit) -> El {
-    quoted(k, paragraph(words.as_str(), theme::UI, k.fg.neutral))
+    paragraph(words.as_str(), theme::UI, k.fg.neutral)
 }
 
 fn searched(environment: &Environment, now: u64, k: &Kit) -> Option<El> {
@@ -183,7 +183,7 @@ fn searched(environment: &Environment, now: u64, k: &Kit) -> Option<El> {
         let below =
             (state.is_some() || instead.is_some()).then(|| col().children(state).children(instead));
         let age = tag(search.age(now), theme::SMALL, k.fg.subtle);
-        item(None, words(&search.words, k), below, [age])
+        wrote(k, None, words(&search.words, k), below, [age])
     });
     let part = panel::section("나간 검색어", None, k).child(ruled(rows, k));
     (!searches.is_empty()).then_some(part)
@@ -195,7 +195,7 @@ fn painted(environment: &Environment, now: u64, k: &Kit) -> Option<El> {
         let state = meta(image.state(now), k);
         let price = image.price();
         let price = price.map(|price| tag(price, theme::SMALL, k.fg.subtle));
-        item(None, words(&image.words, k), Some(state), price)
+        wrote(k, None, words(&image.words, k), Some(state), price)
     });
     let part = panel::section("만든 이미지", None, k).child(ruled(rows, k));
     (!images.is_empty()).then_some(part)
