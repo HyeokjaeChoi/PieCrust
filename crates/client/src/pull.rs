@@ -17,7 +17,7 @@ pub use piecrust_protocol::pull::{
 
 use crate::git::{Git, Push, Pushed};
 use crate::memory::{HOLD, Memory, Proposals, Steady};
-use crate::{Standing, Yes};
+use crate::{Standing, Yes, utc};
 
 /// The entry of a push and the button of the confirmation.
 pub const OPEN: &str = "PR 열기";
@@ -36,6 +36,17 @@ pub const NOT_SHOWABLE: &str = "화면에 그대로 보일 수 없는 글자가 
 
 /// To an Enter that came too early.
 pub const LOG_UNREAD: &str = "로그가 방금 들어와 보내지 않았습니다. 읽은 뒤 다시 보내세요";
+
+/// The beginning of a commit, for a place where all of it can be had too.
+pub fn short(commit: &Text) -> String {
+    commit.as_str().chars().take(7).collect()
+}
+
+/// A moment for the eye, to the minute.
+pub fn moment(seconds: u64) -> String {
+    let at = utc(seconds).replace('T', " ");
+    format!("{} UTC", at.get(..16).unwrap_or(&at))
+}
 
 /// A log has come into the input while the user may have been writing there. Until it has stood
 /// in sight for a while, nothing sends the input: that would send the words of others unread.

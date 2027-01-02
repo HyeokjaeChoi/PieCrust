@@ -156,6 +156,49 @@ fn cp33_gui_hostile_words_reach_the_screen_or_are_sent() {
 }
 
 #[test]
+fn cp12_gui_button_that_goes_takes_the_keyboard_to_the_start_of_the_window() {
+    let mut ui = Ui::pulling(WIDE, "t", "b");
+    for _ in 0..60 {
+        if ui.keyboard() == "브랜치로" {
+            break;
+        }
+        ui.press(Key::Tab);
+    }
+    assert_eq!(ui.keyboard(), "브랜치로");
+    ui.press(Key::Enter);
+    assert_eq!(ui.keyboard(), "브랜치");
+    // Nothing that can be pressed had it in between.
+    ui.press(Key::Tab);
+    assert_eq!(ui.keyboard(), "커밋 요청");
+}
+
+#[test]
+fn cp12_gui_words_of_a_pull_request_are_gone_after_a_reconnect() {
+    let mut ui = Ui::pulling(WIDE, "t", "b");
+    ui.click("textbox", "제목");
+    ui.write("내가 적은 제목");
+    ui.click("button", "확인 화면");
+    assert!(ui.names("button").contains(&OPEN.into()));
+    let again = |ui: &mut Ui, of| {
+        ui.lose_link();
+        drop(ui.sent());
+        ui.update(attached(of, "~/work", Session::default()));
+        ui.pulls()
+    };
+    let asks = again(&mut ui, 9);
+    assert_eq!(asks.len(), 2, "{asks:?}");
+    for ask in asks {
+        ui.replies(ask);
+    }
+    // All of it has to be looked at again before it is sent.
+    assert!(!ui.names("button").contains(&OPEN.into()));
+    assert_eq!(super::goal::value(&ui, "제목"), "내가 적은 제목");
+    // Another session gets none of it.
+    assert_eq!(again(&mut ui, 8), []);
+    assert!(!ui.names("textbox").contains(&"제목".into()));
+}
+
+#[test]
 fn cp33_gui_ci_is_read_while_nobody_looks() {
     let again = LOOK_AGAIN + 1;
     let mut ui = Ui::pulling(WIDE, "t", "b");

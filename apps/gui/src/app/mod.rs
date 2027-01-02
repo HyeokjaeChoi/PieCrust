@@ -97,6 +97,10 @@ pub(crate) struct App {
     /// The terminal went from under the fingers. What was meant for the shell goes nowhere, until
     /// the pointer is pressed, or the keys have paused and something has the keyboard.
     strays: bool,
+    /// The last press was one of a key and not of the pointer.
+    by_keys: bool,
+    /// Where a control was that had the keyboard and is gone.
+    lost: Option<&'static str>,
     inbox: Inbox,
     desk: Desk,
     /// The list was asked for to see whether another session runs in this folder.
@@ -290,6 +294,8 @@ fn window(
         pause: Pause::default(),
         first_key: None,
         strays: false,
+        by_keys: false,
+        lost: None,
         inbox,
         desk,
         looks_around: false,
@@ -385,6 +391,14 @@ impl App {
             tx.wake_at(patience);
         }
         changed |= self.approval.tick(now, Self::approval_port(), tx);
+        // Whatever the press was for has taken the keyboard by now, if it takes it.
+        if let Some(place) = self.lost.take()
+            && tx.focused().is_none()
+            && !self.approval.is_open()
+            && self.dialog.is_none()
+        {
+            panel::keep_keyboard(place, tx);
+        }
         if let Some(waits) = self.approval.take_news() {
             // No word of the request: the system may show the title anywhere.
             tx.set_title(if waits {
@@ -564,8 +578,14 @@ impl App {
                 folder,
                 session,
             } => {
-                self.layout.attached(&id);
+                let again = self.layout.attached(&id);
+                // What was typed for a pull request outlives the connection, and nothing else of
+                // its page does.
+                let typed = self.beside.pull.take().filter(|_| again);
                 self.show(workspace, folder, *session, tx);
+                if let Some(page) = typed {
+                    self.ask_pull(page.again());
+                }
                 self.list();
                 self.looks_around = self.desk.is_new();
             }
@@ -1119,7 +1139,10 @@ impl App {
             page.shown = true;
             return;
         }
-        let mut page = pull::Page::new(repository, branch);
+        self.ask_pull(pull::Page::new(repository, branch));
+    }
+
+    fn ask_pull(&mut self, mut page: pull::Page) {
         let asks = page.state.opens();
         self.beside.pull = Some(page);
         for ask in asks {
@@ -1704,6 +1727,7 @@ impl App {
     /// Esc stops the reading first, wherever the keyboard is but at a shell. A card gets it all
     /// the same, once somebody can have seen it.
     fn hushed(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        self.by_keys = true;
         let at = self.since_first_key(tx);
         let paused = self.pause.press(Some(key.clone()), at, at);
         if self.approval.drops(&key.key, paused, tx) {

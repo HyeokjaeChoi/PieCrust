@@ -384,11 +384,13 @@ impl Layout {
     }
 
     /// A session shows. With another one the sheet at the bottom closes: no shell starts unasked.
-    pub(super) fn attached(&mut self, session: &str) {
-        if self.session.as_deref() != Some(session) {
+    pub(super) fn attached(&mut self, session: &str) -> bool {
+        let again = self.session.as_deref() == Some(session);
+        if !again {
             self.session = Some(session.to_owned());
             self.bottom.open = false;
         }
+        again
     }
 
     fn shown(&self, side: Side) -> Option<&'static Panel> {

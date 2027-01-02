@@ -9,16 +9,17 @@
 
 use std::time::Duration;
 
-use piecrust_client::pull::{self, Checks, Mark, Opener, Opening, PullAsk, Trouble};
-use piecrust_client::{Ask, Yes, utc};
+use piecrust_client::pull::{self, Checks, Job, Mark, Opener, Opening, PullAsk, Trouble};
+use piecrust_client::{Ask, Yes};
 use piecrust_core::{Session, Sourced, Text};
 
-use crate::shared::kit::theme::{self, S1, S2, S4};
+use crate::shared::kit::theme::{self, S1, S2, S4, SECTION};
 use crate::shared::kit::{
-    Color, El, Kit, TextArea, TextEdit, TextInput, Tx, boxed, button, check, col, field,
-    lines_field, meanwhile, paragraph, primary, row, tag,
+    Copied, EXTERNAL, El, Icon, Kit, RELOAD, STEP_DONE, STEP_OPEN, TO_INPUT, TextArea, TextEdit,
+    TextInput, Tx, boxed, button, check, col, copy_button, el, failed, field, icon_button,
+    lines_field, mark, meanwhile, paragraph, primary, row, tag,
 };
-use crate::shared::panel::{self, Top, panel, source_mark};
+use crate::shared::panel::{self, Top, source_mark};
 use crate::shared::sight::{Sight, pressed_at};
 use crate::shared::{Port, Request};
 
@@ -38,6 +39,7 @@ pub(crate) struct Page {
     title: TextEdit,
     body: TextEdit,
     pub(crate) sight: Sight,
+    copied: Copied,
     /// Where the body of the panel and all of the confirmation are, as last laid out.
     view_at: [f32; 4],
     all_at: Option<[f32; 4]>,
@@ -53,6 +55,19 @@ impl Page {
             shown: true,
             ..Self::default()
         }
+    }
+
+    /// The same after the connection was gone: what was typed, and no answer or confirmation.
+    pub(crate) fn again(self) -> Self {
+        let mut page = Self {
+            shown: self.shown,
+            base: self.base,
+            title: self.title,
+            body: self.body,
+            ..Self::new(self.state.repository, self.state.branch)
+        };
+        page.state.draft = self.state.draft;
+        page
     }
 
     pub(crate) fn laid(&mut self, body: [f32; 4]) {
@@ -83,7 +98,7 @@ impl Page {
         tx: &mut Tx,
     ) -> (bool, Option<PullAsk>) {
         self.now = Duration::try_from_secs_f64(now).unwrap_or_default();
-        let mut again = false;
+        let mut again = self.copied.tick(now);
         let mut open = false;
         let mut ask = None;
         if let Some(confirm) = &mut self.state.confirm {
@@ -142,13 +157,33 @@ fn note(words: impl Into<String>, k: &Kit) -> El {
 }
 
 fn plain(words: impl Into<String>, k: &Kit) -> El {
-    paragraph(words, theme::BODY, k.fg.neutral)
+    paragraph(words, theme::NOTE, k.fg.neutral)
 }
 
-fn heading(words: &str, k: &Kit) -> El {
-    tag(words, theme::UI_STRONG, k.fg.neutral)
-        .role("heading")
-        .level(2)
+/// A commit in few characters. The button has all of it.
+fn commit<S: 'static>(
+    before: &str,
+    commit: &Text,
+    after: &str,
+    page: &Page,
+    k: &Kit,
+    port: Press<S>,
+) -> El {
+    let whole = commit.as_str().to_owned();
+    let words = format!("{before}커밋 {}{after}", pull::short(commit));
+    let copied = page.copied.what() == Some(&whole);
+    let words = paragraph(words, theme::NOTE, k.fg.muted).help(whole.clone());
+    let copy = copy_button(k, "커밋 전체 복사", copied)
+        .press_on_return(true)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            (port.get_mut)(state).copied.copy(whole.clone(), tx);
+        });
+    row()
+        .w_full()
+        .gap(S1)
+        .center_y()
+        .child(words.shrink())
+        .child(copy.build(k))
 }
 
 /// A button that asks the app for something. `name` is what assistive technology calls it.
@@ -166,6 +201,26 @@ fn asks<S: 'static>(
     };
     let button = button(words, k).on_press(press).build(k).label(name);
     row().child(button)
+}
+
+/// The same at the end of a row, as a sign. The pointer is told `words`.
+fn sign<S: 'static>(
+    sign: &'static Icon,
+    words: &'static str,
+    of: &str,
+    request: impl Fn(&mut Page) -> Option<Request> + 'static,
+    k: &Kit,
+    port: Press<S>,
+) -> El {
+    icon_button(k, sign, &format!("{words}: {of}"))
+        .help(words)
+        .press_on_return(true)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            if let Some(request) = request((port.get_mut)(state)) {
+                (port.ask)(state, request, tx);
+            }
+        })
+        .build(k)
 }
 
 /// A page of the repository or a constant, which opens without a question.
@@ -188,7 +243,7 @@ fn trouble<S: 'static>(why: &Trouble, k: &Kit, port: Press<S>) -> Vec<El> {
 /// What may help against it.
 fn links<S: 'static>(why: &Trouble, k: &Kit, port: Press<S>) -> Vec<El> {
     let until = why.until.map(|until| {
-        let words = format!("{}까지 요청을 보내지 않습니다", utc(until));
+        let words = format!("{}까지 요청을 보내지 않습니다", pull::moment(until));
         note(words, k)
     });
     let token = why.token_page.as_deref();
@@ -219,30 +274,39 @@ pub(crate) fn view<S: 'static>(
         source: None,
         covers,
     };
-    let close = button("브랜치로", k)
-        .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, Request::ClosePull, tx))
-        .build(k);
-    let branch = format!("브랜치 {}", page.state.branch.as_str());
-    let mut content = vec![
-        plain(format!("저장소 {}", page.state.repository.as_str()), k),
-        plain(branch, k),
-    ];
-    match &page.state.confirm {
-        Some(_) => content = confirmation(page, k, port),
+    let (content, gap) = match &page.state.confirm {
+        Some(_) => (confirmation(page, k, port), S2),
         None => {
             // By name, so that a button that is being pressed stays itself when an answer comes.
-            let part = |name, els| col().key(name).w_full().gap(S2).children(els);
-            content.push(part("form", form(page, session, k, port)));
-            content.push(part("ci", ci(page, k, port)));
+            let form = col()
+                .key("form")
+                .w_full()
+                .gap(S4)
+                .child(place(page, k, port))
+                .children(form(page, session, k, port));
+            (vec![form, ci(page, k, port)], SECTION)
         }
-    }
+    };
     let content = col()
         .px(S4)
         .py(S4)
-        .gap(S2)
+        .gap(gap)
         .on_layout(laid)
         .children(content);
-    panel(top, k, port.ask, [close]).child(panel::body(k, "pull request와 CI", content))
+    let back = ("브랜치로", (|| Request::ClosePull) as fn() -> Request);
+    panel::inner(top, k, back, port.ask).child(panel::body(k, "pull request와 CI", content))
+}
+
+/// The repository, the branch and its commit.
+fn place<S: 'static>(page: &Page, k: &Kit, port: Press<S>) -> El {
+    let (repository, branch) = (page.state.repository.as_str(), page.state.branch.as_str());
+    let repository = paragraph(repository, theme::UI_STRONG, k.fg.neutral);
+    let branch = format!("브랜치 {branch}");
+    let below = match &page.state.form {
+        Some(Ok(form)) => commit(&format!("{branch} · "), &form.commit, "", page, k, port),
+        _ => note(branch, k),
+    };
+    col().w_full().child(repository).child(below)
 }
 
 fn confirmation<S: 'static>(page: &Page, k: &Kit, port: Press<S>) -> Vec<El> {
@@ -262,7 +326,12 @@ fn confirmation<S: 'static>(page: &Page, k: &Kit, port: Press<S>) -> Vec<El> {
         .w_full()
         .gap(S2)
         .on_layout(placed)
-        .children(confirm.head().iter().map(|words| plain(words.as_str(), k)))
+        .children(
+            confirm
+                .head()
+                .iter()
+                .map(|words| paragraph(words.as_str(), theme::BODY, k.fg.neutral)),
+        )
         .child(note("제목", k))
         .child(exact(&wanted.title))
         .child(note("본문", k))
@@ -305,13 +374,11 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Press<S>) -> 
         }
         Some(Ok(form)) => form,
     };
-    let mut els = vec![plain(format!("커밋 {}", form.commit.as_str()), k)];
-    els.extend(
-        form.other_commit()
-            .map(|words| paragraph(words, theme::NOTE, k.fg.warning)),
-    );
+    let other = form.other_commit();
+    let other = other.map(|words| paragraph(words, theme::NOTE, k.fg.warning));
+    let mut els: Vec<El> = other.into_iter().collect();
     if let Some(outcome) = &page.state.outcome {
-        els.push(paragraph(outcome.words(), theme::BODY_STRONG, k.fg.neutral));
+        els.push(paragraph(outcome.words(), theme::UI_STRONG, k.fg.neutral));
         match outcome {
             Opening::NotSent(why) | Opening::Refused(why) => els.extend(links(why, k, port)),
             Opening::Opened { pull, .. } => {
@@ -355,39 +422,8 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Press<S>) -> 
         return els;
     }
     let get_mut = port.get_mut;
-    for (name, edit, of) in [
-        (
-            "base",
-            &page.base,
-            (|page| &mut page.base) as fn(&mut Page) -> &mut TextEdit,
-        ),
-        ("제목", &page.title, |page| &mut page.title),
-    ] {
-        let input = TextInput::new(edit)
-            .label(name)
-            .on_edit(move |state: &mut S| of(get_mut(state)));
-        els.push(note(name, k).a11y_hidden());
-        els.push(field(input, k).key(name));
-    }
-    let input = TextArea::new(&page.body)
-        .label("본문")
-        .auto_grow(3, theme::INPUT_ROWS.1)
-        .on_edit(move |state: &mut S| &mut get_mut(state).body);
-    els.push(note("본문", k).a11y_hidden());
-    els.push(lines_field(input, k).key("본문"));
-    els.push(check(
-        k,
-        "초안으로 열기",
-        "아직 검토받지 않는 PR로 엽니다",
-        page.state.draft,
-        move |state: &mut S, _: &mut Tx| {
-            let page = get_mut(state);
-            page.state.draft = !page.state.draft;
-        },
-    ));
     if let Some(written) = pull::written(session) {
-        els.push(note(pull::WRITTEN, k));
-        els.push(boxed(k, plain(written.title.as_str(), k)));
+        let title = boxed(k, plain(written.title.as_str(), k));
         let fill = move |page: &mut Page, _: &mut Tx| {
             for (edit, words) in [
                 (&mut page.title, &written.title),
@@ -399,70 +435,133 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Press<S>) -> 
             }
             None
         };
-        els.push(asks(pull::FILL, pull::FILL.into(), fill, k, port).key(pull::FILL));
+        let fill = asks(pull::FILL, pull::FILL.into(), fill, k, port).key(pull::FILL);
+        els.push(
+            col()
+                .w_full()
+                .gap(S2)
+                .child(note(pull::WRITTEN, k))
+                .child(title)
+                .child(fill),
+        );
     }
+    for (name, edit, of) in [
+        (
+            "base",
+            &page.base,
+            (|page| &mut page.base) as fn(&mut Page) -> &mut TextEdit,
+        ),
+        ("제목", &page.title, |page| &mut page.title),
+    ] {
+        let input = TextInput::new(edit)
+            .label(name)
+            .on_edit(move |state: &mut S| of(get_mut(state)));
+        els.push(named(name, field(input, k).key(name), k));
+    }
+    let input = TextArea::new(&page.body)
+        .label("본문")
+        .auto_grow(3, theme::INPUT_ROWS.1)
+        .on_edit(move |state: &mut S| &mut get_mut(state).body);
+    els.push(named("본문", lines_field(input, k).key("본문"), k));
+    els.push(check(
+        k,
+        "초안으로 열기",
+        "아직 검토받지 않는 PR로 엽니다",
+        page.state.draft,
+        move |state: &mut S, _: &mut Tx| {
+            let page = get_mut(state);
+            page.state.draft = !page.state.draft;
+        },
+    ));
     els.extend(
         page.state
             .problem
             .map(|why| paragraph(why, theme::NOTE, k.fg.critical)),
     );
-    let review = |page: &mut Page, tx: &mut Tx| {
-        page.review();
-        panel::focus(None, tx);
-        None
-    };
-    els.push(asks(pull::REVIEW, pull::REVIEW.into(), review, k, port).key(pull::REVIEW));
+    let review = primary(pull::REVIEW, k)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            get_mut(state).review();
+            panel::focus(None, tx);
+        })
+        .build(k);
+    els.push(row().key(pull::REVIEW).child(review));
     els
 }
 
-/// The word says how it stands, and the colour only with it.
-fn standing(name: &Text, standing: &Text, mark: Mark, k: &Kit) -> El {
-    let color: Color = match mark {
-        Mark::Good => k.fg.positive,
-        Mark::Bad => k.fg.critical,
-        Mark::Other => k.fg.neutral,
-    };
-    let words = format!("{} · {}", standing.as_str(), name.as_str());
-    paragraph(words, theme::BODY, color)
+/// A field under its name.
+fn named(name: &str, field: El, k: &Kit) -> El {
+    col()
+        .w_full()
+        .gap(S1)
+        .child(tag(name, theme::SMALL, k.fg.muted).a11y_hidden())
+        .child(field)
 }
 
-fn ci<S: 'static>(page: &Page, k: &Kit, port: Press<S>) -> Vec<El> {
-    let again = |page: &mut Page, _: &mut Tx| page.state.refresh().and_then(look);
-    let head = row()
+/// How something stands: a sign, its name over the words, and at the end what can be done. The
+/// words say it, and the sign only with them.
+fn stands(name: &Text, standing: &str, how: Mark, does: Vec<El>, k: &Kit) -> El {
+    let sign = match how {
+        Mark::Good => mark(&STEP_DONE, k.fg.positive),
+        Mark::Bad => failed(k),
+        Mark::Other => mark(&STEP_OPEN, k.fg.subtle),
+    };
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(plain(name.as_str(), k))
+        .child(paragraph(standing, theme::SMALL, k.fg.muted));
+    row()
         .w_full()
         .gap(S2)
-        .center_y()
-        .child(heading("CI", k))
-        .child(row().grow(1.0))
-        .child(asks("새로 읽기", "CI 새로 읽기".into(), again, k, port));
-    let mut els = vec![head.pt(S4)];
-    els.extend(
-        page.state
-            .no_log
-            .as_ref()
-            .map(|why| paragraph(why.why.as_str(), theme::NOTE, k.fg.critical)),
-    );
-    match &page.state.checks {
-        None => els.push(meanwhile(note("CI를 읽는 중입니다", k))),
-        Some(Err(why)) => els.extend(trouble(why, k, port)),
-        Some(Ok(checks)) => els.extend(found(checks, k, port)),
-    }
-    els
+        .items_start()
+        // At the first line of the words.
+        .child(
+            el().mt((theme::NOTE.line_height - theme::ICON) / 2.0)
+                .child(sign),
+        )
+        .child(words)
+        .children(does)
 }
 
-fn found<S: 'static>(checks: &Checks, k: &Kit, port: Press<S>) -> Vec<El> {
-    let mut els = vec![
-        row().child(source_mark(Checks::SOURCE, k)),
-        plain(format!("커밋 {}", checks.commit.as_str()), k),
-    ];
+fn ci<S: 'static>(page: &Page, k: &Kit, port: Press<S>) -> El {
+    let again = icon_button(k, &RELOAD, "CI 새로 읽기")
+        .press_on_return(true)
+        .on_press(move |state: &mut S, tx: &mut Tx| {
+            let ask = (port.get_mut)(state).state.refresh();
+            if let Some(request) = ask.and_then(look) {
+                (port.ask)(state, request, tx);
+            }
+        })
+        .build(k)
+        .key("ci again");
+    let read = matches!(page.state.checks, Some(Ok(_)));
+    let source = read.then(|| source_mark(Checks::SOURCE, k));
+    let end = row().gap(S1).center_y().children(source).child(again);
+    let no_log = page.state.no_log.as_ref();
+    let no_log = no_log.map(|why| paragraph(why.why.as_str(), theme::NOTE, k.fg.critical));
+    let below = match &page.state.checks {
+        None => vec![meanwhile(note("CI를 읽는 중입니다", k))],
+        Some(Err(why)) => trouble(why, k, port),
+        Some(Ok(checks)) => found(page, checks, k, port),
+    };
+    panel::section("CI", Some(end), k)
+        .children(no_log)
+        .children(below)
+}
+
+fn found<S: 'static>(page: &Page, checks: &Checks, k: &Kit, port: Press<S>) -> Vec<El> {
+    let at = format!(" · {} 기준", pull::moment(checks.at));
+    let mut els = vec![commit("", &checks.commit, &at, page, k, port)];
     els.extend(
         checks
             .other_commit()
             .map(|words| paragraph(words, theme::NOTE, k.fg.warning)),
     );
-    els.push(note(format!("읽은 시각 {}", utc(checks.at)), k));
     if let Some(until) = checks.paused {
-        let words = format!("GitHub가 쉬라고 해서 {}까지 읽지 않습니다", utc(until));
+        let words = format!(
+            "GitHub가 쉬라고 해서 {}까지 읽지 않습니다",
+            pull::moment(until)
+        );
         els.push(paragraph(words, theme::NOTE, k.fg.warning));
     }
     match &checks.open {
@@ -476,69 +575,66 @@ fn found<S: 'static>(checks: &Checks, k: &Kit, port: Press<S>) -> Vec<El> {
     match &checks.actions {
         Err(why) => els.extend(trouble(why, k, port)),
         Ok(actions) => {
-            els.push(plain(actions.line.as_str(), k));
+            els.push(note(actions.line.as_str(), k));
             for run in &actions.runs {
-                els.push(standing(&run.name, &run.standing, run.mark, k));
-                let page = run.page.clone();
-                let open = move |_: &mut Page, _: &mut Tx| Some(Request::Visit(page.clone()));
-                let name = format!("열기: {}", run.name.as_str());
-                els.push(asks("열기", name, open, k, port));
+                let mut rows = vec![stands(
+                    &run.name,
+                    run.standing.as_str(),
+                    run.mark,
+                    vec![visit(&run.name, &run.page, k, port)],
+                    k,
+                )];
                 match &run.failed {
-                    Err(why) => els.extend(trouble(why, k, port)),
-                    Ok(jobs) => {
-                        for job in jobs {
-                            let step = job
-                                .step
-                                .as_ref()
-                                .map(|step| format!(" · {}", step.as_str()));
-                            let words =
-                                format!("실패 · {}{}", job.name.as_str(), step.unwrap_or_default());
-                            let page = job.page.clone();
-                            let open =
-                                move |_: &mut Page, _: &mut Tx| Some(Request::Visit(page.clone()));
-                            let name = format!("열기: {}", job.name.as_str());
-                            let mut buttons = row()
-                                .w_full()
-                                .gap(S2)
-                                .child(asks("열기", name, open, k, port));
-                            if job.step.is_some() {
-                                let id = job.id;
-                                let give =
-                                    move |page: &mut Page, _: &mut Tx| look(page.state.log(id));
-                                let name = format!("{}: {}", pull::GIVE, job.name.as_str());
-                                buttons = buttons.child(asks(pull::GIVE, name, give, k, port));
-                            }
-                            els.push(col().w_full().gap(S1).child(plain(words, k)).child(buttons));
-                        }
-                    }
+                    Err(why) => rows.extend(trouble(why, k, port)),
+                    Ok(jobs) => rows.extend(jobs.iter().map(|job| failed_job(job, k, port))),
                 }
+                els.push(col().w_full().gap(S2).children(rows));
             }
-            els.extend(
-                actions
-                    .left_out
-                    .as_ref()
-                    .map(|words| note(words.as_str(), k)),
-            );
+            let left_out = actions.left_out.as_ref();
+            els.extend(left_out.map(|words| note(words.as_str(), k)));
         }
     }
     match &checks.statuses {
         Err(why) => els.extend(trouble(why, k, port)),
         Ok(statuses) => {
-            els.push(plain(statuses.line.as_str(), k));
+            els.push(note(statuses.line.as_str(), k).pt(S2));
             for status in &statuses.all {
-                els.push(standing(&status.name, &status.standing, status.mark, k));
-                if !status.about.as_str().is_empty() {
-                    els.push(note(status.about.as_str(), k));
-                }
-                if let Some(address) = &status.link {
+                let show = status.link.as_ref().map(|address| {
                     let address = address.clone();
-                    let show =
-                        move |_: &mut Page, _: &mut Tx| Some(Request::OpenLink(address.clone()));
-                    let name = format!("주소 보기: {}", status.name.as_str());
-                    els.push(asks("주소 보기", name, show, k, port));
-                }
+                    let show = move |_: &mut Page| Some(Request::OpenLink(address.clone()));
+                    sign(&EXTERNAL, "주소 보기", status.name.as_str(), show, k, port)
+                });
+                let standing = match status.about.as_str() {
+                    "" => status.standing.as_str().to_owned(),
+                    about => format!("{} · {about}", status.standing.as_str()),
+                };
+                let show = show.into_iter().collect();
+                els.push(stands(&status.name, &standing, status.mark, show, k));
             }
         }
     }
     els
+}
+
+fn visit<S: 'static>(name: &Text, page: &str, k: &Kit, port: Press<S>) -> El {
+    let page = page.to_owned();
+    let open = move |_: &mut Page| Some(Request::Visit(page.clone()));
+    sign(&EXTERNAL, "열기", name.as_str(), open, k, port)
+}
+
+/// Under its run.
+fn failed_job<S: 'static>(job: &Job, k: &Kit, port: Press<S>) -> El {
+    let id = job.id;
+    let give = job.step.as_ref().map(|_| {
+        let give = move |page: &mut Page| look(page.state.log(id));
+        sign(&TO_INPUT, pull::GIVE, job.name.as_str(), give, k, port)
+    });
+    let standing = match &job.step {
+        Some(step) => format!("실패 · {}", step.as_str()),
+        None => "실패".to_owned(),
+    };
+    let does = give
+        .into_iter()
+        .chain([visit(&job.name, &job.page, k, port)]);
+    stands(&job.name, &standing, Mark::Bad, does.collect(), k).pl(theme::ICON + S2)
 }

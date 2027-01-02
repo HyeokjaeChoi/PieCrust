@@ -28,7 +28,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
     cx.focus_ring(theme::RING, theme::RING, k.fg.accent);
     cx.help_look(theme::help_look(k));
     // A control that goes takes the keyboard with it: the toolkit would hand it to the next one,
-    // which may do something else.
+    // which may do something else. A panel gives it to its title.
     cx.no_focus_rescue();
     let (width, height) = cx.window_size();
     let layout = &app.layout;
@@ -52,6 +52,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
             .grow(1.0)
             .min_w(0.0)
             .min_h(0.0)
+            .on_focus_within_change(keeps_keyboard("page"))
             .child(waits_for_another(content).grow(1.0))
     };
 
@@ -152,7 +153,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>) -> El {
         .on_layout_tx(|_: &mut App, _, _: &mut Tx| {})
         .on_window_focus(|app: &mut App, active, _: &mut Tx| app.window_is_in_front(active))
         .on_paste(|app: &mut App, pasted, _: &mut Tx| panels::paste(app, pasted))
-        .on_any_press(|app: &mut App, _, _, _| app.strays = false)
+        .on_any_press(|app: &mut App, _, _, _| (app.strays, app.by_keys) = (false, false))
         .child(
             col()
                 .w_full()
@@ -291,7 +292,18 @@ fn docked(app: &App, k: &Rc<Kit>, side: Side, inset: f32, across: f32) -> El {
         Side::Right => "right",
         Side::Bottom => "bottom",
     };
-    panel(key, size, side, k.bg.basement.rest, content)
+    panel(key, size, side, k.bg.basement.rest, content).on_focus_within_change(keeps_keyboard(key))
+}
+
+/// For a place where a panel is. A card has rules of its own.
+fn keeps_keyboard(place: &'static str) -> impl Fn(&mut App, bool, &mut Tx) {
+    move |app, within, tx| {
+        // A press beside the controls takes the keyboard away, and that is meant.
+        if !within && app.by_keys {
+            app.lost = Some(place);
+            tx.request_poll();
+        }
+    }
 }
 
 /// The icon of a panel: the only way to it beside its shortcut, and the way back.
