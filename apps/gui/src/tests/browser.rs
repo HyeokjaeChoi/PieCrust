@@ -9,7 +9,7 @@ const ADDRESS: &str = "http://p-0123456789abcdef.localhost:5100/";
 const OPEN_IT: &str = "내 브라우저에서 열기";
 const QUESTION: &str = "내 브라우저에서 열까요?";
 
-fn server(port: u16, running: bool, address: Option<&str>) -> Server {
+pub(super) fn server(port: u16, running: bool, address: Option<&str>) -> Server {
     let address = address.map(str::to_owned);
     Server {
         port,
@@ -27,11 +27,11 @@ impl Ui {
         self.chord(Key::Command('u'), mods);
     }
 
-    fn servers(&mut self, servers: impl IntoIterator<Item = Server>) {
+    pub(super) fn servers(&mut self, servers: impl IntoIterator<Item = Server>) {
         self.update(Update::Servers(servers.into_iter().collect()));
     }
 
-    fn offered(&mut self, port: u16, address: &str) {
+    pub(super) fn offered(&mut self, port: u16, address: &str) {
         let found = Found::Offered(port, Ok(address.to_owned()));
         self.update(Update::Found(Ask::Offer(port), found));
     }
@@ -52,7 +52,7 @@ impl Ui {
     }
 
     /// The press on the row, and the yes to the question.
-    fn say_yes(&mut self) {
+    pub(super) fn say_yes(&mut self) {
         self.click("button", OPEN_IT);
         self.click("button", "열기");
     }

@@ -1186,12 +1186,13 @@ async fn cp24_new_window_sends_a_request() {
 }
 
 /// The known limit: Chrome tells of a new window after the page has asked for it, and what is
-/// pressed in between is lost. It gets to no other tab, and not into the same one later.
+/// pressed in between may be lost. It gets to no other tab, and not twice into the same one.
 #[tokio::test]
 async fn cp24_input_before_chrome_tells_of_a_new_window_goes_to_another_tab() {
     let page = "<title>-</title><style>button { position: absolute; left: 0; width: 200px; height: 40px }</style>
 <button style='top:0' onclick=\"window.open('/other')\">One</button>
-<button style='top:50px' onclick=\"document.title += 'two'\">Two</button>";
+<button style='top:50px' onclick=\"document.title += 'two'\">Two</button>
+<button style='top:100px' onclick=\"document.title += 'three'\">Three</button>";
     let other =
         "<title>other</title><script>onmousedown = () => document.title = 'got it';</script>";
     let pages = [("/", page), ("/other", other)];
@@ -1221,9 +1222,11 @@ async fn cp24_input_before_chrome_tells_of_a_new_window_goes_to_another_tab() {
         (state.gone == 1 && state.tab(first)?.down.unanswered == 0).then_some(())
     };
     chrome.wait(until, answered).await.expect("no answer");
-    // Once, and so the press from before never came.
-    ui.clicks(20, 70, 1);
-    ui.titled("-two").await;
+    // Chrome mostly gives the press from before to nobody, and now and then to this page after
+    // all: never twice. What is pressed next comes behind it.
+    ui.clicks(20, 120, 1);
+    let came = |ui: &Ui| matches!(ui.title(), "-three" | "-twothree");
+    ui.until("the next press", came).await;
     ui.back_to(new).await;
     ui.titled("other").await;
 }
@@ -3006,9 +3009,12 @@ navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorke
     ui.hands.obey(ToBrowser::Show(tab.id));
     ui.until("the tab of the file", |ui| ui.seen.shown == Some(tab.id))
         .await;
+    let secret = format!("{FILES}/secret.html");
     for path in ["/sent", "/by-worker"] {
+        // From a page that is elsewhere: the tries before have ended at the same address.
+        ui.goes(&inside("/plain"), false);
+        ui.titled("plain").await;
         ui.goes(&inside(path), false);
-        let secret = format!("{FILES}/secret.html");
         ui.until(path, |ui| ui.is_at(&secret)).await;
         let text = ui.evaluate(&world, "document.body.innerText").await;
         assert!(text.contains("파일 패널에서 열거나"), "{path}: {text}");

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use branch::{Branching, Place};
 #[cfg(test)]
 pub(crate) use choices::Outside;
-use choices::{Choices, chord};
+use choices::{Choices, chord, latin};
 pub(crate) use inbox::{Forward, Inbox};
 use key_page::{KeyPage, Keys};
 use panels::{Beside, Layout, PANELS, Panel, Side};
@@ -679,7 +679,13 @@ impl App {
             Update::Found(ask, found) => {
                 let next = mcp_follow(&found);
                 if let Some((port, address)) = self.found(&ask, found) {
-                    self.open_server(port, &address, tx);
+                    // The user's browser would get the keyboard, and the rest of the key.
+                    if self.takes_a_key() {
+                        let why = "API key 창이 열려 있어 열지 않았습니다. 다시 누르세요";
+                        self.beside.browser.why = Some((port, Text::new(why)));
+                    } else {
+                        self.open_server(port, &address, tx);
+                    }
                 }
                 // The question does not outlive what it was about.
                 if matches!(&self.dialog, Some(Dialog::SignIn(card, ..)) if !self.beside.mcp.has(card))
@@ -1566,10 +1572,10 @@ impl App {
 
     /// The keyboard goes to the input, unless a key is being typed.
     fn to_input(&self, tx: &mut Tx) {
-        match chat::without_a_key(&self.chat) {
+        match chat::has_no_input(&self.chat) {
             _ if self.takes_a_key() => {}
-            Some(_) => chat::focus_on_key(tx),
-            None => chat::focus(tx),
+            true => chat::focus_on_way(tx),
+            false => chat::focus(tx),
         }
     }
 
@@ -1786,6 +1792,16 @@ impl App {
     /// Esc stops the reading first, wherever the keyboard is but at a shell. A card gets it all
     /// the same, once somebody can have seen it.
     fn hushed(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        // The fields and the shortcuts know the letter on the key, not the Hangul beside it.
+        if let Key::Command(letter) = key.key
+            && let Some(letter) = latin(letter)
+        {
+            tx.send_key(KeyEvent {
+                key: Key::Command(letter),
+                mods: key.mods,
+            });
+            return true;
+        }
         (self.by_keys, self.rests) = (true, true);
         let at = self.since_first_key(tx);
         let paused = self.pause.press(Some(key.clone()), at, at);

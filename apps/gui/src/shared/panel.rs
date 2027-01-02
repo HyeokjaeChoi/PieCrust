@@ -228,18 +228,20 @@ pub(crate) fn quoted(k: &Kit, content: El) -> El {
         .child(content)
 }
 
-/// The rows of a part, one right below the other.
-pub(crate) fn rows(rows: impl IntoIterator<Item = El>) -> El {
-    col().w_full().children(rows)
+/// The rows of a part, with a hairline between them.
+pub(crate) fn ruled(rows: impl IntoIterator<Item = El>, k: &Kit) -> El {
+    let rows = rows.into_iter().enumerate();
+    col()
+        .w_full()
+        .children(rows.map(|(at, row)| nth(at, row, k)))
 }
 
-/// The rows of a part whose rows have a second line, with a hairline between them.
-pub(crate) fn ruled(rows: impl IntoIterator<Item = El>, k: &Kit) -> El {
-    let rows = rows.into_iter().enumerate().map(|(at, row)| match at {
+/// The row `at` this place of [`ruled`], for a list that builds only what is in sight.
+pub(crate) fn nth(at: usize, row: El, k: &Kit) -> El {
+    match at {
         0 => row,
         _ => row.border_sides([theme::HAIR, 0.0, 0.0, 0.0], k.stroke.muted),
-    });
-    col().w_full().children(rows)
+    }
 }
 
 /// A row: one thing in one line, with [`named`] or a [`kit::path`], and below it what is said of
@@ -276,6 +278,19 @@ pub(crate) fn item(
                 .children(meta),
         )
         .children(trailing.into_iter().map(|part| line().child(part)))
+}
+
+/// An [`item`] whose title somebody else wrote: it stands behind the line of [`quoted`]. What
+/// `PieCrust` says below it has no line and starts where the words of the title do.
+pub(crate) fn wrote(
+    k: &Kit,
+    sign: Option<El>,
+    title: El,
+    meta: Option<El>,
+    trailing: impl IntoIterator<Item = El>,
+) -> El {
+    let meta = meta.map(|meta| col().w_full().pl(S2).child(meta));
+    item(sign, quoted(k, title), meta, trailing)
 }
 
 /// An [`item`] that shows and hides what belongs to it below. All of it can be pressed, and
@@ -330,17 +345,12 @@ pub(crate) fn opens<M>(
         .child(unfolding(content.filter(|_| open)))
 }
 
-/// Words in quotation marks, as [`piecrust_core::quoted`] writes them, behind the line in the place
-/// of the marks. What does not show is still an escape, and a screen reader hears the marks.
+/// Words in quotation marks, as [`piecrust_core::quoted`] writes them, for the title of [`wrote`]:
+/// its line is there in the place of the marks. What does not show is still an escape, and a
+/// screen reader hears the marks.
 pub(crate) fn theirs(k: &Kit, words: &str) -> El {
     let bare = words.strip_prefix('"').and_then(|it| it.strip_suffix('"'));
-    let bare = paragraph(bare.unwrap_or(words), theme::UI, k.fg.neutral);
-    quoted(k, bare.label(words))
-}
-
-/// The sign of a row that failed, where the others have a dot: another shape in the same size.
-pub(crate) fn fails(k: &Kit) -> El {
-    kit::mark(&kit::glyphs::CLOSE, k.fg.critical)
+    paragraph(bare.unwrap_or(words), theme::UI, k.fg.neutral).label(words)
 }
 
 /// What a row of a list is, in one line.

@@ -6,10 +6,10 @@ use piecrust_core::{Session, Source};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    Button, El, Kit, STEP_DONE, STEP_NOW, STEP_OPEN, Tx, col, copies_words, label, listed,
-    paragraph, primary, prose, quiet, row, secondary, switch_row, turning, waits_for_another,
+    Button, El, Kit, Tx, coded, col, copies_words, label, listed, primary, prose, quiet, row,
+    secondary, step_stands, switch_row, waits_for_another,
 };
-use crate::shared::panel::{self, Top, about, details, item, meta, panel, rows};
+use crate::shared::panel::{self, Top, about, details, item, meta, panel, ruled};
 use crate::shared::{Port, Request};
 
 pub(crate) const NAME: &str = "할 일";
@@ -151,13 +151,8 @@ fn steps(session: &Session, k: &Kit) -> El {
     // The first step comes where this was.
     let none = none.map(waits_for_another);
     let line = |(at, (step, words)): (usize, (Step, &str))| {
-        let (state, color, sign, ink) = match step {
-            Step::Done => ("완료", k.fg.muted, &STEP_DONE, k.fg.subtle),
-            Step::Doing => ("지금", k.fg.neutral, &STEP_NOW, k.fg.accent),
-            Step::Open => ("남음", k.fg.neutral, &STEP_OPEN, k.fg.subtle),
-        };
-        let words_of = paragraph(words, theme::UI, color);
-        let line = item(Some(turning(sign, ink).a11y_hidden()), words_of, None, None)
+        let (state, color, sign) = step_stands(step, k);
+        let line = item(Some(sign), coded(words, theme::UI, color), None, None)
             .key(format!("step {at}"))
             .role("listitem")
             .label(format!("{state}, {words}"));
@@ -165,5 +160,5 @@ fn steps(session: &Session, k: &Kit) -> El {
     };
     panel::section("에이전트의 할 일", None, k)
         .children(none)
-        .child(rows(steps.into_iter().enumerate().map(line)))
+        .child(ruled(steps.into_iter().enumerate().map(line), k))
 }

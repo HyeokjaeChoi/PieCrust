@@ -11,12 +11,12 @@ use piecrust_core::{Source, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    self, Button, El, Kit, Tx, WARNING, boxed, col, meanwhile, paragraph, quiet, row, secondary,
-    tag, waits_for_another,
+    self, Button, El, Kit, Stands, Tx, WARNING, boxed, col, meanwhile, paragraph, quiet, row,
+    secondary, tag, waits_for_another,
 };
 use crate::shared::panel::{
-    self, Top, about, details, fails, item, meta, named, opens, panel, ruled, said, signed,
-    source_mark, source_of,
+    self, Top, about, details, item, meta, named, opens, panel, ruled, said, signed, source_mark,
+    source_of,
 };
 use crate::shared::{Port, Request};
 
@@ -128,10 +128,13 @@ const UNDER_NAME: f32 = theme::ICON + S2;
 
 fn one<S: 'static>(server: &McpServer, page: &Page, k: &Kit, port: Port<S, Page>) -> El {
     let sign = match server.tone {
-        Tone::Plain => kit::dot(k.fg.subtle),
-        Tone::Good => kit::dot(k.fg.positive),
-        Tone::Bad => fails(k),
+        Tone::Plain => Stands::Open,
+        Tone::Runs => Stands::Runs,
+        Tone::Good => Stands::Done,
+        Tone::Off => Stands::Stopped,
+        Tone::Bad => Stands::Failed,
     };
+    let sign = kit::stands(sign, k);
     // Its group says the place, and not the plugin that brings it.
     let plugin = server.place.split_once(" · ").map(|(_, plugin)| plugin);
     let state = plugin.map_or_else(

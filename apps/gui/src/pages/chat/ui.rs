@@ -22,11 +22,11 @@ use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, Button, CORNER_DOWN_RIGHT, Color, El,
     FileDialogOptions, FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, NEW_FROM, PAPERCLIP,
     Picture, Placement, PopupItem, PopupList, RELOAD, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO,
-    VirtualFill, arrives, boxed, card as kit_card, col, commanded, copies_words, copy_button,
-    disclosure, dot, el, faint_button, floating, gives, glyphs, icon_button, label, lines, live,
-    mark, meanwhile, of_a_key, paragraph, path, popping, pressable, primary, prose, quiet, row,
-    scrolling, secondary, shown_with, step, step_line, stumbled, swapping, tag, thumbnail,
-    unfolding, waits_for_another,
+    VirtualFill, arrives, boxed, card as kit_card, coded_line, col, commanded, copies_words,
+    copy_button, disclosure, dot, el, faint_button, floating, gives, glyphs, icon_button, label,
+    lines, live, mark, meanwhile, of_a_key, paragraph, path, popping, pressable, primary, prose,
+    quiet, remedy, row, scrolling, secondary, shown_with, step, step_line, stumbled, swapping, tag,
+    thumbnail, unfolding, waits_for_another, with_code,
 };
 use crate::shared::panel::{acts, details, ruled, source_mark};
 use crate::shared::sight::pressed_at;
@@ -121,18 +121,16 @@ pub(crate) fn view<S: 'static>(
                 .child(waits_for_another(kept(session, 0, port))),
         )
         .child(kept(
-            without_a_key(chat)
-                .and_then(|why| keyless(chat, why, k, port))
-                .unwrap_or_else(|| {
-                    composer(
-                        chat,
-                        [narrow, around.narrow, around.goal],
-                        (placed, around.branch),
-                        k,
-                        port,
-                        layers,
-                    )
-                }),
+            instead(chat, k, port).unwrap_or_else(|| {
+                composer(
+                    chat,
+                    [narrow, around.narrow, around.goal],
+                    (placed, around.branch),
+                    k,
+                    port,
+                    layers,
+                )
+            }),
             1,
             port,
         ))
@@ -166,8 +164,8 @@ pub(crate) fn focus(tx: &mut Tx) {
 }
 
 /// Focuses the button that stands in the place of the input.
-pub(crate) fn focus_on_key(tx: &mut Tx) {
-    tx.focus_when_shown(PUT, false);
+pub(crate) fn focus_on_way(tx: &mut Tx) {
+    tx.focus_when_shown(WAY, false);
 }
 
 /// Scrolls the conversation by pages from anywhere on the page.
@@ -406,7 +404,6 @@ impl<S: 'static> Row<S> {
                         .on_press(move |state: &mut S, tx: &mut Tx| ask(state, Request::Undo, tx));
                     row().pt(S1).child(undo.build(k))
                 });
-                let event = |words| event(k, None, "PieCrust 알림", words);
                 // The missing key of another maker is said here. Words that are looked for are
                 // marked in the whole text.
                 let port = self.port;
@@ -416,7 +413,7 @@ impl<S: 'static> Row<S> {
                 });
                 let words = command.filter(|_| !looked_for);
                 let words = words.unwrap_or_else(|| self.words(chat, id, text));
-                announcement(k, event(words).children(undo))
+                announcement(k, words, undo)
             }
             Item::Problem(text) => {
                 let sign = (&glyphs::CIRCLE_X, k.fg.critical);
@@ -707,7 +704,10 @@ impl<S: 'static> Row<S> {
             .gap(S2)
             .center_y()
             .child(self.marked(chat, id, Part::Text, called))
-            .children((!about.is_empty()).then(|| label(about, font, k.fg.subtle)))
+            .children((!about.is_empty()).then(|| match font == theme::UI {
+                true => coded_line(about, font, k.fg.subtle),
+                false => label(about, font, k.fg.subtle),
+            }))
             .children((!then.is_empty()).then(|| tag(then, theme::UI, k.fg.subtle)))
             // Another state is another element, which fades in.
             .children(sign.map(|sign| waits_for_another(sign).key(state)));
@@ -800,11 +800,12 @@ impl<S: 'static> Row<S> {
             match part.drawn {
                 Drawn::Code => {}
                 Drawn::Words => {
-                    let text = paragraph(part.text.as_str(), theme::NOTE, k.fg.neutral);
+                    let text = part.text.as_str().to_owned();
+                    let text = with_code(text, part.code.clone(), theme::NOTE, k.fg.neutral);
                     return self.marked(chat, id, Part::Input(nth), text);
                 }
                 Drawn::Step(step) => {
-                    let line = step_line(k, step, part.text.as_str());
+                    let line = step_line(k, step, part.text.as_str(), part.code.clone());
                     return self.marked(chat, id, Part::Input(nth), line);
                 }
             }
@@ -905,21 +906,33 @@ fn event(k: &Kit, sign: Option<(&'static Icon, Color)>, name: &'static str, word
         .child(words)
 }
 
-/// What PieCrust itself says. Its sign is in the margin, where nothing from the session is drawn.
-fn announcement(k: &Kit, event: El) -> El {
-    let words = row()
+/// What PieCrust itself says, in one quiet line. Its sign is in the margin, where nothing from the
+/// session is drawn: that tells it from the words of the agent, so the line needs no title.
+fn announcement(k: &Kit, words: El, below: Option<El>) -> El {
+    const NAME: &str = "PieCrust 알림";
+    let sign = row()
+        .h(theme::NOTE.line_height)
+        .center_y()
+        .child(mark(&SHIELD, k.fg.muted))
+        .help(NAME);
+    let words = col()
+        .shrink()
+        .min_w(0.0)
+        .gap(S1)
+        .items_start()
+        .child(words)
+        .children(below);
+    let line = row()
+        .role("note")
+        .label(NAME)
         .items_start()
         .ml(-theme::MARGIN_SIGN)
+        .py(S4)
         .gap(S1)
-        .child(
-            col()
-                .h(theme::UI.line_height + 2.0 * S2)
-                .justify_center()
-                .child(mark(&SHIELD, k.fg.muted)),
-        )
-        .child(event.shrink().min_w(0.0));
+        .child(sign)
+        .child(words);
     // The column of the conversation is centered, which would move the words by half the sign.
-    col().child(words)
+    col().child(line)
 }
 
 fn cut(k: &Kit, progress: Progress) -> Option<El> {
@@ -1013,7 +1026,7 @@ fn composer<S: 'static>(
         (_, Turn::Waiting | Turn::Running) if narrow => "메시지를 입력하세요",
         (_, Turn::Waiting | Turn::Running) => WHILE_IT_WORKS,
         (_, Turn::Stopping) => "멈추는 중입니다",
-        (_, Turn::Ended) => "끝난 세션입니다",
+        (_, Turn::Ended) => "이어서 하면 보낼 수 있습니다",
         (_, Turn::Idle) if !chat.session.takes_prompts() => "요약이 끝나면 보낼 수 있습니다",
         (_, Turn::Idle) if narrow => "메시지를 입력하세요",
         (_, Turn::Idle) => "메시지를 입력하고 Enter로 보내세요",
@@ -1638,6 +1651,10 @@ fn menu_key<S>(state: &mut S, port: Port<S, Chat>, key: &KeyEvent, tx: &mut Tx) 
 }
 
 const PUT: &str = "API key 넣기";
+/// The key of the button that stands in the place of the input.
+const WAY: &str = "way on";
+const REFUSED: &str = "세션을 열지 못했습니다";
+const ANOTHER: &str = "다시 시도하거나 목록에서 다른 세션을 고르세요.";
 
 /// The button that leads to the field for the key of this maker.
 fn puts_key<S: 'static>(button: Button, maker: &'static Maker, k: &Kit, port: Port<S, Chat>) -> El {
@@ -1665,23 +1682,61 @@ fn of_missing<S: 'static>(
 
 /// Why no session has started, if all that is missing is a key. Nothing can be sent then, so this
 /// stands in the place of the input, unless something is written there.
-pub(crate) fn without_a_key(chat: &Chat) -> Option<&str> {
+fn without_a_key(chat: &Chat) -> Option<&str> {
     let told = chat.told.as_ref().map(Text::as_str)?;
     let missing = chat.seat.state == State::Lost && !chat.seat.opening && !chat.seat.known;
     (missing && !chat.has_draft() && of_a_key(told).is_some()).then_some(told)
 }
 
-fn keyless<S: 'static>(chat: &Chat, why: &str, k: &Kit, port: Port<S, Chat>) -> Option<El> {
-    const TITLE: &str = "시작하려면 API key가 필요합니다";
-    let steps = of_missing(chat, why, k, port, |maker| {
-        let again = secondary("다시 시도", k)
-            .on_press(move |state: &mut S, tx: &mut Tx| (port.ask)(state, Request::Again, tx));
-        row()
-            .gap(S2)
-            .flex_wrap()
-            .child(puts_key(primary(PUT, k), maker, k, port).key(PUT))
-            .child(again.build(k))
-    })?;
+/// Why the session did not open. What is written or attached keeps the input, and the words stand
+/// over it.
+fn refused(chat: &Chat) -> Option<&str> {
+    let told = chat.told.as_ref().map(Text::as_str);
+    let keeps = chat.has_draft() || !chat.tray.files().is_empty() || chat.reader.is_reading();
+    if chat.seat.opening || keeps {
+        return None;
+    }
+    let refused = chat.seat.state == State::Lost && !chat.seat.known;
+    refused.then(|| told.unwrap_or(ANOTHER))
+}
+
+/// Whether a button stands in the place of the input, for [`focus_on_way`].
+pub(crate) fn has_no_input(chat: &Chat) -> bool {
+    without_a_key(chat).is_some() || refused(chat).is_some()
+}
+
+/// What stands in the place of the input while nothing can be sent.
+fn instead<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
+    let again = move |state: &mut S, tx: &mut Tx| (port.ask)(state, Request::Again, tx);
+    if let Some(why) = without_a_key(chat) {
+        let steps = of_missing(chat, why, k, port, |maker| {
+            row()
+                .gap(S2)
+                .flex_wrap()
+                .child(puts_key(primary(PUT, k), maker, k, port).key(WAY))
+                .child(secondary("다시 시도", k).on_press(again).build(k))
+        })?;
+        return Some(block(k, "시작하려면 API key가 필요합니다", steps));
+    }
+    let why = refused(chat)?;
+    // Only what tells the user to run something ends with a command, and an error does not.
+    let said = match why.contains("하세요: ") {
+        true => remedy(k, why, &chat.steps, move |state: &mut S| {
+            &mut (port.get_mut)(state).steps
+        }),
+        false => paragraph(why, theme::NOTE, k.fg.neutral),
+    };
+    let content = col()
+        .w_full()
+        .gap(S3)
+        .items_start()
+        .child(said)
+        .child(primary("다시 시도", k).on_press(again).build(k).key(WAY));
+    Some(block(k, REFUSED, content))
+}
+
+/// One block on the left edge of the conversation, headed by what is the matter.
+fn block(k: &Kit, title: &'static str, content: El) -> El {
     let words = col()
         .key("reason")
         .w_full()
@@ -1690,20 +1745,20 @@ fn keyless<S: 'static>(chat: &Chat, why: &str, k: &Kit, port: Port<S, Chat>) -> 
         .px(S4)
         .gap(S3)
         .child(
-            paragraph(TITLE, theme::TITLE, k.fg.neutral)
+            paragraph(title, theme::TITLE, k.fg.neutral)
                 .role("heading")
                 .level(1),
         )
-        .child(steps);
+        .child(content);
     let block = col()
         .key("notice")
         .role("note")
-        .label(TITLE)
+        .label(title)
         .w_full()
         .shrink()
         .min_h(0.0)
         .child(scrolling(k, words));
-    Some(measured(block).shrink().min_h(0.0))
+    measured(block).shrink().min_h(0.0)
 }
 
 /// What the user has to know before the next message.
@@ -1744,9 +1799,8 @@ fn above<S: 'static>(chat: &Chat, k: &Kit, port: Port<S, Chat>) -> Option<El> {
             return Some(notice(k, title, next, again("다시 연결")));
         }
         (State::Lost, _) => {
-            let next = told.unwrap_or("다시 시도하거나 목록에서 다른 세션을 고르세요.");
-            let title = "세션을 열지 못했습니다";
-            return Some(notice(k, title, next, again("다시 시도")));
+            let next = told.unwrap_or(ANOTHER);
+            return Some(notice(k, REFUSED, next, again("다시 시도")));
         }
         (State::OtherBuild, _) => {
             let next = "다시 시작해야 이 창에 보입니다. 그러면 실행 중인 작업이 끝납니다.";

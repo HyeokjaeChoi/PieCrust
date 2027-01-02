@@ -113,7 +113,7 @@ fn so_far(cost: &Cost, k: &Kit) -> El {
         .child(sum)
         .child(caption)
         .children(bar)
-        .child(panel::rows(rest).pt(S2))
+        .child(ruled(rest, k).pt(S2))
 }
 
 /// What the button and Enter do with what is written.

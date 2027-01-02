@@ -14,12 +14,13 @@ use super::{App, Dialog};
 use crate::shared::kit::theme::{self, S2, S3, S4};
 use crate::shared::kit::{
     Dialog as Card, El, Kit, LiveRegion, TextEdit, TextInput, Tx, coded, col, copyable, disclosure,
-    field, label, paragraph, primary, quiet, row, tag, unfolding,
+    field, label, paragraph, primary, quiet, row, secondary, tag, unfolding,
 };
 use crate::shared::kit::{WARNING, glyphs, mark};
 
 /// Seconds that a store takes at most which asks the user for nothing.
 const ASKS: f64 = 3.0;
+const DONE: &str = "done";
 
 /// The dialog, for as long as it is open.
 pub(super) struct KeyPage {
@@ -29,6 +30,9 @@ pub(super) struct KeyPage {
     typed: TextEdit,
     /// Why the key is not stored.
     said: Option<String>,
+    /// What comes next, once it is stored. The field is gone then, and the page is still there:
+    /// with the keyboard back in the conversation, a key that is pasted again would stand there.
+    stored: Option<String>,
 }
 
 impl KeyPage {
@@ -37,6 +41,7 @@ impl KeyPage {
             maker,
             typed: TextEdit::new("").secure(),
             said: None,
+            stored: None,
         }
     }
 }
@@ -67,8 +72,9 @@ struct Stores {
 }
 
 impl App {
-    /// Whether the user may be typing a key. Nothing that comes by itself takes the keyboard then,
-    /// or the rest of the key would be written where everybody reads it.
+    /// Whether the user may be typing a key, or pasting it again once it is stored. Nothing that
+    /// comes by itself takes the keyboard then, or the key would be written where everybody reads
+    /// it.
     pub(super) fn takes_a_key(&self) -> bool {
         self.keys.store.is_some() && matches!(self.dialog, Some(Dialog::Key(_)))
     }
@@ -80,7 +86,7 @@ impl App {
         let Some(store) = self.keys.store.clone() else {
             return;
         };
-        if self.keys.stores.is_some() {
+        if self.keys.stores.is_some() || page.stored.is_some() {
             return;
         }
         let maker = page.maker;
@@ -141,29 +147,42 @@ impl App {
                 self.chat.tell(Text::new(&said));
             }
             (Ok(()), page) => {
-                if page.is_some() {
-                    self.close_dialog(tx);
+                let open = page.is_some();
+                if let Some(page) = page {
+                    page.typed = TextEdit::new("").secure();
                 }
-                self.key_is_there(maker);
+                let begins = self.begins();
+                let next = match begins {
+                    true => "세션을 시작합니다.",
+                    false => "이 세션을 끝내고 다시 열거나 새 세션을 시작하면 씁니다.",
+                };
+                match &mut self.dialog {
+                    Some(Dialog::Key(page)) if open => {
+                        page.stored = Some(format!("key를 저장했습니다. {next}"));
+                        tx.focus_when_shown(DONE, false);
+                    }
+                    _ if begins => {}
+                    _ => {
+                        let said = format!("{}의 key를 저장했습니다. {next}", maker.name);
+                        self.chat.tell(Text::new(&said));
+                    }
+                }
             }
         }
         true
     }
 
     /// A session without a key has not started, and now it does. One that runs has read its keys
-    /// and told the harness which makers there are.
-    fn key_is_there(&mut self, maker: &'static Maker) {
-        if self.desk.state() == State::Lost && self.desk.id().is_none() && !self.desk.is_opening() {
+    /// and told the harness which makers there are. Returns whether it begins.
+    fn begins(&mut self) -> bool {
+        let waits =
+            self.desk.state() == State::Lost && self.desk.id().is_none() && !self.desk.is_opening();
+        if waits {
             let sent = self.desk.open_again();
             self.sent(sent);
             self.follow_desk();
-            return;
         }
-        let said = format!(
-            "{}의 key를 저장했습니다. 이 세션을 끝내고 다시 열거나 새 세션을 시작하면 씁니다.",
-            maker.name
-        );
-        self.chat.tell(Text::new(&said));
+        waits
     }
 }
 
@@ -193,7 +212,16 @@ pub(super) fn key_page(app: &App, page: &KeyPage, k: &Kit, layers: &mut Vec<El>)
         .close_button(false)
         .on_close_tx(close);
     let content = col().w_full().gap(S4);
-    let done = quiet("닫기", k).on_press(close).build(k);
+    // Alone it is a button with an edge, and beside the solid one it is the quiet one.
+    let alone = page.stored.is_some() || app.keys.store.is_none();
+    let role = if alone { secondary } else { quiet };
+    let done = role("닫기", k).on_press(close).build(k).key(DONE);
+    if let Some(next) = &page.stored {
+        let next = paragraph(next.as_str(), theme::BODY, k.fg.neutral);
+        let content = content.child(says(app, next, k));
+        framed(card, k, content, vec![done], layers);
+        return;
+    }
     if app.keys.store.is_none() {
         let title = tag("API key 넣기", theme::UI_STRONG, k.fg.neutral);
         let put = col()
@@ -223,7 +251,32 @@ pub(super) fn key_page(app: &App, page: &KeyPage, k: &Kit, layers: &mut Vec<El>)
     framed(card, k, content, vec![done, save], layers);
 }
 
-/// The field, what there is to say of it, and that an approval waits behind it.
+/// What is read aloud when it changes, and that an approval waits behind the page.
+fn says(app: &App, said: El, k: &Kit) -> El {
+    let waits = app.approval.until().map(|until| {
+        let words = format!("승인 요청이 기다립니다. 이 창을 닫으면 보입니다. {until}.");
+        signed(mark(&WARNING, k.fg.warning), &words, k).key("approval waits")
+    });
+    col()
+        .key("said")
+        .w_full()
+        .gap(S2)
+        .role("status")
+        .live_region(LiveRegion::Polite)
+        .child(said)
+        .children(waits)
+}
+
+fn signed(sign: El, words: &str, k: &Kit) -> El {
+    row()
+        .w_full()
+        .gap(S2)
+        .items_start()
+        .child(sign)
+        .child(paragraph(words, theme::NOTE, k.fg.neutral).grow(1.0))
+}
+
+/// The field, and what there is to say of it.
 fn entry(app: &App, page: &KeyPage, k: &Kit) -> El {
     let stores = app.keys.stores.as_ref();
     let input = TextInput::new(&page.typed)
@@ -246,14 +299,6 @@ fn entry(app: &App, page: &KeyPage, k: &Kit) -> El {
         }
         false => "이 시스템의 Secret Service에만 저장합니다.",
     };
-    let signed = |sign: El, words: &str| {
-        row()
-            .w_full()
-            .gap(S2)
-            .items_start()
-            .child(sign)
-            .child(paragraph(words, theme::NOTE, k.fg.neutral).grow(1.0))
-    };
     let said = match (stores, &page.said) {
         (Some(Stores { slow: true, .. }), _) => paragraph(
             "저장하는 중입니다. 시스템이 암호를 묻는 창을 띄웠으면 거기에 답하세요.",
@@ -261,23 +306,14 @@ fn entry(app: &App, page: &KeyPage, k: &Kit) -> El {
             k.fg.neutral,
         ),
         (Some(_), _) => paragraph("저장하는 중입니다.", theme::NOTE, k.fg.neutral),
-        (None, Some(why)) => signed(mark(&glyphs::CIRCLE_X, k.fg.critical), why),
+        (None, Some(why)) => signed(mark(&glyphs::CIRCLE_X, k.fg.critical), why, k),
         (None, None) => paragraph(store, theme::NOTE, k.fg.muted),
     };
-    let waits = app.approval.until().map(|until| {
-        let words = format!("승인 요청이 기다립니다. 이 창을 닫으면 보입니다. {until}.");
-        signed(mark(&WARNING, k.fg.warning), &words).key("approval waits")
-    });
-    col().w_full().gap(S2).child(field(input, k)).child(
-        col()
-            .key("said")
-            .w_full()
-            .gap(S2)
-            .role("status")
-            .live_region(LiveRegion::Polite)
-            .child(said)
-            .children(waits),
-    )
+    col()
+        .w_full()
+        .gap(S2)
+        .child(field(input, k))
+        .child(says(app, said, k))
 }
 
 /// The command in a box of its own, with all that is said around it in its order.

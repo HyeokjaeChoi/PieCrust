@@ -7,8 +7,9 @@ use std::rc::Rc;
 use piecrust_core::makers::{self, Maker};
 use piecrust_core::status::Step;
 use rune::{
-    Anim, Color, Cursor, El, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase, ScrollSpec, Span,
-    Spring, TextHighlight, TextStyle, Transition, Tx, col, el, icon, row, text,
+    Anim, Color, Cursor, El, Family, GrowthSpec, Icon, Key, KeyEvent, LiveRegion, Phase,
+    ScrollSpec, Span, SpanStyle, Spring, TextHighlight, TextStyle, Transition, Tx, col, el, icon,
+    row, text,
 };
 use rune_kit::headless::{TabItem, Tabs};
 use rune_kit::{
@@ -16,14 +17,16 @@ use rune_kit::{
     MenuItem, ScrollBar, ScrollBarStyle, Switch, TextArea, TextAreaMetrics, TextInput,
 };
 
-use super::icons::{COPY, SHIELD, STEP_DONE, STEP_NOW, STEP_OPEN};
+use super::icons::{COPY, SHIELD, STEP_DONE, STEP_NOW, STEP_OPEN, WARNING};
 use super::pressed::{Button, IconButton};
+use super::prose::unmarked;
 use super::theme::{self, Ground, Kit};
 
 /// One line that ends in `…` when it does not fit. Then the pointer brings up all of it.
 pub(crate) fn label(words: impl Into<String>, font: TextStyle, color: rune::Color) -> El {
     let words = words.into();
     text(words.clone())
+        .span_styles(hangul_in(&words, font))
         .help_when_truncated(words)
         .font(font)
         .color(color)
@@ -39,14 +42,47 @@ pub(crate) fn path(path: &str, font: TextStyle, color: rune::Color) -> El {
 
 /// One line that is always whole, such as a state.
 pub(crate) fn tag(words: impl Into<String>, font: TextStyle, color: rune::Color) -> El {
-    text(words.into()).font(font).color(color)
+    let words = words.into();
+    let hangul = hangul_in(&words, font);
+    text(words).span_styles(hangul).font(font).color(color)
+}
+
+/// The Hangul of words in a code font at its own width, and not two cells wide as the font has it.
+/// Latin letters stay on their cells. The terminal and the diff are grids and do not come here, and
+/// what a yes is for keeps its columns (CP-13).
+fn hangul_in(words: &str, font: TextStyle) -> Vec<SpanStyle> {
+    match font.family {
+        Family::Mono if font != theme::APPROVAL_VALUE => {
+            own_width(words, 0..words.len(), font.size)
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The same for a part of `words` that is in the code font. rune puts a wide letter into two cells
+/// and in their middle, and takes the spacing for each of them.
+fn own_width(words: &str, code: Range<usize>, size: f32) -> Vec<SpanStyle> {
+    let part = words.get(code.clone()).unwrap_or_default();
+    if part.is_ascii() {
+        return Vec::new();
+    }
+    let other = |letter: char| !matches!(letter, '가'..='힣' | 'ㄱ'..='ㆎ');
+    let runs = part.split(other).filter(|run| !run.is_empty());
+    let runs = runs.filter_map(|run| {
+        let at = part.substr_range(run)?;
+        let at = SpanStyle::new(code.start + at.start, code.start + at.end);
+        Some(at.letter_spacing(theme::HANGUL_IN_CODE * size))
+    });
+    runs.collect()
 }
 
 /// Text that wraps, inside a long word too, and that can be selected.
 pub(crate) fn paragraph(words: impl Into<String>, font: TextStyle, color: rune::Color) -> El {
     let words = words.into();
     let whole = korean_words(&words);
+    let hangul = hangul_in(&words, font);
     text(words)
+        .span_styles(hangul)
         .font(font)
         .color(color)
         .wrap_anywhere()
@@ -56,44 +92,53 @@ pub(crate) fn paragraph(words: impl Into<String>, font: TextStyle, color: rune::
         .min_w(0.0)
 }
 
+/// Prose in which the parts at `code` are in the code font.
+pub(crate) fn with_code(
+    words: String,
+    code: Vec<Range<usize>>,
+    font: TextStyle,
+    color: rune::Color,
+) -> El {
+    let (spans, hangul) = in_code(&words, code, font);
+    paragraph(words, font, color)
+        .spans(spans)
+        .span_styles(hangul)
+}
+
+fn in_code(words: &str, code: Vec<Range<usize>>, font: TextStyle) -> (Vec<Span>, Vec<SpanStyle>) {
+    let hangul = code.iter().cloned();
+    let hangul = hangul.flat_map(|part| own_width(words, part, font.size));
+    let hangul = hangul.collect();
+    let spans = code
+        .into_iter()
+        .map(|part| Span::new(part.start, part.end).mono());
+    (spans.collect(), hangul)
+}
+
 /// Prose that ends in names from code. The names are in the code font, and the prose is not.
 pub(crate) fn named(words: &str, names: &[String], font: TextStyle, color: rune::Color) -> El {
     let mut all = words.to_owned();
     let mut spans = Vec::new();
     for (nth, name) in names.iter().enumerate() {
         all.push_str(if nth == 0 { " " } else { ", " });
-        spans.push(Span::new(all.len(), all.len() + name.len()).mono());
+        spans.push(all.len()..all.len() + name.len());
         all.push_str(name);
     }
-    paragraph(all, font, color).spans(spans)
+    with_code(all, spans, font, color)
 }
 
-/// Text in which the words between backticks are names from code: they stand in the code font,
-/// without the marks.
+/// Text whose inline code stands in the code font, without the marks. Not for what a yes is for:
+/// that is shown letter for letter.
 pub(crate) fn coded(words: &str, font: TextStyle, color: rune::Color) -> El {
-    if words.matches('`').count() % 2 == 1 {
-        return paragraph(words, font, color);
-    }
-    let mut all = String::new();
-    let mut spans = Vec::new();
-    for (nth, part) in words.split('`').enumerate() {
-        if nth % 2 == 1 {
-            spans.push(Span::new(all.len(), all.len() + part.len()).mono());
-        }
-        all.push_str(part);
-    }
-    paragraph(all, font, color).spans(spans)
+    let (words, code) = unmarked(words);
+    with_code(words, code, font, color)
 }
 
-/// The same with the marks left in, for words that are shown letter for letter.
-pub(crate) fn literal(words: &str, font: TextStyle, color: rune::Color) -> El {
-    let marks: Vec<usize> = words.match_indices('`').map(|(at, _)| at).collect();
-    let spans = match marks.as_chunks::<2>() {
-        (pairs, []) => pairs.iter(),
-        _ => [].iter(),
-    };
-    let spans = spans.map(|[from, to]| Span::new(*from, to + 1).mono());
-    paragraph(words, font, color).spans(spans.collect::<Vec<_>>())
+/// [`coded`] in one line, which ends in `…` where there is no room.
+pub(crate) fn coded_line(words: &str, font: TextStyle, color: rune::Color) -> El {
+    let (words, code) = unmarked(words);
+    let (spans, hangul) = in_code(&words, code, font);
+    label(words, font, color).spans(spans).span_styles(hangul)
 }
 
 /// A sentence of ours with names in it that somebody else chose, as `quoted` writes them. They
@@ -106,7 +151,7 @@ pub(crate) fn foreign(words: &str, font: TextStyle, color: rune::Color) -> El {
         match (letter, begun) {
             ('"', None) => begun = Some(all.len()),
             ('"', Some(from)) => {
-                spans.push(Span::new(from, all.len()).mono());
+                spans.push(from..all.len());
                 begun = None;
             }
             (letter, _) => {
@@ -121,7 +166,7 @@ pub(crate) fn foreign(words: &str, font: TextStyle, color: rune::Color) -> El {
     if begun.is_some() {
         return paragraph(words, font, color);
     }
-    paragraph(all, font, color).spans(spans).label(words)
+    with_code(all, spans, font, color).label(words)
 }
 
 /// Where the Korean words are that a line should not break, as it does not break Latin ones. rune
@@ -413,6 +458,16 @@ pub(crate) fn switch_item<S: 'static>(
     switch_row(k, on, key, name, words, toggle).h(height)
 }
 
+/// The check at the right edge of a menu of this `width`, for the lead of an item that is one to
+/// choose. rune has room for a mark there and draws only a dot.
+pub(crate) fn chosen(k: &Kit, on: bool, width: f32) -> El {
+    let check = || mark(&rune_kit::glyphs::CHECK, k.fg.neutral);
+    el().size(0.0, theme::ICON)
+        // The gap after it.
+        .mr(-theme::S2)
+        .children(on.then(|| check().absolute(width - theme::MENU_MARK, 0.0)))
+}
+
 /// A row of a menu that leads somewhere and is no choice: its words are quieter than those of the
 /// choices. rune has no quieter ink for one label, so they come before an empty one.
 pub(crate) fn quiet_item(k: &Kit, name: &str) -> MenuItem {
@@ -582,6 +637,54 @@ pub(crate) fn shown_with(hover: El) -> El {
 /// A step went wrong, and the work went on.
 pub(crate) fn stumbled(k: &Kit) -> El {
     mark(&rune_kit::glyphs::CIRCLE_X, k.fg.subtle)
+}
+
+/// How something stands, whatever it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stands {
+    /// Nothing has come of it yet.
+    Open,
+    /// The step that is at work.
+    Doing,
+    Runs,
+    /// The user has to do something first.
+    Waits,
+    Done,
+    Failed,
+    /// It ended, and neither well nor badly.
+    Stopped,
+    /// Nobody can say what came of it.
+    Unknown,
+}
+
+/// The one sign of each state, in a column of its own. What ends has a ring, so that colour is not
+/// all that tells them. The words for it stand beside it.
+pub(crate) fn stands(how: Stands, k: &Kit) -> El {
+    let sign = match how {
+        Stands::Open => turning(&STEP_OPEN, k.fg.subtle),
+        Stands::Doing => turning(&STEP_NOW, k.fg.accent),
+        Stands::Runs => live(k),
+        Stands::Waits => dot(k.fg.warning),
+        Stands::Done => turning(&STEP_DONE, k.fg.positive),
+        Stands::Failed => turning(&rune_kit::glyphs::CIRCLE_X, k.fg.critical),
+        Stands::Stopped => dot(k.fg.subtle),
+        Stands::Unknown => turning(&WARNING, k.fg.warning),
+    };
+    row()
+        .size(theme::ICON, theme::ICON)
+        .center()
+        .a11y_hidden()
+        .child(sign)
+}
+
+/// What a step is called, how its words look, and its sign.
+pub(crate) fn step_stands(step: Step, k: &Kit) -> (&'static str, Color, El) {
+    let (state, ink, how) = match step {
+        Step::Done => ("완료", k.fg.muted, Stands::Done),
+        Step::Doing => ("지금", k.fg.neutral, Stands::Doing),
+        Step::Open => ("남음", k.fg.neutral, Stands::Open),
+    };
+    (state, ink, stands(how, k))
 }
 
 fn ghost(button: rune_kit::IconButton, name: &str) -> IconButton {
@@ -1172,18 +1275,10 @@ pub(crate) fn lines<S: 'static>(
 }
 
 /// A step of the list of what is to do, with the sign of its state.
-pub(crate) fn step_line(k: &Kit, step: Step, words: &str) -> El {
-    let (state, color, sign, ink) = match step {
-        Step::Done => ("완료", k.fg.muted, &STEP_DONE, k.fg.subtle),
-        Step::Doing => ("지금", k.fg.neutral, &STEP_NOW, k.fg.accent),
-        Step::Open => ("남음", k.fg.neutral, &STEP_OPEN, k.fg.subtle),
-    };
+pub(crate) fn step_line(k: &Kit, step: Step, words: &str, code: Vec<Range<usize>>) -> El {
+    let (state, color, sign) = step_stands(step, k);
     // At the first line of the words.
-    let sign = el()
-        .size(theme::ICON, theme::ICON)
-        .mt((theme::NOTE.line_height - theme::ICON) / 2.0)
-        .a11y_hidden()
-        .child(turning(sign, ink));
+    let sign = sign.mt((theme::NOTE.line_height - theme::ICON) / 2.0);
     let line = row()
         .role("listitem")
         .label(format!("{state}, {words}"))
@@ -1191,7 +1286,7 @@ pub(crate) fn step_line(k: &Kit, step: Step, words: &str) -> El {
         .gap(theme::S2)
         .items_start()
         .child(sign)
-        .child(paragraph(words, theme::NOTE, color).grow(1.0));
+        .child(with_code(words.to_owned(), code, theme::NOTE, color).grow(1.0));
     listed(line)
 }
 
@@ -1236,6 +1331,34 @@ pub(crate) fn copyable<S: 'static>(
         })
         .build(k);
     boxed(k, row().gap(theme::S2).center_y().child(words).child(copy)).pr(theme::S1)
+}
+
+/// What is to be done, with its command in a box of its own. The command may be all of it, or end
+/// the sentence after a colon.
+pub(crate) fn remedy<S: 'static>(
+    k: &Kit,
+    words: &str,
+    steps: &Steps,
+    of: impl Fn(&mut S) -> &mut Steps + 'static,
+) -> El {
+    if command(words) {
+        return copyable(k, words, steps, of);
+    }
+    match words.split_once(": ").filter(|(_, last)| command(last)) {
+        Some((sentence, last)) => col()
+            .w_full()
+            .gap(theme::S2)
+            .child(paragraph(format!("{sentence}:"), theme::NOTE, k.fg.neutral))
+            .child(copyable(k, last, steps, of)),
+        None => paragraph(words, theme::NOTE, k.fg.neutral),
+    }
+}
+
+/// Whether what to do is only a command, such as `chmod 700 'a folder'`, and no sentence, which
+/// is Korean. A folder in quotes may have any name.
+fn command(fix: &str) -> bool {
+    let unquoted = fix.split('\'').next().unwrap_or_default();
+    !unquoted.chars().any(|c| ('가'..='힣').contains(&c))
 }
 
 /// The maker whose key a message of PieCrust misses or cannot read.

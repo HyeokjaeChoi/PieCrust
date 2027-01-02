@@ -7,11 +7,11 @@ use piecrust_core::{Source, Sourced, Text};
 use super::model::{Page, Part};
 use crate::shared::kit::theme::{self, S1, S2, S3, S4};
 use crate::shared::kit::{
-    El, GrowthSpec, Icon, Kit, STEP_DONE, Tx, WARNING, boxed, col, copy_button, disclosure, el,
-    glyphs, mark, meanwhile, paragraph, path, row, secondary, tag, unfolding,
+    self, El, GrowthSpec, Kit, Stands, Tx, WARNING, boxed, col, copy_button, disclosure, el, mark,
+    meanwhile, paragraph, path, row, secondary, tag, unfolding,
 };
 use crate::shared::panel::{
-    self, Top, about, details, item, meta, named, panel, quoted, said, source_mark, source_of,
+    self, Top, about, details, item, meta, named, nth, panel, quoted, said, source_mark, source_of,
 };
 use crate::shared::{Port, Request};
 
@@ -110,16 +110,16 @@ fn part<S: 'static>(
         }
         Part::None(words) => col().w_full().pt(S4).child(about(words, k)),
         Part::Commits => title("이 세션의 커밋", None),
-        Part::Commit(at) => commit(git.commits.get(at)?, page.now, k),
+        Part::Commit(at) => nth(at, commit(git.commits.get(at)?, page.now, k), k),
         Part::Cut => below(git.cut.as_ref()?.as_str()),
         Part::Pushes => {
             // Said once where it is that of all.
             let all = only_repository(git).map(|all| meta(all.as_str(), k));
             title("이 세션의 push", checked(git, k)).children(all)
         }
-        Part::Push(at) => push(git, git.pushes.get(at)?, written, k, port),
+        Part::Push(at) => nth(at, push(git, git.pushes.get(at)?, written, k, port), k),
         Part::KeptOnes => title("따로 보관한 커밋", None).child(about(git::KEPT, k)),
-        Part::Kept(at) => kept(git.kept.get(at)?, page, k, port),
+        Part::Kept(at) => nth(at, kept(git.kept.get(at)?, page, k, port), k),
         Part::Rest => below(&git.rest()?),
         Part::Details => {
             let flip = move |state: &mut S| {
@@ -233,7 +233,11 @@ fn commit(commit: &Commit, now: u64, k: &Kit) -> El {
         Place::Kept(Some(because)) => Some(format!("보관한 까닭: {}", because.as_str())),
         _ => None,
     };
-    let because = because.map(|because| paragraph(because, theme::SMALL, k.fg.subtle).pb(S2));
+    // Ours, so it stands below the line and not behind it.
+    let because = because.map(|because| {
+        let because = paragraph(because, theme::SMALL, k.fg.subtle);
+        because.pl(S2).pb(S2)
+    });
     let state = stands(sign, words, k);
     let lines = wrote(&commit.wrote, now, k);
     let row = two(lines, state, &commit.id, commit.to_string(), k);
@@ -247,14 +251,14 @@ fn only_repository(git: &Git) -> Option<&Text> {
 }
 
 fn push<S: 'static>(git: &Git, push: &Push, written: bool, k: &Kit, port: Port<S, Page>) -> El {
-    let (sign, ink): (&Icon, _) = match push.ended {
-        Pushed::Running => (&glyphs::CLOCK, k.fg.subtle),
-        Pushed::Done => (&STEP_DONE, k.fg.positive),
-        Pushed::NotSent => (&glyphs::CIRCLE_X, k.fg.subtle),
-        Pushed::Refused => (&glyphs::CIRCLE_X, k.fg.critical),
-        Pushed::Unknown => (&WARNING, k.fg.warning),
+    let sign = match push.ended {
+        Pushed::Running => Stands::Runs,
+        Pushed::Done => Stands::Done,
+        Pushed::NotSent => Stands::Stopped,
+        Pushed::Refused => Stands::Failed,
+        Pushed::Unknown => Stands::Unknown,
     };
-    let state = stands(Some(mark(sign, ink)), &push.ended.to_string(), k);
+    let state = stands(Some(kit::stands(sign, k)), &push.ended.to_string(), k);
     let branch = of_branch(&push.branch, k);
     let row = if only_repository(git).is_some() {
         let state = row().gap(S3).center_y().child(state);

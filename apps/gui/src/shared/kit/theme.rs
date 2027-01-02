@@ -53,6 +53,8 @@ pub(crate) const DIALOG: f32 = 440.0;
 pub(crate) const SETTINGS: f32 = 520.0;
 pub(crate) const SETTINGS_TALL: f32 = 520.0;
 pub(crate) const SEGMENTED: f32 = 28.0;
+/// How wide three choices of one word are together, each with room for the check.
+pub(crate) const CHOICES: f32 = 288.0;
 pub(crate) const APPROVAL: f32 = 600.0;
 /// The space around the card of an approval, and the least width of its buttons.
 pub(crate) const APPROVAL_MARGIN: f32 = 24.0;
@@ -65,8 +67,6 @@ pub(crate) const FIELD: f32 = 112.0;
 pub(crate) const FIELD_LEAST: f32 = 80.0;
 /// The id of a commit in the code font, whole.
 pub(crate) const ID: f32 = 280.0;
-/// Between the two lines at the end of an approval.
-pub(crate) const FOOTNOTES: f32 = 2.0;
 /// The names of facts in a list of them. What they are begins at one edge.
 pub(crate) const TERM: f32 = 96.0;
 /// A line of the help.
@@ -180,6 +180,10 @@ pub(crate) const HAIR: f32 = 1.0;
 pub(crate) const QUOTE: f32 = 2.0;
 /// The least width of the menu.
 pub(crate) const MENU: f32 = 208.0;
+/// One whose items have long names, or something after them.
+pub(crate) const WIDE_MENU: f32 = 264.0;
+/// From where the words of a menu begin to where the mark of an item does, less than its width.
+pub(crate) const MENU_MARK: f32 = 42.0;
 /// The menu of the slash commands, and at most.
 pub(crate) const COMMANDS: (f32, f32) = (400.0, 280.0);
 /// This far from the end the way back to it shows.
@@ -277,6 +281,9 @@ pub(crate) const PROGRESS: f32 = 4.0;
 /// The shield of the card that asks for a yes.
 pub(crate) const SEAL: f32 = 20.0;
 pub(crate) const CODE: TextStyle = TextStyle::new(13.0, REGULAR).lh(20.0).mono();
+/// What a Hangul syllable of the code font gives up of each of its two cells, as a part of the
+/// size: they are 1.056, and it needs 0.892, as in the font of the text.
+pub(crate) const HANGUL_IN_CODE: f32 = -0.082;
 /// The shell. Its lines stand close, as those of a terminal do.
 pub(crate) const TERMINAL: TextStyle = TextStyle::new(13.0, REGULAR).lh(18.0).mono();
 /// The width of a Latin letter in it and the height of a line. A Hangul syllable is two cells.
@@ -574,7 +581,9 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
     // The items of a menu take this one, and the words of a field.
     k.ty.ui_compact = UI;
     k.ty.small = SMALL;
-    k.ty.small_medium = SMALL_STRONG;
+    // The name of a group in a menu, which is a label as any other.
+    k.ty.small_medium = SMALL;
+    k.glyph.caret_right = &rune_kit::glyphs::CHEVRON_RIGHT;
     k.ty.body = BODY;
     k.ty.body_medium = BODY_STRONG;
     k.ty.text_small = UI;
@@ -627,6 +636,8 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
         border_width: HAIR,
         border_color: Some(edge),
         padding: S1,
+        // rune marks with a dot what is chosen. `chosen` draws a check in its place.
+        check_color: Some(Color::TRANSPARENT),
         ..MenuMetrics::kit(&k)
     });
     // The list of commands and files takes this one.
@@ -683,8 +694,7 @@ fn rune_kit_of(env: &KitEnv) -> rune_kit::Kit {
         track_border_width: HAIR,
         track_border_color: edge,
         indicator_fill: bg.floating.rest,
-        indicator_border_width: HAIR,
-        indicator_border_color: fg.neutral,
+        indicator_border_width: 0.0,
         active_ink: fg.neutral,
         inactive_ink: fg.muted,
         ..SegmentedLook::flat(&k)

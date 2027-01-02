@@ -103,8 +103,13 @@ pub struct McpTool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
+    /// Nothing is known of it yet.
     Plain,
+    Runs,
+    /// It has answered.
     Good,
+    /// It is off, and nothing is wrong with it.
+    Off,
     Bad,
 }
 
@@ -191,10 +196,10 @@ fn inside(name: &str, command: &[Text], note: Option<&str>) -> McpServer {
     let count = report.tools.len() as u64 + report.more;
     (shown.state, shown.tone) = match report.state.as_str() {
         "starting" => ("시작하는 중".to_owned(), Tone::Plain),
-        "running" => (format!("실행 중 · 도구 {count}개"), Tone::Good),
+        "running" => (format!("실행 중 · 도구 {count}개"), Tone::Runs),
         "stopped" => (
             "꺼졌습니다. 도구를 부르면 다시 띄웁니다".to_owned(),
-            Tone::Plain,
+            Tone::Off,
         ),
         "failed" => ("시작하지 못했습니다".to_owned(), Tone::Bad),
         _ => ("알 수 없음".to_owned(), Tone::Bad),
@@ -434,11 +439,11 @@ mod tests {
         assert_eq!(before[0].source, INSIDE);
         for (state, words, tone) in [
             ("starting", "시작하는 중", Tone::Plain),
-            ("running", "실행 중 · 도구 1개", Tone::Good),
+            ("running", "실행 중 · 도구 1개", Tone::Runs),
             (
                 "stopped",
                 "꺼졌습니다. 도구를 부르면 다시 띄웁니다",
-                Tone::Plain,
+                Tone::Off,
             ),
             ("failed", "시작하지 못했습니다", Tone::Bad),
             ("other", "알 수 없음", Tone::Bad),

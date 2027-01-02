@@ -14,6 +14,7 @@ use crate::shared::kit::{
 };
 use crate::shared::panel::{
     self, Top, about, details, item, meta, named, opens, panel, ruled, said, signed, source_mark,
+    wrote,
 };
 
 pub(crate) const NAME: &str = "지침과 기억";
@@ -250,12 +251,8 @@ fn agent(agent: &Agent, k: &Kit) -> El {
         .w_full()
         .child(small(&agent.rights(), k.fg.neutral))
         .child(small(agent.about.as_str(), k.fg.subtle));
-    item(
-        None,
-        panel::theirs(k, &quoted(agent.name.as_str())),
-        Some(below),
-        None,
-    )
+    let name = panel::theirs(k, &quoted(agent.name.as_str()));
+    wrote(k, None, name, Some(below), None)
 }
 
 /// The button that turns it on, which comes after all that it holds, or else the one that turns it

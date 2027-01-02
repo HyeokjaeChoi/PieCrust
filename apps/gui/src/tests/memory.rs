@@ -82,6 +82,27 @@ fn cp17_gui_kept_text_is_not_what_was_shown() {
     }
 }
 
+/// The marks of inline code belong to what a yes is for, and to nothing else.
+#[test]
+fn cp17_gui_proposal_loses_its_backticks_or_a_saved_note_keeps_them() {
+    let mut ui = Ui::after(WIDE, fixtures::remembering_session());
+    for start in ["작업", "기억 제안 테스트는"] {
+        let names = ui.names("button");
+        if let Some(name) = names.iter().rfind(|name| name.starts_with(start)) {
+            ui.click("button", name);
+        }
+    }
+    let code = "테스트는 cargo test -p parser로 돌린다.";
+    // In the row of the call and in what it unfolds.
+    let shown = |ui: &Ui| ui.texts().iter().filter(|text| *text == code).count();
+    assert_eq!(shown(&ui), 2, "{:#?}", ui.texts());
+    ui.memory_key();
+    ui.update(Update::Found(LIST, Found::Memory(Ok(fixtures::memory()))));
+    // This one is saved already, and its proposal with it.
+    assert_eq!(shown(&ui), 4, "{:#?}", ui.texts());
+    assert!(ui.texts().contains(&fixtures::PROPOSALS[1].to_owned()));
+}
+
 #[test]
 fn cp17_gui_click_after_the_list_moved_keeps_another_proposal() {
     let mut ui = Ui::noting(WIDE, &fixtures::PROPOSALS);

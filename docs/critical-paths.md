@@ -773,6 +773,8 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-11 | `cp11_question_stays_when_it_is_settled_or_its_session_is_gone` | all |
 | CP-11 | `cp11_gui_approval_leaves_out_something_that_was_asked_for` | macos |
 | CP-11 | `cp11_gui_approval_leaves_out_something_that_was_asked_for` | linux |
+| CP-11 | `cp11_gui_answer_that_has_the_keyboard_is_not_seen` | macos |
+| CP-11 | `cp11_gui_answer_that_has_the_keyboard_is_not_seen` | linux |
 | CP-13 | `cp13_gui_key_or_press_from_before_the_question_answers_it` | macos |
 | CP-13 | `cp13_gui_key_or_press_from_before_the_question_answers_it` | linux |
 | CP-13 | `cp13_gui_press_that_waited_for_a_window_that_stood_still_answers` | all |
@@ -1677,6 +1679,8 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-17 | `cp17_notes_that_cannot_be_read_are_missing_without_a_word` | macos |
 | CP-17 | `cp17_notes_that_cannot_be_read_are_missing_without_a_word` | linux |
 | CP-17 | `cp17_gui_proposal_is_kept_after_time_under_the_menu_of_the_rail` | all |
+| CP-17 | `cp17_gui_proposal_loses_its_backticks_or_a_saved_note_keeps_them` | all |
+| CP-12 | `cp12_gui_inline_code_keeps_its_marks_or_loses_other_words` | all |
 | CP-18 | `cp18_server_of_the_repository_starts` | macos |
 | CP-18 | `cp18_server_of_the_repository_starts` | linux |
 | CP-18 | `cp18_local_server_runs_outside_the_sandbox` | macos |
@@ -2515,6 +2519,9 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-24 | `cp24_page_that_chrome_refuses_for_a_moment_is_not_read` | linux |
 | CP-24 | `cp24_chrome_that_starts_slowly_is_given_up` | linux |
 | CP-24 | `cp24_click_opens_a_window_that_nobody_sees` | linux |
+| CP-24 | `cp24_chrome_that_was_installed_after_the_first_try_is_not_found` | macos |
+| CP-24 | `cp24_chrome_that_was_installed_after_the_first_try_is_not_found` | linux |
+| CP-24 | `cp24_gui_there_is_no_way_out_where_chrome_was_not_found` | all |
 | CP-24 | `cp24_address_leads_elsewhere_than_it_was_read` | all |
 | CP-24 | `cp24_address_opens_a_file_or_a_page_of_chrome` | all |
 | CP-24 | `cp24_page_text_ends_its_own_fence` | all |
@@ -3118,6 +3125,7 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-30 | `cp30_gui_maker_without_a_key_looks_usable` | all |
 | CP-30 | `cp30_gui_choice_of_a_maker_without_a_key_changes_the_model` | all |
 | CP-30 | `cp30_gui_key_page_leaves_a_part_out` | all |
+| CP-30 | `cp30_gui_chosen_model_has_no_mark_at_the_end_of_its_row` | all |
 | CP-16 | `cp16_gui_chosen_model_is_out_of_sight_in_a_long_menu` | all |
 | CP-30 | `cp30_own_server_is_read_otherwise_than_written` | all |
 | CP-30 | `cp30_own_address_is_taken_that_leads_into_the_local_network` | all |
@@ -3252,6 +3260,7 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-34 | `cp34_gui_parts_start_before_all_of_them_were_on_the_screen` | all |
 | CP-34 | `cp34_gui_ended_part_looks_successful` | all |
 | CP-34 | `cp34_gui_waiting_approval_of_a_part_is_not_seen` | all |
+| CP-34 | `cp34_gui_number_model_or_cost_of_a_start_is_not_said_above_the_texts` | all |
 | CP-10 | `cp10_gui_text_of_a_part_speaks_for_piecrust` | all |
 | CP-13 | `cp13_gui_keys_from_before_the_question_end_the_session` | all |
 | CP-13 | `cp13_gui_keys_from_before_the_question_delete_a_session` | all |
@@ -3374,3 +3383,6 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-10 | `cp10_gui_field_is_there_without_a_store` | all |
 | CP-13 | `cp13_gui_approval_waits_unseen_behind_the_field_of_a_key` | all |
 | CP-30 | `cp30_gui_stored_key_starts_no_session` | all |
+| CP-10 | `cp10_gui_long_key_is_cut_and_stored` | all |
+| CP-10 | `cp10_gui_server_opens_in_the_browser_while_a_key_is_typed` | all |
+| CP-10 | `cp10_gui_text_from_inside_gets_the_button_of_the_key` | all |

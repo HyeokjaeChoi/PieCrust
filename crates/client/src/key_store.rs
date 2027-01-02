@@ -217,6 +217,7 @@ mod tests {
     use std::fs::{self, Permissions};
     use std::hash::{BuildHasher, RandomState};
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
 
     use piecrust_core::credential::key;
     use piecrust_core::makers::MAKERS;
@@ -359,9 +360,12 @@ mod tests {
             assert!(why.contains("저장하지 않았습니다"), "{does}: {why}");
             assert!(!why.contains(KEY) && !why.contains(&hex()), "{why}");
         }
-        let mut fake = Fake::new("exec /bin/sleep 30");
+        // It is ended then, or the window would wait for as long as it lives.
+        let mut fake = Fake::new("exec /bin/sleep 9");
         fake.1.patience = Duration::from_millis(300);
+        let began = Instant::now();
         assert!(fake.puts().unwrap_err().contains("끝나지 않아"));
+        assert!(began.elapsed() < Duration::from_secs(6));
         fake.1.program = "/nowhere/security".into();
         assert!(fake.puts().unwrap_err().contains("시작되지"));
     }

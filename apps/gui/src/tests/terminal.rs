@@ -1,6 +1,8 @@
 //! The sheet of the terminal. Its shell is made up here: screens come as the session process would
 //! give them.
 
+use std::collections::BTreeMap;
+
 use piecrust_client::TYPED_ON;
 use piecrust_client::approval::{Answer, Ending, Event as Approval};
 use piecrust_client::terminal::{INVERSE, Run, Screen, TerminalAsk, WARNING};
@@ -12,7 +14,7 @@ use super::pages::{conversation, named, sheets};
 use super::*;
 use crate::shared::kit::theme::{self, CELL};
 use crate::shared::kit::{
-    AppSpec, Cx, El, ElementInfo, FAMILIES, FONTS, KitEnv, WheelEvent, col, over, rich,
+    self, AppSpec, Color, Cx, El, ElementInfo, FAMILIES, FONTS, KitEnv, WheelEvent, col, over, rich,
 };
 
 const SHIFTED: Mods = Mods {
@@ -858,6 +860,55 @@ fn cp12_gui_copied_rows_of_the_terminal_are_not_what_is_shown() {
     assert_eq!(typed(&ui.sent()), Vec::<&Command>::new());
 }
 
+/// The width and height of what has a key in `view`.
+fn drawn(view: fn(&(), &mut Cx<()>) -> El) -> BTreeMap<String, (f32, f32)> {
+    let size = (2000.0, 100.0);
+    let spec = AppSpec {
+        fonts: FONTS,
+        families: FAMILIES,
+        ..AppSpec::without_init("font", size, view)
+    };
+    let mut window = spec
+        .with_state(())
+        .headless_runtime(size, Env::new(false, 1.0));
+    window.frame(FRAME);
+    let elements = window.elements().into_iter();
+    let sizes = elements.filter_map(|element| {
+        let [_, _, width, height] = element.rect;
+        Some((element.key?.to_string(), (width, height)))
+    });
+    sizes.collect()
+}
+
+/// Outside of a grid a Hangul syllable has its own width, in code and in a name within a sentence.
+#[test]
+fn cp12_gui_hangul_in_code_falls_apart_into_letters() {
+    fn view(_: &(), _: &mut Cx<()>) -> El {
+        let code = |key: &'static str, words: &str| {
+            let words = kit::tag(words, theme::CODE, Color::BLACK);
+            words.nowrap().key(key)
+        };
+        let named = kit::foreign("\"검토자\"", theme::CODE, Color::BLACK);
+        col()
+            .items_start()
+            .child(code("latin", "let x"))
+            .child(code("hangul", "검토자"))
+            .child(code("mixed", "x검토자x 한"))
+            .child(named.nowrap().key("name"))
+    }
+    let sizes = drawn(view);
+    let of = |key: &str| sizes[key].0 / theme::CODE.size;
+    let word = 3.0 * 0.892;
+    for (key, width) in [
+        ("latin", 5.0 * 0.528),
+        ("hangul", word),
+        ("mixed", word + 3.0 * 0.528 + 0.892),
+        ("name", word),
+    ] {
+        assert!((of(key) - width).abs() < 0.08, "{key}: {} {width}", of(key));
+    }
+}
+
 /// Each row is placed by cells, so the font has to draw each of its signs that wide.
 #[test]
 fn cp23_gui_sign_of_the_terminal_is_wider_than_its_cells() {
@@ -871,21 +922,9 @@ fn cp23_gui_sign_of_the_terminal_is_wider_than_its_cells() {
             .child(line("latin", "x|0─█é".repeat(20)))
             .child(line("hangul", "가힣ㄱㆎ！～".repeat(20)))
     }
-    let size = (2000.0, 100.0);
-    let spec = AppSpec {
-        fonts: FONTS,
-        families: FAMILIES,
-        ..AppSpec::without_init("font", size, view)
-    };
-    let mut window = spec
-        .with_state(())
-        .headless_runtime(size, Env::new(false, 1.0));
-    window.frame(FRAME);
-    let elements = window.elements();
+    let sizes = drawn(view);
     for (key, cells) in [("latin", 120.0), ("hangul", 240.0)] {
-        let mut all = elements.iter();
-        let line = all.find(|element| element.key.as_deref() == Some(key));
-        let [_, _, width, height] = line.unwrap().rect;
+        let (width, height) = sizes[key];
         assert!((width - cells * CELL.0).abs() < 1.0, "{key} {width}");
         assert!((height - CELL.1).abs() < 0.5, "{key} {height}");
     }

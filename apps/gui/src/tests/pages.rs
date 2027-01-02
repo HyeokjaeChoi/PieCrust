@@ -2390,6 +2390,46 @@ fn cp10_gui_part_of_a_panel_loses_where_it_comes_from() {
     parts('m', fixtures::remembering_session(), list, &saved);
 }
 
+/// Words from elsewhere stand behind a line, and ours below them without it, on the same edge.
+#[test]
+fn cp12_gui_line_under_a_title_from_inside_stands_out_of_its_edge() {
+    let places = [
+        ('m', Ask::Memory(Remember::List), "테스트는 ", "2025년 12월"),
+        ('g', Ask::Environment, "winnow 1.0 migration", "검색한 모델"),
+        ('g', Ask::Environment, "a small flat", "방금 · OpenAI"),
+        ('j', Ask::Commands, "줄 나누기를 바꾼 것을", "내 에이전트 "),
+        ('i', Ask::Instructions, "검토자", "도구: read"),
+    ];
+    for width in [WIDE.0, SMALL.0] {
+        for (letter, ask, title, below) in &places {
+            let mut ui = Ui::new((width, 3000.0));
+            ui.events([fixtures::explorers()]);
+            let mods = Mods {
+                shift: true,
+                ..COMMAND
+            };
+            ui.chord(Key::Command(*letter), mods);
+            ui.update(Update::Found(ask.clone(), found(ask)));
+            let elements = ui.window.elements();
+            let edge = |words: &str| {
+                let begins = |one: &&ElementInfo| {
+                    let text = one.text.as_deref().unwrap_or_default();
+                    text.replace('\u{2060}', "").starts_with(words)
+                };
+                let found = elements.iter().rfind(begins);
+                found
+                    .unwrap_or_else(|| panic!("{words}: {:#?}", ui.texts()))
+                    .rect[0]
+            };
+            let (title, below) = (edge(title), edge(below));
+            assert!(
+                (title - below).abs() < 0.5,
+                "{letter} {width}: {title} {below}"
+            );
+        }
+    }
+}
+
 /// One button of a surface is solid. The others are words, with an edge where they stand alone.
 #[test]
 fn cp12_gui_button_with_words_lies_on_grey_at_rest() {
