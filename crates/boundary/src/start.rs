@@ -51,7 +51,7 @@ use crate::points::Points;
 use crate::repositories::{DotGit, remember};
 #[cfg(target_os = "linux")]
 use crate::repository::make as make_directory;
-use crate::repository::{Host, Unusable, git_of};
+use crate::repository::{Host, Unusable, beside, git_of};
 use crate::run_dir::{Directory, RECORD, change_ports, make, ports};
 use crate::searches::search;
 #[cfg(target_os = "linux")]
@@ -598,20 +598,27 @@ async fn begin(
                 None => false,
             };
             let git = git_of(&inputs.developer_dir);
-            let author = commands.author(&git, own.as_deref());
-            let excludes = commands.excludes(&git, own.as_deref());
-            let commits = match own {
+            let look = || {
+                beside(
+                    || commands.author(&git, own.as_deref()),
+                    || commands.excludes(&git, own.as_deref()),
+                )
+            };
+            let ((author, excludes), made) = beside(look, || match &own {
                 None => {
                     // The sandbox keeps the name taken. What is there before the look at the
                     // repositories counts as the user's, also if they run `git init` meanwhile.
                     #[cfg(target_os = "linux")]
                     make_directory(&inputs.git_dir)
                         .map_err(|problem| directory_problem(&inputs.workspace, problem))?;
-                    Err(WithoutGit::NotTheRoot)
+                    Ok(Err(WithoutGit::NotTheRoot))
                 }
-                Some(own) => own_git(&own, &mut inputs, &policy, is_apart)?,
+                Some(own) => own_git(own, &mut inputs, &policy, is_apart),
+            });
+            let (commits, uses_lfs) = match made? {
+                Ok((commits, uses_lfs)) => (Ok(commits), uses_lfs),
+                Err(why) => (Err(why), false),
             };
-            let uses_lfs = commits.as_ref().is_ok_and(Commits::uses_lfs);
             let git = commits.as_ref().ok().map(Commits::git_version);
             let programs = versions(&node_dir, &cli, git);
             Ok((
@@ -1341,7 +1348,7 @@ fn own_git(
     inputs: &mut Inputs,
     policy: &Policy,
     is_apart: bool,
-) -> Result<Result<Commits, WithoutGit>, Refusal> {
+) -> Result<Result<(Commits, bool), WithoutGit>, Refusal> {
     let git_dir = inputs.git_dir.clone();
     let mut make = || {
         let developer_dir = fs::canonicalize(&inputs.developer_dir)
@@ -1349,12 +1356,18 @@ fn own_git(
         let host = Host::ask(&developer_dir, own, &git_dir)?;
         let stores = host.stores(policy)?;
         let session = inputs.session_dir.join(PRIVATE);
-        host.private(&session, &alternates(&git_dir, &stores), policy)?;
-        if is_apart {
-            let list = inputs.session_dir.join("ro/closed");
-            host.leave_closed(&session, &denied_in(&inputs.workspace, policy), &list)?;
-        }
-        inputs.submodules = host.submodules(&inputs.workspace)?;
+        // What the repository says of itself does not wait for the session's own.
+        let asked = || beside(|| host.submodules(&inputs.workspace), || host.uses_lfs());
+        let ((submodules, uses_lfs), made) = beside(asked, || {
+            host.private(&session, &alternates(&git_dir, &stores), policy)?;
+            if is_apart {
+                let list = inputs.session_dir.join("ro/closed");
+                host.leave_closed(&session, &denied_in(&inputs.workspace, policy), &list)?;
+            }
+            Ok::<_, Unusable>(())
+        });
+        made?;
+        inputs.submodules = submodules?;
 
         let word = |path: &Path| {
             let not_text = || format!("{} is not UTF-8", path.display());
@@ -1384,7 +1397,7 @@ fn own_git(
             })
             .and_then(|mut file| file.write_all(shim.as_bytes()))
             .map_err(|error| format!("{}: {error}", programs.display()))?;
-        Ok(Commits::new(
+        let commits = Commits::new(
             host,
             &inputs.workspace,
             policy,
@@ -1392,7 +1405,8 @@ fn own_git(
             stores,
             &developer_dir,
             &inputs.helper,
-        )?)
+        )?;
+        Ok((commits, uses_lfs))
     };
     match make() {
         Ok(commits) => Ok(Ok(commits)),

@@ -401,11 +401,6 @@ impl Commits {
         })
     }
 
-    /// See [`Host::uses_lfs`]. Only for the start: it blocks while commits come out.
-    pub fn uses_lfs(&self) -> bool {
-        self.0.lock().is_ok_and(|session| session.host.uses_lfs())
-    }
-
     /// The file with what the user keeps out of this repository alone.
     pub(crate) fn excludes(&self) -> PathBuf {
         let session = self.0.lock().unwrap_or_else(PoisonError::into_inner);

@@ -18,6 +18,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
@@ -109,6 +110,19 @@ impl Answer {
 /// For the sentence that tells the user what git said.
 pub(crate) fn problem(error: impl Display) -> String {
     format!("git: {error}")
+}
+
+/// Does two things at once. A start asks git a dozen things that only read, and each is a process.
+pub(crate) fn beside<A: Send, B>(
+    there: impl FnOnce() -> A + Send,
+    here: impl FnOnce() -> B,
+) -> (A, B) {
+    thread::scope(|scope| {
+        let there = scope.spawn(there);
+        let here = here();
+        let there = there.join();
+        (there.unwrap_or_else(|panic| resume_unwind(panic)), here)
+    })
 }
 
 /// git itself, and not the program that looks for it, which macOS has under this name in `/usr`.
@@ -361,13 +375,19 @@ impl Host {
             return Err(Unusable::Without(WithoutGit::OldGit(version)));
         }
         host.version = version.trim_start_matches("git version ").to_owned();
-        host.format = host
-            .run(&["rev-parse", "--show-object-format"])?
-            .line()
-            .map_err(problem)?;
-        // Without a branch or a commit these answer nothing, with exit code 1.
-        host.branch = host.run(&["symbolic-ref", "--quiet", "HEAD"])?.line().ok();
-        host.start = host.commit("HEAD")?;
+        // Without a branch or a commit the last two answer nothing, with exit code 1.
+        let (format, (branch, start)) = beside(
+            || host.run(&["rev-parse", "--show-object-format"]),
+            || {
+                beside(
+                    || host.run(&["symbolic-ref", "--quiet", "HEAD"]),
+                    || host.commit("HEAD"),
+                )
+            },
+        );
+        host.format = format?.line().map_err(problem)?;
+        host.branch = branch?.line().ok();
+        host.start = start?;
         match &host.branch {
             Some(branch) if branch.starts_with("refs/heads/") => {}
             None if host.start.is_some() => {}
@@ -726,18 +746,12 @@ impl Host {
     /// The settings that a session may know something of: names in lower case where git does
     /// not tell cases apart, and values as they are.
     fn settings(&self) -> Result<Vec<(String, String)>, String> {
+        let ask = |kind, names| self.run(&["config", "--null", kind, "--get-regexp", names]);
+        let on_disk = "^core\\.(filemode|symlinks|ignorecase|precomposeunicode|sparsecheckout)$";
+        let others = "^(core\\.(autocrlf|eol)|remote\\.origin\\.url|branch\\..*\\.(remote|merge))$";
+        let (on_disk, others) = beside(|| ask("--type=bool", on_disk), || ask("--no-type", others));
         let mut settings = Vec::new();
-        for (kind, names) in [
-            (
-                "--type=bool",
-                "^core\\.(filemode|symlinks|ignorecase|precomposeunicode|sparsecheckout)$",
-            ),
-            (
-                "--no-type",
-                "^(core\\.(autocrlf|eol)|remote\\.origin\\.url|branch\\..*\\.(remote|merge))$",
-            ),
-        ] {
-            let answer = self.run(&["config", "--null", kind, "--get-regexp", names])?;
+        for answer in [on_disk?, others?] {
             match answer.code {
                 // 1: there is none.
                 Some(0 | 1) => {}
