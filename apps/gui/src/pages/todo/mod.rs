@@ -6,8 +6,8 @@ use piecrust_core::{Session, Source};
 
 use crate::shared::kit::theme::{self, S2, S4};
 use crate::shared::kit::{
-    El, Kit, STEP_DONE, STEP_NOW, STEP_OPEN, Tx, button, col, copies_words, el, listed, paragraph,
-    primary, prose, row, tag, turning, waits_for_another,
+    El, Kit, STEP_DONE, STEP_NOW, STEP_OPEN, Tx, button, col, copies_words, el, label, listed,
+    paragraph, primary, prose, row, switch_row, turning, waits_for_another,
 };
 use crate::shared::panel::{self, Top, details, panel, source_mark};
 use crate::shared::{Port, Request};
@@ -71,20 +71,6 @@ pub(crate) fn view<S: 'static>(
     panel(top, k, ask, None).child(panel::body(k, "할 일의 내용", content))
 }
 
-fn section(title: &'static str, mark: Option<El>, k: &Kit) -> El {
-    let heading = tag(title, theme::UI_STRONG, k.fg.neutral)
-        .role("heading")
-        .level(2);
-    let head = row().w_full().gap(S2).center_y();
-    col()
-        .key(title)
-        .role("group")
-        .label(title)
-        .w_full()
-        .gap(S2)
-        .child(head.child(heading).child(row().grow(1.0)).children(mark))
-}
-
 /// A button that sends this.
 fn does<S: 'static>(
     words: &str,
@@ -99,21 +85,28 @@ fn does<S: 'static>(
 
 fn mode<S: 'static>(session: &Session, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) -> El {
     let plans = session.plans();
-    let words = if plans {
-        "계획 모드 끄기"
-    } else {
-        "계획 모드 켜기"
-    };
     let now = if plans {
         "켜짐. 에이전트에게 읽고 계획만 하게 합니다."
     } else {
         "꺼짐"
     };
-    section(MODE, None, k)
-        .child(paragraph(now, theme::NOTE, k.fg.neutral))
-        .child(row().child(does(words, k, ask, move || {
-            Request::Send(Command::Order(Order::Plan(!plans)))
-        })))
+    let name = label(MODE, theme::UI_STRONG, k.fg.neutral)
+        .role("heading")
+        .level(2);
+    let press = move |state: &mut S, tx: &mut Tx| {
+        ask(
+            state,
+            Request::Send(Command::Order(Order::Plan(!plans))),
+            tx,
+        );
+    };
+    col()
+        .key(MODE)
+        .role("group")
+        .label(MODE)
+        .w_full()
+        .child(switch_row(k, plans, "plan mode", MODE, name, press))
+        .child(paragraph(now, theme::NOTE, k.fg.muted))
 }
 
 fn proposal<S: 'static>(
@@ -141,7 +134,7 @@ fn proposal<S: 'static>(
             Request::Send(Command::Order(Order::RefusePlan))
         }));
     let mark = source_mark(Source::Inside, k);
-    let proposal = section("에이전트가 제안한 계획", Some(mark), k)
+    let proposal = panel::section("에이전트가 제안한 계획", Some(mark), k)
         .child(markdown(&plan, k, ask))
         .child(buttons);
     // It is gone at once, as the steps below it move up over its place.
@@ -189,7 +182,7 @@ fn steps(session: &Session, mark: Option<El>, k: &Kit) -> El {
             .child(paragraph(words, theme::NOTE, color).grow(1.0));
         listed(line)
     };
-    section("에이전트의 할 일", mark, k)
+    panel::section("에이전트의 할 일", mark, k)
         .children(none)
         .children(steps.into_iter().enumerate().map(line))
 }

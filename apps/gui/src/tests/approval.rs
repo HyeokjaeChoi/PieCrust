@@ -10,7 +10,7 @@ use piecrust_testkit::fixtures;
 
 use super::*;
 use crate::shared::kit::theme::{S2, S5};
-use crate::shared::kit::{ElementInfo, not_ours};
+use crate::shared::kit::{ElementInfo, gaps, not_ours};
 
 const REFUSE: &str = "거부";
 const WHOLE: &str = "나중에";
@@ -875,6 +875,15 @@ fn cp11_gui_approval_shows_an_empty_box_for_a_sign() {
     assert_eq!(not_ours(&signs), []);
 }
 
+/// The font of the text came with 9,053 characters that it only says it has: a name in Cyrillic, or
+/// with a rare syllable, was white space wherever it stood.
+#[test]
+fn cp12_gui_letter_that_the_font_does_not_draw_is_a_gap() {
+    // These draw nothing in any font.
+    assert_eq!(gaps(), ['\u{ad}', '\u{200b}', '\u{3164}', '\u{feff}']);
+    assert_eq!(not_ours("봤뵀 갂뷁 Привет"), []);
+}
+
 /// What the card says under the values that our fonts do not draw, in order.
 fn unseen(ui: &Ui) -> Vec<String> {
     let texts = ui.texts().into_iter();
@@ -1003,7 +1012,7 @@ fn cp11_gui_words_under_a_value_are_those_of_the_question_before() {
             ending: Ending::Refused,
         }));
     }
-    let counts = ["글자 2개", "글자 2개", "글자 3개", "글자 19개"];
+    let counts = ["글자 2개", "글자 2개", "글자 3개", "글자 34개"];
     for (said, count) in said.iter().zip(counts) {
         assert!(said.contains(count), "{said}");
     }

@@ -22,6 +22,8 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use piecrust_core::cost::Cost;
 use piecrust_core::{ItemId, Text};
@@ -36,7 +38,7 @@ use crate::kept::in_order;
 use crate::points::{RESTORE, RESTORED, restored};
 use crate::run_dir::Directory;
 use crate::start::{directory_problem, own_directory, replace, replace_on_disk, small_text, sweep};
-use crate::{Choice, Left, Programs, Refusal, Stays};
+use crate::{Choice, Left, NotRemoved, Programs, Refusal, Stays};
 
 /// A path and the beginning of a prompt.
 const MAX_ABOUT: u64 = 64 << 10;
@@ -47,6 +49,9 @@ const MAX_IMAGES: u64 = 1 << 20;
 pub(crate) const MAX_VIEW: u64 = 64 << 20;
 /// Four bytes for a character at most.
 const MAX_NAME: u64 = 4 * piecrust_protocol::MAX_NAME as u64;
+
+/// Askers let go after some microseconds. One that was stopped does not.
+const ASKING: Duration = Duration::from_secs(1);
 
 pub(crate) const LOCK: &str = "lock";
 pub(crate) const ABOUT: &str = "about.json";
@@ -173,11 +178,35 @@ pub(crate) fn about_in(directory: &Path) -> Option<About> {
     read(&directory.join(ABOUT), MAX_ABOUT)
 }
 
-/// Whether a session process holds the lock right now. Asking takes the lock for a moment, so a
-/// process that starts in that moment finds it taken and has to be started again.
+/// Whether a session process holds the lock right now. Asking shares the lock for a moment, and
+/// [`take`] knows that from a process that has it.
 pub(crate) fn is_running(places: &Places, id: &SessionId) -> bool {
     let lock = File::open(places.lock(id));
     lock.is_ok_and(|lock| matches!(lock.try_lock_shared(), Err(TryLockError::WouldBlock)))
+}
+
+/// Takes this lock of a session for the process that has the file open. `false` if another one has
+/// the session.
+///
+/// Whoever asks whether a session runs shares its lock for a moment, here and in every UI. Only an
+/// owner has it alone, so this one goes on until the askers are gone. It never takes the session
+/// without the lock: an asker that was stopped in that moment can keep it from being taken, and
+/// nothing can give it two owners.
+pub(crate) fn take(lock: &File) -> io::Result<bool> {
+    let until = Instant::now() + ASKING;
+    loop {
+        match lock.try_lock() {
+            Err(TryLockError::WouldBlock) if Instant::now() < until => {}
+            Err(TryLockError::WouldBlock) => return Ok(false),
+            taken => return taken.map(|()| true).map_err(io::Error::from),
+        }
+        match lock.try_lock_shared() {
+            Err(TryLockError::WouldBlock) => return Ok(false),
+            shared => shared?,
+        }
+        lock.unlock()?;
+        thread::yield_now();
+    }
 }
 
 /// Takes the session for this process, and makes the directories that are not there, with
@@ -196,14 +225,11 @@ pub fn hold(places: &Places, id: &SessionId) -> Result<Option<Held>, Refusal> {
         .mode(0o600)
         .open(&lock)
         .map_err(problem)?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(Held {
-            directory,
-            lock: file,
-        })),
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(error)) => Err(problem(error)),
-    }
+    let taken = take(&file).map_err(problem)?;
+    Ok(taken.then_some(Held {
+        directory,
+        lock: file,
+    }))
 }
 
 impl Held {
@@ -338,7 +364,8 @@ impl Held {
         left: &SessionId,
         programs: &Programs,
     ) -> Result<Vec<Left>, Refusal> {
-        match Directory::left(run_dir.join(left.as_str())) {
+        let path = run_dir.join(left.as_str());
+        match Directory::left(path.clone()) {
             Ok(directory) => {
                 let directory = vec![directory];
                 let mut swept = sweep(directory, &programs.developer_dir, &programs.helper)?;
@@ -350,7 +377,14 @@ impl Held {
                 Ok(swept)
             }
             // Another start has done it.
-            Err(_) => Ok(Vec::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Ok(vec![Left {
+                not_removed: Some(NotRemoved {
+                    directory: path,
+                    because: Stays::Record(error.to_string()),
+                }),
+                ..Left::default()
+            }]),
         }
     }
 
@@ -368,8 +402,108 @@ fn read<T: DeserializeOwned>(file: &Path, limit: u64) -> Option<T> {
 mod tests {
     use std::fs::Permissions;
     use std::os::unix::fs::PermissionsExt as _;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     use super::*;
+
+    /// Every list asks about every session, and a start, a fork, an import or a part that came in
+    /// that moment said that somebody else had its session.
+    #[test]
+    fn cp11_question_whether_a_session_runs_keeps_its_process_out() {
+        let home = std::env::temp_dir().join(format!("piecrust-asks-{}", std::process::id()));
+        drop(fs::remove_dir_all(&home));
+        fs::create_dir(&home).unwrap();
+        let (places, id) = (Places::new(&home), SessionId::new(1));
+        drop(hold(&places, &id).unwrap().unwrap());
+        let over = AtomicBool::new(false);
+        let refused = thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    while !over.load(Ordering::Relaxed) {
+                        is_running(&places, &id);
+                    }
+                });
+            }
+            let refused = (0..2000).filter(|_| hold(&places, &id).unwrap().is_none());
+            let refused = refused.count();
+            over.store(true, Ordering::Relaxed);
+            refused
+        });
+        assert_eq!(refused, 0);
+
+        // Two that want it at once are never both given it, whoever asks meanwhile.
+        let owners = AtomicU32::new(0);
+        let both = AtomicBool::new(false);
+        thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    for _ in 0..2000 {
+                        is_running(&places, &id);
+                        let Some(held) = hold(&places, &id).unwrap() else {
+                            continue;
+                        };
+                        if owners.fetch_add(1, Ordering::SeqCst) > 0 {
+                            both.store(true, Ordering::SeqCst);
+                        }
+                        thread::yield_now();
+                        owners.fetch_sub(1, Ordering::SeqCst);
+                        drop(held);
+                    }
+                });
+            }
+        });
+        assert!(!both.into_inner());
+
+        // An asker that was stopped while it asked: nobody gets the session beside it. One that
+        // died has let go.
+        let asker = File::open(places.lock(&id)).unwrap();
+        asker.lock_shared().unwrap();
+        assert!(hold(&places, &id).unwrap().is_none());
+        drop(asker);
+        let held = hold(&places, &id).unwrap().unwrap();
+        assert!(hold(&places, &id).unwrap().is_none() && is_running(&places, &id));
+        drop(held);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// Another start that was stopped while it brings out the conversation may go on later. It would
+    /// put the old one in the place of what the session has added since.
+    #[test]
+    fn cp11_session_goes_on_while_another_start_has_its_conversation() {
+        let home = std::env::temp_dir().join(format!("piecrust-stopped-{}", std::process::id()));
+        drop(fs::remove_dir_all(&home));
+        fs::create_dir(&home).unwrap();
+        let (session, left) = (SessionId::new(1), SessionId::new(2));
+        let held = hold(&Places::new(&home), &session).unwrap().unwrap();
+        let directory = home.join(left.as_str());
+        fs::create_dir(&directory).unwrap();
+        let other = File::create(directory.with_extension("lock")).unwrap();
+        other.lock().unwrap();
+        let programs = Programs {
+            pi: home.clone(),
+            pi_cli: home.clone(),
+            node: home.clone(),
+            developer_dir: home.clone(),
+            helper: home.clone(),
+            executables: Vec::new(),
+        };
+        let recovered = held.recover(&home, &left, &programs).unwrap();
+        let [
+            Left {
+                not_removed: Some(stays),
+                ..
+            },
+        ] = &recovered[..]
+        else {
+            panic!("{recovered:?}");
+        };
+        assert!(matches!(&stays.because, Stays::Record(_)) && directory.exists());
+        // It is done by now.
+        fs::remove_dir(&directory).unwrap();
+        drop(other);
+        assert_eq!(held.recover(&home, &left, &programs).unwrap(), []);
+        fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn cp34_part_that_could_not_be_taken_away_counts_as_gone() {

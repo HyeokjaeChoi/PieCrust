@@ -68,6 +68,7 @@ const COMMAND: Mods = Mods {
 const USUAL: (f32, f32) = (1120.0, 760.0);
 const WIDE: (f32, f32) = (1600.0, 900.0);
 const SMALL: (f32, f32) = (480.0, 520.0);
+const SMALLEST: (f32, f32) = (360.0, 480.0);
 const FRAME: f64 = 1.0 / 60.0;
 
 struct Ui {

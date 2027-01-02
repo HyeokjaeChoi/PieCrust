@@ -32,6 +32,7 @@ mod tests;
 
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -210,6 +211,7 @@ async fn tend(desk: Arc<Desk>, mut jobs: mpsc::Receiver<Job>) {
     let mut work = JoinSet::new();
     let mut last_open: Option<AbortHandle> = None;
     let mut idle: Option<Instant> = None;
+    let mut there = false;
     loop {
         let job = tokio::select! {
             job = jobs.recv(), if work.len() < JOBS => match job {
@@ -221,6 +223,11 @@ async fn tend(desk: Arc<Desk>, mut jobs: mpsc::Receiver<Job>) {
                 continue;
             }
             Ok(()) = changed.changed() => {
+                let was_there = mem::replace(&mut there, desk.has_chrome());
+                if was_there && !there {
+                    let desk = Arc::clone(&desk);
+                    work.spawn(async move { desk.clear().await });
+                }
                 idle = desk
                     .is_idle()
                     .then(|| idle.unwrap_or_else(|| Instant::now() + IDLE));
@@ -290,6 +297,23 @@ impl Desk {
     fn running(&self) -> Option<Arc<Chrome>> {
         let now = self.now();
         now.running.as_ref().map(|it| Arc::clone(&it.chrome))
+    }
+
+    /// One runs or starts.
+    fn has_chrome(&self) -> bool {
+        let now = self.now();
+        now.starts || now.running.is_some()
+    }
+
+    /// Sees to it that a Chrome that was let go is gone. On a busy machine it does not always end
+    /// when its pipes close.
+    async fn clear(&self) {
+        let _nobody_starts_one = self.starting.acquire().await;
+        if self.running().is_none() {
+            let seat = self.launcher.seat.clone();
+            // What stays is seen to by the next start, and by the end of the session.
+            let _cleared = spawn_blocking(move || seat.clear()).await;
+        }
     }
 
     /// Nobody has a tab, and nobody is about to make one.

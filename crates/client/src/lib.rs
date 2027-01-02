@@ -70,6 +70,7 @@ mod naming;
 mod notice;
 pub mod parts;
 mod pause;
+pub mod provider;
 pub mod pull;
 #[cfg(unix)]
 mod reach;

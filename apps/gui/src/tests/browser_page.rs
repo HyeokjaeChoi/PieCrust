@@ -11,6 +11,7 @@ use piecrust_client::browser::{
 use piecrust_core::{FILES, Source};
 use piecrust_testkit::fixtures::PAGE_JPEG;
 
+use super::pages::named;
 use super::*;
 use crate::shared::kit::{Cursor, PhysicalInput, PhysicalKeyCode, PointerButton, WheelEvent};
 
@@ -1682,6 +1683,19 @@ fn cp24_gui_picking_does_not_end_or_types_into_the_page() {
     assert_eq!(ui.page(), page, "the line moves the page");
     ui.press_at(x + w / 2.0, y + h / 2.0);
     assert_eq!(ui.page(), page, "a list came out from under the line");
+}
+
+#[test]
+fn cp12_gui_address_of_a_page_is_cut_to_a_few_letters() {
+    for size in [WIDE, USUAL, SMALL, SMALLEST] {
+        let ui = Ui::browsing(size, &running());
+        let [x, _, width, _] = named(&ui, "textbox", "주소").rect;
+        assert!(width >= 120.0 && x + width <= size.0, "{size:?}: {width}");
+        for name in [SHOT, PICK] {
+            let [x, y, width, _] = named(&ui, "button", name).rect;
+            assert!(x + width <= size.0 && y > 0.0, "{size:?}: {name}");
+        }
+    }
 }
 
 /// The box is where the element is in the picture as it is drawn, and a press is for the page.

@@ -13,8 +13,8 @@ use piecrust_core::{Session, Source, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
-    Copied, El, Kit, LiveRegion, Tx, boxed, button, col, copy_button, meanwhile, paragraph, quiet,
-    row, tag,
+    Copied, El, Kit, LiveRegion, Tx, boxed, button, col, copy_button, glyphs, icon_button,
+    meanwhile, paragraph, quiet, row,
 };
 use crate::shared::panel::{self, Top, panel, source_mark};
 use crate::shared::sight::{Sight, pressed_at};
@@ -210,12 +210,13 @@ impl Page {
                 .on_layout(placed(words(part)))
         });
         let mark = Some(source_mark(Source::Inside, k));
-        let proposed = section("제안한 파트", mark, k)
+        let proposed = panel::section("제안한 파트", mark, k)
+            .gap(S4)
             .child(paragraph(parts::WARNING, theme::NOTE, k.fg.warning))
             .children(texts);
 
         let mark = Some(source_mark(Source::Outside, k));
-        let means = section("시작하면", mark, k);
+        let means = panel::section("시작하면", mark, k).gap(S4);
         let look = match &self.look {
             Some(look) if self.asked == proposal => look,
             _ => return vec![proposed, means.child(meanwhile(note(ASKING)))],
@@ -277,13 +278,10 @@ impl Page {
         port: Port<S, Page>,
     ) -> El {
         let ask = port.ask;
-        let does = move |name: String, words: &str, command: Command| {
-            button(words, k)
-                .on_press(move |state: &mut S, tx: &mut Tx| {
-                    ask(state, Request::Send(command.clone()), tx);
-                })
-                .build(k)
-                .label(name)
+        let send = move |command: Command| {
+            move |state: &mut S, tx: &mut Tx| {
+                ask(state, Request::Send(command.clone()), tx);
+            }
         };
         let lines = proposal
             .iter()
@@ -303,10 +301,17 @@ impl Page {
                 let why = why.map(|why| paragraph(why.as_str(), theme::NOTE, k.fg.critical));
                 let actions = entry.map(|entry| {
                     let open = Command::Open(Open::Existing(entry.id.to_string()));
-                    let open = does(format!("{OPEN}: {title}"), OPEN, open);
+                    let open = icon_button(k, &glyphs::ARROW_RIGHT, &format!("{OPEN}: {title}"))
+                        .help(OPEN)
+                        .press_on_return(true)
+                        .on_press(send(open))
+                        .build(k);
                     let begin = (state == State::NotStarted).then(|| {
                         let ids = parts::not_started(sessions);
-                        does(format!("{BEGIN}: {title}"), BEGIN, Command::OpenParts(ids))
+                        button(BEGIN, k)
+                            .on_press(send(Command::OpenParts(ids)))
+                            .build(k)
+                            .label(format!("{BEGIN}: {title}"))
                     });
                     let copy = parts::merge(entry).map(|command| {
                         let copied = self.copied.what() == Some(&*command);
@@ -318,29 +323,27 @@ impl Page {
                             })
                             .build(k)
                     });
-                    row()
-                        .w_full()
-                        .gap(S2)
-                        .center_y()
-                        .child(open)
-                        .children(begin)
-                        .children(copy)
+                    row().gap(S1).children(begin).children(copy).child(open)
                 });
+                let below = row()
+                    .w_full()
+                    .gap(S2)
+                    .center_y()
+                    .child(paragraph(below, theme::SMALL, ink).grow(1.0).min_w(0.0))
+                    .children(actions);
                 col()
                     .key(format!("part {at}"))
                     .w_full()
                     .gap(S1)
                     .child(boxed(k, paragraph(title, theme::NOTE, k.fg.neutral)))
-                    .child(paragraph(below, theme::SMALL, ink))
+                    .child(below)
                     .children(why)
-                    .children(actions)
             });
         let mark = Some(source_mark(Source::Inside, k));
-        section("파트", mark, k).children(lines).child(paragraph(
-            parts::RESULTS,
-            theme::NOTE,
-            k.fg.muted,
-        ))
+        panel::section("파트", mark, k)
+            .gap(S4)
+            .children(lines)
+            .child(paragraph(parts::RESULTS, theme::NOTE, k.fg.muted))
     }
 }
 
@@ -402,19 +405,4 @@ pub(crate) fn view<S: 'static>(
         .on_layout(move |state: &mut S, rect| (port.get_mut)(state).body = rect)
         .children(content);
     panel(top, k, ask, None).child(panel::body(k, "나누기의 내용", content))
-}
-
-fn section(title: &'static str, mark: Option<El>, k: &Kit) -> El {
-    let heading = tag(title, theme::UI_STRONG, k.fg.neutral)
-        .role("heading")
-        .level(2);
-    let head = row().w_full().gap(S2).center_y();
-    col()
-        .key(title)
-        .role("group")
-        .label(title)
-        .w_full()
-        // A part is a thing of several lines.
-        .gap(S4)
-        .child(head.child(heading).child(row().grow(1.0)).children(mark))
 }

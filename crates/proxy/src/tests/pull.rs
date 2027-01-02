@@ -4,7 +4,7 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use piecrust_policy::Policy;
 use piecrust_policy::path::PathFlavor;
@@ -13,12 +13,12 @@ use piecrust_policy::push::Push;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 use tokio_rustls::server::TlsStream;
 
 use super::git::{LISTED, NEW, OLD, TOKEN};
 use super::{Authority, Limits, Seen, World, outside, read_request, render, tls_server};
-use crate::{Fake, GitToken, Looked, Opening, PullForm, Pulls, WantedPull};
+use crate::{Clocks, Fake, GitToken, Looked, Opening, PullForm, Pulls, WantedPull};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Public addresses. Nothing is sent to them: the fake outside routes them to the test.
@@ -139,6 +139,8 @@ struct Fixture {
     world: World,
     api: Requests,
     logs: Requests,
+    /// They stand still, however long the machine takes.
+    clocks: Arc<Mutex<Clocks>>,
 }
 
 const QUICK: Limits = Limits {
@@ -167,9 +169,32 @@ impl Fixture {
             fake.names.insert(format!("{host}."), vec![address]);
             fake.routes.insert(SocketAddr::new(address, 443), route);
         }
+        let clocks = Arc::new(Mutex::new(Clocks {
+            day: 1_800_000_000,
+            passed: Instant::now(),
+        }));
+        fake.clocks = Some(Arc::clone(&clocks));
         change(&mut fake);
         let world = World::with(policy, fake, limits).await;
-        Self { world, api, logs }
+        Self {
+            world,
+            api,
+            logs,
+            clocks,
+        }
+    }
+
+    /// Lets so much time go by.
+    fn later(&self, time: Duration) {
+        let mut clocks = self.clocks.lock().unwrap();
+        clocks.passed += time;
+        clocks.day += time.as_secs();
+    }
+
+    /// Sets the time of day, and no time goes by.
+    fn set(&self, change: impl FnOnce(u64) -> u64) {
+        let mut clocks = self.clocks.lock().unwrap();
+        clocks.day = change(clocks.day);
     }
 
     fn pulls(&self) -> Pulls {
@@ -408,10 +433,6 @@ async fn cp33_branch_that_moved_is_sent_unsaid() {
 
 /// A pause of GitHub's holds for everything, and ends by itself.
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the pause is counted in whole seconds of the clock of this machine"
-)]
 async fn cp33_reading_goes_on_past_the_limit_of_github() {
     let limited = Arc::new(AtomicBool::new(false));
     let is_limited = Arc::clone(&limited);
@@ -444,7 +465,11 @@ async fn cp33_reading_goes_on_past_the_limit_of_github() {
     assert_eq!(fixture.open(&form).await, Opening::NotSent(until));
     assert_eq!(fixture.api.count(), before + 1);
 
-    sleep(Duration::from_secs(3)).await;
+    // Until its last second.
+    fixture.later(Duration::from_secs(1));
+    assert!(fixture.look(true).await.paused.is_some());
+    assert_eq!(fixture.api.count(), before + 1);
+    fixture.later(Duration::from_secs(1));
     assert!(fixture.look(true).await.paused.is_none());
     assert!(fixture.api.count() > before + 1);
     // Nothing had left, so the form is still good.
@@ -452,10 +477,6 @@ async fn cp33_reading_goes_on_past_the_limit_of_github() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the pause is counted in whole seconds of the clock of this machine"
-)]
 async fn cp33_every_window_reads_the_same_ci_again() {
     let running = Arc::new(AtomicBool::new(true));
     let is_running = Arc::clone(&running);
@@ -467,31 +488,79 @@ async fn cp33_every_window_reads_the_same_ci_again() {
         }
         _ => well(seen),
     };
-    // The clock is read in whole seconds, and the next one may begin between two looks.
-    let limits = Limits {
-        ci_pause: Duration::from_secs(3),
-        ci_press: Duration::from_secs(3),
-        ..Limits::PRODUCT
-    };
-    let fixture = Fixture::with(limits, LISTED, answers, |_| None, |_| {}).await;
-    let looks = [
-        fixture.look(false).await,
-        fixture.look(false).await,
-        fixture.look(true).await,
-    ];
-    assert!(looks.iter().all(|look| look.goes_on && *look == looks[0]));
+    let Limits {
+        ci_pause, ci_press, ..
+    } = Limits::PRODUCT;
+    let fixture = Fixture::with(Limits::PRODUCT, LISTED, answers, |_| None, |_| {}).await;
+    let first = fixture.look(false).await;
+    assert!(first.goes_on);
+    fixture.later(ci_press - Duration::from_secs(1));
+    assert_eq!(fixture.look(true).await, first);
     assert_eq!(fixture.api.count(), 4, "{:?}", fixture.api.targets());
+    fixture.later(Duration::from_secs(1));
+    assert!(fixture.look(true).await.goes_on);
+    assert_eq!(fixture.api.count(), 8);
+    fixture.later(ci_pause - Duration::from_secs(1));
+    assert!(fixture.look(false).await.goes_on);
+    assert_eq!(fixture.api.count(), 8);
     running.store(false, Ordering::Relaxed);
-    sleep(Duration::from_millis(3100)).await;
+    fixture.later(Duration::from_secs(1));
     let ended = fixture.look(false).await;
     assert!(!ended.goes_on);
-    assert_eq!(fixture.api.count(), 9);
+    assert_eq!(fixture.api.count(), 13);
     // It has ended: only the user can want it again.
-    sleep(Duration::from_millis(3100)).await;
+    fixture.later(ci_pause);
     assert_eq!(fixture.look(false).await, ended);
-    assert_eq!(fixture.api.count(), 9);
+    assert_eq!(fixture.api.count(), 13);
     fixture.look(true).await;
-    assert_eq!(fixture.api.count(), 14);
+    assert_eq!(fixture.api.count(), 18);
+}
+
+/// Whoever sets the clock neither ends a pause nor makes it longer, and an old CI stays old.
+#[tokio::test]
+async fn cp33_clock_that_is_set_ends_a_pause_or_makes_an_old_ci_new() {
+    const DAY: u64 = 24 * 3600;
+    let limits = Limits::PRODUCT;
+    let second = Duration::from_secs(1);
+    let limited = Arc::new(AtomicBool::new(false));
+    let is_limited = Arc::clone(&limited);
+    let answers = move |seen: &Seen| match is_limited.load(Ordering::Relaxed) {
+        true => http("403 Forbidden", "retry-after: 60\r\n", "{}"),
+        false => well(seen),
+    };
+    let fixture = Fixture::with(limits, LISTED, answers, |_| None, |_| {}).await;
+    let first = fixture.look(true).await;
+    let mut asked = fixture.api.count();
+
+    fixture.later(limits.ci_press - second);
+    for forward in [true, false] {
+        fixture.set(|day| if forward { day + DAY } else { day - 2 * DAY });
+        let same = fixture.look(true).await;
+        assert_eq!(same.at, first.at);
+        assert_eq!(fixture.api.count(), asked);
+    }
+    fixture.later(second);
+    let now = fixture.clocks.lock().unwrap().day;
+    assert_eq!(fixture.look(true).await.at, now);
+    assert!(fixture.api.count() > asked);
+
+    for forward in [true, false] {
+        limited.store(true, Ordering::Relaxed);
+        fixture.later(limits.ci_press);
+        fixture.look(true).await;
+        limited.store(false, Ordering::Relaxed);
+        asked = fixture.api.count();
+        fixture.set(|day| if forward { day + DAY } else { day - DAY });
+        fixture.later(Duration::from_secs(59));
+        let until = fixture.clocks.lock().unwrap().day + 1;
+        assert_eq!(fixture.look(true).await.paused, Some(until));
+        let form = fixture.pulls().form(&head()).await;
+        assert_eq!(form, Err(Trouble::Limited(until)));
+        assert_eq!(fixture.api.count(), asked);
+        fixture.later(second);
+        assert!(fixture.look(true).await.paused.is_none());
+        assert!(fixture.api.count() > asked);
+    }
 }
 
 /// An answer that has not changed costs nothing of the user's limit.

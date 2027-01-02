@@ -23,7 +23,7 @@
 //! files since.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -50,6 +50,7 @@ use crate::bring_out::{closed, collect};
 use crate::files::Files;
 use crate::index::{self, Held};
 use crate::repository::{make, small, write};
+use crate::run_dir::lock_until;
 use crate::start::{O_NOFOLLOW, replace, small_text};
 
 pub(crate) const FOLDER: &str = "points";
@@ -244,15 +245,9 @@ fn lock(folder: &Path, until: Instant) -> Result<File, String> {
         .custom_flags(O_NOFOLLOW)
         .open(folder.join(LOCK))
         .map_err(failed)?;
-    loop {
-        match lock.try_lock() {
-            Ok(()) => return Ok(lock),
-            Err(TryLockError::WouldBlock) if Instant::now() < until => wait(TRY_AGAIN),
-            Err(TryLockError::WouldBlock) => {
-                return Err("그때는 앞의 저장이 끝나지 않았습니다".to_owned());
-            }
-            Err(TryLockError::Error(error)) => return Err(failed(error)),
-        }
+    match lock_until(&lock, until).map_err(failed)? {
+        true => Ok(lock),
+        false => Err("그때는 앞의 저장이 끝나지 않았습니다".to_owned()),
     }
 }
 

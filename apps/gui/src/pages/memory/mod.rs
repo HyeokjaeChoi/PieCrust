@@ -15,9 +15,9 @@ use piecrust_core::{Session, Sourced, Text};
 use crate::shared::kit::theme::{self, S1, S2, S4};
 use crate::shared::kit::{
     El, Kit, LiveRegion, TRASH, Tx, boxed, button, col, icon_button, label, meanwhile, paragraph,
-    quiet, raised, row, tag,
+    quiet, row, tag,
 };
-use crate::shared::panel::{details, source_mark};
+use crate::shared::panel::{self, details, source_mark};
 use crate::shared::sight::{Sight, pressed_at};
 use crate::shared::{Port, Request};
 
@@ -174,7 +174,8 @@ pub(crate) fn view<S: 'static>(
     }
 
     // What is kept or proposed was written inside, which the first heading says for both.
-    let mut saved = section("저장한 기억", Some(source_mark(Proposals::SOURCE, k)), k);
+    let mut saved =
+        panel::section("저장한 기억", Some(source_mark(Proposals::SOURCE, k)), k).gap(S4);
     match &page.found {
         None => saved = saved.child(meanwhile(note("기억을 읽는 중입니다"))),
         Some(Err(why)) => {
@@ -194,11 +195,9 @@ pub(crate) fn view<S: 'static>(
     let nothing = Memory::default();
     let notes = page.memory().unwrap_or(&nothing);
     let proposals = memory::proposals(session, notes, &page.put_away);
-    let mut proposed = section("이번 세션의 제안", None, k).child(paragraph(
-        memory::WARNING,
-        theme::NOTE,
-        k.fg.warning,
-    ));
+    let mut proposed = panel::section("이번 세션의 제안", None, k)
+        .gap(S4)
+        .child(paragraph(memory::WARNING, theme::NOTE, k.fg.warning));
     if proposals.shown.is_empty() {
         proposed = proposed.child(note("에이전트가 제안한 것이 없습니다"));
     }
@@ -220,21 +219,6 @@ pub(crate) fn view<S: 'static>(
     };
     content.push(details(page.details, k, flip, [why]));
     content
-}
-
-fn section(title: &'static str, mark: Option<El>, k: &Kit) -> El {
-    let heading = tag(title, theme::UI_STRONG, k.fg.neutral)
-        .role("heading")
-        .level(2);
-    let head = row().w_full().gap(S2).center_y();
-    col()
-        .key(title)
-        .role("group")
-        .label(title)
-        .w_full()
-        // What is kept or proposed is a thing of several lines.
-        .gap(S4)
-        .child(head.child(heading).child(row().grow(1.0)).children(mark))
 }
 
 fn first_line(text: &Text) -> &str {
@@ -275,17 +259,14 @@ fn kept<S: 'static>(entry: &Note, title: Option<String>, k: &Kit, port: Port<S, 
         .child(forget);
     let name = format!("{ALL}: {}", first_line(&entry.text));
     let from = Remember::ForgetFrom(entry.session.clone());
-    let from = raised(ALL, k)
-        .on_press(press(from, port))
-        .build(k)
-        .label(name);
+    let from = quiet(k, k.bg.default, name, ALL.to_owned()).on_press(press(from, port));
     col()
         .key(format!("kept {}", entry.text.as_str()))
         .w_full()
         .gap(S1)
         .child(exact(&entry.text, k))
         .child(below)
-        .child(row().w_full().child(from))
+        .child(row().w_full().ml(-S2).child(from))
 }
 
 fn offered<S: 'static>(

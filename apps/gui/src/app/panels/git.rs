@@ -68,8 +68,8 @@ impl App {
         let Some(page) = &mut self.beside.pull else {
             return false;
         };
-        let (again, ask) = page.tick(now, shows && page.shown, sight, tx);
-        if let Some(ask) = ask {
+        let (again, asks) = page.tick(now, shows && page.shown, sight, tx);
+        for ask in asks {
             self.look(Ask::Pull(ask));
         }
         again

@@ -1,7 +1,8 @@
-//! Everything beyond this machine: names, connections and the trust root.
+//! Everything beyond this machine: names, connections, the trust root and the clocks.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::time::Instant;
 
 use tokio::net::TcpStream;
 use tokio_rustls::rustls::RootCertStore;
@@ -37,6 +38,17 @@ pub struct Fake {
     pub asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     /// Every address that was connected to, in order.
     pub dialed: std::sync::Arc<std::sync::Mutex<Vec<SocketAddr>>>,
+    /// `None` are the clocks of this machine.
+    pub clocks: Option<std::sync::Arc<std::sync::Mutex<Clocks>>>,
+}
+
+/// Both stand still until the test moves them, together or apart.
+#[cfg(any(test, feature = "fake-outside"))]
+#[derive(Debug, Clone, Copy)]
+pub struct Clocks {
+    /// The seconds since 1970.
+    pub day: u64,
+    pub passed: Instant,
 }
 
 #[cfg(any(test, feature = "fake-outside"))]
@@ -85,6 +97,35 @@ impl Outside {
                 TcpStream::connect(listener).await
             }
         }
+    }
+
+    /// The seconds since 1970, to show and to compare with what a server says. The user and the
+    /// system set this clock forward and back.
+    pub(crate) fn seconds(&self) -> u64 {
+        #[cfg(any(test, feature = "fake-outside"))]
+        if let Some(clocks) = self.clocks() {
+            return clocks.day;
+        }
+        crate::mcp::oauth::seconds()
+    }
+
+    /// What a pause is counted with. Nobody sets it, and it may stand still while the machine
+    /// sleeps, so a pause can only become longer.
+    pub(crate) fn instant(&self) -> Instant {
+        #[cfg(any(test, feature = "fake-outside"))]
+        if let Some(clocks) = self.clocks() {
+            return clocks.passed;
+        }
+        Instant::now()
+    }
+
+    #[cfg(any(test, feature = "fake-outside"))]
+    fn clocks(&self) -> Option<Clocks> {
+        let Kind::Fake(fake) = &self.0 else {
+            return None;
+        };
+        let clocks = fake.clocks.as_ref()?.lock();
+        Some(*clocks.unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
     pub(crate) fn roots(&self) -> io::Result<RootCertStore> {

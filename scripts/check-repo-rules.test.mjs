@@ -84,18 +84,15 @@ const adr = 'docs/adr/0010-memory-only-by-the-user.md';
 const noSection = /0010-\S+ has no section/;
 edited('an ADR without a section on its tests', noSection, adr, (s) => s.replace('\n## Tests\n', '\n'));
 const section = (text) => (s) => s.replace(/\n## Tests\n[^]*/, text);
-// Until every ADR is in English, the Korean heading and phrase count too.
-for (const [heading, none] of [['Tests', 'No test: '], ['검사', '검사 없음: ']]) {
-  edited(`an ADR whose "## ${heading}" section says nothing`, noSection, adr, section(`\n## ${heading}\n\n- later\n`));
-  test(`accepts an ADR with "## ${heading}" and "${none}"`, () => {
-    const path = join(copy, adr);
-    const before = readFileSync(path, 'utf8');
-    writeFileSync(path, section(`\n## ${heading}\n\n- ${none}a reason\n`)(before));
-    const result = rules();
-    writeFileSync(path, before);
-    assert.deepEqual(result, { status: 0, stderr: '' });
-  });
-}
+edited('an ADR whose "## Tests" section says nothing', noSection, adr, section('\n## Tests\n\n- later\n'));
+test('accepts an ADR with "## Tests" and "No test: "', () => {
+  const path = join(copy, adr);
+  const before = readFileSync(path, 'utf8');
+  writeFileSync(path, section('\n## Tests\n\n- No test: a reason\n')(before));
+  const result = rules();
+  writeFileSync(path, before);
+  assert.deepEqual(result, { status: 0, stderr: '' });
+});
 edited('an ADR that names a test that is not there', /0010-\S+ names a test that does not exist: cp17_no_such_test\n/, adr, (s) =>
   s.replace('cp17_forgotten_text_comes_back', 'cp17_no_such_test'),
 );

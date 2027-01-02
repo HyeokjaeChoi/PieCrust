@@ -2,25 +2,25 @@
 //! credential store, and nowhere else. Beside it lies one file without a secret, whose lock lets
 //! one session at a time change something, and whose length tells the others that it did.
 
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use piecrust_policy::mcp::Address;
 use piecrust_proxy::SignIns;
 use secrecy::SecretString;
 
+use crate::run_dir::lock_until;
 use crate::start::{O_NOFOLLOW, own_directory};
 
 /// In [`Places::kept`](piecrust_protocol::Places::kept).
 const LOCK: &str = "oauth.lock";
-/// How often another session is waited for, and how long each time. A refresh takes ten seconds at
-/// the most, but the system may be asking the user something there.
-const TRIES: u32 = 300;
-const TRY_AGAIN: Duration = Duration::from_millis(100);
+/// For another session. A refresh takes ten seconds at the most, but the system may be asking the
+/// user something there.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// The credential store of a system. No error has a part of a secret in it.
 pub(crate) trait Vault: Send + Sync {
@@ -97,15 +97,11 @@ impl<V: Vault> SignIns for Kept<V> {
 
     fn lock(&self) -> Result<Box<dyn Send>, String> {
         let file = self.file()?;
-        let (_nobody, waits) = mpsc::sync_channel::<()>(0);
-        for _ in 0..TRIES {
-            match file.try_lock() {
-                Ok(()) => return Ok(Box::new(file)),
-                Err(TryLockError::WouldBlock) => drop(waits.recv_timeout(TRY_AGAIN)),
-                Err(TryLockError::Error(error)) => return Err(error.to_string()),
-            }
+        match lock_until(&file, Instant::now() + PATIENCE) {
+            Ok(true) => Ok(Box::new(file)),
+            Ok(false) => Err("another session has the lock".to_owned()),
+            Err(error) => Err(error.to_string()),
         }
-        Err("another session has the lock".to_owned())
     }
 
     fn read(&self, address: &Address) -> Result<Option<SecretString>, String> {

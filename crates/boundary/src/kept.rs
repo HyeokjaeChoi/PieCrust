@@ -23,14 +23,13 @@
 //! refs below `refs/piecrust/`.
 
 use std::ffi::OsStr;
-use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use piecrust_core::find::{Words, excerpt};
 use piecrust_core::{Session, Text, markdown};
@@ -53,9 +52,6 @@ const RUN: &str = "left";
 const TOLD: &str = "told";
 /// Some bytes for each, and there are few.
 const MAX_RUN: u64 = 4096;
-/// Somebody who makes the list holds each lock for a moment.
-const TRIES: u32 = 20;
-const TRY_AGAIN: Duration = Duration::from_millis(20);
 /// Sessions that one search shows.
 const MOST_HITS: usize = 200;
 
@@ -436,15 +432,11 @@ fn take_lock(directory: &Path) -> Result<File, String> {
         .custom_flags(O_NOFOLLOW)
         .open(directory.join(index::LOCK));
     let lock = lock.map_err(|_| UNKNOWN)?;
-    let (_nobody, waits) = mpsc::sync_channel::<()>(0);
-    for _ in 0..TRIES {
-        match lock.try_lock() {
-            Ok(()) => return Ok(lock),
-            Err(TryLockError::WouldBlock) => drop(waits.recv_timeout(TRY_AGAIN)),
-            Err(TryLockError::Error(error)) => return Err(error.to_string()),
-        }
+    match index::take(&lock) {
+        Ok(true) => Ok(lock),
+        Ok(false) => Err(RUNS.to_owned()),
+        Err(error) => Err(error.to_string()),
     }
-    Err(RUNS.to_owned())
 }
 
 /// Bytes of a file of another tool that is read.

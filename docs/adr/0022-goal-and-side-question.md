@@ -54,7 +54,7 @@ Two things are added. A **goal** (`/목표`, `/goal`) is something that the user
 - Code inside can pretend to rest and so use up the runs fast. It cannot exceed the number.
 - Code inside can forge the answer of a side question or write it down somewhere. Keeping it out of the conversation is the job of the extension. Keeping it from staying outside is the job of the session process.
 
-## 검사
+## Tests
 
 - State transitions, unit and property (`crates/core/tests/goal.rs`, 16): `cp31_goal_goes_on_past_the_runs_of_the_user`, `cp31_message_of_a_run_lacks_the_goal`, `cp31_written_prompt_passes_for_a_run_of_a_goal`, `cp31_stop_leaves_the_goal_going`, `cp31_word_of_the_agent_passes_for_a_fact_or_makes_the_goal_longer`, `cp31_claim_from_before_the_users_message_ends_the_goal`, `cp31_run_goes_before_a_waiting_message_of_the_user`, `cp31_side_question_holds_the_money_and_ends_the_goal`, `cp31_reopened_or_branched_session_goes_on_by_itself`, `cp31_run_begins_without_leave`.
 - Session and client units (`crates/session/src/asides.rs`, `crates/client/src/beside.rs`): `cp32_code_inside_begins_or_changes_a_side_question`, `cp32_side_question_is_asked_twice_or_without_end`, `cp32_stopped_side_question_goes_on`, `cp32_question_that_pi_did_not_take_waits_for_ever`, `cp32_side_question_is_lost_without_a_word`, `cp32_answer_is_never_shown_or_asked_for_without_end`, `cp32_why_a_question_was_refused_is_lost_or_stays`.
