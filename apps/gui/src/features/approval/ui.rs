@@ -113,7 +113,11 @@ pub(crate) fn view<S: 'static>(
         let lines = lines.iter().enumerate().map(line);
         (lines.len() > 0).then(|| col().w_full().gap(S2).children(lines))
     };
-    let narrow = width < theme::APPROVAL + 2.0 * theme::APPROVAL_MARGIN;
+    let inside = (width - 2.0 * theme::APPROVAL_MARGIN).min(theme::APPROVAL) - 2.0 * S5;
+    let names = [theme::FIELD, theme::FIELD_LEAST];
+    let names = names
+        .into_iter()
+        .find(|names| inside - names - S3 >= theme::ID);
     let [of_fields, of_warnings] = approval.unseen.get_or_init(|| {
         let values = card.fields.iter().map(|one| unseen("값", &one.value));
         // One of them ends with a path that decides, and it is not among the values.
@@ -121,7 +125,7 @@ pub(crate) fn view<S: 'static>(
         [values.collect(), warnings.collect()]
     });
     let fields = card.fields.iter().zip(of_fields);
-    let fields = fields.map(|(one, unseen)| field(one, unseen.as_deref(), narrow, k));
+    let fields = fields.map(|(one, unseen)| field(one, unseen.as_deref(), names, k));
     let fields = col().gap(S2).children(fields);
 
     let head = row()
@@ -156,8 +160,8 @@ pub(crate) fn view<S: 'static>(
                 .w_full()
                 .px(S5)
                 .pt(S3)
-                .pb(S1)
-                .gap(S5)
+                .pb(theme::FOOTNOTES)
+                .gap(if names == Some(theme::FIELD) { S5 } else { S4 })
                 .child(
                     col()
                         .w_full()
@@ -182,11 +186,11 @@ pub(crate) fn view<S: 'static>(
     let yes = approval.yes();
     let small = height < theme::APPROVAL_LEAST;
     let note = approval.note.unwrap_or(match yes {
-        _ if small => "창을 키우면 승인할 수 있습니다",
-        _ if approval.has_more() => "아래에 내용이 더 있습니다. 끝까지 읽으면 승인할 수 있습니다",
-        Yes::Blocked => "지금은 거부만 할 수 있습니다",
-        Yes::Answered => "답을 보냈습니다",
-        Yes::Unread | Yes::TooEarly | Yes::Counts => "Enter로는 승인되지 않습니다",
+        _ if small => "창을 키우면 승인할 수 있습니다.",
+        _ if approval.has_more() => "아래에 내용이 더 있습니다. 끝까지 읽으면 승인할 수 있습니다.",
+        Yes::Blocked => "지금은 거부만 할 수 있습니다.",
+        Yes::Answered => "답을 보냈습니다.",
+        Yes::Unread | Yes::TooEarly | Yes::Counts => "Enter로는 승인되지 않습니다.",
     });
     let way_down = approval.has_more().then(|| {
         icon_button(k, &ARROW_DOWN, "아래 내용 보기")
@@ -208,16 +212,18 @@ pub(crate) fn view<S: 'static>(
         .w_full()
         .px(S5)
         .pb(S5)
-        .gap(S3)
+        .gap(S5)
         .child(
-            // As high with the way down as without it: the answers do not move.
+            // One block with what the question ends with. As high with the way down as without it:
+            // the answers do not move.
             row()
                 .w_full()
-                .min_h(theme::BUTTON)
-                .gap(S2)
-                .center_y()
+                .pr(theme::BUTTON + S2)
                 .child(paragraph(note, theme::ABOUT, k.fg.muted).grow(1.0))
-                .children(way_down),
+                .children(way_down.map(|down| {
+                    let above = (theme::ABOUT.line_height - theme::BUTTON) / 2.0;
+                    down.pin(None, Some(above), Some(0.0), None)
+                })),
         )
         .child(
             // Without room beside each other, the two answers go below what also ends the work.
@@ -296,26 +302,32 @@ fn not_drawn(words: &str, k: &Kit) -> El {
         .fill(k.bg.neutral_weak.pressed)
 }
 
-/// In a narrow window the name stands above, so that a value has the same room for its columns.
-fn field(field: &Field, unseen: Option<&str>, narrow: bool, k: &Kit) -> El {
-    if narrow { col() } else { row().gap(S3) }
-        .role("group")
-        .label(field.name.clone())
-        .w_full()
-        .child(paragraph(field.name.clone(), theme::NOTE, k.fg.muted).w(theme::FIELD))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .children(
-                    field
-                        .lines
-                        .iter()
-                        .map(|one| line(one, looks(&field.name, k), k)),
-                )
-                .children(unseen.map(|words| not_drawn(words, k))),
-        )
+/// The name has a column of its own, `names` wide. Without room for it beside an id of 40
+/// characters it stands above.
+fn field(field: &Field, unseen: Option<&str>, names: Option<f32>, k: &Kit) -> El {
+    // Its lines are cut to so many letters, and none of them may break.
+    let names = names.filter(|names| *names == theme::FIELD || field.name != "인수");
+    match names {
+        Some(_) => row().gap(S3),
+        None => col(),
+    }
+    .role("group")
+    .label(field.name.clone())
+    .w_full()
+    .child(paragraph(field.name.clone(), theme::NOTE, k.fg.muted).w(names.unwrap_or(theme::FIELD)))
+    .child(
+        col()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .children(
+                field
+                    .lines
+                    .iter()
+                    .map(|one| line(one, looks(&field.name, k), k)),
+            )
+            .children(unseen.map(|words| not_drawn(words, k))),
+    )
 }
 
 /// How the value of the field with this name is written. Where a push goes decides more than the

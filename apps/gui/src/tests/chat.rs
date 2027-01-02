@@ -693,7 +693,18 @@ fn cp10_gui_question_of_the_model_passes_for_an_approval() {
     let mut ui = running();
     ui.click("textbox", "메시지");
     ui.events([asked()]);
-    assert!(ui.shows("에이전트의 질문 · 샌드박스 안의 내용"));
+    // Whose words these are stands beside what it is.
+    let elements = ui.window.elements();
+    let middle = |words: &str| {
+        let mut elements = elements.iter();
+        let found = elements.find(|element| {
+            let text = element.text.as_deref().unwrap_or_default();
+            text.replace('\u{2060}', "") == words
+        });
+        found.map(|element| (element.rect[1] + element.rect[3] / 2.0).round())
+    };
+    let titled = middle("에이전트의 질문");
+    assert!(titled.is_some() && titled == middle("샌드박스 안의 내용"));
     assert!(ui.names("alertdialog").is_empty());
     let buttons = ui.names("button");
     // No button has a name that a button of an approval has.

@@ -227,13 +227,13 @@ fn cp12_gui_file_that_cannot_be_read_hides_another() {
 
 #[test]
 fn cp12_gui_words_of_the_start_lie_over_the_bar() {
-    const HEADING: &str = "무엇을 만들까요?";
     let folder = to_attach("start");
     let mut ui = beside(&folder);
-    assert!(ui.shows(HEADING));
+    let heading = ui.names("heading").swap_remove(0);
+    assert!(heading.ends_with("에서 무엇을 할까요?"), "{heading}");
     ui.window.set_viewport(SMALLEST, 1.0);
     ui.settle();
-    assert!(ui.shows(HEADING));
+    assert!(ui.names("heading").contains(&heading));
     names(
         &mut ui,
         &[
@@ -255,7 +255,7 @@ fn cp12_gui_words_of_the_start_lie_over_the_bar() {
     }
     ui.settle();
     let mut elements = ui.window.elements().into_iter();
-    let heading = elements.find(|element| element.text.as_deref() == Some(HEADING));
+    let heading = elements.find(|element| element.accessible_name.as_ref() == Some(&heading));
     let over = heading.is_some_and(|heading| heading.rect[1] < theme::BAR);
     assert!(!over, "{:#?}", ui.texts());
     remove(folder);

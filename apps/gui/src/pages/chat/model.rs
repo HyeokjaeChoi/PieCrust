@@ -708,6 +708,11 @@ impl Chat {
     }
 
     /// Whether there is work that can be stopped.
+    /// Nothing was said in it yet.
+    pub(crate) fn is_fresh(&self) -> bool {
+        self.seat.state == State::Attached && self.items.is_empty()
+    }
+
     pub(crate) fn is_busy(&self) -> bool {
         self.seat.state == State::Attached && self.session.works()
     }

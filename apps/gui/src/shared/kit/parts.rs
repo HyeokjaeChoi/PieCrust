@@ -341,6 +341,23 @@ pub(crate) fn switch_row<S: 'static>(
         )
 }
 
+/// A switch with its name, and below that what it does, in one line.
+pub(crate) fn switch_item<S: 'static>(
+    k: &Kit,
+    on: bool,
+    key: &str,
+    name: &str,
+    about: Option<&str>,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let (one, two) = theme::ITEM;
+    let height = if about.is_some() { two } else { one };
+    let about = about.map(|about| label(about, theme::SMALL, k.fg.subtle));
+    let title = label(name, theme::UI, k.fg.neutral).a11y_hidden();
+    let words = col().shrink().min_w(0.0).child(title).children(about);
+    switch_row(k, on, key, name, words, toggle).h(height)
+}
+
 /// A row of a menu that leads somewhere and is no choice: its words are quieter than those of the
 /// choices. rune has no quieter ink for one label, so they come before an empty one.
 pub(crate) fn quiet_item(k: &Kit, name: &str) -> MenuItem {
@@ -483,6 +500,19 @@ pub(crate) fn failed(k: &Kit) -> El {
     mark(&rune_kit::glyphs::CIRCLE_X, k.fg.critical)
 }
 
+/// Shows with the pointer on the `hover_group` around it or the keyboard in it. At once, as it is
+/// looked for there, and as who wants less motion wants no fade either.
+pub(crate) fn shown_with(hover: El) -> El {
+    hover
+        .group_opacity(0.0, 1.0)
+        .group_motion(Anim::INSTANT, Anim::INSTANT)
+}
+
+/// A step went wrong, and the work went on.
+pub(crate) fn stumbled(k: &Kit) -> El {
+    mark(&rune_kit::glyphs::CIRCLE_X, k.fg.subtle)
+}
+
 fn ghost(button: rune_kit::IconButton, name: &str) -> IconButton {
     IconButton::of(button)
         .variant(IconButtonVariant::Ghost)
@@ -557,8 +587,8 @@ pub(crate) fn signed(k: &Kit, button: El, sign: Option<&Sign>) -> El {
     } else {
         k.fg.muted
     };
-    // Its middle is the corner of the icon.
-    let corner = (theme::BUTTON - theme::ICON - theme::DOT) / 2.0;
+    // It lies on the corner of what is drawn, which ends 2 inside the box of the icon.
+    let corner = (theme::BUTTON - theme::ICON - theme::DOT) / 2.0 + 2.0;
     let mark = disc(theme::DOT, color).pin(None, Some(corner), Some(corner), None);
     let motion = Transition::scale(theme::SWAP_SCALE)
         .allow_small_scale()
@@ -808,13 +838,25 @@ pub(crate) fn gives(content: El, width: f32, height: f32) -> El {
 /// The line that shows and hides what belongs to it. Its words start where all text starts, and
 /// the ground under the pointer reaches out from there.
 pub(crate) fn disclosure(k: &Kit, name: impl Into<String>, open: bool, content: El) -> El {
+    opening(k, name, open, content, chevron(k, open))
+}
+
+/// [`disclosure`] for one of many lines that end at different places. Its sign shows with the
+/// pointer on the line or the keyboard on it, and while the line is open.
+pub(crate) fn step(k: &Kit, name: impl Into<String>, open: bool, content: El) -> El {
+    let sign = chevron(k, open);
+    let sign = if open { sign } else { shown_with(sign) };
+    opening(k, name, open, content, sign).hover_group()
+}
+
+fn opening(k: &Kit, name: impl Into<String>, open: bool, content: El, sign: El) -> El {
     let inner = row()
         .shrink()
         .min_w(0.0)
         .gap(theme::S1)
         .center_y()
         .child(content.shrink().min_w(0.0))
-        .child(chevron(k, open));
+        .child(sign);
     let line = row()
         .role("button")
         .label(name)

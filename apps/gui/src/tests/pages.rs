@@ -723,7 +723,7 @@ fn cp15_gui_environment_is_not_there_or_out_of_date() {
         assert!(texts.iter().any(|text| text == words), "{words}");
     }
     assert!(ui.shows("검색한 모델이 바꾼 말: winnow 1.0 guide"));
-    assert!(ui.shows("OpenAI에 보냄 · 약 $0.04"));
+    assert!(ui.shows("OpenAI에 보냄") && ui.shows("약 $0.04"));
     // An approval may have opened something, and the run may have.
     let ended = Decision::Ended {
         id: fixtures::questions()[0].0.id.clone(),
@@ -878,6 +878,10 @@ fn cp16_gui_model_or_cost_cannot_be_seen_or_chosen() {
     let mut ui = Ui::new(USUAL);
     assert!(!ui.shows("Claude"));
     ui.events(fixtures::status());
+    // Before the first message there is nothing to count.
+    assert!(!ui.shows("컨텍스트"));
+    ui.events(fixtures::short_session());
+    ui.sent();
     ui.click("button", USAGE);
     assert!(ui.shows("안의 내용") && ui.shows("입력 1.2k, 출력 9.8k"));
     ui.press(Key::Escape);
@@ -904,7 +908,7 @@ fn cp16_gui_model_or_cost_cannot_be_seen_or_chosen() {
     assert_eq!(ui.sent(), []);
     assert_eq!(ui.window.state.draft(), "다음 일");
     ui.press(Key::Escape);
-    assert_eq!(ui.sent(), [Command::Abort(0)]);
+    assert_eq!(ui.sent(), [Command::Abort(1)]);
 
     let mut ui = Ui::after(USUAL, fixtures::prompt("시작"));
     ui.events(fixtures::status());
@@ -2453,7 +2457,8 @@ fn cp12_gui_bar_does_not_say_which_session_is_open() {
     };
     let said = |name: &str| (name.to_owned(), name.to_owned());
     let mut ui = Ui::new(WIDE);
-    assert_eq!(heading(&ui), said("새 세션"));
+    // One without a name and a message is the page itself, which says where it works.
+    assert!(ui.shows("에서 무엇을 할까요?") && ui.names("heading").len() == 1);
     ui.events([Event::UserMessage("파서를 고쳐 줘".into())]);
     ui.update(listed(None));
     // What was asked first, then where it works, once: nothing below the input.
@@ -2604,6 +2609,32 @@ fn cp12_gui_place_is_lost_when_the_sidebar_comes_back_by_its_key() {
         let focused = elements.iter().find(|element| element.focused).unwrap();
         assert_eq!(focused.accessible_name.as_deref(), Some("세션"), "{size:?}");
         assert!(focused.focus_visible, "{focused:#?}");
+    }
+}
+
+/// A row that is measured above what is read does not push it, and none is missing where the wheel
+/// has just come.
+#[test]
+fn cp12_gui_conversation_moves_after_a_page_was_turned() {
+    let last = |ui: &Ui| conversation(ui).pop();
+    for pages in 1..8 {
+        let mut ui = Ui::after(USUAL, fixtures::long_session(12));
+        for _ in 0..pages {
+            ui.press(Key::PageUp);
+        }
+        let before = last(&ui);
+        ui.press(Key::Tab);
+        assert_eq!(last(&ui), before, "{pages} pages");
+    }
+    let mut ui = Ui::after(USUAL, fixtures::long_session(12));
+    let (width, height) = USUAL;
+    for _ in 0..30 {
+        ui.window.core_mut().wheel(width / 2.0, height / 2.0, 170.0);
+        ui.window.frame(FRAME);
+        let rows = conversation(&ui);
+        // Between two messages of this conversation there is never so much room.
+        let first = rows.iter().skip(2).map(|(_, rect)| rect[1]).min();
+        assert!(first.is_some_and(|top| top < 56 + 200), "{rows:?}");
     }
 }
 

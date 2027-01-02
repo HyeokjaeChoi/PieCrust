@@ -331,6 +331,12 @@ impl Ui {
         self.texts().iter().any(|shown| shown.contains(text))
     }
 
+    /// What a switch means, which the user reads before the yes: the first sentence stands apart.
+    fn warns(&self, about: &str) -> bool {
+        let (first, rest) = about.split_once(". ").unwrap();
+        self.shows(&format!("{first}.")) && self.shows(rest)
+    }
+
     /// The name of what has the keyboard.
     fn keyboard(&self) -> String {
         let mut elements = self.window.elements().into_iter();

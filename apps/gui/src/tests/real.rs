@@ -69,7 +69,7 @@ impl Real {
 
     fn new(home: &RealHome) -> Self {
         let mut ui = Self::start(home, Some(Open::New(home.workspace())));
-        ui.until_shows("무엇을 만들까요?");
+        ui.until_shows("ws에서 무엇을 할까요?");
         ui
     }
 

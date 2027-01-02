@@ -7,10 +7,8 @@ use piecrust_core::cost::Switch;
 use piecrust_core::images::{self, Choice};
 use piecrust_core::{Session, Sourced, Text, search};
 
-use crate::shared::kit::theme::{self, S4};
-use crate::shared::kit::{
-    El, Kit, Tx, WARNING, col, label, meanwhile, paragraph, path, switch_row, tag,
-};
+use crate::shared::kit::theme::{self, S2, S4};
+use crate::shared::kit::{El, Kit, Tx, WARNING, col, meanwhile, paragraph, path, switch_item, tag};
 use crate::shared::panel::{
     self, Top, about, details, fact, item, meta, panel, quoted, ruled, said,
 };
@@ -135,17 +133,20 @@ pub(crate) fn view<S: 'static>(
                 page.details = !page.details;
             };
             let more = details(page.details, k, flip, notes);
+            // What is wrong with a list stands by the switches, and the model by the models.
             let told = sections.iter().filter(|part| part.stays);
-            let told = told.map(|part| told_of(part, k));
+            let (lists, models): (Vec<&Section>, Vec<_>) =
+                told.partition(|part| [SEARCH, images::NAME].contains(&part.title));
             let parts = [
                 searched(environment, now, k),
                 painted(environment, now, k),
                 Some(folders(environment, k)),
                 Some(hosts(environment, k)),
-                Some(runs(environment, k)),
+                Some(runs(environment, k).children(models.into_iter().map(|part| model(part, k)))),
             ];
             let parts = parts.into_iter().flatten();
-            told.chain(parts).chain([more]).collect()
+            let lists = lists.into_iter().map(|part| lost(part, k));
+            lists.chain(parts).chain([more]).collect()
         }
     };
     let content = col().px(S4).py(S4).gap(theme::SECTION);
@@ -153,15 +154,16 @@ pub(crate) fn view<S: 'static>(
     panel(top, k, port.ask, None).child(panel::body(k, "실행 환경의 내용", content))
 }
 
-/// What the user has to know of a part: its list cannot be read, or another model has answered.
-fn told_of(part: &Section, k: &Kit) -> El {
-    let list = [SEARCH, images::NAME].contains(&part.title);
-    let lost = part.lines.first().filter(|_| list);
-    let words = match lost {
-        Some(lost) => format!("{lost}. {}", part.note),
-        None => part.note.to_owned(),
-    };
+/// The list of what has left cannot be read.
+fn lost(part: &Section, k: &Kit) -> El {
+    let lost = part.lines.first().map_or("", String::as_str);
+    let words = format!("{lost}. {}", part.note);
     said(&WARNING, k.fg.warning, words, k)
+}
+
+/// Another model has answered than the chosen one.
+fn model(part: &Section, k: &Kit) -> El {
+    said(&WARNING, k.fg.warning, part.note, k).pt(S2)
 }
 
 /// What the agent wrote, which has left. All of it can be read here.
@@ -177,8 +179,11 @@ fn searched(environment: &Environment, now: u64, k: &Kit) -> Option<El> {
             let words = format!("검색한 모델이 바꾼 말: {}", instead.join(", "));
             paragraph(words, theme::SMALL, k.fg.subtle)
         });
-        let state = col().child(meta(search.state(now), k)).children(instead);
-        item(None, words(&search.words, k), Some(state), None)
+        let state = search.state().map(|state| meta(state, k));
+        let below =
+            (state.is_some() || instead.is_some()).then(|| col().children(state).children(instead));
+        let age = tag(search.age(now), theme::SMALL, k.fg.subtle);
+        item(None, words(&search.words, k), below, [age])
     });
     let part = panel::section("나간 검색어", None, k).child(ruled(rows, k));
     (!searches.is_empty()).then_some(part)
@@ -188,7 +193,9 @@ fn painted(environment: &Environment, now: u64, k: &Kit) -> Option<El> {
     let images = environment.images.as_ref()?;
     let rows = images.iter().rev().map(|image| {
         let state = meta(image.state(now), k);
-        item(None, words(&image.words, k), Some(state), None)
+        let price = image.price();
+        let price = price.map(|price| tag(price, theme::SMALL, k.fg.subtle));
+        item(None, words(&image.words, k), Some(state), price)
     });
     let part = panel::section("만든 이미지", None, k).child(ruled(rows, k));
     (!images.is_empty()).then_some(part)
@@ -200,7 +207,8 @@ fn places<'a>(
     k: &Kit,
 ) -> impl Iterator<Item = El> {
     places.into_iter().map(move |(place, kind)| {
-        let title = path(place, theme::CODE, k.fg.neutral);
+        // The code font looks heavier than the words around it, and there are many.
+        let title = path(place, theme::CODE, k.fg.muted);
         item(None, title, None, [tag(kind, theme::SMALL, k.fg.subtle)])
     })
 }
@@ -296,7 +304,5 @@ fn reaching<S: 'static>(
         }
         None => format!("켜면 {} 밖으로 보냅니다", it.what),
     };
-    let name = label(it.name, theme::UI, k.fg.neutral).a11y_hidden();
-    let words = col().shrink().min_w(0.0).child(name).child(meta(state, k));
-    switch_row(k, on, it.key, it.name, words, press).h(theme::ITEM.1)
+    switch_item(k, on, it.key, it.name, Some(&state), press)
 }

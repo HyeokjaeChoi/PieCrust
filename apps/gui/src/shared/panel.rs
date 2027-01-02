@@ -7,7 +7,7 @@ use super::Request;
 use super::kit::theme::{self, S1, S2, S3, S4};
 use super::kit::{
     self, ARROW_LEFT, Color, El, Icon, Kit, SHIELD, Tx, col, disclosure, icon_button, label,
-    paragraph, row, scrolling, tag, unfolding,
+    paragraph, row, scrolling, shown_with, tag, unfolding,
 };
 
 /// The key of what scrolls in a panel.
@@ -253,7 +253,7 @@ pub(crate) fn meta(words: impl Into<String>, k: &Kit) -> El {
 /// A button of an [`item`], which shows with the pointer on the row or the keyboard on the button.
 /// Its room is there without it, so nothing moves.
 pub(crate) fn acts(button: El) -> El {
-    button.group_opacity(0.0, 1.0)
+    shown_with(button)
 }
 
 /// A state that is a sentence. Only its sign has a colour.

@@ -169,6 +169,8 @@ pub(crate) enum Change {
     Status(StatusPart, bool),
     /// The next shortcut is for this action, or for none.
     Capture(Option<&'static str>),
+    /// The page of the settings with the shortcuts, or the one with all else.
+    Shortcuts(bool),
     /// Another shortcut for this action, or its own again.
     Key(&'static str, Option<String>),
 }

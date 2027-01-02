@@ -108,10 +108,10 @@ pub(crate) static NEW_FROM: Icon = Icon {
     body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h8"/><path d="M12 8v8"/></g>"#,
 };
 
-pub(crate) static SQUARE_PLAY: Icon = Icon {
-    name: "square-play",
+pub(crate) static LIST_PLAY: Icon = Icon {
+    name: "list-video",
     view: 24.0,
-    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="m9 8 6 4-6 4Z"/></g>"#,
+    body: r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 5H3"/><path d="M10 12H3"/><path d="M10 19H3"/><path d="m15 11.5 6 4-6 4Z"/></g>"#,
 };
 
 pub(crate) static SQUARES: Icon = Icon {

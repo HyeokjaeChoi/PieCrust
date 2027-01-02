@@ -811,6 +811,8 @@ fn cp12_gui_wish_for_less_motion_is_answered_with_a_fade() {
         ("menu opens", |ui| press(ui, "button", "더 보기")),
         ("dialog closes", |ui| {
             press(ui, "menuitem", "도움말과 단축키");
+            // Or what lay under the dialog there comes under the pointer.
+            ui.window.pointer_move(0.0, 0.0);
             ui.settle();
             ui.window.key(KeyEvent {
                 key: Key::Escape,

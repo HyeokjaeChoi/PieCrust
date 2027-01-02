@@ -106,10 +106,7 @@ fn cp12_gui_click_on_a_notification_does_not_bring_its_session_to_the_front() {
 
 /// The shortcuts are below the fold of the card.
 fn to_the_shortcuts(ui: &mut Ui) {
-    let (width, height) = ui.size;
-    let core = ui.window.core_mut();
-    core.wheel(width / 2.0, height / 2.0, -2000.0);
-    ui.settle();
+    ui.click("tab", "단축키");
 }
 
 /// Why a key was refused stands right below the row with this button, not above all rows.
@@ -153,16 +150,11 @@ fn cp13_gui_shortcut_takes_the_key_of_the_system_or_of_another_action() {
     // Esc ends the wait and leaves the card.
     ui.click("button", "바뀐 내용 바꾸기");
     ui.press(Key::Escape);
-    assert!(ui.shows("상태 줄") && !ui.shows("새 키를 누르세요"));
+    assert!(ui.shows("대화와 창") && !ui.shows("새 키를 누르세요"));
     ui.click("button", "바뀐 내용 바꾸기");
     ui.chord(Key::Command('e'), COMMAND);
     assert!(ui.shows("바뀐 내용 원래대로"));
     // The system keeps M only without Shift, so the key of the notes can be given back.
-    // Its row is above the part of the list that is in view.
-    let (width, height) = USUAL;
-    let core = ui.window.core_mut();
-    core.wheel(width / 2.0, height / 2.0, 150.0);
-    ui.settle();
     ui.click("button", "기억 바꾸기");
     ui.chord(Key::Command('u'), COMMAND);
     ui.click("button", "기억 원래대로");
@@ -193,6 +185,7 @@ fn cp12_gui_theme_or_status_line_is_not_what_was_chosen() {
     let home = Home::default();
     let mut ui = Ui::of(&home);
     ui.events(fixtures::status());
+    ui.events(fixtures::short_session());
     ui.events([Event::Costs(fixtures::costs())]);
     let buttons = ui.names("button");
     assert!(buttons.iter().any(|name| name == "토큰, 컨텍스트 24%"));
@@ -283,9 +276,14 @@ fn cp12_gui_diagnosis_is_not_asked_for_or_shows_no_remedy() {
         });
         found.unwrap_or_else(|| panic!("no {start}"))
     };
-    // The word of what was found stands at the end of the line with the name.
-    let ([x, y, _, height], [left, top, _, tall]) = (words("API key").rect, words("문제").rect);
-    assert!((y + height / 2.0 - top - tall / 2.0).abs() < 2.0 && left > x);
+    // The sign of what was found stands before the name, in the same line.
+    let elements = ui.window.elements();
+    let sign = elements.iter().find(|element| {
+        element.role == "img" && element.accessible_name.as_deref() == Some("문제")
+    });
+    let [left, top, _, tall] = sign.expect("no sign of what is wrong").rect;
+    let [x, y, _, height] = words("API key").rect;
+    assert!((y + height / 2.0 - top - tall / 2.0).abs() < 2.0 && left < x);
     // Only what is a command lies in a box for one, with a button that copies it beside it.
     let copied_from = |start: &str| {
         let [_, y, _, height] = words(start).rect;
@@ -336,9 +334,9 @@ fn cp12_gui_card_cuts_its_buttons_or_cannot_be_read_to_its_end_by_keys() {
     assert!(within(&ui, "도움말과 단축키"));
     ui.press(Key::Home);
     assert!(!within(&ui, "도움말과 단축키"));
-    ui.press(Key::PageDown);
-    ui.press(Key::PageDown);
-    ui.press(Key::PageDown);
+    for _ in 0..4 {
+        ui.press(Key::PageDown);
+    }
     assert!(within(&ui, "도움말과 단축키"));
 }
 
@@ -386,6 +384,7 @@ fn cp12_gui_row_of_a_shortcut_changes_its_height() {
     file.change(chosen).unwrap();
     let mut ui = Ui::of(&home);
     ui.chord(Key::Command(','), COMMAND);
+    to_the_shortcuts(&mut ui);
     let height = |ui: &Ui, id: &str| {
         let elements = ui.window.elements();
         let mut rows = elements.iter().filter(|element| !element.exiting);
@@ -656,10 +655,10 @@ fn cp12_gui_help_ends_between_two_rows_as_if_it_were_whole() {
     let small = apart(SMALL.1).map(|height| (SMALL.0, height));
     let usual = apart(USUAL.1).map(|height| (USUAL.0, height));
     // The last: every row fits and the lines under them do not.
-    let tall = apart(902.0).map(|height| (USUAL.0, height));
+    let tall = apart(1012.0).map(|height| (USUAL.0, height));
     let sizes = small.into_iter().chain(usual).chain(tall);
     // The first height at which all of it fits.
-    for size in sizes.chain([(480.0, 360.0), (USUAL.0, 962.0)]) {
+    for size in sizes.chain([(480.0, 360.0), (USUAL.0, 1068.0)]) {
         let mut ui = Ui::after(size, []);
         ui.choose("도움말과 단축키");
         let elements = ui.window.elements();
@@ -689,7 +688,7 @@ fn cp12_gui_help_ends_between_two_rows_as_if_it_were_whole() {
             })
             .unwrap()
             .rect;
-        if size.1 == 962.0 {
+        if size.1 == 1068.0 {
             // Where all of it fits, nothing is cut.
             assert!(under[1] + under[3] <= edge, "{under:?}, edge {edge}");
             continue;

@@ -22,9 +22,9 @@ pub(crate) use fonts::gaps;
 pub(crate) use fonts::{FAMILIES, FILES as FONTS, not_ours};
 pub(crate) use icons::{
     ARROW_DOWN, ARROW_LEFT, ARROW_UP, ASIDE, AT_SIGN, BOOK, BOT, BOX, BRANCH, COINS, COLUMNS,
-    COMMIT, EXTERNAL, FILE_DIFF, FOLDERS, FORK, GLOBE, LIST_CHECKS, MORE, NEW_FROM, PLUG,
-    PULL_REQUEST, RELOAD, SEEN, SHIELD, SIDEBAR, SQUARE_PLAY, SQUARES, STEP_DONE, STEP_NOW,
-    STEP_OPEN, STOP, TERMINAL, TO_INPUT, TRASH, UNDO, WARNING, WRITE,
+    COMMIT, EXTERNAL, FILE_DIFF, FOLDERS, FORK, GLOBE, LIST_CHECKS, LIST_PLAY, MORE, NEW_FROM,
+    PLUG, PULL_REQUEST, RELOAD, SEEN, SHIELD, SIDEBAR, SQUARES, STEP_DONE, STEP_NOW, STEP_OPEN,
+    STOP, TERMINAL, TO_INPUT, TRASH, UNDO, WARNING, WRITE,
 };
 pub(crate) use icons::{CAMERA, CORNER_DOWN_RIGHT, CROSSHAIR, MIC, PAPERCLIP, TARGET};
 pub(crate) use parts::{
@@ -33,9 +33,9 @@ pub(crate) use parts::{
     faint_button, field, floating, gives, grip, icon_button, inline, interface_words, keycaps,
     label, lines, lines_field, listed, live, mark, meanwhile, named, panel, paragraph, path,
     picker, popping, pressable, primary, progress, quiet, quiet_item, scrolling, scrolling_marked,
-    scrolls, seal, search_field, secondary, secondary_danger, side_row, signed, starts, step_line,
-    still, swapping, switch_row, tabs, tag, told, turning, unfolding, waiting_item,
-    waits_for_another,
+    scrolls, seal, search_field, secondary, secondary_danger, shown_with, side_row, signed, starts,
+    step, step_line, still, stumbled, swapping, switch_item, switch_row, tabs, tag, told, turning,
+    unfolding, waiting_item, waits_for_another,
 };
 pub(crate) use pictures::{Picture, Pictures, Raw, page_picture, thumbnail};
 pub(crate) use prose::{copies_words, prose};
@@ -49,8 +49,8 @@ pub(crate) use rune::{
     FileDialogOptions, FileDialogResult, FocusGroupAxis, GrowthSpec, Icon, Ime, ImePurpose,
     InputMode, Key, KeyEvent, LiveRegion, Mods, Phase, Pixels, PointerButton, PointerEvent,
     PointerPress, PresentedOutcome, ScrollSpec, Side as HelpSide, Span, Spring, SurfaceFit,
-    TextEdit, TextHighlight, TextSelection, TextStyle, Tx, Waker, WheelEvent, col, dom_code,
-    dom_key, el, rich, row,
+    TextEdit, TextHighlight, TextSelection, TextStyle, Tx, VirtualFill, Waker, WheelEvent, col,
+    dom_code, dom_key, el, rich, row,
 };
 pub(crate) use rune_kit::diff::{
     Annotation, DiffLabel, DiffLook, DiffMode, DiffRowKind, DiffRowMeta, DiffState, DiffView,
@@ -58,7 +58,7 @@ pub(crate) use rune_kit::diff::{
 };
 pub(crate) use rune_kit::{
     Checkbox, Dialog, FindBar, Menu, MenuEntry, MenuItem, MenuState, Placement, PopupItem,
-    PopupList, RadioItem, SegmentedControl, TextArea, TextInput, context_menu, glyphs,
+    PopupList, SegmentedControl, TextArea, TextInput, context_menu, glyphs,
 };
 
 #[cfg(test)]
