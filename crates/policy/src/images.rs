@@ -278,7 +278,6 @@ impl Listed for Pictured {
     type By = By;
     type Words = Description;
     type Refusal = Refusal;
-    const EACH_MINUTE: usize = EACH_SESSION;
     const EACH_SESSION: usize = EACH_SESSION;
 
     fn new(description: &Description, by: &'static By, at: Duration) -> Self {
@@ -289,10 +288,6 @@ impl Listed for Pictured {
             left: None,
             cost: by.cost(&End::Unsaid),
         }
-    }
-
-    fn at(&self) -> Duration {
-        self.at
     }
 
     fn left(&mut self) -> &mut Option<bool> {
@@ -495,7 +490,7 @@ fn kind(data: &str) -> Option<&'static str> {
     for four in bare.as_bytes().get(..16)?.chunks(4) {
         let bits = four
             .iter()
-            .try_fold(0_u32, |bits, c| Some(bits << 6 | six(*c)?))?;
+            .try_fold(0_u32, |bits, c| Some(bits * 64 + six(*c)?))?;
         bytes.extend(bits.to_be_bytes().into_iter().skip(1));
     }
     match &*bytes {

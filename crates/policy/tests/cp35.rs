@@ -101,6 +101,9 @@ fn cp35_more_than_the_description_leaves() {
         r#"{"prompt":"a","shape":"Square"}"#,
         r#"{"prompt":"a","shape":null}"#,
         r#"{"prompt":"a","prompt":"b"}"#,
+        // No other name stands for one of the two.
+        r#"{"words":"a","shape":"square"}"#,
+        r#"{"prompt":"a","form":"square"}"#,
         r#"{"prompt":"a","shape":"square","n":2}"#,
         r#"{"prompt":"a","shape":"square","image":"https://a.example/a.png"}"#,
         r#"{"prompt":"a","shape":"square"}{}"#,
@@ -121,8 +124,13 @@ fn cp35_more_than_the_description_leaves() {
         assert_eq!(parse(words, "wide"), Err(Refusal::Stop(stop)), "{words:?}");
     }
     assert!(parse(&"가".repeat(2_000), "wide").is_ok());
-    let long = format!(r#"{{"prompt":"a","shape":"wide"{}}}"#, " ".repeat(MAX_BODY));
-    let long = Description::parse(long.as_bytes());
+    let of_size = |size: usize| {
+        let body = r#"{"shape":"wide","prompt":"a"}"#;
+        let body = format!("{body}{}", " ".repeat(size - body.len()));
+        Description::parse(body.as_bytes())
+    };
+    assert_eq!(of_size(MAX_BODY), parse("a", "wide"));
+    let long = of_size(MAX_BODY + 1);
     assert_eq!(long, Err(Refusal::Stop(Stop::TooLong)));
 }
 
@@ -249,6 +257,57 @@ fn cp35_images_go_on_past_their_number() {
     assert_eq!(make(&mut lost, NOW), Err(Refusal::Stop(Stop::Lost)));
 }
 
+/// The user sees what left and what it cost, and nothing better than it was.
+#[test]
+fn cp35_list_says_that_an_image_did_not_leave_or_what_it_did_not_cost() {
+    let begun = || {
+        let mut images = on(Vec::new());
+        assert!(images.begin(NOW).is_ok());
+        images.list(&describe("a"), NOW);
+        images
+    };
+    let says = |images: &Images| {
+        let one = images.listed().last().expect("it is listed");
+        (one.left, one.cost)
+    };
+    let most = Some(50_000);
+    // Nobody knows yet, and the process may end here.
+    let mut images = begun();
+    assert_eq!(says(&images), (None, most));
+    assert_eq!(images.send(), Ok(()));
+    assert_eq!(says(&images), (None, most));
+    images.answered();
+    assert_eq!(says(&images), (Some(true), most));
+    for cost in [Some(40_000), None] {
+        images.costs(cost);
+        assert_eq!(says(&images), (Some(true), cost));
+    }
+    images.end();
+    assert_eq!(says(&images), (Some(true), None));
+    // The agent gave this one up before it left.
+    let mut images = begun();
+    images.end();
+    assert_eq!(says(&images), (Some(false), most));
+}
+
+#[test]
+fn cp35_agent_does_not_hear_why_no_description_leaves() {
+    for (refusal, word) in [
+        (Refusal::NotUnderstood, "`prompt`"),
+        (Stop::Empty.into(), "no description"),
+        (Stop::TooLong.into(), "2000 characters"),
+        (Stop::Unshowable.into(), "one line"),
+        (Stop::Off.into(), "Only the user can turn it on"),
+        (Stop::Lost.into(), "cannot be read"),
+        (Stop::Plans.into(), "plan mode"),
+        (Stop::Busy.into(), "still being made"),
+        (Stop::TooMany.into(), "30 images"),
+    ] {
+        let said = refusal.to_string();
+        assert!(said.contains(word), "{said}");
+    }
+}
+
 #[test]
 fn cp35_image_is_made_without_the_switch_or_while_the_session_plans() {
     let off = Err(Refusal::Stop(Stop::Off));
@@ -328,7 +387,11 @@ fn cp35_answer_names_an_address_that_is_opened() {
 
 #[test]
 fn cp35_answer_that_is_no_image_comes_inside() {
-    for (data, kind) in [(PNG, "png"), (JPEG, "jpg"), (WEBP, "webp")] {
+    // Every character of base64, and the last byte of an image alone in its four.
+    let all = ('A'..='Z').chain('a'..='z').chain('0'..='9');
+    let all: String = all.chain(['+', '/']).collect();
+    let all = format!("{PNG}{all}/w==");
+    for (data, kind) in [(PNG, "png"), (&*all, "png"), (JPEG, "jpg"), (WEBP, "webp")] {
         let made = read(&OPENAI, &answer(&json!({ "b64_json": data })));
         let image = made.image.expect("there is an image");
         assert_eq!((image.kind, &*image.data), (kind, data));
@@ -350,10 +413,15 @@ fn cp35_answer_that_is_no_image_comes_inside() {
         assert!(made.image.is_err(), "{data}");
     }
     let of_size = |bytes: usize| {
-        let data = format!("{PNG}{}", "AAAA".repeat(bytes / 3 - 6));
+        // So many that the last four hold one byte, two or three.
+        let more = bytes.div_ceil(3) - 6;
+        let mut data = format!("{PNG}{}", "AAAA".repeat(more));
+        let none = more * 3 + 18 - bytes;
+        data.truncate(data.len() - none);
+        data.push_str(&"=".repeat(none));
         read(&OPENAI, &answer(&json!({ "b64_json": data }))).image
     };
-    assert!(of_size(MAX_IMAGE - 1).is_ok());
+    assert!(of_size(MAX_IMAGE).is_ok());
     assert!(of_size(MAX_IMAGE + 5).is_err());
     for answer in [
         &b""[..],

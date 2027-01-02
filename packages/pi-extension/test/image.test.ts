@@ -61,14 +61,14 @@ test("an image comes back without its path, its size or its cost", async () => {
   // A part before the one that says the size, which is 3 wide and 2 high.
   const jpeg = Buffer.from("ffd8ffe00004aabbffc0000b080002000301011100ffd9", "hex");
   for (const [kind, bytes, cost, told] of [
-    ["png", PNG, 40_000, "art/fox.png · 1 × 1 px · about $0.040"],
-    ["jpg", jpeg, null, "art/fox.jpg · 3 × 2 px · cost unknown"],
-    ["webp", Buffer.from("RIFF....WEBP"), 33_600, "art/fox.webp · about $0.034"],
+    ["png", PNG, 40_000, "1 × 1 px · about $0.040"],
+    ["jpg", jpeg, null, "3 × 2 px · cost unknown"],
+    ["webp", Buffer.from("RIFF....WEBP"), 33_600, "about $0.034"],
   ] as const) {
     await tool(made(kind, bytes, cost), async (call, workspace, asked) => {
       mkdirSync(join(workspace, "art"));
       // What comes back says the ending, and not the agent.
-      assert.equal(await call("art/fox.jpeg"), told);
+      assert.equal(await call("art/fox.jpeg"), `${join("art", `fox.${kind}`)} · ${told}`);
       assert.deepEqual(readdirSync(join(workspace, "art")), [`fox.${kind}`]);
       assert.deepEqual(readFileSync(join(workspace, `art/fox.${kind}`)), bytes);
       assert.deepEqual(asked, [`POST /image TOKEN {"prompt":"a red fox","shape":"wide"}`]);
