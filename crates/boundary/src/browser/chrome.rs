@@ -46,6 +46,8 @@ const TRAP: Duration = Duration::from_secs(2);
 /// The points of the agent's pages.
 pub(super) const WIDTH: u16 = 1280;
 pub(super) const HEIGHT: u16 = 800;
+/// Why a file of the workspace is not opened from here.
+pub(super) const NOT_HERE: &str = "워크스페이스의 파일은 파일 패널에서 엽니다";
 /// The characters of an address or a title in a line. The host of an address comes first.
 pub(super) const SHORT: usize = 200;
 /// The characters of a whole address.
@@ -789,8 +791,7 @@ fn refuses(way: Way, to: &str, policy: &Mutex<Policy>) -> Option<Refused> {
     };
     if to.starts_with(FILES) {
         let agent = "a file of the workspace, which only the user opens";
-        let user = "워크스페이스의 파일은 파일 패널에서 엽니다";
-        return refused(agent.to_owned(), user, None);
+        return refused(agent.to_owned(), NOT_HERE, None);
     }
     let to = match address(to) {
         Ok(to) => to,

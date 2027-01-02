@@ -51,7 +51,8 @@ use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
 use tokio::time::{Instant, sleep_until};
 
 use self::chrome::{
-    Both, Chrome, HEIGHT, Problem, Running, Unfit, WIDTH, decide, denied, for_user, said, switches,
+    Both, Chrome, HEIGHT, NOT_HERE, Problem, Running, Unfit, WIDTH, decide, denied, for_user, said,
+    switches,
 };
 use self::page::cut;
 use self::panel::Watcher;
@@ -415,9 +416,8 @@ impl Desk {
         new_tab: bool,
         way: Option<Way>,
     ) -> Result<(), String> {
-        // The user has the address of a file before them and presses Enter. No page comes here.
         if let (None, Some(path)) = (way, file_at(wanted)) {
-            return self.view_file(&address_of(&path)).await;
+            return self.file_again(&address_of(&path), new_tab).await;
         }
         let to = address(wanted).map_err(|refusal| for_user(refusal).to_owned())?;
         if let Place::Inside(port) = to.place()
@@ -461,6 +461,28 @@ impl Desk {
         let page = made.map_err(|_| "탭을 열지 못했습니다".to_owned())?;
         let _gone_too = chrome.change(|state| state.show(Some(page.number)));
         Ok(page)
+    }
+
+    /// Enter on the address of a file. A page can put any such address there by going to it, so
+    /// this opens only what the user has opened by its button. Where the tab merely stands at the
+    /// address it loads again: Chrome keeps whose page sent it there, and the listener decides as
+    /// it did.
+    async fn file_again(&self, address: &str, new_tab: bool) -> Result<(), String> {
+        let chrome = self.running();
+        let opened = |state: &mut chrome::State| state.tabs.iter().any(|tab| tab.file == address);
+        if chrome.as_ref().is_some_and(|chrome| chrome.with(opened)) {
+            return self.view_file(address).await;
+        }
+        let stands = |state: &mut chrome::State| {
+            let tab = state.tab(state.view.shown?)?;
+            (!new_tab && tab.address == address).then_some(tab.number)
+        };
+        let Some((chrome, number)) = chrome.and_then(|it| it.with(stands).map(|tab| (it, tab)))
+        else {
+            return Err(NOT_HERE.to_owned());
+        };
+        let _gone_too = chrome.change(|state| state.reload(number));
+        Ok(())
     }
 
     /// Shows a file of the workspace in a tab of its own, and its newest state if it has one. Only

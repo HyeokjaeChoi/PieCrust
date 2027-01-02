@@ -2870,8 +2870,36 @@ navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorke
         ui.until("a link", |ui| ui.is_at(&secret)).await;
         let text = ui.evaluate(&world, "document.body.innerText").await;
         assert!(text.contains("파일 패널에서 열거나"), "{path}: {text}");
-        ui.hands.obey(ToBrowser::Go(Go::Reload));
-        ui.until("it loads again", |ui| ui.is_at(&secret)).await;
+        // Nor does the user open it by what a page has put into the address.
+        let enter = ToBrowser::Open {
+            address: secret.clone(),
+            new_tab: false,
+        };
+        for again in [ToBrowser::Go(Go::Reload), enter] {
+            ui.evaluate(&world, "self.old = 1; ''").await;
+            ui.hands.obey(again);
+            let (chrome, until) = (world.chrome(), Instant::now() + PATIENCE);
+            let page = tab::Page {
+                chrome: &chrome,
+                number: tab.id,
+            };
+            let text = loop {
+                let text = page.evaluate("self.old ? '' : document.body.innerText");
+                match text.await {
+                    Ok(text) if !text.is_empty() => break text,
+                    _ => assert!(Instant::now() < until, "it does not load again"),
+                }
+            };
+            assert!(text.contains("파일 패널에서 열거나"), "{path}: {text}");
+        }
+    }
+    // Nor by one that they write themselves.
+    for (address, new_tab) in [("secret.html", true), ("a%20b/next.html", false)] {
+        ui.goes(&format!("{FILES}/{address}"), new_tab);
+        ui.until(address, |ui| ui.notice() == refused).await;
+        ui.hands.obey(ToBrowser::Show(tab.id));
+        ui.until("the last no is gone", |ui| ui.notice().is_empty())
+            .await;
     }
     // The agent cannot open one, and hears of none.
     for address in [&first, "files.localhost/secret.html"] {
