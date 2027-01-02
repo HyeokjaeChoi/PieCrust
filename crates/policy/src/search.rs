@@ -32,13 +32,12 @@
 use std::fmt;
 use std::time::Duration;
 
-use unicode_normalization::UnicodeNormalization;
-
 use crate::cost::{End, Hold, Ledger, NotSent, Tokens};
 use crate::display::DisplayText;
 use crate::host_command::is_line;
 use crate::llm::{Json, parse, quote, shown};
 use crate::makers::{self, Maker, Way};
+use crate::switched::{self, Listed, Stop, Switched};
 use crate::usage::{in_responses, text, uncached};
 
 /// A maker whose API searches the web. The user reads who gets the words before they turn the
@@ -97,7 +96,6 @@ pub fn named(id: &str) -> Option<&'static By> {
 pub const MAX_QUERY: usize = 300;
 /// Bytes of what the sandbox sends. It may write each character as an escape, and in parts.
 pub const MAX_BODY: usize = 16 << 10;
-const MINUTE: Duration = Duration::from_secs(60);
 const EACH_MINUTE: usize = 10;
 const EACH_SESSION: usize = 100;
 
@@ -177,6 +175,22 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+impl From<Stop> for Refusal {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Empty => Self::Empty,
+            Stop::TooLong => Self::TooLong,
+            Stop::Unshowable => Self::Unshowable,
+            // A session that only plans may search, and nobody tells its searches that it does.
+            Stop::Off | Stop::Plans => Self::Off,
+            Stop::Lost => Self::Lost,
+            Stop::Busy => Self::Busy,
+            Stop::TooFast => Self::TooFast,
+            Stop::TooMany => Self::TooMany,
+        }
+    }
+}
+
 impl Query {
     /// Reads the body of a request: `{"query": …}`.
     pub fn parse(body: &[u8]) -> Result<Self, Refusal> {
@@ -191,23 +205,7 @@ impl Query {
             [(name, Json::Text(words))] if name == "query" => words,
             _ => return Err(Refusal::NotUnderstood),
         };
-        // What is counted, listed and sent is the same text: some characters are more than one in
-        // this form, and many that look like one are more in another.
-        let words: String = words.nfc().collect();
-        // A screen may draw several spaces as one, and then nobody sees what their number says. No
-        // other space is let through below.
-        let words = words.trim().split(' ').filter(|word| !word.is_empty());
-        let words = words.collect::<Vec<_>>().join(" ");
-        if words.is_empty() {
-            return Err(Refusal::Empty);
-        }
-        if words.chars().count() > MAX_QUERY {
-            return Err(Refusal::TooLong);
-        }
-        if !is_line(&words) {
-            return Err(Refusal::Unshowable);
-        }
-        Ok(Self(words))
+        Ok(Self(switched::line(words, MAX_QUERY)?))
     }
 
     pub fn words(&self) -> &str {
@@ -256,106 +254,49 @@ pub struct Searched {
     pub instead: Vec<String>,
 }
 
-/// The searches of one session.
-#[derive(Debug, Default)]
-pub struct Searches {
-    on: Option<&'static By>,
-    runs: bool,
-    lost: bool,
-    /// The one that was listed last has not begun to leave.
-    waits: bool,
-    listed: Vec<Searched>,
-}
+impl Listed for Searched {
+    type By = By;
+    type Words = Query;
+    type Refusal = Refusal;
+    const EACH_MINUTE: usize = EACH_MINUTE;
+    const EACH_SESSION: usize = EACH_SESSION;
 
-impl Searches {
-    /// Goes on with the list that was kept, `None` if it cannot be read. The search is off, whatever
-    /// it was in another process.
-    pub fn new(listed: Option<Vec<Searched>>) -> Self {
+    fn new(query: &Query, _by: &'static By, at: Duration) -> Self {
         Self {
-            lost: listed.is_none(),
-            listed: listed.unwrap_or_default(),
-            ..Self::default()
-        }
-    }
-
-    /// Only the user does this, and has read who gets the words. `None` turns it off.
-    pub fn switch(&mut self, by: Option<&'static By>) {
-        self.on = by;
-    }
-
-    /// Who searches, while the search is on.
-    pub fn on(&self) -> Option<&'static By> {
-        self.on
-    }
-
-    /// What was searched for before cannot be read, so nothing can be searched for.
-    pub fn is_lost(&self) -> bool {
-        self.lost
-    }
-
-    /// The oldest one first.
-    pub fn listed(&self) -> &[Searched] {
-        &self.listed
-    }
-
-    /// Who does it if one more may leave now. Then no other may before [`end`](Self::end). `now` is
-    /// since 1970. If the clock goes back, the last minute lasts longer.
-    pub fn begin(&mut self, now: Duration) -> Result<&'static By, Refusal> {
-        let recent = |searched: &&Searched| now.saturating_sub(searched.at) < MINUTE;
-        let by = self.on.ok_or(Refusal::Off)?;
-        let refusal = if self.lost {
-            Refusal::Lost
-        } else if self.runs {
-            Refusal::Busy
-        } else if self.listed.len() >= EACH_SESSION {
-            Refusal::TooMany
-        } else if self.listed.iter().filter(recent).count() >= EACH_MINUTE {
-            Refusal::TooFast
-        } else {
-            self.runs = true;
-            return Ok(by);
-        };
-        Err(refusal)
-    }
-
-    /// Before the request leaves. Only what is listed is counted.
-    pub fn list(&mut self, query: &Query, now: Duration) {
-        self.waits = true;
-        self.listed.push(Searched {
-            at: now,
+            at,
             words: query.0.clone(),
             left: None,
             instead: Vec::new(),
-        });
-    }
-
-    /// PieCrust does not send the one that was listed last after all.
-    pub fn withdraw(&mut self) {
-        self.waits = false;
-        self.listed.pop();
-    }
-
-    /// The one that was listed last begins to leave.
-    pub fn send(&mut self) {
-        self.waits = false;
-    }
-
-    /// It has left: there is an answer to it. `instead` is what that says was searched for.
-    pub fn answered(&mut self, instead: Vec<String>) {
-        if let Some(last) = self.listed.last_mut() {
-            last.left = Some(true);
-            last.instead = instead;
         }
     }
 
-    /// The one that began is over, wherever it was. One that the agent gave up before it left stays
-    /// in the list and is counted.
-    pub fn end(&mut self) {
-        self.runs = false;
-        if std::mem::take(&mut self.waits)
-            && let Some(last) = self.listed.last_mut()
-        {
-            last.left = Some(false);
+    fn at(&self) -> Duration {
+        self.at
+    }
+
+    fn left(&mut self) -> &mut Option<bool> {
+        &mut self.left
+    }
+
+    fn hold(by: &By, ledger: &mut Ledger) -> Result<Hold, NotSent> {
+        hold(by, ledger)
+    }
+
+    fn request(query: &Query, by: &By) -> (&'static Maker, &'static str, Vec<u8>) {
+        (by.maker, by.maker.target, query.request(by))
+    }
+}
+
+/// The searches of one session.
+pub type Searches = Switched<Searched>;
+
+impl Searches {
+    /// The one that was listed last has left: there is an answer to it. `instead` is what that says
+    /// was searched for.
+    pub fn answered(&mut self, instead: Vec<String>) {
+        if let Some(last) = self.last() {
+            last.left = Some(true);
+            last.instead = instead;
         }
     }
 }

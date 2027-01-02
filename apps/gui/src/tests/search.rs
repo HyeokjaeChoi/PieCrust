@@ -25,7 +25,7 @@ fn awaits() -> Event {
     Event::SearchAwaits("Anthropic".into())
 }
 
-fn found(found: Result<(), &str>) -> Update {
+pub(super) fn found(found: Result<(), &str>) -> Update {
     let known = found.map(|()| Box::new(fixtures::environment()));
     Update::Found(
         Ask::Environment,
@@ -34,7 +34,7 @@ fn found(found: Result<(), &str>) -> Update {
 }
 
 /// What the harness says can be chosen.
-fn listed(id: &str) -> Event {
+pub(super) fn listed(id: &str) -> Event {
     let model = Model {
         id: Text::new(id),
         name: Text::new(id),
@@ -52,7 +52,7 @@ fn about() -> String {
 impl Ui {
     /// The panel, before anything is known of the environment. By its command, because a low
     /// window has no icon for it.
-    fn panel_of_the_environment(size: (f32, f32)) -> Self {
+    pub(super) fn panel_of_the_environment(size: (f32, f32)) -> Self {
         let mut ui = Self::new(size);
         ui.write("/environment");
         ui.press(Key::Enter);

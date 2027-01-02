@@ -6,6 +6,7 @@
 #![expect(clippy::expect_used, reason = "a test may panic")]
 
 mod choices;
+mod images;
 mod ledger;
 mod prices;
 mod search;

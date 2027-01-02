@@ -31,6 +31,7 @@ pub fn tool_row(name: &str, input: &Text, half: bool) -> Option<ToolRow> {
         "bash" => "실행",
         "edit" => "고치기",
         "write" => "쓰기",
+        "make_image" => "이미지 만들기",
         "remember" => "기억 제안",
         "propose_pull_request" => "PR 제안",
         "todo" => "할 일",
@@ -77,7 +78,7 @@ pub fn tool_row(name: &str, input: &Text, half: bool) -> Option<ToolRow> {
             };
             row(string("path")?, true, &places)
         }
-        "write" => row(string("path")?, true, ""),
+        "write" | "make_image" => row(string("path")?, true, ""),
         "remember" => row(string("text")?, false, ""),
         "propose_pull_request" => row(string("title")?, false, ""),
         "ask_user" => row(string("question")?, false, ""),
@@ -172,6 +173,11 @@ mod tests {
                 "고치기: a.rs| ",
             ),
             ("write", r#"{"path":"a.rs","content":"a"}"#, "쓰기: a.rs| "),
+            (
+                "make_image",
+                r#"{"path":"art/fox","prompt":"a fox","shape":"square"}"#,
+                "이미지 만들기: art/fox| ",
+            ),
             (
                 "remember",
                 r#"{"text":"첫 줄\n둘째 줄"}"#,

@@ -327,7 +327,7 @@ fn reason(why: NotSent) -> &'static str {
         NotSent::Limit { .. } => "OverLimit",
         NotSent::Busy { .. } => "Busy",
         NotSent::Unpriced => "Unpriced",
-        NotSent::Image => panic!("no request has an image"),
+        NotSent::Image | NotSent::Estimated => panic!("no request has or asks for an image"),
         NotSent::Damaged => "Damaged",
         NotSent::NotKept => "NotKept",
     }

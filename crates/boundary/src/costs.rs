@@ -99,6 +99,7 @@ impl Costs {
             | Order::Plan(_)
             | Order::RefusePlan
             | Order::Search(_)
+            | Order::Images(_)
             | Order::EndGoal => {}
         }
     }
@@ -190,6 +191,11 @@ fn not_sent(model: &str, why: NotSent) -> String {
              얼마인지 밝히지 않아, 이미지가 든 대화는 한도를 지킬 수 없습니다. 다른 모델을 고르거나 \
              비용 패널에서 한도를 없애세요."
         ),
+        NotSent::Estimated => format!(
+            "{model}에 이미지를 만들어 달라는 요청을 보내지 않았습니다. 이 회사는 한 장의 비용이 많아야 \
+             얼마인지 밝히지 않아 한도를 지킬 수 없습니다. 실행 환경 패널에서 xAI를 고르거나 비용 패널에서 \
+             한도를 없애세요."
+        ),
         NotSent::Damaged => "모델에 요청을 보내지 않았습니다. 비용 기록이 손상되어 지금까지 쓴 \
              금액을 모릅니다. 비용 패널에서 한도를 새로 정하거나 한도 없이 계속하기를 고르세요."
             .to_owned(),
@@ -227,6 +233,10 @@ mod tests {
             (
                 NotSent::Busy { needs: 1 },
                 &["지금 처리 중인 요청", "끝난 뒤", "한도를 올리세요"],
+            ),
+            (
+                NotSent::Estimated,
+                &["이미지", "xAI", "실행 환경 패널", "한도를 없애"],
             ),
             (NotSent::Damaged, &["손상", "새로 정하거나", "한도 없이"]),
             (NotSent::NotKept, &["디스크", "한도를 없애"]),

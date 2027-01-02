@@ -213,7 +213,8 @@ proptest! {
             prop_assert!(!words.chars().any(|c| c.is_control()) && !words.contains("  "));
             // Reading it again changes nothing.
             prop_assert_eq!(parse(words), Ok(query.clone()));
-            let mut searches = Searches::new(Some(Vec::new()));
+            let mut searches = on(Vec::new());
+            prop_assert!(searches.begin(NOW).is_ok());
             searches.list(&query, NOW);
             prop_assert_eq!(&searches.listed()[0].words, words);
         }
@@ -313,7 +314,7 @@ fn cp27_list_says_of_a_search_that_it_left_or_not_without_knowing() {
     for answer in [true, false] {
         assert_eq!(searches.begin(NOW), Ok(&ANTHROPIC));
         searches.list(&query("a"), NOW);
-        searches.send();
+        assert_eq!(searches.send(), Ok(()));
         if answer {
             searches.answered(Vec::new());
         }
@@ -573,7 +574,7 @@ fn cp27_other_words_than_the_sent_ones_are_not_listed() {
     for words in ["a", "b"] {
         assert_eq!(searches.begin(NOW), Ok(&ANTHROPIC));
         searches.list(&query(words), NOW);
-        searches.send();
+        assert_eq!(searches.send(), Ok(()));
         searches.answered(vec![format!("{words}{words}")]);
         searches.end();
     }
