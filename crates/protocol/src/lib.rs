@@ -78,6 +78,8 @@ pub mod terminal;
 use std::borrow::Cow;
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};
+use std::panic::resume_unwind;
+use std::thread;
 
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
@@ -376,9 +378,25 @@ impl fmt::Debug for Token {
 /// It keeps honest builds apart and proves nothing: whoever can write the program or the socket
 /// is this user, outside every sandbox.
 pub fn build(program: &[u8]) -> String {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(program);
-    format!("{:016x}", hasher.finish())
+    // Both sides wait for this whenever a UI comes to a session, and a program has 15 MB.
+    let piece = program.len().div_ceil(8).max(1);
+    let hash = |piece: &[u8]| {
+        let mut hasher = DefaultHasher::new();
+        hasher.write(piece);
+        hasher.finish()
+    };
+    let pieces: Vec<u8> = thread::scope(|scope| {
+        let pieces = program.chunks(piece);
+        let hashing: Vec<_> = pieces
+            .map(|piece| scope.spawn(move || hash(piece)))
+            .collect();
+        let hashes = hashing.into_iter().map(|hashing| match hashing.join() {
+            Ok(hash) => hash.to_ne_bytes(),
+            Err(panic) => resume_unwind(panic),
+        });
+        hashes.flatten().collect()
+    });
+    format!("{:016x}", hash(&pieces))
 }
 
 #[cfg(test)]
