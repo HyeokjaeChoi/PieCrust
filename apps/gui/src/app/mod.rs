@@ -680,7 +680,13 @@ impl App {
             Update::Found(ask, found) => {
                 let next = mcp_follow(&found);
                 if let Some((port, address)) = self.found(&ask, found) {
-                    self.open_server(port, &address, tx);
+                    // The user's browser would get the keyboard, and the rest of the key.
+                    if self.takes_a_key() {
+                        let why = "API key 창이 열려 있어 열지 않았습니다. 다시 누르세요";
+                        self.beside.browser.why = Some((port, Text::new(why)));
+                    } else {
+                        self.open_server(port, &address, tx);
+                    }
                 }
                 // The question does not outlive what it was about.
                 if matches!(&self.dialog, Some(Dialog::SignIn(card, ..)) if !self.beside.mcp.has(card))

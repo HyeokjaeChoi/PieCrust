@@ -7,6 +7,7 @@ use piecrust_core::keys;
 use piecrust_core::makers::{MAKERS, MINIMAX, Maker};
 use piecrust_testkit::fixtures;
 
+use super::browser::server;
 use super::*;
 
 const KEY: &str = "FAKE-0123456789";
@@ -344,4 +345,27 @@ fn cp10_gui_long_key_is_cut_and_stored() {
         );
         assert_eq!(ui.stored(0), [], "{blank:?}");
     }
+}
+
+/// The user's browser comes to the front, and the rest of the key goes to a page that code in the
+/// sandbox serves.
+#[test]
+fn cp10_gui_server_opens_in_the_browser_while_a_key_is_typed() {
+    let address = "http://p-1.localhost:5100/";
+    let mut ui = Ui::new(WIDE);
+    ui.events([Event::Announced(MISSING.into())]);
+    ui.servers([server(5173, true, None)]);
+    ui.open_servers();
+    ui.say_yes();
+    ui.open_field(&MINIMAX);
+    ui.paste("FAKE-01234");
+    ui.offered(5173, address);
+    assert_eq!(ui.opened(), Vec::<String>::new());
+    assert!(ui.window.core().has_secure_focus());
+    ui.press(Key::Escape);
+    assert!(ui.shows("API key 창이 열려 있어"), "{:#?}", ui.texts());
+    // It is offered now, so one press opens it.
+    ui.servers([server(5173, true, Some(address))]);
+    ui.click("button", "내 브라우저에서 열기");
+    assert_eq!(ui.opened(), [address]);
 }
