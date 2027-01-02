@@ -1,6 +1,7 @@
 // Shows that the checks of the specifications can fail. Puts one bug at a time into a copy:
 //   of the specification: the model checker has to find it by the invariant named here, and
-//     random runs of the broken specification must not replay on the real code, if it has a pure one
+//     random runs of the broken specification must not replay on the real code, if it has a pure one.
+//     `ONLY_FEWER` marks the bugs for which they must replay, and says why
 //   of the Rust code: the checked-in runs must not replay on it
 // Usage: spec-bugs.mjs <specification> [part of a bug's name]      Needs QUINT_HOME, see spec-setup.sh.
 //        spec-bugs.mjs --check      Only that each text to break is there once. The gate runs this.
@@ -175,6 +176,11 @@ const APPROVAL_RUST = [
     'result.is_none() && may_have_run(action)', '(result.is_none() || true) && may_have_run(action)'],
 ];
 
+// `shown` only says who looks again. Without a part of it somebody who waits does not look, and that
+// is a run of the sound specification too: there anybody may look later. So no run can differ from the
+// code. That the code wakes whoever waits is what the bugs of the same names in `SPENDING_RUST` show.
+const ONLY_FEWER = 'only fewer runs';
+
 // The first two are rules that the code had until they were found in review, and the next two are
 // faults that this specification found.
 const SPENDING_SPEC = [
@@ -227,9 +233,12 @@ const SPENDING_SPEC = [
   ['a request whose client has left still waits', 'whoLeftIsGone', 'ignore(leave(l, id))', 'ignore(l)'],
   ['a stop while a request waits costs something', 'everyEndIsCounted',
     'ignore(leave(l, id))', 'ignore({ ...leave(l, id), spent: l.spent + 1 })'],
-  ['nobody looks again when one before it has left', 'nobodyWaitsForNothing', 'waiting: l.waiting.length(),', 'waiting: 0,'],
-  ['nobody looks again when a request has ended', 'nobodyWaitsForNothing', 'spent: l.spent, held: l.held,', 'spent: l.spent, held: 0,'],
-  ['nobody looks again when the user changes the limit', 'nobodyWaitsForNothing', 'limit: l.limit, spent: l.spent, held', 'limit: NoLimit, spent: l.spent, held'],
+  ['nobody looks again when one before it has left', 'nobodyWaitsForNothing',
+    'waiting: l.waiting.length(),', 'waiting: 0,', ONLY_FEWER],
+  ['nobody looks again when a request has ended', 'nobodyWaitsForNothing',
+    'spent: l.spent, held: l.held,', 'spent: l.spent, held: 0,', ONLY_FEWER],
+  ['nobody looks again when the user changes the limit', 'nobodyWaitsForNothing',
+    'limit: l.limit, spent: l.spent, held', 'limit: NoLimit, spent: l.spent, held', ONLY_FEWER],
   ['one that no longer fits at all waits on', 'nobodyWaitsForNothing', 'refuse({ ...l, over: true }, ask, OverLimit)', 'wait(l, place)'],
   ['a refusal is not told again after the user has spoken', 'refusalIsTold',
     'told: l.told.filter(n => alike(n, Asked(Own)))', 'told: l.told'],
@@ -256,6 +265,12 @@ const SPENDING_RUST = [
   ['whoever asks again goes to the end', NOTICES, '        if self.number.is_none() {\n', '        self.leave(now);\n        if self.number.is_none() {\n'],
   ['whoever leaves keeps the place', NOTICES, 'now.waiting.retain(|other| *other != number);', 'let _ = (now, number);'],
   ['nobody hears that one has left', NOTICES, 'self.leave(&mut now);\n            spending.show(&now);', 'self.leave(&mut now);'],
+  ['nobody looks again when one before it has left', NOTICES,
+    'let changed = *shown != account;', 'let changed = *shown != Account { waiting: shown.waiting, ..account.clone() };'],
+  ['nobody looks again when a request has ended', NOTICES,
+    'let changed = *shown != account;', 'let changed = *shown != Account { held: shown.held, ..account.clone() };'],
+  ['nobody looks again when the user changes the limit', NOTICES,
+    'let changed = *shown != account;', 'let changed = *shown != Account { limit: shown.limit, ..account.clone() };'],
   ['whoever is sent keeps the place', NOTICES, '        place.leave(&mut now);\n', ''],
   ['requests beside each other pass the limit', LEDGER, 'let free = left.saturating_sub(self.held);', 'let free = left;'],
   ['a request that has to wait is over the limit', LEDGER, 'match needs <= left {', 'match needs <= free {'],
@@ -394,7 +409,7 @@ const report = (side, name, found) => {
 const sound = crate && copyOfCode();
 if (sound && replayFails(sound, join(root, 'specs', checkedIn))) throw new Error('the traces do not replay on the code without a bug');
 
-for (const [name, invariant, text, replacement] of SPEC.filter(([name]) => name.includes(only))) {
+for (const [name, invariant, text, replacement, runs] of SPEC.filter(([name]) => name.includes(only))) {
   const dir = mkdtempSync(join(tmpdir(), 'spec-bug-'));
   for (const file of [`${main}.qnt`, `${main}_check.qnt`, ...(sound ? [`${main}_replay.qnt`] : [])]) cpSync(join(root, 'specs', file), join(dir, file));
   plant(dir, `${main}.qnt`, text, replacement);
@@ -409,7 +424,9 @@ for (const [name, invariant, text, replacement] of SPEC.filter(([name]) => name.
     const traces = join(dir, 'traces');
     const made = run('node', [join(root, 'scripts/spec-traces.mjs'), main, traces, '5000000', '300'], { env: { ...process.env, SPECS: dir } });
     if (made.status !== 0) throw new Error(made.output);
-    found.replay = replayFails(sound, traces);
+    const fails = replayFails(sound, traces);
+    if (runs === ONLY_FEWER) found.onlyFewerRuns = !fails;
+    else found.replay = fails;
   }
   report('specification', name, found);
   rmSync(dir, { recursive: true });
