@@ -30,6 +30,7 @@
 //!         Update::Sessions(entries) => { /* draw the list */ }
 //!         Update::Kept(asked, answer) => { /* ask for the list again, or show the answer */ }
 //!         Update::Diagnosis(checks) => { /* show them */ }
+//!         Update::PartOpened(id, opened) => { /* show that it runs, or why not */ }
 //!         Update::OtherBuild => { /* ask, then: */ commands.try_send(Command::Restart).ok(); }
 //!         Update::Problem(sentence) => eprintln!("{}", sentence.as_str()),
 //!     }
