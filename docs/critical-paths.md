@@ -3298,6 +3298,8 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-35 | `cp35_request_without_the_token_makes_an_image` | all |
 | CP-35 | `cp35_description_leaves_before_it_is_in_the_list` | all |
 | CP-35 | `cp35_images_go_on_past_their_number` | all |
+| CP-35 | `cp35_list_says_that_an_image_did_not_leave_or_what_it_did_not_cost` | all |
+| CP-35 | `cp35_agent_does_not_hear_why_no_description_leaves` | all |
 | CP-26 | `cp26_image_without_an_upper_bound_is_sent_under_a_limit` | all |
 | CP-26 | `cp26_cost_of_an_image_is_left_out_or_too_low` | all |
 | CP-26 | `cp26_answer_without_an_image_counts_less_than_the_fee` | all |

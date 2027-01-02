@@ -96,6 +96,7 @@ pub fn named(id: &str) -> Option<&'static By> {
 pub const MAX_QUERY: usize = 300;
 /// Bytes of what the sandbox sends. It may write each character as an escape, and in parts.
 pub const MAX_BODY: usize = 16 << 10;
+const MINUTE: Duration = Duration::from_secs(60);
 const EACH_MINUTE: usize = 10;
 const EACH_SESSION: usize = 100;
 
@@ -258,7 +259,6 @@ impl Listed for Searched {
     type By = By;
     type Words = Query;
     type Refusal = Refusal;
-    const EACH_MINUTE: usize = EACH_MINUTE;
     const EACH_SESSION: usize = EACH_SESSION;
 
     fn new(query: &Query, _by: &'static By, at: Duration) -> Self {
@@ -270,8 +270,10 @@ impl Listed for Searched {
         }
     }
 
-    fn at(&self) -> Duration {
-        self.at
+    /// If the clock goes back, the last minute lasts longer.
+    fn too_fast(listed: &[Self], now: Duration) -> bool {
+        let recent = |one: &&Self| now.saturating_sub(one.at) < MINUTE;
+        listed.iter().filter(recent).count() >= EACH_MINUTE
     }
 
     fn left(&mut self) -> &mut Option<bool> {
