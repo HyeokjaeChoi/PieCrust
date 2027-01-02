@@ -1448,8 +1448,10 @@ fn commands<S: 'static>(
     layers: &mut Vec<El>,
 ) -> Option<String> {
     const COMMANDS: &str = "commands";
+    /// Where the prompts of the harness stand.
+    const PROMPTS: &str = "명령과 스킬";
     let (offers, picked) = chat.open_menu()?;
-    let items = offers.iter().enumerate().map(|(at, offer)| match offer {
+    let item = |(at, offer): (usize, &Offer<'_, '_, crate::shared::Own>)| match offer {
         Offer::Own(own) => {
             let item = PopupItem::new(at.to_string(), own.names[0]);
             match &own.key {
@@ -1462,7 +1464,24 @@ fn commands<S: 'static>(
                 format!("{}. {}", command.origin.label(), first_line(&command.about)),
             )
         }
-    });
+    };
+    // All of them stand in groups. What fits some letters is short, and the best comes first.
+    let all = chat.draft.text == "/";
+    let mut group = None;
+    // Each row with its number among the offers, if it is one.
+    let mut rows = Vec::new();
+    for (at, offer) in offers.iter().enumerate() {
+        let of = match offer {
+            Offer::Own(own) => own.group,
+            Offer::Prompt(_) => PROMPTS,
+        };
+        if all && group.replace(of) != Some(of) {
+            rows.push((None, PopupItem::section_header(of, of)));
+        }
+        rows.push((Some(at), item((at, offer))));
+    }
+    let (numbers, items): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+    let active = numbers.iter().position(|number| *number == Some(picked));
     let get_mut = port.get_mut;
     PopupList::new(COMMANDS, PROMPT)
         .placement(Placement::TopStart)
@@ -1470,8 +1489,12 @@ fn commands<S: 'static>(
         .max_height(theme::COMMANDS.1)
         .label("명령")
         .items(items)
-        .active(Some(picked))
-        .on_active(move |state: &mut S, at| get_mut(state).pick(at))
+        .active(active)
+        .on_active(move |state: &mut S, at| {
+            if let Some(at) = numbers.get(at).copied().flatten() {
+                get_mut(state).pick(at);
+            }
+        })
         .on_choose(move |state: &mut S, at, tx| {
             if let Ok(at) = at.parse() {
                 take(state, port, at, tx);
@@ -1481,7 +1504,7 @@ fn commands<S: 'static>(
         .exclude_anchor_press(true)
         .on_close(move |state: &mut S| get_mut(state).close_menu())
         .build(k, layers);
-    Some(format!("{COMMANDS}-option-{picked}"))
+    active.map(|active| format!("{COMMANDS}-option-{active}"))
 }
 
 /// The files behind an `@`, in the same place as the commands.

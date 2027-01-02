@@ -165,6 +165,21 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     };
     ui.write("/");
     let all = [
+        "모델",
+        "대화 압축",
+        "검토",
+        "지침 초안",
+        "계획",
+        "갈라내기",
+        "대화에서 찾기",
+        "받아쓰기",
+        "음성대화",
+        "대화 내보내기",
+        "대화 가져오기",
+        "새 세션",
+        "다른 폴더에서 새 세션",
+        "전용 폴더에서 새 세션",
+        "세션 끝내기",
         "세션",
         "바뀐 내용",
         "파일",
@@ -180,22 +195,7 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
         "MCP 서버",
         "비용",
         "실행 환경",
-        "모델",
-        "대화 압축",
-        "검토",
-        "지침 초안",
-        "계획",
         "기억",
-        "새 세션",
-        "다른 폴더에서 새 세션",
-        "전용 폴더에서 새 세션",
-        "대화 내보내기",
-        "대화 가져오기",
-        "세션 끝내기",
-        "갈라내기",
-        "대화에서 찾기",
-        "받아쓰기",
-        "음성대화",
         "설정",
         "진단",
         "도움말과 단축키",
@@ -206,13 +206,16 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     let top = ui.names("option");
     assert!(top.len() >= 10 && top.len() <= all.len(), "{top:?}");
     assert_eq!(top, all[..top.len()]);
+    // What acts on the conversation stands first, and each group says what it is.
+    let place = |words: &str| ui.texts().iter().position(|text| text == words);
+    assert!(place("대화").is_some() && place("대화") < place("모델"));
     for _ in 1..all.len() {
         ui.press(Key::Down);
     }
     assert!(ui.shows("내 명령. 실패하는 테스트 고치기"));
     let bottom = ui.names("option");
     assert_eq!(bottom, all[all.len() - bottom.len()..]);
-    assert!(top.len() + bottom.len() >= all.len());
+    assert!(ui.shows("명령과 스킬"));
     // It follows a syllable that is not finished, and leaves Enter and Esc to the input method.
     for preedit in ["ㄷ", "도", "동"] {
         composes(&mut ui, preedit);
@@ -256,6 +259,9 @@ fn cp12_gui_slash_menu_hides_a_command_or_runs_another() {
     ui.press(Key::Backspace);
     ui.write("/");
     ui.press(Key::Down);
+    ui.press(Key::Enter);
+    assert_eq!(ui.sent(), [Command::Order(Order::Compact)]);
+    ui.write("/바뀐");
     ui.press(Key::Enter);
     assert_eq!(ui.sent(), asked_for_the_diff());
     // The panel has the keyboard now.

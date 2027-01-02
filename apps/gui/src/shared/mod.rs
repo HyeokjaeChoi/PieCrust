@@ -50,6 +50,8 @@ impl<S, P> Copy for Port<S, P> {}
 
 /// What the window does itself when it is written behind a `/`.
 pub(crate) struct Own {
+    /// What it stands under in the menu of all.
+    pub(crate) group: &'static str,
     /// What the menu shows, and the name for [`Request::Run`].
     pub(crate) names: [&'static str; 2],
     /// Does the same.
