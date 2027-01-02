@@ -198,6 +198,71 @@ fn cp12_gui_words_of_a_pull_request_are_gone_after_a_reconnect() {
     assert!(!ui.names("textbox").contains(&"제목".into()));
 }
 
+/// The link attaches again by itself, and the requests to GitHub begin only with a press.
+#[test]
+fn cp33_gui_page_that_nobody_sees_asks_github_after_a_reconnect() {
+    let back = |ui: &mut Ui| ui.update(attached(9, "~/work", Session::default()));
+    let leaves = [
+        |ui: &mut Ui, away: bool| match away {
+            true => ui.click("button", "브랜치로"),
+            false => ui.click("button", "PR 열기: main"),
+        },
+        |ui: &mut Ui, _| ui.open_panel("브랜치"),
+        |ui: &mut Ui, away: bool| {
+            ui.window.set_live_visible(!away);
+            ui.seconds_pass(1);
+        },
+    ];
+    for (nth, leaves) in leaves.into_iter().enumerate() {
+        let mut ui = Ui::pulling((WIDE.0, 2000.0), "t", "b");
+        ui.click("textbox", "제목");
+        ui.write("내가 적은 제목");
+        leaves(&mut ui, true);
+        ui.lose_link();
+        back(&mut ui);
+        ui.update(Update::Found(Ask::Git, found(&Ask::Git)));
+        ui.seconds_pass(LOOK_AGAIN + 1);
+        assert_eq!(ui.pulls(), [], "way {nth}");
+        leaves(&mut ui, false);
+        let asks = ui.pulls();
+        assert_eq!(asks.len(), 2, "way {nth}: {asks:?}");
+        for ask in asks {
+            ui.replies(ask);
+        }
+        assert_eq!(super::goal::value(&ui, "제목"), "내가 적은 제목");
+    }
+}
+
+#[test]
+fn cp33_gui_pull_request_that_may_be_out_is_offered_again() {
+    for stays in [false, true] {
+        let mut ui = Ui::pulling((WIDE.0, 2000.0), "t", "b");
+        ui.confirm();
+        ui.seconds_pass(2);
+        ui.click("button", OPEN);
+        let sent = ui.pulls();
+        assert!(sent.iter().any(|ask| matches!(ask, PullAsk::Open(_))));
+        // The link may be there again before it was ever said to be lost.
+        if stays {
+            ui.lose_link();
+        }
+        ui.update(attached(9, "~/work", Session::default()));
+        let unknown = "열렸는지 모릅니다";
+        assert!(ui.shows(unknown), "{:#?}", ui.texts());
+        for ask in ui.pulls() {
+            ui.replies(ask);
+        }
+        assert!(ui.shows(unknown), "{:#?}", ui.texts());
+        assert!(!ui.names("button").contains(&"확인 화면".into()));
+        // Only the list of GitHub, read anew, brings the form back, with the words in it.
+        ui.click("button", "양식 다시 열기");
+        for ask in ui.pulls() {
+            ui.replies(ask);
+        }
+        assert_eq!(super::goal::value(&ui, "제목"), "t");
+    }
+}
+
 #[test]
 fn cp33_gui_ci_is_read_while_nobody_looks() {
     let again = LOOK_AGAIN + 1;

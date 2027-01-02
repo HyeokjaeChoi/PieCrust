@@ -9,8 +9,8 @@ use piecrust_core::Sourced;
 
 use crate::shared::kit::theme::{self, S1, S2, S4, S5};
 use crate::shared::kit::{
-    El, Kit, LiveRegion, STOP, TextArea, TextEdit, Tx, col, copies_words, faint_button, glyphs,
-    lines_field, meanwhile, paragraph, primary, prose, row, tag,
+    El, Kit, LiveRegion, STOP, TextArea, TextEdit, Tx, boxed, col, copies_words, faint_button,
+    glyphs, lines_field, meanwhile, paragraph, primary, prose, row, tag,
 };
 use crate::shared::panel::{self, Top, panel};
 use crate::shared::{Port, Request};
@@ -160,8 +160,11 @@ fn entry<S: 'static>(aside: &Aside, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) 
     });
     let (words, came) = state(&aside.state);
     let came = came.map(|came| {
-        let came = format!("받은 답: {came}");
-        paragraph(came, theme::SMALL, k.fg.muted)
+        col()
+            .w_full()
+            .gap(S1)
+            .child(tag("받은 답", theme::SMALL, k.fg.muted))
+            .child(boxed(k, paragraph(came, theme::NOTE, k.fg.neutral)))
     });
     let color = match aside.state {
         State::Failed(_) => k.fg.critical,
@@ -178,6 +181,7 @@ fn entry<S: 'static>(aside: &Aside, k: &Kit, ask: fn(&mut S, Request, &mut Tx)) 
     };
     let does = faint_button(k, sign, &format!("{does}: {first}"))
         .help(does)
+        .press_on_return(true)
         .on_press(press)
         .build(k);
     // The button stands at the first line of a long question.

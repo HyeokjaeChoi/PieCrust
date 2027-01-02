@@ -48,6 +48,11 @@ pub fn moment(seconds: u64) -> String {
     format!("{} UTC", at.get(..16).unwrap_or(&at))
 }
 
+/// The end of a wait in the same words. The minute that has begun still belongs to it.
+pub fn end_of(until: u64) -> String {
+    moment(until.next_multiple_of(60))
+}
+
 /// A log has come into the input while the user may have been writing there. Until it has stood
 /// in sight for a while, nothing sends the input: that would send the words of others unread.
 #[derive(Debug, Default)]

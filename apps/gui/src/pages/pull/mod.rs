@@ -35,11 +35,15 @@ pub(crate) struct Page {
     /// It is in the place of the page of the branches. It is kept when that comes back, so that
     /// what was typed is still there.
     pub(crate) shown: bool,
+    /// Its form and CI are still to be asked for, once it is seen: nobody pressed for them.
+    unasked: bool,
     base: TextEdit,
     title: TextEdit,
     body: TextEdit,
     pub(crate) sight: Sight,
+    /// The commit that was copied last, and by which of the two buttons.
     copied: Copied,
+    copied_by: &'static str,
     /// Where the body of the panel and all of the confirmation are, as last laid out.
     view_at: [f32; 4],
     all_at: Option<[f32; 4]>,
@@ -57,16 +61,21 @@ impl Page {
         }
     }
 
-    /// The same after the connection was gone: what was typed, and no answer or confirmation.
-    pub(crate) fn again(self) -> Self {
+    /// The same after the connection was gone: what was typed, and no answer or confirmation. What
+    /// may have been sent is still said, or the same words would go out twice.
+    pub(crate) fn again(mut self) -> Self {
+        self.state.lost();
         let mut page = Self {
             shown: self.shown,
+            unasked: true,
             base: self.base,
             title: self.title,
             body: self.body,
             ..Self::new(self.state.repository, self.state.branch)
         };
         page.state.draft = self.state.draft;
+        let unknown = |outcome: &Opening| matches!(outcome, Opening::Unknown { .. });
+        page.state.outcome = self.state.outcome.filter(unknown);
         page
     }
 
@@ -96,11 +105,11 @@ impl Page {
         visible: bool,
         sight: impl Fn(&mut S) -> Option<&mut Sight> + 'static,
         tx: &mut Tx,
-    ) -> (bool, Option<PullAsk>) {
+    ) -> (bool, Vec<PullAsk>) {
         self.now = Duration::try_from_secs_f64(now).unwrap_or_default();
         let mut again = self.copied.tick(now);
         let mut open = false;
-        let mut ask = None;
+        let mut asks = Vec::new();
         if let Some(confirm) = &mut self.state.confirm {
             if confirm.stood_still(self.now) {
                 self.sight.lose();
@@ -130,14 +139,17 @@ impl Page {
             open = confirm.counts(self.now) == Yes::Counts;
         }
         if visible {
-            ask = self.state.poll(self.now);
+            if std::mem::take(&mut self.unasked) {
+                asks.extend(self.state.opens());
+            }
+            asks.extend(self.state.poll(self.now));
             if let Some(at) = self.state.looks_at().filter(|at| *at > self.now) {
                 tx.wake_at(at.as_secs_f64() + AFTER);
             }
         }
         (
             std::mem::replace(&mut self.open, open) != open || again,
-            ask,
+            asks,
         )
     }
 
@@ -160,8 +172,9 @@ fn plain(words: impl Into<String>, k: &Kit) -> El {
     paragraph(words, theme::NOTE, k.fg.neutral)
 }
 
-/// A commit in few characters. The button has all of it.
+/// A commit in few characters. The button has all of it, and so has assistive technology.
 fn commit<S: 'static>(
+    button: &'static str,
     before: &str,
     commit: &Text,
     after: &str,
@@ -170,13 +183,17 @@ fn commit<S: 'static>(
     port: Press<S>,
 ) -> El {
     let whole = commit.as_str().to_owned();
-    let words = format!("{before}커밋 {}{after}", pull::short(commit));
-    let copied = page.copied.what() == Some(&whole);
-    let words = paragraph(words, theme::NOTE, k.fg.muted).help(whole.clone());
-    let copy = copy_button(k, "커밋 전체 복사", copied)
+    let words = |commit: &str| format!("{before}커밋 {commit}{after}");
+    let copied = page.copied.what() == Some(&whole) && page.copied_by == button;
+    let words = paragraph(words(&pull::short(commit)), theme::NOTE, k.fg.muted)
+        .label(words(&whole))
+        .help(whole.clone());
+    let copy = copy_button(k, button, copied)
         .press_on_return(true)
         .on_press(move |state: &mut S, tx: &mut Tx| {
-            (port.get_mut)(state).copied.copy(whole.clone(), tx);
+            let page = (port.get_mut)(state);
+            page.copied.copy(whole.clone(), tx);
+            page.copied_by = button;
         });
     row()
         .w_full()
@@ -243,7 +260,7 @@ fn trouble<S: 'static>(why: &Trouble, k: &Kit, port: Press<S>) -> Vec<El> {
 /// What may help against it.
 fn links<S: 'static>(why: &Trouble, k: &Kit, port: Press<S>) -> Vec<El> {
     let until = why.until.map(|until| {
-        let words = format!("{}까지 요청을 보내지 않습니다", pull::moment(until));
+        let words = format!("{}까지 요청을 보내지 않습니다", pull::end_of(until));
         note(words, k)
     });
     let token = why.token_page.as_deref();
@@ -303,7 +320,10 @@ fn place<S: 'static>(page: &Page, k: &Kit, port: Press<S>) -> El {
     let repository = paragraph(repository, theme::UI_STRONG, k.fg.neutral);
     let branch = format!("브랜치 {branch}");
     let below = match &page.state.form {
-        Some(Ok(form)) => commit(&format!("{branch} · "), &form.commit, "", page, k, port),
+        Some(Ok(form)) => {
+            let before = format!("{branch} · ");
+            commit("커밋 전체 복사", &before, &form.commit, "", page, k, port)
+        }
         _ => note(branch, k),
     };
     col().w_full().child(repository).child(below)
@@ -364,10 +384,16 @@ fn confirmation<S: 'static>(page: &Page, k: &Kit, port: Press<S>) -> Vec<El> {
 }
 
 fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Press<S>) -> Vec<El> {
+    let outcome = page.state.outcome.as_ref();
+    let said = outcome.map(|said| paragraph(said.words(), theme::UI_STRONG, k.fg.neutral));
     let form = match &page.state.form {
-        None => return vec![meanwhile(note("GitHub에 물어보는 중입니다", k))],
+        None => {
+            let asks = meanwhile(note("GitHub에 물어보는 중입니다", k));
+            return said.into_iter().chain([asks]).collect();
+        }
         Some(Err(why)) => {
-            let mut els = trouble(why, k, port);
+            let mut els: Vec<El> = said.into_iter().collect();
+            els.extend(trouble(why, k, port));
             let again = |page: &mut Page, _: &mut Tx| look(page.state.reload());
             els.push(asks("다시 읽기", "다시 읽기".into(), again, k, port));
             return els;
@@ -376,9 +402,8 @@ fn form<S: 'static>(page: &Page, session: &Session, k: &Kit, port: Press<S>) -> 
     };
     let other = form.other_commit();
     let other = other.map(|words| paragraph(words, theme::NOTE, k.fg.warning));
-    let mut els: Vec<El> = other.into_iter().collect();
-    if let Some(outcome) = &page.state.outcome {
-        els.push(paragraph(outcome.words(), theme::UI_STRONG, k.fg.neutral));
+    let mut els: Vec<El> = other.into_iter().chain(said).collect();
+    if let Some(outcome) = outcome {
         match outcome {
             Opening::NotSent(why) | Opening::Refused(why) => els.extend(links(why, k, port)),
             Opening::Opened { pull, .. } => {
@@ -498,8 +523,9 @@ fn named(name: &str, field: El, k: &Kit) -> El {
 }
 
 /// How something stands: a sign, its name over the words, and at the end what can be done. The
-/// words say it, and the sign only with them.
-fn stands(name: &Text, standing: &str, how: Mark, does: Vec<El>, k: &Kit) -> El {
+/// words say it, and the sign only with them. What its app says `about` it has a line of its own,
+/// or it could read as how it stands.
+fn stands(name: &Text, standing: &str, about: &str, how: Mark, does: Vec<El>, k: &Kit) -> El {
     let sign = match how {
         Mark::Good => mark(&STEP_DONE, k.fg.positive),
         Mark::Bad => failed(k),
@@ -510,6 +536,10 @@ fn stands(name: &Text, standing: &str, how: Mark, does: Vec<El>, k: &Kit) -> El 
         .min_w(0.0)
         .child(plain(name.as_str(), k))
         .child(paragraph(standing, theme::SMALL, k.fg.muted));
+    let words = match about {
+        "" => words,
+        about => words.child(paragraph(about, theme::SMALL, k.fg.muted)),
+    };
     row()
         .w_full()
         .gap(S2)
@@ -551,7 +581,15 @@ fn ci<S: 'static>(page: &Page, k: &Kit, port: Press<S>) -> El {
 
 fn found<S: 'static>(page: &Page, checks: &Checks, k: &Kit, port: Press<S>) -> Vec<El> {
     let at = format!(" · {} 기준", pull::moment(checks.at));
-    let mut els = vec![commit("", &checks.commit, &at, page, k, port)];
+    let mut els = vec![commit(
+        "CI의 커밋 전체 복사",
+        "",
+        &checks.commit,
+        &at,
+        page,
+        k,
+        port,
+    )];
     els.extend(
         checks
             .other_commit()
@@ -560,7 +598,7 @@ fn found<S: 'static>(page: &Page, checks: &Checks, k: &Kit, port: Press<S>) -> V
     if let Some(until) = checks.paused {
         let words = format!(
             "GitHub가 쉬라고 해서 {}까지 읽지 않습니다",
-            pull::moment(until)
+            pull::end_of(until)
         );
         els.push(paragraph(words, theme::NOTE, k.fg.warning));
     }
@@ -580,6 +618,7 @@ fn found<S: 'static>(page: &Page, checks: &Checks, k: &Kit, port: Press<S>) -> V
                 let mut rows = vec![stands(
                     &run.name,
                     run.standing.as_str(),
+                    "",
                     run.mark,
                     vec![visit(&run.name, &run.page, k, port)],
                     k,
@@ -604,12 +643,9 @@ fn found<S: 'static>(page: &Page, checks: &Checks, k: &Kit, port: Press<S>) -> V
                     let show = move |_: &mut Page| Some(Request::OpenLink(address.clone()));
                     sign(&EXTERNAL, "주소 보기", status.name.as_str(), show, k, port)
                 });
-                let standing = match status.about.as_str() {
-                    "" => status.standing.as_str().to_owned(),
-                    about => format!("{} · {about}", status.standing.as_str()),
-                };
+                let (standing, about) = (status.standing.as_str(), status.about.as_str());
                 let show = show.into_iter().collect();
-                els.push(stands(&status.name, &standing, status.mark, show, k));
+                els.push(stands(&status.name, standing, about, status.mark, show, k));
             }
         }
     }
@@ -629,12 +665,9 @@ fn failed_job<S: 'static>(job: &Job, k: &Kit, port: Press<S>) -> El {
         let give = move |page: &mut Page| look(page.state.log(id));
         sign(&TO_INPUT, pull::GIVE, job.name.as_str(), give, k, port)
     });
-    let standing = match &job.step {
-        Some(step) => format!("실패 · {}", step.as_str()),
-        None => "실패".to_owned(),
-    };
+    let step = job.step.as_ref().map_or("", Text::as_str);
     let does = give
         .into_iter()
         .chain([visit(&job.name, &job.page, k, port)]);
-    stands(&job.name, &standing, Mark::Bad, does.collect(), k).pl(theme::ICON + S2)
+    stands(&job.name, "실패", step, Mark::Bad, does.collect(), k).pl(theme::ICON + S2)
 }

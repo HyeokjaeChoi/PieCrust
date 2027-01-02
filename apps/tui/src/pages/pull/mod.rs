@@ -145,7 +145,7 @@ fn links(lines: &mut Vec<Line>, why: &Trouble) {
     if let Some(until) = why.until {
         lines.push(quiet(format!(
             "{}까지 요청을 보내지 않습니다",
-            pull::moment(until)
+            pull::end_of(until)
         )));
     }
     if let Some(page) = &why.token_page {
@@ -164,7 +164,7 @@ fn checks(lines: &mut Vec<Line>, checks: &Checks) {
     if let Some(until) = checks.paused {
         let words = format!(
             "GitHub가 쉬라고 해서 {}까지 읽지 않습니다",
-            pull::moment(until)
+            pull::end_of(until)
         );
         lines.push(line(words, theme::BUSY));
     }

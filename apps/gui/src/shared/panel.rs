@@ -6,8 +6,8 @@ use piecrust_core::Source;
 use super::Request;
 use super::kit::theme::{self, S1, S2, S4};
 use super::kit::{
-    ARROW_LEFT, Color, El, Kit, Tx, col, disclosure, icon_button, label, row, scrolling, tag,
-    unfolding,
+    ARROW_LEFT, Color, El, Kit, Tx, col, disclosure, icon_button, label, paragraph, row, scrolling,
+    tag, unfolding,
 };
 
 /// The key of what scrolls in a panel.
@@ -106,7 +106,7 @@ fn barred(top: Top, back: Option<El>, k: &Kit, buttons: impl IntoIterator<Item =
     });
     // The heading takes the keyboard where no control can, and is no stop of Tab. It is nothing to
     // press, so it has no ring.
-    let title = tag(name, theme::PANEL_TITLE, k.fg.neutral)
+    let title = label(name, theme::PANEL_TITLE, k.fg.neutral)
         .key(TITLE)
         .role("heading")
         .level(1)
@@ -146,7 +146,8 @@ fn barred(top: Top, back: Option<El>, k: &Kit, buttons: impl IntoIterator<Item =
 /// A part of a panel under its heading. `mark` says where the part comes from, if the bar does
 /// not say it of everything.
 pub(crate) fn section(title: &'static str, mark: Option<El>, k: &Kit) -> El {
-    let heading = tag(title, theme::UI_STRONG, k.fg.neutral)
+    let heading = paragraph(title, theme::UI_STRONG, k.fg.neutral)
+        .selectable(false)
         .role("heading")
         .level(2);
     let head = row().w_full().min_h(theme::MARK).gap(S2).center_y();
@@ -159,20 +160,20 @@ pub(crate) fn section(title: &'static str, mark: Option<El>, k: &Kit) -> El {
         .child(head.child(heading).child(row().grow(1.0)).children(mark))
 }
 
-/// Where what follows comes from: a short word, and the whole sentence for who asks.
+/// Where what follows comes from: a short word, and the whole sentence for who asks. The words
+/// beside it give way, and it is never cut: inside and outside differ in one letter near its end.
 pub(crate) fn source_mark(source: Source, k: &Kit) -> El {
     let words = source.words();
     row()
         .role("note")
         .label(words)
         .help(words)
-        .shrink()
         .h(theme::MARK)
         .px(S2)
         .center_y()
         .radius(k.radius.sm)
         .fill(k.bg.neutral_weak.rest)
-        .child(label(source.label(), theme::SMALL, k.fg.muted))
+        .child(tag(source.label(), theme::SMALL, k.fg.muted))
 }
 
 /// The explanations that are worth keeping, closed at the end of a panel.

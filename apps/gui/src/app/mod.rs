@@ -592,13 +592,10 @@ impl App {
                 session,
             } => {
                 let again = self.layout.attached(&id);
-                // What was typed for a pull request outlives the connection, and nothing else of
-                // its page does.
+                // What was typed for a pull request outlives the connection.
                 let typed = self.beside.pull.take().filter(|_| again);
                 self.show(workspace, folder, *session, tx);
-                if let Some(page) = typed {
-                    self.ask_pull(page.again());
-                }
+                self.beside.pull = typed.map(pull::Page::again);
                 self.list();
                 self.looks_around = self.desk.is_new();
             }
@@ -1159,10 +1156,7 @@ impl App {
             page.shown = true;
             return;
         }
-        self.ask_pull(pull::Page::new(repository, branch));
-    }
-
-    fn ask_pull(&mut self, mut page: pull::Page) {
+        let mut page = pull::Page::new(repository, branch);
         let asks = page.state.opens();
         self.beside.pull = Some(page);
         for ask in asks {
