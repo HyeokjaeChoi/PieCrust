@@ -126,6 +126,8 @@ tests! {
         cp21_undo_overwrites_what_changed_since_it_was_shown
         cp21_undo_leaves_out_what_an_agent_of_the_user_changed
         cp21_undo_takes_a_change_of_the_user_along
+        budget_tree_of_unchanged_files_is_written_again_before_a_prompt
+        cp21_change_that_size_and_time_do_not_tell_is_not_taken
         #[cfg(target_os = "macos")] cp21_undo_without_room_begins_all_the_same
         cp21_slow_recording_holds_up_the_run_or_is_not_said
         cp08_refused_prompt_holds_up_what_its_ui_says_next

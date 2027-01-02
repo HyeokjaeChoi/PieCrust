@@ -24,7 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
@@ -155,6 +155,10 @@ struct Runs {
     runs: Vec<Run>,
     /// The files as they were taken last.
     last: Option<Point>,
+    /// The [`sum`] of the index that has the tree of `last`. Whoever was stopped before the tree
+    /// was written has left another index.
+    #[serde(default)]
+    last_index: Option<Vec<u8>>,
     /// Whether the repository holds something that no run needs.
     spent: bool,
 }
@@ -268,6 +272,16 @@ fn read_runs(folder: &Path) -> Result<Runs, String> {
 fn write_runs(folder: &Path, runs: &Runs) -> Result<(), String> {
     let json = serde_json::to_vec(runs).map_err(failed)?;
     write_down(&folder.join(RUNS), &json).map_err(failed)
+}
+
+/// What git writes at the end of an index: a hash of all before it. `None` if there is no index, or
+/// one without a hash.
+fn sum(index: &Path) -> Option<Vec<u8>> {
+    let mut index = File::open(index).ok()?;
+    index.seek(SeekFrom::End(-20)).ok()?;
+    let mut sum = Vec::new();
+    index.read_to_end(&mut sum).ok()?;
+    sum.iter().any(|byte| *byte != 0).then_some(sum)
 }
 
 /// Like [`replace`], and it is on the disk when this returns.
@@ -1068,6 +1082,7 @@ impl Taking<'_> {
                 taken => {
                     if let Ok(taken) = &taken {
                         self.runs.last = Some(taken.point.clone());
+                        self.runs.last_index = sum(&self.git_dir.join("index"));
                     }
                     return taken;
                 }
@@ -1121,9 +1136,15 @@ impl Taking<'_> {
                 code => return Err(failed(format!("git add: {code}"))),
             }
         }
-        // Also if nothing differs: whoever was stopped after the last step has noted no tree.
-        let tree = self.told(Vec::new(), false, true, &["write-tree"])?;
-        let tree = String::from_utf8_lossy(&tree).trim().to_owned();
+        let index = self.runs.last_index.as_ref();
+        let is_last = index.is_some() && index == sum(&self.git_dir.join("index")).as_ref();
+        let tree = match &self.runs.last {
+            Some(last) if is_last => last.tree.clone(),
+            _ => {
+                let tree = self.told(Vec::new(), false, true, &["write-tree"])?;
+                String::from_utf8_lossy(&tree).trim().to_owned()
+            }
+        };
         if differ {
             let again = self.sort(self.changed()?);
             not_taken = again.not_taken;

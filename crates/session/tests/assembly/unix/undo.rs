@@ -2,7 +2,7 @@
 //! file of the user's that is lost here is the worst that can happen.
 
 use std::collections::BTreeSet;
-use std::fs::{self, Permissions};
+use std::fs::{self, File, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Child;
@@ -223,6 +223,96 @@ pub(crate) fn cp21_undo_leaves_out_what_an_agent_of_the_user_changed() -> Tried 
     let branch = ui.branch_with(7, message, all(&look))?;
     let mut ui = home.go(ui, &branch)?;
     home.holds(&[("edited", "before"), ("deep/added", ""), ("later", "")])?;
+    ui.end()
+}
+
+/// The tree of the files before the last run.
+fn tree_before(home: &Home) -> Tried<String> {
+    let (_, runs) = home.runs()?;
+    let last = runs["runs"].as_array().and_then(|runs| runs.last());
+    let tree = last.and_then(|run| run["from"]["tree"].as_str());
+    Ok(tree.ok_or("no run")?.to_owned())
+}
+
+/// Each git in a sandbox takes some 30 ms, and the prompt waits for it. An index that is still the
+/// one of the last tree needs none to write it again.
+pub(crate) fn budget_tree_of_unchanged_files_is_written_again_before_a_prompt() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, [done(), done(), done()])?;
+    home.put("file", "before")?;
+    let mut ui = home.open(home.new_session())?;
+    ui.turn()?;
+    ui.ways_back()?;
+    // git always knows the tree without a file, so this is the one way for it to get into a run.
+    let other = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    let (file, mut runs) = home.runs()?;
+    runs["last"]["tree"] = other.into();
+    fs::write(file, runs.to_string()).map_err(said)?;
+    ui.turn()?;
+    ui.ways_back()?;
+    same("unchanged", tree_before(&home)?.as_str(), other)?;
+    home.put("file", "after")?;
+    ui.turn()?;
+    ui.ways_back()?;
+    let changed = tree_before(&home)?;
+    check(changed != other, "changed", "the tree is an old one")?;
+    ui.end()
+}
+
+/// The tree of the last look is taken again only if the index is the same. So a change that the
+/// size and the time of a file do not tell must still get into the index. git goes by whole seconds:
+/// with the old time put back in the second of the last change, not even git sees it.
+pub(crate) fn cp21_change_that_size_and_time_do_not_tell_is_not_taken() -> Tried {
+    let root = Root::new()?;
+    let home = Home::new(&root, (0..8).map(|_| done()))?;
+    let file = home.place.path("ws/file");
+    let old = SystemTime::now() - Duration::from_secs(3600);
+    let put = |content: &str, time: SystemTime| {
+        let second = || SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        let now = second().map_err(said)?.as_secs();
+        while second().map_err(said)?.as_secs() == now {
+            thread::yield_now();
+        }
+        home.put("file", content)?;
+        let file = File::options().write(true).open(&file);
+        file.and_then(|file| file.set_modified(time)).map_err(said)
+    };
+    let mode = |mode| fs::set_permissions(&file, Permissions::from_mode(mode)).map_err(said);
+    home.put(".gitignore", "ignored\n")?;
+    home.put("ignored", "before")?;
+    put("before", old)?;
+    let mut ui = home.open(home.new_session())?;
+    let mut tree = || {
+        ui.turn()?;
+        ui.ways_back()?;
+        tree_before(&home)
+    };
+    let first = tree()?;
+
+    put("after!", old)?;
+    let same_time = tree()?;
+    // As old as the index itself: git cannot tell by the time which of them was first.
+    let index = home.runs()?.0.with_file_name("git/index");
+    let moment = fs::metadata(index).and_then(|index| index.modified());
+    put("later!", moment.map_err(said)?)?;
+    let as_index = tree()?;
+    put("before", old)?;
+    mode(0o755)?;
+    let with_mode = tree()?;
+    mode(0o644)?;
+    same("as it was", tree()?, first.clone())?;
+    // What the user keeps out of git stays out, as the user is told.
+    home.put("ignored", "after!")?;
+    same("an ignored file", tree()?, first.clone())?;
+    home.put("new", "")?;
+    let with_new = tree()?;
+    fs::remove_file(home.place.path("ws/new")).map_err(said)?;
+    fs::remove_file(&file).map_err(said)?;
+    let without = tree()?;
+
+    let all = [first, same_time, as_index, with_mode, with_new, without];
+    let different: BTreeSet<&String> = all.iter().collect();
+    check(different.len() == all.len(), "trees", &all)?;
     ui.end()
 }
 
