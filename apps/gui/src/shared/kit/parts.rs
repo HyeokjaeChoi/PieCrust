@@ -19,6 +19,7 @@ use rune_kit::{
 
 use super::icons::{COPY, SHIELD, STEP_DONE, STEP_NOW, STEP_OPEN, WARNING};
 use super::pressed::{Button, IconButton};
+use super::prose::unmarked;
 use super::theme::{self, Ground, Kit};
 
 /// One line that ends in `…` when it does not fit. Then the pointer brings up all of it.
@@ -92,17 +93,26 @@ pub(crate) fn paragraph(words: impl Into<String>, font: TextStyle, color: rune::
 }
 
 /// Prose in which the parts at `code` are in the code font.
-fn with_code(words: String, code: Vec<Range<usize>>, font: TextStyle, color: rune::Color) -> El {
-    let hangul = code.iter().cloned();
-    let hangul = hangul.flat_map(|part| own_width(&words, part, font.size));
-    let hangul: Vec<_> = hangul.collect();
-    let spans = code
-        .into_iter()
-        .map(|part| Span::new(part.start, part.end).mono());
-    let spans: Vec<_> = spans.collect();
+pub(crate) fn with_code(
+    words: String,
+    code: Vec<Range<usize>>,
+    font: TextStyle,
+    color: rune::Color,
+) -> El {
+    let (spans, hangul) = in_code(&words, code, font);
     paragraph(words, font, color)
         .spans(spans)
         .span_styles(hangul)
+}
+
+fn in_code(words: &str, code: Vec<Range<usize>>, font: TextStyle) -> (Vec<Span>, Vec<SpanStyle>) {
+    let hangul = code.iter().cloned();
+    let hangul = hangul.flat_map(|part| own_width(words, part, font.size));
+    let hangul = hangul.collect();
+    let spans = code
+        .into_iter()
+        .map(|part| Span::new(part.start, part.end).mono());
+    (spans.collect(), hangul)
 }
 
 /// Prose that ends in names from code. The names are in the code font, and the prose is not.
@@ -117,32 +127,18 @@ pub(crate) fn named(words: &str, names: &[String], font: TextStyle, color: rune:
     with_code(all, spans, font, color)
 }
 
-/// Text in which the words between backticks are names from code: they stand in the code font,
-/// without the marks.
+/// Text whose inline code stands in the code font, without the marks. Not for what a yes is for:
+/// that is shown letter for letter.
 pub(crate) fn coded(words: &str, font: TextStyle, color: rune::Color) -> El {
-    if words.matches('`').count() % 2 == 1 {
-        return paragraph(words, font, color);
-    }
-    let mut all = String::new();
-    let mut spans = Vec::new();
-    for (nth, part) in words.split('`').enumerate() {
-        if nth % 2 == 1 {
-            spans.push(all.len()..all.len() + part.len());
-        }
-        all.push_str(part);
-    }
-    with_code(all, spans, font, color)
+    let (words, code) = unmarked(words);
+    with_code(words, code, font, color)
 }
 
-/// The same with the marks left in, for words that are shown letter for letter.
-pub(crate) fn literal(words: &str, font: TextStyle, color: rune::Color) -> El {
-    let marks: Vec<usize> = words.match_indices('`').map(|(at, _)| at).collect();
-    let spans = match marks.as_chunks::<2>() {
-        (pairs, []) => pairs.iter(),
-        _ => [].iter(),
-    };
-    let code = spans.map(|[from, to]| *from..to + 1).collect();
-    with_code(words.to_owned(), code, font, color)
+/// [`coded`] in one line, which ends in `…` where there is no room.
+pub(crate) fn coded_line(words: &str, font: TextStyle, color: rune::Color) -> El {
+    let (words, code) = unmarked(words);
+    let (spans, hangul) = in_code(&words, code, font);
+    label(words, font, color).spans(spans).span_styles(hangul)
 }
 
 /// A sentence of ours with names in it that somebody else chose, as `quoted` writes them. They
@@ -1279,7 +1275,7 @@ pub(crate) fn lines<S: 'static>(
 }
 
 /// A step of the list of what is to do, with the sign of its state.
-pub(crate) fn step_line(k: &Kit, step: Step, words: &str) -> El {
+pub(crate) fn step_line(k: &Kit, step: Step, words: &str, code: Vec<Range<usize>>) -> El {
     let (state, color, sign) = step_stands(step, k);
     // At the first line of the words.
     let sign = sign.mt((theme::NOTE.line_height - theme::ICON) / 2.0);
@@ -1290,7 +1286,7 @@ pub(crate) fn step_line(k: &Kit, step: Step, words: &str) -> El {
         .gap(theme::S2)
         .items_start()
         .child(sign)
-        .child(paragraph(words, theme::NOTE, color).grow(1.0));
+        .child(with_code(words.to_owned(), code, theme::NOTE, color).grow(1.0));
     listed(line)
 }
 

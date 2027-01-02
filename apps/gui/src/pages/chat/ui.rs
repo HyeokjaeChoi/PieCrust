@@ -22,11 +22,11 @@ use crate::shared::kit::{
     ARROW_DOWN, ARROW_UP, Align, AutoComplete, Button, CORNER_DOWN_RIGHT, Color, El,
     FileDialogOptions, FindBar, Icon, Key, KeyEvent, Kit, LiveRegion, MIC, NEW_FROM, PAPERCLIP,
     Picture, Placement, PopupItem, PopupList, RELOAD, SHIELD, STOP, ScrollSpec, TextArea, Tx, UNDO,
-    VirtualFill, arrives, boxed, card as kit_card, col, commanded, copies_words, copy_button,
-    disclosure, dot, el, faint_button, floating, gives, glyphs, icon_button, label, lines, live,
-    mark, meanwhile, of_a_key, paragraph, path, popping, pressable, primary, prose, quiet, row,
-    scrolling, secondary, shown_with, step, step_line, stumbled, swapping, tag, thumbnail,
-    unfolding, waits_for_another,
+    VirtualFill, arrives, boxed, card as kit_card, coded_line, col, commanded, copies_words,
+    copy_button, disclosure, dot, el, faint_button, floating, gives, glyphs, icon_button, label,
+    lines, live, mark, meanwhile, of_a_key, paragraph, path, popping, pressable, primary, prose,
+    quiet, row, scrolling, secondary, shown_with, step, step_line, stumbled, swapping, tag,
+    thumbnail, unfolding, waits_for_another, with_code,
 };
 use crate::shared::panel::{acts, details, ruled, source_mark};
 use crate::shared::sight::pressed_at;
@@ -707,7 +707,10 @@ impl<S: 'static> Row<S> {
             .gap(S2)
             .center_y()
             .child(self.marked(chat, id, Part::Text, called))
-            .children((!about.is_empty()).then(|| label(about, font, k.fg.subtle)))
+            .children((!about.is_empty()).then(|| match font == theme::UI {
+                true => coded_line(about, font, k.fg.subtle),
+                false => label(about, font, k.fg.subtle),
+            }))
             .children((!then.is_empty()).then(|| tag(then, theme::UI, k.fg.subtle)))
             // Another state is another element, which fades in.
             .children(sign.map(|sign| waits_for_another(sign).key(state)));
@@ -800,11 +803,12 @@ impl<S: 'static> Row<S> {
             match part.drawn {
                 Drawn::Code => {}
                 Drawn::Words => {
-                    let text = paragraph(part.text.as_str(), theme::NOTE, k.fg.neutral);
+                    let text = part.text.as_str().to_owned();
+                    let text = with_code(text, part.code.clone(), theme::NOTE, k.fg.neutral);
                     return self.marked(chat, id, Part::Input(nth), text);
                 }
                 Drawn::Step(step) => {
-                    let line = step_line(k, step, part.text.as_str());
+                    let line = step_line(k, step, part.text.as_str(), part.code.clone());
                     return self.marked(chat, id, Part::Input(nth), line);
                 }
             }

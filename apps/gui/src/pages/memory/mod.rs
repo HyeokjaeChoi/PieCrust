@@ -14,8 +14,8 @@ use piecrust_core::{Session, Sourced, Text};
 
 use crate::shared::kit::theme::{self, S1, S2, S3};
 use crate::shared::kit::{
-    Button, El, Kit, LiveRegion, TRASH, Tx, WARNING, col, icon_button, inline, literal, meanwhile,
-    quiet, row, secondary,
+    Button, El, Kit, LiveRegion, TRASH, Tx, WARNING, coded, col, icon_button, inline, meanwhile,
+    paragraph, quiet, row, secondary,
 };
 use crate::shared::panel::{
     self, about, acts, details, meta, quoted, ruled, said, source_mark, wrote,
@@ -222,11 +222,6 @@ fn first_line(text: &Text) -> &str {
     text.as_str().lines().next().unwrap_or_default()
 }
 
-/// The note as the characters that are kept. It stands behind the line of what is not ours.
-fn exact(text: &Text, k: &Kit) -> El {
-    literal(text.as_str(), theme::UI, k.fg.neutral)
-}
-
 fn press<S: 'static>(asked: Remember, port: Port<S, Page>) -> impl Fn(&mut S, &mut Tx) + 'static {
     move |state: &mut S, tx: &mut Tx| {
         if let Some(request) = (port.get_mut)(state).pressed(asked.clone(), pressed_at(tx)) {
@@ -268,7 +263,7 @@ fn kept<S: 'static>(
         .center_y()
         .child(meta(below, k).grow(1.0))
         .children(from);
-    let text = exact(&entry.text, k);
+    let text = coded(entry.text.as_str(), theme::UI, k.fg.neutral);
     wrote(k, None, text, Some(below), [acts(forget)]).key(format!("kept {}", entry.text.as_str()))
 }
 
@@ -293,6 +288,11 @@ fn offered<S: 'static>(
             .on_press(press(keep, port));
         named(keep, "저장")
     };
+    // What a yes is for is there letter for letter.
+    let words = match proposal.kept {
+        true => coded(text, theme::UI, k.fg.neutral),
+        false => paragraph(text, theme::UI, k.fg.neutral),
+    };
     let hidden = text.to_owned();
     let hide = quiet("숨기기", k).on_press(move |state: &mut S, tx: &mut Tx| {
         (port.get_mut)(state).put_away(&hidden, pressed_at(tx));
@@ -315,10 +315,6 @@ fn offered<S: 'static>(
         .w_full()
         .py(S3)
         .gap(S2)
-        .child(
-            quoted(k, exact(&proposal.text, k))
-                .w_full()
-                .on_layout(placed),
-        )
+        .child(quoted(k, words).w_full().on_layout(placed))
         .child(buttons)
 }

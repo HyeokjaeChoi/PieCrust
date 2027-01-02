@@ -1,5 +1,6 @@
 //! What a tool call says it does, in words instead of JSON.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use piecrust_client::{one_line, tool_row};
@@ -7,7 +8,7 @@ use piecrust_core::Text;
 use piecrust_core::status::Step;
 use serde_json::{Map, Value};
 
-use crate::shared::kit::starts;
+use crate::shared::kit::{starts, unmarked};
 
 /// More would take long to read for each frame that shows the line.
 const MOST_FOR_A_LINE: usize = 64 << 10;
@@ -45,6 +46,8 @@ pub(super) struct Part {
     pub(super) known: bool,
     pub(super) drawn: Drawn,
     pub(super) text: Text,
+    /// Where inline code is in words, whose marks are gone.
+    pub(super) code: Vec<Range<usize>>,
     /// The lines of `text`.
     pub(super) starts: Rc<[usize]>,
 }
@@ -79,9 +82,13 @@ pub(super) fn parts(name: &Text, input: &Text) -> Rc<[Part]> {
 fn said(name: &str, input: &Text, arguments: &Map<String, Value>) -> Option<Vec<Part>> {
     // Only where they have the shape of the tool.
     tool_row(name, input, false)?;
-    let words = |drawn: Drawn, text: &str| Part {
-        drawn,
-        ..part("", text)
+    let words = |drawn: Drawn, text: &str| {
+        let (text, code) = unmarked(text);
+        Part {
+            drawn,
+            code,
+            ..part("", &text)
+        }
     };
     let text = |name: &str| arguments.get(name).and_then(Value::as_str);
     Some(match name {
@@ -146,6 +153,7 @@ fn part(name: &str, text: &str) -> Part {
         name: Text::new(korean.map_or(name, |(_, korean)| korean)),
         known: korean.is_some(),
         drawn: Drawn::Code,
+        code: Vec::new(),
         starts: starts(text.as_str()),
         text,
     }
