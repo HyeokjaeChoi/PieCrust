@@ -24,16 +24,16 @@ impl Ui {
         }
     }
 
-    fn dictate(&mut self) {
+    fn dictate(&mut self, voice: &FakeVoice) {
         self.write("/받아쓰기");
         self.key(KeyCode::Enter, NONE);
-        self.listens();
+        self.listens(voice);
     }
 
-    /// Listening, and the recorder has had the time to write.
-    fn listens(&mut self) {
+    /// Listening, and the recorder has written.
+    fn listens(&mut self, voice: &FakeVoice) {
         self.until("듣는 중");
-        thread::park_timeout(Duration::from_millis(300));
+        voice.hears();
     }
 
     /// Turns of the loop until nothing is read aloud any more.
@@ -66,7 +66,7 @@ fn hearing(voice: &FakeVoice, events: impl IntoIterator<Item = Event>) -> Ui {
 fn issue_73_dictated_words_are_sent_or_cannot_be_taken_back() {
     let voice = FakeVoice::new("tui-words", "테스트를 돌려 줘");
     let mut ui = hearing(&voice, []);
-    ui.dictate();
+    ui.dictate(&voice);
     // The input stays what it is while the recording runs.
     ui.write("cargo");
     // Enter ends the recording and sends nothing.
@@ -94,7 +94,7 @@ fn issue_73_dictated_words_are_sent_or_cannot_be_taken_back() {
 fn issue_73_escape_stops_the_run_in_place_of_the_recording() {
     let voice = FakeVoice::new("tui-escape", "버릴 말");
     let mut ui = hearing(&voice, fixtures::stream_without_breaks(3));
-    ui.dictate();
+    ui.dictate(&voice);
     ui.key(KeyCode::Esc, NONE);
     assert!(!ui.screen().contains("듣는 중"), "{}", ui.screen());
     assert_eq!(ui.sent(), []);
@@ -106,7 +106,7 @@ fn issue_73_escape_stops_the_run_in_place_of_the_recording() {
 fn issue_73_recording_goes_on_behind_an_approval_or_another_page() {
     let voice = FakeVoice::new("tui-covered", "들은 데까지");
     let mut ui = hearing(&voice, []);
-    ui.dictate();
+    ui.dictate(&voice);
     // The card takes the keys. What was said until then is not lost.
     let [(question, _), ..] = fixtures::questions();
     ui.update(Update::Approval(Decision::Asked(question.clone())));
@@ -115,7 +115,7 @@ fn issue_73_recording_goes_on_behind_an_approval_or_another_page() {
     ui.until("▸ 들은 데까지");
     // Going elsewhere throws a recording away.
     ui.ctrl('z');
-    ui.dictate();
+    ui.dictate(&voice);
     ui.ctrl('s');
     ui.app.tick(Instant::now());
     assert_eq!(ui.app.next_change(), None);
@@ -125,7 +125,7 @@ fn issue_73_recording_goes_on_behind_an_approval_or_another_page() {
 fn issue_73_question_that_comes_while_recording_is_answered_by_the_words() {
     let voice = FakeVoice::new("tui-asked", "테스트를 돌려 줘");
     let mut ui = hearing(&voice, fixtures::stream_without_breaks(1));
-    ui.dictate();
+    ui.dictate(&voice);
     ui.events([Event::Asked {
         id: "q1".into(),
         question: "어느 쪽을 고칠까요?".into(),
@@ -145,7 +145,7 @@ fn issue_73_question_that_comes_while_recording_is_answered_by_the_words() {
 fn issue_73_enter_right_after_the_words_sends_nothing() {
     let voice = FakeVoice::new("tui-held", "rm -rf build 를 실행해 줘");
     let mut ui = hearing(&voice, []);
-    ui.dictate();
+    ui.dictate(&voice);
     ui.key(KeyCode::Enter, NONE);
     ui.until("▸ rm -rf build");
     // Nobody has read them yet. Tab sends too while a run goes on.
@@ -165,7 +165,7 @@ fn issue_73_enter_right_after_the_words_sends_nothing() {
 fn issue_73_words_that_came_under_an_approval_wait_for_enter() {
     let voice = FakeVoice::new("tui-card", "들은 데까지");
     let mut ui = hearing(&voice, []);
-    ui.dictate();
+    ui.dictate(&voice);
     let [(question, _), ..] = fixtures::questions();
     ui.update(Update::Approval(Decision::Asked(question.clone())));
     // The card stays longer than the hold.
@@ -181,7 +181,7 @@ fn issue_73_words_that_came_under_an_approval_wait_for_enter() {
 fn issue_73_ctrl_c_ends_the_recording_first() {
     let voice = FakeVoice::new("tui-interrupt", "버릴 말");
     let mut ui = hearing(&voice, fixtures::stream_without_breaks(3));
-    ui.dictate();
+    ui.dictate(&voice);
     ui.ctrl('c');
     assert!(!ui.screen().contains("듣는 중"), "{}", ui.screen());
     assert_eq!(ui.sent(), []);
@@ -193,7 +193,7 @@ fn issue_73_ctrl_c_ends_the_recording_first() {
 fn issue_73_a_recording_that_another_page_ends_is_told() {
     let voice = FakeVoice::new("tui-left", "버릴 말");
     let mut ui = hearing(&voice, []);
-    ui.dictate();
+    ui.dictate(&voice);
     ui.ctrl('s');
     ui.pass(Duration::from_millis(100));
     ui.key(KeyCode::Esc, NONE);
@@ -257,7 +257,7 @@ fn issue_107_in_the_conversation_one_press_speaks_and_the_next_sends() {
     assert!(ui.screen().contains("Enter 말하기"), "{}", ui.screen());
     // Enter in the empty input listens, and the next one sends what was heard.
     ui.key(KeyCode::Enter, NONE);
-    ui.listens();
+    ui.listens(&voice);
     assert!(ui.screen().contains("Enter 보내기"), "{}", ui.screen());
     assert_eq!(ui.sent(), []);
     ui.key(KeyCode::Enter, NONE);
@@ -273,7 +273,7 @@ fn issue_107_words_that_no_press_ended_are_not_sent() {
     let mut ui = hearing(&voice, []);
     ui.converse();
     ui.key(KeyCode::Enter, NONE);
-    ui.listens();
+    ui.listens(&voice);
     // A card ends the recording.
     let [(question, _), ..] = fixtures::questions();
     ui.update(Update::Approval(Decision::Asked(question.clone())));
@@ -293,7 +293,7 @@ fn issue_107_words_that_no_press_ended_are_not_sent() {
     // Until then Enter is held: the words came by themselves.
     ui.pass(Duration::from_secs(1));
     ui.key(KeyCode::Enter, NONE);
-    ui.listens();
+    ui.listens(&voice);
     ui.write("cargo");
     ui.key(KeyCode::Enter, NONE);
     ui.until("▸ cargo 들은 데까지");
@@ -308,7 +308,7 @@ fn issue_107_nothing_is_answered_and_no_command_is_run_by_voice() {
     let mut ui = hearing(&voice, fixtures::stream_without_breaks(1));
     ui.converse();
     ui.key(KeyCode::Enter, NONE);
-    ui.listens();
+    ui.listens(&voice);
     ui.events([Event::Asked {
         id: "q1".into(),
         question: "지울까요?".into(),
@@ -323,7 +323,7 @@ fn issue_107_nothing_is_answered_and_no_command_is_run_by_voice() {
     let mut ui = hearing(&voice, []);
     ui.converse();
     ui.key(KeyCode::Enter, NONE);
-    ui.listens();
+    ui.listens(&voice);
     ui.key(KeyCode::Enter, NONE);
     ui.until("▸ !rm -rf build");
     ui.pass(Duration::from_millis(300));
@@ -376,8 +376,7 @@ fn cp07_tui_words_by_voice_go_without_a_file_that_is_still_being_read() {
     ui.write("/첨부 note.txt");
     ui.key(KeyCode::Enter, NONE);
     let lets = reads.begins("note.txt").unwrap();
-    ui.dictate();
-    ui.listens();
+    ui.dictate(&voice);
     ui.key(KeyCode::Enter, NONE);
     ui.until("▸ 이 파일을 봐");
     ui.pass(Duration::from_millis(300));

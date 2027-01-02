@@ -51,10 +51,16 @@ mod ui;
 mod undo;
 mod unread;
 
-use std::io::{self, Write};
-use std::process::ExitCode;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs;
+use std::io::{self, Write as _};
+use std::os::unix::process::CommandExt as _;
+use std::process::{Command, ExitCode};
+use std::time::{Duration, Instant};
 
 use fixture::Tried;
+use piecrust_boundary::steps;
 use piecrust_testkit::CountingAllocator;
 
 #[global_allocator]
@@ -95,7 +101,8 @@ tests! {
     branch:
         cp21_model_hears_what_was_cut_off
         cp21_branch_changes_the_earlier_session
-        cp21_branch_is_made_twice_or_half;
+        cp21_branch_is_made_twice_or_half
+        cp21_list_that_is_read_meanwhile_keeps_a_branch_or_an_import_from_its_session;
     parts:
         cp34_proposal_starts_something_without_the_user
         cp34_part_gets_another_text_than_the_shown_one
@@ -126,6 +133,9 @@ tests! {
         cp21_undo_overwrites_what_changed_since_it_was_shown
         cp21_undo_leaves_out_what_an_agent_of_the_user_changed
         cp21_undo_takes_a_change_of_the_user_along
+        budget_tree_of_unchanged_files_is_written_again_before_a_prompt
+        cp21_tree_that_a_power_failure_took_is_used_again
+        cp21_change_that_size_and_time_do_not_tell_is_not_taken
         #[cfg(target_os = "macos")] cp21_undo_without_room_begins_all_the_same
         cp21_slow_recording_holds_up_the_run_or_is_not_said
         cp08_refused_prompt_holds_up_what_its_ui_says_next
@@ -361,6 +371,7 @@ tests! {
         cp08_dropped_session_leaves_its_files
         cp08_files_of_a_session_outlive_it
         cp08_session_gets_a_port_that_a_survivor_knows
+        #[cfg(target_os = "macos")] cp08_slow_end_is_not_told_or_told_at_every_start
         cp08_survivor_reaches_files_or_the_next_session
         cp08_abort_leaves_the_command_running
         cp08_abort_that_comes_after_its_run_ends_a_server
@@ -405,6 +416,7 @@ tests! {
         cp04_command_for_a_kept_commit_runs_something_else_or_does_not_work
         cp04_command_to_look_at_a_kept_commit_hides_what_taking_it_changes
         cp09_git_directory_of_the_session_hides_what_is_known_outside
+        cp09_pipe_in_the_git_directory_holds_up_the_look_at_the_stash
         cp09_commit_without_an_end_holds_up_the_git_panel
         cp10_session_says_itself_what_was_pushed_or_brought_out
         cp10_session_takes_its_commits_back_or_claims_those_of_the_user
@@ -509,11 +521,16 @@ pub(crate) fn main() -> ExitCode {
     let own: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = own.iter().map(String::as_str).collect();
     let done = match *arguments {
+        #[cfg(target_os = "macos")]
+        ["try", ..] if cp08::sees_no_processes(&own) => Err("cannot start again".to_owned()),
         ["try" | "watch" | "host" | "read" | "put", ..] => return piecrust_sandbox::inside(),
         // As a UI starts it. nextest asks for the tests with more than this one argument.
         ["serve", ..] | ["--list" | "--kept" | "--doctor"] => program::be_the_program(&own),
         [ui::UI_PROCESS, home, workspace] => {
             ui::be_a_ui(home, workspace).map(|()| ExitCode::SUCCESS)
+        }
+        _ if !arguments.contains(&"--list") && steps_file().is_none() => {
+            Err(fixture::said(with_steps()))
         }
         _ => run(&arguments).map(|()| ExitCode::SUCCESS),
     };
@@ -521,6 +538,62 @@ pub(crate) fn main() -> ExitCode {
         drop(writeln!(io::stderr(), "{error}"));
         ExitCode::FAILURE
     })
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the tests and the session processes have no other way to agree on it"
+)]
+fn steps_file() -> Option<OsString> {
+    std::env::var_os(steps::FILE)
+}
+
+/// Becomes this program again, with a file for the steps of its sessions, which it and every
+/// session process that it starts find in the environment. Returns only if that fails.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test program itself, with one variable more"
+)]
+fn with_steps() -> io::Error {
+    let file = std::env::temp_dir().join(format!("piecrust-steps-{}", std::process::id()));
+    match std::env::current_exe() {
+        Ok(program) => Command::new(program)
+            .args(std::env::args_os().skip(1))
+            .env(steps::FILE, file)
+            .exec(),
+        Err(error) => error,
+    }
+}
+
+/// What the sessions of a test that took this long did in that time. Steps lie in one another and
+/// beside each other, so the sum says nothing.
+fn tell_steps(name: &str, took: Duration) -> io::Result<()> {
+    let Some(file) = steps_file() else {
+        return Ok(());
+    };
+    let said = fs::read_to_string(&file).unwrap_or_default();
+    drop(fs::remove_file(&file));
+    if took < Duration::from_secs(4) {
+        return Ok(());
+    }
+    let mut steps: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+    for line in said.lines() {
+        if let Some((micros, step)) = line.split_once(' ') {
+            steps
+                .entry(step)
+                .or_default()
+                .push(micros.parse().unwrap_or(0));
+        }
+    }
+    let mut out = format!("steps of {name}, {:.1} s:\n", took.as_secs_f64());
+    for (step, mut times) in steps {
+        times.sort_unstable();
+        let (count, all) = (times.len(), times.iter().sum::<u64>() / 1000);
+        let (median, longest) = (times[count / 2] / 1000, times[count - 1] / 1000);
+        out +=
+            &format!("    {step}: {count} times, {all} ms, median {median}, longest {longest}\n");
+    }
+    io::stdout().write_all(out.as_bytes())
 }
 
 fn run(arguments: &[&str]) -> Tried {
@@ -575,10 +648,13 @@ fn run(arguments: &[&str]) -> Tried {
             writeln!(io::stdout(), "test {name} ... skipped").map_err(fixture::said)?;
             continue;
         }
+        let begun = Instant::now();
         let done = test();
+        let took = begun.elapsed();
         // A log that names no test is no evidence that one has run.
         let word = if done.is_ok() { "ok" } else { "FAILED" };
         writeln!(io::stdout(), "test {name} ... {word}").map_err(fixture::said)?;
+        tell_steps(name, took).map_err(fixture::said)?;
         failed.extend(done.err().map(|error| format!("{name} failed: {error}\n")));
     }
     let all = failed.concat();

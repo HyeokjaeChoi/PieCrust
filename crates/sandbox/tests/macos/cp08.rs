@@ -7,6 +7,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::net::TcpListener;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -83,6 +84,11 @@ fn cp08_code_inside_keeps_its_directory_from_being_removed() -> Tried {
     // Nothing to remove is no failure.
     piecrust_sandbox::remove(&directory, Duration::from_secs(60)).map_err(said)
 }
+
+/// Starts the program after it with a socket as descriptor 3, and holds the other end.
+const LIFELINE: &str = r#"perl -MSocket -MPOSIX -e '$^F = 3;
+    socketpair(my $theirs, my $ours, AF_UNIX, SOCK_STREAM, 0) or die;
+    if (!fork) { dup2(fileno($theirs), 3); exec @ARGV } wait; exit $? >> 8'"#;
 
 /// Set for the process that plays the session process in the test below.
 const SESSION_PROCESS: &str = "PIECRUST_TEST_SESSION_PROCESS";
@@ -182,6 +188,74 @@ fn cp08_program_that_exits_leaves_descendants() -> Tried {
         .map_err(said)?;
     assert_eq!(running.wait().map_err(said)?, Ended::Exited(7));
     assert_eq!(read_to_end(alive)?, "");
+    Ok(())
+}
+
+/// Each is always gone a moment later, and a child has taken its place: in the same session, in a
+/// session and group of its own, by a double fork, and with a parent that never takes note of the
+/// dead, so that they stay as zombies. In the last one each stays until it is killed.
+const RUNNERS: &str = r#"
+    exec 9<> alive
+    perl -e '$SIG{HUP} = $SIG{TERM} = "IGNORE"; while (1) { exit if fork }' &
+    perl -MPOSIX -e 'while (1) { exit if fork; setsid(); setpgrp(0, 0) }' &
+    perl -MPOSIX -e 'while (1) { exit if fork; exit if fork; setsid() }' &
+    perl -e 'for (1 .. 50) { fork or exit } while (1) { select(undef, undef, undef, 9) }' &
+    perl -e '$x = "x" x 5e7; while (1) { exit if fork }' &
+    perl -e 'for (1 .. 300) { select(undef, undef, undef, 0.002); sleep 1000 if fork }' &
+    echo ready
+"#;
+
+#[test]
+fn cp08_process_that_forks_without_a_pause_outlives_the_session() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let alive = named_pipe(&machine, "ws/alive")?;
+    for round in 0..10 {
+        // Half of them by the end of the program, and half by the end of the session.
+        let waits = if round % 2 == 0 { "wait" } else { "sleep 0.1" };
+        let script = format!("{RUNNERS}{waits}");
+        let mut running = machine.start(&machine.policy("")?, &script)?;
+        read_ready(running.stdout.as_mut().ok_or("no stdout")?)?;
+        let held = File::open(&alive).map_err(said)?;
+        let ended = if round % 2 == 0 {
+            running.end()
+        } else {
+            running.wait()
+        };
+        let ended = ended.map_err(said)?;
+        assert!(matches!(ended, Ended::Exited(137 | 0)), "{ended:?}");
+        assert_eq!(read_to_end(held)?, "");
+    }
+    Ok(())
+}
+
+/// The watcher goes by the system's table of processes. This sandbox closes that too.
+#[test]
+fn cp08_process_outlives_a_session_that_cannot_see_the_table() -> Tried {
+    let Some(machine) = Machine::new()? else {
+        return Ok(());
+    };
+    let alive = named_pipe(&machine, "ws/alive")?;
+    let sandbox = r#"/usr/bin/sandbox-exec -p '(version 1)(allow default)
+        (deny signal)(allow signal (target same-sandbox))(deny mach-lookup)
+        (deny sysctl-read (sysctl-name "kern.proc.all"))' "$HELPER""#;
+    // The probe notices.
+    let probed = machine.outside(&format!("{sandbox} try process-table=processes:"))?;
+    assert_eq!(probed, "process-table=unclear\n");
+
+    let held = File::options()
+        .read(true)
+        .custom_flags(0x4)
+        .open(&alive)
+        .map_err(said)?;
+    let script = DESCENDANTS.replace("wait", "exit 7");
+    fs::write(machine.root.join("ws/script"), script).map_err(said)?;
+    let ran = machine.outside(&format!(
+        "{LIFELINE} {sandbox} watch /bin/sh script >said; echo $?"
+    ))?;
+    assert_eq!(ran, "7\n");
+    assert_eq!(read_to_end(held)?, "");
     Ok(())
 }
 
@@ -353,10 +427,7 @@ fn cp08_watcher_starts_with_a_lifeline_that_never_closes() -> Tried {
         assert!(!machine.exists("ws/wrong"), "{lifeline}");
     }
     // The twin: a socket whose other end somebody holds open.
-    let holder = r#"perl -MSocket -MPOSIX -e '$^F = 3;
-        socketpair(my $theirs, my $ours, AF_UNIX, SOCK_STREAM, 0) or die;
-        if (!fork) { dup2(fileno($theirs), 3); exec @ARGV } wait; exit $? >> 8'"#;
-    assert_eq!(machine.outside(&watch(holder, "", "right"))?, "0\n");
+    assert_eq!(machine.outside(&watch(LIFELINE, "", "right"))?, "0\n");
     assert_eq!(machine.read("ws/right")?, "started\n");
     Ok(())
 }

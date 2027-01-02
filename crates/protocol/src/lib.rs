@@ -78,6 +78,8 @@ pub mod terminal;
 use std::borrow::Cow;
 use std::fmt;
 use std::hash::{DefaultHasher, Hasher};
+use std::panic::resume_unwind;
+use std::thread::{self, ScopedJoinHandle};
 
 use piecrust_core::status::Order;
 use piecrust_core::{Event, Session, Text};
@@ -376,9 +378,32 @@ impl fmt::Debug for Token {
 /// It keeps honest builds apart and proves nothing: whoever can write the program or the socket
 /// is this user, outside every sandbox.
 pub fn build(program: &[u8]) -> String {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(program);
-    format!("{:016x}", hasher.finish())
+    // Both sides wait for this whenever a UI comes to a session, and a program has 15 MB.
+    let piece = program.len().div_ceil(8).max(1);
+    let hash = |piece: &[u8]| {
+        let mut hasher = DefaultHasher::new();
+        hasher.write(piece);
+        hasher.finish()
+    };
+    let pieces: Vec<u8> = thread::scope(|scope| {
+        let pieces = program.chunks(piece);
+        // Where the system gives no thread, this one does the work.
+        let hashing: Vec<_> = pieces
+            .map(|piece| {
+                let thread = thread::Builder::new().spawn_scoped(scope, move || hash(piece));
+                thread.map_err(|_| hash(piece))
+            })
+            .collect();
+        let hashes = hashing.into_iter().map(|hashing| {
+            let hash = match hashing.map(ScopedJoinHandle::join) {
+                Ok(Ok(hash)) | Err(hash) => hash,
+                Ok(Err(panic)) => resume_unwind(panic),
+            };
+            hash.to_ne_bytes()
+        });
+        hashes.flatten().collect()
+    });
+    format!("{:016x}", hash(&pieces))
 }
 
 #[cfg(test)]

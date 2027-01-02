@@ -4,6 +4,7 @@
 use std::fs::{self, DirBuilder};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Instant;
 
@@ -348,6 +349,80 @@ pub(crate) fn cp21_branch_is_made_twice_or_half() -> Tried {
     home.wait_for_the_end(&ui.id)?;
 
     imported(&home)
+}
+
+/// Every UI that shows the list asks whether each session runs, and whoever began one in that moment
+/// was told that somebody else has it.
+pub(crate) fn cp21_list_that_is_read_meanwhile_keeps_a_branch_or_an_import_from_its_session()
+-> Tried {
+    const ROUNDS: u64 = 10;
+    let root = Root::new()?;
+    let home = Home::new(&root, [answer("1-answer")])?;
+    let mut ui = home.open(home.new_session())?;
+    ui.say("1-question")?;
+    let [message] = mine(&ui.session)[..] else {
+        return Err("not one message".to_owned());
+    };
+    let mut private = DirBuilder::new();
+    private.mode(0o700);
+    for id in (100..100 + ROUNDS).map(SessionId::new) {
+        let lock = home.places.lock(&id);
+        private
+            .create(lock.parent().ok_or("no folder")?)
+            .map_err(said)?;
+        fs::write(lock, "").map_err(said)?;
+    }
+    let file = home.place.path("talk.jsonl");
+    fs::write(&file, FOREIGN).map_err(said)?;
+    let path = |path: PathBuf| path.to_str().map(str::to_owned).ok_or("not UTF-8");
+    let import = Kept::Import {
+        workspace: path(home.place.path("ws"))?,
+        file: path(file)?,
+    };
+    let sessions = home.places.sessions();
+    let (over, next) = (AtomicBool::new(false), AtomicU64::new(100));
+    // Each session in turn, as a list does, and the one that begins now without a pause.
+    let lists = || {
+        while !over.load(Ordering::Relaxed) {
+            for session in fs::read_dir(&sessions).into_iter().flatten().flatten() {
+                let lock = fs::File::open(session.path().join("lock"));
+                drop(lock.map(|lock| lock.try_lock_shared()));
+            }
+        }
+    };
+    let asks = || {
+        while !over.load(Ordering::Relaxed) {
+            let id = next.load(Ordering::Relaxed);
+            let lock = fs::File::open(home.places.lock(&SessionId::new(id)));
+            while let Ok(lock) = &lock
+                && lock.try_lock_shared().is_ok()
+                && next.load(Ordering::Relaxed) == id
+                && !over.load(Ordering::Relaxed)
+            {
+                drop(lock.unlock());
+            }
+        }
+    };
+    thread::scope(|scope| {
+        scope.spawn(lists);
+        scope.spawn(asks);
+        scope.spawn(asks);
+        let mut begins = || {
+            for id in 100..100 + ROUNDS {
+                next.store(id, Ordering::Relaxed);
+                ui.branch(id, message)??;
+                let imported = home.keep(import.clone())?;
+                let imported = matches!(imported, KeptAnswer::Imported(_));
+                check(imported, "not imported", id)?;
+            }
+            home.open(Open::Existing(SessionId::new(100).to_string()))?
+                .end()
+        };
+        let begun = begins();
+        over.store(true, Ordering::Relaxed);
+        begun
+    })?;
+    ui.end()
 }
 
 /// A message of another tool has no place in pi's record.

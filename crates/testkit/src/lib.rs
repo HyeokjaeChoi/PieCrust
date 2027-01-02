@@ -31,6 +31,7 @@ mod reads;
 #[cfg(unix)]
 mod real;
 pub mod replay;
+mod report;
 #[cfg(unix)]
 mod shell;
 mod tls;
@@ -46,6 +47,7 @@ pub use place::{GITHUB, NO_MAINTENANCE, Place, SERVER};
 pub use reads::HeldReads;
 #[cfg(unix)]
 pub use real::RealHome;
+pub use report::{at_full_speed, report_times};
 #[cfg(unix)]
 pub use shell::{Shell, Signal};
 #[cfg(unix)]

@@ -356,6 +356,7 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-08 | `cp08_stopped_watcher_holds_the_session_process` | macos |
 | CP-08 | `cp08_dropped_session_leaves_a_stopped_watcher` | macos |
 | CP-08 | `cp08_dead_process_of_the_host_counts_as_a_survivor` | macos |
+| CP-08 | `cp08_time_in_which_the_last_ones_are_asked_does_not_count` | macos |
 | CP-08 | `cp08_watcher_starts_with_a_lifeline_that_never_closes` | macos |
 | CP-05 | `cp05_absent_read_or_write_path_starts_a_session_on_disk` | macos |
 | CP-05 | `cp05_absent_denied_path_stops_a_session_on_disk` | macos |
@@ -1213,6 +1214,10 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-11 | `cp11_prompts_without_end_stop_the_session` | linux |
 | CP-11 | `cp11_start_of_another_session_loses_the_record_of_a_killed_one` | macos |
 | CP-11 | `cp11_start_of_another_session_loses_the_record_of_a_killed_one` | linux |
+| CP-11 | `cp11_question_whether_a_session_runs_keeps_its_process_out` | macos |
+| CP-11 | `cp11_question_whether_a_session_runs_keeps_its_process_out` | linux |
+| CP-11 | `cp11_session_goes_on_while_another_start_has_its_conversation` | macos |
+| CP-11 | `cp11_session_goes_on_while_another_start_has_its_conversation` | linux |
 | CP-11 | `cp11_start_that_fails_gives_no_reason` | macos |
 | CP-11 | `cp11_start_that_fails_gives_no_reason` | linux |
 | CP-11 | `cp11_two_uis_start_two_processes_for_one_session` | macos |
@@ -1849,6 +1854,8 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-21 | `cp21_branch_changes_the_earlier_session` | linux |
 | CP-21 | `cp21_branch_is_made_twice_or_half` | macos |
 | CP-21 | `cp21_branch_is_made_twice_or_half` | linux |
+| CP-21 | `cp21_list_that_is_read_meanwhile_keeps_a_branch_or_an_import_from_its_session` | macos |
+| CP-21 | `cp21_list_that_is_read_meanwhile_keeps_a_branch_or_an_import_from_its_session` | linux |
 | CP-21 | `cp21_branch_cuts_the_record_at_another_message` | macos |
 | CP-21 | `cp21_branch_cuts_the_record_at_another_message` | linux |
 | CP-21 | `cp21_branch_keeps_what_came_after_the_message` | all |
@@ -3007,6 +3014,7 @@ Pull requests add CP-33 ([ADR 0023](adr/0023-pull-requests.md)), a new invariant
 | CP-33 | `cp33_reading_goes_on_past_the_limit_of_github` | all |
 | CP-33 | `cp33_every_window_reads_the_same_ci_again` | all |
 | CP-33 | `cp33_unchanged_answer_is_asked_for_without_its_tag` | all |
+| CP-33 | `cp33_clock_that_is_set_ends_a_pause_or_makes_an_old_ci_new` | all |
 | CP-06 | `cp06_github_token_follows_a_redirect` | all |
 | CP-33 | `cp33_log_comes_from_this_machine_or_without_an_end` | all |
 | CP-33 | `cp33_api_is_asked_although_it_must_not_be` | all |

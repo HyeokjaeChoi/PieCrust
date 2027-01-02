@@ -5,6 +5,7 @@
 
 mod ask;
 mod browser;
+mod budget;
 mod decisions;
 mod git;
 mod host_command;

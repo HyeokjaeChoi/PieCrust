@@ -502,16 +502,28 @@ fn cp09_endless_output_fills_memory() {
     assert_eq!(letters + text.dropped(), 3 * 3 * (MIB / 4));
 
     // Many items: the oldest go, and what is left keeps its name.
+    let mut seen = Vec::new();
     for n in 0..40_u32 {
         step(
             &mut session,
             Event::Notice(format!("{n} {}", "x".repeat(MIB / 2))),
         );
+        seen.extend(session.transcript().iter().next_back().map(|(id, _)| id));
     }
     let (last, _) = session.transcript().iter().next_back().unwrap();
     let kept: usize = session.transcript().iter().count();
     assert!((28..=32).contains(&kept), "{kept}");
     assert_eq!(session.transcript().forgotten(), 41 - kept as u64);
+    // Both ways from any item, also one that is forgotten or not there yet.
+    let transcript = session.transcript();
+    let all: Vec<_> = transcript.iter().map(|(id, _)| id).collect();
+    for at in seen.into_iter().chain([transcript.next_id()]) {
+        let (mut before, after): (Vec<_>, Vec<_>) = all.iter().partition(|id| **id < at);
+        before.reverse();
+        let from: Vec<_> = transcript.from(at).map(|(id, _)| id).collect();
+        let earlier: Vec<_> = transcript.before(at).map(|(id, _)| id).collect();
+        assert_eq!((from, earlier), (after, before), "{at:?}");
+    }
     let Some(Item::Notice(text)) = session.transcript().get(last) else {
         panic!("the last notice is gone")
     };

@@ -226,9 +226,9 @@ pub use crate::mcp::{
     Known as McpKnown, McpToken, PREFIX as MCP_PREFIX, Servers as McpServers, State as McpState,
     Token as McpTokenState,
 };
-#[cfg(any(test, feature = "fake-outside"))]
-pub use crate::outside::Fake;
 pub use crate::outside::Outside;
+#[cfg(any(test, feature = "fake-outside"))]
+pub use crate::outside::{Clocks, Fake};
 pub use crate::pull::{Form as PullForm, Looked, Opening, Pulls, Wanted as WantedPull};
 pub use crate::search::{KeepSearches, Search};
 pub use crate::serve::{Server, Servers};

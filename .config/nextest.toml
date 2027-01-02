@@ -13,7 +13,13 @@ success-output = "immediate"
 
 # Each start of a session ends what host commands have left, in other tests too. So a command that
 # leaves something behind is seen only where nothing else runs.
+# Here belongs each test that asks whether a host command, or something that it has started, is gone.
+# One that looks for its own pipe, folder or random word in a sandbox does not: no other test ends
+# that.
 [[profile.default.overrides]]
 platform = 'cfg(target_os = "linux")'
-filter = 'package(piecrust-sandbox) & binary(host_command) & test(/^cp08_/)'
+filter = '''
+  (package(piecrust-sandbox) & binary(host_command) & test(/^cp08_/))
+  | (package(piecrust-session) & test(/^cp0[38]_(.*_)?command_/))
+'''
 threads-required = "num-test-threads"

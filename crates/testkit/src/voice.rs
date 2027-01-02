@@ -3,6 +3,8 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use piecrust_client::voice::{Dictation, Engine, Speak};
 
@@ -22,7 +24,7 @@ impl FakeVoice {
             // Silence and more, then it records on.
             (
                 "recorder",
-                "/usr/bin/head -c 32000 /dev/zero; exec /bin/sleep 30".to_owned(),
+                "/usr/bin/head -c 32000 /dev/zero; : >\"$0.wrote\"; exec /bin/sleep 30".to_owned(),
             ),
             ("whisper", format!("printf '%s\\n' '{said}'")),
             ("model", String::new()),
@@ -63,6 +65,17 @@ impl FakeVoice {
         let mut dictation = Dictation::with(engine, &self.0.join("made"));
         dictation.speaks_with(Speak::Say(self.0.join("say")));
         dictation
+    }
+
+    /// Waits until the recorder has written the sound of this recording. All of it is read, also
+    /// when the recording ends right after that.
+    pub fn hears(&self) {
+        let wrote = self.0.join("recorder.wrote");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while fs::remove_file(&wrote).is_err() {
+            assert!(Instant::now() < deadline, "the recorder wrote nothing");
+            thread::park_timeout(Duration::from_millis(10));
+        }
     }
 
     /// What was given to be read aloud, a line for each utterance.
